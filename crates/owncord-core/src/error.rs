@@ -63,3 +63,27 @@ pub enum ApiError {
     #[error("bad reply")]
     BadReply,
 }
+
+impl ApiError {
+    /// Whether the same request may succeed when tried again: the
+    /// connection failed, or the server answered 5xx. A 4xx (a deleted
+    /// channel, a refusal), a reply that did not decode, or a certificate
+    /// waiting for the user is final.
+    pub fn is_retryable(&self) -> bool {
+        match self {
+            Self::Transport(e) => {
+                matches!(
+                    e,
+                    TransportError::Dns
+                        | TransportError::Connect
+                        | TransportError::Timeout(_)
+                        | TransportError::Tls
+                        | TransportError::Proxy
+                        | TransportError::Io(_)
+                        | TransportError::Closed
+                ) || matches!(e, TransportError::Http { status, .. } if *status >= 500)
+            }
+            Self::BadReply => false,
+        }
+    }
+}

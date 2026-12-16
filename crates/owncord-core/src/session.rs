@@ -52,8 +52,9 @@ pub const VOICE_QUEUE: usize = 256;
 const HISTORY_QUEUE: usize = 64;
 /// At most this many `after` pages fill a gap during one revalidation.
 const MAX_GAP_PAGES: usize = 5;
-/// Waits before each new try of a failed revalidation (then the window
-/// stays stale until the next `auth_ok`).
+/// Waits before each new try of a revalidation that failed in transport or
+/// with a 5xx (then the window stays stale until the next `auth_ok`); any
+/// other failure is not tried again.
 const FETCH_RETRY_DELAYS: [Duration; 3] = [
     Duration::from_secs(1),
     Duration::from_secs(2),
@@ -1932,7 +1933,7 @@ impl Task {
         let task = self.aux.spawn(async move {
             let mut result = fetch_window(history.as_ref(), w.0, newest).await;
             for delay in FETCH_RETRY_DELAYS {
-                if result.is_ok() {
+                if !result.as_ref().is_err_and(|e| e.is_retryable()) {
                     break;
                 }
                 tokio::time::sleep(delay).await;

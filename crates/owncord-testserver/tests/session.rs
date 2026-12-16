@@ -772,8 +772,11 @@ struct HeldHistory {
     /// Held replies dropped before they were released (the fetch was
     /// stopped).
     abandoned: Arc<std::sync::atomic::AtomicUsize>,
-    /// The next this many fetches fail.
+    /// The next this many fetches fail with HTTP `fail_status`.
     fail_next: Arc<std::sync::atomic::AtomicUsize>,
+    fail_status: Arc<std::sync::atomic::AtomicU16>,
+    /// Fetches started.
+    calls: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 /// Counts a held reply dropped before its release.
@@ -795,6 +798,8 @@ impl HeldHistory {
             held: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             abandoned: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             fail_next: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            fail_status: Arc::new(std::sync::atomic::AtomicU16::new(503)),
+            calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         })
     }
 
@@ -816,13 +821,20 @@ impl HistorySource for HeldHistory {
         let mut open = self.open.subscribe();
         let held = Arc::clone(&self.held);
         let abandoned = Arc::clone(&self.abandoned);
+        self.calls.fetch_add(1, Ordering::SeqCst);
         let fail = self
             .fail_next
             .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
             .is_ok();
+        let status = self.fail_status.load(Ordering::SeqCst);
         Box::pin(async move {
             if fail {
-                return Err(owncord_core::ApiError::BadReply);
+                return Err(owncord_core::ApiError::Transport(
+                    owncord_transport::TransportError::Http {
+                        status,
+                        api_code: None,
+                    },
+                ));
             }
             let page = read.await;
             if !*open.borrow_and_update() {
@@ -934,6 +946,30 @@ async fn a_failed_fetch_is_retried() {
     h.until("window rows", Duration::from_secs(30), |h| h.ids(1) == [a])
         .await;
     assert_eq!(h.auths().len(), 1, "no reconnect was needed");
+    h.finish().await;
+}
+
+/// A revalidation refused with a 4xx (here a deleted channel) is not tried
+/// again: the window stays stale until the next connection.
+#[tokio::test(start_paused = true)]
+async fn a_refused_fetch_is_not_retried() {
+    let server = server();
+    server.post(1, 2, "a");
+    let conn = MemConnector::new(server.clone());
+    let history = HeldHistory::new(server.history());
+    history.fail_status.store(404, Ordering::SeqCst);
+    history.fail_next.store(1, Ordering::SeqCst);
+    let mut h = Harness::with(server.clone(), Arc::new(conn.clone()), history.clone());
+    h.conn = Some(conn);
+    h.connected().await;
+    h.until("fetch refused", Duration::from_secs(30), |_| {
+        history.fail_next.load(Ordering::SeqCst) == 0
+    })
+    .await;
+    let calls = history.calls.load(Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    assert_eq!(history.calls.load(Ordering::SeqCst), calls, "no retry");
+    assert!(h.ids(1).is_empty());
     h.finish().await;
 }
 
