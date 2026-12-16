@@ -1,0 +1,12 @@
+[package]
+name = "owncord-bridge"
+description = "OwnCord-GPUI L4: see the crate documentation."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

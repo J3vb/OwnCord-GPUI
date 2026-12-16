@@ -1,0 +1,21 @@
+[package]
+name = "owncord-client"
+description = "OwnCord-GPUI L3: see the crate documentation."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+owncord-proto.workspace = true
+owncord-text.workspace = true
+owncord-crypto.workspace = true
+owncord-voice-api.workspace = true
+owncord-transport.workspace = true
+owncord-persist.workspace = true
+owncord-platform.workspace = true
+owncord-desktop.workspace = true
+owncord-core.workspace = true
+
+[lints]
+workspace = true

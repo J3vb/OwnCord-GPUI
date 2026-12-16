@@ -1,0 +1,15 @@
+[package]
+name = "owncord-desktop"
+description = "OwnCord-GPUI L2: see the crate documentation."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+owncord-proto.workspace = true
+owncord-text.workspace = true
+owncord-platform.workspace = true
+
+[lints]
+workspace = true

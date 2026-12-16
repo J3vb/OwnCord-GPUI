@@ -1,0 +1,17 @@
+[package]
+name = "owncord-core"
+description = "OwnCord-GPUI L2: see the crate documentation."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+owncord-proto.workspace = true
+owncord-text.workspace = true
+owncord-crypto.workspace = true
+owncord-transport.workspace = true
+owncord-persist.workspace = true
+
+[lints]
+workspace = true

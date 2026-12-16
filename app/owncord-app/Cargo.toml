@@ -1,0 +1,24 @@
+[package]
+name = "owncord-app"
+description = "OwnCord-GPUI L6: the owncord-native binary."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "owncord-native"
+path = "src/main.rs"
+
+[dependencies]
+owncord-client.workspace = true
+owncord-voice.workspace = true
+owncord-bridge.workspace = true
+owncord-viewmodel.workspace = true
+owncord-ui.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+tracing-appender.workspace = true
+
+[lints]
+workspace = true

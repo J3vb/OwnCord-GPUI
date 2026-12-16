@@ -1,0 +1,5 @@
+# The app's toolchain (D-22). GPUI tracks the latest stable; bump in its own PR.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

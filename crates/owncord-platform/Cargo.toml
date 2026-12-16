@@ -1,0 +1,30 @@
+[package]
+name = "owncord-platform"
+description = "OwnCord-GPUI L1: see the crate documentation."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+owncord-proto.workspace = true
+
+# owncord-platform is the one crate allowed `unsafe` (docs/architecture.md
+# section 2.4 item 3), so it cannot inherit `unsafe_code = "forbid"`. Every
+# other entry must stay equal to [workspace.lints]; `cargo xtask check-unsafe`
+# fails when they drift apart.
+[lints.rust]
+unsafe_code = "allow"
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+await_holding_lock = "deny"
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "deny"

@@ -1,0 +1,22 @@
+# cargo-nextest profiles (docs/architecture.md section 12).
+# Local runs use `default`; CI runs `--profile ci`.
+
+[profile.default]
+# A test that hangs is a bug: report slow tests at 30 s, stop them at 120 s.
+slow-timeout = { period = "30s", terminate-after = 4 }
+# Flaky tests are fixed or quarantined with a tracking id, never retried
+# silently.
+retries = 0
+fail-fast = true
+
+[profile.ci]
+slow-timeout = { period = "30s", terminate-after = 4 }
+retries = 0
+# Show every failure in one run.
+fail-fast = false
+failure-output = "immediate-final"
+status-level = "fail"
+final-status-level = "slow"
+
+[profile.ci.junit]
+path = "junit.xml"
