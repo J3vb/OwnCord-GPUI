@@ -131,7 +131,8 @@ lock.
   profile, so a sign-out of the profile still in step 4 cannot remove the
   new entries. While such a sign-out runs, `connect` waits for the barrier
   (`ClientTimings::barrier`, 5 s) and then returns `BarrierPending`; the UI
-  shows "Signing out".
+  shows "Signing out" and tries again, up to `MAX_SIGN_OUT_WAITS` (6) times
+  in a row, then abandons the pending sign-in and shows the form.
 - **Mailbox.** Producer: store, then set dirty, wake on a clear-to-set
   change. Consumer: clear dirty, then take. The last value of a burst is
   always delivered (loom model in `app/owncord-bridge/src/mailbox.rs`).

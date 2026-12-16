@@ -401,7 +401,9 @@ remembered password to the keychain only after `connect` returned `Ok` for
 that profile, so a sign-out still in step 4 cannot remove the new entries.
 While a sign-out of the same profile is still running, `connect` waits for
 its barrier (5 s) and then returns `BarrierPending`; the UI shows "Signing
-out".
+out" and tries again, up to six times in a row, then returns to the form.
+A `connect` that fails for any other reason after the password (and code)
+were accepted ends the sign-in: nothing stays pending and the form shows.
 
 ### 3.6 Process shutdown
 
