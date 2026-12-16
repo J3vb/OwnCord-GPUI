@@ -30,6 +30,8 @@ pub const RING: usize = 1_000;
 /// Frames queued to one connection before the server drops it (the real
 /// server buffers 256; the fake is roomier so tests control drops).
 const CONN_QUEUE: usize = 8_192;
+/// Messages per history page (the server's largest page).
+pub const HISTORY_PAGE: usize = 100;
 /// The reason text of a moved call (protocol.md "Connection model").
 pub const MOVED: &str = "Call moved to another device";
 
@@ -78,6 +80,9 @@ pub struct Script {
     pub swallow_sends: bool,
     /// Refuse the next auth with `protocol_epoch_unsupported`.
     pub refuse_epoch: bool,
+    /// Answer the next resume from the buffer even when it asks for
+    /// `full_state`.
+    pub ignore_full_state: bool,
     /// Hold `voice_token` replies until
     /// [`FakeServer::release_voice_tokens`] (a token in flight).
     pub hold_voice_tokens: bool,
@@ -330,6 +335,15 @@ impl FakeServer {
             .get(&channel)
             .map(|m| m.keys().copied().collect())
             .unwrap_or_default()
+    }
+
+    /// Which channel the call held by a connection of device `token` is in.
+    pub fn call_of_token(&self, token: &str) -> Option<i64> {
+        self.lock()
+            .conns
+            .values()
+            .filter(|c| c.token.as_deref() == Some(token))
+            .find_map(|c| c.call)
     }
 
     /// Which channel the account's call is in on connection `conn`.
@@ -693,7 +707,8 @@ impl State {
             c.focus = p["active_channel_id"].as_i64();
         }
         let last_seq = p["last_seq"].as_u64().unwrap_or(0);
-        let full = p["full_state"].as_bool().unwrap_or(false)
+        let ignore_full = std::mem::take(&mut self.script.ignore_full_state);
+        let full = (p["full_state"].as_bool().unwrap_or(false) && !ignore_full)
             || std::mem::take(&mut self.script.force_full);
         let oldest = self.ring.front().map_or(self.seq + 1, |(s, _, _)| *s);
         let replay = last_seq > 0 && !full && last_seq <= self.seq && last_seq + 1 >= oldest;
@@ -960,6 +975,9 @@ struct FakeHistory {
 }
 
 impl HistorySource for FakeHistory {
+    /// Pages of at most [`HISTORY_PAGE`] messages, newest first for
+    /// `Latest`, oldest first for `After`; `has_more` says whether more lie
+    /// beyond the page in that direction.
     fn fetch(
         &self,
         channel: ChannelId,
@@ -967,22 +985,26 @@ impl HistorySource for FakeHistory {
     ) -> BoxFuture<'static, Result<MessagePage, ApiError>> {
         let server = self.server.clone();
         Box::pin(async move {
-            let msgs: Vec<Value> = {
+            let (msgs, has_more): (Vec<Value>, bool) = {
                 let st = server.lock();
                 let all = st.messages.get(&channel.get());
                 match (all, query) {
-                    (None, _) => Vec::new(),
-                    (Some(m), HistoryQuery::Latest) => {
-                        m.values().rev().take(100).cloned().collect()
+                    (None, _) => (Vec::new(), false),
+                    (Some(m), HistoryQuery::Latest) => (
+                        m.values().rev().take(HISTORY_PAGE).cloned().collect(),
+                        m.len() > HISTORY_PAGE,
+                    ),
+                    (Some(m), HistoryQuery::After(after)) => {
+                        let rest = m.range(after.get() + 1..);
+                        let count = rest.clone().count();
+                        (
+                            rest.take(HISTORY_PAGE).map(|(_, v)| v.clone()).collect(),
+                            count > HISTORY_PAGE,
+                        )
                     }
-                    (Some(m), HistoryQuery::After(after)) => m
-                        .range(after.get() + 1..)
-                        .take(100)
-                        .map(|(_, v)| v.clone())
-                        .collect(),
                 }
             };
-            let page = json!({"messages": msgs, "has_more": false});
+            let page = json!({"messages": msgs, "has_more": has_more});
             serde_json::from_value(page).map_err(|_| ApiError::BadReply)
         })
     }

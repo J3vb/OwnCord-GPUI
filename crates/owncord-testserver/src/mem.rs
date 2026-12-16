@@ -3,7 +3,7 @@
 //! advances time whenever every task waits, including while a real socket
 //! waits for bytes, so I/O deadlines fire early (G-120).
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -31,6 +31,24 @@ pub enum MemFrame {
 #[derive(Debug)]
 pub struct MemReader {
     rx: mpsc::Receiver<MemFrame>,
+    _open: OpenHalf,
+}
+
+/// Counts a socket half of a connector while it exists.
+#[derive(Debug)]
+struct OpenHalf(Arc<AtomicUsize>);
+
+impl OpenHalf {
+    fn new(count: &Arc<AtomicUsize>) -> Self {
+        count.fetch_add(1, Ordering::SeqCst);
+        Self(Arc::clone(count))
+    }
+}
+
+impl Drop for OpenHalf {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl FrameReader for MemReader {
@@ -50,11 +68,23 @@ impl FrameReader for MemReader {
 #[derive(Debug)]
 pub struct MemWriter {
     tx: mpsc::Sender<MemFrame>,
+    stalled: Arc<AtomicBool>,
+    _open: OpenHalf,
+}
+
+impl MemWriter {
+    /// Never returns while the connector's writes are stalled.
+    async fn wait_unstalled(&self) {
+        if self.stalled.load(Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
+    }
 }
 
 impl FrameWriter for MemWriter {
     fn send_text(&mut self, text: String) -> BoxFuture<'_, Result<(), TransportError>> {
         Box::pin(async move {
+            self.wait_unstalled().await;
             match tokio::time::timeout(WRITE_DEADLINE, self.tx.send(MemFrame::Text(text))).await {
                 Ok(Ok(())) => Ok(()),
                 Ok(Err(_)) => Err(TransportError::Closed),
@@ -65,6 +95,7 @@ impl FrameWriter for MemWriter {
 
     fn ping(&mut self) -> BoxFuture<'_, Result<(), TransportError>> {
         Box::pin(async move {
+            self.wait_unstalled().await;
             // A server that answers pings answers through its own queue; the
             // fake counts pings as activity when it is not frozen.
             self.tx
@@ -76,6 +107,7 @@ impl FrameWriter for MemWriter {
 
     fn close(self: Box<Self>) -> BoxFuture<'static, Result<(), TransportError>> {
         Box::pin(async move {
+            self.wait_unstalled().await;
             drop(self);
             Ok(())
         })
@@ -98,6 +130,8 @@ pub struct MemConnector {
     fail_next: Arc<AtomicUsize>,
     dials: Arc<AtomicUsize>,
     dial_times: Arc<Mutex<Vec<tokio::time::Instant>>>,
+    stalled: Arc<AtomicBool>,
+    open: Arc<AtomicUsize>,
 }
 
 impl MemConnector {
@@ -108,7 +142,21 @@ impl MemConnector {
             fail_next: Arc::new(AtomicUsize::new(0)),
             dials: Arc::new(AtomicUsize::new(0)),
             dial_times: Arc::new(Mutex::new(Vec::new())),
+            stalled: Arc::new(AtomicBool::new(false)),
+            open: Arc::new(AtomicUsize::new(0)),
         }
+    }
+
+    /// Reader and writer halves of this connector's sockets that still
+    /// exist (a half is dropped when the task that owns it ends).
+    pub fn open_halves(&self) -> usize {
+        self.open.load(Ordering::SeqCst)
+    }
+
+    /// While set, every write, ping and close on this connector's sockets
+    /// waits forever (a writer stuck on a dead peer).
+    pub fn stall_writes(&self, stalled: bool) {
+        self.stalled.store(stalled, Ordering::SeqCst);
     }
 
     /// The next `n` dials fail with a connect error (the network is down).
@@ -134,6 +182,8 @@ impl Connector for MemConnector {
     fn connect(&self) -> BoxFuture<'static, Result<Socket, TransportError>> {
         let server = self.server.clone();
         let fail = Arc::clone(&self.fail_next);
+        let stalled = Arc::clone(&self.stalled);
+        let open = Arc::clone(&self.open);
         self.dials.fetch_add(1, Ordering::SeqCst);
         self.dial_times
             .lock()
@@ -153,8 +203,15 @@ impl Connector for MemConnector {
                 tx: s2c_tx,
             }));
             Ok((
-                Box::new(MemReader { rx: s2c_rx }) as Box<dyn FrameReader>,
-                Box::new(MemWriter { tx: c2s_tx }) as Box<dyn FrameWriter>,
+                Box::new(MemReader {
+                    rx: s2c_rx,
+                    _open: OpenHalf::new(&open),
+                }) as Box<dyn FrameReader>,
+                Box::new(MemWriter {
+                    tx: c2s_tx,
+                    stalled,
+                    _open: OpenHalf::new(&open),
+                }) as Box<dyn FrameWriter>,
             ))
         })
     }
