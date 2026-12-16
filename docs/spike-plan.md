@@ -18,6 +18,13 @@ The Tauri client in J3vb/OwnCord is not touched.
 
 Out of scope: video, screen share, DMs, settings, updater, installers.
 
+The architecture (crate layers, threading, state model, security requirements,
+roadmap) is in `docs/architecture.md`. The window layout is option D
+(decision D-27 there): one merged top bar, the channel tree with voice
+participants under their channel, the voice panel above the user bar, the
+member list on the right, and DM tabs with a Direct button at the bottom right.
+The spike builds the shell skeleton of that layout.
+
 ## Pass marks (all must pass to go on)
 
 | Check | Pass |
@@ -25,11 +32,13 @@ Out of scope: video, screen share, DMs, settings, updater, installers.
 | Idle RAM, one server, after 10 min | Clearly below the Tauri client on the same PC (measure both) |
 | Cold start to channel list | Clearly faster than the Tauri client |
 | IME | Chinese/Japanese IME composes and sends a message on Windows and Linux |
-| Screen reader | NVDA (Windows) and Orca (Linux) read a message and the composer |
 | Voice | E2EE call with a Tauri client user: both hear each other, no key errors |
 | Scroll | 10,000 messages scroll without visible stutter |
 
-If screen readers or IME fail with no clear fix upstream, stop and report.
+Screen reader support is not a goal of this client, so it is not a pass mark.
+
+If IME or E2EE voice interop fails with no clear fix upstream, stop and report.
+Both are probed in week 1 (see Order of work), before the rest is built.
 
 ## Repo layout
 
@@ -61,11 +70,14 @@ OwnCord-GPUI/
 - **State mutations:** secret store entry for the session token (separate app id from the Tauri client, so the two never share or clobber keys); TOFU pin file in the spike's own config folder; no server-side changes.
 - **Two edge cases handled and tested:**
   1. Network drop in the middle of a resume: the core retries with backoff and never shows a gap in the message list.
-  2. Tauri client and spike signed in as the same user at the same time: both stay connected (multi-device sessions), and voice join in one does not kick the other out unexpectedly.
+  2. Tauri client and spike signed in as the same user at the same time: both stay connected (multi-device sessions). One call per account: joining voice in one moves the call there, and the other shows "in a call on another device" and does not rejoin by itself.
 
 ## Order of work
 
+0. Week 1, in parallel with step 1, two throwaway probes that can stop the spike early:
+   - IME: a minimal GPUI window with a gpui-kit input; Chinese and Japanese IME compose and commit on Windows, Linux X11 and Linux Wayland.
+   - E2EE voice interop: a minimal program on the pinned LiveKit SDK joins a voice channel next to a Tauri client user; both hear each other with no key errors, on Windows and Linux.
 1. owncord-proto generator + owncord-core sign-in and WS, with tests against the OwnCord server in Docker.
-2. GPUI shell: lists and composer. Measure RAM, start time, IME, screen readers early (week 1-2).
+2. GPUI shell (option D skeleton): lists and composer. Measure RAM and start time early (week 1-2).
 3. owncord-voice: port Linux native voice, add Windows audio, E2EE interop test.
 4. Scroll test, results write-up, go/stop decision by @J3vb.

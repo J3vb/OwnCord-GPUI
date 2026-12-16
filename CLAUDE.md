@@ -1,8 +1,19 @@
 # OwnCord-GPUI
 
 Spike: a native OwnCord desktop client in Rust + GPUI for Windows and Linux.
-The plan, scope and pass marks are in `docs/spike-plan.md`; read it before any work.
-The supported client is the Tauri app in J3vb/OwnCord; this repo never changes it.
+The plan, scope and pass marks are in `docs/spike-plan.md`; the design every
+change must follow is `docs/architecture.md` (decisions in section 15). Read
+both before any work. The supported client is the Tauri app in J3vb/OwnCord;
+this repo never changes it.
+
+## Scope
+
+- Goal: full desktop parity with the current client, minus items decided out.
+- No screen reader or AccessKit support.
+- Prefer a maintained library over hand-written code; record the reason in
+  `docs/architecture.md` section 15 when we write our own.
+- Every visual or layout choice gets drawn mockup options and an owner pick
+  before it is built. The main window layout is option D (decision D-27).
 
 ## Public repo rules
 
@@ -31,3 +42,6 @@ This repo is public. Everything in commits, PRs, issues and docs is public.
 - Before code beyond a one-line fix, write a pre-flight in the PR: affected
   files, state mutations, exactly two edge cases handled and tested.
 - Measurements go in `docs/spike-results.md` with the PC, OS and build used.
+- Every problem we hit (build, toolchain, library, protocol, platform, flaky
+  test) gets an entry in [`docs/gotchas.md`](docs/gotchas.md) with cause and
+  fix, in the same PR. Read it before working around something.
