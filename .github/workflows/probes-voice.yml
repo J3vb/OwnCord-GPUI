@@ -62,8 +62,11 @@ jobs:
         run: cargo build --release
       - name: No ring in the normal dependency tree
         run: |
-          if cargo tree -e normal -i ring >/dev/null 2>&1; then
-            cargo tree -e normal -i ring; echo "::error::ring is a normal dependency"; exit 1
+          # cargo tree exits 0 with "nothing to print" when the crate is absent,
+          # so test the output, not the exit code (G-067).
+          tree="$(cargo tree -e normal -i ring 2>/dev/null || true)"
+          if [ -n "$tree" ]; then
+            printf '%s\n' "$tree"; echo "::error::ring is a normal dependency"; exit 1
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

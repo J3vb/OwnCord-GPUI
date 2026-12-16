@@ -437,3 +437,9 @@ Neutral, factual wording only: this repository is public.
 - Cause: the vectors carry base64 keys under names such as `room_key`; they are generated for the test and protect nothing, but JSON has no comments for an inline `gitleaks:allow`.
 - Fix: `.gitleaks.toml` extends the default rules with one allowlist limited to `generic-api-key` and that single file. Anything else in that file, and every other rule, is still scanned.
 - Date: 2026-12-16; Status: resolved (2026-12-16).
+
+### G-067 `cargo tree -i` exits 0 when the crate is not in the tree
+- Symptom: a "no ring" CI step failed on Windows although `ring` was absent; the log showed `warning: nothing to print.`
+- Cause: `cargo tree -i <crate>` prints that warning and still exits 0, so a check on the exit code treats "absent" as "present".
+- Fix: capture the output and fail only when it is non-empty.
+- Date: 2026-12-16; Status: resolved (2026-12-16).
