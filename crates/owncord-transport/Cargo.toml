@@ -1,6 +1,6 @@
 [package]
 name = "owncord-transport"
-description = "OwnCord-GPUI L1: see the crate documentation."
+description = "OwnCord-GPUI L1: server address, TLS pinning, REST and WebSocket connections."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -8,6 +8,24 @@ repository.workspace = true
 
 [dependencies]
 owncord-proto.workspace = true
+owncord-parse.workspace = true
+aws-lc-rs.workspace = true
+futures-util.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+secrecy.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["net", "rt", "sync", "time"] }
+tokio-tungstenite.workspace = true
+url.workspace = true
+webpki-roots.workspace = true
+
+[dev-dependencies]
+rcgen.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+tokio-rustls.workspace = true
 
 [lints]
 workspace = true

@@ -1,18 +1,29 @@
 //! `owncord-transport` (L1).
 //!
-//! Owns: Every network connection: `ServerAddr`, the rustls `CryptoProvider`
-//! install, the TOFU pin verifier and `PendingCert`, the connection factory
-//! (REST with byte caps, split WebSocket reader/writer, file streams, image
-//! fetch with origin checks, the process-global LiveKit WS/HTTP clients), the
-//! external-content broker client and the update-manifest client. The only
-//! crate that opens connections (TLS-1).
+//! Owns: `ServerAddr`; the rustls `CryptoProvider` install; the TOFU
+//! `PinVerifier` and in-memory pin map; `PendingCert`; the connection factory
+//! (`Transport`): REST client with byte caps and the split WS reader/writer.
+//! Later steps add file streams, image fetch, the LiveKit clients, the
+//! external-content broker client and the update-manifest client.
 //!
-//! Never: No domain logic, no UI, no disk writes (pin persistence goes through
-//! an injected sink).
+//! Never: Domain logic, UI, disk writes (pin persistence goes through an
+//! injected [`PinSink`]).
 //!
-//! Layer rules: `docs/architecture.md` section 2.3 and 2.4.
+//! Layer rules: `docs/architecture.md` section 2.3 and 2.4. Requirements:
+//! TLS-1..13 and NET-1..7 (section 7).
 
-// Layer edges from docs/architecture.md section 2.4, declared ahead of use
-// so the layering compiles from day one; step 1 replaces these with real
-// imports. `cargo xtask check-deps` keeps the edges inside the table.
-use owncord_proto as _;
+mod addr;
+mod error;
+mod provider;
+mod rest;
+mod tls;
+mod ws;
+
+pub use addr::{AddrError, AddrPolicy, ServerAddr, ServerKey};
+pub use error::{Phase, TransportError};
+pub use provider::{crypto_provider, install_crypto_provider};
+pub use rest::{DEFAULT_MAX_BODY_BYTES, Transport, TransportOptions};
+pub use tls::{
+    PendingCert, PinError, PinRejected, PinSink, PinSnapshot, PinStore, fingerprint_hex,
+};
+pub use ws::{WS_CLOSE_TIMEOUT, WS_SEND_TIMEOUT, WsEvent, WsReader, WsWriter};

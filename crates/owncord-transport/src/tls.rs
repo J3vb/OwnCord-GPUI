@@ -1,0 +1,526 @@
+//! TOFU certificate pinning (TLS-2..5, TLS-11, TLS-13).
+//!
+//! The verifier decides inside the handshake with the shared
+//! `owncord_parse::pins::decide`: a first-use or changed certificate fails
+//! the handshake, so no application byte reaches an unconfirmed server. The
+//! failure carries a typed [`PinRejected`] holding an opaque [`PendingCert`],
+//! which is the only input [`PinStore::confirm`] accepts. Deciding never
+//! writes a pin except the public-CA renewal rule (TLS-4); the verifier does
+//! no I/O and hands changes to an injected [`PinSink`] (TLS-13).
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::{Arc, OnceLock, PoisonError, RwLock};
+
+use owncord_parse::pins::{
+    Observed, TofuOutcome, decide, is_valid_cert_fingerprint, web_pki_record,
+};
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::client::{Resumption, WebPkiServerVerifier};
+use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::{CertificateError, ClientConfig, DigitallySignedStruct, OtherError, SignatureScheme};
+
+use crate::addr::ServerKey;
+use crate::error::TransportError;
+use crate::provider::crypto_provider;
+
+/// Most entries per pin map, matching the persisted file's cap.
+const MAX_PIN_ENTRIES: usize = 4096;
+
+/// Lowercase colon-hex SHA-256 of a DER certificate (TLS-3).
+#[must_use]
+pub fn fingerprint_hex(der: &[u8]) -> String {
+    let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, der);
+    let mut out = String::with_capacity(95);
+    for (i, byte) in digest.as_ref().iter().enumerate() {
+        if i > 0 {
+            out.push(':');
+        }
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
+}
+
+/// The pin maps, as persisted in `pins.json` by `owncord-persist`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PinSnapshot {
+    /// Server key to pinned leaf fingerprint.
+    pub certs: BTreeMap<String, String>,
+    /// Server key to the pinned leaf last seen publicly valid.
+    pub web_pki: BTreeMap<String, String>,
+}
+
+/// Receives the pin maps after every change, to queue a disk write. Called
+/// with the store's write lock held, so snapshots arrive in order; it must
+/// not block or call back into the store (TLS-13).
+pub trait PinSink: Send + Sync + 'static {
+    /// The maps changed; `snapshot` is the new full state.
+    fn pins_changed(&self, snapshot: &PinSnapshot);
+}
+
+/// Why a pin operation was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum PinError {
+    /// A loaded entry is not a valid key and SHA-256 fingerprint.
+    #[error("the pin file holds an invalid entry")]
+    InvalidEntry,
+    /// The pin for this server changed after the certificate was observed;
+    /// connect again and confirm the new observation.
+    #[error("the certificate prompt is out of date")]
+    Stale,
+    /// The store is full.
+    #[error("too many pinned servers")]
+    Full,
+}
+
+/// A certificate the user has to confirm (TLS-5). Opaque: only a failed
+/// handshake creates one, and [`PinStore::confirm`] is the only way to pin.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PendingCert {
+    key: ServerKey,
+    fingerprint: String,
+    previous: Option<String>,
+}
+
+impl PendingCert {
+    /// The server the certificate belongs to.
+    #[must_use]
+    pub fn server_key(&self) -> &ServerKey {
+        &self.key
+    }
+
+    /// The observed leaf fingerprint, colon-hex.
+    #[must_use]
+    pub fn fingerprint(&self) -> &str {
+        &self.fingerprint
+    }
+
+    /// The pin it would replace; `None` on first use.
+    #[must_use]
+    pub fn previous(&self) -> Option<&str> {
+        self.previous.as_deref()
+    }
+
+    /// Whether this replaces an existing pin (warning styling, TLS-5).
+    #[must_use]
+    pub fn is_change(&self) -> bool {
+        self.previous.is_some()
+    }
+}
+
+impl fmt::Debug for PendingCert {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PendingCert")
+            .field("key", &self.key)
+            .field("fingerprint", &self.fingerprint)
+            .field("previous", &self.previous)
+            .finish()
+    }
+}
+
+/// The handshake error a [`PinVerifier`] raises for an unconfirmed
+/// certificate; found again by walking the error chain.
+#[derive(Debug, Clone, thiserror::Error)]
+#[error("the server certificate needs confirmation")]
+pub struct PinRejected(pub PendingCert);
+
+/// In-memory pins: read by the verifier without I/O, persisted through the
+/// sink.
+pub struct PinStore {
+    pins: RwLock<PinSnapshot>,
+    sink: Option<Arc<dyn PinSink>>,
+}
+
+impl fmt::Debug for PinStore {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PinStore")
+            .field("has_sink", &self.sink.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl PinStore {
+    /// An empty store.
+    #[must_use]
+    pub fn new(sink: Option<Arc<dyn PinSink>>) -> Self {
+        Self {
+            pins: RwLock::new(PinSnapshot::default()),
+            sink,
+        }
+    }
+
+    /// A store holding `snapshot` (loaded from disk). Every entry must be a
+    /// non-empty key and a valid SHA-256 fingerprint.
+    ///
+    /// # Errors
+    ///
+    /// [`PinError::InvalidEntry`] or [`PinError::Full`]; a bad file is an
+    /// error for the user, never an empty store (TLS-12).
+    pub fn from_snapshot(
+        snapshot: PinSnapshot,
+        sink: Option<Arc<dyn PinSink>>,
+    ) -> Result<Self, PinError> {
+        for map in [&snapshot.certs, &snapshot.web_pki] {
+            if map.len() > MAX_PIN_ENTRIES {
+                return Err(PinError::Full);
+            }
+            let valid = map
+                .iter()
+                .all(|(k, v)| !k.is_empty() && is_valid_cert_fingerprint(v));
+            if !valid {
+                return Err(PinError::InvalidEntry);
+            }
+        }
+        Ok(Self {
+            pins: RwLock::new(snapshot),
+            sink,
+        })
+    }
+
+    /// A copy of both maps.
+    #[must_use]
+    pub fn snapshot(&self) -> PinSnapshot {
+        self.read().clone()
+    }
+
+    /// The pinned fingerprint for `key`.
+    #[must_use]
+    pub fn pin(&self, key: &ServerKey) -> Option<String> {
+        self.read().certs.get(key.as_str()).cloned()
+    }
+
+    /// Pins the certificate the user confirmed (TLS-4, TLS-5). Refused when
+    /// the stored pin changed since the certificate was observed.
+    ///
+    /// # Errors
+    ///
+    /// [`PinError::Stale`], [`PinError::InvalidEntry`] or [`PinError::Full`].
+    pub fn confirm(&self, pending: &PendingCert) -> Result<(), PinError> {
+        if !is_valid_cert_fingerprint(&pending.fingerprint) {
+            return Err(PinError::InvalidEntry);
+        }
+        self.update(|pins| {
+            let key = pending.key.as_str();
+            if pins.certs.get(key).map(String::as_str) != pending.previous.as_deref() {
+                return Err(PinError::Stale);
+            }
+            if !pins.certs.contains_key(key) && pins.certs.len() >= MAX_PIN_ENTRIES {
+                return Err(PinError::Full);
+            }
+            pins.certs
+                .insert(key.to_owned(), pending.fingerprint.clone());
+            // A user-confirmed change is not a public-CA renewal record.
+            pins.web_pki.remove(key);
+            Ok(())
+        })
+    }
+
+    /// Forgets the pin and renewal record for `key`. Connections built
+    /// earlier keep no session tickets (TLS-11), so the next handshake asks
+    /// again.
+    pub fn forget(&self, key: &ServerKey) {
+        let _ = self.update(|pins| {
+            let a = pins.certs.remove(key.as_str()).is_some();
+            let b = pins.web_pki.remove(key.as_str()).is_some();
+            if a || b { Ok(()) } else { Err(PinError::Stale) }
+        });
+    }
+
+    fn read(&self) -> std::sync::RwLockReadGuard<'_, PinSnapshot> {
+        self.pins.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Applies `change`; on success notifies the sink under the lock.
+    fn update(
+        &self,
+        change: impl FnOnce(&mut PinSnapshot) -> Result<(), PinError>,
+    ) -> Result<(), PinError> {
+        let mut pins = self.pins.write().unwrap_or_else(PoisonError::into_inner);
+        change(&mut pins)?;
+        if let Some(sink) = &self.sink {
+            sink.pins_changed(&pins);
+        }
+        Ok(())
+    }
+
+    /// The verifier's decision step; writes only on renewal (TLS-4).
+    fn evaluate(&self, key: &ServerKey, observed: &Observed) -> Result<(), PendingCert> {
+        let (stored, recorded) = {
+            let pins = self.read();
+            (
+                pins.certs.get(key.as_str()).cloned(),
+                pins.web_pki.get(key.as_str()).cloned(),
+            )
+        };
+        let outcome = decide(stored, recorded.as_deref(), observed);
+        let record = web_pki_record(&outcome, observed, recorded.as_deref());
+        match outcome {
+            TofuOutcome::Trusted | TofuOutcome::Renewed { .. } => {
+                let renewed = matches!(outcome, TofuOutcome::Renewed { .. });
+                if renewed || record.is_some() {
+                    let _ = self.update(|pins| {
+                        if renewed {
+                            pins.certs
+                                .insert(key.as_str().to_owned(), observed.fingerprint.clone());
+                        }
+                        if let Some(fp) = record {
+                            pins.web_pki.insert(key.as_str().to_owned(), fp);
+                        }
+                        Ok(())
+                    });
+                }
+                Ok(())
+            }
+            TofuOutcome::FirstUse => Err(PendingCert {
+                key: key.clone(),
+                fingerprint: observed.fingerprint.clone(),
+                previous: None,
+            }),
+            TofuOutcome::Mismatch { stored } => Err(PendingCert {
+                key: key.clone(),
+                fingerprint: observed.fingerprint.clone(),
+                previous: Some(stored),
+            }),
+        }
+    }
+}
+
+/// A first-use prompt for `key`, for tests in other modules.
+#[cfg(test)]
+pub(crate) fn test_pending(key: &ServerKey) -> PendingCert {
+    PendingCert {
+        key: key.clone(),
+        fingerprint: fingerprint_hex(b"test"),
+        previous: None,
+    }
+}
+
+fn web_pki_verifier() -> Option<Arc<WebPkiServerVerifier>> {
+    static VERIFIER: OnceLock<Option<Arc<WebPkiServerVerifier>>> = OnceLock::new();
+    VERIFIER
+        .get_or_init(|| {
+            let mut roots = rustls::RootCertStore::empty();
+            roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+            WebPkiServerVerifier::builder_with_provider(Arc::new(roots), crypto_provider())
+                .build()
+                .ok()
+        })
+        .clone()
+}
+
+/// Accepts exactly the pinned certificate for one server (or a public-CA
+/// renewal of a publicly valid pin); everything else fails the handshake
+/// with [`PinRejected`].
+#[derive(Debug)]
+pub(crate) struct PinVerifier {
+    key: ServerKey,
+    store: Arc<PinStore>,
+    web_pki: Option<Arc<WebPkiServerVerifier>>,
+}
+
+impl ServerCertVerifier for PinVerifier {
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        server_name: &ServerName<'_>,
+        ocsp_response: &[u8],
+        now: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        // Public validity counts for DNS names only, never IP hosts (TLS-4).
+        let web_pki_valid = matches!(server_name, ServerName::DnsName(_))
+            && self.web_pki.as_ref().is_some_and(|v| {
+                v.verify_server_cert(end_entity, intermediates, server_name, ocsp_response, now)
+                    .is_ok()
+            });
+        let observed = Observed {
+            fingerprint: fingerprint_hex(end_entity.as_ref()),
+            web_pki_valid,
+        };
+        match self.store.evaluate(&self.key, &observed) {
+            Ok(()) => Ok(ServerCertVerified::assertion()),
+            Err(pending) => Err(rustls::Error::InvalidCertificate(CertificateError::Other(
+                OtherError(Arc::new(PinRejected(pending))),
+            ))),
+        }
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(
+            message,
+            cert,
+            dss,
+            &crypto_provider().signature_verification_algorithms,
+        )
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(
+            message,
+            cert,
+            dss,
+            &crypto_provider().signature_verification_algorithms,
+        )
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        crypto_provider()
+            .signature_verification_algorithms
+            .supported_schemes()
+    }
+}
+
+/// A client config that trusts exactly the pin for `key`, with session
+/// resumption disabled (TLS-11) and the given ALPN list.
+pub(crate) fn pinned_config(
+    key: &ServerKey,
+    store: &Arc<PinStore>,
+    alpn: &[&[u8]],
+) -> Result<ClientConfig, TransportError> {
+    let verifier = PinVerifier {
+        key: key.clone(),
+        store: Arc::clone(store),
+        web_pki: web_pki_verifier(),
+    };
+    let mut config = ClientConfig::builder_with_provider(crypto_provider())
+        .with_safe_default_protocol_versions()
+        .map_err(|_| TransportError::Tls)?
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(verifier))
+        .with_no_client_auth();
+    config.resumption = Resumption::disabled();
+    config.enable_early_data = false;
+    config.alpn_protocols = alpn.iter().map(|p| p.to_vec()).collect();
+    Ok(config)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use super::*;
+    use crate::addr::{AddrPolicy, ServerAddr};
+
+    fn key(s: &str) -> ServerKey {
+        ServerAddr::parse(s, AddrPolicy::default())
+            .unwrap()
+            .key()
+            .clone()
+    }
+
+    fn observed(der: &[u8], web_pki_valid: bool) -> Observed {
+        Observed {
+            fingerprint: fingerprint_hex(der),
+            web_pki_valid,
+        }
+    }
+
+    #[derive(Default)]
+    struct Recorder(Mutex<Vec<PinSnapshot>>);
+    impl PinSink for Recorder {
+        fn pins_changed(&self, snapshot: &PinSnapshot) {
+            self.0.lock().unwrap().push(snapshot.clone());
+        }
+    }
+
+    #[test]
+    fn fingerprint_is_lowercase_colon_hex_sha256() {
+        let fp = fingerprint_hex(b"abc");
+        assert!(is_valid_cert_fingerprint(&fp));
+        assert!(fp.starts_with("ba:78:16:bf"));
+        assert_eq!(fp, fp.to_ascii_lowercase());
+    }
+
+    #[test]
+    fn first_use_writes_nothing_until_confirmed() {
+        let sink = Arc::new(Recorder::default());
+        let store = PinStore::new(Some(sink.clone()));
+        let k = key("chat.example.org");
+        let pending = store.evaluate(&k, &observed(b"a", false)).unwrap_err();
+        assert!(!pending.is_change());
+        assert!(store.pin(&k).is_none());
+        assert!(sink.0.lock().unwrap().is_empty());
+
+        store.confirm(&pending).unwrap();
+        assert_eq!(store.pin(&k).as_deref(), Some(pending.fingerprint()));
+        assert_eq!(sink.0.lock().unwrap().len(), 1);
+        assert!(store.evaluate(&k, &observed(b"a", false)).is_ok());
+    }
+
+    #[test]
+    fn mismatch_reports_the_old_pin_and_stale_confirm_is_refused() {
+        let store = PinStore::new(None);
+        let k = key("chat.example.org");
+        let first = store.evaluate(&k, &observed(b"a", false)).unwrap_err();
+        let late_first = first.clone();
+        store.confirm(&first).unwrap();
+
+        let change = store.evaluate(&k, &observed(b"b", false)).unwrap_err();
+        assert_eq!(change.previous(), Some(fingerprint_hex(b"a").as_str()));
+        assert!(change.is_change());
+        assert_eq!(store.pin(&k), Some(fingerprint_hex(b"a")));
+
+        // A prompt observed before the pin existed is now stale.
+        assert_eq!(store.confirm(&late_first), Err(PinError::Stale));
+        store.confirm(&change).unwrap();
+        assert_eq!(store.pin(&k), Some(fingerprint_hex(b"b")));
+    }
+
+    #[test]
+    fn public_ca_renewal_repins_without_asking() {
+        let sink = Arc::new(Recorder::default());
+        let store = PinStore::new(Some(sink.clone()));
+        let k = key("chat.example.org");
+        let p = store.evaluate(&k, &observed(b"old", true)).unwrap_err();
+        store.confirm(&p).unwrap();
+        // Seen publicly valid while pinned: the record is written.
+        store.evaluate(&k, &observed(b"old", true)).unwrap();
+        assert_eq!(
+            store.snapshot().web_pki.get(k.as_str()),
+            Some(&fingerprint_hex(b"old"))
+        );
+        // A new publicly valid leaf is a renewal.
+        store.evaluate(&k, &observed(b"new", true)).unwrap();
+        assert_eq!(store.pin(&k), Some(fingerprint_hex(b"new")));
+        // A new leaf that is not publicly valid is a mismatch.
+        assert!(store.evaluate(&k, &observed(b"other", false)).is_err());
+        assert!(sink.0.lock().unwrap().len() >= 3);
+    }
+
+    #[test]
+    fn invalid_snapshot_is_an_error_not_an_empty_store() {
+        let mut bad = PinSnapshot::default();
+        bad.certs.insert("chat.example.org".into(), "zz".into());
+        assert_eq!(
+            PinStore::from_snapshot(bad, None).unwrap_err(),
+            PinError::InvalidEntry
+        );
+        let mut good = PinSnapshot::default();
+        good.certs
+            .insert("chat.example.org".into(), fingerprint_hex(b"x"));
+        let store = PinStore::from_snapshot(good, None).unwrap();
+        assert!(store.pin(&key("chat.example.org")).is_some());
+        store.forget(&key("chat.example.org"));
+        assert!(store.pin(&key("chat.example.org")).is_none());
+    }
+
+    #[test]
+    fn pinned_config_disables_resumption() {
+        let store = Arc::new(PinStore::new(None));
+        let config = pinned_config(&key("chat.example.org"), &store, &[b"h2"]).unwrap();
+        assert!(!config.enable_early_data);
+        assert_eq!(config.alpn_protocols, vec![b"h2".to_vec()]);
+        assert!(format!("{:?}", config.resumption).contains("Disabled"));
+    }
+}
