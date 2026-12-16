@@ -11,6 +11,7 @@
 
 pub mod chrome;
 pub mod components;
+pub mod destinations;
 pub mod kit;
 pub mod overlay;
 #[cfg(feature = "test-support")]
@@ -18,6 +19,7 @@ pub mod testing;
 pub mod text;
 pub mod theme;
 
+pub use destinations::DestinationRegistry;
 pub use kit::{Button, ButtonKind, FieldEvent, TextField};
 pub use overlay::OverlayHost;
 pub use text::{Key, Text, UserText};
@@ -34,4 +36,3 @@ pub fn init(cx: &mut gpui::App) {
 use owncord_bridge as _;
 use owncord_client as _;
 use owncord_text as _;
-use owncord_viewmodel as _;

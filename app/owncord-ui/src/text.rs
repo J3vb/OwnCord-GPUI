@@ -106,6 +106,26 @@ pub enum Key {
     Offline,
     /// "Online".
     Online,
+    /// The server address is empty.
+    HostRequired,
+    /// The server address does not parse.
+    HostInvalid,
+    /// The username is empty.
+    UsernameRequired,
+    /// The password is empty.
+    PasswordRequired,
+    /// The TOTP code has the wrong shape.
+    TotpInvalidCode,
+    /// The member list heading.
+    MembersHeading,
+    /// "Mute".
+    Mute,
+    /// "Deafen".
+    Deafen,
+    /// "Settings".
+    Settings,
+    /// "Close".
+    Close,
 }
 
 fn english(key: Key) -> &'static str {
@@ -164,6 +184,18 @@ fn english(key: Key) -> &'static str {
         Key::Reconnecting => "Reconnecting…",
         Key::Offline => "Offline",
         Key::Online => "Online",
+        Key::HostRequired => "Server address is required.",
+        Key::HostInvalid => {
+            "That is not a server address. Use a name or IP address with an optional port, like chat.example.com:8443."
+        }
+        Key::UsernameRequired => "Username is required.",
+        Key::PasswordRequired => "Password is required.",
+        Key::TotpInvalidCode => "Enter a 6-digit code or an 11-character recovery code.",
+        Key::MembersHeading => "MEMBERS",
+        Key::Mute => "Mute",
+        Key::Deafen => "Deafen",
+        Key::Settings => "Settings",
+        Key::Close => "Close",
     }
 }
 

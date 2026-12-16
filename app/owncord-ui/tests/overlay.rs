@@ -1,6 +1,13 @@
 //! OverlayHost interaction: Escape and a scrim click dismiss a dismissable
 //! overlay and call its handler; a non-dismissable one stays.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "G-071: integration-test helpers are not #[test] fns"
+)]
+
 use std::cell::Cell;
 use std::rc::Rc;
 

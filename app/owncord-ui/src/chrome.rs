@@ -1,96 +1,70 @@
-//! Window chrome for the custom top bar (option D, D-27): a drag region and
-//! the minimise, maximise and close buttons. The decoration details per
-//! platform (snap layouts, resize edges, a fallback to OS decorations) are
-//! design item 10.9-2.
+//! Window chrome for the custom top bar (option D, D-27), over gpui-kit's
+//! `TitleBar` and `WindowBorder`: dragging, double-click maximise, the
+//! platform's window-button layout (Linux reads the desktop's), the Linux
+//! window menu, resize edges and the client-side shadow. Remaining details
+//! per platform are design item 10.9-2.
 
 use gpui::{
-    App, ClickEvent, ElementId, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, RenderOnce, StatefulInteractiveElement as _, Styled as _, Window,
-    WindowControlArea, div, px,
+    AnyElement, IntoElement, ParentElement, RenderOnce, StyleRefinement, Styled, Window,
+    WindowDecorations, WindowOptions,
 };
+use gpui_kit::component::{TitleBar, WindowBorder};
 
-use crate::kit::{IconName, icon};
-use crate::theme::Theme;
-
-/// Makes `el` a window drag area: dragging moves the window, a double
-/// click maximises or restores it.
-pub fn drag_area(id: impl Into<ElementId>) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .window_control_area(WindowControlArea::Drag)
-        .on_mouse_down(MouseButton::Left, |ev, window, _| {
-            if ev.click_count == 1 {
-                window.start_window_move();
-            }
-        })
-        .on_click(|ev: &ClickEvent, window, _| {
-            if ev.click_count() == 2 {
-                window.zoom_window();
-            }
-        })
-}
-
-/// The minimise, maximise and close buttons.
-#[derive(IntoElement, Default)]
-pub struct WindowControls;
-
-fn control(
-    id: &'static str,
-    name: IconName,
-    area: WindowControlArea,
-    danger: bool,
-    act: fn(&mut Window, &mut App),
-    cx: &App,
-) -> impl IntoElement {
-    let c = Theme::of(cx).colors;
-    let hover = if danger {
-        c.danger_fill
-    } else {
-        c.modifier_hover
-    };
-    div()
-        .id(id)
-        .w(px(46.))
-        .h_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_color(c.interactive_normal)
-        .window_control_area(area)
-        .hover(move |s| s.bg(hover))
-        .on_click(move |_, window, cx| act(window, cx))
-        .child(icon(name).size(px(16.)))
-}
-
-impl RenderOnce for WindowControls {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        div()
-            .id("window-controls")
-            .flex()
-            .h_full()
-            .child(control(
-                "window-minimize",
-                IconName::WindowMinimize,
-                WindowControlArea::Min,
-                false,
-                |w, _| w.minimize_window(),
-                cx,
-            ))
-            .child(control(
-                "window-maximize",
-                IconName::WindowMaximize,
-                WindowControlArea::Max,
-                false,
-                |w, _| w.zoom_window(),
-                cx,
-            ))
-            .child(control(
-                "window-close",
-                IconName::WindowClose,
-                WindowControlArea::Close,
-                true,
-                |w, _| w.remove_window(),
-                cx,
-            ))
+/// Window options for a window that draws the top bar itself.
+pub fn window_options() -> WindowOptions {
+    WindowOptions {
+        window_decorations: Some(WindowDecorations::Client),
+        ..TitleBar::window_options()
     }
+}
+
+/// Asks the platform for client-side decorations (some Wayland compositors
+/// refuse; then the system frame stays and the bar still works).
+pub fn request_client_decorations(window: &mut Window) {
+    window.request_decorations(WindowDecorations::Client);
+}
+
+/// The top bar: children fill the drag area; the window buttons follow.
+#[derive(IntoElement)]
+pub struct TopBar {
+    inner: TitleBar,
+}
+
+impl Default for TopBar {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TopBar {
+    /// An empty top bar with window buttons.
+    pub fn new() -> Self {
+        Self {
+            inner: TitleBar::new(),
+        }
+    }
+}
+
+impl Styled for TopBar {
+    fn style(&mut self) -> &mut StyleRefinement {
+        self.inner.style()
+    }
+}
+
+impl ParentElement for TopBar {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.inner.extend(elements);
+    }
+}
+
+impl RenderOnce for TopBar {
+    fn render(self, _window: &mut Window, _cx: &mut gpui::App) -> impl IntoElement {
+        self.inner
+    }
+}
+
+/// The window frame: resize edges and, on Linux, the shadow around a
+/// client-decorated window.
+pub fn window_frame() -> WindowBorder {
+    WindowBorder::new()
 }

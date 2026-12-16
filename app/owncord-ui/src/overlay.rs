@@ -106,7 +106,8 @@ impl OverlayHost {
         }) = self.stack.pop()
         {
             cx.notify();
-            f(window, cx);
+            // After this update, so the handler may update the host again.
+            window.defer(cx, f);
         }
     }
 }
