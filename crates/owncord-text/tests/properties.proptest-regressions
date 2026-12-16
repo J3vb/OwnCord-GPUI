@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 814b7a5a3e13482a5a8750102a7044571310bf11b662b25467ceaf1916b5d8a0 # shrinks to input = "\u{200b}\u{301}\u{200b}", limits = PlainTextLimits { max_chars: 2, single_line: false, max_combining_run: 0 }
+cc f1c37af3f0a1d6fdcea3905816f5ae77b4f35ebdf2bfd8173dc2ddfaf37bb955 # shrinks to input = "\u{200b}\u{301}\u{200b}", limits = PlainTextLimits { max_chars: 2, single_line: false, max_combining_run: 0 }

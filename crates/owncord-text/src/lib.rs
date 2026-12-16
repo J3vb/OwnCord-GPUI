@@ -8,8 +8,22 @@
 //! Never: No rendering, no network, no backtracking regexes on user text.
 //!
 //! Layer rules: `docs/architecture.md` section 2.3 and 2.4.
+//!
+//! Step 1 ships the plain-text sanitiser ([`sanitize_plain`]) and the frozen
+//! [`RichText`] AST; the markup parser is lane E.
 
-// Layer edges from docs/architecture.md section 2.4, declared ahead of use
-// so the layering compiles from day one; step 1 replaces these with real
-// imports. `cargo xtask check-deps` keeps the edges inside the table.
-use owncord_proto as _;
+#![cfg_attr(
+    not(test),
+    deny(clippy::indexing_slicing, clippy::arithmetic_side_effects)
+)]
+
+mod rich;
+mod sanitize;
+
+pub use rich::{
+    Block, BlockKind, HeadingLevel, LinkForm, MAX_BLOCKS, MAX_LIST_LEVEL, MAX_RUNS, RichText,
+    RichTextError, Run, RunKind, Style, TextRange, TimestampStyle,
+};
+pub use sanitize::{
+    ELLIPSIS, FSI, PDI, PlainTextLimits, is_bidi_control, is_zero_width, isolate, sanitize_plain,
+};

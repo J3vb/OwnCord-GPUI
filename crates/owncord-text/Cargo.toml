@@ -1,6 +1,6 @@
 [package]
 name = "owncord-text"
-description = "OwnCord-GPUI L0: see the crate documentation."
+description = "OwnCord-GPUI L0: plain-text sanitising and the RichText message AST."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -8,6 +8,12 @@ repository.workspace = true
 
 [dependencies]
 owncord-proto.workspace = true
+unicode-normalization.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+unicode-normalization.workspace = true
 
 [lints]
 workspace = true
