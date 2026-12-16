@@ -20,4 +20,4 @@ pub mod shutdown;
 pub use mailbox::{Mailbox, MailboxSender};
 pub use pump::{EventPump, PumpBudget, PumpSource, TurnOutcome, Wake};
 pub use runtime::{Cancelled, RuntimeSlot, Tokio, TokioTask, spawn_tokio};
-pub use shutdown::{ShutdownPlan, ShutdownReport, Watchdog, run_shutdown};
+pub use shutdown::{CLIENT_BACKSTOP, ShutdownPlan, ShutdownReport, Watchdog, run_shutdown};
