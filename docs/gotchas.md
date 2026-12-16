@@ -694,6 +694,13 @@ Neutral, factual wording only: this repository is public.
 
 ## Real-server scenarios
 
+### G-130 CI cannot build the app crates without the GPUI Linux packages
+- Symptom: `Clippy and tests (ubuntu-24.04)` fails with `failed to run custom build command for yeslogic-fontconfig-sys`, panicking in its build script.
+- Cause: the CI job installed no system packages because no workspace crate linked GPUI until the app crates arrived; GPUI's font code needs the fontconfig development files through pkg-config.
+- Fix: the job installs the same GPUI packages as the link probe (`libfontconfig-dev`, `libfreetype-dev`, xkbcommon, wayland, vulkan and xcb headers) on Linux.
+- Date: 2026-12-16; Status: resolved (2026-12-16).
+- Refs: `.github/workflows/ci.yml`, `.github/workflows/link-probe.yml`.
+
 ### G-140 A voice join on the real server needs a reachable LiveKit
 - Symptom: in the real-server scenarios `voice_join` was never answered with a `voice_token`; the server log reported that the LiveKit health check failed.
 - Cause: the server checks LiveKit before it serves a join. Its companion LiveKit (`voice.livekit_binary` or the auto-download) always listens on port 7880, so tests that run in parallel cannot each start one.

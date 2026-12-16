@@ -51,8 +51,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # No GPUI or libwebrtc system packages yet: no workspace crate links
-      # them in phase 0. Step 2 adds the Linux GPUI packages here.
+      # The app crates link GPUI, whose Linux font and window code builds
+      # against these system libraries (G-130). No libwebrtc packages: no
+      # workspace crate in this job links LiveKit.
+      - name: Linux packages (GPUI)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libvulkan-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev
       - name: Install the pinned toolchain
         shell: bash
         run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy
