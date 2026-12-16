@@ -11,7 +11,8 @@
 #                              [--no-install] [--strict]
 # Output: DIR/summary.tsv (one row per scenario), DIR/<cell>/probe.log (the
 # probe's stdout), DIR/<cell>/*.png (screenshots), versions and daemon logs.
-# Exit 0 when the harness ran, whatever the results; --strict exits 1 on a FAIL.
+# Exit 0 when the harness ran, whatever the results; --strict exits 1 on a FAIL;
+# 3 when the harness could not drive a cell (no IME connection at all).
 # Default probe: probes/ime/target/release/owncord-ime-probe (build it first with
 # `cargo build --release --locked`, or `cargo +1.100.1 ...` outside the repo).
 #
@@ -73,7 +74,12 @@ if [ "$AS_USER" = 0 ]; then
     exec runuser -u imeprobe -- env -i PATH="$PATH" HOME=/home/imeprobe USER=imeprobe LANG=C.UTF-8 IME_TRACE="${IME_TRACE:-}" STRICT="${STRICT:-0}" \
       bash ${IME_TRACE:+-x} "$OUT/bin/run-headless-linux.sh" --as-user --out "$OUT" --probe "$OUT/bin/owncord-ime-probe" --only "$ONLY"
   fi
-  exec env LANG=C.UTF-8 bash "$OUT/bin/run-headless-linux.sh" --as-user --out "$OUT" --probe "$OUT/bin/owncord-ime-probe" --only "$ONLY"
+  # A clean environment, as for root: a CI runner exports XDG_CONFIG_HOME, a
+  # session D-Bus and more, which would point the IMEs at the runner's own
+  # settings instead of ours (G-092).
+  exec env -i PATH="$PATH" USER="$(id -un)" LANG=C.UTF-8 IME_TRACE="${IME_TRACE:-}" STRICT="${STRICT:-0}" \
+    GITHUB_STEP_SUMMARY="${GITHUB_STEP_SUMMARY:-}" \
+    bash ${IME_TRACE:+-x} "$OUT/bin/run-headless-linux.sh" --as-user --out "$OUT" --probe "$OUT/bin/owncord-ime-probe" --only "$ONLY"
 fi
 
 # ---------------------------------------------------------- scenarios (user)
@@ -82,7 +88,12 @@ export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json
 # A fresh HOME per run: IMEs learn from every selection (candidate order would
 # drift between runs), and the caller's own IME settings stay untouched.
 HOME="$(mktemp -d /tmp/ime-home.XXXXXX)"; export HOME
-mkdir -p "$HOME/.config"   # Mozc exits when it cannot create ~/.config/mozc
+# IBus, Fcitx5 and Mozc read their settings from $XDG_CONFIG_HOME when it is
+# set; pin every XDG base directory inside the fresh HOME (G-092).
+export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share" \
+  XDG_CACHE_HOME="$HOME/.cache" XDG_STATE_HOME="$HOME/.local/state"
+unset DBUS_SESSION_BUS_ADDRESS GTK_IM_MODULE QT_IM_MODULE XMODIFIERS WAYLAND_DISPLAY DISPLAY
+mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME"   # Mozc exits when it cannot create ~/.config/mozc
 XDG_RUNTIME_DIR="$(mktemp -d /tmp/ime-xdg.XXXXXX)"; export XDG_RUNTIME_DIR
 chmod 700 "$XDG_RUNTIME_DIR"
 SUMMARY="$OUT/summary.tsv"
@@ -95,7 +106,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-CELL="" ; CELL_DIR="" ; LOG="" ; MARK=0 ; BACKEND=x11 ; WL_FOCUS=single
+CELL="" ; CELL_DIR="" ; LOG="" ; MARK=0 ; BACKEND=x11 ; WL_FOCUS=single ; HARNESS_ERROR=0
 KEY_DELAY=0.15
 
 key() { # real key events, one at a time
@@ -386,7 +397,8 @@ fcitx_select() {
     sleep 0.5
     [ "$(fcitx5-remote 2>/dev/null)" = 2 ] && [ "$(fcitx5-remote -n 2>/dev/null)" = "$im" ] && return 0
   done
-  echo "could not activate Fcitx5 input method $im" >&2; return 1
+  echo "could not activate Fcitx5 input method $im (fcitx5-remote: state $(fcitx5-remote 2>&1), current $(fcitx5-remote -n 2>&1))" >&2
+  return 1
 }
 
 write_fcitx_config() {
@@ -435,15 +447,26 @@ run_x11_fcitx5() {
   for attempt in 1 2 3 4 5; do
     start_probe
     focus_input single
-    if fcitx_select pinyin 2>/dev/null; then break; fi
-    echo "  probe start $attempt: no XIM connection to Fcitx5, restarting"
+    local err
+    if err="$(fcitx_select pinyin 2>&1)"; then attempt="ok$attempt"; break; fi
+    echo "  probe start $attempt: $err; restarting"
     cp "$LOG" "$CELL_DIR/probe-start-$attempt-no-xim.log"
     stop_probe
   done
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$CELL" 0-xim-connect - "$( [ "$attempt" = 1 ] && echo PASS || echo FAIL )" \
-    "first start connects" "" "probe starts needed: $attempt" >> "$SUMMARY"
-  run_all_scenarios
-  stop_probe
+  local starts="${attempt#ok}"
+  if [ "$attempt" = "$starts" ]; then
+    # Never connected: a result row, and no scenarios against a closed window.
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$CELL" 0-xim-connect - FAIL "first start connects" "" \
+      "no XIM connection in $starts starts; scenarios skipped" >> "$SUMMARY"
+    # Five misses in a row has so far always been the harness, not the probe
+    # (G-092): report it as a harness error.
+    HARNESS_ERROR=1
+  else
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$CELL" 0-xim-connect - "$( [ "$starts" = 1 ] && echo PASS || echo FAIL )" \
+      "first start connects" "" "probe starts needed: $starts" >> "$SUMMARY"
+    run_all_scenarios
+    stop_probe
+  fi
   kill "$fpid" 2>/dev/null || true
   sleep 1
 }
@@ -511,6 +534,7 @@ if [ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ -w "${GITHUB_STEP_SUMMARY}" ]; then
     head -1 "$SUMMARY" | sed 's/[^\t]*/---/g; s/\t/ | /g; s/^/| /; s/$/ |/'
     tail -n +2 "$SUMMARY" | sed 's/|/\\|/g; s/\t/ | /g; s/^/| /; s/$/ |/'; } >> "$GITHUB_STEP_SUMMARY"
 fi
+if [ "$HARNESS_ERROR" = 1 ]; then echo "harness error: see the 0-xim-connect row" >&2; exit 3; fi
 # Scenario FAILs are results, not harness errors; --strict turns them into a
 # non-zero exit.
 if [ "${STRICT:-0}" = 1 ] && grep -q $'\tFAIL\t' "$SUMMARY"; then exit 1; fi

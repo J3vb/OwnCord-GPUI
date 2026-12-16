@@ -604,3 +604,16 @@ Neutral, factual wording only: this repository is public.
 - Fix: the headless script restarts the probe (up to five times) and records the number of starts as scenario `0-xim-connect`. Re-check on a real desktop; if it shows there, the app needs an XIM reconnect path.
 - Date: 2026-12-16; Status: open.
 - Refs: gpui_platform_linux 0.3.0 `linux/x11/client.rs`, zed-xim 0.3.0.
+
+### G-092 A CI runner's XDG_CONFIG_HOME hides the headless script's IME settings
+- Symptom: first GitHub run of job `ime-headless`: under IBus, Mozc typed plain ASCII in every Japanese scenario while pinyin worked; under Fcitx5, five probe starts in a row never activated Pinyin, which the script reported as a missing XIM connection.
+- Cause: the ubuntu-24.04 runner image sets `XDG_CONFIG_HOME` to the runner user's own `~/.config` (inferred: the job log does not print the environment; the reproduction below matches the run exactly). The script replaced `HOME` with a fresh folder but kept that variable, so Mozc read the runner's `ibus_config.textproto` (`active_on_launch: False`, G-082) and Fcitx5 read the runner's default profile (no Pinyin entry) instead of the files the script wrote. Reproduced in the agent container by running the script as a non-root user with `XDG_CONFIG_HOME` set and a session D-Bus.
+- Fix: the scenario phase now always starts from `env -i` (root and non-root alike) and pins `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME` and `XDG_STATE_HOME` inside the fresh `HOME`; the Fcitx5 selection error now prints `fcitx5-remote`'s state and current method.
+- Date: 2026-12-16; Status: resolved (2026-12-16).
+- Refs: probes/ime/scripts/run-headless-linux.sh, run 49885951624.
+
+### G-093 The headless script aborted on a closed probe window
+- Symptom: `X Error of failed request: BadWindow ... X_GetWindowAttributes` and exit 1 after the fifth failed probe start.
+- Cause: the scenarios ran on after the retry loop gave up, and `xdotool` addressed the window of the probe that had just been stopped; `set -e` ended the script.
+- Fix: when no start connects, the script writes a FAIL row `0-xim-connect`, skips that cell's scenarios, finishes the other cells and exits 3 (harness error). Scenario FAILs still exit 0.
+- Date: 2026-12-16; Status: resolved (2026-12-16).
