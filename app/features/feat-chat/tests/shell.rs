@@ -41,6 +41,19 @@ fn open(
     cx: &mut TestAppContext,
     window: Size<Pixels>,
 ) -> (Entity<ServerShell>, Rc<Sent>, VisualTestContext) {
+    let (shell, sent, vcx, _) = open_with_models(cx, window);
+    (shell, sent, vcx)
+}
+
+fn open_with_models(
+    cx: &mut TestAppContext,
+    window: Size<Pixels>,
+) -> (
+    Entity<ServerShell>,
+    Rc<Sent>,
+    VisualTestContext,
+    Entity<ViewModels>,
+) {
     owncord_ui::testing::init(cx);
     cx.update(feat_chat::actions::bind_keys);
     let models = cx.update(|cx| {
@@ -50,11 +63,12 @@ fn open(
     });
     let sent = Rc::new(Sent::default());
     let chat = Chat(Rc::clone(&sent));
+    let m = models.clone();
     let (shell, _, vcx) = owncord_ui::testing::open_window(cx, window, move |w, cx| {
-        cx.new(|cx| ServerShell::new(models, Rc::new(chat), w, cx))
+        cx.new(|cx| ServerShell::new(m, Rc::new(chat), w, cx))
     });
     vcx.run_until_parked();
-    (shell, sent, vcx)
+    (shell, sent, vcx, models)
 }
 
 fn open_channel(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> Option<ChannelId> {
@@ -175,4 +189,64 @@ fn a_session_whose_channels_arrive_later_opens_its_first_channel(cx: &mut TestAp
         vcx.read_entity(&shell, |s, _| s.open_channel()),
         Some(ch(fixtures::GENERAL))
     );
+}
+
+/// A message appended below the last row leaves no gap: the row that was
+/// last keeps the height the list measured for it, and the space under the
+/// newest row stays the list's bottom padding.
+#[gpui::test]
+fn an_appended_message_leaves_no_gap_above_it(cx: &mut TestAppContext) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev, WindowKey};
+
+    let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let composer = bounds(&mut vcx, "composer");
+    let last = bounds(&mut vcx, "message-row-11");
+    assert_eq!(last.bottom() + px(16.), composer.origin.y);
+
+    let rows = fixtures::messages(fixtures::GENERAL, 13);
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(2),
+                    vec![DeltaKind::MessagesAppended {
+                        window: WindowKey(ch(fixtures::GENERAL)),
+                        rows: vec![rows[12].clone()],
+                    }],
+                ),
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
+    let before = bounds(&mut vcx, "message-row-11");
+    let newest = bounds(&mut vcx, "message-row-12");
+    assert_eq!(before.bottom(), newest.origin.y, "no gap between the rows");
+    assert_eq!(before.size.height, last.size.height);
+    assert_eq!(newest.bottom() + px(16.), composer.origin.y);
+}
+
+/// The open channel is removed: the shell opens the first text channel.
+#[gpui::test]
+fn a_removed_open_channel_opens_the_first_one(cx: &mut TestAppContext) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev};
+
+    let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    vcx.simulate_keystrokes("alt-down");
+    assert_eq!(open_channel(&shell, &mut vcx), Some(ch(2)));
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(2),
+                    vec![DeltaKind::ChannelRemoved { channel: ch(2) }],
+                ),
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
+    assert_eq!(open_channel(&shell, &mut vcx), Some(ch(fixtures::GENERAL)));
 }

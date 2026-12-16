@@ -8,12 +8,14 @@ use std::rc::Rc;
 
 use gpui::{
     Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, ListAlignment, ListState,
-    ParentElement as _, Render, Styled as _, Subscription, Window, div,
+    ParentElement as _, Render, Styled as _, Subscription, Task, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{ChannelId, SessionId, WindowKey};
 use owncord_ui::{FieldEvent, Key, Text, TextField, Theme};
-use owncord_viewmodel::{Date, ListChange, MessageWindow, ViewModels, today};
+use owncord_viewmodel::{
+    Date, ListChange, MessageWindow, TimeZone, ViewModels, today, until_tomorrow,
+};
 
 use crate::ChatActions;
 use crate::actions::{NextChannel, PreviousChannel, SHELL_CONTEXT, ToggleMembers};
@@ -35,6 +37,7 @@ pub struct ServerShell {
     pub(crate) today: Date,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
+    _new_day: Task<()>,
 }
 
 impl ServerShell {
@@ -58,7 +61,8 @@ impl ServerShell {
             m.members.clone(),
             m.navigator.clone(),
         );
-        let today = today(m.tz());
+        let tz = m.tz().clone();
+        let today = today(&tz);
         let mut subs = vec![
             composer.subscribe(window, cx, |this, ev, window, cx| {
                 if ev == FieldEvent::Submit {
@@ -94,9 +98,31 @@ impl ServerShell {
             today,
             focus: cx.focus_handle(),
             _subscriptions: subs,
+            _new_day: Self::refresh_each_day(tz, cx),
         };
         shell.sync(window, cx);
         shell
+    }
+
+    /// Moves `today` on at each local midnight, so "Today" and "Yesterday"
+    /// labels stay right while the window stays open. One wake a day.
+    fn refresh_each_day(tz: TimeZone, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            loop {
+                let wait = until_tomorrow(&tz);
+                cx.background_executor().timer(wait).await;
+                let moved = this.update(cx, |s, cx| {
+                    let now = today(&tz);
+                    if s.today != now {
+                        s.today = now;
+                        cx.notify();
+                    }
+                });
+                if moved.is_err() {
+                    return;
+                }
+            }
+        })
     }
 
     /// The open channel (tests).

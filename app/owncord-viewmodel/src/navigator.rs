@@ -161,6 +161,29 @@ impl Navigator {
         true
     }
 
+    /// `channel` of `session` is gone (deleted, or no longer visible): the
+    /// main pane leaves it for the server view, and a DM tab of it closes.
+    /// Returns whether anything changed.
+    pub fn channel_removed(&mut self, session: SessionId, channel: ChannelId) -> bool {
+        if self.session() != Some(session) {
+            return false;
+        }
+        let mut changed = false;
+        if self.main_channel() == Some(channel) {
+            self.main = Route::Server { session };
+            self.main_at_bottom = true;
+            changed = true;
+        }
+        let tabs = self.dm_tabs.len();
+        self.dm_tabs.retain(|c| *c != channel);
+        changed |= self.dm_tabs.len() != tabs;
+        if self.open_dm == Some(channel) {
+            self.open_dm = None;
+            changed = true;
+        }
+        changed
+    }
+
     /// Back to the connect screen (sign-out, session ended).
     pub fn show_connect(&mut self) -> bool {
         if self.main == Route::Connect {

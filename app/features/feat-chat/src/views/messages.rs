@@ -40,9 +40,10 @@ fn row(shell: &ServerShell, ix: usize, cx: &gpui::App) -> AnyElement {
         (true, Some(local)) => time_text(time_label(local, shell.today)),
         _ => SharedString::default(),
     };
-    let last = ix + 1 == open.window.read(cx).len();
+    // No per-row spacing that depends on the row's place: the list caches
+    // each row's height, so the list itself carries the bottom padding.
     div()
-        .when(last, |d| d.pb(Theme::of(cx).space.s4))
+        .debug_selector(move || format!("message-row-{ix}"))
         .child(MessageRowView::new(
             UserText::new(r.row.author_name.to_string()),
             UserText::new(r.row.content.to_string()),
@@ -81,7 +82,8 @@ pub fn main_pane(
         cx.processor(|this, ix, _window, cx| row(this, ix, cx)),
     )
     .flex_1()
-    .min_h_0();
+    .min_h_0()
+    .pb(t.space.s4);
     div()
         .debug_selector(|| "main-pane".into())
         .flex_1()

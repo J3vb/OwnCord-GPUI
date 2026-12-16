@@ -132,10 +132,17 @@ impl ViewModels {
             match &delta.kind {
                 DeltaKind::ChannelTreeChanged { .. } | DeltaKind::ChannelRemoved { .. } => {
                     out.tree |= self.tree.update(cx, |t, _| t.apply(delta));
-                    if let DeltaKind::ChannelRemoved { channel } = &delta.kind
-                        && let Some(w) = self.windows.remove(&WindowKey(*channel))
-                    {
-                        drop(w);
+                    if let DeltaKind::ChannelRemoved { channel } = &delta.kind {
+                        if let Some(w) = self.windows.remove(&WindowKey(*channel)) {
+                            drop(w);
+                        }
+                        // Leave the channel before observers of the tree
+                        // look for it (the shell then opens the first one).
+                        self.navigator.update(cx, |n, cx| {
+                            if n.channel_removed(session, *channel) {
+                                cx.notify();
+                            }
+                        });
                     }
                 }
                 DeltaKind::SessionEnded => {

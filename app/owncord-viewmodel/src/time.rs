@@ -5,8 +5,10 @@
 //! Step 1 writes 24-hour times and ISO dates; the system region's formats
 //! arrive with `owncord-platform`'s region support (section 10.5).
 
+use std::time::Duration;
+
 use jiff::Timestamp;
-use jiff::civil::{Date, DateTime};
+use jiff::civil::{Date, DateTime, Time};
 use jiff::tz::TimeZone;
 
 /// A message time, split so the UI layer words it.
@@ -23,6 +25,27 @@ pub enum TimeLabel {
 /// Today's date in `tz`.
 pub fn today(tz: &TimeZone) -> Date {
     tz.to_datetime(Timestamp::now()).date()
+}
+
+/// How long until the next day starts in `tz`, so "Today" and "Yesterday"
+/// labels can be refreshed then.
+pub fn until_tomorrow(tz: &TimeZone) -> Duration {
+    until_next_day(tz, Timestamp::now())
+}
+
+/// How long from `now` until the next day starts in `tz`. At least one
+/// millisecond; a day whose start cannot be computed counts as 24 hours.
+pub fn until_next_day(tz: &TimeZone, now: Timestamp) -> Duration {
+    const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+    let next = tz
+        .to_datetime(now)
+        .date()
+        .tomorrow()
+        .ok()
+        .and_then(|d| tz.to_timestamp(d.to_datetime(Time::midnight())).ok());
+    next.and_then(|n| Duration::try_from(now.duration_until(n)).ok())
+        .unwrap_or(DAY)
+        .max(Duration::from_millis(1))
 }
 
 /// The label of `local` seen on `today`.
@@ -47,6 +70,26 @@ pub fn time_label(local: DateTime, today: Date) -> TimeLabel {
 mod tests {
     use super::*;
     use jiff::civil::date;
+
+    #[test]
+    fn the_next_day_starts_at_local_midnight() {
+        let tz = TimeZone::fixed(jiff::tz::offset(2));
+        // 23:59:30 local (21:59:30 UTC): 30 s to go.
+        let now: Timestamp = "2026-12-16T21:59:30Z".parse().unwrap();
+        assert_eq!(until_next_day(&tz, now), Duration::from_secs(30));
+        // Exactly midnight: a whole day to the next one.
+        let now: Timestamp = "2026-12-16T22:00:00Z".parse().unwrap();
+        assert_eq!(until_next_day(&tz, now), Duration::from_secs(24 * 3600));
+        // After the wait the date has moved on.
+        let now: Timestamp = "2026-12-16T12:34:56Z".parse().unwrap();
+        let later = now
+            .checked_add(jiff::SignedDuration::try_from(until_next_day(&tz, now)).unwrap())
+            .unwrap();
+        assert_eq!(
+            tz.to_datetime(later).date(),
+            tz.to_datetime(now).date().tomorrow().unwrap()
+        );
+    }
 
     #[test]
     fn labels_follow_the_calendar_day() {

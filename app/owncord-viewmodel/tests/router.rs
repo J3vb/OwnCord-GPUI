@@ -152,3 +152,35 @@ fn the_pump_applies_pushed_groups(cx: &mut TestAppContext) {
         assert_eq!(models.read(cx).tree.read(cx).text_channels().len(), 2);
     });
 }
+
+/// Removing the open channel moves the main pane to the server view; a
+/// removed channel that is not open leaves the route alone.
+#[gpui::test]
+fn a_removed_open_channel_is_left(cx: &mut TestAppContext) {
+    let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
+    let removed = |c: i64| {
+        DeltaGroup::new(
+            sid(1),
+            Rev(2),
+            vec![DeltaKind::ChannelRemoved { channel: ch(c) }],
+        )
+    };
+    cx.update(|cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(tree(sid(1)), cx);
+            m.navigator.update(cx, |n, _| n.open_channel(sid(1), ch(2)));
+            m.apply_group(removed(1), cx);
+        });
+        let route = models.read(cx).navigator.read(cx).main();
+        assert_eq!(
+            route,
+            Route::Channel {
+                session: sid(1),
+                channel: ch(2)
+            }
+        );
+        models.update(cx, |m, cx| m.apply_group(removed(2), cx));
+        let route = models.read(cx).navigator.read(cx).main();
+        assert_eq!(route, Route::Server { session: sid(1) });
+    });
+}
