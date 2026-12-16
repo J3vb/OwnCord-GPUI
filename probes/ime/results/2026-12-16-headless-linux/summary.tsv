@@ -1,0 +1,54 @@
+cell	scenario	input	result	expected	committed	notes
+x11-ibus	1-nihao	single	PASS	你好	你好	popup: 284,269 324x64 (probe window at 232,60)
+x11-ibus	2-zhongwen-cand2	single	PASS	!=中文	中文名	candidate 1 is 中文
+x11-ibus	3-women-backspace	single	PASS	我们	我们	
+x11-ibus	4-zhongguo-left	single	PASS	中国	中国	
+x11-ibus	4-caret-in-preedit	single	FAIL	collapsed caret moves left		selection before Left 2..2, after 2..2
+x11-ibus	8-esc-cancel	single	FAIL		你好	unexpected commit; Esc must drop the composition, nothing sent
+x11-ibus	9-window-moved	single	PASS	你好	你好	popup offset from window before 38,209, after 152,249
+x11-ibus	9-popup-follows-window	single	FAIL	same offset		before 38,209, after 152,249
+x11-ibus	5a-nihongo	single	PASS	日本語	日本語	
+x11-ibus	5b-kyou-list	single	PASS	!=今日	2026/12/16	first conversion was 今日; popup: 232,269 233x218 (probe window at 232,60)
+x11-ibus	6a-watashi-backspace	single	PASS	私	私	
+x11-ibus	6b-nihongo-left	single	PASS	*	日本語	check the screenshot: no lost or doubled kana
+x11-ibus	1-nihao	multi	PASS	你好	你好	popup: 284,343 324x64 (probe window at 232,60)
+x11-ibus	2-zhongwen-cand2	multi	PASS	!=中文	中文名	candidate 1 is 中文
+x11-ibus	3-women-backspace	multi	PASS	我们	我们	
+x11-ibus	4-zhongguo-left	multi	PASS	中国	中国	
+x11-ibus	4-caret-in-preedit	multi	FAIL	collapsed caret moves left		selection before Left 2..2, after 2..2
+x11-ibus	8-esc-cancel	multi	FAIL		你好	unexpected commit; Esc must drop the composition, nothing sent
+x11-fcitx5	0-xim-connect	-	PASS	first start connects		probe starts needed: 1
+x11-fcitx5	1-nihao	single	PASS	你好	你好	popup: 290,279 326x32 (probe window at 232,60)
+x11-fcitx5	2-zhongwen-cand2	single	PASS	!=中文	中温	candidate 1 is 中文
+x11-fcitx5	3-women-backspace	single	PASS	我们	我们	
+x11-fcitx5	4-zhongguo-left	single	PASS	中国	中国	
+x11-fcitx5	4-caret-in-preedit	single	FAIL	collapsed caret moves left		selection before Left 9..9, after 9..9
+x11-fcitx5	8-esc-cancel	single	PASS			Esc must drop the composition, nothing sent
+x11-fcitx5	9-window-moved	single	PASS	你好	你好	popup offset from window before 50,219, after 58,219
+x11-fcitx5	9-popup-follows-window	single	PASS	same offset		before 50,219, after 58,219
+x11-fcitx5	5a-nihongo	single	PASS	日本語	日本語	
+x11-fcitx5	5b-kyou-list	single	PASS	!=今日	2026/12/16	first conversion was 今日; popup: 284,279 254x284 (probe window at 232,60)
+x11-fcitx5	6a-watashi-backspace	single	PASS	私	私	
+x11-fcitx5	6b-nihongo-left	single	PASS	*	日本語	check the screenshot: no lost or doubled kana
+x11-fcitx5	1-nihao	multi	PASS	你好	你好	popup: 290,353 326x32 (probe window at 232,60)
+x11-fcitx5	2-zhongwen-cand2	multi	PASS	!=中文	中温	candidate 1 is 中文
+x11-fcitx5	3-women-backspace	multi	PASS	我们	我们	
+x11-fcitx5	4-zhongguo-left	multi	PASS	中国	中国	
+x11-fcitx5	4-caret-in-preedit	multi	FAIL	collapsed caret moves left		selection before Left 9..9, after 9..9
+x11-fcitx5	8-esc-cancel	multi	PASS			Esc must drop the composition, nothing sent
+wayland-fcitx5	1-nihao	single	PASS	你好	你好	popup: n/a
+wayland-fcitx5	2-zhongwen-cand2	single	PASS	!=中文	中温	candidate 1 is 中文
+wayland-fcitx5	3-women-backspace	single	PASS	我们	我们	
+wayland-fcitx5	4-zhongguo-left	single	PASS	中国	中国	
+wayland-fcitx5	4-caret-in-preedit	single	FAIL	collapsed caret moves left		selection before Left 0..9, after 0..7
+wayland-fcitx5	8-esc-cancel	single	PASS			Esc must drop the composition, nothing sent
+wayland-fcitx5	5a-nihongo	single	PASS	日本語	日本語	
+wayland-fcitx5	5b-kyou-list	single	PASS	!=今日	2026/12/16	first conversion was 今日; popup: n/a
+wayland-fcitx5	6a-watashi-backspace	single	PASS	私	私	
+wayland-fcitx5	6b-nihongo-left	single	PASS	*	日本語	check the screenshot: no lost or doubled kana
+wayland-fcitx5	1-nihao	multi	PASS	你好	你好	popup: n/a
+wayland-fcitx5	2-zhongwen-cand2	multi	PASS	!=中文	中温	candidate 1 is 中文
+wayland-fcitx5	3-women-backspace	multi	PASS	我们	我们	
+wayland-fcitx5	4-zhongguo-left	multi	PASS	中国	中国	
+wayland-fcitx5	4-caret-in-preedit	multi	FAIL	collapsed caret moves left		selection before Left 0..9, after 0..7
+wayland-fcitx5	8-esc-cancel	multi	PASS			Esc must drop the composition, nothing sent

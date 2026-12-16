@@ -5,9 +5,11 @@ input on Windows, Linux X11 (IBus, Fcitx5) and Linux Wayland? This decides the
 spike (`docs/spike-plan.md`, pass mark "IME"; `docs/architecture.md` section 14).
 
 Pins: `gpui =0.3.0`, `gpui_platform =0.3.0`, `gpui-kit =1.0.0` (default features
-off). The probe is its own Cargo package, not part of any workspace. It was
-built but **not run against any IME** by its author (no desktop available), so
-every result below has to come from a human.
+off). The probe is its own Cargo package, not part of any workspace. Linux
+X11 (IBus, Fcitx5) and Wayland (Fcitx5 under sway) also run headless and
+automated, see [Automated headless run](#automated-headless-run-linux); results
+in `docs/spike-results.md` (section "IME probe"). Windows, GNOME and KDE
+still need a human.
 
 ## What the window shows
 
@@ -128,6 +130,31 @@ Per cell of the matrix, PASS needs all of:
 FAIL if any of: no preedit shown (keys arrive as raw ASCII), candidate popup
 misplaced or missing, committed text wrong or duplicated, composition cannot be
 cancelled with Esc, or a crash or hang.
+
+## Automated headless run (Linux)
+
+`scripts/run-headless-linux.sh` runs strings 1 to 6 (plus Esc cancel and a
+window move during composition) with real IMEs and no desktop: Xvfb with Mesa
+lavapipe (software Vulkan), IBus (Intelligent Pinyin, Mozc) and Fcitx5
+(Pinyin, Mozc) over XIM, and sway headless with Fcitx5 over text-input-v3.
+Keys are sent one at a time with `xdotool key` / `wtype -k` so the IME
+composes. Ubuntu 24.04:
+
+```
+cd probes/ime
+cargo build --release --locked
+scripts/run-headless-linux.sh --out /tmp/ime-out    # apt-installs what is missing (sudo)
+```
+
+It writes `summary.tsv` (one PASS/FAIL row per scenario, judged from the
+probe's stdout), and per cell `probe.log`, screenshots and versions. A FAIL is
+a result, not an error: the exit status is 0 unless the harness breaks
+(`--strict` exits 1 on any FAIL). When started as root it runs the IMEs as a
+throwaway user (Mozc refuses root, G-081). The "Probes" workflow runs it as job
+`ime-headless` and uploads the folder as artifact `ime-headless-linux`. What it
+cannot check: Wayland with IBus (needs GNOME Shell, G-087) and the candidate
+popup on Wayland (G-088). Problems met while building it: G-080 to G-090 in
+`docs/gotchas.md`.
 
 ## Report back
 
