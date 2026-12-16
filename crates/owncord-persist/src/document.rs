@@ -29,12 +29,16 @@ pub type Migration = fn(&mut Map<String, Value>) -> Result<(), MigrationError>;
 
 /// A versioned document type.
 ///
-/// Top-level fields should always be serialized (no
-/// `skip_serializing_if`): a field left out on save keeps its old value,
-/// because unknown keys are preserved.
+/// On save, the keys listed in [`Document::KEYS`] are owned by the type:
+/// their old values are dropped first, so a field that now serializes to
+/// nothing (`skip_serializing_if`) is removed rather than kept. Every other
+/// top-level key is preserved.
 pub trait Document: Serialize + DeserializeOwned + Default {
     /// Current version, at least 1.
     const VERSION: u32;
+
+    /// Every top-level key the type reads or writes (serde names).
+    const KEYS: &'static [&'static str];
 
     /// `migrations()[i]` upgrades version `i + 1` to `i + 2`; the slice has
     /// `VERSION - 1` entries.
@@ -171,6 +175,9 @@ impl<T: Document> DocFile<T> {
             return Err(corrupt());
         };
         let mut out = self.raw.clone();
+        for key in T::KEYS {
+            out.remove(*key);
+        }
         out.extend(fields);
         out.insert(VERSION_KEY.to_owned(), Value::from(T::VERSION));
         serde_json::to_vec_pretty(&Value::Object(out)).map_err(|_| corrupt())
@@ -199,6 +206,8 @@ mod tests {
     struct Settings {
         name: String,
         count: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        theme: Option<String>,
     }
 
     fn v1_to_v2(map: &mut Map<String, Value>) -> Result<(), MigrationError> {
@@ -214,6 +223,7 @@ mod tests {
 
     impl Document for Settings {
         const VERSION: u32 = 3;
+        const KEYS: &'static [&'static str] = &["name", "count", "theme"];
         fn migrations() -> &'static [Migration] {
             &[v1_to_v2, v2_to_v3]
         }
@@ -230,7 +240,8 @@ mod tests {
             doc.value,
             Settings {
                 name: "a".into(),
-                count: 0
+                count: 0,
+                theme: None,
             }
         );
         assert_eq!(doc.access(), Access::ReadWrite);
@@ -249,6 +260,40 @@ mod tests {
         let out: Value = serde_json::from_slice(&doc.encode().unwrap()).unwrap();
         assert_eq!(out["future"], serde_json::json!([1]));
         assert_eq!(out["count"], 2);
+    }
+
+    #[test]
+    fn a_cleared_optional_field_stays_cleared() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        std::fs::write(
+            &file,
+            br#"{"version":3,"name":"a","count":1,"theme":"dark","x":1}"#,
+        )
+        .unwrap();
+        let mut doc = DocFile::<Settings>::load(&file).unwrap();
+        assert_eq!(doc.value.theme.as_deref(), Some("dark"));
+        doc.value.theme = None;
+        doc.save().unwrap();
+        let again = DocFile::<Settings>::load(&file).unwrap();
+        assert_eq!(again.value.theme, None);
+        let raw: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert!(raw.get("theme").is_none());
+        assert_eq!(raw["x"], 1);
+    }
+
+    #[test]
+    fn keys_cover_every_serialized_field() {
+        let full = Settings {
+            theme: Some("t".into()),
+            ..Settings::default()
+        };
+        let Value::Object(map) = serde_json::to_value(full).unwrap() else {
+            panic!("not an object");
+        };
+        for key in map.keys() {
+            assert!(Settings::KEYS.contains(&key.as_str()), "{key}");
+        }
     }
 
     #[test]

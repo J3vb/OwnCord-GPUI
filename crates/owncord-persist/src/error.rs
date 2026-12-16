@@ -51,6 +51,15 @@ pub enum PersistError {
         /// The cap in bytes.
         cap: u64,
     },
+    /// Writing `file` has failed `attempts` times; its newest bytes are kept
+    /// and retried by the writer task.
+    #[error("{file} could not be written ({attempts} attempts so far)")]
+    WriteFailing {
+        /// File name.
+        file: String,
+        /// Failed attempts so far.
+        attempts: u32,
+    },
     /// No home directory could be determined for the user.
     #[error("no home directory")]
     NoHome,

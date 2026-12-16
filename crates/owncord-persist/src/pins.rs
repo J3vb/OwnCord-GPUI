@@ -31,6 +31,7 @@ pub struct PinFile {
 
 impl Document for PinFile {
     const VERSION: u32 = 1;
+    const KEYS: &'static [&'static str] = &["certs", "web_pki"];
 
     fn migrations() -> &'static [Migration] {
         &[]

@@ -2,9 +2,14 @@
 //! requests from a bounded queue, keeps only the newest bytes per file, and
 //! ends on its own [`WriterHandle::stop`] message after flushing, so shutdown
 //! never loses a write that was queued before it.
+//!
+//! A failed write keeps its bytes and is retried with exponential backoff
+//! (and on every later batch) until it succeeds or a newer write for the
+//! same file replaces it; every flush reports a file that is still failing.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use tokio::sync::{mpsc, oneshot};
 
@@ -14,8 +19,15 @@ use crate::error::{PersistError, file_name};
 /// Requests the writer queue holds before senders wait.
 pub const WRITER_QUEUE_CAPACITY: usize = 64;
 
-/// Write failures kept for the next flush.
-const MAX_KEPT_FAILURES: usize = 16;
+/// Files whose failed bytes are kept for retry; past this, a failure is
+/// reported once and its bytes dropped.
+const MAX_RETRY_FILES: usize = 256;
+
+/// First retry delay after a failed write; doubles up to [`RETRY_MAX`].
+const RETRY_FIRST: Duration = Duration::from_millis(250);
+
+/// Longest retry delay.
+const RETRY_MAX: Duration = Duration::from_secs(30);
 
 /// Failure of a writer request.
 #[derive(Debug, thiserror::Error)]
@@ -24,7 +36,8 @@ pub enum WriterError {
     /// The writer has stopped; the request was not carried out.
     #[error("persist writer stopped")]
     Closed,
-    /// A write failed (reported once, to the next flush or stop).
+    /// A write is failing: [`PersistError::WriteFailing`] while its bytes
+    /// are kept for retry, or the error itself when they had to be dropped.
     #[error(transparent)]
     Write(#[from] PersistError),
 }
@@ -120,20 +133,58 @@ impl WriterHandle {
     }
 }
 
+/// Bytes of a failed write, kept for retry.
+struct Failed {
+    bytes: Vec<u8>,
+    attempts: u32,
+}
+
+enum Wake {
+    Command(Command),
+    RetryDue,
+    Closed,
+}
+
 async fn run(mut rx: mpsc::Receiver<Command>) {
-    let mut failures: Vec<PersistError> = Vec::new();
-    while let Some(first) = rx.recv().await {
-        let mut pending: BTreeMap<PathBuf, Vec<u8>> = BTreeMap::new();
+    let mut retry: BTreeMap<PathBuf, Failed> = BTreeMap::new();
+    let mut lost: Vec<PersistError> = Vec::new();
+    let mut backoff = RETRY_FIRST;
+    loop {
+        let wake = if retry.is_empty() {
+            rx.recv().await.map_or(Wake::Closed, Wake::Command)
+        } else {
+            match tokio::time::timeout(backoff, rx.recv()).await {
+                Ok(Some(cmd)) => Wake::Command(cmd),
+                Ok(None) => Wake::Closed,
+                Err(_) => Wake::RetryDue,
+            }
+        };
+
+        // Retries first; a newer write for the same file replaces them.
+        let mut pending: BTreeMap<PathBuf, (Vec<u8>, u32)> = std::mem::take(&mut retry)
+            .into_iter()
+            .map(|(path, f)| (path, (f.bytes, f.attempts)))
+            .collect();
         let mut waiters = Vec::new();
         let mut stop = None;
-        let mut next = Some(first);
+        let mut closed = false;
+        let mut next = match wake {
+            Wake::Command(cmd) => Some(cmd),
+            Wake::RetryDue => None,
+            Wake::Closed => {
+                closed = true;
+                None
+            }
+        };
         while let Some(cmd) = next.take() {
             match cmd {
                 Command::Write { path, bytes } => {
-                    pending.insert(path, bytes);
+                    pending.insert(path, (bytes, 0));
                 }
                 Command::Flush(reply) => waiters.push(reply),
                 Command::Stop(reply) => {
+                    // Requests sent after Stop fail with Closed.
+                    rx.close();
                     stop = Some(reply);
                     break;
                 }
@@ -141,41 +192,63 @@ async fn run(mut rx: mpsc::Receiver<Command>) {
             next = rx.try_recv().ok();
         }
 
-        for (path, bytes) in pending {
-            let name = file_name(&path);
-            let outcome = tokio::task::spawn_blocking(move || write_atomic(&path, &bytes)).await;
-            let failure = match outcome {
-                Ok(Ok(())) => None,
-                Ok(Err(e)) => Some(e),
-                Err(_) => Some(PersistError::Io {
-                    file: name,
+        let mut failed_now = false;
+        for (path, (bytes, attempts)) in pending {
+            let (target, data) = (path.clone(), bytes.clone());
+            let outcome = tokio::task::spawn_blocking(move || write_atomic(&target, &data)).await;
+            let error = match outcome {
+                Ok(Ok(())) => continue,
+                Ok(Err(e)) => e,
+                Err(_) => PersistError::Io {
+                    file: file_name(&path),
                     source: std::io::Error::other("write task failed"),
-                }),
+                },
             };
-            if let Some(e) = failure
-                && failures.len() < MAX_KEPT_FAILURES
-            {
-                failures.push(e);
+            failed_now = true;
+            if retry.len() < MAX_RETRY_FILES {
+                let attempts = attempts.saturating_add(1);
+                retry.insert(path, Failed { bytes, attempts });
+            } else if lost.len() < MAX_RETRY_FILES {
+                lost.push(error);
             }
         }
+        backoff = if failed_now {
+            backoff.saturating_mul(2).min(RETRY_MAX)
+        } else if retry.is_empty() {
+            RETRY_FIRST
+        } else {
+            backoff
+        };
 
         for reply in waiters {
-            let result = if failures.is_empty() {
-                Ok(())
-            } else {
-                Err(failures.remove(0))
-            };
-            let _ = reply.send(result);
+            let _ = reply.send(status(&retry, &mut lost));
         }
         if let Some(reply) = stop {
-            let result = if failures.is_empty() {
-                Ok(())
-            } else {
-                Err(failures.remove(0))
-            };
-            let _ = reply.send(result);
+            let _ = reply.send(status(&retry, &mut lost));
             return;
         }
+        if closed {
+            return;
+        }
+    }
+}
+
+/// The result a flush or stop reports: a file still failing, else a dropped
+/// failure, else success.
+fn status(
+    retry: &BTreeMap<PathBuf, Failed>,
+    lost: &mut Vec<PersistError>,
+) -> Result<(), PersistError> {
+    if let Some((path, failed)) = retry.iter().next() {
+        return Err(PersistError::WriteFailing {
+            file: file_name(path),
+            attempts: failed.attempts,
+        });
+    }
+    if lost.is_empty() {
+        Ok(())
+    } else {
+        Err(lost.remove(0))
     }
 }
 
@@ -206,19 +279,52 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn failed_write_is_reported_to_flush_once() {
+    async fn failed_write_is_kept_and_retried_until_it_lands() {
         let dir = tempfile::tempdir().unwrap();
-        let bad = dir.path().join("missing-dir").join("x.json");
-        let good = dir.path().join("y.json");
+        let file = dir.path().join("settings.json");
+        let good = dir.path().join("other.json");
+        // A directory at the target makes the rename fail.
+        std::fs::create_dir(&file).unwrap();
         let (handle, _task) = PersistWriter::spawn();
-        handle.write(bad, b"1".to_vec()).await.unwrap();
-        handle.write(good.clone(), b"2".to_vec()).await.unwrap();
+        handle.write(file.clone(), b"v1".to_vec()).await.unwrap();
+        handle.write(good.clone(), b"ok".to_vec()).await.unwrap();
+        let first = handle.flush().await;
         assert!(matches!(
-            handle.flush().await,
-            Err(WriterError::Write(PersistError::Io { .. }))
+            first,
+            Err(WriterError::Write(PersistError::WriteFailing {
+                attempts: 1,
+                ..
+            }))
         ));
-        assert_eq!(std::fs::read(&good).unwrap(), b"2");
+        assert_eq!(std::fs::read(&good).unwrap(), b"ok");
+        // A newer write replaces the kept bytes; still failing.
+        handle.write(file.clone(), b"v2".to_vec()).await.unwrap();
+        assert!(handle.flush().await.is_err());
+
+        std::fs::remove_dir(&file).unwrap();
+        // The backoff timer retries without any new request.
+        for _ in 0..400 {
+            if std::fs::read(&file).is_ok() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(std::fs::read(&file).unwrap(), b"v2");
         handle.flush().await.unwrap();
+        handle.stop().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn flush_retries_a_failed_write_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("pins.json");
+        std::fs::create_dir(&file).unwrap();
+        let (handle, _task) = PersistWriter::spawn();
+        handle.write(file.clone(), b"new".to_vec()).await.unwrap();
+        assert!(handle.flush().await.is_err());
+        std::fs::remove_dir(&file).unwrap();
+        handle.flush().await.unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"new");
         handle.stop().await.unwrap();
     }
 }
