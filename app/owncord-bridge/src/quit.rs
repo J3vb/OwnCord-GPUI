@@ -6,7 +6,7 @@
 //! does not start a quit with `App::quit`: it calls [`Quit::request`], which
 //! closes the windows (step 1), arms the watchdog, runs steps 2-3 on the
 //! runtime, shuts the runtime down (step 5), and only then calls
-//! `App::quit`. A quit that reaches `on_app_quit` first (the platform ended
+//! `App::quit`; the watchdog is disarmed once step 5 is done. A quit that reaches `on_app_quit` first (the platform ended
 //! the app) runs the same steps from that handler, which waits for them on
 //! the UI thread before it returns: the windows are gone by then, and the
 //! watchdog bounds the wait.
@@ -177,8 +177,10 @@ impl Quit {
         }))
     }
 
-    /// Step 5 and the final phase. Returns whether this call finished the
-    /// sequence (false when it had finished already).
+    /// Step 5 and the final phase, then the watchdog disarmed: it bounds
+    /// steps 2-5 only, so the drops and log flush after GPUI returns are
+    /// never cut. Returns whether this call finished the sequence (false
+    /// when it had finished already).
     fn finish(cx: &mut App, report: ShutdownReport) -> bool {
         if !cx.has_global::<Self>() {
             return false;
@@ -191,6 +193,11 @@ impl Quit {
         q.done = None;
         let runtime = q.plan.runtime;
         Tokio::shutdown(cx, runtime);
+        if let Some(dog) = cx.global_mut::<Self>().watchdog.take()
+            && dog.disarm()
+        {
+            tracing::warn!("the shutdown watchdog fired before the sequence finished");
+        }
         true
     }
 
@@ -232,6 +239,10 @@ mod tests {
     type Log = Arc<Mutex<Vec<&'static str>>>;
 
     fn install(cx: &mut TestAppContext) -> (Log, Arc<AtomicBool>) {
+        install_with(cx, ShutdownPlan::default())
+    }
+
+    fn install_with(cx: &mut TestAppContext, plan: ShutdownPlan) -> (Log, Arc<AtomicBool>) {
         let log: Log = Arc::default();
         let hung = Arc::new(AtomicBool::new(false));
         let (l1, l2, h) = (Arc::clone(&log), Arc::clone(&log), Arc::clone(&hung));
@@ -249,7 +260,7 @@ mod tests {
         cx.executor().allow_parking();
         cx.update(|cx| {
             Tokio::init(cx, RuntimeSlot::build().unwrap());
-            Quit::install(cx, ShutdownPlan::default(), steps);
+            Quit::install(cx, plan, steps);
         });
         (log, hung)
     }
@@ -283,12 +294,39 @@ mod tests {
         assert_eq!(*log.lock().unwrap(), ["client", "persist"]);
         cx.update(|cx| {
             assert!(!cx.has_global::<Tokio>(), "step 5 took the runtime out");
-            assert!(Quit::watchdog_armed(cx), "armed until the process ends");
+            assert!(!Quit::watchdog_armed(cx), "disarmed once step 5 is done");
             // A second request changes nothing.
             Quit::request(cx);
             assert!(matches!(Quit::phase(cx), Some(QuitPhase::Stopped(_))));
         });
         assert!(!hung.load(Ordering::SeqCst));
+    }
+
+    /// A finished sequence leaves no watchdog behind: its deadline passing
+    /// afterwards (while the process drops its state and flushes the log)
+    /// does not fire it.
+    #[gpui::test]
+    fn the_watchdog_does_not_fire_after_the_sequence_finished(cx: &mut TestAppContext) {
+        let watchdog = SLOW + Duration::from_secs(1);
+        let (_log, hung) = install_with(
+            cx,
+            ShutdownPlan {
+                watchdog,
+                ..ShutdownPlan::default()
+            },
+        );
+        let started = Instant::now();
+        cx.update(Quit::request);
+        let report = until_stopped(cx);
+        assert!(report.client_done && report.persist_done, "{report:?}");
+        assert!(started.elapsed() < watchdog, "finished inside the deadline");
+        cx.update(|cx| assert!(!Quit::watchdog_armed(cx)));
+        let (_tx, rx) = sync_channel::<()>(1);
+        let _ = rx.recv_timeout(watchdog + Duration::from_millis(300) - started.elapsed());
+        assert!(
+            !hung.load(Ordering::SeqCst),
+            "fired after the sequence ended"
+        );
     }
 
     /// The platform quits without a request: the `on_app_quit` handler

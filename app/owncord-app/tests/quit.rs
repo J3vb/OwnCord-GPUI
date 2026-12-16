@@ -141,7 +141,10 @@ fn closing_the_app_finishes_a_sign_out_first(cx: &mut TestAppContext) {
     );
     cx.update(|cx| {
         assert!(!cx.has_global::<Tokio>(), "the runtime was shut down");
-        assert!(Quit::watchdog_armed(cx), "armed until the process ends");
+        assert!(
+            !Quit::watchdog_armed(cx),
+            "disarmed once the runtime is down"
+        );
     });
     assert!(!run.hung.load(Ordering::SeqCst));
     drop(run.client);

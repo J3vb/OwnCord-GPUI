@@ -429,7 +429,8 @@ were accepted ends the sign-in: nothing stays pending and the form shows.
    to draw, and the watchdog bounds the wait.
 6. A watchdog thread started at step 1 calls `process::exit` after 5 s, so a
    stuck keychain prompt or device call can never leave an invisible process
-   holding the single-instance lock.
+   holding the single-instance lock. It is disarmed when step 5 ends, so the
+   final drops and the log flush after GPUI returns are never cut.
 7. Windows session end: the one place that may block the UI thread is the
    `WM_QUERYENDSESSION`/`WM_ENDSESSION` handler in `owncord-app`, which runs
    steps 2-3 with the same deadlines (Windows ends the process when the handler
