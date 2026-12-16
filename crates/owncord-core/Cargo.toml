@@ -12,6 +12,18 @@ owncord-text.workspace = true
 owncord-crypto.workspace = true
 owncord-transport.workspace = true
 owncord-persist.workspace = true
+fastrand.workspace = true
+secrecy.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+tokio-util.workspace = true
+tracing.workspace = true
+uuid = { workspace = true, features = ["v4"] }
+
+[dev-dependencies]
+proptest.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time", "test-util"] }
 
 [lints]
 workspace = true

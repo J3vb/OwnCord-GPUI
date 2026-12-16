@@ -1,0 +1,1877 @@
+//! `ServerSession`: one sign-in to one (server, account) (sections 3.4, 4.5).
+//!
+//! One session task owns the domain state, the outbox, the subscriptions
+//! and the connection state machine; it is the reducer. Per connection
+//! attempt it starts a reader task and a writer task (split socket), and
+//! joins both before the next dial, so attempts never overlap. The task
+//! list, queues and ordering guarantees are in
+//! `docs/architecture-notes/session.md`.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
+
+use owncord_proto::payloads::{
+    Auth, AuthError, AuthOk, ChannelCreate, ChannelDelete, ChannelFocus, ChannelUpdate,
+    ChatDeleted, ChatEdited, ChatMessage, ChatSendOk, ClientPayload, ErrorFrame, MessagePage, Ping,
+    Ready, ReplaySource, ServerPayload, ServerRestart, ThreadFocus, VoiceDisconnected, VoiceJoin,
+    VoiceLeaveRequest, VoiceLeft, VoiceMoved, VoiceStateFrame, VoiceStateRow, VoiceTokenFrame,
+};
+use owncord_proto::{
+    ChannelId, ClientFrame, ClientMessageId, Envelope, PROTOCOL_EPOCH, RequestId, ServerMsgType,
+    SessionId, UserId, WsErrorCode,
+};
+use owncord_transport::{PendingCert, TransportError, WsEvent};
+use secrecy::SecretString;
+use tokio::sync::{Notify, mpsc, oneshot, watch};
+use tokio::task::JoinSet;
+use tokio::time::{Instant, Interval, MissedTickBehavior, sleep_until};
+use tokio_util::sync::CancellationToken;
+
+use crate::accumulator::DeltaSink;
+use crate::connection::{
+    Backoff, Connector, CseqTracker, FrameReader, FrameWriter, READER_QUEUE, SeqState, SeqVerdict,
+    SessionConfig, Socket, WRITER_QUEUE, WallClock, gap_delay, jitter,
+};
+use crate::delta::{DeltaGroup, DeltaKind, Rev, WindowKey};
+use crate::error::{Busy, TerminalReason};
+use crate::history::{HistoryQuery, HistorySource};
+use crate::outbox::{MAX_RETRY_WINDOW, OutboxError};
+use crate::rows::MessageKey;
+use crate::state::{DomainState, FetchTicket, Me};
+use crate::subscriptions::{SubAction, Subscriptions, VisiblePanes};
+
+/// Capacity of the session command queue (UI -> client commands, 256).
+pub const COMMAND_QUEUE: usize = 256;
+/// Capacity of the core -> voice orchestration queue (256, section 3.3).
+pub const VOICE_QUEUE: usize = 256;
+/// Capacity of the history result queue.
+const HISTORY_QUEUE: usize = 64;
+/// At most this many `after` pages fill a gap during one revalidation.
+const MAX_GAP_PAGES: usize = 5;
+/// Codes a `voice_join` refusal may carry when the server sent no `id`
+/// (protocol.md "voice_join").
+const JOIN_REFUSAL_CODES: &[WsErrorCode] = &[
+    WsErrorCode::ChannelFull,
+    WsErrorCode::VoiceError,
+    WsErrorCode::Forbidden,
+    WsErrorCode::NotFound,
+    WsErrorCode::BadRequest,
+    WsErrorCode::RateLimited,
+    WsErrorCode::AlreadyJoined,
+    WsErrorCode::Internal,
+    WsErrorCode::TimedOut,
+    WsErrorCode::PasswordRequired,
+    WsErrorCode::WrongPassword,
+];
+
+/// One connection attempt within a session (section 3.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct AttemptId(pub u64);
+
+/// The connection state the UI shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ConnectionState {
+    /// Dialling.
+    Connecting {
+        /// The attempt.
+        attempt: AttemptId,
+    },
+    /// Connected and authenticated.
+    Connected {
+        /// The attempt.
+        attempt: AttemptId,
+    },
+    /// Waiting before the next dial.
+    Reconnecting {
+        /// Failures counted so far.
+        failures: u32,
+    },
+    /// `SERVER_BUSY`: waiting silently.
+    ServerBusy,
+    /// `server_restart` announced the drop in this many seconds.
+    RestartCountdown {
+        /// Seconds announced.
+        delay_seconds: u32,
+    },
+    /// Paused until the user confirms the certificate (TLS-5).
+    Paused(PendingCert),
+    /// Ended for good.
+    Terminal(TerminalReason),
+    /// Torn down.
+    Closed,
+}
+
+/// Voice signalling from core to the client's voice orchestrator (section
+/// 9.2), ordered and lossless: when the queue is full the session sends a
+/// [`VoiceSignal::Resync`] with the whole roster once there is room again.
+#[non_exhaustive]
+pub enum VoiceSignal {
+    /// A full `ready` was applied.
+    Ready {
+        /// The signed-in user.
+        me: UserId,
+        /// Everyone in voice.
+        roster: Vec<VoiceStateRow>,
+    },
+    /// The socket is authenticated again (after `ready` when there was a
+    /// full resync, otherwise after `auth_ok`).
+    Resumed {
+        /// The signed-in user.
+        me: UserId,
+        /// The previous socket dropped after a `server_restart`
+        /// announcement: a call held here rejoins with one ordinary
+        /// `voice_join`.
+        after_restart: bool,
+    },
+    /// `voice_token`.
+    Token {
+        /// The channel.
+        channel: ChannelId,
+        /// The envelope id, when the reply carried it.
+        request: Option<RequestId>,
+        /// Signalling URL as sent.
+        url: String,
+        /// Loopback-only direct URL.
+        direct_url: Option<String>,
+        /// The access token.
+        token: SecretString,
+        /// Initial E2EE role.
+        key_holder: bool,
+    },
+    /// `voice_state`.
+    State(VoiceStateRow),
+    /// `voice_leave` broadcast.
+    Left {
+        /// The channel.
+        channel: ChannelId,
+        /// The user.
+        user: UserId,
+    },
+    /// `voice_moved`.
+    Moved {
+        /// The new channel.
+        to: ChannelId,
+    },
+    /// `voice_disconnected`.
+    Disconnected {
+        /// The channel of the ended call.
+        channel: Option<ChannelId>,
+        /// "Call moved to another device".
+        moved_to_other_device: bool,
+    },
+    /// The outstanding `voice_join` failed: refused (`code`) or not sent or
+    /// unanswered because the socket was down (`code: None`).
+    JoinFailed {
+        /// The join's request id.
+        request: RequestId,
+        /// The refusal code.
+        code: Option<WsErrorCode>,
+    },
+    /// The queue overflowed: rebuild the call state from this roster.
+    Resync {
+        /// Everyone in voice.
+        roster: Vec<VoiceStateRow>,
+    },
+}
+
+impl std::fmt::Debug for VoiceSignal {
+    /// Never prints the token or URLs (LOG-1).
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Ready { me, roster } => f
+                .debug_struct("Ready")
+                .field("me", me)
+                .field("roster", &roster.len())
+                .finish(),
+            Self::Resumed { me, after_restart } => f
+                .debug_struct("Resumed")
+                .field("me", me)
+                .field("after_restart", after_restart)
+                .finish(),
+            Self::Token {
+                channel,
+                request,
+                key_holder,
+                ..
+            } => f
+                .debug_struct("Token")
+                .field("channel", channel)
+                .field("request", request)
+                .field("key_holder", key_holder)
+                .finish_non_exhaustive(),
+            Self::State(row) => f.debug_tuple("State").field(row).finish(),
+            Self::Left { channel, user } => f
+                .debug_struct("Left")
+                .field("channel", channel)
+                .field("user", user)
+                .finish(),
+            Self::Moved { to } => f.debug_struct("Moved").field("to", to).finish(),
+            Self::Disconnected {
+                channel,
+                moved_to_other_device,
+            } => f
+                .debug_struct("Disconnected")
+                .field("channel", channel)
+                .field("moved_to_other_device", moved_to_other_device)
+                .finish(),
+            Self::JoinFailed { request, code } => f
+                .debug_struct("JoinFailed")
+                .field("request", request)
+                .field("code", code)
+                .finish(),
+            Self::Resync { roster } => f
+                .debug_struct("Resync")
+                .field("roster", &roster.len())
+                .finish(),
+        }
+    }
+}
+
+/// Whether a `voice_leave` reached the socket.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeaveOutcome {
+    /// Written to the open socket.
+    Sent,
+    /// The socket is down: `leave_owed` is set and the leave is sent once
+    /// after the next `auth_ok`, before `ready` is applied (section 4.5
+    /// step 5). During teardown the caller records it on the profile.
+    Owed,
+}
+
+/// A session command (UI -> client -> session).
+#[non_exhaustive]
+pub enum SessionCommand {
+    /// Send a chat message through the outbox.
+    Send {
+        /// Correlation id for the first write.
+        request: RequestId,
+        /// Target channel.
+        channel: ChannelId,
+        /// Text.
+        content: String,
+        /// The minted `client_message_id`, or why the outbox refused it.
+        reply: oneshot::Sender<Result<ClientMessageId, OutboxError>>,
+    },
+    /// User Retry of a failed message (same id).
+    Retry {
+        /// The message.
+        id: ClientMessageId,
+        /// The result.
+        reply: oneshot::Sender<Result<(), OutboxError>>,
+    },
+    /// Discard a failed message.
+    Discard {
+        /// The message.
+        id: ClientMessageId,
+    },
+    /// `voice_join` (the orchestrator decides `user_initiated`).
+    VoiceJoin {
+        /// The envelope id.
+        request: RequestId,
+        /// The voice channel.
+        channel: ChannelId,
+        /// Only for a user click.
+        user_initiated: bool,
+    },
+    /// `voice_leave`, sent only for a call held here.
+    VoiceLeave {
+        /// Whether it reached the socket.
+        reply: oneshot::Sender<LeaveOutcome>,
+    },
+    /// The orchestrator's call ownership changed: `Some` while held here.
+    SetCallHeld(Option<ChannelId>),
+    /// The OS reports the network came back: probe at once (section 4.5).
+    NetworkUp,
+    /// The user confirmed the pending certificate: dial again.
+    ResumeAfterCert,
+    /// Graceful close (teardown step 3).
+    Close {
+        /// Answered when the socket is closed.
+        reply: oneshot::Sender<()>,
+    },
+}
+
+impl std::fmt::Debug for SessionCommand {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let name = match self {
+            Self::Send { .. } => "Send",
+            Self::Retry { .. } => "Retry",
+            Self::Discard { .. } => "Discard",
+            Self::VoiceJoin { .. } => "VoiceJoin",
+            Self::VoiceLeave { .. } => "VoiceLeave",
+            Self::SetCallHeld(_) => "SetCallHeld",
+            Self::NetworkUp => "NetworkUp",
+            Self::ResumeAfterCert => "ResumeAfterCert",
+            Self::Close { .. } => "Close",
+        };
+        f.write_str(name)
+    }
+}
+
+/// Counters for diagnostics and tests.
+#[derive(Debug, Default)]
+pub struct SessionCounters {
+    /// Sequenced frames dropped as duplicates.
+    pub duplicates: AtomicU64,
+    /// Frames of a type this build does not know.
+    pub unknown_types: AtomicU64,
+    /// Known sequenced frames that failed typed decode.
+    pub decode_failures: AtomicU64,
+    /// Attempts ended because the reducer queue was full.
+    pub reader_overflows: AtomicU64,
+    /// `cseq` gaps seen.
+    pub cseq_gaps: AtomicU64,
+    /// Voice signals replaced by a resync.
+    pub voice_dropped: AtomicU64,
+    /// Sequenced frames applied.
+    pub applied: AtomicU64,
+    /// Connection attempts started.
+    pub attempts: AtomicU64,
+    /// `auth` frames sent with `wake: true`.
+    pub wake_dials: AtomicU64,
+}
+
+fn bump(c: &AtomicU64) {
+    c.fetch_add(1, Ordering::Relaxed);
+}
+
+/// What the session left behind when it ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SessionExit {
+    /// The terminal reason, if it ended for good.
+    pub terminal: Option<TerminalReason>,
+    /// A `voice_leave` is still owed (record it on the profile).
+    pub leave_owed: bool,
+    /// The task was aborted at the deadline instead of closing gracefully.
+    pub aborted: bool,
+}
+
+/// Everything a session needs.
+pub struct SessionParams {
+    /// The sign-in.
+    pub session_id: SessionId,
+    /// Session token (KEY-5).
+    pub token: SecretString,
+    /// This device's voice identity key (section 4.5 step 2).
+    pub identity_public_key: Option<String>,
+    /// Timings.
+    pub config: SessionConfig,
+    /// Dials the socket.
+    pub connector: Arc<dyn Connector>,
+    /// Reads history for revalidation.
+    pub history: Arc<dyn HistorySource>,
+    /// Wall clock (wake detection, `client_message_id` time).
+    pub clock: Arc<dyn WallClock>,
+    /// Receives delta groups; never blocks.
+    pub sink: Arc<dyn DeltaSink>,
+    /// Voice signals to the orchestrator (capacity [`VOICE_QUEUE`]).
+    pub voice: mpsc::Sender<VoiceSignal>,
+    /// The visible panes.
+    pub panes: watch::Receiver<VisiblePanes>,
+    /// A first sign-in: the 20 s / 70 s first-auth deadline applies.
+    pub first_sign_in: bool,
+    /// A `voice_leave` owed from an earlier session of this profile.
+    pub leave_owed: bool,
+    /// Seed for jitter (tests); `None` seeds from the OS.
+    pub rng_seed: Option<u64>,
+    /// Parent token (the client's root token).
+    pub parent: CancellationToken,
+}
+
+impl std::fmt::Debug for SessionParams {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SessionParams")
+            .field("session_id", &self.session_id)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A cheap handle for commands. Every method is a bounded `try_send` that
+/// answers at once (section 3.2).
+#[derive(Debug, Clone)]
+pub struct SessionHandle {
+    id: SessionId,
+    commands: mpsc::Sender<SessionCommand>,
+    state: watch::Receiver<ConnectionState>,
+    counters: Arc<SessionCounters>,
+}
+
+/// A queued send: its correlation id and the outbox's answer.
+#[derive(Debug)]
+pub struct SendTicket {
+    /// The request id.
+    pub request: RequestId,
+    /// The minted `client_message_id`, or why the outbox refused it.
+    pub result: oneshot::Receiver<Result<ClientMessageId, OutboxError>>,
+}
+
+fn random_bytes() -> [u8; 16] {
+    *uuid::Uuid::new_v4().as_bytes()
+}
+
+/// A fresh envelope id.
+pub fn new_request_id() -> RequestId {
+    RequestId::from_random_bytes(random_bytes())
+}
+
+impl SessionHandle {
+    /// The session.
+    pub fn id(&self) -> SessionId {
+        self.id
+    }
+
+    /// The connection state.
+    pub fn state(&self) -> watch::Receiver<ConnectionState> {
+        self.state.clone()
+    }
+
+    /// The counters.
+    pub fn counters(&self) -> &SessionCounters {
+        &self.counters
+    }
+
+    /// Queues any command.
+    ///
+    /// # Errors
+    ///
+    /// [`Busy`] when the queue is full or the session is gone.
+    pub fn command(&self, cmd: SessionCommand) -> Result<(), Busy> {
+        self.commands.try_send(cmd).map_err(|_| Busy)
+    }
+
+    /// Sends a chat message.
+    ///
+    /// # Errors
+    ///
+    /// [`Busy`] when the command queue is full.
+    pub fn send_message(&self, channel: ChannelId, content: String) -> Result<SendTicket, Busy> {
+        let request = new_request_id();
+        let (reply, result) = oneshot::channel();
+        self.command(SessionCommand::Send {
+            request,
+            channel,
+            content,
+            reply,
+        })?;
+        Ok(SendTicket { request, result })
+    }
+}
+
+/// A running session. Dropping it aborts the task; [`ServerSession::finish`]
+/// closes it gracefully and joins it.
+#[derive(Debug)]
+pub struct ServerSession {
+    handle: SessionHandle,
+    stop: CancellationToken,
+    task: Option<tokio::task::JoinHandle<SessionExit>>,
+}
+
+impl Drop for ServerSession {
+    fn drop(&mut self) {
+        if let Some(t) = self.task.take() {
+            t.abort();
+        }
+    }
+}
+
+impl ServerSession {
+    /// Starts the session task. It dials at once.
+    pub fn spawn(params: SessionParams) -> Self {
+        let (cmd_tx, cmd_rx) = mpsc::channel(COMMAND_QUEUE);
+        let (state_tx, state_rx) = watch::channel(ConnectionState::Connecting {
+            attempt: AttemptId(0),
+        });
+        let stop = params.parent.child_token();
+        let counters = Arc::new(SessionCounters::default());
+        let handle = SessionHandle {
+            id: params.session_id,
+            commands: cmd_tx,
+            state: state_rx,
+            counters: Arc::clone(&counters),
+        };
+        let task = Task::new(params, cmd_rx, state_tx, stop.clone(), counters);
+        Self {
+            handle,
+            stop,
+            task: Some(tokio::spawn(task.run())),
+        }
+    }
+
+    /// A command handle.
+    pub fn handle(&self) -> SessionHandle {
+        self.handle.clone()
+    }
+
+    /// The session id.
+    pub fn id(&self) -> SessionId {
+        self.handle.id
+    }
+
+    /// Teardown step 1 (synchronous): stops processing and reconnecting.
+    /// The socket stays open for a final `voice_leave` and the graceful
+    /// close of [`ServerSession::finish`].
+    pub fn begin_teardown(&self) {
+        self.stop.cancel();
+    }
+
+    /// Teardown step 3: graceful close within `deadline`, then the task and
+    /// every task it owns are joined (aborted at the deadline).
+    pub async fn finish(mut self, deadline: Duration) -> SessionExit {
+        self.stop.cancel();
+        let (reply, _done) = oneshot::channel();
+        let _ = self
+            .handle
+            .commands
+            .try_send(SessionCommand::Close { reply });
+        let Some(mut task) = self.task.take() else {
+            return SessionExit::default();
+        };
+        match tokio::time::timeout(deadline, &mut task).await {
+            Ok(Ok(exit)) => exit,
+            Ok(Err(_)) => SessionExit {
+                aborted: true,
+                ..SessionExit::default()
+            },
+            Err(_) => {
+                task.abort();
+                // The task owns its JoinSets; aborting it drops them, which
+                // aborts their tasks. Wait until it is gone.
+                let _ = task.await;
+                SessionExit {
+                    aborted: true,
+                    ..SessionExit::default()
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The session task
+// ---------------------------------------------------------------------------
+
+enum Inbound {
+    Text(String),
+    Activity,
+    Closed,
+    Failed,
+}
+
+enum Outbound {
+    Text(String),
+    Ping,
+    Close,
+}
+
+enum Wait {
+    Now,
+    For(Duration),
+    /// A `server_restart` redial: a network-return signal does not shorten it.
+    Restart(Instant),
+    /// `SERVER_BUSY`: wait at least this long.
+    Busy(Duration),
+}
+
+enum AttemptEnd {
+    /// The socket dropped or failed; `healthy` says how long it was
+    /// authenticated.
+    Dropped { healthy: Option<Duration> },
+    /// `SERVER_BUSY` before `auth_ok`.
+    Busy(Duration),
+    /// A `cseq` gap or unreadable frame: redial now with `last_seq`.
+    GapResume,
+    /// A terminal outcome.
+    Terminal(TerminalReason),
+    /// Teardown began: the writer is kept for the final frames.
+    Stopped,
+}
+
+#[derive(PartialEq, Eq)]
+enum Phase {
+    AwaitingAuth,
+    Connected(Instant),
+}
+
+/// The live socket of the current attempt.
+struct Live {
+    id: AttemptId,
+    out: mpsc::Sender<Outbound>,
+    tasks: JoinSet<()>,
+    cancel: CancellationToken,
+}
+
+struct AttemptCtx {
+    phase: Phase,
+    cseq: CseqTracker,
+    base: Instant,
+    last_rx: Arc<AtomicU64>,
+    overflow: Arc<Notify>,
+    overflowed: Arc<AtomicBool>,
+    writer_failed: Arc<Notify>,
+    auth_deadline: Instant,
+    gap_at: Option<Instant>,
+    wake_at: Option<Instant>,
+    wake_deadline: Option<Instant>,
+    last_tick: Instant,
+    last_tick_wall: u64,
+    expect_ready: bool,
+}
+
+struct RestartPlan {
+    drop_at: Instant,
+    offset: Duration,
+}
+
+struct Task {
+    id: SessionId,
+    token: SecretString,
+    identity_key: Option<String>,
+    cfg: SessionConfig,
+    connector: Arc<dyn Connector>,
+    history: Arc<dyn HistorySource>,
+    clock: Arc<dyn WallClock>,
+    sink: Arc<dyn DeltaSink>,
+    voice_tx: mpsc::Sender<VoiceSignal>,
+    voice_resync_owed: bool,
+    panes: watch::Receiver<VisiblePanes>,
+    commands: mpsc::Receiver<SessionCommand>,
+    state_tx: watch::Sender<ConnectionState>,
+    stop: CancellationToken,
+    counters: Arc<SessionCounters>,
+    rng: fastrand::Rng,
+
+    domain: DomainState,
+    subs: Subscriptions,
+    seq: SeqState,
+    rev: Rev,
+    backoff: Backoff,
+    attempts: u64,
+    full_state_owed: bool,
+    wake_next_dial: bool,
+    leave_owed: bool,
+    call_held: Option<ChannelId>,
+    restart: Option<RestartPlan>,
+    restart_recovery: bool,
+    first_auth: Option<(Instant, Instant)>,
+    gap_streak: u32,
+    last_gap: Option<Instant>,
+    outstanding_join: Option<(RequestId, ChannelId)>,
+    terminal: Option<TerminalReason>,
+    close_reply: Option<oneshot::Sender<()>>,
+    history_tx: mpsc::Sender<(
+        FetchTicket,
+        Result<Vec<MessagePage>, crate::error::ApiError>,
+    )>,
+    history_rx: mpsc::Receiver<(
+        FetchTicket,
+        Result<Vec<MessagePage>, crate::error::ApiError>,
+    )>,
+    aux: JoinSet<()>,
+}
+
+impl Task {
+    fn new(
+        p: SessionParams,
+        commands: mpsc::Receiver<SessionCommand>,
+        state_tx: watch::Sender<ConnectionState>,
+        stop: CancellationToken,
+        counters: Arc<SessionCounters>,
+    ) -> Self {
+        let (history_tx, history_rx) = mpsc::channel(HISTORY_QUEUE);
+        let now = Instant::now();
+        Self {
+            id: p.session_id,
+            token: p.token,
+            identity_key: p
+                .identity_public_key
+                .filter(|k| Auth::identity_key_is_valid(k)),
+            backoff: Backoff::new(p.config.backoff_base, p.config.backoff_cap),
+            first_auth: p.first_sign_in.then(|| (now, now + p.config.first_auth)),
+            cfg: p.config,
+            connector: p.connector,
+            history: p.history,
+            clock: p.clock,
+            sink: p.sink,
+            voice_tx: p.voice,
+            voice_resync_owed: false,
+            panes: p.panes,
+            commands,
+            state_tx,
+            stop,
+            counters,
+            rng: p
+                .rng_seed
+                .map_or_else(fastrand::Rng::new, fastrand::Rng::with_seed),
+            domain: DomainState::new(),
+            subs: Subscriptions::new(),
+            seq: SeqState::default(),
+            rev: Rev::default(),
+            attempts: 0,
+            full_state_owed: false,
+            wake_next_dial: false,
+            leave_owed: p.leave_owed,
+            call_held: None,
+            restart: None,
+            restart_recovery: false,
+            gap_streak: 0,
+            last_gap: None,
+            outstanding_join: None,
+            terminal: None,
+            close_reply: None,
+            history_tx,
+            history_rx,
+            aux: JoinSet::new(),
+        }
+    }
+
+    // ----- outputs ---------------------------------------------------------
+
+    fn emit(&mut self, kinds: Vec<DeltaKind>) {
+        if kinds.is_empty() || self.stop.is_cancelled() {
+            return;
+        }
+        self.rev = self.rev.next();
+        let outcome = self.sink.push(DeltaGroup::new(self.id, self.rev, kinds));
+        for w in outcome.overflowed {
+            self.rev = self.rev.next();
+            let snap = self.domain.snapshot(w, self.rev);
+            let _ = self
+                .sink
+                .push(DeltaGroup::new(self.id, self.rev, vec![snap]));
+        }
+    }
+
+    /// Never waits: a full queue drops the signal and owes a resync.
+    fn voice(&mut self, sig: VoiceSignal) {
+        if self.stop.is_cancelled() {
+            return;
+        }
+        if self.voice_resync_owed {
+            let roster = self.domain.voice_roster();
+            match self.voice_tx.try_send(VoiceSignal::Resync { roster }) {
+                Ok(()) => self.voice_resync_owed = false,
+                Err(_) => {
+                    bump(&self.counters.voice_dropped);
+                    return;
+                }
+            }
+        }
+        if self.voice_tx.try_send(sig).is_err() {
+            bump(&self.counters.voice_dropped);
+            self.voice_resync_owed = !self.voice_tx.is_closed();
+        }
+    }
+
+    fn set_state(&self, s: ConnectionState) {
+        self.state_tx.send_replace(s);
+    }
+
+    // ----- main loop -------------------------------------------------------
+
+    async fn run(mut self) -> SessionExit {
+        // Panes set before the session started.
+        let panes = *self.panes.borrow_and_update();
+        self.apply_panes(panes, None);
+        let mut wait = Wait::Now;
+        loop {
+            if self.terminal.is_some() || !self.wait_before_dial(wait).await {
+                return self.drain(None).await;
+            }
+            if let Some((_, deadline)) = self.first_auth
+                && Instant::now() >= deadline
+            {
+                self.terminate(TerminalReason::SignInTimedOut);
+                return self.drain(None).await;
+            }
+            self.attempts = self.attempts.saturating_add(1);
+            bump(&self.counters.attempts);
+            let attempt = AttemptId(self.attempts);
+            self.set_state(ConnectionState::Connecting { attempt });
+            // Cancel safety: dropping the dial future closes the half-open
+            // connection; nothing is lost.
+            let dialled = tokio::select! {
+                biased;
+                () = self.stop.cancelled() => return self.drain(None).await,
+                r = self.connector.connect() => r,
+            };
+            let socket = match dialled {
+                Ok(s) => s,
+                Err(TransportError::PinRejected(pending)) => {
+                    self.set_state(ConnectionState::Paused(pending));
+                    if !self.wait_for_cert().await {
+                        return self.drain(None).await;
+                    }
+                    wait = Wait::Now;
+                    continue;
+                }
+                Err(_) => {
+                    wait = Wait::For(self.backoff.fail(&mut self.rng));
+                    continue;
+                }
+            };
+            let (end, live) = self.run_attempt(attempt, socket).await;
+            match end {
+                AttemptEnd::Stopped => return self.drain(Some(live)).await,
+                other => {
+                    self.end_attempt(live).await;
+                    wait = match other {
+                        AttemptEnd::Terminal(r) => {
+                            self.terminate(r);
+                            Wait::Now
+                        }
+                        AttemptEnd::Busy(d) => Wait::Busy(d),
+                        AttemptEnd::GapResume => Wait::Now,
+                        AttemptEnd::Dropped { healthy } => self.after_drop(healthy),
+                        AttemptEnd::Stopped => Wait::Now,
+                    };
+                }
+            }
+        }
+    }
+
+    fn terminate(&mut self, r: TerminalReason) {
+        self.terminal = Some(r);
+        self.set_state(ConnectionState::Terminal(r));
+    }
+
+    fn after_drop(&mut self, healthy: Option<Duration>) -> Wait {
+        if let Some(plan) = self.restart.take() {
+            self.restart_recovery = true;
+            let now = Instant::now();
+            let at = if now > plan.drop_at {
+                now + plan.offset
+            } else {
+                plan.drop_at + plan.offset
+            };
+            return Wait::Restart(at);
+        }
+        if healthy.is_some_and(|h| h >= self.cfg.healthy_reset) {
+            self.backoff.reset();
+        }
+        Wait::For(self.backoff.fail(&mut self.rng))
+    }
+
+    /// Waits before a dial. Returns `false` when the session stops.
+    async fn wait_before_dial(&mut self, wait: Wait) -> bool {
+        let (until, shortenable) = match wait {
+            Wait::Now => return !self.stop.is_cancelled(),
+            Wait::For(d) => {
+                self.set_state(ConnectionState::Reconnecting {
+                    failures: self.backoff.failures(),
+                });
+                (Instant::now() + d, true)
+            }
+            Wait::Busy(d) => {
+                self.set_state(ConnectionState::ServerBusy);
+                (Instant::now() + d, false)
+            }
+            Wait::Restart(at) => {
+                self.set_state(ConnectionState::Reconnecting {
+                    failures: self.backoff.failures(),
+                });
+                (at, false)
+            }
+        };
+        loop {
+            // Cancel safety: every arm is cancel-safe (token, sleep,
+            // mpsc/watch receive); sends happen in the arm bodies only.
+            tokio::select! {
+                biased;
+                () = self.stop.cancelled() => return false,
+                () = sleep_until(until) => return true,
+                cmd = self.commands.recv() => match cmd {
+                    Some(SessionCommand::NetworkUp) if shortenable => {
+                        self.wake_next_dial = true;
+                        return true;
+                    }
+                    Some(c) => self.handle_command(c, None),
+                    None => return false,
+                },
+                changed = self.panes.changed() => {
+                    if changed.is_err() {
+                        continue;
+                    }
+                    let p = *self.panes.borrow_and_update();
+                    self.apply_panes(p, None);
+                }
+                Some((ticket, result)) = self.history_rx.recv() => self.finish_fetch(ticket, result),
+            }
+        }
+    }
+
+    async fn wait_for_cert(&mut self) -> bool {
+        loop {
+            tokio::select! {
+                biased;
+                () = self.stop.cancelled() => return false,
+                cmd = self.commands.recv() => match cmd {
+                    Some(SessionCommand::ResumeAfterCert) => return true,
+                    Some(c) => self.handle_command(c, None),
+                    None => return false,
+                },
+                changed = self.panes.changed() => {
+                    if changed.is_ok() {
+                        let p = *self.panes.borrow_and_update();
+                        self.apply_panes(p, None);
+                    }
+                }
+            }
+        }
+    }
+
+    // ----- one attempt -----------------------------------------------------
+
+    async fn run_attempt(&mut self, attempt: AttemptId, socket: Socket) -> (AttemptEnd, Live) {
+        let (reader, writer) = socket;
+        let cancel = self.stop.child_token();
+        let (in_tx, mut in_rx) = mpsc::channel::<Inbound>(READER_QUEUE);
+        let (out_tx, out_rx) = mpsc::channel::<Outbound>(WRITER_QUEUE);
+        let now = Instant::now();
+        let mut ctx = AttemptCtx {
+            phase: Phase::AwaitingAuth,
+            cseq: CseqTracker::default(),
+            base: now,
+            last_rx: Arc::new(AtomicU64::new(0)),
+            overflow: Arc::new(Notify::new()),
+            overflowed: Arc::new(AtomicBool::new(false)),
+            writer_failed: Arc::new(Notify::new()),
+            auth_deadline: now + self.cfg.auth_reply,
+            gap_at: None,
+            wake_at: None,
+            wake_deadline: None,
+            last_tick: now,
+            last_tick_wall: self.clock.now_ms(),
+            expect_ready: false,
+        };
+        let mut tasks = JoinSet::new();
+        tasks.spawn(reader_task(
+            reader,
+            in_tx,
+            cancel.clone(),
+            ctx.base,
+            Arc::clone(&ctx.last_rx),
+            Arc::clone(&ctx.overflow),
+            Arc::clone(&ctx.overflowed),
+        ));
+        tasks.spawn(writer_task(
+            writer,
+            out_rx,
+            cancel.clone(),
+            Arc::clone(&ctx.writer_failed),
+        ));
+        let live = Live {
+            id: attempt,
+            out: out_tx,
+            tasks,
+            cancel,
+        };
+
+        // auth: last_seq is the applied watermark (D-30).
+        let auth = Auth {
+            token: self.token.clone(),
+            last_seq: self.seq.applied,
+            epoch: PROTOCOL_EPOCH,
+            active_channel_id: self.subs.panes().main_channel,
+            full_state: self.full_state_owed,
+            wake: self.wake_next_dial,
+            identity_public_key: self.identity_key.clone(),
+            features: vec![Auth::FEATURE_VOICE_ROSTER],
+        };
+        if self.wake_next_dial {
+            bump(&self.counters.wake_dials);
+        }
+        if !write(&live, None, &auth) {
+            return (AttemptEnd::Dropped { healthy: None }, live);
+        }
+
+        let mut heartbeat = interval(self.cfg.heartbeat);
+        let mut ws_ping = interval(self.cfg.ws_ping);
+        let mut outbox_tick = interval(self.cfg.outbox_tick);
+        let far = now + Duration::from_secs(365 * 24 * 3600);
+
+        let end = loop {
+            let silence_at = self.silence_deadline(&ctx);
+            let auth_at = match ctx.phase {
+                Phase::AwaitingAuth => {
+                    let first = self.first_auth.map_or(far, |(_, d)| d);
+                    Some(ctx.auth_deadline.min(first))
+                }
+                Phase::Connected(_) => None,
+            };
+            let connected = matches!(ctx.phase, Phase::Connected(_));
+            let outbox_busy = !self.domain.outbox().is_empty();
+            // Cancel safety of every arm: CancellationToken::cancelled,
+            // Notify::notified, mpsc and watch receives, Interval::tick and
+            // sleep_until are all cancel-safe; a losing arm loses nothing.
+            // No arm sends: frames go to the writer with try_send inside the
+            // arm bodies, and deltas to the non-blocking sink.
+            tokio::select! {
+                biased;
+                () = self.stop.cancelled() => break AttemptEnd::Stopped,
+                () = ctx.overflow.notified() => {
+                    bump(&self.counters.reader_overflows);
+                    // Apply what was read, in order; resume from the watermark.
+                    if let Some(end) = self.drain_inbound(&mut in_rx, &live, &mut ctx) {
+                        break end;
+                    }
+                    break AttemptEnd::Dropped { healthy: healthy(&ctx) };
+                }
+                () = ctx.writer_failed.notified() => {
+                    break AttemptEnd::Dropped { healthy: healthy(&ctx) };
+                }
+                msg = in_rx.recv() => {
+                    let Some(msg) = msg else {
+                        break AttemptEnd::Dropped { healthy: healthy(&ctx) };
+                    };
+                    if let Some(end) = self.on_inbound(msg, &live, &mut ctx) {
+                        break end;
+                    }
+                }
+                cmd = self.commands.recv() => match cmd {
+                    Some(SessionCommand::NetworkUp) => {
+                        if connected {
+                            self.wake(&live, &mut ctx);
+                        }
+                    }
+                    Some(c) => self.handle_command(c, connected.then_some(&live)),
+                    None => break AttemptEnd::Stopped,
+                },
+                changed = self.panes.changed() => {
+                    if changed.is_ok() {
+                        let p = *self.panes.borrow_and_update();
+                        self.apply_panes(p, connected.then_some(&live));
+                    }
+                }
+                Some((ticket, result)) = self.history_rx.recv() => self.finish_fetch(ticket, result),
+                _ = heartbeat.tick() => {
+                    let now = Instant::now();
+                    let wall = self.clock.now_ms();
+                    let mono = now.saturating_duration_since(ctx.last_tick);
+                    let wall_elapsed = Duration::from_millis(wall.saturating_sub(ctx.last_tick_wall));
+                    ctx.last_tick = now;
+                    ctx.last_tick_wall = wall;
+                    let suspended = wall_elapsed.saturating_sub(mono) > self.cfg.wake_gap
+                        || mono > self.cfg.wake_gap;
+                    if connected && suspended {
+                        self.wake(&live, &mut ctx);
+                    } else if connected && !write(&live, None, &Ping {}) {
+                        break AttemptEnd::Dropped { healthy: healthy(&ctx) };
+                    }
+                }
+                _ = ws_ping.tick() => {
+                    let _ = live.out.try_send(Outbound::Ping);
+                }
+                _ = outbox_tick.tick(), if outbox_busy => self.outbox_tick(),
+                () = sleep_until(silence_at) => {
+                    if Instant::now() >= self.silence_deadline(&ctx) {
+                        break AttemptEnd::Dropped { healthy: healthy(&ctx) };
+                    }
+                }
+                () = sleep_until(auth_at.unwrap_or(far)), if auth_at.is_some() => {
+                    break AttemptEnd::Dropped { healthy: None };
+                }
+                () = sleep_until(ctx.gap_at.unwrap_or(far)), if ctx.gap_at.is_some() => {
+                    // Apply what was already read before resuming.
+                    if let Some(end) = self.drain_inbound(&mut in_rx, &live, &mut ctx) {
+                        break end;
+                    }
+                    break AttemptEnd::GapResume;
+                }
+            }
+        };
+        // Frames read before a drop are valid: apply them before the next
+        // auth is built (section 4.5 step 2). Not on teardown or terminal.
+        if matches!(end, AttemptEnd::Dropped { .. })
+            && let Some(e) = self.drain_inbound(&mut in_rx, &live, &mut ctx)
+        {
+            return (e, live);
+        }
+        (end, live)
+    }
+
+    fn drain_inbound(
+        &mut self,
+        rx: &mut mpsc::Receiver<Inbound>,
+        live: &Live,
+        ctx: &mut AttemptCtx,
+    ) -> Option<AttemptEnd> {
+        while let Ok(msg) = rx.try_recv() {
+            if let Some(end) = self.on_inbound(msg, live, ctx)
+                && !matches!(end, AttemptEnd::Dropped { .. } | AttemptEnd::GapResume)
+            {
+                return Some(end);
+            }
+        }
+        None
+    }
+
+    fn silence_deadline(&self, ctx: &AttemptCtx) -> Instant {
+        let last = ctx.base + Duration::from_millis(ctx.last_rx.load(Ordering::Acquire));
+        let silence = last + self.cfg.silence;
+        match (ctx.wake_at, ctx.wake_deadline) {
+            (Some(at), Some(d)) if last <= at => silence.min(d),
+            _ => silence,
+        }
+    }
+
+    /// A suspected wake: ping now, shorten the deadline to 15 s (never
+    /// extending one due sooner), and mark the next dials `wake`.
+    fn wake(&mut self, live: &Live, ctx: &mut AttemptCtx) {
+        let now = Instant::now();
+        let _ = write(live, None, &Ping {});
+        let d = now + self.cfg.wake_deadline;
+        ctx.wake_deadline = Some(ctx.wake_deadline.map_or(d, |old| old.min(d)));
+        ctx.wake_at = Some(now);
+        self.wake_next_dial = true;
+    }
+
+    /// Stops the attempt's tasks and joins them; requests pending on the
+    /// attempt fail `Offline` (section 4.5).
+    async fn end_attempt(&mut self, mut live: Live) {
+        live.cancel.cancel();
+        drop(live.out);
+        while live.tasks.join_next().await.is_some() {}
+        if let Some((request, _)) = self.outstanding_join.take() {
+            self.voice(VoiceSignal::JoinFailed {
+                request,
+                code: None,
+            });
+        }
+    }
+
+    /// Teardown and terminal path: answers final commands until `Close`.
+    async fn drain(mut self, live: Option<Live>) -> SessionExit {
+        let mut live = live;
+        if self.close_reply.is_none() {
+            loop {
+                let Some(cmd) = self.commands.recv().await else {
+                    break;
+                };
+                match cmd {
+                    SessionCommand::VoiceLeave { reply } => {
+                        let sent = live
+                            .as_ref()
+                            .is_some_and(|l| write(l, None, &VoiceLeaveRequest {}));
+                        if sent {
+                            let _ = reply.send(LeaveOutcome::Sent);
+                        } else {
+                            self.leave_owed = true;
+                            let _ = reply.send(LeaveOutcome::Owed);
+                        }
+                    }
+                    SessionCommand::Close { reply } => {
+                        self.close_reply = Some(reply);
+                        break;
+                    }
+                    other => self.handle_command(other, None),
+                }
+            }
+        }
+        if let Some(mut l) = live.take() {
+            // Graceful close through the writer, then join both tasks.
+            let _ = l.out.try_send(Outbound::Close);
+            drop(l.out);
+            // The reader ends with the socket; the writer ends after the
+            // close frame.
+            let _ = l.tasks.join_next().await;
+            l.cancel.cancel();
+            while l.tasks.join_next().await.is_some() {}
+        }
+        self.aux.abort_all();
+        while self.aux.join_next().await.is_some() {}
+        if self.terminal.is_none() {
+            self.set_state(ConnectionState::Closed);
+        }
+        if let Some(r) = self.close_reply.take() {
+            let _ = r.send(());
+        }
+        SessionExit {
+            terminal: self.terminal,
+            leave_owed: self.leave_owed,
+            aborted: false,
+        }
+    }
+
+    // ----- inbound ---------------------------------------------------------
+
+    fn on_inbound(
+        &mut self,
+        msg: Inbound,
+        live: &Live,
+        ctx: &mut AttemptCtx,
+    ) -> Option<AttemptEnd> {
+        match msg {
+            Inbound::Activity => None,
+            Inbound::Closed | Inbound::Failed => Some(AttemptEnd::Dropped {
+                healthy: healthy(ctx),
+            }),
+            Inbound::Text(text) => self.on_frame(&text, live, ctx),
+        }
+    }
+
+    fn on_frame(&mut self, text: &str, live: &Live, ctx: &mut AttemptCtx) -> Option<AttemptEnd> {
+        let Ok(env) = Envelope::parse(text) else {
+            // Unreadable: it may have been sequenced. Ask for full state.
+            if matches!(ctx.phase, Phase::Connected(_)) {
+                bump(&self.counters.decode_failures);
+                self.full_state_owed = true;
+                self.arm_gap(ctx);
+            }
+            return None;
+        };
+        if ctx.phase == Phase::AwaitingAuth {
+            return self.on_pre_auth(&env, live, ctx);
+        }
+        if let Some(seq) = env.seq {
+            if ctx.cseq.observe(env.cseq) {
+                bump(&self.counters.cseq_gaps);
+                self.arm_gap(ctx);
+            }
+            if self.seq.check(seq) == SeqVerdict::Duplicate {
+                bump(&self.counters.duplicates);
+                return None;
+            }
+            let end = self.dispatch(&env, live, ctx);
+            self.seq.applied(seq);
+            bump(&self.counters.applied);
+            return end;
+        }
+        self.dispatch(&env, live, ctx)
+    }
+
+    fn arm_gap(&mut self, ctx: &mut AttemptCtx) {
+        if ctx.gap_at.is_some() {
+            return;
+        }
+        let now = Instant::now();
+        if self
+            .last_gap
+            .is_none_or(|t| now.saturating_duration_since(t) > self.cfg.gap_quiet)
+        {
+            self.gap_streak = 0;
+        }
+        self.gap_streak = self.gap_streak.saturating_add(1);
+        self.last_gap = Some(now);
+        ctx.gap_at = Some(now + gap_delay(&mut self.rng, self.gap_streak, self.cfg.gap_delay_unit));
+    }
+
+    fn on_pre_auth(
+        &mut self,
+        env: &Envelope<'_>,
+        live: &Live,
+        ctx: &mut AttemptCtx,
+    ) -> Option<AttemptEnd> {
+        match env.server_type() {
+            Some(ServerMsgType::AuthOk) => match env.decode::<AuthOk>() {
+                Ok(ok) => {
+                    self.on_auth_ok(&ok, live, ctx);
+                    None
+                }
+                Err(_) => Some(AttemptEnd::Dropped { healthy: None }),
+            },
+            Some(ServerMsgType::AuthError) => {
+                let err = env.decode::<AuthError>().ok();
+                let reason = match err.as_ref().and_then(|e| {
+                    (e.code() == Some(WsErrorCode::ProtocolEpochUnsupported)).then_some(e)
+                }) {
+                    Some(e) => TerminalReason::EpochUnsupported {
+                        client: e.client_epoch.unwrap_or(PROTOCOL_EPOCH),
+                        server: e.server_epoch.unwrap_or(0),
+                        min: e.min_epoch.unwrap_or(0),
+                    },
+                    None => TerminalReason::AuthFailed,
+                };
+                Some(AttemptEnd::Terminal(reason))
+            }
+            Some(ServerMsgType::Error) => {
+                let err = env.decode::<ErrorFrame>().ok()?;
+                match err.code() {
+                    Some(WsErrorCode::ServerBusy) => {
+                        let ms = err
+                            .retry_after_ms
+                            .unwrap_or_else(|| self.rng.u64(2_500..=5_000));
+                        let wait = Duration::from_millis(ms.min(30_000));
+                        if let Some((start, deadline)) = self.first_auth.as_mut() {
+                            // Each refusal restarts the 20 s deadline, up to
+                            // 70 s after the first attempt.
+                            let total = *start + self.cfg.first_auth_total;
+                            *deadline = (Instant::now() + wait + self.cfg.first_auth).min(total);
+                        }
+                        Some(AttemptEnd::Busy(wait))
+                    }
+                    Some(WsErrorCode::SessionReplaced) => {
+                        Some(AttemptEnd::Terminal(TerminalReason::SessionReplaced))
+                    }
+                    Some(WsErrorCode::Banned) => Some(AttemptEnd::Terminal(TerminalReason::Banned)),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    fn on_auth_ok(&mut self, ok: &AuthOk, live: &Live, ctx: &mut AttemptCtx) {
+        ctx.phase = Phase::Connected(Instant::now());
+        self.first_auth = None;
+        self.wake_next_dial = false;
+        self.full_state_owed = false;
+        let name = ok
+            .user
+            .display_name
+            .as_deref()
+            .filter(|n| !n.is_empty())
+            .unwrap_or(&ok.user.username);
+        self.domain.set_me(Me {
+            id: ok.user.id,
+            name: Arc::from(name),
+        });
+        ctx.expect_ready = ok.replay_source == ReplaySource::None;
+        if ctx.expect_ready {
+            // A new seq epoch: watermark 0, duplicate filter cleared.
+            self.seq.new_epoch();
+        }
+        self.set_state(ConnectionState::Connected { attempt: live.id });
+        // Step 5: a leave owed from while the socket was down, before ready.
+        if self.leave_owed && write(live, None, &VoiceLeaveRequest {}) {
+            self.leave_owed = false;
+        }
+        self.post_auth_resends(live, !ctx.expect_ready);
+        if !ctx.expect_ready {
+            self.revalidate_all();
+        }
+    }
+
+    /// Section 4.5 step 7, in order: `channel_focus`, `thread_focus`, then
+    /// the voice step (handed to the orchestrator through
+    /// [`VoiceSignal::Resumed`], which drives `voice_watch` and the E2EE
+    /// re-announce through the engine), then the outbox re-sends.
+    /// Activity, listening and presence re-sends arrive with their features.
+    /// With a full resync the voice step waits for `ready` (the roster comes
+    /// with it), so it follows the outbox re-sends in that case.
+    fn post_auth_resends(&mut self, live: &Live, voice_now: bool) {
+        for a in self.subs.after_auth_ok() {
+            self.sub_action(a, Some(live));
+        }
+        if voice_now {
+            self.signal_resumed();
+        }
+        for id in self.domain.outbox_mut().after_auth_ok() {
+            self.write_outbox(id, new_request_id(), live);
+        }
+    }
+
+    fn signal_resumed(&mut self) {
+        if let Some(me) = self.domain.me().map(|m| m.id) {
+            let after_restart = std::mem::take(&mut self.restart_recovery);
+            self.voice(VoiceSignal::Resumed { me, after_restart });
+        }
+    }
+
+    /// Step 8: revalidate every window except DMs.
+    fn revalidate_all(&mut self) {
+        for w in self.domain.window_keys() {
+            if !self.domain.is_dm(w) {
+                self.start_fetch(w);
+            }
+        }
+    }
+
+    fn dispatch(
+        &mut self,
+        env: &Envelope<'_>,
+        live: &Live,
+        ctx: &mut AttemptCtx,
+    ) -> Option<AttemptEnd> {
+        let Some(kind) = env.server_type() else {
+            bump(&self.counters.unknown_types);
+            return None;
+        };
+        let next = self.rev.next();
+        let decoded = match kind {
+            ServerMsgType::Ready => decode(env).map(|r: Ready| {
+                let offset = r.server_time_ms.and_then(|t| {
+                    i64::try_from(self.clock.now_ms())
+                        .ok()
+                        .map(|now| t.saturating_sub(now))
+                });
+                let d =
+                    self.domain
+                        .apply_ready(&r.channels, r.capabilities, &r.voice_states, offset);
+                self.emit(d);
+                // Windows of visible panes survive a ready; repaint them.
+                if let Some(me) = self.domain.me().map(|m| m.id) {
+                    self.voice(VoiceSignal::Ready {
+                        me,
+                        roster: r.voice_states.clone(),
+                    });
+                }
+                if ctx.expect_ready {
+                    ctx.expect_ready = false;
+                    self.signal_resumed();
+                    self.revalidate_all();
+                }
+            }),
+            ServerMsgType::ChatMessage => decode(env).map(|m: ChatMessage| {
+                let d = self.domain.apply_chat_message(&m, next);
+                self.emit(d);
+            }),
+            ServerMsgType::ChatSendOk => decode(env).map(|ok: ChatSendOk| {
+                let d = self.domain.apply_chat_send_ok(&ok, env.id, next);
+                self.emit(d);
+            }),
+            ServerMsgType::ChatEdited => decode(env).map(|e: ChatEdited| {
+                let d = self.domain.apply_chat_edited(&e);
+                self.emit(d);
+            }),
+            ServerMsgType::ChatDeleted => decode(env).map(|e: ChatDeleted| {
+                let d = self.domain.apply_chat_deleted(&e);
+                self.emit(d);
+            }),
+            ServerMsgType::ChannelCreate => decode(env).map(|c: ChannelCreate| {
+                let d = self.domain.apply_channel_upsert(&c.0);
+                self.emit(d);
+            }),
+            ServerMsgType::ChannelUpdate => decode(env).map(|c: ChannelUpdate| {
+                let d = self.domain.apply_channel_upsert(&c.0);
+                self.emit(d);
+            }),
+            ServerMsgType::ChannelDelete => decode(env).map(|c: ChannelDelete| {
+                let d = self.domain.apply_channel_delete(c.id);
+                self.emit(d);
+            }),
+            ServerMsgType::VoiceToken => decode(env).map(|t: VoiceTokenFrame| {
+                if self
+                    .outstanding_join
+                    .is_some_and(|(r, c)| Some(r) == env.id || c == t.channel_id)
+                {
+                    self.outstanding_join = None;
+                }
+                self.voice(VoiceSignal::Token {
+                    channel: t.channel_id,
+                    request: env.id,
+                    url: t.url,
+                    direct_url: t.direct_url.filter(|u| !u.is_empty()),
+                    token: t.token,
+                    key_holder: t.is_key_holder,
+                });
+            }),
+            ServerMsgType::VoiceState => decode(env).map(|s: VoiceStateFrame| {
+                self.domain.apply_voice_state(&s.0);
+                self.voice(VoiceSignal::State(s.0));
+            }),
+            ServerMsgType::VoiceLeave => decode(env).map(|l: VoiceLeft| {
+                self.domain.apply_voice_left(l.channel_id, l.user_id);
+                self.voice(VoiceSignal::Left {
+                    channel: l.channel_id,
+                    user: l.user_id,
+                });
+            }),
+            ServerMsgType::VoiceMoved => decode(env).map(|m: VoiceMoved| {
+                self.voice(VoiceSignal::Moved {
+                    to: m.to_channel_id,
+                });
+            }),
+            ServerMsgType::VoiceDisconnected => decode(env).map(|d: VoiceDisconnected| {
+                self.voice(VoiceSignal::Disconnected {
+                    channel: d.channel_id,
+                    moved_to_other_device: d.is_moved_to_other_device(),
+                });
+            }),
+            ServerMsgType::ServerRestart => decode(env).map(|r: ServerRestart| {
+                if r.delay_seconds > 0 {
+                    let spread = Duration::from_millis(u64::from(r.reconnect_spread_ms));
+                    self.restart = Some(RestartPlan {
+                        drop_at: Instant::now() + Duration::from_secs(u64::from(r.delay_seconds)),
+                        offset: jitter(&mut self.rng, Duration::ZERO, spread),
+                    });
+                    self.set_state(ConnectionState::RestartCountdown {
+                        delay_seconds: r.delay_seconds,
+                    });
+                } else {
+                    self.restart = None;
+                    self.set_state(ConnectionState::Connected { attempt: live.id });
+                }
+            }),
+            ServerMsgType::Error => match decode::<ErrorFrame>(env) {
+                Ok(e) => return self.on_error(&e, env.id),
+                Err(e) => Err(e),
+            },
+            // Known types this step does not model yet are counted and
+            // ignored; their lanes add reducers (section 5.5).
+            _ => Ok(()),
+        };
+        if decoded.is_err() {
+            // A known frame that fails typed decode: its seq is consumed by
+            // the caller, full state is owed, and a gap resume is armed.
+            bump(&self.counters.decode_failures);
+            if env.seq.is_some() {
+                self.full_state_owed = true;
+                self.arm_gap(ctx);
+            }
+        }
+        None
+    }
+
+    fn on_error(&mut self, e: &ErrorFrame, request: Option<RequestId>) -> Option<AttemptEnd> {
+        let code = e.code();
+        match code {
+            Some(WsErrorCode::SessionReplaced) => {
+                return Some(AttemptEnd::Terminal(TerminalReason::SessionReplaced));
+            }
+            Some(WsErrorCode::Banned) => return Some(AttemptEnd::Terminal(TerminalReason::Banned)),
+            _ => {}
+        }
+        if let Some(req) = request {
+            if let Some((id, channel)) = self.domain.refuse_send(req, code) {
+                let d = self.domain.echo_changed(id, channel);
+                self.emit(d);
+                return None;
+            }
+            if self.outstanding_join.is_some_and(|(r, _)| r == req) {
+                self.outstanding_join = None;
+                self.voice(VoiceSignal::JoinFailed { request: req, code });
+            }
+            return None;
+        }
+        // Older servers send join refusals without an id.
+        if let (Some((req, _)), Some(c)) = (self.outstanding_join, code)
+            && JOIN_REFUSAL_CODES.contains(&c)
+        {
+            self.outstanding_join = None;
+            self.voice(VoiceSignal::JoinFailed {
+                request: req,
+                code: Some(c),
+            });
+        }
+        None
+    }
+
+    // ----- commands --------------------------------------------------------
+
+    fn handle_command(&mut self, cmd: SessionCommand, live: Option<&Live>) {
+        match cmd {
+            SessionCommand::Send {
+                request,
+                channel,
+                content,
+                reply,
+            } => {
+                let now_ms = i64::try_from(self.clock.now_ms())
+                    .unwrap_or(i64::MAX)
+                    .saturating_add(self.domain.clock_offset_ms());
+                let floor = self.domain.capabilities().message_retry_floor_ms;
+                let millis = u64::try_from(now_ms).unwrap_or(0).max(floor);
+                let result =
+                    self.domain
+                        .outbox_mut()
+                        .enqueue(channel, &content, millis, random_bytes());
+                if let Ok(id) = result {
+                    let d = self.domain.echo_appended(id, channel);
+                    self.emit(d);
+                    if let Some(l) = live {
+                        self.write_outbox(id, request, l);
+                    }
+                }
+                let _ = reply.send(result);
+            }
+            SessionCommand::Retry { id, reply } => {
+                let result = self.domain.outbox_mut().retry(id);
+                if result.is_ok()
+                    && let Some(channel) = self.domain.outbox_channel(id)
+                {
+                    let d = self.domain.echo_changed(id, channel);
+                    self.emit(d);
+                    if let Some(l) = live {
+                        self.write_outbox(id, new_request_id(), l);
+                    }
+                }
+                let _ = reply.send(result);
+            }
+            SessionCommand::Discard { id } => {
+                let channel = self.domain.outbox_channel(id);
+                if self.domain.outbox_mut().discard(id)
+                    && let Some(c) = channel
+                {
+                    self.emit(vec![DeltaKind::MessageRemoved {
+                        window: WindowKey(c),
+                        key: MessageKey::Local(id),
+                    }]);
+                }
+            }
+            SessionCommand::VoiceJoin {
+                request,
+                channel,
+                user_initiated,
+            } => {
+                let join = VoiceJoin {
+                    channel_id: channel,
+                    user_initiated,
+                };
+                if live.is_some_and(|l| write(l, Some(request), &join)) {
+                    self.outstanding_join = Some((request, channel));
+                } else {
+                    self.voice(VoiceSignal::JoinFailed {
+                        request,
+                        code: None,
+                    });
+                }
+            }
+            SessionCommand::VoiceLeave { reply } => {
+                if live.is_some_and(|l| write(l, None, &VoiceLeaveRequest {})) {
+                    let _ = reply.send(LeaveOutcome::Sent);
+                } else {
+                    self.leave_owed = true;
+                    let _ = reply.send(LeaveOutcome::Owed);
+                }
+            }
+            SessionCommand::SetCallHeld(c) => self.call_held = c,
+            SessionCommand::NetworkUp | SessionCommand::ResumeAfterCert => {}
+            SessionCommand::Close { reply } => {
+                self.close_reply = Some(reply);
+                self.stop.cancel();
+            }
+        }
+    }
+
+    fn write_outbox(&mut self, id: ClientMessageId, request: RequestId, live: &Live) {
+        let now = Instant::now();
+        if let Some(frame) = self.domain.outbox_mut().frame_for(id, request, now) {
+            // A full writer queue leaves the entry for the next auth_ok.
+            let _ = write(live, Some(request), &frame);
+        }
+    }
+
+    fn outbox_tick(&mut self) {
+        let now = Instant::now();
+        let now_ms = u64::try_from(
+            i64::try_from(self.clock.now_ms())
+                .unwrap_or(i64::MAX)
+                .saturating_add(self.domain.clock_offset_ms()),
+        )
+        .unwrap_or(0);
+        let window = self
+            .domain
+            .capabilities()
+            .message_retry_window_seconds
+            .map_or(MAX_RETRY_WINDOW, Duration::from_secs);
+        let changed = self.domain.outbox_mut().expire(now, now_ms, window);
+        for id in changed {
+            if let Some(channel) = self.domain.outbox_channel(id) {
+                let d = self.domain.echo_changed(id, channel);
+                self.emit(d);
+            }
+        }
+    }
+
+    // ----- subscriptions and history ---------------------------------------
+
+    fn apply_panes(&mut self, panes: VisiblePanes, live: Option<&Live>) {
+        if panes.session_id.is_some_and(|s| s != self.id) {
+            return;
+        }
+        for a in self.subs.update(panes, live.is_some()) {
+            self.sub_action(a, live);
+        }
+    }
+
+    fn sub_action(&mut self, a: SubAction, live: Option<&Live>) {
+        match a {
+            SubAction::FocusChannel(c) => {
+                if let Some(l) = live {
+                    let _ = write(
+                        l,
+                        None,
+                        &ChannelFocus {
+                            channel_id: c,
+                            read: false,
+                        },
+                    );
+                }
+            }
+            SubAction::FocusThread(t) => {
+                if let Some(l) = live {
+                    let _ = write(l, None, &ThreadFocus { thread_id: t });
+                }
+            }
+            SubAction::MarkStale(w) => {
+                let p = self.subs.panes();
+                let visible: Vec<WindowKey> = [p.main_channel, p.thread, p.open_dm]
+                    .into_iter()
+                    .flatten()
+                    .map(WindowKey)
+                    .collect();
+                let d = self.domain.mark_stale(w, &visible);
+                self.emit(d);
+            }
+            SubAction::Revalidate { window, dm } => {
+                self.domain.open_window(window, dm);
+                // Paint from cache with a stale marker, then revalidate.
+                let snap = self.domain.snapshot(window, self.rev.next());
+                self.emit(vec![snap]);
+                if live.is_some() {
+                    self.start_fetch(window);
+                }
+            }
+        }
+    }
+
+    fn start_fetch(&mut self, w: WindowKey) {
+        let Some(ticket) = self.domain.begin_fetch(w) else {
+            return;
+        };
+        let newest = self.domain.newest(w);
+        let history = Arc::clone(&self.history);
+        let tx = self.history_tx.clone();
+        self.aux.spawn(async move {
+            let result = fetch_window(history.as_ref(), w.0, newest).await;
+            // A separate task may wait for room; the session never does.
+            let _ = tx.send((ticket, result)).await;
+        });
+    }
+
+    fn finish_fetch(
+        &mut self,
+        ticket: FetchTicket,
+        result: Result<Vec<MessagePage>, crate::error::ApiError>,
+    ) {
+        match result {
+            Ok(pages) => {
+                let live = self.subs.is_live(ticket.window) || self.domain.is_dm(ticket.window);
+                let next = self.rev.next();
+                let d = self.domain.finish_fetch(ticket, &pages, live, next);
+                self.emit(d);
+            }
+            Err(_) => self.domain.fail_fetch(ticket),
+        }
+        // Reap finished fetch tasks so the set stays small.
+        while let Some(Ok(())) = self.aux.try_join_next() {}
+    }
+}
+
+fn healthy(ctx: &AttemptCtx) -> Option<Duration> {
+    match ctx.phase {
+        Phase::Connected(since) => Some(Instant::now().saturating_duration_since(since)),
+        Phase::AwaitingAuth => None,
+    }
+}
+
+fn decode<T: ServerPayload>(env: &Envelope<'_>) -> Result<T, owncord_proto::DecodeError> {
+    env.decode::<T>()
+}
+
+/// Serialises and queues a frame without waiting. `false` when the writer
+/// queue is full or gone.
+fn write<T: ClientPayload>(live: &Live, id: Option<RequestId>, payload: &T) -> bool {
+    let Ok(text) = ClientFrame::new(id, payload).to_json() else {
+        return false;
+    };
+    live.out.try_send(Outbound::Text(text)).is_ok()
+}
+
+fn interval(period: Duration) -> Interval {
+    let mut i = tokio::time::interval_at(Instant::now() + period, period);
+    i.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    i
+}
+
+async fn fetch_window(
+    history: &dyn HistorySource,
+    channel: ChannelId,
+    newest: Option<owncord_proto::MessageId>,
+) -> Result<Vec<MessagePage>, crate::error::ApiError> {
+    let latest = history.fetch(channel, HistoryQuery::Latest).await?;
+    let oldest_in_page = latest.messages.iter().map(|m| m.id).min();
+    let mut pages = vec![latest];
+    // Fill a gap between what we hold and the newest page.
+    if let (Some(mut after), Some(oldest)) = (newest, oldest_in_page) {
+        for _ in 0..MAX_GAP_PAGES {
+            if after >= oldest {
+                break;
+            }
+            let page = history.fetch(channel, HistoryQuery::After(after)).await?;
+            let Some(max) = page.messages.iter().map(|m| m.id).max() else {
+                break;
+            };
+            let more = page.has_more;
+            pages.push(page);
+            if !more || max >= oldest {
+                break;
+            }
+            after = max;
+        }
+    }
+    Ok(pages)
+}
+
+/// The reader: always reads, so pings are answered and the server never
+/// sees a stalled consumer (G-037). Never waits on the reducer: a full
+/// queue ends the attempt deliberately.
+async fn reader_task(
+    mut reader: Box<dyn FrameReader>,
+    tx: mpsc::Sender<Inbound>,
+    cancel: CancellationToken,
+    base: Instant,
+    last_rx: Arc<AtomicU64>,
+    overflow: Arc<Notify>,
+    overflowed: Arc<AtomicBool>,
+) {
+    loop {
+        // Cancel safety: `FrameReader::next` is cancel-safe by contract.
+        let ev = tokio::select! {
+            biased;
+            () = cancel.cancelled() => return,
+            ev = reader.next() => ev,
+        };
+        let ms = u64::try_from(Instant::now().saturating_duration_since(base).as_millis())
+            .unwrap_or(u64::MAX);
+        last_rx.store(ms, Ordering::Release);
+        let (msg, last) = match ev {
+            Ok(WsEvent::Text(t)) => (Inbound::Text(t), false),
+            Ok(WsEvent::Activity) => (Inbound::Activity, false),
+            Ok(WsEvent::Closed { .. }) => (Inbound::Closed, true),
+            Err(_) => (Inbound::Failed, true),
+        };
+        if tx.try_send(msg).is_err() {
+            overflowed.store(true, Ordering::Release);
+            overflow.notify_one();
+            return;
+        }
+        if last {
+            return;
+        }
+    }
+}
+
+/// The writer: drains its queue; a frame in flight is never cancelled (the
+/// send is not a `select!` arm). Each write has the transport's 10 s
+/// deadline.
+async fn writer_task(
+    mut writer: Box<dyn FrameWriter>,
+    mut rx: mpsc::Receiver<Outbound>,
+    cancel: CancellationToken,
+    failed: Arc<Notify>,
+) {
+    loop {
+        // Cancel safety: only the receive is raced against cancellation.
+        let msg = tokio::select! {
+            biased;
+            msg = rx.recv() => msg,
+            () = cancel.cancelled() => return,
+        };
+        let result = match msg {
+            Some(Outbound::Text(t)) => writer.send_text(t).await,
+            Some(Outbound::Ping) => writer.ping().await,
+            Some(Outbound::Close) => {
+                let _ = writer.close().await;
+                return;
+            }
+            None => return,
+        };
+        if result.is_err() {
+            failed.notify_one();
+            return;
+        }
+    }
+}
