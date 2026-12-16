@@ -45,7 +45,12 @@ impl ServerShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let composer = TextField::new(Text::new(Key::ComposerPlaceholder), false, window, cx);
+        let composer = TextField::new(
+            Text::new(Key::ComposerPlaceholder).arg("channel", ""),
+            false,
+            window,
+            cx,
+        );
         let m = models.read(cx);
         let (servers, tree, members, navigator) = (
             m.servers.clone(),
@@ -114,7 +119,7 @@ impl ServerShell {
         let m = self.models.read(cx);
         let (navigator, tree) = (m.navigator.clone(), m.tree.clone());
         let nav = navigator.read(cx);
-        let (session, channel) = (nav.session(), nav.main_channel());
+        let (session, mut channel) = (nav.session(), nav.main_channel());
         if let (Some(session), None) = (session, channel) {
             let first = tree
                 .read(cx)
@@ -122,13 +127,12 @@ impl ServerShell {
                 .filter(|s| *s == session)
                 .and_then(|_| tree.read(cx).first_text_channel());
             if let Some(first) = first {
-                // The navigator's observer calls `sync` again.
                 navigator.update(cx, |n, cx| {
                     if n.open_channel(session, first) {
                         cx.notify();
                     }
                 });
-                return;
+                channel = Some(first);
             }
         }
         if channel != self.open_channel() {

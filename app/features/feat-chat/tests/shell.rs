@@ -149,3 +149,30 @@ fn layout_at_1280_by_720(cx: &mut TestAppContext) {
 fn layout_at_940_by_600(cx: &mut TestAppContext) {
     check_layout(cx, 940., 600.);
 }
+
+#[gpui::test]
+fn a_session_whose_channels_arrive_later_opens_its_first_channel(cx: &mut TestAppContext) {
+    owncord_ui::testing::init(cx);
+    cx.update(feat_chat::actions::bind_keys);
+    let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
+    cx.update(|cx| {
+        let nav = models.read(cx).navigator.clone();
+        nav.update(cx, |n, _| n.open_server(session()));
+    });
+    let m = models.clone();
+    let (shell, _, mut vcx) =
+        owncord_ui::testing::open_window(cx, size(px(1280.), px(720.)), move |w, cx| {
+            cx.new(|cx| ServerShell::new(m, Rc::new(Chat(Rc::default())), w, cx))
+        });
+    assert_eq!(vcx.read_entity(&shell, |s, _| s.open_channel()), None);
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(fixtures::ready(session(), 3), cx);
+        });
+    });
+    vcx.run_until_parked();
+    assert_eq!(
+        vcx.read_entity(&shell, |s, _| s.open_channel()),
+        Some(ch(fixtures::GENERAL))
+    );
+}
