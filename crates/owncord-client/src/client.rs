@@ -132,6 +132,29 @@ impl std::fmt::Debug for ConnectParams {
 }
 
 impl ConnectParams {
+    /// Parameters over any socket factory and history source, with the
+    /// system clock and default session timings (in-process servers in
+    /// measurements and examples).
+    pub fn over_connector(
+        profile: String,
+        connector: Arc<dyn Connector>,
+        history: Arc<dyn HistorySource>,
+        token: SecretString,
+    ) -> Self {
+        Self {
+            profile,
+            token,
+            connector,
+            history,
+            config: SessionConfig::default(),
+            clock: Arc::new(SystemClock),
+            identity_public_key: None,
+            first_sign_in: false,
+            leave_owed: false,
+            account: None,
+        }
+    }
+
     /// Production parameters over a pinned transport.
     pub fn over_transport(profile: String, transport: Arc<Transport>, token: SecretString) -> Self {
         Self {
