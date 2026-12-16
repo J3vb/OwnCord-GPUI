@@ -30,6 +30,9 @@
 //! - a `voice_leave` the session's command queue had no room for stays
 //!   pending: it is queued before the session's next join, on its next
 //!   signal, or at teardown (owed when it cannot be written there);
+//! - a join reserves room in the session's command queue for everything it
+//!   queues there before it ends a held call or bumps the attempt, so a
+//!   `Busy` answer changes nothing;
 //! - a `Resync` that stands in for dropped call signals ends a held call
 //!   the roster no longer lists and gives up an outstanding join with a
 //!   `voice_leave`.
@@ -41,7 +44,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use owncord_core::{LeaveOutcome, SessionCommand, SessionHandle, VoiceSignal, new_request_id};
+use owncord_core::{
+    Busy, CommandRoom, LeaveOutcome, SessionCommand, SessionHandle, VoiceSignal, new_request_id,
+};
 use owncord_proto::payloads::VoiceStateRow;
 use owncord_proto::{ChannelId, RequestId, SessionId, UserId};
 use owncord_voice_api::{
@@ -112,6 +117,16 @@ struct State {
     changed: bool,
     /// Bumped per publish, under the lock.
     generation: u64,
+}
+
+impl SessionVoice {
+    /// Queues `cmd`, in `room` when one was reserved on this session.
+    fn command(&self, room: Option<&mut CommandRoom<'_>>, cmd: SessionCommand) -> Result<(), Busy> {
+        match room {
+            Some(r) => r.send(cmd),
+            None => self.handle.command(cmd),
+        }
+    }
 }
 
 /// The voice orchestrator.
@@ -256,51 +271,69 @@ impl VoiceOrchestrator {
         user_initiated: bool,
     ) -> Result<RequestId, ClientError> {
         let mut st = self.lock();
-        if !st.sessions.get(&session).is_some_and(|s| s.gate_open) {
+        let Some(s) = st.sessions.get(&session).filter(|s| s.gate_open) else {
             return Err(ClientError::NoSession);
-        }
-        if let Some(owner) = st.held {
+        };
+        let handle = s.handle.clone();
+        let held = st.held;
+        let held_here = held.is_some_and(|o| o.session_id == session);
+        // Room for every command this join queues on the session (the held
+        // call's `SetCallHeld` and `voice_leave`, or a pending leave, then
+        // the join) is reserved before anything changes, so `Busy` leaves
+        // the call, the attempt and the outstanding join as they were.
+        let need = 1 + if held_here {
+            2
+        } else {
+            usize::from(s.leave_unsent)
+        };
+        let mut room = handle.reserve(need)?;
+        if let Some(owner) = held {
             // Moving between channels or sessions: the old call ends here.
-            let _ = self.end_held(&mut st, owner, DisconnectReason::UserLeft, None);
+            let in_room = held_here.then_some(&mut room);
+            let _ = self.end_held(&mut st, owner, DisconnectReason::UserLeft, None, in_room);
         }
-        let result = Self::send_join(&mut st, session, channel, user_initiated);
+        let result = Self::send_join(&mut st, session, channel, user_initiated, &mut room);
         self.release(st);
         result
     }
 
     /// Sends `voice_join` for a new attempt and makes it the outstanding
-    /// join of `session`.
+    /// join of `session`. `room` was reserved on the session for the join
+    /// and a pending leave; the attempt changes only once both are queued.
     fn send_join(
         st: &mut State,
         session: SessionId,
         channel: ChannelId,
         user_initiated: bool,
+        room: &mut CommandRoom<'_>,
     ) -> Result<RequestId, ClientError> {
-        // A join supersedes a rejoin any session still expected.
-        for s in st.sessions.values_mut() {
-            s.server_left = None;
-        }
-        st.attempt = st.attempt.next();
-        let attempt = st.attempt;
         let request = new_request_id();
         let s = st
             .sessions
             .get_mut(&session)
             .ok_or(ClientError::NoSession)?;
         // A pending leave goes first, or the join would be left by it.
-        if s.leave_unsent && !Self::queue_leave(s, None) {
+        if s.leave_unsent && !Self::queue_leave(s, None, Some(&mut *room)) {
             return Err(ClientError::Busy);
         }
-        s.handle.command(SessionCommand::VoiceJoin {
+        room.send(SessionCommand::VoiceJoin {
             request,
             channel,
             user_initiated,
         })?;
-        s.outstanding = Some(Outstanding {
-            request,
-            channel,
-            attempt,
-        });
+        // A join supersedes a rejoin any session still expected.
+        for s in st.sessions.values_mut() {
+            s.server_left = None;
+        }
+        st.attempt = st.attempt.next();
+        let attempt = st.attempt;
+        if let Some(s) = st.sessions.get_mut(&session) {
+            s.outstanding = Some(Outstanding {
+                request,
+                channel,
+                attempt,
+            });
+        }
         Ok(request)
     }
 
@@ -318,7 +351,13 @@ impl VoiceOrchestrator {
         if let Some(owner) = owner {
             self.end_by_server(st, session, owner, reason, CallOwnership::None);
         }
-        let _ = Self::send_join(st, session, channel, false);
+        let Some(s) = st.sessions.get(&session) else {
+            return;
+        };
+        let handle = s.handle.clone();
+        if let Ok(mut room) = handle.reserve(1 + usize::from(s.leave_unsent)) {
+            let _ = Self::send_join(st, session, channel, false, &mut room);
+        }
     }
 
     /// The server ended the held call: tell the engine, never send
@@ -359,7 +398,7 @@ impl VoiceOrchestrator {
             .is_some();
         let rx = if let Some(owner) = st.held.filter(|o| o.session_id == session) {
             let (tx, rx) = oneshot::channel();
-            let _ = self.end_held(&mut st, owner, DisconnectReason::UserLeft, Some(tx));
+            let _ = self.end_held(&mut st, owner, DisconnectReason::UserLeft, Some(tx), None);
             Some(rx)
         } else if gave_up {
             // A token for the given-up join is now stray.
@@ -377,31 +416,37 @@ impl VoiceOrchestrator {
     /// no outcome.
     fn send_leave(s: &mut SessionVoice) -> oneshot::Receiver<LeaveOutcome> {
         let (reply, rx) = oneshot::channel();
-        Self::queue_leave(s, Some(reply));
+        Self::queue_leave(s, Some(reply), None);
         rx
     }
 
-    /// Queues `voice_leave`, answering `reply` when given; records whether
-    /// it is still to be queued. Returns whether it was queued.
-    fn queue_leave(s: &mut SessionVoice, reply: Option<oneshot::Sender<LeaveOutcome>>) -> bool {
+    /// Queues `voice_leave` (in `room` when one was reserved on the
+    /// session), answering `reply` when given; records whether it is still
+    /// to be queued. Returns whether it was queued.
+    fn queue_leave(
+        s: &mut SessionVoice,
+        reply: Option<oneshot::Sender<LeaveOutcome>>,
+        room: Option<&mut CommandRoom<'_>>,
+    ) -> bool {
         let reply = reply.unwrap_or_else(|| oneshot::channel().0);
         let queued = s
-            .handle
-            .command(SessionCommand::VoiceLeave { reply })
+            .command(room, SessionCommand::VoiceLeave { reply })
             .is_ok();
         s.leave_unsent = !queued;
         queued
     }
 
     /// Ends the held call: bumps the attempt so late events cannot act on
-    /// it, tells the engine, and (when `leave` is given) sends
-    /// `voice_leave`. Returns whether the leave command was queued.
+    /// it, tells the engine, and sends `voice_leave` (answering `leave`
+    /// when given). Commands to the owner's session go in `room` when one
+    /// was reserved there. Returns whether the leave command was queued.
     fn end_held(
         &self,
         st: &mut State,
         owner: VoiceOwner,
         reason: DisconnectReason,
         leave: Option<oneshot::Sender<LeaveOutcome>>,
+        mut room: Option<&mut CommandRoom<'_>>,
     ) -> bool {
         st.held = None;
         st.attempt = st.attempt.next();
@@ -409,8 +454,8 @@ impl VoiceOrchestrator {
         let mut queued = false;
         if let Some(s) = st.sessions.get_mut(&owner.session_id) {
             s.ownership = CallOwnership::None;
-            let _ = s.handle.command(SessionCommand::SetCallHeld(None));
-            queued = Self::queue_leave(s, leave);
+            let _ = s.command(room.as_deref_mut(), SessionCommand::SetCallHeld(None));
+            queued = Self::queue_leave(s, leave, room);
         }
         st.changed = true;
         queued
@@ -435,7 +480,13 @@ impl VoiceOrchestrator {
         let mut st = self.lock();
         let rx = if let Some(owner) = st.held.filter(|o| o.session_id == session) {
             let (tx, rx) = oneshot::channel();
-            let _ = self.end_held(&mut st, owner, DisconnectReason::SessionEnded, Some(tx));
+            let _ = self.end_held(
+                &mut st,
+                owner,
+                DisconnectReason::SessionEnded,
+                Some(tx),
+                None,
+            );
             Some(rx)
         } else {
             st.sessions
@@ -481,7 +532,7 @@ impl VoiceOrchestrator {
         if let Some(s) = st.sessions.get_mut(&session)
             && s.leave_unsent
         {
-            Self::queue_leave(s, None);
+            Self::queue_leave(s, None, None);
         }
         self.apply_signal(&mut st, session, signal, devices.unwrap_or_default());
         self.release(st);
@@ -664,7 +715,7 @@ impl VoiceOrchestrator {
         if let Some(s) = st.sessions.get_mut(&session)
             && s.outstanding.take().is_some()
         {
-            Self::queue_leave(s, None);
+            Self::queue_leave(s, None, None);
             st.attempt = st.attempt.next();
         }
         None
@@ -730,7 +781,7 @@ impl VoiceOrchestrator {
             if s.outstanding.is_none() && !holds {
                 // The server joined for a join given up here: leave it. A
                 // later join, or the held call, is never touched.
-                Self::queue_leave(s, None);
+                Self::queue_leave(s, None, None);
             }
             return;
         };

@@ -34,8 +34,9 @@ pub use history::{HistoryQuery, HistorySource, RestHistory};
 pub use outbox::{Outbox, OutboxError};
 pub use rows::{ChannelRow, FailReason, MemberRow, MessageKey, MessageRow, RowState};
 pub use session::{
-    AttemptId, ConnectionState, LeaveOutcome, SendTicket, ServerSession, SessionCommand,
-    SessionCounters, SessionExit, SessionHandle, SessionParams, VoiceSignal, new_request_id,
+    AttemptId, CommandRoom, ConnectionState, LeaveOutcome, SendTicket, ServerSession,
+    SessionCommand, SessionCounters, SessionExit, SessionHandle, SessionParams, VoiceSignal,
+    new_request_id,
 };
 pub use subscriptions::{SubAction, Subscriptions, VisiblePanes};
 

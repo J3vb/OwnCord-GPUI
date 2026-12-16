@@ -443,6 +443,31 @@ pub struct SessionHandle {
     counters: Arc<SessionCounters>,
 }
 
+/// Room reserved in a session's command queue: each [`CommandRoom::send`]
+/// uses one reserved place. Places not used are given back on drop.
+pub struct CommandRoom<'a>(mpsc::PermitIterator<'a, SessionCommand>);
+
+impl std::fmt::Debug for CommandRoom<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CommandRoom")
+            .field("left", &self.0.len())
+            .finish()
+    }
+}
+
+impl CommandRoom<'_> {
+    /// Queues `cmd` in a reserved place.
+    ///
+    /// # Errors
+    ///
+    /// [`Busy`] when every reserved place is used.
+    pub fn send(&mut self, cmd: SessionCommand) -> Result<(), Busy> {
+        let permit = self.0.next().ok_or(Busy)?;
+        permit.send(cmd);
+        Ok(())
+    }
+}
+
 /// A queued send: its correlation id and the outbox's answer.
 #[derive(Debug)]
 pub struct SendTicket {
@@ -484,6 +509,20 @@ impl SessionHandle {
     /// [`Busy`] when the queue is full or the session is gone.
     pub fn command(&self, cmd: SessionCommand) -> Result<(), Busy> {
         self.commands.try_send(cmd).map_err(|_| Busy)
+    }
+
+    /// Reserves `n` places in the command queue, so the next `n` sends
+    /// through the returned room are never refused.
+    ///
+    /// # Errors
+    ///
+    /// [`Busy`] when the queue has fewer than `n` free places or the
+    /// session is gone; nothing is reserved then.
+    pub fn reserve(&self, n: usize) -> Result<CommandRoom<'_>, Busy> {
+        self.commands
+            .try_reserve_many(n)
+            .map(CommandRoom)
+            .map_err(|_| Busy)
     }
 
     /// Sends a chat message.

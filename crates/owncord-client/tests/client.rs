@@ -499,6 +499,72 @@ async fn a_leave_that_found_the_queue_full_is_sent_later() {
     h.shutdown().await;
 }
 
+fn fill_commands(h: &ClientHandle, sid: SessionId) {
+    // Nothing awaits after this, so the session task cannot drain the queue.
+    let session = h.session(sid).unwrap();
+    while session
+        .command(owncord_core::SessionCommand::SetCallHeld(Some(ch(10))))
+        .is_ok()
+    {}
+}
+
+/// A join that finds the session's command queue full answers `Busy` and
+/// leaves the held call as it was.
+#[tokio::test(start_paused = true)]
+async fn a_busy_join_keeps_the_held_call() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = held(&server, &h).await;
+    let before = engine.directives().len();
+    fill_commands(&h, sid);
+    assert!(matches!(h.join_voice(sid, ch(11)), Err(ClientError::Busy)));
+    assert!(matches!(h.ownership(sid), CallOwnership::HeldHere(_)));
+    assert_eq!(
+        engine.directives().len(),
+        before,
+        "nothing reached the engine"
+    );
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(server.client_frames_of(A, "voice_leave").is_empty());
+    assert_eq!(server.call_of_token(A), Some(10));
+    h.shutdown().await;
+}
+
+/// A join that finds the session's command queue full answers `Busy` and
+/// keeps the outstanding join: its token is still accepted.
+#[tokio::test(start_paused = true)]
+async fn a_busy_join_keeps_the_outstanding_join() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = h.connect(params(&server, A)).await.unwrap();
+    connected(&h, sid).await;
+    server.script(|s| s.hold_voice_tokens = true);
+    h.join_voice(sid, ch(10)).unwrap();
+    until("joined on the server", || {
+        server.call_of_token(A) == Some(10)
+    })
+    .await;
+    fill_commands(&h, sid);
+    assert!(matches!(h.join_voice(sid, ch(11)), Err(ClientError::Busy)));
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    server.release_voice_tokens();
+    until("held", || {
+        matches!(h.ownership(sid), CallOwnership::HeldHere(_))
+    })
+    .await;
+    assert_eq!(connects(&engine), 1);
+    assert_eq!(
+        h.voice()
+            .counters()
+            .stray_tokens
+            .load(std::sync::atomic::Ordering::SeqCst),
+        0
+    );
+    h.shutdown().await;
+}
+
 /// A server-side leave on one session expects a `voice_moved` to rejoin;
 /// a join on another session in the meantime supersedes it, so a late
 /// `voice_moved` on the first session takes nothing from the second.
