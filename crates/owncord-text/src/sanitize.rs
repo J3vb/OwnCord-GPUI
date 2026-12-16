@@ -1,0 +1,238 @@
+//! Plain-text sanitiser for server and peer strings (NET-6, REN-6).
+//!
+//! Server strings are plain text: control characters are stripped, length is
+//! capped, embedded bidi controls are removed (the renderer isolates the whole
+//! string instead, see [`isolate`]), and runs of zero-width characters and of
+//! combining marks are capped so a flood cannot stack glyphs or hide text.
+//!
+//! The sanitiser is total (any input gives an output), linear in the input,
+//! idempotent, and returns the input unchanged without allocating when there
+//! is nothing to do.
+
+use std::borrow::Cow;
+use unicode_normalization::char::is_combining_mark;
+
+/// Limits for one kind of string.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlainTextLimits {
+    /// Most Unicode scalar values kept; a longer string is cut and ends in
+    /// `…` (which counts towards the limit). At least 1.
+    pub max_chars: usize,
+    /// Line breaks and tabs become spaces (names, statuses, titles).
+    pub single_line: bool,
+    /// Most combining marks kept in a row; further ones are dropped.
+    pub max_combining_run: usize,
+}
+
+impl PlainTextLimits {
+    /// Display names, statuses, channel and server names: one line, 128
+    /// characters, at most 2 combining marks in a row (the server's own rule
+    /// for names).
+    pub const NAME: Self = Self {
+        max_chars: 128,
+        single_line: true,
+        max_combining_run: 2,
+    };
+
+    /// Message bodies and other multi-line server text. 32,000 characters is
+    /// well above the server's 4,000 per message, so stored text is never
+    /// cut; 4 marks in a row keeps every script's normal stacking.
+    pub const TEXT: Self = Self {
+        max_chars: 32_000,
+        single_line: false,
+        max_combining_run: 4,
+    };
+
+    /// Error and notice text the protocol defines as user-visible (section
+    /// 6.2): one line, 512 characters.
+    pub const NOTICE: Self = Self {
+        max_chars: 512,
+        single_line: true,
+        max_combining_run: 2,
+    };
+}
+
+/// The ellipsis that ends a cut string.
+pub const ELLIPSIS: char = '\u{2026}';
+
+/// First Strong Isolate: opens a direction-isolated span.
+pub const FSI: char = '\u{2068}';
+/// Pop Directional Isolate: closes the span opened by [`FSI`].
+pub const PDI: char = '\u{2069}';
+
+/// Bidi formatting characters that change the direction of text around them.
+pub fn is_bidi_control(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+    )
+}
+
+/// Invisible characters that take no width: kept singly (a zero-width
+/// joiner inside an emoji sequence is legitimate), never in runs.
+pub fn is_zero_width(c: char) -> bool {
+    matches!(
+        c,
+        '\u{180E}' | '\u{200B}'..='\u{200D}' | '\u{2060}'..='\u{2064}' | '\u{FEFF}'
+    )
+}
+
+/// What happens to one character.
+enum Action {
+    Keep,
+    Drop,
+    Replace(char),
+}
+
+fn classify(c: char, single_line: bool) -> Action {
+    match c {
+        '\n' if single_line => Action::Replace(' '),
+        '\n' => Action::Keep,
+        '\t' => Action::Replace(' '),
+        '\r' => Action::Drop,
+        '\u{2028}' | '\u{2029}' if single_line => Action::Replace(' '),
+        '\u{2028}' | '\u{2029}' => Action::Replace('\n'),
+        c if c.is_control() => Action::Drop,
+        c if is_bidi_control(c) => Action::Drop,
+        _ => Action::Keep,
+    }
+}
+
+/// Sanitises `input` for display as plain text under `limits`.
+pub fn sanitize_plain(input: &str, limits: PlainTextLimits) -> Cow<'_, str> {
+    let max_chars = limits.max_chars.max(1);
+    let mut out: Option<String> = None;
+    let mut kept = 0_usize;
+    let mut zero_width_run = 0_usize;
+    let mut combining_run = 0_usize;
+
+    for (at, c) in input.char_indices() {
+        let mapped = match classify(c, limits.single_line) {
+            Action::Keep => Some(c),
+            Action::Drop => None,
+            Action::Replace(r) => Some(r),
+        };
+        // Run caps count what is emitted: a dropped character changes no
+        // counter, so the output is the same when sanitised again.
+        let mapped = mapped.filter(|&m| {
+            if is_zero_width(m) {
+                if zero_width_run >= 1 {
+                    return false;
+                }
+                zero_width_run = 1;
+                combining_run = 0;
+            } else if is_combining_mark(m) {
+                if combining_run >= limits.max_combining_run {
+                    return false;
+                }
+                combining_run = combining_run.saturating_add(1);
+                zero_width_run = 0;
+            } else {
+                zero_width_run = 0;
+                combining_run = 0;
+            }
+            true
+        });
+        let Some(m) = mapped else {
+            owned(&mut out, input, at);
+            continue;
+        };
+        if kept == max_chars {
+            // Over the limit: cut, replacing the last kept char with `…`.
+            let buf = owned(&mut out, input, at);
+            buf.pop();
+            buf.push(ELLIPSIS);
+            return Cow::Owned(std::mem::take(buf));
+        }
+        if m != c {
+            owned(&mut out, input, at).push(m);
+        } else if let Some(buf) = out.as_mut() {
+            buf.push(m);
+        }
+        kept = kept.saturating_add(1);
+    }
+    match out {
+        Some(s) => Cow::Owned(s),
+        None => Cow::Borrowed(input),
+    }
+}
+
+/// The output buffer, created from the unchanged prefix `input[..at]` the
+/// first time the output differs from the input.
+fn owned<'a>(out: &'a mut Option<String>, input: &str, at: usize) -> &'a mut String {
+    out.get_or_insert_with(|| {
+        let mut s = String::with_capacity(input.len());
+        s.push_str(input.get(..at).unwrap_or_default());
+        s
+    })
+}
+
+/// Wraps already sanitised text in a direction isolate (FSI ... PDI), so a
+/// right-to-left name cannot reorder the text around it (REN-6).
+pub fn isolate(sanitised: &str) -> String {
+    let mut s = String::with_capacity(sanitised.len().saturating_add(6));
+    s.push(FSI);
+    s.push_str(sanitised);
+    s.push(PDI);
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LONG: PlainTextLimits = PlainTextLimits::TEXT;
+
+    #[test]
+    fn clean_text_is_borrowed() {
+        for s in ["hello", "héllo wörld", "日本語", "a\nb", "👩\u{200D}💻"] {
+            assert!(matches!(sanitize_plain(s, LONG), Cow::Borrowed(_)), "{s}");
+        }
+    }
+
+    #[test]
+    fn controls_and_bidi_are_removed() {
+        assert_eq!(sanitize_plain("a\u{0}b\u{7}c\u{9b}d", LONG), "abcd");
+        assert_eq!(sanitize_plain("evil\u{202E}txt.exe", LONG), "eviltxt.exe");
+        assert_eq!(sanitize_plain("x\u{2066}y\u{2069}", LONG), "xy");
+        assert_eq!(sanitize_plain("a\r\nb", LONG), "a\nb");
+    }
+
+    #[test]
+    fn single_line_flattens_breaks() {
+        assert_eq!(
+            sanitize_plain("a\nb\tc\u{2028}d", PlainTextLimits::NAME),
+            "a b c d"
+        );
+        assert_eq!(sanitize_plain("a\u{2029}b", LONG), "a\nb");
+    }
+
+    #[test]
+    fn floods_are_capped() {
+        let zalgo = format!("a{}b", "\u{0301}".repeat(50));
+        assert_eq!(
+            sanitize_plain(&zalgo, PlainTextLimits::NAME),
+            "a\u{0301}\u{0301}b"
+        );
+        let hidden = format!("a{}b", "\u{200B}".repeat(30));
+        assert_eq!(sanitize_plain(&hidden, LONG), "a\u{200B}b");
+    }
+
+    #[test]
+    fn long_text_is_cut_with_an_ellipsis() {
+        let limits = PlainTextLimits {
+            max_chars: 5,
+            single_line: true,
+            max_combining_run: 2,
+        };
+        assert_eq!(sanitize_plain("abcdefgh", limits), "abcd…");
+        assert_eq!(sanitize_plain("abcde", limits), "abcde");
+        assert_eq!(sanitize_plain("abcde\u{0}", limits), "abcde");
+        assert_eq!(sanitize_plain("日本語日本語", limits), "日本語日…");
+    }
+
+    #[test]
+    fn isolate_wraps() {
+        assert_eq!(isolate("x"), "\u{2068}x\u{2069}");
+    }
+}

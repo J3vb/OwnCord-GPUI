@@ -1,13 +1,23 @@
 [package]
 name = "owncord-voice-api"
-description = "OwnCord-GPUI L1: see the crate documentation."
+description = "OwnCord-GPUI L1: the VoiceEngine trait and its value types (D-13), plus a fake engine for tests."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
 repository.workspace = true
 
+[features]
+# FakeVoiceEngine for client, view-model, UI and feature tests (section 2.4).
+test-support = []
+
 [dependencies]
 owncord-proto.workspace = true
+secrecy.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["sync", "rt", "macros"] }
 
 [lints]
 workspace = true

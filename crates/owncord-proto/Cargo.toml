@@ -1,12 +1,25 @@
 [package]
 name = "owncord-proto"
-description = "OwnCord-GPUI L0: see the crate documentation."
+description = "OwnCord-GPUI L0: wire types generated from OwnCord's protocol schema, id newtypes, payload shapes and fixtures."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
 repository.workspace = true
 
 [dependencies]
+serde.workspace = true
+serde_json.workspace = true
+serde_path_to_error.workspace = true
+thiserror.workspace = true
+secrecy = { workspace = true, features = ["serde"] }
+uuid.workspace = true
+
+[build-dependencies]
+serde_json.workspace = true
+
+[dev-dependencies]
+owncord-testutil = { path = "../owncord-testutil" }
+proptest.workspace = true
 
 [lints]
 workspace = true

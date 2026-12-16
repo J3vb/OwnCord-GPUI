@@ -1,0 +1,254 @@
+//! Atomic file writes (section 11.2): a temp file in the target's directory,
+//! owner-only, `fsync`, rename over the target, then a directory `fsync` on
+//! Unix so the rename itself survives a power loss.
+//!
+//! A crash before the rename leaves the old file intact plus a stale temp
+//! file, which [`remove_stale_temps`] deletes on the next start.
+
+use std::fs::File;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+
+use tempfile::NamedTempFile;
+
+use crate::error::{PersistError, file_name, io_err};
+
+/// Largest document read or written, in bytes.
+pub const MAX_DOCUMENT_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Suffix of every temp file this module creates.
+const TEMP_SUFFIX: &str = ".tmp";
+
+/// Most stale temp files removed per call, so a hostile folder cannot make
+/// start-up unbounded.
+const MAX_STALE_REMOVALS: usize = 256;
+
+fn temp_prefix(target: &Path) -> String {
+    format!(".{}.", file_name(target))
+}
+
+/// A fully written and synced temp file that has not replaced its target
+/// yet. Dropping it without [`StagedWrite::commit`] deletes the temp file.
+#[derive(Debug)]
+pub struct StagedWrite {
+    temp: NamedTempFile,
+    target: PathBuf,
+}
+
+impl StagedWrite {
+    /// Writes `bytes` to a new owner-only temp file next to `target` and
+    /// syncs it to disk.
+    ///
+    /// # Errors
+    ///
+    /// [`PersistError::TooLarge`] past [`MAX_DOCUMENT_BYTES`],
+    /// [`PersistError::Permissions`], or [`PersistError::Io`].
+    pub fn stage(target: &Path, bytes: &[u8]) -> Result<Self, PersistError> {
+        let too_large = u64::try_from(bytes.len()).map_or(true, |n| n > MAX_DOCUMENT_BYTES);
+        if too_large {
+            return Err(PersistError::TooLarge {
+                file: file_name(target),
+                cap: MAX_DOCUMENT_BYTES,
+            });
+        }
+        let dir = parent_dir(target);
+        let mut temp = tempfile::Builder::new()
+            .prefix(&temp_prefix(target))
+            .suffix(TEMP_SUFFIX)
+            .tempfile_in(dir)
+            .map_err(io_err(target))?;
+        owncord_platform::restrict_to_owner(temp.path()).map_err(|source| {
+            PersistError::Permissions {
+                file: file_name(target),
+                source,
+            }
+        })?;
+        temp.write_all(bytes).map_err(io_err(target))?;
+        temp.as_file().sync_all().map_err(io_err(target))?;
+        Ok(Self {
+            temp,
+            target: target.to_path_buf(),
+        })
+    }
+
+    /// The temp file's path.
+    #[must_use]
+    pub fn temp_path(&self) -> &Path {
+        self.temp.path()
+    }
+
+    /// Renames the temp file over the target and syncs the directory.
+    ///
+    /// # Errors
+    ///
+    /// [`PersistError::Io`]; the temp file is removed on failure.
+    pub fn commit(self) -> Result<(), PersistError> {
+        let target = self.target;
+        self.temp
+            .persist(&target)
+            .map_err(|e| io_err(&target)(e.error))?;
+        sync_dir(parent_dir(&target)).map_err(io_err(&target))
+    }
+
+    /// Simulates a crash between write and rename: the temp file stays on
+    /// disk and the target is not touched.
+    #[cfg(test)]
+    pub(crate) fn crash_before_rename(self) -> PathBuf {
+        match self.temp.keep() {
+            Ok((_, path)) => path,
+            Err(e) => e.file.path().to_path_buf(),
+        }
+    }
+}
+
+fn parent_dir(target: &Path) -> &Path {
+    match target.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    }
+}
+
+#[cfg(unix)]
+fn sync_dir(dir: &Path) -> std::io::Result<()> {
+    File::open(dir)?.sync_all()
+}
+
+#[cfg(not(unix))]
+fn sync_dir(_dir: &Path) -> std::io::Result<()> {
+    // NTFS commits the rename with the file's metadata; Windows cannot open a
+    // directory handle for FlushFileBuffers without backup semantics.
+    Ok(())
+}
+
+/// Writes `bytes` to `target` atomically and owner-only.
+///
+/// # Errors
+///
+/// As [`StagedWrite::stage`] and [`StagedWrite::commit`].
+pub fn write_atomic(target: &Path, bytes: &[u8]) -> Result<(), PersistError> {
+    StagedWrite::stage(target, bytes)?.commit()
+}
+
+/// Reads `path` whole, refusing files larger than `cap`. `Ok(None)` when the
+/// file does not exist.
+///
+/// # Errors
+///
+/// [`PersistError::TooLarge`] or [`PersistError::Io`].
+pub fn read_capped(path: &Path, cap: u64) -> Result<Option<Vec<u8>>, PersistError> {
+    let file = match File::open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(io_err(path)(e)),
+    };
+    let mut buf = Vec::new();
+    // Read one byte past the cap to detect an oversized file without
+    // trusting its reported length.
+    file.take(cap.saturating_add(1))
+        .read_to_end(&mut buf)
+        .map_err(io_err(path))?;
+    let too_large = u64::try_from(buf.len()).map_or(true, |n| n > cap);
+    if too_large {
+        return Err(PersistError::TooLarge {
+            file: file_name(path),
+            cap,
+        });
+    }
+    Ok(Some(buf))
+}
+
+/// Deletes temp files left next to `target` by an interrupted write.
+/// Returns how many were removed.
+///
+/// # Errors
+///
+/// [`PersistError::Io`] when the directory cannot be listed.
+pub fn remove_stale_temps(target: &Path) -> Result<usize, PersistError> {
+    let dir = parent_dir(target);
+    let prefix = temp_prefix(target);
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => return Err(io_err(target)(e)),
+    };
+    let mut removed = 0usize;
+    for entry in entries.flatten() {
+        if removed >= MAX_STALE_REMOVALS {
+            break;
+        }
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let is_file = entry.file_type().is_ok_and(|t| t.is_file());
+        if is_file
+            && name.starts_with(&prefix)
+            && name.ends_with(TEMP_SUFFIX)
+            && std::fs::remove_file(entry.path()).is_ok()
+        {
+            removed = removed.saturating_add(1);
+        }
+    }
+    Ok(removed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn write_replaces_atomically_and_owner_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("pins.json");
+        write_atomic(&target, b"one").unwrap();
+        write_atomic(&target, b"two").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"two");
+        assert!(owncord_platform::is_owner_only(&target).unwrap());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn crash_between_write_and_rename_keeps_the_old_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("pins.json");
+        write_atomic(&target, b"old").unwrap();
+
+        let staged = StagedWrite::stage(&target, b"new").unwrap();
+        let leftover = staged.crash_before_rename();
+
+        assert!(leftover.exists());
+        assert_eq!(std::fs::read(&target).unwrap(), b"old");
+        assert_eq!(remove_stale_temps(&target).unwrap(), 1);
+        assert!(!leftover.exists());
+        assert_eq!(std::fs::read(&target).unwrap(), b"old");
+    }
+
+    #[test]
+    fn stale_cleanup_ignores_other_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("pins.json");
+        std::fs::write(dir.path().join(".settings.json.abc.tmp"), b"x").unwrap();
+        std::fs::write(dir.path().join("pins.json.tmp"), b"x").unwrap();
+        assert_eq!(remove_stale_temps(&target).unwrap(), 0);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn dropped_stage_leaves_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("a.json");
+        drop(StagedWrite::stage(&target, b"x").unwrap());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn read_cap_is_enforced() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("a.json");
+        assert!(read_capped(&target, 4).unwrap().is_none());
+        std::fs::write(&target, b"12345").unwrap();
+        assert!(matches!(
+            read_capped(&target, 4),
+            Err(PersistError::TooLarge { cap: 4, .. })
+        ));
+        assert_eq!(read_capped(&target, 5).unwrap().unwrap(), b"12345");
+    }
+}

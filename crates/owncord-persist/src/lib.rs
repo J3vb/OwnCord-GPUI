@@ -8,8 +8,20 @@
 //! Never: Does not know what the data means; no network.
 //!
 //! Layer rules: `docs/architecture.md` section 2.3 and 2.4.
+//!
+//! Step 1 ships [`paths`], [`atomic`] writes, versioned [`document`]s, the
+//! [`writer`] task and the [`pins`] file document (section 11, TLS-12).
 
-// Layer edges from docs/architecture.md section 2.4, declared ahead of use
-// so the layering compiles from day one; step 1 replaces these with real
-// imports. `cargo xtask check-deps` keeps the edges inside the table.
-use owncord_platform as _;
+pub mod atomic;
+pub mod document;
+mod error;
+pub mod paths;
+pub mod pins;
+pub mod writer;
+
+pub use atomic::{MAX_DOCUMENT_BYTES, StagedWrite, read_capped, remove_stale_temps, write_atomic};
+pub use document::{Access, DocFile, Document, Migration, MigrationError};
+pub use error::PersistError;
+pub use paths::AppPaths;
+pub use pins::{MAX_PIN_ENTRIES, MAX_PIN_KEY_BYTES, MAX_PIN_VALUE_BYTES, PinFile};
+pub use writer::{PersistWriter, WRITER_QUEUE_CAPACITY, WriterError, WriterHandle};

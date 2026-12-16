@@ -1,9 +1,24 @@
-# Extends the default rules. Each allowlist is limited to one rule and one file
-# of generated, non-secret test data; see docs/gotchas.md G-066.
+# Secret-scanning config for gitleaks (the secrets job in
+# .github/workflows/ci.yml). The default rules stay on. Each allowlist is
+# limited to one rule and one file of made-up test data and says why it is
+# safe (G-066, G-079). A real credential is rotated and removed, never listed.
+
+title = "OwnCord-GPUI gitleaks config"
+
 [extend]
 useDefault = true
 
 [[allowlists]]
-description = "E2EE test vectors: keys generated for the test, used nowhere else"
+description = "E2EE probe test vectors: keys generated for the test, used nowhere else"
 targetRules = ["generic-api-key"]
 paths = ['''^probes/voice-interop/testdata/vectors\.json$''']
+
+# Byte copies of OwnCord's epoch-2 protocol fixtures (D-23); JSON cannot carry
+# an inline `gitleaks:allow`. The value is base64 of the text
+# "encrypted-room-key-fixture", a made-up test payload.
+[[allowlists]]
+description = "Made-up E2EE payload in the vendored protocol fixtures"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^crates/owncord-proto/fixtures/epoch-2/voice-join-e2ee-leave\.json$''']
+regexes = ['''ZW5jcnlwdGVkLXJvb20ta2V5LWZpeHR1cmU=''']

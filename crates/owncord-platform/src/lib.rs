@@ -12,10 +12,17 @@
 //! implementation per OS.
 //!
 //! Layer rules: `docs/architecture.md` section 2.3 and 2.4.
+//!
+//! Step 1 ships two adapters: the OS keychain ([`keychain`], KEY-1, KEY-2,
+//! KEY-8) and owner-only file permissions ([`perms`]).
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
-// Layer edges from docs/architecture.md section 2.4, declared ahead of use
-// so the layering compiles from day one; step 1 replaces these with real
-// imports. `cargo xtask check-deps` keeps the edges inside the table.
-use owncord_proto as _;
+pub mod keychain;
+pub mod perms;
+
+pub use keychain::{
+    AccountKind, KEYCHAIN_TIMEOUT, Keychain, KeychainAccount, KeyringBackend, MAX_CONCURRENT_CALLS,
+    MAX_SECRET_BYTES, PlatformError, SERVICE, SecretBackend,
+};
+pub use perms::{is_owner_only, restrict_to_owner};

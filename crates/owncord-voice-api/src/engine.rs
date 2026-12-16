@@ -1,0 +1,77 @@
+//! The engine trait and its output queue (sections 3.3 and 9.2).
+
+use crate::types::{DeviceInfo, VoiceDirective, VoiceOutput};
+use std::future::Future;
+use std::pin::Pin;
+use tokio::sync::mpsc;
+
+/// Capacity of both voice queues (section 3.3: bounded 256 each, ordered,
+/// lossless).
+pub const VOICE_QUEUE_CAPACITY: usize = 256;
+
+/// The engine's directive queue is full. The orchestrator does not drop the
+/// directive silently: it rebuilds the call state from a roster snapshot
+/// (`VoiceInboundEvent::Resync`) once the engine drains.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("the voice engine is busy")]
+pub struct EngineBusy;
+
+/// The output receiver is gone (the client is shutting down).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("the voice output queue is closed")]
+pub struct OutputClosed;
+
+/// A voice engine: the LiveKit implementation in `owncord-voice`, or
+/// [`crate::FakeVoiceEngine`] in tests. Only `owncord-app` constructs the
+/// real one (D-13); everything else sees `dyn VoiceEngine`.
+///
+/// An engine is built with a [`VoiceOutputSender`] (its constructor is not
+/// part of this trait) and sends every output through it, in order.
+pub trait VoiceEngine: Send + Sync + 'static {
+    /// Queues one directive without waiting. Directives are applied in the
+    /// order they were queued.
+    fn submit(&self, directive: VoiceDirective) -> Result<(), EngineBusy>;
+
+    /// The devices the engine can open now (a snapshot; hot-plug changes
+    /// arrive as later calls returning a different list).
+    fn devices(&self) -> Vec<DeviceInfo>;
+
+    /// Leaves any room, closes devices, zeroizes key material, and ends and
+    /// **joins** every engine task and SDK callback before the returned
+    /// future completes (section 3.6 step 2). Idempotent.
+    fn close(&self) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>>;
+}
+
+/// The engine's side of the output queue.
+#[derive(Debug, Clone)]
+pub struct VoiceOutputSender(mpsc::Sender<VoiceOutput>);
+
+/// The client's side of the output queue.
+#[derive(Debug)]
+pub struct VoiceOutputReceiver(mpsc::Receiver<VoiceOutput>);
+
+/// A bounded output queue of [`VOICE_QUEUE_CAPACITY`].
+pub fn output_channel() -> (VoiceOutputSender, VoiceOutputReceiver) {
+    let (tx, rx) = mpsc::channel(VOICE_QUEUE_CAPACITY);
+    (VoiceOutputSender(tx), VoiceOutputReceiver(rx))
+}
+
+impl VoiceOutputSender {
+    /// Sends one output, waiting while the queue is full (lossless). Never
+    /// call this as a `select!` arm (section 3.4).
+    pub async fn send(&self, output: VoiceOutput) -> Result<(), OutputClosed> {
+        self.0.send(output).await.map_err(|_| OutputClosed)
+    }
+}
+
+impl VoiceOutputReceiver {
+    /// The next output; `None` once every sender is gone.
+    pub async fn recv(&mut self) -> Option<VoiceOutput> {
+        self.0.recv().await
+    }
+
+    /// The next output if one is ready.
+    pub fn try_recv(&mut self) -> Option<VoiceOutput> {
+        self.0.try_recv().ok()
+    }
+}

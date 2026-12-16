@@ -30,7 +30,16 @@ unmaintained = "all"
 unsound = "all"
 yanked = "deny"
 unused-ignored-advisory = "deny"
-ignore = []
+# zbus 5 split its type system into crates that upstream now folds back into
+# zbus itself; the advisories mark the standalone crates unmaintained, with no
+# fixed release yet. They arrive through the Secret Service keychain store
+# (owncord-platform, D-16), and later ksni and ashpd, all on zbus 5. Remove
+# when a zbus release without them ships (G-074).
+ignore = [
+    { id = "RUSTSEC-2026-0370", reason = "zvariant: folded into zbus upstream; no release without it yet (G-074)" },
+    { id = "RUSTSEC-2026-0371", reason = "zbus_names: folded into zbus upstream; no release without it yet (G-074)" },
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive: folded into zbus upstream; no release without it yet (G-074)" },
+]
 
 [licenses]
 # Licences compatible with distributing the app under AGPL-3.0.
@@ -51,6 +60,12 @@ allow = [
     "Zlib",
 ]
 confidence-threshold = 0.9
+# webpki-roots ships the Mozilla root list as data under CDLA-Permissive-2.0,
+# a permissive data licence with no copyleft or notice conflict with AGPL-3.0.
+# Needed for the public-CA renewal rule (TLS-4). Scoped to that crate only.
+exceptions = [
+    { allow = ["CDLA-Permissive-2.0"], crate = "webpki-roots" },
+]
 # Keep the list tight without failing a build only because a dependency left.
 unused-allowed-license = "warn"
 # Our crates are `publish = false` and carry no `license` field; the repository

@@ -1,0 +1,409 @@
+//! Local TLS server suite (section 7.8): zero bytes before trust, pin match,
+//! mismatch, first use, plain http to loopback only, redirects, foreign
+//! origins and oversize bodies, against a real rustls server with an rcgen
+//! certificate.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "G-071: integration-test helpers are not #[test] fns"
+)]
+#![allow(
+    clippy::disallowed_methods,
+    reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
+)]
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use futures_util::{SinkExt, StreamExt};
+use owncord_proto::RestErrorCode;
+use owncord_proto::payloads::{LoginOutcome, LoginRequest};
+use owncord_transport::{
+    AddrPolicy, PinSnapshot, PinStore, ServerAddr, Transport, TransportError, TransportOptions,
+    WsEvent, fingerprint_hex,
+};
+use rustls::ServerConfig;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+use secrecy::{ExposeSecret, SecretString};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::TcpListener;
+use tokio_rustls::TlsAcceptor;
+use tokio_tungstenite::tungstenite::Message;
+
+/// What the server does after a completed handshake.
+#[derive(Clone)]
+enum Reply {
+    /// Raw HTTP response bytes.
+    Http(Vec<u8>),
+    /// Echo WebSocket text frames.
+    WsEcho,
+    /// Complete the upgrade, then drop the connection without a close frame.
+    WsDrop,
+}
+
+struct Server {
+    addr: SocketAddr,
+    cert: CertificateDer<'static>,
+    /// Application bytes read from clients that completed a handshake.
+    app_bytes: Arc<AtomicUsize>,
+    /// Handshakes the client aborted.
+    refused: Arc<AtomicUsize>,
+}
+
+fn http(status: &str, extra_headers: &str, body: &str) -> Reply {
+    Reply::Http(
+        format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{extra_headers}Connection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .into_bytes(),
+    )
+}
+
+fn login_ok() -> Reply {
+    http("200 OK", "", r#"{"token":"tok-123"}"#)
+}
+
+fn certificate() -> (CertificateDer<'static>, PrivateKeyDer<'static>) {
+    let ck = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
+    let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(ck.signing_key.serialize_der()));
+    (ck.cert.der().clone(), key)
+}
+
+async fn read_request<S: AsyncRead + Unpin>(stream: &mut S) -> usize {
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        let n = stream.read(&mut chunk).await.unwrap_or(0);
+        if n == 0 {
+            return buf.len();
+        }
+        buf.extend_from_slice(&chunk[..n]);
+        if let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            let head = String::from_utf8_lossy(&buf[..end]).to_ascii_lowercase();
+            let body_len = head
+                .lines()
+                .find_map(|l| l.strip_prefix("content-length:"))
+                .and_then(|v| v.trim().parse::<usize>().ok())
+                .unwrap_or(0);
+            if buf.len() >= end + 4 + body_len {
+                return buf.len();
+            }
+        }
+    }
+}
+
+async fn serve_one<S: AsyncRead + AsyncWrite + Unpin>(
+    mut stream: S,
+    reply: Reply,
+    app: &AtomicUsize,
+) {
+    match reply {
+        Reply::Http(bytes) => {
+            let n = read_request(&mut stream).await;
+            app.fetch_add(n, Ordering::SeqCst);
+            let _ = stream.write_all(&bytes).await;
+            let _ = stream.shutdown().await;
+        }
+        Reply::WsEcho => {
+            let Ok(mut ws) = tokio_tungstenite::accept_async(stream).await else {
+                return;
+            };
+            while let Some(Ok(msg)) = ws.next().await {
+                if let Message::Text(t) = msg {
+                    app.fetch_add(t.len(), Ordering::SeqCst);
+                    let _ = ws.send(Message::Text(t)).await;
+                }
+            }
+        }
+        Reply::WsDrop => {
+            let Ok(ws) = tokio_tungstenite::accept_async(stream).await else {
+                return;
+            };
+            drop(ws);
+        }
+    }
+}
+
+async fn start_tls(reply: Reply) -> Server {
+    let (cert, key) = certificate();
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let mut config = ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![cert.clone()], key)
+        .unwrap();
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    let acceptor = TlsAcceptor::from(Arc::new(config));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app_bytes = Arc::new(AtomicUsize::new(0));
+    let refused = Arc::new(AtomicUsize::new(0));
+    let (app, bad) = (Arc::clone(&app_bytes), Arc::clone(&refused));
+    tokio::spawn(async move {
+        loop {
+            let Ok((tcp, _)) = listener.accept().await else {
+                return;
+            };
+            let (acceptor, reply, app, bad) = (
+                acceptor.clone(),
+                reply.clone(),
+                Arc::clone(&app),
+                Arc::clone(&bad),
+            );
+            tokio::spawn(async move {
+                match acceptor.accept(tcp).await {
+                    Ok(tls) => serve_one(tls, reply, &app).await,
+                    Err(_) => {
+                        bad.fetch_add(1, Ordering::SeqCst);
+                    }
+                }
+            });
+        }
+    });
+    Server {
+        addr,
+        cert,
+        app_bytes,
+        refused,
+    }
+}
+
+fn transport(addr: &str, pins: &Arc<PinStore>, policy: AddrPolicy) -> Transport {
+    let addr = ServerAddr::parse(addr, policy).unwrap();
+    Transport::new(addr, Arc::clone(pins), TransportOptions::default()).unwrap()
+}
+
+fn login() -> LoginRequest {
+    LoginRequest {
+        username: "alice".to_owned(),
+        password: SecretString::from("canary-password-7f3a".to_owned()),
+    }
+}
+
+fn signed_in(outcome: LoginOutcome) -> String {
+    match outcome {
+        LoginOutcome::SignedIn { token, .. } => token.expose_secret().to_owned(),
+        other => panic!("expected sign-in, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn first_use_pauses_before_any_byte_then_confirm_connects() {
+    let server = start_tls(login_ok()).await;
+    let pins = Arc::new(PinStore::new(None));
+    let t = transport(&server.addr.to_string(), &pins, AddrPolicy::default());
+
+    let err = t.login(&login()).await.unwrap_err();
+    let TransportError::PinRejected(pending) = err else {
+        panic!("expected a pin prompt, got {err:?}");
+    };
+    assert!(!pending.is_change());
+    assert_eq!(pending.fingerprint(), fingerprint_hex(server.cert.as_ref()));
+    assert!(
+        pins.pin(pending.server_key()).is_none(),
+        "deciding wrote a pin"
+    );
+    assert_eq!(
+        server.app_bytes.load(Ordering::SeqCst),
+        0,
+        "bytes reached an unconfirmed server"
+    );
+    // The server task records the aborted handshake asynchronously.
+    for _ in 0..100 {
+        if server.refused.load(Ordering::SeqCst) >= 1 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(server.refused.load(Ordering::SeqCst) >= 1);
+    assert_eq!(server.app_bytes.load(Ordering::SeqCst), 0);
+
+    pins.confirm(&pending).unwrap();
+    assert_eq!(signed_in(t.login(&login()).await.unwrap()), "tok-123");
+    assert!(server.app_bytes.load(Ordering::SeqCst) > 0);
+}
+
+#[tokio::test]
+async fn pinned_certificate_is_trusted() {
+    let server = start_tls(login_ok()).await;
+    let addr = ServerAddr::parse(&server.addr.to_string(), AddrPolicy::default()).unwrap();
+    let mut snapshot = PinSnapshot::default();
+    snapshot.certs.insert(
+        addr.key().as_str().to_owned(),
+        fingerprint_hex(server.cert.as_ref()),
+    );
+    let pins = Arc::new(PinStore::from_snapshot(snapshot, None).unwrap());
+    let t = Transport::new(addr, pins, TransportOptions::default()).unwrap();
+    assert_eq!(signed_in(t.login(&login()).await.unwrap()), "tok-123");
+}
+
+#[tokio::test]
+async fn changed_certificate_pauses_and_keeps_the_old_pin() {
+    let server = start_tls(login_ok()).await;
+    let addr = ServerAddr::parse(
+        &format!("localhost:{}", server.addr.port()),
+        AddrPolicy::default(),
+    )
+    .unwrap();
+    let old = fingerprint_hex(b"a different certificate");
+    let mut snapshot = PinSnapshot::default();
+    snapshot
+        .certs
+        .insert(addr.key().as_str().to_owned(), old.clone());
+    let pins = Arc::new(PinStore::from_snapshot(snapshot, None).unwrap());
+    let t = Transport::new(addr.clone(), Arc::clone(&pins), TransportOptions::default()).unwrap();
+
+    let err = t.login(&login()).await.unwrap_err();
+    let TransportError::PinRejected(pending) = err else {
+        panic!("expected a pin prompt, got {err:?}");
+    };
+    assert_eq!(pending.previous(), Some(old.as_str()));
+    assert_eq!(pins.pin(addr.key()), Some(old));
+    assert_eq!(server.app_bytes.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn websocket_pauses_on_first_use_and_echoes_after_confirm() {
+    let server = start_tls(Reply::WsEcho).await;
+    let pins = Arc::new(PinStore::new(None));
+    let t = transport(&server.addr.to_string(), &pins, AddrPolicy::default());
+
+    let err = t.connect_ws().await.unwrap_err();
+    let TransportError::PinRejected(pending) = err else {
+        panic!("expected a pin prompt, got {err:?}");
+    };
+    assert_eq!(server.app_bytes.load(Ordering::SeqCst), 0);
+    pins.confirm(&pending).unwrap();
+
+    let (mut reader, mut writer) = t.connect_ws().await.unwrap();
+    writer
+        .send_text(r#"{"type":"ping"}"#.to_owned())
+        .await
+        .unwrap();
+    assert_eq!(
+        reader.next().await.unwrap(),
+        WsEvent::Text(r#"{"type":"ping"}"#.to_owned())
+    );
+    let oversize = "x".repeat(owncord_proto::MAX_WS_MESSAGE_BYTES + 1);
+    assert!(matches!(
+        writer.send_text(oversize).await,
+        Err(TransportError::BodyTooLarge { .. })
+    ));
+    writer.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn redirects_are_errors_not_followed() {
+    let server = start_tls(http("302 Found", "Location: https://evil.example/\r\n", "")).await;
+    let addr = ServerAddr::parse(&server.addr.to_string(), AddrPolicy::default()).unwrap();
+    let mut snapshot = PinSnapshot::default();
+    snapshot.certs.insert(
+        addr.key().as_str().to_owned(),
+        fingerprint_hex(server.cert.as_ref()),
+    );
+    let pins = Arc::new(PinStore::from_snapshot(snapshot, None).unwrap());
+    let t = Transport::new(addr, pins, TransportOptions::default()).unwrap();
+    assert!(matches!(
+        t.login(&login()).await,
+        Err(TransportError::Redirect)
+    ));
+}
+
+async fn pinned(reply: Reply) -> (Server, Transport) {
+    let server = start_tls(reply).await;
+    let addr = ServerAddr::parse(&server.addr.to_string(), AddrPolicy::default()).unwrap();
+    let mut snapshot = PinSnapshot::default();
+    snapshot.certs.insert(
+        addr.key().as_str().to_owned(),
+        fingerprint_hex(server.cert.as_ref()),
+    );
+    let pins = Arc::new(PinStore::from_snapshot(snapshot, None).unwrap());
+    let t = Transport::new(addr, pins, TransportOptions::default()).unwrap();
+    (server, t)
+}
+
+#[tokio::test]
+async fn oversize_bodies_are_refused() {
+    // Declared too large.
+    let big = "x".repeat(2048);
+    let (_s, t) = pinned(http("200 OK", "", &big)).await;
+    assert!(matches!(
+        t.get("/api/v1/health", None, Some(1024)).await,
+        Err(TransportError::BodyTooLarge { cap: 1024 })
+    ));
+    // No length, caught by the counting read.
+    let raw = format!("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{big}").into_bytes();
+    let (_s, t) = pinned(Reply::Http(raw)).await;
+    assert!(matches!(
+        t.get("/api/v1/health", None, Some(1024)).await,
+        Err(TransportError::BodyTooLarge { cap: 1024 })
+    ));
+}
+
+#[tokio::test]
+async fn api_errors_carry_the_code_not_the_text() {
+    let (_s, t) = pinned(http(
+        "401 Unauthorized",
+        "",
+        r#"{"error":"INVALID_CREDENTIALS","message":"canary-server-text"}"#,
+    ))
+    .await;
+    let err = t.login(&login()).await.unwrap_err();
+    assert!(matches!(
+        err,
+        TransportError::Http {
+            status: 401,
+            api_code: Some(RestErrorCode::InvalidCredentials)
+        }
+    ));
+    assert!(!format!("{err} {err:?}").contains("canary"));
+}
+
+#[tokio::test]
+async fn foreign_origin_is_refused_before_connecting() {
+    let (server, t) = pinned(login_ok()).await;
+    for bad in ["https://evil.example/api/v1/x", "//evil.example/x"] {
+        assert!(matches!(
+            t.get(bad, None, None).await,
+            Err(TransportError::ForeignOrigin)
+        ));
+    }
+    assert_eq!(server.app_bytes.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn plain_http_works_only_to_loopback_in_developer_mode() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let Reply::Http(bytes) = login_ok() else {
+        unreachable!()
+    };
+    tokio::spawn(async move {
+        let (mut tcp, _) = listener.accept().await.unwrap();
+        read_request(&mut tcp).await;
+        tcp.write_all(&bytes).await.unwrap();
+        tcp.shutdown().await.unwrap();
+    });
+    let url = format!("http://127.0.0.1:{port}");
+    assert!(ServerAddr::parse(&url, AddrPolicy::default()).is_err());
+    let pins = Arc::new(PinStore::new(None));
+    let dev = AddrPolicy {
+        allow_plain_loopback: true,
+    };
+    let t = transport(&url, &pins, dev);
+    assert!(!t.addr().is_tls());
+    assert_eq!(signed_in(t.login(&login()).await.unwrap()), "tok-123");
+}
+
+#[tokio::test]
+async fn stream_end_without_close_frame_is_closed_without_code() {
+    let (_server, t) = pinned(Reply::WsDrop).await;
+    let (mut reader, _writer) = t.connect_ws().await.unwrap();
+    assert_eq!(reader.next().await.unwrap(), WsEvent::Closed { code: None });
+    assert!(matches!(reader.next().await, Err(TransportError::Closed)));
+}
