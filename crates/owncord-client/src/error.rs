@@ -27,6 +27,9 @@ pub enum ClientError {
     /// `SessionEnded` barrier was not acknowledged in time (section 3.5).
     #[error("the previous session is still ending")]
     BarrierPending,
+    /// A session of this profile is live: tear it down first.
+    #[error("a session of this profile is live")]
+    ProfileLive,
     /// No tokio runtime is running on this thread.
     #[error("no tokio runtime")]
     NoRuntime,

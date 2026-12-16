@@ -18,12 +18,12 @@ pub mod signin;
 pub mod voice;
 
 pub use client::{
-    Client, ClientHandle, ClientTimings, ConnectParams, TeardownKind, TeardownReport,
+    AccountData, Client, ClientHandle, ClientTimings, ConnectParams, TeardownKind, TeardownReport,
     VOICE_SIGNAL_QUEUE,
 };
 pub use error::{ClientError, SignInError};
 pub use settings::{NetworkSettings, SettingsStore};
-pub use signin::{SignInApi, SignInStep, SignedIn, TotpChallenge, sign_in};
+pub use signin::{SignInApi, SignInStep, SignOutApi, SignedIn, TotpChallenge, sign_in};
 pub use voice::{OwnershipMap, VoiceCounters, VoiceOrchestrator};
 
 // Layer edges from docs/architecture.md section 2.4 not used yet; their
@@ -31,7 +31,5 @@ pub use voice::{OwnershipMap, VoiceCounters, VoiceOrchestrator};
 // edges inside the table.
 use owncord_crypto as _;
 use owncord_desktop as _;
-use owncord_persist as _;
-use owncord_platform as _;
 use owncord_text as _;
 use tracing as _;

@@ -40,6 +40,19 @@ impl SignInApi for Transport {
     }
 }
 
+/// The REST call of a sign-out. [`Transport`] is the production
+/// implementation; tests use a fake.
+pub trait SignOutApi: Send + Sync + 'static {
+    /// `POST /api/v1/auth/logout` with `token` as bearer.
+    fn logout(&self, token: SecretString) -> BoxFuture<'_, Result<(), TransportError>>;
+}
+
+impl SignOutApi for Transport {
+    fn logout(&self, token: SecretString) -> BoxFuture<'_, Result<(), TransportError>> {
+        Box::pin(async move { Transport::logout(self, &token).await })
+    }
+}
+
 /// A completed sign-in.
 pub struct SignedIn {
     /// The session token (secret; goes to the keychain and the `auth` frame

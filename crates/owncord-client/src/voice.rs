@@ -5,7 +5,9 @@
 //! process and the per-session [`CallOwnership`]. All state sits behind one
 //! `std::sync::Mutex` that is never held across `.await`; engine `submit`
 //! and session commands are non-blocking, so they run under it, which keeps
-//! directives in the order the decisions were made.
+//! directives in the order the decisions were made. The ownership `watch`
+//! is published after the state lock is released (no other lock is taken
+//! under it); a generation number keeps the latest decision's map.
 //!
 //! Rules kept here:
 //! - one `voice_join` outstanding per session; a `voice_token` is accepted
@@ -14,9 +16,15 @@
 //! - "Call moved to another device" sets `ElsewhereOnAccount` and never
 //!   rejoins; a roster that lists the user without a local call sets
 //!   `ElsewhereOnAccount`, never a leave;
-//! - `voice_leave` only when `HeldHere`;
-//! - after a `server_restart` drop a call held here rejoins with one
-//!   ordinary `voice_join`.
+//! - `voice_leave` for a call held here, and for a join this client gave up
+//!   on (the user left before the token came, a token arrived for no
+//!   outstanding join, the session ended with a join outstanding): on a
+//!   socket with no membership the server does nothing with it;
+//! - the server ending the call (a `voice_leave` broadcast for the user in
+//!   the held channel, or a `ready` roster without the user) ends the held
+//!   call without a `voice_leave`;
+//! - after a `server_restart` drop, or a `voice_moved`, a call held here
+//!   rejoins with one ordinary `voice_join`, decided under the lock.
 //!
 //! Engine frames (E2EE announce and offers, speaking, watch) are routed by
 //! the voice lane; step 1 checks their owner and counts them.
@@ -52,6 +60,15 @@ pub struct VoiceCounters {
     pub engine_busy: AtomicU64,
 }
 
+/// The fields of a [`VoiceSignal::Token`].
+struct TokenSignal {
+    channel: ChannelId,
+    request: Option<RequestId>,
+    url: String,
+    token: secrecy::SecretString,
+    key_holder: bool,
+}
+
 #[derive(Debug, Clone, Copy)]
 struct Outstanding {
     request: RequestId,
@@ -66,6 +83,12 @@ struct SessionVoice {
     me: Option<UserId>,
     outstanding: Option<Outstanding>,
     ownership: CallOwnership,
+    /// The gate closed with a join outstanding: teardown sends
+    /// `voice_leave`.
+    leave_on_teardown: bool,
+    /// The server ended the held call in this channel with a `voice_leave`
+    /// broadcast; a `voice_moved` that follows rejoins.
+    server_left: Option<ChannelId>,
 }
 
 #[derive(Debug)]
@@ -74,6 +97,10 @@ struct State {
     /// The process's one call.
     held: Option<VoiceOwner>,
     attempt: JoinAttempt,
+    /// Ownership changed since the last publish.
+    changed: bool,
+    /// Bumped per publish, under the lock.
+    generation: u64,
 }
 
 /// The voice orchestrator.
@@ -82,6 +109,9 @@ pub struct VoiceOrchestrator {
     devices: watch::Receiver<DeviceSelection>,
     state: Mutex<State>,
     ownership: watch::Sender<OwnershipMap>,
+    /// The generation of the map in `ownership`; read and written only
+    /// inside the watch's `send_if_modified`.
+    published: AtomicU64,
     counters: VoiceCounters,
 }
 
@@ -114,8 +144,11 @@ impl VoiceOrchestrator {
                 sessions: HashMap::new(),
                 held: None,
                 attempt: JoinAttempt(0),
+                changed: false,
+                generation: 0,
             }),
             ownership: watch::Sender::new(OwnershipMap::new()),
+            published: AtomicU64::new(0),
             counters: VoiceCounters::default(),
         }
     }
@@ -144,13 +177,28 @@ impl VoiceOrchestrator {
             .unwrap_or_default()
     }
 
-    fn publish(&self, st: &State) {
+    /// Releases the state lock, then publishes the ownership map if it
+    /// changed. A map built under a later lock always wins, whatever order
+    /// the publishes run in.
+    fn release(&self, mut st: MutexGuard<'_, State>) {
+        if !std::mem::take(&mut st.changed) {
+            return;
+        }
+        st.generation = st.generation.wrapping_add(1);
+        let generation = st.generation;
         let map: OwnershipMap = st
             .sessions
             .iter()
             .map(|(id, s)| (*id, s.ownership))
             .collect();
+        drop(st);
         self.ownership.send_if_modified(|m| {
+            // Runs under the watch's lock, so this check and store are one
+            // step for every publisher.
+            if generation <= self.published.load(Ordering::Relaxed) {
+                return false;
+            }
+            self.published.store(generation, Ordering::Relaxed);
             let changed = *m != map;
             *m = map;
             changed
@@ -174,9 +222,12 @@ impl VoiceOrchestrator {
                 me: None,
                 outstanding: None,
                 ownership: CallOwnership::None,
+                leave_on_teardown: false,
+                server_left: None,
             },
         );
-        self.publish(&st);
+        st.changed = true;
+        self.release(st);
     }
 
     /// Joins `channel` on `session`. `user_initiated` only for a click. A
@@ -200,6 +251,19 @@ impl VoiceOrchestrator {
             // Moving between channels or sessions: the old call ends here.
             let _ = self.end_held(&mut st, owner, DisconnectReason::UserLeft, None);
         }
+        let result = Self::send_join(&mut st, session, channel, user_initiated);
+        self.release(st);
+        result
+    }
+
+    /// Sends `voice_join` for a new attempt and makes it the outstanding
+    /// join of `session`.
+    fn send_join(
+        st: &mut State,
+        session: SessionId,
+        channel: ChannelId,
+        user_initiated: bool,
+    ) -> Result<RequestId, ClientError> {
         st.attempt = st.attempt.next();
         let attempt = st.attempt;
         let request = new_request_id();
@@ -207,6 +271,7 @@ impl VoiceOrchestrator {
             .sessions
             .get_mut(&session)
             .ok_or(ClientError::NoSession)?;
+        s.server_left = None;
         s.handle.command(SessionCommand::VoiceJoin {
             request,
             channel,
@@ -220,18 +285,81 @@ impl VoiceOrchestrator {
         Ok(request)
     }
 
-    /// Leaves the call of `session` if it is held here; otherwise nothing is
-    /// sent (a call on another device is never left from here). Returns
-    /// whether the `voice_leave` reached the socket, when one was sent.
+    /// Ends a held call the server no longer has (restart, move) and joins
+    /// `channel` again with one ordinary `voice_join`, without a
+    /// `voice_leave`.
+    fn rejoin(
+        &self,
+        st: &mut State,
+        session: SessionId,
+        owner: Option<VoiceOwner>,
+        channel: ChannelId,
+        reason: DisconnectReason,
+    ) {
+        if let Some(owner) = owner {
+            self.end_by_server(st, session, owner, reason, CallOwnership::None);
+        }
+        let _ = Self::send_join(st, session, channel, false);
+    }
+
+    /// The server ended the held call: tell the engine, never send
+    /// `voice_leave`.
+    fn end_by_server(
+        &self,
+        st: &mut State,
+        session: SessionId,
+        owner: VoiceOwner,
+        reason: DisconnectReason,
+        ownership: CallOwnership,
+    ) {
+        st.held = None;
+        st.attempt = st.attempt.next();
+        self.submit(VoiceDirective::Disconnect { owner, reason });
+        if let Some(s) = st.sessions.get_mut(&session) {
+            s.ownership = ownership;
+            let _ = s.handle.command(SessionCommand::SetCallHeld(None));
+        }
+        st.changed = true;
+    }
+
+    /// Leaves the call of `session` if it is held here. With a join still
+    /// outstanding, the join is given up and `voice_leave` is sent too: the
+    /// server may have joined already, and on a socket without a membership
+    /// the leave does nothing. A call on another device is never left from
+    /// here. Returns whether the `voice_leave` was written, when one was
+    /// sent.
     pub fn leave(&self, session: SessionId) -> Option<oneshot::Receiver<LeaveOutcome>> {
         let mut st = self.lock();
-        if let Some(s) = st.sessions.get_mut(&session) {
-            s.outstanding = None;
-        }
-        let owner = st.held.filter(|o| o.session_id == session)?;
-        let (tx, rx) = oneshot::channel();
-        let _ = self.end_held(&mut st, owner, DisconnectReason::UserLeft, Some(tx));
-        Some(rx)
+        let gave_up = st
+            .sessions
+            .get_mut(&session)
+            .and_then(|s| {
+                s.server_left = None;
+                s.outstanding.take()
+            })
+            .is_some();
+        let rx = if let Some(owner) = st.held.filter(|o| o.session_id == session) {
+            let (tx, rx) = oneshot::channel();
+            let _ = self.end_held(&mut st, owner, DisconnectReason::UserLeft, Some(tx));
+            Some(rx)
+        } else if gave_up {
+            // A token for the given-up join is now stray.
+            st.attempt = st.attempt.next();
+            st.sessions
+                .get(&session)
+                .and_then(|s| Self::send_leave(s).ok())
+        } else {
+            None
+        };
+        self.release(st);
+        rx
+    }
+
+    /// Queues `voice_leave` on the session.
+    fn send_leave(s: &SessionVoice) -> Result<oneshot::Receiver<LeaveOutcome>, ClientError> {
+        let (reply, rx) = oneshot::channel();
+        s.handle.command(SessionCommand::VoiceLeave { reply })?;
+        Ok(rx)
     }
 
     /// Ends the held call: bumps the attempt so late events cannot act on
@@ -257,7 +385,7 @@ impl VoiceOrchestrator {
                 .command(SessionCommand::VoiceLeave { reply })
                 .is_ok();
         }
-        self.publish(st);
+        st.changed = true;
         queued
     }
 
@@ -267,25 +395,38 @@ impl VoiceOrchestrator {
         let mut st = self.lock();
         if let Some(s) = st.sessions.get_mut(&session) {
             s.gate_open = false;
-            s.outstanding = None;
+            s.leave_on_teardown = s.outstanding.take().is_some();
         }
     }
 
     /// Teardown step 2: if the call is held on `session`, send
-    /// `voice_leave` over the still-open socket and leave the room.
+    /// `voice_leave` over the still-open socket and leave the room. A join
+    /// still outstanding when the gate closed gets a `voice_leave` too.
     pub fn teardown(&self, session: SessionId) -> Option<oneshot::Receiver<LeaveOutcome>> {
         let mut st = self.lock();
-        let owner = st.held.filter(|o| o.session_id == session)?;
-        let (tx, rx) = oneshot::channel();
-        let _ = self.end_held(&mut st, owner, DisconnectReason::SessionEnded, Some(tx));
-        Some(rx)
+        let rx = if let Some(owner) = st.held.filter(|o| o.session_id == session) {
+            let (tx, rx) = oneshot::channel();
+            let _ = self.end_held(&mut st, owner, DisconnectReason::SessionEnded, Some(tx));
+            Some(rx)
+        } else {
+            st.sessions
+                .get_mut(&session)
+                .filter(|s| s.leave_on_teardown)
+                .and_then(|s| {
+                    s.leave_on_teardown = false;
+                    Self::send_leave(s).ok()
+                })
+        };
+        self.release(st);
+        rx
     }
 
     /// Forgets a session after teardown.
     pub fn unregister(&self, session: SessionId) {
         let mut st = self.lock();
         st.sessions.remove(&session);
-        self.publish(&st);
+        st.changed = true;
+        self.release(st);
     }
 
     /// Checks an engine output's owner. Returns `true` when it belongs to
@@ -300,11 +441,25 @@ impl VoiceOrchestrator {
 
     /// One signal from `session`'s core, in order.
     pub fn on_signal(&self, session: SessionId, signal: VoiceSignal) {
+        // Read before the state lock: no other lock is taken under it.
+        let devices =
+            matches!(signal, VoiceSignal::Token { .. }).then(|| self.devices.borrow().clone());
         let mut st = self.lock();
         if !st.sessions.get(&session).is_some_and(|s| s.gate_open) {
             self.counters.gated.fetch_add(1, Ordering::Relaxed);
             return;
         }
+        self.apply_signal(&mut st, session, signal, devices.unwrap_or_default());
+        self.release(st);
+    }
+
+    fn apply_signal(
+        &self,
+        st: &mut State,
+        session: SessionId,
+        signal: VoiceSignal,
+        devices: DeviceSelection,
+    ) {
         let held_here = st.held.filter(|o| o.session_id == session);
         match signal {
             VoiceSignal::Token {
@@ -314,12 +469,47 @@ impl VoiceOrchestrator {
                 direct_url: _,
                 token,
                 key_holder,
-            } => self.on_token(&mut st, session, channel, request, url, token, key_holder),
-            VoiceSignal::Ready { me, roster } => {
-                self.on_roster(&mut st, session, Some(me), &roster, held_here);
+            } => self.on_token(
+                st,
+                session,
+                TokenSignal {
+                    channel,
+                    request,
+                    url,
+                    token,
+                    key_holder,
+                },
+                devices,
+            ),
+            VoiceSignal::Ready {
+                me,
+                roster,
+                after_restart,
+            } => {
+                if let Some(s) = st.sessions.get_mut(&session) {
+                    s.server_left = None;
+                }
+                if let Some(owner) = held_here
+                    && !after_restart
+                    && !roster
+                        .iter()
+                        .any(|r| r.user_id == me && r.channel_id == owner.channel)
+                {
+                    // The server no longer has the call.
+                    self.end_by_server(
+                        st,
+                        session,
+                        owner,
+                        DisconnectReason::RemovedByServer,
+                        CallOwnership::None,
+                    );
+                    self.on_roster(st, session, Some(me), &roster, None);
+                    return;
+                }
+                self.on_roster(st, session, Some(me), &roster, held_here);
             }
             VoiceSignal::Resync { roster } => {
-                self.on_roster(&mut st, session, None, &roster, held_here);
+                self.on_roster(st, session, None, &roster, held_here);
             }
             VoiceSignal::Resumed { me, after_restart } => {
                 if let Some(s) = st.sessions.get_mut(&session) {
@@ -329,8 +519,13 @@ impl VoiceOrchestrator {
                     if after_restart {
                         // The server lost the call with its restart: one
                         // ordinary voice_join brings it back.
-                        drop(st);
-                        let _ = self.join(session, owner.channel, false);
+                        self.rejoin(
+                            st,
+                            session,
+                            Some(owner),
+                            owner.channel,
+                            DisconnectReason::ConnectionLost,
+                        );
                         return;
                     }
                     self.submit(VoiceDirective::Resumed { owner });
@@ -345,31 +540,25 @@ impl VoiceOrchestrator {
                         event: VoiceInboundEvent::State(participant(&row)),
                     });
                 }
-                self.on_roster_entry(&mut st, session, &row, held_here);
+                self.on_roster_entry(st, session, &row, held_here);
             }
             VoiceSignal::Left { channel, user } => {
-                if let Some(owner) = held_here
-                    && channel == owner.channel
-                {
-                    self.submit(VoiceDirective::Signal {
-                        owner,
-                        event: VoiceInboundEvent::Left { channel, user },
-                    });
-                }
-                if let Some(s) = st.sessions.get_mut(&session)
-                    && s.me == Some(user)
-                    && s.ownership == (CallOwnership::ElsewhereOnAccount { channel })
-                {
-                    s.ownership = CallOwnership::None;
-                    self.publish(&st);
-                }
+                self.on_left(st, session, channel, user, held_here)
             }
             VoiceSignal::Moved { to } => {
-                if let Some(owner) = held_here {
-                    self.submit(VoiceDirective::Signal {
-                        owner,
-                        event: VoiceInboundEvent::Moved { to },
-                    });
+                // A move is a server-side leave, then a rejoin by the client.
+                let left = st
+                    .sessions
+                    .get_mut(&session)
+                    .and_then(|s| s.server_left.take());
+                if held_here.is_some() || left.is_some() {
+                    self.rejoin(
+                        st,
+                        session,
+                        held_here,
+                        to,
+                        DisconnectReason::Other(Arc::from("moved")),
+                    );
                 }
             }
             VoiceSignal::Disconnected {
@@ -378,25 +567,17 @@ impl VoiceOrchestrator {
             } => {
                 // Ignored for the call unless this session holds it.
                 let Some(owner) = held_here else { return };
-                st.held = None;
-                st.attempt = st.attempt.next();
-                let reason = if moved_to_other_device {
-                    DisconnectReason::MovedToOtherDevice
-                } else {
-                    DisconnectReason::RemovedByServer
-                };
-                self.submit(VoiceDirective::Disconnect { owner, reason });
-                if let Some(s) = st.sessions.get_mut(&session) {
-                    s.ownership = if moved_to_other_device {
+                let (reason, ownership) = if moved_to_other_device {
+                    (
+                        DisconnectReason::MovedToOtherDevice,
                         CallOwnership::ElsewhereOnAccount {
                             channel: channel.unwrap_or(owner.channel),
-                        }
-                    } else {
-                        CallOwnership::None
-                    };
-                    let _ = s.handle.command(SessionCommand::SetCallHeld(None));
-                }
-                self.publish(&st);
+                        },
+                    )
+                } else {
+                    (DisconnectReason::RemovedByServer, CallOwnership::None)
+                };
+                self.end_by_server(st, session, owner, reason, ownership);
             }
             VoiceSignal::JoinFailed { request, .. } => {
                 if let Some(s) = st.sessions.get_mut(&session)
@@ -409,31 +590,71 @@ impl VoiceOrchestrator {
         }
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "one call site, the fields of one signal"
-    )]
-    fn on_token(
+    fn on_left(
         &self,
         st: &mut State,
         session: SessionId,
         channel: ChannelId,
-        request: Option<RequestId>,
-        url: String,
-        token: secrecy::SecretString,
-        key_holder: bool,
+        user: UserId,
+        held_here: Option<VoiceOwner>,
+    ) {
+        let me = st.sessions.get(&session).and_then(|s| s.me);
+        if let Some(owner) = held_here
+            && channel == owner.channel
+        {
+            if me == Some(user) {
+                // The server ended the held call.
+                self.end_by_server(
+                    st,
+                    session,
+                    owner,
+                    DisconnectReason::RemovedByServer,
+                    CallOwnership::None,
+                );
+                if let Some(s) = st.sessions.get_mut(&session) {
+                    s.server_left = Some(channel);
+                }
+                return;
+            }
+            self.submit(VoiceDirective::Signal {
+                owner,
+                event: VoiceInboundEvent::Left { channel, user },
+            });
+        }
+        if let Some(s) = st.sessions.get_mut(&session)
+            && s.me == Some(user)
+            && s.ownership == (CallOwnership::ElsewhereOnAccount { channel })
+        {
+            s.ownership = CallOwnership::None;
+            st.changed = true;
+        }
+    }
+
+    fn on_token(
+        &self,
+        st: &mut State,
+        session: SessionId,
+        t: TokenSignal,
+        devices: DeviceSelection,
     ) {
         let attempt = st.attempt;
+        let holds = st.held.is_some_and(|o| o.session_id == session);
         let Some(s) = st.sessions.get_mut(&session) else {
             return;
         };
         let matches = s.outstanding.is_some_and(|o| {
-            o.attempt == attempt && request.map_or(o.channel == channel, |r| r == o.request)
+            o.attempt == attempt && t.request.map_or(o.channel == t.channel, |r| r == o.request)
         });
-        let Some(out) = s.outstanding.take().filter(|_| matches) else {
+        let Some(out) = s.outstanding.filter(|_| matches) else {
             self.counters.stray_tokens.fetch_add(1, Ordering::Relaxed);
+            if s.outstanding.is_none() && !holds {
+                // The server joined for a join given up here: leave it. A
+                // later join, or the held call, is never touched.
+                let _ = Self::send_leave(s);
+            }
             return;
         };
+        s.outstanding = None;
         let owner = VoiceOwner {
             session_id: session,
             channel: out.channel,
@@ -447,16 +668,16 @@ impl VoiceOrchestrator {
         st.held = Some(owner);
         self.submit(VoiceDirective::Connect {
             owner,
-            url: url.into(),
-            token: VoiceToken(token),
-            initial_role: if key_holder {
+            url: t.url.into(),
+            token: VoiceToken(t.token),
+            initial_role: if t.key_holder {
                 KeyRole::Holder
             } else {
                 KeyRole::Member
             },
-            devices: self.devices.borrow().clone(),
+            devices,
         });
-        self.publish(st);
+        st.changed = true;
     }
 
     fn on_roster(
@@ -499,7 +720,7 @@ impl VoiceOrchestrator {
             Some(_) => s.ownership,
             None => CallOwnership::None,
         };
-        self.publish(st);
+        st.changed = true;
     }
 
     fn on_roster_entry(
@@ -523,6 +744,6 @@ impl VoiceOrchestrator {
         s.ownership = CallOwnership::ElsewhereOnAccount {
             channel: row.channel_id,
         };
-        self.publish(st);
+        st.changed = true;
     }
 }

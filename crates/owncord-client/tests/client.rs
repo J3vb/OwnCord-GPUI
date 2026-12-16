@@ -1,6 +1,7 @@
 //! Client tests: call ownership across devices (edge case 2), teardown with
-//! an in-flight `voice_token`, restart rejoin, sign-in with TOTP and canary
-//! secrets. The session reaches the fake server in memory under paused
+//! an in-flight `voice_token`, restart rejoin, ending calls the server
+//! ended, the profile barrier, shutdown within one budget, sign-out, sign-in
+//! with TOTP and canary secrets. The session reaches the fake server in memory under paused
 //! tokio time (G-120).
 
 #![allow(
@@ -19,12 +20,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use owncord_client::{
-    Client, ClientError, ClientHandle, ClientTimings, ConnectParams, SignInApi, SignInStep,
-    TeardownKind, sign_in,
+    AccountData, Client, ClientError, ClientHandle, ClientTimings, ConnectParams, SignInApi,
+    SignInStep, SignOutApi, TeardownKind, sign_in,
 };
-use owncord_core::{ConnectionState, DeltaKind, SessionConfig, VisiblePanes};
-use owncord_proto::payloads::{LoginOutcome, LoginRequest, VerifyTotpRequest};
-use owncord_proto::{ChannelId, SessionId};
+use owncord_core::{ConnectionState, DeltaKind, SessionConfig, VisiblePanes, VoiceSignal};
+use owncord_platform::{AccountKind, Keychain, KeychainAccount, KeyringBackend};
+use owncord_proto::payloads::{LoginOutcome, LoginRequest, VerifyTotpRequest, VoiceStateRow};
+use owncord_proto::{ChannelId, SessionId, UserId};
 use owncord_testserver::{FakeServer, MOVED, ManualClock, MemConnector};
 use owncord_transport::TransportError;
 use owncord_voice_api::{
@@ -56,16 +58,21 @@ fn start(timings: ClientTimings) -> (Client, Arc<FakeVoiceEngine>) {
 }
 
 fn params(server: &FakeServer, token: &str) -> ConnectParams {
+    params_with(server, token, MemConnector::new(server.clone()))
+}
+
+fn params_with(server: &FakeServer, token: &str, conn: MemConnector) -> ConnectParams {
     ConnectParams {
         profile: format!("fake/{token}"),
         token: SecretString::from(token),
-        connector: Arc::new(MemConnector::new(server.clone())),
+        connector: Arc::new(conn),
         history: server.history(),
         config: SessionConfig::default(),
         clock: Arc::new(ManualClock::new(1_800_000_000_000)),
         identity_public_key: None,
         first_sign_in: false,
         leave_owed: false,
+        account: None,
     }
 }
 
@@ -181,7 +188,8 @@ async fn edge_case_2_call_moves_between_devices_without_rejoin() {
 }
 
 /// Teardown while a `voice_token` is in flight: the token never reaches
-/// the engine, every task is joined, the barrier is last, and the next
+/// the engine, the join the server already served is ended with one
+/// `voice_leave`, every task is joined, the barrier is last, and the next
 /// session of the profile waits for the barrier's acknowledgement.
 #[tokio::test(start_paused = true)]
 async fn teardown_with_an_in_flight_voice_token() {
@@ -209,13 +217,13 @@ async fn teardown_with_an_in_flight_voice_token() {
         started.elapsed() <= Duration::from_secs(4),
         "bounded by the deadlines"
     );
-    assert!(!report.leave_owed, "no call was held, so no leave is owed");
+    assert!(!report.leave_owed, "the leave went out on the open socket");
     assert_eq!(
         connects(&engine),
         0,
         "the late token never reached the engine"
     );
-    assert!(server.client_frames_of(A, "voice_leave").is_empty());
+    assert_eq!(server.client_frames_of(A, "voice_leave").len(), 1);
     assert_eq!(h.ownership(sid), CallOwnership::None);
     assert!(matches!(
         h.connection_state(sid),
@@ -301,7 +309,349 @@ async fn a_held_call_rejoins_once_after_a_server_restart() {
         2,
         "exactly one rejoin"
     );
+    assert!(
+        server.client_frames_of(A, "voice_leave").is_empty(),
+        "a rejoin is one voice_join, no voice_leave"
+    );
+    assert!(matches!(h.ownership(sid), CallOwnership::HeldHere(_)));
     h.shutdown().await;
+}
+
+async fn held(server: &FakeServer, h: &ClientHandle) -> SessionId {
+    let sid = h.connect(params(server, A)).await.unwrap();
+    connected(h, sid).await;
+    h.join_voice(sid, ch(10)).unwrap();
+    until("held", || {
+        matches!(h.ownership(sid), CallOwnership::HeldHere(_))
+    })
+    .await;
+    sid
+}
+
+fn removed_by_server(engine: &FakeVoiceEngine) -> bool {
+    engine.directives().into_iter().any(|d| {
+        matches!(
+            d,
+            VoiceDirective::Disconnect {
+                reason: DisconnectReason::RemovedByServer,
+                ..
+            }
+        )
+    })
+}
+
+/// The user leaves before the `voice_token` arrives: the join is given up
+/// with a `voice_leave`, so the server does not keep a call nobody holds,
+/// and the late token never reaches the engine.
+#[tokio::test(start_paused = true)]
+async fn leaving_before_the_token_arrives_ends_the_join_on_the_server() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = h.connect(params(&server, A)).await.unwrap();
+    connected(&h, sid).await;
+    server.script(|s| s.hold_voice_tokens = true);
+    h.join_voice(sid, ch(10)).unwrap();
+    until("joined on the server", || {
+        server.call_of_token(A) == Some(10)
+    })
+    .await;
+    h.leave_voice(sid);
+    until("left on the server", || server.call_of_token(A).is_none()).await;
+    server.release_voice_tokens();
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(h.ownership(sid), CallOwnership::None);
+    assert_eq!(
+        connects(&engine),
+        0,
+        "the late token never reached the engine"
+    );
+    assert_eq!(server.call_of_token(A), None);
+    assert_eq!(
+        h.voice()
+            .counters()
+            .stray_tokens
+            .load(std::sync::atomic::Ordering::SeqCst),
+        1
+    );
+    h.shutdown().await;
+}
+
+/// A `voice_leave` broadcast for this user in the held channel means the
+/// server ended the call: the engine leaves, ownership clears, and no
+/// `voice_leave` is sent back.
+#[tokio::test(start_paused = true)]
+async fn a_held_call_ends_on_a_voice_leave_for_this_user() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = held(&server, &h).await;
+    server.broadcast("voice_leave", json!({"channel_id": 10, "user_id": 7}));
+    until("ended", || h.ownership(sid) == CallOwnership::None).await;
+    assert!(removed_by_server(&engine));
+    assert!(server.client_frames_of(A, "voice_leave").is_empty());
+    h.shutdown().await;
+}
+
+/// A full resync whose roster no longer lists this user ends the held call
+/// (the server dropped it while the socket was down).
+#[tokio::test(start_paused = true)]
+async fn a_held_call_ends_when_a_full_resync_roster_omits_the_user() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = held(&server, &h).await;
+    server.script(|s| s.force_full = true);
+    // The fake keeps no membership across a reconnect.
+    server.cut_token(A);
+    until("ended", || h.ownership(sid) == CallOwnership::None).await;
+    assert!(removed_by_server(&engine));
+    assert!(server.client_frames_of(A, "voice_leave").is_empty());
+    assert_eq!(
+        server.client_frames_of(A, "voice_join").len(),
+        1,
+        "no rejoin"
+    );
+    h.shutdown().await;
+}
+
+/// A server move (a `voice_leave` for the user, then `voice_moved`) rejoins
+/// the new channel with one ordinary `voice_join`.
+#[tokio::test(start_paused = true)]
+async fn a_server_move_rejoins_the_new_channel_once() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = held(&server, &h).await;
+    server.broadcast("voice_leave", json!({"channel_id": 10, "user_id": 7}));
+    server.inject(&json!({"type": "voice_moved", "payload": {"to_channel_id": 12}}).to_string());
+    until(
+        "held in 12",
+        || matches!(h.ownership(sid), CallOwnership::HeldHere(o) if o.channel == ch(12)),
+    )
+    .await;
+    let joins = server.client_frames_of(A, "voice_join");
+    assert_eq!(joins.len(), 2);
+    assert_eq!(joins[1]["payload"]["channel_id"], 12);
+    assert!(joins[1]["payload"].get("user_initiated").is_none());
+    assert!(server.client_frames_of(A, "voice_leave").is_empty());
+    assert_eq!(connects(&engine), 2);
+    h.shutdown().await;
+}
+
+/// The barrier is set when teardown starts: a connect of the same profile
+/// while the teardown runs waits for it instead of starting a second
+/// session; a live profile cannot connect twice.
+#[tokio::test(start_paused = true)]
+async fn a_profile_has_one_session_at_a_time() {
+    let server = server();
+    let timings = ClientTimings {
+        barrier: Duration::from_secs(1),
+        ..ClientTimings::default()
+    };
+    let (client, _engine) = start(timings);
+    let h = client.handle();
+    let sid = h.connect(params(&server, A)).await.unwrap();
+    connected(&h, sid).await;
+    assert!(matches!(
+        h.connect(params(&server, A)).await,
+        Err(ClientError::ProfileLive)
+    ));
+    let mut teardown = Box::pin(h.teardown(sid, TeardownKind::SwitchServer));
+    // One poll runs step 1 and stops at the first await.
+    assert!(
+        tokio::time::timeout(Duration::ZERO, &mut teardown)
+            .await
+            .is_err()
+    );
+    assert!(matches!(
+        h.connect(params(&server, A)).await,
+        Err(ClientError::BarrierPending)
+    ));
+    teardown.await;
+    h.ack_session_ended(sid);
+    let next = h.connect(params(&server, A)).await.unwrap();
+    connected(&h, next).await;
+    h.shutdown().await;
+}
+
+/// Shutdown keeps to one budget: a session whose socket never closes is
+/// cut at the shared deadline, and the voice engine is still closed.
+#[tokio::test(start_paused = true)]
+async fn shutdown_closes_the_engine_within_one_budget() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let conn = MemConnector::new(server.clone());
+    let sid = h
+        .connect(params_with(&server, A, conn.clone()))
+        .await
+        .unwrap();
+    connected(&h, sid).await;
+    conn.stall_writes(true);
+    let started = Instant::now();
+    let report = h.shutdown_within(Duration::from_secs(1)).await;
+    assert!(
+        started.elapsed() <= Duration::from_secs(1),
+        "took {:?}",
+        started.elapsed()
+    );
+    assert!(report.aborted);
+    assert_eq!(engine.close_count(), 1);
+    assert_eq!(conn.open_halves(), 0, "the session's tasks were joined");
+}
+
+/// Holding a borrow of the ownership watch while another thread publishes
+/// never blocks orchestrator calls: the map is published after the state
+/// lock is released.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ownership_is_published_outside_the_state_lock() {
+    let server = server();
+    let (client, _engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = h.connect(params(&server, A)).await.unwrap();
+    connected(&h, sid).await;
+    let voice = h.voice();
+    let watch = h.call_ownership();
+    let borrowed = watch.borrow();
+    let row: VoiceStateRow =
+        serde_json::from_value(json!({"channel_id": 10, "user_id": 7, "username": "me"})).unwrap();
+    // This thread changes ownership and waits for the watch's write lock.
+    let v = Arc::clone(&voice);
+    let publisher = std::thread::spawn(move || v.on_signal(sid, VoiceSignal::State(row)));
+    std::thread::sleep(Duration::from_millis(200));
+    // Meanwhile another orchestrator call must not wait for that publish.
+    let v = Arc::clone(&voice);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let caller = std::thread::spawn(move || {
+        let _ = tx.send(v.join(sid, ch(11), true).is_ok());
+    });
+    let joined = rx.recv_timeout(Duration::from_secs(5));
+    drop(borrowed);
+    publisher.join().unwrap();
+    caller.join().unwrap();
+    assert_eq!(
+        joined,
+        Ok(true),
+        "join completed while the watch was borrowed"
+    );
+    h.shutdown().await;
+}
+
+struct FakeLogout(Mutex<Vec<String>>);
+
+impl SignOutApi for FakeLogout {
+    fn logout(
+        &self,
+        token: SecretString,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<(), TransportError>> + Send + '_>> {
+        self.0
+            .lock()
+            .unwrap()
+            .push(token.expose_secret().to_owned());
+        Box::pin(async { Ok(()) })
+    }
+}
+
+const HOST: &str = "chat.example";
+
+fn entry(kind: AccountKind) -> KeychainAccount {
+    KeychainAccount::new(kind, UserId::new(7).unwrap(), HOST).unwrap()
+}
+
+const KINDS: [AccountKind; 4] = [
+    AccountKind::Token,
+    AccountKind::Password,
+    AccountKind::OutboxKey,
+    AccountKind::Identity,
+];
+
+async fn stored(keychain: &Keychain) -> Vec<AccountKind> {
+    let mut out = Vec::new();
+    for k in KINDS {
+        if keychain.get(&entry(k)).await.unwrap().is_some() {
+            out.push(k);
+        }
+    }
+    out
+}
+
+/// Sign-out asks the server to end the sign-in with the session's token,
+/// then removes the account's token, password and outbox key from the
+/// keychain and its directories; the identity key stays. Forget removes
+/// the identity key too and makes no logout call. A server switch removes
+/// nothing.
+#[tokio::test]
+async fn sign_out_and_forget_remove_the_account_data() {
+    let server = server();
+    let (client, _engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let keychain = Keychain::new(Arc::new(KeyringBackend::in_memory().unwrap()));
+    // `tempfile` is owncord-persist's alone (check-deps): a scratch folder
+    // under the OS temp directory, removed at the end.
+    let tmp = std::env::temp_dir().join(format!("oc-sign-out-{}", std::process::id()));
+    let logout = Arc::new(FakeLogout(Mutex::new(Vec::new())));
+
+    let mut ids = Vec::new();
+    for (n, kind) in [
+        TeardownKind::SwitchServer,
+        TeardownKind::SignOut,
+        TeardownKind::Forget,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for k in KINDS {
+            keychain
+                .set(&entry(k), SecretString::from(format!("secret-{n}")))
+                .await
+                .unwrap();
+        }
+        let dir = tmp.join(format!("account-{n}"));
+        std::fs::create_dir_all(dir.join("blobs")).unwrap();
+        std::fs::write(dir.join("outbox.sealed"), b"sealed").unwrap();
+        let mut p = params(&server, A);
+        p.account = Some(AccountData {
+            api: logout.clone(),
+            keychain: keychain.clone(),
+            user: UserId::new(7).unwrap(),
+            host: HOST.to_owned(),
+            dirs: vec![dir.clone()],
+        });
+        let sid = h.connect(p).await.unwrap();
+        connected(&h, sid).await;
+        let report = h.teardown(sid, kind).await;
+        assert!(
+            !report.logout_failed && !report.cleanup_failed,
+            "{report:?}"
+        );
+        h.ack_session_ended(sid);
+        ids.push((
+            kind,
+            dir,
+            stored(&keychain).await,
+            logout.0.lock().unwrap().len(),
+        ));
+    }
+    let [switch, sign_out, forget] = ids.try_into().unwrap();
+    assert!(switch.1.exists());
+    assert_eq!(switch.2, KINDS.to_vec());
+    assert_eq!(switch.3, 0, "no logout on a server switch");
+
+    assert!(!sign_out.1.exists());
+    assert_eq!(sign_out.2, vec![AccountKind::Identity]);
+    assert_eq!(sign_out.3, 1);
+    assert_eq!(
+        logout.0.lock().unwrap()[0],
+        A,
+        "logged out with the session token"
+    );
+
+    assert!(!forget.1.exists());
+    assert!(forget.2.is_empty());
+    assert_eq!(forget.3, 1, "forget makes no logout call");
+    h.shutdown().await;
+    let _ = std::fs::remove_dir_all(&tmp);
 }
 
 // ---------------------------------------------------------------------------
