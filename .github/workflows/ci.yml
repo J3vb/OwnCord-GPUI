@@ -122,7 +122,7 @@ jobs:
       # `go install` verifies the module against the Go checksum database.
       - name: Install actionlint
         run: go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
-      - run: "$(go env GOPATH)/bin/actionlint -color"
+      - run: '"$(go env GOPATH)/bin/actionlint" -color'
 
   secret-scan:
     name: Secret scan (gitleaks)
@@ -142,7 +142,7 @@ jobs:
       - name: Install gitleaks
         run: go install github.com/zricethezav/gitleaks/v8@v8.30.1
       - name: Scan the full history
-        run: "$(go env GOPATH)/bin/gitleaks git --no-banner --redact --verbose ."
+        run: '"$(go env GOPATH)/bin/gitleaks" git --no-banner --redact --verbose .'
 
   ci-ok:
     name: ci-ok
