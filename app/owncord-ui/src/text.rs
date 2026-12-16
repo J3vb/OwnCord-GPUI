@@ -1,0 +1,262 @@
+//! UI text (section 10.5): components take [`Text`] (a catalog key plus
+//! arguments) for UI strings and [`UserText`] for user content, so a
+//! literal UI string has nowhere to go.
+//!
+//! English strings ported from J3vb/OwnCord `Client/src/i18n/` (AGPL-3.0):
+//! `connect.ts` (sign-in, TOTP, certificate prompts, errors), `messaging.ts`
+//! (composer), `messageStatus.ts` (dates) and `shell.ts` (shell labels).
+//! The step-1 catalog is this table; Fluent catalogs with generated keys
+//! (D-21) replace it without changing the `Text` interface.
+
+use gpui::SharedString;
+
+/// A catalog key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Key {
+    /// "Sign in" (title and button).
+    SignInTitle,
+    /// "Connect to your server".
+    SignInSubtitle,
+    /// "Server Address".
+    HostLabel,
+    /// "e.g. chat.example.com:8443".
+    HostPlaceholder,
+    /// "Username".
+    UsernameLabel,
+    /// "Password".
+    PasswordLabel,
+    /// "Signing in…".
+    SigningIn,
+    /// "Signing out…": `connect` waits for a sign-out of the same profile.
+    SigningOut,
+    /// "Two-Factor Authentication".
+    TotpTitle,
+    /// The TOTP explanation.
+    TotpDescription,
+    /// "Authentication or recovery code".
+    TotpLabel,
+    /// "000000 or XXXXX-XXXXX".
+    TotpPlaceholder,
+    /// "Verify".
+    TotpVerify,
+    /// "Verifying…".
+    TotpVerifying,
+    /// "Verification failed.".
+    TotpFailed,
+    /// "Cancel".
+    Cancel,
+    /// "New Server Certificate".
+    CertFirstUseTitle,
+    /// "Confirm the certificate fingerprint".
+    CertFirstUseHeading,
+    /// First-use explanation.
+    CertFirstUseDescription,
+    /// "Fingerprint".
+    CertFingerprint,
+    /// "Trust This Certificate".
+    CertFirstUseAccept,
+    /// "Certificate Changed".
+    CertMismatchHeading,
+    /// Changed-certificate explanation.
+    CertMismatchDescription,
+    /// "Previous".
+    CertPrevious,
+    /// "Current".
+    CertCurrent,
+    /// "Accept New Certificate".
+    CertMismatchAccept,
+    /// "Disconnect".
+    CertReject,
+    /// "Host".
+    CertHost,
+    /// "The certificate was not accepted, …".
+    CertNotAccepted,
+    /// "Incorrect username or password.".
+    ErrorInvalidCredentials,
+    /// "Server unreachable".
+    ErrorUnreachable,
+    /// "Server error".
+    ErrorServer,
+    /// "Could not start your session. Try signing in again.".
+    ErrorSessionFailed,
+    /// "Too many requests. Try again later.".
+    ErrorRateLimited,
+    /// "Message #{channel}".
+    ComposerPlaceholder,
+    /// "Today at {time}".
+    DateToday,
+    /// "Yesterday at {time}".
+    DateYesterday,
+    /// "Voice" (voice channels without a category).
+    VoiceCategory,
+    /// "Search messages...".
+    SearchPlaceholder,
+    /// "Member List".
+    MemberListToggle,
+    /// "Direct".
+    Direct,
+    /// "Connected".
+    Connected,
+    /// "Connecting…".
+    Connecting,
+    /// "Reconnecting…".
+    Reconnecting,
+    /// "Offline".
+    Offline,
+    /// "Online".
+    Online,
+}
+
+fn english(key: Key) -> &'static str {
+    match key {
+        Key::SignInTitle => "Sign in",
+        Key::SignInSubtitle => "Connect to your server",
+        Key::HostLabel => "Server Address",
+        Key::HostPlaceholder => "e.g. chat.example.com:8443",
+        Key::UsernameLabel => "Username",
+        Key::PasswordLabel => "Password",
+        Key::SigningIn => "Signing in…",
+        Key::SigningOut => "Signing out…",
+        Key::TotpTitle => "Two-Factor Authentication",
+        Key::TotpDescription => {
+            "Enter the 6-digit code from your authenticator app, or an emergency recovery code."
+        }
+        Key::TotpLabel => "Authentication or recovery code",
+        Key::TotpPlaceholder => "000000 or XXXXX-XXXXX",
+        Key::TotpVerify => "Verify",
+        Key::TotpVerifying => "Verifying…",
+        Key::TotpFailed => "Verification failed.",
+        Key::Cancel => "Cancel",
+        Key::CertFirstUseTitle => "New Server Certificate",
+        Key::CertFirstUseHeading => "Confirm the certificate fingerprint",
+        Key::CertFirstUseDescription => {
+            "This is the first connection to this server, so its certificate is not yet trusted. Verify the fingerprint below out-of-band (e.g. with the server operator) before trusting it — on an untrusted network an attacker could present a fake certificate."
+        }
+        Key::CertFingerprint => "Fingerprint",
+        Key::CertFirstUseAccept => "Trust This Certificate",
+        Key::CertMismatchHeading => "Certificate Changed",
+        Key::CertMismatchDescription => {
+            "This server is presenting a different certificate from the one you trusted before. Verify the fingerprint with the server owner through another channel before accepting, and accept only if it matches Current below, character for character. If it does not match, or you cannot check, choose Disconnect."
+        }
+        Key::CertPrevious => "Previous",
+        Key::CertCurrent => "Current",
+        Key::CertMismatchAccept => "Accept New Certificate",
+        Key::CertReject => "Disconnect",
+        Key::CertHost => "Host",
+        Key::CertNotAccepted => {
+            "The certificate was not accepted, so the server stays disconnected."
+        }
+        Key::ErrorInvalidCredentials => "Incorrect username or password.",
+        Key::ErrorUnreachable => "Server unreachable",
+        Key::ErrorServer => "Server error",
+        Key::ErrorSessionFailed => "Could not start your session. Try signing in again.",
+        Key::ErrorRateLimited => "Too many requests. Try again later.",
+        Key::ComposerPlaceholder => "Message #{channel}",
+        Key::DateToday => "Today at {time}",
+        Key::DateYesterday => "Yesterday at {time}",
+        Key::VoiceCategory => "Voice",
+        Key::SearchPlaceholder => "Search messages...",
+        Key::MemberListToggle => "Member List",
+        Key::Direct => "Direct",
+        Key::Connected => "Connected",
+        Key::Connecting => "Connecting…",
+        Key::Reconnecting => "Reconnecting…",
+        Key::Offline => "Offline",
+        Key::Online => "Online",
+    }
+}
+
+/// UI text: a key and its arguments.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Text {
+    key: Key,
+    args: Vec<(&'static str, SharedString)>,
+}
+
+impl From<Key> for Text {
+    fn from(key: Key) -> Self {
+        Self::new(key)
+    }
+}
+
+impl Text {
+    /// Text for `key` without arguments.
+    pub fn new(key: Key) -> Self {
+        Self {
+            key,
+            args: Vec::new(),
+        }
+    }
+
+    /// Adds the argument `{name}`.
+    #[must_use]
+    pub fn arg(mut self, name: &'static str, value: impl Into<SharedString>) -> Self {
+        self.args.push((name, value.into()));
+        self
+    }
+
+    /// The key.
+    pub fn key(&self) -> Key {
+        self.key
+    }
+
+    /// The text in the current language.
+    pub fn resolve(&self) -> SharedString {
+        let template = english(self.key);
+        if self.args.is_empty() {
+            return SharedString::new_static(template);
+        }
+        let mut out = String::with_capacity(template.len() + 16);
+        let mut rest = template;
+        while let Some(open) = rest.find('{') {
+            let (head, tail) = rest.split_at(open);
+            out.push_str(head);
+            match tail.find('}') {
+                Some(close) => {
+                    let name = tail.get(1..close).unwrap_or("");
+                    match self.args.iter().find(|(n, _)| *n == name) {
+                        Some((_, v)) => out.push_str(v),
+                        None => out.push_str(tail.get(..=close).unwrap_or("")),
+                    }
+                    rest = tail.get(close + 1..).unwrap_or("");
+                }
+                None => {
+                    out.push_str(tail);
+                    rest = "";
+                }
+            }
+        }
+        out.push_str(rest);
+        SharedString::from(out)
+    }
+}
+
+/// User content (names, messages, server text): shown as given, never
+/// looked up. Kept apart from [`Text`] so neither stands in for the other.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserText(pub SharedString);
+
+impl UserText {
+    /// Wraps user content.
+    pub fn new(s: impl Into<SharedString>) -> Self {
+        Self(s.into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arguments_are_substituted() {
+        let t = Text::new(Key::ComposerPlaceholder).arg("channel", "general");
+        assert_eq!(t.resolve().as_ref(), "Message #general");
+        let t = Text::new(Key::DateToday).arg("time", "18:02");
+        assert_eq!(t.resolve().as_ref(), "Today at 18:02");
+        // A missing argument keeps its placeholder rather than vanishing.
+        let t = Text::new(Key::ComposerPlaceholder).arg("other", "x");
+        assert_eq!(t.resolve().as_ref(), "Message #{channel}");
+        assert_eq!(Text::new(Key::Direct).resolve().as_ref(), "Direct");
+    }
+}
