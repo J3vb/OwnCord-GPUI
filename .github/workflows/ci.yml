@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    name: Rust (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check for a Cargo workspace
+        id: ws
+        shell: bash
+        run: |
+          if [ -f Cargo.toml ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "No Cargo.toml yet, skipping"; fi
+      - name: Linux build deps
+        if: steps.ws.outputs.present == 'true' && runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libasound2-dev libssl-dev
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.ws.outputs.present == 'true'
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        if: steps.ws.outputs.present == 'true'
+      - name: Format
+        if: steps.ws.outputs.present == 'true'
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        if: steps.ws.outputs.present == 'true'
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Test
+        if: steps.ws.outputs.present == 'true'
+        run: cargo test --all-targets
