@@ -1,0 +1,15 @@
+[package]
+name = "owncord-ime-probe"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Throwaway probe: do CJK IMEs compose and commit in a gpui-kit text input?"
+
+# Not a member of any workspace: this probe is thrown away after week 1.
+[workspace]
+
+[dependencies]
+gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11"] }
+gpui = "=0.3.0"
+gpui_platform = "=0.3.0"
+unicode-segmentation = "1"
