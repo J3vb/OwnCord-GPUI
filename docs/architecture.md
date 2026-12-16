@@ -366,10 +366,12 @@ Teardown is ordered and the first step is synchronous:
 1. **Gate (synchronous).** Cancel the session token and close the session's
    routing gate in the client: from this instant nothing more flows from core
    to voice or to the UI for this `SessionId`, whatever tasks are still alive.
-   The session leaves the registry and its profile's barrier is set in the
-   same critical section, so no new session of the profile starts until the
-   UI acknowledged step 5. Steps 2-5 then run as a task of their own, so a
-   caller that stops waiting never leaves the barrier without its delta.
+   The session leaves the registry, its profile's barrier is set and the
+   teardown is counted as running in the same critical section, so no new
+   session of the profile starts until the UI acknowledged step 5, and
+   process shutdown always finds either the session or its teardown. Steps
+   2-5 then run as a task of their own, so a caller that stops waiting never
+   leaves the barrier without its delta.
 2. **Voice (bounded 2 s).** If the call is held here, or a join was still
    outstanding, send `voice_leave` over the still-open socket, then leave the
    room and unpublish. If the socket is already down, or the frame is not
@@ -392,6 +394,13 @@ Teardown is ordered and the first step is synchronous:
 
 Deadlines bound only the graceful parts; after a deadline the remaining tasks
 are aborted and joined before the next step.
+
+**Sign-in after a sign-out.** The sign-in flow saves the token and the
+remembered password to the keychain only after `connect` returned `Ok` for
+that profile, so a sign-out still in step 4 cannot remove the new entries.
+While a sign-out of the same profile is still running, `connect` waits for
+its barrier (5 s) and then returns `BarrierPending`; the UI shows "Signing
+out".
 
 ### 3.6 Process shutdown
 

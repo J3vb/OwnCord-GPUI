@@ -13,10 +13,10 @@ changes any of them.
 | Session task (`Task::run`) | `ServerSession::spawn` | `ServerSession` (`JoinHandle`, aborted on drop) | `finish` delivers `Close` after `begin_teardown` (waiting for room when the command queue is full); at the deadline `finish` fires the `kill` token and the task aborts and joins every task it owns, then ends (250 ms grace, then the task itself is aborted) |
 | Reader (one per attempt) | session task | the attempt's `JoinSet` | socket ends, or the attempt token is cancelled |
 | Writer (one per attempt) | session task | the attempt's `JoinSet` | its queue closes after a `Close` frame, a write fails, or the attempt token is cancelled |
-| History fetches (one per window) | session task | `aux` `JoinSet`; the session keeps each window's `AbortHandle` and generation | page delivered (a failure is tried again after 1, 2 and 4 s inside the task); aborted when a newer fetch of the window starts; aborted and joined in `drain` |
+| History fetches (one per window) | session task | `aux` `JoinSet`; the session keeps each window's `AbortHandle` and generation | page delivered or failed (a transport failure or a 5xx is tried again after 1, 2 and 4 s inside the task; a 4xx or an undecodable reply fails at once); aborted when a newer fetch of the window starts; aborted and joined in `drain` |
 | Voice router (one per session) | `ClientHandle::connect`, inside the registry critical section after `VoiceOrchestrator::register` | the registry entry (`JoinHandle`) | the session task drops its voice sender; joined in teardown step 3 (aborted after 2 s) |
 | Engine-output router | `Client::start` | `Client` (`JoinHandle`, aborted on drop) | root token cancelled or the engine drops its sender |
-| Teardown steps 2-5 (one per teardown) | `ClientHandle::teardown_by`, after step 1 ran synchronously | the runtime; the caller awaits its `JoinHandle`, and dropping the caller detaches it. A `Running` guard counts it in `Inner::teardowns` | step 5 pushed `SessionEnded` (every step is bounded) |
+| Teardown steps 2-5 (one per teardown) | `ClientHandle::teardown_by`, after step 1 ran synchronously | the runtime; the caller awaits its `JoinHandle`, and dropping the caller detaches it. A `Running` guard, created in the registry section that removes the session, counts it in `Inner::teardowns` | step 5 pushed `SessionEnded` (every step is bounded) |
 | Teardown per session (shutdown only) | `ClientHandle::shutdown_within` | a local `JoinSet` | joined before the engine is closed; every bounded step is cut at the shared deadline minus the engine's share; teardowns already running are waited for (`Inner::teardowns` reaching 0, woken by `teardown_done`) until the same deadline |
 | Watchdog thread `oc-watchdog` | `Watchdog::arm` | `Watchdog` (joined on disarm or drop) | disarmed, or fires after 5 s |
 
@@ -36,7 +36,7 @@ the root fires even if the shutdown future is dropped.
 
 | Queue | Capacity | Sender | Receiver | Full policy |
 | --- | --- | --- | --- | --- |
-| Session commands (`SessionCommand`) | 256 | `SessionHandle`, voice orchestrator | session task | `try_send`; the caller gets `Busy` |
+| Session commands (`SessionCommand`) | 256 | `SessionHandle`, voice orchestrator | session task | `try_send`; the caller gets `Busy`. A voice join first reserves (`SessionHandle::reserve`) a place for every command it queues on the session, so `Busy` changes nothing |
 | Reader -> reducer (`Inbound`) | 1024 | reader | session task | `try_send`; on full the reader sets `overflowed` and wakes the session, which applies what was read and resumes from the applied watermark (counted) |
 | Writer (`Outbound`) | 256 | session task | writer | `try_send`; a full queue counts as a failed write (outbox frames stay unwritten and are re-sent; pings drop). `voice_leave` is counted in `leaves_unwritten` (an `AtomicUsize` shared with the writer) until the writer wrote it; only then is its `LeaveOutcome::Sent` answered. A leave not written when the attempt ends is owed: re-sent after the next `auth_ok`, reported in `SessionExit::leave_owed`. The `auth` frame is serialised into one buffer sized up front and travels as a zeroizing string (`Outbound::Secret`) |
 | History results | 64 | fetch tasks | session task | fetch task awaits (bounded by its own JoinSet size); stale tickets are ignored |
@@ -56,7 +56,7 @@ the root fires even if the shutdown future is dropped.
 | --- | --- | --- | --- |
 | `SharedAccumulator::inner` | `std::sync::Mutex` | pending groups, merge bookkeeping, ended and gated sessions | one push or one swap; `wake` runs after release |
 | `VoiceOrchestrator::state` | `std::sync::Mutex` | sessions' call ownership, outstanding joins, pending leaves (`leave_unsent`), expected move rejoins (`server_left`), the held call, `JoinAttempt`, the ownership generation | one decision, including the non-blocking `engine.submit` and command `try_send`s it makes, so directives keep decision order. The device selection is read before it is taken; the ownership `watch` is written after it is released |
-| `Inner::registry` | `std::sync::Mutex` | live sessions and unacknowledged `SessionEnded` barriers, one map each | check, insert, remove or look up; `connect` checks the profile and inserts in one section, teardown removes the session and sets the barrier in one section |
+| `Inner::registry` | `std::sync::Mutex` | live sessions and unacknowledged `SessionEnded` barriers, one map each | check, insert, remove or look up; `connect` checks the profile and inserts in one section, teardown removes the session, sets the barrier and counts itself in `Inner::teardowns` in one section |
 | `Mailbox::slots` | `std::sync::Mutex` | key -> slot map | create, remove or snapshot the map |
 | Mailbox slot value | `std::sync::Mutex<Option<V>>` + `AtomicBool` dirty | one latest value | one store or one take |
 | `Watchdog` | `sync_channel(1)` | disarm signal | n/a |
@@ -106,11 +106,18 @@ lock.
   lock, with no `voice_leave`. Any join clears every session's expected
   move rejoin. A `voice_leave` that finds the command queue full stays
   pending and is queued before that session's next join, on its next
-  signal, or at teardown (owed when it cannot be queued there).
-- **Teardown.** Step 1 sets the profile's barrier as the session leaves the
-  registry, then closes both gates synchronously (accumulator: linearizable
-  with pushes, only the `SessionEnded` barrier passes; orchestrator: signals
-  of the session are dropped), before the first `.await`. Steps 2-5 run as
+  signal, or at teardown (owed when it cannot be queued there). A join
+  reserves room in the session's command queue for the held call's
+  `SetCallHeld` and `voice_leave` (or a pending leave) and the
+  `voice_join` before it ends the call or bumps the attempt; when the
+  queue has no room it answers `Busy` and the call, the attempt and the
+  outstanding join stay as they were.
+- **Teardown.** Step 1 sets the profile's barrier and counts the teardown
+  in `Inner::teardowns` as the session leaves the registry (one critical
+  section, so shutdown always sees the session or its teardown), then
+  closes both gates synchronously (accumulator: linearizable with pushes,
+  only the `SessionEnded` barrier passes; orchestrator: signals of the
+  session are dropped), before the first `.await`. Steps 2-5 run as
   their own task, so a dropped caller still reaches step 5. Steps 2-3 are
   bounded (2 s each, cut at the shutdown deadline when there is one) and
   every task is joined, also past a deadline. Step 4 (sign-out, forget)
@@ -118,6 +125,12 @@ lock.
   makes the logout call (2 s). Step 5 pushes the barrier delta last; a new
   session of the same profile starts only after the UI acknowledged it, so
   it never overlaps step 4.
+- **Sign-in.** The sign-in flow saves the token and the remembered
+  password to the keychain only after `connect` returned `Ok` for that
+  profile, so a sign-out of the profile still in step 4 cannot remove the
+  new entries. While such a sign-out runs, `connect` waits for the barrier
+  (`ClientTimings::barrier`, 5 s) and then returns `BarrierPending`; the UI
+  shows "Signing out".
 - **Mailbox.** Producer: store, then set dirty, wake on a clear-to-set
   change. Consumer: clear dirty, then take. The last value of a burst is
   always delivered (loom model in `app/owncord-bridge/src/mailbox.rs`).
