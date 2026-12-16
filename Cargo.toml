@@ -58,13 +58,42 @@ owncord-ui = { path = "app/owncord-ui" }
 # default features off (D-01), livekit =0.13.0 (D-07). probes/link pins the
 # same versions.
 
+# Shared pure parsers of the current client (pins, voice URL, ...), pinned to
+# the same OwnCord commit as crates/owncord-proto/schema/OWNCORD_COMMIT (D-23).
+owncord-parse = { git = "https://github.com/J3vb/OwnCord", rev = "c3477503efaf6f982c526e99558ea17a44bd0d13" }
+
 # Third-party crates in use.
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["raw_value"] }
+serde_path_to_error = "0.1.20"
+thiserror = "2.0.17"
+secrecy = "0.10.3"
+uuid = { version = "1.19.0", default-features = false, features = ["std"] }
+url = "2.5.7"
+unicode-normalization = "0.1.26"
+tokio = { version = "1.48.0", default-features = false }
+futures-util = { version = "0.3.31", default-features = false, features = ["std", "sink"] }
+# TLS and HTTP stack (D-05, D-06): rustls with aws-lc-rs installed by us.
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12", "logging"] }
+aws-lc-rs = { version = "1.15.0", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
+webpki-roots = "1.0.4"
+reqwest = { version = "=0.13.5", default-features = false, features = ["rustls-no-provider", "http2"] }
+tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["connect", "__rustls-tls"] }
+# Files (D-28).
+tempfile = "3.23.0"
+directories = "6.0.0"
+# OS keychain (D-16): keyring-core with one store crate per OS.
+keyring-core = "=1.1.0"
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", default-features = false, features = ["std", "fmt", "ansi", "env-filter", "registry", "tracing-log"] }
 tracing-appender = "0.2.6"
 # Test-only: drive the `log` bridge the way LiveKit and libwebrtc do.
 log = "0.4.35"
 tracing-log = { version = "0.2.0", default-features = false, features = ["std", "log-tracer"] }
+# Test-only.
+proptest = { version = "1.9.0", default-features = false, features = ["std"] }
+rcgen = { version = "0.14.5", default-features = false, features = ["aws_lc_rs", "pem"] }
+tokio-rustls = { version = "0.26.4", default-features = false, features = ["aws_lc_rs", "logging", "tls12"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

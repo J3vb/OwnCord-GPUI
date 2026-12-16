@@ -1,0 +1,52 @@
+//! Hand-written payload shapes (D-12), each citing its section of OwnCord's
+//! `docs/protocol.md` or `docs/api.md` at the pinned commit.
+//!
+//! Rules (section 5.2): structs ignore unknown fields (the additive rule);
+//! a field is an `Option` or has a default only where the protocol says it
+//! may be absent (checked by the type-flip contract test); secrets are
+//! [`secrecy::SecretString`] and content-bearing types have a hand-written
+//! `Debug` that prints ids and sizes only (LOG-3, KEY-5).
+
+mod chat;
+mod connection;
+mod ready;
+mod rest;
+
+pub use chat::{
+    Attachment, ChannelFocus, ChatMessage, ChatSend, ChatSendOk, MAX_MESSAGE_CHARS, MessageAuthor,
+    Timestamp,
+};
+pub use connection::{
+    Auth, AuthError, AuthOk, ErrorFrame, GameActivityPolicy, MAX_IDENTITY_KEY_LEN,
+    NotificationDefault, NotificationLevel, Ping, Pong, ReplaySource, SelfUser, ServerRestart,
+    ServerSettings, UploadPolicy, VideoBitrateCap, VoiceTextChat,
+};
+pub use ready::{Capabilities, ChannelKind, Ready, ReadyCategory, ReadyChannel, VoiceStateRow};
+pub use rest::{LoginOutcome, LoginReply, LoginRequest, RestError, RestUser, VerifyTotpRequest};
+
+use crate::{ClientMsgType, ServerMsgType};
+use secrecy::{ExposeSecret, SecretString};
+use serde::Serializer;
+
+/// A payload this client sends over the WebSocket.
+pub trait ClientPayload: serde::Serialize {
+    /// The message type that carries it.
+    const TYPE: ClientMsgType;
+}
+
+/// A payload this client decodes from the WebSocket.
+pub trait ServerPayload: serde::de::DeserializeOwned {
+    /// The message type that carries it.
+    const TYPE: ServerMsgType;
+}
+
+/// Serialises a secret as a plain string. The only place a secret leaves its
+/// box for the wire; used through `#[serde(serialize_with)]`.
+pub(crate) fn expose_secret<S: Serializer>(secret: &SecretString, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_str(secret.expose_secret())
+}
+
+/// `skip_serializing_if` for flags the protocol treats as absent when false.
+pub(crate) fn is_false(v: &bool) -> bool {
+    !*v
+}

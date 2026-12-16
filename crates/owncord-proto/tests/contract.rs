@@ -1,0 +1,561 @@
+//! Protocol contract tests (docs/architecture.md sections 5.4 and 12):
+//! fixture decode, c2s key sets, type flips, the coverage baseline, and the
+//! single pinned OwnCord commit.
+//!
+//! Fixtures are OwnCord's frozen epoch-2 wire transcripts, copied unedited
+//! into `fixtures/epoch-2/`. Their placeholders (`"<id:number>"`, ...) are
+//! replaced by values of the stated JSON type before decoding.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "G-071: helpers outside #[test] fns in an integration test; clippy.toml allows these in tests"
+)]
+
+use owncord_proto::payloads::{
+    Auth, AuthError, AuthOk, ChatMessage, ChatSend, ChatSendOk, ErrorFrame, Ping, Pong, Ready,
+    ServerPayload, ServerRestart,
+};
+use owncord_proto::{
+    ChannelId, ClientFrame, ClientMsgType, Envelope, MessageId, OWNCORD_COMMIT, PROTOCOL_EPOCH,
+    ServerMsgType,
+};
+use secrecy::SecretString;
+use serde_json::{Map, Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+
+const DIR: &str = env!("CARGO_MANIFEST_DIR");
+
+struct Frame {
+    journey: String,
+    dir: String,
+    frame: Value,
+}
+
+fn fixtures() -> Vec<Frame> {
+    let dir = PathBuf::from(DIR).join("fixtures").join("epoch-2");
+    let mut names: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|n| n.ends_with(".json"))
+        .collect();
+    names.sort();
+    assert!(names.len() >= 30, "fixtures missing: {names:?}");
+    let mut out = Vec::new();
+    let mut counter = 0_i64;
+    for name in names {
+        let text = owncord_testutil::read_fixture(DIR, &format!("epoch-2/{name}")).unwrap();
+        let mut doc: Value = serde_json::from_str(&text).unwrap();
+        substitute(&mut doc, &mut counter);
+        let journey = doc["journey"].as_str().unwrap().to_string();
+        for (_conn, frames) in doc["connections"].as_object().unwrap() {
+            for f in frames.as_array().unwrap() {
+                out.push(Frame {
+                    journey: journey.clone(),
+                    dir: f["dir"].as_str().unwrap().to_string(),
+                    frame: f["frame"].clone(),
+                });
+            }
+        }
+    }
+    out
+}
+
+/// Replaces `"<name:type>"` placeholders with a value of that JSON type. A
+/// `client_message_id` gets the protocol's `<13-digit ms>:<uuid v4>` form.
+fn substitute(v: &mut Value, counter: &mut i64) {
+    substitute_in(v, "", counter);
+}
+
+fn substitute_in(v: &mut Value, key: &str, counter: &mut i64) {
+    match v {
+        Value::String(s) if key == "client_message_id" && s == "<id:string>" => {
+            *counter += 1;
+            *v = json!(format!(
+                "1794657600000:00000000-0000-4000-8000-{:012}",
+                *counter
+            ));
+        }
+        Value::String(s) if s.starts_with('<') && s.ends_with('>') => {
+            let kind = s
+                .rsplit(':')
+                .next()
+                .unwrap_or_default()
+                .trim_end_matches('>');
+            let name = s
+                .trim_start_matches('<')
+                .split(':')
+                .next()
+                .unwrap_or_default();
+            *counter += 1;
+            *v = match (name, kind) {
+                (_, "null") => Value::Null,
+                ("ts", "string") => json!("2026-12-16T12:00:00Z"),
+                ("clock", "number") => json!(1_794_657_600_000_i64 + *counter),
+                (_, "number") => json!(*counter),
+                ("id", "string") => json!(format!("00000000-0000-4000-8000-{:012}", *counter)),
+                (_, "string") => json!(format!("placeholder-{counter}")),
+                other => panic!("unknown placeholder {other:?}"),
+            };
+        }
+        Value::Array(items) => items
+            .iter_mut()
+            .for_each(|i| substitute_in(i, key, counter)),
+        Value::Object(map) => map
+            .iter_mut()
+            .for_each(|(k, i)| substitute_in(i, k, counter)),
+        _ => {}
+    }
+}
+
+/// Decodes one frame as `T` through the real envelope path.
+fn decode_as<T: ServerPayload>(frame: &Value) -> Result<T, String> {
+    let text = serde_json::to_string(frame).unwrap();
+    let env = Envelope::parse(&text).map_err(|e| e.to_string())?;
+    env.decode::<T>().map_err(|e| e.to_string())
+}
+
+/// Every modelled server-to-client type and a decoder for it.
+type Decoder = fn(&Value) -> Result<(), String>;
+
+fn decoder(kind: &str) -> Option<Decoder> {
+    fn d<T: ServerPayload>(v: &Value) -> Result<(), String> {
+        decode_as::<T>(v).map(|_| ())
+    }
+    Some(match kind {
+        "auth_ok" => d::<AuthOk>,
+        "auth_error" => d::<AuthError>,
+        "ready" => d::<Ready>,
+        "chat_message" => d::<ChatMessage>,
+        "chat_send_ok" => d::<ChatSendOk>,
+        "error" => d::<ErrorFrame>,
+        "pong" => d::<Pong>,
+        "server_restart" => d::<ServerRestart>,
+        _ => return None,
+    })
+}
+
+#[test]
+fn every_fixture_type_is_known_to_the_generated_enums() {
+    for f in fixtures() {
+        let kind = f.frame["type"].as_str().unwrap();
+        match f.dir.as_str() {
+            "s2c" => assert!(
+                ServerMsgType::from_wire(kind).is_some(),
+                "{}: unknown s2c type {kind}",
+                f.journey
+            ),
+            "c2s" => assert!(
+                ClientMsgType::from_wire(kind).is_some(),
+                "{}: unknown c2s type {kind}",
+                f.journey
+            ),
+            other => panic!("bad dir {other}"),
+        }
+    }
+}
+
+#[test]
+fn every_modelled_fixture_frame_decodes() {
+    let mut decoded: BTreeMap<String, usize> = BTreeMap::new();
+    for f in fixtures().iter().filter(|f| f.dir == "s2c") {
+        let kind = f.frame["type"].as_str().unwrap();
+        let Some(decode) = decoder(kind) else {
+            continue;
+        };
+        if let Err(err) = decode(&f.frame) {
+            panic!("{}: {kind} failed: {err}", f.journey);
+        }
+        *decoded.entry(kind.to_string()).or_default() += 1;
+        let env_text = serde_json::to_string(&f.frame).unwrap();
+        let env = Envelope::parse(&env_text).unwrap();
+        assert_eq!(env.seq, f.frame.get("seq").and_then(Value::as_u64));
+        assert_eq!(env.cseq, f.frame.get("cseq").and_then(Value::as_u64));
+    }
+    for kind in BASELINE {
+        assert!(
+            decoded.contains_key(*kind),
+            "no fixture frame decoded for {kind}: {decoded:?}"
+        );
+    }
+}
+
+/// The coverage baseline: modelled s2c types. Shrink-only (section 5.4): a
+/// type leaves this list only through a reviewed PR.
+const BASELINE: &[&str] = &[
+    "auth_ok",
+    "auth_error",
+    "ready",
+    "chat_message",
+    "chat_send_ok",
+    "error",
+    "pong",
+    "server_restart",
+];
+
+#[test]
+fn coverage_baseline_is_modelled() {
+    for kind in BASELINE {
+        assert!(decoder(kind).is_some(), "{kind} lost its decoder");
+        assert!(ServerMsgType::from_wire(kind).is_some());
+    }
+}
+
+fn json_type(v: &Value) -> &'static str {
+    match v {
+        Value::Null => "null",
+        Value::Bool(_) => "bool",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    }
+}
+
+fn shape(v: &Value) -> BTreeMap<String, &'static str> {
+    v.as_object()
+        .unwrap()
+        .iter()
+        .map(|(k, v)| (k.clone(), json_type(v)))
+        .collect()
+}
+
+/// Builds the frame this client would send for the same request.
+fn ours(kind: &str, fixture: &Value) -> Option<String> {
+    let p = &fixture["payload"];
+    let id = fixture
+        .get("id")
+        .and_then(Value::as_str)
+        .and_then(owncord_proto::RequestId::parse);
+    Some(match kind {
+        "auth" => {
+            let auth = Auth {
+                token: SecretString::from(p["token"].as_str().unwrap()),
+                last_seq: p["last_seq"].as_u64().unwrap(),
+                epoch: u32::try_from(p["epoch"].as_u64().unwrap()).unwrap(),
+                active_channel_id: p
+                    .get("active_channel_id")
+                    .and_then(Value::as_i64)
+                    .and_then(ChannelId::new),
+                full_state: p
+                    .get("full_state")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                wake: p.get("wake").and_then(Value::as_bool).unwrap_or(false),
+                identity_public_key: p
+                    .get("identity_public_key")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+                features: Vec::new(),
+            };
+            ClientFrame::new(id, &auth).to_json().unwrap()
+        }
+        "chat_send" => {
+            let send = ChatSend {
+                channel_id: ChannelId::new(p["channel_id"].as_i64().unwrap()).unwrap(),
+                content: p["content"].as_str().unwrap().to_string(),
+                reply_to: p
+                    .get("reply_to")
+                    .and_then(Value::as_i64)
+                    .and_then(MessageId::new),
+                reply_ping: p
+                    .get("reply_ping")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                attachments: p
+                    .get("attachments")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().map(|v| v.as_str().unwrap().to_string()).collect())
+                    .unwrap_or_default(),
+                client_message_id: p
+                    .get("client_message_id")
+                    .and_then(Value::as_str)
+                    .map(|s| owncord_proto::ClientMessageId::parse(s).unwrap()),
+            };
+            ClientFrame::new(id, &send).to_json().unwrap()
+        }
+        "ping" => ClientFrame::new(id, &Ping {}).to_json().unwrap(),
+        _ => return None,
+    })
+}
+
+#[test]
+fn c2s_frames_we_build_match_fixture_key_sets() {
+    let mut seen = BTreeSet::new();
+    for f in fixtures().iter().filter(|f| f.dir == "c2s") {
+        let kind = f.frame["type"].as_str().unwrap();
+        let Some(text) = ours(kind, &f.frame) else {
+            continue;
+        };
+        let built: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            shape(&built),
+            shape(&f.frame),
+            "{}: {kind} envelope keys",
+            f.journey
+        );
+        assert_eq!(
+            shape(&built["payload"]),
+            shape(&f.frame["payload"]),
+            "{}: {kind} payload keys and types",
+            f.journey
+        );
+        seen.insert(kind.to_string());
+    }
+    for kind in ["auth", "chat_send", "ping"] {
+        assert!(seen.contains(kind), "no fixture exercised {kind}");
+    }
+}
+
+#[test]
+fn auth_payload_sends_this_build_s_epoch() {
+    let resume = fixtures()
+        .into_iter()
+        .find(|f| f.journey == "resume-replay" && f.frame["type"] == "auth")
+        .unwrap();
+    assert_eq!(resume.frame["payload"]["epoch"], json!(PROTOCOL_EPOCH));
+    assert!(resume.frame["payload"].get("active_channel_id").is_some());
+}
+
+/// Fields each modelled payload reads: (JSON pointer to the object, key,
+/// required). Required means a missing key must fail decoding; every listed
+/// key must fail decoding when its JSON type is flipped (section 5.2).
+/// (key, required) pairs of one object.
+type Keys = &'static [(&'static str, bool)];
+
+const FIELDS: &[(&str, &str, Keys)] = &[
+    (
+        "auth_ok",
+        "",
+        &[
+            ("user", true),
+            ("server_name", true),
+            ("motd", false),
+            ("replay_source", true),
+            ("upload_policy", false),
+            ("game_activity_policy", false),
+            ("video_bitrate_cap", false),
+            ("notification_default", false),
+            ("voice_text_chat", false),
+            ("server_settings", false),
+        ],
+    ),
+    (
+        "auth_ok",
+        "/user",
+        &[
+            ("id", true),
+            ("username", true),
+            ("display_name", false),
+            ("avatar", false),
+            ("role", false),
+            ("role_ids", false),
+            ("status", false),
+        ],
+    ),
+    (
+        "auth_error",
+        "",
+        &[
+            ("message", true),
+            ("code", false),
+            ("client_epoch", false),
+            ("server_epoch", false),
+            ("min_epoch", false),
+        ],
+    ),
+    (
+        "ready",
+        "",
+        &[
+            ("capabilities", true),
+            ("channels", true),
+            ("categories", false),
+            ("voice_states", false),
+            ("server_time_ms", false),
+            ("server_name", false),
+            ("motd", false),
+        ],
+    ),
+    (
+        "ready",
+        "/channels/0",
+        &[
+            ("id", true),
+            ("name", true),
+            ("type", true),
+            ("category", false),
+            ("category_id", false),
+            ("category_position", false),
+            ("position", true),
+            ("topic", false),
+            ("can_send", false),
+            ("can_attach", false),
+            ("unread_count", false),
+            ("mention_count", false),
+            ("last_message_id", false),
+            ("last_read_message_id", false),
+            ("nsfw", false),
+            ("private", false),
+        ],
+    ),
+    (
+        "chat_message",
+        "",
+        &[
+            ("id", true),
+            ("channel_id", true),
+            ("user", true),
+            ("content", true),
+            ("reply_to", false),
+            ("timestamp", true),
+            ("edited_at", false),
+            ("attachments", false),
+            ("pinned", false),
+            ("mentions", false),
+            ("mention_roles", false),
+            ("mentions_everyone", false),
+            ("mentions_here", false),
+            ("client_message_id", false),
+            ("kind", false),
+        ],
+    ),
+    (
+        "chat_message",
+        "/user",
+        &[
+            ("id", true),
+            ("username", true),
+            ("display_name", false),
+            ("avatar", false),
+            ("role", false),
+        ],
+    ),
+    (
+        "chat_send_ok",
+        "",
+        &[
+            ("message_id", true),
+            ("timestamp", true),
+            ("client_message_id", false),
+            ("deduplicated", false),
+            ("skipped_attachment_ids", false),
+        ],
+    ),
+    (
+        "error",
+        "",
+        &[
+            ("code", true),
+            ("message", true),
+            ("retry_after_ms", false),
+            ("thread_id", false),
+        ],
+    ),
+    (
+        "server_restart",
+        "",
+        &[
+            ("reason", true),
+            ("delay_seconds", true),
+            ("reconnect_spread_ms", false),
+        ],
+    ),
+];
+
+/// A value of a different JSON type that no field type accepts.
+fn flipped(v: &Value) -> Value {
+    match v {
+        Value::Number(_) => json!("flipped"),
+        Value::String(_) | Value::Bool(_) | Value::Array(_) | Value::Object(_) => json!(1.5),
+        Value::Null => json!({ "flipped": true }),
+    }
+}
+
+fn object_at<'a>(payload: &'a mut Value, pointer: &str) -> Option<&'a mut Map<String, Value>> {
+    payload.pointer_mut(pointer)?.as_object_mut()
+}
+
+#[test]
+fn type_flips_and_missing_required_fields_fail() {
+    let frames = fixtures();
+    let mut checked = 0_usize;
+    for (kind, pointer, fields) in FIELDS {
+        let decode = decoder(kind).unwrap();
+        let samples: Vec<&Frame> = frames
+            .iter()
+            .filter(|f| f.dir == "s2c" && f.frame["type"] == *kind)
+            .collect();
+        assert!(!samples.is_empty(), "no fixture for {kind}");
+        for sample in samples {
+            if sample.frame["payload"].pointer(pointer).is_none() {
+                continue;
+            }
+            for (key, required) in *fields {
+                // Remove the key.
+                let mut frame = sample.frame.clone();
+                let obj = object_at(frame.get_mut("payload").unwrap(), pointer).unwrap();
+                let present = obj.remove(*key);
+                let result = decode(&frame);
+                if *required {
+                    assert!(
+                        result.is_err(),
+                        "{}: {kind}{pointer}.{key} is required but missing decoded",
+                        sample.journey
+                    );
+                } else {
+                    assert!(
+                        result.is_ok(),
+                        "{}: {kind}{pointer}.{key} is optional but missing failed: {result:?}",
+                        sample.journey
+                    );
+                }
+                // Flip its type, when the fixture carries it.
+                if let Some(value) = present {
+                    let mut frame = sample.frame.clone();
+                    let obj = object_at(frame.get_mut("payload").unwrap(), pointer).unwrap();
+                    obj.insert((*key).to_string(), flipped(&value));
+                    assert!(
+                        decode(&frame).is_err(),
+                        "{}: {kind}{pointer}.{key} accepted a flipped type",
+                        sample.journey
+                    );
+                    checked += 1;
+                }
+            }
+        }
+    }
+    assert!(checked > 100, "only {checked} flips checked");
+}
+
+#[test]
+fn owncord_parse_is_pinned_to_the_schema_commit() {
+    let manifest = std::fs::read_to_string(PathBuf::from(DIR).join("../../Cargo.toml")).unwrap();
+    let line = manifest
+        .lines()
+        .find(|l| l.starts_with("owncord-parse"))
+        .expect("owncord-parse in [workspace.dependencies]");
+    assert!(
+        line.contains(&format!("rev = \"{OWNCORD_COMMIT}\"")),
+        "owncord-parse rev differs from schema/OWNCORD_COMMIT: {line}"
+    );
+    let commit = std::fs::read_to_string(PathBuf::from(DIR).join("schema/OWNCORD_COMMIT")).unwrap();
+    assert_eq!(commit.trim(), OWNCORD_COMMIT);
+}
+
+#[test]
+fn ping_pong_round() {
+    let frames = fixtures();
+    assert!(
+        frames
+            .iter()
+            .any(|f| f.dir == "c2s" && f.frame["type"] == "ping")
+    );
+    let pong = frames
+        .iter()
+        .find(|f| f.dir == "s2c" && f.frame["type"] == "pong")
+        .unwrap();
+    assert!(decode_as::<Pong>(&pong.frame).is_ok());
+}
