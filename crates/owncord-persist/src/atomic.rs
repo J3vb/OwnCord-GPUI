@@ -158,7 +158,7 @@ pub fn read_capped(path: &Path, cap: u64) -> Result<Option<Vec<u8>>, PersistErro
 }
 
 /// Removes the directory `dir` and everything in it; a missing directory is
-/// success (sign-out and forget, section 3.5 step 5).
+/// success (sign-out and forget, section 3.5 step 4).
 ///
 /// # Errors
 ///

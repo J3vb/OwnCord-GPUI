@@ -116,7 +116,7 @@ pub enum DeltaKind {
         /// Who is typing.
         users: Arc<[UserId]>,
     },
-    /// Barrier: the session ended (section 3.5 step 4). Nothing for this
+    /// Barrier: the session ended (section 3.5 step 5). Nothing for this
     /// session follows it.
     SessionEnded,
 }

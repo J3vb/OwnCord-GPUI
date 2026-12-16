@@ -331,7 +331,7 @@ queue for anything fed by the network, a device or a peer.
 | UI -> client commands | bounded 256 | `Busy` to the caller |
 | `VisiblePanes`, settings key groups | `tokio::sync::watch` | Latest value wins |
 | Outbound chat sends | outbox (section 4.6) + ported rate limiter | Send disabled with cooldown |
-| Core -> voice orchestration (`VoiceInbound`) and voice -> core (`VoiceOutput` frames) | bounded 256 each, ordered, lossless | On full: roster changes are rebuilt from a roster snapshot (`VoiceInbound::Resync`); signals a roster cannot carry (token, ready, resumed, moved, disconnected, join failed) wait in order for room; never dropped silently |
+| Core -> voice orchestration (`VoiceInbound`) and voice -> core (`VoiceOutput` frames) | bounded 256 each, ordered, lossless | On full: roster changes are rebuilt from a roster snapshot (`VoiceInbound::Resync`); signals a roster cannot carry (token, ready, resumed, moved, disconnected, join failed) wait in order for room (up to 16); past that they are dropped and the resync says so (`lost`), and the orchestrator ends a held call the roster no longer lists and gives up an outstanding join with `voice_leave`; never dropped silently |
 | Audio capture -> encoder, decode -> playout | SPSC ring, <= 200 ms | Drop oldest back to prime |
 | Video decode -> UI | one-slot mailbox per track subscription | Overwrite, count `frames_dropped_late` |
 | Image fetch/decode | work queue 256 with cancellation by visibility epoch | Drop lowest priority |
@@ -368,7 +368,8 @@ Teardown is ordered and the first step is synchronous:
    to voice or to the UI for this `SessionId`, whatever tasks are still alive.
    The session leaves the registry and its profile's barrier is set in the
    same critical section, so no new session of the profile starts until the
-   UI acknowledged step 4.
+   UI acknowledged step 5. Steps 2-5 then run as a task of their own, so a
+   caller that stops waiting never leaves the barrier without its delta.
 2. **Voice (bounded 2 s).** If the call is held here, or a join was still
    outstanding, send `voice_leave` over the still-open socket, then leave the
    room and unpublish. If the socket is already down, or the frame is not
@@ -376,16 +377,18 @@ Teardown is ordered and the first step is synchronous:
    the room locally.
 3. **Session (bounded 2 s).** Graceful WS close through the writer. Then abort
    and **join** every task of the session before continuing.
-4. **Domain.** Drop state; emit a `SessionEnded { session_id }` barrier delta.
+4. **Cache** (sign-out and forget only): delete caches, keychain entries and
+   outbox for that (server, account), then call the logout endpoint
+   (`POST /api/v1/auth/logout`, bounded 2 s) when signing out, so quitting
+   during the call leaves no local data behind. Sign-out removes the token,
+   remembered password and outbox key entries and the account's data and
+   cache directories, and keeps the identity key, so a later sign-in keeps
+   the voice identity others have pinned; forget removes the identity key
+   too. The profile's barrier is still set, so a sign-in of the same profile
+   waits for this step.
+5. **Domain.** Drop state; emit a `SessionEnded { session_id }` barrier delta.
    A new session for the same (server, account) does not start until the UI
    pump has acknowledged this barrier.
-5. **Cache** (sign-out and forget only): delete caches, keychain entries and
-   outbox for that (server, account); call the logout endpoint
-   (`POST /api/v1/auth/logout`, bounded 2 s) first when signing out. Sign-out
-   removes the token, remembered password and outbox key entries and the
-   account's data and cache directories, and keeps the identity key, so a
-   later sign-in keeps the voice identity others have pinned; forget removes
-   the identity key too.
 
 Deadlines bound only the graceful parts; after a deadline the remaining tasks
 are aborted and joined before the next step.
@@ -395,11 +398,12 @@ are aborted and joined before the next step.
 1. Quit is requested (window close with quit, tray Quit, OS session end). The
    window hides at once.
 2. A foreground task (not a blocking call) runs `ClientHandle::shutdown()`
-   within one 3 s deadline: teardown steps 1-4 for every live session in
-   parallel (cut at 2 s), outbox and drafts handed to the persist writer,
-   then the voice engine closed and **joined** in the time left (LiveKit tasks
-   and libwebrtc callbacks end before the runtime does). The engine is closed
-   even when a teardown was cut at the deadline.
+   within one 3 s deadline: teardown steps 1-3 and 5 for every live session
+   in parallel, and any teardown already running (a sign-out), cut at 2 s;
+   outbox and drafts handed to the persist writer, then the voice engine
+   closed and **joined** in the time left (LiveKit tasks and libwebrtc
+   callbacks end before the runtime does). The engine is closed even when a
+   teardown was cut at the deadline.
 3. The persist writer receives its own `Stop` message (it is not a child of the
    root cancellation token), flushes, fsyncs and closes (1 s).
 4. Root token fires; remaining tasks end.
@@ -668,10 +672,15 @@ reach participants whatever they focus.
   too when it has never been fetched (opened while offline) and after every
   full resync (`replay_source: none`), when nothing was replayed.
 - A revalidation reads the newest page and at most five `after` pages to
-  reach the resident rows. When that does not reach them, the window is
-  replaced by the newest page instead of merged, so it never shows a hole.
-- Fetched rows of the user that carry a `client_message_id` reconcile their
-  outbox echoes, as the broadcast does.
+  reach the resident rows. When that does not reach them, the rows up to the
+  newest fetched one are replaced by the newest page instead of merged, so the
+  window never shows a hole; rows delivered live while the fetch ran stay.
+- A failed revalidation is tried again after 1, 2 and 4 s; after that the
+  window stays stale until the next `auth_ok`. A newer revalidation of a
+  window stops the one still running for it.
+- History rows carry no `client_message_id` (the REST message shape omits
+  it), so outbox echoes are reconciled by `chat_send_ok` and the
+  `chat_message` broadcast.
 - Fake-server session tests cover focus switching during reconnect, thread slot
   loss across reconnect, and a deleted message in a stale window.
 
@@ -928,7 +937,9 @@ Requirements with stable IDs; PRs and tests cite them.
 - **KEY-5** `Secret<T>` (`secrecy` + `zeroize`) for every secret: redacted
   `Debug`, one `expose_secret()` site per use, zeroized on drop.
 - **KEY-6** Sign-out and forget remove keychain entries, memory copies, the
-  server session and caches for that (server, account).
+  server session and caches for that (server, account). Sign-out keeps the
+  identity key, so signing in again keeps the voice identity others have
+  pinned; forget removes it too.
 - **KEY-7** Linux release builds set `PR_SET_DUMPABLE=0`.
 - **KEY-8** Keychain calls run on the blocking pool with a 10 s timeout, show a
   "waiting for keyring" state when slow, and are never on the B1 critical path
@@ -1135,10 +1146,18 @@ core   ─► client: VoiceInbound { session_id, ... }  (ordered, lossless)
     `voice_leave` broadcast for the user in the held channel, or a `ready`
     roster without the user (except the `ready` after a `server_restart`
     drop, which is followed by the one rejoin). A `voice_moved` rejoins the
-    new channel with one ordinary `voice_join`.
+    new channel with one ordinary `voice_join`, also when it answers the
+    session's outstanding join (a join-to-create hub is answered with
+    `voice_moved` reason `temp_room` and no token). Any join clears the
+    rejoin a server-side leave on another session still expected.
+  - A `voice_leave` that finds the session's command queue full stays
+    pending: it is queued before that session's next join, on its next
+    signal, or at teardown, where one that cannot be queued is owed.
   - Media reconnect and rejoin recovery apply only to `HeldHere`.
-  - `voice_disconnected`/`voice_moved` from a session that does not own the
-    call are ignored for the call.
+  - `voice_disconnected` from a session that does not own the call, and
+    `voice_moved` from a session that neither owns the call, has a join
+    outstanding nor just had its call ended by the server, are ignored for
+    the call.
 - libwebrtc and audio devices initialise on first join only. Linux raises
   `RLIMIT_RTPRIO` through `owncord-platform` before first join.
 

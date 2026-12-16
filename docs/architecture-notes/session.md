@@ -13,10 +13,11 @@ changes any of them.
 | Session task (`Task::run`) | `ServerSession::spawn` | `ServerSession` (`JoinHandle`, aborted on drop) | `finish` delivers `Close` after `begin_teardown` (waiting for room when the command queue is full); at the deadline `finish` fires the `kill` token and the task aborts and joins every task it owns, then ends (250 ms grace, then the task itself is aborted) |
 | Reader (one per attempt) | session task | the attempt's `JoinSet` | socket ends, or the attempt token is cancelled |
 | Writer (one per attempt) | session task | the attempt's `JoinSet` | its queue closes after a `Close` frame, a write fails, or the attempt token is cancelled |
-| History fetches | session task | `aux` `JoinSet` | page delivered; aborted and joined in `drain` |
+| History fetches (one per window) | session task | `aux` `JoinSet`; the session keeps each window's `AbortHandle` and generation | page delivered (a failure is tried again after 1, 2 and 4 s inside the task); aborted when a newer fetch of the window starts; aborted and joined in `drain` |
 | Voice router (one per session) | `ClientHandle::connect`, inside the registry critical section after `VoiceOrchestrator::register` | the registry entry (`JoinHandle`) | the session task drops its voice sender; joined in teardown step 3 (aborted after 2 s) |
 | Engine-output router | `Client::start` | `Client` (`JoinHandle`, aborted on drop) | root token cancelled or the engine drops its sender |
-| Teardown per session (shutdown only) | `ClientHandle::shutdown_within` | a local `JoinSet` | joined before the engine is closed; every bounded step is cut at the shared deadline minus the engine's share |
+| Teardown steps 2-5 (one per teardown) | `ClientHandle::teardown_by`, after step 1 ran synchronously | the runtime; the caller awaits its `JoinHandle`, and dropping the caller detaches it. A `Running` guard counts it in `Inner::teardowns` | step 5 pushed `SessionEnded` (every step is bounded) |
+| Teardown per session (shutdown only) | `ClientHandle::shutdown_within` | a local `JoinSet` | joined before the engine is closed; every bounded step is cut at the shared deadline minus the engine's share; teardowns already running are waited for (`Inner::teardowns` reaching 0, woken by `teardown_done`) until the same deadline |
 | Watchdog thread `oc-watchdog` | `Watchdog::arm` | `Watchdog` (joined on disarm or drop) | disarmed, or fires after 5 s |
 
 Cancellation tokens: client root -> session `stop` (child) and client root
@@ -39,7 +40,7 @@ the root fires even if the shutdown future is dropped.
 | Reader -> reducer (`Inbound`) | 1024 | reader | session task | `try_send`; on full the reader sets `overflowed` and wakes the session, which applies what was read and resumes from the applied watermark (counted) |
 | Writer (`Outbound`) | 256 | session task | writer | `try_send`; a full queue counts as a failed write (outbox frames stay unwritten and are re-sent; pings drop). `voice_leave` is counted in `leaves_unwritten` (an `AtomicUsize` shared with the writer) until the writer wrote it; only then is its `LeaveOutcome::Sent` answered. A leave not written when the attempt ends is owed: re-sent after the next `auth_ok`, reported in `SessionExit::leave_owed`. The `auth` frame is serialised into one buffer sized up front and travels as a zeroizing string (`Outbound::Secret`) |
 | History results | 64 | fetch tasks | session task | fetch task awaits (bounded by its own JoinSet size); stale tickets are ignored |
-| Core -> client voice (`VoiceSignal`) | 256 | session task | voice router | `try_send`. On full, `State` and `Left` are dropped, counted, and a `Resync` with the full roster is owed; every other signal is parked (up to 16, in order; past that it is dropped and a resync owed). Nothing overtakes a waiting signal: the resync goes first, then the parked signals, sent from the next signal or from a `Sender::reserve` arm in the session's `select!` loops that fires when room appears |
+| Core -> client voice (`VoiceSignal`) | 256 | session task | voice router | `try_send`. On full, `State` and `Left` are dropped, counted, and a `Resync` with the full roster is owed; every other signal is parked (up to 16, in order; past that it is dropped and a resync owed with `lost: true`, on which the orchestrator ends a held call the roster no longer lists and gives up an outstanding join with `voice_leave`). Nothing overtakes a waiting signal: the resync goes first, then the parked signals, sent from the next signal or from a `Sender::reserve` arm in the session's `select!` loops that fires when room appears |
 | Engine -> client (`VoiceOutput`) | `VOICE_QUEUE_CAPACITY` | engine | output router | engine awaits (lossless, never a `select!` arm) |
 | `VisiblePanes` | `watch` | `ClientHandle::navigate` | every session | latest wins; once the sender is gone the session switches its `changed` arm off and keeps the last panes |
 | Call ownership (`OwnershipMap`) | `watch` | voice orchestrator | UI, tests | latest decision wins: published after the state lock is released, with a generation number checked inside `send_if_modified` |
@@ -54,7 +55,7 @@ the root fires even if the shutdown future is dropped.
 | Lock | Kind | Guards | Held for |
 | --- | --- | --- | --- |
 | `SharedAccumulator::inner` | `std::sync::Mutex` | pending groups, merge bookkeeping, ended and gated sessions | one push or one swap; `wake` runs after release |
-| `VoiceOrchestrator::state` | `std::sync::Mutex` | sessions' call ownership, outstanding joins, the held call, `JoinAttempt`, the ownership generation | one decision, including the non-blocking `engine.submit` and command `try_send`s it makes, so directives keep decision order. The device selection is read before it is taken; the ownership `watch` is written after it is released |
+| `VoiceOrchestrator::state` | `std::sync::Mutex` | sessions' call ownership, outstanding joins, pending leaves (`leave_unsent`), expected move rejoins (`server_left`), the held call, `JoinAttempt`, the ownership generation | one decision, including the non-blocking `engine.submit` and command `try_send`s it makes, so directives keep decision order. The device selection is read before it is taken; the ownership `watch` is written after it is released |
 | `Inner::registry` | `std::sync::Mutex` | live sessions and unacknowledged `SessionEnded` barriers, one map each | check, insert, remove or look up; `connect` checks the profile and inserts in one section, teardown removes the session and sets the barrier in one section |
 | `Mailbox::slots` | `std::sync::Mutex` | key -> slot map | create, remove or snapshot the map |
 | Mailbox slot value | `std::sync::Mutex<Option<V>>` + `AtomicBool` dirty | one latest value | one store or one take |
@@ -73,6 +74,10 @@ lock.
   frames are applied in socket order. Each frame is one `DeltaGroup`; the
   accumulator merges but never splits or reorders groups, and the pump only
   stops a turn at a group boundary, so a `ready` diff is applied whole.
+- **Revalidation.** One fetch per window: a newer one aborts the older
+  task. When the pages cannot close the gap to the resident rows, rows up to
+  the newest fetched id are replaced and newer rows (delivered live while
+  the fetch ran) stay.
 - **Applied watermark.** `last_seq` moves only after a sequenced frame was
   applied. A frame read but not applied when the attempt ends is replayed by
   the next resume; frames read before a drop are applied before the next
@@ -96,17 +101,23 @@ lock.
   an earlier join cannot act on the call. A stray token clears nothing; when
   the session has no outstanding join and holds no call, it is answered
   with `voice_leave`. Rejoins (after a `server_restart` drop, after
-  `voice_moved`) are decided and sent under the state lock, with no
-  `voice_leave`.
+  `voice_moved` for a held call, a server-side leave, or an outstanding
+  join such as a join-to-create hub's) are decided and sent under the state
+  lock, with no `voice_leave`. Any join clears every session's expected
+  move rejoin. A `voice_leave` that finds the command queue full stays
+  pending and is queued before that session's next join, on its next
+  signal, or at teardown (owed when it cannot be queued there).
 - **Teardown.** Step 1 sets the profile's barrier as the session leaves the
   registry, then closes both gates synchronously (accumulator: linearizable
   with pushes, only the `SessionEnded` barrier passes; orchestrator: signals
-  of the session are dropped). Steps 2-3 are bounded (2 s each, cut at the
-  shutdown deadline when there is one) and every task is joined, also past a
-  deadline, before step 4 pushes the barrier delta. A new session of the
-  same profile starts only after the UI acknowledged it. Step 5 (sign-out,
-  forget) runs after the barrier: logout (2 s), then keychain entries and
-  account directories (blocking pool).
+  of the session are dropped), before the first `.await`. Steps 2-5 run as
+  their own task, so a dropped caller still reaches step 5. Steps 2-3 are
+  bounded (2 s each, cut at the shutdown deadline when there is one) and
+  every task is joined, also past a deadline. Step 4 (sign-out, forget)
+  removes keychain entries and account directories (blocking pool), then
+  makes the logout call (2 s). Step 5 pushes the barrier delta last; a new
+  session of the same profile starts only after the UI acknowledged it, so
+  it never overlaps step 4.
 - **Mailbox.** Producer: store, then set dirty, wake on a clear-to-set
   change. Consumer: clear dirty, then take. The last value of a burst is
   always delivered (loom model in `app/owncord-bridge/src/mailbox.rs`).
