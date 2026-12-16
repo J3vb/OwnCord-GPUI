@@ -243,6 +243,7 @@ Neutral, factual wording only: this repository is public.
 - Symptom: after a laptop resumes, timers and liveness deadlines act as if no time passed.
 - Cause: `Instant` uses `CLOCK_MONOTONIC`, which does not advance while the system is suspended.
 - Fix: detect wake by comparing monotonic and wall-clock progress between heartbeat ticks; use `MissedTickBehavior::Delay`.
+- Also: a GPUI timer waits on monotonic time too, so the server shell's midnight refresh of "Today"/"Yesterday" can be late after a resume; the shell also recomputes the day when its window becomes active (`ServerShell::refresh_today`).
 - Date: 2026-12-16; Status: resolved by design.
 
 ### G-036 Dropping a tokio Runtime waits for blocking tasks

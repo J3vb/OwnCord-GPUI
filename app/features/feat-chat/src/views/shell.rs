@@ -74,6 +74,14 @@ impl ServerShell {
             }),
             cx.observe_in(&tree, window, |this, _, window, cx| this.sync(window, cx)),
         ];
+        // The midnight timer runs on monotonic time, which stops while the
+        // machine sleeps (G-035): a resume past midnight is caught when the
+        // window becomes active again.
+        subs.push(cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() {
+                this.refresh_today(cx);
+            }
+        }));
         subs.push(cx.observe(&servers, |_, _, cx| cx.notify()));
         subs.push(cx.observe(&members, |_, _, cx| cx.notify()));
 
@@ -111,18 +119,21 @@ impl ServerShell {
             loop {
                 let wait = until_tomorrow(&tz);
                 cx.background_executor().timer(wait).await;
-                let moved = this.update(cx, |s, cx| {
-                    let now = today(&tz);
-                    if s.today != now {
-                        s.today = now;
-                        cx.notify();
-                    }
-                });
-                if moved.is_err() {
+                if this.update(cx, |s, cx| s.refresh_today(cx)).is_err() {
                     return;
                 }
             }
         })
+    }
+
+    /// Recomputes `today` in the models' time zone; redraws when the day
+    /// moved on.
+    fn refresh_today(&mut self, cx: &mut Context<Self>) {
+        let now = today(self.models.read(cx).tz());
+        if self.today != now {
+            self.today = now;
+            cx.notify();
+        }
     }
 
     /// The open channel (tests).
@@ -330,5 +341,50 @@ impl Render for ServerShell {
                     }),
             )
             .child(super::chrome::bottom_bar(self, cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{AppContext as _, TestAppContext, px, size};
+    use owncord_viewmodel::fixtures;
+
+    use super::*;
+
+    struct NoChat;
+
+    impl ChatActions for NoChat {
+        fn send_message(&self, _: SessionId, _: ChannelId, _: String, _: &mut gpui::App) {}
+    }
+
+    /// A day that passed while the machine slept (the midnight timer did
+    /// not run) is caught when the window becomes active again.
+    #[gpui::test]
+    fn the_day_moves_on_when_the_window_becomes_active(cx: &mut TestAppContext) {
+        owncord_ui::testing::init(cx);
+        let models = cx.update(|cx| {
+            let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+            fixtures::load(&m, SessionId::new(3).unwrap(), 4, cx);
+            m
+        });
+        let m = models.clone();
+        let (shell, _, mut vcx) =
+            owncord_ui::testing::open_window(cx, size(px(1280.), px(720.)), move |w, cx| {
+                cx.new(|cx| ServerShell::new(m, Rc::new(NoChat), w, cx))
+            });
+        vcx.run_until_parked();
+        let now = vcx.read_entity(&shell, |s, _| s.today);
+        let stale = now.yesterday().unwrap();
+        vcx.update(|_, cx| shell.update(cx, |s, _| s.today = stale));
+
+        vcx.deactivate_window();
+        assert_eq!(
+            vcx.read_entity(&shell, |s, _| s.today),
+            stale,
+            "no refresh on blur"
+        );
+        vcx.update(|window, _| window.activate_window());
+        vcx.run_until_parked();
+        assert_eq!(vcx.read_entity(&shell, |s, _| s.today), now);
     }
 }
