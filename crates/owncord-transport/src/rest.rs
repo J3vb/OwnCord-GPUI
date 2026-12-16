@@ -180,6 +180,22 @@ impl Transport {
         login_outcome(&body)
     }
 
+    /// `POST /api/v1/auth/logout`: the server invalidates `token`.
+    ///
+    /// # Errors
+    ///
+    /// Any [`TransportError`].
+    pub async fn logout(&self, token: &SecretString) -> Result<(), TransportError> {
+        self.post_json(
+            "/api/v1/auth/logout",
+            &serde_json::Map::new(),
+            Some(token),
+            Some(MAX_ERROR_BODY_BYTES),
+        )
+        .await
+        .map(drop)
+    }
+
     /// `POST /api/v1/auth/verify-totp` with the partial token as bearer.
     ///
     /// # Errors

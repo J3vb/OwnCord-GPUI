@@ -19,7 +19,10 @@ pub mod paths;
 pub mod pins;
 pub mod writer;
 
-pub use atomic::{MAX_DOCUMENT_BYTES, StagedWrite, read_capped, remove_stale_temps, write_atomic};
+pub use atomic::{
+    MAX_DOCUMENT_BYTES, StagedWrite, read_capped, remove_dir_if_present, remove_stale_temps,
+    write_atomic,
+};
 pub use document::{Access, DocFile, Document, Migration, MigrationError};
 pub use error::PersistError;
 pub use paths::AppPaths;
