@@ -1,0 +1,937 @@
+//! The scripted fake OwnCord server (section 12 session suite).
+//!
+//! It speaks enough of the protocol at the pinned commit for step 1: auth
+//! with replay tiers (`buffer` from a 1,000-event ring, `none` with a
+//! `ready`), `SERVER_BUSY`, `SESSION_REPLACED` for the same device session,
+//! `cseq`, `ping`/`pong`, `channel_focus` topic delivery, `chat_send` with
+//! `client_message_id` receipts, edits and deletes, `server_restart`, and
+//! one call per account across devices (`voice_join` moves the call and
+//! the old device gets `voice_disconnected`). Tests script faults: cuts,
+//! half-open sockets, busy refusals, cuts in the middle of a replay, `cseq`
+//! gaps, a restart with a lower seq.
+
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use owncord_core::connection::BoxFuture;
+use owncord_core::{ApiError, HistoryQuery, HistorySource};
+use owncord_proto::ChannelId;
+use owncord_proto::payloads::MessagePage;
+use owncord_transport::test_support::ServerWs;
+use serde_json::{Value, json};
+use tokio::sync::{Notify, mpsc};
+use tokio::task::JoinSet;
+
+use crate::mem::{MemFrame, MemServerEnd};
+
+/// Events kept for replay (the server's in-memory ring).
+pub const RING: usize = 1_000;
+/// Frames queued to one connection before the server drops it (the real
+/// server buffers 256; the fake is roomier so tests control drops).
+const CONN_QUEUE: usize = 8_192;
+/// The reason text of a moved call (protocol.md "Connection model").
+pub const MOVED: &str = "Call moved to another device";
+
+/// One accepted socket.
+#[derive(Debug)]
+pub enum ServerConn {
+    /// In memory.
+    Mem(MemServerEnd),
+    /// Over local TLS.
+    Tls(Box<ServerWs>),
+}
+
+/// What the server tells one connection task.
+#[derive(Debug)]
+pub enum Out {
+    /// A text frame.
+    Text(String),
+    /// Drop the connection without a close frame.
+    Cut,
+    /// Send a close frame with this code.
+    Close(u16),
+    /// Stop reading and writing (a half-open connection) until cut.
+    Freeze,
+}
+
+/// Faults and switches the next connections follow.
+#[derive(Debug, Default, Clone)]
+pub struct Script {
+    /// Refuse this many auths with `SERVER_BUSY`.
+    pub busy: u32,
+    /// `retry_after_ms` of each refusal.
+    pub busy_ms: u64,
+    /// Refuse the next auth with `invalid token`.
+    pub reject_auth: bool,
+    /// Cut the next authenticated connection after it was sent this many
+    /// frames (counting `auth_ok`).
+    pub cut_after_frames: Option<usize>,
+    /// Answer the next resume with a full `ready` instead of a replay.
+    pub force_full: bool,
+    /// Skip one `cseq` value on the next sequenced frame, as the server does
+    /// after losing a frame; the next resume then gets the full `ready`.
+    pub skip_cseq: bool,
+    /// Do not answer `chat_send` with `chat_send_ok` (broadcast still goes).
+    pub drop_send_ok: bool,
+    /// Swallow `chat_send` entirely (no store, no ack).
+    pub swallow_sends: bool,
+    /// Refuse the next auth with `protocol_epoch_unsupported`.
+    pub refuse_epoch: bool,
+}
+
+#[derive(Debug, Clone)]
+struct Account {
+    id: i64,
+    name: String,
+}
+
+#[derive(Debug)]
+struct Conn {
+    tx: mpsc::Sender<Out>,
+    account: Option<Account>,
+    token: Option<String>,
+    focus: Option<i64>,
+    cseq: u64,
+    call: Option<i64>,
+    cut_after: Option<usize>,
+}
+
+#[derive(Debug)]
+struct State {
+    seq: u64,
+    ring: VecDeque<(u64, String, Value)>,
+    channels: Vec<Value>,
+    messages: BTreeMap<i64, BTreeMap<i64, Value>>,
+    next_msg: i64,
+    accounts: HashMap<String, Account>,
+    conns: BTreeMap<u64, Conn>,
+    next_conn: u64,
+    receipts: HashMap<(i64, String), (i64, String)>,
+    script: Script,
+    log: Vec<(u64, Value)>,
+    auths: u64,
+}
+
+#[derive(Debug)]
+struct Inner {
+    st: Mutex<State>,
+    tasks: Mutex<JoinSet<()>>,
+    changed: Notify,
+}
+
+/// The fake server. Cheap to clone; tasks end when the last clone drops.
+#[derive(Debug, Clone)]
+pub struct FakeServer {
+    inner: Arc<Inner>,
+}
+
+fn frame(
+    kind: &str,
+    payload: Value,
+    seq: Option<u64>,
+    cseq: Option<u64>,
+    id: Option<&str>,
+) -> String {
+    let mut f = json!({ "type": kind, "payload": payload });
+    if let Some(s) = seq {
+        f["seq"] = json!(s);
+    }
+    if let Some(c) = cseq {
+        f["cseq"] = json!(c);
+    }
+    if let Some(i) = id {
+        f["id"] = json!(i);
+    }
+    f.to_string()
+}
+
+impl Default for FakeServer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl FakeServer {
+    /// A server with channels 1 `general`, 2 `random` (text) and 10 `Voice`.
+    pub fn new() -> Self {
+        let channels = vec![
+            json!({"id": 1, "name": "general", "type": "text", "position": 0, "category_id": 0}),
+            json!({"id": 2, "name": "random", "type": "text", "position": 1, "category_id": 0}),
+            json!({"id": 10, "name": "Voice", "type": "voice", "position": 2, "category_id": 0}),
+        ];
+        Self {
+            inner: Arc::new(Inner {
+                st: Mutex::new(State {
+                    seq: 0,
+                    ring: VecDeque::new(),
+                    channels,
+                    messages: BTreeMap::new(),
+                    next_msg: 1,
+                    accounts: HashMap::new(),
+                    conns: BTreeMap::new(),
+                    next_conn: 1,
+                    receipts: HashMap::new(),
+                    script: Script::default(),
+                    log: Vec::new(),
+                    auths: 0,
+                }),
+                tasks: Mutex::new(JoinSet::new()),
+                changed: Notify::new(),
+            }),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.inner.st.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn touched(&self) {
+        self.inner.changed.notify_waiters();
+    }
+
+    /// Adds an account reachable with `token` (one token per device session).
+    pub fn add_account(&self, token: &str, user_id: i64, name: &str) {
+        self.lock().accounts.insert(
+            token.to_owned(),
+            Account {
+                id: user_id,
+                name: name.to_owned(),
+            },
+        );
+    }
+
+    /// Changes the script.
+    pub fn script(&self, f: impl FnOnce(&mut Script)) {
+        f(&mut self.lock().script);
+    }
+
+    /// Accepts a socket and serves it on a server task.
+    pub fn attach(&self, conn: ServerConn) {
+        let (tx, rx) = mpsc::channel(CONN_QUEUE);
+        let id = {
+            let mut st = self.lock();
+            let id = st.next_conn;
+            st.next_conn += 1;
+            st.conns.insert(
+                id,
+                Conn {
+                    tx,
+                    account: None,
+                    token: None,
+                    focus: None,
+                    cseq: 0,
+                    call: None,
+                    cut_after: None,
+                },
+            );
+            id
+        };
+        let server = self.clone();
+        self.inner
+            .tasks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .spawn(serve(server, id, conn, rx));
+        self.touched();
+    }
+
+    /// A device of the same account that the test drives directly (the
+    /// "other client" of edge case 2). It is authenticated at once.
+    pub fn virtual_device(&self, token: &str) -> VirtualDevice {
+        let (tx, rx) = mpsc::channel(CONN_QUEUE);
+        let mut st = self.lock();
+        let account = st.accounts.get(token).cloned();
+        let id = st.next_conn;
+        st.next_conn += 1;
+        st.conns.insert(
+            id,
+            Conn {
+                tx,
+                account,
+                token: Some(token.to_owned()),
+                focus: None,
+                cseq: 0,
+                call: None,
+                cut_after: None,
+            },
+        );
+        drop(st);
+        self.touched();
+        VirtualDevice {
+            server: self.clone(),
+            id,
+            rx,
+        }
+    }
+
+    // ----- inspection ------------------------------------------------------
+
+    /// Authenticated connections.
+    pub fn authed(&self) -> usize {
+        self.lock()
+            .conns
+            .values()
+            .filter(|c| c.account.is_some())
+            .count()
+    }
+
+    /// `auth` frames received so far.
+    pub fn auth_count(&self) -> u64 {
+        self.lock().auths
+    }
+
+    /// Payloads of every client frame of type `kind`, in arrival order.
+    pub fn client_frames(&self, kind: &str) -> Vec<Value> {
+        self.lock()
+            .log
+            .iter()
+            .filter(|(_, f)| f["type"] == kind)
+            .map(|(_, f)| f.clone())
+            .collect()
+    }
+
+    /// The server's current seq.
+    pub fn seq(&self) -> u64 {
+        self.lock().seq
+    }
+
+    /// Stored message ids of `channel`, ascending.
+    pub fn message_ids(&self, channel: i64) -> Vec<i64> {
+        self.lock()
+            .messages
+            .get(&channel)
+            .map(|m| m.keys().copied().collect())
+            .unwrap_or_default()
+    }
+
+    /// Which channel the account's call is in on connection `conn`.
+    pub fn call_of(&self, conn: u64) -> Option<i64> {
+        self.lock().conns.get(&conn).and_then(|c| c.call)
+    }
+
+    /// Waits until `pred` holds (re-checked on every server change and at
+    /// least every 10 ms of tokio time).
+    pub async fn wait_until(&self, mut pred: impl FnMut(&FakeServer) -> bool) {
+        loop {
+            let notified = self.inner.changed.notified();
+            if pred(self) {
+                return;
+            }
+            let _ = tokio::time::timeout(Duration::from_millis(10), notified).await;
+        }
+    }
+
+    // ----- scripted events --------------------------------------------------
+
+    /// Another user posts in `channel`; returns the message id.
+    pub fn post(&self, channel: i64, author: i64, text: &str) -> i64 {
+        let mut st = self.lock();
+        let id = st.next_msg;
+        st.next_msg += 1;
+        let msg = json!({
+            "id": id, "channel_id": channel,
+            "user": {"id": author, "username": format!("user{author}")},
+            "content": text, "timestamp": "2026-12-16T00:00:00Z"
+        });
+        st.messages
+            .entry(channel)
+            .or_default()
+            .insert(id, msg.clone());
+        st.broadcast("chat_message", msg, Some(channel));
+        drop(st);
+        self.touched();
+        id
+    }
+
+    /// Deletes a message.
+    pub fn delete(&self, channel: i64, id: i64) {
+        let mut st = self.lock();
+        if let Some(m) = st.messages.get_mut(&channel) {
+            m.remove(&id);
+        }
+        st.broadcast(
+            "chat_deleted",
+            json!({"message_id": id, "channel_id": channel}),
+            Some(channel),
+        );
+        drop(st);
+        self.touched();
+    }
+
+    /// Broadcasts `server_restart`.
+    pub fn restart_notice(&self, delay_seconds: u32, spread_ms: u32) {
+        let mut st = self.lock();
+        st.broadcast(
+            "server_restart",
+            json!({"reason": "update", "delay_seconds": delay_seconds, "reconnect_spread_ms": spread_ms}),
+            None,
+        );
+        drop(st);
+        self.touched();
+    }
+
+    /// The server process restarts: every connection drops, the replay ring
+    /// and voice state are gone, and the seq counter starts at `seq`.
+    pub fn restart_process(&self, seq: u64) {
+        let mut st = self.lock();
+        st.ring.clear();
+        st.seq = seq;
+        for c in st.conns.values_mut() {
+            let _ = c.tx.try_send(Out::Cut);
+        }
+        st.conns.clear();
+        drop(st);
+        self.touched();
+    }
+
+    /// Drops every connection without a close frame (a network cut).
+    pub fn cut_all(&self) {
+        let mut st = self.lock();
+        for c in st.conns.values() {
+            let _ = c.tx.try_send(Out::Cut);
+        }
+        st.conns.clear();
+        drop(st);
+        self.touched();
+    }
+
+    /// Every connection stops reading and writing but stays open
+    /// (half-open, as after a NAT drop or a suspend).
+    pub fn freeze_all(&self) {
+        let st = self.lock();
+        for c in st.conns.values() {
+            let _ = c.tx.try_send(Out::Freeze);
+        }
+        drop(st);
+        self.touched();
+    }
+
+    /// Sends raw text to every authenticated connection.
+    pub fn inject(&self, text: &str) {
+        let mut st = self.lock();
+        let ids: Vec<u64> = st
+            .conns
+            .iter()
+            .filter(|(_, c)| c.account.is_some())
+            .map(|(id, _)| *id)
+            .collect();
+        for id in ids {
+            st.push(id, text.to_owned());
+        }
+        drop(st);
+        self.touched();
+    }
+
+    /// Broadcasts a sequenced frame of any type to every authenticated
+    /// connection (stored in the ring).
+    pub fn broadcast(&self, kind: &str, payload: Value) {
+        self.lock().broadcast(kind, payload, None);
+        self.touched();
+    }
+
+    /// History for revalidation, served from the store.
+    pub fn history(&self) -> Arc<dyn HistorySource> {
+        Arc::new(FakeHistory {
+            server: self.clone(),
+        })
+    }
+
+    // ----- client frames ----------------------------------------------------
+
+    fn on_client(&self, conn: u64, text: &str) {
+        let Ok(f) = serde_json::from_str::<Value>(text) else {
+            return;
+        };
+        let mut st = self.lock();
+        st.log.push((conn, f.clone()));
+        st.handle(conn, &f);
+        drop(st);
+        self.touched();
+    }
+
+    fn remove(&self, conn: u64) {
+        self.lock().conns.remove(&conn);
+        self.touched();
+    }
+}
+
+impl State {
+    fn push(&mut self, conn: u64, text: String) {
+        let Some(c) = self.conns.get_mut(&conn) else {
+            return;
+        };
+        if c.tx.try_send(Out::Text(text)).is_err() {
+            let _ = c.tx.try_send(Out::Cut);
+            return;
+        }
+        if let Some(n) = c.cut_after.as_mut() {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                let _ = c.tx.try_send(Out::Cut);
+                c.cut_after = None;
+                self.conns.remove(&conn);
+            }
+        }
+    }
+
+    fn push_seq(&mut self, conn: u64, seq: u64, kind: &str, payload: &Value) {
+        let skip = std::mem::take(&mut self.script.skip_cseq);
+        if skip {
+            // A frame the server could not deliver: the next resume of this
+            // connection takes the full `ready` (protocol.md "Delivery
+            // guarantee").
+            self.script.force_full = true;
+        }
+        let Some(c) = self.conns.get_mut(&conn) else {
+            return;
+        };
+        c.cseq += if skip { 2 } else { 1 };
+        let cseq = c.cseq;
+        self.push(
+            conn,
+            frame(kind, payload.clone(), Some(seq), Some(cseq), None),
+        );
+    }
+
+    /// Sequences, stores and sends a frame; `channel` limits live delivery
+    /// to connections focused on it.
+    fn broadcast(&mut self, kind: &str, payload: Value, channel: Option<i64>) {
+        self.seq += 1;
+        let seq = self.seq;
+        if self.ring.len() >= RING {
+            self.ring.pop_front();
+        }
+        self.ring.push_back((seq, kind.to_owned(), payload.clone()));
+        let targets: Vec<u64> = self
+            .conns
+            .iter()
+            .filter(|(_, c)| c.account.is_some() && (channel.is_none() || c.focus == channel))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in targets {
+            self.push_seq(id, seq, kind, &payload);
+        }
+    }
+
+    fn ready(&self) -> Value {
+        let voice: Vec<Value> = self
+            .conns
+            .values()
+            .filter_map(|c| {
+                let a = c.account.as_ref()?;
+                c.call.map(|ch| json!({"channel_id": ch, "user_id": a.id}))
+            })
+            .collect();
+        json!({
+            "capabilities": {"message_retry_window_seconds": 86400},
+            "channels": self.channels,
+            "voice_states": voice,
+            "server_name": "fake",
+        })
+    }
+
+    fn handle(&mut self, conn: u64, f: &Value) {
+        let kind = f["type"].as_str().unwrap_or_default();
+        let p = &f["payload"];
+        let id = f["id"].as_str();
+        let authed = self.conns.get(&conn).is_some_and(|c| c.account.is_some());
+        if kind == "auth" {
+            self.auth(conn, p);
+            return;
+        }
+        if !authed {
+            return;
+        }
+        match kind {
+            "ping" => self.push(conn, frame("pong", Value::Null, None, None, None)),
+            "channel_focus" => {
+                if let Some(c) = self.conns.get_mut(&conn) {
+                    c.focus = p["channel_id"].as_i64();
+                }
+            }
+            "chat_send" => self.chat_send(conn, p, id),
+            "voice_join" => self.voice_join(conn, p, id),
+            "voice_leave" => self.voice_leave(conn),
+            _ => {}
+        }
+    }
+
+    fn auth(&mut self, conn: u64, p: &Value) {
+        self.auths += 1;
+        let token = p["token"].as_str().unwrap_or_default().to_owned();
+        let close = |st: &mut Self, code: u16| {
+            if let Some(c) = st.conns.remove(&conn) {
+                let _ = c.tx.try_send(Out::Close(code));
+            }
+        };
+        let account = self.accounts.get(&token).cloned();
+        let reject = std::mem::take(&mut self.script.reject_auth);
+        let Some(account) = account.filter(|_| !reject) else {
+            self.push(
+                conn,
+                frame(
+                    "auth_error",
+                    json!({"message": "invalid token"}),
+                    None,
+                    None,
+                    None,
+                ),
+            );
+            close(self, 1008);
+            return;
+        };
+        let refuse_epoch = std::mem::take(&mut self.script.refuse_epoch);
+        if refuse_epoch || p["epoch"].as_u64() != Some(u64::from(owncord_proto::PROTOCOL_EPOCH)) {
+            self.push(
+                conn,
+                frame(
+                    "auth_error",
+                    json!({"message": "update the client", "code": "protocol_epoch_unsupported",
+                           "client_epoch": p["epoch"], "server_epoch": 3, "min_epoch": 3}),
+                    None,
+                    None,
+                    None,
+                ),
+            );
+            close(self, 1008);
+            return;
+        }
+        if self.script.busy > 0 {
+            self.script.busy -= 1;
+            let ms = self.script.busy_ms;
+            self.push(
+                conn,
+                frame(
+                    "error",
+                    json!({"code": "SERVER_BUSY", "message": "server busy, retrying shortly", "retry_after_ms": ms}),
+                    None,
+                    None,
+                    None,
+                ),
+            );
+            close(self, 1013);
+            return;
+        }
+        // The same device session reconnecting replaces its older socket.
+        let replaced: Vec<u64> = self
+            .conns
+            .iter()
+            .filter(|(id, c)| **id != conn && c.token.as_deref() == Some(token.as_str()))
+            .map(|(id, _)| *id)
+            .collect();
+        for old in replaced {
+            self.push(
+                old,
+                frame(
+                    "error",
+                    json!({"code": "SESSION_REPLACED", "message": "replaced"}),
+                    None,
+                    None,
+                    None,
+                ),
+            );
+            if let Some(c) = self.conns.remove(&old) {
+                let _ = c.tx.try_send(Out::Close(4000));
+            }
+        }
+        let cut_after = self.script.cut_after_frames.take();
+        if let Some(c) = self.conns.get_mut(&conn) {
+            c.account = Some(account.clone());
+            c.token = Some(token);
+            c.cut_after = cut_after;
+            c.focus = p["active_channel_id"].as_i64();
+        }
+        let last_seq = p["last_seq"].as_u64().unwrap_or(0);
+        let full = p["full_state"].as_bool().unwrap_or(false)
+            || std::mem::take(&mut self.script.force_full);
+        let oldest = self.ring.front().map_or(self.seq + 1, |(s, _, _)| *s);
+        let replay = last_seq > 0 && !full && last_seq <= self.seq && last_seq + 1 >= oldest;
+        let user = json!({"id": account.id, "username": account.name});
+        let source = if replay { "buffer" } else { "none" };
+        self.push(
+            conn,
+            frame(
+                "auth_ok",
+                json!({"user": user, "server_name": "fake", "replay_source": source}),
+                None,
+                None,
+                None,
+            ),
+        );
+        if replay {
+            let missed: Vec<(u64, String, Value)> = self
+                .ring
+                .iter()
+                .filter(|(s, _, _)| *s > last_seq)
+                .cloned()
+                .collect();
+            for (s, k, v) in missed {
+                self.push_seq(conn, s, &k, &v);
+            }
+        } else {
+            let ready = self.ready();
+            self.push(conn, frame("ready", ready, None, None, None));
+        }
+    }
+
+    fn chat_send(&mut self, conn: u64, p: &Value, id: Option<&str>) {
+        if self.script.swallow_sends {
+            return;
+        }
+        let Some(account) = self.conns.get(&conn).and_then(|c| c.account.clone()) else {
+            return;
+        };
+        let channel = p["channel_id"].as_i64().unwrap_or(0);
+        let cmid = p["client_message_id"].as_str().map(str::to_owned);
+        if let Some(c) = &cmid
+            && let Some((mid, ts)) = self.receipts.get(&(account.id, c.clone())).cloned()
+        {
+            self.push(
+                conn,
+                frame(
+                    "chat_send_ok",
+                    json!({"message_id": mid, "timestamp": ts, "client_message_id": c, "deduplicated": true}),
+                    None,
+                    None,
+                    id,
+                ),
+            );
+            return;
+        }
+        let mid = self.next_msg;
+        self.next_msg += 1;
+        let ts = "2026-12-16T00:00:00Z".to_owned();
+        let mut msg = json!({
+            "id": mid, "channel_id": channel,
+            "user": {"id": account.id, "username": account.name},
+            "content": p["content"], "timestamp": ts
+        });
+        self.messages
+            .entry(channel)
+            .or_default()
+            .insert(mid, msg.clone());
+        if let Some(c) = &cmid {
+            self.receipts
+                .insert((account.id, c.clone()), (mid, ts.clone()));
+            msg["client_message_id"] = json!(c);
+        }
+        if !self.script.drop_send_ok {
+            let mut ok = json!({"message_id": mid, "timestamp": ts});
+            if let Some(c) = &cmid {
+                ok["client_message_id"] = json!(c);
+            }
+            self.push(conn, frame("chat_send_ok", ok, None, None, id));
+        }
+        self.broadcast("chat_message", msg, Some(channel));
+    }
+
+    fn voice_join(&mut self, conn: u64, p: &Value, id: Option<&str>) {
+        let Some(account) = self.conns.get(&conn).and_then(|c| c.account.clone()) else {
+            return;
+        };
+        let channel = p["channel_id"].as_i64().unwrap_or(0);
+        // One call per account: move it from any other connection.
+        let holders: Vec<(u64, i64)> = self
+            .conns
+            .iter()
+            .filter(|(cid, c)| {
+                **cid != conn && c.account.as_ref().is_some_and(|a| a.id == account.id)
+            })
+            .filter_map(|(cid, c)| c.call.map(|ch| (*cid, ch)))
+            .collect();
+        for (old, old_channel) in holders {
+            self.push(
+                old,
+                frame(
+                    "voice_disconnected",
+                    json!({"channel_id": old_channel, "reason": MOVED}),
+                    None,
+                    None,
+                    None,
+                ),
+            );
+            if let Some(c) = self.conns.get_mut(&old) {
+                c.call = None;
+            }
+            if old_channel != channel {
+                self.broadcast(
+                    "voice_leave",
+                    json!({"channel_id": old_channel, "user_id": account.id}),
+                    None,
+                );
+            }
+        }
+        if let Some(c) = self.conns.get_mut(&conn) {
+            c.call = Some(channel);
+        }
+        self.push(
+            conn,
+            frame(
+                "voice_token",
+                json!({"channel_id": channel, "token": "lk-token", "url": "/livekit", "is_key_holder": true}),
+                None,
+                None,
+                id,
+            ),
+        );
+        self.broadcast(
+            "voice_state",
+            json!({"channel_id": channel, "user_id": account.id, "username": account.name}),
+            None,
+        );
+    }
+
+    fn voice_leave(&mut self, conn: u64) {
+        let Some(c) = self.conns.get_mut(&conn) else {
+            return;
+        };
+        let (Some(ch), Some(a)) = (c.call.take(), c.account.clone()) else {
+            return;
+        };
+        self.broadcast(
+            "voice_leave",
+            json!({"channel_id": ch, "user_id": a.id}),
+            None,
+        );
+    }
+}
+
+async fn serve(server: FakeServer, id: u64, mut conn: ServerConn, mut rx: mpsc::Receiver<Out>) {
+    let mut frozen = false;
+    loop {
+        if frozen {
+            // Half-open: nothing is read or written until the test cuts it.
+            match rx.recv().await {
+                Some(Out::Cut) | None => break,
+                Some(_) => continue,
+            }
+        }
+        // Cancel safety: both receives are cancel-safe.
+        let incoming = tokio::select! {
+            out = rx.recv() => {
+                match out {
+                    Some(Out::Text(t)) => {
+                        if send(&mut conn, t).await.is_err() {
+                            break;
+                        }
+                        continue;
+                    }
+                    Some(Out::Close(code)) => {
+                        if let ServerConn::Tls(ws) = conn {
+                            (*ws).close(code).await;
+                        }
+                        server.remove(id);
+                        return;
+                    }
+                    Some(Out::Freeze) => {
+                        frozen = true;
+                        continue;
+                    }
+                    Some(Out::Cut) | None => break,
+                }
+            }
+            text = recv(&mut conn) => text,
+        };
+        match incoming {
+            Some(Incoming::Text(t)) => server.on_client(id, &t),
+            Some(Incoming::Ping) => {
+                if let ServerConn::Mem(m) = &conn {
+                    let _ = m.tx.try_send(MemFrame::Ping);
+                }
+            }
+            None => break,
+        }
+    }
+    server.remove(id);
+}
+
+enum Incoming {
+    Text(String),
+    Ping,
+}
+
+async fn recv(conn: &mut ServerConn) -> Option<Incoming> {
+    match conn {
+        ServerConn::Mem(m) => match m.rx.recv().await? {
+            MemFrame::Text(t) => Some(Incoming::Text(t)),
+            MemFrame::Ping => Some(Incoming::Ping),
+        },
+        ServerConn::Tls(ws) => ws.recv().await.map(Incoming::Text),
+    }
+}
+
+async fn send(conn: &mut ServerConn, text: String) -> Result<(), ()> {
+    match conn {
+        ServerConn::Mem(m) => m.tx.send(MemFrame::Text(text)).await.map_err(|_| ()),
+        ServerConn::Tls(ws) => ws.send(text).await.map_err(|_| ()),
+    }
+}
+
+/// A device the test drives directly.
+#[derive(Debug)]
+pub struct VirtualDevice {
+    server: FakeServer,
+    id: u64,
+    rx: mpsc::Receiver<Out>,
+}
+
+impl VirtualDevice {
+    /// Sends a client frame as this device.
+    pub fn send(&self, kind: &str, payload: Value) {
+        let f =
+            json!({"type": kind, "payload": payload, "id": "00000000-0000-4000-8000-000000000001"});
+        self.server.on_client(self.id, &f.to_string());
+    }
+
+    /// Frames received so far (non-blocking), parsed.
+    pub fn received(&mut self) -> Vec<Value> {
+        let mut out = Vec::new();
+        while let Ok(o) = self.rx.try_recv() {
+            if let Out::Text(t) = o
+                && let Ok(v) = serde_json::from_str(&t)
+            {
+                out.push(v);
+            }
+        }
+        out
+    }
+
+    /// The call this device holds, per the server.
+    pub fn call(&self) -> Option<i64> {
+        self.server.call_of(self.id)
+    }
+}
+
+struct FakeHistory {
+    server: FakeServer,
+}
+
+impl HistorySource for FakeHistory {
+    fn fetch(
+        &self,
+        channel: ChannelId,
+        query: HistoryQuery,
+    ) -> BoxFuture<'static, Result<MessagePage, ApiError>> {
+        let server = self.server.clone();
+        Box::pin(async move {
+            let msgs: Vec<Value> = {
+                let st = server.lock();
+                let all = st.messages.get(&channel.get());
+                match (all, query) {
+                    (None, _) => Vec::new(),
+                    (Some(m), HistoryQuery::Latest) => {
+                        m.values().rev().take(100).cloned().collect()
+                    }
+                    (Some(m), HistoryQuery::After(after)) => m
+                        .range(after.get() + 1..)
+                        .take(100)
+                        .map(|(_, v)| v.clone())
+                        .collect(),
+                }
+            };
+            let page = json!({"messages": msgs, "has_more": false});
+            serde_json::from_value(page).map_err(|_| ApiError::BadReply)
+        })
+    }
+}
