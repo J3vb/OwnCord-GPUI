@@ -331,7 +331,7 @@ queue for anything fed by the network, a device or a peer.
 | UI -> client commands | bounded 256 | `Busy` to the caller |
 | `VisiblePanes`, settings key groups | `tokio::sync::watch` | Latest value wins |
 | Outbound chat sends | outbox (section 4.6) + ported rate limiter | Send disabled with cooldown |
-| Core -> voice orchestration (`VoiceInbound`) and voice -> core (`VoiceOutput` frames) | bounded 256 each, ordered, lossless | On full: the call state is rebuilt from a roster snapshot (`VoiceInbound::Resync`), never dropped silently |
+| Core -> voice orchestration (`VoiceInbound`) and voice -> core (`VoiceOutput` frames) | bounded 256 each, ordered, lossless | On full: roster changes are rebuilt from a roster snapshot (`VoiceInbound::Resync`); signals a roster cannot carry (token, ready, resumed, moved, disconnected, join failed) wait in order for room; never dropped silently |
 | Audio capture -> encoder, decode -> playout | SPSC ring, <= 200 ms | Drop oldest back to prime |
 | Video decode -> UI | one-slot mailbox per track subscription | Overwrite, count `frames_dropped_late` |
 | Image fetch/decode | work queue 256 with cancellation by visibility epoch | Drop lowest priority |
@@ -366,18 +366,26 @@ Teardown is ordered and the first step is synchronous:
 1. **Gate (synchronous).** Cancel the session token and close the session's
    routing gate in the client: from this instant nothing more flows from core
    to voice or to the UI for this `SessionId`, whatever tasks are still alive.
-2. **Voice (bounded 2 s).** If the call is held here, send `voice_leave` over
-   the still-open socket, then leave the room and unpublish. If the socket is
-   already down, set `leave_owed` on the profile (section 4.5) and leave the
-   room locally.
+   The session leaves the registry and its profile's barrier is set in the
+   same critical section, so no new session of the profile starts until the
+   UI acknowledged step 4.
+2. **Voice (bounded 2 s).** If the call is held here, or a join was still
+   outstanding, send `voice_leave` over the still-open socket, then leave the
+   room and unpublish. If the socket is already down, or the frame is not
+   written in time, set `leave_owed` on the profile (section 4.5) and leave
+   the room locally.
 3. **Session (bounded 2 s).** Graceful WS close through the writer. Then abort
    and **join** every task of the session before continuing.
 4. **Domain.** Drop state; emit a `SessionEnded { session_id }` barrier delta.
    A new session for the same (server, account) does not start until the UI
    pump has acknowledged this barrier.
 5. **Cache** (sign-out and forget only): delete caches, keychain entries and
-   outbox for that (server, account); call the logout endpoint first when
-   signing out.
+   outbox for that (server, account); call the logout endpoint
+   (`POST /api/v1/auth/logout`, bounded 2 s) first when signing out. Sign-out
+   removes the token, remembered password and outbox key entries and the
+   account's data and cache directories, and keeps the identity key, so a
+   later sign-in keeps the voice identity others have pinned; forget removes
+   the identity key too.
 
 Deadlines bound only the graceful parts; after a deadline the remaining tasks
 are aborted and joined before the next step.
@@ -386,10 +394,12 @@ are aborted and joined before the next step.
 
 1. Quit is requested (window close with quit, tray Quit, OS session end). The
    window hides at once.
-2. A foreground task (not a blocking call) runs `ClientHandle::shutdown()`:
-   teardown steps 1-4 for every live session in parallel (2 s total), outbox and
-   drafts handed to the persist writer, voice engine closed and **joined**
-   (LiveKit tasks and libwebrtc callbacks end before the runtime does).
+2. A foreground task (not a blocking call) runs `ClientHandle::shutdown()`
+   within one 3 s deadline: teardown steps 1-4 for every live session in
+   parallel (cut at 2 s), outbox and drafts handed to the persist writer,
+   then the voice engine closed and **joined** in the time left (LiveKit tasks
+   and libwebrtc callbacks end before the runtime does). The engine is closed
+   even when a teardown was cut at the deadline.
 3. The persist writer receives its own `Stop` message (it is not a child of the
    root cancellation token), flushes, fsyncs and closes (1 s).
 4. Root token fires; remaining tasks end.
@@ -654,7 +664,14 @@ reach participants whatever they focus.
   the newest known id, plus `messages/around` for the scroll anchor), then mark
   live. Edits and deletes missed while stale are picked up by the refetch.
 - After every `auth_ok`, `channel_focus` and `thread_focus` are re-sent and
-  every window except DM windows is revalidated.
+  every window except DM windows is revalidated; a DM window is revalidated
+  too when it has never been fetched (opened while offline) and after every
+  full resync (`replay_source: none`), when nothing was replayed.
+- A revalidation reads the newest page and at most five `after` pages to
+  reach the resident rows. When that does not reach them, the window is
+  replaced by the newest page instead of merged, so it never shows a hole.
+- Fetched rows of the user that carry a `client_message_id` reconcile their
+  outbox echoes, as the broadcast does.
 - Fake-server session tests cover focus switching during reconnect, thread slot
   loss across reconnect, and a deleted message in a stale window.
 
@@ -1109,9 +1126,16 @@ core   ─► client: VoiceInbound { session_id, ... }  (ordered, lossless)
     `ElsewhereOnAccount` and never triggers a rejoin.
   - When the SDK reports removal or a duplicate identity, the engine stops and
     reports; the orchestrator waits for signalling before any rejoin.
-  - `voice_leave` is sent only when `HeldHere`. A `ready` or `voice_state` that
-    lists the user in voice without a local call sets `ElsewhereOnAccount`,
-    never a leave.
+  - `voice_leave` is sent when `HeldHere`, and for a join this client gave
+    up on (left before its token, a token for no outstanding join, a
+    teardown with the join outstanding); on a socket without a membership the
+    server ignores it. A `ready` or `voice_state` that lists the user in voice
+    without a local call sets `ElsewhereOnAccount`, never a leave.
+  - The server ending the call ends `HeldHere` without a `voice_leave`: a
+    `voice_leave` broadcast for the user in the held channel, or a `ready`
+    roster without the user (except the `ready` after a `server_restart`
+    drop, which is followed by the one rejoin). A `voice_moved` rejoins the
+    new channel with one ordinary `voice_join`.
   - Media reconnect and rejoin recovery apply only to `HeldHere`.
   - `voice_disconnected`/`voice_moved` from a session that does not own the
     call are ignored for the call.

@@ -10,13 +10,13 @@ changes any of them.
 
 | Task | Spawned by | Owner (dropping it cancels the task) | Ends when |
 | --- | --- | --- | --- |
-| Session task (`Task::run`) | `ServerSession::spawn` | `ServerSession` (`JoinHandle`, aborted on drop) | `finish` sends `Close` after `begin_teardown`; aborted and joined at the deadline |
+| Session task (`Task::run`) | `ServerSession::spawn` | `ServerSession` (`JoinHandle`, aborted on drop) | `finish` delivers `Close` after `begin_teardown` (waiting for room when the command queue is full); at the deadline `finish` fires the `kill` token and the task aborts and joins every task it owns, then ends (250 ms grace, then the task itself is aborted) |
 | Reader (one per attempt) | session task | the attempt's `JoinSet` | socket ends, or the attempt token is cancelled |
 | Writer (one per attempt) | session task | the attempt's `JoinSet` | its queue closes after a `Close` frame, a write fails, or the attempt token is cancelled |
 | History fetches | session task | `aux` `JoinSet` | page delivered; aborted and joined in `drain` |
-| Voice router (one per session) | `ClientHandle::connect` | the registry entry (`JoinHandle`) | the session task drops its voice sender; joined in teardown step 3 (aborted after 2 s) |
+| Voice router (one per session) | `ClientHandle::connect`, inside the registry critical section after `VoiceOrchestrator::register` | the registry entry (`JoinHandle`) | the session task drops its voice sender; joined in teardown step 3 (aborted after 2 s) |
 | Engine-output router | `Client::start` | `Client` (`JoinHandle`, aborted on drop) | root token cancelled or the engine drops its sender |
-| Teardown per session (shutdown only) | `ClientHandle::shutdown` | a local `JoinSet` | joined before the engine is closed |
+| Teardown per session (shutdown only) | `ClientHandle::shutdown_within` | a local `JoinSet` | joined before the engine is closed; every bounded step is cut at the shared deadline minus the engine's share |
 | Watchdog thread `oc-watchdog` | `Watchdog::arm` | `Watchdog` (joined on disarm or drop) | disarmed, or fires after 5 s |
 
 Cancellation tokens: client root -> session `stop` (child) and client root
@@ -24,7 +24,12 @@ Cancellation tokens: client root -> session `stop` (child) and client root
 teardown can still write the final `voice_leave` and the close frame after
 `stop` fired (G-122); the session cancels the attempt token itself in
 `end_attempt` and after the close in `drain`. The old attempt's reader and
-writer are joined before the next dial, so attempts never overlap.
+writer are joined before the next dial, so attempts never overlap. A
+separate `kill` token per session (not a child of anything) is fired by
+`finish` at its deadline: `drain` stops waiting for commands or the close
+frame, aborts the attempt's tasks and the history fetches, and joins them.
+`ClientHandle::shutdown_within` holds a drop guard on the root token, so
+the root fires even if the shutdown future is dropped.
 
 ## Queues
 
@@ -32,11 +37,12 @@ writer are joined before the next dial, so attempts never overlap.
 | --- | --- | --- | --- | --- |
 | Session commands (`SessionCommand`) | 256 | `SessionHandle`, voice orchestrator | session task | `try_send`; the caller gets `Busy` |
 | Reader -> reducer (`Inbound`) | 1024 | reader | session task | `try_send`; on full the reader sets `overflowed` and wakes the session, which applies what was read and resumes from the applied watermark (counted) |
-| Writer (`Outbound`) | 256 | session task | writer | `try_send`; a full queue counts as a failed write (outbox frames stay unwritten and are re-sent; pings drop) |
+| Writer (`Outbound`) | 256 | session task | writer | `try_send`; a full queue counts as a failed write (outbox frames stay unwritten and are re-sent; pings drop). `voice_leave` is counted in `leaves_unwritten` (an `AtomicUsize` shared with the writer) until the writer wrote it; only then is its `LeaveOutcome::Sent` answered. A leave not written when the attempt ends is owed: re-sent after the next `auth_ok`, reported in `SessionExit::leave_owed`. The `auth` frame is serialised into one buffer sized up front and travels as a zeroizing string (`Outbound::Secret`) |
 | History results | 64 | fetch tasks | session task | fetch task awaits (bounded by its own JoinSet size); stale tickets are ignored |
-| Core -> client voice (`VoiceSignal`) | 256 | session task | voice router | `try_send`; on full the signal is dropped, counted, and a `Resync` with the full roster is sent before the next signal |
+| Core -> client voice (`VoiceSignal`) | 256 | session task | voice router | `try_send`. On full, `State` and `Left` are dropped, counted, and a `Resync` with the full roster is owed; every other signal is parked (up to 16, in order; past that it is dropped and a resync owed). Nothing overtakes a waiting signal: the resync goes first, then the parked signals, sent from the next signal or from a `Sender::reserve` arm in the session's `select!` loops that fires when room appears |
 | Engine -> client (`VoiceOutput`) | `VOICE_QUEUE_CAPACITY` | engine | output router | engine awaits (lossless, never a `select!` arm) |
-| `VisiblePanes` | `watch` | `ClientHandle::navigate` | every session | latest wins |
+| `VisiblePanes` | `watch` | `ClientHandle::navigate` | every session | latest wins; once the sender is gone the session switches its `changed` arm off and keeps the last panes |
+| Call ownership (`OwnershipMap`) | `watch` | voice orchestrator | UI, tests | latest decision wins: published after the state lock is released, with a generation number checked inside `send_if_modified` |
 | Connection state | `watch` | session task | UI, tests | latest wins |
 | Settings groups | `watch` per group | `SettingsStore` | consumers | latest wins |
 | Send result | `oneshot` | session task | `SendTicket` | single value |
@@ -48,15 +54,18 @@ writer are joined before the next dial, so attempts never overlap.
 | Lock | Kind | Guards | Held for |
 | --- | --- | --- | --- |
 | `SharedAccumulator::inner` | `std::sync::Mutex` | pending groups, merge bookkeeping, ended and gated sessions | one push or one swap; `wake` runs after release |
-| `VoiceOrchestrator::state` | `std::sync::Mutex` | sessions' call ownership, outstanding joins, the held call, `JoinAttempt` | one decision, including the non-blocking `engine.submit` and command `try_send`s it makes, so directives keep decision order |
-| `Inner::sessions`, `Inner::barriers` | `std::sync::Mutex` | session registry, unacknowledged `SessionEnded` barriers | insert, remove or look up |
+| `VoiceOrchestrator::state` | `std::sync::Mutex` | sessions' call ownership, outstanding joins, the held call, `JoinAttempt`, the ownership generation | one decision, including the non-blocking `engine.submit` and command `try_send`s it makes, so directives keep decision order. The device selection is read before it is taken; the ownership `watch` is written after it is released |
+| `Inner::registry` | `std::sync::Mutex` | live sessions and unacknowledged `SessionEnded` barriers, one map each | check, insert, remove or look up; `connect` checks the profile and inserts in one section, teardown removes the session and sets the barrier in one section |
 | `Mailbox::slots` | `std::sync::Mutex` | key -> slot map | create, remove or snapshot the map |
 | Mailbox slot value | `std::sync::Mutex<Option<V>>` + `AtomicBool` dirty | one latest value | one store or one take |
 | `Watchdog` | `sync_channel(1)` | disarm signal | n/a |
 
 No lock is held across `.await` (`clippy::await_holding_lock` is denied),
-and no lock is taken while another is held, except that the orchestrator
-calls `SessionHandle::command`, which takes no lock.
+and no lock is taken while another is held, with one exception: `connect`
+registers the session with the orchestrator inside the registry section
+(order: registry, then orchestrator state; nothing takes them the other way
+round). The orchestrator calls `SessionHandle::command`, which takes no
+lock.
 
 ## Ordering guarantees
 
@@ -71,34 +80,49 @@ calls `SessionHandle::command`, which takes no lock.
 - **Seq epochs.** `replay_source: none` starts a new epoch: the watermark
   resets and the next `ready` is the baseline, so a lower server seq after a
   restart is applied, not dropped as a duplicate.
-- **Post-`auth_ok` re-sends.** In order: owed `voice_leave`, then focus
+- **Post-`auth_ok` re-sends.** In order: owed `voice_leave` (owed while
+  offline, or queued to the previous writer and never written), then focus
   (`channel_focus`, `thread_focus`), then the voice step (`Resumed`) for a
   buffer replay, then outbox re-sends (same `client_message_id`, once per
   socket). With a full resync the voice step follows `ready` (the roster
   comes with it), so it comes after the outbox re-sends; then stale windows
-  are revalidated.
+  are revalidated: after a replay every window but DMs plus DMs never
+  fetched, after a full resync every window.
+- **`full_state`.** Owed after an unreadable sequenced frame or a `cseq`
+  gap; cleared only by an `auth_ok` with `replay_source: none`.
 - **Voice.** Signals reach the orchestrator in core's order. A
   `voice_token` is accepted only for the outstanding join of the current
   `JoinAttempt`; every leave or move bumps the attempt, so a late event for
-  an earlier join cannot act on the call.
-- **Teardown.** Step 1 closes both gates synchronously (accumulator:
-  linearizable with pushes, only the `SessionEnded` barrier passes;
-  orchestrator: signals of the session are dropped). Steps 2-3 are bounded
-  (2 s each) and every task is joined before step 4 pushes the barrier. A new
-  session of the same profile starts only after the UI acknowledged it.
+  an earlier join cannot act on the call. A stray token clears nothing; when
+  the session has no outstanding join and holds no call, it is answered
+  with `voice_leave`. Rejoins (after a `server_restart` drop, after
+  `voice_moved`) are decided and sent under the state lock, with no
+  `voice_leave`.
+- **Teardown.** Step 1 sets the profile's barrier as the session leaves the
+  registry, then closes both gates synchronously (accumulator: linearizable
+  with pushes, only the `SessionEnded` barrier passes; orchestrator: signals
+  of the session are dropped). Steps 2-3 are bounded (2 s each, cut at the
+  shutdown deadline when there is one) and every task is joined, also past a
+  deadline, before step 4 pushes the barrier delta. A new session of the
+  same profile starts only after the UI acknowledged it. Step 5 (sign-out,
+  forget) runs after the barrier: logout (2 s), then keychain entries and
+  account directories (blocking pool).
 - **Mailbox.** Producer: store, then set dirty, wake on a clear-to-set
   change. Consumer: clear dirty, then take. The last value of a burst is
   always delivered (loom model in `app/owncord-bridge/src/mailbox.rs`).
-- **Shutdown.** Client teardown (2 s), then the persist stop (1 s), each
-  abandoned at its deadline; then the runtime's `shutdown_timeout(500 ms)`;
-  the watchdog exits the process after 5 s.
+- **Shutdown.** The client step gets one 3 s budget: teardowns cut at 2 s,
+  then the voice engine closed in the rest, then the root token; the bridge
+  abandons it only as a backstop 250 ms later. Then the persist stop (1 s);
+  then the runtime's `shutdown_timeout(500 ms)`; the watchdog exits the
+  process after 5 s.
 
 ## `select!` cancel safety
 
 Every `select!` documents its arms in place. All arms are
 `CancellationToken::cancelled`, `Notify::notified`, `mpsc`/`watch`
-receives, `Interval::tick` or `sleep_until`, which lose nothing when another
-arm wins. No arm sends: frames go to the writer with `try_send` inside arm
+receives, `Interval::tick`, `sleep_until`, `JoinSet::join_next` or
+`Sender::reserve` (which only loses its place in the queue), which lose
+nothing when another arm wins. No arm sends: frames go to the writer with `try_send` inside arm
 bodies and deltas to the non-blocking sink. `FrameReader::next` is
 cancel-safe by contract (the WebSocket reader updates its closed flag only
 after an item was taken).

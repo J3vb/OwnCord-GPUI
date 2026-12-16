@@ -640,3 +640,17 @@ Neutral, factual wording only: this repository is public.
 - Fix: attempt tokens are children of the client's root token; the session cancels the attempt token itself once the close frame is written, then joins both tasks. Covered by `teardown_with_a_held_call_leaves_first`.
 - Date: 2026-12-16; Status: resolved (2026-12-16).
 - Refs: `crates/owncord-core/src/session.rs`, architecture section 3.5.
+
+### G-123 Under paused tokio time a task that never waits hangs the test instead of failing it
+- Symptom: run against a build without the change it covers, a session test under `#[tokio::test(start_paused = true)]` never finished and the test binary used a full core; no assertion fired.
+- Cause: paused time advances only when every task waits. A `select!` arm that is ready at once on every turn (as `watch::Receiver::changed` is once its sender is gone) keeps the task runnable, so the test's own `sleep` and deadlines never come due.
+- Fix: the session switches that arm off once the sender is gone (`panes_open`). When checking that such a test fails without its change, run the suite under an outer `timeout`; a hang there is the failure.
+- Date: 2026-12-16; Status: resolved (2026-12-16).
+- Refs: `crates/owncord-core/src/session.rs`, `a_closed_panes_watch_does_not_stop_the_session` in `crates/owncord-testserver/tests/session.rs`.
+
+### G-124 Aborting a task that owns a JoinSet looks like a join on a current-thread runtime
+- Symptom: a test meant to show that `ServerSession::finish` joins the session's reader and writer at its deadline also passed when the session task was only aborted.
+- Cause: dropping the aborted task's `JoinSet` schedules the inner tasks' cancellation, and on the current-thread test runtime they run before the waiter of the outer `JoinHandle`, so their sockets are gone by the time it checks. On a multi-thread runtime they may outlive the outer task.
+- Fix: the test also asserts what only the joining path keeps (the owed `voice_leave` reported in `SessionExit`); do not use socket counts alone to tell an abort from a join.
+- Date: 2026-12-16; Status: resolved (2026-12-16).
+- Refs: tokio 1.54 `JoinSet` drop, `crates/owncord-testserver/tests/session.rs`.
