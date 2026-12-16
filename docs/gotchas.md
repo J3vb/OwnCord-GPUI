@@ -134,7 +134,7 @@ Neutral, factual wording only: this repository is public.
 - Symptom: `cargo tree -i ring` is not empty although our crates never name it.
 - Cause: transitive dependencies of the LiveKit SDK may enable it.
 - Fix: ban only the rustls `ring` feature in `deny.toml`; the link probe reports whether the crate itself can be banned.
-- Date: 2026-12-16; Status: open (link probe).
+- Date: 2026-12-16; Status: resolved (2026-12-16): with `livekit =0.13.0`, `ring` reaches the graph only as a build dependency of `webrtc-sys-build` (the libwebrtc downloader); `cargo tree -e normal -i ring` is empty for both targets. `deny.toml` excludes that build tool and bans the crate (G-043).
 
 ## LiveKit and media
 
@@ -173,6 +173,7 @@ Neutral, factual wording only: this repository is public.
 - Cause: the prebuilt libwebrtc uses its hermetic libc++ and needs a recent clang; on ubuntu-22.04 the LLVM `libunwind-14-dev` package conflicts with `libunwind-dev`.
 - Fix: install clang 21 from apt.llvm.org and remove the conflicting package first (toolchain script).
 - Date: 2026-12-16; Status: open (toolchain script to port).
+- Refs: webrtc-sys 0.4.0 `build.rs` compares the clang major with the floor of the archive's libc++ and stops with "requires clang 21 or later"; the link-probe workflow installs clang 21 from apt.llvm.org with the signing key pinned by fingerprint.
 
 ## Platform
 
@@ -301,3 +302,62 @@ Neutral, factual wording only: this repository is public.
 - Cause: not confirmed; GPUI renders through wgpu and the sandbox has no GPU, so a missing Vulkan adapter is the likely reason.
 - Fix: run the probe only on real desktops; CI builds it but does not launch it. IME behaviour is untested by automation (see G-040).
 - Date: 2026-12-16; Status: accepted.
+
+### G-047 cargo-deny merges build-time dependencies into the checked graph
+- Symptom: `cargo deny check bans` fails with "feature 'ring' for crate 'rustls' is explicitly denied" on a graph containing `livekit =0.13.0`, although `cargo tree -e normal -i ring` is empty.
+- Cause: `webrtc-sys` has a build dependency `webrtc-sys-build`, which downloads the prebuilt libwebrtc with `reqwest 0.12` and rustls with `ring`. Cargo keeps build-dependency features apart from the linked graph, but cargo-deny merges both, so the build tool's features count as ours.
+- Fix: `[graph] exclude = ["webrtc-sys-build"]` in `deny.toml`. With it the rustls `ring` feature ban holds and `ring` itself can be banned. Re-check on every LiveKit bump; the link-probe workflow runs the bans against the LiveKit graph.
+- Date: 2026-12-16; Status: resolved (2026-12-16).
+- Refs: probes/link, cargo-deny 0.22.3, webrtc-sys 0.4.0, webrtc-sys-build 0.3.22.
+
+### G-048 Cargo warns about unused dependencies and unused workspace dependencies
+- Symptom: `warning: unused dependency` / `unused workspace dependency` on every build of the skeleton crates.
+- Cause: Cargo 1.100 lints declared dependencies that no target uses (`cargo::unused_dependencies`, `cargo::unused_workspace_dependencies`), and phase 0 declares the layer edges before any code uses them.
+- Fix: each skeleton crate marks its declared edges with `use <crate> as _;` until real imports replace them; exact pins for gpui, gpui-kit and LiveKit enter `[workspace.dependencies]` with their first user (the pins are noted in the root `Cargo.toml`). Do not silence the lint workspace-wide.
+- Date: 2026-12-16; Status: resolved (2026-12-16).
+
+### G-049 A workspace member glob over an empty folder is an error
+- Symptom: `failed to load manifest for workspace member .../app/features/*`.
+- Cause: Cargo treats a glob in `members` that matches nothing as a missing manifest.
+- Fix: list feature crates by path in `members` as each lane creates one.
+- Date: 2026-12-16; Status: resolved (2026-12-16).
+
+### G-050 Clippy reads only the nearest clippy.toml
+- Symptom: a ban in the root `clippy.toml` stops applying to `app/` crates once `app/clippy.toml` exists.
+- Cause: clippy searches upward from the package directory and stops at the first `clippy.toml`; files are not merged. Paths in `disallowed-methods` that do not resolve in a package (crate not a dependency there) produce a warning unless the entry sets `allow-invalid = true`.
+- Fix: `app/clippy.toml` repeats every root setting plus the `std::fs` bans; `cargo xtask check-clippy-config` fails when it is not a superset. Entries for crates that are not yet dependencies carry `allow-invalid = true`; `std` paths do not, so a typo there is reported.
+- Date: 2026-12-16; Status: resolved (2026-12-16).
+
+### G-051 webrtc-sys needs clang 21, which Ubuntu 24.04 does not package
+- Symptom: a local Linux build of the link probe stops in the `webrtc-sys` build script: "clang++ is clang 18, but the hermetic libc++ shipped with this libwebrtc requires clang 21 or later".
+- Cause: see G-026. Ubuntu 24.04 packages clang up to 20; clang 21 comes from apt.llvm.org. Sessions whose network allowlist excludes apt.llvm.org cannot install it. The libwebrtc archive itself (tag `webrtc-a6e4448` for webrtc-sys 0.4.0, about 720 MB extracted) does download through such sessions.
+- Fix: build and link LiveKit-dependent code in CI (link-probe workflow) or on a machine with clang 21; `cargo tree` and `cargo deny` work without it.
+- Date: 2026-12-16; Status: workaround.
+- Refs: webrtc-sys 0.4.0, webrtc-sys-build 0.3.22.
+
+### G-052 gitleaks reports the pinned apt.llvm.org key fingerprint
+- Symptom: the secret scan reports `generic-api-key` in `.github/workflows/link-probe.yml`.
+- Cause: a 40-character hex value assigned to a variable whose name contains `KEY` matches the generic rule; it is the public signing-key fingerprint.
+- Fix: an inline `# gitleaks:allow` with the reason on that line only; never a path-wide allowlist.
+- Date: 2026-12-16; Status: resolved (2026-12-16).
+
+### G-053 syn 3 renamed the fn safety field
+- Symptom: `no field 'unsafety' on type Signature` after moving xtask to syn 3.
+- Cause: syn 3 replaced `Signature::unsafety: Option<Token![unsafe]>` with `safety: Safety` (`Safe`, `Unsafe`, `Default`). serde_derive, thiserror and tracing-attributes already use syn 3, so staying on syn 2 adds a duplicate.
+- Fix: match `syn::Safety::Unsafe(_)`; other items (`ItemImpl`, `ItemTrait`) still use `unsafety`.
+- Date: 2026-12-16; Status: resolved (2026-12-16).
+- Refs: syn 3.0.10.
+
+### G-054 cargo-deny has no `--config` option on `check`
+- Symptom: `cargo deny check --config deny.toml` fails with "unexpected argument '--config'".
+- Cause: cargo-deny 0.22 finds `deny.toml` by walking up from the manifest directory.
+- Fix: run `cargo deny --manifest-path probes/link/Cargo.toml check` (or from the probe folder); the repository `deny.toml` applies.
+- Date: 2026-12-16; Status: resolved (2026-12-16).
+- Refs: cargo-deny 0.22.3.
+
+### G-055 gpui 0.3 does not build on older stable toolchains
+- Symptom: `use of unstable library feature 'trim_prefix_suffix'` in `gpui-macros 0.3.0` (`derive_inspector_reflection.rs`).
+- Cause: gpui's macros use `str::trim_prefix`, which is not stable in Rust 1.97.0; gpui declares no `rust-version`, so Cargo does not say which toolchain it needs.
+- Fix: build with the pinned toolchain in `rust-toolchain.toml` (1.100.1 builds it). Same root cause as G-043. A folder outside the repository does not see that file, so scratch builds need `cargo +1.100.1`.
+- Date: 2026-12-16; Status: resolved (2026-12-16).
+- Refs: gpui-macros 0.3.0, rust-toolchain.toml.

@@ -16,7 +16,7 @@ all-features = true
 # (webrtc-sys build script). It uses reqwest 0.12 with rustls and ring; none
 # of that is linked into our binaries, but cargo-deny merges build and normal
 # dependencies, so it would trip the ring bans below. The link probe confirmed
-# `cargo tree -e normal -i ring` is empty on both targets (G-020, G-043).
+# `cargo tree -e normal -i ring` is empty on both targets (G-020, G-047).
 exclude = ["webrtc-sys-build"]
 
 [advisories]
