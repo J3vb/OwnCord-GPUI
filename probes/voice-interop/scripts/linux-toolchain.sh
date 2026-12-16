@@ -26,15 +26,22 @@ if [ -z "$CXX_BIN" ]; then
   key="$CACHE/llvm.key"
   curl -sSfL --retry 3 -o "$key" https://apt.llvm.org/llvm-snapshot.gpg.key
   home="$(mktemp -d)"
-  fpr="$(GNUPGHOME="$home" gpg --batch --show-keys --with-colons "$key" | awk -F: '$1=="pub"{p=1;next} $1=="fpr"&&p{print $10;p=0}')"
+  GNUPGHOME="$home" gpg --batch --quiet --import "$key"
+  listing="$(GNUPGHOME="$home" gpg --batch --with-colons --list-keys "$LLVM_KEY_FPR" || true)"
+  grep -q "^fpr:.*:$LLVM_KEY_FPR:" <<< "$listing" \
+    || { echo "apt.llvm.org key $LLVM_KEY_FPR not found" >&2; rm -rf "$home"; exit 1; }
+  # Trust only the verified key, not every key the downloaded file may hold.
+  GNUPGHOME="$home" gpg --batch --export "$LLVM_KEY_FPR" > "$CACHE/llvm-snapshot.gpg"
   rm -rf "$home"
-  [ "$fpr" = "$LLVM_KEY_FPR" ] || { echo "apt.llvm.org key mismatch: $fpr" >&2; exit 1; }
-  sudo install -m 0644 -D "$key" /etc/apt/keyrings/llvm-snapshot.asc
-  echo "deb [signed-by=/etc/apt/keyrings/llvm-snapshot.asc] https://apt.llvm.org/$codename/ llvm-toolchain-$codename-21 main" \
+  sudo install -m 0644 -D "$CACHE/llvm-snapshot.gpg" /etc/apt/keyrings/llvm-snapshot.gpg
+  echo "deb [signed-by=/etc/apt/keyrings/llvm-snapshot.gpg] https://apt.llvm.org/$codename/ llvm-toolchain-$codename-21 main" \
     | sudo tee /etc/apt/sources.list.d/llvm-21.list >/dev/null
   sudo apt-get update -qq
   sudo apt-get install -y -qq clang-21
   CC_BIN=/usr/bin/clang-21; CXX_BIN=/usr/bin/clang++-21
+fi
+if ! pkg-config --exists glib-2.0 2>/dev/null; then
+  sudo apt-get install -y -qq libglib2.0-dev pkg-config
 fi
 "$CXX_BIN" --version | head -1
 

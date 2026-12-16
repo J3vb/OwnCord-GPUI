@@ -443,3 +443,9 @@ Neutral, factual wording only: this repository is public.
 - Cause: `cargo tree -i <crate>` prints that warning and still exits 0, so a check on the exit code treats "absent" as "present".
 - Fix: capture the output and fail only when it is non-empty.
 - Date: 2026-12-16; Status: resolved (2026-12-16).
+
+### G-068 webrtc-sys needs the glib-2.0 development package on Linux
+- Symptom: `webrtc-sys` build script panics: `The system library glib-2.0 required by crate webrtc-sys was not found`.
+- Cause: webrtc-sys 0.4.0 asks pkg-config for `glib-2.0`; a clean ubuntu-24.04 runner has no `libglib2.0-dev`. A local machine with desktop dev packages hides this.
+- Fix: install `libglib2.0-dev` and `pkg-config` before building anything that links livekit.
+- Date: 2026-12-16; Status: resolved (2026-12-16).
