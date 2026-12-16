@@ -519,3 +519,17 @@ Neutral, factual wording only: this repository is public.
 - Fix: `.gitleaks.toml` extends the default rules with one allowlist that needs the rule, that file path and that exact value together (`condition = "AND"`). `gitleaks dir .` also reports rcgen's test PEM inside untracked `target/` build output; CI scans git history only.
 - Date: 2026-12-16; Status: resolved (2026-12-16).
 - Refs: gitleaks 8.30.1, `.gitleaks.toml`.
+
+### G-069 A WebSocket over rustls that ends without close_notify is an I/O error
+- Symptom: when the server drops the connection without a close frame, the reader gets `Io(UnexpectedEof)` instead of an end of stream.
+- Cause: rustls reports a TLS stream that ends without `close_notify` as `io::ErrorKind::UnexpectedEof`, which tungstenite passes on as `Error::Io`. Over plain TCP the same event is `ProtocolError::ResetWithoutClosingHandshake`.
+- Fix: `WsReader::next` maps both to `WsEvent::Closed { code: None }`. Tested against a local rustls server that drops the socket after the upgrade.
+- Date: 2026-12-16; Status: resolved (2026-12-16).
+- Refs: rustls 0.23.49, tungstenite 0.29.0.
+
+### G-085 Windows splits an inheritable GENERIC_ALL entry on a directory
+- Symptom: on Windows CI, `is_owner_only` returns false for a directory right after `restrict_to_owner`; files pass.
+- Cause: when an inheritable ACE with generic rights is applied to a container, Windows stores two entries: one for the directory with the generic rights mapped to specific ones, and one inherit-only entry that keeps `GENERIC_ALL` for children. The check expected exactly one entry.
+- Fix: grant `FILE_ALL_ACCESS` (specific rights, stored as one entry with object and container inherit), and have `is_owner_only` accept a protected DACL whose every entry allows only the current user, with at least one entry that is not inherit-only.
+- Date: 2026-12-16; Status: resolved pending a Windows CI run (2026-12-16).
+- Refs: Win32 `SetEntriesInAclW`, `SetNamedSecurityInfoW`; windows-sys 0.61.2.
