@@ -16,6 +16,8 @@ mod addr;
 mod error;
 mod provider;
 mod rest;
+#[cfg(feature = "test-support")]
+pub mod test_support;
 mod tls;
 mod ws;
 
