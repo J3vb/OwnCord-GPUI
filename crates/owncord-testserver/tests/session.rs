@@ -763,6 +763,97 @@ async fn a_revalidation_gap_beyond_the_page_cap_replaces_the_window() {
     h.finish().await;
 }
 
+/// History whose replies wait while the gate is closed. The page is read
+/// when the fetch starts, so it shows the store as it was then.
+struct HeldHistory {
+    inner: Arc<dyn HistorySource>,
+    open: watch::Sender<bool>,
+    held: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl HeldHistory {
+    fn new(inner: Arc<dyn HistorySource>) -> Arc<Self> {
+        Arc::new(Self {
+            inner,
+            open: watch::Sender::new(true),
+            held: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+        })
+    }
+
+    fn held(&self) -> usize {
+        self.held.load(Ordering::SeqCst)
+    }
+}
+
+impl HistorySource for HeldHistory {
+    fn fetch(
+        &self,
+        channel: ChannelId,
+        query: owncord_core::HistoryQuery,
+    ) -> owncord_core::connection::BoxFuture<
+        'static,
+        Result<owncord_proto::payloads::MessagePage, owncord_core::ApiError>,
+    > {
+        let read = self.inner.fetch(channel, query);
+        let mut open = self.open.subscribe();
+        let held = Arc::clone(&self.held);
+        Box::pin(async move {
+            let page = read.await;
+            if !*open.borrow_and_update() {
+                held.fetch_add(1, Ordering::SeqCst);
+                let _ = open.wait_for(|o| *o).await;
+            }
+            page
+        })
+    }
+}
+
+/// A message delivered live while a revalidation that cannot close its gap
+/// is in flight stays in the window next to the newest page.
+#[tokio::test(start_paused = true)]
+async fn a_live_message_during_a_gap_fetch_stays_in_the_window() {
+    let server = server();
+    let conn = MemConnector::new(server.clone());
+    let history = HeldHistory::new(server.history());
+    let mut h = Harness::with(server.clone(), Arc::new(conn.clone()), history.clone());
+    h.conn = Some(conn);
+    h.connected().await;
+    let mut before = Vec::new();
+    for i in 0..10 {
+        before.push(h.server.post(1, 2, &format!("before {i}")));
+    }
+    h.window(1, &before).await;
+    h.conn().fail_next_dials(1);
+    h.server.script(|s| s.force_full = true);
+    h.server.cut_all();
+    for i in 0..700 {
+        h.server.post(1, 2, &format!("while away {i}"));
+    }
+    let newest_page = {
+        let all = h.server.message_ids(1);
+        all[all.len() - owncord_testserver::HISTORY_PAGE..].to_vec()
+    };
+    history.open.send_replace(false);
+    h.until("second auth", Duration::from_secs(60), |h| {
+        h.auths().len() >= 2
+    })
+    .await;
+    h.connected().await;
+    h.until("fetch held", Duration::from_secs(60), |_| history.held() >= 1)
+        .await;
+    // Delivered live while the newest page waits.
+    let live = h.server.post(1, 2, "live");
+    h.until("live row shown", Duration::from_secs(60), |h| {
+        h.ids(1).last() == Some(&live)
+    })
+    .await;
+    history.open.send_replace(true);
+    let mut want = newest_page;
+    want.push(live);
+    h.window(1, &want).await;
+    h.finish().await;
+}
+
 /// A resume answered from the buffer leaves `full_state` owed: the next
 /// auth asks again until a full resync answers it.
 #[tokio::test(start_paused = true)]

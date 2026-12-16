@@ -341,9 +341,11 @@ impl DomainState {
     /// server no longer lists are removed (deletes missed while stale);
     /// deletes seen during the fetch stay deleted. When `contiguous` is
     /// false the pages do not reach the resident rows (more was missed than
-    /// one revalidation reads), so the window is replaced by the pages
-    /// instead of merged. Fetched rows of the user that carry a
-    /// `client_message_id` reconcile their outbox echoes. Emits one
+    /// one revalidation reads), so the rows up to the newest fetched id are
+    /// replaced by the pages; rows newer than the pages (delivered live
+    /// while the fetch ran) stay. History rows carry no
+    /// `client_message_id` (REST omits it), so outbox echoes are reconciled
+    /// by `chat_send_ok` and the `chat_message` broadcast alone. Emits one
     /// `WindowSnapshot` (outbox echoes included) with the new freshness.
     pub fn finish_fetch(
         &mut self,
@@ -353,7 +355,6 @@ impl DomainState {
         live: bool,
         rev: Rev,
     ) -> Vec<DeltaKind> {
-        let me = self.me.as_ref().map(|m| m.id);
         let Some(win) = self.windows.get_mut(&ticket.window) else {
             return Vec::new();
         };
@@ -362,18 +363,10 @@ impl DomainState {
         }
         win.fetching = false;
         win.needs_fetch = false;
-        if !contiguous {
-            win.rows.clear();
-        }
         let fetched: Vec<&ChatMessage> = pages
             .iter()
             .flat_map(|p| p.messages.iter())
             .filter(|m| m.channel_id == ticket.window.0)
-            .collect();
-        let delivered: Vec<(ClientMessageId, MessageId)> = fetched
-            .iter()
-            .filter(|m| Some(m.user.id) == me)
-            .filter_map(|m| m.client_message_id.map(|c| (c, m.id)))
             .collect();
         if let (Some(lo), Some(hi)) = (
             fetched.iter().map(|m| m.id).min(),
@@ -381,8 +374,12 @@ impl DomainState {
         ) {
             let listed: std::collections::BTreeSet<MessageId> =
                 fetched.iter().map(|m| m.id).collect();
-            win.rows
-                .retain(|id, _| *id < lo || *id > hi || listed.contains(id));
+            // A gap: everything up to the newest fetched row is replaced.
+            win.rows.retain(|id, _| {
+                (contiguous && *id < lo) || *id > hi || listed.contains(id)
+            });
+        } else if !contiguous {
+            win.rows.clear();
         }
         for m in fetched {
             if win.deleted_during_fetch.contains(&m.id) {
@@ -401,9 +398,6 @@ impl DomainState {
         }
         win.deleted_during_fetch.clear();
         win.stale = !live;
-        for (cmid, id) in delivered {
-            let _ = self.outbox.acknowledge(Some(cmid), None, id);
-        }
         vec![self.snapshot(ticket.window, rev)]
     }
 
@@ -831,28 +825,8 @@ mod tests {
         assert_eq!(echo_rows(&s, w), vec![MessageKey::Server(mid)]);
     }
 
-    /// A fetched row of the user that carries its `client_message_id`
-    /// reconciles the echo without waiting for an acknowledgement.
-    #[test]
-    fn a_fetch_reconciles_echoes_by_client_message_id() {
-        let mut s = state();
-        let w = WindowKey(ChannelId::new(5).unwrap());
-        let id = s
-            .outbox_mut()
-            .enqueue(w.0, "hello", 1_800_000_000_000, [7; 16])
-            .unwrap();
-        let ticket = s.begin_fetch(w).unwrap();
-        let page = MessagePage {
-            messages: vec![msg(20, 5, 1, "hello", Some(id))],
-            has_more: false,
-        };
-        s.finish_fetch(ticket, &[page], true, true, Rev(2));
-        assert!(s.outbox().is_empty());
-        let mid = MessageId::new(20).unwrap();
-        assert_eq!(echo_rows(&s, w), vec![MessageKey::Server(mid)]);
-    }
-
-    /// Pages that do not reach the resident rows replace the window.
+    /// Pages that do not reach the resident rows replace the window up to
+    /// the newest fetched row; a row delivered live during the fetch stays.
     #[test]
     fn a_fetch_that_leaves_a_gap_replaces_the_window() {
         let mut s = state();
@@ -861,6 +835,7 @@ mod tests {
             s.apply_chat_message(&msg(id, 5, 2, "x", None), Rev(1));
         }
         let ticket = s.begin_fetch(w).unwrap();
+        s.apply_chat_message(&msg(950, 5, 2, "live", None), Rev(1));
         let page = MessagePage {
             messages: vec![msg(900, 5, 2, "x", None), msg(901, 5, 2, "x", None)],
             has_more: true,
@@ -873,7 +848,7 @@ mod tests {
             .filter_map(|r| r.server_id())
             .map(MessageId::get)
             .collect();
-        assert_eq!(ids, vec![900, 901]);
+        assert_eq!(ids, vec![900, 901, 950]);
     }
 
     #[test]
