@@ -3,6 +3,9 @@
 //! Tasks owned here: one voice router per session (core -> orchestrator)
 //! and one engine-output router per client. Sessions own their own tasks
 //! (`ServerSession`). Every task is joined before the step that follows it.
+//! Teardown steps 2-5 run as their own task once step 1 has run, so a
+//! dropped caller never leaves a profile's barrier without its
+//! `SessionEnded`.
 //! Locks: `Inner::registry` (live sessions and unacknowledged barriers) is
 //! one `std::sync::Mutex`, held only to check, insert, remove or look up
 //! entries, never across `.await`; a session leaves the registry and its
@@ -10,7 +13,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -47,7 +50,7 @@ pub struct ClientTimings {
     /// How long `connect` waits for the UI to acknowledge the previous
     /// session's `SessionEnded` barrier (5 s).
     pub barrier: Duration,
-    /// Step 5 of a sign-out: the logout call (2 s).
+    /// Step 4 of a sign-out: the logout call (2 s).
     pub logout: Duration,
     /// Process shutdown step 2 as a whole: every teardown, then the voice
     /// engine closed and joined (3 s, section 3.6).
@@ -71,7 +74,7 @@ impl Default for ClientTimings {
 }
 
 /// What sign-out and forget remove for one (server, account) (section 3.5
-/// step 5, KEY-6).
+/// step 4, KEY-6).
 pub struct AccountData {
     /// The server's logout endpoint.
     pub api: Arc<dyn SignOutApi>,
@@ -151,10 +154,10 @@ impl ConnectParams {
 pub enum TeardownKind {
     /// Switching servers: caches stay.
     SwitchServer,
-    /// Signing out: the server is asked to end the sign-in, then the
-    /// account's token, remembered password and outbox key leave the
-    /// keychain and its directories are removed. The identity key stays, so
-    /// signing in again keeps the voice identity.
+    /// Signing out: the account's token, remembered password and outbox key
+    /// leave the keychain and its directories are removed, then the server
+    /// is asked to end the sign-in. The identity key stays, so signing in
+    /// again keeps the voice identity.
     SignOut,
     /// Forgetting the server: as sign-out, and the identity key goes too.
     Forget,
@@ -210,6 +213,27 @@ struct Inner {
     barrier_acked: Notify,
     next_session: AtomicU64,
     shutting_down: AtomicBool,
+    /// Teardown tasks (steps 2-5) still running.
+    teardowns: AtomicUsize,
+    teardown_done: Notify,
+}
+
+/// Counts a running teardown task; dropping it (the task ended, or was
+/// dropped with the runtime) wakes shutdown.
+struct Running(Arc<Inner>);
+
+impl Running {
+    fn new(inner: &Arc<Inner>) -> Self {
+        inner.teardowns.fetch_add(1, Ordering::SeqCst);
+        Self(Arc::clone(inner))
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.0.teardowns.fetch_sub(1, Ordering::SeqCst);
+        self.0.teardown_done.notify_waiters();
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -280,6 +304,8 @@ impl Client {
             barrier_acked: Notify::new(),
             next_session: AtomicU64::new(1),
             shutting_down: AtomicBool::new(false),
+            teardowns: AtomicUsize::new(0),
+            teardown_done: Notify::new(),
         });
         let output_router = rt.spawn(route_outputs(voice, outputs, root));
         Ok(Self {
@@ -507,7 +533,9 @@ impl ClientHandle {
         self.teardown_by(session, kind, None).await
     }
 
-    /// Teardown with every bounded step also cut at `deadline`.
+    /// Teardown with every bounded step also cut at `deadline`. Step 1 runs
+    /// before the first `.await`; steps 2-5 run as a task of their own, so
+    /// dropping this future does not stop them.
     async fn teardown_by(
         &self,
         session: SessionId,
@@ -515,10 +543,6 @@ impl ClientHandle {
         deadline: Option<Instant>,
     ) -> TeardownReport {
         let inner = &self.inner;
-        let step = |d: Duration| {
-            let end = Instant::now() + d;
-            deadline.map_or(end, |dl| end.min(dl))
-        };
         // 1. Gate (synchronous): nothing more flows to voice or the UI, and
         // the profile's barrier is set before the session leaves the
         // registry, so no new session of the profile starts meanwhile.
@@ -533,92 +557,19 @@ impl ClientHandle {
         inner.deltas.close_gate(session);
         inner.voice.close_gate(session);
         entry.session.begin_teardown();
-        let mut report = TeardownReport::default();
-
-        // 2. Voice (bounded): leave over the still-open socket, or owe it.
-        if let Some(rx) = inner.voice.teardown(session) {
-            match tokio::time::timeout_at(step(inner.timings.voice), rx).await {
-                Ok(Ok(LeaveOutcome::Sent)) => {}
-                Ok(Ok(LeaveOutcome::Owed) | Err(_)) | Err(_) => report.leave_owed = true,
-            }
-        }
-
-        // 3. Session (bounded): graceful close, then every task joined.
-        let until = step(inner.timings.session);
-        let exit = entry
-            .session
-            .finish(until.saturating_duration_since(Instant::now()))
-            .await;
-        report.leave_owed |= exit.leave_owed;
-        report.aborted |= exit.aborted;
-        let mut router = entry.router;
-        if tokio::time::timeout_at(step(inner.timings.session), &mut router)
-            .await
-            .is_err()
-        {
-            router.abort();
-            let _ = router.await;
-            report.aborted = true;
-        }
-
-        // 4. Domain: the barrier delta; the next session of this profile
-        // waits for the UI to acknowledge it.
-        inner.voice.unregister(session);
-        let _ = owncord_core::DeltaSink::push(
-            inner.deltas.as_ref(),
-            DeltaGroup::new(session, Rev::default(), vec![DeltaKind::SessionEnded]),
-        );
-
-        // 5. Cache (sign-out and forget): logout first, then the account's
-        // keychain entries and directories.
-        if kind != TeardownKind::SwitchServer
-            && let Some(account) = entry.account
-        {
-            self.remove_account(kind, &account, entry.token, &mut report)
-                .await;
-        }
-        report
-    }
-
-    async fn remove_account(
-        &self,
-        kind: TeardownKind,
-        account: &AccountData,
-        token: SecretString,
-        report: &mut TeardownReport,
-    ) {
-        if kind == TeardownKind::SignOut {
-            let logout = account.api.logout(token);
-            report.logout_failed = !matches!(
-                tokio::time::timeout(self.inner.timings.logout, logout).await,
-                Ok(Ok(()))
-            );
-        } else {
-            drop(token);
-        }
-        let mut kinds = vec![
-            AccountKind::Token,
-            AccountKind::Password,
-            AccountKind::OutboxKey,
-        ];
-        if kind == TeardownKind::Forget {
-            kinds.push(AccountKind::Identity);
-        }
-        for k in kinds {
-            let removed = match KeychainAccount::new(k, account.user, &account.host) {
-                Ok(name) => account.keychain.delete(&name).await.is_ok(),
-                Err(_) => false,
-            };
-            report.cleanup_failed |= !removed;
-        }
-        let dirs = account.dirs.clone();
-        let removed = tokio::task::spawn_blocking(move || {
-            dirs.iter()
-                .all(|d| owncord_persist::remove_dir_if_present(d).is_ok())
+        let running = Running::new(inner);
+        let task = tokio::spawn(teardown_steps(
+            Arc::clone(inner),
+            session,
+            kind,
+            deadline,
+            entry,
+            running,
+        ));
+        task.await.unwrap_or(TeardownReport {
+            aborted: true,
+            ..TeardownReport::default()
         })
-        .await
-        .unwrap_or(false);
-        report.cleanup_failed |= !removed;
     }
 
     /// Process shutdown step 2 (section 3.6) within
@@ -631,8 +582,9 @@ impl ClientHandle {
     /// session torn down in parallel, then the voice engine closed and
     /// joined, then the root token. Teardowns end in time to leave
     /// [`ClientTimings::engine_close`] (at most half the budget) for the
-    /// engine, which is closed even when a teardown hit the deadline. The
-    /// root token fires even if this future is dropped. The persist writer
+    /// engine, which is closed even when a teardown hit the deadline.
+    /// Teardowns already running (a sign-out) are waited for until the same
+    /// deadline. The root token fires even if this future is dropped. The persist writer
     /// and the runtime are the caller's (bridge) steps.
     pub async fn shutdown_within(&self, budget: Duration) -> TeardownReport {
         let inner = &self.inner;
@@ -660,6 +612,23 @@ impl ClientHandle {
                 Err(_) => report.aborted = true,
             }
         }
+        // Teardowns started before shutdown (a sign-out in progress) get
+        // the same deadline.
+        let others = async {
+            loop {
+                let done = inner.teardown_done.notified();
+                if inner.teardowns.load(Ordering::SeqCst) == 0 {
+                    return;
+                }
+                done.await;
+            }
+        };
+        if tokio::time::timeout_at(teardowns_by.max(Instant::now()), others)
+            .await
+            .is_err()
+        {
+            report.aborted = true;
+        }
         if tokio::time::timeout_at(deadline.max(Instant::now()), inner.engine.close())
             .await
             .is_err()
@@ -668,5 +637,107 @@ impl ClientHandle {
         }
         inner.root.cancel();
         report
+    }
+}
+
+/// Teardown steps 2-5 (section 3.5). Step 5 runs whatever the earlier steps
+/// found.
+async fn teardown_steps(
+    inner: Arc<Inner>,
+    session: SessionId,
+    kind: TeardownKind,
+    deadline: Option<Instant>,
+    entry: Entry,
+    _running: Running,
+) -> TeardownReport {
+    let step = |d: Duration| {
+        let end = Instant::now() + d;
+        deadline.map_or(end, |dl| end.min(dl))
+    };
+    let mut report = TeardownReport::default();
+
+    // 2. Voice (bounded): leave over the still-open socket, or owe it.
+    if let Some(rx) = inner.voice.teardown(session) {
+        match tokio::time::timeout_at(step(inner.timings.voice), rx).await {
+            Ok(Ok(LeaveOutcome::Sent)) => {}
+            Ok(Ok(LeaveOutcome::Owed) | Err(_)) | Err(_) => report.leave_owed = true,
+        }
+    }
+
+    // 3. Session (bounded): graceful close, then every task joined.
+    let until = step(inner.timings.session);
+    let exit = entry
+        .session
+        .finish(until.saturating_duration_since(Instant::now()))
+        .await;
+    report.leave_owed |= exit.leave_owed;
+    report.aborted |= exit.aborted;
+    let mut router = entry.router;
+    if tokio::time::timeout_at(step(inner.timings.session), &mut router)
+        .await
+        .is_err()
+    {
+        router.abort();
+        let _ = router.await;
+        report.aborted = true;
+    }
+
+    // 4. Cache (sign-out and forget): the account's keychain entries and
+    // directories first, then the logout call. The profile's barrier is
+    // still set, so a new session of the profile waits for this step.
+    if kind != TeardownKind::SwitchServer
+        && let Some(account) = entry.account
+    {
+        remove_account(&inner.timings, kind, &account, entry.token, &mut report).await;
+    }
+
+    // 5. Domain: the barrier delta; the next session of this profile waits
+    // for the UI to acknowledge it.
+    inner.voice.unregister(session);
+    let _ = owncord_core::DeltaSink::push(
+        inner.deltas.as_ref(),
+        DeltaGroup::new(session, Rev::default(), vec![DeltaKind::SessionEnded]),
+    );
+    report
+}
+
+/// Removes the account's keychain entries and directories, then (sign-out)
+/// asks the server to end the sign-in with the session's token.
+async fn remove_account(
+    timings: &ClientTimings,
+    kind: TeardownKind,
+    account: &AccountData,
+    token: SecretString,
+    report: &mut TeardownReport,
+) {
+    let mut kinds = vec![
+        AccountKind::Token,
+        AccountKind::Password,
+        AccountKind::OutboxKey,
+    ];
+    if kind == TeardownKind::Forget {
+        kinds.push(AccountKind::Identity);
+    }
+    for k in kinds {
+        let removed = match KeychainAccount::new(k, account.user, &account.host) {
+            Ok(name) => account.keychain.delete(&name).await.is_ok(),
+            Err(_) => false,
+        };
+        report.cleanup_failed |= !removed;
+    }
+    let dirs = account.dirs.clone();
+    let removed = tokio::task::spawn_blocking(move || {
+        dirs.iter()
+            .all(|d| owncord_persist::remove_dir_if_present(d).is_ok())
+    })
+    .await
+    .unwrap_or(false);
+    report.cleanup_failed |= !removed;
+    if kind == TeardownKind::SignOut {
+        let logout = account.api.logout(token);
+        report.logout_failed = !matches!(
+            tokio::time::timeout(timings.logout, logout).await,
+            Ok(Ok(()))
+        );
     }
 }

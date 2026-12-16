@@ -654,6 +654,132 @@ async fn sign_out_and_forget_remove_the_account_data() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
+/// A logout call that waits until released.
+struct HeldLogout {
+    called: tokio::sync::Notify,
+    release: tokio::sync::watch::Sender<bool>,
+}
+
+impl SignOutApi for HeldLogout {
+    fn logout(
+        &self,
+        _token: SecretString,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<(), TransportError>> + Send + '_>> {
+        self.called.notify_one();
+        let mut open = self.release.subscribe();
+        Box::pin(async move {
+            let _ = open.wait_for(|o| *o).await;
+            Ok(())
+        })
+    }
+}
+
+/// Acknowledges every `SessionEnded` the pump would apply, as the UI does.
+fn ack_ended(h: &ClientHandle) -> Vec<SessionId> {
+    let mut ended = Vec::new();
+    for g in h.deltas().take_all() {
+        if g.deltas
+            .iter()
+            .any(|d| matches!(d.kind, DeltaKind::SessionEnded))
+        {
+            h.ack_session_ended(g.session_id);
+            ended.push(g.session_id);
+        }
+    }
+    ended
+}
+
+/// The account's keychain entries and directories are gone before the
+/// logout call is made, and while that call runs the profile stays busy: a
+/// sign-in of the same profile waits instead of starting a session whose
+/// entries the sign-out would remove.
+#[tokio::test(start_paused = true)]
+async fn a_sign_in_waits_for_a_sign_out_in_progress() {
+    let server = server();
+    let timings = ClientTimings {
+        barrier: Duration::from_secs(1),
+        logout: Duration::from_secs(60),
+        ..ClientTimings::default()
+    };
+    let (client, _engine) = start(timings);
+    let h = client.handle();
+    let keychain = Keychain::new(Arc::new(KeyringBackend::in_memory().unwrap()));
+    for k in KINDS {
+        keychain
+            .set(&entry(k), SecretString::from("secret"))
+            .await
+            .unwrap();
+    }
+    let dir = std::env::temp_dir().join(format!("oc-held-logout-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let logout = Arc::new(HeldLogout {
+        called: tokio::sync::Notify::new(),
+        release: tokio::sync::watch::Sender::new(false),
+    });
+    let mut p = params(&server, A);
+    p.account = Some(AccountData {
+        api: logout.clone(),
+        keychain: keychain.clone(),
+        user: UserId::new(7).unwrap(),
+        host: HOST.to_owned(),
+        dirs: vec![dir.clone()],
+    });
+    let sid = h.connect(p).await.unwrap();
+    connected(&h, sid).await;
+    let called = logout.called.notified();
+    let teardown = tokio::spawn({
+        let h = h.clone();
+        async move { h.teardown(sid, TeardownKind::SignOut).await }
+    });
+    called.await;
+    assert_eq!(
+        stored(&keychain).await,
+        vec![AccountKind::Identity],
+        "local data is removed before the logout call"
+    );
+    assert!(!dir.exists());
+    assert!(ack_ended(&h).is_empty(), "no SessionEnded yet");
+    assert!(matches!(
+        h.connect(params(&server, A)).await,
+        Err(ClientError::BarrierPending)
+    ));
+    logout.release.send_replace(true);
+    let report = teardown.await.unwrap();
+    assert!(!report.logout_failed && !report.cleanup_failed);
+    assert_eq!(ack_ended(&h), vec![sid]);
+    let next = h.connect(params(&server, A)).await.unwrap();
+    connected(&h, next).await;
+    h.shutdown().await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A teardown whose caller stops waiting after step 1 still runs to the
+/// end: the barrier delta arrives and the profile can connect again.
+#[tokio::test(start_paused = true)]
+async fn a_dropped_teardown_still_ends_the_session() {
+    let server = server();
+    let timings = ClientTimings {
+        barrier: Duration::from_secs(1),
+        ..ClientTimings::default()
+    };
+    let (client, _engine) = start(timings);
+    let h = client.handle();
+    let sid = h.connect(params(&server, A)).await.unwrap();
+    connected(&h, sid).await;
+    let mut teardown = Box::pin(h.teardown(sid, TeardownKind::SwitchServer));
+    // One poll runs step 1; then the caller goes away.
+    assert!(
+        tokio::time::timeout(Duration::ZERO, &mut teardown)
+            .await
+            .is_err()
+    );
+    drop(teardown);
+    until("SessionEnded", || ack_ended(&h) == vec![sid]).await;
+    let next = h.connect(params(&server, A)).await.unwrap();
+    connected(&h, next).await;
+    h.shutdown().await;
+}
+
 // ---------------------------------------------------------------------------
 // Sign-in and canary secrets
 // ---------------------------------------------------------------------------
