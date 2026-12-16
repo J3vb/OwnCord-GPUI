@@ -1,0 +1,81 @@
+//! The window root: renders the destination of the navigator's route from
+//! the registry (section 10.2), inside the window frame. It never names a
+//! feature.
+
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use gpui::{
+    AnyView, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
+    Window, div,
+};
+use owncord_ui::DestinationRegistry;
+use owncord_ui::chrome::window_frame;
+use owncord_viewmodel::{RouteKind, ViewModels};
+
+use crate::metrics;
+
+/// The root view of the main window.
+pub struct AppShell {
+    models: Entity<ViewModels>,
+    registry: Rc<DestinationRegistry>,
+    views: HashMap<RouteKind, AnyView>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl AppShell {
+    /// A root over `models`, showing what `registry` builds.
+    pub fn new(
+        models: Entity<ViewModels>,
+        registry: Rc<DestinationRegistry>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let navigator = models.read(cx).navigator.clone();
+        let subs = vec![
+            cx.observe(&navigator, |_, _, cx| cx.notify()),
+            cx.observe_window_activation(window, |this, window, cx| {
+                let active = window.is_window_active();
+                let navigator = this.models.read(cx).navigator.clone();
+                navigator.update(cx, |n, cx| {
+                    if n.set_window_focused(active) {
+                        cx.notify();
+                    }
+                });
+            }),
+        ];
+        Self {
+            models,
+            registry,
+            views: HashMap::new(),
+            _subscriptions: subs,
+        }
+    }
+
+    fn view(
+        &mut self,
+        kind: RouteKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyView> {
+        if let Some(v) = self.views.get(&kind) {
+            return Some(v.clone());
+        }
+        let v = self.registry.build(kind, window, cx)?;
+        self.views.insert(kind, v.clone());
+        Some(v)
+    }
+}
+
+impl Render for AppShell {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        metrics::count_frame();
+        let m = self.models.read(cx);
+        let kind = m.navigator.read(cx).main().kind();
+        if kind == RouteKind::Server && !m.tree.read(cx).groups().is_empty() {
+            metrics::channel_list_drawn();
+        }
+        let content = self.view(kind, window, cx);
+        window_frame().child(div().size_full().children(content))
+    }
+}

@@ -5327,12 +5327,18 @@ dependencies = [
 name = "owncord-app"
 version = "0.0.0"
 dependencies = [
+ "feat-chat",
+ "feat-connect",
+ "gpui",
  "log",
  "owncord-bridge",
  "owncord-client",
+ "owncord-testserver",
  "owncord-ui",
  "owncord-viewmodel",
  "owncord-voice",
+ "thiserror 2.0.21",
+ "tokio",
  "tracing",
  "tracing-appender",
  "tracing-log",

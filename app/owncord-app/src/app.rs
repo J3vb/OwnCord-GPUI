@@ -1,0 +1,259 @@
+//! Start-up and wiring (section 3.1, 3.6): the runtime, the client, the
+//! view models and their pump, the features' destinations, the main window
+//! and shutdown.
+
+use std::collections::HashSet;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use gpui::{
+    App, AppContext as _, Bounds, Entity, Size, Task, WindowBounds, WindowOptions, px, size,
+};
+use owncord_bridge::{RuntimeSlot, Tokio, Wake, spawn_tokio};
+use owncord_client::types::{ConnectionState, SessionId};
+use owncord_client::{Client, ClientHandle, ClientTimings};
+use owncord_ui::DestinationRegistry;
+use owncord_viewmodel::{TimeZone, ViewModels, start_pump};
+use owncord_voice::UnavailableEngine;
+
+use crate::chat::ClientChat;
+use crate::connect_backend::ClientConnect;
+use crate::shell::AppShell;
+
+/// Called once the main window is open.
+pub type OnStarted = Box<dyn FnOnce(Started, &mut App)>;
+
+/// What `run` needs besides defaults.
+pub struct RunConfig {
+    /// The main window's size.
+    pub window_size: Size<gpui::Pixels>,
+    /// Called once the window is open (measurements, screenshots).
+    pub on_started: Option<OnStarted>,
+}
+
+impl Default for RunConfig {
+    fn default() -> Self {
+        Self {
+            window_size: size(px(1280.), px(800.)),
+            on_started: None,
+        }
+    }
+}
+
+/// The running app's parts, for `RunConfig::on_started`.
+pub struct Started {
+    /// The client.
+    pub client: ClientHandle,
+    /// The view models.
+    pub models: Entity<ViewModels>,
+}
+
+/// Why the app could not start.
+#[derive(Debug, thiserror::Error)]
+pub enum StartError {
+    /// The async runtime did not start.
+    #[error("the async runtime did not start: {0}")]
+    Runtime(#[from] std::io::Error),
+    /// The client did not start.
+    #[error("the client did not start: {0}")]
+    Client(#[from] owncord_client::ClientError),
+}
+
+/// The smallest window the shell lays out (option D at 940 x 600).
+pub const MIN_WINDOW: Size<gpui::Pixels> = Size {
+    width: px(940.),
+    height: px(600.),
+};
+
+/// Runs the app until the last window closes.
+///
+/// # Errors
+///
+/// When the runtime or the client cannot start.
+pub fn run(config: RunConfig) -> Result<(), StartError> {
+    let slot = RuntimeSlot::build()?;
+    let wake = Arc::new(Wake::new());
+    let client = {
+        let rt = slot
+            .handle()
+            .ok_or(owncord_client::ClientError::NoRuntime)?;
+        let _enter = rt.enter();
+        let (engine, outputs) = UnavailableEngine::start();
+        let w = Arc::clone(&wake);
+        Client::start(engine, outputs, ClientTimings::default(), move || w.wake())?
+    };
+    let handle = client.handle();
+    owncord_ui::kit::application().run(move |cx| {
+        owncord_ui::init(cx);
+        Tokio::init(cx, slot);
+        let models = build_models(&handle, cx);
+        let pump = start_pump(&models, handle.deltas(), wake, cx);
+        let watchers = publish_navigation(&models, &handle, cx);
+        let registry = Rc::new(destinations(&models, &handle, cx));
+        install_quit(handle.clone(), cx);
+        open_main_window(config, models, registry, handle, (pump, watchers), cx);
+    });
+    // Keep the client (and its output router) alive for the whole run.
+    drop(client);
+    Ok(())
+}
+
+fn build_models(client: &ClientHandle, cx: &mut App) -> Entity<ViewModels> {
+    let ack = client.clone();
+    let tz = TimeZone::try_system().unwrap_or(TimeZone::UTC);
+    cx.new(|cx| ViewModels::new(cx, tz, Rc::new(move |s| ack.ack_session_ended(s))))
+}
+
+fn destinations(
+    models: &Entity<ViewModels>,
+    client: &ClientHandle,
+    cx: &mut App,
+) -> DestinationRegistry {
+    let mut registry = DestinationRegistry::new();
+    feat_connect::register(
+        &mut registry,
+        models.clone(),
+        Rc::new(ClientConnect::new(client.clone())),
+        cx,
+    );
+    feat_chat::register(
+        &mut registry,
+        models.clone(),
+        Rc::new(ClientChat(client.clone())),
+        cx,
+    );
+    registry
+}
+
+/// Publishes `VisiblePanes` on every navigator change (latest wins) and
+/// follows the connection state of each signed-in session.
+fn publish_navigation(
+    models: &Entity<ViewModels>,
+    client: &ClientHandle,
+    cx: &mut App,
+) -> Vec<gpui::Subscription> {
+    let m = models.read(cx);
+    let (navigator, servers) = (m.navigator.clone(), m.servers.clone());
+    let nav_client = client.clone();
+    let publish = cx.observe(&navigator, move |n, cx| {
+        if let Some(panes) = n.update(cx, |n, _| n.take_publish()) {
+            nav_client.navigate(panes);
+        }
+    });
+    let watched: Rc<std::cell::RefCell<HashSet<SessionId>>> = Rc::default();
+    let watch_client = client.clone();
+    let follow = cx.observe(&servers, move |list, cx| {
+        let sessions: Vec<SessionId> = list
+            .read(cx)
+            .entries()
+            .iter()
+            .filter_map(|e| e.session)
+            .collect();
+        for s in sessions {
+            if watched.borrow_mut().insert(s) {
+                watch_state(&watch_client, s, list.clone(), cx);
+            }
+        }
+    });
+    vec![publish, follow]
+}
+
+fn watch_state(
+    client: &ClientHandle,
+    session: SessionId,
+    servers: Entity<owncord_viewmodel::ServerList>,
+    cx: &mut App,
+) {
+    let Ok(mut rx) = client.connection_state(session) else {
+        return;
+    };
+    let first = rx.borrow().clone();
+    servers.update(cx, |s, cx| {
+        if s.set_state(session, &first) {
+            cx.notify();
+        }
+    });
+    cx.spawn(async move |cx| {
+        loop {
+            let next = cx.update(|cx| {
+                spawn_tokio(cx, async move {
+                    let open = rx.changed().await.is_ok();
+                    let state: ConnectionState = rx.borrow().clone();
+                    (rx, open, state)
+                })
+            });
+            let Ok((back, open, state)) = next.await else {
+                return;
+            };
+            rx = back;
+            servers.update(cx, |s, cx| {
+                if s.set_state(session, &state) {
+                    cx.notify();
+                }
+            });
+            if !open {
+                return;
+            }
+        }
+    })
+    .detach();
+}
+
+fn install_quit(client: ClientHandle, cx: &mut App) {
+    cx.on_window_closed(|cx, _| {
+        if cx.windows().is_empty() {
+            cx.quit();
+        }
+    })
+    .detach();
+    cx.on_app_quit(move |cx| {
+        // Section 3.6 step 2 within its budget, then the runtime stops when
+        // the process ends.
+        let c = client.clone();
+        let task = spawn_tokio(cx, async move {
+            c.shutdown_within(Duration::from_secs(3)).await;
+        });
+        async move {
+            let _ = task.await;
+        }
+    })
+    .detach();
+}
+
+fn open_main_window(
+    config: RunConfig,
+    models: Entity<ViewModels>,
+    registry: Rc<DestinationRegistry>,
+    client: ClientHandle,
+    keep: (Task<()>, Vec<gpui::Subscription>),
+    cx: &mut App,
+) {
+    let bounds = Bounds::centered(None, config.window_size, cx);
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_min_size: Some(MIN_WINDOW),
+        app_id: Some("owncord-native".to_owned()),
+        ..owncord_ui::chrome::window_options()
+    };
+    let m = models.clone();
+    let opened = owncord_ui::kit::open_window(options, cx, move |window, cx| {
+        owncord_ui::chrome::request_client_decorations(window);
+        cx.new(|cx| AppShell::new(m, registry, window, cx))
+    });
+    let on_started = config.on_started;
+    cx.spawn(async move |cx| {
+        let _keep = keep;
+        if opened.await.is_err() {
+            tracing::error!("the main window did not open");
+            cx.update(|cx| cx.quit());
+            return;
+        }
+        if let Some(f) = on_started {
+            cx.update(|cx| f(Started { client, models }, cx));
+        }
+        // Holds the pump and the watchers for the app's lifetime.
+        std::future::pending::<()>().await;
+    })
+    .detach();
+}
