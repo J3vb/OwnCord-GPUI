@@ -306,9 +306,10 @@ mod tests {
 
     use gpui::TestAppContext;
     use owncord_bridge::{RuntimeSlot, Tokio};
+    use owncord_client::test_support::FakeSignIn;
     use owncord_client::types::SessionId;
     use owncord_client::{Client, ClientError, ClientTimings};
-    use owncord_testserver::{FakeSignIn, pending_cert};
+    use owncord_testserver::pending_cert;
     use owncord_voice::UnavailableEngine;
 
     use super::*;

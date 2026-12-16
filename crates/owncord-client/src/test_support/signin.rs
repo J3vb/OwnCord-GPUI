@@ -5,7 +5,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use owncord_client::{SignInApi, SignInError, SignInStep, sign_in};
+use crate::{SignInApi, SignInError, SignInStep, sign_in};
 use owncord_proto::payloads::{LoginOutcome, LoginRequest, VerifyTotpRequest};
 use owncord_transport::TransportError;
 use secrecy::SecretString;

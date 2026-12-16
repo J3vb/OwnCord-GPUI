@@ -19,9 +19,10 @@ use std::time::{Duration, Instant};
 use gpui::TestAppContext;
 use owncord_app::app::install_quit;
 use owncord_bridge::{Quit, QuitPhase, RuntimeSlot, Tokio};
+use owncord_client::test_support::SlowAccount;
 use owncord_client::types::{ConnectionState, SecretString, UserId};
 use owncord_client::{Client, ClientTimings, ConnectParams, TeardownKind};
-use owncord_testserver::{FakeServer, MemConnector, SlowAccount};
+use owncord_testserver::{FakeServer, MemConnector};
 use owncord_voice::UnavailableEngine;
 
 const TOKEN: &str = "device-a";

@@ -16,6 +16,8 @@ pub mod error;
 pub mod flow;
 pub mod settings;
 pub mod signin;
+#[cfg(feature = "test-support")]
+pub mod test_support;
 pub mod types;
 pub mod voice;
 

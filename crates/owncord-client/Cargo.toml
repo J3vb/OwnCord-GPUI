@@ -6,6 +6,11 @@ edition.workspace = true
 publish.workspace = true
 repository.workspace = true
 
+[features]
+# Test helpers for the crates above (SlowAccount, FakeSignIn); dev crates
+# and dev-dependencies only.
+test-support = []
+
 [dependencies]
 owncord-proto.workspace = true
 owncord-text.workspace = true

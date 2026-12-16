@@ -26,6 +26,7 @@ tracing-subscriber.workspace = true
 tracing-appender.workspace = true
 
 [dev-dependencies]
+owncord-client = { workspace = true, features = ["test-support"] }
 gpui = { workspace = true, features = ["test-support"] }
 owncord-ui = { workspace = true, features = ["test-support"] }
 owncord-viewmodel = { workspace = true, features = ["fixtures"] }

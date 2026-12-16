@@ -10,7 +10,7 @@ use std::sync::mpsc::sync_channel;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use owncord_client::{AccountData, SignOutApi};
+use crate::{AccountData, SignOutApi};
 use owncord_platform::{AccountKind, Keychain, KeychainAccount, PlatformError, SecretBackend};
 use owncord_proto::UserId;
 use owncord_transport::TransportError;

@@ -5490,9 +5490,7 @@ dependencies = [
 name = "owncord-testserver"
 version = "0.0.0"
 dependencies = [
- "owncord-client",
  "owncord-core",
- "owncord-platform",
  "owncord-proto",
  "owncord-transport",
  "rcgen",
