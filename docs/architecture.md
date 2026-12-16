@@ -155,7 +155,8 @@ crates/                    no crate here depends on GPUI
   owncord-voice/           L2  implements VoiceEngine: LiveKit room, audio, video mailbox, E2EE
   owncord-client/          L3  facade: server sessions, settings store, voice orchestration, images
   owncord-testutil/        dev helpers (must!, temp dirs, paused time, fixture loader)
-  owncord-testserver/      dev: real-server Docker harness + scripted fake server
+  owncord-testserver/      dev: scripted fake server
+  owncord-realserver-tests/ dev: scenarios against the real server at the pinned commit
   owncord-bench/           dev: fixtures and benchmarks (10k messages, images, video)
 app/                       GPUI and gpui-kit live only here
   owncord-bridge/          L4  tokio runtime global, spawn bridge, event pump, mailbox
@@ -1460,7 +1461,7 @@ never copies its identity key (O-03).
 | Concurrency | `loom` for the mailbox and the accumulator; fake-server interleaving tests | every PR |
 | Protocol contract | Fixture replay (decode, type flips, c2s key sets, coverage meter) | every PR |
 | Session | Scripted fake server through the real session: fresh connect, resume, replay with stalled reducer (500 sequenced frames, socket cut, every seq applied once; once with `replay_source: "buffer"` and once with `"none"` and a lower server seq), cseq gap and first cseq, `SERVER_BUSY`, `server_restart`, self-replace, auth failure, epoch refusal, wake, half-open, oversize frames, focus during reconnect, outbox across resync, teardown during in-flight `voice_token` | every PR |
-| Integration | Real OwnCord server in Docker at the pinned commit, TLS pin flow, toxiproxy drops | PR (Linux) |
+| Integration | Real OwnCord server built at the pinned commit, one per test (`owncord-realserver-tests`, `scripts/realserver.sh`, D-32): TLS pin flow, sign-in with TOTP, fan-out, resume after a cut, call ownership across devices, teardown with an in-flight `voice_token` | PR (Linux) |
 | Voice | E2EE golden vectors (PR); local LiveKit join with synthetic audio (path-filtered); interop with the current client and call-move between the two clients (nightly + manual gate) | as listed |
 | UI | `#[gpui::test]`: wiring, keyboard paths, layout bounds at 3 sizes, list virtualisation counters, VisiblePanes derivation | every PR |
 | Visual | Golden screenshots on lavapipe, perceptual diff | nightly, advisory until stable |
@@ -1576,7 +1577,7 @@ link probe green or the D-05 fallback taken.
 | `owncord-persist` | Paths, atomic writer with stop message, versioned documents, pin file | Crash between write and rename, corrupt file, permissions |
 | `owncord-platform` | Keychain stores with timeouts, owner-only permissions | Real backend read-back on both OS |
 | `owncord-core` | `ServerSession` per section 4.5 (seq epochs, applied watermark, split socket, cseq, liveness and wake, backoff, `SERVER_BUSY`, `server_restart`, attempt-scoped terminals, pause on certificate), reducers for channels and messages, `Delta` with merge table, outbox, subscriptions | The session suite in section 12; the two step-1 edge cases below |
-| `owncord-client` | `Client`, `ClientHandle` (sign in, connect, navigate, send), `SettingsStore` (minimal), `VoiceOrchestrator` skeleton with call ownership, teardown per 3.5 | Canary secrets; Docker scenarios: login, TOTP, fan-out, resume after TCP drop; teardown with an in-flight `voice_token` |
+| `owncord-client` | `Client`, `ClientHandle` (sign in, connect, navigate, send), `SettingsStore` (minimal), `VoiceOrchestrator` skeleton with call ownership, teardown per 3.5 | Canary secrets; real-server scenarios: login, TOTP, fan-out, resume after TCP drop; teardown with an in-flight `voice_token` |
 | `owncord-bridge` | Runtime global, `spawn_tokio`, `EventPump`, `Mailbox`, shutdown sequencing | Cancellation on drop, ordered shutdown with watchdog, loom model of the mailbox, pump never splits an event group |
 | `owncord-viewmodel` | `ServerList`, `ChannelTree`, `MessageWindow`, `Navigator`, `VisiblePanes` (frozen) | Delta application, VisiblePanes derivation |
 | `owncord-ui` | Minimal kit facade, theme token type with Gunmetal, `Text`, `OverlayHost` | Interaction tests |
@@ -1607,7 +1608,7 @@ reviewed for architecture before lane work uses it.
 | D Platform integration | `owncord-platform`, `owncord-desktop`, `owncord-app` wiring | Adapter traits, `PlatformEvent`, `Navigator` | Single instance, deep links, tray, notifications with click-through |
 | E Markup and content | `owncord-text` parser, link policy | `RichText` AST, shared corpus | Parser parity on the corpus, fuzz target |
 | F Protocol and state breadth | payloads, reducers | `Delta` types, handling table (5.5) | Coverage meter rising; members, read state, typing, presence |
-| G Test infrastructure | `owncord-testserver`, nightly workflows | none | Docker suite and nightly jobs |
+| G Test infrastructure | `owncord-testserver`, `owncord-realserver-tests`, nightly workflows | none | Real-server suite and nightly jobs |
 | H Design | tokens and screen specs | `ThemeTokens`, option D | Gunmetal tokens and option-D specs |
 
 Exit gate (go/stop): the spike pass marks (IME, voice interop, scroll, idle RAM
@@ -1684,6 +1685,7 @@ period with no open crash-class defects.
 | D-29 | Per-sign-in `SessionId` and synchronous gate-first teardown; call ownership with `VoiceOwner` | Late data and calls can never cross sign-ins or devices |
 | D-30 | The `last_seq` sent on resume is the applied watermark; a full resync starts a new seq epoch | Every sequenced frame is applied exactly once |
 | D-31 | Focus, thread slot, read marking and notification suppression are derived in core from `VisiblePanes` only | One owner for server subscriptions in a multi-pane layout |
+| D-32 | Real-server scenarios run the OwnCord server built with `go build` at the pinned commit as a process per test (and a `livekit-server` per voice test, version and digest from the server's Dockerfile), with an own test-only `TcpRelay` in `owncord-transport` instead of Docker and toxiproxy | No daemon or proxy service to run; tests stay independent and parallel; the relay must also hold server bytes so a `voice_token` is in flight on demand, and connection-opening code stays in the transport crate (D-03) |
 
 ### 15.2 Maintainer decisions (2026-12-16)
 
