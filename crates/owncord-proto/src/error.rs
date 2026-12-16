@@ -57,6 +57,11 @@ impl DecodeError {
     }
 
     /// The field path (`user.id`, `channels[3].type`), or empty.
+    ///
+    /// Map keys appear in the path verbatim (`settings.<key>.x`). Today's
+    /// payloads key maps only by ids and schema names; a future payload with
+    /// a map keyed by user content must redact those keys here before the
+    /// path is logged (LOG-1).
     pub fn path(&self) -> &str {
         &self.path
     }
