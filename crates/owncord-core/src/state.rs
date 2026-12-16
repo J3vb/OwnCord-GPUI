@@ -37,6 +37,9 @@ pub struct Window {
     /// dropped.
     fetch_gen: u64,
     fetching: bool,
+    /// No revalidation has completed since the window opened: it is fetched
+    /// after the next `auth_ok` even when it is a DM.
+    needs_fetch: bool,
     /// Messages deleted while a fetch was in flight: the fetched page may
     /// still list them, and they must not come back.
     deleted_during_fetch: VecDeque<MessageId>,
@@ -263,6 +266,7 @@ impl DomainState {
         let clock = self.visible_clock;
         let win = self.windows.entry(w).or_insert_with(|| Window {
             stale: true,
+            needs_fetch: true,
             ..Window::default()
         });
         win.dm = dm;
@@ -322,6 +326,11 @@ impl DomainState {
         self.windows.get(&w).is_some_and(|win| win.dm)
     }
 
+    /// Whether no revalidation of `w` has completed since it opened.
+    pub fn needs_fetch(&self, w: WindowKey) -> bool {
+        self.windows.get(&w).is_some_and(|win| win.needs_fetch)
+    }
+
     /// The newest known id of `w`.
     pub fn newest(&self, w: WindowKey) -> Option<MessageId> {
         self.windows.get(&w).and_then(Window::newest)
@@ -330,15 +339,21 @@ impl DomainState {
     /// Merges a revalidation result: fetched rows are added or replace
     /// resident ones; resident rows inside the fetched id range that the
     /// server no longer lists are removed (deletes missed while stale);
-    /// deletes seen during the fetch stay deleted. Emits one
+    /// deletes seen during the fetch stay deleted. When `contiguous` is
+    /// false the pages do not reach the resident rows (more was missed than
+    /// one revalidation reads), so the window is replaced by the pages
+    /// instead of merged. Fetched rows of the user that carry a
+    /// `client_message_id` reconcile their outbox echoes. Emits one
     /// `WindowSnapshot` (outbox echoes included) with the new freshness.
     pub fn finish_fetch(
         &mut self,
         ticket: FetchTicket,
         pages: &[MessagePage],
+        contiguous: bool,
         live: bool,
         rev: Rev,
     ) -> Vec<DeltaKind> {
+        let me = self.me.as_ref().map(|m| m.id);
         let Some(win) = self.windows.get_mut(&ticket.window) else {
             return Vec::new();
         };
@@ -346,10 +361,19 @@ impl DomainState {
             return Vec::new();
         }
         win.fetching = false;
+        win.needs_fetch = false;
+        if !contiguous {
+            win.rows.clear();
+        }
         let fetched: Vec<&ChatMessage> = pages
             .iter()
             .flat_map(|p| p.messages.iter())
             .filter(|m| m.channel_id == ticket.window.0)
+            .collect();
+        let delivered: Vec<(ClientMessageId, MessageId)> = fetched
+            .iter()
+            .filter(|m| Some(m.user.id) == me)
+            .filter_map(|m| m.client_message_id.map(|c| (c, m.id)))
             .collect();
         if let (Some(lo), Some(hi)) = (
             fetched.iter().map(|m| m.id).min(),
@@ -377,6 +401,9 @@ impl DomainState {
         }
         win.deleted_during_fetch.clear();
         win.stale = !live;
+        for (cmid, id) in delivered {
+            let _ = self.outbox.acknowledge(Some(cmid), None, id);
+        }
         vec![self.snapshot(ticket.window, rev)]
     }
 
@@ -444,13 +471,9 @@ impl DomainState {
             return Vec::new();
         };
         let row = Arc::new(MessageRow::from_wire(m));
-        if let Some(existing) = win.rows.get(&m.id) {
-            if **existing == *row {
-                return Vec::new();
-            }
-            win.rows.insert(m.id, Arc::clone(&row));
-            return vec![DeltaKind::MessageReplaced { window: w, row }];
-        }
+        let known = win.rows.get(&m.id).cloned();
+        // The echo is reconciled whether or not history already brought the
+        // row in.
         let ack = if mine {
             self.outbox.acknowledge(m.client_message_id, None, m.id)
         } else {
@@ -459,6 +482,26 @@ impl DomainState {
         let Some(win) = self.windows.get_mut(&w) else {
             return Vec::new();
         };
+        if let Some(existing) = known {
+            let unchanged = *existing == *row;
+            let row = if unchanged {
+                existing
+            } else {
+                win.rows.insert(m.id, Arc::clone(&row));
+                row
+            };
+            return match ack {
+                Ack::Reconciled { local, .. } => vec![DeltaKind::EchoReconciled {
+                    window: w,
+                    local,
+                    row,
+                }],
+                Ack::AlreadyAcked | Ack::Unknown if unchanged => Vec::new(),
+                Ack::AlreadyAcked | Ack::Unknown => {
+                    vec![DeltaKind::MessageReplaced { window: w, row }]
+                }
+            };
+        }
         let (evicted, at_end) = Self::insert_row(win, Arc::clone(&row), m.id);
         if !at_end {
             return vec![self.snapshot(w, rev)];
@@ -736,7 +779,7 @@ mod tests {
             ],
             has_more: false,
         };
-        let d = s.finish_fetch(ticket, &[page], true, Rev(5));
+        let d = s.finish_fetch(ticket, &[page], true, true, Rev(5));
         let DeltaKind::WindowSnapshot { rows, stale, .. } = &d[0] else {
             panic!("expected a snapshot");
         };
@@ -748,7 +791,89 @@ mod tests {
         assert_eq!(ids, vec![1, 4]);
         assert!(!stale);
         // A result for an old generation is dropped.
-        assert!(s.finish_fetch(ticket, &[], true, Rev(6)).is_empty());
+        assert!(s.finish_fetch(ticket, &[], true, true, Rev(6)).is_empty());
+    }
+
+    fn echo_rows(s: &DomainState, w: WindowKey) -> Vec<MessageKey> {
+        let DeltaKind::WindowSnapshot { rows, .. } = s.snapshot(w, Rev(99)) else {
+            panic!("expected a snapshot");
+        };
+        rows.iter().map(|r| r.key).collect()
+    }
+
+    /// History brings the user's row in before its broadcast: the broadcast
+    /// still reconciles the echo, so the window shows one delivered row.
+    #[test]
+    fn a_broadcast_for_a_fetched_row_still_reconciles_the_echo() {
+        let mut s = state();
+        let w = WindowKey(ChannelId::new(5).unwrap());
+        let id = s
+            .outbox_mut()
+            .enqueue(w.0, "hello", 1_800_000_000_000, [7; 16])
+            .unwrap();
+        let req = RequestId::from_random_bytes([1; 16]);
+        s.outbox_mut()
+            .frame_for(id, req, tokio::time::Instant::now());
+        // History does not carry client_message_id.
+        let ticket = s.begin_fetch(w).unwrap();
+        let page = MessagePage {
+            messages: vec![msg(20, 5, 1, "hello", None)],
+            has_more: false,
+        };
+        s.finish_fetch(ticket, &[page], true, true, Rev(2));
+        let d = s.apply_chat_message(&msg(20, 5, 1, "hello", Some(id)), Rev(3));
+        assert!(
+            matches!(d.as_slice(), [DeltaKind::EchoReconciled { local, .. }] if *local == id),
+            "{d:?}"
+        );
+        assert!(s.outbox().is_empty());
+        let mid = MessageId::new(20).unwrap();
+        assert_eq!(echo_rows(&s, w), vec![MessageKey::Server(mid)]);
+    }
+
+    /// A fetched row of the user that carries its `client_message_id`
+    /// reconciles the echo without waiting for an acknowledgement.
+    #[test]
+    fn a_fetch_reconciles_echoes_by_client_message_id() {
+        let mut s = state();
+        let w = WindowKey(ChannelId::new(5).unwrap());
+        let id = s
+            .outbox_mut()
+            .enqueue(w.0, "hello", 1_800_000_000_000, [7; 16])
+            .unwrap();
+        let ticket = s.begin_fetch(w).unwrap();
+        let page = MessagePage {
+            messages: vec![msg(20, 5, 1, "hello", Some(id))],
+            has_more: false,
+        };
+        s.finish_fetch(ticket, &[page], true, true, Rev(2));
+        assert!(s.outbox().is_empty());
+        let mid = MessageId::new(20).unwrap();
+        assert_eq!(echo_rows(&s, w), vec![MessageKey::Server(mid)]);
+    }
+
+    /// Pages that do not reach the resident rows replace the window.
+    #[test]
+    fn a_fetch_that_leaves_a_gap_replaces_the_window() {
+        let mut s = state();
+        let w = WindowKey(ChannelId::new(5).unwrap());
+        for id in [1, 2, 3] {
+            s.apply_chat_message(&msg(id, 5, 2, "x", None), Rev(1));
+        }
+        let ticket = s.begin_fetch(w).unwrap();
+        let page = MessagePage {
+            messages: vec![msg(900, 5, 2, "x", None), msg(901, 5, 2, "x", None)],
+            has_more: true,
+        };
+        s.finish_fetch(ticket, &[page], false, true, Rev(2));
+        let ids: Vec<i64> = s
+            .window(w)
+            .unwrap()
+            .rows()
+            .filter_map(|r| r.server_id())
+            .map(MessageId::get)
+            .collect();
+        assert_eq!(ids, vec![900, 901]);
     }
 
     #[test]

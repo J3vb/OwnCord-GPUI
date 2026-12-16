@@ -7,8 +7,9 @@
 //! list, queues and ordering guarantees are in
 //! `docs/architecture-notes/session.md`.
 
+use std::collections::VecDeque;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use owncord_proto::payloads::{
@@ -22,7 +23,9 @@ use owncord_proto::{
     SessionId, UserId, WsErrorCode,
 };
 use owncord_transport::{PendingCert, TransportError, WsEvent};
-use secrecy::SecretString;
+use secrecy::zeroize::Zeroizing;
+use secrecy::{ExposeSecret, SecretString};
+use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, Interval, MissedTickBehavior, sleep_until};
@@ -49,6 +52,15 @@ pub const VOICE_QUEUE: usize = 256;
 const HISTORY_QUEUE: usize = 64;
 /// At most this many `after` pages fill a gap during one revalidation.
 const MAX_GAP_PAGES: usize = 5;
+/// Voice signals that a roster cannot rebuild, kept while the voice queue
+/// is full (section 3.3).
+const VOICE_PARKED: usize = 16;
+/// After the graceful deadline of [`ServerSession::finish`], how long the
+/// task has to abort and join the tasks it owns.
+const KILL_GRACE: Duration = Duration::from_millis(250);
+/// Room for the `auth` frame around its token and identity key, so it is
+/// serialised into one buffer without reallocating.
+const AUTH_FRAME_ROOM: usize = 4096;
 /// Codes a `voice_join` refusal may carry when the server sent no `id`
 /// (protocol.md "voice_join").
 const JOIN_REFUSAL_CODES: &[WsErrorCode] = &[
@@ -114,6 +126,10 @@ pub enum VoiceSignal {
         me: UserId,
         /// Everyone in voice.
         roster: Vec<VoiceStateRow>,
+        /// The previous socket dropped after a `server_restart`
+        /// announcement: the server no longer lists a call held here, and a
+        /// [`VoiceSignal::Resumed`] with `after_restart` follows.
+        after_restart: bool,
     },
     /// The socket is authenticated again (after `ready` when there was a
     /// full resync, otherwise after `auth_ok`).
@@ -180,10 +196,15 @@ impl std::fmt::Debug for VoiceSignal {
     /// Never prints the token or URLs (LOG-1).
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Ready { me, roster } => f
+            Self::Ready {
+                me,
+                roster,
+                after_restart,
+            } => f
                 .debug_struct("Ready")
                 .field("me", me)
                 .field("roster", &roster.len())
+                .field("after_restart", after_restart)
                 .finish(),
             Self::Resumed { me, after_restart } => f
                 .debug_struct("Resumed")
@@ -229,10 +250,21 @@ impl std::fmt::Debug for VoiceSignal {
     }
 }
 
+impl VoiceSignal {
+    /// A [`VoiceSignal::Resync`] roster carries everything this signal
+    /// says, so it may be dropped when the queue is full.
+    fn rebuilt_by_resync(&self) -> bool {
+        matches!(
+            self,
+            Self::State(_) | Self::Left { .. } | Self::Resync { .. }
+        )
+    }
+}
+
 /// Whether a `voice_leave` reached the socket.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LeaveOutcome {
-    /// Written to the open socket.
+    /// Written to the open socket (the writer wrote the frame).
     Sent,
     /// The socket is down: `leave_owed` is set and the leave is sent once
     /// after the next `auth_ok`, before `ready` is applied (section 4.5
@@ -465,6 +497,9 @@ impl SessionHandle {
 pub struct ServerSession {
     handle: SessionHandle,
     stop: CancellationToken,
+    /// Fired at the graceful deadline: the task aborts and joins every
+    /// task it owns, then ends.
+    kill: CancellationToken,
     task: Option<tokio::task::JoinHandle<SessionExit>>,
 }
 
@@ -491,10 +526,19 @@ impl ServerSession {
             state: state_rx,
             counters: Arc::clone(&counters),
         };
-        let task = Task::new(params, cmd_rx, state_tx, stop.clone(), counters);
+        let kill = CancellationToken::new();
+        let task = Task::new(
+            params,
+            cmd_rx,
+            state_tx,
+            stop.clone(),
+            kill.clone(),
+            counters,
+        );
         Self {
             handle,
             stop,
+            kill,
             task: Some(tokio::spawn(task.run())),
         }
     }
@@ -516,32 +560,47 @@ impl ServerSession {
         self.stop.cancel();
     }
 
-    /// Teardown step 3: graceful close within `deadline`, then the task and
-    /// every task it owns are joined (aborted at the deadline).
+    /// Teardown step 3: graceful close within `deadline`. At the deadline
+    /// the task aborts and joins every task it owns (within a short grace)
+    /// before this returns.
     pub async fn finish(mut self, deadline: Duration) -> SessionExit {
+        let until = Instant::now() + deadline;
         self.stop.cancel();
         let (reply, _done) = oneshot::channel();
-        let _ = self
+        // `Close` is delivered even when the command queue is full: the
+        // task keeps draining commands until it arrives.
+        if let Err(TrySendError::Full(close)) = self
             .handle
             .commands
-            .try_send(SessionCommand::Close { reply });
+            .try_send(SessionCommand::Close { reply })
+        {
+            let _ = tokio::time::timeout_at(until, self.handle.commands.send(close)).await;
+        }
         let Some(mut task) = self.task.take() else {
             return SessionExit::default();
         };
-        match tokio::time::timeout(deadline, &mut task).await {
+        let aborted = SessionExit {
+            aborted: true,
+            ..SessionExit::default()
+        };
+        match tokio::time::timeout_at(until, &mut task).await {
             Ok(Ok(exit)) => exit,
-            Ok(Err(_)) => SessionExit {
-                aborted: true,
-                ..SessionExit::default()
-            },
+            Ok(Err(_)) => aborted,
             Err(_) => {
-                task.abort();
-                // The task owns its JoinSets; aborting it drops them, which
-                // aborts their tasks. Wait until it is gone.
-                let _ = task.await;
-                SessionExit {
-                    aborted: true,
-                    ..SessionExit::default()
+                self.kill.cancel();
+                match tokio::time::timeout(KILL_GRACE, &mut task).await {
+                    Ok(Ok(exit)) => SessionExit {
+                        aborted: true,
+                        ..exit
+                    },
+                    Ok(Err(_)) => aborted,
+                    Err(_) => {
+                        // Last resort: dropping the task drops its JoinSets,
+                        // which aborts their tasks.
+                        task.abort();
+                        let _ = task.await;
+                        aborted
+                    }
                 }
             }
         }
@@ -561,6 +620,14 @@ enum Inbound {
 
 enum Outbound {
     Text(String),
+    /// The `auth` frame: zeroized when dropped unwritten.
+    Secret(Zeroizing<String>),
+    /// `voice_leave`: the writer answers `reply` once the frame is written
+    /// and counts it out of `leaves_unwritten`.
+    Leave {
+        text: String,
+        reply: Option<oneshot::Sender<LeaveOutcome>>,
+    },
     Ping,
     Close,
 }
@@ -593,6 +660,17 @@ enum Phase {
     AwaitingAuth,
     Connected(Instant),
 }
+
+/// The pages one revalidation read.
+struct Fetched {
+    /// The newest page first, then the `after` pages that fill the gap.
+    pages: Vec<MessagePage>,
+    /// The pages reach the window's resident rows.
+    contiguous: bool,
+}
+
+/// What a history fetch task delivers.
+type FetchResult = (FetchTicket, Result<Fetched, crate::error::ApiError>);
 
 /// The live socket of the current attempt.
 struct Live {
@@ -635,10 +713,16 @@ struct Task {
     sink: Arc<dyn DeltaSink>,
     voice_tx: mpsc::Sender<VoiceSignal>,
     voice_resync_owed: bool,
+    /// Signals a roster cannot rebuild, waiting for room in order.
+    voice_parked: VecDeque<VoiceSignal>,
     panes: watch::Receiver<VisiblePanes>,
+    /// The panes sender is alive; once it is gone the last panes stay in
+    /// effect and the `changed` arm is switched off.
+    panes_open: bool,
     commands: mpsc::Receiver<SessionCommand>,
     state_tx: watch::Sender<ConnectionState>,
     stop: CancellationToken,
+    kill: CancellationToken,
     /// The client's root token. Attempt tokens are its children, not the
     /// session stop token's: teardown keeps the writer for the final
     /// `voice_leave` and the close frame after `stop` fired.
@@ -655,6 +739,8 @@ struct Task {
     full_state_owed: bool,
     wake_next_dial: bool,
     leave_owed: bool,
+    /// `voice_leave` frames queued to a writer and not yet written.
+    leaves_unwritten: Arc<AtomicUsize>,
     call_held: Option<ChannelId>,
     restart: Option<RestartPlan>,
     restart_recovery: bool,
@@ -664,14 +750,8 @@ struct Task {
     outstanding_join: Option<(RequestId, ChannelId)>,
     terminal: Option<TerminalReason>,
     close_reply: Option<oneshot::Sender<()>>,
-    history_tx: mpsc::Sender<(
-        FetchTicket,
-        Result<Vec<MessagePage>, crate::error::ApiError>,
-    )>,
-    history_rx: mpsc::Receiver<(
-        FetchTicket,
-        Result<Vec<MessagePage>, crate::error::ApiError>,
-    )>,
+    history_tx: mpsc::Sender<FetchResult>,
+    history_rx: mpsc::Receiver<FetchResult>,
     aux: JoinSet<()>,
 }
 
@@ -681,6 +761,7 @@ impl Task {
         commands: mpsc::Receiver<SessionCommand>,
         state_tx: watch::Sender<ConnectionState>,
         stop: CancellationToken,
+        kill: CancellationToken,
         counters: Arc<SessionCounters>,
     ) -> Self {
         let (history_tx, history_rx) = mpsc::channel(HISTORY_QUEUE);
@@ -701,10 +782,13 @@ impl Task {
             sink: p.sink,
             voice_tx: p.voice,
             voice_resync_owed: false,
+            voice_parked: VecDeque::new(),
             panes: p.panes,
+            panes_open: true,
             commands,
             state_tx,
             stop,
+            kill,
             counters,
             rng: p
                 .rng_seed
@@ -717,6 +801,7 @@ impl Task {
             full_state_owed: false,
             wake_next_dial: false,
             leave_owed: p.leave_owed,
+            leaves_unwritten: Arc::new(AtomicUsize::new(0)),
             call_held: None,
             restart: None,
             restart_recovery: false,
@@ -748,25 +833,71 @@ impl Task {
         }
     }
 
-    /// Never waits: a full queue drops the signal and owes a resync.
+    /// Never waits. When the queue is full, a signal a roster can rebuild
+    /// is dropped and a resync is owed; any other signal is parked and sent,
+    /// in order, once there is room. Nothing overtakes a waiting signal.
     fn voice(&mut self, sig: VoiceSignal) {
         if self.stop.is_cancelled() {
             return;
         }
+        self.flush_voice();
+        if self.voice_backlog() {
+            self.park_voice(sig);
+            return;
+        }
+        if let Err(TrySendError::Full(sig)) = self.voice_tx.try_send(sig) {
+            self.park_voice(sig);
+        }
+    }
+
+    fn voice_backlog(&self) -> bool {
+        self.voice_resync_owed || !self.voice_parked.is_empty()
+    }
+
+    fn park_voice(&mut self, sig: VoiceSignal) {
+        if sig.rebuilt_by_resync() || self.voice_parked.len() >= VOICE_PARKED {
+            bump(&self.counters.voice_dropped);
+            self.voice_resync_owed = true;
+        } else {
+            self.voice_parked.push_back(sig);
+        }
+    }
+
+    /// Sends the owed resync, then the parked signals, while there is room.
+    fn flush_voice(&mut self) {
         if self.voice_resync_owed {
             let roster = self.domain.voice_roster();
             match self.voice_tx.try_send(VoiceSignal::Resync { roster }) {
                 Ok(()) => self.voice_resync_owed = false,
-                Err(_) => {
-                    bump(&self.counters.voice_dropped);
+                Err(TrySendError::Full(_)) => return,
+                Err(TrySendError::Closed(_)) => {
+                    self.voice_resync_owed = false;
+                    self.voice_parked.clear();
                     return;
                 }
             }
         }
-        if self.voice_tx.try_send(sig).is_err() {
-            bump(&self.counters.voice_dropped);
-            self.voice_resync_owed = !self.voice_tx.is_closed();
+        while let Some(sig) = self.voice_parked.pop_front() {
+            match self.voice_tx.try_send(sig) {
+                Ok(()) => {}
+                Err(TrySendError::Full(sig)) => {
+                    self.voice_parked.push_front(sig);
+                    return;
+                }
+                Err(TrySendError::Closed(_)) => {
+                    self.voice_parked.clear();
+                    return;
+                }
+            }
         }
+    }
+
+    /// The `reserve` arm found room in the voice queue.
+    fn on_voice_room<T>(&mut self, permit: T) {
+        // The slot is released and taken again by the first waiting signal;
+        // the session task is the queue's only sender.
+        drop(permit);
+        self.flush_voice();
     }
 
     fn set_state(&self, s: ConnectionState) {
@@ -880,8 +1011,12 @@ impl Task {
             }
         };
         loop {
+            // A clone, so the `reserve` arm does not borrow `self`.
+            let voice_room = self.voice_tx.clone();
+            let backlog = self.voice_backlog();
             // Cancel safety: every arm is cancel-safe (token, sleep,
-            // mpsc/watch receive); sends happen in the arm bodies only.
+            // mpsc/watch receive, `Sender::reserve`, which only loses its
+            // place in the queue); sends happen in the arm bodies only.
             tokio::select! {
                 biased;
                 () = self.stop.cancelled() => return false,
@@ -894,14 +1029,9 @@ impl Task {
                     Some(c) => self.handle_command(c, None),
                     None => return false,
                 },
-                changed = self.panes.changed() => {
-                    if changed.is_err() {
-                        continue;
-                    }
-                    let p = *self.panes.borrow_and_update();
-                    self.apply_panes(p, None);
-                }
+                changed = self.panes.changed(), if self.panes_open => self.on_panes(changed, None),
                 Some((ticket, result)) = self.history_rx.recv() => self.finish_fetch(ticket, result),
+                permit = voice_room.reserve(), if backlog => self.on_voice_room(permit),
             }
         }
     }
@@ -916,12 +1046,7 @@ impl Task {
                     Some(c) => self.handle_command(c, None),
                     None => return false,
                 },
-                changed = self.panes.changed() => {
-                    if changed.is_ok() {
-                        let p = *self.panes.borrow_and_update();
-                        self.apply_panes(p, None);
-                    }
-                }
+                changed = self.panes.changed(), if self.panes_open => self.on_panes(changed, None),
             }
         }
     }
@@ -965,6 +1090,7 @@ impl Task {
             out_rx,
             cancel.clone(),
             Arc::clone(&ctx.writer_failed),
+            Arc::clone(&self.leaves_unwritten),
         ));
         let live = Live {
             id: attempt,
@@ -987,7 +1113,10 @@ impl Task {
         if self.wake_next_dial {
             bump(&self.counters.wake_dials);
         }
-        if !write(&live, None, &auth) {
+        let queued =
+            auth_text(&auth).is_some_and(|text| live.out.try_send(Outbound::Secret(text)).is_ok());
+        drop(auth);
+        if !queued {
             return (AttemptEnd::Dropped { healthy: None }, live);
         }
 
@@ -1007,9 +1136,13 @@ impl Task {
             };
             let connected = matches!(ctx.phase, Phase::Connected(_));
             let outbox_busy = !self.domain.outbox().is_empty();
+            // A clone, so the `reserve` arm does not borrow `self`.
+            let voice_room = self.voice_tx.clone();
+            let backlog = self.voice_backlog();
             // Cancel safety of every arm: CancellationToken::cancelled,
-            // Notify::notified, mpsc and watch receives, Interval::tick and
-            // sleep_until are all cancel-safe; a losing arm loses nothing.
+            // Notify::notified, mpsc and watch receives, Interval::tick,
+            // sleep_until and Sender::reserve (which only loses its place in
+            // the queue) are all cancel-safe; a losing arm loses nothing.
             // No arm sends: frames go to the writer with try_send inside the
             // arm bodies, and deltas to the non-blocking sink.
             tokio::select! {
@@ -1043,13 +1176,11 @@ impl Task {
                     Some(c) => self.handle_command(c, connected.then_some(&live)),
                     None => break AttemptEnd::Stopped,
                 },
-                changed = self.panes.changed() => {
-                    if changed.is_ok() {
-                        let p = *self.panes.borrow_and_update();
-                        self.apply_panes(p, connected.then_some(&live));
-                    }
+                changed = self.panes.changed(), if self.panes_open => {
+                    self.on_panes(changed, connected.then_some(&live));
                 }
                 Some((ticket, result)) = self.history_rx.recv() => self.finish_fetch(ticket, result),
+                permit = voice_room.reserve(), if backlog => self.on_voice_room(permit),
                 _ = heartbeat.tick() => {
                     let now = Instant::now();
                     let wall = self.clock.now_ms();
@@ -1147,45 +1278,46 @@ impl Task {
     }
 
     /// Teardown and terminal path: answers final commands until `Close`.
+    /// When `kill` fires it stops waiting, aborts every task it owns and
+    /// joins them.
     async fn drain(mut self, live: Option<Live>) -> SessionExit {
         let mut live = live;
-        if self.close_reply.is_none() {
-            loop {
-                let Some(cmd) = self.commands.recv().await else {
-                    break;
-                };
-                match cmd {
-                    SessionCommand::VoiceLeave { reply } => {
-                        let sent = live
-                            .as_ref()
-                            .is_some_and(|l| write(l, None, &VoiceLeaveRequest {}));
-                        if sent {
-                            let _ = reply.send(LeaveOutcome::Sent);
-                        } else {
-                            self.leave_owed = true;
-                            let _ = reply.send(LeaveOutcome::Owed);
-                        }
-                    }
-                    SessionCommand::Close { reply } => {
-                        self.close_reply = Some(reply);
-                        break;
-                    }
-                    other => self.handle_command(other, None),
+        let kill = self.kill.clone();
+        while self.close_reply.is_none() {
+            // Cancel safety: `cancelled` and `mpsc::Receiver::recv` are
+            // cancel-safe.
+            let cmd = tokio::select! {
+                biased;
+                () = kill.cancelled() => break,
+                cmd = self.commands.recv() => cmd,
+            };
+            let Some(cmd) = cmd else {
+                break;
+            };
+            match cmd {
+                SessionCommand::VoiceLeave { reply } => {
+                    self.queue_leave(live.as_ref(), Some(reply))
                 }
+                SessionCommand::Close { reply } => self.close_reply = Some(reply),
+                other => self.handle_command(other, None),
             }
         }
         if let Some(mut l) = live.take() {
-            // Graceful close through the writer, then join both tasks.
+            // Graceful close through the writer, then join both tasks. The
+            // reader ends with the socket; the writer ends after the close
+            // frame.
             let _ = l.out.try_send(Outbound::Close);
             drop(l.out);
-            // The reader ends with the socket; the writer ends after the
-            // close frame.
-            let _ = l.tasks.join_next().await;
+            tokio::select! {
+                biased;
+                () = kill.cancelled() => {}
+                _ = l.tasks.join_next() => {}
+            }
             l.cancel.cancel();
-            while l.tasks.join_next().await.is_some() {}
+            join_all(&mut l.tasks, &kill).await;
         }
         self.aux.abort_all();
-        while self.aux.join_next().await.is_some() {}
+        join_all(&mut self.aux, &kill).await;
         if self.terminal.is_none() {
             self.set_state(ConnectionState::Closed);
         }
@@ -1194,8 +1326,35 @@ impl Task {
         }
         SessionExit {
             terminal: self.terminal,
-            leave_owed: self.leave_owed,
-            aborted: false,
+            leave_owed: self.leave_owed || self.leaves_unwritten.load(Ordering::Acquire) > 0,
+            aborted: kill.is_cancelled(),
+        }
+    }
+
+    /// Queues `voice_leave` to the writer, or owes it when the socket is
+    /// down. `reply` is answered `Sent` by the writer once the frame is
+    /// written; dropped unanswered if it never is.
+    fn queue_leave(&mut self, live: Option<&Live>, reply: Option<oneshot::Sender<LeaveOutcome>>) {
+        let text = ClientFrame::new(None, &VoiceLeaveRequest {}).to_json().ok();
+        let reply = match (live, text) {
+            (Some(l), Some(text)) => {
+                self.leaves_unwritten.fetch_add(1, Ordering::AcqRel);
+                match l.out.try_send(Outbound::Leave { text, reply }) {
+                    Ok(()) => return,
+                    Err(e) => {
+                        self.leaves_unwritten.fetch_sub(1, Ordering::AcqRel);
+                        match e.into_inner() {
+                            Outbound::Leave { reply, .. } => reply,
+                            _ => None,
+                        }
+                    }
+                }
+            }
+            _ => reply,
+        };
+        self.leave_owed = true;
+        if let Some(r) = reply {
+            let _ = r.send(LeaveOutcome::Owed);
         }
     }
 
@@ -1231,7 +1390,10 @@ impl Task {
         }
         if let Some(seq) = env.seq {
             if ctx.cseq.observe(env.cseq) {
+                // The server resyncs a socket after a lost frame anyway;
+                // asking for full state makes that explicit.
                 bump(&self.counters.cseq_gaps);
+                self.full_state_owed = true;
                 self.arm_gap(ctx);
             }
             if self.seq.check(seq) == SeqVerdict::Duplicate {
@@ -1321,7 +1483,6 @@ impl Task {
         ctx.phase = Phase::Connected(Instant::now());
         self.first_auth = None;
         self.wake_next_dial = false;
-        self.full_state_owed = false;
         let name = ok
             .user
             .display_name
@@ -1334,17 +1495,23 @@ impl Task {
         });
         ctx.expect_ready = ok.replay_source == ReplaySource::None;
         if ctx.expect_ready {
-            // A new seq epoch: watermark 0, duplicate filter cleared.
+            // A new seq epoch: watermark 0, duplicate filter cleared. Only a
+            // full resync settles an owed `full_state`; a replay leaves it
+            // owed for the next auth.
             self.seq.new_epoch();
+            self.full_state_owed = false;
         }
         self.set_state(ConnectionState::Connected { attempt: live.id });
-        // Step 5: a leave owed from while the socket was down, before ready.
-        if self.leave_owed && write(live, None, &VoiceLeaveRequest {}) {
+        // Step 5: a leave owed from while the socket was down, or queued to
+        // the previous socket and never written, before ready.
+        let unwritten = self.leaves_unwritten.swap(0, Ordering::AcqRel) > 0;
+        if self.leave_owed || unwritten {
             self.leave_owed = false;
+            self.queue_leave(Some(live), None);
         }
         self.post_auth_resends(live, !ctx.expect_ready);
         if !ctx.expect_ready {
-            self.revalidate_all();
+            self.revalidate_all(false);
         }
     }
 
@@ -1374,10 +1541,13 @@ impl Task {
         }
     }
 
-    /// Step 8: revalidate every window except DMs.
-    fn revalidate_all(&mut self) {
+    /// Step 8: revalidate stale windows. DMs always arrive, so after a
+    /// buffer replay a DM window is fetched only when it has never been;
+    /// after a full resync (`full`) every window is, DMs included, because
+    /// nothing was replayed.
+    fn revalidate_all(&mut self, full: bool) {
         for w in self.domain.window_keys() {
-            if !self.domain.is_dm(w) {
+            if full || !self.domain.is_dm(w) || self.domain.needs_fetch(w) {
                 self.start_fetch(w);
             }
         }
@@ -1410,12 +1580,13 @@ impl Task {
                     self.voice(VoiceSignal::Ready {
                         me,
                         roster: r.voice_states.clone(),
+                        after_restart: self.restart_recovery,
                     });
                 }
                 if ctx.expect_ready {
                     ctx.expect_ready = false;
                     self.signal_resumed();
-                    self.revalidate_all();
+                    self.revalidate_all(true);
                 }
             }),
             ServerMsgType::ChatMessage => decode(env).map(|m: ChatMessage| {
@@ -1623,14 +1794,7 @@ impl Task {
                     });
                 }
             }
-            SessionCommand::VoiceLeave { reply } => {
-                if live.is_some_and(|l| write(l, None, &VoiceLeaveRequest {})) {
-                    let _ = reply.send(LeaveOutcome::Sent);
-                } else {
-                    self.leave_owed = true;
-                    let _ = reply.send(LeaveOutcome::Owed);
-                }
-            }
+            SessionCommand::VoiceLeave { reply } => self.queue_leave(live, Some(reply)),
             SessionCommand::SetCallHeld(c) => self.call_held = c,
             SessionCommand::NetworkUp | SessionCommand::ResumeAfterCert => {}
             SessionCommand::Close { reply } => {
@@ -1671,6 +1835,16 @@ impl Task {
     }
 
     // ----- subscriptions and history ---------------------------------------
+
+    /// A `changed` result of the panes watch.
+    fn on_panes(&mut self, changed: Result<(), watch::error::RecvError>, live: Option<&Live>) {
+        if changed.is_err() {
+            self.panes_open = false;
+            return;
+        }
+        let p = *self.panes.borrow_and_update();
+        self.apply_panes(p, live);
+    }
 
     fn apply_panes(&mut self, panes: VisiblePanes, live: Option<&Live>) {
         if panes.session_id.is_some_and(|s| s != self.id) {
@@ -1739,13 +1913,19 @@ impl Task {
     fn finish_fetch(
         &mut self,
         ticket: FetchTicket,
-        result: Result<Vec<MessagePage>, crate::error::ApiError>,
+        result: Result<Fetched, crate::error::ApiError>,
     ) {
         match result {
-            Ok(pages) => {
+            Ok(fetched) => {
                 let live = self.subs.is_live(ticket.window) || self.domain.is_dm(ticket.window);
                 let next = self.rev.next();
-                let d = self.domain.finish_fetch(ticket, &pages, live, next);
+                let d = self.domain.finish_fetch(
+                    ticket,
+                    &fetched.pages,
+                    fetched.contiguous,
+                    live,
+                    next,
+                );
                 self.emit(d);
             }
             Err(_) => self.domain.fail_fetch(ticket),
@@ -1785,29 +1965,41 @@ async fn fetch_window(
     history: &dyn HistorySource,
     channel: ChannelId,
     newest: Option<owncord_proto::MessageId>,
-) -> Result<Vec<MessagePage>, crate::error::ApiError> {
+) -> Result<Fetched, crate::error::ApiError> {
     let latest = history.fetch(channel, HistoryQuery::Latest).await?;
     let oldest_in_page = latest.messages.iter().map(|m| m.id).min();
     let mut pages = vec![latest];
-    // Fill a gap between what we hold and the newest page.
-    if let (Some(mut after), Some(oldest)) = (newest, oldest_in_page) {
-        for _ in 0..MAX_GAP_PAGES {
-            if after >= oldest {
-                break;
-            }
-            let page = history.fetch(channel, HistoryQuery::After(after)).await?;
-            let Some(max) = page.messages.iter().map(|m| m.id).max() else {
-                break;
-            };
-            let more = page.has_more;
-            pages.push(page);
-            if !more || max >= oldest {
-                break;
-            }
-            after = max;
+    // Fill a gap between what we hold and the newest page, at most
+    // MAX_GAP_PAGES pages.
+    let (Some(mut after), Some(oldest)) = (newest, oldest_in_page) else {
+        return Ok(Fetched {
+            pages,
+            contiguous: true,
+        });
+    };
+    let mut closed = after >= oldest;
+    for _ in 0..MAX_GAP_PAGES {
+        if closed {
+            break;
         }
+        let page = history.fetch(channel, HistoryQuery::After(after)).await?;
+        let Some(max) = page.messages.iter().map(|m| m.id).max() else {
+            closed = true;
+            break;
+        };
+        closed = !page.has_more || max >= oldest;
+        pages.push(page);
+        after = max;
     }
-    Ok(pages)
+    if !closed {
+        // More is missing than one revalidation reads: show the newest page
+        // alone rather than a window with a hole in it.
+        pages.truncate(1);
+    }
+    Ok(Fetched {
+        pages,
+        contiguous: closed,
+    })
 }
 
 /// The reader: always reads, so pings are answered and the server never
@@ -1857,6 +2049,7 @@ async fn writer_task(
     mut rx: mpsc::Receiver<Outbound>,
     cancel: CancellationToken,
     failed: Arc<Notify>,
+    leaves_unwritten: Arc<AtomicUsize>,
 ) {
     loop {
         // Cancel safety: only the receive is raced against cancellation.
@@ -1867,6 +2060,17 @@ async fn writer_task(
         };
         let result = match msg {
             Some(Outbound::Text(t)) => writer.send_text(t).await,
+            Some(Outbound::Secret(mut t)) => writer.send_text(std::mem::take(&mut *t)).await,
+            Some(Outbound::Leave { text, reply }) => {
+                let r = writer.send_text(text).await;
+                if r.is_ok() {
+                    leaves_unwritten.fetch_sub(1, Ordering::AcqRel);
+                    if let Some(reply) = reply {
+                        let _ = reply.send(LeaveOutcome::Sent);
+                    }
+                }
+                r
+            }
             Some(Outbound::Ping) => writer.ping().await,
             Some(Outbound::Close) => {
                 let _ = writer.close().await;
@@ -1878,5 +2082,71 @@ async fn writer_task(
             failed.notify_one();
             return;
         }
+    }
+}
+
+/// Joins every task of `set`; once `kill` fires the rest are aborted first.
+async fn join_all(set: &mut JoinSet<()>, kill: &CancellationToken) {
+    let mut aborted = false;
+    loop {
+        // Cancel safety: `cancelled` and `JoinSet::join_next` are
+        // cancel-safe.
+        tokio::select! {
+            biased;
+            () = kill.cancelled(), if !aborted => {
+                aborted = true;
+                set.abort_all();
+            }
+            next = set.join_next() => {
+                if next.is_none() {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+/// Serialises `auth` into one buffer sized up front, so no reallocation
+/// leaves a copy of the token behind. The buffer is zeroized when dropped
+/// unwritten; the writer moves it into the socket.
+fn auth_text(auth: &Auth) -> Option<Zeroizing<String>> {
+    let room = AUTH_FRAME_ROOM
+        + auth.token.expose_secret().len()
+        + auth.identity_public_key.as_ref().map_or(0, String::len);
+    let mut buf = Zeroizing::new(Vec::with_capacity(room));
+    serde_json::to_writer(&mut *buf, &ClientFrame::new(None, auth)).ok()?;
+    match String::from_utf8(std::mem::take(&mut *buf)) {
+        Ok(text) => Some(Zeroizing::new(text)),
+        Err(e) => {
+            // Zeroized on drop.
+            let _bytes = Zeroizing::new(e.into_bytes());
+            None
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_auth_frame_is_serialised_without_reallocating() {
+        let token = "t".repeat(3000);
+        let auth = Auth {
+            token: SecretString::from(token.clone()),
+            last_seq: 7,
+            epoch: PROTOCOL_EPOCH,
+            active_channel_id: None,
+            full_state: false,
+            wake: false,
+            identity_public_key: None,
+            features: vec![Auth::FEATURE_VOICE_ROSTER],
+        };
+        let room = AUTH_FRAME_ROOM + token.len();
+        let text = auth_text(&auth).unwrap();
+        assert_eq!(text.capacity(), room, "one buffer, never regrown");
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v["type"], "auth");
+        assert_eq!(v["payload"]["token"], token);
     }
 }

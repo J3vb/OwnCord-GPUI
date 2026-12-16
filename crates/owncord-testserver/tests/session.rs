@@ -68,16 +68,42 @@ impl Harness {
         connector: Arc<dyn Connector>,
         history: Arc<dyn HistorySource>,
     ) -> Self {
+        Self::with_opts(server, connector, history, |_| {}, 256)
+    }
+
+    /// In memory, with the initial panes changed by `panes` and a voice
+    /// queue of `voice_cap`.
+    fn mem_opts(
+        server: FakeServer,
+        panes: impl FnOnce(&mut VisiblePanes),
+        voice_cap: usize,
+    ) -> Self {
+        let conn = MemConnector::new(server.clone());
+        let history = server.history();
+        let mut h = Self::with_opts(server, Arc::new(conn.clone()), history, panes, voice_cap);
+        h.conn = Some(conn);
+        h
+    }
+
+    fn with_opts(
+        server: FakeServer,
+        connector: Arc<dyn Connector>,
+        history: Arc<dyn HistorySource>,
+        edit_panes: impl FnOnce(&mut VisiblePanes),
+        voice_cap: usize,
+    ) -> Self {
         let sid = SessionId::new(1).unwrap();
         let acc = Arc::new(SharedAccumulator::new(|| {}));
-        let (voice_tx, voice) = mpsc::channel(256);
-        let (panes, panes_rx) = watch::channel(VisiblePanes {
+        let (voice_tx, voice) = mpsc::channel(voice_cap);
+        let mut initial = VisiblePanes {
             session_id: Some(sid),
             main_channel: Some(ch(1)),
             window_focused: true,
             main_at_bottom: true,
             ..VisiblePanes::default()
-        });
+        };
+        edit_panes(&mut initial);
+        let (panes, panes_rx) = watch::channel(initial);
         let clock = ManualClock::new(1_800_000_000_000);
         let session = ServerSession::spawn(SessionParams {
             session_id: sid,
@@ -289,9 +315,10 @@ async fn a_cseq_gap_resumes_from_the_applied_watermark() {
     .await;
     assert_eq!(h.handle.counters().cseq_gaps.load(Ordering::SeqCst), 1);
     // The connection stayed open and applied the frame that showed the gap;
-    // the resume names that watermark and the server answers with `ready`
-    // (protocol.md "Delivery guarantee").
+    // the resume names that watermark, asks for full state, and the server
+    // answers with `ready` (protocol.md "Delivery guarantee").
     assert_eq!(h.auths()[1]["payload"]["last_seq"], watermark + 1);
+    assert_eq!(h.auths()[1]["payload"]["full_state"], true);
     h.window(1, &[a, b]).await;
     let c = h.server.post(1, 2, "c");
     h.window(1, &[a, b, c]).await;
@@ -669,6 +696,213 @@ async fn edge_case_1_network_drop_mid_resume() {
             .windows(2)
             .any(|w| w[1] - w[0] >= Duration::from_secs(1))
     );
+    h.finish().await;
+}
+
+const DM: i64 = 50;
+
+/// A DM open before the first connection is fetched once signed in.
+#[tokio::test(start_paused = true)]
+async fn a_dm_open_at_sign_in_is_fetched() {
+    let server = server();
+    let a = server.post(DM, 2, "earlier");
+    let b = server.post(DM, 2, "later");
+    let mut h = Harness::mem_opts(server, |p| p.open_dm = Some(ch(DM)), 256);
+    h.connected().await;
+    h.window(DM, &[a, b]).await;
+    h.finish().await;
+}
+
+/// An open DM is fetched again after a full resync: nothing was replayed,
+/// so messages sent while the socket was down come from history.
+#[tokio::test(start_paused = true)]
+async fn an_open_dm_is_refetched_after_a_full_resync() {
+    let server = server();
+    let a = server.post(DM, 2, "before");
+    let mut h = Harness::mem_opts(server, |p| p.open_dm = Some(ch(DM)), 256);
+    h.connected().await;
+    h.window(DM, &[a]).await;
+    h.conn().fail_next_dials(1);
+    h.server.script(|s| s.force_full = true);
+    h.server.cut_all();
+    let b = h.server.post(DM, 2, "while away");
+    h.until("second auth", Duration::from_secs(60), |h| {
+        h.auths().len() >= 2
+    })
+    .await;
+    h.connected().await;
+    h.window(DM, &[a, b]).await;
+    h.finish().await;
+}
+
+/// More was missed than one revalidation reads (latest page plus five
+/// `after` pages): the window shows the newest page alone, without a hole.
+#[tokio::test(start_paused = true)]
+async fn a_revalidation_gap_beyond_the_page_cap_replaces_the_window() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    let mut before = Vec::new();
+    for i in 0..10 {
+        before.push(h.server.post(1, 2, &format!("before {i}")));
+    }
+    h.window(1, &before).await;
+    h.conn().fail_next_dials(1);
+    h.server.script(|s| s.force_full = true);
+    h.server.cut_all();
+    for i in 0..700 {
+        h.server.post(1, 2, &format!("while away {i}"));
+    }
+    h.until("second auth", Duration::from_secs(60), |h| {
+        h.auths().len() >= 2
+    })
+    .await;
+    h.connected().await;
+    let all = h.server.message_ids(1);
+    let newest = all[all.len() - owncord_testserver::HISTORY_PAGE..].to_vec();
+    h.window(1, &newest).await;
+    h.finish().await;
+}
+
+/// A resume answered from the buffer leaves `full_state` owed: the next
+/// auth asks again until a full resync answers it.
+#[tokio::test(start_paused = true)]
+async fn full_state_stays_owed_until_a_full_resync() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    h.server.script(|s| s.ignore_full_state = true);
+    h.server
+        .broadcast("chat_message", json!({"id": "not a number"}));
+    h.until("first resync", Duration::from_secs(60), |h| {
+        h.auths().len() >= 2
+    })
+    .await;
+    h.connected().await;
+    assert_eq!(h.auths()[1]["payload"]["full_state"], true);
+    h.server.cut_all();
+    h.until("second resync", Duration::from_secs(60), |h| {
+        h.auths().len() >= 3
+    })
+    .await;
+    h.connected().await;
+    assert_eq!(h.auths()[2]["payload"]["full_state"], true, "still owed");
+    h.server.cut_all();
+    h.until("third resync", Duration::from_secs(60), |h| {
+        h.auths().len() >= 4
+    })
+    .await;
+    assert_ne!(h.auths()[3]["payload"]["full_state"], true, "settled");
+    h.finish().await;
+}
+
+/// The voice queue is full when the `voice_token` arrives: the token waits
+/// for room (behind a roster resync) instead of being dropped.
+#[tokio::test(start_paused = true)]
+async fn a_voice_token_waits_for_room_in_a_full_voice_queue() {
+    let mut h = Harness::mem_opts(server(), |_| {}, 1);
+    h.connected().await;
+    // `ready` filled the queue; nobody reads it while the join is answered.
+    h.handle
+        .command(SessionCommand::VoiceJoin {
+            request: owncord_core::new_request_id(),
+            channel: ch(10),
+            user_initiated: true,
+        })
+        .unwrap();
+    h.until("joined", Duration::from_secs(5), |h| {
+        h.server.call_of_token(TOKEN) == Some(10)
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let mut got = Vec::new();
+    while got.len() < 4 {
+        let sig = tokio::time::timeout(Duration::from_secs(5), h.voice.recv())
+            .await
+            .expect("a voice signal")
+            .unwrap();
+        let token = matches!(sig, VoiceSignal::Token { .. });
+        got.push(format!("{sig:?}"));
+        if token {
+            break;
+        }
+    }
+    assert!(
+        got.last().is_some_and(|s| s.starts_with("Token")),
+        "the token arrived: {got:?}"
+    );
+    assert!(h.handle.counters().voice_dropped.load(Ordering::SeqCst) >= 1);
+    h.finish().await;
+}
+
+/// `Close` reaches the task even when the command queue is full, so the
+/// session still closes gracefully.
+#[tokio::test(start_paused = true)]
+async fn finish_closes_gracefully_with_a_full_command_queue() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    let session = h.session.take().unwrap();
+    session.begin_teardown();
+    // The task does not run until this test awaits: fill its queue.
+    while h.handle.command(SessionCommand::NetworkUp).is_ok() {}
+    let exit = session.finish(Duration::from_secs(2)).await;
+    assert!(!exit.aborted, "closed gracefully");
+    assert!(matches!(h.state(), ConnectionState::Closed));
+}
+
+/// Past the graceful deadline the session aborts and joins its reader and
+/// writer before `finish` returns, and still reports what it owes.
+#[tokio::test(start_paused = true)]
+async fn a_session_past_its_deadline_joins_its_tasks() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    assert_eq!(h.conn().open_halves(), 2);
+    // The writer hangs: the leave is never written, nor the close frame.
+    h.conn().stall_writes(true);
+    let (reply, _outcome) = tokio::sync::oneshot::channel();
+    h.handle
+        .command(SessionCommand::VoiceLeave { reply })
+        .unwrap();
+    let session = h.session.take().unwrap();
+    let exit = session.finish(Duration::from_millis(100)).await;
+    assert!(exit.aborted);
+    assert!(exit.leave_owed, "reported by the task after the kill");
+    assert_eq!(h.conn().open_halves(), 0, "reader and writer were joined");
+}
+
+/// A `voice_leave` queued to a writer that never writes it is not `Sent`:
+/// it stays owed.
+#[tokio::test(start_paused = true)]
+async fn a_leave_the_writer_never_wrote_stays_owed() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    h.conn().stall_writes(true);
+    let (reply, outcome) = tokio::sync::oneshot::channel();
+    h.handle
+        .command(SessionCommand::VoiceLeave { reply })
+        .unwrap();
+    let session = h.session.take().unwrap();
+    let exit = session.finish(Duration::from_millis(500)).await;
+    assert!(exit.leave_owed, "the leave is still owed");
+    assert!(
+        !matches!(outcome.await, Ok(owncord_core::LeaveOutcome::Sent)),
+        "never reported as sent"
+    );
+}
+
+/// The panes sender going away leaves the last panes in effect; the
+/// session keeps running (heartbeats still go out).
+#[tokio::test(start_paused = true)]
+async fn a_closed_panes_watch_does_not_stop_the_session() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    let (unused, _) = watch::channel(VisiblePanes::default());
+    drop(std::mem::replace(&mut h.panes, unused));
+    let pings = h.server.client_frames("ping").len();
+    h.until("heartbeats", Duration::from_secs(120), |h| {
+        h.server.client_frames("ping").len() >= pings + 2
+    })
+    .await;
+    let m = h.server.post(1, 2, "still live");
+    h.window(1, &[m]).await;
     h.finish().await;
 }
 

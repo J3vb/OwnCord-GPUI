@@ -492,7 +492,7 @@ impl Harness {
                                 .collect(),
                             has_more: false,
                         };
-                        self.state.finish_fetch(t, &[page], true, r)
+                        self.state.finish_fetch(t, &[page], true, true, r)
                     }
                     None => Vec::new(),
                 }
