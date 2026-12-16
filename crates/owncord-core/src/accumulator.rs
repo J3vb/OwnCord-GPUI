@@ -95,6 +95,12 @@ impl SharedAccumulator {
         self.lock().group_count()
     }
 
+    /// See [`DeltaAccumulator::close_gate`]. Linearizable with pushes: a
+    /// push that returns after this call returned was dropped.
+    pub fn close_gate(&self, session: SessionId) {
+        self.lock().close_gate(session);
+    }
+
     /// Groups removed by merging so far.
     pub fn merged_count(&self) -> u64 {
         self.lock().merged_count()
@@ -116,6 +122,7 @@ pub struct DeltaAccumulator {
     groups: VecDeque<DeltaGroup>,
     pending_rows: HashMap<(SessionId, WindowKey), usize>,
     ended: HashSet<SessionId>,
+    gated: HashSet<SessionId>,
     merged: u64,
 }
 
@@ -146,11 +153,24 @@ impl DeltaAccumulator {
         std::mem::take(&mut self.groups)
     }
 
+    /// Closes the routing gate of `session` (teardown step 1): from now on
+    /// only its `SessionEnded` barrier is accepted. Pending groups stay;
+    /// the barrier removes them.
+    pub fn close_gate(&mut self, session: SessionId) {
+        self.gated.insert(session);
+    }
+
     /// Queues `group`, merging it with pending deltas of the same session.
-    /// A group for a session that already pushed `SessionEnded` is dropped.
+    /// A group for a session that already pushed `SessionEnded`, or whose
+    /// gate is closed (unless it is the barrier), is dropped.
     pub fn push(&mut self, group: DeltaGroup) -> PushOutcome {
         let session = group.session_id;
-        if self.ended.contains(&session) {
+        let barrier = !group.deltas.is_empty()
+            && group
+                .deltas
+                .iter()
+                .all(|d| matches!(d.kind, DeltaKind::SessionEnded));
+        if self.ended.contains(&session) || (self.gated.contains(&session) && !barrier) {
             return PushOutcome {
                 dropped: true,
                 ..PushOutcome::default()

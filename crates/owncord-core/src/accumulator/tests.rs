@@ -567,3 +567,22 @@ proptest! {
         prop_assert_eq!(&h.merged, &h.unmerged);
     }
 }
+
+#[test]
+fn a_closed_gate_admits_only_the_barrier() {
+    let s = SessionId::new(9).unwrap();
+    let mut acc = DeltaAccumulator::new();
+    acc.close_gate(s);
+    let out = acc.push(DeltaGroup::new(
+        s,
+        Rev(1),
+        vec![DeltaKind::ChannelRemoved {
+            channel: ChannelId::new(1).unwrap(),
+        }],
+    ));
+    assert!(out.dropped);
+    assert!(acc.is_empty());
+    let out = acc.push(DeltaGroup::new(s, Rev(2), vec![DeltaKind::SessionEnded]));
+    assert!(!out.dropped);
+    assert_eq!(acc.group_count(), 1);
+}

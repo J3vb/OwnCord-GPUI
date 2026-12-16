@@ -639,6 +639,10 @@ struct Task {
     commands: mpsc::Receiver<SessionCommand>,
     state_tx: watch::Sender<ConnectionState>,
     stop: CancellationToken,
+    /// The client's root token. Attempt tokens are its children, not the
+    /// session stop token's: teardown keeps the writer for the final
+    /// `voice_leave` and the close frame after `stop` fired.
+    root: CancellationToken,
     counters: Arc<SessionCounters>,
     rng: fastrand::Rng,
 
@@ -693,6 +697,7 @@ impl Task {
             connector: p.connector,
             history: p.history,
             clock: p.clock,
+            root: p.parent.clone(),
             sink: p.sink,
             voice_tx: p.voice,
             voice_resync_owed: false,
@@ -925,7 +930,7 @@ impl Task {
 
     async fn run_attempt(&mut self, attempt: AttemptId, socket: Socket) -> (AttemptEnd, Live) {
         let (reader, writer) = socket;
-        let cancel = self.stop.child_token();
+        let cancel = self.root.child_token();
         let (in_tx, mut in_rx) = mpsc::channel::<Inbound>(READER_QUEUE);
         let (out_tx, out_rx) = mpsc::channel::<Outbound>(WRITER_QUEUE);
         let now = Instant::now();
