@@ -104,7 +104,7 @@ flowchart LR
     transport["owncord-transport: every network connection"]
     desktop["owncord-desktop: safe OS-feature logic"]
     platform["owncord-platform: OS calls, all unsafe"]
-    persist["owncord-persist: files, SQLite"]
+    persist["owncord-persist: files"]
     app --> client
     app -. "wires real engine" .-> voice
     client --> core
@@ -148,7 +148,7 @@ crates/                    no crate here depends on GPUI
   owncord-crypto/          L0  voice E2EE primitives, identity pins, safety numbers, sealing
   owncord-voice-api/       L1  VoiceEngine trait, VoiceDirective/VoiceInbound/VoiceOutput, VoiceOwner
   owncord-transport/       L1  the only crate that opens network connections
-  owncord-persist/         L1  atomic files, versioned documents, SQLite, paths
+  owncord-persist/         L1  atomic files, versioned documents, paths
   owncord-platform/        L1  thin OS adapters: the only crate with unsafe and OS API crates
   owncord-desktop/         L2  safe logic over platform adapters (activity, PTT, tray model, ...)
   owncord-core/            L2  session engine, REST API, domain state, outbox, subscriptions
@@ -187,7 +187,7 @@ tree), `feat-dms` (DM tabs, Direct popup), `feat-settings`. Later:
 | `owncord-crypto` | ECDSA P-256 identity (P1363 signatures), ECDH P-256 with a reusable per-join private key, HKDF, AES-256-GCM offer wrap v1..v3, safety numbers, identity pin sets (via `owncord-parse`), sealing of local files, `Secret<T>` re-exports | Network, keychain access, LiveKit types |
 | `owncord-voice-api` | `trait VoiceEngine`, `VoiceDirective`, `VoiceInbound`, `VoiceOutput`, `VoiceOwner`, `CallOwnership`, device and stats value types; a `FakeVoiceEngine` behind a `test-support` feature | Any implementation |
 | `owncord-transport` | `ServerAddr`; rustls `CryptoProvider` install; TOFU `PinVerifier` and in-memory pin map; `PendingCert`; the connection factory (`Transport`): REST client with byte caps, split WS reader/writer, file download/upload streams, image fetch with origin checks, the process-global LiveKit WS/HTTP clients; the external-content broker client; the update-manifest client | Domain logic, UI, disk writes (pin persistence goes through an injected sink) |
-| `owncord-persist` | Data/cache/log directories (`directories`), atomic writes (`tempfile` + fsync + rename + dir fsync), versioned JSON documents with migrations, SQLite (`rusqlite`, bundled) with migrations, a writer task with its own stop message, size-capped blob cache | Knowing what the data means, network |
+| `owncord-persist` | Data/cache/log directories (`directories`), atomic writes (`tempfile` + fsync + rename + dir fsync), versioned JSON documents with migrations, a sealed outbox/drafts file, a writer task with its own stop message, size-capped blob cache | Knowing what the data means, network |
 | `owncord-platform` | Thin adapters, the only crate allowed `unsafe` and OS API crates: keychain stores and sealed-file fallback key storage, owner-only file ACLs, single-instance lock and IPC (`interprocess`), deep-link registration, tray (`tray-icon`), global shortcut and input backends, idle sources, process and media-session enumeration, autostart entries, taskbar badge and attention, URL and file opening, Mark-of-the-Web, process hardening, native crash records, realtime thread limits | Policy or domain logic; each adapter is a small trait implementation per OS |
 | `owncord-desktop` | Safe logic over the platform adapters: game and media activity detection rules, push-to-talk state machine, tray menu model, unread badge model, autostart entry content, window preferences, notification text building and escaping, crash log formatting, external-open URL policy | `unsafe`, OS API crates, network |
 | `owncord-core` | Per-server `ServerSession`: connection state machine (auth, resume, replay, gap detection, liveness, backoff), typed REST API (batching, rate limiting), domain state and reducers producing `Delta`s, subscriptions and staleness, focus and read derivation from `VisiblePanes`, outbox, history windows, permissions, capabilities, server clock | GPUI, LiveKit, audio devices, OS calls |
@@ -237,7 +237,7 @@ listed workspace crates may name them):
 | `gpui-kit`, `gpui-component`, `gpui-base` | `owncord-ui` |
 | `reqwest`, `tokio-tungstenite`, `hyper*`, `rustls`, `rustls-platform-verifier`, `webpki-roots`, `livekit-net` | `owncord-transport` |
 | `livekit`, `libwebrtc`, `cpal`, `nnnoiseless`, `rtrb` | `owncord-voice` |
-| `rusqlite`, `tempfile`, `directories` | `owncord-persist` |
+| `tempfile`, `directories` | `owncord-persist` |
 | `keyring-core` and store crates, `tray-icon`, `global-hotkey`, `ashpd`, `zbus`, `interprocess`, `windows`, `libc`, `nix` | `owncord-platform` |
 | `image` and format decoder crates, `quick_cache` | `owncord-client` |
 | `aws-lc-rs` | `owncord-transport`, `owncord-crypto` |
@@ -285,7 +285,7 @@ Enforcement:
 | GPUI main thread (foreground executor) | Input, layout, paint, entity updates, `cx.spawn` tasks | Never blocks; no `block_on`, no file or DNS I/O, no wire parsing, no markup parsing. One named exception: the Windows session-end handler (section 3.6) |
 | GPUI background executor | Small CPU jobs started from the UI (local fuzzy search) | `Send` futures only; never tokio I/O |
 | tokio multi-thread runtime, `worker_threads = min(4, cores)`, `max_blocking_threads = 32`, named `oc-rt-*` | Network tasks, sessions, reducers, REST, image fetch, voice signalling and E2EE | Never touches a GPUI type |
-| tokio blocking pool | SQLite and file writer, keychain calls (with timeouts), image decode (semaphore `min(cores/2, 4)`) | Each use has a concurrency cap and a timeout |
+| tokio blocking pool | file writer, keychain calls (with timeouts), image decode (semaphore `min(cores/2, 4)`) | Each use has a concurrency cap and a timeout |
 | Video thread (one per process, `oc-video`) | I420 scale and convert for path B (section 9.6) | Never shares a lock with the UI |
 | libwebrtc threads | Media encode/decode, network | Owned by the SDK |
 | Audio callbacks (cpal) | Capture and playout | No locks shared with UI, no allocation, wait-free SPSC rings (`rtrb`), fixed-size buffers |
@@ -662,8 +662,8 @@ reach participants whatever they focus.
 
 - Profiles are a list of `ServerProfile { key, display, last_user,
   last_known_epoch, order }`.
-- The structure supports several live `ServerSession`s; how many are live at
-  once is open (O-02). Inactive servers keep only channel tree, read state,
+- The structure supports several live `ServerSession`s; one is live at a
+  time (O-02). Inactive servers keep only channel tree, read state,
   unread counters and voice roster; no message bodies.
 - Per (server, account): secrets, caches, outbox, settings overrides. Per
   server: TLS pins. Per peer: identity pins.
@@ -1359,7 +1359,8 @@ golden screenshots document each accepted option.
 | TLS pins and renewal records | `<data>/pins.json` | versioned JSON | owner-only; TLS-12 |
 | Identity pins | `<data>/identity_pins.json` | versioned JSON | owner-only |
 | Updater state (highest accepted version and sequence, channel, install id) | `<data>/update_state.json` | versioned JSON, atomic | owner-only; **not disposable**: a corrupt file means "refuse to update and say why" |
-| Warm-start snapshot, drafts, outbox | `<data>/accounts/<server-key-hash>/<userId>/state.sqlite` | SQLite (WAL) | owner-only; drafts and outbox text sealed (O-08) |
+| Warm-start snapshot (channel tree, read state, last navigation; no message bodies) | `<data>/accounts/<server-key-hash>/<userId>/snapshot.json` | versioned JSON, disposable | owner-only (O-08) |
+| Drafts and outbox | `<data>/accounts/<server-key-hash>/<userId>/outbox.sealed` | versioned, sealed | owner-only; AES-256-GCM (11.3) |
 | Image and attachment cache | `<cache>/accounts/<server-key-hash>/<userId>/blobs/` | content-addressed files | owner-only, size-capped (256 MB default), wiped on sign-out/forget |
 | Custom theme backgrounds | `<data>/themes/` | files | owner-only |
 | Logs, crash records | `<data>/logs/` | rolling text | owner-only, redacted |
@@ -1376,9 +1377,8 @@ shared with the current client. Nothing is keyed by server alone except pins.
 - JSON documents carry `version`; migrations are ordered pure functions with
   tests from real old files. A newer document is opened read-only and the user
   is told. Unknown keys are preserved.
-- SQLite uses `user_version` migrations. The account state database is
-  disposable: newer or corrupt means move aside and rebuild from the server;
-  unreadable outbox entries are reported.
+- The warm-start snapshot is disposable: newer or corrupt means move aside
+  and rebuild from the server. Unreadable outbox entries are reported.
 - Debounced writes: settings 500 ms; snapshot at most every 30 s and on exit.
 
 ### 11.3 Encryption at rest
@@ -1386,8 +1386,9 @@ shared with the current client. Nothing is keyed by server alone except pins.
 - Secrets: keychain only (KEY-1..4).
 - Drafts and outbox text: sealed with AES-256-GCM under a random per-(server,
   account) key in the keychain; no keychain, no persisted drafts or outbox.
-- The current baseline also caches non-DM message bodies, sealed, in the warm
-  snapshot. Whether v1 keeps SQLite and cached bodies at all is open (O-08).
+- No message bodies are stored on disk (O-08); history is memory-only, as in
+  the current client. SQLite returns only when local search or an offline
+  cache is scoped.
 - No SQLCipher (second crypto stack).
 
 ### 11.4 Data from the current client
@@ -1420,8 +1421,9 @@ Windows, cargo-deny, MSRV for the `crates/` library crates, hygiene (xtask
 checks, generated-code drift, workflow lint), secret scan, and voice when its
 paths changed. Expected PR wall clock: 12-14 min with warm caches, up to 25 min
 cold on Windows. Coverage floors, the duplication baseline, the quarantine list
-and the mutants score ratchet in one direction. (O-14 proposes trimming this
-for the spike.)
+and the mutants score ratchet in one direction. Until the go/stop decision the
+spike runs the trimmed set in O-14; everything here is restored at phase 2
+entry.
 
 Review roles, each with an explicit approval line: architecture, concurrency,
 security, voice, protocol, performance, design and UX. The independent reviewer
@@ -1506,8 +1508,8 @@ Workspace skeleton per section 2, `rust-toolchain.toml`, `deny.toml`,
 `clippy.toml`, nextest profiles, xtask checks, hardened CI with `ci-ok`,
 `owncord-testutil`, `docs/parity.md`, PR template (pre-flight and
 new-dependency checklist), tracing initialisation with LiveKit/libwebrtc target
-caps. A **link probe** job links gpui-kit, livekit, rustls with aws-lc-rs and
-rusqlite on Windows (`+crt-static`) and Linux, and reports whether `ring` and a
+caps. A **link probe** job links gpui-kit, livekit and rustls with aws-lc-rs
+on Windows (`+crt-static`) and Linux, and reports whether `ring` and a
 second reqwest/tokio-tungstenite reach the tree. Exit: CI green on both OS;
 link probe green or the D-05 fallback taken.
 
@@ -1593,7 +1595,7 @@ period with no open crash-class defects.
 
 ---
 
-## 15. Decisions and open decisions
+## 15. Decisions
 
 ### 15.1 Decisions log
 
@@ -1615,7 +1617,7 @@ period with no open crash-class defects.
 | D-14 | Video path B with explicit image release; path A only through an upstream GPUI API | Works on stock GPUI; no renderer fork |
 | D-15 | Windows camera library chosen in the voice lane by a short spike | No measured basis yet |
 | D-16 | `keyring-core =1.1.0` with per-OS store crates; service `com.owncord.native` | Real backend guaranteed at compile time |
-| D-17 | `rusqlite` (bundled) for per-account local state; JSON documents for settings, profiles, pins and updater state; no SQLCipher | Pending O-08 |
+| D-17 | No database in v1: versioned JSON documents for settings, profiles, pins, updater state and the structure-only warm snapshot; one sealed file for drafts and outbox | O-08 |
 | D-18 | Images fetched and decoded by `ImageStore` with format-specific decoders; GPUI never fetches | TLS-8 and limits apply; GPUI's `image` features cannot be narrowed |
 | D-19 | Notifications through GPUI; tray via `tray-icon` (`default-features = false`, `ksni`); global keys via `global-hotkey` (Windows, X11) and the portal (Wayland) | Maintained; no GTK |
 | D-20 | `tracing` everywhere; `tracing-appender` non-blocking lossy writer; LiveKit/libwebrtc `log` bridged and capped at `warn` | One facade; tokens in signal URLs |
@@ -1631,17 +1633,20 @@ period with no open crash-class defects.
 | D-30 | The `last_seq` sent on resume is the applied watermark; a full resync starts a new seq epoch | Every sequenced frame is applied exactly once |
 | D-31 | Focus, thread slot, read marking and notification suppression are derived in core from `VisiblePanes` only | One owner for server subscriptions in a multi-pane layout |
 
-### 15.2 Open decisions for the maintainer
+### 15.2 Maintainer decisions (2026-12-16)
 
-| ID | Question | Recommendation | Trade-off |
+Each was put to the maintainer with the trade-off shown; the recommendation
+was chosen in every case and is now binding.
+
+| ID | Question | Decision | Trade-off accepted |
 | --- | --- | --- | --- |
-| O-02 | Several servers live at once, and is B3 a gate? | Keep `ServerSession` per profile; ship one live session (parity); B3 non-gating until decided; enable several after phase 2 if B3 holds | Unread across servers sooner vs memory and test cost now |
+| O-02 | Several servers live at once, and is B3 a gate? | Keep `ServerSession` per profile; ship one live session (parity); B3 non-gating; several live sessions may be enabled after phase 2 if B3 holds | Unread across servers sooner vs memory and test cost now |
 | O-03 | Coexistence and migration with the current client | Side by side; one-time import of profiles, pins, settings; new voice identity key | Peers see "new key" once vs copying a private key between apps |
 | O-04 | Installer and updater tooling | cargo-packager plus own updater; revisit Velopack if update size hurts | Known trust model vs delta updates |
 | O-05 | Inline video attachment playback | Poster plus "open externally" until phase 4, then OS decoders behind one player interface | Smaller scope now vs parity gap until phase 4 |
 | O-06 | YouTube embeds | Thumbnail card that opens the browser | No web view vs no in-app playback |
 | O-07 | Spell check in the composer | After parity, not a release blocker | Earlier release vs parity gap |
-| O-08 | Local message cache: keep SQLite and cached message bodies in v1, or cut them? | Cut for v1: structure-only snapshot (channel tree, read state, last navigation) in one versioned file; outbox and drafts in a small sealed file; SQLite returns when local search or an offline cache is scoped | Less code, no C dependency, no keychain read on the start path, no stale-content risk vs no cached messages at start |
+| O-08 | Local message cache: keep SQLite and cached message bodies in v1, or cut them? | Cut for v1 (no SQLite, no cached bodies): structure-only snapshot (channel tree, read state, last navigation) in one versioned file; outbox and drafts in a small sealed file; SQLite returns when local search or an offline cache is scoped | Less code, no C dependency, no keychain read on the start path, no stale-content risk vs no cached messages at start |
 | O-09 | Colour emoji | System fonts if the spike shows correct rendering on both OS; otherwise a bundled set after a licence check | Smaller binary vs consistent look |
 | O-10 | Upstream OwnCord changes | Yes, incrementally: payload shapes in `schema.json` for both clients; shared policies into `owncord-parse` | Server-repo work vs hand-transcribed shapes that can drift |
 | O-11 | Windows code signing | Apply to a free open-source signing service now; unsigned only until approval | Publisher shown as the service vs cost of a certificate |
