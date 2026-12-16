@@ -64,12 +64,18 @@ pub const CARET_BLINK: Duration = Duration::from_millis(500);
 pub const CARET_IDLE: Duration = Duration::from_secs(30);
 
 /// Maps the tokens onto the kit's theme (section 10.4: once per change).
+/// Goes through `Theme::update`, which keeps the kit's render tokens in
+/// step with its colours (G-126).
 pub(crate) fn apply_theme(t: &ThemeTokens, cx: &mut App) {
     if !cx.has_global::<gpui_kit::component::Theme>() {
         return;
     }
+    let t = *t;
+    gpui_kit::component::Theme::update(cx, move |k| map_theme(&t, k));
+}
+
+fn map_theme(t: &ThemeTokens, k: &mut gpui_kit::component::Theme) {
     let c = t.colors;
-    let k = gpui_kit::component::Theme::global_mut(cx);
     k.background = c.bg_primary;
     k.foreground = c.text_normal;
     k.border = c.border;
@@ -109,6 +115,8 @@ pub(crate) fn apply_theme(t: &ThemeTokens, cx: &mut App) {
     k.button_danger_foreground = c.on_fill;
     k.link = c.text_link;
     k.scrollbar_thumb = c.scrollbar_thumb;
+    k.title_bar = c.bg_tertiary;
+    k.title_bar_border = c.bg_tertiary;
     k.radius = t.radius.sm;
     k.radius_lg = t.radius.lg;
     k.font_size = t.text.lg;
