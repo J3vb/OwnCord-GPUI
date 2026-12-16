@@ -1,0 +1,252 @@
+//! Server shell interaction: the keyboard path (composer, Alt+Up/Down
+//! channel navigation) and the option-D layout at three window sizes.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "G-071: integration-test helpers are not #[test] fns"
+)]
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use feat_chat::{ChatActions, ServerShell};
+use gpui::{
+    App, AppContext as _, Bounds, Entity, Pixels, Size, TestAppContext, VisualTestContext, px, size,
+};
+use owncord_client::types::{ChannelId, SessionId};
+use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
+
+#[derive(Default)]
+struct Sent(RefCell<Vec<(SessionId, ChannelId, String)>>);
+
+struct Chat(Rc<Sent>);
+
+impl ChatActions for Chat {
+    fn send_message(&self, session: SessionId, channel: ChannelId, text: String, _: &mut App) {
+        self.0.0.borrow_mut().push((session, channel, text));
+    }
+}
+
+fn session() -> SessionId {
+    SessionId::new(3).unwrap()
+}
+
+fn ch(n: i64) -> ChannelId {
+    ChannelId::new(n).unwrap()
+}
+
+fn open(
+    cx: &mut TestAppContext,
+    window: Size<Pixels>,
+) -> (Entity<ServerShell>, Rc<Sent>, VisualTestContext) {
+    let (shell, sent, vcx, _) = open_with_models(cx, window);
+    (shell, sent, vcx)
+}
+
+fn open_with_models(
+    cx: &mut TestAppContext,
+    window: Size<Pixels>,
+) -> (
+    Entity<ServerShell>,
+    Rc<Sent>,
+    VisualTestContext,
+    Entity<ViewModels>,
+) {
+    owncord_ui::testing::init(cx);
+    cx.update(feat_chat::actions::bind_keys);
+    let models = cx.update(|cx| {
+        let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+        fixtures::load(&m, session(), 12, cx);
+        m
+    });
+    let sent = Rc::new(Sent::default());
+    let chat = Chat(Rc::clone(&sent));
+    let m = models.clone();
+    let (shell, _, vcx) = owncord_ui::testing::open_window(cx, window, move |w, cx| {
+        cx.new(|cx| ServerShell::new(m, Rc::new(chat), w, cx))
+    });
+    vcx.run_until_parked();
+    (shell, sent, vcx, models)
+}
+
+fn open_channel(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> Option<ChannelId> {
+    vcx.read_entity(shell, |s, _| s.open_channel())
+}
+
+#[gpui::test]
+fn the_keyboard_path_sends_and_moves_between_channels(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    // A fresh session opens its first text channel with the composer focused.
+    assert_eq!(open_channel(&shell, &mut vcx), Some(ch(fixtures::GENERAL)));
+
+    vcx.simulate_input("hello there");
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(
+        sent.0.borrow().as_slice(),
+        [(session(), ch(1), "hello there".to_owned())]
+    );
+    let empty = vcx.update(|_, cx| shell.read(cx).composer().value(cx).is_empty());
+    assert!(empty, "the composer clears after sending");
+    // An empty composer sends nothing.
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(sent.0.borrow().len(), 1);
+
+    vcx.simulate_keystrokes("alt-down");
+    assert_eq!(open_channel(&shell, &mut vcx), Some(ch(2)));
+    vcx.simulate_keystrokes("alt-up alt-up");
+    // Before the first text channel comes the last one; voice is skipped.
+    assert_eq!(open_channel(&shell, &mut vcx), Some(ch(4)));
+
+    // Focus follows the channel: typing goes to the new composer.
+    vcx.simulate_input("x");
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(sent.0.borrow().last().map(|s| s.1), Some(ch(4)));
+}
+
+fn bounds(vcx: &mut VisualTestContext, name: &'static str) -> Bounds<Pixels> {
+    vcx.debug_bounds(name)
+        .unwrap_or_else(|| panic!("{name} was not drawn"))
+}
+
+fn check_layout(cx: &mut TestAppContext, w: f32, h: f32) {
+    let (_, _, mut vcx) = open(cx, size(px(w), px(h)));
+    vcx.run_until_parked();
+    let (w, h) = (px(w), px(h));
+    let gap = px(8.);
+    let top = bounds(&mut vcx, "top-bar");
+    let sidebar = bounds(&mut vcx, "sidebar");
+    let main = bounds(&mut vcx, "main-pane");
+    let members = bounds(&mut vcx, "member-list");
+    let user = bounds(&mut vcx, "user-bar");
+    let direct = bounds(&mut vcx, "direct");
+    let composer = bounds(&mut vcx, "composer");
+    let voice = bounds(&mut vcx, "voice-panel-slot");
+
+    // One top bar across the window, 40 px high.
+    assert_eq!(
+        (top.origin.y, top.size.width, top.size.height),
+        (px(0.), w, px(40.))
+    );
+    // Sidebar | main | members, each a card with 8 px gaps.
+    assert_eq!((sidebar.origin.x, sidebar.size.width), (gap, px(240.)));
+    assert_eq!(sidebar.origin.y, top.bottom());
+    assert_eq!(main.origin.x, sidebar.right() + gap);
+    assert_eq!(members.origin.x, main.right() + gap);
+    assert_eq!((members.right(), members.size.width), (w - gap, px(240.)));
+    assert!(main.size.width > px(300.), "main pane keeps room: {main:?}");
+    assert_eq!(main.size.height, sidebar.size.height);
+    // The composer sits at the bottom of the main pane.
+    assert!(main.contains(&composer.origin) && composer.bottom() <= main.bottom());
+    // The voice panel slot is the bottom of the sidebar.
+    assert!(voice.bottom() <= sidebar.bottom() && voice.origin.y >= sidebar.origin.y);
+    // Bottom bar: the user bar under the sidebar, Direct at the far right.
+    assert_eq!((user.origin.x, user.size.width), (gap, px(240.)));
+    assert_eq!(user.bottom(), h - gap);
+    assert!(user.origin.y >= sidebar.bottom());
+    assert_eq!(direct.right(), w - gap);
+    assert_eq!(direct.bottom(), h - gap);
+}
+
+#[gpui::test]
+fn layout_at_1920_by_1080(cx: &mut TestAppContext) {
+    check_layout(cx, 1920., 1080.);
+}
+
+#[gpui::test]
+fn layout_at_1280_by_720(cx: &mut TestAppContext) {
+    check_layout(cx, 1280., 720.);
+}
+
+#[gpui::test]
+fn layout_at_940_by_600(cx: &mut TestAppContext) {
+    check_layout(cx, 940., 600.);
+}
+
+#[gpui::test]
+fn a_session_whose_channels_arrive_later_opens_its_first_channel(cx: &mut TestAppContext) {
+    owncord_ui::testing::init(cx);
+    cx.update(feat_chat::actions::bind_keys);
+    let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
+    cx.update(|cx| {
+        let nav = models.read(cx).navigator.clone();
+        nav.update(cx, |n, _| n.open_server(session()));
+    });
+    let m = models.clone();
+    let (shell, _, mut vcx) =
+        owncord_ui::testing::open_window(cx, size(px(1280.), px(720.)), move |w, cx| {
+            cx.new(|cx| ServerShell::new(m, Rc::new(Chat(Rc::default())), w, cx))
+        });
+    assert_eq!(vcx.read_entity(&shell, |s, _| s.open_channel()), None);
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(fixtures::ready(session(), 3), cx);
+        });
+    });
+    vcx.run_until_parked();
+    assert_eq!(
+        vcx.read_entity(&shell, |s, _| s.open_channel()),
+        Some(ch(fixtures::GENERAL))
+    );
+}
+
+/// A message appended below the last row leaves no gap: the row that was
+/// last keeps the height the list measured for it, and the space under the
+/// newest row stays the list's bottom padding.
+#[gpui::test]
+fn an_appended_message_leaves_no_gap_above_it(cx: &mut TestAppContext) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev, WindowKey};
+
+    let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let composer = bounds(&mut vcx, "composer");
+    let last = bounds(&mut vcx, "message-row-11");
+    assert_eq!(last.bottom() + px(16.), composer.origin.y);
+
+    let rows = fixtures::messages(fixtures::GENERAL, 13);
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(2),
+                    vec![DeltaKind::MessagesAppended {
+                        window: WindowKey(ch(fixtures::GENERAL)),
+                        rows: vec![rows[12].clone()],
+                    }],
+                ),
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
+    let before = bounds(&mut vcx, "message-row-11");
+    let newest = bounds(&mut vcx, "message-row-12");
+    assert_eq!(before.bottom(), newest.origin.y, "no gap between the rows");
+    assert_eq!(before.size.height, last.size.height);
+    assert_eq!(newest.bottom() + px(16.), composer.origin.y);
+}
+
+/// The open channel is removed: the shell opens the first text channel.
+#[gpui::test]
+fn a_removed_open_channel_opens_the_first_one(cx: &mut TestAppContext) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev};
+
+    let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    vcx.simulate_keystrokes("alt-down");
+    assert_eq!(open_channel(&shell, &mut vcx), Some(ch(2)));
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(2),
+                    vec![DeltaKind::ChannelRemoved { channel: ch(2) }],
+                ),
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
+    assert_eq!(open_channel(&shell, &mut vcx), Some(ch(fixtures::GENERAL)));
+}

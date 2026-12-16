@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use owncord_client::{
     AccountData, Client, ClientError, ClientHandle, ClientTimings, ConnectParams, SignInApi,
-    SignInStep, SignOutApi, TeardownKind, sign_in,
+    SignInStep, SignOutApi, TeardownKind, connect_then_remember, sign_in,
 };
 use owncord_core::{ConnectionState, DeltaKind, SessionConfig, VisiblePanes, VoiceSignal};
 use owncord_platform::{AccountKind, Keychain, KeychainAccount, KeyringBackend};
@@ -1002,6 +1002,90 @@ async fn a_sign_in_waits_for_a_sign_out_in_progress() {
     connected(&h, next).await;
     h.shutdown().await;
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The sign-in flow writes the token to the keychain only after `connect`
+/// returned `Ok`: while a sign-out of the same profile is still in its
+/// cache step (entries removed, logout call outstanding), connect answers
+/// `BarrierPending` and the keychain stays as the sign-out left it; once
+/// the sign-out ended and its barrier is acknowledged, the next attempt
+/// connects and saves, and the finished sign-out removes nothing more.
+#[tokio::test(start_paused = true)]
+async fn the_token_is_saved_only_after_connect_succeeds() {
+    let server = server();
+    let timings = ClientTimings {
+        barrier: Duration::from_millis(200),
+        logout: Duration::from_secs(60),
+        ..ClientTimings::default()
+    };
+    let (client, _engine) = start(timings);
+    let h = client.handle();
+    let keychain = Keychain::new(Arc::new(KeyringBackend::in_memory().unwrap()));
+    for k in KINDS {
+        keychain
+            .set(&entry(k), SecretString::from("old-secret"))
+            .await
+            .unwrap();
+    }
+    let logout = Arc::new(HeldLogout {
+        called: tokio::sync::Notify::new(),
+        release: tokio::sync::watch::Sender::new(false),
+    });
+    let mut p = params(&server, A);
+    p.account = Some(AccountData {
+        api: logout.clone(),
+        keychain: keychain.clone(),
+        user: UserId::new(7).unwrap(),
+        host: HOST.to_owned(),
+        dirs: Vec::new(),
+    });
+    let sid = h.connect(p).await.unwrap();
+    connected(&h, sid).await;
+    // Signing out: past the keychain removal, waiting on the logout call.
+    let called = logout.called.notified();
+    let sign_out = tokio::spawn({
+        let h = h.clone();
+        async move { h.teardown(sid, TeardownKind::SignOut).await }
+    });
+    called.await;
+    assert_eq!(stored(&keychain).await, vec![AccountKind::Identity]);
+
+    let res = connect_then_remember(
+        &h,
+        Some(&keychain),
+        params(&server, A),
+        Some(entry(AccountKind::Token)),
+        SecretString::from("new-token"),
+    )
+    .await;
+    assert_eq!(res, Err(ClientError::BarrierPending));
+    assert_eq!(
+        stored(&keychain).await,
+        vec![AccountKind::Identity],
+        "nothing saved while the sign-out runs"
+    );
+
+    logout.release.send_replace(true);
+    let report = sign_out.await.unwrap();
+    assert!(
+        !report.cleanup_failed && !report.logout_failed,
+        "{report:?}"
+    );
+    assert_eq!(ack_ended(&h), vec![sid]);
+    let (next, saved) = connect_then_remember(
+        &h,
+        Some(&keychain),
+        params(&server, A),
+        Some(entry(AccountKind::Token)),
+        SecretString::from("new-token"),
+    )
+    .await
+    .unwrap();
+    assert!(saved);
+    connected(&h, next).await;
+    let token = keychain.get(&entry(AccountKind::Token)).await.unwrap();
+    assert_eq!(token.unwrap().expose_secret(), "new-token");
+    h.shutdown().await;
 }
 
 /// A teardown whose caller stops waiting after step 1 still runs to the

@@ -18,3 +18,7 @@ use owncord_platform as _;
 use owncord_proto as _;
 use owncord_transport as _;
 use owncord_voice_api as _;
+
+mod unavailable;
+
+pub use unavailable::UnavailableEngine;

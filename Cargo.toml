@@ -24,6 +24,8 @@ members = [
     "app/owncord-ui",
     # Feature crates (app/features/feat-*) are listed here as their lanes
     # start; a glob over an empty folder is a Cargo error.
+    "app/features/feat-connect",
+    "app/features/feat-chat",
     "app/owncord-app",
     "xtask",
 ]
@@ -52,6 +54,8 @@ owncord-client = { path = "crates/owncord-client" }
 owncord-bridge = { path = "app/owncord-bridge" }
 owncord-viewmodel = { path = "app/owncord-viewmodel" }
 owncord-ui = { path = "app/owncord-ui" }
+feat-connect = { path = "app/features/feat-connect" }
+feat-chat = { path = "app/features/feat-chat" }
 owncord-testserver = { path = "crates/owncord-testserver" }
 
 # Exact pins for the pre-stable UI and media stacks are added here by the
@@ -61,6 +65,9 @@ owncord-testserver = { path = "crates/owncord-testserver" }
 # gpui itself arrives with owncord-bridge (step 1), without default features:
 # the bridge needs only globals, tasks and executors, not the platform.
 gpui = { version = "=0.3.0", default-features = false }
+# The widget kit (D-01), only in owncord-ui. `assets` bundles the icons the
+# components draw; `x11` adds the X11 backend next to Wayland.
+gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11"] }
 
 # Shared pure parsers of the current client (pins, voice URL, ...), pinned to
 # the same OwnCord commit as crates/owncord-proto/schema/OWNCORD_COMMIT (D-23).
@@ -94,6 +101,9 @@ directories = "6.0.0"
 keyring-core = "=1.1.0"
 # O_NOFOLLOW for owner-only permissions on Unix (owncord-platform only).
 libc = "0.2.191"
+# Message times: RFC 3339 parsing and the local time zone (view models).
+# The 1.x line gpui-component already brings in.
+jiff = "1.1.1"
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", default-features = false, features = ["std", "fmt", "ansi", "env-filter", "registry", "tracing-log"] }
 tracing-appender = "0.2.6"

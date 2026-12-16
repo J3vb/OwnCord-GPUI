@@ -16,12 +16,23 @@ owncord-voice.workspace = true
 owncord-bridge.workspace = true
 owncord-viewmodel.workspace = true
 owncord-ui.workspace = true
+feat-connect.workspace = true
+feat-chat.workspace = true
+gpui.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["sync"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 tracing-appender.workspace = true
 
 [dev-dependencies]
+owncord-client = { workspace = true, features = ["test-support"] }
+gpui = { workspace = true, features = ["test-support"] }
+owncord-ui = { workspace = true, features = ["test-support"] }
+owncord-viewmodel = { workspace = true, features = ["fixtures"] }
+owncord-testserver.workspace = true
 log.workspace = true
+tokio = { workspace = true, features = ["rt", "sync"] }
 tracing-log.workspace = true
 
 [lints]

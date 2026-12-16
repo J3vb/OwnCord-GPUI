@@ -1,16 +1,42 @@
 //! `owncord-viewmodel` (L4).
 //!
 //! Owns: GPUI entities per domain slice, applying `Delta`s; presentation-
-//! derived data per window (day dividers, author grouping, block filtering);
-//! `Navigator` and `VisiblePanes`.
+//! derived data per window (author grouping, local times); `Navigator` and
+//! `VisiblePanes`.
 //!
 //! Never: No widgets, no layout.
 //!
 //! Layer rules: `docs/architecture.md` section 2.3 and 2.4.
+//!
+//! Each view model is a plain struct with its own tests; [`ViewModels`]
+//! holds them as GPUI entities and routes delta groups to them, notifying
+//! only the ones that changed.
 
-// Layer edges from docs/architecture.md section 2.4, declared ahead of use
-// so the layering compiles from day one; step 1 replaces these with real
-// imports. `cargo xtask check-deps` keeps the edges inside the table.
-use owncord_bridge as _;
-use owncord_client as _;
+pub mod channel_tree;
+#[cfg(feature = "fixtures")]
+pub mod fixtures;
+pub mod member_list;
+pub mod message_window;
+pub mod navigator;
+pub mod router;
+pub mod server_list;
+pub mod source;
+pub mod time;
+
+pub use channel_tree::{ChannelGroup, ChannelTree, GroupKey, VoiceParticipant, group_channels};
+pub use member_list::{Member, MemberList};
+pub use message_window::{GROUP_THRESHOLD_MS, ListChange, MessageWindow, WindowRow};
+pub use navigator::{Navigator, Route, RouteKind, SidePanel};
+pub use owncord_client::types::VisiblePanes;
+pub use router::{Applied, OnSessionEnded, ViewModels, start_pump};
+pub use server_list::{ConnectionBadge, ServerEntry, ServerList};
+pub use source::AccumulatorSource;
+pub use time::{TimeLabel, time_label, today, until_next_day, until_tomorrow};
+
+/// Local date and time of a row, as the view models compute it.
+pub use jiff::civil::{Date, DateTime};
+/// Re-exported so the app reads time zones without naming `jiff`.
+pub use jiff::tz::TimeZone;
+
+// `owncord-text` arrives with the rich-text lane (phase 1 lane E).
 use owncord_text as _;

@@ -243,6 +243,7 @@ Neutral, factual wording only: this repository is public.
 - Symptom: after a laptop resumes, timers and liveness deadlines act as if no time passed.
 - Cause: `Instant` uses `CLOCK_MONOTONIC`, which does not advance while the system is suspended.
 - Fix: detect wake by comparing monotonic and wall-clock progress between heartbeat ticks; use `MissedTickBehavior::Delay`.
+- Also: a GPUI timer waits on monotonic time too, so the server shell's midnight refresh of "Today"/"Yesterday" can be late after a resume; the shell also recomputes the day when its window becomes active (`ServerShell::refresh_today`).
 - Date: 2026-12-16; Status: resolved by design.
 
 ### G-036 Dropping a tokio Runtime waits for blocking tasks
@@ -655,7 +656,58 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-16; Status: resolved (2026-12-16).
 - Refs: tokio 1.54 `JoinSet` drop, `crates/owncord-testserver/tests/session.rs`.
 
+## Shell and app (step 1)
+
+### G-125 A detached task that never wakes is dropped with what it holds
+- Symptom: in the running app the session pump never delivered a delta, although the same pump worked in tests; sign-in hung on "Signing in".
+- Cause: the pump's `Task` was kept alive by moving it into a detached task that awaited `std::future::pending()`. A future that is pending with no waker registered is dropped by the executor once nothing references its runnable, and dropping it dropped (cancelled) the pump task.
+- Fix: app-lifetime tasks and subscriptions live in a `Global` (`AppTasks` in `app/owncord-app/src/app.rs`), so they are dropped only with the app. The unit test `the_pump_kept_for_the_app_lifetime_delivers_deltas` in `app.rs` pushes a group after the pump was started and stored there, and checks that the view models applied it.
+- Date: 2026-12-16; Status: resolved (2026-12-16).
+- Refs: gpui 0.3.0 `Task::detach`, async-task `Runnable`.
+
+### G-126 Editing the kit theme with `global_mut` leaves its derived tokens stale
+- Symptom: after mapping the Gunmetal colours onto gpui-kit's theme, kit buttons still drew with the kit's default palette (the primary button was dark).
+- Cause: gpui-kit 1.0.0 derives `tokens` from the theme colours when the theme is updated through its own entry point; writing fields through `cx.global_mut::<Theme>()` skips that step.
+- Fix: `owncord-ui`'s `apply_theme` calls `gpui_kit::component::Theme::update(cx, |k| ...)`.
+- Date: 2026-12-16; Status: resolved (2026-12-16).
+- Refs: `app/owncord-ui/src/kit.rs`.
+
+### G-127 jiff 1.x renamed the zoned type and its conversions
+- Symptom: `Timestamp::to_zoned` and `jiff::Zoned` from 0.2 examples do not compile against jiff 1.1.1.
+- Cause: jiff 1.0 renamed `Zoned` to `ZonedDateTime` (`Timestamp::to_zoned_datetime`, `Timestamp::in_tz`).
+- Fix: the view models need only a civil date and time, so they call `TimeZone::to_datetime(timestamp)` and avoid the zoned type.
+- Date: 2026-12-16; Status: resolved (2026-12-16).
+- Refs: `app/owncord-viewmodel/src/time.rs`, jiff 1.0 changelog.
+
+### G-128 Linker "Bus error" when the shared target directory fills the disk
+- Symptom: `cargo test` or `cargo build` fails while linking a test binary with signal 7 (SIGBUS) and no other message.
+- Cause: the linker maps its output file; when the disk runs full during the write, the mapping faults. Debug GPUI test binaries are several hundred MB each, and a target directory shared by several workers grows fast.
+- Fix: free space (stale `debug/build/<crate>-<hash>` and `debug/deps` outputs of the crate being rebuilt), build with `CARGO_INCREMENTAL=0`, and check `df` before a full `cargo test --workspace`.
+- Date: 2026-12-16; Status: workaround.
+- Refs: none.
+
+### G-129 cargo-deny reports paste unmaintained through gpui-kit
+- Symptom: `cargo deny check` fails on RUSTSEC-2024-0436 (`paste` no longer maintained) once an app crate depends on `owncord-ui`.
+- Cause: `gpui-component` 1.0.0, part of the pinned `gpui-kit =1.0.0`, uses the `paste` proc-macro. It runs at build time only.
+- Fix: the advisory is ignored in `deny.toml` with this reason; remove the entry when a gpui-kit release drops `paste`.
+- Date: 2026-12-16; Status: workaround.
+- Refs: `deny.toml`, RUSTSEC-2024-0436.
+
+### G-131 gpui gives `on_app_quit` handlers 200 ms
+- Symptom: a sign-out still removing keychain entries when the app quit left the token in the keychain; the client's 3 s shutdown never ran to its end.
+- Cause: gpui 0.3.0 `App::shutdown` waits for the futures returned by `on_app_quit` handlers for `SHUTDOWN_TIMEOUT` (200 ms) and then drops them, which aborts a tokio task awaited there. The handler cannot delay or cancel the quit.
+- Fix: the app never starts a quit with `App::quit`. `owncord-bridge`'s `Quit::request` closes the windows, arms the watchdog, runs the shutdown steps on the runtime, shuts the runtime down and only then calls `App::quit`. The `on_app_quit` handler is a fallback for a quit the platform started: it runs (or joins) the same steps synchronously, since the handler's own body is not bounded, only its future. In GPUI tests, real runtime threads waking test tasks trip the test scheduler's determinism check unless the test calls `cx.executor().allow_parking()`.
+- Date: 2026-12-16; Status: workaround.
+- Refs: gpui 0.3.0 `src/app.rs` (`SHUTDOWN_TIMEOUT`, `App::shutdown`), `app/owncord-bridge/src/quit.rs`, `app/owncord-app/tests/quit.rs`.
+
 ## Real-server scenarios
+
+### G-130 CI cannot build the app crates without the GPUI Linux packages
+- Symptom: `Clippy and tests (ubuntu-24.04)` fails with `failed to run custom build command for yeslogic-fontconfig-sys`, panicking in its build script.
+- Cause: the CI job installed no system packages because no workspace crate linked GPUI until the app crates arrived; GPUI's font code needs the fontconfig development files through pkg-config.
+- Fix: the job installs the same GPUI packages as the link probe (`libfontconfig-dev`, `libfreetype-dev`, xkbcommon, wayland, vulkan and xcb headers) on Linux.
+- Date: 2026-12-16; Status: resolved (2026-12-16).
+- Refs: `.github/workflows/ci.yml`, `.github/workflows/link-probe.yml`.
 
 ### G-140 A voice join on the real server needs a reachable LiveKit
 - Symptom: in the real-server scenarios `voice_join` was never answered with a `voice_token`; the server log reported that the LiveKit health check failed.

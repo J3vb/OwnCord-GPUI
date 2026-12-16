@@ -1,0 +1,171 @@
+//! Spike measurements B1, B2 and B7 (docs/spike-plan.md) on the real app
+//! wiring, against an in-process fake server (no network, no sign-in
+//! form): process start to the first drawn channel list (B1), frames drawn
+//! while idle (B7), and a hold period for reading the resident memory from
+//! outside (B2).
+//!
+//! Environment:
+//! - `MEASURE_SIZE=WxH`: window size (default 1280x800).
+//! - `MEASURE_MODE=fake|fixture|connect`: a fake-server session (default),
+//!   the sample session without a client session (screenshots), or the
+//!   sign-in screen.
+//! - `MEASURE_IDLE_SECS`: idle window for B7 after the caret stops (10).
+//! - `MEASURE_HOLD_SECS`: stay open this long, then quit (0: stay open).
+//!
+//! Prints `B1 ms=..`, `B1c ms=..` (first frame), `B7 frames=.. secs=..` and `READY pid=..` lines.
+
+#![allow(clippy::print_stdout, reason = "a measurement tool reports on stdout")]
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use gpui::{App, AsyncApp, px, size};
+use owncord_app::metrics;
+use owncord_app::{RunConfig, Started};
+use owncord_bridge::spawn_tokio;
+use owncord_client::ConnectParams;
+use owncord_client::types::SecretString;
+use owncord_testserver::{FakeServer, MemConnector};
+use owncord_viewmodel::fixtures;
+
+const TOKEN: &str = "measure-token";
+
+fn env_u64(name: &str, default: u64) -> u64 {
+    std::env::var(name)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(default)
+}
+
+fn window_size() -> gpui::Size<gpui::Pixels> {
+    let raw = std::env::var("MEASURE_SIZE").unwrap_or_default();
+    let mut parts = raw.split('x').map(|p| p.parse::<f32>().ok());
+    match (parts.next().flatten(), parts.next().flatten()) {
+        (Some(w), Some(h)) => size(px(w), px(h)),
+        _ => size(px(1280.), px(800.)),
+    }
+}
+
+fn fake_session(started: Started, cx: &mut App) {
+    let server = FakeServer::new();
+    server.add_account(TOKEN, 1, "owl");
+    for i in 0..40 {
+        let author = i % 3 + 1;
+        server.post(1, author, &format!("Message {i} of the measurement run."));
+    }
+    let params = ConnectParams::over_connector(
+        "measure".to_owned(),
+        Arc::new(MemConnector::new(server.clone())),
+        server.history(),
+        SecretString::from(TOKEN),
+    );
+    let client = started.client.clone();
+    let connect = spawn_tokio(cx, async move { client.connect(params).await });
+    let models = started.models;
+    let deltas = started.client.deltas();
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        let session = match connect.await {
+            Ok(Ok(session)) => session,
+            other => {
+                println!("ERROR connect failed: {other:?}");
+                return;
+            }
+        };
+        println!("CONNECTED ms={}", metrics::since_start().as_millis());
+        cx.update(|cx| {
+            let m = models.read(cx);
+            let (servers, navigator) = (m.servers.clone(), m.navigator.clone());
+            servers.update(cx, |s, cx| {
+                s.signed_in("fake.local:443", "fake.local:443", session);
+                s.set_user_name(session, "owl");
+                cx.notify();
+            });
+            navigator.update(cx, |n, cx| {
+                n.open_server(session);
+                cx.notify();
+            });
+        });
+        if std::env::var("MEASURE_DEBUG").is_ok() {
+            for _ in 0..5 {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                cx.update(|cx| {
+                    let m = models.read(cx);
+                    println!(
+                        "DEBUG pending={} groups={} route={:?} frames={} badge={:?}",
+                        deltas.group_count(),
+                        m.tree.read(cx).groups().len(),
+                        m.navigator.read(cx).main(),
+                        metrics::frames(),
+                        m.servers.read(cx).active().map(|e| e.badge)
+                    );
+                });
+            }
+        }
+        // Keep the fake server alive for the run.
+        std::future::pending::<()>().await;
+        drop(server);
+    })
+    .detach();
+}
+
+fn report(cx: &mut App) {
+    let idle = Duration::from_secs(env_u64("MEASURE_IDLE_SECS", 10));
+    let hold = env_u64("MEASURE_HOLD_SECS", 0);
+    let executor = cx.background_executor().clone();
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        // Wait for the channel list (B1), at most 60 s.
+        for _ in 0..600 {
+            if metrics::first_channel_list().is_some() {
+                break;
+            }
+            executor.timer(Duration::from_millis(100)).await;
+        }
+        match metrics::first_channel_list() {
+            Some(d) => println!("B1 ms={}", d.as_millis()),
+            None => println!("B1 none"),
+        }
+        if let Some(d) = metrics::first_frame() {
+            println!("B1c ms={}", d.as_millis());
+        }
+        // The caret blinks for 30 s after the last input, then stops.
+        executor.timer(Duration::from_secs(32)).await;
+        let before = metrics::frames();
+        executor.timer(idle).await;
+        println!(
+            "B7 frames={} secs={}",
+            metrics::frames() - before,
+            idle.as_secs()
+        );
+        println!("READY pid={}", std::process::id());
+        if hold > 0 {
+            executor.timer(Duration::from_secs(hold)).await;
+            println!("B7-hold frames_total={}", metrics::frames());
+            cx.update(|cx| cx.quit());
+        }
+    })
+    .detach();
+}
+
+fn main() {
+    metrics::mark_start();
+    let _log = owncord_app::logging::init(&owncord_app::logging::LogSettings::from_env());
+    let mode = std::env::var("MEASURE_MODE").unwrap_or_else(|_| "fake".to_owned());
+    let config = RunConfig {
+        window_size: window_size(),
+        on_started: Some(Box::new(move |started, cx| {
+            match mode.as_str() {
+                "fixture" => {
+                    if let Some(session) = owncord_client::types::SessionId::new(1) {
+                        fixtures::load(&started.models, session, 40, cx);
+                    }
+                }
+                "connect" => {}
+                _ => fake_session(started, cx),
+            }
+            report(cx);
+        })),
+    };
+    if let Err(e) = owncord_app::run(config) {
+        println!("ERROR {e}");
+    }
+}

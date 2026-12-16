@@ -7,6 +7,8 @@
 //! - [`TcpRelay`]: a loopback relay a test puts between the client and a
 //!   real server to cut connections; it dials only the upstream address
 //!   the test gave it.
+//! - [`pending_cert`]: a certificate prompt as the pin check raises it, for
+//!   tests of the screens that answer one.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -26,8 +28,10 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::protocol::frame::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
+use crate::addr::ServerKey;
 use crate::error::TransportError;
 use crate::provider::crypto_provider;
+use crate::tls::PendingCert;
 
 /// A TLS listener on `127.0.0.1` with a caller-supplied certificate.
 pub struct TlsWsListener {
@@ -322,4 +326,14 @@ async fn relay_pump(
             return;
         }
     }
+}
+
+/// A certificate prompt for `server_key` (`host:port`) presenting
+/// `fingerprint`, replacing the pin `previous` when one is given.
+pub fn pending_cert(server_key: &str, fingerprint: &str, previous: Option<&str>) -> PendingCert {
+    PendingCert::for_test_support(
+        ServerKey::for_test_support(server_key),
+        fingerprint,
+        previous,
+    )
 }

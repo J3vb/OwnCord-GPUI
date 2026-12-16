@@ -1,0 +1,65 @@
+//! Sign-in results for tests above `owncord-client`: a password step that
+//! signs in or asks for a code, from an endpoint that accepts anything.
+
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+
+use crate::{SignInApi, SignInError, SignInStep, sign_in};
+use owncord_proto::payloads::{LoginOutcome, LoginRequest, VerifyTotpRequest};
+use owncord_transport::TransportError;
+use secrecy::SecretString;
+
+type Reply<'a> = Pin<Box<dyn Future<Output = Result<LoginOutcome, TransportError>> + Send + 'a>>;
+
+/// A sign-in endpoint that accepts every password and every code; with
+/// `totp` the password step asks for a code first.
+#[derive(Debug, Clone, Copy)]
+pub struct FakeSignIn {
+    totp: bool,
+}
+
+/// The token every completed fake sign-in returns.
+pub const FAKE_TOKEN: &str = "device-a";
+
+impl FakeSignIn {
+    /// The password step's result: [`SignInStep::NeedsTotp`] (any code
+    /// passes) with `totp`, otherwise [`SignInStep::SignedIn`].
+    ///
+    /// # Errors
+    ///
+    /// Never; the type is the flow's.
+    pub async fn password_step(totp: bool) -> Result<SignInStep, SignInError> {
+        sign_in(
+            Arc::new(Self { totp }),
+            "me".to_owned(),
+            SecretString::from("password"),
+        )
+        .await
+    }
+
+    fn signed_in() -> LoginOutcome {
+        LoginOutcome::SignedIn {
+            token: SecretString::from(FAKE_TOKEN),
+            user: None,
+            recovery_codes_remaining: None,
+        }
+    }
+}
+
+impl SignInApi for FakeSignIn {
+    fn login(&self, _request: LoginRequest) -> Reply<'_> {
+        let outcome = if self.totp {
+            LoginOutcome::NeedsTotp {
+                partial_token: SecretString::from("partial"),
+            }
+        } else {
+            Self::signed_in()
+        };
+        Box::pin(async move { Ok(outcome) })
+    }
+
+    fn verify_totp(&self, _partial: SecretString, _request: VerifyTotpRequest) -> Reply<'_> {
+        Box::pin(async { Ok(Self::signed_in()) })
+    }
+}

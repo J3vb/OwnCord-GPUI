@@ -1,7 +1,7 @@
 //! `owncord-testserver` (dev).
 //!
 //! Owns: The real-server Docker harness and the scripted fake server used by
-//! session and integration tests.
+//! session and integration tests, and certificate prompts.
 //!
 //! Never: Never a normal dependency of a production crate (dev-dependencies
 //! only).
@@ -28,6 +28,7 @@ use tokio::task::JoinHandle;
 
 pub use clock::ManualClock;
 pub use mem::{MemConnector, MemFrame, MemServerEnd};
+pub use owncord_transport::test_support::pending_cert;
 pub use server::{FakeServer, HISTORY_PAGE, MOVED, Script, ServerConn, VirtualDevice};
 
 /// Errors building the TLS fake.

@@ -1,0 +1,385 @@
+//! `ChannelTree`: the sidebar's channels grouped by category, with voice
+//! participants under their voice channel (section 4.7, D-27).
+//!
+//! Grouping ported from J3vb/OwnCord `Client/src/stores/channelGroups.ts`
+//! (`categoryGroups`, `keyOfChannel`; AGPL-3.0): uncategorised text first
+//! (no header), then the synthetic Voice group for voice channels without a
+//! category, then categories by (category position, id), then name-only
+//! categories in order of their first channel. Inside a group channels are
+//! sorted by (position, id), text-like before voice.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use owncord_client::types::{
+    CategoryId, ChannelId, ChannelKind, ChannelRow, Delta, DeltaKind, SessionId, UserId,
+};
+
+/// What a group is keyed by (stable across renames).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum GroupKey {
+    /// Text channels with no category: drawn first, without a header.
+    Uncategorized,
+    /// Voice channels with no category: the synthetic "Voice" group.
+    VoiceFallback,
+    /// A real category.
+    Category(CategoryId),
+    /// A name-only category (servers that send no category ids).
+    Named(Arc<str>),
+}
+
+/// One group of the tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelGroup {
+    /// The key.
+    pub key: GroupKey,
+    /// The category name as the server sent it; `None` for the two
+    /// synthetic groups (the UI labels the voice group itself).
+    pub name: Option<Arc<str>>,
+    /// The channels, in sidebar order.
+    pub channels: Vec<Arc<ChannelRow>>,
+}
+
+/// A user in a voice channel, as the tree lists them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VoiceParticipant {
+    /// The user.
+    pub user: UserId,
+    /// Display name.
+    pub name: Arc<str>,
+    /// Speaking now (the speaking ring).
+    pub speaking: bool,
+}
+
+/// The channel tree of one session.
+#[derive(Debug, Default)]
+pub struct ChannelTree {
+    session: Option<SessionId>,
+    channels: Arc<[Arc<ChannelRow>]>,
+    groups: Vec<ChannelGroup>,
+    voice: HashMap<ChannelId, Arc<[VoiceParticipant]>>,
+}
+
+fn is_text_like(kind: ChannelKind) -> bool {
+    matches!(kind, ChannelKind::Text | ChannelKind::Announcement)
+}
+
+fn shown(kind: ChannelKind) -> bool {
+    !matches!(kind, ChannelKind::Unknown)
+}
+
+fn key_of(c: &ChannelRow) -> GroupKey {
+    if let Some(id) = c.category_id {
+        return GroupKey::Category(id);
+    }
+    if let Some(name) = &c.category {
+        return GroupKey::Named(Arc::clone(name));
+    }
+    if c.kind == ChannelKind::Voice {
+        GroupKey::VoiceFallback
+    } else {
+        GroupKey::Uncategorized
+    }
+}
+
+/// Groups `channels` in sidebar order (see the module docs).
+pub fn group_channels(channels: &[Arc<ChannelRow>]) -> Vec<ChannelGroup> {
+    let mut sorted: Vec<&Arc<ChannelRow>> = channels.iter().filter(|c| shown(c.kind)).collect();
+    sorted.sort_by_key(|c| (c.position, c.id));
+    // (group, rank, category position, first-seen order)
+    let mut drafts: Vec<(ChannelGroup, u8, i64, usize)> = Vec::new();
+    let mut index: HashMap<GroupKey, usize> = HashMap::new();
+    for c in sorted {
+        let key = key_of(c);
+        let slot = match index.get(&key) {
+            Some(&i) => i,
+            None => {
+                let (rank, pos, name) = match &key {
+                    GroupKey::Uncategorized => (0, 0, None),
+                    GroupKey::VoiceFallback => (1, 0, None),
+                    GroupKey::Category(_) => (
+                        2,
+                        c.category_position,
+                        Some(c.category.clone().unwrap_or_else(|| Arc::from(""))),
+                    ),
+                    GroupKey::Named(n) => (3, 0, Some(Arc::clone(n))),
+                };
+                let order = drafts.len();
+                drafts.push((
+                    ChannelGroup {
+                        key: key.clone(),
+                        name,
+                        channels: Vec::new(),
+                    },
+                    rank,
+                    pos,
+                    order,
+                ));
+                index.insert(key, order);
+                order
+            }
+        };
+        if let Some(d) = drafts.get_mut(slot) {
+            d.0.channels.push(Arc::clone(c));
+        }
+    }
+    drafts.sort_by(|a, b| {
+        let cat = |g: &ChannelGroup| match g.key {
+            GroupKey::Category(id) => id.get(),
+            _ => 0,
+        };
+        a.1.cmp(&b.1)
+            .then_with(|| {
+                if a.1 == 2 {
+                    a.2.cmp(&b.2).then_with(|| cat(&a.0).cmp(&cat(&b.0)))
+                } else {
+                    std::cmp::Ordering::Equal
+                }
+            })
+            .then_with(|| a.3.cmp(&b.3))
+    });
+    drafts
+        .into_iter()
+        .map(|(mut g, ..)| {
+            // Stable partition: text-like before voice, each in position order.
+            g.channels.sort_by_key(|c| c.kind == ChannelKind::Voice);
+            g
+        })
+        .collect()
+}
+
+impl ChannelTree {
+    /// An empty tree.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The session the tree shows.
+    pub fn session(&self) -> Option<SessionId> {
+        self.session
+    }
+
+    /// The groups, in sidebar order.
+    pub fn groups(&self) -> &[ChannelGroup] {
+        &self.groups
+    }
+
+    /// A channel by id.
+    pub fn channel(&self, id: ChannelId) -> Option<&Arc<ChannelRow>> {
+        self.channels.iter().find(|c| c.id == id)
+    }
+
+    /// Text-like channels in sidebar order (keyboard navigation and the
+    /// channel opened after sign-in).
+    pub fn text_channels(&self) -> Vec<ChannelId> {
+        self.groups
+            .iter()
+            .flat_map(|g| g.channels.iter())
+            .filter(|c| is_text_like(c.kind))
+            .map(|c| c.id)
+            .collect()
+    }
+
+    /// The first text-like channel in sidebar order.
+    pub fn first_text_channel(&self) -> Option<ChannelId> {
+        self.text_channels().first().copied()
+    }
+
+    /// The text channel `step` places after (or before, when negative)
+    /// `from` in sidebar order, wrapping around.
+    pub fn step_text_channel(&self, from: Option<ChannelId>, step: isize) -> Option<ChannelId> {
+        let list = self.text_channels();
+        let len = isize::try_from(list.len()).ok().filter(|l| *l > 0)?;
+        let here = from
+            .and_then(|f| list.iter().position(|c| *c == f))
+            .and_then(|p| isize::try_from(p).ok());
+        let next = match here {
+            Some(p) => (p + step).rem_euclid(len),
+            None if step < 0 => len - 1,
+            None => 0,
+        };
+        usize::try_from(next)
+            .ok()
+            .and_then(|i| list.get(i))
+            .copied()
+    }
+
+    /// Voice participants of `channel` (empty when nobody is in it).
+    pub fn voice_participants(&self, channel: ChannelId) -> &[VoiceParticipant] {
+        self.voice.get(&channel).map_or(&[], |v| v)
+    }
+
+    /// Sets the participants of a voice channel. Returns whether anything
+    /// changed. The voice lane feeds this from roster deltas.
+    pub fn set_voice_participants(
+        &mut self,
+        channel: ChannelId,
+        people: Vec<VoiceParticipant>,
+    ) -> bool {
+        let same = self.voice_participants(channel) == people.as_slice();
+        if same {
+            return false;
+        }
+        if people.is_empty() {
+            self.voice.remove(&channel);
+        } else {
+            self.voice.insert(channel, Arc::from(people));
+        }
+        true
+    }
+
+    /// Applies one delta of `session`. Returns whether the tree changed.
+    /// A delta of another session replaces the tree only when it carries
+    /// the whole tree (a new session's first `ready`).
+    pub fn apply(&mut self, delta: &Delta) -> bool {
+        match &delta.kind {
+            DeltaKind::ChannelTreeChanged { channels } => {
+                if self.session != Some(delta.session_id) {
+                    self.voice.clear();
+                }
+                self.session = Some(delta.session_id);
+                if Arc::ptr_eq(&self.channels, channels) {
+                    return false;
+                }
+                self.channels = Arc::clone(channels);
+                self.groups = group_channels(channels);
+                true
+            }
+            DeltaKind::ChannelRemoved { channel } if self.session == Some(delta.session_id) => {
+                if self.channel(*channel).is_none() {
+                    return false;
+                }
+                let kept: Vec<_> = self
+                    .channels
+                    .iter()
+                    .filter(|c| c.id != *channel)
+                    .cloned()
+                    .collect();
+                self.channels = Arc::from(kept);
+                self.groups = group_channels(&self.channels);
+                self.voice.remove(channel);
+                true
+            }
+            DeltaKind::SessionEnded if self.session == Some(delta.session_id) => {
+                *self = Self::default();
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use owncord_client::types::Rev;
+
+    pub(crate) fn row(
+        id: i64,
+        name: &str,
+        kind: ChannelKind,
+        cat: Option<(i64, &str, i64)>,
+        pos: i64,
+    ) -> Arc<ChannelRow> {
+        Arc::new(ChannelRow {
+            id: ChannelId::new(id).unwrap(),
+            name: Arc::from(name),
+            kind,
+            category_id: cat.map(|c| CategoryId::new(c.0).unwrap()),
+            category: cat.map(|c| Arc::from(c.1)),
+            category_position: cat.map_or(0, |c| c.2),
+            position: pos,
+            topic: None,
+            can_send: None,
+            nsfw: false,
+            private: false,
+        })
+    }
+
+    fn names(groups: &[ChannelGroup]) -> Vec<(Option<String>, Vec<String>)> {
+        groups
+            .iter()
+            .map(|g| {
+                (
+                    g.name.as_deref().map(str::to_owned),
+                    g.channels.iter().map(|c| c.name.to_string()).collect(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn groups_follow_the_current_client_order() {
+        use ChannelKind::{Text, Voice};
+        let rows = vec![
+            row(5, "lounge", Voice, None, 0),
+            row(1, "general", Text, None, 2),
+            row(2, "rules", Text, None, 1),
+            row(7, "dev-voice", Voice, Some((9, "Dev", 2)), 0),
+            row(6, "dev", Text, Some((9, "Dev", 2)), 1),
+            row(8, "art", Text, Some((3, "Art", 1)), 0),
+            row(9, "mystery", ChannelKind::Unknown, None, 0),
+        ];
+        let g = group_channels(&rows);
+        assert_eq!(
+            names(&g),
+            vec![
+                (None, vec!["rules".into(), "general".into()]),
+                (None, vec!["lounge".into()]),
+                (Some("Art".into()), vec!["art".into()]),
+                (Some("Dev".into()), vec!["dev".into(), "dev-voice".into()]),
+            ]
+        );
+        assert_eq!(g[1].key, GroupKey::VoiceFallback);
+    }
+
+    #[test]
+    fn deltas_replace_remove_and_end() {
+        let s = SessionId::new(1).unwrap();
+        let mut t = ChannelTree::new();
+        let rows: Arc<[Arc<ChannelRow>]> = Arc::from(vec![
+            row(1, "general", ChannelKind::Text, None, 0),
+            row(2, "random", ChannelKind::Text, None, 1),
+            row(10, "Voice", ChannelKind::Voice, None, 2),
+        ]);
+        let d = |kind| Delta {
+            session_id: s,
+            rev: Rev(1),
+            kind,
+        };
+        assert!(t.apply(&d(DeltaKind::ChannelTreeChanged {
+            channels: Arc::clone(&rows)
+        })));
+        assert!(
+            !t.apply(&d(DeltaKind::ChannelTreeChanged { channels: rows })),
+            "same Arc"
+        );
+        assert_eq!(t.first_text_channel(), ChannelId::new(1));
+        let c2 = ChannelId::new(2).unwrap();
+        assert_eq!(t.step_text_channel(ChannelId::new(1), 1), Some(c2));
+        assert_eq!(t.step_text_channel(Some(c2), 1), ChannelId::new(1), "wraps");
+        assert_eq!(t.step_text_channel(None, -1), Some(c2));
+        let v = ChannelId::new(10).unwrap();
+        assert!(t.set_voice_participants(
+            v,
+            vec![VoiceParticipant {
+                user: UserId::new(3).unwrap(),
+                name: Arc::from("Mira"),
+                speaking: false
+            }],
+        ));
+        assert_eq!(t.voice_participants(v).len(), 1);
+        assert!(t.apply(&d(DeltaKind::ChannelRemoved { channel: v })));
+        assert!(t.voice_participants(v).is_empty());
+        // Another session's removal does not touch this tree.
+        let other = Delta {
+            session_id: SessionId::new(2).unwrap(),
+            rev: Rev(1),
+            kind: DeltaKind::ChannelRemoved { channel: c2 },
+        };
+        assert!(!t.apply(&other));
+        assert!(t.apply(&d(DeltaKind::SessionEnded)));
+        assert!(t.groups().is_empty());
+        assert_eq!(t.session(), None);
+    }
+}

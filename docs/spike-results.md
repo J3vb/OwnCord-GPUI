@@ -5,6 +5,48 @@ Newest first.
 
 ---
 
+## B1, B2, B7: first numbers (step 1)
+
+### Linux, headless (2026-12-16)
+
+**Environment.** Agent cloud container: Ubuntu 24.04.5, kernel 6.18, 4 vCPU,
+no GPU. Rendering through Mesa lavapipe (LLVM 20.1.2, software Vulkan; G-080).
+Xvfb 1920x1080x24 with **no window manager and no compositor** (so gpui draws
+server-side decorations and no window buttons). Other builds ran on the same
+machine at the same time.
+
+**Build.** `app/owncord-app/examples/measure.rs` at `f613723`, **debug** build
+(`cargo build --example measure`, `CARGO_INCREMENTAL=0`; the release build did
+not fit the disk). gpui 0.3.0, gpui-kit 1.0.0. Window 1280x800.
+
+**How.** The example runs the real app wiring (`owncord_app::run`, client,
+session pump, view models, option-D shell) against the in-process fake server
+(`owncord-testserver`, `MemConnector`: no TLS, no network, a stored token
+instead of the sign-in form) with one server and 40 messages.
+B1 is process start to the first frame that draws the channel list, B1c to
+the first frame. B7 counts frames drawn while focused and idle, after the
+composer caret has stopped blinking. B2 reads `VmRSS` and `VmHWM` from
+`/proc/<pid>/status` 30 s and 600 s after start.
+
+| Budget | Target / fail | Result | Notes |
+| --- | --- | --- | --- |
+| B1 | <= 500 ms / > 800 ms | 370, 365, 348, 375, 356 ms (median 365) | 5 runs; the sample session without a client session: 347 ms |
+| B1c | <= 150 ms / > 300 ms | 294, 293, 276, 300, 283 ms (median 293) | Not profiled yet |
+| B2 | <= 150 MB / > 220 MB | 236 MB RSS at 30 s and at 600 s (peak 237 MB) | Flat over 10 min; debug build with software Vulkan, not comparable to the target yet |
+| B7 | 0 frames | 0 frames in 60 s | `tests/idle_frames.rs` checks the same in CI: frames only while the caret blinks, none after |
+
+**Reading.** Debug code and software rendering make B1c and B2 pessimistic;
+both need a release build on a reference machine with a GPU before they mean
+anything against the budgets (spike plan). B2 did not grow over the 10
+minutes, and B7 shows no redraw loop. B1 includes the client connect and
+the server's ready over the in-memory connector, but no TLS or network round
+trip.
+
+**Not measured here.** Windows; a release build; a real server over the
+network; Wayland.
+
+---
+
 ## IME probe
 
 ### Linux, headless and automated (2026-12-16)

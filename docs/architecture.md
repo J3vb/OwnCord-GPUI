@@ -193,7 +193,7 @@ tree), `feat-dms` (DM tabs, Direct popup), `feat-settings`. Later:
 | `owncord-desktop` | Safe logic over the platform adapters: game and media activity detection rules, push-to-talk state machine, tray menu model, unread badge model, autostart entry content, window preferences, notification text building and escaping, crash log formatting, external-open URL policy | `unsafe`, OS API crates, network |
 | `owncord-core` | Per-server `ServerSession`: connection state machine (auth, resume, replay, gap detection, liveness, backoff), typed REST API (batching, rate limiting), domain state and reducers producing `Delta`s, subscriptions and staleness, focus and read derivation from `VisiblePanes`, outbox, history windows, permissions, capabilities, server clock | GPUI, LiveKit, audio devices, OS calls |
 | `owncord-voice` | `VoiceEngine` implementation: LiveKit `Room` per join attempt, E2EE key-holder state machine and key provider glue, audio capture (cpal, APM, RNNoise) and playout mixer, camera and screen capture, app-audio share, remote video into latest-frame mailboxes, stats | Server WebSocket, UI |
-| `owncord-client` | `Client` facade: session registry keyed by `SessionId`, profile store, sign-in flows, secrets (via platform), `SettingsStore` (authoritative settings), consent and streamer-mode gates, voice orchestration and call ownership, `ImageStore` (fetch via transport, decode under limits, caches), notification policy, update checker; exposes `ClientHandle` commands and `ClientEvents` | GPUI, LiveKit (it only knows `dyn VoiceEngine`) |
+| `owncord-client` | `Client` facade: session registry keyed by `SessionId`, profile store, sign-in flows, secrets (via platform), `SettingsStore` (authoritative settings), consent and streamer-mode gates, voice orchestration and call ownership, `ImageStore` (fetch via transport, decode under limits, caches), notification policy, update checker; exposes `ClientHandle` commands and `ClientEvents`; `SlowAccount` and `FakeSignIn` behind a `test-support` feature | GPUI, LiveKit (it only knows `dyn VoiceEngine`) |
 | `owncord-bridge` | The tokio `Runtime` as a GPUI `Global` (`Option<Runtime>`), `spawn_tokio` returning GPUI tasks that abort on drop, the event pump and the coalescing mailbox, shutdown sequencing | Domain logic |
 | `owncord-viewmodel` | GPUI `Entity` per domain slice (section 4.7), applying `Delta`s; presentation-derived data per window (day dividers, author grouping, block filtering); `Navigator` and `VisiblePanes` | Widgets, layout |
 | `owncord-ui` | The only importer of `gpui-kit`; component facade, theme tokens and themes, i18n catalogs and `Text`, icons, overlay host, shared composite components (message list, rich text element, composer editor, avatar, member row), keymap and action registry | Talking to `owncord-client` commands (it renders view models and emits actions) |
@@ -401,12 +401,15 @@ remembered password to the keychain only after `connect` returned `Ok` for
 that profile, so a sign-out still in step 4 cannot remove the new entries.
 While a sign-out of the same profile is still running, `connect` waits for
 its barrier (5 s) and then returns `BarrierPending`; the UI shows "Signing
-out".
+out" and tries again, up to six times in a row, then returns to the form.
+A `connect` that fails for any other reason after the password (and code)
+were accepted ends the sign-in: nothing stays pending and the form shows.
 
 ### 3.6 Process shutdown
 
-1. Quit is requested (window close with quit, tray Quit, OS session end). The
-   window hides at once.
+1. Quit is requested (window close with quit, tray Quit, OS session end)
+   through `owncord-bridge`'s `Quit::request`. The windows close at once and
+   the watchdog (step 6) is armed.
 2. A foreground task (not a blocking call) runs `ClientHandle::shutdown()`
    within one 3 s deadline: teardown steps 1-3 and 5 for every live session
    in parallel, and any teardown already running (a sign-out), cut at 2 s;
@@ -418,10 +421,16 @@ out".
    root cancellation token), flushes, fsyncs and closes (1 s).
 4. Root token fires; remaining tasks end.
 5. The bridge takes the runtime out of the `Global` and calls
-   `shutdown_timeout(500 ms)`; then GPUI quits.
+   `shutdown_timeout(500 ms)`; then GPUI quits (`App::quit`). GPUI gives its
+   own `on_app_quit` handlers only 200 ms (G-131), so the sequence runs
+   before `App::quit`, never inside that handler. When the platform quits
+   first, the handler runs steps 2-5 itself (or waits for the sequence
+   already running) and returns only when they finished: no window is left
+   to draw, and the watchdog bounds the wait.
 6. A watchdog thread started at step 1 calls `process::exit` after 5 s, so a
    stuck keychain prompt or device call can never leave an invisible process
-   holding the single-instance lock.
+   holding the single-instance lock. It is disarmed when step 5 ends, so the
+   final drops and the log flush after GPUI returns are never cut.
 7. Windows session end: the one place that may block the UI thread is the
    `WM_QUERYENDSESSION`/`WM_ENDSESSION` handler in `owncord-app`, which runs
    steps 2-3 with the same deadlines (Windows ends the process when the handler
@@ -1686,6 +1695,13 @@ period with no open crash-class defects.
 | D-30 | The `last_seq` sent on resume is the applied watermark; a full resync starts a new seq epoch | Every sequenced frame is applied exactly once |
 | D-31 | Focus, thread slot, read marking and notification suppression are derived in core from `VisiblePanes` only | One owner for server subscriptions in a multi-pane layout |
 | D-32 | Real-server scenarios run the OwnCord server built with `go build` at the pinned commit as a process per test (and a `livekit-server` per voice test, version and digest from the server's Dockerfile), with an own test-only `TcpRelay` in `owncord-transport` instead of Docker and toxiproxy | No daemon or proxy service to run; tests stay independent and parallel; the relay must also hold server bytes so a `voice_token` is in flight on demand, and connection-opening code stays in the transport crate (D-03) |
+| D-33 | Window chrome is gpui-kit's `TitleBar` and `WindowBorder` with client-side decorations; the option-D top bar (server tabs, search, window buttons) is the title bar's content | Library over own chrome code; one top bar instead of a system title bar plus an app bar |
+| D-34 | `DestinationRegistry` (section 10.2) is our own small type in `owncord-ui`: a feature registers a view builder per `RouteKind`, the app shell builds and caches the view for the current route | No maintained crate offers this; it is a map of closures and keeps features from naming each other |
+| D-35 | Until the Fluent catalogs land (D-21, section 10.5), UI text is the typed English key table `owncord_ui::Text` (key plus named arguments) | Same call-site surface as the generated Fluent keys, so the switch changes one module; no literal UI strings in features meanwhile |
+| D-36 | App-lifetime GPUI tasks and subscriptions (session pump, state watchers) are held in an `AppTasks` global, never in a detached waiting task | A detached task that never wakes is dropped with what it holds (G-125) |
+| D-37 | `owncord-voice` has an `UnavailableEngine` that refuses every join and holds its output channel open; it is the engine until the LiveKit engine is wired in the app | The client and app run and are measured without media code; nothing reports a call that cannot happen |
+| D-38 | The sign-in sequence (password, TOTP step, certificate pin, sign-out barrier, retry) lives in `owncord-client::flow` as `SignInFlow`; the keychain token is written only after `connect` returns Ok, and failures map to a closed `FailureKind` the UI words | Headless and testable without GPUI; one place decides when a token is kept |
+| D-39 | `owncord-viewmodel` feature `fixtures` provides a sample session (channels, people, messages, voice participants) for interaction tests, screenshots and the measurement example only | One shared sample instead of per-test copies; never enabled in the shipped binary |
 
 ### 15.2 Maintainer decisions (2026-12-16)
 

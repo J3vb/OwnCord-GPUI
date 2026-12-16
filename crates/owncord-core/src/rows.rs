@@ -19,6 +19,9 @@ pub struct ChannelRow {
     pub kind: ChannelKind,
     /// Category, `None` when uncategorised.
     pub category_id: Option<CategoryId>,
+    /// Category name as the channel carries it (servers without category
+    /// ids send only this); `None` when empty.
+    pub category: Option<Arc<str>>,
     /// Category sort position.
     pub category_position: i64,
     /// Sort position within the category.
@@ -41,6 +44,11 @@ impl ChannelRow {
             name: Arc::from(c.name.as_str()),
             kind: c.kind,
             category_id: c.category_id,
+            category: c
+                .category
+                .as_deref()
+                .filter(|n| !n.is_empty())
+                .map(Arc::from),
             category_position: c.category_position,
             position: c.position,
             topic: c.topic.as_deref().map(Arc::from),

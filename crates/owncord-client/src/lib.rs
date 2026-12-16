@@ -13,8 +13,12 @@
 
 pub mod client;
 pub mod error;
+pub mod flow;
 pub mod settings;
 pub mod signin;
+#[cfg(feature = "test-support")]
+pub mod test_support;
+pub mod types;
 pub mod voice;
 
 pub use client::{
@@ -22,6 +26,9 @@ pub use client::{
     VOICE_SIGNAL_QUEUE,
 };
 pub use error::{ClientError, SignInError};
+pub use flow::{
+    Connected, FlowError, Retry, SignInFlow, Target, connect_then_remember, profile_key,
+};
 pub use settings::{NetworkSettings, SettingsStore};
 pub use signin::{SignInApi, SignInStep, SignOutApi, SignedIn, TotpChallenge, sign_in};
 pub use voice::{OwnershipMap, VoiceCounters, VoiceOrchestrator};
@@ -32,4 +39,3 @@ pub use voice::{OwnershipMap, VoiceCounters, VoiceOrchestrator};
 use owncord_crypto as _;
 use owncord_desktop as _;
 use owncord_text as _;
-use tracing as _;

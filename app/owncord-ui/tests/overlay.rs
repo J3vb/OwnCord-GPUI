@@ -1,0 +1,102 @@
+//! OverlayHost interaction: Escape and a scrim click dismiss a dismissable
+//! overlay and call its handler; a non-dismissable one stays.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "G-071: integration-test helpers are not #[test] fns"
+)]
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use gpui::{
+    AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
+    TestAppContext, Window, div, px, size,
+};
+use owncord_ui::OverlayHost;
+
+struct Shell {
+    host: Entity<OverlayHost>,
+}
+
+impl Render for Shell {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(self.host.clone())
+    }
+}
+
+struct Card;
+
+impl Render for Card {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().w(px(200.)).h(px(100.)).child("card")
+    }
+}
+
+fn open(cx: &mut TestAppContext) -> (Entity<OverlayHost>, gpui::VisualTestContext) {
+    owncord_ui::testing::init(cx);
+    let (shell, _, vcx) =
+        owncord_ui::testing::open_window(cx, size(px(800.), px(600.)), |_, cx| {
+            let host = cx.new(OverlayHost::new);
+            cx.new(|_| Shell { host })
+        });
+    let host = vcx.read_entity(&shell, |s, _| s.host.clone());
+    (host, vcx)
+}
+
+fn push(
+    host: &Entity<OverlayHost>,
+    dismissed: Option<Rc<Cell<u32>>>,
+    vcx: &mut gpui::VisualTestContext,
+) {
+    vcx.update(|window, cx| {
+        let card = cx.new(|_| Card).into();
+        let on_dismiss = dismissed.map(|d| {
+            Box::new(move |_: &mut Window, _: &mut gpui::App| d.set(d.get() + 1))
+                as Box<dyn FnOnce(&mut Window, &mut gpui::App)>
+        });
+        host.update(cx, |h, cx| h.push(card, on_dismiss, window, cx));
+    });
+    vcx.run_until_parked();
+}
+
+#[gpui::test]
+fn escape_dismisses_the_top_overlay(cx: &mut TestAppContext) {
+    let (host, mut vcx) = open(cx);
+    let dismissed = Rc::new(Cell::new(0));
+    push(&host, Some(Rc::clone(&dismissed)), &mut vcx);
+    push(&host, Some(Rc::clone(&dismissed)), &mut vcx);
+    assert_eq!(vcx.read_entity(&host, |h, _| h.depth()), 2);
+
+    vcx.simulate_keystrokes("escape");
+    assert_eq!(vcx.read_entity(&host, |h, _| h.depth()), 1);
+    assert_eq!(dismissed.get(), 1);
+}
+
+#[gpui::test]
+fn a_scrim_click_dismisses_and_the_card_does_not(cx: &mut TestAppContext) {
+    let (host, mut vcx) = open(cx);
+    let dismissed = Rc::new(Cell::new(0));
+    push(&host, Some(Rc::clone(&dismissed)), &mut vcx);
+
+    // The card sits in the centre; a click on it is not a dismissal.
+    vcx.simulate_click(gpui::point(px(400.), px(300.)), gpui::Modifiers::none());
+    assert_eq!(vcx.read_entity(&host, |h, _| h.depth()), 1);
+
+    vcx.simulate_click(gpui::point(px(10.), px(10.)), gpui::Modifiers::none());
+    assert_eq!(vcx.read_entity(&host, |h, _| h.depth()), 0);
+    assert_eq!(dismissed.get(), 1);
+}
+
+#[gpui::test]
+fn an_overlay_without_a_dismiss_handler_stays(cx: &mut TestAppContext) {
+    let (host, mut vcx) = open(cx);
+    push(&host, None, &mut vcx);
+    vcx.simulate_keystrokes("escape");
+    vcx.simulate_click(gpui::point(px(10.), px(10.)), gpui::Modifiers::none());
+    assert_eq!(vcx.read_entity(&host, |h, _| h.depth()), 1);
+    vcx.update(|_, cx| host.update(cx, |h, cx| h.close_top(cx)));
+    assert_eq!(vcx.read_entity(&host, |h, _| h.depth()), 0);
+}

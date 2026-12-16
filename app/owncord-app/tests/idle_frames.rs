@@ -1,0 +1,75 @@
+//! B7 in the test harness: once the caret stops blinking, an idle window
+//! draws no frame; any change draws again.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "G-071: integration-test helpers are not #[test] fns"
+)]
+
+use std::rc::Rc;
+use std::time::Duration;
+
+use feat_chat::ChatActions;
+use gpui::{App, AppContext as _, TestAppContext, VisualTestContext, px, size};
+use owncord_app::metrics;
+use owncord_app::shell::AppShell;
+use owncord_client::types::{ChannelId, SessionId};
+use owncord_ui::DestinationRegistry;
+use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
+
+struct NoChat;
+impl ChatActions for NoChat {
+    fn send_message(&self, _: SessionId, _: ChannelId, _: String, _: &mut App) {}
+}
+
+/// Advances the clock in 16 ms steps (a 60 Hz display) and returns the
+/// frames drawn meanwhile.
+fn frames_over(vcx: &mut VisualTestContext, total: Duration) -> u64 {
+    let before = metrics::frames();
+    let step = Duration::from_millis(16);
+    let mut t = Duration::ZERO;
+    while t < total {
+        vcx.executor().advance_clock(step);
+        vcx.run_until_parked();
+        t += step;
+    }
+    metrics::frames() - before
+}
+
+#[gpui::test]
+fn an_idle_window_draws_no_frames(cx: &mut TestAppContext) {
+    owncord_ui::testing::init(cx);
+    let session = SessionId::new(1).unwrap();
+    let models = cx.update(|cx| {
+        let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+        fixtures::load(&m, session, 40, cx);
+        m
+    });
+    let mut registry = DestinationRegistry::new();
+    cx.update(|cx| feat_chat::register(&mut registry, models.clone(), Rc::new(NoChat), cx));
+    let registry = Rc::new(registry);
+    let m = models.clone();
+    let (_, _, mut vcx) =
+        owncord_ui::testing::open_window(cx, size(px(1280.), px(720.)), move |w, cx| {
+            cx.new(|cx| AppShell::new(m, registry, w, cx))
+        });
+    vcx.run_until_parked();
+    assert!(metrics::frames() > 0, "the window drew");
+
+    // The composer has focus: its caret blinks, then stops after 30 s.
+    let blinking = frames_over(&mut vcx, Duration::from_secs(2));
+    let _ = frames_over(&mut vcx, Duration::from_secs(30));
+    let idle = frames_over(&mut vcx, Duration::from_secs(10));
+    eprintln!("frames: {blinking} in 2 s while the caret blinks, {idle} in 10 s idle");
+    assert_eq!(idle, 0, "no frames while idle");
+
+    assert!(blinking > 0, "the harness draws dirty windows");
+
+    // A change draws again.
+    let before = metrics::frames();
+    vcx.simulate_input("x");
+    vcx.run_until_parked();
+    assert!(metrics::frames() > before);
+}

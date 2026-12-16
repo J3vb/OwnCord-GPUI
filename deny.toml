@@ -42,6 +42,9 @@ ignore = [
     # gpui =0.3.0 (pinned, D-01) parses fonts with ttf-parser, which its
     # author marked unmaintained; no gpui release has moved off it yet.
     { id = "RUSTSEC-2026-0192", reason = "ttf-parser: unmaintained, arrives with the pinned gpui =0.3.0 (G-121)" },
+    # gpui-kit =1.0.0 (pinned, D-01) uses the `paste` proc-macro at build time;
+    # its author archived it. Nothing of it runs in the binary.
+    { id = "RUSTSEC-2024-0436", reason = "paste: unmaintained build-time macro, arrives with the pinned gpui-kit =1.0.0 (G-129)" },
 ]
 
 [licenses]

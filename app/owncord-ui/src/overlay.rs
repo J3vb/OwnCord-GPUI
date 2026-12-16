@@ -1,0 +1,145 @@
+//! `OverlayHost` (section 10.1): one stack for every modal, popover and
+//! prompt of a window, drawn above the shell. The top overlay takes focus;
+//! Escape or a click on the scrim dismisses it when it allows that.
+
+use gpui::{
+    AnyView, App, Context, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding,
+    MouseButton, ParentElement as _, Render, Styled as _, Window, actions, div,
+};
+
+use crate::theme::Theme;
+
+actions!(
+    overlay,
+    [
+        /// Dismisses the top overlay.
+        DismissOverlay
+    ]
+);
+
+/// The key context of the overlay layer.
+pub const OVERLAY_CONTEXT: &str = "Overlay";
+
+/// Registers the overlay key bindings.
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([KeyBinding::new(
+        "escape",
+        DismissOverlay,
+        Some(OVERLAY_CONTEXT),
+    )]);
+}
+
+/// Called when the user dismisses an overlay.
+pub type OnDismiss = Box<dyn FnOnce(&mut Window, &mut App)>;
+
+struct Overlay {
+    view: AnyView,
+    on_dismiss: Option<OnDismiss>,
+}
+
+/// The overlay stack of one window.
+pub struct OverlayHost {
+    stack: Vec<Overlay>,
+    focus: FocusHandle,
+}
+
+impl std::fmt::Debug for OverlayHost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OverlayHost")
+            .field("depth", &self.stack.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl OverlayHost {
+    /// An empty host.
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        Self {
+            stack: Vec::new(),
+            focus: cx.focus_handle(),
+        }
+    }
+
+    /// Overlays shown.
+    pub fn depth(&self) -> usize {
+        self.stack.len()
+    }
+
+    /// Shows `view` on top and moves focus to the overlay layer. With
+    /// `on_dismiss`, Escape and a scrim click close it and call it; without,
+    /// only the overlay's own actions close it (through [`Self::close_top`]).
+    pub fn push(
+        &mut self,
+        view: AnyView,
+        on_dismiss: Option<OnDismiss>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.stack.push(Overlay { view, on_dismiss });
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    /// Closes the top overlay without calling its dismiss handler.
+    pub fn close_top(&mut self, cx: &mut Context<Self>) {
+        if self.stack.pop().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Closes every overlay.
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
+        if !self.stack.is_empty() {
+            self.stack.clear();
+            cx.notify();
+        }
+    }
+
+    fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dismissable = self.stack.last().is_some_and(|o| o.on_dismiss.is_some());
+        if !dismissable {
+            return;
+        }
+        if let Some(Overlay {
+            on_dismiss: Some(f),
+            ..
+        }) = self.stack.pop()
+        {
+            cx.notify();
+            // After this update, so the handler may update the host again.
+            window.defer(cx, f);
+        }
+    }
+}
+
+impl Render for OverlayHost {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(top) = self.stack.last() else {
+            return div().id("overlay-host");
+        };
+        let scrim = Theme::of(cx).colors.bg_overlay;
+        div()
+            .id("overlay-host")
+            .key_context(OVERLAY_CONTEXT)
+            .track_focus(&self.focus)
+            .absolute()
+            .inset_0()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                div()
+                    .id("overlay-scrim")
+                    .absolute()
+                    .inset_0()
+                    .bg(scrim)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| this.dismiss(window, cx)),
+                    ),
+            )
+            .child(div().id("overlay-top").occlude().child(top.view.clone()))
+            .on_action(cx.listener(|this, _: &DismissOverlay, window, cx| this.dismiss(window, cx)))
+    }
+}

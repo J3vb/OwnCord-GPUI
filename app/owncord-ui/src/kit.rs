@@ -1,0 +1,307 @@
+//! The facade over gpui-kit (section 10.3, D-01). This is the only module
+//! in the workspace that names `gpui_kit`; features use these wrappers, so a
+//! breaking gpui-kit release changes one crate.
+
+use std::borrow::Cow;
+use std::time::Duration;
+
+use gpui::{
+    AnyWindowHandle, App, AppContext as _, AssetSource, Context, ElementId, Entity, IntoElement,
+    Render, SharedString, Styled as _, Subscription, Task, Window, WindowOptions,
+};
+use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{Icon as KitIcon, Sizable as _};
+
+use crate::text::Text;
+use crate::theme::{Theme, ThemeTokens};
+
+pub use gpui_kit::assets::IconName;
+pub use gpui_kit::base::Root;
+
+gpui_kit::assets::icon_assets!(
+    ExtraIcons,
+    [Hash, Volume2, Headphones, Users, MessageSquare]
+);
+
+/// The bundled icons: the kit's component icons plus the few the shell
+/// adds.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AppAssets;
+
+impl AssetSource for AppAssets {
+    fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        match ExtraIcons.load(path)? {
+            Some(bytes) => Ok(Some(bytes)),
+            None => gpui_kit::assets::Assets.load(path),
+        }
+    }
+
+    fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
+        let mut all = gpui_kit::assets::Assets.list(path)?;
+        all.extend(ExtraIcons.list(path)?);
+        all.sort();
+        all.dedup();
+        Ok(all)
+    }
+}
+
+/// The application with the platform and bundled icons.
+pub fn application() -> gpui::Application {
+    gpui_kit::application().with_assets(AppAssets)
+}
+
+/// Initialises the kit and installs the default theme (Gunmetal).
+pub fn init(cx: &mut App) {
+    gpui_kit::init(cx);
+    Theme::install(ThemeTokens::gunmetal(), cx);
+}
+
+/// Caret blink: on in a focused input, off after 30 s without activity
+/// (section 8: nothing draws continuously while idle, B7).
+pub const CARET_BLINK: Duration = Duration::from_millis(500);
+/// When the caret stops blinking.
+pub const CARET_IDLE: Duration = Duration::from_secs(30);
+
+/// Maps the tokens onto the kit's theme (section 10.4: once per change).
+/// Goes through `Theme::update`, which keeps the kit's render tokens in
+/// step with its colours (G-126).
+pub(crate) fn apply_theme(t: &ThemeTokens, cx: &mut App) {
+    if !cx.has_global::<gpui_kit::component::Theme>() {
+        return;
+    }
+    let t = *t;
+    gpui_kit::component::Theme::update(cx, move |k| map_theme(&t, k));
+}
+
+fn map_theme(t: &ThemeTokens, k: &mut gpui_kit::component::Theme) {
+    let c = t.colors;
+    k.background = c.bg_primary;
+    k.foreground = c.text_normal;
+    k.border = c.border;
+    k.input = c.border_control;
+    k.ring = c.focus_ring;
+    k.caret = c.text_normal;
+    k.selection = c.modifier_selected;
+    k.muted = c.bg_secondary;
+    k.muted_foreground = c.text_muted;
+    k.popover = c.bg_secondary;
+    k.popover_foreground = c.text_normal;
+    k.accent = c.modifier_hover;
+    k.accent_foreground = c.text_normal;
+    k.primary = c.accent;
+    k.primary_hover = c.accent_hover;
+    k.primary_active = c.accent_active;
+    k.primary_foreground = c.on_accent;
+    k.button_primary = c.accent;
+    k.button_primary_hover = c.accent_hover;
+    k.button_primary_active = c.accent_active;
+    k.button_primary_foreground = c.on_accent;
+    k.secondary = c.bg_input;
+    k.secondary_hover = c.bg_active;
+    k.secondary_active = c.bg_active;
+    k.secondary_foreground = c.text_normal;
+    k.button_secondary = c.bg_input;
+    k.button_secondary_hover = c.bg_active;
+    k.button_secondary_active = c.bg_active;
+    k.button_secondary_foreground = c.text_normal;
+    k.danger = c.danger_fill;
+    k.danger_hover = c.danger_fill_hover;
+    k.danger_active = c.danger_fill_hover;
+    k.danger_foreground = c.on_fill;
+    k.button_danger = c.danger_fill;
+    k.button_danger_hover = c.danger_fill_hover;
+    k.button_danger_active = c.danger_fill_hover;
+    k.button_danger_foreground = c.on_fill;
+    k.link = c.text_link;
+    k.scrollbar_thumb = c.scrollbar_thumb;
+    k.title_bar = c.bg_tertiary;
+    k.title_bar_border = c.bg_tertiary;
+    k.radius = t.radius.sm;
+    k.radius_lg = t.radius.lg;
+    k.font_size = t.text.lg;
+    k.shadow = false;
+    k.cursor_blink = gpui_kit::component::input::CursorBlink::blinking(CARET_BLINK)
+        .with_idle_timeout(CARET_IDLE);
+}
+
+/// Opens a window whose root hosts the kit's dialogs and popovers.
+pub fn open_window<V: Render>(
+    options: WindowOptions,
+    cx: &mut App,
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
+) -> Task<gpui::Result<(AnyWindowHandle, Entity<V>)>> {
+    gpui_kit::open_window(options, cx, build)
+}
+
+/// What a text field reports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldEvent {
+    /// The text changed.
+    Changed,
+    /// Enter was pressed (without Shift).
+    Submit,
+}
+
+/// A single-line text input with IME support (section 10.3).
+#[derive(Debug, Clone)]
+pub struct TextField {
+    state: Entity<InputState>,
+}
+
+impl TextField {
+    /// A field with `placeholder`; `masked` hides the text (passwords).
+    pub fn new(placeholder: Text, masked: bool, window: &mut Window, cx: &mut App) -> Self {
+        let state = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(placeholder.resolve())
+                .masked(masked)
+        });
+        Self { state }
+    }
+
+    /// The current text.
+    pub fn value(&self, cx: &App) -> SharedString {
+        self.state.read(cx).value()
+    }
+
+    /// Replaces the text.
+    pub fn set_value(&self, value: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
+        let value = value.into();
+        self.state
+            .update(cx, |s, cx| s.set_value(value, window, cx));
+    }
+
+    /// Replaces the placeholder.
+    pub fn set_placeholder(&self, placeholder: Text, window: &mut Window, cx: &mut App) {
+        self.state.update(cx, |s, cx| {
+            s.set_placeholder(placeholder.resolve(), window, cx)
+        });
+    }
+
+    /// Moves keyboard focus here.
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        self.state.update(cx, |s, cx| s.focus(window, cx));
+    }
+
+    /// Whether the field has keyboard focus.
+    pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
+        gpui::Focusable::focus_handle(self.state.read(cx), cx).is_focused(window)
+    }
+
+    /// Calls `f` on every change and on Enter.
+    pub fn subscribe<T: 'static>(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<T>,
+        f: impl Fn(&mut T, FieldEvent, &mut Window, &mut Context<T>) + 'static,
+    ) -> Subscription {
+        cx.subscribe_in(
+            &self.state,
+            window,
+            move |this, _, ev: &InputEvent, w, cx| match ev {
+                InputEvent::Change => f(this, FieldEvent::Changed, w, cx),
+                InputEvent::PressEnter { shift: false, .. } => f(this, FieldEvent::Submit, w, cx),
+                _ => {}
+            },
+        )
+    }
+
+    /// The element, `id` for tests and focus order.
+    pub fn render(&self, id: ElementId) -> impl IntoElement + use<> {
+        Input::new(&self.state).id(id).large()
+    }
+}
+
+/// How a button looks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ButtonKind {
+    /// The accent fill.
+    Primary,
+    /// A neutral fill.
+    Secondary,
+    /// Destructive.
+    Danger,
+    /// No fill until hovered (icon buttons).
+    Ghost,
+}
+
+/// A button with a label or an icon.
+pub struct Button {
+    inner: KitButton,
+}
+
+impl Button {
+    /// A labelled button.
+    pub fn new(id: impl Into<ElementId>, kind: ButtonKind, label: Text) -> Self {
+        Self::styled(KitButton::new(id).label(label.resolve()), kind)
+    }
+
+    /// An icon-only button; `label` names it for tooltips.
+    pub fn icon(id: impl Into<ElementId>, icon: IconName, label: Text) -> Self {
+        Self::styled(
+            KitButton::new(id)
+                .icon(KitIcon::new(icon))
+                .tooltip(label.resolve()),
+            ButtonKind::Ghost,
+        )
+    }
+
+    fn styled(b: KitButton, kind: ButtonKind) -> Self {
+        let inner = match kind {
+            ButtonKind::Primary => b.primary(),
+            ButtonKind::Secondary => b,
+            ButtonKind::Danger => b.danger(),
+            ButtonKind::Ghost => b.ghost(),
+        };
+        Self { inner }
+    }
+
+    /// Shows a busy spinner and ignores clicks.
+    #[must_use]
+    pub fn loading(mut self, loading: bool) -> Self {
+        self.inner = self.inner.loading(loading);
+        self
+    }
+
+    /// Ignores clicks.
+    #[must_use]
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.inner = gpui_kit::component::Disableable::disabled(self.inner, disabled);
+        self
+    }
+
+    /// Fills the parent's width.
+    #[must_use]
+    pub fn full_width(mut self) -> Self {
+        self.inner = self.inner.w_full();
+        self
+    }
+
+    /// The large size (sign-in form).
+    #[must_use]
+    pub fn large(mut self) -> Self {
+        self.inner = self.inner.large();
+        self
+    }
+
+    /// The handler for a click or Enter/Space while focused.
+    #[must_use]
+    pub fn on_click(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.inner = self.inner.on_click(move |_, w, cx| f(w, cx));
+        self
+    }
+}
+
+impl IntoElement for Button {
+    type Element = <KitButton as IntoElement>::Element;
+
+    fn into_element(self) -> Self::Element {
+        self.inner.into_element()
+    }
+}
+
+/// An icon element.
+pub fn icon(name: IconName) -> KitIcon {
+    KitIcon::new(name)
+}

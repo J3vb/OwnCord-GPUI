@@ -16,6 +16,11 @@ const MAX_ADDR_BYTES: usize = 512;
 pub struct ServerKey(String);
 
 impl ServerKey {
+    #[cfg(feature = "test-support")]
+    pub(crate) fn for_test_support(key: &str) -> Self {
+        Self(key.to_owned())
+    }
+
     /// The key as stored.
     #[must_use]
     pub fn as_str(&self) -> &str {

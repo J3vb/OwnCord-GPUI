@@ -26,7 +26,9 @@
 "xtask" = []
 # Dev crates: anything below them (the crates/ production crates).
 "owncord-testutil" = ["owncord-proto", "owncord-text", "owncord-crypto", "owncord-voice-api", "owncord-transport", "owncord-persist", "owncord-platform", "owncord-desktop", "owncord-core", "owncord-client"]
-"owncord-testserver" = ["owncord-proto", "owncord-text", "owncord-crypto", "owncord-voice-api", "owncord-transport", "owncord-persist", "owncord-platform", "owncord-desktop", "owncord-core", "owncord-client", "owncord-testutil"]
+# owncord-client dev-depends on the fake server, so the fake server stays
+# below the client; client test helpers sit behind its `test-support` feature.
+"owncord-testserver" = ["owncord-proto", "owncord-text", "owncord-crypto", "owncord-voice-api", "owncord-transport", "owncord-persist", "owncord-platform", "owncord-desktop", "owncord-core", "owncord-testutil"]
 "owncord-realserver-tests" = ["owncord-proto", "owncord-core", "owncord-client", "owncord-transport", "owncord-voice-api"]
 "owncord-bench" = ["owncord-proto", "owncord-text", "owncord-crypto", "owncord-voice-api", "owncord-transport", "owncord-persist", "owncord-platform", "owncord-desktop", "owncord-core", "owncord-client", "owncord-testutil"]
 

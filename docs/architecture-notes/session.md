@@ -18,7 +18,8 @@ changes any of them.
 | Engine-output router | `Client::start` | `Client` (`JoinHandle`, aborted on drop) | root token cancelled or the engine drops its sender |
 | Teardown steps 2-5 (one per teardown) | `ClientHandle::teardown_by`, after step 1 ran synchronously | the runtime; the caller awaits its `JoinHandle`, and dropping the caller detaches it. A `Running` guard, created in the registry section that removes the session, counts it in `Inner::teardowns` | step 5 pushed `SessionEnded` (every step is bounded) |
 | Teardown per session (shutdown only) | `ClientHandle::shutdown_within` | a local `JoinSet` | joined before the engine is closed; every bounded step is cut at the shared deadline minus the engine's share; teardowns already running are waited for (`Inner::teardowns` reaching 0, woken by `teardown_done`) until the same deadline |
-| Watchdog thread `oc-watchdog` | `Watchdog::arm` | `Watchdog` (joined on disarm or drop) | disarmed, or fires after 5 s |
+| Quit sequence (steps 2-3, one per process) | `Quit::request`, or the `on_app_quit` fallback | the runtime (a plain `JoinHandle`: dropping the waiter does not abort it); the request's UI task waits for it through the background executor, the fallback through a `sync_channel(1)` | steps 2-3 returned their report (each bounded); then step 5 runs on the UI thread |
+| Watchdog thread `oc-watchdog` | `Watchdog::arm`, from `Quit::request` before any step runs | `Watchdog` in the `Quit` global (armed until the process ends) | disarmed, or fires after 5 s |
 
 Cancellation tokens: client root -> session `stop` (child) and client root
 -> attempt token (child). The attempt token is not a child of `stop`, so
@@ -130,15 +131,21 @@ lock.
   profile, so a sign-out of the profile still in step 4 cannot remove the
   new entries. While such a sign-out runs, `connect` waits for the barrier
   (`ClientTimings::barrier`, 5 s) and then returns `BarrierPending`; the UI
-  shows "Signing out".
+  shows "Signing out" and tries again, up to `MAX_SIGN_OUT_WAITS` (6) times
+  in a row, then abandons the pending sign-in and shows the form.
 - **Mailbox.** Producer: store, then set dirty, wake on a clear-to-set
   change. Consumer: clear dirty, then take. The last value of a burst is
   always delivered (loom model in `app/owncord-bridge/src/mailbox.rs`).
-- **Shutdown.** The client step gets one 3 s budget: teardowns cut at 2 s,
-  then the voice engine closed in the rest, then the root token; the bridge
-  abandons it only as a backstop 250 ms later. Then the persist stop (1 s);
-  then the runtime's `shutdown_timeout(500 ms)`; the watchdog exits the
-  process after 5 s.
+- **Shutdown.** `Quit::request` closes the windows and arms the watchdog,
+  then the steps run in order on the runtime. The client step gets one 3 s
+  budget: teardowns cut at 2 s (a sign-out already running is waited for
+  until then), then the voice engine closed in the rest, then the root
+  token; the bridge abandons it only as a backstop 250 ms later. Then the
+  persist stop (1 s); then, back on the UI thread, the runtime's
+  `shutdown_timeout(500 ms)`, and only then `App::quit`. GPUI's
+  `on_app_quit` handler (200 ms, G-131) is only the fallback for a quit
+  the platform started: it runs or joins the same sequence and waits for
+  it before returning. The watchdog exits the process after 5 s.
 
 ## `select!` cancel safety
 

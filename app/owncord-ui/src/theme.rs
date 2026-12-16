@@ -1,0 +1,383 @@
+//! Theme tokens (section 10.4) and the Gunmetal theme.
+//!
+//! Values ported from J3vb/OwnCord (AGPL-3.0):
+//! `Client/src/styles/tokens.css` (spacing, radii, type scale, layout,
+//! status colours and the defaults Gunmetal does not override),
+//! `Client/src/lib/prefs/themes.ts` (`THEMES.gunmetal`, the surfaces and
+//! text colours) and `Client/src/styles/theme-gunmetal.css` (the accent
+//! block). Gunmetal is the default theme of new installs there and here.
+
+use gpui::{App, Global, Hsla, Pixels, Rgba, px, rgb, rgba};
+
+/// Semantic colours. Names follow the current client's CSS custom
+/// properties (`--bg-primary` is `bg_primary`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Colors {
+    /// Main pane surface.
+    pub bg_primary: Hsla,
+    /// Sidebars and panels.
+    pub bg_secondary: Hsla,
+    /// Window frame, top and bottom bars.
+    pub bg_tertiary: Hsla,
+    /// Inputs.
+    pub bg_input: Hsla,
+    /// Hovered rows.
+    pub bg_hover: Hsla,
+    /// Selected rows.
+    pub bg_active: Hsla,
+    /// Scrim behind dialogs.
+    pub bg_overlay: Hsla,
+    /// Translucent hover over any surface.
+    pub modifier_hover: Hsla,
+    /// Translucent pressed state.
+    pub modifier_active: Hsla,
+    /// Translucent selected state.
+    pub modifier_selected: Hsla,
+    /// Decorative separators.
+    pub border: Hsla,
+    /// Stronger separators, hovered input edges.
+    pub border_strong: Hsla,
+    /// Edge of an input or other control (>= 3:1).
+    pub border_control: Hsla,
+    /// Body text.
+    pub text_normal: Hsla,
+    /// Secondary text (>= 4.5:1).
+    pub text_muted: Hsla,
+    /// Category headers and roles.
+    pub text_faint: Hsla,
+    /// Incidental text.
+    pub text_micro: Hsla,
+    /// Headings.
+    pub header_primary: Hsla,
+    /// Sub-headings.
+    pub header_secondary: Hsla,
+    /// Channel glyphs.
+    pub channel_icon: Hsla,
+    /// Links.
+    pub text_link: Hsla,
+    /// Icon buttons at rest.
+    pub interactive_normal: Hsla,
+    /// Icon buttons hovered.
+    pub interactive_hover: Hsla,
+    /// Icon buttons pressed or selected.
+    pub interactive_active: Hsla,
+    /// Muted channels and disabled icons.
+    pub interactive_muted: Hsla,
+    /// Accent fill.
+    pub accent: Hsla,
+    /// Accent hovered.
+    pub accent_hover: Hsla,
+    /// Accent pressed.
+    pub accent_active: Hsla,
+    /// Text on an accent fill.
+    pub on_accent: Hsla,
+    /// The accent used as text.
+    pub accent_text: Hsla,
+    /// Every focus indicator.
+    pub focus_ring: Hsla,
+    /// Text on saturated fills that are the same in every theme (avatars).
+    pub on_fill: Hsla,
+    /// Online, connected.
+    pub green: Hsla,
+    /// Idle, warnings.
+    pub yellow: Hsla,
+    /// Do not disturb, unread badges.
+    pub red: Hsla,
+    /// Destructive button fill.
+    pub danger_fill: Hsla,
+    /// Destructive button hovered.
+    pub danger_fill_hover: Hsla,
+    /// Positive text.
+    pub text_positive: Hsla,
+    /// Warning text.
+    pub text_warning: Hsla,
+    /// Error text.
+    pub text_danger: Hsla,
+    /// Scrollbar thumb.
+    pub scrollbar_thumb: Hsla,
+}
+
+/// The 4 px spacing scale (`--space-1` .. `--space-8`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Spacing {
+    /// 4 px.
+    pub s1: Pixels,
+    /// 8 px.
+    pub s2: Pixels,
+    /// 12 px.
+    pub s3: Pixels,
+    /// 16 px.
+    pub s4: Pixels,
+    /// 20 px.
+    pub s5: Pixels,
+    /// 24 px.
+    pub s6: Pixels,
+    /// 32 px.
+    pub s8: Pixels,
+}
+
+/// Corner radii (`--radius-sm` .. `--radius-pill`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Radii {
+    /// 4 px.
+    pub sm: Pixels,
+    /// 8 px.
+    pub md: Pixels,
+    /// 12 px.
+    pub lg: Pixels,
+    /// Fully rounded.
+    pub pill: Pixels,
+}
+
+/// The type scale at the default 16 px text size.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FontSizes {
+    /// 10 px.
+    pub xxs: Pixels,
+    /// 12 px.
+    pub xs: Pixels,
+    /// 13 px.
+    pub sm: Pixels,
+    /// 14 px.
+    pub md: Pixels,
+    /// 16 px.
+    pub lg: Pixels,
+    /// 20 px.
+    pub xl: Pixels,
+    /// 24 px.
+    pub xxl: Pixels,
+    /// 28 px.
+    pub display: Pixels,
+}
+
+/// Fixed layout sizes of the shell.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Layout {
+    /// The merged top bar (option D, about 40 px).
+    pub top_bar_height: Pixels,
+    /// Left sidebar (`--sidebar-width`).
+    pub sidebar_width: Pixels,
+    /// Right member list (same width as the sidebar in the current client).
+    pub member_list_width: Pixels,
+    /// Channel and server headers (`--header-height`).
+    pub header_height: Pixels,
+    /// The bottom bar with the user bar and DM tabs.
+    pub bottom_bar_height: Pixels,
+    /// Message avatar (`--avatar-size`).
+    pub avatar_size: Pixels,
+    /// Left edge of message text (`--message-content-left`).
+    pub message_content_left: Pixels,
+    /// Right padding of message rows (`--message-content-right`).
+    pub message_content_right: Pixels,
+    /// Space above the first row of a group (`--message-group-spacing`).
+    pub message_group_spacing: Pixels,
+    /// Sign-in form width (`.form-container` max-width).
+    pub form_width: Pixels,
+}
+
+/// Every token of one theme.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ThemeTokens {
+    /// Theme name as stored in settings.
+    pub name: &'static str,
+    /// Colours.
+    pub colors: Colors,
+    /// Spacing.
+    pub space: Spacing,
+    /// Radii.
+    pub radius: Radii,
+    /// Type scale.
+    pub text: FontSizes,
+    /// Shell sizes.
+    pub layout: Layout,
+}
+
+fn c(hex: u32) -> Hsla {
+    rgb(hex).into()
+}
+
+fn ca(hex_rgba: u32) -> Hsla {
+    let v: Rgba = rgba(hex_rgba);
+    v.into()
+}
+
+impl ThemeTokens {
+    /// The Gunmetal theme: blue-grey surfaces with an ember orange accent.
+    pub fn gunmetal() -> Self {
+        Self {
+            name: "gunmetal",
+            colors: Colors {
+                bg_primary: c(0x181d24),
+                bg_secondary: c(0x12161b),
+                bg_tertiary: c(0x0c0f13),
+                bg_input: c(0x202731),
+                bg_hover: c(0x202731),
+                bg_active: c(0x29313c),
+                // rgba(0, 0, 0, 0.7)
+                bg_overlay: ca(0x0000_00b3),
+                // rgba(76, 89, 107, 0.16 / 0.24 / 0.32)
+                modifier_hover: ca(0x4c59_6b29),
+                modifier_active: ca(0x4c59_6b3d),
+                modifier_selected: ca(0x4c59_6b52),
+                border: c(0x29313c),
+                border_strong: c(0x343e4b),
+                border_control: c(0x6b7787),
+                text_normal: c(0xdbe1e8),
+                text_muted: c(0x96a2b1),
+                text_faint: c(0x7d8898),
+                text_micro: c(0x6f7a8a),
+                header_primary: c(0xf1f4f7),
+                header_secondary: c(0xb4bec9),
+                channel_icon: c(0x8b97a7),
+                text_link: c(0x6cc4ff),
+                interactive_normal: c(0xb4bec9),
+                interactive_hover: c(0xdbe1e8),
+                interactive_active: c(0xffffff),
+                interactive_muted: c(0x3e4a58),
+                accent: c(0xff7a45),
+                accent_hover: c(0xff8e61),
+                accent_active: c(0xffa27d),
+                on_accent: c(0x000000),
+                accent_text: c(0xff7a45),
+                focus_ring: c(0xff7a45),
+                on_fill: c(0xffffff),
+                green: c(0x23a55a),
+                yellow: c(0xf0b232),
+                red: c(0xf23f43),
+                danger_fill: c(0xd0302f),
+                danger_fill_hover: c(0xb3272a),
+                text_positive: c(0x62c28c),
+                text_warning: c(0xf2b84b),
+                text_danger: c(0xff9a9c),
+                scrollbar_thumb: c(0x626e7e),
+            },
+            space: Spacing {
+                s1: px(4.),
+                s2: px(8.),
+                s3: px(12.),
+                s4: px(16.),
+                s5: px(20.),
+                s6: px(24.),
+                s8: px(32.),
+            },
+            radius: Radii {
+                sm: px(4.),
+                md: px(8.),
+                lg: px(12.),
+                pill: px(999.),
+            },
+            text: FontSizes {
+                xxs: px(10.),
+                xs: px(12.),
+                sm: px(13.),
+                md: px(14.),
+                lg: px(16.),
+                xl: px(20.),
+                xxl: px(24.),
+                display: px(28.),
+            },
+            layout: Layout {
+                top_bar_height: px(40.),
+                sidebar_width: px(240.),
+                member_list_width: px(240.),
+                header_height: px(48.),
+                bottom_bar_height: px(52.),
+                avatar_size: px(40.),
+                message_content_left: px(72.),
+                message_content_right: px(48.),
+                message_group_spacing: px(17.),
+                form_width: px(400.),
+            },
+        }
+    }
+}
+
+/// Letter-avatar backgrounds, each dark enough for white initials at
+/// 4.5:1 (`AVATAR_COLORS` in `Client/src/features/profiles/avatar.ts`).
+pub const AVATAR_COLORS: [u32; 10] = [
+    0x5865f2, 0x2e6db4, 0x00796b, 0x2f7d32, 0x8a6d00, 0xa35200, 0xc62828, 0xad1457, 0x7b3fb3,
+    0x5c6b7a,
+];
+
+/// The avatar colour of `name`: FNV-1a over UTF-16 code units with a final
+/// avalanche, as `pickAvatarColor` does, so both clients agree.
+pub fn avatar_color(name: &str) -> Hsla {
+    let mut hash: u32 = 0x811c_9dc5;
+    for unit in name.encode_utf16() {
+        hash ^= u32::from(unit);
+        hash = hash.wrapping_mul(0x0100_0193);
+    }
+    hash ^= hash >> 16;
+    hash = hash.wrapping_mul(0x85eb_ca6b);
+    hash ^= hash >> 13;
+    hash = hash.wrapping_mul(0xc2b2_ae35);
+    hash ^= hash >> 16;
+    let len = u32::try_from(AVATAR_COLORS.len()).unwrap_or(1);
+    let i = usize::try_from(hash % len).unwrap_or(0);
+    c(AVATAR_COLORS.get(i).copied().unwrap_or(0x5865f2))
+}
+
+/// The first letter of `name`, upper-cased; `?` when empty
+/// (`avatarInitial` in `Client/src/lib/ui/avatar.ts`).
+pub fn avatar_initial(name: &str) -> String {
+    match name.chars().next() {
+        Some(ch) => ch.to_uppercase().collect(),
+        None => "?".to_owned(),
+    }
+}
+
+/// The active theme, as a GPUI global. `epoch` bumps on every change so
+/// cached rows re-render (section 10.4).
+#[derive(Debug, Clone, Copy)]
+pub struct Theme {
+    /// The tokens.
+    pub tokens: ThemeTokens,
+    /// Changes on every theme, density or font-scale change.
+    pub epoch: u64,
+}
+
+impl Global for Theme {}
+
+impl Theme {
+    /// The active tokens.
+    pub fn of(cx: &App) -> &ThemeTokens {
+        &cx.global::<Self>().tokens
+    }
+
+    /// Installs `tokens` and maps them onto the widget kit's theme once.
+    pub fn install(tokens: ThemeTokens, cx: &mut App) {
+        let epoch = cx.try_global::<Self>().map_or(0, |t| t.epoch + 1);
+        cx.set_global(Self { tokens, epoch });
+        crate::kit::apply_theme(&tokens, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn avatar_colours_match_the_current_client() {
+        // `AVATAR_COLOR_SAMPLES` in the current client's
+        // tests/helpers/avatarColorSamples.ts.
+        let samples = [
+            ("", 0x2f7d32),
+            ("a", 0xa35200),
+            ("alice", 0x7b3fb3),
+            ("Alice", 0x2e6db4),
+            ("bob", 0x5865f2),
+            ("carol", 0x5c6b7a),
+            ("testuser", 0xc62828),
+            ("otheruser", 0x00796b),
+            ("user1", 0x5c6b7a),
+            ("user2", 0x2e6db4),
+            ("Zoë", 0x00796b),
+            ("名前", 0x5c6b7a),
+        ];
+        for (name, hex) in samples {
+            assert_eq!(avatar_color(name), c(hex), "{name:?}");
+        }
+        assert_eq!(avatar_initial("mira"), "M");
+        assert_eq!(avatar_initial(""), "?");
+    }
+}

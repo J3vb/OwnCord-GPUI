@@ -16,18 +16,18 @@ Settings rows are the settings tabs of the current client.
 | Feature | Status |
 | --- | --- |
 | Connect page, saved server profiles | not started |
-| Login form (password) | not started |
-| TOTP second step | not started |
+| Login form (password) | partial: server address, username and password; no saved-server panel or remember-me yet |
+| TOTP second step | partial: six-digit code step with Escape back to the form; look needs a mockup pick |
 | Register by invite | not started |
 | Account recovery | not started |
 | Auto-login / saved credentials | not started |
-| Certificate trust (TOFU) | not started |
-| Logout / session end | in progress |
+| Certificate trust (TOFU) | partial: trust/refuse prompt for a new certificate at sign-in; pins kept in memory only, prompt look needs a mockup pick |
+| Logout / session end | in progress: "Signing out" wait while the previous sign-in tears down |
 | Session revalidation / ban / kick | not started |
 | Protocol compatibility check | not started |
 | Connection banner / reconnect UX | not started |
 | Connection diagnostics | not started |
-| Server rail + tabs | not started |
+| Server rail + tabs | partial: server tabs in the merged top bar (option D); no menu, icons or overflow |
 | Server menu / header / banner | not started |
 | Server icon sync | not started |
 | Quick switcher (Ctrl+K) | not started |
@@ -36,10 +36,10 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| Channel list / sidebar | not started |
-| Message list | not started |
+| Channel list / sidebar | partial: categories, text and voice channels, voice participants, keyboard next/previous; no unread, collapse or context menu |
+| Message list | partial: plain text, grouped by author with time labels, follows the newest message; no rich content |
 | History fetch, windows, gap fill | not started |
-| Composer | not started |
+| Composer | partial: single-line plain text send; no multiline, mentions, attachments or drafts |
 | Optimistic send + retry | not started |
 | Edit / delete | not started |
 | Reactions | not started |
@@ -75,7 +75,7 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| 1:1 DMs | not started |
+| 1:1 DMs | partial: Direct button and DM tab slots only (placeholders) |
 | Group DMs | not started |
 | Message requests | not started |
 | DM privacy | not started |
@@ -96,7 +96,7 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| Member list | not started |
+| Member list | partial: one list in name order (presence kept in the view model, not drawn yet); no role groups or profile popup |
 | Profile popup / card | not started |
 | Own profile edit | not started |
 | Permissions (client-side) | not started |
@@ -145,7 +145,7 @@ Settings rows are the settings tabs of the current client.
 | Voice E2EE | not started |
 | Token refresh and reconnect (media) | not started |
 | Connection stats / diagnostics | not started |
-| Voice widget / dock | not started |
+| Voice widget / dock | partial: empty voice panel slot in the sidebar; no tiles or controls |
 | Voice channel moderation | not started |
 | Listen-only / watch subscriptions | not started |
 
@@ -217,8 +217,8 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| Themes | not started |
-| i18n | not started |
+| Themes | partial: Gunmetal tokens, mapped onto the kit theme; no other themes or switching |
+| i18n | partial: typed English text table (D-35); Fluent catalogs not started |
 | Fonts and emoji assets | not started |
 
 ## Updates, diagnostics, crash reporting
@@ -242,7 +242,7 @@ Settings rows are the settings tabs of the current client.
 | Autostart | not started |
 | Global shortcuts | not started |
 | Deep links | not started |
-| Window state | not started |
+| Window state | partial: custom top bar with window buttons, minimum size 940x600; size and position not saved |
 | Pop-out windows | not started |
 | Clipboard | not started |
 | External open | not started |

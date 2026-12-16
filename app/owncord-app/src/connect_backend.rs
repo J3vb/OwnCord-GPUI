@@ -1,0 +1,576 @@
+//! `ConnectBackend` over the client's sign-in flow: each step runs on tokio
+//! and resolves on the UI thread. The pending secrets (password for a step
+//! resumed after a certificate prompt, the TOTP challenge, the signed-in
+//! token while a sign-out finishes) stay here, never in view state.
+
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use feat_connect::{BackendStep, CertPrompt, ConnectBackend, SignInRequest, SignedInfo, StepTask};
+use gpui::{App, SharedString};
+use owncord_bridge::spawn_tokio;
+use owncord_client::types::{FailureKind, PendingCert, SecretString};
+use owncord_client::{
+    ClientHandle, Connected, FlowError, Retry, SignInFlow, SignInStep, SignedIn, Target,
+    TotpChallenge,
+};
+use tokio::sync::OnceCell;
+
+/// A boxed `Send` future.
+pub type StepFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// The flow steps [`ClientConnect`] drives: [`SignInFlow`] in the app, a
+/// fake in tests.
+pub trait SignInSteps: Send + Sync + 'static {
+    /// See [`SignInFlow::target`].
+    ///
+    /// # Errors
+    ///
+    /// As [`SignInFlow::target`].
+    fn target(&self, address: &str) -> Result<Target, FlowError>;
+    /// See [`SignInFlow::password`].
+    fn password<'a>(
+        &'a self,
+        target: &'a Target,
+        username: String,
+        password: SecretString,
+    ) -> StepFuture<'a, Result<SignInStep, FlowError>>;
+    /// See [`SignInFlow::totp`].
+    fn totp(
+        &self,
+        challenge: TotpChallenge,
+        code: SecretString,
+    ) -> StepFuture<'_, Result<SignInStep, Box<Retry<TotpChallenge>>>>;
+    /// See [`SignInFlow::trust`].
+    ///
+    /// # Errors
+    ///
+    /// As [`SignInFlow::trust`].
+    fn trust(&self, pending: &PendingCert) -> Result<(), FlowError>;
+    /// See [`SignInFlow::connect`].
+    fn connect<'a>(
+        &'a self,
+        client: &'a ClientHandle,
+        target: &'a Target,
+        signed: SignedIn,
+    ) -> StepFuture<'a, Result<Connected, Box<Retry<SignedIn>>>>;
+}
+
+impl SignInSteps for SignInFlow {
+    fn target(&self, address: &str) -> Result<Target, FlowError> {
+        SignInFlow::target(self, address)
+    }
+
+    fn password<'a>(
+        &'a self,
+        target: &'a Target,
+        username: String,
+        password: SecretString,
+    ) -> StepFuture<'a, Result<SignInStep, FlowError>> {
+        Box::pin(SignInFlow::password(self, target, username, password))
+    }
+
+    fn totp(
+        &self,
+        challenge: TotpChallenge,
+        code: SecretString,
+    ) -> StepFuture<'_, Result<SignInStep, Box<Retry<TotpChallenge>>>> {
+        Box::pin(SignInFlow::totp(self, challenge, code))
+    }
+
+    fn trust(&self, pending: &PendingCert) -> Result<(), FlowError> {
+        SignInFlow::trust(self, pending)
+    }
+
+    fn connect<'a>(
+        &'a self,
+        client: &'a ClientHandle,
+        target: &'a Target,
+        signed: SignedIn,
+    ) -> StepFuture<'a, Result<Connected, Box<Retry<SignedIn>>>> {
+        Box::pin(SignInFlow::connect(self, client, target, signed))
+    }
+}
+
+#[derive(Default)]
+struct Pending {
+    target: Option<Target>,
+    password: Option<(String, SecretString)>,
+    totp: Option<TotpChallenge>,
+    signed: Option<SignedIn>,
+    cert: Option<PendingCert>,
+}
+
+/// The production backend.
+#[derive(Clone)]
+pub struct ClientConnect {
+    flow: Arc<OnceCell<Arc<dyn SignInSteps>>>,
+    client: ClientHandle,
+    pending: Arc<Mutex<Pending>>,
+}
+
+impl ClientConnect {
+    /// A backend over `client`; the keychain opens on first use.
+    pub fn new(client: ClientHandle) -> Self {
+        Self {
+            flow: Arc::new(OnceCell::new()),
+            client,
+            pending: Arc::new(Mutex::new(Pending::default())),
+        }
+    }
+
+    /// A backend over `client` driving `steps`.
+    pub fn with_steps(client: ClientHandle, steps: Arc<dyn SignInSteps>) -> Self {
+        Self {
+            flow: Arc::new(OnceCell::new_with(Some(steps))),
+            client,
+            pending: Arc::new(Mutex::new(Pending::default())),
+        }
+    }
+
+    fn with<R>(&self, f: impl FnOnce(&mut Pending) -> R) -> R {
+        f(&mut self.pending.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    async fn flow(&self) -> Arc<dyn SignInSteps> {
+        Arc::clone(
+            self.flow
+                .get_or_init(|| async {
+                    Arc::new(SignInFlow::open_default().await) as Arc<dyn SignInSteps>
+                })
+                .await,
+        )
+    }
+
+    fn spawn(
+        &self,
+        cx: &App,
+        step: impl Future<Output = Result<BackendStep, FailureKind>> + Send + 'static,
+    ) -> StepTask {
+        let task = spawn_tokio(cx, step);
+        cx.background_executor()
+            .spawn(async move { task.await.unwrap_or(Err(FailureKind::Session)) })
+    }
+
+    fn cert_step(&self, e: &FlowError) -> Option<BackendStep> {
+        let FlowError::Certificate(p) = e else {
+            return None;
+        };
+        self.with(|s| s.cert = Some(p.clone()));
+        Some(BackendStep::Certificate(CertPrompt {
+            host: SharedString::from(p.server_key().as_str().to_owned()),
+            fingerprint: SharedString::from(p.fingerprint().to_owned()),
+            previous: p.previous().map(|v| SharedString::from(v.to_owned())),
+        }))
+    }
+
+    /// The password step. The password stays pending only for a step
+    /// stopped by a certificate prompt, which resumes it.
+    async fn password_step(
+        self,
+        username: String,
+        password: SecretString,
+    ) -> Result<BackendStep, FailureKind> {
+        let Some(target) = self.with(|s| s.target.clone()) else {
+            return Err(FailureKind::Address);
+        };
+        self.with(|s| s.password = Some((username.clone(), password.clone())));
+        let flow = self.flow().await;
+        let step = flow.password(&target, username, password).await;
+        match step {
+            Ok(step) => self.after_sign_in(step).await,
+            Err(e) => self.cert_step(&e).ok_or_else(|| {
+                self.with(|s| s.password = None);
+                e.kind()
+            }),
+        }
+    }
+
+    async fn after_sign_in(self, step: SignInStep) -> Result<BackendStep, FailureKind> {
+        self.with(|s| s.password = None);
+        match step {
+            SignInStep::NeedsTotp(challenge) => {
+                self.with(|s| s.totp = Some(challenge));
+                Ok(BackendStep::NeedsTotp)
+            }
+            SignInStep::SignedIn(signed) => self.connect(signed).await,
+        }
+    }
+
+    /// `connect` after a completed sign-in. A failure other than a sign-out
+    /// still running ends the attempt: nothing stays pending and the screen
+    /// starts over from the form.
+    async fn connect(self, signed: SignedIn) -> Result<BackendStep, FailureKind> {
+        let Some(target) = self.with(|s| s.target.clone()) else {
+            return Err(FailureKind::Session);
+        };
+        let flow = self.flow().await;
+        match flow.connect(&self.client, &target, signed).await {
+            Ok(done) => {
+                self.with(|s| *s = Pending::default());
+                Ok(BackendStep::Connected(SignedInfo {
+                    session: done.session,
+                    server: done.server.into(),
+                    user_name: done.user_name.map(Into::into),
+                }))
+            }
+            Err(retry) => {
+                let Retry { state, error } = *retry;
+                if error.kind() == FailureKind::SignOutPending {
+                    self.with(|s| s.signed = Some(state));
+                    return Ok(BackendStep::SigningOut);
+                }
+                self.with(|s| *s = Pending::default());
+                Ok(BackendStep::NotConnected(error.kind()))
+            }
+        }
+    }
+}
+
+impl ConnectBackend for ClientConnect {
+    fn sign_in(&self, request: SignInRequest, cx: &mut App) -> StepTask {
+        let this = self.clone();
+        self.spawn(cx, async move {
+            this.with(|s| *s = Pending::default());
+            let target = this
+                .flow()
+                .await
+                .target(&request.address)
+                .map_err(|e| e.kind())?;
+            this.with(|s| s.target = Some(target));
+            this.password_step(request.username, request.password).await
+        })
+    }
+
+    fn verify_totp(&self, code: SecretString, cx: &mut App) -> StepTask {
+        let this = self.clone();
+        self.spawn(cx, async move {
+            let Some(challenge) = this.with(|s| s.totp.take()) else {
+                return Err(FailureKind::Session);
+            };
+            let flow = this.flow().await;
+            match flow.totp(challenge, code).await {
+                Ok(step) => this.after_sign_in(step).await,
+                Err(retry) => {
+                    let Retry { state, error } = *retry;
+                    this.with(|s| s.totp = Some(state));
+                    Err(error.kind())
+                }
+            }
+        })
+    }
+
+    fn trust_certificate(&self, fingerprint: SharedString, cx: &mut App) -> StepTask {
+        let this = self.clone();
+        self.spawn(cx, async move {
+            // Only the certificate the user saw is pinned.
+            let cert = this.with(|s| s.cert.take_if(|c| c.fingerprint() == fingerprint.as_ref()));
+            let Some(cert) = cert else {
+                this.with(|s| *s = Pending::default());
+                return Err(FailureKind::Certificate);
+            };
+            if let Err(e) = this.flow().await.trust(&cert) {
+                this.with(|s| *s = Pending::default());
+                return Err(e.kind());
+            }
+            match this.with(|s| s.password.take()) {
+                Some((username, password)) => this.password_step(username, password).await,
+                None => Err(FailureKind::Certificate),
+            }
+        })
+    }
+
+    fn retry_connect(&self, cx: &mut App) -> StepTask {
+        let this = self.clone();
+        self.spawn(cx, async move {
+            match this.with(|s| s.signed.take()) {
+                Some(signed) => this.connect(signed).await,
+                None => Err(FailureKind::Session),
+            }
+        })
+    }
+
+    fn abandon(&self) {
+        self.with(|s| *s = Pending::default());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+    use std::rc::Rc;
+    use std::sync::mpsc::sync_channel;
+    use std::time::{Duration, Instant};
+
+    use gpui::TestAppContext;
+    use owncord_bridge::{RuntimeSlot, Tokio};
+    use owncord_client::test_support::FakeSignIn;
+    use owncord_client::types::SessionId;
+    use owncord_client::{Client, ClientError, ClientTimings};
+    use owncord_testserver::pending_cert;
+    use owncord_voice::UnavailableEngine;
+
+    use super::*;
+
+    enum Password {
+        Totp,
+        SignedIn,
+        Cert(&'static str),
+        Fail,
+    }
+
+    enum Connect {
+        Ok,
+        Fail,
+    }
+
+    /// Steps answered from queues; the code step is the real challenge
+    /// over an endpoint that accepts any code.
+    struct FakeSteps {
+        flow: SignInFlow,
+        password: Mutex<VecDeque<Password>>,
+        connect: Mutex<VecDeque<Connect>>,
+        trusted: Mutex<Vec<String>>,
+    }
+
+    impl FakeSteps {
+        fn new(password: Vec<Password>, connect: Vec<Connect>) -> Arc<Self> {
+            Arc::new(Self {
+                flow: SignInFlow::in_memory(),
+                password: Mutex::new(password.into()),
+                connect: Mutex::new(connect.into()),
+                trusted: Mutex::default(),
+            })
+        }
+    }
+
+    impl SignInSteps for FakeSteps {
+        fn target(&self, address: &str) -> Result<Target, FlowError> {
+            self.flow.target(address)
+        }
+
+        fn password<'a>(
+            &'a self,
+            _target: &'a Target,
+            _username: String,
+            _password: SecretString,
+        ) -> StepFuture<'a, Result<SignInStep, FlowError>> {
+            let next = self.password.lock().unwrap().pop_front();
+            Box::pin(async move {
+                match next {
+                    Some(Password::Totp) => Ok(FakeSignIn::password_step(true).await.unwrap()),
+                    Some(Password::SignedIn) => Ok(FakeSignIn::password_step(false).await.unwrap()),
+                    Some(Password::Cert(fp)) => Err(FlowError::Certificate(pending_cert(
+                        "chat.example:443",
+                        fp,
+                        None,
+                    ))),
+                    Some(Password::Fail) | None => Err(FlowError::Client(ClientError::Busy)),
+                }
+            })
+        }
+
+        fn totp(
+            &self,
+            challenge: TotpChallenge,
+            code: SecretString,
+        ) -> StepFuture<'_, Result<SignInStep, Box<Retry<TotpChallenge>>>> {
+            Box::pin(self.flow.totp(challenge, code))
+        }
+
+        fn trust(&self, pending: &PendingCert) -> Result<(), FlowError> {
+            self.trusted
+                .lock()
+                .unwrap()
+                .push(pending.fingerprint().to_owned());
+            Ok(())
+        }
+
+        fn connect<'a>(
+            &'a self,
+            _client: &'a ClientHandle,
+            _target: &'a Target,
+            signed: SignedIn,
+        ) -> StepFuture<'a, Result<Connected, Box<Retry<SignedIn>>>> {
+            let next = self.connect.lock().unwrap().pop_front();
+            Box::pin(async move {
+                match next {
+                    Some(Connect::Ok) => Ok(Connected {
+                        session: SessionId::new(1).unwrap(),
+                        server: "chat.example:443".to_owned(),
+                        user: None,
+                        user_name: None,
+                        token_saved: false,
+                    }),
+                    Some(Connect::Fail) | None => Err(Box::new(Retry {
+                        state: signed,
+                        error: FlowError::Client(ClientError::NoRuntime),
+                    })),
+                }
+            })
+        }
+    }
+
+    struct Setup {
+        backend: ClientConnect,
+        steps: Arc<FakeSteps>,
+        _client: Client,
+    }
+
+    fn setup(cx: &mut TestAppContext, steps: Arc<FakeSteps>) -> Setup {
+        // Real runtime threads wake test tasks: allowed once parking is.
+        cx.executor().allow_parking();
+        let slot = RuntimeSlot::build().unwrap();
+        let client = {
+            let rt = slot.handle().unwrap();
+            let _enter = rt.enter();
+            let (engine, outputs) = UnavailableEngine::start();
+            Client::start(engine, outputs, ClientTimings::default(), || {}).unwrap()
+        };
+        cx.update(|cx| Tokio::init(cx, slot));
+        let backend = ClientConnect::with_steps(client.handle(), steps.clone() as _);
+        Setup {
+            backend,
+            steps,
+            _client: client,
+        }
+    }
+
+    /// Runs a step to its result (the steps run on a real runtime).
+    fn run(
+        cx: &mut TestAppContext,
+        step: impl FnOnce(&mut App) -> StepTask,
+    ) -> Result<BackendStep, FailureKind> {
+        let out = Rc::new(RefCell::new(None));
+        let o = Rc::clone(&out);
+        cx.update(|cx| {
+            let task = step(cx);
+            cx.spawn(async move |_| *o.borrow_mut() = Some(task.await))
+                .detach();
+        });
+        let end = Instant::now() + Duration::from_secs(10);
+        let (_tx, rx) = sync_channel::<()>(1);
+        loop {
+            cx.run_until_parked();
+            if let Some(r) = out.borrow_mut().take() {
+                return r;
+            }
+            assert!(Instant::now() < end, "the step did not finish");
+            let _ = rx.recv_timeout(Duration::from_millis(5));
+        }
+    }
+
+    fn request() -> SignInRequest {
+        SignInRequest {
+            address: "chat.example".to_owned(),
+            username: "me".to_owned(),
+            password: SecretString::from("password"),
+        }
+    }
+
+    fn nothing_pending(b: &ClientConnect) -> bool {
+        b.with(|s| {
+            s.target.is_none()
+                && s.password.is_none()
+                && s.totp.is_none()
+                && s.signed.is_none()
+                && s.cert.is_none()
+        })
+    }
+
+    /// The code was accepted but the session did not start: the result
+    /// says so (the screen returns to the form) and nothing stays pending,
+    /// so no further code is sent with a used challenge.
+    #[gpui::test]
+    fn a_session_that_does_not_start_after_the_code_starts_over(cx: &mut TestAppContext) {
+        let s = setup(
+            cx,
+            FakeSteps::new(vec![Password::Totp], vec![Connect::Fail]),
+        );
+        let b = s.backend.clone();
+        assert_eq!(
+            run(cx, |cx| b.sign_in(request(), cx)),
+            Ok(BackendStep::NeedsTotp)
+        );
+        let b = s.backend.clone();
+        assert_eq!(
+            run(cx, |cx| b.verify_totp(SecretString::from("123456"), cx)),
+            Ok(BackendStep::NotConnected(FailureKind::Session))
+        );
+        assert!(nothing_pending(&s.backend));
+        let b = s.backend.clone();
+        assert_eq!(
+            run(cx, |cx| b.verify_totp(SecretString::from("123456"), cx)),
+            Err(FailureKind::Session)
+        );
+    }
+
+    /// The password stays pending only while a certificate prompt waits to
+    /// resume the step.
+    #[gpui::test]
+    fn the_password_is_kept_only_for_a_certificate_prompt(cx: &mut TestAppContext) {
+        let s = setup(
+            cx,
+            FakeSteps::new(vec![Password::Fail, Password::Cert("AA")], vec![]),
+        );
+        let b = s.backend.clone();
+        assert_eq!(
+            run(cx, |cx| b.sign_in(request(), cx)),
+            Err(FailureKind::Session)
+        );
+        assert!(
+            s.backend.with(|p| p.password.is_none()),
+            "cleared on failure"
+        );
+        let b = s.backend.clone();
+        assert!(matches!(
+            run(cx, |cx| b.sign_in(request(), cx)),
+            Ok(BackendStep::Certificate(_))
+        ));
+        assert!(s.backend.with(|p| p.password.is_some()), "kept to resume");
+    }
+
+    /// Trust pins only the certificate the prompt showed; a different
+    /// fingerprint pins nothing and drops the pending sign-in.
+    #[gpui::test]
+    fn only_the_certificate_shown_is_trusted(cx: &mut TestAppContext) {
+        let s = setup(
+            cx,
+            FakeSteps::new(
+                vec![
+                    Password::Cert("AA"),
+                    Password::Cert("AA"),
+                    Password::SignedIn,
+                ],
+                vec![Connect::Ok],
+            ),
+        );
+        let b = s.backend.clone();
+        let Ok(BackendStep::Certificate(prompt)) = run(cx, |cx| b.sign_in(request(), cx)) else {
+            panic!("a certificate prompt");
+        };
+        assert_eq!(prompt.fingerprint.as_ref(), "AA");
+        let b = s.backend.clone();
+        assert_eq!(
+            run(cx, |cx| b.trust_certificate("BB".into(), cx)),
+            Err(FailureKind::Certificate)
+        );
+        assert!(s.steps.trusted.lock().unwrap().is_empty());
+        assert!(nothing_pending(&s.backend));
+
+        let b = s.backend.clone();
+        assert!(matches!(
+            run(cx, |cx| b.sign_in(request(), cx)),
+            Ok(BackendStep::Certificate(_))
+        ));
+        let b = s.backend.clone();
+        assert!(matches!(
+            run(cx, |cx| b.trust_certificate("AA".into(), cx)),
+            Ok(BackendStep::Connected(_))
+        ));
+        assert_eq!(*s.steps.trusted.lock().unwrap(), ["AA"]);
+        assert!(nothing_pending(&s.backend));
+    }
+}

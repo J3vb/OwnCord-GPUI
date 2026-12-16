@@ -1,10 +1,12 @@
-//! `owncord-native`: the desktop client binary. Phase 0 only sets up logging.
+//! `owncord-native`: the desktop client binary.
 
 use std::process::ExitCode;
 
 use owncord_app::logging::{self, LogInitError, LogSettings};
+use owncord_app::{RunConfig, metrics};
 
 fn main() -> ExitCode {
+    metrics::mark_start();
     let settings = LogSettings::from_env();
     let (guard, bad_directive) = match logging::init(&settings) {
         Ok(guard) => (Some(guard), None),
@@ -20,6 +22,13 @@ fn main() -> ExitCode {
         version = env!("CARGO_PKG_VERSION"),
         "owncord-native starting"
     );
+    let code = match owncord_app::run(RunConfig::default()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            tracing::error!(error = %e, "owncord-native could not start");
+            ExitCode::FAILURE
+        }
+    };
     drop(guard);
-    ExitCode::SUCCESS
+    code
 }
