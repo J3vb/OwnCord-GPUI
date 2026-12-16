@@ -51,6 +51,8 @@ pub struct ServerEntry {
     pub session: Option<SessionId>,
     /// Connection state of that session.
     pub badge: ConnectionBadge,
+    /// The signed-in user's name (the user bar), when known.
+    pub user_name: Option<Arc<str>>,
 }
 
 /// The servers in top-bar order and the active one.
@@ -87,6 +89,7 @@ impl ServerList {
                     name: Arc::from(name),
                     session: None,
                     badge: ConnectionBadge::Offline,
+                    user_name: None,
                 });
                 self.entries.len() - 1
             }
@@ -101,6 +104,17 @@ impl ServerList {
             changed = true;
         }
         changed
+    }
+
+    /// Names the user signed in on `session`. Returns whether it changed.
+    pub fn set_user_name(&mut self, session: SessionId, name: &str) -> bool {
+        match self.entries.iter_mut().find(|e| e.session == Some(session)) {
+            Some(e) if e.user_name.as_deref() != Some(name) => {
+                e.user_name = Some(Arc::from(name));
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Records the connection state of `session`. Returns whether a badge
@@ -140,6 +154,9 @@ mod tests {
         assert!(l.signed_in("chat.example", "chat.example", s));
         assert!(!l.signed_in("chat.example", "chat.example", s));
         assert_eq!(l.active().unwrap().badge, ConnectionBadge::Connecting);
+        assert!(l.set_user_name(s, "alice"));
+        assert!(!l.set_user_name(s, "alice"));
+        assert_eq!(l.active().unwrap().user_name.as_deref(), Some("alice"));
         assert!(l.set_state(s, &ConnectionState::Closed));
         assert!(!l.set_state(SessionId::new(4).unwrap(), &ConnectionState::Closed));
         assert!(l.session_ended(s));

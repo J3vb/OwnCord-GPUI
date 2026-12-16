@@ -13,19 +13,23 @@
 //! only the ones that changed.
 
 pub mod channel_tree;
+pub mod member_list;
 pub mod message_window;
 pub mod navigator;
 pub mod router;
 pub mod server_list;
 pub mod source;
+pub mod time;
 
 pub use channel_tree::{ChannelGroup, ChannelTree, GroupKey, VoiceParticipant, group_channels};
+pub use member_list::{Member, MemberList};
 pub use message_window::{GROUP_THRESHOLD_MS, ListChange, MessageWindow, WindowRow};
-pub use navigator::{Navigator, Route, SidePanel};
+pub use navigator::{Navigator, Route, RouteKind, SidePanel};
 pub use owncord_client::types::VisiblePanes;
 pub use router::{Applied, OnSessionEnded, ViewModels, start_pump};
 pub use server_list::{ConnectionBadge, ServerEntry, ServerList};
 pub use source::AccumulatorSource;
+pub use time::{TimeLabel, time_label, today};
 
 /// Local date and time of a row, as the view models compute it.
 pub use jiff::civil::{Date, DateTime};

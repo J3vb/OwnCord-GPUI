@@ -11,6 +11,12 @@ pub enum Route {
     /// Sign-in and server choice.
     #[default]
     Connect,
+    /// A live session before a channel is chosen (its channel list has
+    /// not arrived yet).
+    Server {
+        /// The session.
+        session: SessionId,
+    },
     /// A channel of a live session.
     Channel {
         /// The session (one per signed-in server and account).
@@ -18,6 +24,26 @@ pub enum Route {
         /// The channel.
         channel: ChannelId,
     },
+}
+
+/// Which destination renders a route (section 10.2): the shell looks the
+/// kind up in its registry and never names a feature.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RouteKind {
+    /// The sign-in screen.
+    Connect,
+    /// The server shell (channel tree, main pane, member list).
+    Server,
+}
+
+impl Route {
+    /// The destination that renders this route.
+    pub fn kind(self) -> RouteKind {
+        match self {
+            Self::Connect => RouteKind::Connect,
+            Self::Server { .. } | Self::Channel { .. } => RouteKind::Server,
+        }
+    }
 }
 
 /// What the right panel shows (members by default).
@@ -91,7 +117,7 @@ impl Navigator {
     /// The session the main route belongs to.
     pub fn session(&self) -> Option<SessionId> {
         match self.main {
-            Route::Channel { session, .. } => Some(session),
+            Route::Server { session } | Route::Channel { session, .. } => Some(session),
             Route::Connect => None,
         }
     }
@@ -100,8 +126,22 @@ impl Navigator {
     pub fn main_channel(&self) -> Option<ChannelId> {
         match self.main {
             Route::Channel { channel, .. } => Some(channel),
-            Route::Connect => None,
+            Route::Server { .. } | Route::Connect => None,
         }
+    }
+
+    /// Shows the server of `session` before a channel is chosen. Returns
+    /// whether anything changed.
+    pub fn open_server(&mut self, session: SessionId) -> bool {
+        if self.session() == Some(session) {
+            return false;
+        }
+        self.dm_tabs.clear();
+        self.open_dm = None;
+        self.direct_open = false;
+        self.main = Route::Server { session };
+        self.main_at_bottom = true;
+        true
     }
 
     /// Shows `channel` of `session` in the main pane; a new conversation
@@ -244,5 +284,22 @@ mod tests {
         n.toggle_direct();
         n.open_channel(s(2), c(1));
         assert!(!n.direct_open());
+    }
+
+    #[test]
+    fn a_server_without_a_channel_publishes_the_session_only() {
+        let mut n = Navigator::new();
+        assert_eq!(n.main().kind(), RouteKind::Connect);
+        assert!(n.open_server(s(1)));
+        assert!(!n.open_server(s(1)), "the same session is no change");
+        assert_eq!(n.main().kind(), RouteKind::Server);
+        let p = n.visible_panes();
+        assert_eq!((p.session_id, p.main_channel), (Some(s(1)), None));
+        assert!(!p.main_at_bottom, "no conversation, nothing to mark read");
+        assert!(n.open_channel(s(1), c(3)));
+        assert_eq!(n.main().kind(), RouteKind::Server);
+        // Opening the server again does not drop the open channel.
+        assert!(!n.open_server(s(1)));
+        assert_eq!(n.main_channel(), Some(c(3)));
     }
 }

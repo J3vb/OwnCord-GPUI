@@ -13,6 +13,7 @@ use owncord_bridge::{EventPump, PumpBudget, Wake};
 use owncord_client::types::{DeltaGroup, DeltaKind, SessionId, SharedAccumulator, WindowKey};
 
 use crate::channel_tree::ChannelTree;
+use crate::member_list::MemberList;
 use crate::message_window::MessageWindow;
 use crate::navigator::Navigator;
 use crate::server_list::ServerList;
@@ -29,6 +30,8 @@ pub struct Applied {
     pub dropped: bool,
     /// The channel tree changed.
     pub tree: bool,
+    /// The member list changed.
+    pub members: bool,
     /// Message windows that changed.
     pub windows: usize,
     /// The group ended its session.
@@ -45,6 +48,8 @@ pub struct ViewModels {
     pub servers: Entity<ServerList>,
     /// The channel tree of the live session.
     pub tree: Entity<ChannelTree>,
+    /// The member list of the live session.
+    pub members: Entity<MemberList>,
     /// Navigation.
     pub navigator: Entity<Navigator>,
     windows: HashMap<WindowKey, Entity<MessageWindow>>,
@@ -70,6 +75,7 @@ impl ViewModels {
         Self {
             servers: cx.new(|_| ServerList::new()),
             tree: cx.new(|_| ChannelTree::new()),
+            members: cx.new(|_| MemberList::new()),
             navigator: cx.new(|_| Navigator::new()),
             windows: HashMap::new(),
             tz,
@@ -130,11 +136,17 @@ impl ViewModels {
                 DeltaKind::SessionEnded => {
                     out.ended = true;
                     out.tree |= self.tree.update(cx, |t, _| t.apply(delta));
+                    out.members |= self.members.update(cx, |m, _| m.apply(delta));
                     for (key, w) in &self.windows {
                         if w.update(cx, |w, _| w.apply(delta)) && !touched.contains(key) {
                             touched.push(*key);
                         }
                     }
+                }
+                DeltaKind::MemberChanged { .. }
+                | DeltaKind::MemberRemoved { .. }
+                | DeltaKind::PresenceChanged { .. } => {
+                    out.members |= self.members.update(cx, |m, _| m.apply(delta));
                 }
                 kind => {
                     if let Some(key) = kind.window() {
@@ -143,13 +155,15 @@ impl ViewModels {
                             touched.push(key);
                         }
                     }
-                    // Members, presence and typing get their entities with
-                    // their lanes (phase 1 lane F).
+                    // Typing gets its entity with its lane (phase 1 lane F).
                 }
             }
         }
         if out.tree {
             self.tree.update(cx, |_, cx| cx.notify());
+        }
+        if out.members {
+            self.members.update(cx, |_, cx| cx.notify());
         }
         for key in &touched {
             if let Some(w) = self.windows.get(key) {
