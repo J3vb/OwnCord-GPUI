@@ -7,8 +7,9 @@ use std::sync::Arc;
 use gpui::{App, Entity};
 use jiff::Timestamp;
 use owncord_client::types::{
-    CategoryId, ChannelId, ChannelKind, ChannelRow, DeltaGroup, DeltaKind, MemberRow, MessageId,
-    MessageKey, MessageRow, Rev, RowState, SessionId, UserId, WindowKey,
+    AttemptId, CategoryId, ChannelId, ChannelKind, ChannelRow, ConnectionState, DeltaGroup,
+    DeltaKind, MemberRow, MessageId, MessageKey, MessageRow, Rev, RowState, SessionId, UserId,
+    WindowKey,
 };
 
 use crate::channel_tree::VoiceParticipant;
@@ -137,6 +138,12 @@ pub fn load(models: &Entity<ViewModels>, session: SessionId, count: usize, cx: &
         m.servers.update(cx, |s, _| {
             s.signed_in("chat.example:8443", "chat.example:8443", session);
             s.set_user_name(session, "owl");
+            s.set_state(
+                session,
+                &ConnectionState::Connected {
+                    attempt: AttemptId(1),
+                },
+            );
         });
         m.navigator.update(cx, |n, _| {
             n.open_server(session);

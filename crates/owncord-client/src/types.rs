@@ -4,8 +4,8 @@
 
 pub use crate::flow::FailureKind;
 pub use owncord_core::{
-    ChannelRow, ConnectionState, Delta, DeltaGroup, DeltaKind, DeltaSink, FailReason, MemberRow,
-    MessageKey, MessageRow, Rev, RowState, SharedAccumulator, VisiblePanes, WindowKey,
+    AttemptId, ChannelRow, ConnectionState, Delta, DeltaGroup, DeltaKind, DeltaSink, FailReason,
+    MemberRow, MessageKey, MessageRow, Rev, RowState, SharedAccumulator, VisiblePanes, WindowKey,
 };
 pub use owncord_proto::payloads::ChannelKind;
 pub use owncord_proto::{CategoryId, ChannelId, ClientMessageId, MessageId, SessionId, UserId};
