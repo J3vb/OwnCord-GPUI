@@ -6,9 +6,38 @@
 //!
 //! Never: No implementation of the engine.
 //!
-//! Layer rules: `docs/architecture.md` section 2.3 and 2.4.
+//! Layer rules: `docs/architecture.md` section 2.3 and 2.4. Design: section
+//! 9.2 (call ownership and routing), section 3.3 (queues), D-13.
+//!
+//! This is a frozen interface (section 14, step 1): a change is a small
+//! separate PR reviewed for architecture. Enums that will grow with the voice
+//! lane are `#[non_exhaustive]`, so adding a variant does not break callers.
+//!
+//! Data flow (section 9.2):
+//!
+//! ```text
+//! core   -> client: VoiceInbound { session_id, event }       (ordered, lossless)
+//! client -> engine: VoiceDirective (VoiceEngine::submit)     (bounded, Busy when full)
+//! engine -> client: VoiceOutput { owner, kind }              (bounded, lossless)
+//! ```
+//!
+//! The client's router drops every inbound event and output that does not
+//! match the current [`VoiceOwner`].
 
-// Layer edges from docs/architecture.md section 2.4, declared ahead of use
-// so the layering compiles from day one; step 1 replaces these with real
-// imports. `cargo xtask check-deps` keeps the edges inside the table.
-use owncord_proto as _;
+mod engine;
+#[cfg(any(test, feature = "test-support"))]
+mod fake;
+mod types;
+
+pub use engine::{
+    EngineBusy, OutputClosed, VOICE_QUEUE_CAPACITY, VoiceEngine, VoiceOutputReceiver,
+    VoiceOutputSender, output_channel,
+};
+#[cfg(any(test, feature = "test-support"))]
+pub use fake::FakeVoiceEngine;
+pub use types::{
+    CallOwnership, DeviceId, DeviceInfo, DeviceKind, DeviceSelection, DisconnectReason,
+    E2eeFailure, EngineState, JoinAttempt, KeyRole, OutboundSignal, PeerAnnounce, PeerOffer,
+    PeerVolume, VoiceDirective, VoiceError, VoiceInbound, VoiceInboundEvent, VoiceOutput,
+    VoiceOutputKind, VoiceOwner, VoiceParticipant, VoiceStats, VoiceToken,
+};

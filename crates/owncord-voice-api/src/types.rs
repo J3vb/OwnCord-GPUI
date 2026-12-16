@@ -1,0 +1,512 @@
+//! Value types of the voice interface (section 9.2).
+
+use owncord_proto::{ChannelId, RequestId, SessionId, UserId};
+use secrecy::SecretString;
+use std::fmt;
+use std::sync::Arc;
+
+/// One voice join within a session. Bumped on every join and every leave, so
+/// a late event for an earlier join (a `voice_moved` queued before a leave)
+/// cannot act on the current call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct JoinAttempt(pub u64);
+
+impl JoinAttempt {
+    /// The next attempt (saturating: 2^64 joins never happen).
+    pub const fn next(self) -> Self {
+        Self(self.0.saturating_add(1))
+    }
+}
+
+/// Who a call belongs to. Every directive and output names it; the router
+/// drops anything whose owner is not the current one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct VoiceOwner {
+    /// The sign-in that holds the call.
+    pub session_id: SessionId,
+    /// The voice channel.
+    pub channel: ChannelId,
+    /// The join within that session.
+    pub join_attempt: JoinAttempt,
+    /// The `voice_join` request the token answered.
+    pub request_id: RequestId,
+}
+
+/// Where the account's one call is (section 9.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CallOwnership {
+    /// No call on this account that this client knows of.
+    #[default]
+    None,
+    /// This client holds the call.
+    HeldHere(VoiceOwner),
+    /// Another device of the account holds a call in `channel`: the UI shows
+    /// "in a call on another device" with a "move call here" action; this
+    /// client never sends `voice_leave` for it and never rejoins on its own.
+    ElsewhereOnAccount {
+        /// The channel the other device is in.
+        channel: ChannelId,
+    },
+}
+
+/// The E2EE role this client starts with (`voice_token.is_key_holder`). Only
+/// the initial role: the holder is re-derived from the roster on every join
+/// and leave (section 9.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum KeyRole {
+    /// Generates and distributes the room key.
+    Holder,
+    /// Receives the room key from the holder.
+    Member,
+}
+
+/// A LiveKit access token: a secret (KEY-3), redacted in `Debug`.
+#[derive(Clone)]
+pub struct VoiceToken(pub SecretString);
+
+impl fmt::Debug for VoiceToken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("VoiceToken([redacted])")
+    }
+}
+
+/// An audio or video device id as the OS backend names it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct DeviceId(pub Arc<str>);
+
+/// Device class.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DeviceKind {
+    /// Microphone.
+    AudioInput,
+    /// Speakers or headphones.
+    AudioOutput,
+    /// Camera.
+    Camera,
+}
+
+/// One device the engine can use.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct DeviceInfo {
+    /// Backend id.
+    pub id: DeviceId,
+    /// Display name (sanitised before display).
+    pub name: Arc<str>,
+    /// Class.
+    pub kind: DeviceKind,
+    /// The OS default for its class.
+    pub is_default: bool,
+}
+
+/// Which devices to use; `None` follows the OS default.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DeviceSelection {
+    /// Microphone.
+    pub input: Option<DeviceId>,
+    /// Output.
+    pub output: Option<DeviceId>,
+    /// Camera.
+    pub camera: Option<DeviceId>,
+}
+
+/// Per-peer playback volume in percent, `0..=200` (clamped).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PeerVolume(u16);
+
+impl PeerVolume {
+    /// Unity gain.
+    pub const DEFAULT: Self = Self(100);
+
+    /// A volume, clamped to `0..=200`.
+    pub const fn new(percent: u16) -> Self {
+        Self(if percent > 200 { 200 } else { percent })
+    }
+
+    /// The percentage.
+    pub const fn percent(self) -> u16 {
+        self.0
+    }
+}
+
+/// One participant's voice state (`voice_state`, roster entries).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct VoiceParticipant {
+    /// The voice channel.
+    pub channel: ChannelId,
+    /// The user.
+    pub user: UserId,
+    /// Self-muted.
+    pub muted: bool,
+    /// Self-deafened.
+    pub deafened: bool,
+    /// Muted by a moderator.
+    pub server_muted: bool,
+    /// Deafened by a moderator.
+    pub server_deafened: bool,
+    /// Camera on.
+    pub camera: bool,
+    /// Screen share on.
+    pub screenshare: bool,
+}
+
+/// A peer's E2EE announce as relayed by the server (`voice_e2ee_announce`).
+/// Key material stays base64 text here; `owncord-crypto` parses and verifies
+/// it inside the engine.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PeerAnnounce {
+    /// The announcing user.
+    pub user: UserId,
+    /// Ephemeral ECDH public key (base64).
+    pub public_key: Arc<str>,
+    /// Identity signature over the key (base64, P1363).
+    pub signature: Arc<str>,
+    /// The announcing device's identity key, when sent.
+    pub identity_public_key: Option<Arc<str>>,
+    /// Decodable video codecs; empty means `vp8`, `h264`.
+    pub video_decode: Vec<Arc<str>>,
+    /// The peer holds two key slots.
+    pub key_slots: bool,
+    /// The peer unwraps v3 offers.
+    pub bound_offers: bool,
+}
+
+/// A wrapped room key relayed to this client (`voice_e2ee_offer`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PeerOffer {
+    /// The sender (the key holder, if honest).
+    pub from: UserId,
+    /// Wrapped key (base64).
+    pub encrypted_key: Arc<str>,
+    /// GCM IV (base64).
+    pub iv: Arc<str>,
+}
+
+/// Why a call ended or must end.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum DisconnectReason {
+    /// The user left.
+    UserLeft,
+    /// `voice_disconnected` "Call moved to another device": sets
+    /// [`CallOwnership::ElsewhereOnAccount`] and never triggers a rejoin.
+    MovedToOtherDevice,
+    /// A moderator disconnected the user.
+    Kicked,
+    /// The session ended (sign-out, server switch, shutdown).
+    SessionEnded,
+    /// The media connection was lost and could not be recovered.
+    ConnectionLost,
+    /// The SDK reported removal or a duplicate identity; the orchestrator
+    /// waits for signalling before any rejoin.
+    RemovedByServer,
+    /// Another reason, as sanitised server text.
+    Other(Arc<str>),
+}
+
+/// Signalling for the current call, produced by core from server frames and
+/// routed by the client (section 9.2). Roster changes and E2EE frames keep
+/// their relative order.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub enum VoiceInboundEvent {
+    /// `voice_token`: accepted only for the one outstanding join.
+    Token {
+        /// The channel the token is for.
+        channel: ChannelId,
+        /// The `voice_join` request it answers, when the reply carries it.
+        request_id: Option<RequestId>,
+        /// Signalling URL as the server sent it (validated by the engine
+        /// with `owncord_parse::voice::validate_voice_url`, TLS-7).
+        url: Arc<str>,
+        /// Pre-3.1 loopback-only direct URL; usually empty.
+        direct_url: Option<Arc<str>>,
+        /// The access token.
+        token: VoiceToken,
+        /// Initial E2EE role.
+        role: KeyRole,
+    },
+    /// A participant joined or changed state.
+    State(VoiceParticipant),
+    /// A participant left a channel.
+    Left {
+        /// The channel.
+        channel: ChannelId,
+        /// The user.
+        user: UserId,
+    },
+    /// A full roster snapshot (join, resume, `ready` diff).
+    Roster {
+        /// The channel.
+        channel: ChannelId,
+        /// Everyone in it.
+        participants: Vec<VoiceParticipant>,
+    },
+    /// The queue to the orchestrator overflowed or a gap was seen: rebuild
+    /// the call state from this snapshot (section 3.3).
+    Resync {
+        /// The channel.
+        channel: ChannelId,
+        /// Everyone in it.
+        participants: Vec<VoiceParticipant>,
+    },
+    /// This user was moved to another channel.
+    Moved {
+        /// The new channel.
+        to: ChannelId,
+    },
+    /// This connection's call ended on the server side.
+    Disconnected(DisconnectReason),
+    /// A peer's E2EE announce.
+    Announce(PeerAnnounce),
+    /// A wrapped room key for this client.
+    Offer(PeerOffer),
+    /// The server's video upload cap in bits per second (`0` = none).
+    VideoBitrateCap(u64),
+}
+
+/// A [`VoiceInboundEvent`] tagged with the session it came from.
+#[derive(Debug, Clone)]
+pub struct VoiceInbound {
+    /// The sign-in that produced it.
+    pub session_id: SessionId,
+    /// The event.
+    pub event: VoiceInboundEvent,
+}
+
+/// What the client tells the engine. Each names the owner it is for; the
+/// engine ignores directives for an owner other than its current one.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub enum VoiceDirective {
+    /// Join the room for `owner` with a fresh ephemeral key (section 9.4).
+    Connect {
+        /// The call.
+        owner: VoiceOwner,
+        /// Signalling URL (validated by the engine, TLS-7).
+        url: Arc<str>,
+        /// Access token.
+        token: VoiceToken,
+        /// Initial E2EE role.
+        initial_role: KeyRole,
+        /// Devices to open.
+        devices: DeviceSelection,
+    },
+    /// Signalling for the current call.
+    Signal {
+        /// The call.
+        owner: VoiceOwner,
+        /// The event.
+        event: VoiceInboundEvent,
+    },
+    /// Re-announce, recompute the key holder and re-offer after a socket
+    /// resume while the call is held here (section 4.5 step 7).
+    Resumed {
+        /// The call.
+        owner: VoiceOwner,
+    },
+    /// Replace the access token (`voice_token_refresh`).
+    RefreshToken {
+        /// The call.
+        owner: VoiceOwner,
+        /// New token.
+        token: VoiceToken,
+    },
+    /// Mute or unmute the microphone.
+    SetMuted {
+        /// The call.
+        owner: VoiceOwner,
+        /// Muted.
+        muted: bool,
+    },
+    /// Deafen or undeafen.
+    SetDeafened {
+        /// The call.
+        owner: VoiceOwner,
+        /// Deafened.
+        deafened: bool,
+    },
+    /// Local playback volume of one peer.
+    SetPeerVolume {
+        /// The call.
+        owner: VoiceOwner,
+        /// The peer.
+        user: UserId,
+        /// Volume.
+        volume: PeerVolume,
+    },
+    /// Switch devices (also outside a call, for the next one).
+    SetDevices(DeviceSelection),
+    /// Leave the room, unpublish, zeroize keys (E2E-4).
+    Disconnect {
+        /// The call.
+        owner: VoiceOwner,
+        /// Why.
+        reason: DisconnectReason,
+    },
+}
+
+/// A frame the engine asks the client to send on the server socket.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum OutboundSignal {
+    /// `voice_e2ee_announce` (always with `identity_public_key`,
+    /// `key_slots`, `bound_offers` and `video_decode`, section 5.2).
+    Announce {
+        /// Ephemeral ECDH public key (base64).
+        public_key: Arc<str>,
+        /// Identity signature (base64, P1363).
+        signature: Arc<str>,
+        /// This device's identity key (base64).
+        identity_public_key: Arc<str>,
+        /// Decodable codecs.
+        video_decode: Vec<Arc<str>>,
+        /// Two key slots supported.
+        key_slots: bool,
+        /// v3 offers supported.
+        bound_offers: bool,
+    },
+    /// `voice_e2ee_offer` to one peer.
+    Offer {
+        /// The recipient.
+        target: UserId,
+        /// Wrapped key (base64).
+        encrypted_key: Arc<str>,
+        /// GCM IV (base64).
+        iv: Arc<str>,
+    },
+    /// `voice_speak`.
+    Speak(bool),
+    /// `voice_watch`: whose screen shares and music are watched.
+    Watch {
+        /// Watched screen sharers.
+        screens: Vec<UserId>,
+        /// Music sharer listened to.
+        music: Option<UserId>,
+    },
+}
+
+/// Engine connection state for the current call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum EngineState {
+    /// Joining the room.
+    Connecting,
+    /// In the room; `secured` once the room key is in use (E2E-5: never
+    /// shown as secured before).
+    Connected {
+        /// Media is end-to-end encrypted with a verified key.
+        secured: bool,
+    },
+    /// Media reconnecting.
+    Reconnecting,
+    /// Left the room.
+    Disconnected(DisconnectReason),
+}
+
+/// Periodic call statistics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct VoiceStats {
+    /// Round trip to the media server, ms.
+    pub rtt_ms: u32,
+    /// Inbound packet loss, per mille.
+    pub packet_loss_permille: u16,
+    /// Outbound audio bitrate, bit/s.
+    pub audio_send_bps: u32,
+    /// Frames dropped late on the video path since the last report.
+    pub video_frames_dropped_late: u32,
+}
+
+/// What kind of E2EE failure happened (mirrors `owncord-crypto`'s error
+/// kinds without depending on that crate, section 2.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum E2eeFailure {
+    /// Malformed key material or offer.
+    BadFormat,
+    /// An announce signature did not verify.
+    BadSignature,
+    /// A peer's identity key is not pinned or exceeds the pin set.
+    UnpinnedKey,
+    /// An offer's epoch went backwards.
+    EpochRollback,
+    /// A v3 offer's sender/recipient binding did not match.
+    Binding,
+    /// No room key: nothing is published (fail closed, E2E-5).
+    NoRoomKey,
+}
+
+/// Engine errors (section 6.1).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum VoiceError {
+    /// The access token expired; the orchestrator refreshes it.
+    #[error("voice token expired")]
+    TokenExpired,
+    /// The room could not be joined.
+    #[error("could not connect to the voice server")]
+    Connect,
+    /// End-to-end encryption failed.
+    #[error("voice encryption failed: {0:?}")]
+    E2ee(E2eeFailure),
+    /// A device could not be opened or was lost.
+    #[error("audio or video device error")]
+    Device,
+    /// A newer join replaced this one.
+    #[error("superseded by a newer join")]
+    Superseded,
+    /// The account's call is held on another device.
+    #[error("the call is held on another device")]
+    HeldElsewhere,
+}
+
+/// What the engine produced.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub enum VoiceOutputKind {
+    /// A frame to send on the server socket.
+    Frame(OutboundSignal),
+    /// A state change.
+    State(EngineState),
+    /// Statistics.
+    Stats(VoiceStats),
+    /// An error.
+    Error(VoiceError),
+}
+
+/// One engine output, tagged with the call it belongs to.
+#[derive(Debug, Clone)]
+pub struct VoiceOutput {
+    /// The call.
+    pub owner: VoiceOwner,
+    /// The output.
+    pub kind: VoiceOutputKind,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tokens_never_reach_debug() {
+        let t = VoiceToken(SecretString::from("lk-jwt-sentinel"));
+        let event = VoiceInboundEvent::Token {
+            channel: ChannelId::new(1).unwrap(),
+            request_id: None,
+            url: Arc::from("/livekit"),
+            direct_url: None,
+            token: t.clone(),
+            role: KeyRole::Member,
+        };
+        let shown = format!("{t:?} {event:?}");
+        assert!(!shown.contains("lk-jwt-sentinel"), "{shown}");
+    }
+
+    #[test]
+    fn volume_is_clamped_and_attempts_advance() {
+        assert_eq!(PeerVolume::new(500).percent(), 200);
+        assert_eq!(PeerVolume::DEFAULT.percent(), 100);
+        assert_eq!(JoinAttempt(1).next(), JoinAttempt(2));
+        assert_eq!(JoinAttempt(u64::MAX).next(), JoinAttempt(u64::MAX));
+        assert_eq!(CallOwnership::default(), CallOwnership::None);
+    }
+}
