@@ -1,7 +1,8 @@
 //! `owncord-testserver` (dev).
 //!
 //! Owns: The real-server Docker harness and the scripted fake server used by
-//! session and integration tests, and an account over a slow keychain.
+//! session and integration tests, an account over a slow keychain, sign-in
+//! results and certificate prompts.
 //!
 //! Never: Never a normal dependency of a production crate (dev-dependencies
 //! only).
@@ -16,6 +17,7 @@ pub mod account;
 pub mod clock;
 pub mod mem;
 pub mod server;
+pub mod signin;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -30,7 +32,9 @@ use tokio::task::JoinHandle;
 pub use account::SlowAccount;
 pub use clock::ManualClock;
 pub use mem::{MemConnector, MemFrame, MemServerEnd};
+pub use owncord_transport::test_support::pending_cert;
 pub use server::{FakeServer, HISTORY_PAGE, MOVED, Script, ServerConn, VirtualDevice};
+pub use signin::{FAKE_TOKEN, FakeSignIn};
 
 /// Errors building the TLS fake.
 #[derive(Debug, thiserror::Error)]

@@ -19,7 +19,7 @@ use owncord_ui::DestinationRegistry;
 use owncord_viewmodel::{RouteKind, ViewModels};
 
 pub use backend::{BackendStep, CertPrompt, ConnectBackend, SignInRequest, SignedInfo, StepTask};
-pub use flow::{ConnectFlow, Next, Stage};
+pub use flow::{ConnectFlow, MAX_SIGN_OUT_WAITS, Next, Stage};
 pub use view::ConnectView;
 
 /// Registers the sign-in screen as the `Connect` destination.

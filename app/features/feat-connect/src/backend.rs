@@ -52,6 +52,9 @@ pub enum BackendStep {
     /// A sign-out of the same profile still runs (`connect` returned
     /// `BarrierPending`); call [`ConnectBackend::retry_connect`].
     SigningOut,
+    /// The password (and code) were accepted but the session did not
+    /// start. Nothing stays pending: the sign-in starts over from the form.
+    NotConnected(FailureKind),
 }
 
 /// The result of a step.
@@ -63,8 +66,9 @@ pub trait ConnectBackend: 'static {
     fn sign_in(&self, request: SignInRequest, cx: &mut App) -> StepTask;
     /// The TOTP step (then connect).
     fn verify_totp(&self, code: SecretString, cx: &mut App) -> StepTask;
-    /// Pins the pending certificate and resumes the step it stopped.
-    fn trust_certificate(&self, cx: &mut App) -> StepTask;
+    /// Pins the pending certificate, when it is the one with `fingerprint`
+    /// (the one the user saw), and resumes the step it stopped.
+    fn trust_certificate(&self, fingerprint: SharedString, cx: &mut App) -> StepTask;
     /// Tries `connect` again after [`BackendStep::SigningOut`].
     fn retry_connect(&self, cx: &mut App) -> StepTask;
     /// Forgets every pending step (cancel, certificate refused).

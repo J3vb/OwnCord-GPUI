@@ -182,6 +182,12 @@ impl SignInFlow {
         }
     }
 
+    /// A flow with an in-memory pin store (pins last for this run) and no
+    /// keychain: nothing is remembered.
+    pub fn in_memory() -> Self {
+        Self::new(Arc::new(PinStore::new(None)), None, AddrPolicy::default())
+    }
+
     /// A flow with an in-memory pin store (pins last for this run) over the
     /// OS keychain when one opens; without one nothing is remembered.
     pub async fn open_default() -> Self {

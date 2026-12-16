@@ -140,9 +140,9 @@ impl ConnectView {
 
     /// The user trusts the prompted certificate.
     pub fn trust_certificate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.flow.trust() {
+        if let Some(fingerprint) = self.flow.trust() {
             self.overlay.update(cx, |o, cx| o.clear(cx));
-            let task = self.backend.trust_certificate(cx);
+            let task = self.backend.trust_certificate(fingerprint, cx);
             self.run(task, window, cx);
         }
     }
@@ -180,6 +180,7 @@ impl ConnectView {
                 self.run(task, window, cx);
             }
             Next::Connected(info) => self.connected(info, window, cx),
+            Next::GaveUp => self.backend.abandon(),
             Next::Show => self.show_stage(window, cx),
         }
         cx.notify();

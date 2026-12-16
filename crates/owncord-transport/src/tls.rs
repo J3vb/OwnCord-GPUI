@@ -75,7 +75,8 @@ pub enum PinError {
 }
 
 /// A certificate the user has to confirm (TLS-5). Opaque: only a failed
-/// handshake creates one, and [`PinStore::confirm`] is the only way to pin.
+/// handshake creates one (and `test_support::pending_cert` in tests), and
+/// [`PinStore::confirm`] is the only way to pin.
 #[derive(Clone, PartialEq, Eq)]
 pub struct PendingCert {
     key: ServerKey,
@@ -84,6 +85,19 @@ pub struct PendingCert {
 }
 
 impl PendingCert {
+    #[cfg(feature = "test-support")]
+    pub(crate) fn for_test_support(
+        key: ServerKey,
+        fingerprint: &str,
+        previous: Option<&str>,
+    ) -> Self {
+        Self {
+            key,
+            fingerprint: fingerprint.to_owned(),
+            previous: previous.map(str::to_owned),
+        }
+    }
+
     /// The server the certificate belongs to.
     #[must_use]
     pub fn server_key(&self) -> &ServerKey {

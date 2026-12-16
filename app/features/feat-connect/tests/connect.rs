@@ -17,7 +17,9 @@ use feat_connect::{
     BackendStep, CertPrompt, ConnectBackend, ConnectView, SignInRequest, SignedInfo, Stage,
     StepTask,
 };
-use gpui::{App, AppContext as _, Entity, Task, TestAppContext, VisualTestContext, px, size};
+use gpui::{
+    App, AppContext as _, Entity, SharedString, Task, TestAppContext, VisualTestContext, px, size,
+};
 use owncord_client::types::{ExposeSecret, FailureKind, SecretString, SessionId};
 use owncord_viewmodel::{Route, TimeZone, ViewModels};
 
@@ -68,8 +70,11 @@ impl ConnectBackend for Shared {
             .push(format!("totp {}", code.expose_secret()));
         Task::ready(self.0.next())
     }
-    fn trust_certificate(&self, cx: &mut App) -> StepTask {
-        self.0.calls.borrow_mut().push("trust".into());
+    fn trust_certificate(&self, fingerprint: SharedString, cx: &mut App) -> StepTask {
+        self.0
+            .calls
+            .borrow_mut()
+            .push(format!("trust {fingerprint}"));
         let _ = cx;
         Task::ready(self.0.next())
     }
@@ -236,6 +241,35 @@ fn the_certificate_prompt_trusts_or_refuses(cx: &mut TestAppContext) {
     assert_eq!(stage(&view, &mut vcx), Stage::Form);
     assert_eq!(
         fake.calls.borrow().last().map(String::as_str),
-        Some("trust")
+        Some("trust AA:BB"),
+        "the certificate shown is the one trusted"
+    );
+}
+
+/// A sign-out that does not finish: the "Signing out" wait gives up after
+/// a bounded number of tries, forgets the pending sign-in and shows the
+/// form with an error.
+#[gpui::test]
+fn a_sign_out_that_does_not_finish_stops_the_wait(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    fake.replies
+        .borrow_mut()
+        .extend((0..feat_connect::MAX_SIGN_OUT_WAITS).map(|_| Ok(BackendStep::SigningOut)));
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.simulate_input("h");
+    vcx.simulate_keystrokes("tab");
+    vcx.simulate_input("u");
+    vcx.simulate_keystrokes("tab");
+    vcx.simulate_input("p");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(stage(&view, &mut vcx), Stage::Form);
+    let calls = fake.calls.borrow().clone();
+    let retries = calls.iter().filter(|c| *c == "retry").count();
+    assert_eq!(retries, usize::from(feat_connect::MAX_SIGN_OUT_WAITS) - 1);
+    assert_eq!(calls.last().map(String::as_str), Some("abandon"));
+    assert_eq!(
+        vcx.read_entity(&view, |v, _| v.flow().error()),
+        Some(owncord_ui::Key::ErrorSessionFailed)
     );
 }

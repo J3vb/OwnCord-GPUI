@@ -1,6 +1,7 @@
 //! The sign-in screen's state machine, free of views so every transition
 //! is tested directly.
 
+use gpui::SharedString;
 use owncord_client::types::FailureKind;
 use owncord_ui::Key;
 
@@ -32,15 +33,23 @@ pub enum Next {
     Show,
     /// Call `retry_connect`.
     RetryConnect,
+    /// Stop waiting for a sign-out: call `abandon`; the form shows.
+    GaveUp,
     /// The session started.
     Connected(SignedInfo),
 }
+
+/// How many times in a row `connect` may wait for a sign-out of the same
+/// profile (each wait is the client's barrier timeout, 5 s) before the
+/// screen gives up and returns to the form.
+pub const MAX_SIGN_OUT_WAITS: u8 = 6;
 
 /// The state machine.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConnectFlow {
     stage: Stage,
     error: Option<Key>,
+    sign_out_waits: u8,
 }
 
 impl Default for ConnectFlow {
@@ -48,6 +57,7 @@ impl Default for ConnectFlow {
         Self {
             stage: Stage::Form,
             error: None,
+            sign_out_waits: 0,
         }
     }
 }
@@ -141,13 +151,15 @@ impl ConnectFlow {
         true
     }
 
-    /// The user trusts the certificate. Returns whether to resume.
-    pub fn trust(&mut self) -> bool {
-        if !matches!(self.stage, Stage::Certificate(_)) {
-            return false;
-        }
+    /// The user trusts the certificate. Returns the fingerprint of the
+    /// certificate shown, to resume with; `None` when no prompt is shown.
+    pub fn trust(&mut self) -> Option<SharedString> {
+        let Stage::Certificate(prompt) = &self.stage else {
+            return None;
+        };
+        let fingerprint = prompt.fingerprint.clone();
         self.stage = Stage::Trusting;
-        true
+        Some(fingerprint)
     }
 
     /// The user refused the certificate, or left the code form: back to
@@ -162,9 +174,17 @@ impl ConnectFlow {
         true
     }
 
-    /// A step finished.
+    /// A step finished. Returns [`Next::GaveUp`] when a sign-out of the
+    /// profile still ran after [`MAX_SIGN_OUT_WAITS`] waits; the caller then
+    /// abandons the pending sign-in.
     pub fn finish(&mut self, result: Result<BackendStep, FailureKind>) -> Next {
         let in_totp = self.stage == Stage::Verifying;
+        if !matches!(
+            result,
+            Ok(BackendStep::SigningOut) | Err(FailureKind::SignOutPending)
+        ) {
+            self.sign_out_waits = 0;
+        }
         match result {
             Ok(BackendStep::Connected(info)) => {
                 *self = Self::default();
@@ -181,9 +201,21 @@ impl ConnectFlow {
                 Next::Show
             }
             Ok(BackendStep::SigningOut) | Err(FailureKind::SignOutPending) => {
+                self.sign_out_waits = self.sign_out_waits.saturating_add(1);
+                if self.sign_out_waits >= MAX_SIGN_OUT_WAITS {
+                    self.sign_out_waits = 0;
+                    self.stage = Stage::Form;
+                    self.error = Some(Key::ErrorSessionFailed);
+                    return Next::GaveUp;
+                }
                 self.stage = Stage::SigningOut;
                 self.error = None;
                 Next::RetryConnect
+            }
+            Ok(BackendStep::NotConnected(kind)) => {
+                self.stage = Stage::Form;
+                self.error = Some(failure_text(kind, false));
+                Next::Show
             }
             Err(kind) => {
                 self.stage = if in_totp { Stage::Totp } else { Stage::Form };
@@ -246,6 +278,49 @@ mod tests {
         assert_eq!(f, ConnectFlow::new());
     }
 
+    /// A session that does not start after an accepted code goes back to
+    /// the form: the code was used and the backend kept nothing.
+    #[test]
+    fn a_session_failure_after_the_code_returns_to_the_form() {
+        let mut f = ConnectFlow::new();
+        f.submit("h", "u", "p");
+        f.finish(Ok(BackendStep::NeedsTotp));
+        assert!(f.submit_totp("123456"));
+        assert_eq!(
+            f.finish(Ok(BackendStep::NotConnected(FailureKind::Unreachable))),
+            Next::Show
+        );
+        assert_eq!(
+            (f.stage(), f.error()),
+            (&Stage::Form, Some(Key::ErrorUnreachable))
+        );
+        assert!(!f.submit_totp("123456"), "no code form to submit");
+        assert!(f.submit("h", "u", "p"));
+    }
+
+    /// The "Signing out" wait gives up after a bounded number of tries.
+    #[test]
+    fn the_sign_out_wait_gives_up() {
+        let mut f = ConnectFlow::new();
+        f.submit("h", "u", "p");
+        for _ in 1..MAX_SIGN_OUT_WAITS {
+            assert_eq!(f.finish(Ok(BackendStep::SigningOut)), Next::RetryConnect);
+        }
+        assert_eq!(f.finish(Ok(BackendStep::SigningOut)), Next::GaveUp);
+        assert_eq!(
+            (f.stage(), f.error()),
+            (&Stage::Form, Some(Key::ErrorSessionFailed))
+        );
+        assert!(!f.is_busy());
+        // A new attempt gets the full number of waits again.
+        f.submit("h", "u", "p");
+        assert_eq!(f.finish(Ok(BackendStep::SigningOut)), Next::RetryConnect);
+        assert_eq!(
+            f.finish(Ok(BackendStep::Connected(info()))),
+            Next::Connected(info())
+        );
+    }
+
     #[test]
     fn a_refused_certificate_returns_to_the_form() {
         let mut f = ConnectFlow::new();
@@ -269,7 +344,7 @@ mod tests {
             fingerprint: "AA".into(),
             previous: Some("BB".into()),
         })));
-        assert!(f.trust());
+        assert_eq!(f.trust(), Some("AA".into()));
         f.finish(Err(FailureKind::Unreachable));
         assert_eq!(
             (f.stage(), f.error()),
