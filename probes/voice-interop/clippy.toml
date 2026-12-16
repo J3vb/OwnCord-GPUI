@@ -1,0 +1,2 @@
+# The probe is throwaway and outside the app workspace: this file stops clippy
+# from picking up the repository root clippy.toml (G-065).

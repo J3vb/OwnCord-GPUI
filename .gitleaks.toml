@@ -1,0 +1,9 @@
+# Extends the default rules. Each allowlist is limited to one rule and one file
+# of generated, non-secret test data; see docs/gotchas.md G-066.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "E2EE test vectors: keys generated for the test, used nowhere else"
+targetRules = ["generic-api-key"]
+paths = ['''^probes/voice-interop/testdata/vectors\.json$''']
