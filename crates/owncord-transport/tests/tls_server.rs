@@ -40,6 +40,8 @@ enum Reply {
     Http(Vec<u8>),
     /// Echo WebSocket text frames.
     WsEcho,
+    /// Complete the upgrade, then drop the connection without a close frame.
+    WsDrop,
 }
 
 struct Server {
@@ -116,6 +118,12 @@ async fn serve_one<S: AsyncRead + AsyncWrite + Unpin>(
                     let _ = ws.send(Message::Text(t)).await;
                 }
             }
+        }
+        Reply::WsDrop => {
+            let Ok(ws) = tokio_tungstenite::accept_async(stream).await else {
+                return;
+            };
+            drop(ws);
         }
     }
 }
@@ -390,4 +398,12 @@ async fn plain_http_works_only_to_loopback_in_developer_mode() {
     let t = transport(&url, &pins, dev);
     assert!(!t.addr().is_tls());
     assert_eq!(signed_in(t.login(&login()).await.unwrap()), "tok-123");
+}
+
+#[tokio::test]
+async fn stream_end_without_close_frame_is_closed_without_code() {
+    let (_server, t) = pinned(Reply::WsDrop).await;
+    let (mut reader, _writer) = t.connect_ws().await.unwrap();
+    assert_eq!(reader.next().await.unwrap(), WsEvent::Closed { code: None });
+    assert!(matches!(reader.next().await, Err(TransportError::Closed)));
 }

@@ -2,6 +2,7 @@
 //! the reader always reads, so protocol pings are answered; the writer sends
 //! with a per-frame timeout and is unusable after one expires.
 
+use std::net::SocketAddr;
 use std::time::Duration;
 
 use futures_util::stream::{SplitSink, SplitStream};
@@ -9,6 +10,7 @@ use futures_util::{SinkExt, StreamExt};
 use owncord_proto::MAX_WS_MESSAGE_BYTES;
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::error::ProtocolError;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream};
 
@@ -23,6 +25,10 @@ pub const WS_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Most resolved addresses tried per connect.
 const MAX_CONNECT_ADDRS: usize = 8;
+
+/// Shortest deadline for one address; each gets an equal share of the
+/// connect timeout, but never less than this.
+const MIN_PER_ADDR_TIMEOUT: Duration = Duration::from_secs(1);
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
@@ -79,11 +85,27 @@ impl WsReader {
                 })
             }
             Ok(_) => Ok(WsEvent::Activity),
+            // The peer dropped the connection without a close frame: a plain
+            // TCP reset, or over TLS an end of stream without close_notify,
+            // which rustls reports as UnexpectedEof (G-069).
+            Err(e) if ended_without_close(&e) => {
+                self.closed = true;
+                Ok(WsEvent::Closed { code: None })
+            }
             Err(e) => {
                 self.closed = true;
                 Err(TransportError::from_ws(&e))
             }
         }
+    }
+}
+
+fn ended_without_close(err: &tokio_tungstenite::tungstenite::Error) -> bool {
+    use tokio_tungstenite::tungstenite::Error as E;
+    match err {
+        E::Protocol(ProtocolError::ResetWithoutClosingHandshake) => true,
+        E::Io(io) => io.kind() == std::io::ErrorKind::UnexpectedEof,
+        _ => false,
     }
 }
 
@@ -210,19 +232,67 @@ impl Transport {
     async fn dial(&self) -> Result<TcpStream, TransportError> {
         let host = self.addr().host();
         let port = self.addr().port();
-        let addrs = tokio::net::lookup_host((host.as_str(), port))
+        let addrs: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), port))
             .await
-            .map_err(|_| TransportError::Dns)?;
-        let mut last = TransportError::Dns;
-        for addr in addrs.take(MAX_CONNECT_ADDRS) {
-            match TcpStream::connect(addr).await {
-                Ok(stream) => {
-                    let _ = stream.set_nodelay(true);
-                    return Ok(stream);
-                }
-                Err(_) => last = TransportError::Connect,
+            .map_err(|_| TransportError::Dns)?
+            .take(MAX_CONNECT_ADDRS)
+            .collect();
+        let count = u32::try_from(addrs.len()).unwrap_or(1).max(1);
+        let per_addr = (self.options().connect_timeout / count).max(MIN_PER_ADDR_TIMEOUT);
+        dial_addrs(&addrs, per_addr).await
+    }
+}
+
+/// Tries each address in order, each with its own deadline, so an
+/// unreachable first address cannot use the whole connect budget.
+async fn dial_addrs(addrs: &[SocketAddr], per_addr: Duration) -> Result<TcpStream, TransportError> {
+    let mut last = TransportError::Dns;
+    for addr in addrs {
+        match tokio::time::timeout(per_addr, TcpStream::connect(*addr)).await {
+            Ok(Ok(stream)) => {
+                let _ = stream.set_nodelay(true);
+                return Ok(stream);
             }
+            Ok(Err(_)) => last = TransportError::Connect,
+            Err(_) => last = TransportError::Timeout(Phase::Connect),
         }
-        Err(last)
+    }
+    Err(last)
+}
+
+#[cfg(test)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
+)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_unreachable_first_address_does_not_use_the_whole_budget() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let good = listener.local_addr().unwrap();
+        // TEST-NET-1 (RFC 5737): never routed, so a connect hangs or fails.
+        let unroutable: SocketAddr = "192.0.2.1:9".parse().unwrap();
+        let started = std::time::Instant::now();
+        let stream = dial_addrs(&[unroutable, good], Duration::from_millis(300))
+            .await
+            .unwrap();
+        assert_eq!(stream.peer_addr().unwrap(), good);
+        assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    #[tokio::test]
+    async fn every_address_failing_is_an_error() {
+        let unroutable: SocketAddr = "192.0.2.1:9".parse().unwrap();
+        assert!(
+            dial_addrs(&[unroutable], Duration::from_millis(100))
+                .await
+                .is_err()
+        );
+        assert!(matches!(
+            dial_addrs(&[], Duration::from_millis(100)).await,
+            Err(TransportError::Dns)
+        ));
     }
 }

@@ -87,6 +87,10 @@ impl Transport {
             .https_only(addr.is_tls())
             .redirect(reqwest::redirect::Policy::none())
             .no_proxy()
+            // TLS-11: no pooled connections, so every REST call does a fresh
+            // handshake through the pin verifier; a pin that changed or was
+            // forgotten applies to the next call (resumption is off too).
+            .pool_max_idle_per_host(0)
             .referer(false)
             .connect_timeout(options.connect_timeout)
             .timeout(options.request_timeout)

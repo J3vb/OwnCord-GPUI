@@ -197,6 +197,10 @@ impl PinStore {
     ///
     /// [`PinError::Stale`], [`PinError::InvalidEntry`] or [`PinError::Full`].
     pub fn confirm(&self, pending: &PendingCert) -> Result<(), PinError> {
+        // A first-use prompt cloned and kept past a `forget` still matches
+        // (no pin then, no pin now) and may be confirmed. That is accepted:
+        // only the user's explicit action reaches here, and the fingerprint
+        // is one this client observed from that server (TLS-4).
         if !is_valid_cert_fingerprint(&pending.fingerprint) {
             return Err(PinError::InvalidEntry);
         }
@@ -246,6 +250,20 @@ impl PinStore {
 
     /// The verifier's decision step; writes only on renewal (TLS-4).
     fn evaluate(&self, key: &ServerKey, observed: &Observed) -> Result<(), PendingCert> {
+        let (verdict, write) = self.decide(key, observed);
+        if let Some(write) = write {
+            self.apply(&write);
+        }
+        verdict
+    }
+
+    /// The decision against the pins as read now, and the write it implies
+    /// (renewal or web-PKI record), if any.
+    fn decide(
+        &self,
+        key: &ServerKey,
+        observed: &Observed,
+    ) -> (Result<(), PendingCert>, Option<RenewalWrite>) {
         let (stored, recorded) = {
             let pins = self.read();
             (
@@ -253,37 +271,67 @@ impl PinStore {
                 pins.web_pki.get(key.as_str()).cloned(),
             )
         };
-        let outcome = decide(stored, recorded.as_deref(), observed);
+        let outcome = decide(stored.clone(), recorded.as_deref(), observed);
         let record = web_pki_record(&outcome, observed, recorded.as_deref());
         match outcome {
             TofuOutcome::Trusted | TofuOutcome::Renewed { .. } => {
                 let renewed = matches!(outcome, TofuOutcome::Renewed { .. });
-                if renewed || record.is_some() {
-                    let _ = self.update(|pins| {
-                        if renewed {
-                            pins.certs
-                                .insert(key.as_str().to_owned(), observed.fingerprint.clone());
-                        }
-                        if let Some(fp) = record {
-                            pins.web_pki.insert(key.as_str().to_owned(), fp);
-                        }
-                        Ok(())
-                    });
-                }
-                Ok(())
+                let write = match stored {
+                    Some(expected) if renewed || record.is_some() => Some(RenewalWrite {
+                        key: key.as_str().to_owned(),
+                        expected,
+                        new_pin: renewed.then(|| observed.fingerprint.clone()),
+                        web_pki: record,
+                    }),
+                    _ => None,
+                };
+                (Ok(()), write)
             }
-            TofuOutcome::FirstUse => Err(PendingCert {
-                key: key.clone(),
-                fingerprint: observed.fingerprint.clone(),
-                previous: None,
-            }),
-            TofuOutcome::Mismatch { stored } => Err(PendingCert {
-                key: key.clone(),
-                fingerprint: observed.fingerprint.clone(),
-                previous: Some(stored),
-            }),
+            TofuOutcome::FirstUse => (
+                Err(PendingCert {
+                    key: key.clone(),
+                    fingerprint: observed.fingerprint.clone(),
+                    previous: None,
+                }),
+                None,
+            ),
+            TofuOutcome::Mismatch { stored } => (
+                Err(PendingCert {
+                    key: key.clone(),
+                    fingerprint: observed.fingerprint.clone(),
+                    previous: Some(stored),
+                }),
+                None,
+            ),
         }
     }
+
+    /// Applies a renewal write only while the pin still equals the value
+    /// the decision read (compare-and-set), so a confirm or forget that
+    /// happened in between wins.
+    fn apply(&self, write: &RenewalWrite) {
+        let _ = self.update(|pins| {
+            if pins.certs.get(&write.key) != Some(&write.expected) {
+                return Err(PinError::Stale);
+            }
+            if let Some(pin) = &write.new_pin {
+                pins.certs.insert(write.key.clone(), pin.clone());
+            }
+            if let Some(fp) = &write.web_pki {
+                pins.web_pki.insert(write.key.clone(), fp.clone());
+            }
+            Ok(())
+        });
+    }
+}
+
+/// A pin write implied by a trusted handshake, checked against `expected`.
+#[derive(Debug)]
+struct RenewalWrite {
+    key: String,
+    expected: String,
+    new_pin: Option<String>,
+    web_pki: Option<String>,
 }
 
 /// A first-use prompt for `key`, for tests in other modules.
@@ -496,6 +544,24 @@ mod tests {
         // A new leaf that is not publicly valid is a mismatch.
         assert!(store.evaluate(&k, &observed(b"other", false)).is_err());
         assert!(sink.0.lock().unwrap().len() >= 3);
+    }
+
+    #[test]
+    fn renewal_after_a_concurrent_forget_does_not_restore_the_pin() {
+        let store = PinStore::new(None);
+        let k = key("chat.example.org");
+        let p = store.evaluate(&k, &observed(b"old", true)).unwrap_err();
+        store.confirm(&p).unwrap();
+        store.evaluate(&k, &observed(b"old", true)).unwrap();
+        // Decide a renewal, then the user forgets the server before the
+        // write lands.
+        let (verdict, write) = store.decide(&k, &observed(b"new", true));
+        assert!(verdict.is_ok());
+        let write = write.unwrap();
+        store.forget(&k);
+        store.apply(&write);
+        assert!(store.pin(&k).is_none());
+        assert!(!store.snapshot().web_pki.contains_key(k.as_str()));
     }
 
     #[test]
