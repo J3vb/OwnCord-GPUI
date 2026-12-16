@@ -39,6 +39,9 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "zvariant: folded into zbus upstream; no release without it yet (G-074)" },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names: folded into zbus upstream; no release without it yet (G-074)" },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive: folded into zbus upstream; no release without it yet (G-074)" },
+    # gpui =0.3.0 (pinned, D-01) parses fonts with ttf-parser, which its
+    # author marked unmaintained; no gpui release has moved off it yet.
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser: unmaintained, arrives with the pinned gpui =0.3.0 (G-121)" },
 ]
 
 [licenses]
