@@ -1,0 +1,304 @@
+//! `ServerShell`: the option-D window content for a live session.
+//!
+//! Regions (section 10.1): top bar; left sidebar (server header, channel
+//! tree, voice panel slot); main pane (channel header, message list,
+//! composer); right member list; bottom bar (user bar, DM tabs, Direct).
+
+use std::rc::Rc;
+
+use gpui::{
+    Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, ListAlignment, ListState,
+    ParentElement as _, Render, Styled as _, Subscription, Window, div,
+    prelude::FluentBuilder as _, px,
+};
+use owncord_client::types::{ChannelId, SessionId, WindowKey};
+use owncord_ui::{FieldEvent, Key, Text, TextField, Theme};
+use owncord_viewmodel::{Date, ListChange, MessageWindow, ViewModels, today};
+
+use crate::ChatActions;
+use crate::actions::{NextChannel, PreviousChannel, SHELL_CONTEXT, ToggleMembers};
+
+/// The open conversation of the main pane.
+pub(crate) struct OpenWindow {
+    pub(crate) channel: ChannelId,
+    pub(crate) window: Entity<MessageWindow>,
+    _changes: Subscription,
+}
+
+/// The server shell.
+pub struct ServerShell {
+    pub(crate) models: Entity<ViewModels>,
+    chat: Rc<dyn ChatActions>,
+    pub(crate) composer: TextField,
+    pub(crate) list: ListState,
+    pub(crate) open: Option<OpenWindow>,
+    pub(crate) today: Date,
+    focus: FocusHandle,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl ServerShell {
+    /// The shell over `models`, sending through `chat`.
+    pub fn new(
+        models: Entity<ViewModels>,
+        chat: Rc<dyn ChatActions>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let composer = TextField::new(Text::new(Key::ComposerPlaceholder), false, window, cx);
+        let m = models.read(cx);
+        let (servers, tree, members, navigator) = (
+            m.servers.clone(),
+            m.tree.clone(),
+            m.members.clone(),
+            m.navigator.clone(),
+        );
+        let today = today(m.tz());
+        let mut subs = vec![
+            composer.subscribe(window, cx, |this, ev, window, cx| {
+                if ev == FieldEvent::Submit {
+                    this.send(window, cx);
+                }
+            }),
+            cx.observe_in(&navigator, window, |this, _, window, cx| {
+                this.sync(window, cx)
+            }),
+            cx.observe_in(&tree, window, |this, _, window, cx| this.sync(window, cx)),
+        ];
+        subs.push(cx.observe(&servers, |_, _, cx| cx.notify()));
+        subs.push(cx.observe(&members, |_, _, cx| cx.notify()));
+
+        let list = ListState::new(0, ListAlignment::Bottom, px(400.));
+        list.set_follow_mode(gpui::FollowMode::Tail);
+        let nav = navigator.downgrade();
+        list.set_scroll_handler(move |ev, _, cx| {
+            nav.update(cx, |n, cx| {
+                if n.set_main_at_bottom(ev.is_following_tail) {
+                    cx.notify();
+                }
+            })
+            .ok();
+        });
+
+        let mut shell = Self {
+            models,
+            chat,
+            composer,
+            list,
+            open: None,
+            today,
+            focus: cx.focus_handle(),
+            _subscriptions: subs,
+        };
+        shell.sync(window, cx);
+        shell
+    }
+
+    /// The open channel (tests).
+    pub fn open_channel(&self) -> Option<ChannelId> {
+        self.open.as_ref().map(|o| o.channel)
+    }
+
+    /// The composer (tests).
+    pub fn composer(&self) -> &TextField {
+        &self.composer
+    }
+
+    fn session(&self, cx: &gpui::App) -> Option<SessionId> {
+        self.models.read(cx).navigator.read(cx).session()
+    }
+
+    /// Follows the navigator: opens the first text channel of a fresh
+    /// session and swaps the message window when the channel changes.
+    fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let m = self.models.read(cx);
+        let (navigator, tree) = (m.navigator.clone(), m.tree.clone());
+        let nav = navigator.read(cx);
+        let (session, channel) = (nav.session(), nav.main_channel());
+        if let (Some(session), None) = (session, channel) {
+            let first = tree
+                .read(cx)
+                .session()
+                .filter(|s| *s == session)
+                .and_then(|_| tree.read(cx).first_text_channel());
+            if let Some(first) = first {
+                // The navigator's observer calls `sync` again.
+                navigator.update(cx, |n, cx| {
+                    if n.open_channel(session, first) {
+                        cx.notify();
+                    }
+                });
+                return;
+            }
+        }
+        if channel != self.open_channel() {
+            self.show_window(channel, window, cx);
+        }
+        self.update_placeholder(window, cx);
+        cx.notify();
+    }
+
+    fn show_window(
+        &mut self,
+        channel: Option<ChannelId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open = None;
+        let Some(channel) = channel else {
+            self.list.reset(0);
+            return;
+        };
+        let entity = self
+            .models
+            .update(cx, |m, cx| m.window(WindowKey(channel), cx));
+        // Everything already in the window becomes one reset.
+        let count = entity.update(cx, |w, _| {
+            w.take_changes();
+            w.len()
+        });
+        self.list.reset(count);
+        self.list.set_follow_mode(gpui::FollowMode::Tail);
+        self.list.scroll_to_end();
+        self.today = today(self.models.read(cx).tz());
+        let changes = cx.observe(&entity, |this, w, cx| {
+            for change in w.update(cx, |w, _| w.take_changes()) {
+                match change {
+                    ListChange::Splice { range, count } => this.list.splice(range, count),
+                    ListChange::Reset { count } => this.list.reset(count),
+                }
+            }
+            cx.notify();
+        });
+        self.open = Some(OpenWindow {
+            channel,
+            window: entity,
+            _changes: changes,
+        });
+        self.composer.focus(window, cx);
+    }
+
+    fn update_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(channel) = self.open_channel() else {
+            return;
+        };
+        let tree = self.models.read(cx).tree.clone();
+        let name = tree
+            .read(cx)
+            .channel(channel)
+            .map(|c| c.name.to_string())
+            .unwrap_or_default();
+        self.composer.set_placeholder(
+            Text::new(Key::ComposerPlaceholder).arg("channel", name),
+            window,
+            cx,
+        );
+    }
+
+    /// Sends the composer's text (Enter).
+    pub fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.composer.value(cx);
+        let text = text.trim();
+        let (Some(session), Some(channel)) = (self.session(cx), self.open_channel()) else {
+            return;
+        };
+        if text.is_empty() {
+            return;
+        }
+        self.chat
+            .send_message(session, channel, text.to_owned(), cx);
+        self.composer.set_value("", window, cx);
+    }
+
+    fn step_channel(&mut self, step: isize, cx: &mut Context<Self>) {
+        let m = self.models.read(cx);
+        let (navigator, tree) = (m.navigator.clone(), m.tree.clone());
+        let Some(session) = navigator.read(cx).session() else {
+            return;
+        };
+        let from = navigator.read(cx).main_channel();
+        if let Some(next) = tree.read(cx).step_text_channel(from, step) {
+            navigator.update(cx, |n, cx| {
+                if n.open_channel(session, next) {
+                    cx.notify();
+                }
+            });
+        }
+    }
+
+    /// Opens `channel` (a click in the tree).
+    pub fn select_channel(&mut self, channel: ChannelId, cx: &mut Context<Self>) {
+        let navigator = self.models.read(cx).navigator.clone();
+        let Some(session) = navigator.read(cx).session() else {
+            return;
+        };
+        navigator.update(cx, |n, cx| {
+            if n.open_channel(session, channel) {
+                cx.notify();
+            }
+        });
+    }
+
+    pub(crate) fn toggle_members(
+        &mut self,
+        _: &ToggleMembers,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let navigator = self.models.read(cx).navigator.clone();
+        navigator.update(cx, |n, cx| {
+            n.toggle_side_panel();
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_direct(&mut self, cx: &mut Context<Self>) {
+        let navigator = self.models.read(cx).navigator.clone();
+        navigator.update(cx, |n, cx| {
+            n.toggle_direct();
+            cx.notify();
+        });
+        cx.notify();
+    }
+}
+
+impl Render for ServerShell {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = *Theme::of(cx);
+        let show_members = self
+            .models
+            .read(cx)
+            .navigator
+            .read(cx)
+            .side_panel()
+            .is_some();
+        div()
+            .id("server-shell")
+            .key_context(SHELL_CONTEXT)
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &NextChannel, _, cx| this.step_channel(1, cx)))
+            .on_action(cx.listener(|this, _: &PreviousChannel, _, cx| this.step_channel(-1, cx)))
+            .on_action(cx.listener(Self::toggle_members))
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(t.colors.bg_tertiary)
+            .text_color(t.colors.text_normal)
+            .child(super::chrome::top_bar(self, cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .gap(t.space.s2)
+                    .px(t.space.s2)
+                    .child(super::panels::sidebar(self, cx))
+                    .child(super::messages::main_pane(self, window, cx))
+                    .when(show_members, |d| {
+                        d.child(super::panels::member_list(self, cx))
+                    }),
+            )
+            .child(super::chrome::bottom_bar(self, cx))
+    }
+}
