@@ -7,7 +7,9 @@ publish.workspace = true
 repository.workspace = true
 
 [dependencies]
+owncord-client.workspace = true
 owncord-core.workspace = true
+owncord-platform.workspace = true
 owncord-proto.workspace = true
 owncord-transport = { workspace = true, features = ["test-support"] }
 rcgen.workspace = true

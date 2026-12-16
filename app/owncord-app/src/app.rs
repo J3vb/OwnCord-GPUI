@@ -5,12 +5,11 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
 
 use gpui::{
     App, AppContext as _, Bounds, Entity, Size, Task, WindowBounds, WindowOptions, px, size,
 };
-use owncord_bridge::{RuntimeSlot, Tokio, Wake, spawn_tokio};
+use owncord_bridge::{Quit, QuitSteps, RuntimeSlot, ShutdownPlan, Tokio, Wake, spawn_tokio};
 use owncord_client::types::{ConnectionState, SessionId};
 use owncord_client::{Client, ClientHandle, ClientTimings};
 use owncord_ui::DestinationRegistry;
@@ -99,7 +98,7 @@ pub fn run(config: RunConfig) -> Result<(), StartError> {
         let pump = start_pump(&models, handle.deltas(), wake, cx);
         let watchers = publish_navigation(&models, &handle, cx);
         let registry = Rc::new(destinations(&models, &handle, cx));
-        install_quit(handle.clone(), cx);
+        install_quit(handle.clone(), Box::new(exit_after_hang), cx);
         cx.set_global(AppTasks {
             _pump: pump,
             _subscriptions: watchers,
@@ -212,22 +211,38 @@ fn watch_state(
     .detach();
 }
 
-fn install_quit(client: ClientHandle, cx: &mut App) {
+/// The watchdog's action (section 3.6 step 6).
+fn exit_after_hang() {
+    tracing::error!("shutdown did not finish in time; exiting");
+    std::process::exit(1);
+}
+
+/// Wires the quit path (section 3.6): closing the last window quits
+/// through the bridge's shutdown sequence, which runs the client's shutdown
+/// (step 2), the persist stop (step 3, none yet) and the runtime's shutdown
+/// (step 5) before GPUI quits; `on_hang` is the watchdog's action (step 6).
+/// GPUI's own quit handlers get 200 ms (G-131), so the sequence runs before
+/// `App::quit`, not inside its handler.
+pub fn install_quit(client: ClientHandle, on_hang: Box<dyn FnOnce() + Send>, cx: &mut App) {
+    Quit::install(
+        cx,
+        ShutdownPlan::default(),
+        QuitSteps {
+            client: Box::new(move |budget| {
+                Box::pin(async move {
+                    let report = client.shutdown_within(budget).await;
+                    if report.aborted {
+                        tracing::warn!(?report, "shutdown cut a teardown at its deadline");
+                    }
+                })
+            }),
+            persist: Box::pin(std::future::ready(())),
+            on_hang,
+        },
+    );
     cx.on_window_closed(|cx, _| {
         if cx.windows().is_empty() {
-            cx.quit();
-        }
-    })
-    .detach();
-    cx.on_app_quit(move |cx| {
-        // Section 3.6 step 2 within its budget, then the runtime stops when
-        // the process ends.
-        let c = client.clone();
-        let task = spawn_tokio(cx, async move {
-            c.shutdown_within(Duration::from_secs(3)).await;
-        });
-        async move {
-            let _ = task.await;
+            Quit::request(cx);
         }
     })
     .detach();
@@ -256,7 +271,7 @@ fn open_main_window(
     cx.spawn(async move |cx| {
         if opened.await.is_err() {
             tracing::error!("the main window did not open");
-            cx.update(|cx| cx.quit());
+            cx.update(Quit::request);
             return;
         }
         if let Some(f) = on_started {

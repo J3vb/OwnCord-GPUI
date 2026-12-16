@@ -31,6 +31,7 @@ owncord-ui = { workspace = true, features = ["test-support"] }
 owncord-viewmodel = { workspace = true, features = ["fixtures"] }
 owncord-testserver.workspace = true
 log.workspace = true
+tokio = { workspace = true, features = ["rt", "sync"] }
 tracing-log.workspace = true
 
 [lints]

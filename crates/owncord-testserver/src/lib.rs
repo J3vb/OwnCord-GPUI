@@ -1,7 +1,7 @@
 //! `owncord-testserver` (dev).
 //!
 //! Owns: The real-server Docker harness and the scripted fake server used by
-//! session and integration tests.
+//! session and integration tests, and an account over a slow keychain.
 //!
 //! Never: Never a normal dependency of a production crate (dev-dependencies
 //! only).
@@ -12,6 +12,7 @@
 //! ([`MemConnector`]) for tests under paused tokio time, and over local TLS
 //! with an rcgen certificate ([`TlsFake`]) for the real transport path.
 
+pub mod account;
 pub mod clock;
 pub mod mem;
 pub mod server;
@@ -26,6 +27,7 @@ use owncord_transport::{
 };
 use tokio::task::JoinHandle;
 
+pub use account::SlowAccount;
 pub use clock::ManualClock;
 pub use mem::{MemConnector, MemFrame, MemServerEnd};
 pub use server::{FakeServer, HISTORY_PAGE, MOVED, Script, ServerConn, VirtualDevice};

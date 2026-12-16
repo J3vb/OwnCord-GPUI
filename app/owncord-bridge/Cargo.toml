@@ -9,8 +9,10 @@ repository.workspace = true
 [dependencies]
 gpui.workspace = true
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "sync", "time"] }
+tracing.workspace = true
 
 [dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
 loom.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "sync", "time", "test-util"] }
 

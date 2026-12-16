@@ -405,8 +405,9 @@ out".
 
 ### 3.6 Process shutdown
 
-1. Quit is requested (window close with quit, tray Quit, OS session end). The
-   window hides at once.
+1. Quit is requested (window close with quit, tray Quit, OS session end)
+   through `owncord-bridge`'s `Quit::request`. The windows close at once and
+   the watchdog (step 6) is armed.
 2. A foreground task (not a blocking call) runs `ClientHandle::shutdown()`
    within one 3 s deadline: teardown steps 1-3 and 5 for every live session
    in parallel, and any teardown already running (a sign-out), cut at 2 s;
@@ -418,7 +419,12 @@ out".
    root cancellation token), flushes, fsyncs and closes (1 s).
 4. Root token fires; remaining tasks end.
 5. The bridge takes the runtime out of the `Global` and calls
-   `shutdown_timeout(500 ms)`; then GPUI quits.
+   `shutdown_timeout(500 ms)`; then GPUI quits (`App::quit`). GPUI gives its
+   own `on_app_quit` handlers only 200 ms (G-131), so the sequence runs
+   before `App::quit`, never inside that handler. When the platform quits
+   first, the handler runs steps 2-5 itself (or waits for the sequence
+   already running) and returns only when they finished: no window is left
+   to draw, and the watchdog bounds the wait.
 6. A watchdog thread started at step 1 calls `process::exit` after 5 s, so a
    stuck keychain prompt or device call can never leave an invisible process
    holding the single-instance lock.
