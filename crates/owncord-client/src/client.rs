@@ -213,9 +213,14 @@ struct Inner {
     barrier_acked: Notify,
     next_session: AtomicU64,
     shutting_down: AtomicBool,
-    /// Teardown tasks (steps 2-5) still running.
+    /// Teardowns still running: counted in the registry section that
+    /// removes the session, so shutdown always sees a session or its
+    /// teardown.
     teardowns: AtomicUsize,
     teardown_done: Notify,
+    /// Tests: runs right after a teardown's registry section.
+    #[cfg(test)]
+    after_removal: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 
 /// Counts a running teardown task; dropping it (the task ended, or was
@@ -306,6 +311,8 @@ impl Client {
             shutting_down: AtomicBool::new(false),
             teardowns: AtomicUsize::new(0),
             teardown_done: Notify::new(),
+            #[cfg(test)]
+            after_removal: Mutex::new(None),
         });
         let output_router = rt.spawn(route_outputs(voice, outputs, root));
         Ok(Self {
@@ -545,19 +552,27 @@ impl ClientHandle {
         let inner = &self.inner;
         // 1. Gate (synchronous): nothing more flows to voice or the UI, and
         // the profile's barrier is set before the session leaves the
-        // registry, so no new session of the profile starts meanwhile.
-        let entry = {
+        // registry, so no new session of the profile starts meanwhile. The
+        // teardown is counted in the same section, so shutdown always finds
+        // the session or its teardown.
+        let (entry, running) = {
             let mut reg = lock(&inner.registry);
             let Some(entry) = reg.sessions.remove(&session) else {
                 return TeardownReport::default();
             };
             reg.barriers.insert(entry.profile.clone(), session);
-            entry
+            (entry, Running::new(inner))
         };
+        #[cfg(test)]
+        {
+            let hook = lock(&inner.after_removal).clone();
+            if let Some(hook) = hook {
+                hook();
+            }
+        }
         inner.deltas.close_gate(session);
         inner.voice.close_gate(session);
         entry.session.begin_teardown();
-        let running = Running::new(inner);
         let task = tokio::spawn(teardown_steps(
             Arc::clone(inner),
             session,
@@ -739,5 +754,81 @@ async fn remove_account(
             tokio::time::timeout(timings.logout, logout).await,
             Ok(Ok(()))
         );
+    }
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
+)]
+mod tests {
+    use std::sync::mpsc::sync_channel;
+
+    use owncord_core::SessionConfig;
+    use owncord_testserver::{FakeServer, ManualClock, MemConnector};
+    use owncord_voice_api::{FakeVoiceEngine, output_channel};
+
+    use super::*;
+
+    /// Shutdown that starts while a UI teardown has removed its session
+    /// from the registry, but not yet run the rest of step 1, still waits
+    /// for that teardown before it closes the voice engine.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn shutdown_waits_for_a_teardown_just_past_its_registry_section() {
+        let server = FakeServer::new();
+        server.add_account("device-a", 7, "me");
+        let (tx, rx) = output_channel();
+        let engine = Arc::new(FakeVoiceEngine::new(tx));
+        let client = Client::start(engine.clone(), rx, ClientTimings::default(), || {}).unwrap();
+        let h = client.handle();
+        let sid = h
+            .connect(ConnectParams {
+                profile: "fake/device-a".into(),
+                token: SecretString::from("device-a"),
+                connector: Arc::new(MemConnector::new(server.clone())),
+                history: server.history(),
+                config: SessionConfig::default(),
+                clock: Arc::new(ManualClock::new(1_800_000_000_000)),
+                identity_public_key: None,
+                first_sign_in: false,
+                leave_owed: false,
+                account: None,
+            })
+            .await
+            .unwrap();
+
+        // The teardown stops right after its registry section until released.
+        let (reached_tx, reached_rx) = sync_channel::<()>(1);
+        let (release_tx, release_rx) = sync_channel::<()>(1);
+        let release_rx = Mutex::new(release_rx);
+        *lock(&h.inner.after_removal) = Some(Arc::new(move || {
+            let _ = reached_tx.send(());
+            let _ = lock(&release_rx).recv();
+        }));
+        let ui = h.clone();
+        let teardown =
+            tokio::spawn(async move { ui.teardown(sid, TeardownKind::SwitchServer).await });
+        tokio::task::spawn_blocking(move || reached_rx.recv().unwrap())
+            .await
+            .unwrap();
+        assert!(lock(&h.inner.registry).sessions.is_empty());
+
+        let quit = h.clone();
+        let shutdown = tokio::spawn(async move { quit.shutdown().await });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(
+            engine.close_count(),
+            0,
+            "the engine closed under a teardown"
+        );
+        assert!(!shutdown.is_finished());
+
+        release_tx.send(()).unwrap();
+        let report = shutdown.await.unwrap();
+        assert!(!report.aborted, "{report:?}");
+        assert!(!teardown.await.unwrap().aborted);
+        assert_eq!(engine.close_count(), 1);
+        assert_eq!(h.inner.teardowns.load(Ordering::SeqCst), 0);
     }
 }
