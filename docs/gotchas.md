@@ -275,3 +275,29 @@ Neutral, factual wording only: this repository is public.
 - Cause: network allowlists of the session.
 - Fix: read crate source tarballs from `static.crates.io` and the crates.io JSON API; mark anything unverified as such.
 - Date: 2026-12-16; Status: workaround.
+
+### G-043 gpui 0.3.0 does not build on older stable Rust
+- Symptom: `error[E0658]: use of unstable library feature drop_guard` in `gpui-0.3.0/src/app.rs`.
+- Cause: gpui tracks the latest stable Rust and uses `std::mem::DropGuard`, which older stable toolchains still gate (rustc 1.97.0 failed; 1.100.1 built).
+- Fix: build with a current stable toolchain (CI uses `dtolnay/rust-toolchain` stable); pin the toolchain in a `rust-toolchain.toml` when the workspace lands.
+- Date: 2026-12-16; Status: resolved.
+- Refs: gpui 0.3.0 README ("tracks the latest stable release").
+
+### G-044 gpui-kit exposes preedit only through the platform input-handler trait
+- Symptom: no public accessor for the marked (preedit) text of a gpui-kit input; `ime_marked_range` is private.
+- Cause: `InputState` / `TextareaState` keep the marked range internally and publish only `is_composing()` and the `EntityInputHandler` implementation.
+- Fix: call `marked_text_range`, `text_for_range` and `selected_text_range` from `gpui::EntityInputHandler` (UTF-16 ranges) inside `entity.update`; refresh from `cx.observe_in` on the input entity.
+- Date: 2026-12-16; Status: workaround.
+- Refs: gpui-base 1.0.0 `input/base/state.rs`.
+
+### G-045 `Window::focus` shadows the `VisualContext` helper
+- Symptom: `this method takes 2 arguments but 1 argument was supplied` on `window.focus(&handle)`.
+- Cause: in gpui 0.3.0 `Window::focus` takes `(&FocusHandle, &mut App)`.
+- Fix: call the input state's own `focus(window, cx)` inside `entity.update`.
+- Date: 2026-12-16; Status: resolved.
+
+### G-046 The IME probe window does not open in a headless container
+- Symptom: under Xvfb with no GPU the probe prints nothing and never shows a window; it does not exit.
+- Cause: not confirmed; GPUI renders through wgpu and the sandbox has no GPU, so a missing Vulkan adapter is the likely reason.
+- Fix: run the probe only on real desktops; CI builds it but does not launch it. IME behaviour is untested by automation (see G-040).
+- Date: 2026-12-16; Status: accepted.
