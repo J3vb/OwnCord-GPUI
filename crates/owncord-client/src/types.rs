@@ -2,6 +2,7 @@
 //! `owncord-app`) use, re-exported so they depend on `owncord-client` only
 //! (section 2.4, "client (types)").
 
+pub use crate::flow::FailureKind;
 pub use owncord_core::{
     ChannelRow, ConnectionState, Delta, DeltaGroup, DeltaKind, DeltaSink, FailReason, MemberRow,
     MessageKey, MessageRow, Rev, RowState, SharedAccumulator, VisiblePanes, WindowKey,

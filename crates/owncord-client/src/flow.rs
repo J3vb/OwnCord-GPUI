@@ -45,6 +45,58 @@ pub enum FlowError {
     Client(#[from] ClientError),
 }
 
+/// What the sign-in screen tells the user about a [`FlowError`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum FailureKind {
+    /// The address is not a server address.
+    Address,
+    /// The certificate needs (or failed) confirmation.
+    Certificate,
+    /// Wrong username, password or code.
+    InvalidCredentials,
+    /// The server asked us to slow down.
+    RateLimited,
+    /// No connection to the server.
+    Unreachable,
+    /// The server failed the request.
+    Server,
+    /// A sign-out of the same profile still runs; try again.
+    SignOutPending,
+    /// The session could not start.
+    Session,
+}
+
+impl FlowError {
+    /// The kind of failure, for the message shown.
+    pub fn kind(&self) -> FailureKind {
+        match self {
+            Self::Address(_) => FailureKind::Address,
+            Self::Certificate(_) | Self::Pin(_) => FailureKind::Certificate,
+            Self::Transport(t) => transport_kind(t),
+            Self::Client(ClientError::BarrierPending) => FailureKind::SignOutPending,
+            Self::Client(_) => FailureKind::Session,
+        }
+    }
+}
+
+fn transport_kind(e: &TransportError) -> FailureKind {
+    match e {
+        TransportError::Http { status: 401, .. } => FailureKind::InvalidCredentials,
+        TransportError::Http { status: 429, .. } => FailureKind::RateLimited,
+        TransportError::Address(_) => FailureKind::Address,
+        TransportError::PinRejected(_) => FailureKind::Certificate,
+        TransportError::Dns
+        | TransportError::Connect
+        | TransportError::Timeout(_)
+        | TransportError::Tls
+        | TransportError::Proxy
+        | TransportError::Io(_)
+        | TransportError::Closed => FailureKind::Unreachable,
+        _ => FailureKind::Server,
+    }
+}
+
 impl From<TransportError> for FlowError {
     fn from(e: TransportError) -> Self {
         match e {
@@ -86,12 +138,16 @@ impl Target {
 }
 
 /// A session that `connect` accepted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Connected {
     /// The new session.
     pub session: SessionId,
+    /// The server's key (`host:port`), for the server tab.
+    pub server: String,
     /// The signed-in user, when the server named it.
     pub user: Option<UserId>,
+    /// The user's display name (or handle), when the server sent it.
+    pub user_name: Option<String>,
     /// The token reached the keychain (and was read back).
     pub token_saved: bool,
 }
@@ -213,6 +269,12 @@ impl SignInFlow {
         signed: SignedIn,
     ) -> Result<Connected, Box<Retry<SignedIn>>> {
         let user = signed.user.as_ref().map(|u| u.id);
+        let user_name = signed.user.as_ref().map(|u| {
+            u.display_name
+                .clone()
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| u.username.clone())
+        });
         let key = target.key().as_str().to_owned();
         let profile = profile_key(&key, user);
         let mut params = ConnectParams::over_transport(
@@ -238,7 +300,9 @@ impl SignInFlow {
         match connect_then_remember(client, self.keychain.as_ref(), params, account, token).await {
             Ok((session, token_saved)) => Ok(Connected {
                 session,
+                server: key,
                 user,
+                user_name,
                 token_saved,
             }),
             Err(e) => Err(Box::new(Retry {
@@ -282,4 +346,41 @@ pub async fn connect_then_remember(
         _ => false,
     };
     Ok((session, saved))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failures_map_to_what_the_screen_says() {
+        let http = |status| {
+            FlowError::from(TransportError::Http {
+                status,
+                api_code: None,
+            })
+        };
+        assert_eq!(http(401).kind(), FailureKind::InvalidCredentials);
+        assert_eq!(http(429).kind(), FailureKind::RateLimited);
+        assert_eq!(http(500).kind(), FailureKind::Server);
+        assert_eq!(
+            FlowError::from(TransportError::Connect).kind(),
+            FailureKind::Unreachable
+        );
+        assert_eq!(
+            FlowError::from(ClientError::BarrierPending).kind(),
+            FailureKind::SignOutPending
+        );
+        assert_eq!(
+            FlowError::from(ClientError::ProfileLive).kind(),
+            FailureKind::Session
+        );
+    }
+
+    #[test]
+    fn profile_keys_name_the_account() {
+        let u = UserId::new(7).unwrap();
+        assert_eq!(profile_key("a.example:443", Some(u)), "a.example:443#7");
+        assert_eq!(profile_key("a.example:443", None), "a.example:443");
+    }
 }
