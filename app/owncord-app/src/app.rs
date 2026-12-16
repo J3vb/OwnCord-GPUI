@@ -60,6 +60,14 @@ pub enum StartError {
     Client(#[from] owncord_client::ClientError),
 }
 
+/// Tasks and subscriptions that live as long as the app.
+struct AppTasks {
+    _pump: Task<()>,
+    _subscriptions: Vec<gpui::Subscription>,
+}
+
+impl gpui::Global for AppTasks {}
+
 /// The smallest window the shell lays out (option D at 940 x 600).
 pub const MIN_WINDOW: Size<gpui::Pixels> = Size {
     width: px(940.),
@@ -92,7 +100,11 @@ pub fn run(config: RunConfig) -> Result<(), StartError> {
         let watchers = publish_navigation(&models, &handle, cx);
         let registry = Rc::new(destinations(&models, &handle, cx));
         install_quit(handle.clone(), cx);
-        open_main_window(config, models, registry, handle, (pump, watchers), cx);
+        cx.set_global(AppTasks {
+            _pump: pump,
+            _subscriptions: watchers,
+        });
+        open_main_window(config, models, registry, handle, cx);
     });
     // Keep the client (and its output router) alive for the whole run.
     drop(client);
@@ -226,7 +238,6 @@ fn open_main_window(
     models: Entity<ViewModels>,
     registry: Rc<DestinationRegistry>,
     client: ClientHandle,
-    keep: (Task<()>, Vec<gpui::Subscription>),
     cx: &mut App,
 ) {
     let bounds = Bounds::centered(None, config.window_size, cx);
@@ -243,7 +254,6 @@ fn open_main_window(
     });
     let on_started = config.on_started;
     cx.spawn(async move |cx| {
-        let _keep = keep;
         if opened.await.is_err() {
             tracing::error!("the main window did not open");
             cx.update(|cx| cx.quit());
@@ -252,8 +262,6 @@ fn open_main_window(
         if let Some(f) = on_started {
             cx.update(|cx| f(Started { client, models }, cx));
         }
-        // Holds the pump and the watchers for the app's lifetime.
-        std::future::pending::<()>().await;
     })
     .detach();
 }
