@@ -16,6 +16,19 @@ owncord-persist.workspace = true
 owncord-platform.workspace = true
 owncord-desktop.workspace = true
 owncord-core.workspace = true
+secrecy.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+tokio-util.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+owncord-testserver.workspace = true
+owncord-voice-api = { workspace = true, features = ["test-support"] }
+serde_json.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "sync", "time", "test-util"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
 
 [lints]
 workspace = true

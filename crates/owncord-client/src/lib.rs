@@ -8,17 +8,30 @@
 //!
 //! Never: No GPUI and no LiveKit: it only knows `dyn VoiceEngine`.
 //!
-//! Layer rules: `docs/architecture.md` section 2.3 and 2.4.
+//! Layer rules: `docs/architecture.md` section 2.3 and 2.4. Concurrency
+//! notes: `docs/architecture-notes/session.md`.
 
-// Layer edges from docs/architecture.md section 2.4, declared ahead of use
-// so the layering compiles from day one; step 1 replaces these with real
-// imports. `cargo xtask check-deps` keeps the edges inside the table.
-use owncord_core as _;
+pub mod client;
+pub mod error;
+pub mod settings;
+pub mod signin;
+pub mod voice;
+
+pub use client::{
+    Client, ClientHandle, ClientTimings, ConnectParams, TeardownKind, TeardownReport,
+    VOICE_SIGNAL_QUEUE,
+};
+pub use error::{ClientError, SignInError};
+pub use settings::{NetworkSettings, SettingsStore};
+pub use signin::{SignInApi, SignInStep, SignedIn, TotpChallenge, sign_in};
+pub use voice::{OwnershipMap, VoiceCounters, VoiceOrchestrator};
+
+// Layer edges from docs/architecture.md section 2.4 not used yet; their
+// lanes replace these with real imports. `cargo xtask check-deps` keeps the
+// edges inside the table.
 use owncord_crypto as _;
 use owncord_desktop as _;
 use owncord_persist as _;
 use owncord_platform as _;
-use owncord_proto as _;
 use owncord_text as _;
-use owncord_transport as _;
-use owncord_voice_api as _;
+use tracing as _;

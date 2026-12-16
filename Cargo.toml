@@ -51,6 +51,7 @@ owncord-client = { path = "crates/owncord-client" }
 owncord-bridge = { path = "app/owncord-bridge" }
 owncord-viewmodel = { path = "app/owncord-viewmodel" }
 owncord-ui = { path = "app/owncord-ui" }
+owncord-testserver = { path = "crates/owncord-testserver" }
 
 # Exact pins for the pre-stable UI and media stacks are added here by the
 # first crate that uses them (Cargo warns about unused workspace

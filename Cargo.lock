@@ -1346,9 +1346,17 @@ dependencies = [
  "owncord-persist",
  "owncord-platform",
  "owncord-proto",
+ "owncord-testserver",
  "owncord-text",
  "owncord-transport",
  "owncord-voice-api",
+ "secrecy",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
