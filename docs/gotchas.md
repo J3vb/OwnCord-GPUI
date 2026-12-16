@@ -343,7 +343,7 @@ Neutral, factual wording only: this repository is public.
 - Symptom: under Xvfb with no GPU the probe prints nothing and never shows a window; it does not exit.
 - Cause: not confirmed; GPUI renders through wgpu and the sandbox has no GPU, so a missing Vulkan adapter is the likely reason.
 - Fix: run the probe only on real desktops; CI builds it but does not launch it. IME behaviour is untested by automation (see G-040).
-- Date: 2026-12-16; Status: accepted.
+- Date: 2026-12-16; Status: resolved (2026-12-16): the cause was the missing Vulkan driver; with lavapipe it renders headless (G-080).
 
 ### G-047 cargo-deny merges build-time dependencies into the checked graph
 - Symptom: `cargo deny check bans` fails with "feature 'ring' for crate 'rustls' is explicitly denied" on a graph containing `livekit =0.13.0`, although `cargo tree -e normal -i ring` is empty.
@@ -533,3 +533,87 @@ Neutral, factual wording only: this repository is public.
 - Fix: grant `FILE_ALL_ACCESS` (specific rights, stored as one entry with object and container inherit), and have `is_owner_only` accept a protected DACL whose every entry allows only the current user, with at least one entry that is not inherit-only.
 - Date: 2026-12-16; Status: resolved pending a Windows CI run (2026-12-16).
 - Refs: Win32 `SetEntriesInAclW`, `SetNamedSecurityInfoW`; windows-sys 0.61.2.
+
+## Input methods (IME probe)
+
+### G-080 The probe renders headless once a software Vulkan driver is installed
+- Symptom: G-046 (no window under Xvfb in a container without a GPU).
+- Cause: no Vulkan driver was installed; GPUI's wgpu renderer needs one.
+- Fix: install `mesa-vulkan-drivers` and set `VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json` (lavapipe). Under Xvfb the probe opens and renders (EGL prints a harmless DRI3 warning); under sway headless (`WLR_BACKENDS=headless WLR_RENDERER=pixman`) it runs as a Wayland client. `probes/ime/scripts/run-headless-linux.sh` does both. Timings stay meaningless (G-040).
+- Date: 2026-12-16; Status: resolved (2026-12-16).
+- Refs: mesa-vulkan-drivers 25.2.8 (Ubuntu 24.04), probes/ime/scripts/run-headless-linux.sh.
+
+### G-081 Mozc exits at once as root or without ~/.config
+- Symptom: with IBus or Fcitx5 set to Mozc, keys arrive as plain ASCII; `mozc_server` exits with status 255 and prints nothing.
+- Cause: Mozc refuses to run with effective UID 0, and exits when it cannot create `~/.config/mozc` (a fresh home without `~/.config`).
+- Fix: run the IME stack as an ordinary user with an existing `~/.config`; the headless script switches to a throwaway user `imeprobe` when started as root and creates `$HOME/.config`.
+- Date: 2026-12-16; Status: workaround.
+- Refs: mozc 2.28.4715.102 (Ubuntu 24.04), checked with strace.
+
+### G-082 ibus-mozc starts in direct (ASCII) input mode
+- Symptom: after `ibus engine mozc-jp`, romaji is inserted as ASCII with no composition.
+- Cause: `active_on_launch: False` is the default in `~/.config/mozc/ibus_config.textproto`.
+- Fix: write `active_on_launch: True` before starting `ibus-daemon` (the headless script does). On a desktop, switch to hiragana with the Zenkaku/Hankaku key or the panel.
+- Date: 2026-12-16; Status: workaround.
+
+### G-083 `ibus engine NAME` can exit 1 although the engine switched
+- Symptom: scripted engine selection reports failure; `ibus engine` read back afterwards prints the requested engine.
+- Cause: in IBus 1.5.29 the call returns before the engine process has started.
+- Fix: set, wait, and read back with `ibus engine` instead of trusting the exit status.
+- Date: 2026-12-16; Status: workaround.
+
+### G-084 Fcitx5 over XIM sees no focused input context until the first key
+- Symptom: `fcitx5-remote` prints 0 and `fcitx5-remote -s pinyin` does nothing, so the first keys arrive as ASCII.
+- Cause: the probe's XIM input context reports focus to Fcitx5 only with its first forwarded key event.
+- Fix: tap Ctrl (forwarded, no effect) while `fcitx5-remote` prints 0, then select and verify with `fcitx5-remote -n`.
+- Date: 2026-12-16; Status: workaround.
+
+### G-091 Each IME framework gets its own X server in the headless run
+- Symptom: the first combined run (IBus, then Fcitx5 on the same Xvfb) got no Fcitx5 composition at all; Fcitx5 alone on a fresh Xvfb worked.
+- Cause: not confirmed; either state the stopped IBus XIM server left on the root window, or the intermittent start-up failure in G-090.
+- Fix: one Xvfb (and D-Bus session) per framework, and wait until `xprop -root XIM_SERVERS` lists `@server=<name>` before launching the probe. G-090's restart covers the rest.
+- Date: 2026-12-16; Status: workaround.
+
+### G-086 Pinyin candidate order changes from run to run
+- Symptom: the first candidate for `zhongwen` was `中温` in one run and `中文` in the next.
+- Cause: Fcitx5 pinyin (and Mozc) learn from every selection and keep the history in the user's home.
+- Fix: run each headless pass with a fresh temporary `HOME`; judge "candidate 2" relative to the candidate 1 seen in the same run, not a fixed string.
+- Date: 2026-12-16; Status: workaround.
+
+### G-087 Headless Wayland with IBus needs GNOME Shell, which needs logind
+- Symptom: `gnome-shell --headless --wayland --virtual-monitor 1280x800` aborts at start-up in the agent container.
+- Cause: IBus reaches Wayland clients through GNOME Shell; Shell 46 calls `org.freedesktop.login1` while building its UI, and the container has no systemd-logind. Weston offers only text-input v1 (GPUI uses v3), and sway relays input-method v2, which IBus does not implement.
+- Fix: the Wayland pass uses sway headless with Fcitx5. Wayland with IBus stays a manual check on a GNOME desktop (or a CI runner with systemd, untried).
+- Date: 2026-12-16; Status: open.
+
+### G-088 Headless sway shows no input-method popup, and has no pointer
+- Symptom: Fcitx5 composes and commits on Wayland, but no candidate window appears in `grim` screenshots; clicks cannot move focus.
+- Cause: not confirmed for the popup: Fcitx5 draws it as an input-method-v2 popup surface, which the sway 1.9 build in Ubuntu 24.04 apparently does not show. The headless backend has no pointer device.
+- Fix: candidate popup placement is checked on X11 only; on Wayland the script moves focus with Tab (Shift+Tab sent through `wtype` did not move it back, so the scenarios only move forward).
+- Date: 2026-12-16; Status: accepted.
+
+### G-089 In `set -o pipefail` scripts, `cmd | grep -q` can report a false failure
+- Symptom: shellcheck SC2337 on the headless script's `slice | grep -q` checks; such a check can fail at random on identical input.
+- Cause: `grep -q` exits at the first match; the writer then dies of SIGPIPE and pipefail reports the pipeline as failed (shellcheck SC2337).
+- Fix: feed grep with a here-string (`grep -q pat <<<"$(cmd)"`).
+- Date: 2026-12-16; Status: resolved (2026-12-16).
+
+### G-090 Some probe starts get no XIM connection to Fcitx5
+- Symptom: under X11 with `XMODIFIERS=@im=fcitx`, a probe start occasionally receives every key as plain ASCII for its whole lifetime; `fcitx5-remote` keeps printing 0. The next start against the same Fcitx5 works. Seen in 4 of about 10 starts in the agent container, each after Fcitx5 had registered `@server=fcitx`; not seen with IBus.
+- Cause: not confirmed. gpui 0.3.0 connects to the XIM server once at start-up and drops the error (`X11rbClient::init(..).ok()`), so a failed handshake leaves the window without an input method and nothing in the log.
+- Fix: the headless script restarts the probe (up to five times) and records the number of starts as scenario `0-xim-connect`. Re-check on a real desktop; if it shows there, the app needs an XIM reconnect path.
+- Date: 2026-12-16; Status: open.
+- Refs: gpui_platform_linux 0.3.0 `linux/x11/client.rs`, zed-xim 0.3.0.
+
+### G-092 A CI runner's XDG_CONFIG_HOME hides the headless script's IME settings
+- Symptom: first GitHub run of job `ime-headless`: under IBus, Mozc typed plain ASCII in every Japanese scenario while pinyin worked; under Fcitx5, five probe starts in a row never activated Pinyin, which the script reported as a missing XIM connection.
+- Cause: the ubuntu-24.04 runner image sets `XDG_CONFIG_HOME` to the runner user's own `~/.config` (inferred: the job log does not print the environment; the reproduction below matches the run exactly). The script replaced `HOME` with a fresh folder but kept that variable, so Mozc read the runner's `ibus_config.textproto` (`active_on_launch: False`, G-082) and Fcitx5 read the runner's default profile (no Pinyin entry) instead of the files the script wrote. Reproduced in the agent container by running the script as a non-root user with `XDG_CONFIG_HOME` set and a session D-Bus.
+- Fix: the scenario phase now always starts from `env -i` (root and non-root alike) and pins `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME` and `XDG_STATE_HOME` inside the fresh `HOME`; the Fcitx5 selection error now prints `fcitx5-remote`'s state and current method.
+- Date: 2026-12-16; Status: resolved (2026-12-16).
+- Refs: probes/ime/scripts/run-headless-linux.sh, run 49885951624.
+
+### G-093 The headless script aborted on a closed probe window
+- Symptom: `X Error of failed request: BadWindow ... X_GetWindowAttributes` and exit 1 after the fifth failed probe start.
+- Cause: the scenarios ran on after the retry loop gave up, and `xdotool` addressed the window of the probe that had just been stopped; `set -e` ended the script.
+- Fix: when no start connects, the script writes a FAIL row `0-xim-connect`, skips that cell's scenarios, finishes the other cells and exits 3 (harness error). Scenario FAILs still exit 0.
+- Date: 2026-12-16; Status: resolved (2026-12-16).
