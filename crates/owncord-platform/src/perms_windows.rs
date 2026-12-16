@@ -8,7 +8,7 @@ use std::path::Path;
 use std::ptr::{null, null_mut};
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, GENERIC_ALL, HANDLE, LocalFree,
+    CloseHandle, ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, HANDLE, LocalFree,
 };
 use windows_sys::Win32::Security::Authorization::{
     EXPLICIT_ACCESS_W, GetNamedSecurityInfoW, NO_MULTIPLE_TRUSTEE, SE_FILE_OBJECT, SET_ACCESS,
@@ -16,12 +16,16 @@ use windows_sys::Win32::Security::Authorization::{
 };
 use windows_sys::Win32::Security::{
     ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, DACL_SECURITY_INFORMATION, EqualSid, GetAce,
-    GetSecurityDescriptorControl, GetTokenInformation, NO_INHERITANCE,
+    GetSecurityDescriptorControl, GetTokenInformation, INHERIT_ONLY_ACE, NO_INHERITANCE,
     PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SE_DACL_PROTECTED,
     SUB_CONTAINERS_AND_OBJECTS_INHERIT, TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
+use windows_sys::Win32::Storage::FileSystem::FILE_ALL_ACCESS;
 use windows_sys::Win32::System::SystemServices::ACCESS_ALLOWED_ACE_TYPE;
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+/// Most DACL entries inspected; an owner-only DACL has one or two.
+const MAX_ACES: u16 = 8;
 
 /// Largest `TOKEN_USER` buffer accepted, in bytes.
 const MAX_TOKEN_USER_BYTES: u32 = 1024;
@@ -137,7 +141,10 @@ pub(super) fn restrict_to_owner(path: &Path) -> io::Result<()> {
     }
     let user = CurrentUser::query()?;
     let access = EXPLICIT_ACCESS_W {
-        grfAccessPermissions: GENERIC_ALL,
+        // Specific rights, not GENERIC_ALL: an inheritable generic ACE on a
+        // directory is split by Windows into a mapped effective ACE plus an
+        // inherit-only generic ACE (G-069); specific rights stay one ACE.
+        grfAccessPermissions: FILE_ALL_ACCESS,
         grfAccessMode: SET_ACCESS,
         grfInheritance: if meta.is_dir() {
             SUB_CONTAINERS_AND_OBJECTS_INHERIT
@@ -210,27 +217,41 @@ pub(super) fn is_owner_only(path: &Path) -> io::Result<bool> {
     }
     // SAFETY: `dacl` is non-null and points into `descriptor`, alive here.
     let ace_count = unsafe { (*dacl).AceCount };
-    if ace_count != 1 {
+    if ace_count == 0 || ace_count > MAX_ACES {
         return Ok(false);
     }
-    let mut ace: *mut c_void = null_mut();
-    // SAFETY: `dacl` is a valid ACL with one ACE; index 0 is in range.
-    let ok = unsafe { GetAce(dacl, 0, &mut ace) };
-    if ok == 0 || ace.is_null() {
-        return Ok(false);
+    // Every entry must allow the current user and nobody else. A directory
+    // may hold the user's entry twice (an effective one and an inherit-only
+    // one for children); at least one must apply to the object itself.
+    let mut effective = false;
+    for index in 0..u32::from(ace_count) {
+        let mut ace: *mut c_void = null_mut();
+        // SAFETY: `dacl` is a valid ACL and `index` < AceCount.
+        let ok = unsafe { GetAce(dacl, index, &mut ace) };
+        if ok == 0 || ace.is_null() {
+            return Ok(false);
+        }
+        let header: *const ACE_HEADER = ace.cast();
+        // SAFETY: every ACE starts with an ACE_HEADER; `ace` points into the
+        // live descriptor.
+        let head: ACE_HEADER = unsafe { *header };
+        let (ace_type, ace_flags) = (head.AceType, head.AceFlags);
+        if u32::from(ace_type) != ACCESS_ALLOWED_ACE_TYPE {
+            return Ok(false);
+        }
+        let allowed: *const ACCESS_ALLOWED_ACE = ace.cast();
+        // SAFETY: the ACE is an ACCESS_ALLOWED_ACE (checked above), whose SID
+        // starts at SidStart inside the live descriptor; addr_of! reads no
+        // bytes.
+        let sid_ptr = unsafe { std::ptr::addr_of!((*allowed).SidStart) };
+        // SAFETY: both SIDs are valid and alive for the call.
+        let same = unsafe { EqualSid(sid_ptr.cast_mut().cast(), user.sid()) };
+        if same == 0 {
+            return Ok(false);
+        }
+        if u32::from(ace_flags) & INHERIT_ONLY_ACE == 0 {
+            effective = true;
+        }
     }
-    let header: *const ACE_HEADER = ace.cast();
-    // SAFETY: every ACE starts with an ACE_HEADER; `ace` points into the
-    // live descriptor.
-    let ace_type = unsafe { (*header).AceType };
-    if u32::from(ace_type) != ACCESS_ALLOWED_ACE_TYPE {
-        return Ok(false);
-    }
-    let allowed: *const ACCESS_ALLOWED_ACE = ace.cast();
-    // SAFETY: the ACE is an ACCESS_ALLOWED_ACE (checked above), whose SID
-    // starts at SidStart inside the live descriptor; addr_of! reads no bytes.
-    let sid_ptr = unsafe { std::ptr::addr_of!((*allowed).SidStart) };
-    // SAFETY: both SIDs are valid and alive for the call.
-    let same = unsafe { EqualSid(sid_ptr.cast_mut().cast(), user.sid()) };
-    Ok(same != 0)
+    Ok(effective)
 }

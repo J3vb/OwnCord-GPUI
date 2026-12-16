@@ -1405,6 +1405,7 @@ name = "owncord-platform"
 version = "0.0.0"
 dependencies = [
  "keyring-core",
+ "libc",
  "owncord-proto",
  "secrecy",
  "thiserror",

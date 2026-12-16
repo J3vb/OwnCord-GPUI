@@ -29,29 +29,36 @@ pub fn is_owner_only(path: &Path) -> io::Result<bool> {
 
 #[cfg(unix)]
 mod imp {
-    use std::fs;
+    use std::fs::{File, OpenOptions};
     use std::io;
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     use std::path::Path;
 
     const FILE_MODE: u32 = 0o600;
     const DIR_MODE: u32 = 0o700;
 
+    /// Opens `path` itself, never a symbolic link's target (`O_NOFOLLOW`
+    /// fails with `ELOOP`), without blocking on a FIFO. Mode checks and
+    /// changes then go through this handle (`fstat`, `fchmod`), so the
+    /// object checked is the object changed.
+    fn open_no_follow(path: &Path) -> io::Result<File> {
+        OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)
+    }
+
     pub(super) fn restrict_to_owner(path: &Path) -> io::Result<()> {
-        let meta = fs::symlink_metadata(path)?;
-        if meta.file_type().is_symlink() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "refusing to change permissions through a symbolic link",
-            ));
-        }
+        let file = open_no_follow(path)?;
+        let meta = file.metadata()?;
         let mode = if meta.is_dir() { DIR_MODE } else { FILE_MODE };
-        fs::set_permissions(path, fs::Permissions::from_mode(mode))
+        // `File::set_permissions` is `fchmod` on the open handle.
+        file.set_permissions(std::fs::Permissions::from_mode(mode))
     }
 
     pub(super) fn is_owner_only(path: &Path) -> io::Result<bool> {
-        let meta = fs::symlink_metadata(path)?;
-        Ok(!meta.file_type().is_symlink() && meta.permissions().mode() & 0o077 == 0)
+        let file = open_no_follow(path)?;
+        Ok(file.metadata()?.permissions().mode() & 0o077 == 0)
     }
 }
 
@@ -118,6 +125,22 @@ mod tests {
         std::fs::write(&file, b"x").unwrap();
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
         assert!(!is_owner_only(&file).unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symbolic_links_are_refused_and_the_target_is_untouched() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = Scratch::new();
+        let target = dir.path().join("target");
+        std::fs::write(&target, b"x").unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(restrict_to_owner(&link).is_err());
+        assert!(is_owner_only(&link).is_err());
+        let mode = std::fs::metadata(&target).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o644);
     }
 
     #[test]

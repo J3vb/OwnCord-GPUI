@@ -84,6 +84,8 @@ tempfile = "3.23.0"
 directories = "6.0.0"
 # OS keychain (D-16): keyring-core with one store crate per OS.
 keyring-core = "=1.1.0"
+# O_NOFOLLOW for owner-only permissions on Unix (owncord-platform only).
+libc = "0.2.191"
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", default-features = false, features = ["std", "fmt", "ansi", "env-filter", "registry", "tracing-log"] }
 tracing-appender = "0.2.6"

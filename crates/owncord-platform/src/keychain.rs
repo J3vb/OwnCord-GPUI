@@ -7,14 +7,15 @@
 //! ([`KEYCHAIN_TIMEOUT`]) and at most [`MAX_CONCURRENT_CALLS`] in flight, and
 //! every write is read back before it counts as done.
 
+use std::collections::HashMap;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use keyring_core::{CredentialStore, Entry};
 use owncord_proto::UserId;
 use secrecy::{ExposeSecret, SecretString};
-use tokio::sync::Semaphore;
+use tokio::sync::{Mutex as AsyncMutex, Semaphore};
 
 /// Keychain service name for every entry of this client (KEY-1). Never the
 /// current client's service (KEY-2).
@@ -36,6 +37,9 @@ pub const MAX_SECRET_BYTES: usize = 16 * 1024;
 /// Longest host part accepted in an account name, in bytes (a DNS name of
 /// 253 bytes plus `:` and a five-digit port, with room to spare).
 const MAX_HOST_BYTES: usize = 300;
+
+/// One async lock per account name; idle entries are pruned on insert.
+type AccountLocks = Arc<Mutex<HashMap<String, Arc<AsyncMutex<()>>>>>;
 
 /// Failure of a keychain call. Never carries secret material.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -273,6 +277,7 @@ compile_error!("owncord-platform needs a real keychain backend for this target (
 pub struct Keychain {
     backend: Arc<dyn SecretBackend>,
     permits: Arc<Semaphore>,
+    accounts: AccountLocks,
     timeout: Duration,
 }
 
@@ -291,6 +296,7 @@ impl Keychain {
         Self {
             backend,
             permits: Arc::new(Semaphore::new(MAX_CONCURRENT_CALLS)),
+            accounts: Arc::default(),
             timeout: KEYCHAIN_TIMEOUT,
         }
     }
@@ -328,7 +334,7 @@ impl Keychain {
         account: &KeychainAccount,
     ) -> Result<Option<SecretString>, PlatformError> {
         let name = account.0.clone();
-        self.run(move |b| b.get(&name)).await
+        self.run(&account.0, move |b| b.get(&name)).await
     }
 
     /// Stores `secret` for `account` and reads it back (KEY-1).
@@ -348,7 +354,7 @@ impl Keychain {
             return Err(PlatformError::InvalidInput);
         }
         let name = account.0.clone();
-        self.run(move |b| {
+        self.run(&account.0, move |b| {
             b.set(&name, secret.expose_secret())?;
             match b.get(&name)? {
                 Some(back) if back.expose_secret() == secret.expose_secret() => Ok(()),
@@ -365,24 +371,42 @@ impl Keychain {
     /// Any [`PlatformError`]; [`PlatformError::Timeout`] past the deadline.
     pub async fn delete(&self, account: &KeychainAccount) -> Result<(), PlatformError> {
         let name = account.0.clone();
-        self.run(move |b| b.delete(&name)).await
+        self.run(&account.0, move |b| b.delete(&name)).await
     }
 
-    async fn run<T, F>(&self, call: F) -> Result<T, PlatformError>
+    /// The lock for `account`, created on first use.
+    fn account_lock(&self, account: &str) -> Arc<AsyncMutex<()>> {
+        let mut map = self.accounts.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(lock) = map.get(account) {
+            return Arc::clone(lock);
+        }
+        // Drop locks nobody holds or waits for, so the map stays small.
+        map.retain(|_, lock| Arc::strong_count(lock) > 1);
+        let lock = Arc::new(AsyncMutex::new(()));
+        map.insert(account.to_owned(), Arc::clone(&lock));
+        lock
+    }
+
+    /// Runs `call` on the blocking pool. Calls for one account run one at a
+    /// time and in order: the account lock and a pool slot are held until
+    /// the OS call really returns, even after the caller timed out, so a
+    /// later delete never runs before an earlier write has finished.
+    async fn run<T, F>(&self, account: &str, call: F) -> Result<T, PlatformError>
     where
         T: Send + 'static,
         F: FnOnce(&dyn SecretBackend) -> Result<T, PlatformError> + Send + 'static,
     {
         let backend = Arc::clone(&self.backend);
         let permits = Arc::clone(&self.permits);
+        let lock = self.account_lock(account);
         let work = async move {
+            let turn = lock.lock_owned().await;
             let permit = permits
                 .acquire_owned()
                 .await
                 .map_err(|_| PlatformError::Unavailable("keychain closed"))?;
             tokio::task::spawn_blocking(move || {
-                // The slot is held until the OS call returns, even after the
-                // caller gave up, so a hung keychain cannot pile up threads.
+                let _turn = turn;
                 let _permit = permit;
                 call(backend.as_ref())
             })
@@ -550,13 +574,66 @@ mod tests {
     async fn hung_keychain_times_out_and_caps_threads() {
         let (hung, release) = Hung::new();
         let kc = Keychain::new(Arc::new(hung)).with_timeout(Duration::from_millis(50));
-        let acct = account(AccountKind::Token);
-        // Every call times out; the hung calls keep their slots.
-        for _ in 0..(MAX_CONCURRENT_CALLS + 1) {
+        let user = UserId::new(7).unwrap();
+        // Every call times out; the hung calls keep their slots. Distinct
+        // accounts, since calls for one account wait for each other.
+        for i in 0..(MAX_CONCURRENT_CALLS + 1) {
+            let acct =
+                KeychainAccount::new(AccountKind::Token, user, &format!("h{i}.example")).unwrap();
             assert_eq!(kc.get(&acct).await.unwrap_err(), PlatformError::Timeout);
         }
         assert_eq!(kc.permits.available_permits(), 0);
         drop(release);
+    }
+
+    /// A map-backed store whose `set` waits for the test to release it.
+    struct GatedSet {
+        values: Mutex<std::collections::HashMap<String, String>>,
+        gate: Mutex<Receiver<()>>,
+    }
+    impl SecretBackend for GatedSet {
+        fn get(&self, account: &str) -> Result<Option<SecretString>, PlatformError> {
+            let values = self.values.lock().unwrap();
+            Ok(values.get(account).cloned().map(SecretString::from))
+        }
+        fn set(&self, account: &str, secret: &str) -> Result<(), PlatformError> {
+            let _ = self.gate.lock().unwrap().recv();
+            self.values
+                .lock()
+                .unwrap()
+                .insert(account.to_owned(), secret.to_owned());
+            Ok(())
+        }
+        fn delete(&self, account: &str) -> Result<(), PlatformError> {
+            self.values.lock().unwrap().remove(account);
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn delete_after_a_timed_out_set_runs_after_it() {
+        let (release, gate) = sync_channel(1);
+        let backend = Arc::new(GatedSet {
+            values: Mutex::default(),
+            gate: Mutex::new(gate),
+        });
+        let quick = Keychain::new(backend).with_timeout(Duration::from_millis(50));
+        let patient = quick.clone().with_timeout(Duration::from_secs(10));
+        let acct = account(AccountKind::Token);
+
+        // The write hangs (an unlock prompt, say) and the caller gives up.
+        let set = quick.set(&acct, SecretString::from("tok".to_owned())).await;
+        assert_eq!(set, Err(PlatformError::Timeout));
+        // Sign-out deletes while the write is still in the OS call.
+        let deleting = {
+            let kc = patient.clone();
+            let acct = acct.clone();
+            tokio::spawn(async move { kc.delete(&acct).await })
+        };
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        release.send(()).unwrap();
+        deleting.await.unwrap().unwrap();
+        assert!(patient.get(&acct).await.unwrap().is_none());
     }
 
     /// Read-back against the real OS keychain (KEY-1). Linux CI has no

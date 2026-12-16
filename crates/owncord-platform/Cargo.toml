@@ -20,12 +20,17 @@ tokio = { workspace = true, features = ["rt", "sync", "time"] }
 # async-io executor so blocking-pool calls never need a tokio context.
 zbus-secret-service-keyring-store = { version = "=1.0.1", features = ["rt-async-io-crypto-rust"] }
 
+# Open flags (O_NOFOLLOW, O_NONBLOCK) for owner-only permissions on Unix.
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
 [target.'cfg(windows)'.dependencies]
 windows-native-keyring-store = { version = "=1.1.0", default-features = false }
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
     "Win32_System_SystemServices",
     "Win32_System_Threading",
 ] }
