@@ -5,6 +5,13 @@
 //! 2. GPUI's `img()` never receives a network URI: GPUI must not fetch, so a
 //!    literal (or `format!`) with a `scheme://` passed to `img()` fails.
 //!    Images reach `img()` only as `ImageStore` handles or bundled assets.
+//!
+//! Limits (syntactic check, no name resolution): a path reached through an
+//! alias (`use reqwest as r; r::Client::new()`, or a re-export under another
+//! name) is not matched; the importing `use` of a listed item is, even when
+//! renamed. Macro bodies are not parsed, except `img()` arguments that are
+//! macro calls (`format!`). Compile-time bans (`deny.toml`, layers) and review
+//! cover the rest.
 
 use anyhow::Result;
 use syn::visit::Visit;

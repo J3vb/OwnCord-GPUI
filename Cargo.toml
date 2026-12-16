@@ -62,6 +62,9 @@ owncord-ui = { path = "app/owncord-ui" }
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", default-features = false, features = ["std", "fmt", "ansi", "env-filter", "registry", "tracing-log"] }
 tracing-appender = "0.2.6"
+# Test-only: drive the `log` bridge the way LiveKit and libwebrtc do.
+log = "0.4.35"
+tracing-log = { version = "0.2.0", default-features = false, features = ["std", "log-tracer"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

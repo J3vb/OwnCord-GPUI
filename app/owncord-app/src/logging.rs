@@ -234,6 +234,31 @@ mod tests {
         assert!(out.contains("core debug"), "{out}");
     }
 
+    // The path LiveKit and libwebrtc actually use: `log` records reach
+    // tracing through the tracing-log bridge with their target unchanged,
+    // and the media cap applies to them too.
+    #[test]
+    fn log_records_from_media_targets_are_capped() {
+        static BRIDGE: std::sync::Once = std::sync::Once::new();
+        BRIDGE.call_once(|| {
+            // Another test binary thread may have installed a logger first;
+            // either way the bridge below is the process logger.
+            let _ = tracing_log::LogTracer::init();
+        });
+        let settings = LogSettings::from_values(Some("trace".into()), None, true);
+        let out = run(&settings, || {
+            log::debug!(target: "livekit::x", "signal url log-secret-marker");
+            log::info!(target: "webrtc_sys::y", "media info log-info-marker");
+            log::warn!(target: "livekit::x", "media warning via log");
+        });
+        assert!(!out.contains("log-secret-marker"), "{out}");
+        assert!(!out.contains("log-info-marker"), "{out}");
+        assert!(
+            out.contains("media warning via log"),
+            "bridge must deliver: {out}"
+        );
+    }
+
     #[test]
     fn media_override_only_on_development_builds() {
         let release = LogSettings::from_values(None, Some("1".into()), false);

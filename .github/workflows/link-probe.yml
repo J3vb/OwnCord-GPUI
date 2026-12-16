@@ -72,11 +72,21 @@ jobs:
         run: |
           key="$RUNNER_TEMP/llvm-snapshot.gpg.key"
           curl -sSfL --retry 3 -o "$key" https://apt.llvm.org/llvm-snapshot.gpg.key
-          fpr="$(gpg --batch --show-keys --with-colons "$key" | awk -F: '$1 == "fpr" { print $10; exit }')"
-          if [ "$fpr" != "$LLVM_KEY_FPR" ]; then echo "llvm key fingerprint mismatch: $fpr"; exit 1; fi
-          sudo install -m 0644 -D "$key" /etc/apt/keyrings/llvm-snapshot.asc
+          # Import into a throwaway keyring, check the fingerprint there, and
+          # export only that key for apt, so nothing else in the download can
+          # become a trusted signer.
+          GNUPGHOME="$(mktemp -d)"
+          export GNUPGHOME
+          gpg --batch --quiet --import "$key"
+          listing="$(gpg --batch --with-colons --list-keys "$LLVM_KEY_FPR" || true)"
+          if ! grep -q "^fpr:.*:$LLVM_KEY_FPR:" <<< "$listing"; then
+            echo "apt.llvm.org key with fingerprint $LLVM_KEY_FPR not found"; exit 1
+          fi
+          gpg --batch --export "$LLVM_KEY_FPR" > "$RUNNER_TEMP/llvm-snapshot.gpg"
+          sudo install -m 0644 -D "$RUNNER_TEMP/llvm-snapshot.gpg" /etc/apt/keyrings/llvm-snapshot.gpg
+          rm -rf "$GNUPGHOME"
           codename="$(. /etc/os-release && echo "$VERSION_CODENAME")"
-          echo "deb [signed-by=/etc/apt/keyrings/llvm-snapshot.asc] https://apt.llvm.org/$codename/ llvm-toolchain-$codename-21 main" \
+          echo "deb [signed-by=/etc/apt/keyrings/llvm-snapshot.gpg] https://apt.llvm.org/$codename/ llvm-toolchain-$codename-21 main" \
             | sudo tee /etc/apt/sources.list.d/llvm-21.list >/dev/null
           sudo apt-get update -qq
           sudo apt-get install -y -qq clang-21
@@ -117,11 +127,14 @@ jobs:
       # by SHA-256 before the workspace depends on it).
       - name: Build
         run: cargo build --locked --release
-      - name: Run (no window, no network)
+      # --webrtc creates a peer connection factory (libwebrtc media and DTLS
+      # stack); --net builds the HTTP and WebSocket clients. Neither opens a
+      # window or a connection.
+      - name: Run (libwebrtc and net paths; no window, no connection)
         run: |
           exe=target/release/owncord-link-probe
           if [ "$RUNNER_OS" = "Windows" ]; then exe="$exe.exe"; fi
-          "$exe"
+          "$exe" --webrtc --net
       - name: CRT check (Windows)
         if: runner.os == 'Windows'
         shell: pwsh

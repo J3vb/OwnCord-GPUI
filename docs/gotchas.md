@@ -324,8 +324,8 @@ Neutral, factual wording only: this repository is public.
 
 ### G-050 Clippy reads only the nearest clippy.toml
 - Symptom: a ban in the root `clippy.toml` stops applying to `app/` crates once `app/clippy.toml` exists.
-- Cause: clippy searches upward from the package directory and stops at the first `clippy.toml`; files are not merged. Paths in `disallowed-methods` that do not resolve in a package (crate not a dependency there) produce a warning unless the entry sets `allow-invalid = true`.
-- Fix: `app/clippy.toml` repeats every root setting plus the `std::fs` bans; `cargo xtask check-clippy-config` fails when it is not a superset. Entries for crates that are not yet dependencies carry `allow-invalid = true`; `std` paths do not, so a typo there is reported.
+- Cause: clippy searches upward from the package directory and stops at the first `clippy.toml`; files are not merged.
+- Fix: `app/clippy.toml` repeats every root setting plus the `std::fs` bans; `cargo xtask check-clippy-config` fails when it is not a superset. How clippy treats paths it cannot resolve: G-056.
 - Date: 2026-12-16; Status: resolved (2026-12-16).
 
 ### G-051 webrtc-sys needs clang 21, which Ubuntu 24.04 does not package
@@ -361,3 +361,10 @@ Neutral, factual wording only: this repository is public.
 - Fix: build with the pinned toolchain in `rust-toolchain.toml` (1.100.1 builds it). Same root cause as G-043. A folder outside the repository does not see that file, so scratch builds need `cargo +1.100.1`.
 - Date: 2026-12-16; Status: resolved (2026-12-16).
 - Refs: gpui-macros 0.3.0, rust-toolchain.toml.
+
+### G-056 Clippy disallowed paths: a missing crate is silent, a missing item warns
+- Symptom: none at first; the earlier config set `allow-invalid = true` on every entry for crates that are not yet dependencies, which would also have hidden a renamed or misspelt item.
+- Cause: clippy 1.100 skips a `disallowed-methods` path whose crate is not in the package's dependency graph, without a warning, and warns "does not refer to a reachable function" when the crate is present but the item is not. `allow-invalid = true` silences only the second case.
+- Fix: no `allow-invalid` entries; a ban on a crate that is not yet a dependency is inert until it is, and an upstream rename or a typo here shows up as a warning (an error under `-D warnings`). Checked by removing the flag (no warnings) and misspelling a `std` path (warning).
+- Date: 2026-12-16; Status: resolved (2026-12-16).
+- Refs: clippy.toml, app/clippy.toml, clippy 1.100.1.

@@ -17,6 +17,12 @@ all-features = true
 # of that is linked into our binaries, but cargo-deny merges build and normal
 # dependencies, so it would trip the ring bans below. The link probe confirmed
 # `cargo tree -e normal -i ring` is empty on both targets (G-020, G-047).
+# Why excluding it is safe: it runs only inside webrtc-sys's build script to
+# fetch an archive, and nothing from it or its own dependencies is linked into
+# a binary we ship. Cost: that build-time chain (webrtc-sys-build, its
+# reqwest 0.12/rustls/ring stack) is not checked for advisories, licences or
+# bans here; it is reviewed by hand on every LiveKit bump, and the archive it
+# fetches is to be pinned by SHA-256 (G-024).
 exclude = ["webrtc-sys-build"]
 
 [advisories]

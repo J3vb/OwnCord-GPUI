@@ -34,7 +34,7 @@ jobs:
           persist-credentials: false
       - name: Install the pinned toolchain
         shell: bash
-        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy
+        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt
       - run: cargo fmt --all -- --check
 
   rust:
