@@ -67,6 +67,15 @@ struct AppTasks {
 
 impl gpui::Global for AppTasks {}
 
+/// Keeps the pump and the app-wide subscriptions alive until the app ends
+/// (G-125: a detached task that never wakes would be dropped with them).
+fn keep_for_app_lifetime(pump: Task<()>, subscriptions: Vec<gpui::Subscription>, cx: &mut App) {
+    cx.set_global(AppTasks {
+        _pump: pump,
+        _subscriptions: subscriptions,
+    });
+}
+
 /// The smallest window the shell lays out (option D at 940 x 600).
 pub const MIN_WINDOW: Size<gpui::Pixels> = Size {
     width: px(940.),
@@ -99,10 +108,7 @@ pub fn run(config: RunConfig) -> Result<(), StartError> {
         let watchers = publish_navigation(&models, &handle, cx);
         let registry = Rc::new(destinations(&models, &handle, cx));
         install_quit(handle.clone(), Box::new(exit_after_hang), cx);
-        cx.set_global(AppTasks {
-            _pump: pump,
-            _subscriptions: watchers,
-        });
+        keep_for_app_lifetime(pump, watchers, cx);
         open_main_window(config, models, registry, handle, cx);
     });
     // Keep the client (and its output router) alive for the whole run.
@@ -279,4 +285,38 @@ fn open_main_window(
         }
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use owncord_client::types::{DeltaSink as _, SessionId, SharedAccumulator, WindowKey};
+    use owncord_viewmodel::fixtures;
+
+    use super::*;
+
+    /// The pump the app starts, kept only by `AppTasks`, applies a group
+    /// pushed after the code that started it returned.
+    #[gpui::test]
+    fn the_pump_kept_for_the_app_lifetime_delivers_deltas(cx: &mut gpui::TestAppContext) {
+        let wake = Arc::new(Wake::new());
+        let w = Arc::clone(&wake);
+        let deltas = Arc::new(SharedAccumulator::new(move || w.wake()));
+        let models = cx.update(|cx| {
+            let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+            let pump = start_pump(&m, Arc::clone(&deltas), wake, cx);
+            keep_for_app_lifetime(pump, Vec::new(), cx);
+            m
+        });
+        cx.run_until_parked();
+        let session = SessionId::new(1).unwrap();
+        deltas.push(fixtures::ready(session, 5));
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let general =
+                WindowKey(owncord_client::types::ChannelId::new(fixtures::GENERAL).unwrap());
+            let window = models.update(cx, |m, cx| m.window(general, cx));
+            assert_eq!(window.read(cx).len(), 5);
+            assert_eq!(models.read(cx).tree.read(cx).text_channels().len(), 4);
+        });
+    }
 }

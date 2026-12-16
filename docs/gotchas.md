@@ -660,7 +660,7 @@ Neutral, factual wording only: this repository is public.
 ### G-125 A detached task that never wakes is dropped with what it holds
 - Symptom: in the running app the session pump never delivered a delta, although the same pump worked in tests; sign-in hung on "Signing in".
 - Cause: the pump's `Task` was kept alive by moving it into a detached task that awaited `std::future::pending()`. A future that is pending with no waker registered is dropped by the executor once nothing references its runnable, and dropping it dropped (cancelled) the pump task.
-- Fix: app-lifetime tasks and subscriptions live in a `Global` (`AppTasks` in `app/owncord-app/src/app.rs`), so they are dropped only with the app. `tests/idle_frames.rs` runs the real pump path.
+- Fix: app-lifetime tasks and subscriptions live in a `Global` (`AppTasks` in `app/owncord-app/src/app.rs`), so they are dropped only with the app. The unit test `the_pump_kept_for_the_app_lifetime_delivers_deltas` in `app.rs` pushes a group after the pump was started and stored there, and checks that the view models applied it.
 - Date: 2026-12-16; Status: resolved (2026-12-16).
 - Refs: gpui 0.3.0 `Task::detach`, async-task `Runnable`.
 
