@@ -86,6 +86,9 @@ pub struct Script {
     /// Hold `voice_token` replies until
     /// [`FakeServer::release_voice_tokens`] (a token in flight).
     pub hold_voice_tokens: bool,
+    /// Join-to-create hubs: a `voice_join` of the hub seats nobody and is
+    /// answered with `voice_moved` (reason `temp_room`) naming the room.
+    pub join_to_create: Vec<(i64, i64)>,
 }
 
 #[derive(Debug, Clone)]
@@ -466,6 +469,22 @@ impl FakeServer {
         self.touched();
     }
 
+    /// Sends raw text to the connections of one device token.
+    pub fn inject_to(&self, token: &str, text: &str) {
+        let mut st = self.lock();
+        let ids: Vec<u64> = st
+            .conns
+            .iter()
+            .filter(|(_, c)| c.account.is_some() && c.token.as_deref() == Some(token))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in ids {
+            st.push(id, text.to_owned());
+        }
+        drop(st);
+        self.touched();
+    }
+
     /// Sends raw text to every authenticated connection.
     pub fn inject(&self, text: &str) {
         let mut st = self.lock();
@@ -796,6 +815,27 @@ impl State {
             return;
         };
         let channel = p["channel_id"].as_i64().unwrap_or(0);
+        if let Some((_, room)) = self
+            .script
+            .join_to_create
+            .iter()
+            .find(|(hub, _)| *hub == channel)
+            .copied()
+        {
+            // protocol.md "voice_moved": the hub's join opens the member's
+            // room and touches no call.
+            self.push(
+                conn,
+                frame(
+                    "voice_moved",
+                    json!({"to_channel_id": room, "reason": "temp_room"}),
+                    None,
+                    None,
+                    None,
+                ),
+            );
+            return;
+        }
         // One call per account: move it from any other connection.
         let holders: Vec<(u64, i64)> = self
             .conns

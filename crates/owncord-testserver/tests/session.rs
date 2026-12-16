@@ -769,6 +769,22 @@ struct HeldHistory {
     inner: Arc<dyn HistorySource>,
     open: watch::Sender<bool>,
     held: Arc<std::sync::atomic::AtomicUsize>,
+    /// Held replies dropped before they were released (the fetch was
+    /// stopped).
+    abandoned: Arc<std::sync::atomic::AtomicUsize>,
+    /// The next this many fetches fail.
+    fail_next: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+/// Counts a held reply dropped before its release.
+struct Abandon(Option<Arc<std::sync::atomic::AtomicUsize>>);
+
+impl Drop for Abandon {
+    fn drop(&mut self) {
+        if let Some(n) = self.0.take() {
+            n.fetch_add(1, Ordering::SeqCst);
+        }
+    }
 }
 
 impl HeldHistory {
@@ -777,6 +793,8 @@ impl HeldHistory {
             inner,
             open: watch::Sender::new(true),
             held: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            abandoned: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            fail_next: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         })
     }
 
@@ -797,11 +815,21 @@ impl HistorySource for HeldHistory {
         let read = self.inner.fetch(channel, query);
         let mut open = self.open.subscribe();
         let held = Arc::clone(&self.held);
+        let abandoned = Arc::clone(&self.abandoned);
+        let fail = self
+            .fail_next
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .is_ok();
         Box::pin(async move {
+            if fail {
+                return Err(owncord_core::ApiError::BadReply);
+            }
             let page = read.await;
             if !*open.borrow_and_update() {
                 held.fetch_add(1, Ordering::SeqCst);
+                let mut guard = Abandon(Some(abandoned));
                 let _ = open.wait_for(|o| *o).await;
+                guard.0 = None;
             }
             page
         })
@@ -839,8 +867,10 @@ async fn a_live_message_during_a_gap_fetch_stays_in_the_window() {
     })
     .await;
     h.connected().await;
-    h.until("fetch held", Duration::from_secs(60), |_| history.held() >= 1)
-        .await;
+    h.until("fetch held", Duration::from_secs(60), |_| {
+        history.held() >= 1
+    })
+    .await;
     // Delivered live while the newest page waits.
     let live = h.server.post(1, 2, "live");
     h.until("live row shown", Duration::from_secs(60), |h| {
@@ -851,6 +881,59 @@ async fn a_live_message_during_a_gap_fetch_stays_in_the_window() {
     let mut want = newest_page;
     want.push(live);
     h.window(1, &want).await;
+    h.finish().await;
+}
+
+/// A newer revalidation of a window stops the one still running for it.
+#[tokio::test(start_paused = true)]
+async fn a_newer_fetch_of_a_window_stops_the_older_one() {
+    let server = server();
+    let conn = MemConnector::new(server.clone());
+    let history = HeldHistory::new(server.history());
+    let mut h = Harness::with(server.clone(), Arc::new(conn.clone()), history.clone());
+    h.conn = Some(conn);
+    h.connected().await;
+    let a = h.server.post(1, 2, "a");
+    h.window(1, &[a]).await;
+    history.open.send_replace(false);
+    for n in 2..=3 {
+        h.conn().fail_next_dials(1);
+        h.server.script(|s| s.force_full = true);
+        h.server.cut_all();
+        h.until("next auth", Duration::from_secs(60), |h| {
+            h.auths().len() >= n
+        })
+        .await;
+        h.connected().await;
+        h.until("fetch held", Duration::from_secs(60), |_| {
+            history.held() >= n - 1
+        })
+        .await;
+    }
+    h.until("older fetch stopped", Duration::from_secs(5), |_| {
+        history.abandoned.load(Ordering::SeqCst) >= 1
+    })
+    .await;
+    history.open.send_replace(true);
+    h.window(1, &[a]).await;
+    h.finish().await;
+}
+
+/// A revalidation that fails is tried again after a short wait, without
+/// waiting for the next connection.
+#[tokio::test(start_paused = true)]
+async fn a_failed_fetch_is_retried() {
+    let server = server();
+    let a = server.post(1, 2, "a");
+    let conn = MemConnector::new(server.clone());
+    let history = HeldHistory::new(server.history());
+    history.fail_next.store(2, Ordering::SeqCst);
+    let mut h = Harness::with(server.clone(), Arc::new(conn.clone()), history.clone());
+    h.conn = Some(conn);
+    h.connected().await;
+    h.until("window rows", Duration::from_secs(30), |h| h.ids(1) == [a])
+        .await;
+    assert_eq!(h.auths().len(), 1, "no reconnect was needed");
     h.finish().await;
 }
 
@@ -921,6 +1004,38 @@ async fn a_voice_token_waits_for_room_in_a_full_voice_queue() {
         "the token arrived: {got:?}"
     );
     assert!(h.handle.counters().voice_dropped.load(Ordering::SeqCst) >= 1);
+    h.finish().await;
+}
+
+/// More call signals arrive than the session can park while the voice queue
+/// is full: the resync that follows says signals were lost, so the call
+/// state is reconciled against the roster.
+#[tokio::test(start_paused = true)]
+async fn a_resync_after_dropped_call_signals_says_so() {
+    let mut h = Harness::mem_opts(server(), |_| {}, 1);
+    h.connected().await;
+    // `ready` filled the queue; nobody reads it while the moves arrive.
+    for to in 0..20 {
+        h.server.inject(
+            &json!({"type": "voice_moved", "payload": {"to_channel_id": 100 + to}}).to_string(),
+        );
+    }
+    h.until("moves applied", Duration::from_secs(5), |h| {
+        h.handle.counters().voice_dropped.load(Ordering::SeqCst) >= 4
+    })
+    .await;
+    let mut resync = None;
+    for _ in 0..40 {
+        let sig = tokio::time::timeout(Duration::from_secs(5), h.voice.recv())
+            .await
+            .expect("a voice signal")
+            .unwrap();
+        if let VoiceSignal::Resync { lost, .. } = sig {
+            resync = Some(lost);
+            break;
+        }
+    }
+    assert_eq!(resync, Some(true));
     h.finish().await;
 }
 

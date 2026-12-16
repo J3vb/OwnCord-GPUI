@@ -7,7 +7,7 @@
 //! list, queues and ordering guarantees are in
 //! `docs/architecture-notes/session.md`.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
@@ -27,7 +27,7 @@ use secrecy::zeroize::Zeroizing;
 use secrecy::{ExposeSecret, SecretString};
 use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::{Notify, mpsc, oneshot, watch};
-use tokio::task::JoinSet;
+use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::{Instant, Interval, MissedTickBehavior, sleep_until};
 use tokio_util::sync::CancellationToken;
 
@@ -52,6 +52,13 @@ pub const VOICE_QUEUE: usize = 256;
 const HISTORY_QUEUE: usize = 64;
 /// At most this many `after` pages fill a gap during one revalidation.
 const MAX_GAP_PAGES: usize = 5;
+/// Waits before each new try of a failed revalidation (then the window
+/// stays stale until the next `auth_ok`).
+const FETCH_RETRY_DELAYS: [Duration; 3] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+];
 /// Voice signals that a roster cannot rebuild, kept while the voice queue
 /// is full (section 3.3).
 const VOICE_PARKED: usize = 16;
@@ -189,6 +196,10 @@ pub enum VoiceSignal {
     Resync {
         /// Everyone in voice.
         roster: Vec<VoiceStateRow>,
+        /// Signals a roster cannot rebuild (more than the parked limit)
+        /// were dropped too: the held call and an outstanding join are
+        /// reconciled against the roster.
+        lost: bool,
     },
 }
 
@@ -242,9 +253,10 @@ impl std::fmt::Debug for VoiceSignal {
                 .field("request", request)
                 .field("code", code)
                 .finish(),
-            Self::Resync { roster } => f
+            Self::Resync { roster, lost } => f
                 .debug_struct("Resync")
                 .field("roster", &roster.len())
+                .field("lost", lost)
                 .finish(),
         }
     }
@@ -713,6 +725,9 @@ struct Task {
     sink: Arc<dyn DeltaSink>,
     voice_tx: mpsc::Sender<VoiceSignal>,
     voice_resync_owed: bool,
+    /// A signal a roster cannot rebuild was dropped: the owed resync says
+    /// so.
+    voice_lost: bool,
     /// Signals a roster cannot rebuild, waiting for room in order.
     voice_parked: VecDeque<VoiceSignal>,
     panes: watch::Receiver<VisiblePanes>,
@@ -753,6 +768,9 @@ struct Task {
     history_tx: mpsc::Sender<FetchResult>,
     history_rx: mpsc::Receiver<FetchResult>,
     aux: JoinSet<()>,
+    /// The running fetch of each window (its generation): a newer fetch of
+    /// the window aborts it.
+    fetches: HashMap<WindowKey, (u64, AbortHandle)>,
 }
 
 impl Task {
@@ -782,6 +800,7 @@ impl Task {
             sink: p.sink,
             voice_tx: p.voice,
             voice_resync_owed: false,
+            voice_lost: false,
             voice_parked: VecDeque::new(),
             panes: p.panes,
             panes_open: true,
@@ -813,6 +832,7 @@ impl Task {
             history_tx,
             history_rx,
             aux: JoinSet::new(),
+            fetches: HashMap::new(),
         }
     }
 
@@ -857,6 +877,7 @@ impl Task {
     fn park_voice(&mut self, sig: VoiceSignal) {
         if sig.rebuilt_by_resync() || self.voice_parked.len() >= VOICE_PARKED {
             bump(&self.counters.voice_dropped);
+            self.voice_lost |= !sig.rebuilt_by_resync();
             self.voice_resync_owed = true;
         } else {
             self.voice_parked.push_back(sig);
@@ -867,11 +888,16 @@ impl Task {
     fn flush_voice(&mut self) {
         if self.voice_resync_owed {
             let roster = self.domain.voice_roster();
-            match self.voice_tx.try_send(VoiceSignal::Resync { roster }) {
-                Ok(()) => self.voice_resync_owed = false,
+            let lost = self.voice_lost;
+            match self.voice_tx.try_send(VoiceSignal::Resync { roster, lost }) {
+                Ok(()) => {
+                    self.voice_resync_owed = false;
+                    self.voice_lost = false;
+                }
                 Err(TrySendError::Full(_)) => return,
                 Err(TrySendError::Closed(_)) => {
                     self.voice_resync_owed = false;
+                    self.voice_lost = false;
                     self.voice_parked.clear();
                     return;
                 }
@@ -1903,11 +1929,22 @@ impl Task {
         let newest = self.domain.newest(w);
         let history = Arc::clone(&self.history);
         let tx = self.history_tx.clone();
-        self.aux.spawn(async move {
-            let result = fetch_window(history.as_ref(), w.0, newest).await;
+        let task = self.aux.spawn(async move {
+            let mut result = fetch_window(history.as_ref(), w.0, newest).await;
+            for delay in FETCH_RETRY_DELAYS {
+                if result.is_ok() {
+                    break;
+                }
+                tokio::time::sleep(delay).await;
+                result = fetch_window(history.as_ref(), w.0, newest).await;
+            }
             // A separate task may wait for room; the session never does.
             let _ = tx.send((ticket, result)).await;
         });
+        // The older fetch's result would be ignored: stop it.
+        if let Some((_, old)) = self.fetches.insert(w, (ticket.generation, task)) {
+            old.abort();
+        }
     }
 
     fn finish_fetch(
@@ -1915,6 +1952,13 @@ impl Task {
         ticket: FetchTicket,
         result: Result<Fetched, crate::error::ApiError>,
     ) {
+        if self
+            .fetches
+            .get(&ticket.window)
+            .is_some_and(|(generation, _)| *generation == ticket.generation)
+        {
+            self.fetches.remove(&ticket.window);
+        }
         match result {
             Ok(fetched) => {
                 let live = self.subs.is_live(ticket.window) || self.domain.is_dm(ticket.window);
@@ -1930,8 +1974,8 @@ impl Task {
             }
             Err(_) => self.domain.fail_fetch(ticket),
         }
-        // Reap finished fetch tasks so the set stays small.
-        while let Some(Ok(())) = self.aux.try_join_next() {}
+        // Reap finished and aborted fetch tasks so the set stays small.
+        while self.aux.try_join_next().is_some() {}
     }
 }
 

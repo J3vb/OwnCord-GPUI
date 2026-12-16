@@ -375,9 +375,8 @@ impl DomainState {
             let listed: std::collections::BTreeSet<MessageId> =
                 fetched.iter().map(|m| m.id).collect();
             // A gap: everything up to the newest fetched row is replaced.
-            win.rows.retain(|id, _| {
-                (contiguous && *id < lo) || *id > hi || listed.contains(id)
-            });
+            win.rows
+                .retain(|id, _| (contiguous && *id < lo) || *id > hi || listed.contains(id));
         } else if !contiguous {
             win.rows.clear();
         }

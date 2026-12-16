@@ -439,6 +439,191 @@ async fn a_server_move_rejoins_the_new_channel_once() {
     h.shutdown().await;
 }
 
+/// A join-to-create hub is answered with `voice_moved` (reason
+/// `temp_room`) and no token: the client joins the room with one ordinary
+/// `voice_join` and holds the call there.
+#[tokio::test(start_paused = true)]
+async fn a_join_to_create_hub_joins_the_temp_room() {
+    let server = server();
+    server.script(|s| s.join_to_create = vec![(20, 31)]);
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = h.connect(params(&server, A)).await.unwrap();
+    connected(&h, sid).await;
+    h.join_voice(sid, ch(20)).unwrap();
+    until(
+        "held in the room",
+        || matches!(h.ownership(sid), CallOwnership::HeldHere(o) if o.channel == ch(31)),
+    )
+    .await;
+    let joins = server.client_frames_of(A, "voice_join");
+    assert_eq!(joins.len(), 2);
+    assert_eq!(joins[0]["payload"]["channel_id"], 20);
+    assert_eq!(joins[0]["payload"]["user_initiated"], true);
+    assert_eq!(joins[1]["payload"]["channel_id"], 31);
+    assert!(joins[1]["payload"].get("user_initiated").is_none());
+    assert_eq!(connects(&engine), 1);
+    assert_eq!(server.call_of_token(A), Some(31));
+    h.shutdown().await;
+}
+
+/// A `voice_leave` that found the session's command queue full is not
+/// lost: it is queued at the next chance (here teardown) and written.
+#[tokio::test(start_paused = true)]
+async fn a_leave_that_found_the_queue_full_is_sent_later() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = h.connect(params(&server, A)).await.unwrap();
+    connected(&h, sid).await;
+    server.script(|s| s.hold_voice_tokens = true);
+    h.join_voice(sid, ch(10)).unwrap();
+    until("joined on the server", || {
+        server.call_of_token(A) == Some(10)
+    })
+    .await;
+    // Nothing awaits here, so the session task cannot drain the queue.
+    let session = h.session(sid).unwrap();
+    while session
+        .command(owncord_core::SessionCommand::SetCallHeld(None))
+        .is_ok()
+    {}
+    h.leave_voice(sid);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(server.client_frames_of(A, "voice_leave").is_empty());
+    let report = h.teardown(sid, TeardownKind::SwitchServer).await;
+    assert!(!report.leave_owed, "{report:?}");
+    assert_eq!(server.client_frames_of(A, "voice_leave").len(), 1);
+    assert_eq!(server.call_of_token(A), None);
+    assert_eq!(connects(&engine), 0);
+    h.shutdown().await;
+}
+
+/// A server-side leave on one session expects a `voice_moved` to rejoin;
+/// a join on another session in the meantime supersedes it, so a late
+/// `voice_moved` on the first session takes nothing from the second.
+#[tokio::test(start_paused = true)]
+async fn a_join_elsewhere_supersedes_an_expected_move() {
+    let server = server();
+    let (client, _engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let a = held(&server, &h).await;
+    let b = h.connect(params(&server, B)).await.unwrap();
+    connected(&h, b).await;
+    server.broadcast("voice_leave", json!({"channel_id": 10, "user_id": 7}));
+    until("ended on a", || h.ownership(a) == CallOwnership::None).await;
+    h.join_voice(b, ch(11)).unwrap();
+    until(
+        "held on b",
+        || matches!(h.ownership(b), CallOwnership::HeldHere(o) if o.channel == ch(11)),
+    )
+    .await;
+    server.inject_to(
+        A,
+        &json!({"type": "voice_moved", "payload": {"to_channel_id": 12}}).to_string(),
+    );
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(
+        server.client_frames_of(A, "voice_join").len(),
+        1,
+        "no rejoin on a"
+    );
+    assert!(matches!(h.ownership(b), CallOwnership::HeldHere(o) if o.channel == ch(11)));
+    assert_eq!(server.call_of_token(B), Some(11));
+    h.shutdown().await;
+}
+
+/// The user leaves while the rejoin after a `server_restart` waits for its
+/// token: the rejoin is given up with a `voice_leave`, and the late token
+/// never reaches the engine.
+#[tokio::test(start_paused = true)]
+async fn a_leave_during_the_restart_rejoin_ends_the_call() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = held(&server, &h).await;
+    server.script(|s| s.hold_voice_tokens = true);
+    server.restart_notice(2, 1_000);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    server.restart_process(0);
+    until("rejoin written", || {
+        server.client_frames_of(A, "voice_join").len() == 2
+    })
+    .await;
+    h.leave_voice(sid);
+    until("left on the server", || server.call_of_token(A).is_none()).await;
+    server.release_voice_tokens();
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(h.ownership(sid), CallOwnership::None);
+    assert_eq!(
+        connects(&engine),
+        1,
+        "the late token never reached the engine"
+    );
+    assert_eq!(server.call_of_token(A), None);
+    assert_eq!(server.client_frames_of(A, "voice_join").len(), 2);
+    h.shutdown().await;
+}
+
+/// A resync that stands in for dropped call signals ends a held call the
+/// roster no longer lists; a plain resync leaves it to the roster.
+#[tokio::test(start_paused = true)]
+async fn a_lossy_resync_reconciles_the_held_call() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = held(&server, &h).await;
+    let voice = h.voice();
+    voice.on_signal(
+        sid,
+        VoiceSignal::Resync {
+            roster: Vec::new(),
+            lost: false,
+        },
+    );
+    assert!(matches!(h.ownership(sid), CallOwnership::HeldHere(_)));
+    voice.on_signal(
+        sid,
+        VoiceSignal::Resync {
+            roster: Vec::new(),
+            lost: true,
+        },
+    );
+    assert_eq!(h.ownership(sid), CallOwnership::None);
+    assert!(removed_by_server(&engine));
+    h.shutdown().await;
+}
+
+/// A lossy resync with a join outstanding gives the join up with a
+/// `voice_leave`; its token, if one comes, never reaches the engine.
+#[tokio::test(start_paused = true)]
+async fn a_lossy_resync_gives_up_an_outstanding_join() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = h.connect(params(&server, A)).await.unwrap();
+    connected(&h, sid).await;
+    server.script(|s| s.hold_voice_tokens = true);
+    h.join_voice(sid, ch(10)).unwrap();
+    until("joined on the server", || {
+        server.call_of_token(A) == Some(10)
+    })
+    .await;
+    h.voice().on_signal(
+        sid,
+        VoiceSignal::Resync {
+            roster: Vec::new(),
+            lost: true,
+        },
+    );
+    until("left on the server", || server.call_of_token(A).is_none()).await;
+    server.release_voice_tokens();
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(h.ownership(sid), CallOwnership::None);
+    assert_eq!(connects(&engine), 0);
+    h.shutdown().await;
+}
+
 /// The barrier is set when teardown starts: a connect of the same profile
 /// while the teardown runs waits for it instead of starting a second
 /// session; a live profile cannot connect twice.

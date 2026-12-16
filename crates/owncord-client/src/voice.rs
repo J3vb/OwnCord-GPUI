@@ -24,7 +24,15 @@
 //!   the held channel, or a `ready` roster without the user) ends the held
 //!   call without a `voice_leave`;
 //! - after a `server_restart` drop, or a `voice_moved`, a call held here
-//!   rejoins with one ordinary `voice_join`, decided under the lock.
+//!   (or a join still outstanding, as a join-to-create hub is answered with
+//!   `voice_moved` reason `temp_room`) rejoins with one ordinary
+//!   `voice_join`, decided under the lock;
+//! - a `voice_leave` the session's command queue had no room for stays
+//!   pending: it is queued before the session's next join, on its next
+//!   signal, or at teardown (owed when it cannot be written there);
+//! - a `Resync` that stands in for dropped call signals ends a held call
+//!   the roster no longer lists and gives up an outstanding join with a
+//!   `voice_leave`.
 //!
 //! Engine frames (E2EE announce and offers, speaking, watch) are routed by
 //! the voice lane; step 1 checks their owner and counts them.
@@ -87,8 +95,11 @@ struct SessionVoice {
     /// `voice_leave`.
     leave_on_teardown: bool,
     /// The server ended the held call in this channel with a `voice_leave`
-    /// broadcast; a `voice_moved` that follows rejoins.
+    /// broadcast; a `voice_moved` that follows rejoins. Cleared by any join.
     server_left: Option<ChannelId>,
+    /// A `voice_leave` found the command queue full and is still to be
+    /// queued.
+    leave_unsent: bool,
 }
 
 #[derive(Debug)]
@@ -224,6 +235,7 @@ impl VoiceOrchestrator {
                 ownership: CallOwnership::None,
                 leave_on_teardown: false,
                 server_left: None,
+                leave_unsent: false,
             },
         );
         st.changed = true;
@@ -264,6 +276,10 @@ impl VoiceOrchestrator {
         channel: ChannelId,
         user_initiated: bool,
     ) -> Result<RequestId, ClientError> {
+        // A join supersedes a rejoin any session still expected.
+        for s in st.sessions.values_mut() {
+            s.server_left = None;
+        }
         st.attempt = st.attempt.next();
         let attempt = st.attempt;
         let request = new_request_id();
@@ -271,7 +287,10 @@ impl VoiceOrchestrator {
             .sessions
             .get_mut(&session)
             .ok_or(ClientError::NoSession)?;
-        s.server_left = None;
+        // A pending leave goes first, or the join would be left by it.
+        if s.leave_unsent && !Self::queue_leave(s, None) {
+            return Err(ClientError::Busy);
+        }
         s.handle.command(SessionCommand::VoiceJoin {
             request,
             channel,
@@ -345,9 +364,7 @@ impl VoiceOrchestrator {
         } else if gave_up {
             // A token for the given-up join is now stray.
             st.attempt = st.attempt.next();
-            st.sessions
-                .get(&session)
-                .and_then(|s| Self::send_leave(s).ok())
+            st.sessions.get_mut(&session).map(Self::send_leave)
         } else {
             None
         };
@@ -355,11 +372,25 @@ impl VoiceOrchestrator {
         rx
     }
 
-    /// Queues `voice_leave` on the session.
-    fn send_leave(s: &SessionVoice) -> Result<oneshot::Receiver<LeaveOutcome>, ClientError> {
+    /// Queues `voice_leave` on the session. When the command queue is
+    /// full the leave stays pending (`leave_unsent`) and the receiver gets
+    /// no outcome.
+    fn send_leave(s: &mut SessionVoice) -> oneshot::Receiver<LeaveOutcome> {
         let (reply, rx) = oneshot::channel();
-        s.handle.command(SessionCommand::VoiceLeave { reply })?;
-        Ok(rx)
+        Self::queue_leave(s, Some(reply));
+        rx
+    }
+
+    /// Queues `voice_leave`, answering `reply` when given; records whether
+    /// it is still to be queued. Returns whether it was queued.
+    fn queue_leave(s: &mut SessionVoice, reply: Option<oneshot::Sender<LeaveOutcome>>) -> bool {
+        let reply = reply.unwrap_or_else(|| oneshot::channel().0);
+        let queued = s
+            .handle
+            .command(SessionCommand::VoiceLeave { reply })
+            .is_ok();
+        s.leave_unsent = !queued;
+        queued
     }
 
     /// Ends the held call: bumps the attempt so late events cannot act on
@@ -379,11 +410,7 @@ impl VoiceOrchestrator {
         if let Some(s) = st.sessions.get_mut(&owner.session_id) {
             s.ownership = CallOwnership::None;
             let _ = s.handle.command(SessionCommand::SetCallHeld(None));
-            let reply = leave.unwrap_or_else(|| oneshot::channel().0);
-            queued = s
-                .handle
-                .command(SessionCommand::VoiceLeave { reply })
-                .is_ok();
+            queued = Self::queue_leave(s, leave);
         }
         st.changed = true;
         queued
@@ -401,7 +428,9 @@ impl VoiceOrchestrator {
 
     /// Teardown step 2: if the call is held on `session`, send
     /// `voice_leave` over the still-open socket and leave the room. A join
-    /// still outstanding when the gate closed gets a `voice_leave` too.
+    /// still outstanding when the gate closed, or a leave still pending,
+    /// gets a `voice_leave` too; one that cannot be queued answers no
+    /// outcome, so the caller owes it.
     pub fn teardown(&self, session: SessionId) -> Option<oneshot::Receiver<LeaveOutcome>> {
         let mut st = self.lock();
         let rx = if let Some(owner) = st.held.filter(|o| o.session_id == session) {
@@ -411,10 +440,10 @@ impl VoiceOrchestrator {
         } else {
             st.sessions
                 .get_mut(&session)
-                .filter(|s| s.leave_on_teardown)
-                .and_then(|s| {
+                .filter(|s| s.leave_on_teardown || s.leave_unsent)
+                .map(|s| {
                     s.leave_on_teardown = false;
-                    Self::send_leave(s).ok()
+                    Self::send_leave(s)
                 })
         };
         self.release(st);
@@ -448,6 +477,11 @@ impl VoiceOrchestrator {
         if !st.sessions.get(&session).is_some_and(|s| s.gate_open) {
             self.counters.gated.fetch_add(1, Ordering::Relaxed);
             return;
+        }
+        if let Some(s) = st.sessions.get_mut(&session)
+            && s.leave_unsent
+        {
+            Self::queue_leave(s, None);
         }
         self.apply_signal(&mut st, session, signal, devices.unwrap_or_default());
         self.release(st);
@@ -508,7 +542,12 @@ impl VoiceOrchestrator {
                 }
                 self.on_roster(st, session, Some(me), &roster, held_here);
             }
-            VoiceSignal::Resync { roster } => {
+            VoiceSignal::Resync { roster, lost } => {
+                let held_here = if lost {
+                    self.after_lost_signals(st, session, &roster, held_here)
+                } else {
+                    held_here
+                };
                 self.on_roster(st, session, None, &roster, held_here);
             }
             VoiceSignal::Resumed { me, after_restart } => {
@@ -551,7 +590,11 @@ impl VoiceOrchestrator {
                     .sessions
                     .get_mut(&session)
                     .and_then(|s| s.server_left.take());
-                if held_here.is_some() || left.is_some() {
+                let outstanding = st
+                    .sessions
+                    .get(&session)
+                    .is_some_and(|s| s.outstanding.is_some());
+                if held_here.is_some() || left.is_some() || outstanding {
                     self.rejoin(
                         st,
                         session,
@@ -588,6 +631,43 @@ impl VoiceOrchestrator {
             }
             _ => {}
         }
+    }
+
+    /// Call signals were dropped and this resync stands in for them: a
+    /// held call the roster no longer lists ended on the server, and an
+    /// outstanding join may have lost its answer, so it is given up with a
+    /// `voice_leave`. Returns the call still held here.
+    fn after_lost_signals(
+        &self,
+        st: &mut State,
+        session: SessionId,
+        roster: &[VoiceStateRow],
+        held_here: Option<VoiceOwner>,
+    ) -> Option<VoiceOwner> {
+        let me = st.sessions.get(&session).and_then(|s| s.me);
+        if let Some(owner) = held_here {
+            let listed = roster
+                .iter()
+                .any(|r| Some(r.user_id) == me && r.channel_id == owner.channel);
+            if listed {
+                return held_here;
+            }
+            self.end_by_server(
+                st,
+                session,
+                owner,
+                DisconnectReason::RemovedByServer,
+                CallOwnership::None,
+            );
+            return None;
+        }
+        if let Some(s) = st.sessions.get_mut(&session)
+            && s.outstanding.take().is_some()
+        {
+            Self::queue_leave(s, None);
+            st.attempt = st.attempt.next();
+        }
+        None
     }
 
     fn on_left(
@@ -650,7 +730,7 @@ impl VoiceOrchestrator {
             if s.outstanding.is_none() && !holds {
                 // The server joined for a join given up here: leave it. A
                 // later join, or the held call, is never touched.
-                let _ = Self::send_leave(s);
+                Self::queue_leave(s, None);
             }
             return;
         };
