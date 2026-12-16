@@ -368,3 +368,72 @@ Neutral, factual wording only: this repository is public.
 - Fix: no `allow-invalid` entries; a ban on a crate that is not yet a dependency is inert until it is, and an upstream rename or a typo here shows up as a warning (an error under `-D warnings`). Checked by removing the flag (no warnings) and misspelling a `std` path (warning).
 - Date: 2026-12-16; Status: resolved (2026-12-16).
 - Refs: clippy.toml, app/clippy.toml, clippy 1.100.1.
+
+## Week-1 voice interop probe
+
+### G-057 livekit 0.13 has no sender key-index setter
+- Symptom: code ported from the current client's native session (livekit 0.10 + patch) does not compile: `E2eeManager::set_sender_key_index` is gone.
+- Cause: livekit 0.13.0's `E2eeManager` exposes `frame_cryptors()` but no per-participant sender index call; a new sender cryptor starts on key index 0.
+- Fix: switch the send slot by calling `FrameCryptor::set_key_index(slot)` on every cryptor of the local identity (`probes/voice-interop/src/media.rs`, `Media::use_slot`), and again after each new publish. Verified live: 4 staged slot switches per call, no audio gap at the web client.
+- Date: 2026-12-16; Status: resolved.
+- Refs: livekit 0.13.0 `src/room/e2ee/manager.rs`; libwebrtc 0.5.0 `native/frame_cryptor.rs`.
+
+### G-058 `RoomOptions.encryption` also encrypts data channels
+- Symptom (avoided): with `encryption: Some(..)` the room negotiates data-channel encryption that livekit-client's `e2ee` path does not speak.
+- Cause: livekit 0.13 treats `encryption` as frame plus data-channel encryption and keeps the older `e2ee` field (deprecated) for frame-only E2EE.
+- Fix: set the deprecated `e2ee` field under `#[allow(deprecated)]`, as the current client's native session does; re-check on every LiveKit bump.
+- Date: 2026-12-16; Status: workaround.
+- Refs: livekit 0.13.0 `src/room/mod.rs` (`Room::connect`, `with_dc_encryption`).
+
+### G-059 livekit 0.13 moves libwebrtc to webrtc-a6e4448, still clang >= 21
+- Symptom: the libwebrtc archive pinned for livekit 0.10 (`webrtc-a545de4`) does not fit; webrtc-sys refuses an older clang.
+- Cause: livekit 0.13.0 -> libwebrtc 0.5.0 -> webrtc-sys 0.4.0 -> webrtc-sys-build 0.3.22, whose `WEBRTC_TAG` is `webrtc-a6e4448`. Its hermetic libc++ states `_LIBCPP_CLANG_VER < 2101` as the floor, which webrtc-sys reads from the archive. Ubuntu 24.04 ships clang 18.
+- Fix: `probes/voice-interop/scripts/linux-toolchain.sh` installs clang 21 (apt.llvm.org, key pinned by fingerprint) and fetches `webrtc-linux-x64-release.zip` for `webrtc-a6e4448` checked against SHA-256 `f132b5744dc5b3d0a4a5cf5e06b8331a0a71fc955e73901cacb9f0ca027031fa`, exported as `LK_CUSTOM_WEBRTC`. Where apt.llvm.org is unreachable, LLVM's own release tarball (`LLVM-21.1.8-Linux-X64.tar.xz` from the llvm-project GitHub release) works with `CC`/`CXX` pointed at it. The Windows archive digest is not pinned yet (webrtc-sys downloads it).
+- Date: 2026-12-16; Status: workaround (Linux pinned; Windows digest open).
+- Refs: webrtc-sys-build 0.3.22 `src/lib.rs`; webrtc-sys 0.4.0 `build.rs` (`check_clang_version`).
+
+### G-060 A wrong frame key raises no E2eeStateChanged in livekit 0.13
+- Symptom: with a deliberately wrong frame key, the remote audio track subscribes and decodes silence, but no `RoomEvent::E2eeStateChanged` (`DecryptionFailed`, `MissingKey`) arrives for that participant within 15 s; with the right key the same participant reports `Ok`.
+- Cause: not traced to a line of code yet; observed with `failure_tolerance: -1` and `ratchet_window_size: 0` (livekit-client's external key provider values), Linux, livekit 0.13.0.
+- Fix: do not rely on cryptor events alone to detect key errors: treat "subscribed, encrypted, but no `Ok` state and no decoded level" as a key failure. The probe reports such peers as `silent_peers`; the negative-control interop test asserts it.
+- Date: 2026-12-16; Status: workaround (detector in the probe; design for `owncord-voice` open).
+- Refs: livekit 0.13.0, libwebrtc 0.5.0, `api/crypto/frame_crypto_transformer.h` in `webrtc-a6e4448`.
+
+### G-061 reqwest with `*-no-provider` rustls panics without an installed provider
+- Symptom: `No provider set` panic in `reqwest::async_impl::client` on the first request.
+- Cause: the `rustls-tls-manual-roots-no-provider` feature (used to keep ring out) builds rustls with no process-default `CryptoProvider`.
+- Fix: `rustls::crypto::aws_lc_rs::default_provider().install_default()` once at start-up, before any client is built (architecture TLS-6).
+- Date: 2026-12-16; Status: resolved.
+- Refs: reqwest 0.12.28, rustls 0.23.49.
+
+### G-062 ring stays in the tree only as a build dependency of webrtc-sys
+- Symptom: `cargo tree -i ring` is not empty for a livekit 0.13 + aws-lc-rs build.
+- Cause: webrtc-sys-build 0.3.22 downloads libwebrtc with reqwest 0.12 + rustls' ring provider, as a build dependency. `cargo tree -e normal -i ring` is empty: ring is not linked into the binary.
+- Fix: check with `-e normal` (the probe workflow fails if ring becomes a normal dependency); a `deny.toml` ban must exempt build dependencies or allow this path. Also confirms the probe binary links aws-lc-sys next to libwebrtc's BoringSSL on Linux without symbol clashes (G-016, Linux half).
+- Date: 2026-12-16; Status: accepted (re-check per LiveKit bump).
+- Refs: webrtc-sys-build 0.3.22, aws-lc-sys 0.48.0.
+
+### G-063 The web client's input gate silences a steady test tone
+- Symptom: in the interop harness the Rust probe decodes the web client's track with RMS 0 although keys match and the web side hears the probe.
+- Cause: the current client gates its microphone (input sensitivity, noise suppression, AGC); a fake-microphone sine is gated as non-speech.
+- Fix: the harness sets the client's own preferences before joining (`echoCancellation`, `noiseSuppression`, `autoGainControl`, `enhancedNoiseSuppression` false, `autoInputSensitivity` false, `voiceSensitivity` 100), as OwnCord's `fullstack/voice-click.spec.ts` does. In a manual run, speak, or set sensitivity to 100.
+- Date: 2026-12-16; Status: resolved (harness).
+- Refs: `probes/voice-interop/harness/gpui-probe.spec.ts`.
+
+### G-064 Playwright's browser download can be unavailable
+- Symptom: `npx playwright install chromium` fails (download host not reachable from a sandboxed session).
+- Cause: network allowlist of the session (as G-042).
+- Fix: the harness config takes `OWNCORD_PROBE_CHROMIUM` as `executablePath` for any installed Chromium/Chrome for Testing build; CI uses Playwright's own download.
+- Date: 2026-12-16; Status: workaround.
+
+### G-065 clippy reads the nearest clippy.toml up the directory tree
+- Symptom: `cargo clippy` in a standalone package under the repository (`probes/voice-interop`) fails on lints such as `disallowed_methods` (`Runtime::block_on` from `#[tokio::main]`) meant for the app workspace.
+- Cause: clippy searches the package directory and then its parents for `clippy.toml`, regardless of Cargo workspace boundaries.
+- Fix: give each standalone package its own `clippy.toml` (an empty file is enough).
+- Date: 2026-12-16; Status: resolved.
+
+### G-066 gitleaks reports generated E2EE test vectors
+- Symptom: the secret scan reports `generic-api-key` in `probes/voice-interop/testdata/vectors.json`.
+- Cause: the vectors carry base64 keys under names such as `room_key`; they are generated for the test and protect nothing, but JSON has no comments for an inline `gitleaks:allow`.
+- Fix: `.gitleaks.toml` extends the default rules with one allowlist limited to `generic-api-key` and that single file. Anything else in that file, and every other rule, is still scanned.
+- Date: 2026-12-16; Status: resolved (2026-12-16).

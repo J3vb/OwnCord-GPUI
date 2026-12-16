@@ -1,0 +1,113 @@
+name: Probe - voice interop
+
+# Week-1 E2EE voice interop probe (docs/architecture.md section 14).
+# Builds the throwaway probe on Linux and Windows and, on Linux, runs it in one
+# E2EE voice channel with the current OwnCord web client (OwnCord's own
+# fullstack Playwright fixtures, real server, real LiveKit SFU).
+
+on:
+  push:
+    branches: [main]
+    paths: ["probes/voice-interop/**", ".github/workflows/probes-voice.yml"]
+  pull_request:
+    paths: ["probes/voice-interop/**", ".github/workflows/probes-voice.yml"]
+  workflow_dispatch:
+    inputs:
+      owncord_ref:
+        description: J3vb/OwnCord commit the interop runs against
+        required: false
+        default: 43bfd23e3376bb3ba1f2f7380387c71fca5fe7f6
+
+permissions:
+  contents: read
+
+env:
+  # The OwnCord commit the probe was proven against (docs/spike-results.md).
+  OWNCORD_REF: ${{ inputs.owncord_ref || '43bfd23e3376bb3ba1f2f7380387c71fca5fe7f6' }}
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build probe (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: probes/voice-interop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          components: rustfmt, clippy
+      - name: Linux toolchain (clang 21, pinned libwebrtc)
+        if: runner.os == 'Linux'
+        run: scripts/linux-toolchain.sh
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: probes/voice-interop
+      - name: Format
+        run: cargo fmt --check
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Test (E2EE golden vectors from WebCrypto)
+        run: cargo test
+      - name: Build release
+        run: cargo build --release
+      - name: No ring in the normal dependency tree
+        run: |
+          if cargo tree -e normal -i ring >/dev/null 2>&1; then
+            cargo tree -e normal -i ring; echo "::error::ring is a normal dependency"; exit 1
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: voice-interop-probe-${{ runner.os }}
+          path: |
+            probes/voice-interop/target/release/voice-interop-probe
+            probes/voice-interop/target/release/voice-interop-probe.exe
+          retention-days: 14
+
+  interop-linux:
+    name: Interop with the current web client (Linux)
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: J3vb/OwnCord
+          ref: ${{ env.OWNCORD_REF }}
+          path: owncord
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: owncord/Server/go.mod
+          cache-dependency-path: owncord/Server/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: owncord/Client/package-lock.json
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: voice-interop-probe-Linux
+          path: probe-bin
+      - name: Run the interop
+        run: |
+          chmod +x probe-bin/voice-interop-probe
+          probes/voice-interop/harness/run.sh owncord probe-bin/voice-interop-probe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: voice-interop-report
+          path: owncord/Client/test-results/gpui-probe/
+          retention-days: 14

@@ -1,0 +1,31 @@
+# Throwaway E2EE voice interop probe (docs/architecture.md section 14, week 1).
+# Its own package and its own workspace: never a member of the app workspace.
+[package]
+name = "voice-interop-probe"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "AGPL-3.0-only"
+
+[workspace]
+
+[dependencies]
+# D-07: unpatched SDK, pinned exactly.
+livekit = { version = "=0.13.0", default-features = false, features = ["native"] }
+# The SDK's process-global signalling transport hook (G-012); same version the SDK resolves.
+livekit-net = "=0.2.0"
+async-trait = "0.1"
+aws-lc-rs = "1.20"
+anyhow = "1"
+base64 = "0.22"
+clap = { version = "4", features = ["derive", "env"] }
+futures-util = { version = "0.3", features = ["sink"] }
+log = "0.4"
+env_logger = "0.11"
+# Same lines livekit-net 0.2.0 brings (G-013), so the probe adds no duplicates.
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-manual-roots-no-provider"] }
+tokio-tungstenite = { version = "0.29", features = ["connect", "__rustls-tls"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net"] }
+url = "2"
