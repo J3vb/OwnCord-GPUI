@@ -654,3 +654,33 @@ Neutral, factual wording only: this repository is public.
 - Fix: the test also asserts what only the joining path keeps (the owed `voice_leave` reported in `SessionExit`); do not use socket counts alone to tell an abort from a join.
 - Date: 2026-12-16; Status: resolved (2026-12-16).
 - Refs: tokio 1.54 `JoinSet` drop, `crates/owncord-testserver/tests/session.rs`.
+
+## Real-server scenarios
+
+### G-140 A voice join on the real server needs a reachable LiveKit
+- Symptom: in the real-server scenarios `voice_join` was never answered with a `voice_token`; the server log reported that the LiveKit health check failed.
+- Cause: the server checks LiveKit before it serves a join. Its companion LiveKit (`voice.livekit_binary` or the auto-download) always listens on port 7880, so tests that run in parallel cannot each start one.
+- Fix: the voice scenarios start their own `livekit-server` on free loopback ports (the version and SHA-256 the server's `Dockerfile` pins at the pinned commit, installed by `scripts/realserver.sh`) and set `voice.livekit_url`, `voice.livekit_api_key` and `voice.livekit_api_secret` to it. The client's engine is `FakeVoiceEngine`, so nobody joins a room and no media port opens: the scenarios check signalling only.
+- Date: 2026-12-16; Status: resolved (2026-12-16).
+- Refs: OwnCord `Server/livekitproc/process.go`, `docs/server-configuration.md` (voice), `crates/owncord-realserver-tests/tests/harness/mod.rs`.
+
+### G-141 The egress check refuses a test relay outside owncord-transport
+- Symptom: a TCP relay written in a test crate to cut connections fails `cargo xtask check-egress` (`TcpStream::connect`).
+- Cause: connection-opening APIs are allowed only in `owncord-transport` (TLS-1, D-03), and the check reads test files too.
+- Fix: the relay is `owncord_transport::test_support::TcpRelay` (feature `test-support`); it dials only the upstream address the test passes in.
+- Date: 2026-12-16; Status: resolved (2026-12-16).
+- Refs: `xtask/src/egress.rs`, `crates/owncord-transport/src/test_support.rs`.
+
+### G-142 A TOTP code is accepted once
+- Symptom: a sign-in right after seeding TOTP is refused when it sends the code that confirmed the enrolment (same 30 s step).
+- Cause: the server remembers each accepted code for its validity window and refuses it a second time; it accepts one step of clock skew either way.
+- Fix: the TOTP scenario signs in with the code of the step after the enrolment's when the two would coincide, and checks that the used code is refused.
+- Date: 2026-12-16; Status: resolved (2026-12-16).
+- Refs: OwnCord `Server/auth/totp.go` (`VerifyTOTPCodeOnce`), `login_with_totp` in `crates/owncord-realserver-tests/tests/realserver.rs`.
+
+### G-143 The server's start-up banner is the only source of its setup token and fingerprint
+- Symptom: seeding a fresh server needs its first account, which `/admin/api/setup` creates only with a one-time setup token that no API returns; the self-signed certificate has no other published fingerprint either.
+- Cause: the server prints the setup token and the certificate fingerprint in its start-up banner on stdout; the token changes at every start.
+- Fix: the harness reads both from the server's output, sends the token to `/admin/api/setup`, and confirms the pending certificate only when its fingerprint equals the printed one (the TLS pin flow under test).
+- Date: 2026-12-16; Status: resolved (2026-12-16).
+- Refs: OwnCord `docs/server-configuration.md` (first-run setup wizard), `docs/api.md` (`POST /admin/api/setup`).

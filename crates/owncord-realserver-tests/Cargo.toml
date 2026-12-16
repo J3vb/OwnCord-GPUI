@@ -1,0 +1,27 @@
+[package]
+name = "owncord-realserver-tests"
+description = "OwnCord-GPUI dev: see the crate documentation."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+# Everything here is a test: the scenarios are #[ignore]d so a plain
+# `cargo test --workspace` stays hermetic; `scripts/realserver.sh` builds the
+# pinned server and runs them (docs/architecture.md section 12).
+
+[dev-dependencies]
+owncord-client.workspace = true
+owncord-core.workspace = true
+owncord-proto.workspace = true
+owncord-transport = { workspace = true, features = ["test-support"] }
+owncord-voice-api = { workspace = true, features = ["test-support"] }
+data-encoding.workspace = true
+hmac.workspace = true
+secrecy.workspace = true
+serde_json.workspace = true
+sha1.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "process", "rt", "rt-multi-thread", "sync", "time"] }
+
+[lints]
+workspace = true
