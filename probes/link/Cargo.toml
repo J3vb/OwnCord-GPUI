@@ -1,0 +1,24 @@
+# Link probe (docs/architecture.md section 14, phase 0; D-05, G-016, G-020,
+# G-023). Throwaway: links the UI stack, the LiveKit SDK and rustls with
+# aws-lc-rs into one binary on Windows and Linux, so a symbol clash between
+# aws-lc and libwebrtc's embedded BoringSSL, or a CRT mismatch, shows up
+# before the workspace depends on all three. CI: .github/workflows/link-probe.yml.
+#
+# Standalone package with its own lockfile; excluded from the workspace.
+[package]
+name = "owncord-link-probe"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-pre", "component", "x11"] }
+livekit = { version = "=0.13.0" }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+# Our own HTTP and WebSocket lines (D-06), to see whether LiveKit adds a second
+# copy of each (G-013).
+reqwest = { version = "=0.13.5", default-features = false, features = ["rustls-no-provider", "http2"] }
+tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["connect", "handshake", "__rustls-tls"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time"] }

@@ -1,0 +1,104 @@
+# cargo-deny policy (docs/architecture.md section 2.4 item 4, SUP-1..7).
+#
+#   cargo deny --all-features --locked check
+#
+# Every exception names the crate and why it is accepted, so the check fails
+# on anything new. Stale exceptions are errors where cargo-deny supports it.
+
+[graph]
+# Check what Windows and Linux builds resolve, not only the host.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+]
+all-features = true
+# webrtc-sys-build is a build-time downloader of the prebuilt libwebrtc
+# (webrtc-sys build script). It uses reqwest 0.12 with rustls and ring; none
+# of that is linked into our binaries, but cargo-deny merges build and normal
+# dependencies, so it would trip the ring bans below. The link probe confirmed
+# `cargo tree -e normal -i ring` is empty on both targets (G-020, G-047).
+# Why excluding it is safe: it runs only inside webrtc-sys's build script to
+# fetch an archive, and nothing from it or its own dependencies is linked into
+# a binary we ship. Cost: that build-time chain (webrtc-sys-build, its
+# reqwest 0.12/rustls/ring stack) is not checked for advisories, licences or
+# bans here; it is reviewed by hand on every LiveKit bump, and the archive it
+# fetches is to be pinned by SHA-256 (G-024).
+exclude = ["webrtc-sys-build"]
+
+[advisories]
+unmaintained = "all"
+unsound = "all"
+yanked = "deny"
+unused-ignored-advisory = "deny"
+ignore = []
+
+[licenses]
+# Licences compatible with distributing the app under AGPL-3.0.
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.9
+# Keep the list tight without failing a build only because a dependency left.
+unused-allowed-license = "warn"
+# Our crates are `publish = false` and carry no `license` field; the repository
+# LICENSE (AGPL-3.0) covers them.
+private = { ignore = true }
+
+[bans]
+# Report duplicate versions; known duplicates (G-013) are listed when they
+# arrive, then this becomes "deny".
+multiple-versions = "warn"
+wildcards = "deny"
+# Workspace path dependencies carry no version; allowed because every crate is
+# `publish = false`.
+allow-wildcard-paths = true
+highlight = "all"
+deny = [
+    { crate = "openssl", reason = "one TLS stack: rustls with aws-lc-rs (TLS-6)" },
+    { crate = "openssl-sys", reason = "one TLS stack: rustls with aws-lc-rs (TLS-6)" },
+    { crate = "native-tls", reason = "one TLS stack: rustls with aws-lc-rs (TLS-6)" },
+    { crate = "ring", reason = "aws-lc-rs is the one crypto provider (D-05, E2E-1); the link probe showed ring is not linked (G-020)" },
+    { crate = "git2", reason = "no libgit2 in the client" },
+    { crate = "gtk", reason = "no GTK: tray via ksni (G-014)" },
+    { crate = "gtk-sys", reason = "no GTK: tray via ksni (G-014)" },
+]
+
+# The rustls `ring` provider is banned (D-05, G-015). Kept next to the crate
+# ban above so the reason is explicit if the crate ban ever has to go.
+[[bans.features]]
+crate = "rustls"
+deny = ["ring"]
+
+# LiveKit must not dial TLS by itself: signalling goes through the transport
+# hook with the server pin (section 9.3).
+[[bans.features]]
+crate = "livekit"
+deny = ["native-tls", "native-tls-vendored", "rustls-tls-native-roots", "rustls-tls-webpki-roots", "__rustls-tls"]
+
+[[bans.features]]
+crate = "livekit-signaling"
+deny = ["native-tls", "native-tls-vendored", "rustls-tls-native-roots", "rustls-tls-webpki-roots", "__rustls-tls"]
+
+[[bans.features]]
+crate = "livekit-net"
+deny = ["native-tls", "native-tls-vendored", "rustls-tls-native-roots", "rustls-tls-webpki-roots", "__rustls-tls"]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# The only git source allowed is the pinned OwnCord repository (owncord-parse).
+allow-git = ["https://github.com/J3vb/OwnCord"]

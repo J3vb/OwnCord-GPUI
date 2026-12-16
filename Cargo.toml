@@ -1,0 +1,86 @@
+# OwnCord-GPUI workspace. Layout, layers and dependency rules:
+# docs/architecture.md section 2. `cargo xtask check-deps` enforces the
+# allowed edges listed in xtask/layers.toml.
+[workspace]
+resolver = "3"
+members = [
+    "crates/owncord-proto",
+    "crates/owncord-text",
+    "crates/owncord-crypto",
+    "crates/owncord-voice-api",
+    "crates/owncord-transport",
+    "crates/owncord-persist",
+    "crates/owncord-platform",
+    "crates/owncord-desktop",
+    "crates/owncord-core",
+    "crates/owncord-voice",
+    "crates/owncord-client",
+    "crates/owncord-testutil",
+    "crates/owncord-testserver",
+    "crates/owncord-bench",
+    "app/owncord-bridge",
+    "app/owncord-viewmodel",
+    "app/owncord-ui",
+    # Feature crates (app/features/feat-*) are listed here as their lanes
+    # start; a glob over an empty folder is a Cargo error.
+    "app/owncord-app",
+    "xtask",
+]
+# Throwaway probes are standalone packages with their own lockfiles.
+exclude = ["probes"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+publish = false
+repository = "https://github.com/J3vb/OwnCord-GPUI"
+
+[workspace.dependencies]
+# Workspace crates. Which crate may name which is decided by xtask/layers.toml.
+owncord-proto = { path = "crates/owncord-proto" }
+owncord-text = { path = "crates/owncord-text" }
+owncord-crypto = { path = "crates/owncord-crypto" }
+owncord-voice-api = { path = "crates/owncord-voice-api" }
+owncord-transport = { path = "crates/owncord-transport" }
+owncord-persist = { path = "crates/owncord-persist" }
+owncord-platform = { path = "crates/owncord-platform" }
+owncord-desktop = { path = "crates/owncord-desktop" }
+owncord-core = { path = "crates/owncord-core" }
+owncord-voice = { path = "crates/owncord-voice" }
+owncord-client = { path = "crates/owncord-client" }
+owncord-bridge = { path = "app/owncord-bridge" }
+owncord-viewmodel = { path = "app/owncord-viewmodel" }
+owncord-ui = { path = "app/owncord-ui" }
+
+# Exact pins for the pre-stable UI and media stacks are added here by the
+# first crate that uses them (Cargo warns about unused workspace
+# dependencies): gpui =0.3.0, gpui_platform =0.3.0, gpui-kit =1.0.0 with
+# default features off (D-01), livekit =0.13.0 (D-07). probes/link pins the
+# same versions.
+
+# Third-party crates in use.
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", default-features = false, features = ["std", "fmt", "ansi", "env-filter", "registry", "tracing-log"] }
+tracing-appender = "0.2.6"
+# Test-only: drive the `log` bridge the way LiveKit and libwebrtc do.
+log = "0.4.35"
+tracing-log = { version = "0.2.0", default-features = false, features = ["std", "log-tracer"] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+# No panics in production code (docs/architecture.md section 1). Tests may
+# unwrap: see clippy.toml.
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+await_holding_lock = "deny"
+
+[profile.release]
+overflow-checks = true
+panic = "unwind"

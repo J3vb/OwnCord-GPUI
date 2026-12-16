@@ -1,0 +1,17 @@
+[package]
+name = "owncord-voice"
+description = "OwnCord-GPUI L2: see the crate documentation."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+owncord-proto.workspace = true
+owncord-crypto.workspace = true
+owncord-voice-api.workspace = true
+owncord-transport.workspace = true
+owncord-platform.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,146 @@
+name: Link probe
+
+# Phase 0 link probe (docs/architecture.md section 14; D-05, G-016, G-020,
+# G-023): links gpui-kit, livekit and rustls with aws-lc-rs into one binary on
+# Windows (+crt-static) and Linux, and reports whether `ring` and a second
+# reqwest/tokio-tungstenite reach the dependency graph. Not part of `ci-ok`:
+# it runs when the probe or this workflow changes, on main, and by hand.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "probes/link/**"
+      - ".github/workflows/link-probe.yml"
+      - "rust-toolchain.toml"
+      - "deny.toml"
+  pull_request:
+    paths:
+      - "probes/link/**"
+      - ".github/workflows/link-probe.yml"
+      - "rust-toolchain.toml"
+      - "deny.toml"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  # apt.llvm.org signing key, pinned by full fingerprint.
+  LLVM_KEY_FPR: 6084F3CF814B57C1CF12EFD515CF4D18AF4F7421 # gitleaks:allow (public key fingerprint)
+
+jobs:
+  link:
+    name: Link probe (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+        working-directory: probes/link
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' ../../rust-toolchain.toml)" --profile minimal
+
+      - name: Linux packages (GPUI, libwebrtc)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libvulkan-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev \
+            libasound2-dev libdbus-1-dev libglib2.0-dev libx11-dev libxext-dev \
+            libxfixes-dev libxdamage-dev libxrandr-dev libxcomposite-dev libxtst-dev \
+            libgbm-dev libdrm-dev libpulse-dev
+      # webrtc-sys compiles against the hermetic libc++ in libwebrtc and needs
+      # clang >= 21 (G-026); the runner image has an older clang.
+      - name: clang 21 (apt.llvm.org, signing key pinned)
+        if: runner.os == 'Linux'
+        run: |
+          key="$RUNNER_TEMP/llvm-snapshot.gpg.key"
+          curl -sSfL --retry 3 -o "$key" https://apt.llvm.org/llvm-snapshot.gpg.key
+          # Import into a throwaway keyring, check the fingerprint there, and
+          # export only that key for apt, so nothing else in the download can
+          # become a trusted signer.
+          GNUPGHOME="$(mktemp -d)"
+          export GNUPGHOME
+          gpg --batch --quiet --import "$key"
+          listing="$(gpg --batch --with-colons --list-keys "$LLVM_KEY_FPR" || true)"
+          if ! grep -q "^fpr:.*:$LLVM_KEY_FPR:" <<< "$listing"; then
+            echo "apt.llvm.org key with fingerprint $LLVM_KEY_FPR not found"; exit 1
+          fi
+          gpg --batch --export "$LLVM_KEY_FPR" > "$RUNNER_TEMP/llvm-snapshot.gpg"
+          sudo install -m 0644 -D "$RUNNER_TEMP/llvm-snapshot.gpg" /etc/apt/keyrings/llvm-snapshot.gpg
+          rm -rf "$GNUPGHOME"
+          codename="$(. /etc/os-release && echo "$VERSION_CODENAME")"
+          echo "deb [signed-by=/etc/apt/keyrings/llvm-snapshot.gpg] https://apt.llvm.org/$codename/ llvm-toolchain-$codename-21 main" \
+            | sudo tee /etc/apt/sources.list.d/llvm-21.list >/dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang-21
+          { echo "CC=/usr/bin/clang-21"; echo "CXX=/usr/bin/clang++-21"; } >> "$GITHUB_ENV"
+          /usr/bin/clang++-21 --version
+
+      - name: Dependency report (ring, duplicate HTTP/WS stacks)
+        run: |
+          target="$(rustc -vV | sed -n 's/^host: //p')"
+          {
+            echo "## Link probe dependency report ($target)"
+            echo
+            echo "### \`ring\` in the linked graph (\`-e normal\`)"
+            echo '```'
+            cargo tree --locked --target "$target" -e normal -i ring 2>&1 || true
+            echo '```'
+            echo "### \`ring\` including build dependencies"
+            echo '```'
+            cargo tree --locked --target "$target" -e normal,build -i ring 2>&1 || true
+            echo '```'
+            for spec in reqwest@0.12.28 reqwest@0.13.5 tokio-tungstenite@0.29.0 tokio-tungstenite@0.30.0 aws-lc-sys; do
+              echo "### $spec"
+              echo '```'
+              cargo tree --locked --target "$target" -e normal -i "$spec" --depth 2 2>&1 || true
+              echo '```'
+            done
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-deny@0.22.3
+      # The repository deny.toml (found by walking up) applied to the probe
+      # graph: the bans must hold once LiveKit is in the workspace.
+      - name: cargo-deny bans on the probe graph
+        run: cargo deny --all-features --locked check bans sources
+
+      # webrtc-sys downloads the prebuilt libwebrtc here (G-024: to be pinned
+      # by SHA-256 before the workspace depends on it).
+      - name: Build
+        run: cargo build --locked --release
+      # --webrtc creates a peer connection factory (libwebrtc media and DTLS
+      # stack); --net builds the HTTP and WebSocket clients. Neither opens a
+      # window or a connection.
+      - name: Run (libwebrtc and net paths; no window, no connection)
+        run: |
+          exe=target/release/owncord-link-probe
+          if [ "$RUNNER_OS" = "Windows" ]; then exe="$exe.exe"; fi
+          "$exe" --webrtc --net
+      - name: CRT check (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $dumpbin = Get-ChildItem -Recurse "$vs\VC\Tools\MSVC" -Filter dumpbin.exe | Where-Object { $_.FullName -match 'Hostx64\\x64' } | Select-Object -First 1
+          $deps = & $dumpbin.FullName /dependents target\release\owncord-link-probe.exe
+          $deps
+          if ($deps -match 'VCRUNTIME|MSVCP|api-ms-win-crt') { Write-Error "dynamic CRT imported; +crt-static not applied" ; exit 1 }

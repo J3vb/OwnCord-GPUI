@@ -1,0 +1,30 @@
+# Clippy configuration (docs/architecture.md section 2.4 item 5).
+# app/clippy.toml replaces this file for app/ crates (clippy reads only the
+# nearest file); it must stay a superset, which `cargo xtask
+# check-clippy-config` enforces. Exceptions in code use
+# `#[expect(clippy::disallowed_methods, reason = "<tracking id>: ...")]`.
+#
+# No entry sets `allow-invalid = true`: clippy skips paths whose crate is not
+# a dependency of the package being linted, and warns when the crate is there
+# but the item is not (a rename upstream or a typo here), which we want to
+# see (G-050).
+
+# Tests may unwrap and panic; production code may not (workspace lints).
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-dbg-in-tests = true
+
+disallowed-methods = [
+    { path = "tokio::sync::mpsc::unbounded_channel", reason = "bounded channels only (D-08)" },
+    { path = "std::sync::mpsc::channel", reason = "bounded channels only (D-08); use sync_channel or tokio bounded" },
+    { path = "futures::channel::mpsc::unbounded", reason = "bounded channels only (D-08)" },
+    { path = "tokio::runtime::Runtime::block_on", reason = "never block a thread on async work (section 3.1)" },
+    { path = "tokio::runtime::Handle::block_on", reason = "never block a thread on async work (section 3.1)" },
+    { path = "futures::executor::block_on", reason = "never block a thread on async work (section 3.1)" },
+    { path = "std::thread::sleep", reason = "use tokio time (paused in tests) or a GPUI timer" },
+    { path = "image::load_from_memory", reason = "format-specific decoders only (IMG-1, G-011)" },
+    { path = "image::load_from_memory_with_format", reason = "format-specific decoders only (IMG-1, G-011)" },
+    { path = "image::ImageReader::with_guessed_format", reason = "format from magic bytes, decoders by format (IMG-1, IMG-2)" },
+    { path = "gpui::App::set_http_client", reason = "GPUI never fetches (IMG-7, G-005)" },
+]
