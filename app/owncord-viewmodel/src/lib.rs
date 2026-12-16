@@ -13,6 +13,8 @@
 //! only the ones that changed.
 
 pub mod channel_tree;
+#[cfg(feature = "fixtures")]
+pub mod fixtures;
 pub mod member_list;
 pub mod message_window;
 pub mod navigator;

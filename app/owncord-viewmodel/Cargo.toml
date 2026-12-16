@@ -13,6 +13,10 @@ owncord-bridge.workspace = true
 gpui.workspace = true
 jiff.workspace = true
 
+[features]
+# A sample session for tests, screenshots and measurements.
+fixtures = []
+
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 proptest.workspace = true

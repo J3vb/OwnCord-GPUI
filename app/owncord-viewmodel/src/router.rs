@@ -85,6 +85,11 @@ impl ViewModels {
         }
     }
 
+    /// The time zone message times are shown in.
+    pub fn tz(&self) -> &TimeZone {
+        &self.tz
+    }
+
     /// The window entity for `key`, created empty on first use.
     pub fn window(&mut self, key: WindowKey, cx: &mut App) -> Entity<MessageWindow> {
         let tz = self.tz.clone();
