@@ -1,0 +1,21 @@
+[package]
+name = "feat-chat"
+description = "OwnCord-GPUI L5: see the crate documentation."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+owncord-client.workspace = true
+owncord-bridge.workspace = true
+owncord-viewmodel.workspace = true
+owncord-ui.workspace = true
+gpui.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+owncord-ui = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true

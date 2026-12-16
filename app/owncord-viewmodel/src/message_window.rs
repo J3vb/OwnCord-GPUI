@@ -1,0 +1,511 @@
+//! `MessageWindow`: one open conversation's rows (section 4.7), with the
+//! presentation data computed here and never in `render` (section 4.2):
+//! the local time of each row and author grouping.
+//!
+//! The grouping rule is ported from J3vb/OwnCord
+//! `Client/src/features/messaging/formatting.ts` (`shouldGroup`,
+//! `GROUP_THRESHOLD_MS`; AGPL-3.0): the same author, and less than seven
+//! minutes after the previous row.
+//!
+//! Every change is also recorded as a [`ListChange`] so the list view can
+//! splice its `ListState` instead of re-measuring every row.
+
+use std::collections::HashMap;
+use std::ops::Range;
+use std::sync::Arc;
+
+use jiff::Timestamp;
+use jiff::civil::DateTime;
+use jiff::tz::TimeZone;
+use owncord_client::types::{Delta, DeltaKind, MessageKey, MessageRow, Rev, SessionId, WindowKey};
+
+/// Rows closer than this (and by the same author) form one group.
+pub const GROUP_THRESHOLD_MS: i64 = 7 * 60 * 1000;
+
+/// How a list view must update after changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ListChange {
+    /// Rows `range` (old indices) were replaced by `count` rows.
+    Splice {
+        /// Old rows replaced.
+        range: Range<usize>,
+        /// New rows in their place.
+        count: usize,
+    },
+    /// Everything was replaced; the window holds `count` rows.
+    Reset {
+        /// Rows now.
+        count: usize,
+    },
+}
+
+/// A row and its presentation data.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WindowRow {
+    /// The row.
+    pub row: Arc<MessageRow>,
+    /// When it was sent, in local time (`None`: no or unreadable time).
+    pub local_time: Option<DateTime>,
+    /// The row starts an author group (shows name, avatar and time).
+    pub starts_group: bool,
+    ms: Option<i64>,
+}
+
+/// One open conversation.
+#[derive(Debug)]
+pub struct MessageWindow {
+    key: WindowKey,
+    session: Option<SessionId>,
+    tz: TimeZone,
+    rows: Vec<WindowRow>,
+    stale: bool,
+    rev: Rev,
+    changes: Vec<ListChange>,
+}
+
+fn parse_ms(ts: &str) -> Option<i64> {
+    ts.parse::<Timestamp>().ok().map(Timestamp::as_millisecond)
+}
+
+fn groups_with(prev: &WindowRow, row: &WindowRow) -> bool {
+    match (prev.ms, row.ms) {
+        (Some(a), Some(b)) => {
+            prev.row.author == row.row.author && b.saturating_sub(a) < GROUP_THRESHOLD_MS
+        }
+        _ => false,
+    }
+}
+
+impl MessageWindow {
+    /// An empty window for `key`; times are shown in `tz`.
+    pub fn new(key: WindowKey, tz: TimeZone) -> Self {
+        Self {
+            key,
+            session: None,
+            tz,
+            rows: Vec::new(),
+            stale: false,
+            rev: Rev::default(),
+            changes: Vec::new(),
+        }
+    }
+
+    /// The window's key.
+    pub fn key(&self) -> WindowKey {
+        self.key
+    }
+
+    /// The rows, oldest first.
+    pub fn rows(&self) -> &[WindowRow] {
+        &self.rows
+    }
+
+    /// Number of rows.
+    pub fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// Whether the window holds no row.
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    /// The window has no live subscription (section 4.8).
+    pub fn is_stale(&self) -> bool {
+        self.stale
+    }
+
+    /// The last revision applied.
+    pub fn rev(&self) -> Rev {
+        self.rev
+    }
+
+    /// Takes the list changes recorded since the last call.
+    pub fn take_changes(&mut self) -> Vec<ListChange> {
+        std::mem::take(&mut self.changes)
+    }
+
+    fn entry(&self, row: Arc<MessageRow>) -> WindowRow {
+        let ms = parse_ms(&row.timestamp);
+        let local_time = ms
+            .and_then(|m| Timestamp::from_millisecond(m).ok())
+            .map(|t| self.tz.to_datetime(t));
+        WindowRow {
+            row,
+            local_time,
+            starts_group: true,
+            ms,
+        }
+    }
+
+    fn position(&self, key: &MessageKey) -> Option<usize> {
+        self.rows.iter().rposition(|r| r.row.key == *key)
+    }
+
+    /// Recomputes `starts_group` for row `i`; records a one-row splice when
+    /// it flipped on a row that was not already part of a recorded splice.
+    fn regroup(&mut self, i: usize, record: bool) {
+        let starts = match (
+            i.checked_sub(1).and_then(|p| self.rows.get(p)),
+            self.rows.get(i),
+        ) {
+            (Some(prev), Some(row)) => !groups_with(prev, row),
+            (None, Some(_)) => true,
+            _ => return,
+        };
+        if let Some(r) = self.rows.get_mut(i)
+            && r.starts_group != starts
+        {
+            r.starts_group = starts;
+            if record {
+                self.changes.push(ListChange::Splice {
+                    range: i..i + 1,
+                    count: 1,
+                });
+            }
+        }
+    }
+
+    fn reset(&mut self, rows: &[Arc<MessageRow>]) {
+        self.rows = rows.iter().map(|r| self.entry(Arc::clone(r))).collect();
+        for i in 0..self.rows.len() {
+            self.regroup(i, false);
+        }
+        self.changes.clear();
+        self.changes.push(ListChange::Reset {
+            count: self.rows.len(),
+        });
+    }
+
+    fn replace_at(&mut self, i: usize, row: Arc<MessageRow>) {
+        let entry = self.entry(row);
+        if let Some(slot) = self.rows.get_mut(i) {
+            *slot = entry;
+        }
+        self.regroup(i, false);
+        self.changes.push(ListChange::Splice {
+            range: i..i + 1,
+            count: 1,
+        });
+        self.regroup(i + 1, true);
+    }
+
+    /// Applies one delta. Returns whether the window changed. Deltas for
+    /// other windows are ignored; a delta of a new session starts over.
+    pub fn apply(&mut self, delta: &Delta) -> bool {
+        if matches!(delta.kind, DeltaKind::SessionEnded) {
+            if self.session != Some(delta.session_id) {
+                return false;
+            }
+            self.session = None;
+            self.stale = false;
+            self.reset(&[]);
+            return true;
+        }
+        if delta.kind.window() != Some(self.key) {
+            return false;
+        }
+        if self.session != Some(delta.session_id) {
+            self.session = Some(delta.session_id);
+            if !self.rows.is_empty() {
+                self.reset(&[]);
+            }
+        }
+        self.rev = self.rev.max(delta.rev);
+        match &delta.kind {
+            DeltaKind::MessagesAppended { rows, .. } => {
+                if rows.is_empty() {
+                    return false;
+                }
+                let at = self.rows.len();
+                for r in rows {
+                    let e = self.entry(Arc::clone(r));
+                    self.rows.push(e);
+                }
+                for i in at..self.rows.len() {
+                    self.regroup(i, false);
+                }
+                self.changes.push(ListChange::Splice {
+                    range: at..at,
+                    count: rows.len(),
+                });
+                true
+            }
+            DeltaKind::MessageReplaced { row, .. } => match self.position(&row.key) {
+                Some(i) => {
+                    self.replace_at(i, Arc::clone(row));
+                    true
+                }
+                None => false,
+            },
+            DeltaKind::EchoReconciled { local, row, .. } => {
+                let at = self
+                    .position(&MessageKey::Local(*local))
+                    .or_else(|| self.position(&row.key));
+                match at {
+                    Some(i) => {
+                        self.replace_at(i, Arc::clone(row));
+                        true
+                    }
+                    None => false,
+                }
+            }
+            DeltaKind::MessageRemoved { key, .. } => match self.position(key) {
+                Some(i) => {
+                    self.rows.remove(i);
+                    self.changes.push(ListChange::Splice {
+                        range: i..i + 1,
+                        count: 0,
+                    });
+                    self.regroup(i, true);
+                    true
+                }
+                None => false,
+            },
+            DeltaKind::WindowSnapshot { rows, stale, .. } => {
+                self.reset(rows);
+                self.stale = *stale;
+                true
+            }
+            DeltaKind::WindowFreshness { stale, .. } => {
+                let changed = self.stale != *stale;
+                self.stale = *stale;
+                changed
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Index of rows by key, for tests and callers that look rows up.
+pub fn index_by_key(rows: &[WindowRow]) -> HashMap<MessageKey, usize> {
+    rows.iter()
+        .enumerate()
+        .map(|(i, r)| (r.row.key, i))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use owncord_client::types::{ChannelId, ClientMessageId, MessageId, RowState, UserId};
+    use proptest::prelude::*;
+
+    const W: WindowKey = WindowKey(match ChannelId::new(1) {
+        Some(c) => c,
+        None => unreachable!(),
+    });
+
+    fn sid(n: u64) -> SessionId {
+        SessionId::new(n).unwrap()
+    }
+
+    fn msg(id: i64, author: i64, minute: u32) -> Arc<MessageRow> {
+        Arc::new(MessageRow {
+            key: MessageKey::Server(MessageId::new(id).unwrap()),
+            channel: W.0,
+            author: UserId::new(author).unwrap(),
+            author_name: Arc::from(format!("user{author}")),
+            content: Arc::from(format!("m{id}")),
+            timestamp: Arc::from(format!("2026-12-16T18:{minute:02}:00Z")),
+            edited_at: None,
+            attachments: 0,
+            client_message_id: None,
+            state: RowState::Delivered,
+        })
+    }
+
+    fn d(kind: DeltaKind) -> Delta {
+        Delta {
+            session_id: sid(1),
+            rev: Rev(1),
+            kind,
+        }
+    }
+
+    fn win() -> MessageWindow {
+        MessageWindow::new(W, TimeZone::UTC)
+    }
+
+    /// Replays recorded changes onto a list of keys the way `ListState`
+    /// splices item counts, and checks it matches the window.
+    fn replay(model: &mut Vec<Option<MessageKey>>, w: &mut MessageWindow) {
+        for c in w.take_changes() {
+            match c {
+                ListChange::Reset { count } => *model = vec![None; count],
+                ListChange::Splice { range, count } => {
+                    model.splice(range, std::iter::repeat_n(None, count));
+                }
+            }
+        }
+        assert_eq!(model.len(), w.len());
+    }
+
+    #[test]
+    fn appends_group_by_author_and_time() {
+        let mut w = win();
+        assert!(w.apply(&d(DeltaKind::MessagesAppended {
+            window: W,
+            rows: vec![msg(1, 7, 0), msg(2, 7, 3), msg(3, 8, 4), msg(4, 8, 20)],
+        })));
+        let starts: Vec<bool> = w.rows().iter().map(|r| r.starts_group).collect();
+        assert_eq!(starts, [true, false, true, true]);
+        let t = w.rows()[0].local_time.unwrap();
+        assert_eq!((t.hour(), t.minute()), (18, 0));
+        assert_eq!(
+            w.take_changes(),
+            vec![ListChange::Splice {
+                range: 0..0,
+                count: 4
+            }]
+        );
+    }
+
+    #[test]
+    fn removal_regroups_the_next_row() {
+        let mut w = win();
+        w.apply(&d(DeltaKind::MessagesAppended {
+            window: W,
+            rows: vec![msg(1, 7, 0), msg(2, 8, 1), msg(3, 7, 2)],
+        }));
+        w.take_changes();
+        w.apply(&d(DeltaKind::MessageRemoved {
+            window: W,
+            key: MessageKey::Server(MessageId::new(2).unwrap()),
+        }));
+        assert!(!w.rows()[1].starts_group, "now follows its own author");
+        assert_eq!(
+            w.take_changes(),
+            vec![
+                ListChange::Splice {
+                    range: 1..2,
+                    count: 0
+                },
+                ListChange::Splice {
+                    range: 1..2,
+                    count: 1
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn echo_reconciles_in_place_and_snapshot_resets() {
+        let mut w = win();
+        let local =
+            ClientMessageId::parse("1800000000000:6f1c2b9e-3d4a-4b5c-8d6e-7f8091a2b3c4").unwrap();
+        let mut echo = (*msg(9, 7, 1)).clone();
+        echo.key = MessageKey::Local(local);
+        echo.state = RowState::Pending;
+        w.apply(&d(DeltaKind::MessagesAppended {
+            window: W,
+            rows: vec![msg(1, 7, 0), Arc::new(echo)],
+        }));
+        assert!(w.apply(&d(DeltaKind::EchoReconciled {
+            window: W,
+            local,
+            row: msg(9, 7, 1),
+        })));
+        assert_eq!(w.len(), 2);
+        assert_eq!(w.rows()[1].row.state, RowState::Delivered);
+        assert!(w.apply(&d(DeltaKind::WindowSnapshot {
+            window: W,
+            rev: Rev(5),
+            rows: Arc::from(vec![msg(3, 7, 0)]),
+            stale: true,
+        })));
+        assert!(w.is_stale());
+        assert_eq!(w.len(), 1);
+        assert_eq!(w.take_changes(), vec![ListChange::Reset { count: 1 }]);
+        assert!(w.apply(&d(DeltaKind::WindowFreshness {
+            window: W,
+            stale: false
+        })));
+        assert!(!w.apply(&d(DeltaKind::WindowFreshness {
+            window: W,
+            stale: false
+        })));
+    }
+
+    #[test]
+    fn other_windows_and_sessions_are_kept_apart() {
+        let mut w = win();
+        let other = WindowKey(ChannelId::new(2).unwrap());
+        assert!(!w.apply(&d(DeltaKind::MessagesAppended {
+            window: other,
+            rows: vec![msg(1, 7, 0)]
+        })));
+        w.apply(&d(DeltaKind::MessagesAppended {
+            window: W,
+            rows: vec![msg(1, 7, 0)],
+        }));
+        // A new session's first delta starts the window over.
+        let next = Delta {
+            session_id: sid(2),
+            rev: Rev(1),
+            kind: DeltaKind::MessagesAppended {
+                window: W,
+                rows: vec![msg(5, 7, 0)],
+            },
+        };
+        assert!(w.apply(&next));
+        assert_eq!(w.len(), 1);
+        // The old session's barrier does not clear the new session's rows.
+        let ended = Delta {
+            session_id: sid(1),
+            rev: Rev(9),
+            kind: DeltaKind::SessionEnded,
+        };
+        assert!(!w.apply(&ended));
+        assert_eq!(w.len(), 1);
+    }
+
+    #[derive(Debug, Clone)]
+    enum Op {
+        Append(Vec<(i64, u32)>),
+        Replace(usize),
+        Remove(usize),
+    }
+
+    fn op() -> impl Strategy<Value = Op> {
+        prop_oneof![
+            prop::collection::vec((1i64..4, 0u32..59), 1..4).prop_map(Op::Append),
+            (0usize..20).prop_map(Op::Replace),
+            (0usize..20).prop_map(Op::Remove),
+        ]
+    }
+
+    proptest! {
+        /// Replaying the recorded list changes always yields the window's
+        /// row count, and grouping always equals a fresh computation.
+        #[test]
+        fn list_changes_track_the_rows(ops in prop::collection::vec(op(), 1..30)) {
+            let mut w = win();
+            let mut model = Vec::new();
+            let mut next = 1i64;
+            for o in ops {
+                match o {
+                    Op::Append(rows) => {
+                        let rows = rows.into_iter().map(|(a, m)| { next += 1; msg(next, a, m) }).collect();
+                        w.apply(&d(DeltaKind::MessagesAppended { window: W, rows }));
+                    }
+                    Op::Replace(i) => if let Some(r) = w.rows().get(i).map(|r| r.row.clone()) {
+                        let mut n = (*r).clone();
+                        n.content = Arc::from("edited");
+                        w.apply(&d(DeltaKind::MessageReplaced { window: W, row: Arc::new(n) }));
+                    },
+                    Op::Remove(i) => if let Some(k) = w.rows().get(i).map(|r| r.row.key) {
+                        w.apply(&d(DeltaKind::MessageRemoved { window: W, key: k }));
+                    },
+                }
+                replay(&mut model, &mut w);
+                let mut fresh = win();
+                let rows: Vec<_> = w.rows().iter().map(|r| r.row.clone()).collect();
+                fresh.apply(&d(DeltaKind::WindowSnapshot { window: W, rev: Rev(1), rows: Arc::from(rows), stale: false }));
+                let a: Vec<bool> = w.rows().iter().map(|r| r.starts_group).collect();
+                let b: Vec<bool> = fresh.rows().iter().map(|r| r.starts_group).collect();
+                prop_assert_eq!(a, b);
+            }
+        }
+    }
+}

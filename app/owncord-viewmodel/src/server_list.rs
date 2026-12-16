@@ -1,0 +1,149 @@
+//! `ServerList`: the servers in the top bar (section 4.7), with a
+//! connection badge for the live one.
+
+use std::sync::Arc;
+
+use owncord_client::types::{ConnectionState, SessionId};
+
+/// The connection state as the top bar shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ConnectionBadge {
+    /// Not signed in.
+    #[default]
+    Offline,
+    /// Dialling or authenticating.
+    Connecting,
+    /// Connected.
+    Connected,
+    /// Waiting to reconnect (also `SERVER_BUSY` and a restart countdown).
+    Reconnecting,
+    /// Waiting for the user to confirm the certificate.
+    NeedsCertificate,
+    /// Ended for good (auth failure, replaced, epoch, banned).
+    Ended,
+}
+
+impl From<&ConnectionState> for ConnectionBadge {
+    fn from(s: &ConnectionState) -> Self {
+        match s {
+            ConnectionState::Connecting { .. } => Self::Connecting,
+            ConnectionState::Connected { .. } => Self::Connected,
+            ConnectionState::Reconnecting { .. }
+            | ConnectionState::ServerBusy
+            | ConnectionState::RestartCountdown { .. } => Self::Reconnecting,
+            ConnectionState::Paused(_) => Self::NeedsCertificate,
+            ConnectionState::Terminal(_) => Self::Ended,
+            ConnectionState::Closed => Self::Offline,
+            // A state added later reads as connecting until it is mapped.
+            _ => Self::Connecting,
+        }
+    }
+}
+
+/// One server in the list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerEntry {
+    /// The server key (TLS-3), unique in the list.
+    pub key: Arc<str>,
+    /// The name shown.
+    pub name: Arc<str>,
+    /// The live session, if signed in.
+    pub session: Option<SessionId>,
+    /// Connection state of that session.
+    pub badge: ConnectionBadge,
+}
+
+/// The servers in top-bar order and the active one.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct ServerList {
+    entries: Vec<ServerEntry>,
+    active: Option<usize>,
+}
+
+impl ServerList {
+    /// An empty list.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The entries, in order.
+    pub fn entries(&self) -> &[ServerEntry] {
+        &self.entries
+    }
+
+    /// The active entry.
+    pub fn active(&self) -> Option<&ServerEntry> {
+        self.active.and_then(|i| self.entries.get(i))
+    }
+
+    /// Adds or updates the server `key` with its live session and makes it
+    /// active. Returns whether anything changed.
+    pub fn signed_in(&mut self, key: &str, name: &str, session: SessionId) -> bool {
+        let at = match self.entries.iter().position(|e| &*e.key == key) {
+            Some(i) => i,
+            None => {
+                self.entries.push(ServerEntry {
+                    key: Arc::from(key),
+                    name: Arc::from(name),
+                    session: None,
+                    badge: ConnectionBadge::Offline,
+                });
+                self.entries.len() - 1
+            }
+        };
+        let mut changed = self.active != Some(at);
+        self.active = Some(at);
+        if let Some(e) = self.entries.get_mut(at)
+            && e.session != Some(session)
+        {
+            e.session = Some(session);
+            e.badge = ConnectionBadge::Connecting;
+            changed = true;
+        }
+        changed
+    }
+
+    /// Records the connection state of `session`. Returns whether a badge
+    /// changed.
+    pub fn set_state(&mut self, session: SessionId, state: &ConnectionState) -> bool {
+        let badge = ConnectionBadge::from(state);
+        match self.entries.iter_mut().find(|e| e.session == Some(session)) {
+            Some(e) if e.badge != badge => {
+                e.badge = badge;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The session ended: its entry stays, signed out.
+    pub fn session_ended(&mut self, session: SessionId) -> bool {
+        match self.entries.iter_mut().find(|e| e.session == Some(session)) {
+            Some(e) => {
+                e.session = None;
+                e.badge = ConnectionBadge::Offline;
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sign_in_state_and_end() {
+        let s = SessionId::new(3).unwrap();
+        let mut l = ServerList::new();
+        assert!(l.signed_in("chat.example", "chat.example", s));
+        assert!(!l.signed_in("chat.example", "chat.example", s));
+        assert_eq!(l.active().unwrap().badge, ConnectionBadge::Connecting);
+        assert!(l.set_state(s, &ConnectionState::Closed));
+        assert!(!l.set_state(SessionId::new(4).unwrap(), &ConnectionState::Closed));
+        assert!(l.session_ended(s));
+        assert_eq!(l.entries().len(), 1);
+        assert_eq!(l.active().unwrap().session, None);
+    }
+}

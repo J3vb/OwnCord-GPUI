@@ -10,6 +10,12 @@ repository.workspace = true
 owncord-text.workspace = true
 owncord-client.workspace = true
 owncord-bridge.workspace = true
+gpui.workspace = true
+jiff.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+proptest.workspace = true
 
 [lints]
 workspace = true
