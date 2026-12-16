@@ -78,6 +78,9 @@ pub struct Script {
     pub swallow_sends: bool,
     /// Refuse the next auth with `protocol_epoch_unsupported`.
     pub refuse_epoch: bool,
+    /// Hold `voice_token` replies until
+    /// [`FakeServer::release_voice_tokens`] (a token in flight).
+    pub hold_voice_tokens: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -109,7 +112,8 @@ struct State {
     next_conn: u64,
     receipts: HashMap<(i64, String), (i64, String)>,
     script: Script,
-    log: Vec<(u64, Value)>,
+    log: Vec<(Option<String>, Value)>,
+    held_tokens: Vec<(u64, String)>,
     auths: u64,
 }
 
@@ -174,6 +178,7 @@ impl FakeServer {
                     receipts: HashMap::new(),
                     script: Script::default(),
                     log: Vec::new(),
+                    held_tokens: Vec::new(),
                     auths: 0,
                 }),
                 tasks: Mutex::new(JoinSet::new()),
@@ -281,7 +286,7 @@ impl FakeServer {
         self.lock().auths
     }
 
-    /// Payloads of every client frame of type `kind`, in arrival order.
+    /// Every client frame of type `kind`, in arrival order.
     pub fn client_frames(&self, kind: &str) -> Vec<Value> {
         self.lock()
             .log
@@ -289,6 +294,28 @@ impl FakeServer {
             .filter(|(_, f)| f["type"] == kind)
             .map(|(_, f)| f.clone())
             .collect()
+    }
+
+    /// Client frames of type `kind` sent with device token `token`.
+    pub fn client_frames_of(&self, token: &str, kind: &str) -> Vec<Value> {
+        self.lock()
+            .log
+            .iter()
+            .filter(|(t, f)| t.as_deref() == Some(token) && f["type"] == kind)
+            .map(|(_, f)| f.clone())
+            .collect()
+    }
+
+    /// Sends the `voice_token` replies held back by
+    /// [`Script::hold_voice_tokens`].
+    pub fn release_voice_tokens(&self) {
+        let mut st = self.lock();
+        let held = std::mem::take(&mut st.held_tokens);
+        for (conn, text) in held {
+            st.push(conn, text);
+        }
+        drop(st);
+        self.touched();
     }
 
     /// The server's current seq.
@@ -396,6 +423,24 @@ impl FakeServer {
         self.touched();
     }
 
+    /// Drops the connections of one device token without a close frame.
+    pub fn cut_token(&self, token: &str) {
+        let mut st = self.lock();
+        let ids: Vec<u64> = st
+            .conns
+            .iter()
+            .filter(|(_, c)| c.token.as_deref() == Some(token))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in ids {
+            if let Some(c) = st.conns.remove(&id) {
+                let _ = c.tx.try_send(Out::Cut);
+            }
+        }
+        drop(st);
+        self.touched();
+    }
+
     /// Every connection stops reading and writing but stays open
     /// (half-open, as after a NAT drop or a suspend).
     pub fn freeze_all(&self) {
@@ -444,7 +489,12 @@ impl FakeServer {
             return;
         };
         let mut st = self.lock();
-        st.log.push((conn, f.clone()));
+        let token = st
+            .conns
+            .get(&conn)
+            .and_then(|c| c.token.clone())
+            .or_else(|| f["payload"]["token"].as_str().map(str::to_owned));
+        st.log.push((token, f.clone()));
         st.handle(conn, &f);
         drop(st);
         self.touched();
@@ -765,16 +815,18 @@ impl State {
         if let Some(c) = self.conns.get_mut(&conn) {
             c.call = Some(channel);
         }
-        self.push(
-            conn,
-            frame(
-                "voice_token",
-                json!({"channel_id": channel, "token": "lk-token", "url": "/livekit", "is_key_holder": true}),
-                None,
-                None,
-                id,
-            ),
+        let token = frame(
+            "voice_token",
+            json!({"channel_id": channel, "token": "lk-token", "url": "/livekit", "is_key_holder": true}),
+            None,
+            None,
+            id,
         );
+        if self.script.hold_voice_tokens {
+            self.held_tokens.push((conn, token));
+        } else {
+            self.push(conn, token);
+        }
         self.broadcast(
             "voice_state",
             json!({"channel_id": channel, "user_id": account.id, "username": account.name}),
