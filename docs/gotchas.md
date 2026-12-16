@@ -617,3 +617,26 @@ Neutral, factual wording only: this repository is public.
 - Cause: the scenarios ran on after the retry loop gave up, and `xdotool` addressed the window of the probe that had just been stopped; `set -e` ended the script.
 - Fix: when no start connects, the script writes a FAIL row `0-xim-connect`, skips that cell's scenarios, finishes the other cells and exits 3 (harness error). Scenario FAILs still exit 0.
 - Date: 2026-12-16; Status: resolved (2026-12-16).
+
+## Session core
+
+### G-120 Paused tokio time fires I/O deadlines over real sockets
+- Symptom: session tests under `#[tokio::test(start_paused = true)]` against a local TLS listener time out at once: the dial, the TLS handshake or the 62.5 s silence deadline fire although the server answers.
+- Cause: with the clock paused, tokio advances time whenever every task is idle. A task waiting for bytes on a real socket counts as idle, so the runtime jumps to the next timer before the kernel delivers the data.
+- Fix: timing tests (liveness, backoff, wake, `server_restart`, `SERVER_BUSY`) run over an in-memory socket (`owncord_testserver::MemConnector`, behind core's `Connector` trait); the real TLS path has its own test on the normal clock with no waits that depend on time.
+- Date: 2026-12-16; Status: resolved (2026-12-16).
+- Refs: tokio 1.54 `time::pause` docs, `crates/owncord-testserver/tests/session.rs`.
+
+### G-121 cargo-deny reports ttf-parser unmaintained through gpui
+- Symptom: `cargo deny check` fails on RUSTSEC-2026-0192 once `owncord-bridge` depends on `gpui`.
+- Cause: gpui 0.3.0 parses fonts with `ttf-parser` 0.25, which its author marked unmaintained. The advisory is about maintenance, not a known flaw, and gpui is pinned exactly (D-01).
+- Fix: `deny.toml` ignores RUSTSEC-2026-0192 with this reference; remove it when a gpui upgrade drops the crate.
+- Date: 2026-12-16; Status: open until a gpui release without ttf-parser.
+- Refs: gpui 0.3.0, ttf-parser 0.25.1, `deny.toml`.
+
+### G-122 A writer cancelled with the session's stop token cannot send the final frames
+- Symptom: teardown with a call held here reported `leave_owed` although the socket was open; the server never saw `voice_leave`.
+- Cause: the attempt's reader and writer used a child of the session's stop token. Teardown step 1 cancels that token, so the writer ended before step 2 queued the final `voice_leave` and step 3 the close frame.
+- Fix: attempt tokens are children of the client's root token; the session cancels the attempt token itself once the close frame is written, then joins both tasks. Covered by `teardown_with_a_held_call_leaves_first`.
+- Date: 2026-12-16; Status: resolved (2026-12-16).
+- Refs: `crates/owncord-core/src/session.rs`, architecture section 3.5.
