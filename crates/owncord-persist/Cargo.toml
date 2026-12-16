@@ -1,6 +1,6 @@
 [package]
 name = "owncord-persist"
-description = "OwnCord-GPUI L1: see the crate documentation."
+description = "OwnCord-GPUI L1: directories, atomic writes, versioned documents and the persist writer."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -8,6 +8,15 @@ repository.workspace = true
 
 [dependencies]
 owncord-platform.workspace = true
+directories.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt", "sync"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt", "sync", "macros"] }
 
 [lints]
 workspace = true
