@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use owncord_client::{
     AccountData, Client, ClientError, ClientHandle, ClientTimings, ConnectParams, SignInApi,
-    SignInStep, SignOutApi, TeardownKind, sign_in,
+    SignInStep, SignOutApi, TeardownKind, connect_then_remember, sign_in,
 };
 use owncord_core::{ConnectionState, DeltaKind, SessionConfig, VisiblePanes, VoiceSignal};
 use owncord_platform::{AccountKind, Keychain, KeychainAccount, KeyringBackend};
@@ -1002,6 +1002,54 @@ async fn a_sign_in_waits_for_a_sign_out_in_progress() {
     connected(&h, next).await;
     h.shutdown().await;
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The sign-in flow writes the token to the keychain only after `connect`
+/// returned `Ok`: while a sign-out of the same profile still runs, connect
+/// answers `BarrierPending` and the keychain stays as the sign-out left it;
+/// once the barrier is acknowledged the next attempt connects and saves.
+#[tokio::test(start_paused = true)]
+async fn the_token_is_saved_only_after_connect_succeeds() {
+    let server = server();
+    let timings = ClientTimings {
+        barrier: Duration::from_millis(200),
+        ..ClientTimings::default()
+    };
+    let (client, _engine) = start(timings);
+    let h = client.handle();
+    let keychain = Keychain::new(Arc::new(KeyringBackend::in_memory().unwrap()));
+    let sid = h.connect(params(&server, A)).await.unwrap();
+    connected(&h, sid).await;
+    // Signing out: the barrier stays set until the UI acknowledges it.
+    let report = h.teardown(sid, TeardownKind::SwitchServer).await;
+    assert!(!report.aborted);
+
+    let res = connect_then_remember(
+        &h,
+        Some(&keychain),
+        params(&server, A),
+        Some(entry(AccountKind::Token)),
+        SecretString::from("new-token"),
+    )
+    .await;
+    assert_eq!(res, Err(ClientError::BarrierPending));
+    assert!(stored(&keychain).await.is_empty(), "nothing saved");
+
+    assert_eq!(ack_ended(&h), vec![sid]);
+    let (next, saved) = connect_then_remember(
+        &h,
+        Some(&keychain),
+        params(&server, A),
+        Some(entry(AccountKind::Token)),
+        SecretString::from("new-token"),
+    )
+    .await
+    .unwrap();
+    assert!(saved);
+    connected(&h, next).await;
+    let token = keychain.get(&entry(AccountKind::Token)).await.unwrap();
+    assert_eq!(token.unwrap().expose_secret(), "new-token");
+    h.shutdown().await;
 }
 
 /// A teardown whose caller stops waiting after step 1 still runs to the

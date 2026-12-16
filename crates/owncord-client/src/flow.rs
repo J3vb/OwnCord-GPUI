@@ -1,0 +1,285 @@
+//! The sign-in flow behind the sign-in screen: address, password, TOTP,
+//! certificate confirmation, then `connect`, then the keychain.
+//!
+//! Ordering rule (section 3.5, "Sign-in after a sign-out"): the token is
+//! saved to the keychain only after [`ClientHandle::connect`] returned `Ok`
+//! for that profile. While a sign-out of the same profile still runs,
+//! `connect` returns [`ClientError::BarrierPending`] and nothing is saved,
+//! so the sign-out's step 4 can never remove the new entry. The caller
+//! gets its [`SignedIn`] back and may try again (the UI shows "Signing
+//! out").
+
+use std::sync::Arc;
+
+use owncord_platform::{AccountKind, Keychain, KeychainAccount};
+use owncord_proto::{SessionId, UserId};
+use owncord_transport::{
+    AddrError, AddrPolicy, PendingCert, PinError, PinStore, ServerAddr, ServerKey, Transport,
+    TransportError, TransportOptions,
+};
+use secrecy::SecretString;
+
+use crate::client::{AccountData, ClientHandle, ConnectParams};
+use crate::error::{ClientError, SignInError};
+use crate::signin::{SignInStep, SignedIn, TotpChallenge, sign_in};
+
+/// Why a step of the flow failed.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum FlowError {
+    /// The address was refused (NET-1).
+    #[error(transparent)]
+    Address(#[from] AddrError),
+    /// The certificate is new or changed and needs the user's decision
+    /// (TLS-2, TLS-5).
+    #[error("the server certificate needs confirmation")]
+    Certificate(PendingCert),
+    /// The request failed or the server refused it.
+    #[error(transparent)]
+    Transport(TransportError),
+    /// Pinning the confirmed certificate failed.
+    #[error(transparent)]
+    Pin(#[from] PinError),
+    /// The client refused the session.
+    #[error(transparent)]
+    Client(#[from] ClientError),
+}
+
+impl From<TransportError> for FlowError {
+    fn from(e: TransportError) -> Self {
+        match e {
+            TransportError::PinRejected(p) => Self::Certificate(p),
+            other => Self::Transport(other),
+        }
+    }
+}
+
+impl From<SignInError> for FlowError {
+    fn from(e: SignInError) -> Self {
+        match e {
+            SignInError::Transport(t) => t.into(),
+        }
+    }
+}
+
+/// A failed step that can be tried again: the state to retry with and why
+/// it failed. Boxed in results, since the state holds the secrets.
+#[derive(Debug)]
+pub struct Retry<T> {
+    /// The state to try again with.
+    pub state: T,
+    /// Why the step failed.
+    pub error: FlowError,
+}
+
+/// A parsed server address and the transport for it.
+#[derive(Debug, Clone)]
+pub struct Target {
+    transport: Arc<Transport>,
+}
+
+impl Target {
+    /// The server's key (TLS-3).
+    pub fn key(&self) -> &ServerKey {
+        self.transport.addr().key()
+    }
+}
+
+/// A session that `connect` accepted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Connected {
+    /// The new session.
+    pub session: SessionId,
+    /// The signed-in user, when the server named it.
+    pub user: Option<UserId>,
+    /// The token reached the keychain (and was read back).
+    pub token_saved: bool,
+}
+
+/// The flow's long-lived parts: the pin store the transports trust and the
+/// keychain (absent when the OS offers none; then nothing is remembered).
+#[derive(Clone)]
+pub struct SignInFlow {
+    pins: Arc<PinStore>,
+    keychain: Option<Keychain>,
+    policy: AddrPolicy,
+    options: TransportOptions,
+}
+
+impl std::fmt::Debug for SignInFlow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SignInFlow")
+            .field("keychain", &self.keychain.is_some())
+            .field("policy", &self.policy)
+            .finish_non_exhaustive()
+    }
+}
+
+impl SignInFlow {
+    /// A flow over `pins` and an optional keychain.
+    pub fn new(pins: Arc<PinStore>, keychain: Option<Keychain>, policy: AddrPolicy) -> Self {
+        Self {
+            pins,
+            keychain,
+            policy,
+            options: TransportOptions::default(),
+        }
+    }
+
+    /// A flow with an in-memory pin store (pins last for this run) over the
+    /// OS keychain when one opens; without one nothing is remembered.
+    pub async fn open_default() -> Self {
+        let keychain = match Keychain::open_system().await {
+            Ok(k) => Some(k),
+            Err(e) => {
+                tracing::warn!(error = %e, "no OS keychain: sign-ins are not remembered");
+                None
+            }
+        };
+        Self::new(
+            Arc::new(PinStore::new(None)),
+            keychain,
+            AddrPolicy::default(),
+        )
+    }
+
+    /// Parses `address` and builds its transport.
+    ///
+    /// # Errors
+    ///
+    /// [`FlowError::Address`] or [`FlowError::Transport`].
+    pub fn target(&self, address: &str) -> Result<Target, FlowError> {
+        let addr = ServerAddr::parse(address.trim(), self.policy)?;
+        let transport = Transport::new(addr, Arc::clone(&self.pins), self.options)?;
+        Ok(Target {
+            transport: Arc::new(transport),
+        })
+    }
+
+    /// The password step.
+    ///
+    /// # Errors
+    ///
+    /// [`FlowError::Certificate`] when the certificate needs confirmation,
+    /// otherwise the transport or server failure.
+    pub async fn password(
+        &self,
+        target: &Target,
+        username: String,
+        password: SecretString,
+    ) -> Result<SignInStep, FlowError> {
+        let api = Arc::clone(&target.transport) as Arc<dyn crate::signin::SignInApi>;
+        Ok(sign_in(api, username, password).await?)
+    }
+
+    /// The TOTP step. A refused code keeps the challenge for another try.
+    ///
+    /// # Errors
+    ///
+    /// The challenge and the failure.
+    pub async fn totp(
+        &self,
+        challenge: TotpChallenge,
+        code: SecretString,
+    ) -> Result<SignInStep, Box<Retry<TotpChallenge>>> {
+        challenge.verify(code).await.map_err(|(state, e)| {
+            Box::new(Retry {
+                state,
+                error: e.into(),
+            })
+        })
+    }
+
+    /// Pins the certificate the user confirmed.
+    ///
+    /// # Errors
+    ///
+    /// [`FlowError::Pin`], for example when the prompt is out of date.
+    pub fn trust(&self, pending: &PendingCert) -> Result<(), FlowError> {
+        Ok(self.pins.confirm(pending)?)
+    }
+
+    /// Starts the session, then saves the token (in that order).
+    ///
+    /// # Errors
+    ///
+    /// The sign-in, returned for another try, and the failure
+    /// ([`ClientError::BarrierPending`] while a sign-out of the profile
+    /// runs).
+    pub async fn connect(
+        &self,
+        client: &ClientHandle,
+        target: &Target,
+        signed: SignedIn,
+    ) -> Result<Connected, Box<Retry<SignedIn>>> {
+        let user = signed.user.as_ref().map(|u| u.id);
+        let key = target.key().as_str().to_owned();
+        let profile = profile_key(&key, user);
+        let mut params = ConnectParams::over_transport(
+            profile,
+            Arc::clone(&target.transport),
+            signed.token.clone(),
+        );
+        params.first_sign_in = true;
+        let account = match (user, &self.keychain) {
+            (Some(user), Some(keychain)) => {
+                params.account = Some(AccountData {
+                    api: Arc::clone(&target.transport) as _,
+                    keychain: keychain.clone(),
+                    user,
+                    host: key.clone(),
+                    dirs: Vec::new(),
+                });
+                KeychainAccount::new(AccountKind::Token, user, &key).ok()
+            }
+            _ => None,
+        };
+        let token = signed.token.clone();
+        match connect_then_remember(client, self.keychain.as_ref(), params, account, token).await {
+            Ok((session, token_saved)) => Ok(Connected {
+                session,
+                user,
+                token_saved,
+            }),
+            Err(e) => Err(Box::new(Retry {
+                state: signed,
+                error: e.into(),
+            })),
+        }
+    }
+}
+
+/// The profile key: one live session per (server, account) (section 4.9).
+pub fn profile_key(server: &str, user: Option<UserId>) -> String {
+    match user {
+        Some(u) => format!("{server}#{}", u.get()),
+        None => server.to_owned(),
+    }
+}
+
+/// `connect`, then (only on `Ok`) the keychain write of `token` under
+/// `account`. Returns the session and whether the token was saved.
+///
+/// # Errors
+///
+/// The [`ClientError`] of `connect`; nothing is written then.
+pub async fn connect_then_remember(
+    client: &ClientHandle,
+    keychain: Option<&Keychain>,
+    params: ConnectParams,
+    account: Option<KeychainAccount>,
+    token: SecretString,
+) -> Result<(SessionId, bool), ClientError> {
+    let session = client.connect(params).await?;
+    let saved = match (keychain, account) {
+        (Some(k), Some(a)) => match k.set(&a, token).await {
+            Ok(()) => true,
+            Err(e) => {
+                tracing::warn!(error = %e, "the token could not be saved to the keychain");
+                false
+            }
+        },
+        _ => false,
+    };
+    Ok((session, saved))
+}
