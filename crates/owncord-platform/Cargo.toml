@@ -1,6 +1,6 @@
 [package]
 name = "owncord-platform"
-description = "OwnCord-GPUI L1: see the crate documentation."
+description = "OwnCord-GPUI L1: thin OS adapters (keychain, owner-only file permissions); the only crate with unsafe."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -8,6 +8,30 @@ repository.workspace = true
 
 [dependencies]
 owncord-proto.workspace = true
+keyring-core.workspace = true
+secrecy.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
+
+# One real keychain backend per target (KEY-1, D-16); a target without one
+# does not compile (src/keychain/system.rs).
+[target.'cfg(target_os = "linux")'.dependencies]
+# Secret Service over pure-Rust D-Bus (no libdbus, no OpenSSL), its own
+# async-io executor so blocking-pool calls never need a tokio context.
+zbus-secret-service-keyring-store = { version = "=1.0.1", features = ["rt-async-io-crypto-rust"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-native-keyring-store = { version = "=1.1.0", default-features = false }
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
 
 # owncord-platform is the one crate allowed `unsafe` (docs/architecture.md
 # section 2.4 item 3), so it cannot inherit `unsafe_code = "forbid"`. Every
