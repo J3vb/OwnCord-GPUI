@@ -136,6 +136,20 @@ Neutral, factual wording only: this repository is public.
 - Fix: ban only the rustls `ring` feature in `deny.toml`; the link probe reports whether the crate itself can be banned.
 - Date: 2026-12-16; Status: resolved (2026-12-16): with `livekit =0.13.0`, `ring` reaches the graph only as a build dependency of `webrtc-sys-build` (the libwebrtc downloader); `cargo tree -e normal -i ring` is empty for both targets. `deny.toml` excludes that build tool and bans the crate (G-043).
 
+### G-072 A typed rustls verifier error is hidden behind two wrappers
+- Symptom: a certificate refused by the pin verifier reaches the caller as a generic reqwest or tungstenite I/O error; `Error::source()` chains never show it.
+- Cause: `rustls::Error` implements no `source()`, so a custom error must ride in `Error::InvalidCertificate(CertificateError::Other(OtherError(Arc<dyn Error>)))`; and `io::Error::source()` returns the inner error's source, skipping the inner error itself.
+- Fix: `owncord-transport/src/error.rs` walks the chain with `io::Error::get_ref()` for I/O links and downcasts `rustls::Error::{InvalidCertificate(Other), Other}` payloads to `PinRejected`; depth capped at 16. Tested through nested `io::Error` wrappers and against a live rustls server.
+- Date: 2026-12-16; Status: resolved (2026-12-16).
+- Refs: rustls 0.23.49 `OtherError`, std `io::Error::get_ref`.
+
+### G-075 webpki-roots is licensed CDLA-Permissive-2.0
+- Symptom: `cargo deny check licenses` rejects `webpki-roots`.
+- Cause: the crate ships the Mozilla root list as data under CDLA-Permissive-2.0, which was not on the allow list.
+- Fix: a crate-scoped exception in `deny.toml` (`[licenses] exceptions`), not a global allowance. The roots are needed for the public-CA renewal rule (TLS-4).
+- Date: 2026-12-16; Status: resolved (2026-12-16).
+- Refs: webpki-roots 1.0.x `Cargo.toml`.
+
 ## LiveKit and media
 
 ### G-021 The LiveKit SDK aborts the process on an out-of-ring key index
@@ -237,6 +251,27 @@ Neutral, factual wording only: this repository is public.
 - Fix: take the runtime out of the GPUI global and call `shutdown_timeout`; a watchdog ends the process after 5 s.
 - Date: 2026-12-16; Status: resolved by design.
 
+### G-073 The real keychain read-back test needs a desktop session on Linux
+- Symptom: `real_backend_reads_back` fails on a headless Linux runner with `Unavailable`.
+- Cause: the Secret Service store talks to a keyring daemon on the session D-Bus; CI containers have neither.
+- Fix: the test is `#[cfg_attr(target_os = "linux", ignore = ...)]`: it runs on Windows (Credential Manager) and on a Linux desktop with `cargo test -p owncord-platform -- --ignored`. Linux CI covers the logic with the `keyring-core` mock store and fake backends (timeout, read-back mismatch, locked store).
+- Date: 2026-12-16; Status: workaround.
+- Refs: owncord-platform `src/keychain.rs`, KEY-1.
+
+### G-074 zbus 5 helper crates carry unmaintained advisories
+- Symptom: `cargo deny check advisories` fails on `zvariant`, `zbus_names` and `zvariant_derive` (RUSTSEC-2026-0370..0372) once the Secret Service store is added.
+- Cause: upstream is folding these crates back into `zbus`; the standalone crates are marked unmaintained and no zbus release without them exists yet.
+- Fix: the three IDs are ignored in `deny.toml` with this entry as the reason. Remove the ignores when a zbus release drops them (`unused-ignored-advisory = "deny"` then flags them).
+- Date: 2026-12-16; Status: workaround.
+- Refs: zbus 5.19.0, zbus-secret-service-keyring-store 1.0.1.
+
+### G-078 `directories::ProjectDirs` does not give the section 11.1 paths
+- Symptom: `ProjectDirs::from("", "", "OwnCordNative")` gives `owncordnative` on Linux and adds `config`/`data` subfolders on Windows.
+- Cause: `ProjectDirs` lowercases and strips the application name on Linux and appends per-kind subfolders on Windows.
+- Fix: `owncord-persist` uses `BaseDirs` and joins its own folder name (`OwnCordNative` on Windows, `owncord-native` elsewhere).
+- Date: 2026-12-16; Status: resolved (2026-12-16).
+- Refs: directories 6.0.0.
+
 ## Protocol
 
 ### G-037 The server disconnects a client that stops reading
@@ -256,6 +291,13 @@ Neutral, factual wording only: this repository is public.
 - Cause: a `voice_join` from a second device moves the call; the old device gets `voice_disconnected` ("Call moved to another device"), while rosters keep listing the user.
 - Fix: track call ownership; show "in a call on another device", never auto-rejoin, and send `voice_leave` only for a call held here.
 - Date: 2026-12-16; Status: resolved by design.
+
+### G-076 Fixture placeholders reuse `<id:string>` for client message ids
+- Symptom: contract tests fail to decode `chat_send` and `chat_send_ok` fixtures after placeholder substitution.
+- Cause: the epoch-2 fixtures write `<id:string>` both for envelope ids (UUIDs) and for `client_message_id`, which has its own strict `<13-digit ms>:<uuid v4>` format.
+- Fix: the contract test substitutes by field name: `client_message_id` gets a valid client message id, other `<id:string>` values a UUID.
+- Date: 2026-12-16; Status: resolved (2026-12-16).
+- Refs: owncord-proto `tests/contract.rs`, `fixtures/epoch-2/`.
 
 ## CI and tooling
 
@@ -449,3 +491,31 @@ Neutral, factual wording only: this repository is public.
 - Cause: webrtc-sys 0.4.0 asks pkg-config for `glib-2.0`; a clean ubuntu-24.04 runner has no `libglib2.0-dev`. A local machine with desktop dev packages hides this.
 - Fix: install `libglib2.0-dev` and `pkg-config` before building anything that links livekit.
 - Date: 2026-12-16; Status: resolved (2026-12-16).
+
+### G-070 `#[tokio::test]` trips the disallowed `Runtime::block_on`
+- Symptom: `clippy -D warnings` fails with `disallowed_methods` on every `#[tokio::test]`.
+- Cause: the attribute expands to `Runtime::block_on`, which `clippy.toml` bans for library code.
+- Fix: test modules carry `#[expect(clippy::disallowed_methods, reason = "G-070: ...")]` (integration-test crates `#![allow(...)]`); library code keeps the ban.
+- Date: 2026-12-16; Status: resolved (2026-12-16).
+- Refs: clippy.toml, clippy 1.100.1.
+
+### G-071 `allow-unwrap-in-tests` does not cover integration-test helpers
+- Symptom: `unwrap_used`/`panic` errors in helper functions under `tests/`, while the same calls inside `#[test]` functions pass.
+- Cause: clippy's test allowances apply to `#[test]` functions and `#[cfg(test)]` modules; a helper in an integration-test crate is neither.
+- Fix: integration-test crates start with `#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, reason = "G-071: ...")]`.
+- Date: 2026-12-16; Status: resolved (2026-12-16).
+- Refs: clippy.toml `allow-unwrap-in-tests`.
+
+### G-077 xtask layer rules include dev-dependencies
+- Symptom: `cargo xtask check-deps` fails with "owncord-platform may not depend on tempfile" for a test-only dependency.
+- Cause: the third-party table in `xtask/layers.toml` is checked for every dependency kind.
+- Fix: platform tests use a small std scratch directory instead of `tempfile`; the table stays as is.
+- Date: 2026-12-16; Status: resolved (2026-12-16).
+- Refs: xtask/layers.toml.
+
+### G-079 gitleaks flags a made-up value in the vendored protocol fixtures
+- Symptom: the secret scan reports `generic-api-key` twice in `crates/owncord-proto/fixtures/epoch-2/voice-join-e2ee-leave.json`.
+- Cause: the fixture's `encrypted_key` is base64 of the text "encrypted-room-key-fixture"; the key name matches the generic rule. The file is a byte copy of OwnCord's fixture and JSON has no comments, so an inline `gitleaks:allow` (G-052) is not possible.
+- Fix: `.gitleaks.toml` extends the default rules with one allowlist that needs the rule, that file path and that exact value together (`condition = "AND"`). `gitleaks dir .` also reports rcgen's test PEM inside untracked `target/` build output; CI scans git history only.
+- Date: 2026-12-16; Status: resolved (2026-12-16).
+- Refs: gitleaks 8.30.1, `.gitleaks.toml`.
