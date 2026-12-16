@@ -14,8 +14,10 @@
 )]
 
 use owncord_proto::payloads::{
-    Auth, AuthError, AuthOk, ChatMessage, ChatSend, ChatSendOk, ErrorFrame, Ping, Pong, Ready,
-    ServerPayload, ServerRestart,
+    Auth, AuthError, AuthOk, ChannelCreate, ChannelDelete, ChannelUpdate, ChatDeleted, ChatEdited,
+    ChatMessage, ChatSend, ChatSendOk, ErrorFrame, Ping, Pong, Ready, ServerPayload,
+    ServerRestart, VoiceDisconnected, VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceMoved,
+    VoiceStateFrame, VoiceTokenFrame,
 };
 use owncord_proto::{
     ChannelId, ClientFrame, ClientMsgType, Envelope, MessageId, OWNCORD_COMMIT, PROTOCOL_EPOCH,
@@ -133,6 +135,16 @@ fn decoder(kind: &str) -> Option<Decoder> {
         "error" => d::<ErrorFrame>,
         "pong" => d::<Pong>,
         "server_restart" => d::<ServerRestart>,
+        "chat_edited" => d::<ChatEdited>,
+        "chat_deleted" => d::<ChatDeleted>,
+        "channel_create" => d::<ChannelCreate>,
+        "channel_update" => d::<ChannelUpdate>,
+        "channel_delete" => d::<ChannelDelete>,
+        "voice_token" => d::<VoiceTokenFrame>,
+        "voice_state" => d::<VoiceStateFrame>,
+        "voice_leave" => d::<VoiceLeft>,
+        "voice_moved" => d::<VoiceMoved>,
+        "voice_disconnected" => d::<VoiceDisconnected>,
         _ => return None,
     })
 }
@@ -193,6 +205,16 @@ const BASELINE: &[&str] = &[
     "error",
     "pong",
     "server_restart",
+    "chat_edited",
+    "chat_deleted",
+    "channel_create",
+    "channel_update",
+    "channel_delete",
+    "voice_token",
+    "voice_state",
+    "voice_leave",
+    "voice_moved",
+    "voice_disconnected",
 ];
 
 #[test]
@@ -277,6 +299,17 @@ fn ours(kind: &str, fixture: &Value) -> Option<String> {
             ClientFrame::new(id, &send).to_json().unwrap()
         }
         "ping" => ClientFrame::new(id, &Ping {}).to_json().unwrap(),
+        "voice_join" => {
+            let join = VoiceJoin {
+                channel_id: ChannelId::new(p["channel_id"].as_i64().unwrap()).unwrap(),
+                user_initiated: p
+                    .get("user_initiated")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+            };
+            ClientFrame::new(id, &join).to_json().unwrap()
+        }
+        "voice_leave" => ClientFrame::new(id, &VoiceLeaveRequest {}).to_json().unwrap(),
         _ => return None,
     })
 }
@@ -304,7 +337,7 @@ fn c2s_frames_we_build_match_fixture_key_sets() {
         );
         seen.insert(kind.to_string());
     }
-    for kind in ["auth", "chat_send", "ping"] {
+    for kind in ["auth", "chat_send", "ping", "voice_join", "voice_leave"] {
         assert!(seen.contains(kind), "no fixture exercised {kind}");
     }
 }
