@@ -154,10 +154,7 @@ mod tests {
             serde_json::to_string(&j).unwrap(),
             r#"{"channel_id":3,"user_initiated":true}"#
         );
-        assert_eq!(
-            serde_json::to_string(&VoiceLeaveRequest {}).unwrap(),
-            "{}"
-        );
+        assert_eq!(serde_json::to_string(&VoiceLeaveRequest {}).unwrap(), "{}");
     }
 
     #[test]
@@ -171,10 +168,9 @@ mod tests {
 
     #[test]
     fn moved_to_other_device_is_recognised() {
-        let d: VoiceDisconnected = serde_json::from_str(
-            r#"{"channel_id":3,"reason":"Call moved to another device"}"#,
-        )
-        .unwrap();
+        let d: VoiceDisconnected =
+            serde_json::from_str(r#"{"channel_id":3,"reason":"Call moved to another device"}"#)
+                .unwrap();
         assert!(d.is_moved_to_other_device());
     }
 }

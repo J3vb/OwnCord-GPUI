@@ -15,9 +15,9 @@
 
 use owncord_proto::payloads::{
     Auth, AuthError, AuthOk, ChannelCreate, ChannelDelete, ChannelUpdate, ChatDeleted, ChatEdited,
-    ChatMessage, ChatSend, ChatSendOk, ErrorFrame, Ping, Pong, Ready, ServerPayload,
-    ServerRestart, VoiceDisconnected, VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceMoved,
-    VoiceStateFrame, VoiceTokenFrame,
+    ChatMessage, ChatSend, ChatSendOk, ErrorFrame, Ping, Pong, Ready, ServerPayload, ServerRestart,
+    VoiceDisconnected, VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceMoved, VoiceStateFrame,
+    VoiceTokenFrame,
 };
 use owncord_proto::{
     ChannelId, ClientFrame, ClientMsgType, Envelope, MessageId, OWNCORD_COMMIT, PROTOCOL_EPOCH,
@@ -309,7 +309,9 @@ fn ours(kind: &str, fixture: &Value) -> Option<String> {
             };
             ClientFrame::new(id, &join).to_json().unwrap()
         }
-        "voice_leave" => ClientFrame::new(id, &VoiceLeaveRequest {}).to_json().unwrap(),
+        "voice_leave" => ClientFrame::new(id, &VoiceLeaveRequest {})
+            .to_json()
+            .unwrap(),
         _ => return None,
     })
 }
