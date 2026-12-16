@@ -1,0 +1,526 @@
+//! The outbox: sole owner of local echoes (section 4.6).
+//!
+//! States: `Pending` -> delivered on `chat_send_ok` or the matching
+//! `chat_message` (either order, both idempotent); `Pending` -> `Failed` on
+//! an `error` or after 15 s. A failed entry stays reconcilable. After every
+//! `auth_ok`, an entry whose frame was written but not acknowledged is
+//! re-sent once with the same `client_message_id`; an entry never written is
+//! sent. User Retry reuses the id; an expired id is never re-minted.
+
+use std::collections::VecDeque;
+use std::sync::Arc;
+use std::time::Duration;
+
+use owncord_proto::payloads::{ChatSend, MAX_MESSAGE_CHARS};
+use owncord_proto::{ChannelId, ClientMessageId, MessageId, RequestId, UserId, WsErrorCode};
+use tokio::time::Instant;
+
+use crate::rows::{FailReason, MessageKey, MessageRow, RowState};
+
+/// Most entries per (server, account).
+pub const MAX_OUTBOX_ENTRIES: usize = 64;
+/// Most text bytes across all entries.
+pub const MAX_OUTBOX_BYTES: usize = 128 * 1024;
+/// A written entry with no acknowledgement fails after this long.
+pub const ACK_TIMEOUT: Duration = Duration::from_secs(15);
+/// The longest retry window the protocol allows (24 h).
+pub const MAX_RETRY_WINDOW: Duration = Duration::from_secs(24 * 60 * 60);
+/// Acknowledged ids remembered so a late duplicate ack is a no-op.
+const ACKED_MEMORY: usize = 256;
+
+/// Why a send was refused before it reached the outbox.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum OutboxError {
+    /// No text.
+    #[error("the message is empty")]
+    Empty,
+    /// More than 4,000 characters.
+    #[error("the message is too long")]
+    TooLong,
+    /// 64 messages or 128 KiB are already waiting.
+    #[error("too many unsent messages")]
+    Full,
+    /// No entry with this id.
+    #[error("no such unsent message")]
+    Unknown,
+    /// The entry's id is older than the retry window: copy or discard it.
+    #[error("the message is too old to retry")]
+    Expired,
+    /// The entry is still waiting for its acknowledgement.
+    #[error("the message is still being sent")]
+    InFlight,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EntryState {
+    Pending,
+    Failed(FailReason),
+}
+
+#[derive(Clone)]
+struct Entry {
+    id: ClientMessageId,
+    channel: ChannelId,
+    content: Arc<str>,
+    state: EntryState,
+    /// Envelope id of the latest frame written for it.
+    request: Option<RequestId>,
+    /// When the latest frame was handed to the writer.
+    written_at: Option<Instant>,
+    /// The one transport re-send after an `auth_ok` was used.
+    resent: bool,
+}
+
+impl std::fmt::Debug for Entry {
+    /// Ids and sizes only, never the text (LOG-1).
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Entry")
+            .field("id", &self.id)
+            .field("channel", &self.channel)
+            .field("content_len", &self.content.len())
+            .field("state", &self.state)
+            .field("resent", &self.resent)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What an acknowledgement did.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Ack {
+    /// The entry became a server row; the caller reconciles the echo.
+    Reconciled {
+        /// The echo's id.
+        local: ClientMessageId,
+        /// Its channel.
+        channel: ChannelId,
+        /// Its text (to build the row when only `chat_send_ok` came).
+        content: Arc<str>,
+    },
+    /// Already acknowledged (a duplicate ack); nothing to do.
+    AlreadyAcked,
+    /// Not an entry of this outbox.
+    Unknown,
+}
+
+impl std::fmt::Debug for Ack {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Reconciled { local, channel, .. } => f
+                .debug_struct("Reconciled")
+                .field("local", local)
+                .field("channel", channel)
+                .finish_non_exhaustive(),
+            Self::AlreadyAcked => f.write_str("AlreadyAcked"),
+            Self::Unknown => f.write_str("Unknown"),
+        }
+    }
+}
+
+/// The outbox of one (server, account).
+#[derive(Debug, Default)]
+pub struct Outbox {
+    entries: VecDeque<Entry>,
+    acked: VecDeque<(ClientMessageId, MessageId)>,
+}
+
+impl Outbox {
+    /// An empty outbox.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Entries waiting or failed.
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Whether nothing waits.
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    fn bytes(&self) -> usize {
+        self.entries.iter().map(|e| e.content.len()).sum()
+    }
+
+    /// Adds a message with an id minted once from `millis` (already
+    /// `max(server-corrected now, retry floor)`) and `random`.
+    ///
+    /// # Errors
+    ///
+    /// [`OutboxError::Empty`], [`OutboxError::TooLong`] or
+    /// [`OutboxError::Full`].
+    pub fn enqueue(
+        &mut self,
+        channel: ChannelId,
+        content: &str,
+        millis: u64,
+        random: [u8; 16],
+    ) -> Result<ClientMessageId, OutboxError> {
+        if content.trim().is_empty() {
+            return Err(OutboxError::Empty);
+        }
+        if content.chars().count() > MAX_MESSAGE_CHARS {
+            return Err(OutboxError::TooLong);
+        }
+        if self.entries.len() >= MAX_OUTBOX_ENTRIES
+            || self.bytes().saturating_add(content.len()) > MAX_OUTBOX_BYTES
+        {
+            return Err(OutboxError::Full);
+        }
+        let id = ClientMessageId::new(millis, random).ok_or(OutboxError::Expired)?;
+        self.entries.push_back(Entry {
+            id,
+            channel,
+            content: Arc::from(content),
+            state: EntryState::Pending,
+            request: None,
+            written_at: None,
+            resent: false,
+        });
+        Ok(id)
+    }
+
+    /// The `chat_send` for `id`, recorded as written with `request` at
+    /// `now`. `None` for an unknown id.
+    pub fn frame_for(
+        &mut self,
+        id: ClientMessageId,
+        request: RequestId,
+        now: Instant,
+    ) -> Option<ChatSend> {
+        let e = self.entries.iter_mut().find(|e| e.id == id)?;
+        e.request = Some(request);
+        e.written_at = Some(now);
+        e.state = EntryState::Pending;
+        Some(ChatSend {
+            channel_id: e.channel,
+            content: e.content.to_string(),
+            reply_to: None,
+            reply_ping: false,
+            attachments: Vec::new(),
+            client_message_id: Some(e.id),
+        })
+    }
+
+    /// The entries to write after an `auth_ok`, in order: those never
+    /// written, and those written but not acknowledged that have not used
+    /// their one re-send (which this marks used). Entries that failed by
+    /// refusal or expiry wait for the user.
+    pub fn after_auth_ok(&mut self) -> Vec<ClientMessageId> {
+        let mut out = Vec::new();
+        for e in &mut self.entries {
+            let retryable = matches!(
+                e.state,
+                EntryState::Pending | EntryState::Failed(FailReason::Timeout)
+            );
+            if !retryable {
+                continue;
+            }
+            if e.written_at.is_none() {
+                out.push(e.id);
+            } else if !e.resent {
+                e.resent = true;
+                out.push(e.id);
+            }
+        }
+        out
+    }
+
+    /// Entries never written yet (sent at once while connected).
+    pub fn unwritten(&self) -> Vec<ClientMessageId> {
+        self.entries
+            .iter()
+            .filter(|e| e.state == EntryState::Pending && e.written_at.is_none())
+            .map(|e| e.id)
+            .collect()
+    }
+
+    fn reconcile(&mut self, idx: usize, message: MessageId) -> Ack {
+        let Some(e) = self.entries.remove(idx) else {
+            return Ack::Unknown;
+        };
+        if self.acked.len() >= ACKED_MEMORY {
+            self.acked.pop_front();
+        }
+        self.acked.push_back((e.id, message));
+        Ack::Reconciled {
+            local: e.id,
+            channel: e.channel,
+            content: e.content,
+        }
+    }
+
+    /// A `chat_send_ok` (matched by `client_message_id`, else by envelope
+    /// id) or a `chat_message` echoing `client_message_id`. Idempotent.
+    pub fn acknowledge(
+        &mut self,
+        id: Option<ClientMessageId>,
+        request: Option<RequestId>,
+        message: MessageId,
+    ) -> Ack {
+        if let Some(cmid) = id {
+            if self.acked.iter().any(|(c, _)| *c == cmid) {
+                return Ack::AlreadyAcked;
+            }
+            if let Some(idx) = self.entries.iter().position(|e| e.id == cmid) {
+                return self.reconcile(idx, message);
+            }
+        }
+        if let Some(req) = request
+            && let Some(idx) = self.entries.iter().position(|e| e.request == Some(req))
+        {
+            return self.reconcile(idx, message);
+        }
+        if self.acked.iter().any(|(_, m)| *m == message) {
+            return Ack::AlreadyAcked;
+        }
+        Ack::Unknown
+    }
+
+    /// An `error` answering `request`: the entry fails with `code`. Returns
+    /// its id.
+    pub fn refuse(
+        &mut self,
+        request: RequestId,
+        code: Option<WsErrorCode>,
+    ) -> Option<ClientMessageId> {
+        let e = self
+            .entries
+            .iter_mut()
+            .find(|e| e.request == Some(request))?;
+        e.state = EntryState::Failed(FailReason::Refused(code));
+        Some(e.id)
+    }
+
+    /// Fails written entries older than [`ACK_TIMEOUT`], and entries whose
+    /// id is older than `retry_window` at `now_ms` (Unix ms, server
+    /// corrected). Returns every entry whose state changed.
+    pub fn expire(
+        &mut self,
+        now: Instant,
+        now_ms: u64,
+        retry_window: Duration,
+    ) -> Vec<ClientMessageId> {
+        let window_ms =
+            u64::try_from(retry_window.min(MAX_RETRY_WINDOW).as_millis()).unwrap_or(u64::MAX);
+        let mut changed = Vec::new();
+        for e in &mut self.entries {
+            let expired = now_ms.saturating_sub(e.id.millis()) > window_ms;
+            if expired && e.state != EntryState::Failed(FailReason::Expired) {
+                e.state = EntryState::Failed(FailReason::Expired);
+                changed.push(e.id);
+                continue;
+            }
+            if e.state == EntryState::Pending
+                && e.written_at
+                    .is_some_and(|t| now.saturating_duration_since(t) >= ACK_TIMEOUT)
+            {
+                e.state = EntryState::Failed(FailReason::Timeout);
+                changed.push(e.id);
+            }
+        }
+        changed
+    }
+
+    /// User Retry with the same id.
+    ///
+    /// # Errors
+    ///
+    /// [`OutboxError::Unknown`], [`OutboxError::InFlight`] or
+    /// [`OutboxError::Expired`] (the text stays for copying).
+    pub fn retry(&mut self, id: ClientMessageId) -> Result<(), OutboxError> {
+        let e = self
+            .entries
+            .iter_mut()
+            .find(|e| e.id == id)
+            .ok_or(OutboxError::Unknown)?;
+        match e.state {
+            EntryState::Pending => Err(OutboxError::InFlight),
+            EntryState::Failed(FailReason::Expired) => Err(OutboxError::Expired),
+            EntryState::Failed(_) => {
+                e.state = EntryState::Pending;
+                e.written_at = None;
+                e.request = None;
+                e.resent = false;
+                Ok(())
+            }
+        }
+    }
+
+    /// Discards an entry (the user chose discard).
+    pub fn discard(&mut self, id: ClientMessageId) -> bool {
+        let before = self.entries.len();
+        self.entries.retain(|e| e.id != id);
+        before != self.entries.len()
+    }
+
+    /// The echo row of `id` for author `me`.
+    pub fn echo_row(
+        &self,
+        id: ClientMessageId,
+        me: UserId,
+        my_name: &Arc<str>,
+    ) -> Option<MessageRow> {
+        let e = self.entries.iter().find(|e| e.id == id)?;
+        Some(echo(e, me, my_name))
+    }
+
+    /// Every echo row of `channel`, oldest first (a snapshot includes them).
+    pub fn echoes_for(
+        &self,
+        channel: ChannelId,
+        me: UserId,
+        my_name: &Arc<str>,
+    ) -> Vec<MessageRow> {
+        self.entries
+            .iter()
+            .filter(|e| e.channel == channel)
+            .map(|e| echo(e, me, my_name))
+            .collect()
+    }
+}
+
+fn echo(e: &Entry, me: UserId, my_name: &Arc<str>) -> MessageRow {
+    MessageRow {
+        key: MessageKey::Local(e.id),
+        channel: e.channel,
+        author: me,
+        author_name: Arc::clone(my_name),
+        content: Arc::clone(&e.content),
+        timestamp: Arc::from(""),
+        edited_at: None,
+        attachments: 0,
+        client_message_id: Some(e.id),
+        state: match e.state {
+            EntryState::Pending => RowState::Pending,
+            EntryState::Failed(r) => RowState::Failed(r),
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOW_MS: u64 = 1_800_000_000_000;
+
+    fn ch() -> ChannelId {
+        ChannelId::new(5).unwrap()
+    }
+
+    fn req(n: u8) -> RequestId {
+        RequestId::from_random_bytes([n; 16])
+    }
+
+    #[test]
+    fn ack_then_message_and_message_then_ack_are_idempotent() {
+        let t = Instant::now();
+        let mut o = Outbox::new();
+        let a = o.enqueue(ch(), "hi", NOW_MS, [1; 16]).unwrap();
+        o.frame_for(a, req(1), t).unwrap();
+        let m = MessageId::new(10).unwrap();
+        assert!(matches!(
+            o.acknowledge(Some(a), Some(req(1)), m),
+            Ack::Reconciled { .. }
+        ));
+        assert_eq!(o.acknowledge(Some(a), None, m), Ack::AlreadyAcked);
+        assert_eq!(o.acknowledge(None, Some(req(1)), m), Ack::AlreadyAcked);
+        assert!(o.is_empty());
+
+        let b = o.enqueue(ch(), "yo", NOW_MS, [2; 16]).unwrap();
+        o.frame_for(b, req(2), t).unwrap();
+        let m2 = MessageId::new(11).unwrap();
+        assert!(matches!(
+            o.acknowledge(Some(b), None, m2),
+            Ack::Reconciled { .. }
+        ));
+        assert_eq!(o.acknowledge(Some(b), Some(req(2)), m2), Ack::AlreadyAcked);
+    }
+
+    #[test]
+    fn written_entries_are_resent_once_with_the_same_id() {
+        let t = Instant::now();
+        let mut o = Outbox::new();
+        let a = o.enqueue(ch(), "hi", NOW_MS, [1; 16]).unwrap();
+        let b = o.enqueue(ch(), "never written", NOW_MS, [2; 16]).unwrap();
+        let first = o.frame_for(a, req(1), t).unwrap();
+        assert_eq!(o.after_auth_ok(), vec![a, b]);
+        let again = o.frame_for(a, req(3), t).unwrap();
+        assert_eq!(first.client_message_id, again.client_message_id);
+        o.frame_for(b, req(4), t).unwrap();
+        // The one re-send of `a` is used; `b` gets its own one re-send.
+        assert_eq!(o.after_auth_ok(), vec![b]);
+        assert!(o.after_auth_ok().is_empty());
+    }
+
+    #[test]
+    fn timeout_refusal_retry_and_expiry() {
+        let t = Instant::now();
+        let mut o = Outbox::new();
+        let a = o.enqueue(ch(), "hi", NOW_MS, [1; 16]).unwrap();
+        o.frame_for(a, req(1), t).unwrap();
+        assert!(
+            o.expire(t + Duration::from_secs(14), NOW_MS, MAX_RETRY_WINDOW)
+                .is_empty()
+        );
+        assert_eq!(o.expire(t + ACK_TIMEOUT, NOW_MS, MAX_RETRY_WINDOW), vec![a]);
+        // A failed entry is still reconcilable by a late ack.
+        let m = MessageId::new(3).unwrap();
+        assert!(matches!(
+            o.acknowledge(None, Some(req(1)), m),
+            Ack::Reconciled { .. }
+        ));
+
+        let b = o.enqueue(ch(), "x", NOW_MS, [2; 16]).unwrap();
+        o.frame_for(b, req(2), t).unwrap();
+        assert_eq!(o.retry(b), Err(OutboxError::InFlight));
+        assert_eq!(o.refuse(req(2), Some(WsErrorCode::SlowMode)), Some(b));
+        assert_eq!(o.retry(b), Ok(()));
+        let day_later = NOW_MS + 25 * 3600 * 1000;
+        assert_eq!(o.expire(t, day_later, MAX_RETRY_WINDOW), vec![b]);
+        assert_eq!(o.retry(b), Err(OutboxError::Expired));
+        assert!(o.after_auth_ok().is_empty(), "expired ids are never sent");
+        assert!(o.discard(b));
+    }
+
+    #[test]
+    fn limits() {
+        let mut o = Outbox::new();
+        assert_eq!(
+            o.enqueue(ch(), "  ", NOW_MS, [0; 16]),
+            Err(OutboxError::Empty)
+        );
+        let long = "x".repeat(MAX_MESSAGE_CHARS + 1);
+        assert_eq!(
+            o.enqueue(ch(), &long, NOW_MS, [0; 16]),
+            Err(OutboxError::TooLong)
+        );
+        for i in 0..MAX_OUTBOX_ENTRIES {
+            let b = u8::try_from(i).unwrap();
+            o.enqueue(ch(), "m", NOW_MS, [b; 16]).unwrap();
+        }
+        assert_eq!(
+            o.enqueue(ch(), "m", NOW_MS, [200; 16]),
+            Err(OutboxError::Full)
+        );
+        let mut big = Outbox::new();
+        let chunk = "y".repeat(MAX_MESSAGE_CHARS);
+        let mut n = 0_u8;
+        while big.enqueue(ch(), &chunk, NOW_MS, [n; 16]).is_ok() {
+            n += 1;
+        }
+        assert!(big.bytes() <= MAX_OUTBOX_BYTES);
+    }
+
+    #[test]
+    fn echo_rows_never_leak_text_through_debug() {
+        let mut o = Outbox::new();
+        let a = o.enqueue(ch(), "sentinel-outbox", NOW_MS, [1; 16]).unwrap();
+        let me = UserId::new(1).unwrap();
+        let row = o.echo_row(a, me, &Arc::from("me")).unwrap();
+        assert_eq!(row.state, RowState::Pending);
+        assert!(!format!("{row:?}").contains("sentinel-outbox"));
+        assert!(!format!("{o:?}").contains("sentinel-outbox"));
+    }
+}

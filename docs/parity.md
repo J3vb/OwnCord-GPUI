@@ -22,7 +22,7 @@ Settings rows are the settings tabs of the current client.
 | Account recovery | not started |
 | Auto-login / saved credentials | not started |
 | Certificate trust (TOFU) | not started |
-| Logout / session end | not started |
+| Logout / session end | in progress |
 | Session revalidation / ban / kick | not started |
 | Protocol compatibility check | not started |
 | Connection banner / reconnect UX | not started |

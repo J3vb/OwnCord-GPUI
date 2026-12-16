@@ -1,20 +1,48 @@
 //! `owncord-core` (L2).
 //!
 //! Owns: Per-server `ServerSession`: connection state machine (auth, resume,
-//! replay, gap detection, liveness, backoff), typed REST API, domain state and
-//! reducers producing `Delta`s, subscriptions and staleness, focus and read
-//! derivation from `VisiblePanes`, the outbox, history windows, permissions,
-//! capabilities, server clock.
+//! replay, gap detection, liveness, backoff), domain state and reducers
+//! producing `Delta`s, subscriptions and staleness, focus derivation from
+//! `VisiblePanes`, the outbox, history windows, capabilities, server clock.
 //!
 //! Never: No GPUI, no LiveKit, no audio devices, no OS calls.
 //!
-//! Layer rules: `docs/architecture.md` section 2.3 and 2.4.
+//! Layer rules: `docs/architecture.md` section 2.3 and 2.4. Concurrency
+//! notes (tasks, queues, locks, ordering): `docs/architecture-notes/session.md`.
 
-// Layer edges from docs/architecture.md section 2.4, declared ahead of use
-// so the layering compiles from day one; step 1 replaces these with real
-// imports. `cargo xtask check-deps` keeps the edges inside the table.
+pub mod accumulator;
+pub mod connection;
+pub mod delta;
+pub mod error;
+pub mod history;
+pub mod outbox;
+pub mod rows;
+pub mod session;
+pub mod state;
+pub mod subscriptions;
+
+pub use accumulator::{
+    DeltaAccumulator, DeltaSink, DeltaView, PushOutcome, SharedAccumulator, WINDOW_OVERFLOW_ROWS,
+};
+pub use connection::{
+    Backoff, Connector, FrameReader, FrameWriter, SessionConfig, Socket, SystemClock,
+    TransportConnector, WallClock,
+};
+pub use delta::{Delta, DeltaGroup, DeltaKind, Rev, WindowKey};
+pub use error::{ApiError, Busy, SessionError, TerminalReason};
+pub use history::{HistoryQuery, HistorySource, RestHistory};
+pub use outbox::{Outbox, OutboxError};
+pub use rows::{ChannelRow, FailReason, MemberRow, MessageKey, MessageRow, RowState};
+pub use session::{
+    AttemptId, CommandRoom, ConnectionState, LeaveOutcome, SendTicket, ServerSession,
+    SessionCommand, SessionCounters, SessionExit, SessionHandle, SessionParams, VoiceSignal,
+    new_request_id,
+};
+pub use subscriptions::{SubAction, Subscriptions, VisiblePanes};
+
+// Layer edges from docs/architecture.md section 2.4 not used yet; their
+// lanes replace these with real imports. `cargo xtask check-deps` keeps the
+// edges inside the table.
 use owncord_crypto as _;
 use owncord_persist as _;
-use owncord_proto as _;
 use owncord_text as _;
-use owncord_transport as _;

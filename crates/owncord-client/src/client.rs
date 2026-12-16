@@ -1,0 +1,834 @@
+//! The `Client` facade and its `ClientHandle` (section 3, 3.5, 3.6).
+//!
+//! Tasks owned here: one voice router per session (core -> orchestrator)
+//! and one engine-output router per client. Sessions own their own tasks
+//! (`ServerSession`). Every task is joined before the step that follows it.
+//! Teardown steps 2-5 run as their own task once step 1 has run, so a
+//! dropped caller never leaves a profile's barrier without its
+//! `SessionEnded`.
+//! Locks: `Inner::registry` (live sessions and unacknowledged barriers) is
+//! one `std::sync::Mutex`, held only to check, insert, remove or look up
+//! entries, never across `.await`; a session leaves the registry and its
+//! profile's barrier is set in the same critical section.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use owncord_core::{
+    ConnectionState, Connector, DeltaGroup, DeltaKind, HistorySource, LeaveOutcome, RestHistory,
+    Rev, SendTicket, ServerSession, SessionConfig, SessionHandle, SessionParams, SharedAccumulator,
+    SystemClock, TransportConnector, VisiblePanes, WallClock,
+};
+use owncord_platform::{AccountKind, Keychain, KeychainAccount};
+use owncord_proto::{ChannelId, RequestId, SessionId, UserId};
+use owncord_transport::Transport;
+use owncord_voice_api::{CallOwnership, VoiceEngine, VoiceOutputReceiver};
+use secrecy::SecretString;
+use tokio::sync::{Notify, mpsc, watch};
+use tokio::task::JoinHandle;
+use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
+
+use crate::error::ClientError;
+use crate::settings::SettingsStore;
+use crate::signin::SignOutApi;
+use crate::voice::{OwnershipMap, VoiceOrchestrator};
+
+/// Capacity of core -> orchestrator signals per session (section 3.3).
+pub const VOICE_SIGNAL_QUEUE: usize = 256;
+
+/// Deadlines of teardown and shutdown (sections 3.5 and 3.6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClientTimings {
+    /// Step 2: the final `voice_leave` (2 s).
+    pub voice: Duration,
+    /// Step 3: graceful close of the session (2 s).
+    pub session: Duration,
+    /// How long `connect` waits for the UI to acknowledge the previous
+    /// session's `SessionEnded` barrier (5 s).
+    pub barrier: Duration,
+    /// Step 4 of a sign-out: the logout call (2 s).
+    pub logout: Duration,
+    /// Process shutdown step 2 as a whole: every teardown, then the voice
+    /// engine closed and joined (3 s, section 3.6).
+    pub shutdown: Duration,
+    /// The part of [`ClientTimings::shutdown`] kept for closing the voice
+    /// engine (1 s); teardowns get the rest.
+    pub engine_close: Duration,
+}
+
+impl Default for ClientTimings {
+    fn default() -> Self {
+        Self {
+            voice: Duration::from_secs(2),
+            session: Duration::from_secs(2),
+            barrier: Duration::from_secs(5),
+            logout: Duration::from_secs(2),
+            shutdown: Duration::from_secs(3),
+            engine_close: Duration::from_secs(1),
+        }
+    }
+}
+
+/// What sign-out and forget remove for one (server, account) (section 3.5
+/// step 4, KEY-6).
+pub struct AccountData {
+    /// The server's logout endpoint.
+    pub api: Arc<dyn SignOutApi>,
+    /// The keychain that holds the account's entries.
+    pub keychain: Keychain,
+    /// The account's user id.
+    pub user: UserId,
+    /// The server key of the keychain entries (punycode host, optional
+    /// `:port`).
+    pub host: String,
+    /// The account's directories (`AppPaths::account_dirs`).
+    pub dirs: Vec<PathBuf>,
+}
+
+impl std::fmt::Debug for AccountData {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AccountData")
+            .field("user", &self.user)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What to connect to.
+pub struct ConnectParams {
+    /// The (server, account) profile key: one live session per profile.
+    pub profile: String,
+    /// The session token.
+    pub token: SecretString,
+    /// The socket factory.
+    pub connector: Arc<dyn Connector>,
+    /// History over REST.
+    pub history: Arc<dyn HistorySource>,
+    /// Session timings.
+    pub config: SessionConfig,
+    /// The wall clock.
+    pub clock: Arc<dyn WallClock>,
+    /// This device's voice identity key, when one exists.
+    pub identity_public_key: Option<String>,
+    /// The first sign-in on this profile (first-auth deadlines apply).
+    pub first_sign_in: bool,
+    /// A `voice_leave` owed from the last run of this profile.
+    pub leave_owed: bool,
+    /// What sign-out and forget remove; `None` keeps nothing to remove.
+    pub account: Option<AccountData>,
+}
+
+impl std::fmt::Debug for ConnectParams {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConnectParams")
+            .field("profile", &self.profile)
+            .field("first_sign_in", &self.first_sign_in)
+            .field("leave_owed", &self.leave_owed)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ConnectParams {
+    /// Production parameters over a pinned transport.
+    pub fn over_transport(profile: String, transport: Arc<Transport>, token: SecretString) -> Self {
+        Self {
+            profile,
+            history: Arc::new(RestHistory::new(Arc::clone(&transport), token.clone())),
+            connector: Arc::new(TransportConnector::new(transport)),
+            token,
+            config: SessionConfig::default(),
+            clock: Arc::new(SystemClock),
+            identity_public_key: None,
+            first_sign_in: false,
+            leave_owed: false,
+            account: None,
+        }
+    }
+}
+
+/// Which teardown (section 3.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TeardownKind {
+    /// Switching servers: caches stay.
+    SwitchServer,
+    /// Signing out: the account's token, remembered password and outbox key
+    /// leave the keychain and its directories are removed, then the server
+    /// is asked to end the sign-in. The identity key stays, so signing in
+    /// again keeps the voice identity.
+    SignOut,
+    /// Forgetting the server: as sign-out, and the identity key goes too.
+    Forget,
+}
+
+/// What a teardown found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TeardownReport {
+    /// A `voice_leave` could not be sent: record it on the profile so the
+    /// next session sends it after `auth_ok`.
+    pub leave_owed: bool,
+    /// A deadline passed and tasks were aborted (then joined).
+    pub aborted: bool,
+    /// The logout call failed or timed out (the local data is removed
+    /// anyway).
+    pub logout_failed: bool,
+    /// A keychain entry or directory could not be removed.
+    pub cleanup_failed: bool,
+}
+
+struct Entry {
+    profile: String,
+    session: ServerSession,
+    router: JoinHandle<()>,
+    token: SecretString,
+    account: Option<AccountData>,
+}
+
+#[derive(Default)]
+struct Registry {
+    sessions: HashMap<SessionId, Entry>,
+    /// Profile -> session whose `SessionEnded` the UI has not acknowledged.
+    /// Set when teardown starts, in the same critical section that removes
+    /// the session.
+    barriers: HashMap<String, SessionId>,
+}
+
+impl Registry {
+    fn profile_busy(&self, profile: &str) -> bool {
+        self.barriers.contains_key(profile) || self.sessions.values().any(|e| e.profile == profile)
+    }
+}
+
+struct Inner {
+    deltas: Arc<SharedAccumulator>,
+    voice: Arc<VoiceOrchestrator>,
+    engine: Arc<dyn VoiceEngine>,
+    settings: Arc<SettingsStore>,
+    panes: watch::Sender<VisiblePanes>,
+    timings: ClientTimings,
+    root: CancellationToken,
+    registry: Mutex<Registry>,
+    barrier_acked: Notify,
+    next_session: AtomicU64,
+    shutting_down: AtomicBool,
+    /// Teardowns still running: counted in the registry section that
+    /// removes the session, so shutdown always sees a session or its
+    /// teardown.
+    teardowns: AtomicUsize,
+    teardown_done: Notify,
+    /// Tests: runs right after a teardown's registry section.
+    #[cfg(test)]
+    after_removal: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+}
+
+/// Counts a running teardown task; dropping it (the task ended, or was
+/// dropped with the runtime) wakes shutdown.
+struct Running(Arc<Inner>);
+
+impl Running {
+    fn new(inner: &Arc<Inner>) -> Self {
+        inner.teardowns.fetch_add(1, Ordering::SeqCst);
+        Self(Arc::clone(inner))
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.0.teardowns.fetch_sub(1, Ordering::SeqCst);
+        self.0.teardown_done.notify_waiters();
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    // Critical sections only insert, remove or read map entries.
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The client. Dropping it aborts its output router; call
+/// [`ClientHandle::shutdown`] first for an orderly exit.
+pub struct Client {
+    handle: ClientHandle,
+    output_router: JoinHandle<()>,
+}
+
+impl std::fmt::Debug for Client {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Client").finish_non_exhaustive()
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        self.output_router.abort();
+    }
+}
+
+/// Commands to the client. Cheap to clone; methods never block.
+#[derive(Clone)]
+pub struct ClientHandle {
+    inner: Arc<Inner>,
+}
+
+impl std::fmt::Debug for ClientHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ClientHandle").finish_non_exhaustive()
+    }
+}
+
+impl Client {
+    /// Starts a client on the current tokio runtime. `wake` runs after
+    /// every delta push (the bridge's pump wake); it must not block.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoRuntime`] outside a tokio runtime.
+    pub fn start(
+        engine: Arc<dyn VoiceEngine>,
+        outputs: VoiceOutputReceiver,
+        timings: ClientTimings,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Result<Self, ClientError> {
+        let rt = tokio::runtime::Handle::try_current().map_err(|_| ClientError::NoRuntime)?;
+        let settings = Arc::new(SettingsStore::new());
+        let voice = Arc::new(VoiceOrchestrator::new(
+            Arc::clone(&engine),
+            settings.subscribe_voice(),
+        ));
+        let root = CancellationToken::new();
+        let inner = Arc::new(Inner {
+            deltas: Arc::new(SharedAccumulator::new(wake)),
+            voice: Arc::clone(&voice),
+            engine,
+            settings,
+            panes: watch::Sender::new(VisiblePanes::default()),
+            timings,
+            root: root.clone(),
+            registry: Mutex::new(Registry::default()),
+            barrier_acked: Notify::new(),
+            next_session: AtomicU64::new(1),
+            shutting_down: AtomicBool::new(false),
+            teardowns: AtomicUsize::new(0),
+            teardown_done: Notify::new(),
+            #[cfg(test)]
+            after_removal: Mutex::new(None),
+        });
+        let output_router = rt.spawn(route_outputs(voice, outputs, root));
+        Ok(Self {
+            handle: ClientHandle { inner },
+            output_router,
+        })
+    }
+
+    /// A command handle.
+    pub fn handle(&self) -> ClientHandle {
+        self.handle.clone()
+    }
+}
+
+/// Engine outputs: owner-checked; step 1 routes no frames yet (voice lane).
+async fn route_outputs(
+    voice: Arc<VoiceOrchestrator>,
+    mut outputs: VoiceOutputReceiver,
+    stop: CancellationToken,
+) {
+    loop {
+        // Cancel safety: `cancelled` and `VoiceOutputReceiver::recv`
+        // (mpsc::Receiver::recv) are both cancel-safe.
+        tokio::select! {
+            () = stop.cancelled() => return,
+            out = outputs.recv() => match out {
+                Some(o) => {
+                    let _accepted = voice.accept_output(&o);
+                }
+                None => return,
+            },
+        }
+    }
+}
+
+/// Core -> orchestrator for one session, in order. Ends when the session
+/// task drops its sender.
+async fn route_signals(
+    voice: Arc<VoiceOrchestrator>,
+    session: SessionId,
+    mut rx: mpsc::Receiver<owncord_core::VoiceSignal>,
+) {
+    while let Some(sig) = rx.recv().await {
+        voice.on_signal(session, sig);
+    }
+}
+
+impl ClientHandle {
+    /// The delta accumulator the UI pump drains.
+    pub fn deltas(&self) -> Arc<SharedAccumulator> {
+        Arc::clone(&self.inner.deltas)
+    }
+
+    /// The settings store.
+    pub fn settings(&self) -> Arc<SettingsStore> {
+        Arc::clone(&self.inner.settings)
+    }
+
+    /// The voice orchestrator (diagnostics and tests).
+    pub fn voice(&self) -> Arc<VoiceOrchestrator> {
+        Arc::clone(&self.inner.voice)
+    }
+
+    /// Follows call ownership of every session.
+    pub fn call_ownership(&self) -> watch::Receiver<OwnershipMap> {
+        self.inner.voice.subscribe()
+    }
+
+    /// Call ownership of `session`.
+    pub fn ownership(&self, session: SessionId) -> CallOwnership {
+        self.inner.voice.ownership(session)
+    }
+
+    fn session_handle(&self, session: SessionId) -> Result<SessionHandle, ClientError> {
+        lock(&self.inner.registry)
+            .sessions
+            .get(&session)
+            .map(|e| e.session.handle())
+            .ok_or(ClientError::NoSession)
+    }
+
+    /// The connection state of `session`.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`].
+    pub fn connection_state(
+        &self,
+        session: SessionId,
+    ) -> Result<watch::Receiver<ConnectionState>, ClientError> {
+        Ok(self.session_handle(session)?.state())
+    }
+
+    /// The session's command handle (diagnostics, counters).
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`].
+    pub fn session(&self, session: SessionId) -> Result<SessionHandle, ClientError> {
+        self.session_handle(session)
+    }
+
+    /// Starts a session. Waits (bounded) until the UI acknowledged the
+    /// `SessionEnded` barrier of the profile's previous session.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::BarrierPending`], [`ClientError::ProfileLive`] when a
+    /// session of the profile is live, or [`ClientError::ShuttingDown`].
+    pub async fn connect(&self, params: ConnectParams) -> Result<SessionId, ClientError> {
+        let inner = &self.inner;
+        let wait = async {
+            loop {
+                let notified = inner.barrier_acked.notified();
+                if !lock(&inner.registry).barriers.contains_key(&params.profile) {
+                    return;
+                }
+                notified.await;
+            }
+        };
+        tokio::time::timeout(inner.timings.barrier, wait)
+            .await
+            .map_err(|_| ClientError::BarrierPending)?;
+        let (voice_tx, voice_rx) = mpsc::channel(VOICE_SIGNAL_QUEUE);
+        let id = {
+            // Checked and inserted in one critical section: two connects of
+            // one profile cannot both pass.
+            let mut reg = lock(&inner.registry);
+            if inner.shutting_down.load(Ordering::SeqCst) {
+                return Err(ClientError::ShuttingDown);
+            }
+            if reg.barriers.contains_key(&params.profile) {
+                return Err(ClientError::BarrierPending);
+            }
+            if reg.profile_busy(&params.profile) {
+                return Err(ClientError::ProfileLive);
+            }
+            let raw = inner.next_session.fetch_add(1, Ordering::SeqCst);
+            let id = SessionId::new(raw).ok_or(ClientError::ShuttingDown)?;
+            let session = ServerSession::spawn(SessionParams {
+                session_id: id,
+                token: params.token.clone(),
+                identity_public_key: params.identity_public_key,
+                config: params.config,
+                connector: params.connector,
+                history: params.history,
+                clock: params.clock,
+                sink: Arc::clone(&inner.deltas) as _,
+                voice: voice_tx,
+                panes: inner.panes.subscribe(),
+                first_sign_in: params.first_sign_in,
+                leave_owed: params.leave_owed,
+                rng_seed: None,
+                parent: inner.root.clone(),
+            });
+            // Registered and routed before the entry is visible, so a
+            // teardown always finds both. Lock order: registry, then the
+            // orchestrator's state (never the reverse).
+            inner.voice.register(id, session.handle());
+            let router = tokio::spawn(route_signals(Arc::clone(&inner.voice), id, voice_rx));
+            reg.sessions.insert(
+                id,
+                Entry {
+                    profile: params.profile,
+                    session,
+                    router,
+                    token: params.token,
+                    account: params.account,
+                },
+            );
+            id
+        };
+        Ok(id)
+    }
+
+    /// Publishes what the user sees (section 4.7). Latest value wins.
+    pub fn navigate(&self, panes: VisiblePanes) {
+        self.inner.panes.send_replace(panes);
+    }
+
+    /// Sends a chat message through the session's outbox.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn send_message(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        content: String,
+    ) -> Result<SendTicket, ClientError> {
+        Ok(self
+            .session_handle(session)?
+            .send_message(channel, content)?)
+    }
+
+    /// Joins voice because the user clicked (`user_initiated: true`).
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn join_voice(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+    ) -> Result<RequestId, ClientError> {
+        self.inner.voice.join(session, channel, true)
+    }
+
+    /// Leaves the call if it is held on `session`.
+    pub fn leave_voice(&self, session: SessionId) {
+        let _ = self.inner.voice.leave(session);
+    }
+
+    /// The UI pump applied the `SessionEnded` barrier of `session`.
+    pub fn ack_session_ended(&self, session: SessionId) {
+        lock(&self.inner.registry)
+            .barriers
+            .retain(|_, s| *s != session);
+        self.inner.barrier_acked.notify_waiters();
+    }
+
+    /// Ordered teardown of one session (section 3.5).
+    pub async fn teardown(&self, session: SessionId, kind: TeardownKind) -> TeardownReport {
+        self.teardown_by(session, kind, None).await
+    }
+
+    /// Teardown with every bounded step also cut at `deadline`. Step 1 runs
+    /// before the first `.await`; steps 2-5 run as a task of their own, so
+    /// dropping this future does not stop them.
+    async fn teardown_by(
+        &self,
+        session: SessionId,
+        kind: TeardownKind,
+        deadline: Option<Instant>,
+    ) -> TeardownReport {
+        let inner = &self.inner;
+        // 1. Gate (synchronous): nothing more flows to voice or the UI, and
+        // the profile's barrier is set before the session leaves the
+        // registry, so no new session of the profile starts meanwhile. The
+        // teardown is counted in the same section, so shutdown always finds
+        // the session or its teardown.
+        let (entry, running) = {
+            let mut reg = lock(&inner.registry);
+            let Some(entry) = reg.sessions.remove(&session) else {
+                return TeardownReport::default();
+            };
+            reg.barriers.insert(entry.profile.clone(), session);
+            (entry, Running::new(inner))
+        };
+        #[cfg(test)]
+        {
+            let hook = lock(&inner.after_removal).clone();
+            if let Some(hook) = hook {
+                hook();
+            }
+        }
+        inner.deltas.close_gate(session);
+        inner.voice.close_gate(session);
+        entry.session.begin_teardown();
+        let task = tokio::spawn(teardown_steps(
+            Arc::clone(inner),
+            session,
+            kind,
+            deadline,
+            entry,
+            running,
+        ));
+        task.await.unwrap_or(TeardownReport {
+            aborted: true,
+            ..TeardownReport::default()
+        })
+    }
+
+    /// Process shutdown step 2 (section 3.6) within
+    /// [`ClientTimings::shutdown`].
+    pub async fn shutdown(&self) -> TeardownReport {
+        self.shutdown_within(self.inner.timings.shutdown).await
+    }
+
+    /// Process shutdown step 2 (section 3.6) within one `budget`: every
+    /// session torn down in parallel, then the voice engine closed and
+    /// joined, then the root token. Teardowns end in time to leave
+    /// [`ClientTimings::engine_close`] (at most half the budget) for the
+    /// engine, which is closed even when a teardown hit the deadline.
+    /// Teardowns already running (a sign-out) are waited for until the same
+    /// deadline. The root token fires even if this future is dropped. The persist writer
+    /// and the runtime are the caller's (bridge) steps.
+    pub async fn shutdown_within(&self, budget: Duration) -> TeardownReport {
+        let inner = &self.inner;
+        let _root = inner.root.clone().drop_guard();
+        let start = Instant::now();
+        let deadline = start + budget;
+        let teardowns_by = deadline - inner.timings.engine_close.min(budget / 2);
+        inner.shutting_down.store(true, Ordering::SeqCst);
+        let ids: Vec<SessionId> = lock(&inner.registry).sessions.keys().copied().collect();
+        let mut set = tokio::task::JoinSet::new();
+        for id in ids {
+            let h = self.clone();
+            set.spawn(async move {
+                h.teardown_by(id, TeardownKind::SwitchServer, Some(teardowns_by))
+                    .await
+            });
+        }
+        let mut report = TeardownReport::default();
+        while let Some(r) = set.join_next().await {
+            match r {
+                Ok(t) => {
+                    report.leave_owed |= t.leave_owed;
+                    report.aborted |= t.aborted;
+                }
+                Err(_) => report.aborted = true,
+            }
+        }
+        // Teardowns started before shutdown (a sign-out in progress) get
+        // the same deadline.
+        let others = async {
+            loop {
+                let done = inner.teardown_done.notified();
+                if inner.teardowns.load(Ordering::SeqCst) == 0 {
+                    return;
+                }
+                done.await;
+            }
+        };
+        if tokio::time::timeout_at(teardowns_by.max(Instant::now()), others)
+            .await
+            .is_err()
+        {
+            report.aborted = true;
+        }
+        if tokio::time::timeout_at(deadline.max(Instant::now()), inner.engine.close())
+            .await
+            .is_err()
+        {
+            report.aborted = true;
+        }
+        inner.root.cancel();
+        report
+    }
+}
+
+/// Teardown steps 2-5 (section 3.5). Step 5 runs whatever the earlier steps
+/// found.
+async fn teardown_steps(
+    inner: Arc<Inner>,
+    session: SessionId,
+    kind: TeardownKind,
+    deadline: Option<Instant>,
+    entry: Entry,
+    _running: Running,
+) -> TeardownReport {
+    let step = |d: Duration| {
+        let end = Instant::now() + d;
+        deadline.map_or(end, |dl| end.min(dl))
+    };
+    let mut report = TeardownReport::default();
+
+    // 2. Voice (bounded): leave over the still-open socket, or owe it.
+    if let Some(rx) = inner.voice.teardown(session) {
+        match tokio::time::timeout_at(step(inner.timings.voice), rx).await {
+            Ok(Ok(LeaveOutcome::Sent)) => {}
+            Ok(Ok(LeaveOutcome::Owed) | Err(_)) | Err(_) => report.leave_owed = true,
+        }
+    }
+
+    // 3. Session (bounded): graceful close, then every task joined.
+    let until = step(inner.timings.session);
+    let exit = entry
+        .session
+        .finish(until.saturating_duration_since(Instant::now()))
+        .await;
+    report.leave_owed |= exit.leave_owed;
+    report.aborted |= exit.aborted;
+    let mut router = entry.router;
+    if tokio::time::timeout_at(step(inner.timings.session), &mut router)
+        .await
+        .is_err()
+    {
+        router.abort();
+        let _ = router.await;
+        report.aborted = true;
+    }
+
+    // 4. Cache (sign-out and forget): the account's keychain entries and
+    // directories first, then the logout call. The profile's barrier is
+    // still set, so a new session of the profile waits for this step.
+    if kind != TeardownKind::SwitchServer
+        && let Some(account) = entry.account
+    {
+        remove_account(&inner.timings, kind, &account, entry.token, &mut report).await;
+    }
+
+    // 5. Domain: the barrier delta; the next session of this profile waits
+    // for the UI to acknowledge it.
+    inner.voice.unregister(session);
+    let _ = owncord_core::DeltaSink::push(
+        inner.deltas.as_ref(),
+        DeltaGroup::new(session, Rev::default(), vec![DeltaKind::SessionEnded]),
+    );
+    report
+}
+
+/// Removes the account's keychain entries and directories, then (sign-out)
+/// asks the server to end the sign-in with the session's token.
+async fn remove_account(
+    timings: &ClientTimings,
+    kind: TeardownKind,
+    account: &AccountData,
+    token: SecretString,
+    report: &mut TeardownReport,
+) {
+    let mut kinds = vec![
+        AccountKind::Token,
+        AccountKind::Password,
+        AccountKind::OutboxKey,
+    ];
+    if kind == TeardownKind::Forget {
+        kinds.push(AccountKind::Identity);
+    }
+    for k in kinds {
+        let removed = match KeychainAccount::new(k, account.user, &account.host) {
+            Ok(name) => account.keychain.delete(&name).await.is_ok(),
+            Err(_) => false,
+        };
+        report.cleanup_failed |= !removed;
+    }
+    let dirs = account.dirs.clone();
+    let removed = tokio::task::spawn_blocking(move || {
+        dirs.iter()
+            .all(|d| owncord_persist::remove_dir_if_present(d).is_ok())
+    })
+    .await
+    .unwrap_or(false);
+    report.cleanup_failed |= !removed;
+    if kind == TeardownKind::SignOut {
+        let logout = account.api.logout(token);
+        report.logout_failed = !matches!(
+            tokio::time::timeout(timings.logout, logout).await,
+            Ok(Ok(()))
+        );
+    }
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
+)]
+mod tests {
+    use std::sync::mpsc::sync_channel;
+
+    use owncord_core::SessionConfig;
+    use owncord_testserver::{FakeServer, ManualClock, MemConnector};
+    use owncord_voice_api::{FakeVoiceEngine, output_channel};
+
+    use super::*;
+
+    /// Shutdown that starts while a UI teardown has removed its session
+    /// from the registry, but not yet run the rest of step 1, still waits
+    /// for that teardown before it closes the voice engine.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn shutdown_waits_for_a_teardown_just_past_its_registry_section() {
+        let server = FakeServer::new();
+        server.add_account("device-a", 7, "me");
+        let (tx, rx) = output_channel();
+        let engine = Arc::new(FakeVoiceEngine::new(tx));
+        let client = Client::start(engine.clone(), rx, ClientTimings::default(), || {}).unwrap();
+        let h = client.handle();
+        let sid = h
+            .connect(ConnectParams {
+                profile: "fake/device-a".into(),
+                token: SecretString::from("device-a"),
+                connector: Arc::new(MemConnector::new(server.clone())),
+                history: server.history(),
+                config: SessionConfig::default(),
+                clock: Arc::new(ManualClock::new(1_800_000_000_000)),
+                identity_public_key: None,
+                first_sign_in: false,
+                leave_owed: false,
+                account: None,
+            })
+            .await
+            .unwrap();
+
+        // The teardown stops right after its registry section until released.
+        let (reached_tx, reached_rx) = sync_channel::<()>(1);
+        let (release_tx, release_rx) = sync_channel::<()>(1);
+        let release_rx = Mutex::new(release_rx);
+        *lock(&h.inner.after_removal) = Some(Arc::new(move || {
+            let _ = reached_tx.send(());
+            let _ = lock(&release_rx).recv();
+        }));
+        let ui = h.clone();
+        let teardown =
+            tokio::spawn(async move { ui.teardown(sid, TeardownKind::SwitchServer).await });
+        tokio::task::spawn_blocking(move || reached_rx.recv().unwrap())
+            .await
+            .unwrap();
+        assert!(lock(&h.inner.registry).sessions.is_empty());
+
+        let quit = h.clone();
+        let shutdown = tokio::spawn(async move { quit.shutdown().await });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(
+            engine.close_count(),
+            0,
+            "the engine closed under a teardown"
+        );
+        assert!(!shutdown.is_finished());
+
+        release_tx.send(()).unwrap();
+        let report = shutdown.await.unwrap();
+        assert!(!report.aborted, "{report:?}");
+        assert!(!teardown.await.unwrap().aborted);
+        assert_eq!(engine.close_count(), 1);
+        assert_eq!(h.inner.teardowns.load(Ordering::SeqCst), 0);
+    }
+}

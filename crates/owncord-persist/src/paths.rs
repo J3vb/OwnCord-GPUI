@@ -91,6 +91,27 @@ impl AppPaths {
         self.data.join("identity_pins.json")
     }
 
+    /// The per-account directories, `<data>/accounts/<server-key-hash>/<userId>/`
+    /// (warm-start snapshot, sealed outbox) and
+    /// `<cache>/accounts/<server-key-hash>/<userId>/` (image and attachment
+    /// cache). `None` unless `server_key_hash` is 1 to 128 lowercase hex
+    /// digits.
+    #[must_use]
+    pub fn account_dirs(&self, server_key_hash: &str, user_id: i64) -> Option<[PathBuf; 2]> {
+        let hex = !server_key_hash.is_empty()
+            && server_key_hash.len() <= 128
+            && server_key_hash
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+        if !hex {
+            return None;
+        }
+        let tail = Path::new("accounts")
+            .join(server_key_hash)
+            .join(user_id.to_string());
+        Some([self.data.join(&tail), self.cache.join(&tail)])
+    }
+
     /// Creates the three directories, owner-only.
     ///
     /// # Errors
@@ -120,6 +141,17 @@ mod tests {
         assert_eq!(p.pins_file(), Path::new("/r/data/pins.json"));
         assert_eq!(p.settings_file(), Path::new("/r/config/settings.json"));
         assert_eq!(p.profiles_file(), Path::new("/r/config/profiles.json"));
+    }
+
+    #[test]
+    fn account_dirs_are_per_server_and_user_and_refuse_odd_keys() {
+        let p = AppPaths::from_root(Path::new("/r"));
+        let [data, cache] = p.account_dirs("ab12", 7).unwrap();
+        assert_eq!(data, Path::new("/r/data/accounts/ab12/7"));
+        assert_eq!(cache, Path::new("/r/cache/accounts/ab12/7"));
+        for bad in ["", "..", "AB12", "a/b", "ab 12"] {
+            assert!(p.account_dirs(bad, 7).is_none(), "{bad:?}");
+        }
     }
 
     #[test]

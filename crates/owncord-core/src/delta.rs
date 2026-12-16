@@ -1,0 +1,208 @@
+//! The delta contract (section 4.4): what the reducer tells the view models.
+//!
+//! Every delta carries its `session_id`, the per-session state revision
+//! `rev`, and rows as `Arc`s. Deltas produced by one source event form a
+//! [`DeltaGroup`]; groups are applied in source order and never split.
+
+use std::sync::Arc;
+
+use owncord_proto::{ChannelId, ClientMessageId, SessionId, UserId};
+
+use crate::rows::{ChannelRow, MemberRow, MessageKey, MessageRow};
+
+/// A per-session state revision. Strictly increasing within a session: one
+/// step per source event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+pub struct Rev(pub u64);
+
+impl Rev {
+    /// The next revision (saturating).
+    #[must_use]
+    pub const fn next(self) -> Self {
+        Self(self.0.saturating_add(1))
+    }
+}
+
+/// One open conversation's message window (main channel, thread, DM
+/// popup). Step 1 keys windows by channel: one window per conversation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct WindowKey(pub ChannelId);
+
+/// What changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum DeltaKind {
+    /// New rows at the end of a window, in order.
+    MessagesAppended {
+        /// The window.
+        window: WindowKey,
+        /// The rows.
+        rows: Vec<Arc<MessageRow>>,
+    },
+    /// A row changed in place (edit, echo state change).
+    MessageReplaced {
+        /// The window.
+        window: WindowKey,
+        /// The new row; its key names the row it replaces.
+        row: Arc<MessageRow>,
+    },
+    /// A row left the window (deleted, or evicted past the resident cap).
+    MessageRemoved {
+        /// The window.
+        window: WindowKey,
+        /// The row.
+        key: MessageKey,
+    },
+    /// A local echo became the server row, in place.
+    EchoReconciled {
+        /// The window.
+        window: WindowKey,
+        /// The echo's id.
+        local: ClientMessageId,
+        /// The server row that replaces it.
+        row: Arc<MessageRow>,
+    },
+    /// The whole window, outbox echoes included (section 4.6): replaces
+    /// every row the view holds for it.
+    WindowSnapshot {
+        /// The window.
+        window: WindowKey,
+        /// The revision the snapshot was built at.
+        rev: Rev,
+        /// Every row, oldest first.
+        rows: Arc<[Arc<MessageRow>]>,
+        /// The window has no live subscription (section 4.8).
+        stale: bool,
+    },
+    /// The window's subscription changed (section 4.8).
+    WindowFreshness {
+        /// The window.
+        window: WindowKey,
+        /// Stale when `true`.
+        stale: bool,
+    },
+    /// The channel tree changed; carries the whole sorted tree. Unchanged
+    /// rows keep their `Arc` across `ready` diffs.
+    ChannelTreeChanged {
+        /// Every visible channel, in sidebar order.
+        channels: Arc<[Arc<ChannelRow>]>,
+    },
+    /// A channel was deleted or hidden.
+    ChannelRemoved {
+        /// The channel.
+        channel: ChannelId,
+    },
+    /// A member joined or changed.
+    MemberChanged {
+        /// The member.
+        row: Arc<MemberRow>,
+    },
+    /// A member left or was removed.
+    MemberRemoved {
+        /// The user.
+        user: UserId,
+    },
+    /// A user's presence status.
+    PresenceChanged {
+        /// The user.
+        user: UserId,
+        /// Status text (`online`, `idle`, ...).
+        status: Arc<str>,
+    },
+    /// The set of users typing in a channel.
+    TypingChanged {
+        /// The channel.
+        channel: ChannelId,
+        /// Who is typing.
+        users: Arc<[UserId]>,
+    },
+    /// Barrier: the session ended (section 3.5 step 5). Nothing for this
+    /// session follows it.
+    SessionEnded,
+}
+
+impl DeltaKind {
+    /// The message window this delta touches, if any.
+    pub fn window(&self) -> Option<WindowKey> {
+        match self {
+            Self::MessagesAppended { window, .. }
+            | Self::MessageReplaced { window, .. }
+            | Self::MessageRemoved { window, .. }
+            | Self::EchoReconciled { window, .. }
+            | Self::WindowSnapshot { window, .. }
+            | Self::WindowFreshness { window, .. } => Some(*window),
+            _ => None,
+        }
+    }
+
+    /// The channel this delta is about, if any (windows count as their
+    /// channel).
+    pub fn channel(&self) -> Option<ChannelId> {
+        match self {
+            Self::ChannelRemoved { channel } | Self::TypingChanged { channel, .. } => {
+                Some(*channel)
+            }
+            other => other.window().map(|w| w.0),
+        }
+    }
+
+    /// The member this delta is about, if any.
+    pub fn user(&self) -> Option<UserId> {
+        match self {
+            Self::MemberChanged { row } => Some(row.id),
+            Self::MemberRemoved { user } | Self::PresenceChanged { user, .. } => Some(*user),
+            _ => None,
+        }
+    }
+}
+
+/// One delta.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Delta {
+    /// The session it belongs to; the UI drops deltas of sessions that are
+    /// not live (section 3.4).
+    pub session_id: SessionId,
+    /// The state revision after the source event.
+    pub rev: Rev,
+    /// The change.
+    pub kind: DeltaKind,
+}
+
+/// The deltas of one source event: applied together, never split.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeltaGroup {
+    /// The session.
+    pub session_id: SessionId,
+    /// The revision of the source event.
+    pub rev: Rev,
+    /// The deltas, in order.
+    pub deltas: Vec<Delta>,
+}
+
+impl DeltaGroup {
+    /// A group of `kinds` for `session_id` at `rev`.
+    pub fn new(session_id: SessionId, rev: Rev, kinds: Vec<DeltaKind>) -> Self {
+        Self {
+            session_id,
+            rev,
+            deltas: kinds
+                .into_iter()
+                .map(|kind| Delta {
+                    session_id,
+                    rev,
+                    kind,
+                })
+                .collect(),
+        }
+    }
+
+    /// The number of deltas (the pump's work budget counts these).
+    pub fn len(&self) -> usize {
+        self.deltas.len()
+    }
+
+    /// Whether the group holds no delta.
+    pub fn is_empty(&self) -> bool {
+        self.deltas.is_empty()
+    }
+}

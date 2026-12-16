@@ -212,6 +212,67 @@ impl ClientPayload for ChannelFocus {
     const TYPE: ClientMsgType = ClientMsgType::ChannelFocus;
 }
 
+/// `chat_edited` (server to client, sequenced). Content-bearing: `Debug`
+/// prints ids and sizes only. `attachments` is present only when an author
+/// removed a file (the full remaining list).
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+pub struct ChatEdited {
+    /// The edited message.
+    pub message_id: MessageId,
+    /// Its channel.
+    pub channel_id: ChannelId,
+    /// The stored text.
+    pub content: String,
+    /// When edited; `null` for a file removal or a call log row.
+    #[serde(default)]
+    pub edited_at: Option<Timestamp>,
+    /// The full remaining attachment list, when it changed.
+    #[serde(default)]
+    pub attachments: Option<Vec<Attachment>>,
+    /// Mentioned users (replaces the stored set).
+    #[serde(default)]
+    pub mentions: Vec<UserId>,
+}
+
+impl ServerPayload for ChatEdited {
+    const TYPE: ServerMsgType = ServerMsgType::ChatEdited;
+}
+
+impl fmt::Debug for ChatEdited {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ChatEdited")
+            .field("message_id", &self.message_id)
+            .field("channel_id", &self.channel_id)
+            .field("content_len", &self.content.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// `chat_deleted` (server to client, sequenced).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct ChatDeleted {
+    /// The deleted message.
+    pub message_id: MessageId,
+    /// Its channel.
+    pub channel_id: ChannelId,
+}
+
+impl ServerPayload for ChatDeleted {
+    const TYPE: ServerMsgType = ServerMsgType::ChatDeleted;
+}
+
+/// `thread_focus` (client to server): the second focus slot. `None` closes
+/// it. The server does not carry it across a reconnect (section 4.5 step 7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ThreadFocus {
+    /// The open thread, or `null` to close the slot.
+    pub thread_id: Option<ChannelId>,
+}
+
+impl ClientPayload for ThreadFocus {
+    const TYPE: ClientMsgType = ClientMsgType::ThreadFocus;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

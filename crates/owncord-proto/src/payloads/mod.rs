@@ -7,14 +7,17 @@
 //! [`secrecy::SecretString`] and content-bearing types have a hand-written
 //! `Debug` that prints ids and sizes only (LOG-3, KEY-5).
 
+mod channels;
 mod chat;
 mod connection;
 mod ready;
 mod rest;
+mod voice;
 
+pub use channels::{ChannelCreate, ChannelDelete, ChannelUpdate};
 pub use chat::{
-    Attachment, ChannelFocus, ChatMessage, ChatSend, ChatSendOk, MAX_MESSAGE_CHARS, MessageAuthor,
-    Timestamp,
+    Attachment, ChannelFocus, ChatDeleted, ChatEdited, ChatMessage, ChatSend, ChatSendOk,
+    MAX_MESSAGE_CHARS, MessageAuthor, ThreadFocus, Timestamp,
 };
 pub use connection::{
     Auth, AuthError, AuthOk, ErrorFrame, GameActivityPolicy, MAX_IDENTITY_KEY_LEN,
@@ -22,7 +25,13 @@ pub use connection::{
     ServerSettings, UploadPolicy, VideoBitrateCap, VoiceTextChat,
 };
 pub use ready::{Capabilities, ChannelKind, Ready, ReadyCategory, ReadyChannel, VoiceStateRow};
-pub use rest::{LoginOutcome, LoginReply, LoginRequest, RestError, RestUser, VerifyTotpRequest};
+pub use rest::{
+    LoginOutcome, LoginReply, LoginRequest, MessagePage, RestError, RestUser, VerifyTotpRequest,
+};
+pub use voice::{
+    VoiceDisconnected, VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceMoved, VoiceStateFrame,
+    VoiceTokenFrame,
+};
 
 use crate::{ClientMsgType, ServerMsgType};
 use secrecy::{ExposeSecret, SecretString};

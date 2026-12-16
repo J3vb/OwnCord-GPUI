@@ -1,0 +1,588 @@
+//! Accumulator tests: the merge table rules, the never-split rule, the
+//! session barrier, and the property test of section 4.4 (random event
+//! sequences through the real reducer, merged and unmerged, give equal
+//! view state).
+
+use super::*;
+use crate::delta::Rev;
+use crate::rows::{MemberRow, RowState};
+use crate::state::{DomainState, Me};
+use owncord_proto::payloads::{
+    ChatDeleted, ChatEdited, ChatMessage, ChatSendOk, MessagePage, ReadyChannel, Timestamp,
+};
+use owncord_proto::{ClientMessageId, MessageId, RequestId, UserId, WsErrorCode};
+use proptest::prelude::*;
+
+fn sid(n: u64) -> SessionId {
+    SessionId::new(n).unwrap()
+}
+
+fn ch(n: i64) -> ChannelId {
+    ChannelId::new(n).unwrap()
+}
+
+fn row(id: i64, text: &str) -> Arc<MessageRow> {
+    Arc::new(MessageRow {
+        key: MessageKey::Server(MessageId::new(id).unwrap()),
+        channel: ch(1),
+        author: UserId::new(1).unwrap(),
+        author_name: Arc::from("a"),
+        content: Arc::from(text),
+        timestamp: Arc::from("t"),
+        edited_at: None,
+        attachments: 0,
+        client_message_id: None,
+        state: RowState::Delivered,
+    })
+}
+
+fn group(s: u64, rev: u64, kinds: Vec<DeltaKind>) -> DeltaGroup {
+    DeltaGroup::new(sid(s), Rev(rev), kinds)
+}
+
+const W: WindowKey = WindowKey(match ChannelId::new(1) {
+    Some(c) => c,
+    None => panic!(),
+});
+
+#[test]
+fn appended_then_replaced_becomes_appended_with_the_new_row() {
+    let mut a = DeltaAccumulator::new();
+    a.push(group(
+        1,
+        1,
+        vec![DeltaKind::MessagesAppended {
+            window: W,
+            rows: vec![row(1, "a")],
+        }],
+    ));
+    a.push(group(
+        1,
+        2,
+        vec![DeltaKind::MessageReplaced {
+            window: W,
+            row: row(1, "b"),
+        }],
+    ));
+    let all = a.take_all();
+    assert_eq!(all.len(), 1);
+    let DeltaKind::MessagesAppended { rows, .. } = &all[0].deltas[0].kind else {
+        panic!()
+    };
+    assert_eq!(&*rows[0].content, "b");
+}
+
+#[test]
+fn appended_then_removed_drops_both_and_replaced_then_removed_keeps_removed() {
+    let mut a = DeltaAccumulator::new();
+    a.push(group(
+        1,
+        1,
+        vec![DeltaKind::MessagesAppended {
+            window: W,
+            rows: vec![row(1, "a")],
+        }],
+    ));
+    a.push(group(
+        1,
+        2,
+        vec![DeltaKind::MessageRemoved {
+            window: W,
+            key: row(1, "").key,
+        }],
+    ));
+    assert!(a.take_all().is_empty());
+
+    a.push(group(
+        1,
+        3,
+        vec![DeltaKind::MessageReplaced {
+            window: W,
+            row: row(2, "x"),
+        }],
+    ));
+    a.push(group(
+        1,
+        4,
+        vec![DeltaKind::MessageReplaced {
+            window: W,
+            row: row(2, "y"),
+        }],
+    ));
+    let all = a.take_all();
+    assert_eq!(all.len(), 1, "replaced then replaced keeps the last");
+    a.push(group(
+        1,
+        5,
+        vec![DeltaKind::MessageReplaced {
+            window: W,
+            row: row(2, "z"),
+        }],
+    ));
+    a.push(group(
+        1,
+        6,
+        vec![DeltaKind::MessageRemoved {
+            window: W,
+            key: row(2, "").key,
+        }],
+    ));
+    let all = a.take_all();
+    assert_eq!(all.len(), 1);
+    assert!(matches!(
+        all[0].deltas[0].kind,
+        DeltaKind::MessageRemoved { .. }
+    ));
+}
+
+#[test]
+fn snapshot_supersedes_window_deltas_and_session_end_supersedes_everything() {
+    let mut a = DeltaAccumulator::new();
+    a.push(group(
+        1,
+        1,
+        vec![
+            DeltaKind::MessagesAppended {
+                window: W,
+                rows: vec![row(1, "a")],
+            },
+            DeltaKind::TypingChanged {
+                channel: ch(9),
+                users: Arc::from(vec![]),
+            },
+        ],
+    ));
+    a.push(group(
+        1,
+        2,
+        vec![DeltaKind::WindowSnapshot {
+            window: W,
+            rev: Rev(2),
+            rows: Arc::from(vec![row(1, "a")]),
+            stale: false,
+        }],
+    ));
+    let all = a.take_all();
+    assert_eq!(all.len(), 2, "the typing delta keeps its group");
+    assert_eq!(all[0].deltas.len(), 1);
+
+    a.push(group(
+        1,
+        3,
+        vec![DeltaKind::MessagesAppended {
+            window: W,
+            rows: vec![row(2, "a")],
+        }],
+    ));
+    a.push(group(
+        2,
+        1,
+        vec![DeltaKind::MessagesAppended {
+            window: W,
+            rows: vec![row(3, "a")],
+        }],
+    ));
+    a.push(group(1, 4, vec![DeltaKind::SessionEnded]));
+    let all = a.take_all();
+    assert_eq!(all.len(), 2);
+    assert_eq!(all[0].session_id, sid(2));
+    // Nothing of an ended session is accepted afterwards.
+    assert!(
+        a.push(group(
+            1,
+            5,
+            vec![DeltaKind::ChannelRemoved { channel: ch(1) }]
+        ))
+        .dropped
+    );
+    assert!(a.is_empty());
+}
+
+#[test]
+fn groups_are_never_split_and_overflow_is_reported() {
+    let mut a = DeltaAccumulator::new();
+    let rows: Vec<_> = (1..=i64::try_from(WINDOW_OVERFLOW_ROWS).unwrap() + 1)
+        .map(|i| row(i, "x"))
+        .collect();
+    let out = a.push(group(
+        1,
+        1,
+        vec![
+            DeltaKind::MessagesAppended { window: W, rows },
+            DeltaKind::ChannelTreeChanged {
+                channels: Arc::from(vec![]),
+            },
+        ],
+    ));
+    assert_eq!(out.overflowed, vec![W]);
+    let all = a.take_all();
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].deltas.len(), 2);
+}
+
+#[test]
+fn member_removed_supersedes_member_and_presence() {
+    let mut a = DeltaAccumulator::new();
+    let u = UserId::new(4).unwrap();
+    a.push(group(
+        1,
+        1,
+        vec![DeltaKind::MemberChanged {
+            row: Arc::new(MemberRow {
+                id: u,
+                name: Arc::from("n"),
+            }),
+        }],
+    ));
+    a.push(group(
+        1,
+        2,
+        vec![DeltaKind::PresenceChanged {
+            user: u,
+            status: Arc::from("online"),
+        }],
+    ));
+    a.push(group(1, 3, vec![DeltaKind::MemberRemoved { user: u }]));
+    let all = a.take_all();
+    assert_eq!(all.len(), 1);
+    assert!(matches!(
+        all[0].deltas[0].kind,
+        DeltaKind::MemberRemoved { .. }
+    ));
+}
+
+// ---- property test -------------------------------------------------------
+
+#[derive(Debug, Clone)]
+enum Ev {
+    Message {
+        id: i64,
+        channel: i64,
+        author: i64,
+        text: u8,
+    },
+    Edit {
+        id: i64,
+        channel: i64,
+        text: u8,
+    },
+    Delete {
+        id: i64,
+        channel: i64,
+    },
+    Send {
+        channel: i64,
+    },
+    SendOk {
+        entry: usize,
+        id: i64,
+    },
+    Echo {
+        entry: usize,
+        id: i64,
+    },
+    Refuse {
+        entry: usize,
+    },
+    ChannelDelete {
+        channel: i64,
+    },
+    ChannelUpsert {
+        channel: i64,
+        pos: i64,
+    },
+    Snapshot {
+        channel: i64,
+        ids: Vec<i64>,
+    },
+    Presence {
+        user: i64,
+        status: u8,
+    },
+    Typing {
+        channel: i64,
+        users: Vec<i64>,
+    },
+    Member {
+        user: i64,
+        name: u8,
+    },
+    MemberGone {
+        user: i64,
+    },
+    Drain,
+}
+
+fn ev() -> impl Strategy<Value = Ev> {
+    prop_oneof![
+        4 => (1_i64..40, 1_i64..4, 1_i64..4, any::<u8>()).prop_map(|(id, channel, author, text)| Ev::Message { id, channel, author, text }),
+        2 => (1_i64..40, 1_i64..4, any::<u8>()).prop_map(|(id, channel, text)| Ev::Edit { id, channel, text }),
+        2 => (1_i64..40, 1_i64..4).prop_map(|(id, channel)| Ev::Delete { id, channel }),
+        2 => (1_i64..4).prop_map(|channel| Ev::Send { channel }),
+        2 => (0_usize..8, 40_i64..60).prop_map(|(entry, id)| Ev::SendOk { entry, id }),
+        1 => (0_usize..8, 40_i64..60).prop_map(|(entry, id)| Ev::Echo { entry, id }),
+        1 => (0_usize..8).prop_map(|entry| Ev::Refuse { entry }),
+        1 => (1_i64..4).prop_map(|channel| Ev::ChannelDelete { channel }),
+        1 => (1_i64..6, 0_i64..3).prop_map(|(channel, pos)| Ev::ChannelUpsert { channel, pos }),
+        1 => (1_i64..4, proptest::collection::vec(1_i64..40, 0..6)).prop_map(|(channel, ids)| Ev::Snapshot { channel, ids }),
+        2 => (1_i64..5, 0_u8..3).prop_map(|(user, status)| Ev::Presence { user, status }),
+        2 => (1_i64..4, proptest::collection::vec(1_i64..5, 0..3)).prop_map(|(channel, users)| Ev::Typing { channel, users }),
+        1 => (1_i64..5, any::<u8>()).prop_map(|(user, name)| Ev::Member { user, name }),
+        1 => (1_i64..5).prop_map(|user| Ev::MemberGone { user }),
+        2 => Just(Ev::Drain),
+    ]
+}
+
+fn wire_msg(
+    id: i64,
+    channel: i64,
+    author: i64,
+    text: &str,
+    cmid: Option<ClientMessageId>,
+) -> ChatMessage {
+    let mut m: ChatMessage = serde_json::from_value(serde_json::json!({
+        "id": id, "channel_id": channel,
+        "user": {"id": author, "username": format!("u{author}")},
+        "content": text, "timestamp": "2026-12-16T00:00:00Z"
+    }))
+    .unwrap();
+    m.client_message_id = cmid;
+    m
+}
+
+fn wire_channel(id: i64, pos: i64) -> ReadyChannel {
+    serde_json::from_value(serde_json::json!({
+        "id": id, "name": format!("c{id}"), "type": "text", "position": pos
+    }))
+    .unwrap()
+}
+
+struct Harness {
+    state: DomainState,
+    rev: Rev,
+    acc: DeltaAccumulator,
+    merged: DeltaView,
+    unmerged: DeltaView,
+    sent: Vec<(ClientMessageId, RequestId)>,
+}
+
+impl Harness {
+    fn new() -> Self {
+        let mut state = DomainState::new();
+        state.set_me(Me {
+            id: UserId::new(1).unwrap(),
+            name: Arc::from("me"),
+        });
+        for c in 1..4 {
+            state.open_window(WindowKey(ch(c)), false);
+        }
+        Self {
+            state,
+            rev: Rev::default(),
+            acc: DeltaAccumulator::new(),
+            merged: DeltaView::default(),
+            unmerged: DeltaView::default(),
+            sent: Vec::new(),
+        }
+    }
+
+    fn emit(&mut self, kinds: Vec<DeltaKind>) {
+        if kinds.is_empty() {
+            return;
+        }
+        let g = DeltaGroup::new(sid(1), self.rev, kinds);
+        self.unmerged.apply_group(&g);
+        let out = self.acc.push(g);
+        for w in out.overflowed {
+            self.rev = self.rev.next();
+            let snap = DeltaGroup::new(sid(1), self.rev, vec![self.state.snapshot(w, self.rev)]);
+            self.unmerged.apply_group(&snap);
+            self.acc.push(snap);
+        }
+    }
+
+    fn run(&mut self, e: &Ev) {
+        self.rev = self.rev.next();
+        let r = self.rev;
+        let text = |t: &u8| format!("t{}", t % 4);
+        let kinds = match e {
+            Ev::Message {
+                id,
+                channel,
+                author,
+                text: t,
+            } => {
+                let m = wire_msg(*id, *channel, *author, &text(t), None);
+                self.state.apply_chat_message(&m, r)
+            }
+            Ev::Edit {
+                id,
+                channel,
+                text: t,
+            } => {
+                let e: ChatEdited = serde_json::from_value(serde_json::json!({
+                    "message_id": id, "channel_id": channel, "content": text(t), "edited_at": "e"
+                }))
+                .unwrap();
+                self.state.apply_chat_edited(&e)
+            }
+            Ev::Delete { id, channel } => self.state.apply_chat_deleted(&ChatDeleted {
+                message_id: MessageId::new(*id).unwrap(),
+                channel_id: ch(*channel),
+            }),
+            Ev::Send { channel } => {
+                let n = u8::try_from(self.sent.len() % 250).unwrap();
+                match self.state.outbox_mut().enqueue(
+                    ch(*channel),
+                    "hello",
+                    1_800_000_000_000,
+                    [n; 16],
+                ) {
+                    Ok(id) => {
+                        let req = RequestId::from_random_bytes([n.wrapping_add(1); 16]);
+                        self.state
+                            .outbox_mut()
+                            .frame_for(id, req, tokio::time::Instant::now());
+                        self.sent.push((id, req));
+                        self.state.echo_appended(id, ch(*channel))
+                    }
+                    Err(_) => Vec::new(),
+                }
+            }
+            Ev::SendOk { entry, id } => match self.sent.get(*entry).copied() {
+                Some((cmid, req)) => {
+                    let ok = ChatSendOk {
+                        message_id: MessageId::new(*id).unwrap(),
+                        timestamp: Timestamp("t".into()),
+                        client_message_id: Some(cmid),
+                        deduplicated: false,
+                        skipped_attachment_ids: Vec::new(),
+                    };
+                    self.state.apply_chat_send_ok(&ok, Some(req), r)
+                }
+                None => Vec::new(),
+            },
+            Ev::Echo { entry, id } => match self.sent.get(*entry).copied() {
+                Some((cmid, _)) => {
+                    let channel = self.state.outbox_channel(cmid).map_or(1, ChannelId::get);
+                    let m = wire_msg(*id, channel, 1, "hello", Some(cmid));
+                    self.state.apply_chat_message(&m, r)
+                }
+                None => Vec::new(),
+            },
+            Ev::Refuse { entry } => match self.sent.get(*entry).copied() {
+                Some((_, req)) => match self.state.refuse_send(req, Some(WsErrorCode::SlowMode)) {
+                    Some((id, c)) => self.state.echo_changed(id, c),
+                    None => Vec::new(),
+                },
+                None => Vec::new(),
+            },
+            Ev::ChannelDelete { channel } => self.state.apply_channel_delete(ch(*channel)),
+            Ev::ChannelUpsert { channel, pos } => self
+                .state
+                .apply_channel_upsert(&wire_channel(*channel, *pos)),
+            Ev::Snapshot { channel, ids } => {
+                let w = WindowKey(ch(*channel));
+                match self.state.begin_fetch(w) {
+                    Some(t) => {
+                        let page = MessagePage {
+                            messages: ids
+                                .iter()
+                                .map(|i| wire_msg(*i, *channel, 2, "h", None))
+                                .collect(),
+                            has_more: false,
+                        };
+                        self.state.finish_fetch(t, &[page], true, true, r)
+                    }
+                    None => Vec::new(),
+                }
+            }
+            Ev::Presence { user, status } => vec![DeltaKind::PresenceChanged {
+                user: UserId::new(*user).unwrap(),
+                status: Arc::from(format!("s{status}")),
+            }],
+            Ev::Typing { channel, users } => vec![DeltaKind::TypingChanged {
+                channel: ch(*channel),
+                users: users
+                    .iter()
+                    .map(|u| UserId::new(*u).unwrap())
+                    .collect::<Vec<_>>()
+                    .into(),
+            }],
+            Ev::Member { user, name } => vec![DeltaKind::MemberChanged {
+                row: Arc::new(MemberRow {
+                    id: UserId::new(*user).unwrap(),
+                    name: Arc::from(format!("n{name}")),
+                }),
+            }],
+            Ev::MemberGone { user } => vec![DeltaKind::MemberRemoved {
+                user: UserId::new(*user).unwrap(),
+            }],
+            Ev::Drain => {
+                let groups = self.acc.take_all();
+                self.merged.apply_all(groups.iter());
+                Vec::new()
+            }
+        };
+        self.emit(kinds);
+    }
+
+    fn finish(&mut self) {
+        let groups = self.acc.take_all();
+        self.merged.apply_all(groups.iter());
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(256))]
+
+    #[test]
+    fn merged_and_unmerged_application_agree(events in proptest::collection::vec(ev(), 1..120), end in any::<bool>()) {
+        let mut h = Harness::new();
+        for e in &events {
+            h.run(e);
+        }
+        if end {
+            h.rev = h.rev.next();
+            let g = DeltaGroup::new(sid(1), h.rev, vec![DeltaKind::SessionEnded]);
+            h.unmerged.apply_group(&g);
+            h.acc.push(g);
+        }
+        h.finish();
+        prop_assert_eq!(&h.merged, &h.unmerged);
+    }
+
+    /// The harness does exercise merging (guards against a vacuous pass).
+    #[test]
+    fn merging_happens(seed in 0_u64..1) {
+        let _ = seed;
+        let mut h = Harness::new();
+        for id in 1..30 {
+            h.run(&Ev::Message { id, channel: 1, author: 2, text: 0 });
+            h.run(&Ev::Edit { id, channel: 1, text: 1 });
+            h.run(&Ev::Presence { user: 1, status: u8::try_from(id % 3).unwrap() });
+        }
+        h.finish();
+        prop_assert!(h.acc.merged_count() > 50, "{}", h.acc.merged_count());
+        prop_assert_eq!(&h.merged, &h.unmerged);
+    }
+}
+
+#[test]
+fn a_closed_gate_admits_only_the_barrier() {
+    let s = SessionId::new(9).unwrap();
+    let mut acc = DeltaAccumulator::new();
+    acc.close_gate(s);
+    let out = acc.push(DeltaGroup::new(
+        s,
+        Rev(1),
+        vec![DeltaKind::ChannelRemoved {
+            channel: ChannelId::new(1).unwrap(),
+        }],
+    ));
+    assert!(out.dropped);
+    assert!(acc.is_empty());
+    let out = acc.push(DeltaGroup::new(s, Rev(2), vec![DeltaKind::SessionEnded]));
+    assert!(!out.dropped);
+    assert_eq!(acc.group_count(), 1);
+}

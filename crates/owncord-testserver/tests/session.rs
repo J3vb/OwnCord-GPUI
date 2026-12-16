@@ -1,0 +1,1193 @@
+//! Session suite (section 12): `ServerSession` against the scripted fake
+//! server. Liveness, backoff, wake and restart timing run in memory under
+//! paused tokio time (G-120); one test runs the real TLS transport.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "G-071: integration-test helpers are not #[test] fns"
+)]
+#![allow(
+    clippy::disallowed_methods,
+    reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
+)]
+
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use owncord_core::{
+    ConnectionState, Connector, DeltaView, HistorySource, ServerSession, SessionCommand,
+    SessionConfig, SessionHandle, SessionParams, SharedAccumulator, TerminalReason,
+    TransportConnector, VisiblePanes, VoiceSignal, WindowKey,
+};
+use owncord_proto::{ChannelId, SessionId};
+use owncord_testserver::{FakeServer, ManualClock, MemConnector, TlsFake};
+use secrecy::SecretString;
+use serde_json::{Value, json};
+use tokio::sync::{mpsc, watch};
+use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
+
+const TOKEN: &str = "device-a";
+const ME: i64 = 7;
+
+fn ch(id: i64) -> ChannelId {
+    ChannelId::new(id).unwrap()
+}
+
+struct Harness {
+    server: FakeServer,
+    conn: Option<MemConnector>,
+    session: Option<ServerSession>,
+    handle: SessionHandle,
+    acc: Arc<SharedAccumulator>,
+    view: DeltaView,
+    voice: mpsc::Receiver<VoiceSignal>,
+    panes: watch::Sender<VisiblePanes>,
+    clock: ManualClock,
+}
+
+fn server() -> FakeServer {
+    let s = FakeServer::new();
+    s.add_account(TOKEN, ME, "me");
+    s
+}
+
+impl Harness {
+    fn mem(server: FakeServer) -> Self {
+        let conn = MemConnector::new(server.clone());
+        let mut h = Self::with(server.clone(), Arc::new(conn.clone()), server.history());
+        h.conn = Some(conn);
+        h
+    }
+
+    fn with(
+        server: FakeServer,
+        connector: Arc<dyn Connector>,
+        history: Arc<dyn HistorySource>,
+    ) -> Self {
+        Self::with_opts(server, connector, history, |_| {}, 256)
+    }
+
+    /// In memory, with the initial panes changed by `panes` and a voice
+    /// queue of `voice_cap`.
+    fn mem_opts(
+        server: FakeServer,
+        panes: impl FnOnce(&mut VisiblePanes),
+        voice_cap: usize,
+    ) -> Self {
+        let conn = MemConnector::new(server.clone());
+        let history = server.history();
+        let mut h = Self::with_opts(server, Arc::new(conn.clone()), history, panes, voice_cap);
+        h.conn = Some(conn);
+        h
+    }
+
+    fn with_opts(
+        server: FakeServer,
+        connector: Arc<dyn Connector>,
+        history: Arc<dyn HistorySource>,
+        edit_panes: impl FnOnce(&mut VisiblePanes),
+        voice_cap: usize,
+    ) -> Self {
+        let sid = SessionId::new(1).unwrap();
+        let acc = Arc::new(SharedAccumulator::new(|| {}));
+        let (voice_tx, voice) = mpsc::channel(voice_cap);
+        let mut initial = VisiblePanes {
+            session_id: Some(sid),
+            main_channel: Some(ch(1)),
+            window_focused: true,
+            main_at_bottom: true,
+            ..VisiblePanes::default()
+        };
+        edit_panes(&mut initial);
+        let (panes, panes_rx) = watch::channel(initial);
+        let clock = ManualClock::new(1_800_000_000_000);
+        let session = ServerSession::spawn(SessionParams {
+            session_id: sid,
+            token: SecretString::from(TOKEN),
+            identity_public_key: None,
+            config: SessionConfig::default(),
+            connector,
+            history,
+            clock: Arc::new(clock.clone()),
+            sink: acc.clone(),
+            voice: voice_tx,
+            panes: panes_rx,
+            first_sign_in: false,
+            leave_owed: false,
+            rng_seed: Some(42),
+            parent: CancellationToken::new(),
+        });
+        Self {
+            server,
+            conn: None,
+            handle: session.handle(),
+            session: Some(session),
+            acc,
+            view: DeltaView::default(),
+            voice,
+            panes,
+            clock,
+        }
+    }
+
+    fn conn(&self) -> &MemConnector {
+        self.conn.as_ref().unwrap()
+    }
+
+    /// Applies everything pending to the view.
+    fn pump(&mut self) {
+        let groups = self.acc.take_all();
+        self.view.apply_all(groups.iter());
+    }
+
+    fn ids(&mut self, channel: i64) -> Vec<i64> {
+        self.pump();
+        self.view.server_ids(WindowKey(ch(channel)))
+    }
+
+    fn state(&self) -> ConnectionState {
+        self.handle.state().borrow().clone()
+    }
+
+    async fn until(&mut self, what: &str, limit: Duration, mut f: impl FnMut(&mut Self) -> bool) {
+        let end = Instant::now() + limit;
+        loop {
+            if f(self) {
+                return;
+            }
+            assert!(
+                Instant::now() < end,
+                "timed out waiting for {what}; state {:?}",
+                self.state()
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
+    async fn connected(&mut self) {
+        self.until("connected", Duration::from_secs(120), |h| {
+            matches!(h.state(), ConnectionState::Connected { .. })
+        })
+        .await;
+    }
+
+    async fn window(&mut self, channel: i64, expect: &[i64]) {
+        let want = expect.to_vec();
+        self.until("window rows", Duration::from_secs(120), |h| {
+            h.ids(channel) == want
+        })
+        .await;
+    }
+
+    fn auths(&self) -> Vec<Value> {
+        self.server.client_frames("auth")
+    }
+
+    async fn finish(mut self) {
+        let s = self.session.take().unwrap();
+        let _ = s.finish(Duration::from_secs(2)).await;
+    }
+}
+
+fn assert_strictly_increasing(ids: &[i64]) {
+    assert!(
+        ids.windows(2).all(|w| w[0] < w[1]),
+        "rows out of order or duplicated: {ids:?}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+
+#[tokio::test(start_paused = true)]
+async fn fresh_connect_applies_ready_and_opens_the_window() {
+    let server = server();
+    let a = server.post(1, 2, "one");
+    let b = server.post(1, 2, "two");
+    let mut h = Harness::mem(server);
+    h.connected().await;
+    h.window(1, &[a, b]).await;
+    h.pump();
+    assert_eq!(h.view.channels.len(), 3);
+    let auth = &h.auths()[0]["payload"];
+    assert_eq!(auth["last_seq"], 0);
+    assert_eq!(auth["epoch"], u64::from(owncord_proto::PROTOCOL_EPOCH));
+    assert_eq!(auth["active_channel_id"], 1);
+    // Live messages arrive in order.
+    let c = h.server.post(1, 2, "three");
+    h.window(1, &[a, b, c]).await;
+    h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn resume_replays_missed_events_from_the_buffer() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    let a = h.server.post(1, 2, "a");
+    h.window(1, &[a]).await;
+    let seq_before = h.server.seq();
+    h.conn().fail_next_dials(1);
+    h.server.cut_all();
+    let b = h.server.post(1, 2, "b");
+    let c = h.server.post(1, 2, "c");
+    h.until("second auth", Duration::from_secs(60), |h| {
+        h.auths().len() >= 2
+    })
+    .await;
+    h.window(1, &[a, b, c]).await;
+    assert_eq!(h.auths()[1]["payload"]["last_seq"], seq_before);
+    assert_eq!(h.handle.counters().duplicates.load(Ordering::SeqCst), 0);
+    h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn replay_none_with_a_lower_seq_starts_a_new_epoch() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    for i in 0..5 {
+        h.server.post(1, 2, &format!("old {i}"));
+    }
+    h.until("old rows", Duration::from_secs(10), |h| h.ids(1).len() == 5)
+        .await;
+    // The server process restarts with its counter back at 0.
+    h.server.restart_process(0);
+    h.until("second auth", Duration::from_secs(60), |h| {
+        h.auths().len() >= 2
+    })
+    .await;
+    h.connected().await;
+    assert_eq!(h.auths()[1]["payload"]["last_seq"], 5);
+    // seq 1 of the new epoch must apply, not count as a duplicate.
+    let fresh = h.server.post(1, 2, "new");
+    assert_eq!(h.server.seq(), 1);
+    h.until("new row", Duration::from_secs(10), |h| {
+        h.ids(1).last() == Some(&fresh)
+    })
+    .await;
+    assert_eq!(h.handle.counters().duplicates.load(Ordering::SeqCst), 0);
+    // The next resume asks from the new epoch's watermark.
+    h.server.cut_all();
+    h.until("third auth", Duration::from_secs(60), |h| {
+        h.auths().len() >= 3
+    })
+    .await;
+    assert_eq!(h.auths()[2]["payload"]["last_seq"], 1);
+    h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stalled_consumer_loses_nothing_and_stays_ordered() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    h.window(1, &[]).await;
+    // Nobody drains the accumulator while 500 frames arrive.
+    let mut ids = Vec::new();
+    for i in 0..500 {
+        ids.push(h.server.post(1, 2, &format!("m{i}")));
+    }
+    h.until("applied", Duration::from_secs(30), |h| {
+        h.handle.counters().applied.load(Ordering::SeqCst) >= 500
+    })
+    .await;
+    assert!(h.acc.merged_count() > 0, "groups were merged while stalled");
+    let rows = h.ids(1);
+    assert_eq!(rows, ids);
+    assert!(matches!(h.state(), ConnectionState::Connected { .. }));
+    assert_eq!(h.auths().len(), 1, "a slow consumer never drops the socket");
+    h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cseq_gap_resumes_from_the_applied_watermark() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    let a = h.server.post(1, 2, "a");
+    h.window(1, &[a]).await;
+    let watermark = h.server.seq();
+    h.server.script(|s| s.skip_cseq = true);
+    let b = h.server.post(1, 2, "b");
+    h.until("gap resume", Duration::from_secs(60), |h| {
+        h.auths().len() >= 2
+    })
+    .await;
+    assert_eq!(h.handle.counters().cseq_gaps.load(Ordering::SeqCst), 1);
+    // The connection stayed open and applied the frame that showed the gap;
+    // the resume names that watermark, asks for full state, and the server
+    // answers with `ready` (protocol.md "Delivery guarantee").
+    assert_eq!(h.auths()[1]["payload"]["last_seq"], watermark + 1);
+    assert_eq!(h.auths()[1]["payload"]["full_state"], true);
+    h.window(1, &[a, b]).await;
+    let c = h.server.post(1, 2, "c");
+    h.window(1, &[a, b, c]).await;
+    assert_eq!(h.handle.counters().duplicates.load(Ordering::SeqCst), 0);
+    h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_first_sequenced_frame_must_have_cseq_1() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    h.window(1, &[]).await;
+    let msg = json!({"type": "chat_message", "seq": 1, "cseq": 2, "payload": {
+        "id": 50, "channel_id": 1, "user": {"id": 2, "username": "u"},
+        "content": "x", "timestamp": "2026-12-16T00:00:00Z"}});
+    h.server.inject(&msg.to_string());
+    h.until("gap", Duration::from_secs(5), |h| {
+        h.handle.counters().cseq_gaps.load(Ordering::SeqCst) == 1
+    })
+    .await;
+    h.until("gap resume", Duration::from_secs(60), |h| {
+        h.auths().len() >= 2
+    })
+    .await;
+    h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn server_busy_waits_at_least_retry_after_and_stays_quiet() {
+    let server = server();
+    server.script(|s| {
+        s.busy = 2;
+        s.busy_ms = 3_000;
+    });
+    let start = Instant::now();
+    let mut h = Harness::mem(server);
+    let mut saw_busy = false;
+    h.until("connected", Duration::from_secs(60), |h| {
+        saw_busy |= h.state() == ConnectionState::ServerBusy;
+        matches!(h.state(), ConnectionState::Connected { .. })
+    })
+    .await;
+    assert!(saw_busy);
+    assert_eq!(h.server.auth_count(), 3);
+    let times = h.conn().dial_times();
+    for w in times.windows(2) {
+        assert!(
+            w[1] - w[0] >= Duration::from_millis(3_000),
+            "{:?}",
+            w[1] - w[0]
+        );
+    }
+    assert!(start.elapsed() >= Duration::from_secs(6));
+    h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn server_restart_redials_after_delay_plus_spread_and_network_up_does_not_shorten() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    while h.voice.try_recv().is_ok() {}
+    let notice = Instant::now();
+    h.server.restart_notice(5, 2_000);
+    h.until("countdown", Duration::from_secs(1), |h| {
+        h.state() == ConnectionState::RestartCountdown { delay_seconds: 5 }
+    })
+    .await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    h.server.restart_process(100);
+    h.handle.command(SessionCommand::NetworkUp).unwrap();
+    h.until("redial", Duration::from_secs(30), |h| h.conn().dials() >= 2)
+        .await;
+    let redial = *h.conn().dial_times().last().unwrap();
+    let after = redial - notice;
+    assert!(
+        after >= Duration::from_secs(5),
+        "redialled {after:?} after the notice"
+    );
+    assert!(
+        after <= Duration::from_millis(7_100),
+        "redialled {after:?} after the notice"
+    );
+    h.connected().await;
+    // The voice orchestrator learns that the drop followed an announcement.
+    let mut resumed = Vec::new();
+    h.until("resumed", Duration::from_secs(5), |h| {
+        while let Ok(sig) = h.voice.try_recv() {
+            if let VoiceSignal::Resumed { after_restart, .. } = sig {
+                resumed.push(after_restart);
+            }
+        }
+        !resumed.is_empty()
+    })
+    .await;
+    assert_eq!(resumed, [true]);
+    h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn session_replaced_on_the_current_attempt_is_terminal() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    // The same device session signs in elsewhere (a newer socket).
+    let _other = h.server.virtual_device(TOKEN);
+    h.server
+        .inject(r#"{"type":"error","payload":{"code":"SESSION_REPLACED","message":"replaced"}}"#);
+    h.until("terminal", Duration::from_secs(5), |h| {
+        h.state() == ConnectionState::Terminal(TerminalReason::SessionReplaced)
+    })
+    .await;
+    let dials = h.conn().dials();
+    tokio::time::sleep(Duration::from_secs(120)).await;
+    assert_eq!(
+        h.conn().dials(),
+        dials,
+        "no redial after a terminal outcome"
+    );
+    h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn auth_failure_is_terminal_without_retry() {
+    let server = server();
+    server.script(|s| s.reject_auth = true);
+    let mut h = Harness::mem(server);
+    h.until("terminal", Duration::from_secs(30), |h| {
+        h.state() == ConnectionState::Terminal(TerminalReason::AuthFailed)
+    })
+    .await;
+    tokio::time::sleep(Duration::from_secs(120)).await;
+    assert_eq!(h.conn().dials(), 1);
+    h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn epoch_refusal_is_terminal_and_names_the_epochs() {
+    let server = server();
+    server.script(|s| s.refuse_epoch = true);
+    let mut h = Harness::mem(server);
+    h.until("terminal", Duration::from_secs(30), |h| {
+        matches!(
+            h.state(),
+            ConnectionState::Terminal(TerminalReason::EpochUnsupported { .. })
+        )
+    })
+    .await;
+    let ConnectionState::Terminal(TerminalReason::EpochUnsupported { server, .. }) = h.state()
+    else {
+        unreachable!()
+    };
+    assert_eq!(server, 3);
+    tokio::time::sleep(Duration::from_secs(120)).await;
+    assert_eq!(h.conn().dials(), 1);
+    h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn half_open_socket_is_dropped_after_the_silence_deadline() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    let frozen = Instant::now();
+    h.server.freeze_all();
+    h.until("redial", Duration::from_secs(120), |h| {
+        h.conn().dials() >= 2
+    })
+    .await;
+    let waited = *h.conn().dial_times().last().unwrap() - frozen;
+    assert!(
+        waited >= Duration::from_secs(60),
+        "dropped after {waited:?}"
+    );
+    assert!(
+        waited <= Duration::from_secs(66),
+        "dropped after {waited:?}"
+    );
+    h.connected().await;
+    h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_wall_clock_jump_shortens_the_deadline_and_marks_the_dial() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    let frozen = Instant::now();
+    h.server.freeze_all();
+    // A suspend: wall time moves ten minutes, monotonic time does not.
+    h.clock.jump(600_000);
+    h.until("redial", Duration::from_secs(120), |h| {
+        h.conn().dials() >= 2
+    })
+    .await;
+    let waited = *h.conn().dial_times().last().unwrap() - frozen;
+    // Next heartbeat (<= 30 s) notices, then the 15 s wake deadline.
+    assert!(
+        waited <= Duration::from_secs(47),
+        "redialled after {waited:?}"
+    );
+    h.until("auth", Duration::from_secs(10), |h| h.auths().len() >= 2)
+        .await;
+    assert_eq!(h.auths()[1]["payload"]["wake"], true);
+    assert!(h.handle.counters().wake_dials.load(Ordering::SeqCst) >= 1);
+    h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unreadable_sequenced_frame_asks_for_full_state() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    let a = h.server.post(1, 2, "a");
+    h.window(1, &[a]).await;
+    // A sequenced chat_message whose payload does not decode.
+    h.server
+        .broadcast("chat_message", json!({"id": "not a number"}));
+    h.until("resync", Duration::from_secs(60), |h| h.auths().len() >= 2)
+        .await;
+    assert_eq!(h.auths()[1]["payload"]["full_state"], true);
+    assert!(h.handle.counters().decode_failures.load(Ordering::SeqCst) >= 1);
+    h.connected().await;
+    let b = h.server.post(1, 2, "b");
+    h.window(1, &[a, b]).await;
+    h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn focus_changed_while_offline_is_sent_after_auth_ok() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    h.conn().fail_next_dials(2);
+    h.server.cut_all();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    h.panes.send_modify(|p| p.main_channel = Some(ch(2)));
+    h.until("reconnect", Duration::from_secs(60), |h| {
+        h.auths().len() >= 2
+    })
+    .await;
+    h.connected().await;
+    assert_eq!(h.auths()[1]["payload"]["active_channel_id"], 2);
+    h.until("focus", Duration::from_secs(5), |h| {
+        h.server
+            .client_frames("channel_focus")
+            .last()
+            .is_some_and(|f| f["payload"]["channel_id"] == 2)
+    })
+    .await;
+    // Live delivery now follows the new focus.
+    let m = h.server.post(2, 2, "two");
+    h.window(2, &[m]).await;
+    h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn outbox_resends_once_with_the_same_id_across_a_full_resync() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    h.window(1, &[]).await;
+    h.server.script(|s| s.swallow_sends = true);
+    let ticket = h.handle.send_message(ch(1), "hello".to_owned()).unwrap();
+    let cmid = ticket.result.await.unwrap().unwrap();
+    h.until("written", Duration::from_secs(5), |h| {
+        h.server.client_frames("chat_send").len() == 1
+    })
+    .await;
+    // The echo is visible before the server answers.
+    h.pump();
+    assert_eq!(h.view.windows[&WindowKey(ch(1))].len(), 1);
+    h.server.script(|s| {
+        s.swallow_sends = false;
+        s.force_full = true;
+    });
+    h.server.cut_all();
+    h.until("acked", Duration::from_secs(60), |h| {
+        h.server.message_ids(1).len() == 1
+    })
+    .await;
+    let sends = h.server.client_frames("chat_send");
+    assert_eq!(sends.len(), 2, "exactly one re-send");
+    assert_eq!(
+        sends[0]["payload"]["client_message_id"],
+        sends[1]["payload"]["client_message_id"]
+    );
+    assert_eq!(
+        sends[1]["payload"]["client_message_id"],
+        json!(cmid.to_string())
+    );
+    let id = h.server.message_ids(1)[0];
+    h.window(1, &[id]).await;
+    h.pump();
+    assert_eq!(
+        h.view.windows[&WindowKey(ch(1))].len(),
+        1,
+        "echo reconciled, no duplicate"
+    );
+    h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn backoff_waits_grow_within_bounds() {
+    let server = server();
+    let conn = MemConnector::new(server.clone());
+    conn.fail_next_dials(6);
+    let mut h = Harness::with(server.clone(), Arc::new(conn.clone()), server.history());
+    h.conn = Some(conn);
+    h.connected().await;
+    let times = h.conn().dial_times();
+    assert_eq!(times.len(), 7);
+    for (n, w) in times.windows(2).enumerate() {
+        let gap = w[1] - w[0];
+        let hi = Duration::from_secs((1u64 << n).min(30));
+        assert!(gap >= Duration::from_secs(1), "wait {n} was {gap:?}");
+        assert!(
+            gap <= hi + Duration::from_millis(5),
+            "wait {n} was {gap:?}, cap {hi:?}"
+        );
+    }
+    h.finish().await;
+}
+
+/// Edge case 1: the network drops in the middle of a resume replay. The
+/// client retries with backoff and resumes from the applied watermark; the
+/// list shows no gap and no duplicate.
+#[tokio::test(start_paused = true)]
+async fn edge_case_1_network_drop_mid_resume() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    let mut all = Vec::new();
+    for i in 0..20 {
+        all.push(h.server.post(1, 2, &format!("before {i}")));
+    }
+    h.window(1, &all).await;
+
+    // Offline: 150 messages arrive meanwhile.
+    h.conn().fail_next_dials(1);
+    h.server.cut_all();
+    for i in 0..150 {
+        all.push(h.server.post(1, 2, &format!("while away {i}")));
+    }
+    // The next connection drops after auth_ok and 60 replayed frames, and
+    // the dial after that fails once more.
+    h.server.script(|s| s.cut_after_frames = Some(61));
+    h.until("first resume", Duration::from_secs(60), |h| {
+        h.auths().len() >= 2
+    })
+    .await;
+    h.until("cut mid-replay", Duration::from_secs(60), |h| {
+        h.conn().dials() >= 3
+    })
+    .await;
+    h.conn().fail_next_dials(1);
+    h.until("second resume", Duration::from_secs(120), |h| {
+        h.auths().len() >= 3
+    })
+    .await;
+    h.connected().await;
+    h.window(1, &all).await;
+
+    let auths = h.auths();
+    let first = auths[1]["payload"]["last_seq"].as_u64().unwrap();
+    let second = auths[2]["payload"]["last_seq"].as_u64().unwrap();
+    assert!(
+        second > first,
+        "the second resume starts after what was applied"
+    );
+    assert!(
+        second < h.server.seq(),
+        "the cut came before the replay ended"
+    );
+    let ids = h.ids(1);
+    assert_strictly_increasing(&ids);
+    assert_eq!(ids, h.server.message_ids(1));
+    // Backoff was used between the failed dial and the retry.
+    let times = h.conn().dial_times();
+    assert!(
+        times
+            .windows(2)
+            .any(|w| w[1] - w[0] >= Duration::from_secs(1))
+    );
+    h.finish().await;
+}
+
+const DM: i64 = 50;
+
+/// A DM open before the first connection is fetched once signed in.
+#[tokio::test(start_paused = true)]
+async fn a_dm_open_at_sign_in_is_fetched() {
+    let server = server();
+    let a = server.post(DM, 2, "earlier");
+    let b = server.post(DM, 2, "later");
+    let mut h = Harness::mem_opts(server, |p| p.open_dm = Some(ch(DM)), 256);
+    h.connected().await;
+    h.window(DM, &[a, b]).await;
+    h.finish().await;
+}
+
+/// An open DM is fetched again after a full resync: nothing was replayed,
+/// so messages sent while the socket was down come from history.
+#[tokio::test(start_paused = true)]
+async fn an_open_dm_is_refetched_after_a_full_resync() {
+    let server = server();
+    let a = server.post(DM, 2, "before");
+    let mut h = Harness::mem_opts(server, |p| p.open_dm = Some(ch(DM)), 256);
+    h.connected().await;
+    h.window(DM, &[a]).await;
+    h.conn().fail_next_dials(1);
+    h.server.script(|s| s.force_full = true);
+    h.server.cut_all();
+    let b = h.server.post(DM, 2, "while away");
+    h.until("second auth", Duration::from_secs(60), |h| {
+        h.auths().len() >= 2
+    })
+    .await;
+    h.connected().await;
+    h.window(DM, &[a, b]).await;
+    h.finish().await;
+}
+
+/// More was missed than one revalidation reads (latest page plus five
+/// `after` pages): the window shows the newest page alone, without a hole.
+#[tokio::test(start_paused = true)]
+async fn a_revalidation_gap_beyond_the_page_cap_replaces_the_window() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    let mut before = Vec::new();
+    for i in 0..10 {
+        before.push(h.server.post(1, 2, &format!("before {i}")));
+    }
+    h.window(1, &before).await;
+    h.conn().fail_next_dials(1);
+    h.server.script(|s| s.force_full = true);
+    h.server.cut_all();
+    for i in 0..700 {
+        h.server.post(1, 2, &format!("while away {i}"));
+    }
+    h.until("second auth", Duration::from_secs(60), |h| {
+        h.auths().len() >= 2
+    })
+    .await;
+    h.connected().await;
+    let all = h.server.message_ids(1);
+    let newest = all[all.len() - owncord_testserver::HISTORY_PAGE..].to_vec();
+    h.window(1, &newest).await;
+    h.finish().await;
+}
+
+/// History whose replies wait while the gate is closed. The page is read
+/// when the fetch starts, so it shows the store as it was then.
+struct HeldHistory {
+    inner: Arc<dyn HistorySource>,
+    open: watch::Sender<bool>,
+    held: Arc<std::sync::atomic::AtomicUsize>,
+    /// Held replies dropped before they were released (the fetch was
+    /// stopped).
+    abandoned: Arc<std::sync::atomic::AtomicUsize>,
+    /// The next this many fetches fail with HTTP `fail_status`.
+    fail_next: Arc<std::sync::atomic::AtomicUsize>,
+    fail_status: Arc<std::sync::atomic::AtomicU16>,
+    /// Fetches started.
+    calls: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+/// Counts a held reply dropped before its release.
+struct Abandon(Option<Arc<std::sync::atomic::AtomicUsize>>);
+
+impl Drop for Abandon {
+    fn drop(&mut self) {
+        if let Some(n) = self.0.take() {
+            n.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+}
+
+impl HeldHistory {
+    fn new(inner: Arc<dyn HistorySource>) -> Arc<Self> {
+        Arc::new(Self {
+            inner,
+            open: watch::Sender::new(true),
+            held: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            abandoned: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            fail_next: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            fail_status: Arc::new(std::sync::atomic::AtomicU16::new(503)),
+            calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+        })
+    }
+
+    fn held(&self) -> usize {
+        self.held.load(Ordering::SeqCst)
+    }
+}
+
+impl HistorySource for HeldHistory {
+    fn fetch(
+        &self,
+        channel: ChannelId,
+        query: owncord_core::HistoryQuery,
+    ) -> owncord_core::connection::BoxFuture<
+        'static,
+        Result<owncord_proto::payloads::MessagePage, owncord_core::ApiError>,
+    > {
+        let read = self.inner.fetch(channel, query);
+        let mut open = self.open.subscribe();
+        let held = Arc::clone(&self.held);
+        let abandoned = Arc::clone(&self.abandoned);
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        let fail = self
+            .fail_next
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .is_ok();
+        let status = self.fail_status.load(Ordering::SeqCst);
+        Box::pin(async move {
+            if fail {
+                return Err(owncord_core::ApiError::Transport(
+                    owncord_transport::TransportError::Http {
+                        status,
+                        api_code: None,
+                    },
+                ));
+            }
+            let page = read.await;
+            if !*open.borrow_and_update() {
+                held.fetch_add(1, Ordering::SeqCst);
+                let mut guard = Abandon(Some(abandoned));
+                let _ = open.wait_for(|o| *o).await;
+                guard.0 = None;
+            }
+            page
+        })
+    }
+}
+
+/// A message delivered live while a revalidation that cannot close its gap
+/// is in flight stays in the window next to the newest page.
+#[tokio::test(start_paused = true)]
+async fn a_live_message_during_a_gap_fetch_stays_in_the_window() {
+    let server = server();
+    let conn = MemConnector::new(server.clone());
+    let history = HeldHistory::new(server.history());
+    let mut h = Harness::with(server.clone(), Arc::new(conn.clone()), history.clone());
+    h.conn = Some(conn);
+    h.connected().await;
+    let mut before = Vec::new();
+    for i in 0..10 {
+        before.push(h.server.post(1, 2, &format!("before {i}")));
+    }
+    h.window(1, &before).await;
+    h.conn().fail_next_dials(1);
+    h.server.script(|s| s.force_full = true);
+    h.server.cut_all();
+    for i in 0..700 {
+        h.server.post(1, 2, &format!("while away {i}"));
+    }
+    let newest_page = {
+        let all = h.server.message_ids(1);
+        all[all.len() - owncord_testserver::HISTORY_PAGE..].to_vec()
+    };
+    history.open.send_replace(false);
+    h.until("second auth", Duration::from_secs(60), |h| {
+        h.auths().len() >= 2
+    })
+    .await;
+    h.connected().await;
+    h.until("fetch held", Duration::from_secs(60), |_| {
+        history.held() >= 1
+    })
+    .await;
+    // Delivered live while the newest page waits.
+    let live = h.server.post(1, 2, "live");
+    h.until("live row shown", Duration::from_secs(60), |h| {
+        h.ids(1).last() == Some(&live)
+    })
+    .await;
+    history.open.send_replace(true);
+    let mut want = newest_page;
+    want.push(live);
+    h.window(1, &want).await;
+    h.finish().await;
+}
+
+/// A newer revalidation of a window stops the one still running for it.
+#[tokio::test(start_paused = true)]
+async fn a_newer_fetch_of_a_window_stops_the_older_one() {
+    let server = server();
+    let conn = MemConnector::new(server.clone());
+    let history = HeldHistory::new(server.history());
+    let mut h = Harness::with(server.clone(), Arc::new(conn.clone()), history.clone());
+    h.conn = Some(conn);
+    h.connected().await;
+    let a = h.server.post(1, 2, "a");
+    h.window(1, &[a]).await;
+    history.open.send_replace(false);
+    for n in 2..=3 {
+        h.conn().fail_next_dials(1);
+        h.server.script(|s| s.force_full = true);
+        h.server.cut_all();
+        h.until("next auth", Duration::from_secs(60), |h| {
+            h.auths().len() >= n
+        })
+        .await;
+        h.connected().await;
+        h.until("fetch held", Duration::from_secs(60), |_| {
+            history.held() >= n - 1
+        })
+        .await;
+    }
+    h.until("older fetch stopped", Duration::from_secs(5), |_| {
+        history.abandoned.load(Ordering::SeqCst) >= 1
+    })
+    .await;
+    history.open.send_replace(true);
+    h.window(1, &[a]).await;
+    h.finish().await;
+}
+
+/// A revalidation that fails is tried again after a short wait, without
+/// waiting for the next connection.
+#[tokio::test(start_paused = true)]
+async fn a_failed_fetch_is_retried() {
+    let server = server();
+    let a = server.post(1, 2, "a");
+    let conn = MemConnector::new(server.clone());
+    let history = HeldHistory::new(server.history());
+    history.fail_next.store(2, Ordering::SeqCst);
+    let mut h = Harness::with(server.clone(), Arc::new(conn.clone()), history.clone());
+    h.conn = Some(conn);
+    h.connected().await;
+    h.until("window rows", Duration::from_secs(30), |h| h.ids(1) == [a])
+        .await;
+    assert_eq!(h.auths().len(), 1, "no reconnect was needed");
+    h.finish().await;
+}
+
+/// A revalidation refused with a 4xx (here a deleted channel) is not tried
+/// again: the window stays stale until the next connection.
+#[tokio::test(start_paused = true)]
+async fn a_refused_fetch_is_not_retried() {
+    let server = server();
+    server.post(1, 2, "a");
+    let conn = MemConnector::new(server.clone());
+    let history = HeldHistory::new(server.history());
+    history.fail_status.store(404, Ordering::SeqCst);
+    history.fail_next.store(1, Ordering::SeqCst);
+    let mut h = Harness::with(server.clone(), Arc::new(conn.clone()), history.clone());
+    h.conn = Some(conn);
+    h.connected().await;
+    h.until("fetch refused", Duration::from_secs(30), |_| {
+        history.fail_next.load(Ordering::SeqCst) == 0
+    })
+    .await;
+    let calls = history.calls.load(Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    assert_eq!(history.calls.load(Ordering::SeqCst), calls, "no retry");
+    assert!(h.ids(1).is_empty());
+    h.finish().await;
+}
+
+/// A resume answered from the buffer leaves `full_state` owed: the next
+/// auth asks again until a full resync answers it.
+#[tokio::test(start_paused = true)]
+async fn full_state_stays_owed_until_a_full_resync() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    h.server.script(|s| s.ignore_full_state = true);
+    h.server
+        .broadcast("chat_message", json!({"id": "not a number"}));
+    h.until("first resync", Duration::from_secs(60), |h| {
+        h.auths().len() >= 2
+    })
+    .await;
+    h.connected().await;
+    assert_eq!(h.auths()[1]["payload"]["full_state"], true);
+    h.server.cut_all();
+    h.until("second resync", Duration::from_secs(60), |h| {
+        h.auths().len() >= 3
+    })
+    .await;
+    h.connected().await;
+    assert_eq!(h.auths()[2]["payload"]["full_state"], true, "still owed");
+    h.server.cut_all();
+    h.until("third resync", Duration::from_secs(60), |h| {
+        h.auths().len() >= 4
+    })
+    .await;
+    assert_ne!(h.auths()[3]["payload"]["full_state"], true, "settled");
+    h.finish().await;
+}
+
+/// The voice queue is full when the `voice_token` arrives: the token waits
+/// for room (behind a roster resync) instead of being dropped.
+#[tokio::test(start_paused = true)]
+async fn a_voice_token_waits_for_room_in_a_full_voice_queue() {
+    let mut h = Harness::mem_opts(server(), |_| {}, 1);
+    h.connected().await;
+    // `ready` filled the queue; nobody reads it while the join is answered.
+    h.handle
+        .command(SessionCommand::VoiceJoin {
+            request: owncord_core::new_request_id(),
+            channel: ch(10),
+            user_initiated: true,
+        })
+        .unwrap();
+    h.until("joined", Duration::from_secs(5), |h| {
+        h.server.call_of_token(TOKEN) == Some(10)
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let mut got = Vec::new();
+    while got.len() < 4 {
+        let sig = tokio::time::timeout(Duration::from_secs(5), h.voice.recv())
+            .await
+            .expect("a voice signal")
+            .unwrap();
+        let token = matches!(sig, VoiceSignal::Token { .. });
+        got.push(format!("{sig:?}"));
+        if token {
+            break;
+        }
+    }
+    assert!(
+        got.last().is_some_and(|s| s.starts_with("Token")),
+        "the token arrived: {got:?}"
+    );
+    assert!(h.handle.counters().voice_dropped.load(Ordering::SeqCst) >= 1);
+    h.finish().await;
+}
+
+/// More call signals arrive than the session can park while the voice queue
+/// is full: the resync that follows says signals were lost, so the call
+/// state is reconciled against the roster.
+#[tokio::test(start_paused = true)]
+async fn a_resync_after_dropped_call_signals_says_so() {
+    let mut h = Harness::mem_opts(server(), |_| {}, 1);
+    h.connected().await;
+    // `ready` filled the queue; nobody reads it while the moves arrive.
+    for to in 0..20 {
+        h.server.inject(
+            &json!({"type": "voice_moved", "payload": {"to_channel_id": 100 + to}}).to_string(),
+        );
+    }
+    h.until("moves applied", Duration::from_secs(5), |h| {
+        h.handle.counters().voice_dropped.load(Ordering::SeqCst) >= 4
+    })
+    .await;
+    let mut resync = None;
+    for _ in 0..40 {
+        let sig = tokio::time::timeout(Duration::from_secs(5), h.voice.recv())
+            .await
+            .expect("a voice signal")
+            .unwrap();
+        if let VoiceSignal::Resync { lost, .. } = sig {
+            resync = Some(lost);
+            break;
+        }
+    }
+    assert_eq!(resync, Some(true));
+    h.finish().await;
+}
+
+/// `Close` reaches the task even when the command queue is full, so the
+/// session still closes gracefully.
+#[tokio::test(start_paused = true)]
+async fn finish_closes_gracefully_with_a_full_command_queue() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    let session = h.session.take().unwrap();
+    session.begin_teardown();
+    // The task does not run until this test awaits: fill its queue.
+    while h.handle.command(SessionCommand::NetworkUp).is_ok() {}
+    let exit = session.finish(Duration::from_secs(2)).await;
+    assert!(!exit.aborted, "closed gracefully");
+    assert!(matches!(h.state(), ConnectionState::Closed));
+}
+
+/// Past the graceful deadline the session aborts and joins its reader and
+/// writer before `finish` returns, and still reports what it owes.
+#[tokio::test(start_paused = true)]
+async fn a_session_past_its_deadline_joins_its_tasks() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    assert_eq!(h.conn().open_halves(), 2);
+    // The writer hangs: the leave is never written, nor the close frame.
+    h.conn().stall_writes(true);
+    let (reply, _outcome) = tokio::sync::oneshot::channel();
+    h.handle
+        .command(SessionCommand::VoiceLeave { reply })
+        .unwrap();
+    let session = h.session.take().unwrap();
+    let exit = session.finish(Duration::from_millis(100)).await;
+    assert!(exit.aborted);
+    assert!(exit.leave_owed, "reported by the task after the kill");
+    assert_eq!(h.conn().open_halves(), 0, "reader and writer were joined");
+}
+
+/// A `voice_leave` queued to a writer that never writes it is not `Sent`:
+/// it stays owed.
+#[tokio::test(start_paused = true)]
+async fn a_leave_the_writer_never_wrote_stays_owed() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    h.conn().stall_writes(true);
+    let (reply, outcome) = tokio::sync::oneshot::channel();
+    h.handle
+        .command(SessionCommand::VoiceLeave { reply })
+        .unwrap();
+    let session = h.session.take().unwrap();
+    let exit = session.finish(Duration::from_millis(500)).await;
+    assert!(exit.leave_owed, "the leave is still owed");
+    assert!(
+        !matches!(outcome.await, Ok(owncord_core::LeaveOutcome::Sent)),
+        "never reported as sent"
+    );
+}
+
+/// The panes sender going away leaves the last panes in effect; the
+/// session keeps running (heartbeats still go out).
+#[tokio::test(start_paused = true)]
+async fn a_closed_panes_watch_does_not_stop_the_session() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    let (unused, _) = watch::channel(VisiblePanes::default());
+    drop(std::mem::replace(&mut h.panes, unused));
+    let pings = h.server.client_frames("ping").len();
+    h.until("heartbeats", Duration::from_secs(120), |h| {
+        h.server.client_frames("ping").len() >= pings + 2
+    })
+    .await;
+    let m = h.server.post(1, 2, "still live");
+    h.window(1, &[m]).await;
+    h.finish().await;
+}
+
+/// The real transport: TLS with a pinned rcgen certificate, then a pin
+/// change pauses the session until the user confirms.
+#[tokio::test]
+async fn real_tls_connect_and_pin_change_pause() {
+    let fake = TlsFake::start(server()).await.unwrap();
+    let a = fake.server.post(1, 2, "over tls");
+    let (transport, _pins) = fake.transport(&fake.fingerprint()).unwrap();
+    let mut h = Harness::with(
+        fake.server.clone(),
+        Arc::new(TransportConnector::new(transport)),
+        fake.server.history(),
+    );
+    h.connected().await;
+    h.window(1, &[a]).await;
+    let b = fake.server.post(1, 2, "live");
+    h.window(1, &[a, b]).await;
+    h.finish().await;
+
+    // A different pin: the handshake is refused before any byte and the
+    // session pauses for the user's decision.
+    let (transport, pins) = fake
+        .transport(&owncord_transport::fingerprint_hex(
+            b"a different certificate",
+        ))
+        .unwrap();
+    let mut h = Harness::with(
+        fake.server.clone(),
+        Arc::new(TransportConnector::new(transport)),
+        fake.server.history(),
+    );
+    h.until("paused", Duration::from_secs(10), |h| {
+        matches!(h.state(), ConnectionState::Paused(_))
+    })
+    .await;
+    let ConnectionState::Paused(pending) = h.state() else {
+        unreachable!()
+    };
+    assert_eq!(pending.fingerprint(), fake.fingerprint());
+    pins.confirm(&pending).unwrap();
+    h.handle.command(SessionCommand::ResumeAfterCert).unwrap();
+    h.connected().await;
+    h.finish().await;
+}

@@ -157,6 +157,20 @@ pub fn read_capped(path: &Path, cap: u64) -> Result<Option<Vec<u8>>, PersistErro
     Ok(Some(buf))
 }
 
+/// Removes the directory `dir` and everything in it; a missing directory is
+/// success (sign-out and forget, section 3.5 step 4).
+///
+/// # Errors
+///
+/// [`PersistError::Io`] when something in it cannot be removed.
+pub fn remove_dir_if_present(dir: &Path) -> Result<(), PersistError> {
+    match std::fs::remove_dir_all(dir) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(io_err(dir)(e)),
+    }
+}
+
 /// Deletes temp files left next to `target` by an interrupted write.
 /// Returns how many were removed.
 ///
@@ -193,6 +207,17 @@ pub fn remove_stale_temps(target: &Path) -> Result<usize, PersistError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn removing_a_directory_takes_its_contents_and_a_missing_one_is_fine() {
+        let dir = tempfile::tempdir().unwrap();
+        let acct = dir.path().join("accounts").join("7");
+        std::fs::create_dir_all(acct.join("blobs")).unwrap();
+        std::fs::write(acct.join("outbox.sealed"), b"x").unwrap();
+        remove_dir_if_present(&acct).unwrap();
+        assert!(!acct.exists());
+        remove_dir_if_present(&acct).unwrap();
+    }
 
     #[test]
     fn write_replaces_atomically_and_owner_only() {

@@ -228,3 +228,14 @@ mod tests {
         assert_eq!(e.code(), Some(RestErrorCode::Unauthorized));
     }
 }
+
+/// `GET /api/v1/channels/{id}/messages` reply (api.md). With `after` the
+/// messages are oldest first; with `before`, newest first.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct MessagePage {
+    /// The page.
+    pub messages: Vec<super::ChatMessage>,
+    /// More messages exist in the requested direction.
+    #[serde(default)]
+    pub has_more: bool,
+}

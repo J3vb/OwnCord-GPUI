@@ -7,6 +7,18 @@ publish.workspace = true
 repository.workspace = true
 
 [dependencies]
+owncord-core.workspace = true
+owncord-proto.workspace = true
+owncord-transport = { workspace = true, features = ["test-support"] }
+rcgen.workspace = true
+secrecy.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+tokio-util.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "sync", "time", "test-util"] }
 
 [lints]
 workspace = true
