@@ -17,6 +17,10 @@ use owncord_platform::notify::OsNotice;
 
 use crate::event::{NoticeTarget, PlatformEvent, PlatformEventSender};
 
+/// Longest webhook name in a title, in characters: the title is cut at
+/// [`MAX_TITLE_CHARS`], so a shorter name keeps the BOT mark in view.
+pub const WEBHOOK_NAME_CHARS: usize = 32;
+
 /// Longest title, in characters, before the `...` of a cut.
 pub const MAX_TITLE_CHARS: usize = 80;
 /// Longest body, in characters, before the `...` of a cut.
@@ -118,6 +122,10 @@ pub struct NoticeWords {
     pub streamer_title: String,
     /// The body in streamer mode.
     pub streamer_body: String,
+    /// "{name} (BOT)": a webhook's byline, marked as the message row marks it.
+    pub webhook_tagged: String,
+    /// "Webhook", the byline of a webhook whose name is empty.
+    pub webhook_unknown: String,
 }
 
 impl Default for NoticeWords {
@@ -135,6 +143,8 @@ impl Default for NoticeWords {
             attachment_other: "sent {count} attachments".into(),
             streamer_title: "OwnCord".into(),
             streamer_body: "New message".into(),
+            webhook_tagged: "{name} (BOT)".into(),
+            webhook_unknown: "Webhook".into(),
         }
     }
 }
@@ -203,6 +213,25 @@ impl NoticeWords {
                 )
             }
         }
+    }
+
+    /// A webhook's byline for the title: its name cleaned, cut to
+    /// [`WEBHOOK_NAME_CHARS`] with `…`, and marked BOT. The name is chosen by
+    /// whatever posted, so the mark is what tells it from a member.
+    pub fn webhook_author(&self, name: &str) -> String {
+        let cleaned = clean(name);
+        let name = match cleaned.trim() {
+            "" => self.webhook_unknown.as_str(),
+            n => n,
+        };
+        let shown = if name.chars().count() > WEBHOOK_NAME_CHARS {
+            let mut short: String = name.chars().take(WEBHOOK_NAME_CHARS - 1).collect();
+            short.push('\u{2026}');
+            short
+        } else {
+            name.to_owned()
+        };
+        fill(&self.webhook_tagged, &[("name", &shown)])
     }
 
     fn title(&self, draft: &NoticeDraft<'_>) -> String {
@@ -624,6 +653,20 @@ mod tests {
         assert_eq!(
             channel_only.link().unwrap().format(),
             "owncord-next://channel/4?host=chat.example.org%3A8443"
+        );
+    }
+
+    #[test]
+    fn a_webhook_byline_is_cleaned_cut_and_marked() {
+        let words = NoticeWords::default();
+        assert_eq!(words.webhook_author("Deploy\u{202e}bot"), "Deploybot (BOT)");
+        assert_eq!(words.webhook_author(" \u{7} "), "Webhook (BOT)");
+        let long = "x".repeat(40);
+        let shown = words.webhook_author(&long);
+        assert_eq!(shown, format!("{}\u{2026} (BOT)", "x".repeat(31)));
+        assert_eq!(
+            words.webhook_author(&"y".repeat(32)),
+            format!("{} (BOT)", "y".repeat(32))
         );
     }
 

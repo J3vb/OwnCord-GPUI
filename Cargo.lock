@@ -5418,6 +5418,7 @@ dependencies = [
  "owncord-ui",
  "owncord-viewmodel",
  "owncord-voice",
+ "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
