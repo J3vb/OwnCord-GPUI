@@ -988,9 +988,12 @@ Byte-compatible with the current client (section 9.4 has the protocol).
   16, depth counter); no backtracking regex on user text.
 - **REN-2** HTML renders as text.
 - **REN-3** Clickable links only for `http`/`https` and internal
-  `owncord-next://` routes; masked links show the real host and ask unless the
-  domain is trusted; mixed-script hosts shown in punycode.
-- **REN-4** Mentions resolve by id from the member store.
+  `owncord-next://` routes (the parser keeps any other link as its source
+  text); masked links show the real host and ask unless the domain is
+  trusted; mixed-script hosts shown in punycode.
+- **REN-4** `<@id>` and `<@&id>` resolve by id; `@name` and `#name` by name
+  against the member and channel stores, the way the current client does;
+  nothing unresolved is drawn as a mention.
 - **REN-5** Code highlighting off the UI thread, size cap 20 KB, backtrack
   limit and time budget, plain text above the cap.
 - **REN-6** Bidi controls isolated; zero-width and combining-mark floods capped.
@@ -1091,7 +1094,9 @@ markup, image, file-name, deep-link and broker vectors; fuzz corpus replay.
 - **Message list.** GPUI `list`/`ListState` (variable height), anchored by
   `(message_id, offset)`, tail-follow at the bottom, prepend without jumps.
   Heights cached by `(message_id, edit_version, width bucket 8 px, density,
-  font scale, theme epoch)` in a bounded LRU; image rows reserve their final
+  font scale, theme epoch, reference epoch)` in a bounded LRU, where the
+  reference epoch moves when members, roles, channels or emoji change (they
+  decide chip widths); image rows reserve their final
   size from attachment dimensions. Markup parsed once per `(message_id,
   edit_version)` into `Arc<RichText>`; highlighting lazy and capped. Resident
   window 500 rows per open conversation (2,000 while scrolling history); recent
@@ -1711,6 +1716,7 @@ period with no open crash-class defects.
 | D-41 | Single instance: a process-lifetime lock taken in `main` before anything else (Linux `flock` in a 0700 runtime dir, Windows named mutex per user SID) and a separate channel (`interprocess` Unix socket 0600 / pipe with a per-user DACL) with peer checks and a 4 KiB versioned frame | The lock outlives the listener and works before the runtime; the channel is local, per user and bounded (DL-4) |
 | D-42 | With a live tray, closing the main window closes it and keeps the process; Open, a link or a click builds a new main window; without a tray, closing the last window quits | GPUI cannot hide windows (G-260); matches the current client's default "minimize to tray" |
 | D-43 | The app reaches OS adapters only through `owncord-client::platform` (re-exported `owncord-desktop` types and `owncord-platform` constructors) | Keeps the section 2.4 table: the app depends on `owncord-client`, not on L1/L2 crates |
+| D-80 | `RichText` carries links and spoilers as per-run overlays (`Run::link` into a link table with parent links, `Run::spoiler` group id) and quotes as a per-block depth (0..=2); list items carry the displayed marker; mentions, `#channel` names, pasted message and invite links and `:shortcode:` emoji are run kinds the renderer resolves. The parser applies the link scheme allowlist: a link it refuses keeps its source as text, as the current client shows it. One `Arc` per message; `RichText::new` admits one form per message | The current client's markup puts styled text, code and mentions inside masked links and spoilers, and lists and headings inside quotes; a run kind or a block kind cannot hold both |
 
 ### 15.2 Maintainer decisions (2026-12-16)
 
