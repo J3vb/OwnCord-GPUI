@@ -1,0 +1,227 @@
+use std::time::Duration;
+
+use owncord_proto::payloads::{ActivityEntry, ChatMessage, ReadState, ReadyChannel};
+use owncord_proto::{ChannelId, MessageId, UserId};
+use serde_json::json;
+use tokio::time::Instant;
+
+use super::{MARK_BATCH, MARK_INTERVAL, ReadPanes, ReadTracker, UNREAD_CAP};
+use crate::delta::DeltaKind;
+use crate::rows::UnreadRow;
+
+fn c(n: i64) -> ChannelId {
+    ChannelId::new(n).unwrap()
+}
+fn mid(n: i64) -> Option<MessageId> {
+    MessageId::new(n)
+}
+fn me() -> UserId {
+    UserId::new(1).unwrap()
+}
+
+fn channel(id: i64, unread: u32, mentions: u32, last_read: i64, last: i64) -> ReadyChannel {
+    serde_json::from_value(json!({
+        "id": id, "name": format!("c{id}"), "type": "text", "position": id,
+        "unread_count": unread, "mention_count": mentions,
+        "last_read_message_id": last_read, "last_message_id": last
+    }))
+    .unwrap()
+}
+
+fn message(id: i64, ch: i64, user: i64, extra: serde_json::Value) -> ChatMessage {
+    let mut v = json!({
+        "id": id, "channel_id": ch,
+        "user": {"id": user, "username": format!("u{user}")},
+        "content": "x", "timestamp": "2026-12-17T00:00:00Z"
+    });
+    if let (Some(o), Some(e)) = (v.as_object_mut(), extra.as_object()) {
+        o.extend(e.clone());
+    }
+    serde_json::from_value(v).unwrap()
+}
+
+fn row(t: &ReadTracker, ch: i64) -> UnreadRow {
+    t.get(c(ch)).unwrap()
+}
+
+fn panes(main: Option<i64>, reading: bool) -> ReadPanes {
+    let main = main.map(c);
+    ReadPanes {
+        reading: main.filter(|_| reading),
+        live: [main, None, None],
+    }
+}
+
+#[test]
+fn ready_sets_counters_and_a_channel_without_them_has_no_row() {
+    let mut t = ReadTracker::new();
+    let mut forum: ReadyChannel = serde_json::from_value(json!({
+        "id": 9, "name": "f", "type": "forum", "position": 9
+    }))
+    .unwrap();
+    forum.unread_count = None;
+    let d = t.ready(&[channel(1, 3, 1, 10, 13), forum]);
+    assert_eq!(d.len(), 1);
+    assert_eq!(row(&t, 1).unread, 3);
+    assert_eq!(row(&t, 1).last_read, mid(10));
+    assert!(t.get(c(9)).is_none());
+    // The same ready again changes nothing.
+    assert!(t.ready(&[channel(1, 3, 1, 10, 13)]).is_empty());
+    // A channel gone from ready loses its row.
+    t.ready(&[]);
+    assert!(t.get(c(1)).is_none());
+}
+
+/// Edge case: reading a channel waits for its window to show rows, reads
+/// it only up to the newest row shown, and marks are paced and batched.
+#[test]
+fn reading_follows_what_the_window_shows_and_marks_are_paced() {
+    let mut t = ReadTracker::new();
+    t.ready(&[channel(1, 3, 1, 10, 13), channel(2, 2, 0, 0, 7)]);
+    t.set_panes(panes(Some(1), true));
+    // Window not live yet: nothing changes.
+    assert!(t.sync(None).is_none());
+    assert_eq!(row(&t, 1).unread, 3);
+    // It shows up to 12 of 13: read to 12, badge stays.
+    t.sync(mid(12));
+    assert_eq!((row(&t, 1).unread, row(&t, 1).last_read), (3, mid(12)));
+    // Up to the newest: badge clears.
+    let d = t.sync(mid(13));
+    assert!(matches!(d, Some(DeltaKind::UnreadChanged { unread, .. })
+        if unread.unread == 0 && unread.mentions == 0 && unread.last_read == mid(13)));
+    let t0 = Instant::now();
+    assert_eq!(t.take_marks(t0), vec![(c(1), MessageId::new(13).unwrap())]);
+    assert_eq!(t.next_mark_at(), None);
+    // A message while reading counts nothing; the next sync reads it.
+    t.message(&message(14, 1, 2, json!({})), Some(me()));
+    assert_eq!(row(&t, 1).unread, 0);
+    t.sync(mid(14));
+    t.set_panes(panes(Some(2), true));
+    t.sync(mid(7));
+    assert!(t.take_marks(t0 + Duration::from_millis(500)).is_empty());
+    assert_eq!(t.next_mark_at(), Some(t0 + MARK_INTERVAL));
+    // A message in channel 1 after leaving it is not covered by its mark.
+    t.message(&message(15, 1, 2, json!({})), Some(me()));
+    assert_eq!(
+        t.take_marks(t0 + MARK_INTERVAL),
+        vec![
+            (c(1), MessageId::new(14).unwrap()),
+            (c(2), MessageId::new(7).unwrap())
+        ]
+    );
+    assert_eq!(row(&t, 1).unread, 1);
+}
+
+#[test]
+fn marks_go_out_in_batches_and_a_failed_one_is_queued_again() {
+    let mut t = ReadTracker::new();
+    let chans: Vec<_> = (1..=6).map(|i| channel(i, 1, 0, 0, 10 + i)).collect();
+    t.ready(&chans);
+    for i in 1..=6 {
+        t.set_panes(panes(Some(i), true));
+        t.sync(mid(10 + i));
+    }
+    let t0 = Instant::now();
+    let first = t.take_marks(t0);
+    assert_eq!(first.len(), MARK_BATCH);
+    let (fc, fid) = first[0];
+    t.requeue(fc, fid);
+    let rest = t.take_marks(t0 + MARK_INTERVAL);
+    assert_eq!(rest.len(), 3);
+    assert!(rest.contains(&(fc, fid)));
+}
+
+#[test]
+fn live_messages_count_unread_only_and_own_messages_read() {
+    let mut t = ReadTracker::new();
+    t.ready(&[channel(1, 0, 1, 10, 10)]);
+    t.set_panes(panes(Some(1), false));
+    // Mentions are never counted locally: mention_count owns them.
+    t.message(
+        &message(
+            11,
+            1,
+            2,
+            json!({"mentions": [1], "mentions_everyone": true}),
+        ),
+        Some(me()),
+    );
+    assert_eq!((row(&t, 1).unread, row(&t, 1).mentions), (1, 1));
+    // A replay of a known message counts nothing.
+    assert!(
+        t.message(&message(11, 1, 2, json!({})), Some(me()))
+            .is_none()
+    );
+    // Own message: read up to it.
+    t.message(&message(13, 1, 1, json!({})), Some(me()));
+    assert_eq!(
+        row(&t, 1),
+        UnreadRow {
+            unread: 0,
+            mentions: 0,
+            last_read: mid(13),
+            last_message: mid(13)
+        }
+    );
+}
+
+/// Edge case: `mention_count` sets the total except for the channel being
+/// read, and `read_state` replaces outright but keeps that channel clear.
+#[test]
+fn mention_count_and_read_state_respect_the_channel_being_read() {
+    let mut t = ReadTracker::new();
+    t.ready(&[channel(1, 0, 2, 10, 10), channel(2, 0, 0, 0, 5)]);
+    t.set_panes(panes(Some(1), false));
+    t.mention_count(c(1), 5);
+    assert_eq!(row(&t, 1).mentions, 5);
+    t.mention_count(c(2), 4);
+    assert_eq!(row(&t, 2).mentions, 4);
+    t.set_panes(panes(Some(1), true));
+    t.sync(mid(10));
+    assert!(t.mention_count(c(1), 7).is_empty());
+    let rs = |ch: i64, ptr: i64, unread: u32, mentions: u32| ReadState {
+        channel_id: c(ch),
+        last_read_message_id: ptr,
+        unread_count: unread,
+        mention_count: mentions,
+    };
+    t.read_state(&rs(1, 8, 3, 1));
+    assert_eq!((row(&t, 1).unread, row(&t, 1).last_read), (0, mid(8)));
+    t.read_state(&rs(2, 0, 250, 0));
+    assert_eq!(
+        (row(&t, 2).unread, row(&t, 2).last_read),
+        (UNREAD_CAP, None)
+    );
+    assert!(t.read_state(&rs(3, 1, 1, 1)).is_empty());
+}
+
+#[test]
+fn activity_counts_once_per_new_message_and_skips_live_channels() {
+    let mut t = ReadTracker::new();
+    t.ready(&[channel(1, 0, 0, 10, 10), channel(2, 99, 0, 0, 5)]);
+    t.set_panes(panes(Some(1), false));
+    let e = |ch: i64, id: i64| ActivityEntry {
+        channel_id: c(ch),
+        message_id: MessageId::new(id).unwrap(),
+        author_id: UserId::new(9).unwrap(),
+        mentions_you: false,
+        mentions_everyone: false,
+    };
+    assert!(t.activity(&[e(1, 20)]).is_empty(), "live channel");
+    t.activity(&[e(2, 6), e(2, 6), e(2, 4)]);
+    assert_eq!(row(&t, 2).unread, UNREAD_CAP);
+    t.activity(&[e(2, 7)]);
+    assert_eq!(row(&t, 2).unread, UNREAD_CAP);
+    assert_eq!(row(&t, 2).last_message, mid(7));
+}
+
+#[test]
+fn a_removed_channel_drops_its_queued_mark() {
+    let mut t = ReadTracker::new();
+    t.ready(&[channel(1, 3, 0, 0, 3)]);
+    t.set_panes(panes(Some(1), true));
+    t.sync(mid(3));
+    t.channel_gone(c(1));
+    assert_eq!(t.next_mark_at(), None);
+    assert!(t.take_marks(Instant::now()).is_empty());
+}

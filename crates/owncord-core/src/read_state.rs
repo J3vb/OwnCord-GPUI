@@ -1,0 +1,290 @@
+//! Unread counters and read marking (protocol.md "Channel Focus and Read
+//! State"; architecture 4.7, D-31).
+//!
+//! `ready` gives each text, announcement and voice channel its counters.
+//! Afterwards they move by `read_state` (replaces outright), `mention_count`
+//! (a total), `channel_activity` (one more unread message in a channel this
+//! connection is not subscribed to) and live `chat_message`s.
+//!
+//! The channel being **read** is the main pane's channel while the window is
+//! focused and scrolled to the bottom (derived from `VisiblePanes` only).
+//! Once its window shows live rows, it is read up to the newest row shown:
+//! the badge clears and a `mark_read` with that message id is queued, so a
+//! mark never covers a message the window has not shown. Marks go out at
+//! most once a [`MARK_INTERVAL`], at most [`MARK_BATCH`] at a time (the
+//! server drops frames over 5 per second); one that could not be written is
+//! queued again.
+//!
+//! Mentions are never counted locally: `mention_count` carries the server's
+//! total, which also knows whether an `@here` reached this reader. It is
+//! ignored only for the channel being read, whose marks reset it.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
+
+use owncord_proto::payloads::{ActivityEntry, ChatMessage, ReadState, ReadyChannel};
+use owncord_proto::{ChannelId, MessageId, UserId};
+use tokio::time::Instant;
+
+use crate::delta::DeltaKind;
+use crate::rows::UnreadRow;
+
+/// The least time between two batches of `mark_read` frames.
+pub const MARK_INTERVAL: Duration = Duration::from_secs(1);
+
+/// The most `mark_read` frames sent at once.
+pub const MARK_BATCH: usize = 4;
+
+/// The server's cap on `unread_count`; the client shows it as "99+".
+pub const UNREAD_CAP: u32 = 100;
+
+/// Which panes are on screen, as far as read state cares.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ReadPanes {
+    /// The channel being read: `main` while the window is focused and the
+    /// pane is at the bottom.
+    pub reading: Option<ChannelId>,
+    /// Channels with a live subscription (main, thread, DM popup): their own
+    /// `chat_message`s count, so `channel_activity` for them is ignored.
+    pub live: [Option<ChannelId>; 3],
+}
+
+impl ReadPanes {
+    fn is_live(&self, c: ChannelId) -> bool {
+        self.live.contains(&Some(c))
+    }
+}
+
+/// The counters of one session.
+#[derive(Debug, Default)]
+pub struct ReadTracker {
+    rows: BTreeMap<ChannelId, UnreadRow>,
+    panes: ReadPanes,
+    queued: BTreeMap<ChannelId, MessageId>,
+    last_mark: Option<Instant>,
+}
+
+fn delta(channel: ChannelId, row: UnreadRow) -> DeltaKind {
+    DeltaKind::UnreadChanged {
+        channel,
+        unread: row,
+    }
+}
+
+fn newer(a: Option<MessageId>, b: Option<MessageId>) -> Option<MessageId> {
+    a.max(b)
+}
+
+impl ReadTracker {
+    /// Empty.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// A channel's counters, if it has any.
+    pub fn get(&self, channel: ChannelId) -> Option<UnreadRow> {
+        self.rows.get(&channel).copied()
+    }
+
+    /// Sets a row and returns its delta when it changed.
+    fn set(&mut self, channel: ChannelId, row: UnreadRow) -> Option<DeltaKind> {
+        let old = self.rows.insert(channel, row);
+        (old != Some(row)).then(|| delta(channel, row))
+    }
+
+    /// Queues a mark up to `id`, keeping the higher of two.
+    fn queue(&mut self, channel: ChannelId, id: MessageId) {
+        let at = self.queued.entry(channel).or_insert(id);
+        *at = (*at).max(id);
+    }
+
+    /// The channel being read shows rows up to `shown`: read it that far,
+    /// and clear its badge when that is its newest message.
+    pub fn sync(&mut self, shown: Option<MessageId>) -> Option<DeltaKind> {
+        let channel = self.panes.reading?;
+        let shown = shown?;
+        let row = self.rows.get(&channel).copied()?;
+        if row.last_read < Some(shown) {
+            self.queue(channel, shown);
+        }
+        let mut next = UnreadRow {
+            last_read: newer(row.last_read, Some(shown)),
+            last_message: newer(row.last_message, Some(shown)),
+            ..row
+        };
+        if next.last_read >= next.last_message {
+            next.unread = 0;
+            next.mentions = 0;
+        }
+        self.set(channel, next)
+    }
+
+    /// `ready`: the server's counters for every channel that has them. A
+    /// channel without them (forum, older server) has no row.
+    pub fn ready(&mut self, channels: &[ReadyChannel]) -> Vec<DeltaKind> {
+        let mut out = Vec::new();
+        let mut keep = BTreeSet::new();
+        for c in channels {
+            let Some(unread) = c.unread_count else {
+                continue;
+            };
+            keep.insert(c.id);
+            let row = UnreadRow {
+                unread: unread.min(UNREAD_CAP),
+                mentions: c.mention_count.unwrap_or(0),
+                last_read: c.last_read_message_id,
+                last_message: c.last_message_id,
+            };
+            out.extend(self.set(c.id, row));
+        }
+        // A channel gone from the tree is dropped by its `ChannelRemoved`.
+        self.rows.retain(|c, _| keep.contains(c));
+        self.queued.retain(|c, _| keep.contains(c));
+        out
+    }
+
+    /// New panes; [`Self::sync`] then reads the channel being read.
+    pub fn set_panes(&mut self, panes: ReadPanes) {
+        self.panes = panes;
+    }
+
+    /// The channel being read, if any.
+    pub fn reading(&self) -> Option<ChannelId> {
+        self.panes.reading
+    }
+
+    /// A live `chat_message` (the window may or may not be on screen). A
+    /// message at or below the newest one known was counted already. The
+    /// channel being read counts nothing: [`Self::sync`] reads it.
+    pub fn message(&mut self, m: &ChatMessage, me: Option<UserId>) -> Option<DeltaKind> {
+        let c = m.channel_id;
+        let row = self.rows.get(&c).copied()?;
+        if row.last_message >= Some(m.id) {
+            return None;
+        }
+        let mut next = UnreadRow {
+            last_message: Some(m.id),
+            ..row
+        };
+        if me == Some(m.user.id) {
+            // Sending reads the channel up to the message.
+            next.last_read = Some(m.id);
+            next.unread = 0;
+            next.mentions = 0;
+        } else if self.panes.reading != Some(c) {
+            next.unread = next.unread.saturating_add(1).min(UNREAD_CAP);
+        }
+        self.set(c, next)
+    }
+
+    /// `read_state`: replaces pointer and counters; the channel being read
+    /// keeps no badge.
+    pub fn read_state(&mut self, r: &ReadState) -> Vec<DeltaKind> {
+        let c = r.channel_id;
+        let Some(row) = self.rows.get(&c).copied() else {
+            return Vec::new();
+        };
+        let last_read = r.last_read();
+        let reading = self.panes.reading == Some(c);
+        let next = UnreadRow {
+            unread: if reading {
+                0
+            } else {
+                r.unread_count.min(UNREAD_CAP)
+            },
+            mentions: if reading { 0 } else { r.mention_count },
+            last_read,
+            last_message: newer(row.last_message, last_read),
+        };
+        self.set(c, next).into_iter().collect()
+    }
+
+    /// `mention_count`: the server's total, ignored for the channel being
+    /// read (its marks reset the total).
+    pub fn mention_count(&mut self, channel: ChannelId, count: u32) -> Vec<DeltaKind> {
+        let Some(row) = self.rows.get(&channel).copied() else {
+            return Vec::new();
+        };
+        if self.panes.reading == Some(channel) {
+            return Vec::new();
+        }
+        self.set(
+            channel,
+            UnreadRow {
+                mentions: count,
+                ..row
+            },
+        )
+        .into_iter()
+        .collect()
+    }
+
+    /// `channel_activity`: one more unread message per entry newer than
+    /// what the channel knows. Live channels count their own messages.
+    pub fn activity(&mut self, entries: &[ActivityEntry]) -> Vec<DeltaKind> {
+        let mut out = Vec::new();
+        for e in entries {
+            let c = e.channel_id;
+            if self.panes.is_live(c) {
+                continue;
+            }
+            let Some(row) = self.rows.get(&c).copied() else {
+                continue;
+            };
+            if row.last_message >= Some(e.message_id) {
+                continue;
+            }
+            let next = UnreadRow {
+                unread: row.unread.saturating_add(1).min(UNREAD_CAP),
+                last_message: Some(e.message_id),
+                ..row
+            };
+            out.extend(self.set(c, next));
+        }
+        out
+    }
+
+    /// The channel was removed; its `ChannelRemoved` tells the views.
+    pub fn channel_gone(&mut self, channel: ChannelId) {
+        self.rows.remove(&channel);
+        self.queued.remove(&channel);
+    }
+
+    /// When queued marks may go out, if any are queued.
+    pub fn next_mark_at(&self) -> Option<Instant> {
+        if self.queued.is_empty() {
+            return None;
+        }
+        Some(
+            self.last_mark
+                .map_or_else(Instant::now, |t| t + MARK_INTERVAL),
+        )
+    }
+
+    /// The marks to send at `now`: up to [`MARK_BATCH`] queued channels,
+    /// or nothing before [`MARK_INTERVAL`] has passed since the last batch.
+    pub fn take_marks(&mut self, now: Instant) -> Vec<(ChannelId, MessageId)> {
+        if self.queued.is_empty() || self.last_mark.is_some_and(|t| now < t + MARK_INTERVAL) {
+            return Vec::new();
+        }
+        self.last_mark = Some(now);
+        let mut out = Vec::new();
+        while out.len() < MARK_BATCH {
+            let Some(e) = self.queued.pop_first() else {
+                break;
+            };
+            out.push(e);
+        }
+        out
+    }
+
+    /// A mark that could not be written goes back in the queue.
+    pub fn requeue(&mut self, channel: ChannelId, id: MessageId) {
+        if self.rows.contains_key(&channel) {
+            self.queue(channel, id);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
