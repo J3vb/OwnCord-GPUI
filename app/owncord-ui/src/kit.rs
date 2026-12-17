@@ -6,10 +6,11 @@ use std::borrow::Cow;
 use std::time::Duration;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, AssetSource, Context, ElementId, Entity, IntoElement,
-    Render, SharedString, Styled as _, Subscription, Task, Window, WindowOptions,
+    AnyWindowHandle, App, AppContext as _, AssetSource, Context, ElementId, Entity, FocusHandle,
+    IntoElement, Render, SharedString, Styled as _, Subscription, Task, Window, WindowOptions,
 };
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
+use gpui_kit::component::checkbox::Checkbox as KitCheckbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Icon as KitIcon, Sizable as _};
 
@@ -21,7 +22,15 @@ pub use gpui_kit::base::Root;
 
 gpui_kit::assets::icon_assets!(
     ExtraIcons,
-    [Hash, Volume2, Headphones, Users, MessageSquare]
+    [
+        Hash,
+        Volume2,
+        Headphones,
+        Users,
+        MessageSquare,
+        ShieldCheck,
+        X
+    ]
 );
 
 /// The bundled icons: the kit's component icons plus the few the shell
@@ -285,6 +294,14 @@ impl Button {
         self
     }
 
+    /// Focuses through `handle`, so a dialog can give this button the
+    /// initial focus (Enter and Space then press it).
+    #[must_use]
+    pub fn track_focus(mut self, handle: &FocusHandle) -> Self {
+        self.inner = self.inner.track_focus(handle);
+        self
+    }
+
     /// The handler for a click or Enter/Space while focused.
     #[must_use]
     pub fn on_click(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
@@ -295,6 +312,44 @@ impl Button {
 
 impl IntoElement for Button {
     type Element = <KitButton as IntoElement>::Element;
+
+    fn into_element(self) -> Self::Element {
+        self.inner.into_element()
+    }
+}
+
+/// A tick box with a label.
+pub struct CheckBox {
+    inner: KitCheckbox,
+}
+
+impl CheckBox {
+    /// A tick box labelled `label`.
+    pub fn new(id: impl Into<ElementId>, label: Text) -> Self {
+        Self {
+            inner: KitCheckbox::new(id).label(label.resolve()),
+        }
+    }
+
+    /// Whether it is ticked.
+    #[must_use]
+    pub fn checked(mut self, checked: bool) -> Self {
+        self.inner = self.inner.checked(checked);
+        self
+    }
+
+    /// Called with the new state on a click or Space.
+    #[must_use]
+    pub fn on_change(mut self, f: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
+        self.inner = self
+            .inner
+            .on_change(move |checked, w, cx| f(*checked, w, cx));
+        self
+    }
+}
+
+impl IntoElement for CheckBox {
+    type Element = <KitCheckbox as IntoElement>::Element;
 
     fn into_element(self) -> Self::Element {
         self.inner.into_element()

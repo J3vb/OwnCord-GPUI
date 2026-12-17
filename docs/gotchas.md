@@ -714,6 +714,20 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-16; Status: workaround.
 - Refs: gpui 0.3.0 `src/app.rs` (`SHUTDOWN_TIMEOUT`, `App::shutdown`), `app/owncord-bridge/src/quit.rs`, `app/owncord-app/tests/quit.rs`.
 
+### G-340 A kit button with focus activates on key release, not on `simulate_keystrokes`
+- Symptom: a GPUI test focused the certificate prompt's Disconnect button and sent `simulate_keystrokes("enter")`; nothing happened, although Enter presses the button in the app.
+- Cause: gpui-kit 1.0.0 buttons treat Enter and Space as a keyboard click that completes on the key release. `simulate_keystrokes` dispatches the key press only.
+- Fix: the test sends a `KeyDownEvent` and then a `KeyUpEvent` for `enter` (`press_enter` in `app/features/feat-connect/tests/connect.rs`), as the kit's own button tests do.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: gpui-component 1.0.0 `src/button/button.rs` tests (`enabled_button_delegates_pointer_enter_and_space_once`).
+
+### G-341 An overlay card that calls back into the screen which reads it panics
+- Symptom: "cannot read CertificateCard while it is already being updated" when Accept was pressed on the certificate prompt.
+- Cause: the card's click handler runs inside an update of the card; it updated the sign-in screen, whose `trust_certificate` reads the card to check the tick box. GPUI entities cannot be read while they are being updated.
+- Fix: the card hands the call to `window.defer`, so the screen runs after the card's update ends. A screen method that may be reached from a child's handler and reads that child goes through `defer` the same way.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `app/features/feat-connect/src/cert.rs` (`CertificateCard::accept`).
+
 ## Real-server scenarios
 
 ### G-130 CI cannot build the app crates without the GPUI Linux packages
