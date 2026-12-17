@@ -10,3 +10,11 @@ mod signin;
 
 pub use account::SlowAccount;
 pub use signin::{FAKE_TOKEN, FakeSignIn};
+
+/// The failure of a password step the server refused (HTTP 401).
+pub fn refused_password() -> crate::FlowError {
+    crate::FlowError::from(owncord_transport::TransportError::Http {
+        status: 401,
+        api_code: None,
+    })
+}

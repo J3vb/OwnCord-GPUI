@@ -37,6 +37,13 @@ pub struct ProfileEntry {
     /// their keychain entries.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub accounts: Vec<i64>,
+    /// The account whose password the keychain remembers for this server
+    /// (Remember password), if any. The password itself is never here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remembered: Option<i64>,
+    /// Sign in with the remembered password at launch (Auto connect).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto_login: bool,
 }
 
 /// The saved servers, in list order.
@@ -106,6 +113,8 @@ mod tests {
             username: "alice".into(),
             last_connected: Some(1_700_000_000),
             accounts: vec![7],
+            remembered: Some(7),
+            auto_login: true,
         }
     }
 
