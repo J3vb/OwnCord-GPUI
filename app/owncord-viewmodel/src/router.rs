@@ -12,6 +12,7 @@ use jiff::tz::TimeZone;
 use owncord_bridge::{EventPump, PumpBudget, Wake};
 use owncord_client::types::{DeltaGroup, DeltaKind, SessionId, SharedAccumulator, WindowKey};
 
+use crate::activity::Activity;
 use crate::channel_tree::ChannelTree;
 use crate::composer_draft::ComposerDrafts;
 use crate::member_list::MemberList;
@@ -33,6 +34,8 @@ pub struct Applied {
     pub tree: bool,
     /// The member list changed.
     pub members: bool,
+    /// Unread counters or typing changed.
+    pub activity: bool,
     /// Message windows that changed.
     pub windows: usize,
     /// The group ended its session.
@@ -51,6 +54,8 @@ pub struct ViewModels {
     pub tree: Entity<ChannelTree>,
     /// The member list of the live session.
     pub members: Entity<MemberList>,
+    /// Unread counters and typing, by session.
+    pub activity: Entity<Activity>,
     /// Navigation.
     pub navigator: Entity<Navigator>,
     /// Unsent composer text per conversation (no observers).
@@ -79,6 +84,7 @@ impl ViewModels {
             servers: cx.new(|_| ServerList::new()),
             tree: cx.new(|_| ChannelTree::new()),
             members: cx.new(|_| MemberList::new()),
+            activity: cx.new(|_| Activity::new()),
             navigator: cx.new(|_| Navigator::new()),
             drafts: cx.new(|_| ComposerDrafts::new()),
             windows: HashMap::new(),
@@ -142,6 +148,7 @@ impl ViewModels {
                         }
                         self.drafts
                             .update(cx, |d, _| d.channel_removed(session, *channel));
+                        out.activity |= self.activity.update(cx, |a, _| a.apply(delta));
                         // Leave the channel before observers of the tree
                         // look for it (the shell then opens the first one).
                         self.navigator.update(cx, |n, cx| {
@@ -155,6 +162,7 @@ impl ViewModels {
                     out.ended = true;
                     out.tree |= self.tree.update(cx, |t, _| t.apply(delta));
                     out.members |= self.members.update(cx, |m, _| m.apply(delta));
+                    out.activity |= self.activity.update(cx, |a, _| a.apply(delta));
                     for (key, w) in &self.windows {
                         if w.update(cx, |w, _| w.apply(delta)) && !touched.contains(key) {
                             touched.push(*key);
@@ -169,6 +177,9 @@ impl ViewModels {
                 | DeltaKind::TimeoutsChanged { .. } => {
                     out.members |= self.members.update(cx, |m, _| m.apply(delta));
                 }
+                DeltaKind::UnreadChanged { .. } | DeltaKind::TypingChanged { .. } => {
+                    out.activity |= self.activity.update(cx, |a, _| a.apply(delta));
+                }
                 kind => {
                     if let Some(key) = kind.window() {
                         let w = self.window(key, cx);
@@ -176,8 +187,6 @@ impl ViewModels {
                             touched.push(key);
                         }
                     }
-                    // Typing and unread counters get their entities with
-                    // their reducers (phase 1 lane F).
                 }
             }
         }
@@ -186,6 +195,15 @@ impl ViewModels {
         }
         if out.members {
             self.members.update(cx, |_, cx| cx.notify());
+        }
+        if out.activity {
+            let (unread, mentions) = self.activity.read(cx).totals(session);
+            self.activity.update(cx, |_, cx| cx.notify());
+            self.servers.update(cx, |s, cx| {
+                if s.set_unread(session, unread, mentions) {
+                    cx.notify();
+                }
+            });
         }
         for key in &touched {
             if let Some(w) = self.windows.get(key) {
