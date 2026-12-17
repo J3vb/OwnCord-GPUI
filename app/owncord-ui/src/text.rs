@@ -221,6 +221,10 @@ pub enum Key {
     Unmute,
     /// "Undeafen" (the deafen button while deafened).
     Undeafen,
+    /// The mic button under a moderator's mute.
+    MutedByModerator,
+    /// The deafen button under a moderator's deafen.
+    DeafenedByModerator,
     /// "Voice connected" (voice panel row 1, UI-11).
     VoiceConnected,
     /// "Connecting…": the join or the room is on its way.
@@ -508,6 +512,8 @@ fn english(key: Key) -> &'static str {
         Key::Settings => "Settings",
         Key::Unmute => "Unmute",
         Key::Undeafen => "Undeafen",
+        Key::MutedByModerator => "You were muted by a moderator",
+        Key::DeafenedByModerator => "You were deafened by a moderator",
         Key::VoiceConnected => "Voice connected",
         Key::VoiceConnecting => "Connecting\u{2026}",
         Key::VoiceSecuring => "Securing\u{2026}",

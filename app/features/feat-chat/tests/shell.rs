@@ -827,7 +827,7 @@ fn the_voice_panel_shows_the_call_and_leaves_it(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_user_bar_mutes_and_deafens(cx: &mut TestAppContext) {
     use VoiceControl::{Deafen, Mute};
-    let (_shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     let controls = |vcx: &mut VisualTestContext| {
         vcx.update(|_, cx| {
             let c = models.read(cx).voice.read(cx).controls();
@@ -838,6 +838,11 @@ fn the_user_bar_mutes_and_deafens(cx: &mut TestAppContext) {
     assert_eq!(controls(&mut vcx), (true, false));
     click(&mut vcx, "user-mute");
     assert_eq!(controls(&mut vcx), (false, false));
+    // Two presses a second, as the server takes: a third is dropped.
+    click(&mut vcx, "user-deafen");
+    assert_eq!(controls(&mut vcx), (false, false), "over the budget");
+    let later = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    vcx.update(|_, cx| shell.update(cx, |s, _| s.set_clock(move || later)));
     click(&mut vcx, "user-deafen");
     assert_eq!(controls(&mut vcx), (true, true));
     click(&mut vcx, "user-deafen");
@@ -855,4 +860,61 @@ fn the_user_bar_mutes_and_deafens(cx: &mut TestAppContext) {
         ]
         .map(VoiceAsk::Control)
     );
+}
+
+/// UI-14: a moderator's mute and deafen of the user in the call reach the
+/// user bar: both buttons show off, say why, and do nothing.
+#[gpui::test]
+fn a_moderators_mute_and_deafen_lock_the_user_bar(cx: &mut TestAppContext) {
+    use feat_chat::views::chrome::VoiceButton;
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev, UserId, VoiceStateRow};
+    use owncord_ui::{Key, kit::IconName};
+
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    vcx.update(|_, cx| {
+        fixtures::call(&models, session(), std::time::Duration::from_secs(5), cx);
+        let row = VoiceStateRow {
+            channel_id: ch(fixtures::LOUNGE),
+            user_id: UserId::new(1).unwrap(),
+            muted: false,
+            deafened: false,
+            server_muted: true,
+            server_deafened: true,
+            camera: false,
+            screenshare: false,
+        };
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(50),
+                    vec![DeltaKind::VoiceRosterChanged {
+                        roster: std::sync::Arc::from(vec![row]),
+                    }],
+                ),
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
+    let buttons = vcx.update(|_, cx| shell.read(cx).voice_buttons(cx));
+    assert_eq!(
+        buttons.mic,
+        VoiceButton {
+            icon: IconName::MicOff,
+            label: Key::MutedByModerator,
+            disabled: true
+        }
+    );
+    assert_eq!(
+        buttons.deafen,
+        VoiceButton {
+            icon: IconName::HeadphoneOff,
+            label: Key::DeafenedByModerator,
+            disabled: true
+        }
+    );
+    click(&mut vcx, "user-mute");
+    click(&mut vcx, "user-deafen");
+    assert!(sent.5.borrow().is_empty(), "{:?}", sent.5.borrow());
 }

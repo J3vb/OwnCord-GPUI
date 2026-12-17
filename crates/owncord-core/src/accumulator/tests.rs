@@ -949,3 +949,39 @@ fn a_closed_gate_admits_only_the_barrier() {
     assert!(!out.dropped);
     assert_eq!(acc.group_count(), 1);
 }
+
+/// Two roster changes before a drain leave one delta: the later roster.
+#[test]
+fn two_roster_changes_before_a_drain_leave_the_later() {
+    use owncord_proto::payloads::VoiceStateRow;
+    let row = |muted| VoiceStateRow {
+        channel_id: ch(10),
+        user_id: UserId::new(2).unwrap(),
+        muted,
+        deafened: false,
+        server_muted: false,
+        server_deafened: false,
+        camera: false,
+        screenshare: false,
+    };
+    let mut a = DeltaAccumulator::new();
+    for (rev, muted) in [(1, false), (2, true)] {
+        a.push(group(
+            1,
+            rev,
+            vec![DeltaKind::VoiceRosterChanged {
+                roster: Arc::from([row(muted)]),
+            }],
+        ));
+    }
+    let all = a.take_all();
+    let rosters: Vec<&DeltaKind> = all
+        .iter()
+        .flat_map(|g| g.deltas.iter().map(|d| &d.kind))
+        .collect();
+    assert_eq!(rosters.len(), 1, "{rosters:?}");
+    let DeltaKind::VoiceRosterChanged { roster } = rosters[0] else {
+        panic!()
+    };
+    assert!(roster[0].muted, "the later");
+}

@@ -2631,7 +2631,7 @@ async fn the_call_status_follows_the_join_and_the_engine() {
     engine
         .emit(VoiceOutput {
             owner: stale,
-            kind: VoiceOutputKind::Error(VoiceError::Connect),
+            kind: VoiceOutputKind::Error(VoiceError::HeldElsewhere),
         })
         .await
         .unwrap();
@@ -2654,7 +2654,235 @@ async fn the_call_status_follows_the_join_and_the_engine() {
         panic!("held")
     };
     assert!(media.was_connected && !media.speaking);
+    assert_ne!(
+        media.error,
+        Some(VoiceError::HeldElsewhere),
+        "the stale call's error never shows"
+    );
     h.leave_voice(sid);
     until("idle", || *status.borrow() == CallStatus::Idle).await;
+    h.shutdown().await;
+}
+
+/// A socket that comes back by replay gets no roster: a mute the user set
+/// while it was down, which core could not write, is restated on the
+/// resume.
+#[tokio::test(start_paused = true)]
+async fn a_mute_while_the_socket_is_down_is_restated_on_a_replay_resume() {
+    let server = server();
+    let (client, _engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = held(&server, &h).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(self_frames(&server).is_empty());
+    server.cut_token(A);
+    h.set_voice_muted(true);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    connected(&h, sid).await;
+    until("restated", || {
+        self_frames(&server).contains(&"muted=true".to_owned())
+    })
+    .await;
+    assert_eq!(server.auth_count(), 2);
+    assert_eq!(self_frames(&server), ["muted=true"]);
+    assert_eq!(
+        server.client_frames_of(A, "voice_join").len(),
+        1,
+        "resumed, not rejoined"
+    );
+    h.shutdown().await;
+}
+
+/// Own-state frames keep to the server's budget of two per kind per
+/// second: a third waits for the window and then carries the latest value;
+/// a change undone before then sends nothing.
+#[tokio::test(start_paused = true)]
+async fn own_state_frames_keep_to_the_servers_budget() {
+    let server = server();
+    let (client, _engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let _sid = held(&server, &h).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    h.set_voice_muted(true);
+    h.set_voice_muted(false);
+    h.set_voice_muted(true);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(self_frames(&server), ["muted=true", "muted=false"]);
+    until("paced", || self_frames(&server).len() == 3).await;
+    assert_eq!(self_frames(&server)[2], "muted=true");
+    // Two more changes in a fresh window, then one undone before the next.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    h.set_voice_muted(false);
+    h.set_voice_muted(true);
+    h.set_voice_muted(false);
+    h.set_voice_muted(true);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(
+        self_frames(&server)[3..],
+        ["muted=false", "muted=true"],
+        "the server already has the latest"
+    );
+    h.shutdown().await;
+}
+
+fn moderated(
+    muted: bool,
+    deafened: bool,
+    server_muted: bool,
+    server_deafened: bool,
+) -> VoiceStateRow {
+    VoiceStateRow {
+        muted,
+        server_muted,
+        ..own_row(deafened, server_deafened)
+    }
+}
+
+/// A moderator's mute reaches the engine and its lift restores the user's
+/// own mute: the mic opens only for a user who had not muted.
+#[tokio::test(start_paused = true)]
+async fn a_moderator_mute_holds_the_engine_until_lifted() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = held(&server, &h).await;
+    let CallOwnership::HeldHere(owner) = h.ownership(sid) else {
+        panic!("held")
+    };
+    let voice = h.voice();
+    let last_mute = || {
+        controls_of(&engine, owner)
+            .into_iter()
+            .rfind(|c| c.starts_with("muted="))
+    };
+    voice.on_signal(
+        sid,
+        VoiceSignal::State(moderated(false, false, true, false)),
+    );
+    assert_eq!(last_mute().as_deref(), Some("muted=true"), "moderator mute");
+    // The user's unmute is not the server's to take while it holds.
+    h.set_voice_muted(false);
+    assert_eq!(last_mute().as_deref(), Some("muted=true"));
+    voice.on_signal(
+        sid,
+        VoiceSignal::State(moderated(false, false, false, false)),
+    );
+    assert_eq!(last_mute().as_deref(), Some("muted=false"), "lifted: open");
+
+    // A user who muted first stays muted through the lift.
+    h.set_voice_muted(true);
+    voice.on_signal(sid, VoiceSignal::State(moderated(true, false, true, false)));
+    let before = controls_of(&engine, owner).len();
+    voice.on_signal(
+        sid,
+        VoiceSignal::State(moderated(true, false, false, false)),
+    );
+    assert_eq!(last_mute().as_deref(), Some("muted=true"));
+    assert_eq!(
+        controls_of(&engine, owner).len(),
+        before,
+        "nothing to change"
+    );
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(
+        !self_frames(&server).contains(&"muted=false".to_owned()),
+        "never asks the server to lift a moderator's mute"
+    );
+    h.shutdown().await;
+}
+
+/// A moderator's deafen reaches the engine; its lift, which also clears
+/// the row's own deafen, keeps a deafen the user set before and restates
+/// it to the server.
+#[tokio::test(start_paused = true)]
+async fn a_moderator_deafen_lift_keeps_the_users_own_deafen() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = held(&server, &h).await;
+    let CallOwnership::HeldHere(owner) = h.ownership(sid) else {
+        panic!("held")
+    };
+    let voice = h.voice();
+    voice.on_signal(sid, VoiceSignal::State(moderated(false, false, true, true)));
+    let controls = controls_of(&engine, owner);
+    assert!(
+        controls.ends_with(&["muted=true".to_owned(), "deafened=true".to_owned()]),
+        "{controls:?}"
+    );
+    // The lift with the user's own state undeafened: the engine opens.
+    voice.on_signal(
+        sid,
+        VoiceSignal::State(moderated(false, false, false, false)),
+    );
+    let controls = controls_of(&engine, owner);
+    assert!(
+        controls.ends_with(&["muted=false".to_owned(), "deafened=false".to_owned()]),
+        "{controls:?}"
+    );
+
+    h.set_voice_deafened(true);
+    until("deafen sent", || {
+        self_frames(&server).contains(&"deafened=true".to_owned())
+    })
+    .await;
+    voice.on_signal(sid, VoiceSignal::State(moderated(false, true, true, true)));
+    voice.on_signal(
+        sid,
+        VoiceSignal::State(moderated(false, false, false, false)),
+    );
+    assert_eq!(
+        controls_of(&engine, owner)
+            .into_iter()
+            .rfind(|c| c.starts_with("deafened=")),
+        Some("deafened=true".to_owned()),
+        "the user's own deafen holds"
+    );
+    until("restated", || {
+        self_frames(&server)
+            .iter()
+            .filter(|f| *f == "deafened=true")
+            .count()
+            == 2
+    })
+    .await;
+    h.shutdown().await;
+}
+
+/// A join of another channel moves the call: the status goes from the held
+/// call to joining the new one, never through idle.
+#[tokio::test(start_paused = true)]
+async fn a_move_to_another_channel_never_shows_idle() {
+    let server = server();
+    let (client, _engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = held(&server, &h).await;
+    let mut status = h.call_status();
+    status.borrow_and_update();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&seen);
+    let recorder = tokio::spawn(async move {
+        while status.changed().await.is_ok() {
+            let s = status.borrow_and_update().clone();
+            log.lock().unwrap().push(s);
+        }
+    });
+    h.join_voice(sid, ch(11)).unwrap();
+    assert_eq!(
+        *h.call_status().borrow(),
+        CallStatus::Joining {
+            session: sid,
+            channel: ch(11)
+        }
+    );
+    until("held in 11", || {
+        matches!(&*h.call_status().borrow(), CallStatus::Held { owner, .. } if owner.channel == ch(11))
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    recorder.abort();
+    let seen = seen.lock().unwrap().clone();
+    assert!(!seen.is_empty());
+    assert!(!seen.contains(&CallStatus::Idle), "{seen:?}");
     h.shutdown().await;
 }

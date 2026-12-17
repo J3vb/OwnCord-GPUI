@@ -17,7 +17,7 @@ use owncord_ui::components::Avatar;
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::theme::{avatar_color, avatar_initial};
 use owncord_ui::{Button, ButtonKind, Key, MenuItem, Text, Theme, UserText};
-use owncord_viewmodel::ConnectionBadge;
+use owncord_viewmodel::{ConnectionBadge, Moderation, SelfVoice};
 
 use super::shell::{Fold, ServerShell};
 use super::status_menu::{status_menu, status_name};
@@ -410,7 +410,7 @@ pub fn bottom_bar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl In
         .unwrap_or_default();
     let me = cx.entity().downgrade();
     let (mute, deafen) = (me.clone(), me.clone());
-    let voice = shell.models.read(cx).voice.read(cx).controls();
+    let buttons = shell.voice_buttons(cx);
     let own = shell.own_presence(cx);
     let own_line: SharedString = own.custom.as_ref().map_or_else(
         || status_name(own.status),
@@ -491,39 +491,21 @@ pub fn bottom_bar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl In
                 // deafened shows the mic muted too, as the current client.
                 .child(
                     div().debug_selector(|| "user-mute".into()).child(
-                        Button::icon(
-                            "user-mute",
-                            if voice.muted() {
-                                IconName::MicOff
-                            } else {
-                                IconName::Mic
-                            },
-                            Text::new(if voice.muted() {
-                                Key::Unmute
-                            } else {
-                                Key::Mute
+                        Button::icon("user-mute", buttons.mic.icon, Text::new(buttons.mic.label))
+                            .disabled(buttons.mic.disabled)
+                            .on_click(move |_, cx| {
+                                mute.update(cx, |s, cx| s.toggle_mute(cx)).ok();
                             }),
-                        )
-                        .on_click(move |_, cx| {
-                            mute.update(cx, |s, cx| s.toggle_mute(cx)).ok();
-                        }),
                     ),
                 )
                 .child(
                     div().debug_selector(|| "user-deafen".into()).child(
                         Button::icon(
                             "user-deafen",
-                            if voice.deafened() {
-                                IconName::HeadphoneOff
-                            } else {
-                                IconName::Headphones
-                            },
-                            Text::new(if voice.deafened() {
-                                Key::Undeafen
-                            } else {
-                                Key::Deafen
-                            }),
+                            buttons.deafen.icon,
+                            Text::new(buttons.deafen.label),
                         )
+                        .disabled(buttons.deafen.disabled)
                         .on_click(move |_, cx| {
                             deafen.update(cx, |s, cx| s.toggle_deafen(cx)).ok();
                         }),
@@ -556,4 +538,69 @@ pub fn bottom_bar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl In
                 .child(icon(IconName::MessageSquare).size(px(16.)))
                 .child(Text::new(Key::Direct).resolve()),
         )
+}
+
+/// One of the user bar's voice buttons as drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VoiceButton {
+    /// The glyph.
+    pub icon: IconName,
+    /// The tooltip.
+    pub label: Key,
+    /// Under a moderator's mute or deafen, which the user cannot lift.
+    pub disabled: bool,
+}
+
+/// The user bar's mic and deafen buttons (UI-14).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VoiceButtons {
+    /// Mute and unmute.
+    pub mic: VoiceButton,
+    /// Deafen and undeafen.
+    pub deafen: VoiceButton,
+}
+
+/// The buttons for the user's own `controls` under `moderation`, as the
+/// current client's user bar: a moderator's mute or deafen shows the
+/// button off and disabled, and says why.
+pub fn voice_buttons(controls: SelfVoice, moderation: Moderation) -> VoiceButtons {
+    let mic = if moderation.muted {
+        VoiceButton {
+            icon: IconName::MicOff,
+            label: Key::MutedByModerator,
+            disabled: true,
+        }
+    } else if controls.muted() {
+        VoiceButton {
+            icon: IconName::MicOff,
+            label: Key::Unmute,
+            disabled: false,
+        }
+    } else {
+        VoiceButton {
+            icon: IconName::Mic,
+            label: Key::Mute,
+            disabled: false,
+        }
+    };
+    let deafen = if moderation.deafened {
+        VoiceButton {
+            icon: IconName::HeadphoneOff,
+            label: Key::DeafenedByModerator,
+            disabled: true,
+        }
+    } else if controls.deafened() {
+        VoiceButton {
+            icon: IconName::HeadphoneOff,
+            label: Key::Undeafen,
+            disabled: false,
+        }
+    } else {
+        VoiceButton {
+            icon: IconName::Headphones,
+            label: Key::Deafen,
+            disabled: false,
+        }
+    };
+    VoiceButtons { mic, deafen }
 }

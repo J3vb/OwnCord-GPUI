@@ -135,10 +135,10 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| Join/leave voice channel | partial: a voice channel's row joins it (another row moves the call, the current one does nothing), the voice panel's red button leaves; no notice when a join is refused |
+| Join/leave voice channel | partial: a voice channel's row joins it (another row moves the call, the current one does nothing), the voice panel's red button leaves |
 | LiveKit transport | not started |
-| Mute / deafen | partial: the user bar's mic and deafen buttons, with the current client's deafen-also-mutes rules, kept per process and sent to the server as `voice_mute` / `voice_deafen` during a call; moderator mute and deafen are respected; no keyboard shortcuts |
-| Roster, speaking rings | partial: participants listed under their voice channel in arrival order; only the user's own speaking ring (others' speaking state not decoded yet); no per-participant mute icons |
+| Mute / deafen | partial: the user bar's mic and deafen buttons with the current client's rules (deafen also mutes, two presses a second), kept per process and sent to the server as `voice_mute` / `voice_deafen` during a call within its budget; a moderator's mute and deafen apply to the call and lock the buttons; keyboard shortcuts not started |
+| Roster, speaking rings | partial: participants listed under their voice channel in arrival order, per session; the user's own speaking ring; other participants' rings, and the participants' mute and deafen icons in the tree (a later PR), not started |
 | Input processing | not started |
 | Output processing | not started |
 | Device selection | not started |
@@ -147,7 +147,7 @@ Settings rows are the settings tabs of the current client.
 | Media server on the client's own loopback (Windows) | open: this client's media stack (libwebrtc) gathers on network adapters only, so a media server that offers only a loopback address (`node_ip: 127.0.0.1`) is not reachable from Windows, where the web client connects; options: let libwebrtc gather on loopback through the SDK's network or port-allocator settings if it exposes them, or document the supported configuration (G-368) |
 | Token refresh and reconnect (media) | not started |
 | Connection stats / diagnostics | not started |
-| Voice widget / dock | partial: voice panel (UI-11) above the user bar: status, call timer, channel name, Secured chip, leave; camera, screen share and music drawn but not available; no ping (the engine reports no stats yet); no tiles; no narrow-layout call strip |
+| Voice widget / dock | partial: voice panel (UI-11) above the user bar: status, call timer, channel name, Secured chip, ping when reported, leave; camera, screen share and music shown dimmed until each feature lands; tiles and the narrow-layout call strip not started |
 | Voice channel moderation | not started |
 | Listen-only / watch subscriptions | not started |
 

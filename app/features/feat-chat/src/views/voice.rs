@@ -5,6 +5,7 @@
 //! only the panel.
 
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -19,8 +20,8 @@ use owncord_viewmodel::{CallFailure, PanelPhase, ViewModels, VoicePanel, format_
 use crate::ChatActions;
 
 /// How row 3 shows the buttons of features not built yet (camera, screen
-/// share, music). The owner has not picked yet; this one switch changes
-/// it.
+/// share, music). The owner picked dimmed (`docs/design.md` UI-11); this
+/// one switch changes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnbuiltButtons {
     /// Drawn, dimmed and not clickable, with a "Not available yet" tooltip.
@@ -36,9 +37,9 @@ pub const UNBUILT_BUTTONS: UnbuiltButtons = UnbuiltButtons::Disabled;
 pub fn phase_text(phase: PanelPhase) -> (Key, PhaseTone) {
     match phase {
         PanelPhase::Connecting => (Key::VoiceConnecting, PhaseTone::Neutral),
-        PanelPhase::Securing => (Key::VoiceSecuring, PhaseTone::Neutral),
+        PanelPhase::Securing => (Key::VoiceSecuring, PhaseTone::Pending),
         PanelPhase::Connected => (Key::VoiceConnected, PhaseTone::Good),
-        PanelPhase::Reconnecting => (Key::VoiceReconnecting, PhaseTone::Neutral),
+        PanelPhase::Reconnecting => (Key::VoiceReconnecting, PhaseTone::Pending),
         PanelPhase::Failed(CallFailure::JoinFailed) => (Key::VoiceJoinFailed, PhaseTone::Bad),
         PanelPhase::Failed(CallFailure::Lost) => (Key::VoiceLost, PhaseTone::Bad),
         PanelPhase::Failed(CallFailure::NotSecured) => (Key::VoiceNotSecured, PhaseTone::Bad),
@@ -49,20 +50,39 @@ pub fn phase_text(phase: PanelPhase) -> (Key, PhaseTone) {
 /// Row 1's colour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PhaseTone {
-    /// Joining or recovering: the muted text colour.
+    /// Joining: the muted text colour.
     Neutral,
+    /// Securing or reconnecting: amber, as the current client.
+    Pending,
     /// Connected: green.
     Good,
     /// No media: red.
     Bad,
 }
 
+/// What the panel shows apart from the timer, to redraw only on change.
+type Shown = Option<(VoicePanel, Option<Arc<str>>)>;
+
 /// The panel view.
 pub struct VoicePanelView {
     models: Entity<ViewModels>,
     chat: Rc<dyn ChatActions>,
     tick: Option<Task<()>>,
+    shown: Shown,
     _subscriptions: Vec<Subscription>,
+}
+
+fn shown(models: &Entity<ViewModels>, cx: &App) -> Shown {
+    let call = models.read(cx).voice.read(cx);
+    call.panel(Instant::now()).map(|p| {
+        (
+            VoicePanel {
+                elapsed: Duration::ZERO,
+                ..p
+            },
+            call.channel_name(),
+        )
+    })
 }
 
 impl VoicePanelView {
@@ -72,16 +92,22 @@ impl VoicePanelView {
         chat: Rc<dyn ChatActions>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let m = models.read(cx);
-        let (voice, tree) = (m.voice.clone(), m.tree.clone());
-        let subs = vec![
-            cx.observe(&voice, |_, _, cx| cx.notify()),
-            cx.observe(&tree, |_, _, cx| cx.notify()),
-        ];
+        let voice = models.read(cx).voice.clone();
+        // The call status changes with every speaking report; the panel
+        // redraws only when what it shows changes (the timer ticks itself).
+        let subs = vec![cx.observe(&voice, |this: &mut Self, _, cx| {
+            let now = shown(&this.models, cx);
+            if now != this.shown {
+                this.shown = now;
+                cx.notify();
+            }
+        })];
+        let shown = shown(&models, cx);
         Self {
             models,
             chat,
             tick: None,
+            shown,
             _subscriptions: subs,
         }
     }
@@ -101,12 +127,15 @@ impl VoicePanelView {
         }));
     }
 
-    fn channel_name(&self, panel: &VoicePanel, cx: &App) -> SharedString {
-        let tree = self.models.read(cx).tree.read(cx);
-        tree.session()
-            .filter(|s| *s == panel.session)
-            .and_then(|_| tree.channel(panel.channel))
-            .map(|c| SharedString::from(c.name.to_string()))
+    /// The call's channel, from its own session's tree, whichever server
+    /// is open.
+    fn channel_name(&self, cx: &App) -> SharedString {
+        self.models
+            .read(cx)
+            .voice
+            .read(cx)
+            .channel_name()
+            .map(|n| SharedString::from(n.to_string()))
             .unwrap_or_default()
     }
 }
@@ -115,6 +144,7 @@ fn tone_color(tone: PhaseTone, cx: &App) -> Hsla {
     let c = Theme::of(cx).colors;
     match tone {
         PhaseTone::Neutral => c.text_muted,
+        PhaseTone::Pending => c.text_warning,
         PhaseTone::Good => c.green,
         PhaseTone::Bad => c.text_danger,
     }
@@ -171,7 +201,7 @@ impl Render for VoicePanelView {
         let c = t.colors;
         let (key, tone) = phase_text(panel.phase);
         let tone = tone_color(tone, cx);
-        let name = self.channel_name(&panel, cx);
+        let name = self.channel_name(cx);
         let unbuilt = [
             ("voice-camera", IconName::Video, Key::VoiceCamera),
             ("voice-screen", IconName::Monitor, Key::VoiceScreenShare),

@@ -320,3 +320,163 @@ fn the_voice_roster_reaches_the_tree_and_the_own_ring_follows_the_call(cx: &mut 
         );
     });
 }
+
+fn moderated_row(user: i64, chan: i64, server_muted: bool) -> VoiceStateRow {
+    VoiceStateRow {
+        server_muted,
+        ..in_voice(user, chan)
+    }
+}
+
+/// Each session keeps its own roster: the tree lists the roster of the
+/// session it shows, a session with none lists nobody (a first `ready`
+/// with nobody in voice sends no roster), another session's roster
+/// changes nothing shown, and the call's moderation comes from the call's
+/// own session.
+#[gpui::test]
+fn rosters_are_kept_per_session(cx: &mut TestAppContext) {
+    let (a, b) = (sid(2), sid(3));
+    let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
+    let roster = |s: SessionId, rows: Vec<VoiceStateRow>| {
+        DeltaGroup::new(
+            s,
+            Rev(2),
+            vec![DeltaKind::VoiceRosterChanged {
+                roster: Arc::from(rows),
+            }],
+        )
+    };
+    let people = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            models
+                .read(cx)
+                .tree
+                .read(cx)
+                .voice_participants(ch(2))
+                .iter()
+                .map(|p| p.user.get())
+                .collect::<Vec<_>>()
+        })
+    };
+    let apply = |cx: &mut TestAppContext, g: DeltaGroup| {
+        cx.update(|cx| models.update(cx, |m, cx| m.apply_group(g, cx)));
+    };
+    cx.update(|cx| {
+        models.update(cx, |m, cx| {
+            m.servers.update(cx, |l, _| {
+                l.signed_in("a:1", "a:1", a);
+                l.set_user(a, UserId::new(7).unwrap());
+                l.signed_in("b:1", "b:1", b);
+                l.set_user(b, UserId::new(7).unwrap());
+            });
+        });
+    });
+    apply(cx, tree(a));
+    apply(cx, roster(a, vec![in_voice(7, 2), in_voice(9, 2)]));
+    assert_eq!(people(cx), [7, 9]);
+    apply(cx, tree(b));
+    assert!(people(cx).is_empty(), "b has nobody in voice");
+    apply(cx, roster(a, vec![in_voice(7, 2)]));
+    assert!(people(cx).is_empty(), "a's roster is not b's");
+    apply(cx, roster(b, vec![in_voice(4, 2)]));
+    assert_eq!(people(cx), [4]);
+    apply(cx, tree(a));
+    assert_eq!(people(cx), [7], "a's latest");
+
+    // The call is on a; a moderator mutes the user there.
+    let owner = VoiceOwner {
+        session_id: a,
+        channel: ch(2),
+        join_attempt: JoinAttempt(1),
+        request_id: RequestId::from_random_bytes([4; 16]),
+    };
+    cx.update(|cx| {
+        models.update(cx, |m, cx| {
+            m.set_call_status(
+                CallStatus::Held {
+                    owner,
+                    media: CallMedia::default(),
+                },
+                std::time::Instant::now(),
+                cx,
+            );
+        });
+    });
+    apply(cx, roster(b, vec![moderated_row(7, 2, true)]));
+    let moderation = |cx: &mut TestAppContext| cx.update(|cx| models.read(cx).moderation(cx));
+    assert!(!moderation(cx).muted, "b's row is not the call's");
+    apply(cx, roster(a, vec![moderated_row(7, 2, true)]));
+    assert!(moderation(cx).muted);
+    let now = std::time::Instant::now();
+    let sent = cx.update(|cx| models.update(cx, |m, cx| m.toggle_mute(now, cx)));
+    assert!(
+        sent.is_empty(),
+        "a moderator's mute is not the user's to lift"
+    );
+    apply(cx, roster(a, vec![moderated_row(7, 2, false)]));
+    assert!(!moderation(cx).muted);
+}
+
+/// A call status change that only the panel shows (a round trip) leaves
+/// the tree alone; the ring's change rebuilds it.
+#[gpui::test]
+fn only_a_ring_change_rebuilds_the_tree(cx: &mut TestAppContext) {
+    let s = sid(2);
+    let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
+    cx.update(|cx| {
+        models.update(cx, |m, cx| {
+            m.servers.update(cx, |l, _| {
+                l.signed_in("a:1", "a:1", s);
+                l.set_user(s, UserId::new(7).unwrap());
+            });
+            m.apply_group(tree(s), cx);
+            m.apply_group(
+                DeltaGroup::new(
+                    s,
+                    Rev(2),
+                    vec![DeltaKind::VoiceRosterChanged {
+                        roster: Arc::from(vec![in_voice(7, 2)]),
+                    }],
+                ),
+                cx,
+            );
+        });
+    });
+    let notes = Rc::new(Cell::new(0));
+    let n = Rc::clone(&notes);
+    let _sub = cx.update(|cx| {
+        let tree = models.read(cx).tree.clone();
+        cx.observe(&tree, move |_, _| n.set(n.get() + 1))
+    });
+    let owner = VoiceOwner {
+        session_id: s,
+        channel: ch(2),
+        join_attempt: JoinAttempt(1),
+        request_id: RequestId::from_random_bytes([4; 16]),
+    };
+    let set = |cx: &mut TestAppContext, speaking: bool, rtt: u32| {
+        cx.update(|cx| {
+            models.update(cx, |m, cx| {
+                m.set_call_status(
+                    CallStatus::Held {
+                        owner,
+                        media: CallMedia {
+                            state: Some(EngineState::Connected { secured: true }),
+                            speaking,
+                            rtt_ms: Some(rtt),
+                            ..CallMedia::default()
+                        },
+                    },
+                    std::time::Instant::now(),
+                    cx,
+                );
+            });
+        });
+        cx.run_until_parked();
+    };
+    set(cx, false, 20);
+    set(cx, false, 25);
+    assert_eq!(notes.get(), 0);
+    set(cx, true, 25);
+    assert_eq!(notes.get(), 1);
+}

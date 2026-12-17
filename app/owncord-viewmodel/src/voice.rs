@@ -8,7 +8,7 @@
 //! (`formatDuration`) and `Client/src/features/channels/voiceChannelClick.ts`
 //! (a click on the channel the user is in does not join again).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -155,13 +155,13 @@ pub struct VoicePanel {
     pub ping_ms: Option<u32>,
 }
 
-/// The call timer: `m:ss` under ten minutes, `mm:ss` under an hour, then
-/// `h:mm:ss`.
+/// The call timer: `mm:ss` under an hour, then `hh:mm:ss`, as the current
+/// client's padded `formatDuration`.
 pub fn format_call_timer(elapsed: Duration) -> String {
     let total = elapsed.as_secs();
     let (h, m, s) = (total / 3600, total / 60 % 60, total % 60);
     if h > 0 {
-        format!("{h}:{m:02}:{s:02}")
+        format!("{h:02}:{m:02}:{s:02}")
     } else {
         format!("{m:02}:{s:02}")
     }
@@ -176,6 +176,14 @@ fn failure(error: Option<&VoiceError>, was_connected: bool) -> CallFailure {
     }
 }
 
+/// Mute and deafen toggles allowed per [`TOGGLE_WINDOW`], together: the
+/// server takes two `voice_mute` and two `voice_deafen` a second, and one
+/// toggle sends at most one of each (the current client's
+/// `RateLimiter(2, 1000)`).
+pub const TOGGLES_PER_WINDOW: usize = 2;
+/// See [`TOGGLES_PER_WINDOW`].
+pub const TOGGLE_WINDOW: Duration = Duration::from_secs(1);
+
 /// The call as the panel and the user bar show it.
 #[derive(Debug, Default)]
 pub struct VoiceCall {
@@ -183,6 +191,13 @@ pub struct VoiceCall {
     /// The channel the timer runs for, and since when.
     since: Option<(ChannelId, Instant)>,
     controls: SelfVoice,
+    /// A moderator's mute or deafen of the user in the call.
+    moderation: Moderation,
+    /// When the last allowed toggles were pressed.
+    toggles: VecDeque<Instant>,
+    /// The voice channel names of each session, as its tree last showed
+    /// them: the panel names the call's channel whichever server is open.
+    names: HashMap<SessionId, HashMap<ChannelId, Arc<str>>>,
 }
 
 /// The channel and session `status` is about, if any.
@@ -213,6 +228,56 @@ impl VoiceCall {
     /// The user's own mute and deafen, to toggle.
     pub fn controls_mut(&mut self) -> &mut SelfVoice {
         &mut self.controls
+    }
+
+    /// A moderator's mute or deafen of the user in the call.
+    pub fn moderation(&self) -> Moderation {
+        self.moderation
+    }
+
+    /// Sets the moderation; returns whether it changed.
+    pub fn set_moderation(&mut self, moderation: Moderation) -> bool {
+        std::mem::replace(&mut self.moderation, moderation) != moderation
+    }
+
+    /// Whether a mute or deafen press at `now` may act; one over the
+    /// budget is dropped, as the current client drops it.
+    pub fn allow_toggle(&mut self, now: Instant) -> bool {
+        while self
+            .toggles
+            .front()
+            .is_some_and(|t| now.saturating_duration_since(*t) >= TOGGLE_WINDOW)
+        {
+            self.toggles.pop_front();
+        }
+        if self.toggles.len() >= TOGGLES_PER_WINDOW {
+            return false;
+        }
+        self.toggles.push_back(now);
+        true
+    }
+
+    /// Takes `session`'s voice channel names. Returns whether the call's
+    /// channel name changed.
+    pub fn set_channel_names(
+        &mut self,
+        session: SessionId,
+        names: HashMap<ChannelId, Arc<str>>,
+    ) -> bool {
+        let before = self.channel_name();
+        self.names.insert(session, names);
+        self.channel_name() != before
+    }
+
+    /// Forgets an ended session's channel names.
+    pub fn session_ended(&mut self, session: SessionId) {
+        self.names.remove(&session);
+    }
+
+    /// The name of the call's channel, when its session's tree showed it.
+    pub fn channel_name(&self) -> Option<Arc<str>> {
+        let (session, channel) = call_place(&self.status)?;
+        self.names.get(&session)?.get(&channel).cloned()
     }
 
     /// Takes the client's call status at `now`. The timer starts when a
@@ -423,7 +488,7 @@ mod tests {
         assert_eq!(f(61), "01:01");
         assert_eq!(f(12 * 60 + 41), "12:41");
         assert_eq!(f(3599), "59:59");
-        assert_eq!(f(3600), "1:00:00");
+        assert_eq!(f(3600), "01:00:00");
         assert_eq!(f(36_000 + 62), "10:01:02");
     }
 
@@ -694,5 +759,59 @@ mod tests {
         assert_eq!(r.session(), Some(other));
         r.session_ended(other);
         assert!(r.rows().is_empty());
+    }
+
+    /// Mute and deafen presses share a budget of two a second, as the
+    /// current client: a third is dropped until the first is a second old.
+    #[test]
+    fn presses_keep_to_two_a_second() {
+        let t0 = Instant::now();
+        let mut call = VoiceCall::new();
+        assert!(call.allow_toggle(t0));
+        assert!(call.allow_toggle(t0 + Duration::from_millis(100)));
+        assert!(!call.allow_toggle(t0 + Duration::from_millis(900)));
+        assert!(call.allow_toggle(t0 + Duration::from_millis(1_000)));
+        assert!(!call.allow_toggle(t0 + Duration::from_millis(1_050)));
+        assert!(call.allow_toggle(t0 + Duration::from_millis(1_100)));
+    }
+
+    /// A failed join shows its line until the call goes idle; the next join
+    /// starts a fresh timer.
+    #[test]
+    fn a_failed_join_closes_with_the_call() {
+        let t0 = Instant::now();
+        let mut call = VoiceCall::new();
+        call.set_status(held(10, 1, media(None, Some(VoiceError::Connect))), t0);
+        assert_eq!(
+            call.panel(t0).map(|p| p.phase),
+            Some(PanelPhase::Failed(CallFailure::JoinFailed))
+        );
+        assert!(call.set_status(CallStatus::Idle, t0 + Duration::from_secs(5)));
+        assert_eq!(call.panel(t0), None);
+        let t1 = t0 + Duration::from_secs(9);
+        call.set_status(
+            CallStatus::Joining {
+                session: sid(),
+                channel: ch(10),
+            },
+            t1,
+        );
+        assert_eq!(call.panel(t1).map(|p| p.elapsed), Some(Duration::ZERO));
+    }
+
+    /// The panel names the call's channel from its own session's channels,
+    /// whichever session the tree shows now.
+    #[test]
+    fn the_call_keeps_its_channel_name_across_servers() {
+        let t0 = Instant::now();
+        let mut call = VoiceCall::new();
+        let names = |n: &str| HashMap::from([(ch(10), Arc::from(n))]);
+        call.set_status(held(10, 1, CallMedia::default()), t0);
+        assert!(call.set_channel_names(sid(), names("Lounge")));
+        // The tree moves to another server with its own channel 10.
+        assert!(!call.set_channel_names(SessionId::new(2).unwrap(), names("Elsewhere")));
+        assert_eq!(call.channel_name().as_deref(), Some("Lounge"));
+        call.session_ended(sid());
+        assert_eq!(call.channel_name(), None);
     }
 }

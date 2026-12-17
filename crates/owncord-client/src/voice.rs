@@ -60,6 +60,7 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use owncord_core::{
     Busy, CommandRoom, LeaveOutcome, SessionCommand, SessionHandle, VoiceFrame, VoiceSignal,
@@ -78,6 +79,7 @@ use owncord_voice_api::{
     VoiceToken,
 };
 use tokio::sync::{Notify, oneshot, watch};
+use tokio::time::Instant;
 
 use crate::error::ClientError;
 
@@ -166,6 +168,46 @@ impl OwnRow {
             server_muted: row.server_muted,
             server_deafened: row.server_deafened,
         }
+    }
+}
+
+/// What this client last queued to the server about its own mute and
+/// deafen in the held call, per field; `None` where the server's row is
+/// the better guess (no frame since the row was last read as a whole).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Told {
+    muted: Option<bool>,
+    deafened: Option<bool>,
+}
+
+/// The server takes at most this many `voice_mute`, and as many
+/// `voice_deafen`, per [`SELF_FRAME_WINDOW`] from one user.
+const SELF_FRAMES_PER_WINDOW: usize = 2;
+/// The server's window is one second; the margin covers the frames
+/// arriving closer together than they were sent.
+const SELF_FRAME_WINDOW: Duration = Duration::from_millis(1_100);
+
+/// The send times of the last own-state frames of one kind.
+#[derive(Debug, Default)]
+struct SelfBudget(VecDeque<Instant>);
+
+impl SelfBudget {
+    /// `Ok` when a frame may go at `now`, else when one may.
+    fn check(&self, now: Instant) -> Result<(), Instant> {
+        match self.0.front() {
+            Some(first) if self.0.len() >= SELF_FRAMES_PER_WINDOW => {
+                let free = *first + SELF_FRAME_WINDOW;
+                if free <= now { Ok(()) } else { Err(free) }
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn spend(&mut self, now: Instant) {
+        if self.0.len() >= SELF_FRAMES_PER_WINDOW {
+            self.0.pop_front();
+        }
+        self.0.push_back(now);
     }
 }
 
@@ -277,6 +319,16 @@ struct State {
     /// The server's row for this user in the held call, once a roster or
     /// state showed it; `None` after a `Connect` (a fresh row).
     own_row: Option<OwnRow>,
+    /// Own-state frames queued for the held call.
+    told: Told,
+    /// What the engine was last handed for the held call: (muted,
+    /// deafened), a moderator's mute and deafen included.
+    engine_audio: (bool, bool),
+    /// The server's budget for `voice_mute` and `voice_deafen`.
+    mute_budget: SelfBudget,
+    deafen_budget: SelfBudget,
+    /// When an own-state frame held back by the budget may go.
+    self_due: Option<Instant>,
     /// The call status published last.
     status: CallStatus,
     /// Ownership changed since the last publish.
@@ -325,6 +377,11 @@ pub struct VoiceOrchestrator {
     /// Woken when something the engine refused is owed; the client's retry
     /// task then calls [`VoiceOrchestrator::retry_owed`] until it is not.
     retry: Notify,
+    /// Woken when an own-state frame waits for the server's budget; the
+    /// client's pacing task then calls
+    /// [`VoiceOrchestrator::send_due_self_frames`] at
+    /// [`VoiceOrchestrator::self_frames_due`].
+    pace: Notify,
 }
 
 impl std::fmt::Debug for VoiceOrchestrator {
@@ -467,6 +524,11 @@ impl VoiceOrchestrator {
                 media: CallMedia::default(),
                 media_owner: None,
                 own_row: None,
+                told: Told::default(),
+                engine_audio: (false, false),
+                mute_budget: SelfBudget::default(),
+                deafen_budget: SelfBudget::default(),
+                self_due: None,
                 status: CallStatus::Idle,
                 changed: false,
                 generation: 0,
@@ -477,6 +539,7 @@ impl VoiceOrchestrator {
             call_published: AtomicU64::new(0),
             counters: VoiceCounters::default(),
             retry: Notify::new(),
+            pace: Notify::new(),
         }
     }
 
@@ -776,6 +839,27 @@ impl VoiceOrchestrator {
         self.retry.notified().await;
     }
 
+    /// Resolves when an own-state frame waits for the server's budget.
+    pub async fn self_frames_wanted(&self) {
+        self.pace.notified().await;
+    }
+
+    /// When the next own-state frame held back by the budget may go.
+    pub fn self_frames_due(&self) -> Option<Instant> {
+        self.lock().self_due
+    }
+
+    /// Sends the own-state frames the budget held back, as far as it now
+    /// allows (the latest mute and deafen, not every change).
+    pub fn send_due_self_frames(&self) {
+        let mut st = self.lock();
+        st.self_due = None;
+        if let Some(owner) = st.held {
+            self.sync_self(&mut st, owner);
+        }
+        self.release(st);
+    }
+
     /// Hands the kept directives to the engine and asks for an owed
     /// resync. Returns whether something is still owed, a resync already
     /// asked for included (the caller tries again later, backing off, so
@@ -860,10 +944,8 @@ impl VoiceOrchestrator {
         let mut st = self.lock();
         st.muted = muted;
         if let Some(owner) = st.held {
-            self.submit(&mut st, VoiceDirective::SetMuted { owner, muted });
-            if Self::mute_frame_allowed(&st) {
-                self.send_self_frame(&st, owner, VoiceFrame::Mute(VoiceMute { muted }));
-            }
+            self.push_audio(&mut st, owner);
+            self.sync_self(&mut st, owner);
         }
         self.release(st);
     }
@@ -874,31 +956,40 @@ impl VoiceOrchestrator {
         let mut st = self.lock();
         st.deafened = deafened;
         if let Some(owner) = st.held {
-            self.submit(&mut st, VoiceDirective::SetDeafened { owner, deafened });
-            if Self::deafen_frame_allowed(&st) {
-                self.send_self_frame(&st, owner, VoiceFrame::Deafen(VoiceDeafen { deafened }));
-            }
+            self.push_audio(&mut st, owner);
+            self.sync_self(&mut st, owner);
         }
         self.release(st);
     }
 
-    /// A moderator's mute or deafen is not the user's to restate: sending
-    /// it would turn it into a self-mute that outlives the lift (the
-    /// current client's `muteFrame`).
-    fn mute_frame_allowed(st: &State) -> bool {
-        st.own_row
-            .is_none_or(|r| !r.server_muted && !r.server_deafened)
+    /// The mute and deafen the engine applies: the user's own, or a
+    /// moderator's while one holds (the mic never opens on a lift unless the
+    /// user's own mute is off).
+    fn effective_audio(st: &State) -> (bool, bool) {
+        let row = st.own_row.unwrap_or_default();
+        (
+            st.muted || row.server_muted,
+            st.deafened || row.server_deafened,
+        )
     }
 
-    /// As [`Self::mute_frame_allowed`], for the deafen.
-    fn deafen_frame_allowed(st: &State) -> bool {
-        st.own_row.is_none_or(|r| !r.server_deafened)
+    /// Hands the engine the held call's mute and deafen where they changed.
+    fn push_audio(&self, st: &mut State, owner: VoiceOwner) {
+        let (muted, deafened) = Self::effective_audio(st);
+        if st.engine_audio.0 != muted {
+            st.engine_audio.0 = muted;
+            self.submit(st, VoiceDirective::SetMuted { owner, muted });
+        }
+        if st.engine_audio.1 != deafened {
+            st.engine_audio.1 = deafened;
+            self.submit(st, VoiceDirective::SetDeafened { owner, deafened });
+        }
     }
 
-    /// Writes the user's own mute or deafen on the held call's session. A
-    /// frame the command queue has no room for, or that finds no open
-    /// socket, is lost: the next roster restates it.
-    fn send_self_frame(&self, st: &State, owner: VoiceOwner, frame: VoiceFrame) {
+    /// Writes the user's own mute or deafen on the held call's session.
+    /// Returns whether it was queued; one the command queue has no room
+    /// for is counted and left for the next restate.
+    fn send_self_frame(&self, st: &State, owner: VoiceOwner, frame: VoiceFrame) -> bool {
         let sent = st
             .sessions
             .get(&owner.session_id)
@@ -906,29 +997,75 @@ impl VoiceOrchestrator {
         if !sent {
             self.counters.frames_dropped.fetch_add(1, Ordering::Relaxed);
         }
+        sent
     }
 
-    /// Brings the server's row for this user in line with the user's mute
-    /// and deafen, mute first, where it differs (a row not seen since the
-    /// `Connect` is the server's fresh one: unmuted, undeafened).
-    fn restate_self(&self, st: &State, owner: VoiceOwner) {
+    /// Brings the server's row for this user in line with the user's own
+    /// mute and deafen, mute first, where what the server has (the last
+    /// frame queued, else its row, else a fresh row: unmuted, undeafened)
+    /// differs. A moderator's mute or deafen is not the user's to restate:
+    /// the server refuses the lift, and a frame would turn the moderator's
+    /// into the user's own (the current client's `muteFrame`). A frame over
+    /// the server's budget waits for it; the latest value goes then.
+    fn sync_self(&self, st: &mut State, owner: VoiceOwner) {
+        let now = Instant::now();
         let row = st.own_row.unwrap_or_default();
-        if Self::mute_frame_allowed(st) && row.muted != st.muted {
-            let muted = st.muted;
-            self.send_self_frame(st, owner, VoiceFrame::Mute(VoiceMute { muted }));
+        let mut due: Option<Instant> = None;
+        if !row.server_muted && st.told.muted.unwrap_or(row.muted) != st.muted {
+            match st.mute_budget.check(now) {
+                Ok(()) => {
+                    let muted = st.muted;
+                    if self.send_self_frame(st, owner, VoiceFrame::Mute(VoiceMute { muted })) {
+                        st.told.muted = Some(muted);
+                        st.mute_budget.spend(now);
+                    }
+                }
+                Err(at) => due = Some(at),
+            }
         }
-        if Self::deafen_frame_allowed(st) && row.deafened != st.deafened {
-            let deafened = st.deafened;
-            self.send_self_frame(st, owner, VoiceFrame::Deafen(VoiceDeafen { deafened }));
+        if !row.server_deafened && st.told.deafened.unwrap_or(row.deafened) != st.deafened {
+            match st.deafen_budget.check(now) {
+                Ok(()) => {
+                    let deafened = st.deafened;
+                    if self.send_self_frame(st, owner, VoiceFrame::Deafen(VoiceDeafen { deafened }))
+                    {
+                        st.told.deafened = Some(deafened);
+                        st.deafen_budget.spend(now);
+                    }
+                }
+                Err(at) => due = Some(due.map_or(at, |d| d.min(at))),
+            }
+        }
+        st.self_due = due;
+        if due.is_some() {
+            self.pace.notify_one();
         }
     }
 
     /// Records the server's row for this user when `row` is it, in the
-    /// held call `owner`.
-    fn note_own_row(st: &mut State, session: SessionId, owner: VoiceOwner, row: &VoiceStateRow) {
+    /// held call `owner`. A moderator's mute or deafen reaches the engine;
+    /// on a lift, which also clears the row's own fields, the user's own
+    /// state is restated (the current client's `enforceModeratorAudioState`).
+    fn note_own_row(
+        &self,
+        st: &mut State,
+        session: SessionId,
+        owner: VoiceOwner,
+        row: &VoiceStateRow,
+    ) {
         let me = st.sessions.get(&session).and_then(|s| s.me);
-        if me == Some(row.user_id) && row.channel_id == owner.channel {
-            st.own_row = Some(OwnRow::of(row));
+        if me != Some(row.user_id) || row.channel_id != owner.channel {
+            return;
+        }
+        let before = st.own_row.unwrap_or_default();
+        let now = OwnRow::of(row);
+        st.own_row = Some(now);
+        let lifted = (before.server_muted && !now.server_muted)
+            || (before.server_deafened && !now.server_deafened);
+        self.push_audio(st, owner);
+        if lifted {
+            st.told = Told::default();
+            self.sync_self(st, owner);
         }
     }
 
@@ -970,7 +1107,8 @@ impl VoiceOrchestrator {
     /// `owner`'s call, right after its `Connect`: the engine starts every
     /// call unmuted, undeafened and at full volume.
     fn send_controls(&self, st: &mut State, owner: VoiceOwner) {
-        let (muted, deafened) = (st.muted, st.deafened);
+        let (muted, deafened) = Self::effective_audio(st);
+        st.engine_audio = (muted, deafened);
         self.submit(st, VoiceDirective::SetMuted { owner, muted });
         self.submit(st, VoiceDirective::SetDeafened { owner, deafened });
         let volumes: Vec<(UserId, PeerVolume)> = st
@@ -1105,6 +1243,7 @@ impl VoiceOrchestrator {
     ) {
         st.held = None;
         st.resync = None;
+        st.self_due = None;
         st.attempt = st.attempt.next();
         self.submit(st, VoiceDirective::Disconnect { owner, reason });
         if let Some(s) = st.sessions.get_mut(&session) {
@@ -1183,6 +1322,7 @@ impl VoiceOrchestrator {
     ) -> bool {
         st.held = None;
         st.resync = None;
+        st.self_due = None;
         st.attempt = st.attempt.next();
         self.submit(st, VoiceDirective::Disconnect { owner, reason });
         let mut queued = false;
@@ -1445,13 +1585,18 @@ impl VoiceOrchestrator {
                         return;
                     }
                     self.submit(st, VoiceDirective::Resumed { owner });
+                    // A resumed socket gets no roster: frames queued while
+                    // it was down were never written, so the row is
+                    // restated (the current client's `wsHandlers.ts`).
+                    st.told = Told::default();
+                    self.sync_self(st, owner);
                 }
             }
             VoiceSignal::State(row) => {
                 if let Some(owner) = held_here
                     && row.channel_id == owner.channel
                 {
-                    Self::note_own_row(st, session, owner, &row);
+                    self.note_own_row(st, session, owner, &row);
                     self.submit(
                         st,
                         VoiceDirective::Signal {
@@ -1635,6 +1780,7 @@ impl VoiceOrchestrator {
         s.ownership = CallOwnership::HeldHere(owner);
         st.held = Some(owner);
         st.own_row = None;
+        st.told = Told::default();
         self.submit(
             st,
             VoiceDirective::Connect {
@@ -1651,7 +1797,7 @@ impl VoiceOrchestrator {
             },
         );
         self.send_controls(st, owner);
-        self.restate_self(st, owner);
+        self.sync_self(st, owner);
         st.changed = true;
     }
 
@@ -1683,7 +1829,9 @@ impl VoiceOrchestrator {
                 st.own_row = Some(OwnRow::of(row));
                 // The row as the server has it now: anything the user
                 // changed while it could not be told is restated.
-                self.restate_self(st, owner);
+                st.told = Told::default();
+                self.push_audio(st, owner);
+                self.sync_self(st, owner);
             }
             let participants: Vec<VoiceParticipant> = roster
                 .iter()
