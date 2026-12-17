@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc a387c65b8ea83ef4e9752e923a855861b415aa8f0f8b4ade05aec64f4c562398 # shrinks to events = [Send { channel: 3 }, Message { id: 1, channel: 3, author: 1, text: 0 }, SendOk { entry: 0, id: 40 }], end = false
+cc 2ad940d4322eb411a91af4b5a8050cc01c1475898ea8ecf5e464c18075208b58 # shrinks to events = [Message { id: 21, channel: 1, author: 1, text: 0 }, Delete { id: 21, channel: 1 }], end = false

@@ -722,9 +722,32 @@ reach participants whatever they focus.
   hold), rows leaving the window as `MessagesUnloaded`. A window holds 500 rows at the live tail and up to
   2,000 once older pages are loaded; past that, an older page evicts the
   newest rows and the window detaches from the tail (`newer` is not `End`):
-  live messages for it are not inserted (no hole), and `after` pages bring
-  it back. At the live edge the list releases its history and the window
+  live messages for it are held (up to 500, in order) instead of inserted,
+  so there is no hole, and `after` pages bring it back: the page that
+  reaches the end reattaches the window and appends the held rows. A held
+  row that settles the user's own echo removes the echo (the row comes back
+  with the tail). If held rows newer than where the window reattaches were
+  dropped, the held rows are discarded and the window is revalidated from
+  there, so there is no hole. At the live edge the list
+  releases its history (`ClientHandle::release_history`) and the window
   trims back to 500 from the far end.
+- One page per window at a time (either end), never while the window is
+  revalidating; each page is one request (a failure sets the edge to
+  `Failed` and the view asks again). A revalidation moves the window's page
+  generation on (from a counter shared by all windows), so a page that
+  arrives afterwards is dropped (its `Loading` edge goes back to `More` and
+  is sent). Deleted ids are remembered per window (last 1,024) so a page
+  never brings a deleted message back, and recent edits (last 256) are
+  applied to the rows of a page or revalidation that started before them.
+  While an older page is in flight, live rows do not evict from the top
+  (the window runs over its cap until the page lands), so a busy channel
+  cannot starve paging. Offline, pages and jumps to the present wait for
+  the reconnect's revalidation.
+- A revalidation of a detached window, a send from it and
+  `ClientHandle::jump_to_present` replace it with the newest page; live rows
+  held meanwhile that are newer than that page follow it. Keeping
+  the reader's place across a reconnect while detached (`messages/around`
+  for the anchor) is phase 2.
 - Every row carries its markup parsed once on the tokio side
   (`MessageRow::rich`, built only by `rich_of`); the UI never parses.
 - History rows carry no `client_message_id` (the REST message shape omits
