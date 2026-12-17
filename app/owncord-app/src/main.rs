@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use owncord_app::logging::{self, LogInitError, LogSettings};
 use owncord_app::{RunConfig, metrics};
+use owncord_client::PersistRoot;
 use owncord_client::platform::{self as os, InstanceError, InstanceOptions, Reply, Startup};
 
 fn main() -> ExitCode {
@@ -50,6 +51,7 @@ fn main() -> ExitCode {
     os::set_process_app_id();
     let config = RunConfig {
         instance: Some((Arc::clone(&lock), request)),
+        persist: Some(PersistRoot::Discover),
         ..RunConfig::default()
     };
     let code = match owncord_app::run(config) {

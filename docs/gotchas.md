@@ -735,6 +735,13 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-17; Status: resolved (2026-12-17).
 - Refs: `app/features/feat-connect/src/cert.rs` (`CertificateCard::accept`).
 
+### G-342 GPUI fills text with one colour, so the gradient logo is a picture
+- Symptom: the current client's "OC" monogram is text filled with a four-stop gradient; GPUI 0.3.0 text takes one colour, and its `linear_gradient` takes two stops and fills boxes, not glyphs.
+- Cause: GPUI has no text fill paint or text clipping mask.
+- Fix: `app/owncord-ui/assets/make-oc-logo.py` draws the monogram once (Inter Black, OFL) at 4x with the four stops into `oc-logo.png`; `owncord_ui::OcLogo` shows it with `img`. Run the script again if the logo changes.
+- Date: 2026-12-17; Status: workaround.
+- Refs: gpui 0.3.0 `src/color.rs` (`linear_gradient`), J3vb/OwnCord `Client/src/features/connection/ocLogo.ts`.
+
 ## Real-server scenarios
 
 ### G-130 CI cannot build the app crates without the GPUI Linux packages

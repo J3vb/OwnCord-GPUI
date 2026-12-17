@@ -1,0 +1,144 @@
+//! The saved-server document, `<config>/profiles.json` (section 4.9, 11.1).
+//!
+//! Persistence only: `owncord-client` decides what a saved server is.
+//! Holds no secret (KEY-3): passwords and tokens stay in the keychain.
+
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use crate::document::{DocFile, Document, Migration};
+use crate::error::{PersistError, file_name};
+
+/// Most saved servers.
+pub const MAX_PROFILES: usize = 64;
+/// Longest text field (key, address, name, username) in bytes.
+pub const MAX_PROFILE_FIELD_BYTES: usize = 300;
+/// Most accounts remembered per saved server.
+pub const MAX_PROFILE_ACCOUNTS: usize = 16;
+
+/// One saved server.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProfileEntry {
+    /// The server key (`ServerKey`), unique in the file.
+    pub key: String,
+    /// The address as the user typed it.
+    pub address: String,
+    /// The name shown in the list.
+    #[serde(default)]
+    pub name: String,
+    /// The last username signed in with.
+    #[serde(default)]
+    pub username: String,
+    /// Unix seconds of the last sign-in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_connected: Option<i64>,
+    /// User ids that signed in to this server, so removing it can clear
+    /// their keychain entries.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accounts: Vec<i64>,
+}
+
+/// The saved servers, in list order.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProfileFile {
+    /// The servers, first shown first.
+    #[serde(default)]
+    pub servers: Vec<ProfileEntry>,
+}
+
+impl Document for ProfileFile {
+    const VERSION: u32 = 1;
+    const KEYS: &'static [&'static str] = &["servers"];
+
+    fn migrations() -> &'static [Migration] {
+        &[]
+    }
+}
+
+impl ProfileFile {
+    /// Whether the list is within the entry and length caps, with unique,
+    /// non-empty keys.
+    #[must_use]
+    pub fn within_bounds(&self) -> bool {
+        if self.servers.len() > MAX_PROFILES {
+            return false;
+        }
+        let mut keys = std::collections::BTreeSet::new();
+        self.servers.iter().all(|e| {
+            !e.key.is_empty()
+                && e.accounts.len() <= MAX_PROFILE_ACCOUNTS
+                && [&e.key, &e.address, &e.name, &e.username]
+                    .iter()
+                    .all(|f| f.len() <= MAX_PROFILE_FIELD_BYTES)
+                && keys.insert(e.key.as_str())
+        })
+    }
+
+    /// Loads the file, treating an out-of-bounds file as corrupt; a missing
+    /// file is an empty list.
+    ///
+    /// # Errors
+    ///
+    /// As [`DocFile::load`], plus [`PersistError::Corrupt`] when a cap is
+    /// exceeded or a key repeats.
+    pub fn load(path: &Path) -> Result<DocFile<Self>, PersistError> {
+        let doc = DocFile::<Self>::load(path)?;
+        if doc.value.within_bounds() {
+            Ok(doc)
+        } else {
+            Err(PersistError::Corrupt {
+                file: file_name(path),
+            })
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(key: &str) -> ProfileEntry {
+        ProfileEntry {
+            key: key.into(),
+            address: format!("{key}:8443"),
+            name: "Home".into(),
+            username: "alice".into(),
+            last_connected: Some(1_700_000_000),
+            accounts: vec![7],
+        }
+    }
+
+    #[test]
+    fn round_trips_keeps_unknown_keys_and_stays_owner_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("profiles.json");
+        std::fs::write(&file, r#"{"version":1,"servers":[],"later":true}"#).unwrap();
+        let mut doc = ProfileFile::load(&file).unwrap();
+        doc.value.servers.push(entry("chat.example.org"));
+        doc.save().unwrap();
+        let again = ProfileFile::load(&file).unwrap();
+        assert_eq!(again.value.servers, vec![entry("chat.example.org")]);
+        let raw = std::fs::read_to_string(&file).unwrap();
+        assert!(raw.contains("\"later\""), "unknown keys are kept");
+        assert!(owncord_platform::is_owner_only(&file).unwrap());
+    }
+
+    #[test]
+    fn a_repeated_key_or_an_oversized_field_is_corrupt() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("profiles.json");
+        let twice = ProfileFile {
+            servers: vec![entry("a"), entry("a")],
+        };
+        assert!(!twice.within_bounds());
+        let long = "n".repeat(MAX_PROFILE_FIELD_BYTES + 1);
+        let body =
+            format!(r#"{{"version":1,"servers":[{{"key":"a","address":"a","name":"{long}"}}]}}"#);
+        std::fs::write(&file, body).unwrap();
+        assert!(matches!(
+            ProfileFile::load(&file),
+            Err(PersistError::Corrupt { .. })
+        ));
+    }
+}
