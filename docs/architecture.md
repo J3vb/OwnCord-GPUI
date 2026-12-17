@@ -598,7 +598,11 @@ Rules:
   `wake`.
 - **Backoff**: 1 s to 30 s, exponential with full jitter. The failure count
   resets only after a connection stayed healthy for 60 s, so a server that
-  accepts and then closes is not redialled once a second.
+  accepts and then closes is not redialled once a second. While it waits,
+  `ConnectionState::Reconnecting` carries the next dial time (the offline
+  banner's countdown, UI-07) and whether Retry now may cut the wait short;
+  `Client::retry_now` sends the same signal as the network coming back, so
+  it never shortens a `server_restart` or `SERVER_BUSY` wait.
 - **`server_restart`**: with `delay_seconds > 0`, keep the session and show a
   countdown; first redial at `delay_seconds` plus a uniform offset in
   `[0, reconnect_spread_ms]` (a network-return signal does not shorten it);

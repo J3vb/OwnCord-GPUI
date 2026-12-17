@@ -676,6 +676,19 @@ impl ClientHandle {
             }))?)
     }
 
+    /// Retry now: a session waiting to reconnect dials at once, a connected
+    /// one probes its socket (section 4.5). An announced restart or
+    /// `SERVER_BUSY` wait is kept.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn retry_now(&self, session: SessionId) -> Result<(), ClientError> {
+        Ok(self
+            .session_handle(session)?
+            .command(SessionCommand::NetworkUp)?)
+    }
+
     /// Reads one page of older history into `window` (section 4.8).
     ///
     /// # Errors

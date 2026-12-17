@@ -392,6 +392,16 @@ async fn server_restart_redials_after_delay_plus_spread_and_network_up_does_not_
     .await;
     tokio::time::sleep(Duration::from_secs(1)).await;
     h.server.restart_process(100);
+    h.until("restart wait", Duration::from_secs(1), |h| {
+        matches!(
+            h.state(),
+            ConnectionState::Reconnecting {
+                can_retry_now: false,
+                ..
+            }
+        )
+    })
+    .await;
     h.handle.command(SessionCommand::NetworkUp).unwrap();
     h.until("redial", Duration::from_secs(30), |h| h.conn().dials() >= 2)
         .await;
@@ -637,6 +647,44 @@ async fn backoff_waits_grow_within_bounds() {
             "wait {n} was {gap:?}, cap {hi:?}"
         );
     }
+    h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn retry_now_cuts_a_backoff_wait_short() {
+    let server = server();
+    let conn = MemConnector::new(server.clone());
+    conn.fail_next_dials(4);
+    let mut h = Harness::with(server.clone(), Arc::new(conn.clone()), server.history());
+    h.conn = Some(conn);
+    let mut waiting = None;
+    h.until("a long backoff wait", Duration::from_secs(60), |h| {
+        if let ConnectionState::Reconnecting {
+            failures: 3..,
+            retry_at,
+            can_retry_now,
+        } = h.state()
+        {
+            waiting = Some((retry_at, can_retry_now, h.conn().dials()));
+        }
+        waiting.is_some()
+    })
+    .await;
+    let (retry_at, can_retry_now, dials) = waiting.unwrap();
+    assert!(can_retry_now);
+    let now = Instant::now().into_std();
+    assert!(retry_at > now, "the countdown is ahead");
+    assert!(retry_at <= now + Duration::from_secs(30), "within the cap");
+    h.handle.command(SessionCommand::NetworkUp).unwrap();
+    h.until("redial", Duration::from_millis(50), |h| {
+        h.conn().dials() > dials
+    })
+    .await;
+    assert!(
+        Instant::now().into_std() < retry_at,
+        "dialled before the wait ended"
+    );
+    h.connected().await;
     h.finish().await;
 }
 
