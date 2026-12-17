@@ -137,6 +137,7 @@ fn connected() -> BackendStep {
         session: session(),
         server: "chat.example:8443".into(),
         user_name: Some("alice".into()),
+        user: None,
     })
 }
 

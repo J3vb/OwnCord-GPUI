@@ -5642,6 +5642,7 @@ dependencies = [
  "owncord-client",
  "owncord-text",
  "owncord-viewmodel",
+ "serde_json",
 ]
 
 [[package]]

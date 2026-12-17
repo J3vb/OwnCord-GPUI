@@ -286,6 +286,7 @@ impl ClientConnect {
                     session: done.session,
                     server: done.server.into(),
                     user_name: done.user_name.map(Into::into),
+                    user: done.user,
                 }))
             }
             Err(retry) => {

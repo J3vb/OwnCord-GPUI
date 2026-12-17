@@ -750,9 +750,9 @@ reach participants whatever they focus.
   for the anchor) is phase 2.
 - Every row carries its markup parsed once on the tokio side
   (`MessageRow::rich`, built only by `rich_of` over `owncord_text::parse`); the UI never parses. The client warms the parser on a
-  worker at start (G-282). `MessageRow::broadcast` carries the server's
-  `mentions_everyone` and `mentions_here`: only then are `@everyone` and
-  `@here` drawn as mentions.
+  worker at start (G-282). `MessageRow::mentions` carries the server's
+  `mentions_everyone`, `mentions_here`, `mentions` and `mention_roles`
+  (an edit replaces the users): only those are drawn as pings.
 - History rows carry no `client_message_id` (the REST message shape omits
   it), so outbox echoes are reconciled by `chat_send_ok` and the
   `chat_message` broadcast.
@@ -1166,6 +1166,32 @@ markup, image, file-name, deep-link and broker vectors; fuzz corpus replay.
   while detached, `AtLiveEdge` to release history, `AtBottom` for read
   state); a `Failed` end is asked again at most every 2 s. It never calls
   the client: the feature does.
+  The reference epoch is a hash of every member name, handle and role
+  list, role name and colour, channel name and the reader's id; when it
+  moves, the feature rebuilds its name index and calls
+  `MessageList::remeasure_all`, which keeps the reader's row in place
+  (G-226). Presence and voice updates do not move it.
+- **Message bodies.** `owncord_ui::RichTextView` draws a row's `RichText` at
+  the current client's look on theme tokens: one GPUI text per block, with
+  styled runs for marks, chips (mentions, roles, channels, timestamps; no
+  padding or radius, G-225), links and spoilers; headings, subtext, lists,
+  quotes up to depth 2 and code blocks with a copy button. What runs refer
+  to resolves through a `Resolve` the feature supplies (`feat-chat`
+  `ChatResolve` over a `NameIndex` built once per reference epoch, so a
+  drawn row does no scans): names by id, `@name` by handle with the current
+  client's trailing `.`/`-` fallback, roles with colours, channels by name
+  and id, the signed-in user (from `ServerList::user`), and `<t:..>` times
+  in the reader's zone. The server decides what pings: `MessageRow::mentions`
+  carries its honoured `@everyone`/`@here` and its user and role lists, an
+  `@name` resolves only among the listed users, a role it did not list is
+  plain text, and `<@me>` highlights only when listed; an unknown user,
+  deleted role or a message link to a channel the reader cannot see is
+  plain text. Clicks come back as
+  `RichAction`s; links open only through `owncord_text::link::check_link`
+  (`owncord_ui::link_to_open`), and a link the policy says to confirm stays
+  shut until the confirm screen exists. A click inside a closed spoiler
+  opens it; once open, the link or chip under it acts. Spoilers the reader
+  opened are kept per message for the open window.
 - **Images.** `ImageStore`: request de-duplication, fetch limits (6 per server,
   16 global), visibility-epoch cancellation, decode to display size,
   byte-weighted `quick_cache` caches with pinning of visible entries
@@ -1413,7 +1439,7 @@ Additional windows: video pop-outs, optionally a compact incoming-call window.
   is used with `default-features = false` plus the features we need.
 - Shared composite components in `owncord-ui`: `MessageList` (instantiable per
   conversation: main, thread, DM popup, search results, moderation evidence),
-  `RichTextElement`, `ComposerEditor` (multiline, IME, undo, inline mention
+  `RichTextView`, `ComposerEditor` (multiline, IME, undo, inline mention
   tokens, caret-anchored popups), `MemberRow`, `ChannelRow`,
   `VoiceParticipantRow`, `AttachmentView`, `VideoTileView`.
 - `ComposerEditor` builds on gpui-kit's input (IME through
