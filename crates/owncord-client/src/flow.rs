@@ -12,6 +12,8 @@
 use std::sync::Arc;
 
 use owncord_platform::{AccountKind, Keychain, KeychainAccount};
+use owncord_proto::decode_json;
+use owncord_proto::payloads::HealthReply;
 use owncord_proto::{SessionId, UserId};
 use owncord_transport::{
     AddrError, AddrPolicy, PendingCert, PinError, PinStore, ServerAddr, ServerKey, Transport,
@@ -43,6 +45,24 @@ pub enum FlowError {
     /// The client refused the session.
     #[error(transparent)]
     Client(#[from] ClientError),
+}
+
+/// A saved server's health line (UI-01): `GET /api/v1/health`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServerHealth {
+    /// It answered.
+    Up {
+        /// Members connected now, when the server says.
+        online: Option<u32>,
+        /// How long the answer took.
+        latency: std::time::Duration,
+    },
+    /// It answered that a subsystem is failing (503 `degraded`).
+    Degraded,
+    /// No answer, or not a health reply.
+    Unreachable,
+    /// Its certificate is not pinned yet (or changed): nothing was asked.
+    Untrusted,
 }
 
 /// What the sign-in screen tells the user about a [`FlowError`].
@@ -230,6 +250,35 @@ impl SignInFlow {
             }
         }
         all
+    }
+
+    /// Asks the server at `address` how it is, timing the answer. No token
+    /// is sent; an unpinned certificate is not offered for trust here.
+    pub async fn health(&self, address: &str) -> ServerHealth {
+        let Ok(target) = self.target(address) else {
+            return ServerHealth::Unreachable;
+        };
+        let started = std::time::Instant::now();
+        match target
+            .transport
+            .get("/api/v1/health", None, Some(4096))
+            .await
+        {
+            Ok(body) => match std::str::from_utf8(&body)
+                .ok()
+                .and_then(|text| decode_json::<HealthReply>("health", text).ok())
+            {
+                None => ServerHealth::Unreachable,
+                Some(reply) if reply.status == "ok" => ServerHealth::Up {
+                    online: reply.online_users,
+                    latency: started.elapsed(),
+                },
+                Some(_) => ServerHealth::Degraded,
+            },
+            Err(TransportError::Http { status: 503, .. }) => ServerHealth::Degraded,
+            Err(TransportError::PinRejected(_)) => ServerHealth::Untrusted,
+            Err(_) => ServerHealth::Unreachable,
+        }
     }
 
     /// Parses `address` and builds its transport.

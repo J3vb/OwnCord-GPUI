@@ -15,7 +15,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::SecretString;
-use owncord_client::{ProfileError, SavedServer};
+use owncord_client::{ProfileError, SavedServer, ServerHealth};
 use owncord_ui::chrome::TopBar;
 use owncord_ui::kit::IconName;
 use owncord_ui::theme::MONO_FONT;
@@ -62,8 +62,19 @@ pub struct ConnectView {
     selected: Option<String>,
     notices: Vec<SavedFileNotice>,
     step: Option<Task<()>>,
+    /// The last health answer per saved server key (UI-01).
+    health: std::collections::HashMap<String, ServerHealth>,
+    _health_checks: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
+
+/// Health checks every 15 s for the first minute, then every minute (as
+/// the current client's `healthSchedule.ts`).
+const HEALTH_FAST: std::time::Duration = std::time::Duration::from_secs(15);
+const HEALTH_FAST_FOR: std::time::Duration = std::time::Duration::from_secs(60);
+const HEALTH_SLOW: std::time::Duration = std::time::Duration::from_secs(60);
+/// An answer slower than this shows the slow colour.
+const SLOW_ANSWER: std::time::Duration = std::time::Duration::from_millis(500);
 
 impl ConnectView {
     /// The screen over `backend`, writing the new session into `models`.
@@ -108,7 +119,74 @@ impl ConnectView {
             selected: None,
             notices,
             step: None,
+            health: std::collections::HashMap::new(),
+            _health_checks: Self::check_health_now_and_then(cx),
             _subscriptions: subs,
+        }
+    }
+
+    /// Asks every saved server how it is, now and then on the schedule,
+    /// one at a time, while the screen lives.
+    fn check_health_now_and_then(cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            let mut waited = std::time::Duration::ZERO;
+            loop {
+                let Ok(servers) = this.update(cx, |v, _| {
+                    v.servers
+                        .iter()
+                        .map(|s| (s.key.clone(), s.address.clone()))
+                        .collect::<Vec<_>>()
+                }) else {
+                    return;
+                };
+                for (key, address) in servers {
+                    let Ok(check) = this.update(cx, |v, cx| v.backend.check_health(&address, cx))
+                    else {
+                        return;
+                    };
+                    let health = check.await;
+                    if this
+                        .update(cx, |v, cx| {
+                            v.health.insert(key, health);
+                            cx.notify();
+                        })
+                        .is_err()
+                    {
+                        return;
+                    }
+                }
+                let pause = if waited < HEALTH_FAST_FOR {
+                    HEALTH_FAST
+                } else {
+                    HEALTH_SLOW
+                };
+                waited += pause;
+                cx.background_executor().timer(pause).await;
+            }
+        })
+    }
+
+    /// The health line and dot colour of a saved server.
+    pub fn health_line(&self, key: &str) -> Option<SharedString> {
+        match self.health.get(key)? {
+            ServerHealth::Up { online, latency } => {
+                let ms = Text::new(Key::ServerLatency)
+                    .arg("ms", latency.as_millis().to_string())
+                    .resolve();
+                Some(match online {
+                    Some(n) => format!(
+                        "{} \u{00B7} {ms}",
+                        Text::new(Key::ServerOnline)
+                            .arg("count", n.to_string())
+                            .resolve()
+                    )
+                    .into(),
+                    None => ms,
+                })
+            }
+            ServerHealth::Degraded => Some(Text::new(Key::ServerDegraded).resolve()),
+            ServerHealth::Unreachable => Some(Text::new(Key::ServerUnreachable).resolve()),
+            ServerHealth::Untrusted => None,
         }
     }
 
@@ -536,6 +614,18 @@ impl ConnectView {
         let (pick, ask) = (cx.entity().downgrade(), cx.entity().downgrade());
         let (k1, k2) = (server.key.clone(), server.key.clone());
         let id = SharedString::from(format!("server-{}", server.key));
+        let line = self.health_line(&server.key);
+        let key = server.key.clone();
+        let (dot, line_color) = match self.health.get(&server.key) {
+            Some(ServerHealth::Up { latency, .. }) if *latency < SLOW_ANSWER => {
+                (Some(c.green), c.text_muted)
+            }
+            Some(ServerHealth::Up { .. } | ServerHealth::Degraded) => {
+                (Some(c.yellow), c.text_warning)
+            }
+            Some(ServerHealth::Unreachable) => (Some(c.red), c.text_danger),
+            Some(ServerHealth::Untrusted) | None => (None, c.text_muted),
+        };
         div()
             .id(gpui::ElementId::Name(id.clone()))
             .mx(t.space.s2)
@@ -559,6 +649,7 @@ impl ConnectView {
             .child(
                 div()
                     .flex_none()
+                    .relative()
                     .size(px(40.))
                     .rounded(t.radius.md)
                     .bg(avatar_color(&name))
@@ -568,7 +659,20 @@ impl ConnectView {
                     .text_color(c.on_fill)
                     .font_weight(FontWeight::BOLD)
                     .text_size(t.text.lg)
-                    .child(avatar_initial(&name)),
+                    .child(avatar_initial(&name))
+                    .when_some(dot, |d, dot| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .right(px(-3.))
+                                .bottom(px(-3.))
+                                .size(px(12.))
+                                .rounded_full()
+                                .border_2()
+                                .border_color(c.bg_secondary)
+                                .bg(dot),
+                        )
+                    }),
             )
             .child(
                 div()
@@ -590,7 +694,17 @@ impl ConnectView {
                             .text_size(t.text.sm)
                             .text_color(c.text_muted)
                             .child(UserText::new(server.address.clone()).0),
-                    ),
+                    )
+                    .when_some(line, |d, line| {
+                        d.child(
+                            div()
+                                .debug_selector(move || format!("health-{key}"))
+                                .truncate()
+                                .text_size(t.text.xs)
+                                .text_color(line_color)
+                                .child(line),
+                        )
+                    }),
             )
             .child(
                 Button::icon(

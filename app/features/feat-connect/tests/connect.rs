@@ -21,7 +21,7 @@ use gpui::{
     App, AppContext as _, Entity, SharedString, Task, TestAppContext, VisualTestContext, px, size,
 };
 use owncord_client::types::{ExposeSecret, FailureKind, SecretString, SessionId};
-use owncord_client::{ProfileError, SavedServer};
+use owncord_client::{ProfileError, SavedServer, ServerHealth};
 use owncord_viewmodel::{Route, TimeZone, ViewModels};
 
 #[derive(Default)]
@@ -32,6 +32,7 @@ struct Fake {
     totp_delay: Duration,
     servers: RefCell<Vec<SavedServer>>,
     notices: Vec<SavedFileNotice>,
+    health: RefCell<std::collections::HashMap<String, ServerHealth>>,
 }
 
 impl Fake {
@@ -106,6 +107,16 @@ impl ConnectBackend for Shared {
     }
     fn saved_file_notices(&self) -> Vec<SavedFileNotice> {
         self.0.notices.clone()
+    }
+    fn check_health(&self, address: &str, _cx: &mut App) -> Task<ServerHealth> {
+        Task::ready(
+            self.0
+                .health
+                .borrow()
+                .get(address)
+                .copied()
+                .unwrap_or(ServerHealth::Untrusted),
+        )
     }
     fn add_server(&self, name: &str, address: &str) -> Result<String, ProfileError> {
         let key = address.trim().to_lowercase();
@@ -538,4 +549,39 @@ fn unreadable_pins_keep_sign_in_off(cx: &mut TestAppContext) {
     vcx.simulate_keystrokes("enter");
     vcx.run_until_parked();
     assert!(fake.calls.borrow().is_empty(), "nothing was sent");
+}
+
+/// UI-01: each saved server row shows its health once the check answers,
+/// and checks again on the slower schedule.
+#[gpui::test]
+fn saved_servers_show_their_health(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    fake.servers
+        .borrow_mut()
+        .extend([saved("home", "Home", "alice"), saved("work", "Work", "")]);
+    fake.health.borrow_mut().insert(
+        "home:8443".into(),
+        ServerHealth::Up {
+            online: Some(3),
+            latency: Duration::from_millis(42),
+        },
+    );
+    fake.health
+        .borrow_mut()
+        .insert("work:8443".into(), ServerHealth::Unreachable);
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.run_until_parked();
+    let line = |vcx: &mut VisualTestContext, key: &str| {
+        vcx.read_entity(&view, |v, _| v.health_line(key).map(|s| s.to_string()))
+    };
+    assert_eq!(line(&mut vcx, "home").as_deref(), Some("3 online · 42 ms"));
+    assert_eq!(line(&mut vcx, "work").as_deref(), Some("Unreachable"));
+    assert!(vcx.debug_bounds("health-home").is_some());
+
+    fake.health
+        .borrow_mut()
+        .insert("work:8443".into(), ServerHealth::Degraded);
+    vcx.executor().advance_clock(Duration::from_secs(16));
+    vcx.run_until_parked();
+    assert_eq!(line(&mut vcx, "work").as_deref(), Some("Having problems"));
 }
