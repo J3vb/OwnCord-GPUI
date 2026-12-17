@@ -1,6 +1,7 @@
 //! The app's saved state on disk (section 11): certificate pins
-//! (`pins.json`) and saved servers (`profiles.json`), loaded at start and
-//! written through one [`PersistWriter`].
+//! (`pins.json`), saved servers (`profiles.json`) and voice peer pins
+//! (`identity_pins.json`, [`PeerPinStore`]), loaded at start and written
+//! through one [`PersistWriter`].
 //!
 //! The stores call their sinks with their write lock held; a sink encodes
 //! the document and leaves the bytes in a slot per file (a newer change
@@ -22,6 +23,7 @@ use owncord_transport::{PinSink, PinSnapshot, PinStore};
 use tokio::sync::{Notify, mpsc, oneshot};
 
 use crate::profiles::{ProfileSink, ProfileStore, SavedServer};
+use crate::voice_identity::PeerPinStore;
 
 /// Where the files live.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,6 +98,9 @@ pub enum SavedDoc {
     Pins,
     /// `profiles.json`.
     Servers,
+    /// `identity_pins.json` (voice peer pins). Unreadable: every call
+    /// fails closed this run.
+    IdentityPins,
 }
 
 /// Why a saved file did not load.
@@ -124,6 +129,9 @@ pub struct Persistence {
     pub pins: Arc<PinStore>,
     /// Saved servers.
     pub profiles: Arc<ProfileStore>,
+    /// Voice peer pins, for `ClientHandle::set_peer_pins`. Written behind
+    /// through the same writer; [`Self::stop`] flushes them first.
+    pub peer_pins: Arc<PeerPinStore>,
     stop: Option<mpsc::Sender<oneshot::Sender<()>>>,
     disk: Option<(AppPaths, WriterHandle)>,
     problems: Vec<LoadProblem>,
@@ -144,6 +152,7 @@ impl Persistence {
         Self {
             pins: Arc::new(PinStore::new(None)),
             profiles: Arc::new(ProfileStore::new(None)),
+            peer_pins: PeerPinStore::in_memory(),
             stop: None,
             disk: None,
             problems: Vec::new(),
@@ -158,6 +167,12 @@ impl Persistence {
     /// Must be called inside a tokio runtime.
     #[must_use]
     pub fn open(root: &PersistRoot) -> Self {
+        Self::open_with(root, true)
+    }
+
+    /// As [`Self::open`]; `pins_behind: false` opens the voice peer pins
+    /// without their write-behind task (tests: only the quit step writes).
+    fn open_with(root: &PersistRoot, pins_behind: bool) -> Self {
         let paths = match root {
             PersistRoot::Discover => AppPaths::discover(),
             PersistRoot::At(dir) => Ok(AppPaths::from_root(dir)),
@@ -176,9 +191,21 @@ impl Persistence {
         let mut problems = Vec::new();
         let pins = load_pins(paths.pins_file(), &outbox, &mut problems);
         let profiles = load_profiles(paths.profiles_file(), &outbox, &mut problems);
+        let pins_path = paths.identity_pins_file();
+        let peer_pins = PeerPinStore::open_with(pins_path.clone(), writer.clone(), pins_behind);
+        if peer_pins.unreadable() {
+            problems.push(problem(
+                SavedDoc::IdentityPins,
+                LoadIssue::Unreadable,
+                pins_path,
+            ));
+        } else if peer_pins.read_only() {
+            problems.push(problem(SavedDoc::IdentityPins, LoadIssue::Newer, pins_path));
+        }
         Self {
             pins: Arc::new(pins),
             profiles: Arc::new(profiles),
+            peer_pins,
             stop: Some(stop),
             disk: Some((paths, writer)),
             problems,
@@ -200,9 +227,9 @@ impl Persistence {
             .any(|p| p.doc == SavedDoc::Pins && p.issue == LoadIssue::Unreadable)
     }
 
-    /// The directories and the writer, for the other saved files (voice
-    /// identity pins, settings); `None` when nothing is saved this run.
-    /// Their stores flush before [`Self::stop`] runs.
+    /// The directories and the writer, for the other saved files
+    /// (settings); `None` when nothing is saved this run. Their stores
+    /// flush before [`Self::stop`] runs.
     #[must_use]
     pub fn disk(&self) -> Option<(&AppPaths, &WriterHandle)> {
         self.disk.as_ref().map(|(p, w)| (p, w))
@@ -210,10 +237,19 @@ impl Persistence {
 
     /// The quit sequence's persist step: writes everything changed so far,
     /// then stops the writer. Later changes stay in memory.
+    ///
+    /// The voice peer pins are flushed first, while the writer still takes
+    /// writes, so a pin made just before quit (an announce verified as the
+    /// window closed) reaches the disk; a flush already running is waited
+    /// for, then the newest pins are written.
     pub fn stop(&self) -> impl Future<Output = ()> + Send + 'static {
         let stop = self.stop.clone();
+        let peer_pins = Arc::clone(&self.peer_pins);
         async move {
             let Some(stop) = stop else { return };
+            // A failure is counted and logged by the store; the pins stay
+            // in memory and the stop goes on.
+            let _ = peer_pins.flush().await;
             let (done, wait) = oneshot::channel();
             if stop.send(done).await.is_ok() {
                 let _ = wait.await;
@@ -378,6 +414,112 @@ mod tests {
             assert_eq!(keys, vec!["b".to_owned()]);
             again.stop().await;
         }
+    }
+
+    fn uid(id: i64) -> owncord_proto::UserId {
+        owncord_proto::UserId::new(id).unwrap()
+    }
+
+    /// The pin text `identity_pins.json` under `dir` holds for `user` on
+    /// `host`.
+    fn peer_pin(dir: &std::path::Path, host: &str, user: i64) -> Option<String> {
+        let file = AppPaths::from_root(dir).identity_pins_file();
+        let doc = owncord_persist::IdentityPinFile::load(&file).unwrap();
+        let key = owncord_parse::pins::identity_pin_key(host, &user.to_string());
+        doc.value.peers.get(&key).cloned()
+    }
+
+    /// Edge case (a): a quit that races pin writes. A pin stored just
+    /// before the persist step reaches the disk although the writer stops
+    /// right after, also while the store's own write of an earlier pin is
+    /// still running; a pin stored after the step stays in memory, and the
+    /// store keeps answering.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn peer_pins_written_just_before_the_stop_step_are_on_disk() {
+        use owncord_voice_api::{PinRead, PinWrite};
+        let dir = Scratch::new("peer-pins");
+        let root = PersistRoot::At(dir.path().to_owned());
+        {
+            let p = Persistence::open(&root);
+            let book = p.peer_pins.book("chat.example.org");
+            // The first write wakes the store's own flush, which runs on the
+            // other worker while the next write and the stop come in.
+            assert!(matches!(
+                book.write(uid(2), None, Arc::from("QUJD")),
+                PinWrite::Stored
+            ));
+            tokio::task::yield_now().await;
+            assert!(matches!(
+                book.write(uid(3), None, Arc::from("REVG")),
+                PinWrite::Stored
+            ));
+            p.stop().await;
+            assert!(matches!(
+                book.write(uid(4), None, Arc::from("R0hJ")),
+                PinWrite::Stored
+            ));
+            assert!(matches!(book.read(uid(4)), PinRead::Pinned(_)));
+        }
+        assert_eq!(
+            peer_pin(dir.path(), "chat.example.org", 2).as_deref(),
+            Some("QUJD")
+        );
+        assert_eq!(
+            peer_pin(dir.path(), "chat.example.org", 3).as_deref(),
+            Some("REVG")
+        );
+        assert_eq!(peer_pin(dir.path(), "chat.example.org", 4), None);
+        {
+            let again = Persistence::open(&root);
+            let book = again.peer_pins.book("chat.example.org");
+            assert!(matches!(book.read(uid(3)), PinRead::Pinned(p) if &*p == "REVG"));
+            again.stop().await;
+        }
+    }
+
+    /// The quit step's own flush, alone: with no write-behind task, a pin
+    /// stored right before the step reaches the disk only because the step
+    /// flushes the pins before it stops the writer.
+    #[tokio::test]
+    async fn the_stop_step_flushes_peer_pins_before_the_writer_stops() {
+        use owncord_voice_api::PinWrite;
+        let dir = Scratch::new("peer-pins-order");
+        let root = PersistRoot::At(dir.path().to_owned());
+        let p = Persistence::open_with(&root, false);
+        let book = p.peer_pins.book("chat.example.org");
+        assert!(matches!(
+            book.write(uid(2), None, Arc::from("QUJD")),
+            PinWrite::Stored
+        ));
+        p.stop().await;
+        assert_eq!(
+            peer_pin(dir.path(), "chat.example.org", 2).as_deref(),
+            Some("QUJD")
+        );
+    }
+
+    /// An unreadable `identity_pins.json` is named as a problem, voice
+    /// fails closed (every pin read `Unavailable`), sign-in is not blocked
+    /// and the file is left as it is.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn an_unreadable_peer_pin_file_is_a_problem_and_fails_closed() {
+        use owncord_voice_api::PinRead;
+        let dir = Scratch::new("peer-pins-bad");
+        let root = PersistRoot::At(dir.path().to_owned());
+        let paths = AppPaths::from_root(dir.path());
+        paths.ensure_dirs().unwrap();
+        std::fs::write(paths.identity_pins_file(), b"{not json").unwrap();
+        let p = Persistence::open(&root);
+        let docs: Vec<_> = p.problems().iter().map(|x| (x.doc, x.issue)).collect();
+        assert_eq!(docs, [(SavedDoc::IdentityPins, LoadIssue::Unreadable)]);
+        assert!(!p.pins_blocked());
+        let book = p.peer_pins.book("chat.example.org");
+        assert!(matches!(book.read(uid(2)), PinRead::Unavailable));
+        p.stop().await;
+        assert_eq!(
+            std::fs::read(paths.identity_pins_file()).unwrap(),
+            b"{not json"
+        );
     }
 
     /// Pins load from disk and a change to them is written back.

@@ -690,7 +690,7 @@ Neutral, factual wording only: this repository is public.
 ### G-364 A join right after connect is refused until the identity key has loaded
 - Symptom: `join_voice` answers `VoiceNotReady` for the first moments of a session, although the connection state is already `Connected`.
 - Cause: the identity key loads in a task of its own after the session starts, and the session's call security is set only then (D-51); the app never joins before a click, so only a program that joins at once meets it.
-- Fix: `interop_peer` repeats the join every 100 ms while the answer is `VoiceNotReady`, for at most 30 s, and reports `join_failed` for any other answer.
+- Fix: `interop_peer` repeats the join every 100 ms while the answer is `VoiceNotReady`, for at most 30 s, and reports `join_failed` for any other answer. Since D-59 `connect` waits up to 2 s for the key before the session starts, so the security is usually set when `connect` returns; the retry stays for a slower keychain.
 - Date: 2026-12-17; Status: resolved (2026-12-17).
 - Refs: `crates/owncord-client/src/voice.rs` (`join`), `tests/interop/src/bin/interop_peer.rs`.
 
@@ -721,6 +721,13 @@ Neutral, factual wording only: this repository is public.
 - Fix (test): in the harness. The fixture writes `livekit.yaml` with no setting for another address, so the spec wraps `fs.promises.writeFile` and swaps the loopback media address in that one file for the machine's address (`OWNCORD_INTEROP_RTC_IP`, default on Windows: the first non-loopback, non-link-local IPv4; Linux keeps the fixture's loopback). The signalling listener stays on loopback. Checked on Linux with the machine's own address: all 5 cases pass, and an address nobody holds reproduces the Windows symptom (the peer's engine never leaves `Connecting`).
 - Date: 2026-12-17; Status: workaround (Windows CI to confirm).
 - Refs: `tests/interop/harness/interop.spec.ts` (`useRtcAddress`).
+
+### G-369 A slow identity-key test makes the paused-time client tests miss their deadlines
+- Symptom: with a test whose keychain takes 300 ms per call added to `crates/owncord-client/tests/client.rs`, two paused-time tests failed: `the_identity_key_is_created_once_and_reused` timed out waiting for the call security, and a check that `auth` carries the identity key found none.
+- Cause: identity loads run one at a time per process (`IDENTITY_LOAD`, a static tokio mutex, D-51). While another test's runtime held it for real time, a paused-time runtime waiting for it was idle, so tokio advanced its clock to the next timer: the 2 s identity wait of `connect` and then the keychain's 10 s timeout and the test's own deadline passed in a few real milliseconds (the same mechanism as G-120). `cargo test` runs a test binary's tests on threads of one process; CI's nextest runs each test in a process of its own and would not meet it.
+- Fix: the tests that hold an identity load for real time, or that need the key loaded within `connect`'s wait, run on the normal clock in a test binary of their own (`crates/owncord-client/tests/identity.rs`); the paused-time tests only need the security to be set eventually.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `crates/owncord-client/src/voice_identity.rs` (`IDENTITY_LOAD`), G-120, tokio 1.54 `time::pause`.
 
 ## Input methods (IME probe)
 

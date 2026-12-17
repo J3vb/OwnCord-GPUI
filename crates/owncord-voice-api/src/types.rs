@@ -365,6 +365,10 @@ pub struct VoiceInbound {
 #[non_exhaustive]
 pub enum VoiceDirective {
     /// Join the room for `owner` with a fresh ephemeral key (section 9.4).
+    /// The call starts muted and deafened: nothing is captured, published
+    /// or played until the client sends [`VoiceDirective::SetMuted`] and
+    /// [`VoiceDirective::SetDeafened`] for it (the orchestrator sends both
+    /// right after each `Connect`).
     Connect {
         /// The call.
         owner: VoiceOwner,
@@ -399,14 +403,14 @@ pub enum VoiceDirective {
         /// New token.
         token: VoiceToken,
     },
-    /// Mute or unmute the microphone.
+    /// Mute or unmute the microphone (a call starts muted).
     SetMuted {
         /// The call.
         owner: VoiceOwner,
         /// Muted.
         muted: bool,
     },
-    /// Deafen or undeafen.
+    /// Deafen or undeafen (a call starts deafened).
     SetDeafened {
         /// The call.
         owner: VoiceOwner,

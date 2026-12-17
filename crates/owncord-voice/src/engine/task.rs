@@ -180,9 +180,10 @@ struct Call {
     failures: u32,
     /// A room was joined once in this call: retries are reconnects.
     was_live: bool,
-    /// Self-muted.
+    /// Self-muted; true from the call's start until a `SetMuted` for it.
     muted: bool,
-    /// Self-deafened (also mutes the microphone, as the current client).
+    /// Self-deafened (also mutes the microphone, as the current client);
+    /// true from the call's start until a `SetDeafened` for it.
     deafened: bool,
     /// The voice gate's verdict (`None`: no gate runs).
     verdict: Option<bool>,
@@ -462,13 +463,17 @@ impl EngineTask {
             media: Media::Idle,
             failures: 0,
             was_live: false,
-            muted: false,
-            deafened: false,
+            // Fail safe: nothing is captured or heard until the client
+            // sends the user's state for this call (D-59).
+            muted: true,
+            deafened: true,
             verdict: None,
             ring: RingAnnouncer::default(),
             publish_tries: 0,
         });
         self.audio.start_call();
+        self.audio.set_muted(true);
+        self.audio.set_deafened(true);
         self.feed(Input::JoinStarted { role }).await;
     }
 

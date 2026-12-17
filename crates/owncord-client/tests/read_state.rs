@@ -44,6 +44,7 @@ fn params(server: &FakeServer) -> ConnectParams {
         first_sign_in: false,
         leave_owed: false,
         account: None,
+        server: None,
     }
 }
 

@@ -18,9 +18,8 @@ any of it.
 ## Identity and pins (D-51)
 
 - The identity key is per `{host}:{userId}` in the keychain
-  (`AccountKind::Identity`, KEY-6), created on first use, loaded off the
-  start path after `auth_ok`. Until it is set, `join_voice` answers
-  `VoiceNotReady`.
+  (`AccountKind::Identity`, KEY-6), created on first use. Until the call
+  security is set, `join_voice` answers `VoiceNotReady`.
 - `set_voice_security` parses the key and refuses it (`VoiceIdentity`) when it
   does not parse, is not the key the session sent in `auth`, or is for another
   user. Security set before `auth_ok` named the user is dropped if the user
@@ -30,10 +29,14 @@ any of it.
   left untouched and voice stays off for that account: replacing it would
   show this device to every peer as a new device. Forget removes it;
   sign-out keeps it.
-- `ClientHandle::connect` loads the key in its own task when the session
-  has an account and the app has set the peer pin store
-  (`set_peer_pins`); the session connects meanwhile. Loads run one at a
-  time, so two sessions racing on a first sign-in agree on one key.
+- `ClientHandle::connect` loads the key when the session has an account
+  and the app has set the peer pin store (`set_peer_pins`), before the
+  session starts, so its `auth` carries the public key (E2E-3), and sets
+  the call security right after the session is registered. It waits at
+  most `ClientTimings::identity` (2 s): a slower keychain lets the session
+  start without the key in `auth`, and the load goes on in its own task
+  and sets the security when it lands (D-59). Loads run one at a time, so
+  two sessions racing on a first sign-in agree on one key.
 - Peer pins live in `<data>/identity_pins.json`, a versioned document whose
   `peers` map holds one pin set text per `{host}:{userId}` (the host as its
   server key, `owncord_parse::pins::identity_pin_key`), the same text the
@@ -41,9 +44,12 @@ any of it.
   merge the current client's legacy key spellings onto this key, and match
   an IDN host by its punycode form, or those pins are lost. The client
   keeps them in memory and one task writes them behind through the persist
-  writer, waiting for the disk so a failed write is counted (G-201). The
-  app calls `PeerPinStore::flush` before it stops the writer, so a pin made
-  just before exit is kept. The engine sees them through `PinBook` (never
+  writer, waiting for the disk so a failed write is counted (G-201).
+  `Persistence` opens the store over its writer, and its quit step
+  (`Persistence::stop`) calls `PeerPinStore::flush` before it stops the
+  writer, so a pin made just before exit is kept, also when the store's
+  own write is still running (the flush waits for it, then writes the
+  newest pins). The engine sees them through `PinBook` (never
   blocking). A file
   that cannot be read makes every read `Unavailable` and every write
   refused; a file from a newer build is read but never written.
@@ -292,7 +298,11 @@ the engine's, as it needs state.
   microphone; a mute keeps the publication and mutes the track in place,
   stops sending at once and closes the capture device (the OS in-use
   indicator goes out); an unmute reopens it. A call that starts muted
-  publishes on its first unmute. Both start off for each call.
+  publishes on its first unmute. Each call starts muted and deafened in the
+  engine (nothing captured, published or played) until the client sends
+  `SetMuted` and `SetDeafened` for it; the orchestrator sends both right
+  after every `Connect` (D-59), so a control that reaches the engine late
+  leaves the call silent rather than open.
 - Playout: each subscribed remote microphone track (`TrackSubscribed`,
   forwarded by the room's event task) gets a reader task in the engine's
   own `JoinSet` that copies the `NativeAudioStream`'s 48 kHz mono frames
@@ -370,6 +380,46 @@ the engine's, as it needs state.
   made or the next call starts), unsubscribing remote audio while deafened, screen-share and
   music audio tracks, the mic test and app sounds.
 
+## App wiring (D-59)
+
+- At start, inside the runtime, `owncord-app` (`app.rs`, `voice.rs`) opens
+  `Persistence`, registers the LiveKit signalling clients over its
+  certificate `PinStore` with the sign-in flow's options and address
+  policy (`owncord_client::register_voice_signalling`, which answers
+  whether our clients serve LiveKit, an earlier registration of ours
+  included; a `warn` when another client was there first, after which
+  every join is refused),
+  builds `LiveKitEngine` over `SystemAudio::new()` and starts the client
+  with `Client::start_with_servers`, then hands the client
+  `Persistence::peer_pins`. An `identity_pins.json` that cannot be read is
+  listed in `Persistence::problems` (`SavedDoc::IdentityPins`) and voice
+  fails closed for the run; the sign-in screen shows no notice for it yet.
+  `UnavailableEngine` stays for tests above the voice crate.
+- `SessionServers`: the client keeps `owncord_client::ServerMap`. A
+  session's entry (`ConnectParams::server`, set by `over_transport`) is
+  added in the registry section that makes the session visible, before any
+  join can name it, kept while its socket drops and reconnects, and removed
+  in the section that starts its teardown. The app and the interop peer
+  hand it to the engine through a one-line `SessionServers` wrapper
+  (`EngineServers`): `owncord-voice` cannot name a client type.
+- The user's mute, deafen and per-peer volumes live in the orchestrator
+  (mute and deafen per process, volumes per session, since user ids are
+  per server; at most 64 kept per session, the least recently set evicted
+  first, and a volume back at 100 % is forgotten, so a call's controls
+  take at most 66 directives of the engine's queue of 256). Right after
+  each `Connect`, a first join or any rejoin, the orchestrator submits
+  `SetMuted`, `SetDeafened` and one `SetPeerVolume` per kept volume for
+  that call, under the same lock, so they reach the engine in order behind
+  the `Connect`; until the engine has them the call stays muted and
+  deafened (see "Audio"); a
+  change while a call is held goes to it at once. Kept (refused) controls
+  collapse to the latest per kind, call and peer, and a `Disconnect` drops
+  those of its call. The app has no control for them yet, and the
+  `voice_mute`/`voice_deafen` frames to the server are not sent yet.
+- Nothing in the wiring starts media: the engine's task waits for
+  directives, `SystemAudio` starts its device thread on the first device
+  list or call, and libwebrtc starts with the first `Room::connect`.
+
 ## Interop test (D-58)
 
 `tests/interop` (`owncord-interop-tests`, a dev crate) proves the pass mark
@@ -384,7 +434,8 @@ between the two clients. It supersedes the week-1 probe for that purpose;
   (the program stops when that returns `false`), sign-in, `Client` with an
   `AccountData` (so the client's own `set_identity` loads the identity key
   from an in-memory keychain and sets the call security, as the app does),
-  `LiveKitEngine::start` with a `ServerMap` (`SessionServers`), and a
+  `LiveKitEngine::start` over the client's `ServerMap` (as the app does,
+  `Client::start_with_servers`), and a
   `SyntheticAudio` device. Nothing between the audio seam and the SFU is
   faked. It reads commands on stdin (`join`, `leave`, `report`, `quit`) and
   writes JSON lines; the engine's states, errors and peer trust are read by

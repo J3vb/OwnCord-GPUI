@@ -83,6 +83,7 @@ fn params_with(server: &FakeServer, token: &str, conn: MemConnector) -> ConnectP
         first_sign_in: false,
         leave_owed: false,
         account: None,
+        server: None,
     }
 }
 
@@ -2061,5 +2062,302 @@ async fn live_messages_reach_the_alert_queue_until_teardown() {
     );
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert!(alerts.take_all().is_empty(), "the gate closed at teardown");
+    h.shutdown().await;
+}
+
+// ── App voice wiring (D-59) ─────────────────────────────────────────────────
+
+fn server_addr() -> owncord_transport::ServerAddr {
+    owncord_transport::ServerAddr::parse(
+        "https://chat.example.org:8443",
+        owncord_transport::AddrPolicy::default(),
+    )
+    .unwrap()
+}
+
+/// The user's controls the engine got for `owner`'s call, in order.
+fn controls_of(engine: &FakeVoiceEngine, owner: VoiceOwner) -> Vec<String> {
+    engine
+        .directives()
+        .into_iter()
+        .filter_map(|d| match d {
+            VoiceDirective::SetMuted { owner: o, muted } if o == owner => {
+                Some(format!("muted={muted}"))
+            }
+            VoiceDirective::SetDeafened { owner: o, deafened } if o == owner => {
+                Some(format!("deafened={deafened}"))
+            }
+            VoiceDirective::SetPeerVolume {
+                owner: o,
+                user,
+                volume,
+            } if o == owner => Some(format!("volume {}={}", user.get(), volume.percent())),
+            _ => None,
+        })
+        .collect()
+}
+
+fn connect_owners(engine: &FakeVoiceEngine) -> Vec<VoiceOwner> {
+    engine
+        .directives()
+        .into_iter()
+        .filter_map(|d| match d {
+            VoiceDirective::Connect { owner, .. } => Some(owner),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Every control directive comes after the `Connect` of its call.
+fn controls_follow_their_connect(engine: &FakeVoiceEngine) {
+    let mut connected = Vec::new();
+    for d in engine.directives() {
+        match d {
+            VoiceDirective::Connect { owner, .. } => connected.push(owner),
+            VoiceDirective::SetMuted { owner, .. }
+            | VoiceDirective::SetDeafened { owner, .. }
+            | VoiceDirective::SetPeerVolume { owner, .. } => {
+                assert!(connected.contains(&owner), "a control before its Connect");
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The client keeps the server of each live session in the map the engine
+/// reads: added when the session starts, kept while its socket drops and
+/// comes back, gone once it is torn down; a session it never held has
+/// none, and one connected without a server (an in-process connector)
+/// gets none.
+#[tokio::test(start_paused = true)]
+async fn the_server_map_follows_the_live_sessions() {
+    let server = server();
+    let (tx, rx) = output_channel();
+    let engine = Arc::new(FakeVoiceEngine::new(tx));
+    let servers = owncord_client::ServerMap::new();
+    let client = Client::start_with_servers(
+        engine.clone(),
+        rx,
+        ClientTimings::default(),
+        Arc::clone(&servers),
+        || {},
+    )
+    .unwrap();
+    let h = client.handle();
+    let mut p = params(&server, A);
+    p.server = Some(server_addr());
+    let sid = h.connect(p).await.unwrap();
+    assert_eq!(
+        servers.server(sid).unwrap().key().as_str(),
+        "chat.example.org:8443"
+    );
+    let other = h.connect(params(&server, B)).await.unwrap();
+    assert!(servers.server(other).is_none(), "no server named");
+    connected(&h, sid).await;
+    server.restart_notice(2, 1_000);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    server.restart_process(0);
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    assert!(
+        servers.server(sid).is_some(),
+        "kept while the socket is down"
+    );
+    connected(&h, sid).await;
+    assert!(servers.server(sid).is_some(), "kept after the reconnect");
+    let _ = h.teardown(sid, TeardownKind::SwitchServer).await;
+    assert!(servers.server(sid).is_none(), "gone after teardown");
+    assert!(servers.server(SessionId::new(999).unwrap()).is_none());
+    h.shutdown().await;
+}
+
+/// Edge case (b): the user's mute, deafen and peer volumes reach the engine
+/// right after each `Connect` and never before one: set before the first
+/// join, they follow its `Connect`; a change while the call is held goes to
+/// it at once; when the server restarts mid-call, the rejoin's `Connect`
+/// is followed by the state as it is then.
+#[tokio::test(start_paused = true)]
+async fn the_users_controls_follow_every_connect() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = h.connect(params(&server, A)).await.unwrap();
+    connected(&h, sid).await;
+    h.set_voice_security(sid, test_security(uid(7))).unwrap();
+    h.set_voice_muted(true);
+    h.set_voice_deafened(true);
+    h.set_peer_volume(sid, uid(8), owncord_voice_api::PeerVolume::new(50))
+        .unwrap();
+    h.set_peer_volume(sid, uid(9), owncord_voice_api::PeerVolume::new(150))
+        .unwrap();
+    // Back to the default: nothing to send for this peer.
+    h.set_peer_volume(sid, uid(9), owncord_voice_api::PeerVolume::DEFAULT)
+        .unwrap();
+    assert!(engine.directives().is_empty(), "nothing before a call");
+    h.join_voice(sid, ch(10)).unwrap();
+    until("held", || connects(&engine) == 1).await;
+    let first = connect_owners(&engine)[0];
+    assert_eq!(
+        controls_of(&engine, first),
+        ["muted=true", "deafened=true", "volume 8=50"]
+    );
+    h.set_voice_muted(false);
+    assert_eq!(
+        controls_of(&engine, first).last().map(String::as_str),
+        Some("muted=false")
+    );
+
+    server.restart_notice(2, 1_000);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    server.restart_process(0);
+    until("rejoined", || connects(&engine) == 2).await;
+    let second = connect_owners(&engine)[1];
+    assert_ne!(first, second);
+    assert_eq!(
+        controls_of(&engine, second),
+        ["muted=false", "deafened=true", "volume 8=50"]
+    );
+    controls_follow_their_connect(&engine);
+    assert!(matches!(
+        h.set_peer_volume(
+            SessionId::new(999).unwrap(),
+            uid(8),
+            owncord_voice_api::PeerVolume::DEFAULT
+        ),
+        Err(ClientError::NoSession)
+    ));
+    h.shutdown().await;
+}
+
+/// Controls the engine refused as busy are kept one per kind and call (the
+/// latest), handed over in order behind the call's `Connect`.
+#[tokio::test(start_paused = true)]
+async fn refused_controls_are_kept_once_each_and_in_order() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = held(&server, &h).await;
+    let owner = connect_owners(&engine)[0];
+    let before = controls_of(&engine, owner).len();
+    engine.set_busy(true);
+    for muted in [true, false, true] {
+        h.set_voice_muted(muted);
+    }
+    for percent in [10, 20, 30] {
+        h.set_peer_volume(sid, uid(8), owncord_voice_api::PeerVolume::new(percent))
+            .unwrap();
+    }
+    engine.set_busy(false);
+    until("handed over", || controls_of(&engine, owner).len() > before).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(
+        controls_of(&engine, owner)[before..],
+        ["muted=true", "volume 8=30"]
+    );
+    h.shutdown().await;
+}
+
+/// An engine that takes a `Connect`, then reports busy until `set_busy`
+/// clears it: the controls that follow are kept and handed over later.
+struct BusyAfterConnect(Arc<FakeVoiceEngine>);
+
+impl VoiceEngine for BusyAfterConnect {
+    fn submit(&self, d: VoiceDirective) -> Result<(), EngineBusy> {
+        let connect = matches!(d, VoiceDirective::Connect { .. });
+        let taken = self.0.submit(d);
+        if connect && taken.is_ok() {
+            self.0.set_busy(true);
+        }
+        taken
+    }
+
+    fn devices(&self) -> Vec<DeviceInfo> {
+        self.0.devices()
+    }
+
+    fn close(&self) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
+        self.0.close()
+    }
+}
+
+/// Whether an engine that starts each call muted and deafened (D-59) would
+/// capture for `owner` after the directives it took: only once it was
+/// told both unmuted and undeafened.
+fn would_capture(engine: &FakeVoiceEngine, owner: VoiceOwner) -> bool {
+    let (mut muted, mut deafened) = (true, true);
+    for c in controls_of(engine, owner) {
+        match c.as_str() {
+            "muted=true" => muted = true,
+            "muted=false" => muted = false,
+            "deafened=true" => deafened = true,
+            "deafened=false" => deafened = false,
+            _ => {}
+        }
+    }
+    !muted && !deafened
+}
+
+/// The engine takes a call's `Connect` and then refuses the controls that
+/// follow: an unmuted user's call captures only once the kept unmute is
+/// handed over, and a muted user's call never does.
+#[tokio::test(start_paused = true)]
+async fn controls_refused_after_connect_keep_the_call_muted_until_handed_over() {
+    for user_muted in [false, true] {
+        let server = server();
+        let (tx, rx) = output_channel();
+        let fake = Arc::new(FakeVoiceEngine::new(tx));
+        let engine = Arc::new(BusyAfterConnect(Arc::clone(&fake)));
+        let client = Client::start(engine, rx, ClientTimings::default(), || {}).unwrap();
+        let h = client.handle();
+        h.set_voice_muted(user_muted);
+        let _sid = held(&server, &h).await;
+        let owner = connect_owners(&fake)[0];
+        assert!(controls_of(&fake, owner).is_empty(), "refused as busy");
+        assert!(!would_capture(&fake, owner));
+        fake.set_busy(false);
+        until("controls handed over", || {
+            controls_of(&fake, owner).len() >= 2
+        })
+        .await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert_eq!(would_capture(&fake, owner), !user_muted);
+        controls_follow_their_connect(&fake);
+        h.shutdown().await;
+    }
+}
+
+/// At most `MAX_PEER_VOLUMES` volumes are kept per session, the least
+/// recently set evicted first, so a call's controls stay far below the
+/// engine's queue.
+#[tokio::test(start_paused = true)]
+async fn kept_peer_volumes_are_bounded_and_evict_the_oldest() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = h.connect(params(&server, A)).await.unwrap();
+    connected(&h, sid).await;
+    let max = owncord_client::voice::MAX_PEER_VOLUMES as i64;
+    for user in 100..100 + max + 10 {
+        h.set_peer_volume(sid, uid(user), owncord_voice_api::PeerVolume::new(50))
+            .unwrap();
+    }
+    // Set again: now the most recent, so it is kept.
+    h.set_peer_volume(sid, uid(100), owncord_voice_api::PeerVolume::new(60))
+        .unwrap();
+    h.set_voice_security(sid, test_security(uid(7))).unwrap();
+    h.join_voice(sid, ch(10)).unwrap();
+    until("held", || connects(&engine) == 1).await;
+    let owner = connect_owners(&engine)[0];
+    let controls = controls_of(&engine, owner);
+    assert_eq!(controls.len(), 2 + max as usize);
+    assert!(controls.contains(&"volume 100=60".to_owned()));
+    for evicted in 101..=110 {
+        assert!(
+            !controls.contains(&format!("volume {evicted}=50")),
+            "{evicted}"
+        );
+    }
+    for kept in [111, 100 + max + 9] {
+        assert!(controls.contains(&format!("volume {kept}=50")), "{kept}");
+    }
     h.shutdown().await;
 }

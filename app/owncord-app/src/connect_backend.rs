@@ -190,9 +190,9 @@ impl ClientConnect {
         let notices = persistence
             .problems()
             .iter()
-            .map(|p| {
+            .filter_map(|p| {
                 let path = SharedString::from(p.path.display().to_string());
-                match (p.doc, p.issue) {
+                Some(match (p.doc, p.issue) {
                     (_, LoadIssue::Newer) => SavedFileNotice::Newer(path),
                     (SavedDoc::Pins, LoadIssue::Unreadable) => {
                         SavedFileNotice::PinsUnreadable(path)
@@ -200,7 +200,10 @@ impl ClientConnect {
                     (SavedDoc::Servers, LoadIssue::Unreadable) => {
                         SavedFileNotice::ServersUnreadable(path)
                     }
-                }
+                    // Voice stays off this run; the sign-in screen has no
+                    // notice for it yet (a UI change of its own).
+                    (SavedDoc::IdentityPins, LoadIssue::Unreadable) => return None,
+                })
             })
             .collect();
         Self {

@@ -135,6 +135,30 @@ the same build) and says nothing about the target. The GPU-machine number and
 the comparison with the current client on the same PC are still open; the
 nightly keeps these runner numbers as a trend.
 
+### Voice engine wired into the app, agent container (2026-12-17, lane A)
+
+**Environment.** Agent cloud container: Ubuntu 24.04, kernel 6.18, 4 vCPU
+(Intel Xeon), no GPU; Xvfb with Mesa lavapipe 25.2.8. **Build.** `measure`
+example, release, at `280af35` (`main`, the app on `UnavailableEngine`)
+and at the same commit plus the A7a change (the app on `LiveKitEngine`
+with `SystemAudio`, signalling clients registered at start, D-59), each
+by `scripts/measure.sh` with `MEASURE_SECS=60`, twice, alternating.
+
+| Build | Binary | B2 run 1 | B2 run 2 |
+| --- | --- | --- | --- |
+| `UnavailableEngine` | 91 MB | 189 MB | 179 MB |
+| `LiveKitEngine` | 129 MB | 184 MB | 184 MB |
+
+**Reading.** Running the real engine adds 38 MB to the binary (the
+linker now keeps the engine and libwebrtc code `main` reaches) and no
+resident memory this
+measurement can see: the difference sits inside the run-to-run spread of
+about 10 MB. The thread list of both builds after 50 s idle is the same 28
+threads, with no `oc-audio` thread and none of libwebrtc's: nothing starts
+media before the first call (section 9.2). The lane G figure of 21 MB above
+(194 MB) was measured on CI runners, not here, so the two are not
+comparable.
+
 ---
 
 ## IME probe

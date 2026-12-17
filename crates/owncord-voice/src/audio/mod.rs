@@ -102,7 +102,8 @@ pub trait AudioIo: fmt::Debug + Send + Sync + 'static {
     fn captures(&self) -> bool {
         false
     }
-    /// A call started: open playout; mute and deafen start off.
+    /// A call started: open playout; mute and deafen start off here, and
+    /// the engine then mutes and deafens until the client's controls come.
     fn start_call(&self) {}
     /// The call ended: close capture and playout, forget its volumes.
     fn end_call(&self) {}
