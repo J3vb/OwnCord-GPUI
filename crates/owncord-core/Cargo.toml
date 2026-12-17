@@ -13,6 +13,7 @@ owncord-crypto.workspace = true
 owncord-transport.workspace = true
 owncord-persist.workspace = true
 fastrand.workspace = true
+jiff.workspace = true
 secrecy.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

@@ -14,11 +14,12 @@ use std::time::Duration;
 
 use owncord_proto::payloads::{
     Auth, AuthError, AuthOk, ChannelCreate, ChannelDelete, ChannelFocus, ChannelUpdate,
-    ChatDeleted, ChatEdited, ChatMessage, ChatSendOk, ClientPayload, ErrorFrame, MessagePage, Ping,
-    Ready, ReplaySource, ServerPayload, ServerRestart, ThreadFocus, VoiceDisconnected,
-    VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin,
-    VoiceLeaveRequest, VoiceLeft, VoiceMoved, VoiceRosterFrame, VoiceSpeak, VoiceStateFrame,
-    VoiceStateRow, VoiceTokenFrame, VoiceWatch,
+    ChatDeleted, ChatEdited, ChatMessage, ChatSendOk, ClientPayload, ErrorFrame, MemberBan,
+    MemberJoin, MemberTimeouts, MemberUpdate, MemberUpdateBatch, MessagePage, Ping, Presence,
+    PresenceBatch, Ready, ReplaySource, RolesUpdate, ServerPayload, ServerRestart, ThreadFocus,
+    Typing, UserUpdate, VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut,
+    VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceMoved,
+    VoiceRosterFrame, VoiceSpeak, VoiceStateFrame, VoiceStateRow, VoiceTokenFrame, VoiceWatch,
 };
 use owncord_proto::{
     ChannelId, ClientFrame, ClientMessageId, Envelope, PROTOCOL_EPOCH, RequestId, ServerMsgType,
@@ -41,6 +42,7 @@ use crate::connection::{
 use crate::delta::{DeltaGroup, DeltaKind, Rev, WindowKey};
 use crate::error::{Busy, TerminalReason};
 use crate::history::{HistoryQuery, HistorySource};
+use crate::members::ReadyMembers;
 use crate::outbox::{MAX_RETRY_WINDOW, OutboxError};
 use crate::rows::MessageKey;
 use crate::state::{DomainState, FetchTicket, Me};
@@ -1112,6 +1114,10 @@ impl Task {
                 AttemptEnd::Stopped => return self.drain(Some(live)).await,
                 other => {
                     self.end_attempt(live).await;
+                    // No frames arrive until the next attempt, and typing
+                    // is not replayed: what is shown would never expire.
+                    let d = self.domain.clear_typing();
+                    self.emit(d);
                     wait = match other {
                         AttemptEnd::Terminal(r) => {
                             self.terminate(r);
@@ -1299,6 +1305,7 @@ impl Task {
             // A clone, so the `reserve` arm does not borrow `self`.
             let voice_room = self.voice_tx.clone();
             let backlog = self.voice_backlog();
+            let typing_at = self.domain.next_typing_expiry();
             // Cancel safety of every arm: CancellationToken::cancelled,
             // Notify::notified, mpsc and watch receives, Interval::tick,
             // sleep_until and Sender::reserve (which only loses its place in
@@ -1367,6 +1374,12 @@ impl Task {
                 }
                 () = sleep_until(auth_at.unwrap_or(far)), if auth_at.is_some() => {
                     break AttemptEnd::Dropped { healthy: None };
+                }
+                // Next typing expiry; `expire_typing` drops every typer due by now,
+                // so a past deadline fires once and moves on.
+                () = sleep_until(typing_at.unwrap_or(far)), if typing_at.is_some() => {
+                    let d = self.domain.expire_typing(Instant::now());
+                    self.emit(d);
                 }
                 () = sleep_until(ctx.gap_at.unwrap_or(far)), if ctx.gap_at.is_some() => {
                     // Apply what was already read before resuming.
@@ -1731,9 +1744,19 @@ impl Task {
                         .ok()
                         .map(|now| t.saturating_sub(now))
                 });
-                let d =
-                    self.domain
-                        .apply_ready(&r.channels, r.capabilities, &r.voice_states, offset);
+                let d = self.domain.apply_ready_with_members(
+                    &r.channels,
+                    r.capabilities,
+                    &r.voice_states,
+                    offset,
+                    Some(ReadyMembers {
+                        members: &r.members,
+                        roles: &r.roles,
+                        timeouts: r.member_timeouts.as_deref(),
+                        activities: r.activities.as_deref(),
+                        listening: r.listening.as_deref(),
+                    }),
+                );
                 self.emit(d);
                 // Windows of visible panes survive a ready; repaint them.
                 if let Some(me) = self.domain.me().map(|m| m.id) {
@@ -1835,6 +1858,54 @@ impl Task {
                     channel: d.channel_id,
                     moved_to_other_device: d.is_moved_to_other_device(),
                 });
+            }),
+            ServerMsgType::MemberJoin => decode(env).map(|j: MemberJoin| {
+                let d = self.domain.members_mut().apply_join(&j);
+                self.emit(d);
+            }),
+            ServerMsgType::MemberUpdate => decode(env).map(|u: MemberUpdate| {
+                let d = self
+                    .domain
+                    .members_mut()
+                    .apply_role_updates(std::slice::from_ref(&u));
+                self.emit(d);
+            }),
+            ServerMsgType::MemberUpdateBatch => decode(env).map(|b: MemberUpdateBatch| {
+                let d = self.domain.members_mut().apply_role_updates(&b.members);
+                self.emit(d);
+            }),
+            ServerMsgType::UserUpdate => decode(env).map(|u: UserUpdate| {
+                let d = self.domain.apply_user_update(&u);
+                self.emit(d);
+            }),
+            ServerMsgType::MemberBan => decode(env).map(|b: MemberBan| {
+                let d = self.domain.apply_ban(b.user_id);
+                self.emit(d);
+            }),
+            ServerMsgType::Presence => decode(env).map(|p: Presence| {
+                let d = self.domain.members_mut().apply_presence(&p);
+                self.emit(d);
+            }),
+            ServerMsgType::PresenceBatch => decode(env).map(|b: PresenceBatch| {
+                let d = self
+                    .domain
+                    .members_mut()
+                    .apply_presence_batch(&b.updates, b.full);
+                self.emit(d);
+            }),
+            ServerMsgType::Typing => decode(env).map(|t: Typing| {
+                let d = self
+                    .domain
+                    .apply_typing(t.channel_id, t.user_id, Instant::now());
+                self.emit(d);
+            }),
+            ServerMsgType::RolesUpdate => decode(env).map(|r: RolesUpdate| {
+                let d = self.domain.members_mut().set_roles(&r.roles);
+                self.emit(d);
+            }),
+            ServerMsgType::MemberTimeouts => decode(env).map(|t: MemberTimeouts| {
+                let d = self.domain.members_mut().set_timeouts(&t.timeouts);
+                self.emit(d);
             }),
             ServerMsgType::ServerRestart => decode(env).map(|r: ServerRestart| {
                 if r.delay_seconds > 0 {
