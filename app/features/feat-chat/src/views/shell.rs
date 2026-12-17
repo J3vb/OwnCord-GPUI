@@ -17,7 +17,7 @@ use owncord_ui::{FieldEvent, Key, MessageList, MessageListEvent, Text, TextField
 use owncord_viewmodel::{Date, TimeZone, ViewModels, today, until_tomorrow};
 
 use crate::ChatActions;
-use crate::actions::{NextChannel, PreviousChannel, SHELL_CONTEXT, ToggleMembers};
+use crate::actions::{FocusSearch, NextChannel, PreviousChannel, SHELL_CONTEXT, ToggleMembers};
 
 /// The open conversation of the main pane.
 pub(crate) struct OpenWindow {
@@ -35,6 +35,11 @@ pub struct ServerShell {
     pub(crate) today: Date,
     /// `today` for the row renderer, which outlives a borrow of the shell.
     today_cell: Rc<Cell<Date>>,
+    /// The server-tab area's width at the last frame (UI-08 fitting).
+    pub(crate) tabs_width: Rc<Cell<f32>>,
+    /// The top bar's search field and its picked result (UI-09).
+    pub(crate) search: TextField,
+    pub(crate) search_pick: usize,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
     _new_day: Task<()>,
@@ -54,6 +59,7 @@ impl ServerShell {
             window,
             cx,
         );
+        let search = TextField::new(Text::new(Key::SearchJumpPlaceholder), false, window, cx);
         let m = models.read(cx);
         let (servers, tree, members, navigator) = (
             m.servers.clone(),
@@ -67,6 +73,13 @@ impl ServerShell {
             composer.subscribe(window, cx, |this, ev, window, cx| {
                 if ev == FieldEvent::Submit {
                     this.send(window, cx);
+                }
+            }),
+            search.subscribe(window, cx, |this, ev, window, cx| match ev {
+                FieldEvent::Submit => this.open_jump(this.search_pick, window, cx),
+                FieldEvent::Changed => {
+                    this.search_pick = 0;
+                    cx.notify();
                 }
             }),
             cx.observe_in(&navigator, window, |this, _, window, cx| {
@@ -92,6 +105,9 @@ impl ServerShell {
             open: None,
             today,
             today_cell: Rc::new(Cell::new(today)),
+            tabs_width: Rc::new(Cell::new(f32::INFINITY)),
+            search,
+            search_pick: 0,
             focus: cx.focus_handle(),
             _subscriptions: subs,
             _new_day: Self::refresh_each_day(tz, cx),
@@ -333,12 +349,15 @@ impl Render for ServerShell {
             .on_action(cx.listener(|this, _: &NextChannel, _, cx| this.step_channel(1, cx)))
             .on_action(cx.listener(|this, _: &PreviousChannel, _, cx| this.step_channel(-1, cx)))
             .on_action(cx.listener(Self::toggle_members))
+            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
+                this.focus_search(window, cx);
+            }))
             .size_full()
             .flex()
             .flex_col()
             .bg(t.colors.bg_tertiary)
             .text_color(t.colors.text_normal)
-            .child(super::chrome::top_bar(self, cx))
+            .child(super::chrome::top_bar(self, window, cx))
             .child(
                 div()
                     .flex_1()

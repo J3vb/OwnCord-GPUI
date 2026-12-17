@@ -53,6 +53,10 @@ pub struct ServerEntry {
     pub badge: ConnectionBadge,
     /// The signed-in user's name (the user bar), when known.
     pub user_name: Option<Arc<str>>,
+    /// Some channel has unread messages (the tab's dot, UI-08).
+    pub unread: bool,
+    /// Unread mentions across the server (the tab's red count).
+    pub mentions: u32,
 }
 
 /// The servers in top-bar order and the active one.
@@ -90,6 +94,8 @@ impl ServerList {
                     session: None,
                     badge: ConnectionBadge::Offline,
                     user_name: None,
+                    unread: false,
+                    mentions: 0,
                 });
                 self.entries.len() - 1
             }
@@ -104,6 +110,30 @@ impl ServerList {
             changed = true;
         }
         changed
+    }
+
+    /// Records the unread state of `session`'s server. Returns whether it
+    /// changed.
+    pub fn set_unread(&mut self, session: SessionId, unread: bool, mentions: u32) -> bool {
+        match self.entries.iter_mut().find(|e| e.session == Some(session)) {
+            Some(e) if (e.unread, e.mentions) != (unread, mentions) => {
+                e.unread = unread;
+                e.mentions = mentions;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Makes `session`'s server the active one. Returns whether it changed.
+    pub fn activate(&mut self, session: SessionId) -> bool {
+        let at = self.entries.iter().position(|e| e.session == Some(session));
+        if at.is_some() && at != self.active {
+            self.active = at;
+            true
+        } else {
+            false
+        }
     }
 
     /// Names the user signed in on `session`. Returns whether it changed.
