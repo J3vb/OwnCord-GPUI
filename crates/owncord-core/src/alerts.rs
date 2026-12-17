@@ -4,10 +4,11 @@
 //! `mention_count` changes. Never `ready`, history or a resume's replayed
 //! frames.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use owncord_proto::payloads::{ActivityEntry, ChatMessage};
-use owncord_proto::{ChannelId, SessionId};
+use owncord_proto::{ChannelId, MessageId, SessionId};
 
 /// One alert input, offered once.
 #[derive(Debug, Clone)]
@@ -33,6 +34,66 @@ pub enum LiveAlert {
 pub trait AlertSink: Send + Sync + 'static {
     /// One input from `session`.
     fn offer(&self, session: SessionId, alert: LiveAlert);
+}
+
+/// Most untracked ids (followed threads) [`AlertMemory`] remembers.
+pub const MAX_UNTRACKED: usize = 1024;
+
+/// What the session remembers to offer each alert input once: the newest
+/// activity entry and the mention total of ids the unread counters do not
+/// track (followed threads), bounded by [`MAX_UNTRACKED`].
+#[derive(Debug, Default)]
+pub struct AlertMemory {
+    activity: HashMap<ChannelId, MessageId>,
+    mentions: HashMap<ChannelId, u32>,
+}
+
+impl AlertMemory {
+    /// The entries newer than what their channel knew, judged one by one in
+    /// frame order. `known` gives a tracked channel's newest message
+    /// (`Some(None)`: tracked, empty) and `None` for an untracked id.
+    pub fn fresh_activity(
+        &mut self,
+        entries: &[ActivityEntry],
+        known: impl Fn(ChannelId) -> Option<Option<MessageId>>,
+    ) -> Vec<ActivityEntry> {
+        let mut seen: HashMap<ChannelId, Option<MessageId>> = HashMap::new();
+        let mut fresh = Vec::new();
+        for e in entries {
+            let c = e.channel_id;
+            let tracked = known(c);
+            let newest = *seen
+                .entry(c)
+                .or_insert_with(|| tracked.unwrap_or_else(|| self.activity.get(&c).copied()));
+            if newest >= Some(e.message_id) {
+                continue;
+            }
+            seen.insert(c, Some(e.message_id));
+            if tracked.is_none() {
+                remember(&mut self.activity, c, e.message_id);
+            }
+            fresh.push(*e);
+        }
+        fresh
+    }
+
+    /// The total before `count` for an untracked id (0 when first seen).
+    pub fn untracked_mentions(&mut self, channel: ChannelId, count: u32) -> u32 {
+        let previous = self.mentions.get(&channel).copied().unwrap_or(0);
+        remember(&mut self.mentions, channel, count);
+        previous
+    }
+}
+
+/// Inserts, dropping another entry first when the map is full.
+fn remember<V>(map: &mut HashMap<ChannelId, V>, key: ChannelId, value: V) {
+    if map.len() >= MAX_UNTRACKED
+        && !map.contains_key(&key)
+        && let Some(evict) = map.keys().next().copied()
+    {
+        map.remove(&evict);
+    }
+    map.insert(key, value);
 }
 
 /// After a resume, how long a frame may still be judged a replay.
@@ -89,8 +150,8 @@ fn unix_ms(timestamp: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use owncord_proto::UserId;
     use owncord_proto::payloads::{MessageAuthor, Timestamp};
-    use owncord_proto::{MessageId, UserId};
 
     const T0: u64 = 1_765_929_600_000; // 2025-12-17T00:00:00Z
 
@@ -157,6 +218,53 @@ mod tests {
             "sent after the resume in server time"
         );
         assert!(g.is_replay(&at(T0 - 9_500), T0 + 1_200));
+    }
+
+    fn entry(c: i64, m: i64) -> ActivityEntry {
+        ActivityEntry {
+            channel_id: ChannelId::new(c).unwrap(),
+            message_id: MessageId::new(m).unwrap(),
+            author_id: UserId::new(2).unwrap(),
+            mentions_you: false,
+            mentions_everyone: false,
+        }
+    }
+
+    fn ids(v: &[ActivityEntry]) -> Vec<(i64, i64)> {
+        v.iter()
+            .map(|e| (e.channel_id.get(), e.message_id.get()))
+            .collect()
+    }
+
+    #[test]
+    fn activity_is_judged_entry_by_entry_and_threads_are_remembered() {
+        let mut m = AlertMemory::default();
+        let known = |c: ChannelId| (c.get() == 2).then_some(MessageId::new(40));
+        let frame = [
+            entry(2, 51),
+            entry(2, 51),
+            entry(2, 50),
+            entry(9, 5),
+            entry(9, 5),
+        ];
+        assert_eq!(ids(&m.fresh_activity(&frame, known)), [(2, 51), (9, 5)]);
+        let frame = [entry(9, 5), entry(9, 4), entry(9, 6)];
+        assert_eq!(ids(&m.fresh_activity(&frame, known)), [(9, 6)]);
+    }
+
+    #[test]
+    fn untracked_mention_totals_and_memory_stay_bounded() {
+        let mut m = AlertMemory::default();
+        let c = ChannelId::new(9).unwrap();
+        assert_eq!(m.untracked_mentions(c, 2), 0);
+        assert_eq!(m.untracked_mentions(c, 3), 2);
+        for i in 100..(100 + 2 * MAX_UNTRACKED) {
+            let id = i64::try_from(i).unwrap();
+            m.untracked_mentions(ChannelId::new(id).unwrap(), 1);
+            m.fresh_activity(&[entry(id, 1)], |_| None);
+        }
+        assert!(m.mentions.len() <= MAX_UNTRACKED);
+        assert!(m.activity.len() <= MAX_UNTRACKED);
     }
 
     #[test]

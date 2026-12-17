@@ -187,11 +187,12 @@ activation only asks for attention (G-261).
      channel. A lowered total takes back pending rises. Off while "Suppress
      @everyone" is on (the total does not say which kind raised it).
   Core offers the three to an `AlertSink` (`SessionParams.alerts`, never
-  blocks) as `LiveAlert`s from the reducer: a message the window did not
-  hold, activity entries newer than the channel's newest known message
-  (judged before the counters take them in; an untracked id passes for the
-  thread check), and a tracked channel's mention total with the total
-  before it. A resume's replayed `chat_message` is told apart as the
+  blocks) as `LiveAlert`s from the reducer: every live message; activity
+  entries newer than their channel's newest known message, judged entry by
+  entry before the counters take them in; and a mention total that changed,
+  with the total before it (none for the channel being read). Ids the
+  counters do not track (followed threads) get the same treatment from
+  `AlertMemory`, at most 1024 of them. A resume's replayed `chat_message` is told apart as the
   current client does (`ReplayGate`, from `isReplayedFrame`): within 5 s of
   a replaying `auth_ok`, a frame stamped before it in server-clock terms,
   with the skew sampled from the last live frame.

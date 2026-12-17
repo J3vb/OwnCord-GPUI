@@ -28,7 +28,7 @@ pub mod typing;
 pub use accumulator::{
     DeltaAccumulator, DeltaSink, DeltaView, PushOutcome, SharedAccumulator, WINDOW_OVERFLOW_ROWS,
 };
-pub use alerts::{AlertSink, LiveAlert, ReplayGate};
+pub use alerts::{AlertMemory, AlertSink, LiveAlert, ReplayGate};
 pub use connection::{
     Backoff, Connector, FrameReader, FrameWriter, SessionConfig, Socket, SystemClock,
     TransportConnector, WallClock,

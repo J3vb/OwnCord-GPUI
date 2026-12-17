@@ -220,14 +220,14 @@ async fn activity_offers_only_entries_newer_than_the_channel_knew() {
         .await;
     h.unsequenced(
         "channel_activity",
-        json!({"channels": [entry(2, 50), entry(2, 49), entry(2, 51)]}),
+        json!({"channels": [entry(2, 50), entry(2, 49), entry(2, 52), entry(2, 51), entry(99, 7)]}),
     );
     h.until("second activity", |h| h.alerts.activity().len() > 2)
         .await;
     assert_eq!(
         h.alerts.activity(),
-        [(2, 50), (99, 7), (2, 51)],
-        "a seen or older entry is not offered; an untracked id is"
+        [(2, 50), (99, 7), (2, 52)],
+        "a seen or older entry is not offered, within a frame too"
     );
     h.finish().await;
 }
@@ -240,13 +240,13 @@ async fn a_mention_total_change_carries_the_previous_total() {
     h.unsequenced("mention_count", json!({"channel_id": 2, "count": 2}));
     h.unsequenced("mention_count", json!({"channel_id": 2, "count": 1}));
     h.unsequenced("mention_count", json!({"channel_id": 99, "count": 3}));
-    h.until("mention totals", |h| h.alerts.mentions().len() >= 2)
+    h.until("mention totals", |h| h.alerts.mentions().len() >= 3)
         .await;
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(
         h.alerts.mentions(),
-        [(2, 0, 2), (2, 2, 1)],
-        "an unchanged total and an untracked channel offer nothing"
+        [(2, 0, 2), (2, 2, 1), (99, 0, 3)],
+        "an unchanged total offers nothing; an untracked id (a thread) starts from 0"
     );
     h.finish().await;
 }

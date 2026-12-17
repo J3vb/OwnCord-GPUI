@@ -36,7 +36,7 @@ use tokio::time::{Instant, Interval, MissedTickBehavior, sleep_until};
 use tokio_util::sync::CancellationToken;
 
 use crate::accumulator::DeltaSink;
-use crate::alerts::{AlertSink, LiveAlert, ReplayGate};
+use crate::alerts::{AlertMemory, AlertSink, LiveAlert, ReplayGate};
 use crate::connection::{
     Backoff, Connector, CseqTracker, FrameReader, FrameWriter, READER_QUEUE, SeqState, SeqVerdict,
     SessionConfig, Socket, WRITER_QUEUE, WallClock, gap_delay, jitter,
@@ -851,6 +851,7 @@ struct Task {
     sink: Arc<dyn DeltaSink>,
     alerts: Option<Arc<dyn AlertSink>>,
     replay: ReplayGate,
+    alert_memory: AlertMemory,
     voice_tx: mpsc::Sender<VoiceSignal>,
     voice_resync_owed: bool,
     /// A signal a roster cannot rebuild was dropped: the owed resync says
@@ -940,6 +941,7 @@ impl Task {
             sink: p.sink,
             alerts: p.alerts,
             replay: ReplayGate::default(),
+            alert_memory: AlertMemory::default(),
             voice_tx: p.voice,
             voice_resync_owed: false,
             voice_lost: false,
@@ -1838,12 +1840,11 @@ impl Task {
                 }
             }),
             ServerMsgType::ChatMessage => decode(env).map(|m: ChatMessage| {
-                let shown = self.domain.holds(m.channel_id, m.id);
                 let replay = self.replay.is_replay(&m, self.clock.now_ms());
                 let d = self.domain.apply_chat_message(&m, next);
                 self.emit(d);
                 self.send_marks(live);
-                if !shown && !replay {
+                if !replay {
                     self.alert(LiveAlert::Message(Arc::new(m)));
                 }
             }),
@@ -1852,8 +1853,15 @@ impl Task {
                 self.emit(d);
             }),
             ServerMsgType::MentionCount => decode(env).map(|m: MentionCount| {
-                let previous = self.domain.unread(m.channel_id).map(|r| r.mentions);
-                let d = self.domain.apply_mention_count(m.channel_id, m.count);
+                let c = m.channel_id;
+                // The channel being read keeps no total; its frames are not
+                // rises.
+                let previous = match self.domain.unread(c) {
+                    _ if self.domain.reading() == Some(c) => None,
+                    Some(row) => Some(row.mentions),
+                    None => Some(self.alert_memory.untracked_mentions(c, m.count)),
+                };
+                let d = self.domain.apply_mention_count(c, m.count);
                 self.emit(d);
                 if let Some(previous) = previous.filter(|p| *p != m.count) {
                     self.alert(LiveAlert::MentionCount {
@@ -1866,16 +1874,11 @@ impl Task {
             ServerMsgType::ChannelActivity => decode(env).map(|a: ChannelActivity| {
                 // Judged before the counters take the entries in: an entry
                 // at or below the channel's newest known message was seen.
-                let fresh: Arc<[ActivityEntry]> = a
-                    .channels
-                    .iter()
-                    .filter(|e| {
-                        self.domain
-                            .unread(e.channel_id)
-                            .is_none_or(|r| r.last_message < Some(e.message_id))
-                    })
-                    .copied()
-                    .collect();
+                let domain = &self.domain;
+                let fresh: Arc<[ActivityEntry]> = self
+                    .alert_memory
+                    .fresh_activity(&a.channels, |c| domain.unread(c).map(|r| r.last_message))
+                    .into();
                 let d = self.domain.apply_channel_activity(&a.channels);
                 self.emit(d);
                 if !fresh.is_empty() {
