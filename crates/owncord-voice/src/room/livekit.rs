@@ -232,7 +232,13 @@ async fn forward(
                 publication,
                 participant,
             } if publication.source() == TrackSource::Microphone => {
-                if !plays(publication.encryption_type()) {
+                let cryptor = room
+                    .e2ee_manager()
+                    .frame_cryptors()
+                    .contains_key(&(participant.identity(), publication.sid()));
+                if classify_subscription(publication.encryption_type(), cryptor)
+                    == Subscription::Refuse
+                {
                     // Never play media the publisher did not encrypt.
                     publication.set_subscribed(false);
                     RoomSignal::RemoteAudioRefused {
@@ -271,12 +277,26 @@ async fn forward(
     }
 }
 
-/// Whether a remote microphone publication may be played: only one the
-/// publisher encrypted with the scheme this room's key provider uses
-/// (`EncryptionType::Gcm`). A publication the server relays in the clear,
-/// or under another scheme, is left unsubscribed (E2E-5).
-fn plays(encryption: EncryptionType) -> bool {
-    encryption == EncryptionType::Gcm
+/// What to do with a subscribed remote microphone track.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Subscription {
+    Play,
+    Refuse,
+}
+
+/// Plays a remote microphone track only when the publisher encrypted it
+/// with the scheme this room's key provider uses (`EncryptionType::Gcm`)
+/// and the SDK holds a receiver frame cryptor for it, which is what decrypts
+/// its frames (`cryptor`: the SDK's frame cryptor table has an entry for
+/// this participant and publication). A publication the server relays in
+/// the clear, one under another scheme, or one without a cryptor is left
+/// unsubscribed (E2E-5).
+fn classify_subscription(encryption: EncryptionType, cryptor: bool) -> Subscription {
+    if encryption == EncryptionType::Gcm && cryptor {
+        Subscription::Play
+    } else {
+        Subscription::Refuse
+    }
 }
 
 /// A frame cryptor state as (healthy, name). Anything that says frames did
@@ -515,10 +535,22 @@ mod policy_tests {
     use super::*;
 
     #[test]
-    fn only_a_publication_encrypted_with_our_scheme_plays() {
-        assert!(plays(EncryptionType::Gcm));
-        assert!(!plays(EncryptionType::None));
-        assert!(!plays(EncryptionType::Custom));
+    fn only_a_publication_with_our_scheme_and_a_cryptor_plays() {
+        use Subscription::{Play, Refuse};
+        for (encryption, cryptor, want) in [
+            (EncryptionType::Gcm, true, Play),
+            (EncryptionType::Gcm, false, Refuse),
+            (EncryptionType::None, true, Refuse),
+            (EncryptionType::None, false, Refuse),
+            (EncryptionType::Custom, true, Refuse),
+            (EncryptionType::Custom, false, Refuse),
+        ] {
+            assert_eq!(
+                classify_subscription(encryption, cryptor),
+                want,
+                "{encryption:?} cryptor={cryptor}"
+            );
+        }
     }
 
     #[test]

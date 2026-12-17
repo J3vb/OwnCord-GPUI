@@ -48,17 +48,20 @@ function rtcAddress(): string | undefined {
   const set = process.env.OWNCORD_INTEROP_RTC_IP;
   if (set) return set;
   if (process.platform !== "win32") return undefined;
+  // Not loopback, not link-local; an adapter with a default route is not
+  // told apart (the runner has one adapter).
   return Object.values(networkInterfaces())
     .flat()
-    .find((i) => i && i.family === "IPv4" && !i.internal)?.address;
+    .find((i) => i && i.family === "IPv4" && !i.internal && !i.address.startsWith("169.254."))
+    ?.address;
 }
 
 /** The fixture writes `livekit.yaml` with a loopback media address and has
- *  no setting for another; this swaps the address in the text it writes, so
- *  Chrome and our peer both reach the SFU on the machine's own address. The
- *  signalling listener stays on loopback. */
+ *  no setting for another; while installed, this swaps the address in the
+ *  text it writes, so Chrome and our peer both reach the SFU on the
+ *  machine's own address. The signalling listener stays on loopback. */
+const originalWriteFile = fsp.writeFile;
 function useRtcAddress(ip: string) {
-  const write = fsp.writeFile;
   fsp.writeFile = (async (file: any, data: any, ...rest: any[]) => {
     if (typeof file === "string" && /livekit\.yaml$/.test(file) && typeof data === "string") {
       const swapped = data
@@ -67,12 +70,19 @@ function useRtcAddress(ip: string) {
       if (swapped === data) throw new Error("livekit.yaml has no loopback media address to swap");
       data = swapped;
     }
-    return (write as any)(file, data, ...rest);
+    return (originalWriteFile as any)(file, data, ...rest);
   }) as typeof fsp.writeFile;
   syncBuiltinESMExports();
 }
+function restoreWriteFile() {
+  fsp.writeFile = originalWriteFile;
+  syncBuiltinESMExports();
+}
 const rtcIp = rtcAddress();
-if (rtcIp) useRtcAddress(rtcIp);
+test.beforeAll(() => {
+  if (rtcIp) useRtcAddress(rtcIp);
+});
+test.afterAll(() => restoreWriteFile());
 
 test.use({ media: true });
 test.setTimeout(240_000);
@@ -149,7 +159,11 @@ function runPeer(
   );
   let buf = "";
   let stderr = "";
-  child.stderr.on("data", (d: Buffer) => (stderr += d.toString()));
+  child.stderr.on("data", (d: Buffer) => {
+    stderr += d.toString();
+    // Only the tail is ever read: keep about the last 2000 lines.
+    if (stderr.length > 400_000) stderr = stderr.slice(-300_000);
+  });
   child.stdout.on("data", (d: Buffer) => {
     buf += d.toString();
     const parts = buf.split("\n");

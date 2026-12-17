@@ -708,17 +708,17 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-17; Status: workaround.
 - Refs: G-060, `crates/owncord-voice/src/room/livekit.rs`.
 
-### G-367 The web client can keep its voice widget drawn after a call move
-- Symptom: in the web-to-ours move case, the web user's voice widget stayed shown for the whole 30 s wait, though the client had left the call and our client held it (about one run in five on Linux).
-- Cause: the client's console shows the leave (`Left voice session`), then a reconnect attempt that starts within the same second and is abandoned a few seconds later; the widget follows the attempt's state until the page changes. This is the web client's own timing, not part of the call stack under test.
-- Fix: the case waits for the web client's leave in its console log and does not assert the widget; ownership is still checked from our client's side (`Connected`, then the key holder's tone) and from the other user's page.
+### G-367 The web client's voice widget can stay drawn after a call moves away
+- Symptom: in the web-to-ours move case, the web user's voice widget could stay drawn for a while after the call moved to our client (about one run in five on Linux).
+- Cause: not traced.
+- Fix: the case waits for the web client's console line `Left voice session` and does not assert the widget; ownership is still checked from our client's side and from the other user's page.
 - Date: 2026-12-17; Status: workaround.
 - Refs: `tests/interop/harness/interop.spec.ts` (case 3).
 
 ### G-368 Windows: libwebrtc cannot reach a loopback-only media address
 - Symptom: on the windows-2025 job every case failed. Cases 1 to 4 saw the peer's engine state `Connecting` and no other state for 60 s; in case 5 the first peer went from `Connecting` to `Disconnected(UserLeft)`, which is the harness quitting it after the same timeout. The web side connected. The peer's log (G-368 diagnostics) is about 900 lines of `Failed to send STUN ping err=-1` from the Ethernet adapter's address (10.1.0.x) to 127.0.0.x.
-- Cause: libwebrtc's network manager gathers on the Ethernet adapter only (loopback is ignored), and Windows refuses to send from that socket to 127.0.0.1, which Linux routes through `lo`. The pinned OwnCord fixture binds LiveKit's media to 127.0.0.1 (`node_ip` and `ips.includes`), so on Windows our peer has no reachable pair; Chrome does use loopback and connects. A test setup issue only: a real server is never on the client's loopback.
-- Fix: in the harness, not the engine. The fixture writes `livekit.yaml` with no setting for another address, so the spec wraps `fs.promises.writeFile` and swaps the loopback media address in that one file for the machine's address (`OWNCORD_INTEROP_RTC_IP`, default on Windows: the first non-loopback IPv4; Linux keeps the fixture's loopback). The signalling listener stays on loopback. Checked on Linux with the machine's own address: all 5 cases pass, and an address nobody holds reproduces the Windows symptom (the peer's engine never leaves `Connecting`).
+- Cause: libwebrtc's network manager gathers on the Ethernet adapter only (loopback is ignored), and Windows refuses to send from that socket to 127.0.0.1, which Linux routes through `lo`. The pinned OwnCord fixture binds LiveKit's media to 127.0.0.1 (`node_ip` and `ips.includes`), so on Windows our peer has no reachable pair; Chrome does use loopback and connects. A connectivity limit of this client: any Windows setup whose media server offers only a loopback address (an OwnCord and LiveKit on one PC with `node_ip: 127.0.0.1`) would meet it, while the web client connects. Tracked as an open row in docs/parity.md.
+- Fix (test): in the harness. The fixture writes `livekit.yaml` with no setting for another address, so the spec wraps `fs.promises.writeFile` and swaps the loopback media address in that one file for the machine's address (`OWNCORD_INTEROP_RTC_IP`, default on Windows: the first non-loopback, non-link-local IPv4; Linux keeps the fixture's loopback). The signalling listener stays on loopback. Checked on Linux with the machine's own address: all 5 cases pass, and an address nobody holds reproduces the Windows symptom (the peer's engine never leaves `Connecting`).
 - Date: 2026-12-17; Status: workaround (Windows CI to confirm).
 - Refs: `tests/interop/harness/interop.spec.ts` (`useRtcAddress`).
 

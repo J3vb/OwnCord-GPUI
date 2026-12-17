@@ -313,8 +313,9 @@ the engine's, as it needs state.
   during a device switch the new stream can run next to the old one for a
   moment and plays silence for that period.
 - Encrypted tracks only (E2E-5): a remote microphone track is played only
-  when its publication's `encryption_type` is the call's scheme (`Gcm`,
-  `plays` in `room/livekit.rs`). Any other (a publication the server relays
+  when its publication's `encryption_type` is the call's scheme (`Gcm`) and
+  the SDK holds a receiver frame cryptor for it (`classify_subscription` in
+  `room/livekit.rs`, fed by the cryptor table's lookup in `forward()`). Any other (a publication the server relays
   in the clear, or another scheme) is unsubscribed in the SDK, never read,
   and reported as `RoomSignal::RemoteAudioRefused`; the engine logs one
   warning (no participant, no URL) and tells the audio side with
@@ -439,7 +440,7 @@ between the two clients. It supersedes the week-1 probe for that purpose;
   LiveKit's media address: the fixture's is loopback, which libwebrtc on
   Windows cannot send to, so the spec swaps in the machine's own IPv4 address
   there (`OWNCORD_INTEROP_RTC_IP`; Linux keeps loopback, G-368).
-  A failed case prints the peers' logs (the peer always logs to stderr, G-368), the server log and the web consoles.
+  A failed case prints the peers' logs (the peer always logs to stderr), the server log and the web consoles.
   Every started peer is stopped after its test (quit, then killed after 8 s).
   A CI run that lacks the peer or the LiveKit binary fails; a local one skips.
 - **Running it.** `cargo build --release -p owncord-interop-tests --bin

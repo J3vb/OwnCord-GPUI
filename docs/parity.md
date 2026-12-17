@@ -144,6 +144,7 @@ Settings rows are the settings tabs of the current client.
 | Device selection | not started |
 | Push-to-talk, global mute/deafen keys | not started |
 | Voice E2EE | not started |
+| Media server on the client's own loopback (Windows) | open: this client's media stack (libwebrtc) gathers on network adapters only, so a media server that offers only a loopback address (`node_ip: 127.0.0.1`) is not reachable from Windows, where the web client connects; options: let libwebrtc gather on loopback through the SDK's network or port-allocator settings if it exposes them, or document the supported configuration (G-368) |
 | Token refresh and reconnect (media) | not started |
 | Connection stats / diagnostics | not started |
 | Voice widget / dock | partial: empty voice panel slot in the sidebar; no tiles or controls |
