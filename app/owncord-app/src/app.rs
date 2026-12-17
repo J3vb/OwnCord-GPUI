@@ -10,6 +10,7 @@ use gpui::{
     App, AppContext as _, Bounds, Entity, Size, Task, WindowBounds, WindowOptions, px, size,
 };
 use owncord_bridge::{Quit, QuitSteps, RuntimeSlot, ShutdownPlan, Tokio, Wake, spawn_tokio};
+use owncord_client::platform::{self as os, InstanceLock, InstanceRequest, PlatformEvent};
 use owncord_client::types::{ConnectionState, SessionId};
 use owncord_client::{Client, ClientHandle, ClientTimings};
 use owncord_ui::DestinationRegistry;
@@ -18,6 +19,7 @@ use owncord_voice::UnavailableEngine;
 
 use crate::chat::ClientChat;
 use crate::connect_backend::ClientConnect;
+use crate::platform::{InstanceListener, MainWindow};
 use crate::shell::AppShell;
 
 /// Called once the main window is open.
@@ -29,6 +31,11 @@ pub struct RunConfig {
     pub window_size: Size<gpui::Pixels>,
     /// Called once the window is open (measurements, screenshots).
     pub on_started: Option<OnStarted>,
+    /// The single-instance lock this process holds and its own launch
+    /// request (design note `docs/architecture-notes/platform.md` section
+    /// 2); `None` runs without single-instance handling (tests,
+    /// measurements).
+    pub instance: Option<(Arc<InstanceLock>, InstanceRequest)>,
 }
 
 impl Default for RunConfig {
@@ -36,6 +43,7 @@ impl Default for RunConfig {
         Self {
             window_size: size(px(1280.), px(800.)),
             on_started: None,
+            instance: None,
         }
     }
 }
@@ -61,7 +69,7 @@ pub enum StartError {
 
 /// Tasks and subscriptions that live as long as the app.
 struct AppTasks {
-    _pump: Task<()>,
+    _tasks: Vec<Task<()>>,
     _subscriptions: Vec<gpui::Subscription>,
 }
 
@@ -69,9 +77,13 @@ impl gpui::Global for AppTasks {}
 
 /// Keeps the pump and the app-wide subscriptions alive until the app ends
 /// (G-125: a detached task that never wakes would be dropped with them).
-fn keep_for_app_lifetime(pump: Task<()>, subscriptions: Vec<gpui::Subscription>, cx: &mut App) {
+fn keep_for_app_lifetime(
+    tasks: Vec<Task<()>>,
+    subscriptions: Vec<gpui::Subscription>,
+    cx: &mut App,
+) {
     cx.set_global(AppTasks {
-        _pump: pump,
+        _tasks: tasks,
         _subscriptions: subscriptions,
     });
 }
@@ -87,7 +99,8 @@ pub const MIN_WINDOW: Size<gpui::Pixels> = Size {
 /// # Errors
 ///
 /// When the runtime or the client cannot start.
-pub fn run(config: RunConfig) -> Result<(), StartError> {
+pub fn run(mut config: RunConfig) -> Result<(), StartError> {
+    let instance = config.instance.take();
     let slot = RuntimeSlot::build()?;
     let wake = Arc::new(Wake::new());
     let client = {
@@ -100,15 +113,27 @@ pub fn run(config: RunConfig) -> Result<(), StartError> {
         Client::start(engine, outputs, ClientTimings::default(), move || w.wake())?
     };
     let handle = client.handle();
+    let (events_tx, events) = os::platform_events();
+    let first_event = instance.as_ref().map(|(_, req)| os::event_for(&req.launch));
+    let serving = instance.map(|(lock, _)| lock).zip(slot.handle());
     owncord_ui::kit::application().run(move |cx| {
         owncord_ui::init(cx);
         Tokio::init(cx, slot);
         let models = build_models(&handle, cx);
         let pump = start_pump(&models, handle.deltas(), wake, cx);
-        let watchers = publish_navigation(&models, &handle, cx);
+        let mut watchers = publish_navigation(&models, &handle, cx);
         let registry = Rc::new(destinations(&models, &handle, cx));
         install_quit(handle.clone(), Box::new(exit_after_hang), cx);
-        keep_for_app_lifetime(pump, watchers, cx);
+        if let Some((lock, rt)) = serving {
+            let _enter = rt.enter();
+            serve_later_launches(&lock, events_tx.clone(), cx);
+        }
+        let (dispatch, pending) = crate::platform::dispatch(events, models.clone(), cx);
+        watchers.push(pending);
+        keep_for_app_lifetime(vec![pump, dispatch], watchers, cx);
+        if let Some(first) = first_event.filter(|e| *e != PlatformEvent::Activate) {
+            events_tx.offer(first);
+        }
         open_main_window(config, models, registry, handle, cx);
     });
     // Keep the client (and its output router) alive for the whole run.
@@ -217,6 +242,32 @@ fn watch_state(
     .detach();
 }
 
+/// Serves later launches (design note section 2) and, in release builds,
+/// registers this binary as the `owncord-next://` handler. Runs inside the
+/// runtime's context.
+fn serve_later_launches(lock: &InstanceLock, events: os::PlatformEventSender, cx: &mut App) {
+    match lock.serve(os::instance_handler(events)) {
+        Ok(server) => {
+            // Every quit path, not only the app's own requests.
+            let switch = server.shutdown_switch();
+            Quit::on_start(cx, move || switch.begin_shutdown());
+            cx.set_global(InstanceListener(server));
+        }
+        Err(e) => tracing::warn!(error = %e, "later launches will not reach this instance"),
+    }
+    if cfg!(debug_assertions) {
+        return;
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        tokio::spawn(async move {
+            match os::register_link_handler(&exe).await {
+                Ok(r) => tracing::debug!(?r, "link handler registration"),
+                Err(e) => tracing::warn!(error = %e, "could not register the link handler"),
+            }
+        });
+    }
+}
+
 /// The watchdog's action (section 3.6 step 6).
 fn exit_after_hang() {
     tracing::error!("shutdown did not finish in time; exiting");
@@ -248,7 +299,7 @@ pub fn install_quit(client: ClientHandle, on_hang: Box<dyn FnOnce() + Send>, cx:
     );
     cx.on_window_closed(|cx, _| {
         if cx.windows().is_empty() {
-            Quit::request(cx);
+            crate::platform::quit(cx);
         }
     })
     .detach();
@@ -265,7 +316,7 @@ fn open_main_window(
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(MIN_WINDOW),
-        app_id: Some("owncord-native".to_owned()),
+        app_id: Some(os::APP_ID.to_owned()),
         ..owncord_ui::chrome::window_options()
     };
     let m = models.clone();
@@ -275,11 +326,16 @@ fn open_main_window(
     });
     let on_started = config.on_started;
     cx.spawn(async move |cx| {
-        if opened.await.is_err() {
+        let opened = opened.await;
+        if opened.is_err() {
             tracing::error!("the main window did not open");
             cx.update(Quit::request);
             return;
         }
+        let Ok((window, _)) = opened else {
+            return;
+        };
+        cx.update(|cx| cx.set_global(MainWindow(Some(window))));
         if let Some(f) = on_started {
             cx.update(|cx| f(Started { client, models }, cx));
         }
@@ -304,7 +360,7 @@ mod tests {
         let models = cx.update(|cx| {
             let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
             let pump = start_pump(&m, Arc::clone(&deltas), wake, cx);
-            keep_for_app_lifetime(pump, Vec::new(), cx);
+            keep_for_app_lifetime(vec![pump], Vec::new(), cx);
             m
         });
         cx.run_until_parked();

@@ -14,6 +14,7 @@ pub mod chat;
 pub mod connect_backend;
 pub mod logging;
 pub mod metrics;
+pub mod platform;
 pub mod shell;
 
 pub use app::{RunConfig, StartError, Started, run};
