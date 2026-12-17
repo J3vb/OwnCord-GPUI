@@ -20,7 +20,7 @@ use crate::delta::{DeltaKind, HistoryEdge, Rev, WindowKey};
 use crate::members::{Members, ReadyMembers};
 use crate::outbox::{Ack, Outbox};
 use crate::read_state::{ReadPanes, ReadTracker};
-use crate::rows::{ChannelRow, MessageKey, MessageRow, RowState};
+use crate::rows::{Byline, ChannelRow, MessageKey, MessageRow, RowState};
 use crate::typing::TypingState;
 
 /// Rows kept per open window (section 8: 500 per open conversation).
@@ -1285,6 +1285,8 @@ impl DomainState {
             channel,
             author: me.id,
             author_name: me.name,
+            byline: Byline::Member,
+            kind: None,
             content,
             rich,
             timestamp: Arc::from(ok.timestamp.0.as_str()),

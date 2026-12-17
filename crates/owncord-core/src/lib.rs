@@ -36,8 +36,9 @@ pub use error::{ApiError, Busy, SessionError, TerminalReason};
 pub use history::{HistoryQuery, HistorySource, RestHistory};
 pub use outbox::{Outbox, OutboxError};
 pub use rows::{
-    Broadcast, ChannelRow, FailReason, GameActivity, ListeningActivity, MemberRow, MemberTimeout,
-    MessageKey, MessageRow, PresenceRow, RoleRow, RowState, UnreadRow, rich_of, warm_markup,
+    Broadcast, Byline, ChannelRow, FailReason, GameActivity, ListeningActivity, MemberRow,
+    MemberTimeout, MessageKey, MessageRow, PresenceRow, RoleRow, RowState, UnreadRow, rich_of,
+    warm_markup,
 };
 pub use session::{
     AttemptId, CommandRoom, ConnectionState, LeaveOutcome, SendTicket, ServerSession,

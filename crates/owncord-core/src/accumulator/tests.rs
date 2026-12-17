@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::delta::Rev;
-use crate::rows::{MemberRow, MemberTimeout, PresenceRow, RoleRow, RowState, UnreadRow};
+use crate::rows::{Byline, MemberRow, MemberTimeout, PresenceRow, RoleRow, RowState, UnreadRow};
 use crate::state::{DomainState, Me};
 use owncord_proto::payloads::{
     ChatDeleted, ChatEdited, ChatMessage, ChatSendOk, MessagePage, ReadyChannel, Timestamp,
@@ -30,6 +30,8 @@ fn row(id: i64, text: &str) -> Arc<MessageRow> {
         channel: ch(1),
         author: UserId::new(1).unwrap(),
         author_name: Arc::from("a"),
+        byline: Byline::Member,
+        kind: None,
         content: Arc::from(text),
         rich: crate::rows::rich_of(text),
         timestamp: Arc::from("t"),
