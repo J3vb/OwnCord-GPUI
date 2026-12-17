@@ -57,6 +57,7 @@ owncord-ui = { path = "app/owncord-ui" }
 feat-connect = { path = "app/features/feat-connect" }
 feat-chat = { path = "app/features/feat-chat" }
 owncord-testserver = { path = "crates/owncord-testserver" }
+owncord-bench = { path = "crates/owncord-bench" }
 
 # Exact pins for the pre-stable UI and media stacks are added here by the
 # first crate that uses them (Cargo warns about unused workspace
