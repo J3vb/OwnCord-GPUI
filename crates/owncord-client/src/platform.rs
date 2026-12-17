@@ -1,0 +1,137 @@
+//! The app's door to OS integration (D-43, design note
+//! `docs/architecture-notes/platform.md`): the `owncord-desktop` types and
+//! the `owncord-platform` adapters with the small policy between them. The
+//! app depends on `owncord-client` only (section 2.4).
+
+use std::path::Path;
+use std::sync::Arc;
+
+pub use owncord_desktop::{
+    MAX_BODY_CHARS, MAX_COUNTED_UNREAD, MAX_TITLE_CHARS, MessageNotice, NoNotifier, Notice,
+    NoticeTag, NoticeTarget, Notifier, PLATFORM_EVENT_QUEUE, Place, PlatformEvent,
+    PlatformEventSender, PlatformEvents, TrayCommand, TrayItem, TrayMenu, TrayModel, TrayText,
+    platform_events,
+};
+pub use owncord_platform::instance::{
+    self, InstanceError, InstanceLock, InstanceOptions, InstanceRequest, InstanceServer, Launch,
+    Reply, ShutdownSwitch, Startup, launch_from_args,
+};
+pub use owncord_platform::scheme::Registration;
+pub use owncord_text::deep_link::{self, DeepLink, DeepLinkError, InviteCode, LinkHost};
+use owncord_transport::{AddrPolicy, ServerAddr, ServerKey};
+
+/// The app id everywhere (section 13).
+pub const APP_ID: &str = "com.owncord.native";
+
+/// The name the OS shows during the transition (section 13).
+pub const DISPLAY_NAME: &str = "OwnCord (Native)";
+
+/// This launch's request: the command line (DL-3) and the activation token
+/// the desktop gave it, if any (G-261).
+pub fn launch_request() -> InstanceRequest {
+    let token = ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"]
+        .into_iter()
+        .find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()));
+    InstanceRequest {
+        launch: launch_from_args(std::env::args_os().skip(1)),
+        activation_token: token,
+    }
+}
+
+/// The event a launch asks for. A link that does not parse still brings the
+/// window forward; its text is never logged.
+pub fn event_for(launch: &Launch) -> PlatformEvent {
+    match launch {
+        Launch::Activate => PlatformEvent::Activate,
+        Launch::OpenLink(raw) => match deep_link::parse(raw) {
+            Ok(link) => PlatformEvent::OpenLink(link),
+            Err(e) => {
+                tracing::info!(error = %e, "ignoring a launch link");
+                PlatformEvent::Activate
+            }
+        },
+    }
+}
+
+/// The handler the primary serves later launches with: each request
+/// becomes one queued event, answered busy when the queue is full.
+pub fn instance_handler(events: PlatformEventSender) -> instance::RequestHandler {
+    Arc::new(move |request: InstanceRequest| {
+        if events.offer(event_for(&request.launch)) {
+            Reply::Accepted
+        } else {
+            Reply::Busy
+        }
+    })
+}
+
+/// Registers the `owncord-next://` handler for this binary (design note
+/// section 3), on the blocking pool.
+///
+/// # Errors
+///
+/// The OS error when the registration cannot be written.
+pub async fn register_link_handler(exe: &Path) -> std::io::Result<Registration> {
+    let exe = exe.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        owncord_platform::scheme::register(
+            owncord_platform::scheme::SchemeSpec {
+                scheme: deep_link::SCHEME,
+                app_id: APP_ID,
+                display_name: DISPLAY_NAME,
+            },
+            &exe,
+        )
+    })
+    .await
+    .map_err(std::io::Error::other)?
+}
+
+/// The server key a link's host names, when it is a valid server address
+/// (DL-1).
+pub fn server_key_for(host: &LinkHost) -> Option<ServerKey> {
+    ServerAddr::parse(host.as_str(), AddrPolicy::default())
+        .ok()
+        .map(|a| a.key().clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_launch_becomes_one_event_and_a_bad_link_only_activates() {
+        assert_eq!(event_for(&Launch::Activate), PlatformEvent::Activate);
+        assert!(matches!(
+            event_for(&Launch::OpenLink("owncord-next://channel/3".into())),
+            PlatformEvent::OpenLink(DeepLink::Channel { .. })
+        ));
+        assert_eq!(
+            event_for(&Launch::OpenLink("owncord://channel/3".into())),
+            PlatformEvent::Activate
+        );
+    }
+
+    #[test]
+    fn the_handler_reports_a_full_queue_as_busy() {
+        let (tx, _rx) = platform_events();
+        let handler = instance_handler(tx);
+        let req = InstanceRequest {
+            launch: Launch::Activate,
+            activation_token: None,
+        };
+        for _ in 0..PLATFORM_EVENT_QUEUE {
+            assert_eq!(handler(req.clone()), Reply::Accepted);
+        }
+        assert_eq!(handler(req), Reply::Busy);
+    }
+
+    #[test]
+    fn a_link_host_maps_to_the_same_key_as_the_typed_address() {
+        let host = LinkHost::new("Chat.Example.org:8443").unwrap();
+        let typed =
+            ServerAddr::parse("https://chat.example.org:8443/", AddrPolicy::default()).unwrap();
+        assert_eq!(server_key_for(&host).as_ref(), Some(typed.key()));
+        assert_eq!(server_key_for(&LinkHost::new("a@b").unwrap()), None);
+    }
+}

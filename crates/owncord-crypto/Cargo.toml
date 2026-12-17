@@ -1,6 +1,6 @@
 [package]
 name = "owncord-crypto"
-description = "OwnCord-GPUI L0: see the crate documentation."
+description = "OwnCord-GPUI L0: voice E2EE primitives, byte-compatible with the current client."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -8,6 +8,14 @@ repository.workspace = true
 
 [dependencies]
 owncord-proto.workspace = true
+aws-lc-rs.workspace = true
+base64.workspace = true
+thiserror.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+proptest.workspace = true
 
 [lints]
 workspace = true
