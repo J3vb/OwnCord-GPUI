@@ -412,6 +412,13 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-16; Status: resolved (2026-12-16).
 - Refs: clippy.toml, app/clippy.toml, clippy 1.100.1.
 
+### G-320 `ProptestConfig::with_cases` ignores PROPTEST_CASES
+- Symptom: the nightly run with `PROPTEST_CASES=10000` would still have run 256 cases of the accumulator property test.
+- Cause: `ProptestConfig::default()` reads `PROPTEST_CASES`, but `with_cases(n)` sets the count explicitly and wins over the environment.
+- Fix: `proptest!` blocks use the default config (256 cases, as before on a PR); the nightly workflow raises it through the environment. Set an explicit count only for a test that must never run more cases, and say why.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: proptest 1.12 `test_runner/config.rs`, `crates/owncord-core/src/accumulator/tests.rs`, `.github/workflows/nightly.yml`.
+
 ### G-321 The secret scan reads every fetched branch, not only the PR
 - Symptom: "Secret scan (gitleaks)" fails on a PR for a file that only another open PR's branch adds; that branch carries its own allowlist entry for it.
 - Cause: the job checks out with `fetch-depth: 0`, which fetches all branches, and `gitleaks git` without `--log-opts` runs `git log --all`. Allowlists in `.gitleaks.toml` are read from the checked-out commit, so another branch's findings are judged by this branch's config.

@@ -1480,13 +1480,13 @@ never copies its identity key (O-03).
 | Concurrency | `loom` for the mailbox and the accumulator; fake-server interleaving tests | every PR |
 | Protocol contract | Fixture replay (decode, type flips, c2s key sets, coverage meter) | every PR |
 | Session | Scripted fake server through the real session: fresh connect, resume, replay with stalled reducer (500 sequenced frames, socket cut, every seq applied once; once with `replay_source: "buffer"` and once with `"none"` and a lower server seq), cseq gap and first cseq, `SERVER_BUSY`, `server_restart`, self-replace, auth failure, epoch refusal, wake, half-open, oversize frames, focus during reconnect, outbox across resync, teardown during in-flight `voice_token` | every PR |
-| Integration | Real OwnCord server built at the pinned commit, one per test (`owncord-realserver-tests`, `scripts/realserver.sh`, D-32): TLS pin flow, sign-in with TOTP, fan-out, resume after a cut, call ownership across devices, teardown with an in-flight `voice_token` | PR (Linux) |
+| Integration | Real OwnCord server built at the pinned commit, one per test (`owncord-realserver-tests`, `scripts/realserver.sh`, D-32): TLS pin flow, sign-in with TOTP, fan-out, resume after a cut, call ownership across devices, teardown with an in-flight `voice_token` | PR (Linux); nightly three passes at the pin plus one against OwnCord `dev` head |
 | Voice | E2EE golden vectors (PR); local LiveKit join with synthetic audio (path-filtered); interop with the current client and call-move between the two clients (nightly + manual gate) | as listed |
 | UI | `#[gpui::test]`: wiring, keyboard paths, layout bounds at 3 sizes, list virtualisation counters, VisiblePanes derivation | every PR |
 | Visual | Golden screenshots on lavapipe, perceptual diff | nightly, advisory until stable |
 | Fuzz | frames, payloads, markup, URLs, addresses, images, pin file, file names, deep links, offer headers | PR corpus replay; nightly |
 | Mutation | `cargo-mutants` sharded, score ratchets | nightly; diff-only on PR |
-| Perf and memory | `dhat`, iai-callgrind, criterion, soak | PR counters; nightly soak; release manual |
+| Perf and memory | `dhat`, iai-callgrind, criterion, soak; `scripts/measure.sh` and `measure.ps1` (B1, B2, B7 on a release build, 10 min) | PR counters; nightly soak and release-build measurements on Linux and Windows runners (software rendering, trend only); release manual |
 
 CI: one aggregator check `ci-ok` requires fmt, clippy and tests on Linux and
 Windows, cargo-deny, MSRV for the `crates/` library crates, hygiene (xtask
