@@ -35,7 +35,7 @@ pub use message_window::{GROUP_THRESHOLD_MS, ListChange, MessageWindow, WindowRo
 pub use navigator::{Navigator, Route, RouteKind, SidePanel};
 pub use owncord_client::types::VisiblePanes;
 pub use router::{Applied, OnSessionEnded, ViewModels, start_pump};
-pub use server_list::{ConnectionBadge, ServerEntry, ServerList};
+pub use server_list::{ConnectionBadge, Lost, ServerEntry, ServerList};
 pub use source::AccumulatorSource;
 pub use time::{
     DayLabel, RelUnit, TimeLabel, clock, day_label, full_date_time, local_time, now_unix, relative,

@@ -25,7 +25,7 @@ Settings rows are the settings tabs of the current client.
 | Logout / session end | in progress: "Signing out" wait while the previous sign-in tears down |
 | Session revalidation / ban / kick | not started |
 | Protocol compatibility check | not started |
-| Connection banner / reconnect UX | not started |
+| Connection banner / reconnect UX | partial: a lost connection shows the UI-07 banner with the retry countdown and Retry now (not during an announced restart or busy wait), dims the messages and words the composer "Message waits until you are back online"; the top bar shows Reconnecting |
 | Connection diagnostics | not started |
 | Server rail + tabs | partial: server tabs in the merged top bar (option D); no menu, icons or overflow |
 | Server menu / header / banner | not started |

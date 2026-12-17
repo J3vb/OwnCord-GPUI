@@ -69,6 +69,10 @@ pub trait ChatActions: 'static {
         current: UserStatus,
         cx: &mut App,
     );
+
+    /// Retry now (the offline banner): a session waiting to reconnect dials
+    /// at once.
+    fn retry_now(&self, session: SessionId, cx: &mut App);
 }
 
 /// Registers the server shell as the `Server` destination.

@@ -84,6 +84,8 @@ pub struct ServerShell {
     pub(crate) custom_status: TextField,
     /// The typing line, its own view: typing is the chattiest change.
     pub(crate) typing: Entity<super::messages::TypingLine>,
+    /// The offline banner, its own view: its countdown ticks each second.
+    pub(crate) offline: Entity<super::offline::OfflineBanner>,
     /// The unread revision drawn last: only a counter change redraws the
     /// shell, never a typing change.
     unread_rev: u64,
@@ -153,7 +155,10 @@ impl ServerShell {
                 this.refresh_today(cx);
             }
         }));
-        subs.push(cx.observe(&servers, |_, _, cx| cx.notify()));
+        subs.push(cx.observe_in(&servers, window, |this, _, window, cx| {
+            this.update_placeholder(window, cx);
+            cx.notify();
+        }));
         subs.push(cx.observe(&activity, |this, activity, cx| {
             let rev = activity.read(cx).unread_rev();
             if rev != this.unread_rev {
@@ -161,6 +166,10 @@ impl ServerShell {
                 cx.notify();
             }
         }));
+        let offline = {
+            let (models, chat) = (models.clone(), Rc::clone(&chat));
+            cx.new(|cx| super::offline::OfflineBanner::new(models, chat, cx))
+        };
         let typing = {
             let models = models.clone();
             cx.new(|cx| super::messages::TypingLine::new(models, cx))
@@ -188,6 +197,7 @@ impl ServerShell {
             chosen_status: std::collections::HashMap::new(),
             custom_status,
             typing,
+            offline,
             unread_rev,
             focus: cx.focus_handle(),
             _subscriptions: subs,
@@ -366,11 +376,12 @@ impl ServerShell {
             .channel(channel)
             .map(|c| c.name.to_string())
             .unwrap_or_default();
-        self.composer.set_placeholder(
-            Text::new(Key::ComposerPlaceholder).arg("channel", name),
-            window,
-            cx,
-        );
+        let text = if super::offline::shown_lost(&self.models, cx).is_some() {
+            Text::new(Key::ComposerOffline)
+        } else {
+            Text::new(Key::ComposerPlaceholder).arg("channel", name)
+        };
+        self.composer.set_placeholder(text, window, cx);
     }
 
     /// Sends the composer's text (Enter).
@@ -600,6 +611,7 @@ mod tests {
             _: &mut gpui::App,
         ) {
         }
+        fn retry_now(&self, _: SessionId, _: &mut gpui::App) {}
     }
 
     /// A day that passed while the machine slept (the midnight timer did

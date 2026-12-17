@@ -89,6 +89,18 @@ pub enum Key {
     DateToday,
     /// "Yesterday at {time}".
     DateYesterday,
+    /// "Connection lost. Retrying in {seconds} s".
+    OfflineRetryIn,
+    /// "Connection lost. Reconnecting…".
+    OfflineReconnecting,
+    /// "The server is restarting. Retrying in {seconds} s".
+    OfflineRestart,
+    /// "The server is busy. Reconnecting soon".
+    OfflineBusy,
+    /// "Retry now".
+    OfflineRetryNow,
+    /// "Message waits until you are back online" (the composer offline).
+    ComposerOffline,
     /// "Welcome to #{channel}" (an empty channel).
     ChannelWelcome,
     /// "This is the start of the channel. Say hi!".
@@ -370,6 +382,12 @@ fn english(key: Key) -> &'static str {
         Key::ComposerPlaceholder => "Message #{channel}",
         Key::DateToday => "Today at {time}",
         Key::DateYesterday => "Yesterday at {time}",
+        Key::OfflineRetryIn => "Connection lost. Retrying in {seconds} s",
+        Key::OfflineReconnecting => "Connection lost. Reconnecting…",
+        Key::OfflineRestart => "The server is restarting. Retrying in {seconds} s",
+        Key::OfflineBusy => "The server is busy. Reconnecting soon",
+        Key::OfflineRetryNow => "Retry now",
+        Key::ComposerOffline => "Message waits until you are back online",
         Key::ChannelWelcome => "Welcome to #{channel}",
         Key::ChannelWelcomeHint => "This is the start of the channel. Say hi!",
         Key::DayToday => "Today",

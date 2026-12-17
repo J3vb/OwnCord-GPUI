@@ -26,6 +26,8 @@ struct Sent(
     RefCell<Vec<(&'static str, ChannelId)>>,
     /// Status changes, in order.
     RefCell<Vec<(Option<UserStatus>, Option<String>)>>,
+    /// Retry now presses, by session.
+    RefCell<Vec<SessionId>>,
 );
 
 struct Chat(Rc<Sent>);
@@ -62,6 +64,9 @@ impl ChatActions for Chat {
         _: &mut App,
     ) {
         self.0.3.borrow_mut().push((status, custom));
+    }
+    fn retry_now(&self, session: SessionId, _: &mut App) {
+        self.0.4.borrow_mut().push(session);
     }
 }
 
@@ -559,4 +564,44 @@ fn the_status_menu_sets_a_status_and_a_custom_status(cx: &mut TestAppContext) {
         "Escape closes it"
     );
     assert_eq!(sent.3.borrow().len(), 2);
+}
+
+/// A lost connection shows the offline banner with Retry now; the press
+/// reaches the client; the banner goes once the session is back.
+#[gpui::test]
+fn the_offline_banner_offers_retry_until_reconnected(cx: &mut TestAppContext) {
+    use owncord_client::types::{AttemptId, ConnectionState};
+    let (_shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    assert!(vcx.debug_bounds("offline-banner").is_none());
+    let set = |vcx: &mut VisualTestContext, state: ConnectionState| {
+        vcx.update(|_, cx| {
+            let servers = models.read(cx).servers.clone();
+            servers.update(cx, |s, cx| {
+                if s.set_state(session(), &state) {
+                    cx.notify();
+                }
+            });
+        });
+        vcx.run_until_parked();
+    };
+    set(
+        &mut vcx,
+        ConnectionState::Reconnecting {
+            failures: 1,
+            retry_at: std::time::Instant::now() + std::time::Duration::from_secs(30),
+            can_retry_now: true,
+        },
+    );
+    assert!(vcx.debug_bounds("offline-banner").is_some());
+    let retry = bounds(&mut vcx, "offline-retry-now");
+    vcx.simulate_click(retry.center(), gpui::Modifiers::none());
+    assert_eq!(sent.4.borrow().as_slice(), [session()]);
+
+    set(
+        &mut vcx,
+        ConnectionState::Connected {
+            attempt: AttemptId(2),
+        },
+    );
+    assert!(vcx.debug_bounds("offline-banner").is_none());
 }
