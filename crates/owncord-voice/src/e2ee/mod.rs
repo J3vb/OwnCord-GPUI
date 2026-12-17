@@ -490,12 +490,7 @@ impl<K: KeySource> E2eeMachine<K> {
     fn derive_role(&mut self, now: Instant, keyed_peer_left: bool, out: &mut Vec<Action>) {
         let me = self.me;
         let Some(j) = self.join.as_mut() else { return };
-        let lowest = [j.roster.first(), j.peers.keys().next(), Some(&me)]
-            .into_iter()
-            .flatten()
-            .min()
-            .copied()
-            .unwrap_or(me);
+        let lowest = lowest_id(j, me);
         match (j.role, lowest == me) {
             (KeyRole::Member, true) if j.snapshot_seen => {
                 j.role = KeyRole::Holder;
@@ -627,7 +622,11 @@ impl<K: KeySource> E2eeMachine<K> {
                     from,
                     why: E2eeFailure::BadFormat,
                 });
-                return self.offer_failed(now, out);
+                // Only the holder's own offer bears on the wait for its key.
+                if lowest_id(j, me) == from {
+                    self.offer_failed(now, out);
+                }
+                return;
             }
         };
         if peer.high_water.is_some_and(|hw| opened.epoch < hw) {
@@ -652,7 +651,8 @@ impl<K: KeySource> E2eeMachine<K> {
         self.install(now, opened.room_key, placement, out);
     }
 
-    /// A failed offer while waiting for the first key ends the wait early.
+    /// A failed offer from the holder while waiting for the first key ends
+    /// the wait early.
     fn offer_failed(&mut self, now: Instant, out: &mut Vec<Action>) {
         let Some(wait) = self.join.as_ref().and_then(|j| j.wait) else {
             return;
@@ -826,6 +826,16 @@ fn replaced_or_new(j: &Join, user: UserId, a: &PeerAnnounce) -> bool {
     j.peers
         .get(&user)
         .is_none_or(|peer| peer.public_key != a.public_key)
+}
+
+/// The lowest id of the roster, the verified announcers and `me`.
+fn lowest_id(j: &Join, me: UserId) -> UserId {
+    [j.roster.first(), j.peers.keys().next(), Some(&me)]
+        .into_iter()
+        .flatten()
+        .min()
+        .copied()
+        .unwrap_or(me)
 }
 
 fn stand_down(j: &mut Join) {

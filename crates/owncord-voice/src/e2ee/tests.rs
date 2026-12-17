@@ -828,6 +828,39 @@ fn a_bad_offer_while_waiting_announces_again_at_once() {
 }
 
 #[test]
+fn junk_offers_from_a_non_holder_leave_the_wait_alone() {
+    let (mut c, own) = joined_member(5, &[1, 3, 5]);
+    let holder = FakePeer::new(1);
+    let other = FakePeer::new(3);
+    for p in [&holder, &other] {
+        c.m.handle(t0(), Input::Announce(p.announce(true, true)));
+    }
+    let deadline = c.m.next_deadline();
+    let mut junk = other.offer(
+        uid(5),
+        &own,
+        &RoomKey::generate().unwrap(),
+        1,
+        OfferVersion::V3,
+        Placement::LEGACY,
+    );
+    junk.iv = Arc::from("AAAAAAAAAAAAAAAA");
+    for _ in 0..5 {
+        let out = c.m.handle(t0(), Input::Offer(junk.clone()));
+        assert_eq!(refused(&out), vec![E2eeFailure::BadFormat]);
+        assert!(announces(&out).is_empty() && failed(&out).is_none());
+    }
+    assert_eq!(c.m.next_deadline(), deadline);
+    let key = RoomKey::generate().unwrap();
+    let out = c.m.handle(
+        t0(),
+        Input::Offer(holder.offer(uid(5), &own, &key, 1, OfferVersion::V3, Placement::LEGACY)),
+    );
+    assert_eq!(set_keys(&out), vec![(KeySlot::Zero, material(&key), true)]);
+    assert!(c.m.is_secured());
+}
+
+#[test]
 fn a_member_elected_while_waiting_makes_the_key_itself() {
     let (mut c, _) = joined_member(2, &[1, 2, 3]);
     let peer = FakePeer::new(3);
