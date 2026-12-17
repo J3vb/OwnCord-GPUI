@@ -90,6 +90,11 @@ impl ViewModels {
         &self.tz
     }
 
+    /// The window entity for `key` if one exists; never creates one.
+    pub fn open_window(&self, key: WindowKey) -> Option<&Entity<MessageWindow>> {
+        self.windows.get(&key)
+    }
+
     /// The window entity for `key`, created empty on first use.
     pub fn window(&mut self, key: WindowKey, cx: &mut App) -> Entity<MessageWindow> {
         let tz = self.tz.clone();
@@ -209,10 +214,16 @@ impl ViewModels {
 /// Starts the event pump: waits for wakes from the client's accumulator and
 /// applies whole groups to `models` in budgeted turns (section 3.2). The
 /// returned task owns the loop; dropping it stops the pump.
+///
+/// `after_turn` runs in the same `cx.update`, right after each turn's
+/// groups were applied, so what it reads from the view models already holds
+/// that turn's deltas. It also runs on a turn that applied nothing (a wake
+/// from another source sharing the same [`Wake`]).
 pub fn start_pump(
     models: &Entity<ViewModels>,
     deltas: Arc<SharedAccumulator>,
     wake: Arc<Wake>,
+    mut after_turn: impl FnMut(&mut App) + 'static,
     cx: &mut App,
 ) -> Task<()> {
     let weak: WeakEntity<ViewModels> = models.downgrade();
@@ -234,6 +245,7 @@ pub fn start_pump(
                             m.apply_group(g, cx);
                         });
                     });
+                    after_turn(cx);
                 });
                 true
             },

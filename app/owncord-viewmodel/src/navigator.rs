@@ -209,6 +209,16 @@ impl Navigator {
         self.direct_open = !self.direct_open;
     }
 
+    /// Whether the window has keyboard focus.
+    pub fn window_focused(&self) -> bool {
+        self.window_focused
+    }
+
+    /// Whether the main pane shows the newest messages.
+    pub fn main_at_bottom(&self) -> bool {
+        self.main_at_bottom
+    }
+
     /// The window gained or lost keyboard focus.
     pub fn set_window_focused(&mut self, focused: bool) -> bool {
         let changed = self.window_focused != focused;
@@ -256,6 +266,15 @@ mod tests {
     }
     fn c(n: i64) -> ChannelId {
         ChannelId::new(n).unwrap()
+    }
+
+    #[test]
+    fn focus_and_bottom_are_readable() {
+        let mut n = Navigator::new();
+        assert!(!n.window_focused() && n.main_at_bottom());
+        n.set_window_focused(true);
+        n.set_main_at_bottom(false);
+        assert!(n.window_focused() && !n.main_at_bottom());
     }
 
     #[test]

@@ -234,6 +234,15 @@ activation only asks for attention (G-261).
   here and delivered when the window and audio lanes offer them.
   A message with any `kind`, an unknown one included, is a server row and
   never alerts, as in the current client.
+- **App wiring** (`owncord-app::alerts`): the pump drains the shared
+  `AlertQueue` right after each turn, so the view models already hold that
+  turn's deltas. One policy per signed-in session is kept and dropped when
+  its session ends (its pending rises go with it); one timer waits for the
+  earliest due rise over all policies. The view answers only for the live
+  session's channel tree and member list: a message on another signed-in
+  server is titled with the channel fallback ("#Channel 7") and its activity
+  entries do not alert. Only the popup is delivered; flash and chime wait
+  for their lanes.
 - **Text** in `owncord-desktop::notify`, as the current client words it
   (`lib/notificationDelivery.ts`, `i18n/connect.ts`): plain text through
   `sanitize_plain`; title at most 80 characters and body at most 100, each

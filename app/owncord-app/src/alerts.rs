@@ -1,0 +1,395 @@
+//! Live alerts to OS notifications (design note
+//! `docs/architecture-notes/platform.md` section 5, D-44).
+//!
+//! Sessions queue alert inputs in [`AlertQueue`]; the pump calls [`drain`]
+//! after each turn, when the view models already hold that turn's deltas.
+//! One [`AlertPolicy`] per signed-in session decides; a [`Notifier`] shows
+//! the popup. Flash and chime are planned by the policy but not delivered
+//! yet (no window flash or audio in this client).
+//!
+//! The view the policy asks answers for the live session only: the channel
+//! tree and member list belong to one session at a time, so another signed-in
+//! session's channels are unknown (a message there is titled with the
+//! channel fallback and its activity entries do not alert).
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Instant;
+
+use gpui::{App, BorrowAppContext as _, Entity, Global, Task};
+use owncord_client::AlertQueue;
+use owncord_client::notify::{
+    ActivityEntry, Alert, AlertPolicy, AlertPrefs, AlertView, Level, PlaceInfo,
+};
+use owncord_client::platform::{NoNotifier, NoticeWords, Notifier};
+use owncord_client::types::{
+    ChannelId, LiveAlert, MessageId, MessageKey, RoleId, SessionId, UserId, UserStatus, WindowKey,
+    rich_of,
+};
+use owncord_ui::text::{Key, Text};
+use owncord_viewmodel::ViewModels;
+
+/// The notification state of the app: one policy per signed-in session, the
+/// words, the notifier and the timer for pending mention rises.
+pub struct Alerts {
+    policies: HashMap<SessionId, AlertPolicy>,
+    words: NoticeWords,
+    notifier: Arc<dyn Notifier>,
+    /// The earliest due time the timer waits for, and the task that waits.
+    timer: Option<(Instant, Task<()>)>,
+}
+
+impl Global for Alerts {}
+
+/// The notice words from the app text table (English until catalogs land).
+/// The templates stay raw: their `{author}`-style placeholders are filled by
+/// the notice builder, in one pass.
+pub fn notice_words() -> NoticeWords {
+    let raw = |key| Text::new(key).resolve().to_string();
+    NoticeWords {
+        in_place: raw(Key::NoticeInPlace),
+        mentioned: raw(Key::NoticeMentioned),
+        new_in: raw(Key::NoticeNewIn),
+        mentioned_in: raw(Key::NoticeMentionedIn),
+        in_thread: raw(Key::NoticeInThread),
+        channel_fallback: raw(Key::NoticeChannelFallback),
+        spoiler: raw(Key::NoticeSpoiler),
+        attachment_one: raw(Key::NoticeAttachmentOne),
+        attachment_other: raw(Key::NoticeAttachmentOther),
+        streamer_title: raw(Key::NoticeStreamerTitle),
+        streamer_body: raw(Key::NoticeStreamerBody),
+        webhook_tagged: raw(Key::NoticeWebhookTagged),
+        webhook_unknown: raw(Key::NoticeWebhookUnknown),
+    }
+}
+
+/// The label of a notification's click action.
+pub fn open_label() -> String {
+    Text::new(Key::NoticeOpen).resolve().to_string()
+}
+
+/// Installs the alert state with `notifier` (the app starts with
+/// [`NoNotifier`] and swaps the system one in with [`set_notifier`]).
+pub fn install(notifier: Arc<dyn Notifier>, cx: &mut App) {
+    cx.set_global(Alerts {
+        policies: HashMap::new(),
+        words: notice_words(),
+        notifier,
+        timer: None,
+    });
+}
+
+/// Installs the alert state with a notifier that shows nothing.
+pub fn install_silent(cx: &mut App) {
+    install(Arc::new(NoNotifier), cx);
+}
+
+/// Replaces the notifier; later popups go to it.
+pub fn set_notifier(notifier: Arc<dyn Notifier>, cx: &mut App) {
+    if cx.has_global::<Alerts>() {
+        cx.update_global::<Alerts, _>(|a, _| a.notifier = notifier);
+    }
+}
+
+/// Sessions that have a policy now.
+pub fn tracked_sessions(cx: &App) -> usize {
+    cx.try_global::<Alerts>().map_or(0, |a| a.policies.len())
+}
+
+/// Whether the timer for pending mention rises is armed.
+pub fn timer_armed(cx: &App) -> bool {
+    cx.try_global::<Alerts>().is_some_and(|a| a.timer.is_some())
+}
+
+/// Runs what the queue holds through the policies and delivers the popups;
+/// call after each pump turn.
+pub fn drain(queue: &AlertQueue, models: &Entity<ViewModels>, cx: &mut App) {
+    drain_at(queue, models, Instant::now(), cx);
+}
+
+/// [`drain`] at `now` (tests drive the clock).
+pub fn drain_at(queue: &AlertQueue, models: &Entity<ViewModels>, now: Instant, cx: &mut App) {
+    if !cx.has_global::<Alerts>() {
+        return;
+    }
+    let batch = queue.take_all();
+    cx.update_global::<Alerts, _>(|alerts, cx| {
+        alerts.forget_ended(models, cx);
+        for (session, alert) in batch {
+            alerts.handle(session, &alert, models, now, cx);
+        }
+        alerts.rearm(models, cx);
+    });
+}
+
+/// Polls every policy for mention rises that came due at `now` and delivers
+/// them; the timer's body.
+pub fn poll_at(models: &Entity<ViewModels>, now: Instant, cx: &mut App) {
+    if !cx.has_global::<Alerts>() {
+        return;
+    }
+    cx.update_global::<Alerts, _>(|alerts, cx| {
+        alerts.forget_ended(models, cx);
+        let mut sessions: Vec<SessionId> = alerts.policies.keys().copied().collect();
+        sessions.sort_unstable();
+        for session in sessions {
+            let Some(view) = ModelView::new(session, models.read(cx), cx) else {
+                continue;
+            };
+            let Some(policy) = alerts.policies.get_mut(&session) else {
+                continue;
+            };
+            for alert in policy.poll(&view, &alerts.words, now) {
+                deliver(alerts.notifier.as_ref(), alert);
+            }
+        }
+        alerts.rearm(models, cx);
+    });
+}
+
+/// Only the popup is delivered; flash and chime are planned only.
+fn deliver(notifier: &dyn Notifier, alert: Alert) {
+    if let Some(notice) = alert.popup {
+        notifier.show(notice);
+    }
+}
+
+impl Alerts {
+    /// Drops the policies of sessions that are no longer signed in, with
+    /// their pending rises.
+    fn forget_ended(&mut self, models: &Entity<ViewModels>, cx: &App) {
+        let servers = models.read(cx).servers.read(cx);
+        self.policies.retain(|s, _| servers.entry(*s).is_some());
+    }
+
+    fn handle(
+        &mut self,
+        session: SessionId,
+        alert: &LiveAlert,
+        models: &Entity<ViewModels>,
+        now: Instant,
+        cx: &App,
+    ) {
+        let Some(view) = ModelView::new(session, models.read(cx), cx) else {
+            return;
+        };
+        let policy = self.policies.entry(session).or_default();
+        let planned: Vec<Alert> = match alert {
+            LiveAlert::Message(m) => {
+                let rich = rich_of(&m.content);
+                policy
+                    .on_message(m, &rich, &view, &self.words, now)
+                    .into_iter()
+                    .collect()
+            }
+            LiveAlert::Activity(entries) => entries
+                .iter()
+                .filter_map(|e| {
+                    let entry = ActivityEntry {
+                        channel: e.channel_id,
+                        message: e.message_id,
+                        author: Some(e.author_id),
+                        mentions_you: e.mentions_you,
+                        mentions_everyone: e.mentions_everyone,
+                    };
+                    policy.on_activity(&entry, &view, &self.words, now)
+                })
+                .collect(),
+            LiveAlert::MentionCount {
+                channel,
+                previous,
+                count,
+            } => {
+                policy.on_mention_count(*channel, *previous, *count, &view, now);
+                Vec::new()
+            }
+        };
+        for alert in planned {
+            deliver(self.notifier.as_ref(), alert);
+        }
+    }
+
+    /// Keeps one timer, at the earliest due time over all policies. Replacing
+    /// the task cancels the old wait.
+    fn rearm(&mut self, models: &Entity<ViewModels>, cx: &mut App) {
+        let due = self
+            .policies
+            .values()
+            .filter_map(AlertPolicy::next_due)
+            .min();
+        if self.timer.as_ref().map(|(at, _)| *at) == due {
+            return;
+        }
+        self.timer = due.map(|due| {
+            let weak = models.downgrade();
+            let task = cx.spawn(async move |cx| {
+                let wait = due.saturating_duration_since(Instant::now());
+                cx.background_executor().timer(wait).await;
+                if let Some(models) = weak.upgrade() {
+                    cx.update(|cx| poll_at(&models, Instant::now(), cx));
+                }
+            });
+            (due, task)
+        });
+    }
+}
+
+/// What the policy asks of one session, answered from the view models.
+struct ModelView<'a> {
+    cx: &'a App,
+    models: &'a ViewModels,
+    session: SessionId,
+    me: UserId,
+    key: Arc<str>,
+    label: Option<String>,
+    /// The channel tree and member list belong to this session.
+    live: bool,
+}
+
+impl<'a> ModelView<'a> {
+    /// `None` when the session is not signed in or its user is unknown (own
+    /// messages could not be told apart).
+    fn new(session: SessionId, models: &'a ViewModels, cx: &'a App) -> Option<Self> {
+        let servers = models.servers.read(cx);
+        let entry = servers.entry(session)?;
+        let me = entry.user?;
+        let signed_in = servers
+            .entries()
+            .iter()
+            .filter(|e| e.session.is_some())
+            .count();
+        Some(Self {
+            cx,
+            models,
+            session,
+            me,
+            key: Arc::clone(&entry.key),
+            label: (signed_in > 1).then(|| entry.name.to_string()),
+            live: models.tree.read(cx).session() == Some(session),
+        })
+    }
+
+    fn member(&self, user: UserId) -> Option<&'a owncord_viewmodel::Member> {
+        if !self.live {
+            return None;
+        }
+        self.models
+            .members
+            .read(self.cx)
+            .members()
+            .iter()
+            .find(|m| m.user == user)
+    }
+
+    fn navigator(&self) -> &'a owncord_viewmodel::Navigator {
+        self.models.navigator.read(self.cx)
+    }
+}
+
+impl AlertView for ModelView<'_> {
+    fn me(&self) -> UserId {
+        self.me
+    }
+
+    fn has_role(&self, role: RoleId) -> bool {
+        self.member(self.me)
+            .is_some_and(|m| m.row.role_ids.contains(&role))
+    }
+
+    fn place(&self, channel: ChannelId) -> Option<PlaceInfo> {
+        if !self.live {
+            return None;
+        }
+        let row = self.models.tree.read(self.cx).channel(channel)?;
+        Some(PlaceInfo::Channel {
+            name: row.name.to_string(),
+        })
+    }
+
+    // None of these exist in this client yet; the current client's defaults.
+    fn blocked(&self, _user: UserId) -> bool {
+        false
+    }
+
+    fn user_name(&self, user: UserId) -> Option<String> {
+        self.member(user).map(|m| m.name.to_string())
+    }
+
+    fn level(&self, _channel: ChannelId) -> Level {
+        Level::All
+    }
+
+    fn muted(&self, _channel: ChannelId) -> bool {
+        false
+    }
+
+    fn prefs(&self) -> AlertPrefs {
+        AlertPrefs::default()
+    }
+
+    fn dnd(&self) -> bool {
+        self.member(self.me)
+            .is_some_and(|m| m.status() == UserStatus::Dnd)
+    }
+
+    fn window_focused(&self) -> bool {
+        self.navigator().window_focused()
+    }
+
+    fn main_channel(&self) -> Option<ChannelId> {
+        let nav = self.navigator();
+        if nav.session() == Some(self.session) {
+            nav.main_channel()
+        } else {
+            None
+        }
+    }
+
+    fn main_at_live_tail(&self) -> bool {
+        self.navigator().main_at_bottom()
+    }
+
+    fn watermark(&self, channel: ChannelId) -> Option<MessageId> {
+        if !self.live {
+            return None;
+        }
+        let window = self.models.open_window(WindowKey(channel))?;
+        window
+            .read(self.cx)
+            .rows()
+            .iter()
+            .rev()
+            .find_map(|r| match r.row.key {
+                MessageKey::Server(id) => Some(id),
+                MessageKey::Local(_) => None,
+            })
+    }
+
+    fn streamer_mode(&self) -> bool {
+        false
+    }
+
+    fn server_key(&self) -> Arc<str> {
+        Arc::clone(&self.key)
+    }
+
+    fn session(&self) -> SessionId {
+        self.session
+    }
+
+    fn server_label(&self) -> Option<String> {
+        self.label.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The app text table carries exactly the words the notice builder
+    /// ships with, so moving them did not change a notification.
+    #[test]
+    fn the_text_table_gives_the_default_notice_words() {
+        assert_eq!(notice_words(), NoticeWords::default());
+    }
+}
