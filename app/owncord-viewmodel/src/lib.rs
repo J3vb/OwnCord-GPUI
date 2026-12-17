@@ -15,6 +15,7 @@
 pub mod channel_tree;
 #[cfg(feature = "fixtures")]
 pub mod fixtures;
+pub mod member_groups;
 pub mod member_list;
 pub mod message_window;
 pub mod navigator;
@@ -24,6 +25,7 @@ pub mod source;
 pub mod time;
 
 pub use channel_tree::{ChannelGroup, ChannelTree, GroupKey, VoiceParticipant, group_channels};
+pub use member_groups::{GroupEntry, GroupKind, MemberGroup};
 pub use member_list::{Member, MemberList};
 pub use message_window::{GROUP_THRESHOLD_MS, ListChange, MessageWindow, WindowRow};
 pub use navigator::{Navigator, Route, RouteKind, SidePanel};
