@@ -28,6 +28,7 @@ struct Fake {
     calls: RefCell<Vec<String>>,
     replies: RefCell<VecDeque<Result<BackendStep, FailureKind>>>,
     retry_delay: Duration,
+    totp_delay: Duration,
 }
 
 impl Fake {
@@ -63,12 +64,20 @@ impl ConnectBackend for Shared {
         ));
         Task::ready(self.0.next())
     }
-    fn verify_totp(&self, code: SecretString, _cx: &mut App) -> StepTask {
+    fn verify_totp(&self, code: SecretString, cx: &mut App) -> StepTask {
         self.0
             .calls
             .borrow_mut()
             .push(format!("totp {}", code.expose_secret()));
-        Task::ready(self.0.next())
+        let r = self.0.next();
+        if self.0.totp_delay.is_zero() {
+            return Task::ready(r);
+        }
+        let timer = cx.background_executor().timer(self.0.totp_delay);
+        cx.background_executor().spawn(async move {
+            timer.await;
+            r
+        })
     }
     fn trust_certificate(&self, fingerprint: SharedString, cx: &mut App) -> StepTask {
         self.0
@@ -272,4 +281,139 @@ fn a_sign_out_that_does_not_finish_stops_the_wait(cx: &mut TestAppContext) {
         vcx.read_entity(&view, |v, _| v.flow().error()),
         Some(owncord_ui::Key::ErrorSessionFailed)
     );
+}
+
+fn sign_in_by_keyboard(vcx: &mut VisualTestContext) {
+    vcx.simulate_input("h");
+    vcx.simulate_keystrokes("tab");
+    vcx.simulate_input("u");
+    vcx.simulate_keystrokes("tab");
+    vcx.simulate_input("p");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+}
+
+/// Enter as a key press and release: the kit's buttons activate on the
+/// release.
+fn press_enter(vcx: &mut VisualTestContext) {
+    let keystroke = gpui::Keystroke::parse("enter").unwrap();
+    vcx.simulate_event(gpui::KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    vcx.simulate_event(gpui::KeyUpEvent { keystroke });
+}
+
+fn totp_calls(fake: &Fake) -> usize {
+    fake.calls
+        .borrow()
+        .iter()
+        .filter(|c| c.starts_with("totp"))
+        .count()
+}
+
+/// UI-02: the sixth digit submits the code by itself, once; Enter while the
+/// code is checked does not send it again, and a recovery code waits for
+/// Enter.
+#[gpui::test]
+fn a_six_digit_code_submits_itself_once(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake {
+        totp_delay: Duration::from_secs(1),
+        ..Fake::default()
+    });
+    fake.replies.borrow_mut().extend([
+        Ok(BackendStep::NeedsTotp),
+        Err(FailureKind::InvalidCredentials),
+        Ok(connected()),
+    ]);
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    sign_in_by_keyboard(&mut vcx);
+    assert_eq!(stage(&view, &mut vcx), Stage::Totp);
+
+    vcx.simulate_input("12345");
+    vcx.run_until_parked();
+    assert_eq!(totp_calls(&fake), 0, "five digits wait");
+    vcx.simulate_input("6");
+    vcx.run_until_parked();
+    assert_eq!(stage(&view, &mut vcx), Stage::Verifying);
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(totp_calls(&fake), 1, "Enter while verifying sends nothing");
+    vcx.executor().advance_clock(Duration::from_secs(1));
+    vcx.run_until_parked();
+    assert_eq!(stage(&view, &mut vcx), Stage::Totp);
+
+    // A recovery code never passes through six digits; it waits for Enter.
+    vcx.update(|w, cx| {
+        view.update(cx, |v, cx| v.set_code_for_test("", w, cx));
+    });
+    vcx.simulate_input("abcde-12345");
+    vcx.run_until_parked();
+    assert_eq!(totp_calls(&fake), 1);
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    vcx.executor().advance_clock(Duration::from_secs(1));
+    vcx.run_until_parked();
+    assert_eq!(
+        fake.calls.borrow().last().map(String::as_str),
+        Some("totp abcde-12345")
+    );
+}
+
+/// UI-03 and TLS-5: a changed certificate opens with Disconnect focused, so
+/// Enter refuses it; Accept does nothing until the tick box is ticked.
+#[gpui::test]
+fn a_changed_certificate_needs_the_tick_box(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    let prompt = CertPrompt {
+        host: "chat.example:8443".into(),
+        fingerprint: "bb:bb".into(),
+        previous: Some("aa:aa".into()),
+    };
+    fake.replies.borrow_mut().extend([
+        Ok(BackendStep::Certificate(prompt.clone())),
+        Ok(BackendStep::Certificate(prompt)),
+        Ok(connected()),
+    ]);
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    sign_in_by_keyboard(&mut vcx);
+    let card = vcx
+        .read_entity(&view, |v, _| v.certificate_card())
+        .expect("prompt shown");
+    assert!(vcx.update(|w, cx| card.read(cx).safe_button_focused(w)));
+    press_enter(&mut vcx);
+    vcx.run_until_parked();
+    assert_eq!(stage(&view, &mut vcx), Stage::Form);
+    assert_eq!(
+        vcx.read_entity(&view, |v, _| v.flow().error()),
+        Some(owncord_ui::Key::CertNotAccepted)
+    );
+    assert!(
+        vcx.read_entity(&view, |v, _| v.certificate_card())
+            .is_none()
+    );
+
+    vcx.update(|w, cx| view.update(cx, |v, cx| v.submit(w, cx)));
+    vcx.run_until_parked();
+    let card = vcx
+        .read_entity(&view, |v, _| v.certificate_card())
+        .expect("prompt shown again");
+    vcx.update(|w, cx| card.update(cx, |c, cx| c.accept(w, cx)));
+    vcx.update(|w, cx| view.update(cx, |v, cx| v.trust_certificate(w, cx)));
+    vcx.run_until_parked();
+    assert!(
+        !fake.calls.borrow().iter().any(|c| c.starts_with("trust")),
+        "nothing is trusted before the tick box"
+    );
+    assert!(matches!(stage(&view, &mut vcx), Stage::Certificate(_)));
+
+    vcx.update(|_, cx| card.update(cx, |c, cx| c.set_checked(true, cx)));
+    vcx.update(|w, cx| card.update(cx, |c, cx| c.accept(w, cx)));
+    vcx.run_until_parked();
+    assert_eq!(
+        fake.calls.borrow().last().map(String::as_str),
+        Some("trust bb:bb")
+    );
+    assert_eq!(stage(&view, &mut vcx), Stage::Form);
 }
