@@ -817,12 +817,34 @@ Neutral, factual wording only: this repository is public.
 - Fix: file-path names only (`GenericFilePath`), in a 0700 directory owned by the user, `mode(0o600)`, and both sides compare `SO_PEERCRED` uids.
 - Date: 2026-12-17; Status: resolved (2026-12-17, by design).
 - Refs: interprocess 2.4.11 `src/os/unix/local_socket.rs`.
+
 ### G-265 A Windows pipe listener that counts only its busy handlers stops for good
 - Symptom: with every handler slot busy, one more client connects to the waiting pipe instance; creating the next instance then fails with "all pipe instances are busy", and a listener that treats that as fatal never accepts again while the app keeps the instance lock.
 - Cause: `max_instances` counts every open instance, including the connection that is accepted only to be dropped for lack of a slot, so `slots + 1` is one short; on Unix one `EMFILE` from `accept` ends such a loop the same way.
 - Fix: `max_instances(MAX_CONNECTIONS + 2)`, and the accept loop backs off (100 ms, doubling to 1 s) and retries on any accept or create error instead of returning; test `idle_connections_past_every_slot_do_not_stop_the_listener` on both OS.
 - Date: 2026-12-17; Status: resolved (2026-12-17).
 - Refs: `crates/owncord-platform/src/instance/windows.rs` (`create`), `crates/owncord-platform/src/instance/mod.rs` (`accept_loop`), Win32 `CreateNamedPipeW` (`nMaxInstances`).
+
+### G-266 The app cannot be clippy-checked for Windows from Linux
+- Symptom: `cargo clippy --target x86_64-pc-windows-msvc -p owncord-app` on Linux fails in `aws-lc-sys`'s build script; the Windows-only code in the app and its dependencies is then unchecked until CI.
+- Cause: `aws-lc-sys` compiles C with the MSVC toolchain (`cl.exe`, Windows SDK headers), which a Linux container does not have; crates without C builds check fine because clippy only needs the target's std.
+- Fix: keep Windows-only code in `owncord-platform` and `owncord-desktop`, check those locally with `--target x86_64-pc-windows-msvc` (install it with `rustup target add`), and let the Windows CI job check the app.
+- Date: 2026-12-17; Status: workaround.
+- Refs: aws-lc-sys build script; `.github/workflows/ci.yml` Windows job.
+
+### G-267 An unpackaged app's toasts vanish without its AppUserModelId key
+- Symptom: `ToastNotifier::Show` returns success but no toast appears and nothing is logged.
+- Cause: an app without a package identity needs `HKCU\Software\Classes\AppUserModelId\<id>` (with `DisplayName`) before its first toast; Windows drops toasts for an unknown id silently. Writing the key only with the release-only, background link registration left debug builds and the first run's early toasts without it.
+- Fix: `notify::set_process_app_id(app_id, display_name)` writes the key and sets the process id synchronously in `main`, in every build, before any window or notifier.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `crates/owncord-platform/src/notify/windows.rs` (`set_process_app_id`), `app/owncord-app/src/main.rs`.
+
+### G-268 The Windows tray is not `Send`, so no async path may carry it
+- Symptom: the app fails to compile for Windows only: `Rc<RefCell<tray_icon::...::TrayIcon>>` cannot be sent between threads, at a `spawn_tokio` call that never runs on Windows.
+- Cause: `tray_icon::TrayIcon` holds an `Rc` (it belongs to the thread that made it). A `TrayStart::Later` variant whose future returns `SystemTray` must be `Send`, and the match arm type-checks on every OS even when the variant is never built there. Linux-hosted clippy did not see it (G-266).
+- Fix: the `Later` variant and its match arm exist only on Linux (`#[cfg(target_os = "linux")]`); Windows builds the tray on the UI thread and returns `Ready`.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: tray-icon 0.28.0 `src/lib.rs` (`TrayIcon`), `crates/owncord-desktop/src/tray.rs` (`TrayStart`), `app/owncord-app/src/app.rs` (`start_tray`).
 
 ## Markup and content
 

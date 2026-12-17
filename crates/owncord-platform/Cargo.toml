@@ -36,6 +36,11 @@ libc.workspace = true
 windows-native-keyring-store = { version = "=1.1.0", default-features = false }
 # The per-user URL handler key (scheme.rs).
 windows-registry = "=0.6.1"
+# WinRT toasts (notify/windows.rs) and the process app id; the version GPUI
+# already builds.
+# The Windows tray (tray/windows.rs); Linux uses ksni directly (G-263).
+tray-icon = { version = "=0.28.0", default-features = false }
+windows = { version = "=0.62.2", features = ["Data_Xml_Dom", "UI_Notifications", "Win32_UI_Shell"] }
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
     "Win32_Security",
