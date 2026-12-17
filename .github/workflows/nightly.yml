@@ -1,0 +1,271 @@
+name: Nightly
+
+# Deeper and slower checks than the PR gate (docs/architecture.md sections 12
+# and 13), trimmed per O-14 until the go/stop decision: no mutation testing
+# or golden screenshots yet. Nothing here gates a merge; a red night
+# is fixed or quarantined like a red PR.
+
+on:
+  schedule:
+    # 02:17 UTC, off the hour to dodge the scheduler's peak.
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+  # A change to this workflow or the measure scripts runs it once on its PR.
+  pull_request:
+    paths:
+      - ".github/workflows/nightly.yml"
+      - "scripts/measure.sh"
+      - "scripts/measure.ps1"
+      - "scripts/webrtc-toolchain.sh"
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUST_BACKTRACE: short
+
+jobs:
+  property:
+    name: Property tests, 10k cases (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # owncord-app links owncord-voice (LiveKit): glib headers, clang >= 21
+      # and the pinned libwebrtc, as in the PR job (G-215).
+      - name: Linux packages (GPUI, libwebrtc)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libvulkan-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev \
+            dbus-daemon libglib2.0-dev pkg-config
+      - name: libwebrtc toolchain (Linux)
+        if: runner.os == 'Linux'
+        run: bash scripts/webrtc-toolchain.sh
+      - name: Install the pinned toolchain
+        shell: bash
+        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-nextest@0.9.154
+      # Every `proptest!` block uses the default config, which reads
+      # PROPTEST_CASES (256 on a PR); other tests run as on a PR.
+      - name: Tests with 10,000 property cases
+        env:
+          PROPTEST_CASES: "10000"
+        run: cargo nextest run --locked --workspace --profile nightly
+
+  realserver:
+    name: Real-server scenarios x3, pinned commit (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        shell: bash
+        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - name: Pinned OwnCord commit
+        id: pin
+        run: echo "commit=$(tr -d '[:space:]' < crates/owncord-proto/schema/OWNCORD_COMMIT)" >> "$GITHUB_OUTPUT"
+      # Same key as the PR job, so a warm cache is shared.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: server-cache
+        with:
+          path: target/realserver
+          key: realserver-${{ runner.os }}-${{ steps.pin.outputs.commit }}-${{ hashFiles('scripts/realserver.sh') }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.server-cache.outputs.cache-hit != 'true'
+        with:
+          go-version: "1.27"
+          cache: false
+      - name: Build the pinned server
+        if: steps.server-cache.outputs.cache-hit != 'true'
+        env:
+          GOTOOLCHAIN: auto
+        run: scripts/realserver.sh build
+      # Three full passes: a scenario that fails once in three is flaky and
+      # gets fixed or quarantined with a tracking id.
+      - name: Run the scenarios three times
+        run: |
+          for pass in 1 2 3; do
+            echo "::group::pass $pass"
+            scripts/realserver.sh test
+            echo "::endgroup::"
+          done
+
+  realserver-drift:
+    # Early warning: the same scenarios against the newest OwnCord `dev`, so a
+    # server change that breaks this client shows before the pin is bumped.
+    name: Real-server scenarios, OwnCord dev head (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        shell: bash
+        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - name: OwnCord dev head
+        id: head
+        run: |
+          sha="$(git ls-remote https://github.com/J3vb/OwnCord refs/heads/dev | cut -f1)"
+          echo "commit=$sha" >> "$GITHUB_OUTPUT"
+          echo "OwnCord dev head: \`$sha\`" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: server-cache
+        with:
+          path: target/realserver
+          key: realserver-${{ runner.os }}-${{ steps.head.outputs.commit }}-${{ hashFiles('scripts/realserver.sh') }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.server-cache.outputs.cache-hit != 'true'
+        with:
+          go-version: "1.27"
+          cache: false
+      - name: Build and run against dev head
+        env:
+          GOTOOLCHAIN: auto
+          OWNCORD_REALSERVER_COMMIT: ${{ steps.head.outputs.commit }}
+        run: scripts/realserver.sh test
+
+  advisories:
+    # The PR gate checks the committed lockfile; this checks what a
+    # `cargo update` would pull today, so a yanked or vulnerable release in
+    # an allowed range shows before Dependabot or a bump picks it up.
+    name: Advisories, unlocked dependencies
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        shell: bash
+        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-deny@0.22.3
+      - name: Update the lockfile in the runner only
+        run: cargo update
+      - run: cargo deny --all-features check advisories bans sources
+
+  fuzz:
+    # Corpus replay runs on every PR as a normal test; here the target runs
+    # for 10 minutes from the parity corpus seeds. A crash input is uploaded.
+    name: Fuzz markup parser (10 min)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: crates/owncord-text/fuzz
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # libFuzzer instrumentation needs a nightly compiler.
+      - name: Install nightly
+        run: rustup toolchain install nightly --profile minimal
+      - name: Install cargo-fuzz
+        run: cargo +nightly install cargo-fuzz@0.13.2 --locked
+      - name: Seed from the parity corpus
+        run: ./seed.sh
+      - name: Fuzz
+        run: cargo +nightly fuzz run markup -- -dict=markup.dict -max_total_time=600
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: fuzz-markup-crashes
+          path: crates/owncord-text/fuzz/artifacts/markup
+          retention-days: 30
+
+  measure:
+    # B1, B1c, B2 and B7 on a release build, 10 minutes each. The runners have
+    # no GPU (lavapipe on Linux, WARP on Windows), so the numbers are a trend
+    # to catch regressions, not the GPU-machine pass mark. Report only.
+    name: Release-build measurements (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Linux packages (GPUI, Xvfb, lavapipe)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libvulkan-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev \
+            libglib2.0-dev pkg-config xvfb mesa-vulkan-drivers
+      - name: libwebrtc toolchain (Linux)
+        if: runner.os == 'Linux'
+        run: bash scripts/webrtc-toolchain.sh
+      - name: Install the pinned toolchain
+        shell: bash
+        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Release build of the measure example
+        run: cargo build --locked --release -p owncord-app --example measure
+      - name: Measure (Linux)
+        if: runner.os == 'Linux'
+        run: scripts/measure.sh target/release/examples/measure "$RUNNER_TEMP/measure"
+      - name: Measure (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: scripts/measure.ps1 -Binary target/release/examples/measure.exe -Out "$env:RUNNER_TEMP/measure"
+      - name: Step summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "Commit \`$GITHUB_SHA\`, release build, runner \`$RUNNER_NAME\`."
+            echo
+            cat "$RUNNER_TEMP/measure/summary.md" 2>/dev/null || echo "No summary: see the log."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: measure-${{ runner.os }}
+          path: ${{ runner.temp }}/measure
+          retention-days: 30

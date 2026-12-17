@@ -19,12 +19,14 @@
 #   OWNCORD_SRC             an OwnCord checkout to take the source from
 #                           instead of fetching the commit from GitHub
 #   OWNCORD_REALSERVER_LOGS set to print every server log, not only on failure
+#   OWNCORD_REALSERVER_COMMIT  build this J3vb/OwnCord commit instead of the
+#                           pinned one (the nightly drift run against `dev`)
 set -euo pipefail
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
-commit="$(tr -d '[:space:]' < "$repo/crates/owncord-proto/schema/OWNCORD_COMMIT")"
+commit="${OWNCORD_REALSERVER_COMMIT:-$(tr -d '[:space:]' < "$repo/crates/owncord-proto/schema/OWNCORD_COMMIT")}"
 if ! [[ "$commit" =~ ^[0-9a-f]{40}$ ]]; then
-  echo "OWNCORD_COMMIT is not a commit id: $commit" >&2
+  echo "not a commit id: $commit" >&2
   exit 1
 fi
 out="${OWNCORD_REALSERVER_DIR:-$repo/target/realserver}/$commit"

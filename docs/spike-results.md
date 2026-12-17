@@ -89,6 +89,52 @@ trip.
 **Not measured here.** Windows; a release build; a real server over the
 network; Wayland.
 
+### Release build, CI runners (2026-12-17, lane G)
+
+**Environment.** GitHub-hosted runners, no GPU. Linux: `ubuntu-24.04`
+(image 20261129.29, 4 vCPU), Xvfb 1920x1080x24 with no window manager, Mesa
+lavapipe (software Vulkan). Windows: `windows-2025` (image
+win25-vs2026 20261213.340), display adapter "Microsoft Hyper-V Video", no
+GPU. Other jobs ran on other runners at the same time.
+
+**Build.** `measure` example, **release** build (`cargo build --release -p
+owncord-app --example measure`) at `19a2885`, which is `main` at `2744b5d`
+plus the nightly workflow. Same run as step 1: real app wiring, in-process
+fake server, one server, 40 messages, window 1280x800. Measured by
+`scripts/measure.sh` (Linux: `VmRSS`, `VmHWM`) and `scripts/measure.ps1`
+(Windows: working set, peak working set, private bytes), 600 s each, from
+the first run of the `Nightly` workflow.
+
+| Budget | Target / fail | Linux (lavapipe) | Windows (no GPU) |
+| --- | --- | --- | --- |
+| B1 | <= 500 ms / > 800 ms | 7,176 ms | 176 ms |
+| B1c | <= 150 ms / > 300 ms | 6,819 ms | 105 ms |
+| B2 | <= 150 MB / > 220 MB | 173 MB RSS at 30 s and 600 s (peak 173 MB) | 32 MB private bytes; working set 62 MB at 30 s, 16 MB at 600 s (peak 65 MB) |
+| B7 | 0 frames | 0 | 0 |
+
+Second run, same day, at `4fe0d79` (`main` at `b056831`, after the LiveKit
+voice engine landed, so the binary now links libwebrtc):
+
+| Budget | Linux (lavapipe) | Windows (no GPU) |
+| --- | --- | --- |
+| B1 | 6,541 ms | 180 ms |
+| B1c | 6,295 ms | 106 ms |
+| B2 | 194 MB RSS at 30 s and 600 s (peak 194 MB) | 46 MB private bytes at 600 s; private working set 29 MB at 30 s, 6 MB at 600 s; working set 76 / 16 MB (peak 85 MB) |
+| B7 | 0 | 0 |
+
+**Reading.** The release build drops Linux B2 from 236 MB (debug, step 1) to
+173 MB on the runner; a 90 s release run in the agent container gave 169 MB.
+Linking libwebrtc (voice engine, not started in this run) adds about 21 MB of
+resident memory on Linux (194 MB), still below the 220 MB fail mark but above
+the 150 MB target. The Linux numbers include the software Vulkan driver's own
+memory, so they are an upper bound. On Windows the app holds 32 MB, then
+46 MB with libwebrtc, of private memory; both working sets fall far below that
+while idle (G-322), so Windows B2 is private bytes from now on. Linux B1 on the
+runner is dominated by lavapipe start-up (778 ms in the agent container with
+the same build) and says nothing about the target. The GPU-machine number and
+the comparison with the current client on the same PC are still open; the
+nightly keeps these runner numbers as a trend.
+
 ---
 
 ## IME probe
