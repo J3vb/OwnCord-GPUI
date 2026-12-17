@@ -214,13 +214,19 @@ activation only asks for attention (G-261).
   State (coalescing times, pending mention rises) is per session and dropped
   at teardown. The policy is pure: it takes the frame, a read-only view of
   the session (names, blocks, levels, mutes, preferences, status, panes) and
-  the time, and returns an `Alert { popup, flash, chime, mention, notice }`;
+  the time, and returns an `Alert { popup, flash, chime }` (the popup is the built
+  notice, the chime a mention's or a message's);
   pending rises come due through `poll(now)`, which the client calls from
   one timer. Until settings, blocks, threads and status exist in this
   client, the view answers with the current client's defaults (level from
   the server, no mutes, no blocks, every preference on, "Suppress
   @everyone" off, not Do Not Disturb). The flash and the chime are planned
   here and delivered when the window and audio lanes offer them.
+  Waiting on the protocol crate: the webhook byline and its BOT mark
+  (`ChatMessage` has no `webhook_author` yet, so the account's name shows),
+  and the server-row gate for kinds this client does not know (the current
+  client ignores every non-empty `kind`; the decoder maps an unknown kind to
+  none).
 - **Text** in `owncord-desktop::notify`, as the current client words it
   (`lib/notificationDelivery.ts`, `i18n/connect.ts`): plain text through
   `sanitize_plain`; title at most 80 characters and body at most 100, each

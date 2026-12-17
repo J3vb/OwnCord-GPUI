@@ -388,7 +388,10 @@ impl AlertPolicy {
             return None;
         }
         let plan = plan_alert(view, s.elsewhere, mentioned);
-        if plan.silent() || self.coalesced(msg.channel_id, mentioned, now) {
+        // A thread reply folds and opens as its parent: its row is not in the
+        // parent's list, so the click names no message.
+        let in_thread = matches!(place, Some(PlaceInfo::Thread { .. }));
+        if plan.silent() || self.coalesced(s.authority, mentioned, now) {
             return None;
         }
         let popup = plan.popup.then(|| {
@@ -403,8 +406,8 @@ impl AlertPolicy {
                 mentioned,
                 body: &body,
                 attachments: msg.attachments.len(),
-                channel: msg.channel_id,
-                message: Some(msg.id),
+                channel: s.authority,
+                message: (!in_thread).then_some(msg.id),
             };
             build_notice(view, words, &shown)
         });
@@ -1141,6 +1144,20 @@ mod tests {
         assert_eq!(
             rise[0].popup.as_ref().unwrap().title,
             "You were mentioned in #dev \u{203a} plan"
+        );
+    }
+
+    #[test]
+    fn a_thread_reply_opens_and_folds_as_its_parent() {
+        let mut r = Rig::new();
+        let a = r.msg(&message(THREAD, 5, ANA, "hi"), 0).unwrap();
+        let popup = a.popup.unwrap();
+        assert_eq!(popup.title, "Ana in #dev \u{203a} plan");
+        assert_eq!(popup.target.channel, ch(PARENT), "a click opens the parent");
+        assert_eq!(popup.target.message, None);
+        assert!(
+            r.msg(&message(PARENT, 6, ANA, "and here"), 1).is_none(),
+            "one burst across the parent and its thread"
         );
     }
 
