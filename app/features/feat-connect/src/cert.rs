@@ -26,10 +26,10 @@ pub const GROUPS_PER_ROW: usize = 8;
 /// [`GROUP_LEN`]. Colons and spaces in `fingerprint` are dropped.
 pub fn fingerprint_groups(fingerprint: &str) -> Vec<SharedString> {
     let digits = normalize_fingerprint(fingerprint);
-    digits
-        .as_bytes()
+    let chars: Vec<char> = digits.chars().collect();
+    chars
         .chunks(GROUP_LEN)
-        .map(|c| SharedString::from(String::from_utf8_lossy(c).into_owned()))
+        .map(|c| SharedString::from(c.iter().collect::<String>()))
         .collect()
 }
 

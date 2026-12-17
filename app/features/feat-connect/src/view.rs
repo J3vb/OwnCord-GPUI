@@ -162,7 +162,9 @@ impl ConnectView {
     pub fn trust_certificate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // A changed certificate needs its tick box first (TLS-5), whoever
         // calls this.
-        if self.cert.as_ref().is_some_and(|c| !c.read(cx).can_accept()) {
+        let changed = matches!(self.flow.stage(), Stage::Certificate(p) if p.previous.is_some());
+        let ticked = self.cert.as_ref().map(|c| c.read(cx).can_accept());
+        if ticked == Some(false) || (changed && ticked.is_none()) {
             return;
         }
         if let Some(fingerprint) = self.flow.trust() {
@@ -201,7 +203,12 @@ impl ConnectView {
         cx: &mut Context<Self>,
     ) {
         self.step = None;
-        match self.flow.finish(result) {
+        let next = self.flow.finish(result);
+        // A code is used once: back on the form, the field starts empty.
+        if !matches!(self.flow.stage(), Stage::Totp | Stage::Verifying) {
+            self.code.set_value("", window, cx);
+        }
+        match next {
             Next::RetryConnect => {
                 let task = self.backend.retry_connect(cx);
                 self.run(task, window, cx);
