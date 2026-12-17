@@ -13,13 +13,18 @@ use std::sync::{Arc, Mutex, PoisonError};
 use owncord_crypto::IdentityKey;
 use owncord_persist::{
     Access, DocFile, IdentityPinFile, MAX_IDENTITY_PIN_ENTRIES, MAX_IDENTITY_PIN_VALUE_BYTES,
-    WriterHandle,
+    WriterError, WriterHandle,
 };
 use owncord_platform::{AccountKind, Keychain, KeychainAccount};
 use owncord_proto::UserId;
 use owncord_voice_api::{IdentitySecret, PinBook, PinRead, PinWrite};
 use secrecy::{ExposeSecret, SecretSlice, SecretString};
 use tokio::sync::watch;
+
+/// One get-or-create at a time: two sessions racing on a first sign-in
+/// would each make a key and the later `set` would win, leaving one session
+/// calling with a key the keychain no longer holds.
+static IDENTITY_LOAD: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Why the identity key could not be loaded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -66,6 +71,7 @@ pub async fn load_identity(
 ) -> Result<LoadedIdentity, IdentityError> {
     let account = KeychainAccount::new(AccountKind::Identity, user, host)
         .map_err(|_| IdentityError::Keychain)?;
+    let _one_at_a_time = IDENTITY_LOAD.lock().await;
     let key = match keychain
         .get(&account)
         .await
@@ -95,7 +101,8 @@ pub async fn load_identity(
 pub struct PinCounters {
     /// Pin writes refused (store unreadable, newer file, caps).
     pub refused: AtomicU64,
-    /// Disk writes of the pin file that failed (the entry stays in memory).
+    /// Disk writes of the pin file that failed (the entry stays in memory
+    /// and the next change or [`PeerPinStore::flush`] retries).
     pub write_failures: AtomicU64,
 }
 
@@ -109,22 +116,39 @@ struct Pins {
     read_only: bool,
 }
 
+/// The pin file and the writer that stores it.
+#[derive(Debug)]
+struct Disk {
+    doc: DocFile<IdentityPinFile>,
+    writer: WriterHandle,
+    /// The change count last handed to the writer.
+    queued: u64,
+}
+
 /// Every server's peer pins, shared by the sessions of one client.
 #[derive(Debug)]
 pub struct PeerPinStore {
     pins: Mutex<Pins>,
     changed: watch::Sender<u64>,
     counters: PinCounters,
+    /// `None` in memory, or when the file was unreadable.
+    disk: Option<tokio::sync::Mutex<Disk>>,
 }
 
 impl PeerPinStore {
     /// Pins kept in memory only (tests, a build without a data directory).
     pub fn in_memory() -> Arc<Self> {
-        Arc::new(Self::with(BTreeMap::new(), false, false))
+        Arc::new(Self::with(BTreeMap::new(), false, false, None))
     }
 
-    fn with(peers: BTreeMap<String, Arc<str>>, unreadable: bool, read_only: bool) -> Self {
+    fn with(
+        peers: BTreeMap<String, Arc<str>>,
+        unreadable: bool,
+        read_only: bool,
+        disk: Option<Disk>,
+    ) -> Self {
         Self {
+            disk: disk.map(tokio::sync::Mutex::new),
             pins: Mutex::new(Pins {
                 peers,
                 unreadable,
@@ -139,7 +163,7 @@ impl PeerPinStore {
     /// task on the current runtime that ends with the writer. An unreadable
     /// file makes the store fail closed rather than start empty.
     pub fn open(path: PathBuf, writer: WriterHandle) -> Arc<Self> {
-        let (store, doc) = match IdentityPinFile::load(&path) {
+        let store = match IdentityPinFile::load(&path) {
             Ok(doc) => {
                 let peers = doc
                     .value
@@ -148,20 +172,64 @@ impl PeerPinStore {
                     .map(|(k, v)| (k.clone(), Arc::from(v.as_str())))
                     .collect();
                 let read_only = matches!(doc.access(), Access::ReadOnly { .. });
-                (Self::with(peers, false, read_only), Some(doc))
+                let disk = Disk {
+                    doc,
+                    writer,
+                    queued: 0,
+                };
+                Self::with(peers, false, read_only, Some(disk))
             }
             Err(e) => {
                 tracing::warn!(error = %e, "voice identity pins unreadable; voice stays off");
-                (Self::with(BTreeMap::new(), true, false), None)
+                Self::with(BTreeMap::new(), true, false, None)
             }
         };
         let store = Arc::new(store);
-        if let Some(doc) = doc {
+        if store.disk.is_some() {
             // Subscribed here, before any write can happen.
             let rx = store.changed.subscribe();
-            tokio::spawn(flush_pins(Arc::downgrade(&store), rx, doc, writer));
+            tokio::spawn(flush_pins(Arc::downgrade(&store), rx));
         }
         store
+    }
+
+    /// Puts every pin written so far on disk. The app calls this before it
+    /// stops the persist writer, so a pin made just before exit is kept.
+    ///
+    /// # Errors
+    ///
+    /// The writer's error; the failure is also counted.
+    pub async fn flush(&self) -> Result<(), WriterError> {
+        let Some(disk) = &self.disk else {
+            return Ok(());
+        };
+        let mut disk = disk.lock().await;
+        let result = self.store_to(&mut disk).await;
+        if result.is_err() {
+            self.counters.write_failures.fetch_add(1, Ordering::Relaxed);
+            tracing::warn!("voice identity pins not written; kept in memory");
+        }
+        result
+    }
+
+    /// Queues the newest pins if they changed since the last queued write,
+    /// then waits until the writer has them on disk.
+    async fn store_to(&self, disk: &mut Disk) -> Result<(), WriterError> {
+        let changes = *self.changed.borrow();
+        if changes != disk.queued {
+            disk.doc.value.peers = self
+                .lock()
+                .peers
+                .iter()
+                .map(|(k, v)| (k.clone(), v.to_string()))
+                .collect();
+            let bytes = disk.doc.encode()?;
+            disk.writer
+                .write(disk.doc.path().to_path_buf(), bytes)
+                .await?;
+            disk.queued = changes;
+        }
+        disk.writer.flush().await
     }
 
     /// The counters.
@@ -182,32 +250,13 @@ impl PeerPinStore {
     }
 }
 
-/// Writes the pin file after each change, newest content only. Ends when
-/// the store is dropped.
-async fn flush_pins(
-    weak: std::sync::Weak<PeerPinStore>,
-    mut rx: watch::Receiver<u64>,
-    mut doc: DocFile<IdentityPinFile>,
-    writer: WriterHandle,
-) {
+/// Writes the pin file after each change, newest content only, and waits
+/// for the disk so a failed write is counted. Ends when the store is dropped.
+async fn flush_pins(weak: std::sync::Weak<PeerPinStore>, mut rx: watch::Receiver<u64>) {
     while rx.changed().await.is_ok() {
         let Some(store) = weak.upgrade() else { return };
-        doc.value.peers = store
-            .lock()
-            .peers
-            .iter()
-            .map(|(k, v)| (k.clone(), v.to_string()))
-            .collect();
-        let written = match doc.encode() {
-            Ok(bytes) => writer.write(doc.path().to_path_buf(), bytes).await.is_ok(),
-            Err(_) => false,
-        };
-        if !written {
-            store
-                .counters
-                .write_failures
-                .fetch_add(1, Ordering::Relaxed);
-            tracing::warn!("voice identity pins not written; kept in memory");
+        if matches!(store.flush().await, Err(WriterError::Closed)) {
+            return;
         }
     }
 }
@@ -310,6 +359,52 @@ mod tests {
         );
         writer.stop().await.unwrap();
         task.await.unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_pin_written_just_before_exit_is_on_disk() {
+        let dir = scratch("exit");
+        let path = dir.join("identity_pins.json");
+        let (writer, task) = PersistWriter::spawn();
+        let store = PeerPinStore::open(path.clone(), writer.clone());
+        let book = store.book("chat.example.com");
+        assert!(matches!(
+            book.write(uid(2), None, Arc::from("QUJD")),
+            PinWrite::Stored
+        ));
+        store.flush().await.unwrap();
+        writer.stop().await.unwrap();
+        task.await.unwrap();
+        let doc = IdentityPinFile::load(&path).unwrap();
+        assert_eq!(
+            doc.value
+                .peers
+                .get("chat.example.com:2")
+                .map(String::as_str),
+            Some("QUJD")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_failed_disk_write_is_counted() {
+        let dir = scratch("failing");
+        let folder = dir.join("data");
+        std::fs::create_dir_all(&folder).unwrap();
+        let (writer, _task) = PersistWriter::spawn();
+        let store = PeerPinStore::open(folder.join("identity_pins.json"), writer);
+        // The folder becomes a plain file, so every write fails.
+        std::fs::remove_dir_all(&folder).unwrap();
+        std::fs::write(&folder, b"x").unwrap();
+        let book = store.book("chat.example.com");
+        assert!(matches!(
+            book.write(uid(2), None, Arc::from("QUJD")),
+            PinWrite::Stored
+        ));
+        assert!(store.flush().await.is_err());
+        assert!(store.counters().write_failures.load(Ordering::Relaxed) >= 1);
+        assert!(matches!(book.read(uid(2)), PinRead::Pinned(p) if &*p == "QUJD"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

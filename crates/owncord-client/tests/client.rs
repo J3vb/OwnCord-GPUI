@@ -1502,6 +1502,28 @@ fn account(keychain: &Keychain) -> AccountData {
     }
 }
 
+/// Two first loads racing (a sign-out and back in before the first load
+/// landed) end with one key: the one the keychain keeps.
+#[tokio::test]
+async fn racing_first_loads_agree_on_one_identity_key() {
+    let keychain = Keychain::new(Arc::new(KeyringBackend::in_memory().unwrap()));
+    let (a, b) = tokio::join!(
+        load_identity(&keychain, uid(7), HOST),
+        load_identity(&keychain, uid(7), HOST)
+    );
+    let stored = keychain
+        .get(&entry(AccountKind::Identity))
+        .await
+        .unwrap()
+        .expect("an identity key in the keychain");
+    let stored = owncord_crypto::IdentityKey::from_pkcs8_text(stored.expose_secret())
+        .unwrap()
+        .public()
+        .to_base64();
+    assert_eq!(a.unwrap().public, stored);
+    assert_eq!(b.unwrap().public, stored);
+}
+
 /// With a pin store set, a session with an account gets its call security
 /// on its own: the identity key is created in the keychain on first use and
 /// reused by the next session, so peers see the same device.

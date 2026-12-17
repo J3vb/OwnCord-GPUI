@@ -32,13 +32,19 @@ any of it.
   sign-out keeps it.
 - `ClientHandle::connect` loads the key in its own task when the session
   has an account and the app has set the peer pin store
-  (`set_peer_pins`); the session connects meanwhile.
+  (`set_peer_pins`); the session connects meanwhile. Loads run one at a
+  time, so two sessions racing on a first sign-in agree on one key.
 - Peer pins live in `<data>/identity_pins.json`, a versioned document whose
   `peers` map holds one pin set text per `{host}:{userId}` (the host as its
   server key, `owncord_parse::pins::identity_pin_key`), the same text the
-  current client stores, so its pins can be imported (O-03). The client
+  current client stores, so its pins can be imported (O-03). The import must
+  merge the current client's legacy key spellings onto this key, and match
+  an IDN host by its punycode form, or those pins are lost. The client
   keeps them in memory and one task writes them behind through the persist
-  writer; the engine sees them through `PinBook` (never blocking). A file
+  writer, waiting for the disk so a failed write is counted (G-201). The
+  app calls `PeerPinStore::flush` before it stops the writer, so a pin made
+  just before exit is kept. The engine sees them through `PinBook` (never
+  blocking). A file
   that cannot be read makes every read `Unavailable` and every write
   refused; a file from a newer build is read but never written.
 - `PinBook::write` is compare-and-swap on the whole entry: it stores only if
