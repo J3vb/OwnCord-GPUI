@@ -17,13 +17,18 @@
 //! | Replaced | Removed | Removed |
 //! | any message delta for a window | WindowSnapshot (rev >= its rev) | snapshot only |
 //! | HistoryChanged | HistoryChanged (same window) | last write wins |
+//!
+//! `MessagesUnloaded` never merges; it is a barrier for later replaces and
+//! removes of its keys.
 //! | any delta for a channel | ChannelRemoved | ChannelRemoved only |
 //! | Member/Presence change for a user | MemberRemoved | MemberRemoved only |
 //! | Presence/Typing | Presence/Typing | last write wins |
 //! | anything for a session | SessionEnded | SessionEnded only |
 //!
 //! A `WindowSnapshot` does not drop a pending `HistoryChanged`: it carries
-//! no edges of its own.
+//! no edges of its own. That includes the overflow snapshot the session
+//! builds for a window with too many pending rows, which does not re-send
+//! edges, so the pending ones must survive it.
 //!
 //! Merging may empty an earlier group; empty groups are dropped. Groups are
 //! never split or reordered, so a `ready` diff is never half-applied.
@@ -331,6 +336,11 @@ impl DeltaAccumulator {
                             return None;
                         }
                     }
+                    DeltaKind::MessagesUnloaded { keys, .. } => {
+                        if keys.contains(&key) {
+                            return None;
+                        }
+                    }
                     DeltaKind::WindowSnapshot { .. } => return None,
                     _ => {}
                 }
@@ -450,12 +460,12 @@ impl DeltaView {
             }
             DeltaKind::MessagesPrepended { window, rows } => {
                 let list = self.windows.entry(*window).or_default();
-                let fresh: Vec<Arc<MessageRow>> = rows
-                    .iter()
-                    .filter(|r| !list.iter().any(|x| x.key == r.key))
-                    .cloned()
-                    .collect();
-                list.splice(0..0, fresh);
+                list.splice(0..0, rows.iter().cloned());
+            }
+            DeltaKind::MessagesUnloaded { window, keys } => {
+                if let Some(l) = self.windows.get_mut(window) {
+                    l.retain(|x| !keys.contains(&x.key));
+                }
             }
             DeltaKind::HistoryChanged {
                 window,

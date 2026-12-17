@@ -54,13 +54,24 @@ pub enum DeltaKind {
         /// The rows.
         rows: Vec<Arc<MessageRow>>,
     },
-    /// Older history before the first row of a window, in order: every row
-    /// is older than the window's first row (section 4.8, history paging).
+    /// Older history before the first row of a window, in order. Contract:
+    /// every row is new to the window and older than its first row, so the
+    /// view never filters (an accumulator merge into this delta would be
+    /// lost by a filter). Section 4.8, history paging.
     MessagesPrepended {
         /// The window.
         window: WindowKey,
         /// The rows, oldest first.
         rows: Vec<Arc<MessageRow>>,
+    },
+    /// Rows left the window without being deleted: the far end of a window
+    /// that grew past its cap, or a trim back to the live size (section
+    /// 4.8). The keys form runs at the window's start or end.
+    MessagesUnloaded {
+        /// The window.
+        window: WindowKey,
+        /// The rows that left.
+        keys: Vec<MessageKey>,
     },
     /// A row changed in place (edit, echo state change).
     MessageReplaced {
@@ -162,6 +173,7 @@ impl DeltaKind {
         match self {
             Self::MessagesAppended { window, .. }
             | Self::MessagesPrepended { window, .. }
+            | Self::MessagesUnloaded { window, .. }
             | Self::HistoryChanged { window, .. }
             | Self::MessageReplaced { window, .. }
             | Self::MessageRemoved { window, .. }

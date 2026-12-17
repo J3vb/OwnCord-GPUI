@@ -97,7 +97,7 @@ impl MessageWindow {
             tz,
             rows: Vec::new(),
             stale: false,
-            older: HistoryEdge::default(),
+            older: HistoryEdge::Loading,
             newer: HistoryEdge::End,
             rev: Rev::default(),
             changes: Vec::new(),
@@ -130,6 +130,8 @@ impl MessageWindow {
     }
 
     /// Older history: whether more can be loaded above the first row.
+    /// `Loading` until the reducer's first `HistoryChanged` for the window,
+    /// which comes in the group of its first snapshot.
     pub fn older(&self) -> HistoryEdge {
         self.older
     }
@@ -188,6 +190,39 @@ impl MessageWindow {
         }
     }
 
+    /// Drops unloaded rows: one ranged splice per contiguous run, so a trim
+    /// of 1,500 rows is one list change, not 1,500.
+    fn unload(&mut self, keys: &[MessageKey]) -> bool {
+        if keys.is_empty() {
+            return false;
+        }
+        let gone: std::collections::HashSet<&MessageKey> = keys.iter().collect();
+        let mut i = 0;
+        let mut changed = false;
+        while i < self.rows.len() {
+            if !self.rows.get(i).is_some_and(|r| gone.contains(&r.row.key)) {
+                i += 1;
+                continue;
+            }
+            let mut end = i;
+            while self
+                .rows
+                .get(end)
+                .is_some_and(|r| gone.contains(&r.row.key))
+            {
+                end += 1;
+            }
+            self.rows.drain(i..end);
+            self.changes.push(ListChange::Splice {
+                range: i..end,
+                count: 0,
+            });
+            self.regroup(i, true);
+            changed = true;
+        }
+        changed
+    }
+
     fn reset(&mut self, rows: &[Arc<MessageRow>]) {
         self.rows = rows.iter().map(|r| self.entry(Arc::clone(r))).collect();
         for i in 0..self.rows.len() {
@@ -218,7 +253,7 @@ impl MessageWindow {
             }
             self.session = None;
             self.stale = false;
-            self.older = HistoryEdge::default();
+            self.older = HistoryEdge::Loading;
             self.newer = HistoryEdge::End;
             self.reset(&[]);
             return true;
@@ -228,7 +263,7 @@ impl MessageWindow {
         }
         if self.session != Some(delta.session_id) {
             self.session = Some(delta.session_id);
-            self.older = HistoryEdge::default();
+            self.older = HistoryEdge::Loading;
             self.newer = HistoryEdge::End;
             if !self.rows.is_empty() {
                 self.reset(&[]);
@@ -255,13 +290,13 @@ impl MessageWindow {
                 true
             }
             DeltaKind::MessagesPrepended { rows, .. } => {
-                // Rows the window already holds (a page overlapping a live
-                // append) are skipped; the rest go above the first row.
-                let fresh: Vec<WindowRow> = rows
-                    .iter()
-                    .filter(|r| self.position(&r.key).is_none())
-                    .map(|r| self.entry(Arc::clone(r)))
-                    .collect();
+                // Contract (delta.rs): every row is new to the window and
+                // older than its first row, so nothing is filtered here; a
+                // filter would hide a replace or remove the accumulator
+                // merged into this delta.
+                debug_assert!(rows.iter().all(|r| self.position(&r.key).is_none()));
+                let fresh: Vec<WindowRow> =
+                    rows.iter().map(|r| self.entry(Arc::clone(r))).collect();
                 if fresh.is_empty() {
                     return false;
                 }
@@ -278,6 +313,7 @@ impl MessageWindow {
                 self.regroup(n, true);
                 true
             }
+            DeltaKind::MessagesUnloaded { keys, .. } => self.unload(keys),
             DeltaKind::HistoryChanged { older, newer, .. } => {
                 let changed = (self.older, self.newer) != (*older, *newer);
                 self.older = *older;
@@ -426,13 +462,12 @@ mod tests {
         w.take_changes();
         assert!(w.apply(&d(DeltaKind::MessagesPrepended {
             window: W,
-            rows: vec![msg(3, 8, 1), msg(4, 7, 4), msg(10, 7, 5)],
+            rows: vec![msg(3, 8, 1), msg(4, 7, 4)],
         })));
         let keys: Vec<_> = w.rows().iter().map(|r| r.row.key).collect();
         assert_eq!(
             keys,
-            [3, 4, 10, 11].map(|i| MessageKey::Server(MessageId::new(i).unwrap())),
-            "the row already held is not added twice"
+            [3, 4, 10, 11].map(|i| MessageKey::Server(MessageId::new(i).unwrap()))
         );
         let starts: Vec<bool> = w.rows().iter().map(|r| r.starts_group).collect();
         assert_eq!(starts, [true, true, false, true]);
@@ -449,11 +484,41 @@ mod tests {
     }
 
     #[test]
+    fn unloading_a_run_is_one_splice_and_regroups_the_new_edge() {
+        let mut w = win();
+        w.apply(&d(DeltaKind::MessagesAppended {
+            window: W,
+            rows: vec![msg(1, 7, 0), msg(2, 8, 1), msg(3, 8, 2), msg(4, 8, 3)],
+        }));
+        w.take_changes();
+        let key = |i| MessageKey::Server(MessageId::new(i).unwrap());
+        assert!(w.apply(&d(DeltaKind::MessagesUnloaded {
+            window: W,
+            keys: vec![key(1), key(2)],
+        })));
+        assert_eq!(w.len(), 2);
+        assert!(
+            w.rows()[0].starts_group,
+            "the new first row heads its group"
+        );
+        assert_eq!(
+            w.take_changes(),
+            vec![
+                ListChange::Splice {
+                    range: 0..2,
+                    count: 0
+                },
+                ListChange::Changed { range: 0..1 },
+            ]
+        );
+    }
+
+    #[test]
     fn history_edges_follow_the_deltas_and_reset_with_the_session() {
         let mut w = win();
         assert_eq!(
             (w.older(), w.newer()),
-            (HistoryEdge::More, HistoryEdge::End)
+            (HistoryEdge::Loading, HistoryEdge::End)
         );
         assert!(w.apply(&d(DeltaKind::HistoryChanged {
             window: W,
@@ -477,7 +542,7 @@ mod tests {
         assert!(w.apply(&ended));
         assert_eq!(
             (w.older(), w.newer()),
-            (HistoryEdge::More, HistoryEdge::End)
+            (HistoryEdge::Loading, HistoryEdge::End)
         );
     }
 
@@ -583,6 +648,7 @@ mod tests {
         Prepend(Vec<(i64, u32)>),
         Replace(usize),
         Remove(usize),
+        Unload(bool, usize),
     }
 
     fn op() -> impl Strategy<Value = Op> {
@@ -591,6 +657,7 @@ mod tests {
             prop::collection::vec((1i64..4, 0u32..59), 1..4).prop_map(Op::Prepend),
             (0usize..20).prop_map(Op::Replace),
             (0usize..20).prop_map(Op::Remove),
+            (any::<bool>(), 0usize..6).prop_map(|(front, n)| Op::Unload(front, n)),
         ]
     }
 
@@ -616,12 +683,19 @@ mod tests {
                     }
                     Op::Replace(i) => if let Some(r) = w.rows().get(i).map(|r| r.row.clone()) {
                         let mut n = (*r).clone();
-                        n.content = Arc::from("edited");
+                        n.set_content("edited");
                         w.apply(&d(DeltaKind::MessageReplaced { window: W, row: Arc::new(n) }));
                     },
                     Op::Remove(i) => if let Some(k) = w.rows().get(i).map(|r| r.row.key) {
                         w.apply(&d(DeltaKind::MessageRemoved { window: W, key: k }));
                     },
+                    Op::Unload(front, n) => {
+                        let len = w.len();
+                        let n = n.min(len);
+                        let range = if front { 0..n } else { len - n..len };
+                        let keys = w.rows()[range].iter().map(|r| r.row.key).collect();
+                        w.apply(&d(DeltaKind::MessagesUnloaded { window: W, keys }));
+                    }
                 }
                 replay(&mut model, &mut w);
                 let mut fresh = win();

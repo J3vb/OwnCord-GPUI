@@ -281,6 +281,40 @@ fn history_edges_are_last_write_wins_and_survive_a_snapshot() {
 }
 
 #[test]
+fn an_unload_is_a_barrier_for_later_replaces() {
+    let mut a = DeltaAccumulator::new();
+    a.push(group(
+        1,
+        1,
+        vec![DeltaKind::MessagesAppended {
+            window: W,
+            rows: vec![row(1, "a")],
+        }],
+    ));
+    a.push(group(
+        1,
+        2,
+        vec![DeltaKind::MessagesUnloaded {
+            window: W,
+            keys: vec![row(1, "").key],
+        }],
+    ));
+    a.push(group(
+        1,
+        3,
+        vec![DeltaKind::MessageReplaced {
+            window: W,
+            row: row(1, "b"),
+        }],
+    ));
+    let all = a.take_all();
+    assert_eq!(all.len(), 3, "nothing merged across the unload");
+    let mut view = DeltaView::default();
+    view.apply_all(&all);
+    assert!(view.windows[&W].is_empty());
+}
+
+#[test]
 fn prepended_rows_count_towards_the_overflow_mark() {
     let mut a = DeltaAccumulator::new();
     let rows: Vec<_> = (1..=i64::try_from(WINDOW_OVERFLOW_ROWS).unwrap() + 1)
