@@ -20,8 +20,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use owncord_client::{
-    AccountData, Client, ClientError, ClientHandle, ClientTimings, ConnectParams, SignInApi,
-    SignInStep, SignOutApi, TeardownKind, connect_then_remember, sign_in,
+    AccountData, Client, ClientError, ClientHandle, ClientTimings, ConnectParams, PeerPinStore,
+    SignInApi, SignInStep, SignOutApi, TeardownKind, connect_then_remember, load_identity, sign_in,
 };
 use owncord_core::{ConnectionState, DeltaKind, SessionConfig, VisiblePanes, VoiceSignal};
 use owncord_platform::{AccountKind, Keychain, KeychainAccount, KeyringBackend};
@@ -1488,6 +1488,120 @@ async fn e2ee_signalling_flows_both_ways_for_the_held_call_only() {
             .stale_outputs
             .load(std::sync::atomic::Ordering::SeqCst),
         1
+    );
+    h.shutdown().await;
+}
+
+fn account(keychain: &Keychain) -> AccountData {
+    AccountData {
+        api: Arc::new(FakeLogout(Mutex::new(Vec::new()))),
+        keychain: keychain.clone(),
+        user: uid(7),
+        host: HOST.to_owned(),
+        dirs: Vec::new(),
+    }
+}
+
+/// Two first loads racing (a sign-out and back in before the first load
+/// landed) end with one key: the one the keychain keeps.
+#[tokio::test]
+async fn racing_first_loads_agree_on_one_identity_key() {
+    let keychain = Keychain::new(Arc::new(KeyringBackend::in_memory().unwrap()));
+    let (a, b) = tokio::join!(
+        load_identity(&keychain, uid(7), HOST),
+        load_identity(&keychain, uid(7), HOST)
+    );
+    let stored = keychain
+        .get(&entry(AccountKind::Identity))
+        .await
+        .unwrap()
+        .expect("an identity key in the keychain");
+    let stored = owncord_crypto::IdentityKey::from_pkcs8_text(stored.expose_secret())
+        .unwrap()
+        .public()
+        .to_base64();
+    assert_eq!(a.unwrap().public, stored);
+    assert_eq!(b.unwrap().public, stored);
+}
+
+/// With a pin store set, a session with an account gets its call security
+/// on its own: the identity key is created in the keychain on first use and
+/// reused by the next session, so peers see the same device.
+#[tokio::test(start_paused = true)]
+async fn the_identity_key_is_created_once_and_reused() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    h.set_peer_pins(PeerPinStore::in_memory());
+    let keychain = Keychain::new(Arc::new(KeyringBackend::in_memory().unwrap()));
+    let mut p = params(&server, A);
+    p.account = Some(account(&keychain));
+    let sid = h.connect(p).await.unwrap();
+    connected(&h, sid).await;
+    until("security set", || h.join_voice(sid, ch(10)).is_ok()).await;
+    until("held", || {
+        matches!(h.ownership(sid), CallOwnership::HeldHere(_))
+    })
+    .await;
+    let stored_key = keychain
+        .get(&entry(AccountKind::Identity))
+        .await
+        .unwrap()
+        .expect("an identity key in the keychain");
+    let first = load_identity(&keychain, uid(7), HOST).await.unwrap().public;
+    assert_eq!(
+        owncord_crypto::IdentityKey::from_pkcs8_text(stored_key.expose_secret())
+            .unwrap()
+            .public()
+            .to_base64(),
+        first
+    );
+    let connect_key = engine.directives().into_iter().find_map(|d| match d {
+        VoiceDirective::Connect { security, .. } => Some(
+            owncord_crypto::IdentityKey::from_pkcs8(security.identity.expose_pkcs8())
+                .unwrap()
+                .public()
+                .to_base64(),
+        ),
+        _ => None,
+    });
+    assert_eq!(connect_key.as_deref(), Some(first.as_str()));
+    h.shutdown().await;
+}
+
+/// A keychain entry that does not parse is never replaced: voice stays off
+/// (joins refused) and the entry is unchanged.
+#[tokio::test(start_paused = true)]
+async fn an_unreadable_identity_key_keeps_voice_off_and_the_entry() {
+    let server = server();
+    let (client, _engine) = start(ClientTimings::default());
+    let h = client.handle();
+    h.set_peer_pins(PeerPinStore::in_memory());
+    let keychain = Keychain::new(Arc::new(KeyringBackend::in_memory().unwrap()));
+    keychain
+        .set(
+            &entry(AccountKind::Identity),
+            SecretString::from("not-a-key"),
+        )
+        .await
+        .unwrap();
+    let mut p = params(&server, A);
+    p.account = Some(account(&keychain));
+    let sid = h.connect(p).await.unwrap();
+    connected(&h, sid).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(matches!(
+        h.join_voice(sid, ch(10)),
+        Err(ClientError::VoiceNotReady)
+    ));
+    assert_eq!(
+        keychain
+            .get(&entry(AccountKind::Identity))
+            .await
+            .unwrap()
+            .unwrap()
+            .expose_secret(),
+        "not-a-key"
     );
     h.shutdown().await;
 }
