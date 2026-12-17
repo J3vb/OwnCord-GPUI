@@ -6158,6 +6158,7 @@ dependencies = [
 name = "owncord-testserver"
 version = "0.0.0"
 dependencies = [
+ "jiff 1.1.1",
  "owncord-core",
  "owncord-proto",
  "owncord-transport",
@@ -6222,6 +6223,7 @@ dependencies = [
  "owncord-client",
  "owncord-text",
  "owncord-viewmodel",
+ "serde_json",
 ]
 
 [[package]]
