@@ -89,6 +89,10 @@ pub enum Key {
     DateToday,
     /// "Yesterday at {time}".
     DateYesterday,
+    /// "Welcome to #{channel}" (an empty channel).
+    ChannelWelcome,
+    /// "This is the start of the channel. Say hi!".
+    ChannelWelcomeHint,
     /// "Today" (a day divider).
     DayToday,
     /// "Yesterday" (a day divider).
@@ -358,6 +362,8 @@ fn english(key: Key) -> &'static str {
         Key::ComposerPlaceholder => "Message #{channel}",
         Key::DateToday => "Today at {time}",
         Key::DateYesterday => "Yesterday at {time}",
+        Key::ChannelWelcome => "Welcome to #{channel}",
+        Key::ChannelWelcomeHint => "This is the start of the channel. Say hi!",
         Key::DayToday => "Today",
         Key::DayYesterday => "Yesterday",
         Key::VoiceCategory => "Voice",

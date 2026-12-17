@@ -519,6 +519,60 @@ impl RenderOnce for MessageRowView {
     }
 }
 
+/// Placeholder rows while a conversation's first rows load (UI-07): an
+/// avatar circle and two bars per row, at the bottom like the rows to come.
+/// No spinner.
+#[derive(IntoElement)]
+pub struct MessageSkeleton;
+
+/// (name bar, text bar) widths of the placeholder rows, top to bottom.
+const SKELETON_ROWS: [(f32, f32); 6] = [
+    (90., 210.),
+    (66., 164.),
+    (104., 238.),
+    (80., 190.),
+    (70., 150.),
+    (96., 226.),
+];
+
+impl RenderOnce for MessageSkeleton {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = Theme::of(cx);
+        let fill = t.colors.bg_active;
+        let l = t.layout;
+        div()
+            .debug_selector(|| "message-skeleton".into())
+            .size_full()
+            .overflow_hidden()
+            .flex()
+            .flex_col()
+            .justify_end()
+            .children(SKELETON_ROWS.iter().map(|&(name, text)| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(t.space.s4)
+                    .pl(t.space.s4)
+                    .mt(l.message_group_spacing)
+                    .child(
+                        div()
+                            .flex_none()
+                            .size(l.avatar_size)
+                            .rounded_full()
+                            .bg(fill),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(t.space.s2)
+                            .child(div().w(px(name)).h(px(10.)).rounded_full().bg(fill))
+                            .child(div().w(px(text)).h(px(10.)).rounded_full().bg(fill)),
+                    )
+            }))
+    }
+}
+
 /// A member in the member list (design UI-13): avatar with its presence
 /// dot, the name in its role colour, a custom status or game line under it,
 /// and a speaker for a member in a voice channel. Offline rows are dimmed.

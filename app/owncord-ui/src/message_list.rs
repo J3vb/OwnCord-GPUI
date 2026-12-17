@@ -11,13 +11,17 @@
 //! - History paging requests as [`MessageListEvent`]s when the reader nears
 //!   either end of what the window holds; the feature turns them into
 //!   client commands (this crate never calls the client).
+//! - Its empty states (UI-07): placeholder rows while the first rows load,
+//!   and the owner's start view once the window holds the whole, empty,
+//!   history.
 
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, IntoElement, ListAlignment, ListOffset,
-    ListState, Pixels, Render, Styled as _, Subscription, Window, list, px,
+    ListState, ParentElement as _, Pixels, Render, Styled as _, Subscription, Window, div, list,
+    px,
 };
 use owncord_client::types::{HistoryEdge, MessageKey};
 use owncord_viewmodel::{ListChange, MessageWindow, WindowRow};
@@ -54,6 +58,28 @@ pub enum MessageListEvent {
 /// Renders one row: the window row and its index.
 pub type RenderRow = Rc<dyn Fn(&WindowRow, usize, &mut Window, &mut App) -> AnyElement>;
 
+/// Draws what an empty conversation shows ("Welcome to #name").
+pub type RenderStart = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+
+/// What an empty list shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmptyState {
+    /// Rows are on their way (or the first page failed and is retried):
+    /// placeholder rows.
+    Loading,
+    /// The conversation has no message at all: the start view.
+    Start,
+}
+
+/// The empty state of a window without rows; `None` when it holds rows.
+pub fn empty_state(w: &MessageWindow) -> Option<EmptyState> {
+    match (w.is_empty(), w.older()) {
+        (false, _) => None,
+        (true, HistoryEdge::End) => Some(EmptyState::Start),
+        (true, _) => Some(EmptyState::Loading),
+    }
+}
+
 /// Where the reader is, by message rather than by index or pixel.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Anchor {
@@ -77,6 +103,7 @@ pub struct MessageList {
     bottom_padding: Pixels,
     /// When a `Failed` end was last asked for: (older, newer).
     retried: (Option<Instant>, Option<Instant>),
+    render_start: Option<RenderStart>,
     _changes: Subscription,
 }
 
@@ -118,6 +145,7 @@ impl MessageList {
             at_bottom: true,
             bottom_padding: px(0.),
             retried: (None, None),
+            render_start: None,
             _changes: changes,
         }
     }
@@ -126,6 +154,12 @@ impl MessageList {
     /// depends on their place, since the list caches each row's height.
     pub fn set_bottom_padding(&mut self, padding: Pixels, cx: &mut Context<Self>) {
         self.bottom_padding = padding;
+        cx.notify();
+    }
+
+    /// Sets what an empty conversation shows.
+    pub fn set_start_view(&mut self, render: RenderStart, cx: &mut Context<Self>) {
+        self.render_start = Some(render);
         cx.notify();
     }
 
@@ -296,7 +330,39 @@ fn may_ask(edge: HistoryEdge, last: &mut Option<Instant>, now: Instant) -> bool 
 }
 
 impl Render for MessageList {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The list's own item count is the one that matters: between a
+        // window change and its batch the window may already hold rows.
+        let state = if self.keys.is_empty() {
+            empty_state(self.window.read(cx))
+        } else {
+            None
+        };
+        match state {
+            Some(EmptyState::Loading) => {
+                return div()
+                    .size_full()
+                    .pb(self.bottom_padding)
+                    .child(crate::components::MessageSkeleton)
+                    .into_any_element();
+            }
+            Some(EmptyState::Start) => {
+                let start = self
+                    .render_start
+                    .as_ref()
+                    .map(|r| r(window, cx))
+                    .unwrap_or_else(|| div().into_any_element());
+                return div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .justify_end()
+                    .pb(self.bottom_padding)
+                    .child(start)
+                    .into_any_element();
+            }
+            None => {}
+        }
         let render_row = Rc::clone(&self.render_row);
         let source = self.window.clone();
         list(self.list.clone(), move |ix, window, cx| {
@@ -308,5 +374,6 @@ impl Render for MessageList {
         })
         .size_full()
         .pb(self.bottom_padding)
+        .into_any_element()
     }
 }

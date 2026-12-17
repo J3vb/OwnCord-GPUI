@@ -12,7 +12,7 @@ use gpui::{
     ParentElement as _, SharedString, Styled as _, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use owncord_client::types::{MessageKey, RowState, UserId};
+use owncord_client::types::{ChannelId, MessageKey, RowState, UserId};
 use owncord_ui::components::{Delivery, MessageRowView};
 use owncord_ui::{
     Key, LinkOpen, RenderRow, RichAction, RichText, RichTextView, Text, Theme, UserText,
@@ -247,6 +247,62 @@ impl gpui::Render for TypingLine {
             .font_weight(FontWeight::MEDIUM)
             .text_color(t.colors.text_muted)
             .when_some(text, |d, text| d.child(text))
+    }
+}
+
+/// What an empty channel shows (UI-07): the channel icon in a circle,
+/// "Welcome to #name" and the start line.
+pub(crate) fn start_view(
+    models: Entity<ViewModels>,
+    channel: ChannelId,
+) -> impl Fn(&mut Window, &mut App) -> AnyElement + 'static {
+    move |_, cx| {
+        let t = *Theme::of(cx);
+        let c = t.colors;
+        let name = models
+            .read(cx)
+            .tree
+            .read(cx)
+            .channel(channel)
+            .map(|ch| ch.name.to_string())
+            .unwrap_or_default();
+        div()
+            .debug_selector(|| "channel-start".into())
+            .px(t.space.s4)
+            .flex()
+            .flex_col()
+            .gap(t.space.s2)
+            .child(
+                div()
+                    .size(px(64.))
+                    .rounded_full()
+                    .bg(c.bg_active)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(t.text.display)
+                    .text_color(c.header_primary)
+                    .child("#"),
+            )
+            .child(
+                div()
+                    .mt(t.space.s2)
+                    .font_weight(FontWeight::BOLD)
+                    .text_size(t.text.xxl)
+                    .text_color(c.header_primary)
+                    .child(
+                        Text::new(Key::ChannelWelcome)
+                            .arg("channel", name)
+                            .resolve(),
+                    ),
+            )
+            .child(
+                div()
+                    .text_size(t.text.md)
+                    .text_color(c.text_muted)
+                    .child(Text::new(Key::ChannelWelcomeHint).resolve()),
+            )
+            .into_any_element()
     }
 }
 

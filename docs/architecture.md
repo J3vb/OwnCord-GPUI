@@ -1165,7 +1165,9 @@ markup, image, file-name, deep-link and broker vectors; fuzz corpus replay.
   (`NeedOlder` within 30 rows of the oldest held row, `NeedNewer` likewise
   while detached, `AtLiveEdge` to release history, `AtBottom` for read
   state); a `Failed` end is asked again at most every 2 s. It never calls
-  the client: the feature does.
+  the client: the feature does. With no rows it draws placeholder rows
+  until the window's older end is `End`, then the feature's start view
+  ("Welcome to #name", UI-07).
   The reference epoch is a hash of every member name, handle and role
   list, role name and colour, channel name and the reader's id; when it
   moves, the feature rebuilds its name index and calls
