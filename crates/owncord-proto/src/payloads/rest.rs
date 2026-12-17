@@ -144,6 +144,18 @@ impl LoginReply {
     }
 }
 
+/// `GET /api/v1/health` (public): `{"status", "uptime", "online_users"}`;
+/// a degraded server answers 503 with the same shape.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct HealthReply {
+    /// `ok` or `degraded`.
+    #[serde(default)]
+    pub status: String,
+    /// Members connected now; absent from an older server.
+    #[serde(default)]
+    pub online_users: Option<u32>,
+}
+
 /// A REST error body: `{"error": CODE, "message": text}`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct RestError {
@@ -168,6 +180,15 @@ impl RestError {
 mod tests {
     use super::*;
     use secrecy::ExposeSecret;
+
+    #[test]
+    fn a_health_reply_reads_with_or_without_a_count() {
+        let r: HealthReply =
+            serde_json::from_str(r#"{"status":"ok","uptime":86400,"online_users":3}"#).unwrap();
+        assert_eq!(r.online_users, Some(3));
+        let r: HealthReply = serde_json::from_str(r#"{"status":"ok"}"#).unwrap();
+        assert_eq!(r.online_users, None);
+    }
 
     #[test]
     fn login_with_totp_then_token() {

@@ -133,6 +133,14 @@ pub enum Key {
     MembersOfflineGroup,
     /// A count past 99: "99+".
     CountOver99,
+    /// A saved server's member count: "{count} online" (UI-01).
+    ServerOnline,
+    /// A saved server's answer time: "{ms} ms".
+    ServerLatency,
+    /// A saved server that did not answer.
+    ServerUnreachable,
+    /// A saved server that answered that something is failing.
+    ServerDegraded,
     /// "Idle" (UI-14 status menu).
     StatusIdle,
     /// "Do Not Disturb".
@@ -378,6 +386,10 @@ fn english(key: Key) -> &'static str {
         Key::MembersOnlineGroup => "ONLINE \u{2014} {count}",
         Key::MembersOfflineGroup => "OFFLINE \u{2014} {count}",
         Key::CountOver99 => "99+",
+        Key::ServerOnline => "{count} online",
+        Key::ServerLatency => "{ms} ms",
+        Key::ServerUnreachable => "Unreachable",
+        Key::ServerDegraded => "Having problems",
         Key::StatusIdle => "Idle",
         Key::StatusDnd => "Do Not Disturb",
         Key::StatusInvisible => "Invisible",

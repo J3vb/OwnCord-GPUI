@@ -34,7 +34,8 @@ pub use client::{
 };
 pub use error::{ClientError, SignInError};
 pub use flow::{
-    Connected, FlowError, Retry, SignInFlow, Target, connect_then_remember, profile_key,
+    Connected, FlowError, Retry, ServerHealth, SignInFlow, Target, connect_then_remember,
+    profile_key,
 };
 pub use persistence::{PersistRoot, Persistence};
 pub use profiles::{ProfileError, ProfileSink, ProfileStore, SavedServer};

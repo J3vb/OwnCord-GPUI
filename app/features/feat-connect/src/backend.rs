@@ -5,7 +5,7 @@
 
 use gpui::{App, SharedString, Task};
 use owncord_client::types::{FailureKind, SecretString, SessionId, UserId};
-use owncord_client::{ProfileError, SavedServer};
+use owncord_client::{ProfileError, SavedServer, ServerHealth};
 
 /// What the form submits.
 #[derive(Debug)]
@@ -104,6 +104,8 @@ pub trait ConnectBackend: 'static {
     fn forget_server(&self, key: &str, cx: &mut App);
     /// The saved files that did not load this run.
     fn saved_file_notices(&self) -> Vec<SavedFileNotice>;
+    /// Asks the server at `address` how it is (the row's health line).
+    fn check_health(&self, address: &str, cx: &mut App) -> Task<ServerHealth>;
     /// Adds a server by hand (the Add Server dialog); returns its key.
     ///
     /// # Errors

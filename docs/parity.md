@@ -15,7 +15,7 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| Connect page, saved server profiles | not started |
+| Connect page, saved server profiles | partial: saved server list with add, remove and pick (UI-01), online count and response time per server; no remember password or auto connect yet |
 | Login form (password) | partial: server address, username and password; no saved-server panel or remember-me yet |
 | TOTP second step | partial: six-digit code step with Escape back to the form; look needs a mockup pick |
 | Register by invite | not started |

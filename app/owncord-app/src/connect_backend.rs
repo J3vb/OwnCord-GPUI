@@ -16,7 +16,8 @@ use owncord_client::persistence::{LoadIssue, SavedDoc};
 use owncord_client::types::{FailureKind, PendingCert, PinStore, SecretString, SessionId, UserId};
 use owncord_client::{
     ClientHandle, Connected, FlowError, Persistence, ProfileError, ProfileStore, Retry,
-    SavedServer, SignInFlow, SignInStep, SignedIn, Target, TeardownKind, TotpChallenge,
+    SavedServer, ServerHealth, SignInFlow, SignInStep, SignedIn, Target, TeardownKind,
+    TotpChallenge,
 };
 use tokio::sync::OnceCell;
 
@@ -60,6 +61,8 @@ pub trait SignInSteps: Send + Sync + 'static {
     ) -> StepFuture<'a, Result<Connected, Box<Retry<SignedIn>>>>;
     /// See [`SignInFlow::forget_accounts`].
     fn forget_accounts<'a>(&'a self, key: &'a str, users: &'a [UserId]) -> StepFuture<'a, bool>;
+    /// See [`SignInFlow::health`].
+    fn health<'a>(&'a self, address: &'a str) -> StepFuture<'a, ServerHealth>;
 }
 
 impl SignInSteps for SignInFlow {
@@ -99,6 +102,10 @@ impl SignInSteps for SignInFlow {
 
     fn forget_accounts<'a>(&'a self, key: &'a str, users: &'a [UserId]) -> StepFuture<'a, bool> {
         Box::pin(SignInFlow::forget_accounts(self, key, users))
+    }
+
+    fn health<'a>(&'a self, address: &'a str) -> StepFuture<'a, ServerHealth> {
+        Box::pin(SignInFlow::health(self, address))
     }
 }
 
@@ -413,6 +420,13 @@ impl ConnectBackend for ClientConnect {
     fn add_server(&self, name: &str, address: &str) -> Result<String, ProfileError> {
         self.profiles.add(name, address)
     }
+
+    fn check_health(&self, address: &str, cx: &mut App) -> gpui::Task<ServerHealth> {
+        let (this, address) = (self.clone(), address.to_owned());
+        let task = spawn_tokio(cx, async move { this.flow().await.health(&address).await });
+        cx.background_executor()
+            .spawn(async move { task.await.unwrap_or(ServerHealth::Unreachable) })
+    }
 }
 
 #[cfg(test)]
@@ -543,6 +557,10 @@ mod tests {
                 .unwrap()
                 .push((key.to_owned(), users.iter().map(|u| u.get()).collect()));
             Box::pin(std::future::ready(true))
+        }
+
+        fn health<'a>(&'a self, _: &'a str) -> StepFuture<'a, ServerHealth> {
+            Box::pin(std::future::ready(ServerHealth::Unreachable))
         }
     }
 
