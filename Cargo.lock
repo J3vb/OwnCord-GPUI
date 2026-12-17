@@ -5454,10 +5454,13 @@ dependencies = [
  "keyring-core",
  "libc",
  "owncord-proto",
+ "proptest",
  "secrecy",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
  "windows-native-keyring-store",
+ "windows-registry 0.6.1",
  "windows-sys 0.61.2",
  "zbus-secret-service-keyring-store",
 ]
