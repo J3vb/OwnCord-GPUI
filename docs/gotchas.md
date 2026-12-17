@@ -167,14 +167,14 @@ Neutral, factual wording only: this repository is public.
 ### G-023 LiveKit on Windows needs a static CRT
 - Symptom: link failures for the `x86_64-pc-windows-msvc` target.
 - Cause: the prebuilt libwebrtc is built with the static CRT.
-- Fix: `.cargo/config.toml`: `[target.x86_64-pc-windows-msvc] rustflags = ["-C", "target-feature=+crt-static"]`. Verify GPUI links with it (link probe).
-- Date: 2026-12-16; Status: open (verify in link probe).
+- Fix: `.cargo/config.toml`: `[target.x86_64-pc-windows-msvc] rustflags = ["-C", "target-feature=+crt-static"]`, set for the whole workspace since `owncord-voice` links LiveKit. Verify GPUI links with it (link probe, Windows CI job).
+- Date: 2026-12-16; Status: open (applied 2026-12-17; Windows CI to confirm).
 
 ### G-024 webrtc-sys downloads libwebrtc at build time
 - Symptom: builds fail without network; CI caches can hold unverified archives.
 - Cause: `webrtc-sys-build` downloads a prebuilt archive from the SDK's GitHub releases (tag tied to the crate version).
-- Fix: pin the archive and its SHA-256, provide it through `LK_CUSTOM_WEBRTC` from a verified download or cache; release jobs never restore caches.
-- Date: 2026-12-16; Status: open (toolchain script to port).
+- Fix: pin the archive and its SHA-256, provide it through `LK_CUSTOM_WEBRTC` from a verified download or cache; release jobs never restore caches. Linux: `scripts/webrtc-toolchain.sh` (used by CI) fetches and checks it.
+- Date: 2026-12-16; Status: open (Linux pinned 2026-12-17; Windows digest open).
 
 ### G-025 The LiveKit Rust SDK has no stereo publish option
 - Symptom: screen-share audio arrives mono.
