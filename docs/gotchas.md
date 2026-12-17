@@ -684,6 +684,13 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-17; Status: resolved (2026-12-17).
 - Refs: `crates/owncord-client/src/voice.rs` (`VoiceOrchestrator::submit`, `ask_resync`), `crates/owncord-client/tests/client.rs`.
 
+### G-207 A retry timer that restarts on every refusal retries at its shortest wait
+- Symptom: with the engine kept full, the orchestrator asked core for about twenty resyncs a second, although its retry timer backs off to one second.
+- Cause: the retry task ended its back-off loop as soon as a resync was asked for; the refusal of that resync woke it again, and it started over at 50 ms.
+- Fix: `retry_owed` counts a resync already asked for as still owed, so the task keeps backing off until the resync is taken. `call_signals_the_engine_refused_come_back_in_a_resync` bounds the asks while the engine stays full.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `crates/owncord-client/src/client.rs` (`retry_engine`), `crates/owncord-client/src/voice.rs` (`retry_owed`).
+
 ### G-206 `FakeVoiceEngine::directives` keeps what it took before it was made busy
 - Symptom: a test that asserted the busy fake engine took nothing saw the `Connect` of the call made before.
 - Cause: `set_busy(true)` only makes later `submit` calls answer `EngineBusy`; refused directives are not recorded, but earlier accepted ones stay in the list.

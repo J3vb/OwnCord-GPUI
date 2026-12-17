@@ -1149,6 +1149,42 @@ async fn a_closed_panes_watch_does_not_stop_the_session() {
     h.finish().await;
 }
 
+/// While the session waits for the user to confirm a changed
+/// certificate, a resync waiting for room in the voice queue is sent as
+/// soon as there is room, with no other command to wake the session.
+#[tokio::test]
+async fn a_waiting_resync_is_sent_while_paused_for_a_certificate() {
+    let fake = TlsFake::start(server()).await.unwrap();
+    let (transport, _pins) = fake
+        .transport(&owncord_transport::fingerprint_hex(
+            b"a different certificate",
+        ))
+        .unwrap();
+    let mut h = Harness::with_opts(
+        fake.server.clone(),
+        Arc::new(TransportConnector::new(transport)),
+        fake.server.history(),
+        |_| {},
+        1,
+    );
+    h.until("paused", Duration::from_secs(10), |h| {
+        matches!(h.state(), ConnectionState::Paused(_))
+    })
+    .await;
+    // The first fills the queue; the second waits for room.
+    h.handle.command(SessionCommand::VoiceResync).unwrap();
+    h.handle.command(SessionCommand::VoiceResync).unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    for n in 0..2 {
+        let sig = tokio::time::timeout(Duration::from_secs(5), h.voice.recv())
+            .await
+            .unwrap_or_else(|_| panic!("resync {n}"))
+            .unwrap();
+        assert!(matches!(sig, VoiceSignal::Resync { .. }), "{sig:?}");
+    }
+    h.finish().await;
+}
+
 /// The real transport: TLS with a pinned rcgen certificate, then a pin
 /// change pauses the session until the user confirms.
 #[tokio::test]
@@ -1321,6 +1357,76 @@ async fn an_announce_without_an_identity_key_gets_the_members_key() {
         .map(|a| (a.user_id.get(), a.identity_public_key.clone()))
         .collect();
     assert_eq!(keys, want);
+    h.finish().await;
+}
+
+async fn next_announce(h: &mut Harness) -> (i64, Option<String>) {
+    loop {
+        let sig = tokio::time::timeout(Duration::from_secs(5), h.voice.recv())
+            .await
+            .expect("a voice signal")
+            .unwrap();
+        if let VoiceSignal::Announce(a) = sig {
+            return (a.user_id.get(), a.identity_public_key.clone());
+        }
+    }
+}
+
+fn user_update(id: i64, key: &str) -> serde_json::Value {
+    json!({"user_id": id, "username": format!("u{id}"), "identity_public_key": key})
+}
+
+/// A member's published identity key that changes after their announce
+/// came is signalled again with that announce: a key published after a
+/// keyless announce, and a new key replacing the one filled in. An
+/// announce carrying its own key is not signalled again.
+#[tokio::test(start_paused = true)]
+async fn a_members_new_identity_key_is_signalled_with_their_announce() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    for id in [2, 3] {
+        h.server.broadcast(
+            "member_join",
+            json!({"user": {"id": id, "username": format!("u{id}"), "role_ids": []},
+                   "status": "online"}),
+        );
+    }
+    h.server.inject(&voice_state(ME, 10));
+    h.server.inject(&voice_state(2, 10));
+    h.server.inject(&voice_state(3, 10));
+    h.server.inject(&announce(2, "a2V5Mg=="));
+    h.server.inject(
+        &json!({"type": "voice_e2ee_announce", "payload": {
+            "user_id": 3, "public_key": "a2V5Mw==", "signature": "c2ln",
+            "identity_public_key": "b3du",
+        }})
+        .to_string(),
+    );
+    assert_eq!(next_announce(&mut h).await, (2, None));
+    assert_eq!(next_announce(&mut h).await, (3, Some("b3du".to_owned())));
+    // The key is published after the announce.
+    h.server
+        .broadcast("user_update", user_update(3, "bmV3Mw=="));
+    h.server
+        .broadcast("user_update", user_update(2, "Zmlyc3Q="));
+    assert_eq!(
+        next_announce(&mut h).await,
+        (2, Some("Zmlyc3Q=".to_owned()))
+    );
+    // A new key replaces the one filled in.
+    h.server
+        .broadcast("user_update", user_update(2, "c2Vjb25k"));
+    assert_eq!(
+        next_announce(&mut h).await,
+        (2, Some("c2Vjb25k".to_owned()))
+    );
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    while let Ok(sig) = h.voice.try_recv() {
+        assert!(
+            !matches!(sig, VoiceSignal::Announce(_)),
+            "nothing else is signalled again: {sig:?}"
+        );
+    }
     h.finish().await;
 }
 

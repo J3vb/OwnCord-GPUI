@@ -44,7 +44,7 @@
 //! Engine frames (E2EE announce and offers, speaking, watch) are routed by
 //! the voice lane; step 1 checks their owner and counts them.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -63,7 +63,7 @@ use owncord_voice_api::{
     OutboundSignal, PeerAnnounce, PeerOffer, VoiceDirective, VoiceEngine, VoiceInboundEvent,
     VoiceOutput, VoiceOutputKind, VoiceOwner, VoiceParticipant, VoiceToken,
 };
-use tokio::sync::{oneshot, watch};
+use tokio::sync::{Notify, oneshot, watch};
 
 use crate::error::ClientError;
 
@@ -155,6 +155,9 @@ struct State {
     attempt: JoinAttempt,
     /// Call signals of the held call the engine refused.
     resync: Option<OwedResync>,
+    /// Directives other than call signals that the engine refused, in
+    /// order; nothing is handed to the engine before them.
+    pending: VecDeque<VoiceDirective>,
     /// Ownership changed since the last publish.
     changed: bool,
     /// Bumped per publish, under the lock.
@@ -195,6 +198,9 @@ pub struct VoiceOrchestrator {
     /// inside the watch's `send_if_modified`.
     published: AtomicU64,
     counters: VoiceCounters,
+    /// Woken when something the engine refused is owed; the client's retry
+    /// task then calls [`VoiceOrchestrator::retry_owed`] until it is not.
+    retry: Notify,
 }
 
 impl std::fmt::Debug for VoiceOrchestrator {
@@ -293,12 +299,14 @@ impl VoiceOrchestrator {
                 held: None,
                 attempt: JoinAttempt(0),
                 resync: None,
+                pending: VecDeque::new(),
                 changed: false,
                 generation: 0,
             }),
             ownership: watch::Sender::new(OwnershipMap::new()),
             published: AtomicU64::new(0),
             counters: VoiceCounters::default(),
+            retry: Notify::new(),
         }
     }
 
@@ -354,11 +362,16 @@ impl VoiceOrchestrator {
         });
     }
 
-    /// Hands `d` to the engine. A refused call signal is owed to its call
-    /// and rebuilt by a resync from core: asked for at once, except when
-    /// the refused signal is itself a resync, which is asked for again only
-    /// on a later event (a signal, an engine output or an accepted
-    /// directive), so a busy engine and core never trade resyncs in a loop.
+    /// Hands `d` to the engine, after any directives it refused before.
+    ///
+    /// A call signal that cannot be handed over is owed to its call and
+    /// rebuilt by a resync from core: asked for at once, except when the
+    /// signal is itself a resync, which is asked for again only on a later
+    /// core signal, an accepted directive or the retry timer, so a busy
+    /// engine and core never trade resyncs in a loop (G-205). Any other
+    /// directive is kept, in order, and handed over first next time
+    /// (`pending`); a `Disconnect` replaces a kept `Connect` or `Resumed`
+    /// of the same call.
     fn submit(&self, st: &mut State, d: VoiceDirective) {
         let signal = match &d {
             VoiceDirective::Signal { owner, event } => Some((
@@ -372,16 +385,58 @@ impl VoiceOrchestrator {
             _ => None,
         };
         let resync = signal.is_some_and(|(_, _, resync)| resync);
-        if self.engine.submit(d).is_ok() {
-            if !resync {
-                self.ask_resync(st);
+        if self.flush_pending(st) {
+            let kept = signal.is_none().then(|| d.clone());
+            if self.engine.submit(d).is_ok() {
+                if !resync {
+                    self.ask_resync(st);
+                }
+                return;
             }
+            self.counters.engine_busy.fetch_add(1, Ordering::Relaxed);
+            if let Some(d) = kept {
+                self.keep(st, d);
+                return;
+            }
+        } else if signal.is_none() {
+            self.keep(st, d);
             return;
         }
-        self.counters.engine_busy.fetch_add(1, Ordering::Relaxed);
         let Some((owner, lost, _)) = signal else {
             return;
         };
+        self.owe_resync(st, owner, lost, resync);
+    }
+
+    /// Hands the kept directives to the engine in order. Returns whether
+    /// none is left.
+    fn flush_pending(&self, st: &mut State) -> bool {
+        while let Some(d) = st.pending.pop_front() {
+            if self.engine.submit(d.clone()).is_err() {
+                st.pending.push_front(d);
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Keeps a directive the engine could not take, to hand over before
+    /// anything else.
+    fn keep(&self, st: &mut State, d: VoiceDirective) {
+        if let VoiceDirective::Disconnect { owner, .. } = &d {
+            let owner = *owner;
+            st.pending.retain(|p| {
+                !matches!(p, VoiceDirective::Connect { owner: o, .. }
+                    | VoiceDirective::Resumed { owner: o } if *o == owner)
+            });
+        }
+        st.pending.push_back(d);
+        self.retry.notify_one();
+    }
+
+    /// Records call signals of `owner`'s call that were not handed over;
+    /// asks for a resync unless the signal was itself one.
+    fn owe_resync(&self, st: &mut State, owner: VoiceOwner, lost: bool, resync: bool) {
         if st.held != Some(owner) {
             return;
         }
@@ -401,15 +456,21 @@ impl VoiceOrchestrator {
                 });
             }
         }
-        if !resync {
+        if resync {
+            self.retry.notify_one();
+        } else {
             self.ask_resync(st);
         }
     }
 
-    /// Asks the held call's session for a resync when one is owed and not
-    /// yet asked for. An owed resync of a call no longer held is dropped. A
-    /// full command queue leaves it to the next chance.
+    /// Asks the held call's session for a resync when one is owed, not yet
+    /// asked for, and no kept directive waits before it. An owed resync of
+    /// a call no longer held is dropped. A full command queue leaves it to
+    /// the next chance.
     fn ask_resync(&self, st: &mut State) {
+        if !st.pending.is_empty() {
+            return;
+        }
         let Some(owed) = st.resync.as_mut().filter(|o| !o.asked) else {
             return;
         };
@@ -423,7 +484,29 @@ impl VoiceOrchestrator {
             .is_some_and(|s| s.gate_open && s.handle.command(SessionCommand::VoiceResync).is_ok());
         if owed.asked {
             self.counters.resyncs_asked.fetch_add(1, Ordering::Relaxed);
+        } else {
+            self.retry.notify_one();
         }
+    }
+
+    /// Waits until something the engine refused is owed.
+    pub async fn retry_wanted(&self) {
+        self.retry.notified().await;
+    }
+
+    /// Hands the kept directives to the engine and asks for an owed
+    /// resync. Returns whether something is still owed, a resync already
+    /// asked for included (the caller tries again later, backing off, so
+    /// a resync the engine keeps refusing is asked for at a falling rate).
+    pub fn retry_owed(&self) -> bool {
+        let mut st = self.lock();
+        let flushed = self.flush_pending(&mut st);
+        if flushed {
+            self.ask_resync(&mut st);
+        }
+        let owed = !flushed || st.resync.is_some();
+        self.release(st);
+        owed
     }
 
     /// Registers a session (gate open). `auth_identity` is the identity
@@ -740,13 +823,7 @@ impl VoiceOrchestrator {
     /// Checks an engine output's owner. Returns `true` when it belongs to
     /// the current call; stale outputs are counted and dropped.
     pub fn accept_output(&self, output: &VoiceOutput) -> bool {
-        let mut st = self.lock();
-        let ok = st.held == Some(output.owner);
-        if ok {
-            // The engine is working: ask for a resync still owed.
-            self.ask_resync(&mut st);
-        }
-        drop(st);
+        let ok = self.lock().held == Some(output.owner);
         if !ok {
             self.counters.stale_outputs.fetch_add(1, Ordering::Relaxed);
         }
@@ -765,14 +842,12 @@ impl VoiceOrchestrator {
             self.counters.frames_dropped.fetch_add(1, Ordering::Relaxed);
             return;
         };
-        let mut st = self.lock();
+        let st = self.lock();
         if st.held != Some(output.owner) {
             drop(st);
             self.counters.stale_outputs.fetch_add(1, Ordering::Relaxed);
             return;
         }
-        // The engine is working: ask for a resync still owed.
-        self.ask_resync(&mut st);
         let sent = st
             .sessions
             .get(&output.owner.session_id)
@@ -799,7 +874,7 @@ impl VoiceOrchestrator {
             Self::queue_leave(s, None, None);
         }
         // A resync is not a later event for the one it may answer.
-        if !matches!(signal, VoiceSignal::Resync { .. }) {
+        if self.flush_pending(&mut st) && !matches!(signal, VoiceSignal::Resync { .. }) {
             self.ask_resync(&mut st);
         }
         self.apply_signal(&mut st, session, signal, devices.unwrap_or_default());
@@ -1157,28 +1232,30 @@ impl VoiceOrchestrator {
         }
         let Some(me) = s.me else { return };
         if let Some(owner) = held_here {
-            // This resync carries every signal the engine refused for the
-            // call: core built it after applying them.
-            let owed = st
-                .resync
-                .take_if(|o| o.owner == owner)
-                .is_some_and(|o| o.lost);
             let participants: Vec<VoiceParticipant> = roster
                 .iter()
                 .filter(|r| r.channel_id == owner.channel)
                 .map(participant)
                 .collect();
             let event = match resync {
-                Some((announces, lost)) => VoiceInboundEvent::Resync {
-                    channel: owner.channel,
-                    announces: announces
-                        .iter()
-                        .filter(|a| participants.iter().any(|p| p.user == a.user_id))
-                        .map(|a| peer_announce(a))
-                        .collect(),
-                    participants,
-                    lost: lost || owed,
-                },
+                Some((announces, lost)) => {
+                    // This resync carries every signal the engine refused
+                    // for the call: core built it after applying them.
+                    let owed = st
+                        .resync
+                        .take_if(|o| o.owner == owner)
+                        .is_some_and(|o| o.lost);
+                    VoiceInboundEvent::Resync {
+                        channel: owner.channel,
+                        announces: announces
+                            .iter()
+                            .filter(|a| participants.iter().any(|p| p.user == a.user_id))
+                            .map(|a| peer_announce(a))
+                            .collect(),
+                        participants,
+                        lost: lost || owed,
+                    }
+                }
                 None => VoiceInboundEvent::Roster {
                     channel: owner.channel,
                     participants,

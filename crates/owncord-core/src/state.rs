@@ -471,6 +471,26 @@ impl DomainState {
             .collect()
     }
 
+    /// The identity key filled into each stored announce that carries none
+    /// of its own, by peer.
+    pub fn voice_identity_fills(&self) -> Vec<(UserId, Option<String>)> {
+        self.voice_keys
+            .iter()
+            .filter(|(_, (_, a))| a.identity_public_key.is_none())
+            .map(|(u, (_, a))| {
+                let filled = self.voice_announce_with_identity(a);
+                (*u, filled.identity_public_key.clone())
+            })
+            .collect()
+    }
+
+    /// The stored announce of `user`, identity key filled in.
+    pub fn voice_key_of(&self, user: UserId) -> Option<Arc<VoiceE2eeAnnounceIn>> {
+        self.voice_keys
+            .get(&user)
+            .map(|(_, a)| self.voice_announce_with_identity(a))
+    }
+
     /// `announce` as the voice engine verifies it: an announce without its
     /// own `identity_public_key` gets the member's published key, as the
     /// protocol's verify rule says. A key the announce carries is kept, and

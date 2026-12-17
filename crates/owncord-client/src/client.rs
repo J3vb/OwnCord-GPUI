@@ -279,6 +279,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct Client {
     handle: ClientHandle,
     output_router: JoinHandle<()>,
+    engine_retry: JoinHandle<()>,
 }
 
 impl std::fmt::Debug for Client {
@@ -290,6 +291,7 @@ impl std::fmt::Debug for Client {
 impl Drop for Client {
     fn drop(&mut self) {
         self.output_router.abort();
+        self.engine_retry.abort();
     }
 }
 
@@ -343,16 +345,48 @@ impl Client {
             #[cfg(test)]
             after_removal: Mutex::new(None),
         });
+        let engine_retry = rt.spawn(retry_engine(Arc::clone(&voice), root.clone()));
         let output_router = rt.spawn(route_outputs(voice, outputs, root));
         Ok(Self {
             handle: ClientHandle { inner },
             output_router,
+            engine_retry,
         })
     }
 
     /// A command handle.
     pub fn handle(&self) -> ClientHandle {
         self.handle.clone()
+    }
+}
+
+/// First wait of [`retry_engine`] after something the engine refused.
+const ENGINE_RETRY_FIRST: Duration = Duration::from_millis(50);
+/// Longest wait of [`retry_engine`] while the engine stays full.
+const ENGINE_RETRY_MAX: Duration = Duration::from_secs(1);
+
+/// Hands the engine what it refused while it was full: woken when
+/// something is owed, then tries again after 50 ms, doubling up to 1 s,
+/// until nothing is owed.
+async fn retry_engine(voice: Arc<VoiceOrchestrator>, stop: CancellationToken) {
+    loop {
+        // Cancel safety: `cancelled` and `Notify::notified` lose nothing.
+        tokio::select! {
+            () = stop.cancelled() => return,
+            () = voice.retry_wanted() => {}
+        }
+        let mut wait = ENGINE_RETRY_FIRST;
+        loop {
+            // Cancel safety: `cancelled` and `sleep` lose nothing.
+            tokio::select! {
+                () = stop.cancelled() => return,
+                () = tokio::time::sleep(wait) => {}
+            }
+            if !voice.retry_owed() {
+                break;
+            }
+            wait = (wait * 2).min(ENGINE_RETRY_MAX);
+        }
     }
 }
 

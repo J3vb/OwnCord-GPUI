@@ -85,8 +85,10 @@ the engine's, as it needs state.
   resync after them, so the call the token makes still gets every key.
 - An announce that carries no `identity_public_key` is handed on with the
   member's published key (the protocol's verify rule), filled when the
-  signal or resync is built, so a key published after the announce is used
-  by the next resync. A key the announce carries is never replaced.
+  signal or resync is built. When a member's published key changes
+  (`member_join`, `user_update`, `ready`), core signals that member's
+  stored keyless announce again with the new key. A key the announce
+  carries is never replaced.
 - The orchestrator hands announces and offers to the engine only for the
   call held by that session; with no call held they are counted and
   dropped. A resync becomes `VoiceInboundEvent::Resync` with the announces
@@ -95,10 +97,17 @@ the engine's, as it needs state.
   orchestrator asks the owner's session for a resync
   (`SessionCommand::VoiceResync`, never lossy on core's side), and the next
   resync for that call settles it, lossy towards the engine when an offer or
-  a lossy resync was refused (the engine announces again). A refused resync
-  asks again only on a later event (another core signal, an engine output,
-  or a directive the engine took), so the two never trade resyncs while the
-  engine stays full (G-205). An owed resync is dropped when the call ends.
+  a lossy resync was refused (the engine announces again); a `ready` or
+  roster update in between leaves it owed. A refused resync asks again only
+  on a later core signal, a directive the engine took, or the client's
+  retry task (50 ms, doubling to 1 s while anything is owed), so the two
+  never trade resyncs while the engine stays full (G-205, G-207). Engine
+  outputs ask nothing. An owed resync is dropped when the call ends.
+- Any other directive the engine refuses (`Connect`, `Disconnect`,
+  `Resumed`) is kept in order and handed over before anything else, on the
+  next directive, core signal or retry; while one is kept, call signals are
+  owed to the resync instead. A `Disconnect` replaces a kept `Connect` or
+  `Resumed` of the same call.
 - Outbound: an engine `Frame` is sent only when its owner holds the call
   now (else counted as stale), checked against the server's limits, and
   queued as `SessionCommand::VoiceFrame` under the orchestrator's lock, so

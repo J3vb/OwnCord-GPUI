@@ -1501,10 +1501,30 @@ fn speak(owner: VoiceOwner) -> VoiceOutput {
     }
 }
 
+fn peer_state(user: i64) -> String {
+    json!({"type": "voice_state", "payload": {
+        "channel_id": 10, "user_id": user, "username": "b", "muted": false,
+        "deafened": false, "camera": false, "screenshare": false,
+        "server_muted": false, "server_deafened": false,
+    }})
+    .to_string()
+}
+
+fn lossy_resync_with_key(engine: &FakeVoiceEngine, owner: VoiceOwner) -> bool {
+    engine.directives().iter().any(|d| {
+        matches!(d, VoiceDirective::Signal {
+            owner: o,
+            event: VoiceInboundEvent::Resync { announces, lost: true, .. },
+        } if *o == owner
+            && announces.iter().any(|a| a.user == uid(2) && &*a.public_key == "a2V5"))
+    })
+}
+
 /// The engine refuses a peer's announce and offer as busy, and again the
-/// resync asked for at once. Once it has room, its next output asks again:
-/// a lossy resync with the peer's latest announce reaches the engine for
-/// the held call.
+/// resync asked for at once. Engine outputs while it stays full ask for no
+/// resync; the retry timer asks at a falling rate. Once the engine has
+/// room, a lossy resync with the peer's latest announce reaches it for the
+/// held call.
 #[tokio::test(start_paused = true)]
 async fn call_signals_the_engine_refused_come_back_in_a_resync() {
     let server = server();
@@ -1519,15 +1539,7 @@ async fn call_signals_the_engine_refused_come_back_in_a_resync() {
     let asked = || voice.counters().resyncs_asked.load(Ordering::SeqCst);
     let _ = engine.take_directives();
     engine.set_busy(true);
-    server.inject_to(
-        A,
-        &json!({"type": "voice_state", "payload": {
-            "channel_id": 10, "user_id": 2, "username": "b", "muted": false,
-            "deafened": false, "camera": false, "screenshare": false,
-            "server_muted": false, "server_deafened": false,
-        }})
-        .to_string(),
-    );
+    server.inject_to(A, &peer_state(2));
     server.inject_to(
         A,
         &json!({"type": "voice_e2ee_announce", "payload": {
@@ -1546,27 +1558,133 @@ async fn call_signals_the_engine_refused_come_back_in_a_resync() {
         busy() >= 4 && asked() >= 1
     })
     .await;
-    // Refused resyncs are not asked for again on their own.
-    tokio::time::sleep(Duration::from_secs(1)).await;
-    let (busy_then, asked_then) = (busy(), asked());
-    tokio::time::sleep(Duration::from_secs(1)).await;
-    assert_eq!((busy(), asked()), (busy_then, asked_then), "no resync loop");
+    // The retry timer has backed off to its longest wait.
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    let before = asked();
+    for _ in 0..20 {
+        engine.emit(speak(owner)).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(
+        asked() <= before + 1,
+        "engine outputs ask for no resync: {} -> {}",
+        before,
+        asked()
+    );
+    let before = asked();
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert!(
+        asked() <= before + 6,
+        "at most one ask per second while full: {} -> {}",
+        before,
+        asked()
+    );
     engine.set_busy(false);
     assert!(
-        engine.directives().is_empty(),
+        !lossy_resync_with_key(&engine, owner),
         "the busy engine took nothing"
     );
-    engine.emit(speak(owner)).await.unwrap();
     until("a resync with the peer's key", || {
+        lossy_resync_with_key(&engine, owner)
+    })
+    .await;
+    h.shutdown().await;
+}
+
+/// The engine refuses an offer, then a `ready` for the held call comes
+/// before the resync asked for: the resync still tells the engine signals
+/// were lost.
+#[tokio::test(start_paused = true)]
+async fn a_ready_before_the_asked_resync_keeps_it_lossy() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = held(&server, &h).await;
+    let CallOwnership::HeldHere(owner) = h.ownership(sid) else {
+        panic!("held")
+    };
+    server.inject_to(A, &peer_state(2));
+    server.inject_to(
+        A,
+        &json!({"type": "voice_e2ee_announce", "payload": {
+            "user_id": 2, "public_key": "a2V5", "signature": "c2ln",
+        }})
+        .to_string(),
+    );
+    until("the announce reached the engine", || {
         engine.directives().iter().any(|d| {
-            matches!(d, VoiceDirective::Signal {
-                owner: o,
-                event: VoiceInboundEvent::Resync { announces, lost: true, .. },
-            } if *o == owner
-                && announces.iter().any(|a| a.user == uid(2) && &*a.public_key == "a2V5"))
+            matches!(
+                d,
+                VoiceDirective::Signal {
+                    event: VoiceInboundEvent::Announce(_),
+                    ..
+                }
+            )
         })
     })
     .await;
+    let voice = h.voice();
+    engine.set_busy(true);
+    voice.on_signal(
+        sid,
+        VoiceSignal::Offer(
+            serde_json::from_value(json!({
+                "from_user_id": 2, "encrypted_key": "ZW5j", "iv": "aXY=",
+            }))
+            .unwrap(),
+        ),
+    );
+    engine.set_busy(false);
+    let roster: Vec<VoiceStateRow> = serde_json::from_value(json!([
+        {"channel_id": 10, "user_id": 7, "username": "me"},
+        {"channel_id": 10, "user_id": 2, "username": "b"},
+    ]))
+    .unwrap();
+    voice.on_signal(
+        sid,
+        VoiceSignal::Ready {
+            me: uid(7),
+            roster,
+            after_restart: false,
+        },
+    );
+    until("the asked resync is lossy", || {
+        lossy_resync_with_key(&engine, owner)
+    })
+    .await;
+    h.shutdown().await;
+}
+
+/// The user leaves while the engine is full: the `Disconnect` it refused
+/// reaches it once it has room, with nothing handed over before it.
+#[tokio::test(start_paused = true)]
+async fn a_refused_disconnect_reaches_the_engine_later() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = held(&server, &h).await;
+    let CallOwnership::HeldHere(owner) = h.ownership(sid) else {
+        panic!("held")
+    };
+    let _ = engine.take_directives();
+    engine.set_busy(true);
+    h.leave_voice(sid);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    engine.set_busy(false);
+    until("the disconnect", || {
+        engine.directives().iter().any(|d| {
+            matches!(d, VoiceDirective::Disconnect { owner: o, reason: DisconnectReason::UserLeft }
+                if *o == owner)
+        })
+    })
+    .await;
+    assert!(
+        matches!(
+            engine.directives().first(),
+            Some(VoiceDirective::Disconnect { .. })
+        ),
+        "the kept directive goes first"
+    );
     h.shutdown().await;
 }
 

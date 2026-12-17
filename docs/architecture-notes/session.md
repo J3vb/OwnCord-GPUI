@@ -17,6 +17,7 @@ changes any of them.
 | History pages (at most one per window) | session task (`LoadOlder`, `LoadNewer`) | `aux` `JoinSet`; the session keeps each window's `AbortHandle` and page generation | page delivered or failed (one request, no retry); aborted when a revalidation of the window starts; aborted and joined in `drain` |
 | Voice router (one per session) | `ClientHandle::connect`, inside the registry critical section after `VoiceOrchestrator::register` | the registry entry (`JoinHandle`) | the session task drops its voice sender; joined in teardown step 3 (aborted after 2 s) |
 | Engine-output router | `Client::start` | `Client` (`JoinHandle`, aborted on drop) | root token cancelled or the engine drops its sender |
+| Engine retry | `Client::start` | `Client` (`JoinHandle`, aborted on drop) | root token cancelled; idle on a `Notify` until the orchestrator owes the engine something, then calls `VoiceOrchestrator::retry_owed` after 50 ms, doubling to 1 s, until nothing is owed |
 | Teardown steps 2-5 (one per teardown) | `ClientHandle::teardown_by`, after step 1 ran synchronously | the runtime; the caller awaits its `JoinHandle`, and dropping the caller detaches it. A `Running` guard, created in the registry section that removes the session, counts it in `Inner::teardowns` | step 5 pushed `SessionEnded` (every step is bounded) |
 | Teardown per session (shutdown only) | `ClientHandle::shutdown_within` | a local `JoinSet` | joined before the engine is closed; every bounded step is cut at the shared deadline minus the engine's share; teardowns already running are waited for (`Inner::teardowns` reaching 0, woken by `teardown_done`) until the same deadline |
 | Quit sequence (steps 2-3, one per process) | `Quit::request`, or the `on_app_quit` fallback | the runtime (a plain `JoinHandle`: dropping the waiter does not abort it); the request's UI task waits for it through the background executor, the fallback through a `sync_channel(1)` | steps 2-3 returned their report (each bounded); then step 5 runs on the UI thread |
@@ -58,7 +59,7 @@ the root fires even if the shutdown future is dropped.
 | Lock | Kind | Guards | Held for |
 | --- | --- | --- | --- |
 | `SharedAccumulator::inner` | `std::sync::Mutex` | pending groups, merge bookkeeping, ended and gated sessions | one push or one swap; `wake` runs after release |
-| `VoiceOrchestrator::state` | `std::sync::Mutex` | sessions' call ownership, outstanding joins, pending leaves (`leave_unsent`), expected move rejoins (`server_left`), the held call, `JoinAttempt`, the resync owed for refused call signals (`resync`), the ownership generation | one decision, including the non-blocking `engine.submit` and command `try_send`s it makes, so directives keep decision order. The device selection is read before it is taken; the ownership `watch` is written after it is released |
+| `VoiceOrchestrator::state` | `std::sync::Mutex` | sessions' call ownership, outstanding joins, pending leaves (`leave_unsent`), expected move rejoins (`server_left`), the held call, `JoinAttempt`, the resync owed for refused call signals (`resync`), directives the engine refused (`pending`), the ownership generation | one decision, including the non-blocking `engine.submit` and command `try_send`s it makes, so directives keep decision order. The device selection is read before it is taken; the ownership `watch` is written after it is released |
 | `Inner::registry` | `std::sync::Mutex` | live sessions and unacknowledged `SessionEnded` barriers, one map each | check, insert, remove or look up; `connect` checks the profile and inserts in one section, teardown removes the session, sets the barrier and counts itself in `Inner::teardowns` in one section |
 | `Mailbox::slots` | `std::sync::Mutex` | key -> slot map | create, remove or snapshot the map |
 | Mailbox slot value | `std::sync::Mutex<Option<V>>` + `AtomicBool` dirty | one latest value | one store or one take |
@@ -127,7 +128,9 @@ lock.
   queue leaves it to the next core signal, engine output or accepted
   directive). Core owes the resync after any parked signals; the next
   `Resync` for the call settles it. A refused resync never asks again by
-  itself (G-205).
+  itself (G-205); the engine retry task asks at a falling rate (G-207).
+  Other directives the engine refuses are kept in `pending`, in order, and
+  handed over first.
 - **Teardown.** Step 1 sets the profile's barrier and counts the teardown
   in `Inner::teardowns` as the session leaves the registry (one critical
   section, so shutdown always sees the session or its teardown), then

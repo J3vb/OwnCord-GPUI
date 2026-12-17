@@ -1011,6 +1011,18 @@ impl Task {
         }
     }
 
+    /// Signals again each stored announce whose identity key, filled from
+    /// its member, differs from `before` (the member's published key
+    /// changed), so the engine verifies it with the key published now.
+    fn resignal_refilled(&mut self, before: &[(UserId, Option<String>)]) {
+        for (user, fill) in self.domain.voice_identity_fills() {
+            let changed = before.iter().any(|(u, old)| *u == user && *old != fill);
+            if changed && let Some(a) = self.domain.voice_key_of(user) {
+                self.voice(VoiceSignal::Announce(a));
+            }
+        }
+    }
+
     /// Never waits. When the queue is full, a signal a roster can rebuild
     /// is dropped and a resync is owed; any other signal is parked and sent,
     /// in order, once there is room. Nothing overtakes a waiting signal.
@@ -1266,6 +1278,12 @@ impl Task {
 
     async fn wait_for_cert(&mut self) -> bool {
         loop {
+            // A clone, so the `reserve` arm does not borrow `self`.
+            let voice_room = self.voice_tx.clone();
+            let backlog = self.voice_backlog();
+            // Cancel safety: every arm is cancel-safe (token, mpsc/watch
+            // receive, `Sender::reserve`, which only loses its place in the
+            // queue); sends happen in the arm bodies only.
             tokio::select! {
                 biased;
                 () = self.stop.cancelled() => return false,
@@ -1275,6 +1293,7 @@ impl Task {
                     None => return false,
                 },
                 changed = self.panes.changed(), if self.panes_open => self.on_panes(changed, None),
+                permit = voice_room.reserve(), if backlog => self.on_voice_room(permit),
             }
         }
     }
@@ -1812,6 +1831,7 @@ impl Task {
                         .ok()
                         .map(|now| t.saturating_sub(now))
                 });
+                let fills = self.domain.voice_identity_fills();
                 let d = self.domain.apply_ready_with_members(
                     &r.channels,
                     r.capabilities,
@@ -1835,6 +1855,7 @@ impl Task {
                         after_restart: self.restart_recovery,
                     });
                 }
+                self.resignal_refilled(&fills);
                 if ctx.expect_ready {
                     ctx.expect_ready = false;
                     self.signal_resumed();
@@ -1942,8 +1963,10 @@ impl Task {
                 });
             }),
             ServerMsgType::MemberJoin => decode(env).map(|j: MemberJoin| {
+                let fills = self.domain.voice_identity_fills();
                 let d = self.domain.members_mut().apply_join(&j);
                 self.emit(d);
+                self.resignal_refilled(&fills);
             }),
             ServerMsgType::MemberUpdate => decode(env).map(|u: MemberUpdate| {
                 let d = self
@@ -1957,8 +1980,10 @@ impl Task {
                 self.emit(d);
             }),
             ServerMsgType::UserUpdate => decode(env).map(|u: UserUpdate| {
+                let fills = self.domain.voice_identity_fills();
                 let d = self.domain.apply_user_update(&u);
                 self.emit(d);
+                self.resignal_refilled(&fills);
             }),
             ServerMsgType::MemberBan => decode(env).map(|b: MemberBan| {
                 let d = self.domain.apply_ban(b.user_id);
