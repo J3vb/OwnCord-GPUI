@@ -802,6 +802,13 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-17; Status: workaround.
 - Refs: aws-lc-sys build script; `.github/workflows/ci.yml` Windows job.
 
+### G-267 An unpackaged app's toasts vanish without its AppUserModelId key
+- Symptom: `ToastNotifier::Show` returns success but no toast appears and nothing is logged.
+- Cause: an app without a package identity needs `HKCU\Software\Classes\AppUserModelId\<id>` (with `DisplayName`) before its first toast; Windows drops toasts for an unknown id silently. Writing the key only with the release-only, background link registration left debug builds and the first run's early toasts without it.
+- Fix: `notify::set_process_app_id(app_id, display_name)` writes the key and sets the process id synchronously in `main`, in every build, before any window or notifier.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `crates/owncord-platform/src/notify/windows.rs` (`set_process_app_id`), `app/owncord-app/src/main.rs`.
+
 ## Markup and content
 
 ### G-280 A JavaScript `.` stops at `\r`, so a line ending in CR is not a block marker
