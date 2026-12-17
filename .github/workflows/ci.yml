@@ -148,8 +148,11 @@ jobs:
           cache: false
       - name: Install gitleaks
         run: go install github.com/zricethezav/gitleaks/v8@v8.30.1
-      - name: Scan the full history
-        run: '"$(go env GOPATH)/bin/gitleaks" git --no-banner --redact --verbose .'
+      # Only the history of the commit under test: without --log-opts
+      # gitleaks runs `git log --all`, which also scans every other fetched
+      # branch, whose allowlist entries are not on this one (G-321).
+      - name: Scan the history of this commit
+        run: '"$(go env GOPATH)/bin/gitleaks" git --no-banner --redact --verbose --log-opts="--full-history HEAD" .'
 
   realserver:
     name: Real-server scenarios (Linux)

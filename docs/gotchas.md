@@ -736,3 +736,12 @@ Neutral, factual wording only: this repository is public.
 - Fix: the harness reads both from the server's output, sends the token to `/admin/api/setup`, and confirms the pending certificate only when its fingerprint equals the printed one (the TLS pin flow under test).
 - Date: 2026-12-16; Status: resolved (2026-12-16).
 - Refs: OwnCord `docs/server-configuration.md` (first-run setup wizard), `docs/api.md` (`POST /admin/api/setup`).
+
+## Test infrastructure (lane G)
+
+### G-321 The secret scan reads every fetched branch, not only the PR
+- Symptom: "Secret scan (gitleaks)" fails on a PR for a file that only another open PR's branch adds; that branch carries its own allowlist entry for it.
+- Cause: the job checks out with `fetch-depth: 0`, which fetches all branches, and `gitleaks git` without `--log-opts` runs `git log --all`. Allowlists in `.gitleaks.toml` are read from the checked-out commit, so another branch's findings are judged by this branch's config.
+- Fix: `--log-opts="--full-history HEAD"`, so the scan covers the history of the commit under test (on a PR, the merge commit: main plus the PR). A finding on another branch fails that branch's own PR.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: gitleaks 8.30.1 `sources/git.go`, `.github/workflows/ci.yml` (`secret-scan`).
