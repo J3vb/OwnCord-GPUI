@@ -1836,7 +1836,9 @@ impl VoiceOrchestrator {
                 .iter()
                 .find(|r| r.user_id == me && r.channel_id == owner.channel)
             {
-                st.own_row = Some(OwnRow::of(row));
+                // As a `voice_state`: a moderator's lift seen here also
+                // restates the user's own state.
+                self.note_own_row(st, session, owner, row);
                 // The row as the server has it now: anything the user
                 // changed while it could not be told is restated. A
                 // `ready` follows a new socket, which may have lost frames
@@ -1846,7 +1848,6 @@ impl VoiceOrchestrator {
                 if resync.is_none() {
                     st.told = Told::default();
                 }
-                self.push_audio(st, owner);
                 self.sync_self(st, owner);
             }
             let participants: Vec<VoiceParticipant> = roster

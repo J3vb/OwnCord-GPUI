@@ -2957,3 +2957,34 @@ async fn held_back_frames_follow_the_current_call_only() {
     );
     h.shutdown().await;
 }
+
+/// A moderator's lift that reaches the orchestrator only in a resync
+/// roster restates the user's own state, as one in a `voice_state` does.
+#[tokio::test(start_paused = true)]
+async fn a_moderator_lift_in_a_resync_restates_the_users_own_state() {
+    let server = server();
+    let (client, _engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = held(&server, &h).await;
+    let voice = h.voice();
+    let resync = |row: VoiceStateRow| VoiceSignal::Resync {
+        roster: vec![row],
+        announces: Vec::new(),
+        lost: false,
+    };
+    let count = |f: &str| self_frames(&server).iter().filter(|x| *x == f).count();
+    h.set_voice_muted(true);
+    h.set_voice_muted(false);
+    until("told unmuted", || count("muted=false") == 1).await;
+    voice.on_signal(sid, VoiceSignal::State(moderated(true, false, true, false)));
+    voice.on_signal(sid, resync(moderated(true, false, false, false)));
+    until("mute restated", || count("muted=false") == 2).await;
+
+    h.set_voice_deafened(true);
+    h.set_voice_deafened(false);
+    until("told undeafened", || count("deafened=false") == 1).await;
+    voice.on_signal(sid, VoiceSignal::State(moderated(true, true, true, true)));
+    voice.on_signal(sid, resync(moderated(true, true, false, false)));
+    until("deafen restated", || count("deafened=false") == 2).await;
+    h.shutdown().await;
+}
