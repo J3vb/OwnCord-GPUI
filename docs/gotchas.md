@@ -872,6 +872,20 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-17; Status: resolved (2026-12-17).
 - Refs: gpui 0.3.0 `src/elements/list.rs` (`remeasure`, `remeasure_items`).
 
+### G-227 CI clippy skips an example behind `required-features`
+- Symptom: the B5 `scroll` example could break without the PR gate noticing.
+- Cause: `cargo clippy --workspace --all-targets` builds an example only when its `required-features` are on, and the gate turns on no features; `--all-features` is not an option there, because it would also turn on GPUI's profiler and other test-only features for every crate.
+- Fix: the `Perf` workflow runs `cargo clippy -p owncord-app --features bench --examples` before it builds and runs the example.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `.github/workflows/perf.yml`; `app/owncord-app/Cargo.toml` (`[[example]] scroll`).
+
+### G-228 A revalidation snapshot can stand in for `EchoReconciled`
+- Symptom: the real-server `fan_out_between_two_clients` failed now and then with "fan-out 1 from bob: echo reconciled", although the row was shown once with its `client_message_id`.
+- Cause: a window's first revalidation can land just after the user's first send. The accumulator folds a window's pending message deltas into a later `WindowSnapshot` of that window (by design, `accumulator.rs`), so the view gets the reconciled row inside the snapshot and never sees `EchoReconciled`.
+- Fix: the test accepts the swap either as `EchoReconciled` or as a `WindowSnapshot` after the send that holds the server row; it still requires one row with the echo's `client_message_id`.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `crates/owncord-realserver-tests/tests/realserver.rs`; `crates/owncord-core/src/accumulator.rs`.
+
 ## Platform integration (lane D)
 
 ### G-260 GPUI 0.3 cannot hide a window on Linux or Windows
