@@ -10,6 +10,7 @@
 mod channels;
 mod chat;
 mod connection;
+mod presence;
 mod ready;
 mod rest;
 mod voice;
@@ -24,6 +25,7 @@ pub use connection::{
     NotificationDefault, NotificationLevel, Ping, Pong, ReplaySource, SelfUser, ServerRestart,
     ServerSettings, UploadPolicy, VideoBitrateCap, VoiceTextChat,
 };
+pub use presence::UserStatus;
 pub use ready::{Capabilities, ChannelKind, Ready, ReadyCategory, ReadyChannel, VoiceStateRow};
 pub use rest::{
     LoginOutcome, LoginReply, LoginRequest, MessagePage, RestError, RestUser, VerifyTotpRequest,

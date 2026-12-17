@@ -17,13 +17,16 @@
 //! | Replaced | Removed | Removed |
 //! | any message delta for a window | WindowSnapshot (rev >= its rev) | snapshot only |
 //! | HistoryChanged | HistoryChanged (same window) | last write wins |
+//! | any delta for a channel | ChannelRemoved | ChannelRemoved only |
+//! | Member/Presence change for a user | MemberRemoved | MemberRemoved only |
+//! | any member, presence or member snapshot delta | MembersSnapshot | MembersSnapshot only |
+//! | Presence/Typing | Presence/Typing | last write wins |
+//! | UnreadChanged | UnreadChanged (same channel) | last write wins |
+//! | RolesChanged / TimeoutsChanged | the same kind | last write wins |
+//! | anything for a session | SessionEnded | SessionEnded only |
 //!
 //! `MessagesUnloaded` never merges; it is a barrier for later replaces and
 //! removes of its keys.
-//! | any delta for a channel | ChannelRemoved | ChannelRemoved only |
-//! | Member/Presence change for a user | MemberRemoved | MemberRemoved only |
-//! | Presence/Typing | Presence/Typing | last write wins |
-//! | anything for a session | SessionEnded | SessionEnded only |
 //!
 //! A `WindowSnapshot` does not drop a pending `HistoryChanged`: it carries
 //! no edges of its own. That includes the overflow snapshot the session
@@ -39,7 +42,9 @@ use std::sync::Arc;
 use owncord_proto::{ChannelId, SessionId};
 
 use crate::delta::{Delta, DeltaGroup, DeltaKind, HistoryEdge, WindowKey};
-use crate::rows::{ChannelRow, MessageKey, MessageRow};
+use crate::rows::{
+    ChannelRow, MemberRow, MemberTimeout, MessageKey, MessageRow, PresenceRow, RoleRow, UnreadRow,
+};
 
 /// Pending rows for one window above which the reducer replaces them with
 /// a snapshot (section 4.4).
@@ -239,6 +244,26 @@ impl DeltaAccumulator {
                 let u = *user;
                 self.remove_where(|d| d.session_id == s && d.kind.user() == Some(u));
             }
+            DeltaKind::MembersSnapshot { .. } => {
+                self.remove_where(|d| d.session_id == s && d.kind.is_member_list());
+            }
+            DeltaKind::RolesChanged { .. } => {
+                self.remove_where(|d| {
+                    d.session_id == s && matches!(d.kind, DeltaKind::RolesChanged { .. })
+                });
+            }
+            DeltaKind::TimeoutsChanged { .. } => {
+                self.remove_where(|d| {
+                    d.session_id == s && matches!(d.kind, DeltaKind::TimeoutsChanged { .. })
+                });
+            }
+            DeltaKind::UnreadChanged { channel, .. } => {
+                let c = *channel;
+                self.remove_where(|d| {
+                    d.session_id == s
+                        && matches!(&d.kind, DeltaKind::UnreadChanged { channel, .. } if *channel == c)
+                });
+            }
             DeltaKind::PresenceChanged { user, .. } => {
                 let u = *user;
                 self.remove_where(|d| {
@@ -422,10 +447,16 @@ pub struct DeltaView {
     pub history: BTreeMap<WindowKey, (HistoryEdge, HistoryEdge)>,
     /// The channel tree.
     pub channels: Vec<Arc<ChannelRow>>,
-    /// Member names.
-    pub members: BTreeMap<owncord_proto::UserId, Arc<str>>,
+    /// Members.
+    pub members: BTreeMap<owncord_proto::UserId, Arc<MemberRow>>,
     /// Presence per user.
-    pub presence: BTreeMap<owncord_proto::UserId, Arc<str>>,
+    pub presence: BTreeMap<owncord_proto::UserId, Arc<PresenceRow>>,
+    /// The role list.
+    pub roles: Vec<Arc<RoleRow>>,
+    /// The timeout list.
+    pub timeouts: Vec<MemberTimeout>,
+    /// Unread counters per channel.
+    pub unread: BTreeMap<ChannelId, UnreadRow>,
     /// Typing per channel.
     pub typing: BTreeMap<ChannelId, Arc<[owncord_proto::UserId]>>,
     /// Ended sessions.
@@ -524,16 +555,30 @@ impl DeltaView {
                 self.stale.retain(|w, _| w.0 != *channel);
                 self.history.retain(|w, _| w.0 != *channel);
                 self.typing.remove(channel);
+                self.unread.remove(channel);
+            }
+            DeltaKind::MembersSnapshot { members } => {
+                self.members = members.iter().map(|(m, _)| (m.id, Arc::clone(m))).collect();
+                self.presence = members.iter().map(|(m, p)| (m.id, Arc::clone(p))).collect();
             }
             DeltaKind::MemberChanged { row } => {
-                self.members.insert(row.id, Arc::clone(&row.name));
+                self.members.insert(row.id, Arc::clone(row));
             }
             DeltaKind::MemberRemoved { user } => {
                 self.members.remove(user);
                 self.presence.remove(user);
             }
-            DeltaKind::PresenceChanged { user, status } => {
-                self.presence.insert(*user, Arc::clone(status));
+            DeltaKind::PresenceChanged { user, presence } => {
+                self.presence.insert(*user, Arc::clone(presence));
+            }
+            DeltaKind::RolesChanged { roles } => {
+                self.roles = roles.to_vec();
+            }
+            DeltaKind::TimeoutsChanged { timeouts } => {
+                self.timeouts = timeouts.to_vec();
+            }
+            DeltaKind::UnreadChanged { channel, unread } => {
+                self.unread.insert(*channel, *unread);
             }
             DeltaKind::TypingChanged { channel, users } => {
                 self.typing.insert(*channel, Arc::clone(users));

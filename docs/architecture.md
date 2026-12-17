@@ -507,8 +507,11 @@ touch the UI thread. Rows are immutable `Arc<...>` values shared by both sides.
   `MessageReplaced { row }`,
   `MessageRemoved { id }`, `EchoReconciled { local, row }`,
   `WindowSnapshot { window, rev, rows, stale }`, `ChannelTreeChanged`,
-  `ChannelRemoved`, `UnreadChanged`, `MemberChanged`, `MemberRemoved`,
-  `PresenceChanged`, `TypingChanged`, `VoiceRosterChanged`, `SessionEnded`.
+  `ChannelRemoved`, `UnreadChanged`, `MembersSnapshot`, `MemberChanged`,
+  `MemberRemoved`, `PresenceChanged`, `RolesChanged`, `TimeoutsChanged`,
+  `TypingChanged`, `VoiceRosterChanged`, `SessionEnded`. Member profile and
+  presence are separate rows (`MemberRow`, `PresenceRow`), so a status flip
+  never touches the profile; an unknown status text reads as offline.
 - Deltas from one source event form a group; groups are applied in source
   order and never split.
 - Merge table for the accumulator (per key; everything else keeps order):
@@ -524,7 +527,10 @@ touch the UI thread. Rows are immutable `Arc<...>` values shared by both sides.
 | `MessagesUnloaded` | Replaced/Removed of its keys | no merge: the unload is a barrier |
 | any delta for a channel | `ChannelRemoved` | ChannelRemoved only |
 | Member/Presence change for a user | `MemberRemoved` | MemberRemoved only |
+| any member, presence or member snapshot delta | `MembersSnapshot` | MembersSnapshot only |
 | Presence/Typing | Presence/Typing | last write wins |
+| `UnreadChanged` for a channel | `UnreadChanged` (same channel) | last write wins |
+| `RolesChanged` / `TimeoutsChanged` | the same kind | last write wins |
 | anything for a session | `SessionEnded` | SessionEnded only |
 
 - A property test applies random event sequences merged and unmerged and

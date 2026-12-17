@@ -4,7 +4,9 @@
 
 use std::sync::Arc;
 
-use owncord_client::types::{Delta, DeltaKind, SessionId, UserId};
+use owncord_client::types::{
+    Delta, DeltaKind, MemberRow, PresenceRow, SessionId, UserId, UserStatus,
+};
 
 /// One member as the list shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,8 +15,19 @@ pub struct Member {
     pub user: UserId,
     /// Display name.
     pub name: Arc<str>,
-    /// Presence status (`online`, `idle`, ...), when known.
-    pub status: Option<Arc<str>>,
+    /// Lower-case name, the sort key.
+    sort_key: Arc<str>,
+    /// The whole profile row.
+    pub row: Arc<MemberRow>,
+    /// Presence; offline until a presence arrives.
+    pub presence: Arc<PresenceRow>,
+}
+
+impl Member {
+    /// The presence status.
+    pub fn status(&self) -> UserStatus {
+        self.presence.status
+    }
 }
 
 /// The members of one session.
@@ -25,10 +38,30 @@ pub struct MemberList {
 }
 
 fn order(a: &Member, b: &Member) -> std::cmp::Ordering {
-    a.name
-        .to_lowercase()
-        .cmp(&b.name.to_lowercase())
+    a.sort_key
+        .cmp(&b.sort_key)
         .then(a.user.get().cmp(&b.user.get()))
+}
+
+fn same(a: &Member, b: &Member) -> bool {
+    Arc::ptr_eq(&a.row, &b.row) && Arc::ptr_eq(&a.presence, &b.presence)
+        || (a.row == b.row && a.presence == b.presence)
+}
+
+impl Member {
+    fn new(row: &Arc<MemberRow>, presence: Arc<PresenceRow>) -> Self {
+        Self {
+            user: row.id,
+            name: Arc::clone(&row.name),
+            sort_key: Arc::from(row.name.to_lowercase()),
+            row: Arc::clone(row),
+            presence,
+        }
+    }
+}
+
+fn offline() -> Arc<PresenceRow> {
+    Arc::new(PresenceRow::new(UserStatus::Offline))
 }
 
 impl MemberList {
@@ -53,22 +86,36 @@ impl MemberList {
     pub fn apply(&mut self, delta: &Delta) -> bool {
         let session = delta.session_id;
         match &delta.kind {
+            DeltaKind::MembersSnapshot { members } => {
+                self.adopt(session);
+                // Ids first (the last entry wins), then name order.
+                let by_id: std::collections::HashMap<UserId, &(Arc<MemberRow>, Arc<PresenceRow>)> =
+                    members.iter().map(|e| (e.0.id, e)).collect();
+                let mut next: Vec<Member> = by_id
+                    .into_values()
+                    .map(|(row, presence)| Member::new(row, Arc::clone(presence)))
+                    .collect();
+                next.sort_by(order);
+                if next.len() == self.members.len()
+                    && next.iter().zip(&self.members).all(|(a, b)| same(a, b))
+                {
+                    return false;
+                }
+                self.members = next;
+                true
+            }
             DeltaKind::MemberChanged { row } => {
                 self.adopt(session);
-                let status = match self.members.iter().position(|m| m.user == row.id) {
+                let presence = match self.members.iter().position(|m| m.user == row.id) {
                     Some(i) => {
-                        if self.members.get(i).is_some_and(|m| m.name == row.name) {
+                        if self.members.get(i).is_some_and(|m| *m.row == **row) {
                             return false;
                         }
-                        self.members.remove(i).status
+                        self.members.remove(i).presence
                     }
-                    None => None,
+                    None => offline(),
                 };
-                let m = Member {
-                    user: row.id,
-                    name: Arc::clone(&row.name),
-                    status,
-                };
+                let m = Member::new(row, presence);
                 let at = self
                     .members
                     .binary_search_by(|x| order(x, &m))
@@ -81,10 +128,10 @@ impl MemberList {
                 self.members.retain(|m| m.user != *user);
                 before != self.members.len()
             }
-            DeltaKind::PresenceChanged { user, status } if self.session == Some(session) => {
+            DeltaKind::PresenceChanged { user, presence } if self.session == Some(session) => {
                 match self.members.iter_mut().find(|m| m.user == *user) {
-                    Some(m) if m.status.as_ref() != Some(status) => {
-                        m.status = Some(Arc::clone(status));
+                    Some(m) if *m.presence != **presence => {
+                        m.presence = Arc::clone(presence);
                         true
                     }
                     _ => false,
@@ -102,7 +149,7 @@ impl MemberList {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use owncord_client::types::{MemberRow, Rev};
+    use owncord_client::types::Rev;
 
     fn d(session: u64, kind: DeltaKind) -> Delta {
         Delta {
@@ -113,10 +160,7 @@ mod tests {
     }
     fn member(id: i64, name: &str) -> DeltaKind {
         DeltaKind::MemberChanged {
-            row: Arc::new(MemberRow {
-                id: UserId::new(id).unwrap(),
-                name: Arc::from(name),
-            }),
+            row: Arc::new(MemberRow::new(UserId::new(id).unwrap(), name)),
         }
     }
 
@@ -131,19 +175,48 @@ mod tests {
             1,
             DeltaKind::PresenceChanged {
                 user: u1,
-                status: Arc::from("online"),
+                presence: Arc::new(PresenceRow::new(UserStatus::Online)),
             }
         )));
         // A rename moves the row and keeps its presence.
         assert!(l.apply(&d(1, member(1, "zed"))));
         let names: Vec<_> = l.members().iter().map(|m| &*m.name).collect();
         assert_eq!(names, ["bob", "zed"]);
-        assert_eq!(l.members()[1].status.as_deref(), Some("online"));
+        assert_eq!(l.members()[1].status(), UserStatus::Online);
         assert!(l.apply(&d(1, DeltaKind::MemberRemoved { user: u1 })));
         // Another session's member list replaces this one.
         assert!(l.apply(&d(2, member(9, "carol"))));
         assert_eq!(l.members().len(), 1);
         assert!(l.apply(&d(2, DeltaKind::SessionEnded)));
         assert!(l.members().is_empty());
+    }
+
+    #[test]
+    fn a_snapshot_replaces_the_list_in_name_order() {
+        let mut l = MemberList::new();
+        assert!(l.apply(&d(1, member(5, "eve"))));
+        let row = |id: i64, name: &str| Arc::new(MemberRow::new(UserId::new(id).unwrap(), name));
+        let snap = DeltaKind::MembersSnapshot {
+            members: Arc::from([
+                (row(2, "bob"), Arc::new(PresenceRow::new(UserStatus::Idle))),
+                (row(1, "Alice"), offline()),
+            ]),
+        };
+        assert!(l.apply(&d(1, snap.clone())));
+        // A duplicate id in a snapshot keeps the last entry.
+        let dup = DeltaKind::MembersSnapshot {
+            members: Arc::from([(row(7, "a"), offline()), (row(7, "zz"), offline())]),
+        };
+        assert!(l.apply(&d(1, dup)));
+        assert_eq!(l.members().len(), 1);
+        assert_eq!(&*l.members()[0].name, "zz");
+        assert!(l.apply(&d(1, snap.clone())));
+        assert!(!l.apply(&d(1, snap)));
+        let names: Vec<_> = l.members().iter().map(|m| &*m.name).collect();
+        assert_eq!(names, ["Alice", "bob"]);
+        assert_eq!(l.members()[1].status(), UserStatus::Idle);
+        // A member that arrives on its own starts offline.
+        assert!(l.apply(&d(1, member(3, "cat"))));
+        assert_eq!(l.members()[2].status(), UserStatus::Offline);
     }
 }

@@ -8,8 +8,8 @@ use gpui::{App, Entity};
 use jiff::Timestamp;
 use owncord_client::types::{
     AttemptId, CategoryId, ChannelId, ChannelKind, ChannelRow, ConnectionState, DeltaGroup,
-    DeltaKind, MemberRow, MessageId, MessageKey, MessageRow, Rev, RowState, SessionId, UserId,
-    WindowKey,
+    DeltaKind, MemberRow, MessageId, MessageKey, MessageRow, PresenceRow, Rev, RowState, SessionId,
+    UserId, UserStatus, WindowKey,
 };
 
 use crate::channel_tree::VoiceParticipant;
@@ -115,14 +115,22 @@ pub fn ready(session: SessionId, count: usize) -> DeltaGroup {
     let mut kinds = vec![DeltaKind::ChannelTreeChanged {
         channels: channels(),
     }];
-    for (i, name) in PEOPLE.iter().enumerate() {
-        kinds.push(DeltaKind::MemberChanged {
-            row: Arc::new(MemberRow {
-                id: user(i64::try_from(i).unwrap_or(0) + 1),
-                name: Arc::from(*name),
-            }),
-        });
-    }
+    kinds.push(DeltaKind::MembersSnapshot {
+        members: PEOPLE
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                (
+                    Arc::new(MemberRow::new(
+                        user(i64::try_from(i).unwrap_or(0) + 1),
+                        name,
+                    )),
+                    Arc::new(PresenceRow::new(UserStatus::Online)),
+                )
+            })
+            .collect::<Vec<_>>()
+            .into(),
+    });
     kinds.push(DeltaKind::WindowSnapshot {
         window: WindowKey(id(GENERAL, ChannelId::new)),
         rev: Rev(1),
