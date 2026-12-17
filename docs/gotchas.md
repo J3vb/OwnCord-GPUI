@@ -487,6 +487,13 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-17; Status: workaround (re-check per LiveKit bump).
 - Refs: livekit 0.13.0 `src/room/mod.rs` (`CloseOnDrop`); `crates/owncord-voice/src/room/livekit.rs`.
 
+### G-215 Every workflow that builds owncord-app needs the libwebrtc toolchain
+- Symptom: the `B5 scroll (lavapipe)` perf job fails with `failed to run custom build command for webrtc-sys` (panic in its `build.rs`) once `owncord-app` depends on `owncord-voice`.
+- Cause: the job installed only GPUI's libraries; webrtc-sys needs clang >= 21, the pinned libwebrtc (G-051, G-059) and the glib headers, which only the main CI job set up.
+- Fix: `perf.yml` installs `libglib2.0-dev pkg-config` and runs `scripts/webrtc-toolchain.sh` before building, like `ci.yml`. A new workflow that builds the app copies both steps.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `.github/workflows/perf.yml`, `.github/workflows/ci.yml` (`rust`).
+
 ## Week-1 voice interop probe
 
 ### G-057 livekit 0.13 has no sender key-index setter
