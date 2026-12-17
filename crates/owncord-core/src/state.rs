@@ -1293,6 +1293,7 @@ impl DomainState {
             edited_at: None,
             attachments: 0,
             client_message_id: Some(local),
+            broadcast: Default::default(),
             state: RowState::Delivered,
         });
         let unloaded = match Self::insert_row(win, w, Arc::clone(&row), ok.message_id) {
