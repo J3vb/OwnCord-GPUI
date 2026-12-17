@@ -2255,3 +2255,109 @@ async fn refused_controls_are_kept_once_each_and_in_order() {
     );
     h.shutdown().await;
 }
+
+/// An engine that takes a `Connect`, then reports busy until `set_busy`
+/// clears it: the controls that follow are kept and handed over later.
+struct BusyAfterConnect(Arc<FakeVoiceEngine>);
+
+impl VoiceEngine for BusyAfterConnect {
+    fn submit(&self, d: VoiceDirective) -> Result<(), EngineBusy> {
+        let connect = matches!(d, VoiceDirective::Connect { .. });
+        let taken = self.0.submit(d);
+        if connect && taken.is_ok() {
+            self.0.set_busy(true);
+        }
+        taken
+    }
+
+    fn devices(&self) -> Vec<DeviceInfo> {
+        self.0.devices()
+    }
+
+    fn close(&self) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
+        self.0.close()
+    }
+}
+
+/// Whether an engine that starts each call muted and deafened (D-59) would
+/// capture for `owner` after the directives it took: only once it was
+/// told both unmuted and undeafened.
+fn would_capture(engine: &FakeVoiceEngine, owner: VoiceOwner) -> bool {
+    let (mut muted, mut deafened) = (true, true);
+    for c in controls_of(engine, owner) {
+        match c.as_str() {
+            "muted=true" => muted = true,
+            "muted=false" => muted = false,
+            "deafened=true" => deafened = true,
+            "deafened=false" => deafened = false,
+            _ => {}
+        }
+    }
+    !muted && !deafened
+}
+
+/// The engine takes a call's `Connect` and then refuses the controls that
+/// follow: an unmuted user's call captures only once the kept unmute is
+/// handed over, and a muted user's call never does.
+#[tokio::test(start_paused = true)]
+async fn controls_refused_after_connect_keep_the_call_muted_until_handed_over() {
+    for user_muted in [false, true] {
+        let server = server();
+        let (tx, rx) = output_channel();
+        let fake = Arc::new(FakeVoiceEngine::new(tx));
+        let engine = Arc::new(BusyAfterConnect(Arc::clone(&fake)));
+        let client = Client::start(engine, rx, ClientTimings::default(), || {}).unwrap();
+        let h = client.handle();
+        h.set_voice_muted(user_muted);
+        let _sid = held(&server, &h).await;
+        let owner = connect_owners(&fake)[0];
+        assert!(controls_of(&fake, owner).is_empty(), "refused as busy");
+        assert!(!would_capture(&fake, owner));
+        fake.set_busy(false);
+        until("controls handed over", || {
+            controls_of(&fake, owner).len() >= 2
+        })
+        .await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert_eq!(would_capture(&fake, owner), !user_muted);
+        controls_follow_their_connect(&fake);
+        h.shutdown().await;
+    }
+}
+
+/// At most `MAX_PEER_VOLUMES` volumes are kept per session, the least
+/// recently set evicted first, so a call's controls stay far below the
+/// engine's queue.
+#[tokio::test(start_paused = true)]
+async fn kept_peer_volumes_are_bounded_and_evict_the_oldest() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = h.connect(params(&server, A)).await.unwrap();
+    connected(&h, sid).await;
+    let max = owncord_client::voice::MAX_PEER_VOLUMES as i64;
+    for user in 100..100 + max + 10 {
+        h.set_peer_volume(sid, uid(user), owncord_voice_api::PeerVolume::new(50))
+            .unwrap();
+    }
+    // Set again: now the most recent, so it is kept.
+    h.set_peer_volume(sid, uid(100), owncord_voice_api::PeerVolume::new(60))
+        .unwrap();
+    h.set_voice_security(sid, test_security(uid(7))).unwrap();
+    h.join_voice(sid, ch(10)).unwrap();
+    until("held", || connects(&engine) == 1).await;
+    let owner = connect_owners(&engine)[0];
+    let controls = controls_of(&engine, owner);
+    assert_eq!(controls.len(), 2 + max as usize);
+    assert!(controls.contains(&"volume 100=60".to_owned()));
+    for evicted in 101..=110 {
+        assert!(
+            !controls.contains(&format!("volume {evicted}=50")),
+            "{evicted}"
+        );
+    }
+    for kept in [111, 100 + max + 9] {
+        assert!(controls.contains(&format!("volume {kept}=50")), "{kept}");
+    }
+    h.shutdown().await;
+}

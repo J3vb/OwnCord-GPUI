@@ -96,13 +96,13 @@ async fn the_identity_key_rides_in_auth() {
     let server = FakeServer::new();
     server.add_account(A, 7, "me");
     let (tx, rx) = output_channel();
-    let client = Client::start(
-        Arc::new(FakeVoiceEngine::new(tx)),
-        rx,
-        ClientTimings::default(),
-        || {},
-    )
-    .unwrap();
+    // Far above any hold of the one-at-a-time identity lock by the other
+    // test of this binary (two 300 ms keychain calls).
+    let timings = ClientTimings {
+        identity: Duration::from_secs(30),
+        ..ClientTimings::default()
+    };
+    let client = Client::start(Arc::new(FakeVoiceEngine::new(tx)), rx, timings, || {}).unwrap();
     let h = client.handle();
     h.set_peer_pins(PeerPinStore::in_memory());
     let keychain = Keychain::new(Arc::new(KeyringBackend::in_memory().unwrap()));

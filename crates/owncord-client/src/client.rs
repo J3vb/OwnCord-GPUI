@@ -481,8 +481,9 @@ enum IdentityKeyState {
 impl IdentityLoad {
     /// Sets the session's call security once the key is there: at once
     /// when it was loaded before the session started, else from a task of
-    /// its own. On failure joins stay refused.
-    fn finish(self, voice: Arc<VoiceOrchestrator>, session: SessionId) {
+    /// its own, which the client's root token ends. On failure joins stay
+    /// refused.
+    fn finish(self, voice: Arc<VoiceOrchestrator>, session: SessionId, stop: CancellationToken) {
         let Self {
             user,
             host,
@@ -493,10 +494,17 @@ impl IdentityLoad {
             IdentityKeyState::Ready(result) => {
                 set_identity(&voice, session, user, &host, &pins, result);
             }
-            IdentityKeyState::Later(load) => {
+            IdentityKeyState::Later(mut load) => {
                 tokio::spawn(async move {
-                    let result = load.await.unwrap_or(Err(IdentityError::Keychain));
-                    set_identity(&voice, session, user, &host, &pins, result);
+                    // Cancel safety: `cancelled` loses nothing, and the load
+                    // is aborted when the client stops first.
+                    tokio::select! {
+                        () = stop.cancelled() => load.abort(),
+                        joined = &mut load => {
+                            let result = joined.unwrap_or(Err(IdentityError::Keychain));
+                            set_identity(&voice, session, user, &host, &pins, result);
+                        }
+                    }
                 });
             }
         }
@@ -678,7 +686,7 @@ impl ClientHandle {
             );
             if let Some(identity) = identity {
                 // Joins answer `VoiceNotReady` until the security is set.
-                identity.finish(Arc::clone(&inner.voice), id);
+                identity.finish(Arc::clone(&inner.voice), id, inner.root.clone());
             }
             id
         };

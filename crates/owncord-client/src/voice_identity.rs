@@ -163,6 +163,12 @@ impl PeerPinStore {
     /// task on the current runtime that ends with the writer. An unreadable
     /// file makes the store fail closed rather than start empty.
     pub fn open(path: PathBuf, writer: WriterHandle) -> Arc<Self> {
+        Self::open_with(path, writer, true)
+    }
+
+    /// As [`Self::open`]; `behind: false` starts no write-behind task, so
+    /// only [`Self::flush`] writes (tests of the quit order).
+    pub(crate) fn open_with(path: PathBuf, writer: WriterHandle, behind: bool) -> Arc<Self> {
         let store = match IdentityPinFile::load(&path) {
             Ok(doc) => {
                 let peers = doc
@@ -185,7 +191,7 @@ impl PeerPinStore {
             }
         };
         let store = Arc::new(store);
-        if store.disk.is_some() {
+        if behind && store.disk.is_some() {
             // Subscribed here, before any write can happen.
             let rx = store.changed.subscribe();
             tokio::spawn(flush_pins(Arc::downgrade(&store), rx));
@@ -230,6 +236,17 @@ impl PeerPinStore {
             disk.queued = changes;
         }
         disk.writer.flush().await
+    }
+
+    /// Whether the file could not be read: every read is `Unavailable` and
+    /// every write refused this run (voice calls fail closed).
+    pub fn unreadable(&self) -> bool {
+        self.lock().unreadable
+    }
+
+    /// Whether the file was written by a newer build: read, never written.
+    pub fn read_only(&self) -> bool {
+        self.lock().read_only
     }
 
     /// The counters.

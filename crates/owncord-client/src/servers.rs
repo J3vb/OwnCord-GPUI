@@ -13,7 +13,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use owncord_proto::SessionId;
 use owncord_transport::{
-    AddrPolicy, LiveKitClients, PinStore, ServerAddr, TransportOptions, register_livekit_clients,
+    AddrPolicy, LiveKitClients, PinStore, ServerAddr, TransportOptions, livekit_clients_ready,
+    register_livekit_clients,
 };
 
 /// Which server each live session is signed in to.
@@ -50,15 +51,16 @@ impl ServerMap {
 
 /// Registers the process-wide LiveKit signalling clients over `pins`, with
 /// the same timeouts and address policy as the sign-in flow's server
-/// connections (D-54). Call once at start, before any join. Returns `false`
-/// when they were not registered (another client was first); every join is
-/// then refused by the engine (`livekit_clients_ready`).
+/// connections (D-54). Call once at start, before any join. Returns whether
+/// our clients serve LiveKit afterwards (`livekit_clients_ready`): `true`
+/// also when an earlier call of ours registered them, `false` when another
+/// client was first, and every join is then refused by the engine.
 ///
 /// Builds two small client objects and sets two process-wide slots; it
 /// starts no runtime, socket or libwebrtc.
 pub fn register_voice_signalling(pins: Arc<PinStore>) -> bool {
     let clients = LiveKitClients::new(pins, TransportOptions::default(), AddrPolicy::default());
-    register_livekit_clients(&clients)
+    register_livekit_clients(&clients) || livekit_clients_ready()
 }
 
 #[cfg(test)]
@@ -71,6 +73,15 @@ mod tests {
 
     fn addr(text: &str) -> ServerAddr {
         ServerAddr::parse(text, AddrPolicy::default()).unwrap()
+    }
+
+    /// A second registration by this process is not a foreign client:
+    /// both calls answer that our clients serve LiveKit.
+    #[test]
+    fn registering_twice_still_reports_our_clients() {
+        let pins = Arc::new(PinStore::new(None));
+        assert!(register_voice_signalling(Arc::clone(&pins)));
+        assert!(register_voice_signalling(pins));
     }
 
     #[test]

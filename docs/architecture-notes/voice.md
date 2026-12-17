@@ -298,7 +298,11 @@ the engine's, as it needs state.
   microphone; a mute keeps the publication and mutes the track in place,
   stops sending at once and closes the capture device (the OS in-use
   indicator goes out); an unmute reopens it. A call that starts muted
-  publishes on its first unmute. Both start off for each call.
+  publishes on its first unmute. Each call starts muted and deafened in the
+  engine (nothing captured, published or played) until the client sends
+  `SetMuted` and `SetDeafened` for it; the orchestrator sends both right
+  after every `Connect` (D-59), so a control that reaches the engine late
+  leaves the call silent rather than open.
 - Playout: each subscribed remote microphone track (`TrackSubscribed`,
   forwarded by the room's event task) gets a reader task in the engine's
   own `JoinSet` that copies the `NativeAudioStream`'s 48 kHz mono frames
@@ -381,12 +385,16 @@ the engine's, as it needs state.
 - At start, inside the runtime, `owncord-app` (`app.rs`, `voice.rs`) opens
   `Persistence`, registers the LiveKit signalling clients over its
   certificate `PinStore` with the sign-in flow's options and address
-  policy (`owncord_client::register_voice_signalling`, a `warn` when
-  another client was there first, after which every join is refused),
+  policy (`owncord_client::register_voice_signalling`, which answers
+  whether our clients serve LiveKit, an earlier registration of ours
+  included; a `warn` when another client was there first, after which
+  every join is refused),
   builds `LiveKitEngine` over `SystemAudio::new()` and starts the client
   with `Client::start_with_servers`, then hands the client
-  `Persistence::peer_pins`. `UnavailableEngine` stays for tests above the
-  voice crate.
+  `Persistence::peer_pins`. An `identity_pins.json` that cannot be read is
+  listed in `Persistence::problems` (`SavedDoc::IdentityPins`) and voice
+  fails closed for the run; the sign-in screen shows no notice for it yet.
+  `UnavailableEngine` stays for tests above the voice crate.
 - `SessionServers`: the client keeps `owncord_client::ServerMap`. A
   session's entry (`ConnectParams::server`, set by `over_transport`) is
   added in the registry section that makes the session visible, before any
@@ -396,11 +404,14 @@ the engine's, as it needs state.
   (`EngineServers`): `owncord-voice` cannot name a client type.
 - The user's mute, deafen and per-peer volumes live in the orchestrator
   (mute and deafen per process, volumes per session, since user ids are
-  per server; at most 1,024 kept per session, a volume back at 100 % is
-  forgotten). Right after each `Connect`, a first join or any rejoin, the
-  orchestrator submits `SetMuted`, `SetDeafened` and one `SetPeerVolume`
-  per kept volume for that call, under the same lock, so they reach the
-  engine in order behind the `Connect` and before the room can publish; a
+  per server; at most 64 kept per session, the least recently set evicted
+  first, and a volume back at 100 % is forgotten, so a call's controls
+  take at most 66 directives of the engine's queue of 256). Right after
+  each `Connect`, a first join or any rejoin, the orchestrator submits
+  `SetMuted`, `SetDeafened` and one `SetPeerVolume` per kept volume for
+  that call, under the same lock, so they reach the engine in order behind
+  the `Connect`; until the engine has them the call stays muted and
+  deafened (see "Audio"); a
   change while a call is held goes to it at once. Kept (refused) controls
   collapse to the latest per kind, call and peer, and a `Disconnect` drops
   those of its call. The app has no control for them yet, and the

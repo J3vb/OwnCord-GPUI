@@ -509,6 +509,21 @@ impl Harness {
         self.engine.submit(d).unwrap();
     }
 
+    /// Starts `owner`'s call as the client does: the `Connect`, then the
+    /// user's controls (unmuted, undeafened); a call starts muted and
+    /// deafened in the engine until told otherwise.
+    fn start(&self, owner: VoiceOwner, role: KeyRole) {
+        self.submit(connect(owner, role));
+        self.submit(VoiceDirective::SetMuted {
+            owner,
+            muted: false,
+        });
+        self.submit(VoiceDirective::SetDeafened {
+            owner,
+            deafened: false,
+        });
+    }
+
     /// Lets the engine and its joins run until they wait.
     async fn settle(&self) {
         for _ in 0..64 {
@@ -674,7 +689,7 @@ mod flows {
     async fn a_holder_joins_with_its_key_once_secured() {
         let mut h = Harness::new();
         let a = owner(1);
-        h.submit(connect(a, KeyRole::Holder));
+        h.start(a, KeyRole::Holder);
         assert_eq!(
             h.outputs(a).await,
             ["connecting", "announce", "connected:true"]
@@ -716,7 +731,7 @@ mod flows {
     async fn a_member_without_a_key_never_joins_and_fails_closed() {
         let mut h = Harness::new();
         let a = owner(1);
-        h.submit(connect(a, KeyRole::Member));
+        h.start(a, KeyRole::Member);
         h.submit(signal(
             a,
             VoiceInboundEvent::Roster {
@@ -751,7 +766,7 @@ mod flows {
         let mut h = Harness::new();
         let a = owner(1);
         let mut holder = Holder::new();
-        h.submit(connect(a, KeyRole::Member));
+        h.start(a, KeyRole::Member);
         assert_eq!(h.next(a).await.0, "connecting");
         let (_, own) = h.next(a).await;
         let mine = announce_of(ME, &own);
@@ -811,10 +826,10 @@ mod flows {
     async fn a_new_join_waits_until_the_old_room_is_closed() {
         let mut h = Harness::new();
         let (a, b) = (owner(1), owner(2));
-        h.submit(connect(a, KeyRole::Holder));
+        h.start(a, KeyRole::Holder);
         h.settle().await;
         let slow_close = h.script.hold_close();
-        h.submit(connect(b, KeyRole::Holder));
+        h.start(b, KeyRole::Holder);
         assert_eq!(h.outputs(a).await.last().unwrap(), "error:Superseded");
         assert_eq!(
             h.script.joins(),
@@ -844,9 +859,9 @@ mod flows {
         let mut h = Harness::new();
         let (a, b) = (owner(1), owner(2));
         let first = h.script.stubborn();
-        h.submit(connect(a, KeyRole::Holder));
+        h.start(a, KeyRole::Holder);
         h.settle().await;
-        h.submit(connect(b, KeyRole::Holder));
+        h.start(b, KeyRole::Holder);
         h.settle().await;
         assert_eq!(h.script.joins(), [1]);
         first.send(true).unwrap();
@@ -873,7 +888,7 @@ mod flows {
     async fn disconnect_closes_the_room_and_later_directives_are_ignored() {
         let mut h = Harness::new();
         let a = owner(1);
-        h.submit(connect(a, KeyRole::Holder));
+        h.start(a, KeyRole::Holder);
         h.settle().await;
         h.submit(VoiceDirective::Disconnect {
             owner: a,
@@ -897,7 +912,7 @@ mod flows {
     async fn resumed_announces_again() {
         let mut h = Harness::new();
         let a = owner(1);
-        h.submit(connect(a, KeyRole::Holder));
+        h.start(a, KeyRole::Holder);
         h.settle().await;
         let _ = h.outputs(a).await;
         h.submit(VoiceDirective::Resumed { owner: owner(9) });
@@ -911,7 +926,7 @@ mod flows {
         let mut h = Harness::new();
         h.script.not_ready.store(true, Ordering::SeqCst);
         let a = owner(1);
-        h.submit(connect(a, KeyRole::Holder));
+        h.start(a, KeyRole::Holder);
         assert_eq!(
             h.outputs(a).await,
             ["connecting", "error:Connect", "disconnected:ConnectionLost"]
@@ -954,7 +969,7 @@ mod flows {
         let mut h = Harness::new();
         h.script.refuse_keys.store(true, Ordering::SeqCst);
         let a = owner(1);
-        h.submit(connect(a, KeyRole::Holder));
+        h.start(a, KeyRole::Holder);
         assert_eq!(
             h.outputs(a).await,
             [
@@ -971,7 +986,7 @@ mod flows {
     async fn a_lost_room_is_joined_again_with_the_latest_token() {
         let mut h = Harness::new();
         let a = owner(1);
-        h.submit(connect(a, KeyRole::Holder));
+        h.start(a, KeyRole::Holder);
         h.settle().await;
         let _ = h.outputs(a).await;
         h.submit(VoiceDirective::RefreshToken {
@@ -1003,7 +1018,7 @@ mod flows {
     async fn rejoins_stop_after_the_retry_budget() {
         let mut h = Harness::new();
         let a = owner(1);
-        h.submit(connect(a, KeyRole::Holder));
+        h.start(a, KeyRole::Holder);
         h.settle().await;
         let _ = h.outputs(a).await;
         for _ in 0..MAX_JOIN_TRIES {
@@ -1036,7 +1051,7 @@ mod flows {
     async fn removal_by_the_media_server_ends_the_call_without_a_rejoin() {
         let mut h = Harness::new();
         let a = owner(1);
-        h.submit(connect(a, KeyRole::Holder));
+        h.start(a, KeyRole::Holder);
         h.settle().await;
         let _ = h.outputs(a).await;
         h.script.signal(1, RoomSignal::Removed).await;
@@ -1049,10 +1064,10 @@ mod flows {
     #[tokio::test(start_paused = true)]
     async fn close_leaves_the_room_and_joins_a_join_that_still_finishes() {
         let h = Harness::new();
-        h.submit(connect(owner(1), KeyRole::Holder));
+        h.start(owner(1), KeyRole::Holder);
         h.settle().await;
         let held = h.script.stubborn();
-        h.submit(connect(owner(2), KeyRole::Holder));
+        h.start(owner(2), KeyRole::Holder);
         h.settle().await;
         let close = h.engine.close();
         held.send(true).unwrap();
@@ -1068,7 +1083,7 @@ mod flows {
     async fn close_cancels_a_hung_join_within_the_shutdown_budget() {
         let h = Harness::new();
         let _never = h.script.hold();
-        h.submit(connect(owner(1), KeyRole::Holder));
+        h.start(owner(1), KeyRole::Holder);
         h.settle().await;
         tokio::time::timeout(Duration::from_secs(3), h.engine.close())
             .await
@@ -1081,9 +1096,9 @@ mod flows {
         let mut h = Harness::new();
         let (a, b) = (owner(1), owner(2));
         let _never = h.script.hold();
-        h.submit(connect(a, KeyRole::Holder));
+        h.start(a, KeyRole::Holder);
         h.settle().await;
-        h.submit(connect(b, KeyRole::Holder));
+        h.start(b, KeyRole::Holder);
         assert_eq!(
             h.outputs(b).await,
             ["connecting", "announce", "connected:true"]
@@ -1114,8 +1129,15 @@ mod flows {
         assert_eq!(script.log().last(), Some(&Log::Close { room: 1 }));
     }
 
-    #[derive(Debug)]
-    struct PanicOnMute;
+    /// Panics on a mute once armed (a call's start sets mute itself).
+    #[derive(Debug, Default)]
+    struct PanicOnMute(AtomicBool);
+
+    impl PanicOnMute {
+        fn arm(&self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
 
     impl AudioIo for PanicOnMute {
         fn devices(&self) -> Vec<owncord_voice_api::DeviceInfo> {
@@ -1123,7 +1145,7 @@ mod flows {
         }
         fn select(&self, _: &DeviceSelection) {}
         fn set_muted(&self, _: bool) {
-            panic!("audio device failure");
+            assert!(!self.0.load(Ordering::SeqCst), "audio device failure");
         }
         fn set_deafened(&self, _: bool) {}
         fn set_volume(&self, _: UserId, _: owncord_voice_api::PeerVolume) {}
@@ -1131,10 +1153,12 @@ mod flows {
 
     #[tokio::test(start_paused = true)]
     async fn a_panic_in_the_engine_task_still_closes_the_room() {
-        let h = Harness::with_audio(Arc::new(PanicOnMute));
+        let audio = Arc::new(PanicOnMute::default());
+        let h = Harness::with_audio(audio.clone());
         let a = owner(1);
-        h.submit(connect(a, KeyRole::Holder));
+        h.start(a, KeyRole::Holder);
         h.settle().await;
+        audio.arm();
         h.submit(VoiceDirective::SetMuted {
             owner: a,
             muted: true,
@@ -1146,14 +1170,16 @@ mod flows {
 
     #[tokio::test(start_paused = true)]
     async fn a_panic_while_a_close_is_in_flight_still_closes_that_room() {
-        let h = Harness::with_audio(Arc::new(PanicOnMute));
+        let audio = Arc::new(PanicOnMute::default());
+        let h = Harness::with_audio(audio.clone());
         let (a, b) = (owner(1), owner(2));
-        h.submit(connect(a, KeyRole::Holder));
+        h.start(a, KeyRole::Holder);
         h.settle().await;
         let _slow = h.script.hold_close();
-        h.submit(connect(b, KeyRole::Holder));
+        h.start(b, KeyRole::Holder);
         h.settle().await;
         assert!(!h.script.log().contains(&Log::Close { room: 1 }));
+        audio.arm();
         h.submit(VoiceDirective::SetMuted {
             owner: b,
             muted: true,
@@ -1167,7 +1193,7 @@ mod flows {
     async fn a_room_that_drops_right_after_joining_uses_up_the_retry_budget() {
         let mut h = Harness::new();
         let a = owner(1);
-        h.submit(connect(a, KeyRole::Holder));
+        h.start(a, KeyRole::Holder);
         h.settle().await;
         let _ = h.outputs(a).await;
         let mut ended = false;
@@ -1193,7 +1219,7 @@ mod flows {
     async fn a_room_that_stayed_up_starts_a_fresh_retry_budget() {
         let mut h = Harness::new();
         let a = owner(1);
-        h.submit(connect(a, KeyRole::Holder));
+        h.start(a, KeyRole::Holder);
         h.settle().await;
         let _ = h.outputs(a).await;
         for room in 1..=u64::from(MAX_JOIN_TRIES) + 2 {
@@ -1262,7 +1288,7 @@ mod audio {
         let audio = FakeAudio::new(script.clone());
         let mut h = Harness::with_script(script, audio);
         let a = owner(1);
-        h.submit(connect(a, KeyRole::Holder));
+        h.start(a, KeyRole::Holder);
         assert_eq!(
             h.outputs(a).await,
             ["connecting", "announce", "connected:true"]
@@ -1271,6 +1297,11 @@ mod audio {
             audio_log(&h.script),
             [
                 Log::StartCall,
+                // The call starts muted and deafened, then gets the user's
+                // state: unmuted (still deafened), then undeafened.
+                Log::AudioMuted(true),
+                Log::AudioMuted(true),
+                Log::AudioMuted(false),
                 Log::SendWith {
                     room: 1,
                     slot: KeySlot::Zero
@@ -1310,7 +1341,7 @@ mod audio {
         let publish = h.script.hold_publish();
         let a = owner(1);
         let mut holder = Holder::new();
-        h.submit(connect(a, KeyRole::Member));
+        h.start(a, KeyRole::Member);
         assert_eq!(h.next(a).await.0, "connecting");
         let (_, own) = h.next(a).await;
         holder.handle(Input::Roster(vec![uid(1), uid(ME)]));
@@ -1391,7 +1422,7 @@ mod audio {
                 .count()
         };
         let a = owner(1);
-        h.submit(connect(a, KeyRole::Holder));
+        h.start(a, KeyRole::Holder);
         assert_eq!(
             h.outputs(a).await,
             ["connecting", "announce", "connected:true", "error:Device"]
@@ -1440,7 +1471,7 @@ mod audio {
                 .count()
         };
         let a = owner(1);
-        h.submit(connect(a, KeyRole::Holder));
+        h.start(a, KeyRole::Holder);
         assert_eq!(
             h.outputs(a).await,
             ["connecting", "announce", "connected:true", "error:Device"]
@@ -1472,13 +1503,47 @@ mod audio {
         h.engine.close().await;
     }
 
+    /// A call starts muted and deafened: joined and secured, it publishes
+    /// nothing until the client sends both an unmute and an undeafen for it
+    /// (D-59), whichever comes first.
+    #[tokio::test(start_paused = true)]
+    async fn a_new_call_publishes_nothing_until_unmuted_and_undeafened() {
+        let script = Arc::new(Script::default());
+        let audio = FakeAudio::new(script.clone());
+        let mut h = Harness::with_script(script, audio);
+        let a = owner(1);
+        h.submit(connect(a, KeyRole::Holder));
+        assert_eq!(
+            h.outputs(a).await,
+            ["connecting", "announce", "connected:true"]
+        );
+        tokio::time::advance(Duration::from_secs(30)).await;
+        h.settle().await;
+        let published = |h: &Harness| h.script.log().contains(&Log::Publish { room: 1 });
+        assert!(!published(&h), "a fresh call stays muted");
+        assert_eq!(h.script.log()[..2], [Log::StartCall, Log::AudioMuted(true)]);
+        h.submit(VoiceDirective::SetDeafened {
+            owner: a,
+            deafened: false,
+        });
+        h.settle().await;
+        assert!(!published(&h), "still muted");
+        h.submit(VoiceDirective::SetMuted {
+            owner: a,
+            muted: false,
+        });
+        h.settle().await;
+        assert!(h.script.log().contains(&Log::Frame { room: 1 }));
+        h.engine.close().await;
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_muted_call_publishes_on_unmute_and_deafen_mutes_the_microphone() {
         let script = Arc::new(Script::default());
         let audio = FakeAudio::new(script.clone());
         let h = Harness::with_script(script, audio);
         let a = owner(1);
-        h.submit(connect(a, KeyRole::Holder));
+        h.start(a, KeyRole::Holder);
         h.submit(VoiceDirective::SetMuted {
             owner: a,
             muted: true,
@@ -1536,7 +1601,7 @@ mod audio {
         let audio = FakeAudio::new(script.clone());
         let mut h = Harness::with_script(script, audio.clone());
         let a = owner(1);
-        h.submit(connect(a, KeyRole::Holder));
+        h.start(a, KeyRole::Holder);
         h.settle().await;
         h.submit(VoiceDirective::SetPeerVolume {
             owner: a,
@@ -1605,7 +1670,7 @@ mod audio {
         let audio = FakeAudio::new(script.clone());
         let h = Harness::with_script(script, audio.clone());
         let a = owner(1);
-        h.submit(connect(a, KeyRole::Holder));
+        h.start(a, KeyRole::Holder);
         h.settle().await;
         // The room refused a track the publisher did not encrypt.
         h.script
@@ -1654,7 +1719,7 @@ mod audio {
         let audio = FakeAudio::new(script.clone());
         let mut h = Harness::with_script(script, audio.clone());
         let a = owner(1);
-        h.submit(connect(a, KeyRole::Holder));
+        h.start(a, KeyRole::Holder);
         h.settle().await;
         let speak = |on: bool| format!("frame:{:?}", OutboundSignal::Speak(on));
         // No gate: no verdict, nothing sent.

@@ -137,8 +137,8 @@ struct SessionVoice {
     auth_identity: Option<String>,
     /// Playback volumes the user set for peers of this session's server
     /// (user ids are per server); only those other than the default, at
-    /// most [`MAX_PEER_VOLUMES`].
-    volumes: HashMap<UserId, PeerVolume>,
+    /// most [`MAX_PEER_VOLUMES`]; the least recently set goes first.
+    volumes: PeerVolumes,
 }
 
 /// Call signals of the held call the engine refused: a resync from core
@@ -228,9 +228,43 @@ impl std::fmt::Debug for VoiceOrchestrator {
 
 /// Most ids a `voice_watch` may carry (protocol.md).
 const MAX_WATCHED: usize = 16;
-/// Most peer volumes kept per session; a volume for one more peer still
-/// reaches the held call.
-pub const MAX_PEER_VOLUMES: usize = 1024;
+/// Most peer volumes kept per session. Every one is handed to the engine
+/// at each `Connect`, so this stays far below the engine's queue (256):
+/// with mute and deafen, a call's controls take at most 66 directives.
+pub const MAX_PEER_VOLUMES: usize = 64;
+
+/// The peer volumes of one session, least recently set evicted first.
+#[derive(Debug, Default)]
+struct PeerVolumes {
+    entries: HashMap<UserId, (PeerVolume, u64)>,
+    /// Bumped per set: the order the entries were last set in.
+    next: u64,
+}
+
+impl PeerVolumes {
+    fn set(&mut self, user: UserId, volume: PeerVolume) {
+        if volume == PeerVolume::DEFAULT {
+            self.entries.remove(&user);
+            return;
+        }
+        if !self.entries.contains_key(&user)
+            && self.entries.len() >= MAX_PEER_VOLUMES
+            && let Some(oldest) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, (_, at))| *at)
+                .map(|(u, _)| *u)
+        {
+            self.entries.remove(&oldest);
+        }
+        self.next += 1;
+        self.entries.insert(user, (volume, self.next));
+    }
+
+    fn all(&self) -> Vec<(UserId, PeerVolume)> {
+        self.entries.iter().map(|(u, (v, _))| (*u, *v)).collect()
+    }
+}
 /// Longest key text the server accepts.
 const MAX_KEY_TEXT: usize = 128;
 
@@ -614,7 +648,7 @@ impl VoiceOrchestrator {
                 leave_unsent: false,
                 security: None,
                 auth_identity: auth_identity.filter(|k| Auth::identity_key_is_valid(k)),
-                volumes: HashMap::new(),
+                volumes: PeerVolumes::default(),
             },
         );
         st.changed = true;
@@ -693,11 +727,7 @@ impl VoiceOrchestrator {
             .get_mut(&session)
             .filter(|s| s.gate_open)
             .ok_or(ClientError::NoSession)?;
-        if volume == PeerVolume::DEFAULT {
-            s.volumes.remove(&user);
-        } else if s.volumes.len() < MAX_PEER_VOLUMES || s.volumes.contains_key(&user) {
-            s.volumes.insert(user, volume);
-        }
+        s.volumes.set(user, volume);
         if let Some(owner) = st.held.filter(|o| o.session_id == session) {
             self.submit(
                 &mut st,
@@ -722,7 +752,7 @@ impl VoiceOrchestrator {
         let volumes: Vec<(UserId, PeerVolume)> = st
             .sessions
             .get(&owner.session_id)
-            .map(|s| s.volumes.iter().map(|(u, v)| (*u, *v)).collect())
+            .map(|s| s.volumes.all())
             .unwrap_or_default();
         for (user, volume) in volumes {
             self.submit(
