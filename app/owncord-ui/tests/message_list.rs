@@ -293,3 +293,77 @@ fn the_ends_ask_for_pages_and_report_the_live_edge(cx: &mut TestAppContext) {
     assert!(ev.contains(&MessageListEvent::AtBottom(true)), "{ev:?}");
     assert!(ev.contains(&MessageListEvent::AtLiveEdge), "{ev:?}");
 }
+
+#[gpui::test]
+fn an_empty_window_shows_placeholders_then_the_start_then_rows(cx: &mut TestAppContext) {
+    owncord_ui::testing::init(cx);
+    let window = cx.new(|_| MessageWindow::new(w(), TimeZone::UTC));
+    let source = window.clone();
+    let (_, _, mut vcx) =
+        owncord_ui::testing::open_window(cx, size(px(400.), px(300.)), |_, cx| {
+            let l = cx.new(|cx| {
+                let mut l = MessageList::new(source, render_row(), cx);
+                l.set_start_view(
+                    Rc::new(|_, _| {
+                        div()
+                            .debug_selector(|| "start".into())
+                            .h(px(40.))
+                            .into_any_element()
+                    }),
+                    cx,
+                );
+                l
+            });
+            cx.new(|_| Host(l))
+        });
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("message-skeleton").is_some(), "loading");
+    assert!(vcx.debug_bounds("start").is_none());
+
+    let apply = |vcx: &mut VisualTestContext, kind| {
+        vcx.update(|_, cx| {
+            window.update(cx, |win, cx| {
+                win.apply(&delta(1, kind));
+                cx.notify();
+            });
+        });
+        vcx.run_until_parked();
+    };
+    apply(
+        &mut vcx,
+        DeltaKind::WindowSnapshot {
+            window: w(),
+            rev: Rev(1),
+            rows: Arc::from(Vec::new()),
+            stale: false,
+        },
+    );
+    assert!(
+        vcx.debug_bounds("message-skeleton").is_some(),
+        "still loading until the history's start is known"
+    );
+    apply(
+        &mut vcx,
+        DeltaKind::HistoryChanged {
+            window: w(),
+            older: HistoryEdge::End,
+            newer: HistoryEdge::End,
+        },
+    );
+    assert!(vcx.debug_bounds("message-skeleton").is_none());
+    assert!(vcx.debug_bounds("start").is_some(), "an empty channel");
+
+    let first = fixtures::messages(CH, 1);
+    apply(
+        &mut vcx,
+        DeltaKind::MessagesAppended {
+            window: w(),
+            rows: first.to_vec(),
+        },
+    );
+    assert!(vcx.debug_bounds("start").is_none());
+    assert!(
+        vcx.debug_bounds("row-1").is_some(),
+        "the first message replaces the start view"
+    );
+}

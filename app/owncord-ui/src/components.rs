@@ -15,7 +15,7 @@ use owncord_client::types::UserStatus;
 
 use crate::kit::{IconName, icon};
 use crate::text::{Key, Text, UserText};
-use crate::theme::{Colors, Theme, avatar_color, avatar_initial};
+use crate::theme::{Colors, Theme, ThemeTokens, avatar_color, avatar_initial};
 
 /// The presence dot's colour: green online, yellow idle, red do not
 /// disturb, grey otherwise (design UI-13).
@@ -363,12 +363,14 @@ pub struct MessageRowView {
     body: AnyElement,
     time: SharedString,
     starts_group: bool,
+    day: Option<SharedString>,
+    detail: Option<(ElementId, SharedString)>,
 }
 
 impl MessageRowView {
     /// A row. `body` is the drawn content (a `RichTextView`); `time` is the
     /// formatted time (`Today at 18:02` for a group head, `18:02` for the
-    /// rest).
+    /// rest, which show it on hover).
     pub fn new(
         author: UserText,
         body: impl IntoElement,
@@ -380,8 +382,46 @@ impl MessageRowView {
             body: body.into_any_element(),
             time,
             starts_group,
+            day: None,
+            detail: None,
         }
     }
+
+    /// A day divider labelled `label` above the row.
+    pub fn day(mut self, label: Option<SharedString>) -> Self {
+        self.day = label;
+        self
+    }
+
+    /// Hovering the time shows `full` (the full date and time); `id` must be
+    /// unique in the list.
+    pub fn time_detail(mut self, id: impl Into<ElementId>, full: SharedString) -> Self {
+        self.detail = Some((id.into(), full));
+        self
+    }
+}
+
+const ROW_GROUP: &str = "message-row";
+
+fn day_divider(label: SharedString, t: &ThemeTokens) -> impl IntoElement {
+    let c = t.colors;
+    let line = || div().flex_1().h(px(1.)).bg(c.border);
+    div()
+        .flex()
+        .items_center()
+        .gap(t.space.s2)
+        .mt(t.layout.message_group_spacing)
+        .ml(t.space.s4)
+        .mr(t.layout.message_content_right)
+        .child(line())
+        .child(
+            div()
+                .text_size(t.text.xs)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(c.text_muted)
+                .child(label),
+        )
+        .child(line())
 }
 
 impl RenderOnce for MessageRowView {
@@ -393,47 +433,143 @@ impl RenderOnce for MessageRowView {
             .text_size(t.text.lg)
             .line_height(relative(1.45))
             .child(self.body);
+        let detail = self.detail.clone();
+        let time = move |d: gpui::Div| match detail.clone() {
+            Some((id, full)) => d
+                .id(id)
+                .tooltip(crate::kit::tooltip(full))
+                .into_any_element(),
+            None => d.into_any_element(),
+        };
         let row = div()
+            .group(ROW_GROUP)
             .relative()
             .w_full()
             .pl(l.message_content_left)
             .pr(l.message_content_right)
             .py(px(2.))
             .hover(move |s| s.bg(c.modifier_hover));
-        if self.starts_group {
-            row.mt(l.message_group_spacing)
-                .min_h(px(44.))
+        let row = if self.starts_group {
+            row.mt(if self.day.is_some() {
+                t.space.s2
+            } else {
+                l.message_group_spacing
+            })
+            .min_h(px(44.))
+            .child(
+                div()
+                    .absolute()
+                    .left(t.space.s4)
+                    .top(px(4.))
+                    .child(Avatar::new(self.author.clone(), l.avatar_size)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_baseline()
+                    .gap(t.space.s2)
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(t.text.lg)
+                            .text_color(c.text_normal)
+                            .truncate()
+                            .child(self.author),
+                    )
+                    .child(time(
+                        div()
+                            .text_size(t.text.xs)
+                            .text_color(c.text_muted)
+                            .child(self.time.clone()),
+                    )),
+            )
+            .child(body)
+            .into_any_element()
+        } else {
+            // The time sits in the avatar gutter and shows on hover only:
+            // drawn transparent so the row's height never depends on hover.
+            let muted = c.text_muted;
+            row.min_h(px(22.))
                 .child(
                     div()
                         .absolute()
-                        .left(t.space.s4)
-                        .top(px(4.))
-                        .child(Avatar::new(self.author.clone(), l.avatar_size)),
-                )
-                .child(
-                    div()
+                        .left_0()
+                        .w(l.message_content_left)
+                        .top(px(6.))
                         .flex()
-                        .items_baseline()
-                        .gap(t.space.s2)
-                        .child(
+                        .justify_center()
+                        .child(time(
                             div()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_size(t.text.lg)
-                                .text_color(c.text_normal)
-                                .truncate()
-                                .child(self.author),
-                        )
-                        .child(
-                            div()
-                                .text_size(t.text.xs)
-                                .text_color(c.text_muted)
-                                .child(self.time),
-                        ),
+                                .text_size(t.text.xxs)
+                                .text_color(gpui::transparent_black())
+                                .group_hover(ROW_GROUP, move |s| s.text_color(muted))
+                                .child(self.time.clone()),
+                        )),
                 )
                 .child(body)
-        } else {
-            row.min_h(px(22.)).child(body)
+                .into_any_element()
+        };
+        match self.day {
+            Some(label) => div()
+                .child(day_divider(label, t))
+                .child(row)
+                .into_any_element(),
+            None => row,
         }
+    }
+}
+
+/// Placeholder rows while a conversation's first rows load (UI-07): an
+/// avatar circle and two bars per row, at the bottom like the rows to come.
+/// No spinner.
+#[derive(IntoElement)]
+pub struct MessageSkeleton;
+
+/// (name bar, text bar) widths of the placeholder rows, top to bottom.
+const SKELETON_ROWS: [(f32, f32); 6] = [
+    (90., 210.),
+    (66., 164.),
+    (104., 238.),
+    (80., 190.),
+    (70., 150.),
+    (96., 226.),
+];
+
+impl RenderOnce for MessageSkeleton {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = Theme::of(cx);
+        let fill = t.colors.bg_active;
+        let l = t.layout;
+        div()
+            .debug_selector(|| "message-skeleton".into())
+            .size_full()
+            .overflow_hidden()
+            .flex()
+            .flex_col()
+            .justify_end()
+            .children(SKELETON_ROWS.iter().map(|&(name, text)| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(t.space.s4)
+                    .pl(t.space.s4)
+                    .mt(l.message_group_spacing)
+                    .child(
+                        div()
+                            .flex_none()
+                            .size(l.avatar_size)
+                            .rounded_full()
+                            .bg(fill),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(t.space.s2)
+                            .child(div().w(px(name)).h(px(10.)).rounded_full().bg(fill))
+                            .child(div().w(px(text)).h(px(10.)).rounded_full().bg(fill)),
+                    )
+            }))
     }
 }
 
