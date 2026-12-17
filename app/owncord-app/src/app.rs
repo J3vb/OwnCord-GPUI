@@ -93,10 +93,11 @@ fn keep_for_app_lifetime(
     });
 }
 
-/// The smallest window the shell lays out (option D at 940 x 600).
+/// The smallest window the shell lays out: below 900 px wide it folds the
+/// sidebar away (`docs/design.md` UI-10).
 pub const MIN_WINDOW: Size<gpui::Pixels> = Size {
-    width: px(940.),
-    height: px(600.),
+    width: px(640.),
+    height: px(480.),
 };
 
 /// Runs the app until the last window closes.

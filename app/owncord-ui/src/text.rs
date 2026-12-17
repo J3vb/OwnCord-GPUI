@@ -91,6 +91,8 @@ pub enum Key {
     DateYesterday,
     /// "Voice" (voice channels without a category).
     VoiceCategory,
+    /// The narrow layout's menu button for the channel list (UI-10).
+    ChannelsMenu,
     /// The search field's placeholder (UI-09).
     SearchJumpPlaceholder,
     /// "Jump to" results heading.
@@ -313,6 +315,7 @@ fn english(key: Key) -> &'static str {
         Key::VoiceCategory => "Voice",
         Key::SearchJumpPlaceholder => "Jump to a channel or server (Ctrl+K)",
         Key::SearchJumpTo => "Jump to",
+        Key::ChannelsMenu => "Channels",
         Key::SearchNoResults => "No matches",
         Key::MemberListToggle => "Member List",
         Key::Direct => "Direct",
