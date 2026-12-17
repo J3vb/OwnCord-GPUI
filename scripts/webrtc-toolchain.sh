@@ -51,13 +51,17 @@ if ! pkg-config --exists glib-2.0 2>/dev/null; then
 fi
 "$CXX_BIN" --version | head -1
 
-DIR="$CACHE/linux-x64-release"
-if [ ! -f "$DIR/lib/libwebrtc.a" ]; then
-  zip="$CACHE/webrtc.zip"
+# The archive is kept and checked against the pinned digest on every run;
+# the tree the build uses is unpacked from it afresh each time.
+zip="$CACHE/webrtc-$WEBRTC_TAG.zip"
+if ! echo "$WEBRTC_SHA256  $zip" | sha256sum -c --status - 2>/dev/null; then
+  rm -f "$zip"
   curl -sSfL --retry 3 -o "$zip" "https://github.com/livekit/rust-sdks/releases/download/$WEBRTC_TAG/webrtc-linux-x64-release.zip"
   echo "$WEBRTC_SHA256  $zip" | sha256sum -c -
-  rm -rf "$DIR"; unzip -q "$zip" -d "$CACHE"; rm -f "$zip"
 fi
+OUT="$CACHE/unpacked"
+rm -rf "$OUT"; mkdir -p "$OUT"; unzip -q "$zip" -d "$OUT"
+DIR="$OUT/linux-x64-release"
 
 if [ -n "${GITHUB_ENV:-}" ]; then
   printf 'CC=%s\nCXX=%s\nLK_CUSTOM_WEBRTC=%s\n' "$CC_BIN" "$CXX_BIN" "$DIR" >> "$GITHUB_ENV"
