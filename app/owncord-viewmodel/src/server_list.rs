@@ -194,6 +194,8 @@ impl ServerList {
             Some(e) => {
                 e.session = None;
                 e.badge = ConnectionBadge::Offline;
+                e.unread = false;
+                e.mentions = 0;
                 true
             }
             None => false,

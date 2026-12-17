@@ -36,7 +36,7 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| Channel list / sidebar | partial: categories, text and voice channels, voice participants, keyboard next/previous; no unread, collapse or context menu |
+| Channel list / sidebar | partial: categories, text and voice channels, voice participants, keyboard next/previous, unread channels bright with a pip and a red mention count (UI-13); no collapse or context menu |
 | Message list | partial: plain text, grouped by author with time labels, follows the newest message; no rich content |
 | History fetch, windows, gap fill | not started |
 | Composer | partial: single-line plain text send; no multiline, mentions, attachments or drafts |
@@ -47,8 +47,8 @@ Settings rows are the settings tabs of the current client.
 | Polls | not started |
 | Mentions | partial: parsed (`<@id>`, `<@&id>`, `@name`, `@everyone`, `@here`, `#channel`); resolution and chips not started |
 | Slash commands (plugins) | not started |
-| Typing indicator | partial: core tracks who types per channel (5 s expiry, ends on their message, ban or channel delete); not drawn yet |
-| Read state and unread | partial: core keeps unread and mention counters per channel from `ready`, `read_state`, `mention_count`, `channel_activity` and live messages, and marks the main channel read while the window is focused and at the bottom; DMs, threads, mark unread and the NEW line not yet; not drawn yet |
+| Typing indicator | partial: core tracks who types per channel (5 s expiry, ends on their message, ban or channel delete); drawn as the line above the composer (one, two, three names, then "Several people") |
+| Read state and unread | partial: core keeps unread and mention counters per channel from `ready`, `read_state`, `mention_count`, `channel_activity` and live messages, and marks the main channel read while the window is focused and at the bottom; DMs, threads, mark unread and the NEW line not yet; drawn in the sidebar and on the server tabs |
 | Webhook, imported and server rows | partial: rows carry who to name (webhook name with a bot mark and picture, imported name and colour) and the server row kind, a kind from a newer server included; not drawn yet |
 | Message context menu / action bar | not started |
 | Jump to message / permalinks | not started |
@@ -97,7 +97,7 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| Member list | partial: core keeps profiles, roles, timeouts and presence; the view model groups members as UI-13 (hoisted roles, then Online, then Offline, role name colours); not drawn yet; no profile popup |
+| Member list | partial: core keeps profiles, roles, timeouts and presence; the view model groups members as UI-13 (hoisted roles, then Online, then Offline, role name colours); drawn with group counts, presence dots, the custom status or game line, a speaker for members in voice and offline rows dimmed; no profile popup or folding groups |
 | Profile popup / card | not started |
 | Own profile edit | not started |
 | Permissions (client-side) | not started |
@@ -124,7 +124,7 @@ Settings rows are the settings tabs of the current client.
 | Feature | Status |
 | --- | --- |
 | Desktop notifications | partial: Linux adapter (replace per channel, click opens the channel) built and tested; Windows toasts (replace per channel by tag, click opens the channel through the `owncord-next://` link) built; the when-to-notify rules (a port of the current client's, D-44) built, tested and wired: live messages, activity and mention rises become popups, a webhook named by its byline and marked BOT; channels of a server that is not the one shown, DMs and threads are not known by name yet; flash and chime planned only |
-| Unread badge | not started |
+| Unread badge | partial: sidebar channel rows and server tabs; the taskbar and tray badge not started |
 | Taskbar flash / attention | not started |
 | Per-channel notification settings | not started |
 | Server default notification level | not started |

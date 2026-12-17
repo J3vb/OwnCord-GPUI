@@ -75,7 +75,7 @@ fn mention_pill(count: u32, cx: &gpui::App) -> gpui::Div {
         .font_weight(FontWeight::BOLD)
         .text_color(t.colors.on_fill)
         .child(if count > 99 {
-            SharedString::new_static("99+")
+            owncord_ui::Text::new(owncord_ui::Key::CountOver99).resolve()
         } else {
             SharedString::from(count.to_string())
         })
