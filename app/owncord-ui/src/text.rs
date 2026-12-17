@@ -91,8 +91,12 @@ pub enum Key {
     DateYesterday,
     /// "Voice" (voice channels without a category).
     VoiceCategory,
-    /// "Search messages...".
-    SearchPlaceholder,
+    /// The search field's placeholder (UI-09).
+    SearchJumpPlaceholder,
+    /// "Jump to" results heading.
+    SearchJumpTo,
+    /// No result matched.
+    SearchNoResults,
     /// "Member List".
     MemberListToggle,
     /// "Direct".
@@ -227,6 +231,8 @@ pub enum Key {
     ServersAddFull,
     /// The tagline under the logo.
     BrandTagline,
+    /// The server-tab overflow button, "+{count}" (UI-08).
+    TabsMore,
 }
 
 fn english(key: Key) -> &'static str {
@@ -277,7 +283,9 @@ fn english(key: Key) -> &'static str {
         Key::DateToday => "Today at {time}",
         Key::DateYesterday => "Yesterday at {time}",
         Key::VoiceCategory => "Voice",
-        Key::SearchPlaceholder => "Search messages...",
+        Key::SearchJumpPlaceholder => "Jump to a channel or server (Ctrl+K)",
+        Key::SearchJumpTo => "Jump to",
+        Key::SearchNoResults => "No matches",
         Key::MemberListToggle => "Member List",
         Key::Direct => "Direct",
         Key::Connected => "Connected",
@@ -354,6 +362,7 @@ fn english(key: Key) -> &'static str {
         Key::ServersAddInvalidHost => "Invalid server address (expected host or host:port)",
         Key::ServersAddDuplicate => "This server is already in your list.",
         Key::ServersAddFull => "The saved-server list is full. Remove a server first.",
+        Key::TabsMore => "+{count}",
         Key::BrandTagline => "Self-hosted chat \u{2014} Your server, your rules",
     }
 }
