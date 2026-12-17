@@ -21,8 +21,9 @@ mod rich;
 mod sanitize;
 
 pub use rich::{
-    Block, BlockKind, HeadingLevel, LinkForm, MAX_BLOCKS, MAX_LIST_LEVEL, MAX_RUNS, RichText,
-    RichTextError, Run, RunKind, Style, TextRange, TimestampStyle,
+    Block, BlockKind, HeadingLevel, Link, LinkForm, MAX_BLOCKS, MAX_LIST_LEVEL, MAX_QUOTE_DEPTH,
+    MAX_RUNS, RichText, RichTextError, RichTextParts, Run, RunKind, Style, TextRange,
+    TimestampStyle,
 };
 pub use sanitize::{
     ELLIPSIS, FSI, PDI, PlainTextLimits, is_bidi_control, is_zero_width, isolate, sanitize_plain,

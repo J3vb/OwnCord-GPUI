@@ -2,22 +2,26 @@
 //! step 1): what a message means, not how it looks.
 //!
 //! Shape: one shared text buffer, a flat list of styled runs that index into
-//! it, and a small list of blocks that each own a contiguous span of runs.
-//! Flat runs keep layout and hit-testing linear and let the renderer build
-//! one styled text per block without walking a tree.
+//! it, a small list of blocks that each own a contiguous span of runs, and a
+//! table of link targets. Flat runs keep layout and hit-testing linear and let
+//! the renderer build one styled text per block without walking a tree.
+//! Links and spoilers are overlays on runs (an index per run), not run kinds,
+//! because a masked link's label and a spoiler hold styled text, code and
+//! mentions like any other text.
 //!
 //! The grammar it represents is the current client's chat markup: inline
 //! `**strong**`, `*em*`, `__underline__`, `~~strike~~`, `||spoiler||`,
 //! `` `code` ``, links (`[text](url)`, bare and `<url>`), mentions (`<@id>`,
-//! `<@&id>`, `<#id>`, `@everyone`, `@here`), custom emoji and `<t:unix:style>`
-//! timestamps; blocks for paragraphs, headings 1-3, `-#` subtext, quotes,
-//! list items (two levels) and fenced code. The parser (lane E) builds values
-//! only through [`RichText::new`], which checks every invariant, so a
-//! `RichText` in hand is always well-formed.
+//! `<@&id>`, `@name`, `@everyone`, `@here`), `#channel` names, pasted message
+//! and invite links, `:shortcode:` custom emoji and `<t:unix:style>`
+//! timestamps; blocks for paragraphs, headings 1-3, `-#` subtext, quotes (two
+//! levels, holding other blocks), list items (two levels) and fenced code. The
+//! parser builds values only through [`RichText::new`], which checks every
+//! invariant, so a `RichText` in hand is always well-formed.
 //!
 //! Interface changes go through a separate, reviewed PR (section 14, phase 1).
 
-use owncord_proto::{ChannelId, RoleId, UserId};
+use owncord_proto::{ChannelId, MessageId, RoleId, UserId};
 use std::sync::Arc;
 
 /// Most runs one message may produce.
@@ -26,6 +30,8 @@ pub const MAX_RUNS: usize = 20_000;
 pub const MAX_BLOCKS: usize = 4_000;
 /// Deepest list nesting the grammar has (0 = top level).
 pub const MAX_LIST_LEVEL: u8 = 1;
+/// Deepest quote nesting the grammar has (0 = not quoted).
+pub const MAX_QUOTE_DEPTH: u8 = 2;
 
 /// A byte range into [`RichText::text`]; both ends on char boundaries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -63,10 +69,8 @@ impl Style {
     pub const UNDERLINE: Self = Self(1 << 2);
     /// `~~strike~~`.
     pub const STRIKE: Self = Self(1 << 3);
-    /// `||spoiler||`: hidden until revealed.
-    pub const SPOILER: Self = Self(1 << 4);
     /// Inline code or a code block line: monospace, no markup inside.
-    pub const CODE: Self = Self(1 << 5);
+    pub const CODE: Self = Self(1 << 4);
 
     /// Whether every flag of `other` is set.
     pub const fn contains(self, other: Self) -> bool {
@@ -118,40 +122,51 @@ pub enum LinkForm {
     Masked,
 }
 
-/// What a run is. The run's text is what is displayed; the variant carries
-/// what it refers to. Resolution (names for ids, clickability of a link) is
-/// the renderer's, by id and through the link policy (REN-3, REN-4).
+/// A link target, shared by every run of its label: [`Run::link`] indexes
+/// [`RichText::links`].
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Link {
+    /// The URL as written (raw; never opened without the link policy).
+    pub target: Arc<str>,
+    /// How it was written.
+    pub form: LinkForm,
+}
+
+/// What a run is. The run's text is what is shown when the reference does not
+/// resolve; the variant carries what it refers to. Resolution (names for ids
+/// and names, emoji images, channel and message chips) is the renderer's,
+/// against the live stores (REN-4).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum RunKind {
     /// Plain text.
     Text,
-    /// A link to `target` (raw, unvalidated; never opened without the link
-    /// policy).
-    Link {
-        /// The URL as written.
-        target: Arc<str>,
-        /// How it was written.
-        form: LinkForm,
-    },
-    /// `<@id>`.
-    UserMention(UserId),
-    /// `<@&id>`.
-    RoleMention(RoleId),
-    /// `<#id>`.
-    ChannelMention(ChannelId),
-    /// `@everyone`.
+    /// `<@id>`; `None` for an id no user can have (shown as an unknown user).
+    UserMention(Option<UserId>),
+    /// `<@&id>`; `None` for an id no role can have (shown as a deleted role).
+    RoleMention(Option<RoleId>),
+    /// `@name`: the typed name without the `@`, which may end in `.` or `-`
+    /// the name does not have.
+    NameMention(Arc<str>),
+    /// `@everyone` (any letter case).
     Everyone,
-    /// `@here`.
+    /// `@here` (any letter case).
     Here,
-    /// A server's custom emoji.
+    /// `#name`: a channel by name, without the `#`.
+    ChannelName(Arc<str>),
+    /// A pasted `owncord://message/<channel>/<message>` link.
+    MessageLink {
+        /// The channel.
+        channel: ChannelId,
+        /// The message.
+        message: MessageId,
+    },
+    /// A pasted `owncord://invite/...` link (the run text is the link).
+    InviteLink,
+    /// `:shortcode:`: a server's custom emoji, by shortcode as typed.
     CustomEmoji {
-        /// Emoji id as the server names it.
-        id: Arc<str>,
-        /// Emoji name (also the fallback text).
-        name: Arc<str>,
-        /// Animated image.
-        animated: bool,
+        /// The shortcode without colons.
+        shortcode: Arc<str>,
     },
     /// `<t:unix:style>`, shown in the reader's time zone.
     Timestamp {
@@ -171,6 +186,12 @@ pub struct Run {
     pub style: Style,
     /// What the run is.
     pub kind: RunKind,
+    /// The innermost link this run is part of, as an index into
+    /// [`RichText::links`].
+    pub link: Option<u32>,
+    /// The spoiler this run is hidden under: runs with the same id reveal
+    /// together; ids count from 0 below [`RichText::spoiler_count`].
+    pub spoiler: Option<u32>,
 }
 
 /// Heading levels `#`, `##`, `###`.
@@ -194,8 +215,6 @@ pub enum BlockKind {
     Heading(HeadingLevel),
     /// `-# small text`: smaller, muted type.
     Subtext,
-    /// `> quote` or `>>> quote`.
-    Quote,
     /// One list item.
     ListItem {
         /// Numbered list.
@@ -213,10 +232,16 @@ pub enum BlockKind {
 }
 
 /// A block and the runs it owns: `runs` indexes [`RichText::runs`].
+///
+/// Quotes are not blocks: consecutive blocks with the same `quote` depth sit
+/// in one quote bar (`> quote`, `>>> quote`), and a depth of 2 is a quote
+/// inside a quote.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Block {
     /// What the block is.
     pub kind: BlockKind,
+    /// Quote nesting, 0 to [`MAX_QUOTE_DEPTH`].
+    pub quote: u8,
     /// First run index.
     pub first_run: u32,
     /// One past the last run index.
@@ -239,29 +264,62 @@ pub enum RichTextError {
     /// A run belongs to no block.
     #[error("run {0} belongs to no block")]
     Orphan(usize),
-    /// A list level above [`MAX_LIST_LEVEL`].
+    /// A list level above [`MAX_LIST_LEVEL`] or a quote depth above
+    /// [`MAX_QUOTE_DEPTH`].
     #[error("block {0} nests deeper than the grammar allows")]
     TooDeep(usize),
+    /// A run names a link or spoiler that does not exist.
+    #[error("run {0} names a link or spoiler that does not exist")]
+    BadOverlay(usize),
     /// More runs or blocks than the caps, or text longer than `u32`.
     #[error("too many runs or blocks")]
     TooLarge,
 }
 
-/// A parsed message: text, flat runs, blocks. Cheap to clone (the text is
-/// shared); immutable once built.
+/// The parts of a [`RichText`], before [`RichText::new`] checks them.
+#[derive(Debug, Clone, Default)]
+pub struct RichTextParts {
+    /// The shared text buffer.
+    pub text: Arc<str>,
+    /// Every run, in text order.
+    pub runs: Vec<Run>,
+    /// Every block, in order, covering every run once.
+    pub blocks: Vec<Block>,
+    /// Link targets that [`Run::link`] indexes.
+    pub links: Vec<Link>,
+    /// How many spoilers [`Run::spoiler`] numbers.
+    pub spoiler_count: u32,
+}
+
+/// A parsed message: text, flat runs, blocks, link targets. Cheap to clone
+/// (everything is shared); immutable once built.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct RichText {
     text: Arc<str>,
     runs: Arc<[Run]>,
     blocks: Arc<[Block]>,
+    links: Arc<[Link]>,
+    spoiler_count: u32,
 }
 
 impl RichText {
     /// Builds a value after checking every invariant: runs in order, not
     /// overlapping, on char boundaries inside the text; blocks in order,
-    /// covering every run exactly once; caps respected.
-    pub fn new(text: Arc<str>, runs: Vec<Run>, blocks: Vec<Block>) -> Result<Self, RichTextError> {
-        if runs.len() > MAX_RUNS || blocks.len() > MAX_BLOCKS || u32::try_from(text.len()).is_err()
+    /// covering every run exactly once, nesting within the grammar; every
+    /// link and spoiler index in range; caps respected.
+    pub fn new(parts: RichTextParts) -> Result<Self, RichTextError> {
+        let RichTextParts {
+            text,
+            runs,
+            blocks,
+            links,
+            spoiler_count,
+        } = parts;
+        if runs.len() > MAX_RUNS
+            || blocks.len() > MAX_BLOCKS
+            || links.len() > MAX_RUNS
+            || spoiler_count as usize > MAX_RUNS
+            || u32::try_from(text.len()).is_err()
         {
             return Err(RichTextError::TooLarge);
         }
@@ -276,6 +334,11 @@ impl RichText {
             if start < prev_end {
                 return Err(RichTextError::Unordered(i));
             }
+            if run.link.is_some_and(|l| l as usize >= links.len())
+                || run.spoiler.is_some_and(|s| s >= spoiler_count)
+            {
+                return Err(RichTextError::BadOverlay(i));
+            }
             prev_end = end;
         }
         let mut next_run = 0_u32;
@@ -286,9 +349,9 @@ impl RichText {
             {
                 return Err(RichTextError::BadBlock(i));
             }
-            if let BlockKind::ListItem { level, .. } = block.kind
-                && level > MAX_LIST_LEVEL
-            {
+            let list_too_deep =
+                matches!(block.kind, BlockKind::ListItem { level, .. } if level > MAX_LIST_LEVEL);
+            if list_too_deep || block.quote > MAX_QUOTE_DEPTH {
                 return Err(RichTextError::TooDeep(i));
             }
             next_run = block.end_run;
@@ -300,6 +363,8 @@ impl RichText {
             text,
             runs: runs.into(),
             blocks: blocks.into(),
+            links: links.into(),
+            spoiler_count,
         })
     }
 
@@ -319,12 +384,17 @@ impl RichText {
                 range: TextRange { start: 0, end },
                 style: Style::NONE,
                 kind: RunKind::Text,
+                link: None,
+                spoiler: None,
             }]),
             blocks: Arc::from([Block {
                 kind: BlockKind::Paragraph,
+                quote: 0,
                 first_run: 0,
                 end_run: 1,
             }]),
+            links: Arc::from([]),
+            spoiler_count: 0,
         }
     }
 
@@ -341,6 +411,32 @@ impl RichText {
     /// Every block, in order.
     pub fn blocks(&self) -> &[Block] {
         &self.blocks
+    }
+
+    /// A copy of the parts, for building a changed value through [`Self::new`].
+    pub fn to_parts(&self) -> RichTextParts {
+        RichTextParts {
+            text: Arc::clone(&self.text),
+            runs: self.runs.to_vec(),
+            blocks: self.blocks.to_vec(),
+            links: self.links.to_vec(),
+            spoiler_count: self.spoiler_count,
+        }
+    }
+
+    /// Every link target, in the order the links open.
+    pub fn links(&self) -> &[Link] {
+        &self.links
+    }
+
+    /// The link a run is part of, if any.
+    pub fn run_link(&self, run: &Run) -> Option<&Link> {
+        run.link.and_then(|l| self.links.get(l as usize))
+    }
+
+    /// How many spoilers the message has (ids `0..spoiler_count`).
+    pub fn spoiler_count(&self) -> u32 {
+        self.spoiler_count
     }
 
     /// The displayed text of a run (empty for a run of another value).
@@ -367,14 +463,26 @@ mod tests {
             range: TextRange { start, end },
             style: Style::NONE,
             kind: RunKind::Text,
+            link: None,
+            spoiler: None,
         }
     }
 
     fn para(first_run: u32, end_run: u32) -> Block {
         Block {
             kind: BlockKind::Paragraph,
+            quote: 0,
             first_run,
             end_run,
+        }
+    }
+
+    fn parts(text: &str, runs: Vec<Run>, blocks: Vec<Block>) -> RichTextParts {
+        RichTextParts {
+            text: Arc::from(text),
+            runs,
+            blocks,
+            ..RichTextParts::default()
         }
     }
 
@@ -385,32 +493,33 @@ mod tests {
         assert_eq!(r.runs().len(), 1);
         assert_eq!(r.run_text(&r.runs()[0]), "héllo\nworld");
         assert_eq!(r.block_runs(&r.blocks()[0]).len(), 1);
+        assert!(r.links().is_empty());
+        assert_eq!(r.spoiler_count(), 0);
     }
 
     #[test]
     fn new_checks_invariants() {
-        let text: Arc<str> = Arc::from("héllo");
-        let ok = RichText::new(text.clone(), vec![run(0, 1), run(1, 6)], vec![para(0, 2)]);
+        let ok = RichText::new(parts("héllo", vec![run(0, 1), run(1, 6)], vec![para(0, 2)]));
         assert!(ok.is_ok());
         assert_eq!(
-            RichText::new(text.clone(), vec![run(0, 2)], vec![para(0, 1)]),
+            RichText::new(parts("héllo", vec![run(0, 2)], vec![para(0, 1)])),
             Err(RichTextError::BadRange(0)),
             "inside a two-byte char"
         );
         assert_eq!(
-            RichText::new(text.clone(), vec![run(0, 9)], vec![para(0, 1)]),
+            RichText::new(parts("héllo", vec![run(0, 9)], vec![para(0, 1)])),
             Err(RichTextError::BadRange(0))
         );
         assert_eq!(
-            RichText::new(text.clone(), vec![run(1, 3), run(0, 1)], vec![para(0, 2)]),
+            RichText::new(parts("héllo", vec![run(1, 3), run(0, 1)], vec![para(0, 2)])),
             Err(RichTextError::Unordered(1))
         );
         assert_eq!(
-            RichText::new(text.clone(), vec![run(0, 1)], vec![]),
+            RichText::new(parts("héllo", vec![run(0, 1)], vec![])),
             Err(RichTextError::Orphan(0))
         );
         assert_eq!(
-            RichText::new(text.clone(), vec![run(0, 1)], vec![para(0, 2)]),
+            RichText::new(parts("héllo", vec![run(0, 1)], vec![para(0, 2)])),
             Err(RichTextError::BadBlock(0))
         );
         let deep = Block {
@@ -419,20 +528,66 @@ mod tests {
                 number: 0,
                 level: 2,
             },
+            quote: 0,
             first_run: 0,
             end_run: 1,
         };
         assert_eq!(
-            RichText::new(text, vec![run(0, 1)], vec![deep]),
+            RichText::new(parts("héllo", vec![run(0, 1)], vec![deep])),
+            Err(RichTextError::TooDeep(0))
+        );
+        let deep_quote = Block {
+            quote: MAX_QUOTE_DEPTH + 1,
+            ..para(0, 1)
+        };
+        assert_eq!(
+            RichText::new(parts("héllo", vec![run(0, 1)], vec![deep_quote])),
             Err(RichTextError::TooDeep(0))
         );
     }
 
     #[test]
+    fn overlays_must_exist() {
+        let linked = Run {
+            link: Some(0),
+            ..run(0, 1)
+        };
+        assert_eq!(
+            RichText::new(parts("ab", vec![linked.clone()], vec![para(0, 1)])),
+            Err(RichTextError::BadOverlay(0))
+        );
+        let with_link = RichTextParts {
+            links: vec![Link {
+                target: Arc::from("https://a.example"),
+                form: LinkForm::Masked,
+            }],
+            ..parts("ab", vec![linked], vec![para(0, 1)])
+        };
+        let r = RichText::new(with_link).expect("valid");
+        assert_eq!(
+            r.run_link(&r.runs()[0]).map(|l| l.form),
+            Some(LinkForm::Masked)
+        );
+        let hidden = Run {
+            spoiler: Some(0),
+            ..run(0, 1)
+        };
+        assert_eq!(
+            RichText::new(parts("ab", vec![hidden.clone()], vec![para(0, 1)])),
+            Err(RichTextError::BadOverlay(0))
+        );
+        let counted = RichTextParts {
+            spoiler_count: 1,
+            ..parts("ab", vec![hidden], vec![para(0, 1)])
+        };
+        assert_eq!(RichText::new(counted).map(|r| r.spoiler_count()), Ok(1));
+    }
+
+    #[test]
     fn styles_combine() {
-        let s = Style::STRONG | Style::SPOILER;
+        let s = Style::STRONG | Style::CODE;
         assert!(s.contains(Style::STRONG));
-        assert!(s.contains(Style::SPOILER));
-        assert!(!s.contains(Style::CODE));
+        assert!(s.contains(Style::CODE));
+        assert!(!s.contains(Style::EM));
     }
 }

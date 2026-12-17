@@ -1702,6 +1702,7 @@ period with no open crash-class defects.
 | D-37 | `owncord-voice` has an `UnavailableEngine` that refuses every join and holds its output channel open; it is the engine until the LiveKit engine is wired in the app | The client and app run and are measured without media code; nothing reports a call that cannot happen |
 | D-38 | The sign-in sequence (password, TOTP step, certificate pin, sign-out barrier, retry) lives in `owncord-client::flow` as `SignInFlow`; the keychain token is written only after `connect` returns Ok, and failures map to a closed `FailureKind` the UI words | Headless and testable without GPUI; one place decides when a token is kept |
 | D-39 | `owncord-viewmodel` feature `fixtures` provides a sample session (channels, people, messages, voice participants) for interaction tests, screenshots and the measurement example only | One shared sample instead of per-test copies; never enabled in the shipped binary |
+| D-40 | `RichText` carries links and spoilers as per-run overlays (`Run::link` into a link table, `Run::spoiler` group id) and quotes as a per-block depth (0..=2); mentions, `#channel` names, pasted message and invite links and `:shortcode:` emoji are run kinds the renderer resolves, falling back to the run text | The current client's markup puts styled text, code and mentions inside masked links and spoilers, and lists and headings inside quotes; a run kind or a block kind cannot hold both |
 
 ### 15.2 Maintainer decisions (2026-12-16)
 
