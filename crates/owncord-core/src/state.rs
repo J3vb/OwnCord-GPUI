@@ -409,6 +409,13 @@ impl DomainState {
         self.read.take_marks(now)
     }
 
+    /// Whether `channel`'s window already holds `message`.
+    pub fn holds(&self, channel: ChannelId, message: owncord_proto::MessageId) -> bool {
+        self.windows
+            .get(&WindowKey(channel))
+            .is_some_and(|w| w.rows.contains_key(&message))
+    }
+
     /// A channel's unread counters.
     pub fn unread(&self, channel: ChannelId) -> Option<crate::rows::UnreadRow> {
         self.read.get(channel)

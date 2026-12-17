@@ -520,6 +520,7 @@ impl ClientHandle {
                 history: params.history,
                 clock: params.clock,
                 sink: Arc::clone(&inner.deltas) as _,
+                alerts: None,
                 voice: voice_tx,
                 panes: inner.panes.subscribe(),
                 first_sign_in: params.first_sign_in,
