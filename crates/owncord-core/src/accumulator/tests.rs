@@ -28,6 +28,7 @@ fn row(id: i64, text: &str) -> Arc<MessageRow> {
         author: UserId::new(1).unwrap(),
         author_name: Arc::from("a"),
         content: Arc::from(text),
+        rich: crate::rows::rich_of(text),
         timestamp: Arc::from("t"),
         edited_at: None,
         attachments: 0,
@@ -196,6 +197,135 @@ fn snapshot_supersedes_window_deltas_and_session_end_supersedes_everything() {
         .dropped
     );
     assert!(a.is_empty());
+}
+
+#[test]
+fn prepended_rows_merge_like_appended_ones() {
+    let mut a = DeltaAccumulator::new();
+    a.push(group(
+        1,
+        1,
+        vec![DeltaKind::MessagesPrepended {
+            window: W,
+            rows: vec![row(1, "a"), row(2, "a")],
+        }],
+    ));
+    a.push(group(
+        1,
+        2,
+        vec![DeltaKind::MessageReplaced {
+            window: W,
+            row: row(2, "b"),
+        }],
+    ));
+    a.push(group(
+        1,
+        3,
+        vec![DeltaKind::MessageRemoved {
+            window: W,
+            key: row(1, "").key,
+        }],
+    ));
+    let all = a.take_all();
+    assert_eq!(all.len(), 1, "both later deltas merged into the prepend");
+    let DeltaKind::MessagesPrepended { rows, .. } = &all[0].deltas[0].kind else {
+        panic!()
+    };
+    assert_eq!(rows.len(), 1);
+    assert_eq!(&*rows[0].content, "b");
+}
+
+#[test]
+fn history_edges_are_last_write_wins_and_survive_a_snapshot() {
+    let mut a = DeltaAccumulator::new();
+    let edges = |older, newer| DeltaKind::HistoryChanged {
+        window: W,
+        older,
+        newer,
+    };
+    a.push(group(
+        1,
+        1,
+        vec![edges(HistoryEdge::Loading, HistoryEdge::End)],
+    ));
+    a.push(group(
+        1,
+        2,
+        vec![
+            DeltaKind::MessagesPrepended {
+                window: W,
+                rows: vec![row(1, "a")],
+            },
+            edges(HistoryEdge::More, HistoryEdge::End),
+        ],
+    ));
+    a.push(group(
+        1,
+        3,
+        vec![DeltaKind::WindowSnapshot {
+            window: W,
+            rev: Rev(3),
+            rows: Arc::from(vec![row(1, "a")]),
+            stale: false,
+        }],
+    ));
+    let kinds: Vec<DeltaKind> = a
+        .take_all()
+        .into_iter()
+        .flat_map(|g| g.deltas)
+        .map(|d| d.kind)
+        .collect();
+    assert_eq!(kinds.len(), 2, "{kinds:?}");
+    assert_eq!(kinds[0], edges(HistoryEdge::More, HistoryEdge::End));
+    assert!(matches!(kinds[1], DeltaKind::WindowSnapshot { .. }));
+}
+
+#[test]
+fn an_unload_is_a_barrier_for_later_replaces() {
+    let mut a = DeltaAccumulator::new();
+    a.push(group(
+        1,
+        1,
+        vec![DeltaKind::MessagesAppended {
+            window: W,
+            rows: vec![row(1, "a")],
+        }],
+    ));
+    a.push(group(
+        1,
+        2,
+        vec![DeltaKind::MessagesUnloaded {
+            window: W,
+            keys: vec![row(1, "").key],
+        }],
+    ));
+    a.push(group(
+        1,
+        3,
+        vec![DeltaKind::MessageReplaced {
+            window: W,
+            row: row(1, "b"),
+        }],
+    ));
+    let all = a.take_all();
+    assert_eq!(all.len(), 3, "nothing merged across the unload");
+    let mut view = DeltaView::default();
+    view.apply_all(&all);
+    assert!(view.windows[&W].is_empty());
+}
+
+#[test]
+fn prepended_rows_count_towards_the_overflow_mark() {
+    let mut a = DeltaAccumulator::new();
+    let rows: Vec<_> = (1..=i64::try_from(WINDOW_OVERFLOW_ROWS).unwrap() + 1)
+        .map(|i| row(i, "x"))
+        .collect();
+    let out = a.push(group(
+        1,
+        1,
+        vec![DeltaKind::MessagesPrepended { window: W, rows }],
+    ));
+    assert_eq!(out.overflowed, vec![W]);
 }
 
 #[test]
@@ -530,6 +660,12 @@ impl Harness {
     fn finish(&mut self) {
         let groups = self.acc.take_all();
         self.merged.apply_all(groups.iter());
+        // An append merged away with its remove never creates the window's
+        // entry in the merged view; an empty list and none show the same
+        // (G-221).
+        for v in [&mut self.merged, &mut self.unmerged] {
+            v.windows.retain(|_, rows| !rows.is_empty());
+        }
     }
 }
 

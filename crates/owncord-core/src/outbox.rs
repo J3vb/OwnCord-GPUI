@@ -15,7 +15,9 @@ use owncord_proto::payloads::{ChatSend, MAX_MESSAGE_CHARS};
 use owncord_proto::{ChannelId, ClientMessageId, MessageId, RequestId, UserId, WsErrorCode};
 use tokio::time::Instant;
 
-use crate::rows::{FailReason, MessageKey, MessageRow, RowState};
+use owncord_text::RichText;
+
+use crate::rows::{FailReason, MessageKey, MessageRow, RowState, rich_of};
 
 /// Most entries per (server, account).
 pub const MAX_OUTBOX_ENTRIES: usize = 64;
@@ -62,6 +64,8 @@ struct Entry {
     id: ClientMessageId,
     channel: ChannelId,
     content: Arc<str>,
+    /// `content` parsed once for every echo built from it.
+    rich: Arc<RichText>,
     state: EntryState,
     /// Envelope id of the latest frame written for it.
     request: Option<RequestId>,
@@ -95,6 +99,8 @@ pub enum Ack {
         channel: ChannelId,
         /// Its text (to build the row when only `chat_send_ok` came).
         content: Arc<str>,
+        /// The text parsed.
+        rich: Arc<RichText>,
     },
     /// Already acknowledged (a duplicate ack); nothing to do.
     AlreadyAcked,
@@ -173,6 +179,7 @@ impl Outbox {
             id,
             channel,
             content: Arc::from(content),
+            rich: rich_of(content),
             state: EntryState::Pending,
             request: None,
             written_at: None,
@@ -248,6 +255,7 @@ impl Outbox {
             local: e.id,
             channel: e.channel,
             content: e.content,
+            rich: e.rich,
         }
     }
 
@@ -388,6 +396,7 @@ fn echo(e: &Entry, me: UserId, my_name: &Arc<str>) -> MessageRow {
         author: me,
         author_name: Arc::clone(my_name),
         content: Arc::clone(&e.content),
+        rich: Arc::clone(&e.rich),
         timestamp: Arc::from(""),
         edited_at: None,
         attachments: 0,

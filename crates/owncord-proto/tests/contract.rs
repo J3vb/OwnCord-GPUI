@@ -16,12 +16,13 @@
 use owncord_proto::payloads::{
     Auth, AuthError, AuthOk, ChannelCreate, ChannelDelete, ChannelUpdate, ChatDeleted, ChatEdited,
     ChatMessage, ChatSend, ChatSendOk, ErrorFrame, Ping, Pong, Ready, ServerPayload, ServerRestart,
-    VoiceDisconnected, VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceMoved, VoiceStateFrame,
-    VoiceTokenFrame,
+    VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin,
+    VoiceLeaveRequest, VoiceLeft, VoiceMoved, VoiceRosterFrame, VoiceSpeak, VoiceStateFrame,
+    VoiceTokenFrame, VoiceWatch,
 };
 use owncord_proto::{
     ChannelId, ClientFrame, ClientMsgType, Envelope, MessageId, OWNCORD_COMMIT, PROTOCOL_EPOCH,
-    ServerMsgType,
+    ServerMsgType, UserId,
 };
 use secrecy::SecretString;
 use serde_json::{Map, Value, json};
@@ -145,6 +146,11 @@ fn decoder(kind: &str) -> Option<Decoder> {
         "voice_leave" => d::<VoiceLeft>,
         "voice_moved" => d::<VoiceMoved>,
         "voice_disconnected" => d::<VoiceDisconnected>,
+        "voice_e2ee_announce" => d::<VoiceE2eeAnnounceIn>,
+        "voice_e2ee_offer" => d::<VoiceE2eeOfferIn>,
+        // No fixture journey declares the voice_roster feature; its shape is
+        // checked by the payload's unit test.
+        "voice_roster" => d::<VoiceRosterFrame>,
         _ => return None,
     })
 }
@@ -215,6 +221,8 @@ const BASELINE: &[&str] = &[
     "voice_leave",
     "voice_moved",
     "voice_disconnected",
+    "voice_e2ee_announce",
+    "voice_e2ee_offer",
 ];
 
 #[test]
@@ -312,6 +320,37 @@ fn ours(kind: &str, fixture: &Value) -> Option<String> {
         "voice_leave" => ClientFrame::new(id, &VoiceLeaveRequest {})
             .to_json()
             .unwrap(),
+        "voice_e2ee_offer" => {
+            let offer = VoiceE2eeOfferOut {
+                target_user_id: UserId::new(p["target_user_id"].as_i64().unwrap()).unwrap(),
+                encrypted_key: p["encrypted_key"].as_str().unwrap().to_string(),
+                iv: p["iv"].as_str().unwrap().to_string(),
+            };
+            ClientFrame::new(id, &offer).to_json().unwrap()
+        }
+        "voice_speak" => ClientFrame::new(
+            id,
+            &VoiceSpeak {
+                speaking: p["speaking"].as_bool(),
+            },
+        )
+        .to_json()
+        .unwrap(),
+        "voice_watch" => {
+            let watch = VoiceWatch {
+                user_ids: p["user_ids"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|v| UserId::new(v.as_i64().unwrap()).unwrap())
+                    .collect(),
+                music_id: p
+                    .get("music_id")
+                    .and_then(Value::as_i64)
+                    .and_then(UserId::new),
+            };
+            ClientFrame::new(id, &watch).to_json().unwrap()
+        }
         _ => return None,
     })
 }
@@ -339,7 +378,16 @@ fn c2s_frames_we_build_match_fixture_key_sets() {
         );
         seen.insert(kind.to_string());
     }
-    for kind in ["auth", "chat_send", "ping", "voice_join", "voice_leave"] {
+    for kind in [
+        "auth",
+        "chat_send",
+        "ping",
+        "voice_join",
+        "voice_leave",
+        "voice_e2ee_offer",
+        "voice_speak",
+        "voice_watch",
+    ] {
         assert!(seen.contains(kind), "no fixture exercised {kind}");
     }
 }

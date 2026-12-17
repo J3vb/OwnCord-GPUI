@@ -751,6 +751,29 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-17; Status: resolved (2026-12-17).
 - Refs: `crates/owncord-crypto/testdata/gen-vectors.mjs`.
 
+## Message list
+
+### G-220 A one-row splice over the scroll anchor moves the reader
+- Symptom: editing the message at the top of the viewport, or a regroup of that row after a prepend, snaps the list so the row's top edge sits at the viewport top: the reader jumps by however far into the row they had scrolled.
+- Cause: gpui 0.3.0 `ListState::splice` treats the spliced range as new items; when the range holds the scroll anchor's item it resets the anchor to the range start with `offset_in_item` 0. `remeasure_items(range)` keeps the item and its in-row offset and only marks it for measuring again.
+- Fix: `MessageWindow` records an in-place row change as `ListChange::Changed { range }`, which the list maps to `remeasure_items`; `Splice` is used only when rows come or go. Prepends (`Splice { range: 0..0 }`) above the anchor shift its index and keep the offset.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: gpui 0.3.0 `src/elements/list.rs` (`splice_focusable`, `remeasure_items_with_scroll_anchor`).
+
+### G-221 The merged/unmerged accumulator property test failed now and then on an empty window
+- Symptom: `merged_and_unmerged_application_agree` failed in a small share of runs: one view held `{window: []}`, the other no entry for the window.
+- Cause: `DeltaView` creates a window's entry on the first append. When an append and its remove merge away in the accumulator, the merged view never sees the append, so it never creates the entry; the unmerged view keeps an empty list. Both show nothing.
+- Fix: the harness drops empty window lists from both views before comparing.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `crates/owncord-core/src/accumulator/tests.rs`.
+
+### G-222 A revalidation landing after a sent message cleared its `client_message_id`
+- Symptom: the real-server `fan_out_between_two_clients` scenario failed now and then: the sender's row had no `client_message_id` although its echo had been reconciled.
+- Cause: the connect-time revalidation read the newest page before the send and applied it after the `chat_message`. REST rows carry no `client_message_id`, so the fetched row differed from the live one and replaced it.
+- Fix: `finish_fetch` keeps the resident row's `client_message_id` when the fetched row has none; unit test `a_fetch_after_the_live_row_keeps_its_client_message_id`.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `crates/owncord-core/src/state.rs` (`finish_fetch`), `crates/owncord-realserver-tests/tests/realserver.rs`.
+
 ## Platform integration (lane D)
 
 ### G-260 GPUI 0.3 cannot hide a window on Linux or Windows

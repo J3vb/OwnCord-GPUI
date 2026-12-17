@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use owncord_proto::payloads::{
     Capabilities, ChatDeleted, ChatEdited, ChatMessage, ChatSendOk, MessagePage, ReadyChannel,
-    VoiceStateRow,
+    VoiceE2eeAnnounceIn, VoiceStateRow,
 };
 use owncord_proto::{ChannelId, ClientMessageId, MessageId, RequestId, UserId, WsErrorCode};
 
@@ -90,6 +90,9 @@ pub struct DomainState {
     windows: BTreeMap<WindowKey, Window>,
     capabilities: Capabilities,
     voice: BTreeMap<UserId, VoiceStateRow>,
+    /// The latest `voice_e2ee_announce` of each peer, with the channel it
+    /// was in when it announced (keys are per join).
+    voice_keys: BTreeMap<UserId, (ChannelId, Arc<VoiceE2eeAnnounceIn>)>,
     outbox: Outbox,
     visible_clock: u64,
     /// Server clock minus device clock, ms.
@@ -153,6 +156,15 @@ impl DomainState {
         self.voice.values().cloned().collect()
     }
 
+    /// The stored announces of peers still in the channel they announced
+    /// in.
+    pub fn voice_keys(&self) -> Vec<Arc<VoiceE2eeAnnounceIn>> {
+        self.voice_keys
+            .values()
+            .map(|(_, a)| Arc::clone(a))
+            .collect()
+    }
+
     /// The channel tree.
     pub fn channel_tree(&self) -> Arc<[Arc<ChannelRow>]> {
         sorted_tree(&self.channels)
@@ -205,6 +217,7 @@ impl DomainState {
         }
         self.capabilities = capabilities;
         self.voice = voice.iter().map(|v| (v.user_id, v.clone())).collect();
+        self.retain_voice_keys();
         if let Some(offset) = clock_offset_ms {
             self.clock_offset_ms = offset;
         }
@@ -242,6 +255,40 @@ impl DomainState {
     /// `voice_state`.
     pub fn apply_voice_state(&mut self, row: &VoiceStateRow) {
         self.voice.insert(row.user_id, row.clone());
+        self.retain_voice_keys();
+    }
+
+    /// `voice_e2ee_announce`, live or from `voice_roster`. Kept only for
+    /// another user the roster shows in this user's voice channel; returns
+    /// whether it was kept.
+    pub fn apply_voice_announce(&mut self, announce: Arc<VoiceE2eeAnnounceIn>) -> bool {
+        let Some(me) = self.me.as_ref().map(|m| m.id) else {
+            return false;
+        };
+        let channel_of = |u: &UserId| self.voice.get(u).map(|v| v.channel_id);
+        let Some(channel) = channel_of(&announce.user_id)
+            .filter(|c| announce.user_id != me && channel_of(&me) == Some(*c))
+        else {
+            return false;
+        };
+        self.voice_keys
+            .insert(announce.user_id, (channel, announce));
+        true
+    }
+
+    /// Drops the keys of peers that left voice or changed channel, and
+    /// every key once this user is out of the channel they were stored
+    /// for.
+    fn retain_voice_keys(&mut self) {
+        let mine = self
+            .me
+            .as_ref()
+            .and_then(|m| self.voice.get(&m.id))
+            .map(|v| v.channel_id);
+        let voice = &self.voice;
+        self.voice_keys.retain(|user, (channel, _)| {
+            Some(*channel) == mine && voice.get(user).is_some_and(|v| v.channel_id == *channel)
+        });
     }
 
     /// `voice_leave` broadcast. Returns whether the roster changed.
@@ -252,6 +299,7 @@ impl DomainState {
             .is_some_and(|v| v.channel_id == channel)
         {
             self.voice.remove(&user);
+            self.retain_voice_keys();
             true
         } else {
             false
@@ -384,7 +432,14 @@ impl DomainState {
             if win.deleted_during_fetch.contains(&m.id) {
                 continue;
             }
-            let row = MessageRow::from_wire(m);
+            let mut row = MessageRow::from_wire(m);
+            // REST rows carry no `client_message_id`: a row the live path
+            // already reconciled keeps its own.
+            if row.client_message_id.is_none()
+                && let Some(old) = win.rows.get(&m.id)
+            {
+                row.client_message_id = old.client_message_id;
+            }
             match win.rows.get(&m.id) {
                 Some(old) if **old == row => {}
                 _ => {
@@ -529,6 +584,7 @@ impl DomainState {
             local,
             channel,
             content,
+            rich,
         } = self
             .outbox
             .acknowledge(ok.client_message_id, request, ok.message_id)
@@ -556,6 +612,7 @@ impl DomainState {
             author: me.id,
             author_name: me.name,
             content,
+            rich,
             timestamp: Arc::from(ok.timestamp.0.as_str()),
             edited_at: None,
             attachments: 0,
@@ -589,7 +646,7 @@ impl DomainState {
             return Vec::new();
         };
         let mut row = (**old).clone();
-        row.content = Arc::from(e.content.as_str());
+        row.set_content(&e.content);
         row.edited_at = e.edited_at.as_ref().map(|t| Arc::from(t.0.as_str()));
         if let Some(list) = &e.attachments {
             row.attachments = u32::try_from(list.len()).unwrap_or(u32::MAX);
@@ -822,6 +879,27 @@ mod tests {
         assert!(s.outbox().is_empty());
         let mid = MessageId::new(20).unwrap();
         assert_eq!(echo_rows(&s, w), vec![MessageKey::Server(mid)]);
+    }
+
+    /// A revalidation that lands after the live row keeps the row's
+    /// `client_message_id`, which REST rows do not carry.
+    #[test]
+    fn a_fetch_after_the_live_row_keeps_its_client_message_id() {
+        let mut s = state();
+        let w = WindowKey(ChannelId::new(5).unwrap());
+        let id = s
+            .outbox_mut()
+            .enqueue(w.0, "hello", 1_800_000_000_000, [7; 16])
+            .unwrap();
+        let ticket = s.begin_fetch(w).unwrap();
+        s.apply_chat_message(&msg(20, 5, 1, "hello", Some(id)), Rev(2));
+        let page = MessagePage {
+            messages: vec![msg(20, 5, 1, "hello", None)],
+            has_more: false,
+        };
+        s.finish_fetch(ticket, &[page], true, true, Rev(3));
+        let row = s.window(w).unwrap().rows().next().unwrap().clone();
+        assert_eq!(row.client_message_id, Some(id));
     }
 
     /// Pages that do not reach the resident rows replace the window up to
