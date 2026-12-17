@@ -17,7 +17,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, Textar
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{Icon as KitIcon, Sizable as _};
 
-use crate::text::Text;
+use crate::text::{Text, UserText};
 use crate::theme::{Theme, ThemeTokens};
 
 pub use gpui_kit::assets::IconName;
@@ -32,7 +32,8 @@ gpui_kit::assets::icon_assets!(
         Users,
         MessageSquare,
         ShieldCheck,
-        X
+        X,
+        Server
     ]
 );
 
@@ -222,6 +223,12 @@ impl TextField {
     /// The element, `id` for tests and focus order.
     pub fn render(&self, id: ElementId) -> impl IntoElement + use<> {
         Input::new(&self.state).id(id).large()
+    }
+
+    /// The field without its own border and fill, for a box drawn around
+    /// it (the top bar's search).
+    pub fn render_plain(&self, id: ElementId) -> impl IntoElement + use<> {
+        Input::new(&self.state).id(id).appearance(false).small()
     }
 }
 
@@ -481,7 +488,7 @@ type MenuHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 /// One entry of a button's menu.
 #[derive(Clone)]
 pub struct MenuItem {
-    label: Text,
+    label: SharedString,
     danger: bool,
     on_click: MenuHandler,
 }
@@ -489,6 +496,15 @@ pub struct MenuItem {
 impl MenuItem {
     /// An entry labelled `label`.
     pub fn new(label: Text, on_click: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        Self::labelled(label.resolve(), on_click)
+    }
+
+    /// An entry showing user content (a server or channel name).
+    pub fn user(label: UserText, on_click: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        Self::labelled(label.0, on_click)
+    }
+
+    fn labelled(label: SharedString, on_click: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         Self {
             label,
             danger: false,
@@ -511,7 +527,7 @@ impl Button {
             for item in &items {
                 let f = Rc::clone(&item.on_click);
                 let mut entry =
-                    PopupMenuItem::new(item.label.resolve()).on_click(move |_, w, cx| f(w, cx));
+                    PopupMenuItem::new(item.label.clone()).on_click(move |_, w, cx| f(w, cx));
                 if item.danger {
                     entry = entry.danger();
                 }
@@ -558,6 +574,11 @@ impl IntoElement for CheckBox {
     fn into_element(self) -> Self::Element {
         self.inner.into_element()
     }
+}
+
+/// A tooltip builder for `.tooltip(...)` on an element: shows `text`.
+pub fn tooltip(text: SharedString) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
+    move |window, cx| gpui_kit::component::tooltip::Tooltip::new(text.clone()).build(window, cx)
 }
 
 /// An icon element.
