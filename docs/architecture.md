@@ -749,7 +749,10 @@ reach participants whatever they focus.
   the reader's place across a reconnect while detached (`messages/around`
   for the anchor) is phase 2.
 - Every row carries its markup parsed once on the tokio side
-  (`MessageRow::rich`, built only by `rich_of`); the UI never parses.
+  (`MessageRow::rich`, built only by `rich_of` over `owncord_text::parse`); the UI never parses. The client warms the parser on a
+  worker at start (G-282). `MessageRow::broadcast` carries the server's
+  `mentions_everyone` and `mentions_here`: only then are `@everyone` and
+  `@here` drawn as mentions.
 - History rows carry no `client_message_id` (the REST message shape omits
   it), so outbox echoes are reconciled by `chat_send_ok` and the
   `chat_message` broadcast.
