@@ -115,6 +115,7 @@ impl Harness {
             history,
             clock: Arc::new(clock.clone()),
             sink: acc.clone(),
+            alerts: None,
             voice: voice_tx,
             panes: panes_rx,
             first_sign_in: false,
