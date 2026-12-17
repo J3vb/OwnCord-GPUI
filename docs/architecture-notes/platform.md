@@ -232,11 +232,22 @@ activation only asks for attention (G-261).
   the server, no mutes, no blocks, every preference on, "Suppress
   @everyone" off, not Do Not Disturb). The flash and the chime are planned
   here and delivered when the window and audio lanes offer them.
-  Waiting on the protocol crate: the webhook byline and its BOT mark
-  (`ChatMessage` has no `webhook_author` yet, so the account's name shows),
-  and the server-row gate for kinds this client does not know (the current
-  client ignores every non-empty `kind`; the decoder maps an unknown kind to
-  none).
+  A message with any `kind`, an unknown one included, is a server row and
+  never alerts, as in the current client.
+- **App wiring** (`owncord-app::alerts`): the pump drains the shared
+  `AlertQueue` right after each turn, so the view models already hold that
+  turn's deltas. One policy per signed-in session is kept and dropped when
+  its session ends (its pending rises go with it); one timer waits for the
+  earliest due rise over all policies. The view answers only for the live
+  session's channel tree and member list: a message on another signed-in
+  server is titled with the channel fallback ("#Channel 7") and its activity
+  entries do not alert; each of tree, member list and message window counts
+  only while it holds that session. DMs and threads are not in the view
+  models yet, so they are unknown places too, and the watermark is the
+  newest loaded row until the unread pointer reaches the view models. Focus
+  is read from the window when the shell opens and cleared when it closes
+  (close-to-tray). Only the popup is delivered; flash and chime wait for
+  their lanes.
 - **Text** in `owncord-desktop::notify`, as the current client words it
   (`lib/notificationDelivery.ts`, `i18n/connect.ts`): plain text through
   `sanitize_plain`; title at most 80 characters and body at most 100, each

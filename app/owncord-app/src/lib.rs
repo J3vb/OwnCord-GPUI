@@ -9,6 +9,7 @@
 //!
 //! Layer rules: `docs/architecture.md` section 2.3 and 2.4.
 
+pub mod alerts;
 pub mod app;
 pub mod chat;
 pub mod connect_backend;

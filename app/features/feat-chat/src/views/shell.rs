@@ -79,6 +79,11 @@ pub struct ServerShell {
     pub(crate) members_overlay: bool,
     /// The sidebar open over the chat (narrow layout).
     pub(crate) sidebar_overlay: bool,
+    /// The typing line, its own view: typing is the chattiest change.
+    pub(crate) typing: Entity<super::messages::TypingLine>,
+    /// The unread revision drawn last: only a counter change redraws the
+    /// shell, never a typing change.
+    unread_rev: u64,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
     _new_day: Task<()>,
@@ -99,11 +104,12 @@ impl ServerShell {
         );
         let search = TextField::new(Text::new(Key::SearchJumpPlaceholder), false, window, cx);
         let m = models.read(cx);
-        let (servers, tree, members, navigator) = (
+        let (servers, tree, members, navigator, activity) = (
             m.servers.clone(),
             m.tree.clone(),
             m.members.clone(),
             m.navigator.clone(),
+            m.activity.clone(),
         );
         let tz = m.tz().clone();
         let today = today(&tz);
@@ -137,6 +143,18 @@ impl ServerShell {
             }
         }));
         subs.push(cx.observe(&servers, |_, _, cx| cx.notify()));
+        subs.push(cx.observe(&activity, |this, activity, cx| {
+            let rev = activity.read(cx).unread_rev();
+            if rev != this.unread_rev {
+                this.unread_rev = rev;
+                cx.notify();
+            }
+        }));
+        let typing = {
+            let models = models.clone();
+            cx.new(|cx| super::messages::TypingLine::new(models, cx))
+        };
+        let unread_rev = activity.read(cx).unread_rev();
         subs.push(cx.observe(&members, |this, _, cx| {
             this.remeasure_on_new_names(cx);
             cx.notify();
@@ -155,6 +173,8 @@ impl ServerShell {
             names: Names::default(),
             members_overlay: false,
             sidebar_overlay: false,
+            typing,
+            unread_rev,
             focus: cx.focus_handle(),
             _subscriptions: subs,
             _new_day: Self::refresh_each_day(tz, cx),
@@ -205,6 +225,11 @@ impl ServerShell {
     /// The open channel (tests).
     pub fn open_channel(&self) -> Option<ChannelId> {
         self.open.as_ref().map(|o| o.channel)
+    }
+
+    /// The typing line's text now (tests).
+    pub fn typing_text(&self, cx: &gpui::App) -> Option<gpui::SharedString> {
+        self.typing.read(cx).text(cx)
     }
 
     /// The composer (tests).
