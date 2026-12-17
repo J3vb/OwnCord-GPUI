@@ -5,13 +5,17 @@
 //! notice says*, always as bounded plain text, and names the adapter trait
 //! each OS implements in `owncord-platform`.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use owncord_proto::ChannelId;
 use owncord_text::deep_link::{DeepLink, LinkHost};
 use owncord_text::{PlainTextLimits, sanitize_plain};
 
-use crate::event::NoticeTarget;
+pub use owncord_platform::notify::NotifyOptions;
+#[cfg(target_os = "linux")]
+use owncord_platform::notify::OsNotice;
+
+use crate::event::{NoticeTarget, PlatformEvent, PlatformEventSender};
 
 /// Longest title, in characters.
 pub const MAX_TITLE_CHARS: usize = 64;
@@ -139,21 +143,7 @@ impl NoticeTarget {
     }
 }
 
-/// Escapes the three characters a notification server that advertises
-/// `body-markup` reads as markup. `&` first, so an entity is not escaped
-/// twice.
-pub fn escape_body_markup(body: &str) -> String {
-    let mut out = String::with_capacity(body.len());
-    for c in body.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            _ => out.push(c),
-        }
-    }
-    out
-}
+pub use owncord_platform::notify::escape_body_markup;
 
 /// Escapes the five XML metacharacters (Windows toast XML). `&` first.
 pub fn escape_xml(value: &str) -> String {
@@ -188,6 +178,105 @@ pub struct NoNotifier;
 impl Notifier for NoNotifier {
     fn show(&self, _notice: Notice) {}
     fn withdraw(&self, _tag: &NoticeTag) {}
+}
+
+/// How many notice targets a click can still reach, newest kept.
+pub const REMEMBERED_TARGETS: usize = owncord_platform::notify::REMEMBERED_NOTICES;
+
+/// The OS key of a tag: server key and channel id. A server key holds no
+/// control characters, so the separator cannot be forged.
+fn tag_key(tag: &NoticeTag) -> Arc<str> {
+    format!("{}\u{1f}{}", tag.server, tag.channel.get()).into()
+}
+
+/// Where a click on each live notice leads, newest last.
+#[derive(Debug, Default)]
+struct Targets(Mutex<Vec<(Arc<str>, NoticeTarget)>>);
+
+impl Targets {
+    fn remember(&self, key: Arc<str>, target: NoticeTarget) {
+        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        all.retain(|(k, _)| *k != key);
+        all.push((key, target));
+        if all.len() > REMEMBERED_TARGETS {
+            all.remove(0);
+        }
+    }
+
+    fn forget(&self, key: &str) {
+        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        all.retain(|(k, _)| &**k != key);
+    }
+
+    fn get(&self, key: &str) -> Option<NoticeTarget> {
+        let all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        all.iter()
+            .find(|(k, _)| &**k == key)
+            .map(|(_, t)| t.clone())
+    }
+}
+
+/// The OS notifier: shows [`Notice`]s through `owncord-platform` and turns
+/// a click into [`PlatformEvent::NotificationActivated`].
+#[derive(Debug)]
+pub struct SystemNotifier {
+    #[cfg(target_os = "linux")]
+    bus: owncord_platform::notify::BusNotifier,
+    targets: Arc<Targets>,
+}
+
+impl SystemNotifier {
+    /// Connects to the OS notification service. `None` where there is none
+    /// (no notification server, or an OS without an adapter yet); the app
+    /// then uses [`NoNotifier`].
+    pub async fn start(options: NotifyOptions, events: PlatformEventSender) -> Option<Self> {
+        let targets = Arc::new(Targets::default());
+        let lookup = Arc::clone(&targets);
+        let on_click: owncord_platform::notify::ClickHandler = Arc::new(move |key| {
+            if let Some(target) = lookup.get(&key) {
+                events.offer(PlatformEvent::NotificationActivated(target));
+            }
+        });
+        #[cfg(target_os = "linux")]
+        {
+            match owncord_platform::notify::BusNotifier::connect(options, on_click).await {
+                Ok(bus) => Some(Self { bus, targets }),
+                Err(e) => {
+                    tracing::info!(error = %e, "notifications are off");
+                    None
+                }
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (options, on_click, targets);
+            None
+        }
+    }
+}
+
+impl Notifier for SystemNotifier {
+    fn show(&self, notice: Notice) {
+        let key = tag_key(&notice.tag);
+        self.targets.remember(Arc::clone(&key), notice.target);
+        #[cfg(target_os = "linux")]
+        if !self.bus.show(OsNotice {
+            tag: key,
+            title: notice.title,
+            body: notice.body,
+        }) {
+            tracing::debug!("a notice was dropped: the queue is full");
+        }
+    }
+
+    fn withdraw(&self, tag: &NoticeTag) {
+        let key = tag_key(tag);
+        self.targets.forget(&key);
+        #[cfg(target_os = "linux")]
+        if !self.bus.withdraw(key) {
+            tracing::debug!("a withdrawal was dropped: the queue is full");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -267,5 +356,34 @@ mod tests {
             channel_only.link().unwrap().format(),
             "owncord-next://channel/4?host=chat.example.org%3A8443"
         );
+    }
+
+    #[test]
+    fn a_tag_key_names_server_and_channel_and_targets_keep_the_newest() {
+        let t = target();
+        let tag = NoticeTag {
+            server: Arc::clone(&t.server),
+            channel: t.channel,
+        };
+        let key = tag_key(&tag);
+        assert_eq!(&*key, format!("{}\u{1f}{}", t.server, t.channel.get()));
+        let targets = Targets::default();
+        targets.remember(Arc::clone(&key), t.clone());
+        let newer = NoticeTarget {
+            message: MessageId::new(99),
+            ..t.clone()
+        };
+        targets.remember(Arc::clone(&key), newer.clone());
+        assert_eq!(targets.get(&key), Some(newer));
+        for n in 0..REMEMBERED_TARGETS {
+            targets.remember(format!("other {n}").into(), t.clone());
+        }
+        assert_eq!(
+            targets.get(&key),
+            None,
+            "the oldest is forgotten past the cap"
+        );
+        targets.forget("other 5");
+        assert_eq!(targets.get("other 5"), None);
     }
 }

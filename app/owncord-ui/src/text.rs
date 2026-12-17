@@ -4,7 +4,8 @@
 //!
 //! English strings ported from J3vb/OwnCord `Client/src/i18n/` (AGPL-3.0):
 //! `connect.ts` (sign-in, TOTP, certificate prompts, errors), `messaging.ts`
-//! (composer), `messageStatus.ts` (dates) and `shell.ts` (shell labels).
+//! (composer), `messageStatus.ts` (dates) and `shell.ts` (shell labels); the
+//! tray words from `Client/src-tauri/src/text.rs`.
 //! The step-1 catalog is this table; Fluent catalogs with generated keys
 //! (D-21) replace it without changing the `Text` interface.
 
@@ -126,6 +127,16 @@ pub enum Key {
     Settings,
     /// "Close".
     Close,
+    /// "Show/Hide" (tray menu).
+    TrayShowHide,
+    /// "Quit" (tray menu).
+    TrayQuit,
+    /// "OwnCord" (tray tooltip).
+    TrayTooltip,
+    /// "OwnCord — 1 unread mention".
+    TrayTooltipUnreadOne,
+    /// "OwnCord — {count} unread mentions"; `{count}` may end in `+`.
+    TrayTooltipUnread,
 }
 
 fn english(key: Key) -> &'static str {
@@ -196,6 +207,11 @@ fn english(key: Key) -> &'static str {
         Key::Deafen => "Deafen",
         Key::Settings => "Settings",
         Key::Close => "Close",
+        Key::TrayShowHide => "Show/Hide",
+        Key::TrayQuit => "Quit",
+        Key::TrayTooltip => "OwnCord",
+        Key::TrayTooltipUnreadOne => "OwnCord \u{2014} 1 unread mention",
+        Key::TrayTooltipUnread => "OwnCord \u{2014} {count} unread mentions",
     }
 }
 

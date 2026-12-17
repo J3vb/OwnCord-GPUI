@@ -11,6 +11,7 @@ owncord-proto.workspace = true
 owncord-text.workspace = true
 owncord-platform.workspace = true
 tokio = { workspace = true, features = ["sync"] }
+tracing.workspace = true
 
 [lints]
 workspace = true

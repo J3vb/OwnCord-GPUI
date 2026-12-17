@@ -27,6 +27,10 @@ pub enum PlatformEvent {
     Tray(TrayCommand),
     /// The user clicked a notification.
     NotificationActivated(NoticeTarget),
+    /// Whether a tray host shows the tray icon now (`false`: the desktop's
+    /// tray went away, so a closed window can no longer be reopened from
+    /// it).
+    TrayShown(bool),
 }
 
 /// A tray click or menu item.
