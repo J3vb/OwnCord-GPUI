@@ -8,7 +8,9 @@
 //! minutes after the previous row.
 //!
 //! Every change is also recorded as a [`ListChange`] so the list view can
-//! splice its `ListState` instead of re-measuring every row.
+//! splice its `ListState` instead of re-measuring every row. A row that
+//! changed in place is a [`ListChange::Changed`], never a one-row splice:
+//! a splice over the list's scroll anchor would move the reader (G-220).
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -17,7 +19,9 @@ use std::sync::Arc;
 use jiff::Timestamp;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
-use owncord_client::types::{Delta, DeltaKind, MessageKey, MessageRow, Rev, SessionId, WindowKey};
+use owncord_client::types::{
+    Delta, DeltaKind, HistoryEdge, MessageKey, MessageRow, Rev, SessionId, WindowKey,
+};
 
 /// Rows closer than this (and by the same author) form one group.
 pub const GROUP_THRESHOLD_MS: i64 = 7 * 60 * 1000;
@@ -31,6 +35,12 @@ pub enum ListChange {
         range: Range<usize>,
         /// New rows in their place.
         count: usize,
+    },
+    /// Rows `range` (current indices) changed in place: same rows, new
+    /// content or grouping, maybe a new height.
+    Changed {
+        /// Rows changed.
+        range: Range<usize>,
     },
     /// Everything was replaced; the window holds `count` rows.
     Reset {
@@ -59,6 +69,8 @@ pub struct MessageWindow {
     tz: TimeZone,
     rows: Vec<WindowRow>,
     stale: bool,
+    older: HistoryEdge,
+    newer: HistoryEdge,
     rev: Rev,
     changes: Vec<ListChange>,
 }
@@ -85,6 +97,8 @@ impl MessageWindow {
             tz,
             rows: Vec::new(),
             stale: false,
+            older: HistoryEdge::default(),
+            newer: HistoryEdge::End,
             rev: Rev::default(),
             changes: Vec::new(),
         }
@@ -115,6 +129,17 @@ impl MessageWindow {
         self.stale
     }
 
+    /// Older history: whether more can be loaded above the first row.
+    pub fn older(&self) -> HistoryEdge {
+        self.older
+    }
+
+    /// Newer history: anything but `End` means the window does not reach
+    /// the live tail (the reader is deep in history).
+    pub fn newer(&self) -> HistoryEdge {
+        self.newer
+    }
+
     /// The last revision applied.
     pub fn rev(&self) -> Rev {
         self.rev
@@ -142,8 +167,8 @@ impl MessageWindow {
         self.rows.iter().rposition(|r| r.row.key == *key)
     }
 
-    /// Recomputes `starts_group` for row `i`; records a one-row splice when
-    /// it flipped on a row that was not already part of a recorded splice.
+    /// Recomputes `starts_group` for row `i`; records a one-row change when
+    /// it flipped on a row that was not already part of a recorded change.
     fn regroup(&mut self, i: usize, record: bool) {
         let starts = match (
             i.checked_sub(1).and_then(|p| self.rows.get(p)),
@@ -158,10 +183,7 @@ impl MessageWindow {
         {
             r.starts_group = starts;
             if record {
-                self.changes.push(ListChange::Splice {
-                    range: i..i + 1,
-                    count: 1,
-                });
+                self.changes.push(ListChange::Changed { range: i..i + 1 });
             }
         }
     }
@@ -183,10 +205,7 @@ impl MessageWindow {
             *slot = entry;
         }
         self.regroup(i, false);
-        self.changes.push(ListChange::Splice {
-            range: i..i + 1,
-            count: 1,
-        });
+        self.changes.push(ListChange::Changed { range: i..i + 1 });
         self.regroup(i + 1, true);
     }
 
@@ -199,6 +218,8 @@ impl MessageWindow {
             }
             self.session = None;
             self.stale = false;
+            self.older = HistoryEdge::default();
+            self.newer = HistoryEdge::End;
             self.reset(&[]);
             return true;
         }
@@ -207,6 +228,8 @@ impl MessageWindow {
         }
         if self.session != Some(delta.session_id) {
             self.session = Some(delta.session_id);
+            self.older = HistoryEdge::default();
+            self.newer = HistoryEdge::End;
             if !self.rows.is_empty() {
                 self.reset(&[]);
             }
@@ -230,6 +253,36 @@ impl MessageWindow {
                     count: rows.len(),
                 });
                 true
+            }
+            DeltaKind::MessagesPrepended { rows, .. } => {
+                // Rows the window already holds (a page overlapping a live
+                // append) are skipped; the rest go above the first row.
+                let fresh: Vec<WindowRow> = rows
+                    .iter()
+                    .filter(|r| self.position(&r.key).is_none())
+                    .map(|r| self.entry(Arc::clone(r)))
+                    .collect();
+                if fresh.is_empty() {
+                    return false;
+                }
+                let n = fresh.len();
+                self.rows.splice(0..0, fresh);
+                for i in 0..n {
+                    self.regroup(i, false);
+                }
+                self.changes.push(ListChange::Splice {
+                    range: 0..0,
+                    count: n,
+                });
+                // The old first row may now join the last prepended group.
+                self.regroup(n, true);
+                true
+            }
+            DeltaKind::HistoryChanged { older, newer, .. } => {
+                let changed = (self.older, self.newer) != (*older, *newer);
+                self.older = *older;
+                self.newer = *newer;
+                changed
             }
             DeltaKind::MessageReplaced { row, .. } => match self.position(&row.key) {
                 Some(i) => {
@@ -288,7 +341,7 @@ pub fn index_by_key(rows: &[WindowRow]) -> HashMap<MessageKey, usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use owncord_client::types::{ChannelId, ClientMessageId, MessageId, RowState, UserId};
+    use owncord_client::types::{ChannelId, ClientMessageId, MessageId, RowState, UserId, rich_of};
     use proptest::prelude::*;
 
     const W: WindowKey = WindowKey(match ChannelId::new(1) {
@@ -307,6 +360,7 @@ mod tests {
             author: UserId::new(author).unwrap(),
             author_name: Arc::from(format!("user{author}")),
             content: Arc::from(format!("m{id}")),
+            rich: rich_of(&format!("m{id}")),
             timestamp: Arc::from(format!("2026-12-16T18:{minute:02}:00Z")),
             edited_at: None,
             attachments: 0,
@@ -336,6 +390,7 @@ mod tests {
                 ListChange::Splice { range, count } => {
                     model.splice(range, std::iter::repeat_n(None, count));
                 }
+                ListChange::Changed { range } => assert!(range.end <= model.len()),
             }
         }
         assert_eq!(model.len(), w.len());
@@ -362,6 +417,71 @@ mod tests {
     }
 
     #[test]
+    fn prepend_goes_above_and_regroups_the_old_first_row_in_place() {
+        let mut w = win();
+        w.apply(&d(DeltaKind::MessagesAppended {
+            window: W,
+            rows: vec![msg(10, 7, 5), msg(11, 8, 6)],
+        }));
+        w.take_changes();
+        assert!(w.apply(&d(DeltaKind::MessagesPrepended {
+            window: W,
+            rows: vec![msg(3, 8, 1), msg(4, 7, 4), msg(10, 7, 5)],
+        })));
+        let keys: Vec<_> = w.rows().iter().map(|r| r.row.key).collect();
+        assert_eq!(
+            keys,
+            [3, 4, 10, 11].map(|i| MessageKey::Server(MessageId::new(i).unwrap())),
+            "the row already held is not added twice"
+        );
+        let starts: Vec<bool> = w.rows().iter().map(|r| r.starts_group).collect();
+        assert_eq!(starts, [true, true, false, true]);
+        assert_eq!(
+            w.take_changes(),
+            vec![
+                ListChange::Splice {
+                    range: 0..0,
+                    count: 2
+                },
+                ListChange::Changed { range: 2..3 },
+            ]
+        );
+    }
+
+    #[test]
+    fn history_edges_follow_the_deltas_and_reset_with_the_session() {
+        let mut w = win();
+        assert_eq!(
+            (w.older(), w.newer()),
+            (HistoryEdge::More, HistoryEdge::End)
+        );
+        assert!(w.apply(&d(DeltaKind::HistoryChanged {
+            window: W,
+            older: HistoryEdge::End,
+            newer: HistoryEdge::More,
+        })));
+        assert!(!w.apply(&d(DeltaKind::HistoryChanged {
+            window: W,
+            older: HistoryEdge::End,
+            newer: HistoryEdge::More,
+        })));
+        assert_eq!(
+            (w.older(), w.newer()),
+            (HistoryEdge::End, HistoryEdge::More)
+        );
+        let ended = Delta {
+            session_id: sid(1),
+            rev: Rev(2),
+            kind: DeltaKind::SessionEnded,
+        };
+        assert!(w.apply(&ended));
+        assert_eq!(
+            (w.older(), w.newer()),
+            (HistoryEdge::More, HistoryEdge::End)
+        );
+    }
+
+    #[test]
     fn removal_regroups_the_next_row() {
         let mut w = win();
         w.apply(&d(DeltaKind::MessagesAppended {
@@ -381,10 +501,7 @@ mod tests {
                     range: 1..2,
                     count: 0
                 },
-                ListChange::Splice {
-                    range: 1..2,
-                    count: 1
-                },
+                ListChange::Changed { range: 1..2 },
             ]
         );
     }
@@ -463,6 +580,7 @@ mod tests {
     #[derive(Debug, Clone)]
     enum Op {
         Append(Vec<(i64, u32)>),
+        Prepend(Vec<(i64, u32)>),
         Replace(usize),
         Remove(usize),
     }
@@ -470,6 +588,7 @@ mod tests {
     fn op() -> impl Strategy<Value = Op> {
         prop_oneof![
             prop::collection::vec((1i64..4, 0u32..59), 1..4).prop_map(Op::Append),
+            prop::collection::vec((1i64..4, 0u32..59), 1..4).prop_map(Op::Prepend),
             (0usize..20).prop_map(Op::Replace),
             (0usize..20).prop_map(Op::Remove),
         ]
@@ -482,12 +601,18 @@ mod tests {
         fn list_changes_track_the_rows(ops in prop::collection::vec(op(), 1..30)) {
             let mut w = win();
             let mut model = Vec::new();
-            let mut next = 1i64;
+            let mut next = 1_000i64;
+            let mut first = 1_000i64;
             for o in ops {
                 match o {
                     Op::Append(rows) => {
                         let rows = rows.into_iter().map(|(a, m)| { next += 1; msg(next, a, m) }).collect();
                         w.apply(&d(DeltaKind::MessagesAppended { window: W, rows }));
+                    }
+                    Op::Prepend(rows) => {
+                        let mut rows: Vec<_> = rows.into_iter().map(|(a, m)| { first -= 1; msg(first, a, m) }).collect();
+                        rows.reverse();
+                        w.apply(&d(DeltaKind::MessagesPrepended { window: W, rows }));
                     }
                     Op::Replace(i) => if let Some(r) = w.rows().get(i).map(|r| r.row.clone()) {
                         let mut n = (*r).clone();

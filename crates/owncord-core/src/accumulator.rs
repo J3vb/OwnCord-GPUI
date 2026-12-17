@@ -11,15 +11,19 @@
 //!
 //! | Earlier | Later (same key) | Result |
 //! | --- | --- | --- |
-//! | Appended(row) | Replaced(row') | Appended(row') |
-//! | Appended(row) | Removed | both dropped |
+//! | Appended/Prepended(row) | Replaced(row') | Appended/Prepended(row') |
+//! | Appended/Prepended(row) | Removed | both dropped |
 //! | Replaced | Replaced' | Replaced' |
 //! | Replaced | Removed | Removed |
 //! | any message delta for a window | WindowSnapshot (rev >= its rev) | snapshot only |
+//! | HistoryChanged | HistoryChanged (same window) | last write wins |
 //! | any delta for a channel | ChannelRemoved | ChannelRemoved only |
 //! | Member/Presence change for a user | MemberRemoved | MemberRemoved only |
 //! | Presence/Typing | Presence/Typing | last write wins |
 //! | anything for a session | SessionEnded | SessionEnded only |
+//!
+//! A `WindowSnapshot` does not drop a pending `HistoryChanged`: it carries
+//! no edges of its own.
 //!
 //! Merging may empty an earlier group; empty groups are dropped. Groups are
 //! never split or reordered, so a `ready` diff is never half-applied.
@@ -29,7 +33,7 @@ use std::sync::Arc;
 
 use owncord_proto::{ChannelId, SessionId};
 
-use crate::delta::{Delta, DeltaGroup, DeltaKind, WindowKey};
+use crate::delta::{Delta, DeltaGroup, DeltaKind, HistoryEdge, WindowKey};
 use crate::rows::{ChannelRow, MessageKey, MessageRow};
 
 /// Pending rows for one window above which the reducer replaces them with
@@ -213,7 +217,10 @@ impl DeltaAccumulator {
             DeltaKind::WindowSnapshot { window, rev, .. } => {
                 let (w, r) = (*window, *rev);
                 self.remove_where(|d| {
-                    d.session_id == s && d.kind.window() == Some(w) && d.rev <= r
+                    d.session_id == s
+                        && d.kind.window() == Some(w)
+                        && d.rev <= r
+                        && !matches!(d.kind, DeltaKind::HistoryChanged { .. })
                 });
                 self.pending_rows.remove(&(s, w));
             }
@@ -241,6 +248,13 @@ impl DeltaAccumulator {
                         && matches!(&d.kind, DeltaKind::TypingChanged { channel, .. } if *channel == c)
                 });
             }
+            DeltaKind::HistoryChanged { window, .. } => {
+                let w = *window;
+                self.remove_where(|d| {
+                    d.session_id == s
+                        && matches!(&d.kind, DeltaKind::HistoryChanged { window, .. } if *window == w)
+                });
+            }
             DeltaKind::MessageReplaced { window, row } => {
                 keep = !self.merge_replaced(s, *window, row);
             }
@@ -250,7 +264,9 @@ impl DeltaAccumulator {
             _ => {}
         }
         let mut overflow = None;
-        if let DeltaKind::MessagesAppended { window, rows } = &delta.kind {
+        if let DeltaKind::MessagesAppended { window, rows }
+        | DeltaKind::MessagesPrepended { window, rows } = &delta.kind
+        {
             let count = self.pending_rows.entry((s, *window)).or_insert(0);
             *count = count.saturating_add(rows.len());
             if *count > WINDOW_OVERFLOW_ROWS {
@@ -294,7 +310,8 @@ impl DeltaAccumulator {
                     continue;
                 }
                 match &d.kind {
-                    DeltaKind::MessagesAppended { rows, .. } => {
+                    DeltaKind::MessagesAppended { rows, .. }
+                    | DeltaKind::MessagesPrepended { rows, .. } => {
                         if rows.iter().any(|r| r.key == key) {
                             return Some((gi, di));
                         }
@@ -331,7 +348,8 @@ impl DeltaAccumulator {
             return false;
         };
         match &mut d.kind {
-            DeltaKind::MessagesAppended { rows, .. } => {
+            DeltaKind::MessagesAppended { rows, .. }
+            | DeltaKind::MessagesPrepended { rows, .. } => {
                 if let Some(slot) = rows.iter_mut().find(|r| r.key == row.key) {
                     *slot = Arc::clone(row);
                 }
@@ -361,7 +379,8 @@ impl DeltaAccumulator {
                 return false;
             };
             match &mut d.kind {
-                DeltaKind::MessagesAppended { rows, .. } => {
+                DeltaKind::MessagesAppended { rows, .. }
+                | DeltaKind::MessagesPrepended { rows, .. } => {
                     rows.retain(|r| r.key != key);
                     if rows.is_empty() {
                         g.deltas.remove(di);
@@ -389,6 +408,8 @@ pub struct DeltaView {
     pub windows: BTreeMap<WindowKey, Vec<Arc<MessageRow>>>,
     /// Stale flags per window.
     pub stale: BTreeMap<WindowKey, bool>,
+    /// History edges per window: (older, newer).
+    pub history: BTreeMap<WindowKey, (HistoryEdge, HistoryEdge)>,
     /// The channel tree.
     pub channels: Vec<Arc<ChannelRow>>,
     /// Member names.
@@ -426,6 +447,22 @@ impl DeltaView {
                         list.push(Arc::clone(r));
                     }
                 }
+            }
+            DeltaKind::MessagesPrepended { window, rows } => {
+                let list = self.windows.entry(*window).or_default();
+                let fresh: Vec<Arc<MessageRow>> = rows
+                    .iter()
+                    .filter(|r| !list.iter().any(|x| x.key == r.key))
+                    .cloned()
+                    .collect();
+                list.splice(0..0, fresh);
+            }
+            DeltaKind::HistoryChanged {
+                window,
+                older,
+                newer,
+            } => {
+                self.history.insert(*window, (*older, *newer));
             }
             DeltaKind::MessageReplaced { window, row } => {
                 if let Some(slot) = self
@@ -475,6 +512,7 @@ impl DeltaView {
                 self.channels.retain(|c| c.id != *channel);
                 self.windows.retain(|w, _| w.0 != *channel);
                 self.stale.retain(|w, _| w.0 != *channel);
+                self.history.retain(|w, _| w.0 != *channel);
                 self.typing.remove(channel);
             }
             DeltaKind::MemberChanged { row } => {

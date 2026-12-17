@@ -28,6 +28,7 @@ fn row(id: i64, text: &str) -> Arc<MessageRow> {
         author: UserId::new(1).unwrap(),
         author_name: Arc::from("a"),
         content: Arc::from(text),
+        rich: crate::rows::rich_of(text),
         timestamp: Arc::from("t"),
         edited_at: None,
         attachments: 0,
@@ -196,6 +197,101 @@ fn snapshot_supersedes_window_deltas_and_session_end_supersedes_everything() {
         .dropped
     );
     assert!(a.is_empty());
+}
+
+#[test]
+fn prepended_rows_merge_like_appended_ones() {
+    let mut a = DeltaAccumulator::new();
+    a.push(group(
+        1,
+        1,
+        vec![DeltaKind::MessagesPrepended {
+            window: W,
+            rows: vec![row(1, "a"), row(2, "a")],
+        }],
+    ));
+    a.push(group(
+        1,
+        2,
+        vec![DeltaKind::MessageReplaced {
+            window: W,
+            row: row(2, "b"),
+        }],
+    ));
+    a.push(group(
+        1,
+        3,
+        vec![DeltaKind::MessageRemoved {
+            window: W,
+            key: row(1, "").key,
+        }],
+    ));
+    let all = a.take_all();
+    assert_eq!(all.len(), 1, "both later deltas merged into the prepend");
+    let DeltaKind::MessagesPrepended { rows, .. } = &all[0].deltas[0].kind else {
+        panic!()
+    };
+    assert_eq!(rows.len(), 1);
+    assert_eq!(&*rows[0].content, "b");
+}
+
+#[test]
+fn history_edges_are_last_write_wins_and_survive_a_snapshot() {
+    let mut a = DeltaAccumulator::new();
+    let edges = |older, newer| DeltaKind::HistoryChanged {
+        window: W,
+        older,
+        newer,
+    };
+    a.push(group(
+        1,
+        1,
+        vec![edges(HistoryEdge::Loading, HistoryEdge::End)],
+    ));
+    a.push(group(
+        1,
+        2,
+        vec![
+            DeltaKind::MessagesPrepended {
+                window: W,
+                rows: vec![row(1, "a")],
+            },
+            edges(HistoryEdge::More, HistoryEdge::End),
+        ],
+    ));
+    a.push(group(
+        1,
+        3,
+        vec![DeltaKind::WindowSnapshot {
+            window: W,
+            rev: Rev(3),
+            rows: Arc::from(vec![row(1, "a")]),
+            stale: false,
+        }],
+    ));
+    let kinds: Vec<DeltaKind> = a
+        .take_all()
+        .into_iter()
+        .flat_map(|g| g.deltas)
+        .map(|d| d.kind)
+        .collect();
+    assert_eq!(kinds.len(), 2, "{kinds:?}");
+    assert_eq!(kinds[0], edges(HistoryEdge::More, HistoryEdge::End));
+    assert!(matches!(kinds[1], DeltaKind::WindowSnapshot { .. }));
+}
+
+#[test]
+fn prepended_rows_count_towards_the_overflow_mark() {
+    let mut a = DeltaAccumulator::new();
+    let rows: Vec<_> = (1..=i64::try_from(WINDOW_OVERFLOW_ROWS).unwrap() + 1)
+        .map(|i| row(i, "x"))
+        .collect();
+    let out = a.push(group(
+        1,
+        1,
+        vec![DeltaKind::MessagesPrepended { window: W, rows }],
+    ));
+    assert_eq!(out.overflowed, vec![W]);
 }
 
 #[test]

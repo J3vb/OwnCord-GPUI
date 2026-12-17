@@ -529,6 +529,7 @@ impl DomainState {
             local,
             channel,
             content,
+            rich,
         } = self
             .outbox
             .acknowledge(ok.client_message_id, request, ok.message_id)
@@ -556,6 +557,7 @@ impl DomainState {
             author: me.id,
             author_name: me.name,
             content,
+            rich,
             timestamp: Arc::from(ok.timestamp.0.as_str()),
             edited_at: None,
             attachments: 0,
@@ -589,7 +591,7 @@ impl DomainState {
             return Vec::new();
         };
         let mut row = (**old).clone();
-        row.content = Arc::from(e.content.as_str());
+        row.set_content(&e.content);
         row.edited_at = e.edited_at.as_ref().map(|t| Arc::from(t.0.as_str()));
         if let Some(list) = &e.attachments {
             row.attachments = u32::try_from(list.len()).unwrap_or(u32::MAX);
