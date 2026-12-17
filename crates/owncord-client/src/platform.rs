@@ -11,7 +11,7 @@ pub use owncord_desktop::{
     NoticePlace, NoticeTag, NoticeTarget, NoticeWords, Notifier, NotifyOptions,
     PLATFORM_EVENT_QUEUE, PlatformEvent, PlatformEventSender, PlatformEvents, SystemNotifier,
     SystemTray, TrayCommand, TrayIcon, TrayItem, TrayMenu, TrayModel, TrayStart, TrayText,
-    plain_body, platform_events,
+    TrayUpdate, plain_body, platform_events,
 };
 pub use owncord_platform::instance::{
     self, InstanceError, InstanceLock, InstanceOptions, InstanceRequest, InstanceServer, Launch,

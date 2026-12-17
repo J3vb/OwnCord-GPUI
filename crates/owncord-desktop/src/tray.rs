@@ -153,7 +153,54 @@ impl fmt::Debug for TrayStart {
     }
 }
 
+/// How a tray update runs: at once on the calling thread (Windows), or
+/// later on the runtime (Linux: D-Bus). `Later` exists only on Linux for
+/// the same reason as [`TrayStart::Later`] (G-268).
+pub enum TrayUpdate {
+    /// Done, or nothing to do on this OS.
+    Done,
+    /// Run this on the tokio runtime; it logs a failure and never panics.
+    #[cfg(target_os = "linux")]
+    Later(std::pin::Pin<Box<dyn Future<Output = ()> + Send>>),
+}
+
+impl fmt::Debug for TrayUpdate {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Done => f.write_str("Done"),
+            #[cfg(target_os = "linux")]
+            Self::Later(_) => f.write_str("Later"),
+        }
+    }
+}
+
 impl SystemTray {
+    /// Draws `menu` on the live icon. Call on the UI thread. A failure is
+    /// logged, not raised: the tray is a convenience.
+    pub fn update(&self, menu: &TrayMenu) -> TrayUpdate {
+        #[cfg(target_os = "linux")]
+        {
+            let update = self._inner.update_later(menu.state());
+            TrayUpdate::Later(Box::pin(async move {
+                if !update.await {
+                    tracing::debug!("the tray ended before an update");
+                }
+            }))
+        }
+        #[cfg(windows)]
+        {
+            if let Err(e) = self._inner.update(&menu.state()) {
+                tracing::debug!(error = %e, "the tray refused an update");
+            }
+            TrayUpdate::Done
+        }
+        #[cfg(not(any(target_os = "linux", windows)))]
+        {
+            let _ = menu;
+            TrayUpdate::Done
+        }
+    }
+
     /// Shows the icon with `menu`; clicks and tray-host changes arrive as
     /// [`PlatformEvent`]s. Call on the UI thread. A tray that is not
     /// available leaves the app without one (closing the window quits,
