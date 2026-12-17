@@ -71,11 +71,9 @@ pub fn channels() -> Arc<[Arc<ChannelRow>]> {
     ])
 }
 
-/// `count` messages in `channel`, a minute apart and ending now, authors
-/// taking turns in runs so grouping shows.
+/// `count` messages in `channel`, one a minute up to now, cycling through
+/// a short conversation.
 pub fn messages(channel: i64, count: usize) -> Arc<[Arc<MessageRow>]> {
-    let now = Timestamp::now().as_second();
-    let chan = id(channel, ChannelId::new);
     let lines = [
         "Anyone up for a game night later?",
         "Yes, give me twenty minutes.",
@@ -86,11 +84,24 @@ pub fn messages(channel: i64, count: usize) -> Arc<[Arc<MessageRow>]> {
         "Lounge in five, then?",
         "On my way.",
     ];
-    (0..count)
-        .map(|i| {
+    let texts: Vec<&str> = (0..count).map(|i| lines[i % lines.len()]).collect();
+    messages_with(channel, &texts)
+}
+
+/// One message per text in `channel`, oldest first, one a minute up to now,
+/// from the sample's five members in turns of two.
+pub fn messages_with(channel: i64, texts: &[impl AsRef<str>]) -> Arc<[Arc<MessageRow>]> {
+    let now = Timestamp::now().as_second();
+    let chan = id(channel, ChannelId::new);
+    let count = i64::try_from(texts.len()).unwrap_or(i64::MAX);
+    texts
+        .iter()
+        .enumerate()
+        .map(|(i, text)| {
+            let text = text.as_ref();
             let n = i64::try_from(i).unwrap_or(i64::MAX);
             let author = (n / 2) % 5 + 1;
-            let at = now - 60 * (i64::try_from(count).unwrap_or(0) - n);
+            let at = now - 60 * (count - n);
             let ts = Timestamp::from_second(at).unwrap_or(Timestamp::UNIX_EPOCH);
             Arc::new(MessageRow {
                 key: MessageKey::Server(id(n + 1, MessageId::new)),
@@ -99,8 +110,8 @@ pub fn messages(channel: i64, count: usize) -> Arc<[Arc<MessageRow>]> {
                 author_name: Arc::from(PEOPLE[usize::try_from(author - 1).unwrap_or(0)]),
                 byline: Byline::Member,
                 kind: None,
-                content: Arc::from(lines[i % lines.len()]),
-                rich: owncord_client::types::rich_of(lines[i % lines.len()]),
+                content: Arc::from(text),
+                rich: owncord_client::types::rich_of(text),
                 timestamp: Arc::from(ts.to_string()),
                 edited_at: None,
                 attachments: 0,

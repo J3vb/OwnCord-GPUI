@@ -171,6 +171,8 @@ async fn fan_out_between_two_clients() {
             (&mut bob, &mut alice)
         };
         let text = format!("fan-out {i} from {}", from.name);
+        from.pump();
+        let before = from.groups.len();
         let local = from.send(general, &text).await;
         from.wait_delivered(general, &text).await;
         to.wait_delivered(general, &text).await;
@@ -180,11 +182,25 @@ async fn fan_out_between_two_clients() {
         // The echo became the server row in place.
         let row = from.with_content(general, &text).remove(0);
         assert_eq!(row.client_message_id, Some(local), "{text}");
-        let reconciled = from.groups.iter().flat_map(|g| g.deltas.iter()).any(|d| {
+        // The accumulator folds a window's message deltas into a later
+        // snapshot of that window (a revalidation landing right after the
+        // send), so the swap arrives as `EchoReconciled` or inside a
+        // `WindowSnapshot`; either way one row was shown above.
+        let after = from
+            .groups
+            .iter()
+            .skip(before)
+            .flat_map(|g| g.deltas.iter());
+        let reconciled = after.clone().any(|d| {
             matches!(&d.kind, DeltaKind::EchoReconciled { local: l, row: r, .. }
                 if *l == local && r.server_id() == row.server_id())
         });
-        assert!(reconciled, "{text}: echo reconciled");
+        let resnapshot = after.into_iter().any(|d| {
+            matches!(&d.kind, DeltaKind::WindowSnapshot { window, rows, .. }
+                if *window == WindowKey(general)
+                    && rows.iter().any(|r| r.server_id() == row.server_id()))
+        });
+        assert!(reconciled || resnapshot, "{text}: echo reconciled");
         sent.push(row.server_id().unwrap().get());
     }
     let a = alice.ids(general);
