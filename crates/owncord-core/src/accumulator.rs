@@ -23,6 +23,7 @@
 //! | Presence/Typing | Presence/Typing | last write wins |
 //! | UnreadChanged | UnreadChanged (same channel) | last write wins |
 //! | RolesChanged / TimeoutsChanged | the same kind | last write wins |
+//! | VoiceRosterChanged | VoiceRosterChanged | last write wins |
 //! | anything for a session | SessionEnded | SessionEnded only |
 //!
 //! `MessagesUnloaded` never merges; it is a barrier for later replaces and
@@ -257,6 +258,11 @@ impl DeltaAccumulator {
                     d.session_id == s && matches!(d.kind, DeltaKind::TimeoutsChanged { .. })
                 });
             }
+            DeltaKind::VoiceRosterChanged { .. } => {
+                self.remove_where(|d| {
+                    d.session_id == s && matches!(d.kind, DeltaKind::VoiceRosterChanged { .. })
+                });
+            }
             DeltaKind::UnreadChanged { channel, .. } => {
                 let c = *channel;
                 self.remove_where(|d| {
@@ -459,6 +465,8 @@ pub struct DeltaView {
     pub unread: BTreeMap<ChannelId, UnreadRow>,
     /// Typing per channel.
     pub typing: BTreeMap<ChannelId, Arc<[owncord_proto::UserId]>>,
+    /// The voice roster.
+    pub voice: Vec<owncord_proto::payloads::VoiceStateRow>,
     /// Ended sessions.
     pub ended: Vec<SessionId>,
 }
@@ -582,6 +590,9 @@ impl DeltaView {
             }
             DeltaKind::TypingChanged { channel, users } => {
                 self.typing.insert(*channel, Arc::clone(users));
+            }
+            DeltaKind::VoiceRosterChanged { roster } => {
+                self.voice = roster.to_vec();
             }
             DeltaKind::SessionEnded => {
                 // Step 1 views hold one session; ending it clears them.

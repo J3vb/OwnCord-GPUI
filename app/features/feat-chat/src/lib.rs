@@ -14,7 +14,7 @@ use std::rc::Rc;
 use gpui::{App, AppContext as _, Entity};
 use owncord_client::types::{ChannelId, SessionId, UserStatus, WindowKey};
 use owncord_ui::DestinationRegistry;
-use owncord_viewmodel::{RouteKind, ViewModels};
+use owncord_viewmodel::{RouteKind, ViewModels, VoiceControl};
 
 pub use views::shell::ServerShell;
 
@@ -73,6 +73,18 @@ pub trait ChatActions: 'static {
     /// Retry now (the offline banner): a session waiting to reconnect dials
     /// at once.
     fn retry_now(&self, session: SessionId, cx: &mut App);
+
+    /// Joins voice channel `channel` of `session` (a click on its row in
+    /// the channel tree); a call held anywhere is left first.
+    fn join_voice(&self, session: SessionId, channel: ChannelId, cx: &mut App);
+
+    /// Leaves the call of `session` (the voice panel's leave button), or
+    /// gives up a join still waiting for the server.
+    fn leave_voice(&self, session: SessionId, cx: &mut App);
+
+    /// The user's own mute or deafen (the user bar, UI-14), in and out of a
+    /// call; it holds for every later call.
+    fn set_voice_control(&self, control: VoiceControl, cx: &mut App);
 }
 
 /// Registers the server shell as the `Server` destination.

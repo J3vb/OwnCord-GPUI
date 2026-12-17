@@ -3,17 +3,22 @@
 //! (section 2.4, "client (types)").
 
 pub use crate::flow::FailureKind;
+pub use crate::voice::{CallMedia, CallStatus};
 pub use owncord_core::{
     AlertSink, AttemptId, Byline, ChannelRow, ConnectionState, Delta, DeltaGroup, DeltaKind,
     DeltaSink, FailReason, GameActivity, HistoryEdge, ListeningActivity, LiveAlert, MemberRow,
     MemberTimeout, Mentions, MessageKey, MessageRow, PresenceRow, Rev, RoleRow, RowState,
     SharedAccumulator, UnreadRow, VisiblePanes, WindowKey, rich_of,
 };
+pub use owncord_proto::RequestId;
 pub use owncord_proto::payloads::{
-    ChannelKind, MAX_MESSAGE_CHARS, MessageKind, UserStatus, message_too_long,
+    ChannelKind, MAX_MESSAGE_CHARS, MessageKind, UserStatus, VoiceStateRow, message_too_long,
 };
 pub use owncord_proto::{
     CategoryId, ChannelId, ClientMessageId, MessageId, RoleId, SessionId, UserId,
 };
 pub use owncord_transport::{AddrError, PendingCert, PinStore, ServerAddr, ServerKey};
+pub use owncord_voice_api::{
+    CallOwnership, DisconnectReason, E2eeFailure, EngineState, JoinAttempt, VoiceError, VoiceOwner,
+};
 pub use secrecy::{ExposeSecret, SecretString};

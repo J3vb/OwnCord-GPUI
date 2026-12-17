@@ -592,7 +592,10 @@ impl DomainState {
             });
         }
         self.capabilities = capabilities;
-        self.voice = voice.iter().map(|v| (v.user_id, v.clone())).collect();
+        let voice: BTreeMap<UserId, VoiceStateRow> =
+            voice.iter().map(|v| (v.user_id, v.clone())).collect();
+        let voice_changed = voice != self.voice;
+        self.voice = voice;
         self.retain_voice_keys();
         if let Some(offset) = clock_offset_ms {
             self.clock_offset_ms = offset;
@@ -601,6 +604,9 @@ impl DomainState {
         out.extend(self.typing.clear());
         if let Some(m) = members {
             out.extend(self.members.apply_ready(m));
+        }
+        if voice_changed {
+            out.push(self.voice_roster_changed());
         }
         out.extend(self.read.ready(channels));
         out.extend(self.read_sync());
@@ -642,10 +648,22 @@ impl DomainState {
 
     // ----- voice roster ---------------------------------------------------
 
-    /// `voice_state`.
-    pub fn apply_voice_state(&mut self, row: &VoiceStateRow) {
+    /// `voice_state`. Returns whether the roster changed (then the session
+    /// sends [`DomainState::voice_roster_changed`]).
+    pub fn apply_voice_state(&mut self, row: &VoiceStateRow) -> bool {
+        if self.voice.get(&row.user_id) == Some(row) {
+            return false;
+        }
         self.voice.insert(row.user_id, row.clone());
         self.retain_voice_keys();
+        true
+    }
+
+    /// The whole voice roster as a delta.
+    pub fn voice_roster_changed(&self) -> DeltaKind {
+        DeltaKind::VoiceRosterChanged {
+            roster: self.voice.values().cloned().collect(),
+        }
     }
 
     /// `voice_e2ee_announce`, live or from `voice_roster`. Kept only for
@@ -1786,5 +1804,65 @@ mod tests {
         .unwrap();
         s.apply_user_update(&u);
         assert_eq!(&*s.me().unwrap().name, "me2");
+    }
+
+    fn voice_row(user: i64, channel: i64, muted: bool) -> VoiceStateRow {
+        VoiceStateRow {
+            channel_id: ChannelId::new(channel).unwrap(),
+            user_id: UserId::new(user).unwrap(),
+            muted,
+            deafened: false,
+            server_muted: false,
+            server_deafened: false,
+            camera: false,
+            screenshare: false,
+        }
+    }
+
+    fn roster_of(kind: &DeltaKind) -> Vec<VoiceStateRow> {
+        let DeltaKind::VoiceRosterChanged { roster } = kind else {
+            panic!("{kind:?}")
+        };
+        roster.to_vec()
+    }
+
+    /// The roster delta goes out for a change only: a new or changed row,
+    /// the leave of a user from the channel they are in, a `ready` with
+    /// another roster; never for the same row again or a leave of another
+    /// channel.
+    #[test]
+    fn the_voice_roster_changes_only_when_a_row_does() {
+        let mut s = state();
+        let a = voice_row(2, 10, false);
+        assert!(s.apply_voice_state(&a), "a join");
+        assert_eq!(
+            roster_of(&s.voice_roster_changed()),
+            std::slice::from_ref(&a)
+        );
+        assert!(!s.apply_voice_state(&a), "the same row again");
+        let muted = voice_row(2, 10, true);
+        assert!(s.apply_voice_state(&muted), "a mute");
+        assert!(
+            !s.apply_voice_left(ChannelId::new(11).unwrap(), UserId::new(2).unwrap()),
+            "a leave of another channel"
+        );
+        assert_eq!(roster_of(&s.voice_roster_changed()), [muted], "row kept");
+        assert!(s.apply_voice_left(ChannelId::new(10).unwrap(), UserId::new(2).unwrap()));
+        assert!(roster_of(&s.voice_roster_changed()).is_empty());
+
+        let ready = |s: &mut DomainState, voice: &[VoiceStateRow]| {
+            s.apply_ready(&[], Capabilities::default(), voice, None)
+                .iter()
+                .filter(|k| matches!(k, DeltaKind::VoiceRosterChanged { .. }))
+                .map(roster_of)
+                .collect::<Vec<_>>()
+        };
+        let b = voice_row(3, 10, false);
+        assert_eq!(
+            ready(&mut s, std::slice::from_ref(&b)),
+            [vec![b.clone()]],
+            "another roster"
+        );
+        assert!(ready(&mut s, &[b]).is_empty(), "the same roster");
     }
 }

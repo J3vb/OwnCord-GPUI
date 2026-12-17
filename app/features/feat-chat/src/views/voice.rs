@@ -1,0 +1,371 @@
+//! The voice panel (UI-11, layout D): above the user bar while a call is
+//! held or joining. Row 1 the connection state and the call timer, row 2
+//! the channel name, the Secured chip and the ping, row 3 camera, screen
+//! share, music and leave. Its own view, so the once-a-second timer redraws
+//! only the panel.
+
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use gpui::{
+    AnyElement, App, Context, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Task, Window, div, prelude::FluentBuilder as _, px,
+};
+use owncord_ui::kit::{IconName, icon, tooltip};
+use owncord_ui::{Key, Text, Theme};
+use owncord_viewmodel::{CallFailure, PanelPhase, ViewModels, VoicePanel, format_call_timer};
+
+use crate::ChatActions;
+
+/// How row 3 shows the buttons of features not built yet (camera, screen
+/// share, music). The owner picked dimmed (`docs/design.md` UI-11); this
+/// one switch changes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnbuiltButtons {
+    /// Drawn, dimmed and not clickable, with a "Not available yet" tooltip.
+    Disabled,
+    /// Not drawn: leave fills the row.
+    Hidden,
+}
+
+/// The current pick for [`UnbuiltButtons`].
+pub const UNBUILT_BUTTONS: UnbuiltButtons = UnbuiltButtons::Disabled;
+
+/// Row 1's text and colour for `phase`.
+pub fn phase_text(phase: PanelPhase) -> (Key, PhaseTone) {
+    match phase {
+        PanelPhase::Connecting => (Key::VoiceConnecting, PhaseTone::Neutral),
+        PanelPhase::Securing => (Key::VoiceSecuring, PhaseTone::Pending),
+        PanelPhase::Connected => (Key::VoiceConnected, PhaseTone::Good),
+        PanelPhase::Reconnecting => (Key::VoiceReconnecting, PhaseTone::Pending),
+        PanelPhase::Failed(CallFailure::JoinFailed) => (Key::VoiceJoinFailed, PhaseTone::Bad),
+        PanelPhase::Failed(CallFailure::Lost) => (Key::VoiceLost, PhaseTone::Bad),
+        PanelPhase::Failed(CallFailure::NotSecured) => (Key::VoiceNotSecured, PhaseTone::Bad),
+        PanelPhase::Failed(CallFailure::Disconnected) => (Key::VoiceDisconnected, PhaseTone::Bad),
+    }
+}
+
+/// Row 1's colour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PhaseTone {
+    /// Joining: the muted text colour.
+    Neutral,
+    /// Securing or reconnecting: amber, as the current client.
+    Pending,
+    /// Connected: green.
+    Good,
+    /// No media: red.
+    Bad,
+}
+
+/// What the panel shows apart from the timer, to redraw only on change.
+type Shown = Option<(VoicePanel, Option<Arc<str>>)>;
+
+/// The panel view.
+pub struct VoicePanelView {
+    models: Entity<ViewModels>,
+    chat: Rc<dyn ChatActions>,
+    tick: Option<Task<()>>,
+    shown: Shown,
+    _subscriptions: Vec<Subscription>,
+}
+
+fn shown(models: &Entity<ViewModels>, cx: &App) -> Shown {
+    let call = models.read(cx).voice.read(cx);
+    call.panel(Instant::now()).map(|p| {
+        (
+            VoicePanel {
+                elapsed: Duration::ZERO,
+                ..p
+            },
+            call.channel_name(),
+        )
+    })
+}
+
+impl VoicePanelView {
+    /// The panel over `models`; leave goes to `chat`.
+    pub fn new(
+        models: Entity<ViewModels>,
+        chat: Rc<dyn ChatActions>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let voice = models.read(cx).voice.clone();
+        // The call status changes with every speaking report; the panel
+        // redraws only when what it shows changes (the timer ticks itself).
+        let subs = vec![cx.observe(&voice, |this: &mut Self, _, cx| {
+            let now = shown(&this.models, cx);
+            if now != this.shown {
+                this.shown = now;
+                cx.notify();
+            }
+        })];
+        let shown = shown(&models, cx);
+        Self {
+            models,
+            chat,
+            tick: None,
+            shown,
+            _subscriptions: subs,
+        }
+    }
+
+    /// The panel's content now (tests).
+    pub fn panel(&self, cx: &App) -> Option<VoicePanel> {
+        self.models.read(cx).voice.read(cx).panel(Instant::now())
+    }
+
+    /// Redraws when the timer's second changes.
+    fn schedule_tick(&mut self, elapsed: Duration, cx: &mut Context<Self>) {
+        let into = Duration::from_nanos(u64::from(elapsed.subsec_nanos()));
+        let wait = Duration::from_secs(1).saturating_sub(into);
+        self.tick = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            this.update(cx, |_, cx| cx.notify()).ok();
+        }));
+    }
+
+    /// The call's channel, from its own session's tree, whichever server
+    /// is open.
+    fn channel_name(&self, cx: &App) -> SharedString {
+        self.models
+            .read(cx)
+            .voice
+            .read(cx)
+            .channel_name()
+            .map(|n| SharedString::from(n.to_string()))
+            .unwrap_or_default()
+    }
+}
+
+fn tone_color(tone: PhaseTone, cx: &App) -> Hsla {
+    let c = Theme::of(cx).colors;
+    match tone {
+        PhaseTone::Neutral => c.text_muted,
+        PhaseTone::Pending => c.text_warning,
+        PhaseTone::Good => c.green,
+        PhaseTone::Bad => c.text_danger,
+    }
+}
+
+/// One of row 3's square buttons.
+fn panel_button(
+    id: &'static str,
+    glyph: IconName,
+    label: Key,
+    leave: bool,
+    cx: &App,
+) -> gpui::Stateful<gpui::Div> {
+    let t = Theme::of(cx);
+    let c = t.colors;
+    div()
+        .id(id)
+        .debug_selector(move || id.into())
+        .flex_1()
+        .h(px(32.))
+        .rounded(t.radius.md)
+        .flex()
+        .items_center()
+        .justify_center()
+        .map(|d| {
+            if leave {
+                d.bg(c.danger_fill)
+                    .text_color(c.on_fill)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(c.danger_fill_hover))
+                    .tooltip(tooltip(Text::new(label).resolve()))
+            } else {
+                d.bg(c.bg_input)
+                    .border_1()
+                    .border_color(c.border)
+                    .text_color(c.interactive_normal)
+            }
+        })
+        .child(icon(glyph).size(px(18.)))
+}
+
+impl Render for VoicePanelView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let slot = div()
+            .id("voice-panel-slot")
+            .debug_selector(|| "voice-panel-slot".into())
+            .flex_none();
+        let Some(panel) = self.panel(cx) else {
+            self.tick = None;
+            return slot;
+        };
+        self.schedule_tick(panel.elapsed, cx);
+        let t = *Theme::of(cx);
+        let c = t.colors;
+        let (key, tone) = phase_text(panel.phase);
+        let tone = tone_color(tone, cx);
+        let name = self.channel_name(cx);
+        let unbuilt = [
+            ("voice-camera", IconName::Video, Key::VoiceCamera),
+            ("voice-screen", IconName::Monitor, Key::VoiceScreenShare),
+            ("voice-music", IconName::Music, Key::VoiceMusic),
+        ];
+        let not_yet = Text::new(Key::VoiceNotAvailable).resolve();
+        let mut buttons: Vec<AnyElement> = Vec::new();
+        if UNBUILT_BUTTONS == UnbuiltButtons::Disabled {
+            for (id, glyph, label) in unbuilt {
+                buttons.push(
+                    panel_button(id, glyph, label, false, cx)
+                        .opacity(0.4)
+                        .tooltip(tooltip(not_yet.clone()))
+                        .into_any_element(),
+                );
+            }
+        }
+        let (chat, session) = (Rc::clone(&self.chat), panel.session);
+        buttons.push(
+            panel_button("voice-leave", IconName::PhoneOff, Key::VoiceLeave, true, cx)
+                .on_click(move |_, _, cx| chat.leave_voice(session, cx))
+                .into_any_element(),
+        );
+        slot.debug_selector(|| "voice-panel".into())
+            .mx(t.space.s2)
+            .mb(t.space.s2)
+            .p(px(10.))
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .relative()
+            .rounded(t.radius.lg)
+            .bg(c.bg_tertiary)
+            .border_1()
+            .border_color(c.border)
+            // The accent edge of layout D's panel.
+            .child(
+                // G-370: an overlay whose only border is its top one, so
+                // the accent follows the rounded corners.
+                div()
+                    .absolute()
+                    .top(px(-1.))
+                    .left(px(-1.))
+                    .right(px(-1.))
+                    .bottom(px(-1.))
+                    .rounded(t.radius.lg)
+                    .border_t_2()
+                    .border_color(c.accent),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "voice-status".into())
+                    .flex()
+                    .items_start()
+                    .gap(t.space.s2)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .items_start()
+                            .gap(px(6.))
+                            .text_size(t.text.sm)
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(tone)
+                            .when(panel.phase == PanelPhase::Connected, |d| {
+                                d.child(div().pt(px(1.)).child(icon(IconName::Wifi).size(px(16.))))
+                            })
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    // A phase stays on one line; only a
+                                    // failure line wraps.
+                                    .when(!matches!(panel.phase, PanelPhase::Failed(_)), |d| {
+                                        d.truncate()
+                                    })
+                                    .child(Text::new(key).resolve()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .debug_selector(|| "voice-timer".into())
+                            .flex_none()
+                            .text_size(t.text.sm)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(c.header_primary)
+                            .child(format_call_timer(panel.elapsed)),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(t.space.s2)
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(t.text.md)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(c.header_primary)
+                            .child(name),
+                    )
+                    .when(panel.secured, |d| {
+                        d.child(
+                            div()
+                                .id("voice-secured")
+                                .debug_selector(|| "voice-secured".into())
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .gap(px(4.))
+                                .px(px(6.))
+                                .h(px(18.))
+                                .rounded_full()
+                                .border_1()
+                                .border_color(c.green.opacity(0.6))
+                                .text_size(t.text.xs)
+                                .text_color(c.green)
+                                .child(icon(IconName::Lock).size(px(11.)))
+                                .child(Text::new(Key::VoiceSecured).resolve())
+                                .tooltip(tooltip(Text::new(Key::VoiceSecuredTooltip).resolve())),
+                        )
+                    })
+                    .child(div().flex_1())
+                    .when_some(panel.ping_ms, |d, ms| {
+                        d.child(
+                            div()
+                                .debug_selector(|| "voice-ping".into())
+                                .flex_none()
+                                .text_size(t.text.sm)
+                                .text_color(c.green)
+                                .child(
+                                    Text::new(Key::VoicePing)
+                                        .arg("ms", ms.to_string())
+                                        .resolve(),
+                                ),
+                        )
+                    }),
+            )
+            .child(div().flex().gap(t.space.s2).children(buttons))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn row_one_uses_the_current_client_s_words() {
+        let text = |p| Text::new(phase_text(p).0).resolve().to_string();
+        assert_eq!(text(PanelPhase::Connected), "Voice connected");
+        assert_eq!(text(PanelPhase::Connecting), "Connecting\u{2026}");
+        assert_eq!(text(PanelPhase::Reconnecting), "Reconnecting\u{2026}");
+        assert_eq!(
+            text(PanelPhase::Failed(CallFailure::JoinFailed)),
+            "Failed to join voice \u{2014} connection error"
+        );
+        assert_eq!(phase_text(PanelPhase::Connected).1, PhaseTone::Good);
+        assert_eq!(phase_text(PanelPhase::Connecting).1, PhaseTone::Neutral);
+        assert_eq!(
+            phase_text(PanelPhase::Failed(CallFailure::Lost)).1,
+            PhaseTone::Bad
+        );
+    }
+}

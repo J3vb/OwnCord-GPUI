@@ -43,9 +43,9 @@ pub use rest::{
     VerifyTotpRequest,
 };
 pub use voice::{
-    VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn,
-    VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceMoved, VoiceRosterFrame,
-    VoiceSpeak, VoiceStateFrame, VoiceTokenFrame, VoiceWatch, VoiceWatching,
+    VoiceDeafen, VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn,
+    VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceMoved, VoiceMute,
+    VoiceRosterFrame, VoiceSpeak, VoiceStateFrame, VoiceTokenFrame, VoiceWatch, VoiceWatching,
 };
 
 use crate::{ClientMsgType, ServerMsgType};

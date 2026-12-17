@@ -43,7 +43,7 @@ pub use profiles::{ProfileError, ProfileSink, ProfileStore, SavedServer};
 pub use servers::{ServerMap, register_voice_signalling};
 pub use settings::{NetworkSettings, SettingsStore};
 pub use signin::{SignInApi, SignInStep, SignOutApi, SignedIn, TotpChallenge, sign_in};
-pub use voice::{OwnershipMap, VoiceCounters, VoiceOrchestrator};
+pub use voice::{CallMedia, CallStatus, OwnershipMap, VoiceCounters, VoiceOrchestrator};
 pub use voice_identity::{IdentityError, LoadedIdentity, PeerPinStore, PinCounters, load_identity};
 
 // Layer edges from docs/architecture.md section 2.4 not used yet; their

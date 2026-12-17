@@ -7,13 +7,16 @@ use std::sync::Arc;
 use gpui::{App, Entity};
 use jiff::Timestamp;
 use owncord_client::types::{
-    AttemptId, Byline, CategoryId, ChannelId, ChannelKind, ChannelRow, ConnectionState, DeltaGroup,
-    DeltaKind, MemberRow, MessageId, MessageKey, MessageRow, PresenceRow, Rev, RowState, SessionId,
-    UserId, UserStatus, WindowKey,
+    AttemptId, Byline, CallMedia, CallStatus, CategoryId, ChannelId, ChannelKind, ChannelRow,
+    ConnectionState, DeltaGroup, DeltaKind, EngineState, JoinAttempt, MemberRow, MessageId,
+    MessageKey, MessageRow, PresenceRow, RequestId, Rev, RowState, SessionId, UserId, UserStatus,
+    VoiceOwner, VoiceStateRow, WindowKey,
 };
 
-use crate::channel_tree::VoiceParticipant;
 use crate::router::ViewModels;
+
+/// The sample's voice channel with people in it.
+pub const LOUNGE: i64 = 10;
 
 /// The sample's first text channel.
 pub const GENERAL: i64 = 1;
@@ -145,6 +148,20 @@ pub fn ready(session: SessionId, count: usize) -> DeltaGroup {
             .collect::<Vec<_>>()
             .into(),
     });
+    kinds.push(DeltaKind::VoiceRosterChanged {
+        roster: (1..=3)
+            .map(|n| VoiceStateRow {
+                channel_id: id(LOUNGE, ChannelId::new),
+                user_id: user(n),
+                muted: false,
+                deafened: false,
+                server_muted: false,
+                server_deafened: false,
+                camera: false,
+                screenshare: false,
+            })
+            .collect(),
+    });
     kinds.push(DeltaKind::WindowSnapshot {
         window: WindowKey(id(GENERAL, ChannelId::new)),
         rev: Rev(1),
@@ -154,13 +171,14 @@ pub fn ready(session: SessionId, count: usize) -> DeltaGroup {
     DeltaGroup::new(session, Rev(1), kinds)
 }
 
-/// Applies the sample to `models`, signed in as `owl` on
-/// `chat.example:8443`, with three people in Lounge (one speaking).
+/// Applies the sample to `models`, signed in as `owl` (user 1) on
+/// `chat.example:8443`, with three people in Lounge.
 pub fn load(models: &Entity<ViewModels>, session: SessionId, count: usize, cx: &mut App) {
     models.update(cx, |m, cx| {
         m.servers.update(cx, |s, _| {
             s.signed_in("chat.example:8443", "chat.example:8443", session);
             s.set_user_name(session, "owl");
+            s.set_user(session, user(1));
             s.set_state(
                 session,
                 &ConnectionState::Connected {
@@ -172,18 +190,43 @@ pub fn load(models: &Entity<ViewModels>, session: SessionId, count: usize, cx: &
             n.open_server(session);
         });
         m.apply_group(ready(session, count), cx);
-        m.tree.update(cx, |t, cx| {
-            let people = (1..=3)
-                .map(|n| VoiceParticipant {
-                    user: user(n),
-                    name: Arc::from(PEOPLE[usize::try_from(n - 1).unwrap_or(0)]),
-                    speaking: n == 1,
-                })
-                .collect();
-            t.set_voice_participants(id(10, ChannelId::new), people);
-            cx.notify();
-        });
         m.servers.update(cx, |_, cx| cx.notify());
         m.navigator.update(cx, |_, cx| cx.notify());
+    });
+}
+
+/// The sample user's call in Lounge on `session`, as the client reports it
+/// once connected and secured, speaking; `elapsed` ago.
+pub fn call(
+    models: &Entity<ViewModels>,
+    session: SessionId,
+    elapsed: std::time::Duration,
+    cx: &mut App,
+) {
+    let owner = VoiceOwner {
+        session_id: session,
+        channel: id(LOUNGE, ChannelId::new),
+        join_attempt: JoinAttempt(1),
+        request_id: RequestId::from_random_bytes([1; 16]),
+    };
+    let media = CallMedia {
+        state: Some(EngineState::Connected { secured: true }),
+        was_connected: true,
+        speaking: true,
+        ..CallMedia::default()
+    };
+    let started = std::time::Instant::now()
+        .checked_sub(elapsed)
+        .unwrap_or_else(std::time::Instant::now);
+    models.update(cx, |m, cx| {
+        m.set_call_status(
+            CallStatus::Joining {
+                session,
+                channel: owner.channel,
+            },
+            started,
+            cx,
+        );
+        m.set_call_status(CallStatus::Held { owner, media }, started, cx);
     });
 }

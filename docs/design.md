@@ -154,6 +154,8 @@ shows the full date and time.
 As in layout D: row 1 Voice connected and the call timer; row 2 channel name,
 Secured chip and ping; row 3 camera, screen share, music and leave (red).
 Mic and deafen stay on the user bar. No participant tiles.
+Camera, screen share and music are shown dimmed with a "Not available yet"
+tooltip until each feature lands (decided by @J3vb, 2026-12-17).
 
 ## UI-12 DM tabs and Direct
 

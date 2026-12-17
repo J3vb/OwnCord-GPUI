@@ -217,6 +217,48 @@ pub enum Key {
     Deafen,
     /// "Settings".
     Settings,
+    /// "Unmute" (the mic button while muted).
+    Unmute,
+    /// "Undeafen" (the deafen button while deafened).
+    Undeafen,
+    /// The mic button under a moderator's mute.
+    MutedByModerator,
+    /// The deafen button under a moderator's deafen.
+    DeafenedByModerator,
+    /// "Voice connected" (voice panel row 1, UI-11).
+    VoiceConnected,
+    /// "Connecting…": the join or the room is on its way.
+    VoiceConnecting,
+    /// "Securing…": in the room, the call key not in use yet.
+    VoiceSecuring,
+    /// "Reconnecting…".
+    VoiceReconnecting,
+    /// The room could not be joined.
+    VoiceJoinFailed,
+    /// The room was lost and could not be joined again.
+    VoiceLost,
+    /// End-to-end encryption could not be set up.
+    VoiceNotSecured,
+    /// The media server ended the call.
+    VoiceDisconnected,
+    /// "Secured" (the chip).
+    VoiceSecured,
+    /// "End-to-end encrypted" (the chip's tooltip).
+    VoiceSecuredTooltip,
+    /// "{ms} ms" (the ping).
+    VoicePing,
+    /// "Camera".
+    VoiceCamera,
+    /// "Screenshare".
+    VoiceScreenShare,
+    /// "Share music".
+    VoiceMusic,
+    /// "Disconnect" (the panel's leave button).
+    VoiceLeave,
+    /// "Not available yet" (buttons of features not built yet).
+    VoiceNotAvailable,
+    /// "Unknown member": a voice participant the member list lacks.
+    VoiceUnknownMember,
     /// "Close".
     Close,
     /// "Show/Hide" (tray menu).
@@ -331,6 +373,8 @@ pub enum Key {
     SavedPinsUnreadable,
     /// The saved-server file did not load (`{path}`).
     SavedServersUnreadable,
+    /// The voice peer pin file did not load; voice is off (`{path}`).
+    SavedVoicePinsUnreadable,
     /// A saved file from a newer version (`{path}`).
     SavedFileNewer,
     /// "Server Name".
@@ -466,6 +510,29 @@ fn english(key: Key) -> &'static str {
         Key::Mute => "Mute",
         Key::Deafen => "Deafen",
         Key::Settings => "Settings",
+        Key::Unmute => "Unmute",
+        Key::Undeafen => "Undeafen",
+        Key::MutedByModerator => "You were muted by a moderator",
+        Key::DeafenedByModerator => "You were deafened by a moderator",
+        Key::VoiceConnected => "Voice connected",
+        Key::VoiceConnecting => "Connecting\u{2026}",
+        Key::VoiceSecuring => "Securing\u{2026}",
+        Key::VoiceReconnecting => "Reconnecting\u{2026}",
+        Key::VoiceJoinFailed => "Failed to join voice \u{2014} connection error",
+        Key::VoiceLost => "Voice connection lost \u{2014} failed to reconnect",
+        Key::VoiceNotSecured => {
+            "Couldn't secure the voice call \u{2014} no encryption key arrived. Try joining again."
+        }
+        Key::VoiceDisconnected => "Voice connection lost \u{2014} disconnected",
+        Key::VoiceSecured => "Secured",
+        Key::VoiceSecuredTooltip => "End-to-end encrypted",
+        Key::VoicePing => "{ms} ms",
+        Key::VoiceCamera => "Camera",
+        Key::VoiceScreenShare => "Screenshare",
+        Key::VoiceMusic => "Share music",
+        Key::VoiceLeave => "Disconnect",
+        Key::VoiceNotAvailable => "Not available yet",
+        Key::VoiceUnknownMember => "Unknown member",
         Key::Close => "Close",
         Key::TrayShowHide => "Show/Hide",
         Key::TrayQuit => "Quit",
@@ -527,6 +594,9 @@ fn english(key: Key) -> &'static str {
         }
         Key::SavedServersUnreadable => {
             "Saved servers could not be read from {path}. The list starts empty and changes are not saved until the file is fixed or removed."
+        }
+        Key::SavedVoicePinsUnreadable => {
+            "Saved voice security keys could not be read from {path}. Voice calls are off this run. Fix that file, then restart OwnCord."
         }
         Key::SavedFileNewer => {
             "{path} was saved by a newer version of OwnCord. Changes are not saved this run."

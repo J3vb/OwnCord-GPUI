@@ -16,7 +16,7 @@ use gpui::{
     App, AppContext as _, Bounds, Entity, Pixels, Size, TestAppContext, VisualTestContext, px, size,
 };
 use owncord_client::types::{ChannelId, SessionId, UserStatus, WindowKey};
-use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
+use owncord_viewmodel::{TimeZone, ViewModels, VoiceControl, fixtures};
 
 #[derive(Default)]
 struct Sent(
@@ -28,7 +28,16 @@ struct Sent(
     RefCell<Vec<(Option<UserStatus>, Option<String>)>>,
     /// Retry now presses, by session.
     RefCell<Vec<SessionId>>,
+    /// Voice asks, in order: joins, leaves and controls.
+    RefCell<Vec<VoiceAsk>>,
 );
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VoiceAsk {
+    Join(SessionId, ChannelId),
+    Leave(SessionId),
+    Control(VoiceControl),
+}
 
 struct Chat(Rc<Sent>);
 
@@ -67,6 +76,15 @@ impl ChatActions for Chat {
     }
     fn retry_now(&self, session: SessionId, _: &mut App) {
         self.0.4.borrow_mut().push(session);
+    }
+    fn join_voice(&self, session: SessionId, channel: ChannelId, _: &mut App) {
+        self.0.5.borrow_mut().push(VoiceAsk::Join(session, channel));
+    }
+    fn leave_voice(&self, session: SessionId, _: &mut App) {
+        self.0.5.borrow_mut().push(VoiceAsk::Leave(session));
+    }
+    fn set_voice_control(&self, control: VoiceControl, _: &mut App) {
+        self.0.5.borrow_mut().push(VoiceAsk::Control(control));
     }
 }
 
@@ -727,4 +745,176 @@ fn the_offline_banner_offers_retry_until_reconnected(cx: &mut TestAppContext) {
         },
     );
     assert!(vcx.debug_bounds("offline-banner").is_none());
+}
+
+fn click(vcx: &mut VisualTestContext, name: &'static str) {
+    let b = bounds(vcx, name);
+    vcx.simulate_click(b.center(), gpui::Modifiers::none());
+    vcx.run_until_parked();
+}
+
+/// A voice channel's row asks to join it once; a click on the channel the
+/// call is already in (or joining) asks nothing.
+#[gpui::test]
+fn a_voice_channel_click_joins_it_once(cx: &mut TestAppContext) {
+    use owncord_client::types::CallStatus;
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let lounge = ch(fixtures::LOUNGE);
+    vcx.update(|_, cx| shell.update(cx, |s, cx| s.click_voice_channel(lounge, cx)));
+    assert_eq!(
+        sent.5.borrow().as_slice(),
+        [VoiceAsk::Join(session(), lounge)]
+    );
+    // The client reports the join under way: a second click is a no-op.
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.set_call_status(
+                CallStatus::Joining {
+                    session: session(),
+                    channel: lounge,
+                },
+                std::time::Instant::now(),
+                cx,
+            );
+        });
+        shell.update(cx, |s, cx| s.click_voice_channel(lounge, cx));
+    });
+    assert_eq!(sent.5.borrow().len(), 1, "{:?}", sent.5.borrow());
+    // Another voice channel moves the call.
+    let game = ch(11);
+    vcx.update(|_, cx| shell.update(cx, |s, cx| s.click_voice_channel(game, cx)));
+    assert_eq!(
+        sent.5.borrow().last(),
+        Some(&VoiceAsk::Join(session(), game))
+    );
+}
+
+/// UI-11: the panel shows only in a call, with the secured chip and the
+/// timer; the red button leaves. The unbuilt buttons ask nothing.
+#[gpui::test]
+fn the_voice_panel_shows_the_call_and_leaves_it(cx: &mut TestAppContext) {
+    let (_shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    assert!(
+        vcx.debug_bounds("voice-panel").is_none(),
+        "no call, no panel"
+    );
+    vcx.update(|_, cx| {
+        fixtures::call(&models, session(), std::time::Duration::from_secs(761), cx);
+    });
+    vcx.run_until_parked();
+    let panel = bounds(&mut vcx, "voice-panel");
+    let bar = bounds(&mut vcx, "user-bar");
+    assert!(
+        panel.bottom() <= bar.top() + px(1.),
+        "{panel:?} above {bar:?}"
+    );
+    bounds(&mut vcx, "voice-secured");
+    bounds(&mut vcx, "voice-timer");
+    assert!(
+        vcx.debug_bounds("voice-ping").is_none(),
+        "no stats, no ping"
+    );
+    click(&mut vcx, "voice-camera");
+    click(&mut vcx, "voice-screen");
+    click(&mut vcx, "voice-music");
+    assert!(sent.5.borrow().is_empty(), "{:?}", sent.5.borrow());
+    click(&mut vcx, "voice-leave");
+    assert_eq!(sent.5.borrow().as_slice(), [VoiceAsk::Leave(session())]);
+}
+
+/// UI-14: the mic and deafen buttons send their controls; deafen also
+/// mutes, and undeafen brings back the mute state from before (D-59).
+#[gpui::test]
+fn the_user_bar_mutes_and_deafens(cx: &mut TestAppContext) {
+    use VoiceControl::{Deafen, Mute};
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let controls = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let c = models.read(cx).voice.read(cx).controls();
+            (c.muted(), c.deafened())
+        })
+    };
+    click(&mut vcx, "user-mute");
+    assert_eq!(controls(&mut vcx), (true, false));
+    click(&mut vcx, "user-mute");
+    assert_eq!(controls(&mut vcx), (false, false));
+    // Two presses a second, as the server takes: a third is dropped.
+    click(&mut vcx, "user-deafen");
+    assert_eq!(controls(&mut vcx), (false, false), "over the budget");
+    let later = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    vcx.update(|_, cx| shell.update(cx, |s, _| s.set_clock(move || later)));
+    click(&mut vcx, "user-deafen");
+    assert_eq!(controls(&mut vcx), (true, true));
+    click(&mut vcx, "user-deafen");
+    assert_eq!(controls(&mut vcx), (false, false));
+    let asks: Vec<VoiceAsk> = sent.5.borrow().clone();
+    assert_eq!(
+        asks,
+        [
+            Mute(true),
+            Mute(false),
+            Deafen(true),
+            Mute(true),
+            Deafen(false),
+            Mute(false)
+        ]
+        .map(VoiceAsk::Control)
+    );
+}
+
+/// UI-14: a moderator's mute and deafen of the user in the call reach the
+/// user bar: both buttons show off, say why, and do nothing.
+#[gpui::test]
+fn a_moderators_mute_and_deafen_lock_the_user_bar(cx: &mut TestAppContext) {
+    use feat_chat::views::chrome::VoiceButton;
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev, UserId, VoiceStateRow};
+    use owncord_ui::{Key, kit::IconName};
+
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    vcx.update(|_, cx| {
+        fixtures::call(&models, session(), std::time::Duration::from_secs(5), cx);
+        let row = VoiceStateRow {
+            channel_id: ch(fixtures::LOUNGE),
+            user_id: UserId::new(1).unwrap(),
+            muted: false,
+            deafened: false,
+            server_muted: true,
+            server_deafened: true,
+            camera: false,
+            screenshare: false,
+        };
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(50),
+                    vec![DeltaKind::VoiceRosterChanged {
+                        roster: std::sync::Arc::from(vec![row]),
+                    }],
+                ),
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
+    let buttons = vcx.update(|_, cx| shell.read(cx).voice_buttons(cx));
+    assert_eq!(
+        buttons.mic,
+        VoiceButton {
+            icon: IconName::MicOff,
+            label: Key::MutedByModerator,
+            disabled: true
+        }
+    );
+    assert_eq!(
+        buttons.deafen,
+        VoiceButton {
+            icon: IconName::HeadphoneOff,
+            label: Key::DeafenedByModerator,
+            disabled: true
+        }
+    );
+    click(&mut vcx, "user-mute");
+    click(&mut vcx, "user-deafen");
+    assert!(sent.5.borrow().is_empty(), "{:?}", sent.5.borrow());
 }

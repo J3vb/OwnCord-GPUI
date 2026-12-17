@@ -25,6 +25,7 @@ pub mod router;
 pub mod server_list;
 pub mod source;
 pub mod time;
+pub mod voice;
 
 pub use activity::Activity;
 pub use channel_tree::{ChannelGroup, ChannelTree, GroupKey, VoiceParticipant, group_channels};
@@ -40,6 +41,10 @@ pub use source::AccumulatorSource;
 pub use time::{
     DayLabel, RelUnit, TimeLabel, clock, day_label, full_date_time, local_time, now_unix, relative,
     time_label, today, until_next_day, until_tomorrow,
+};
+pub use voice::{
+    CallFailure, Moderation, PanelPhase, SelfVoice, VoiceCall, VoiceControl, VoicePanel,
+    VoiceRoster, format_call_timer,
 };
 
 /// Local date and time of a row, as the view models compute it.

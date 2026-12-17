@@ -536,6 +536,13 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-17; Status: open (voice API change).
 - Refs: `crates/owncord-voice/src/engine/ring.rs`, OwnCord `docs/protocol.md` (`voice_speak`).
 
+### G-371 A full disk shows up as a bus error in the linker
+- Symptom: `cargo test -p feat-connect` failed with `linking with \`cc\` failed` and `signal 7 [Bus error]`; a later run failed with `No space left on device` while building an `.rlib`.
+- Cause: `target/debug` had grown to 48 GB (6.8 GB of it `incremental/`, about 29 GB test binaries for several feature sets, since `-p` runs and `--workspace` runs unify features differently and link separate binaries); the linker maps its output file and is killed when the disk fills under it.
+- Fix: free space (delete `target/debug/incremental` and stale test binaries, or `cargo clean`), and on a small disk build with `CARGO_INCREMENTAL=0`.
+- Date: 2026-12-17; Status: workaround (developer machines).
+- Refs: rustc 1.100.1, GNU ld.
+
 ## Voice interop
 
 ### G-057 livekit 0.13 has no sender key-index setter
@@ -1013,6 +1020,13 @@ Neutral, factual wording only: this repository is public.
 - Fix: `app/owncord-ui/assets/make-oc-logo.py` draws the monogram once (Inter Black, OFL) at 4x with the four stops into `oc-logo.png`; `owncord_ui::OcLogo` shows it with `img`. Run the script again if the logo changes.
 - Date: 2026-12-17; Status: workaround.
 - Refs: gpui 0.3.0 `src/color.rs` (`linear_gradient`), J3vb/OwnCord `Client/src/features/connection/ocLogo.ts`.
+
+### G-370 A GPUI border has one colour for all four sides
+- Symptom: the voice panel (UI-11) is drawn with a grey border and an accent top edge, and an element's border cannot be given a second colour on one side.
+- Cause: GPUI 0.3.0 keeps one `border_color` per element; only the widths are per side.
+- Fix: the card keeps its 1 px grey border, and an absolute overlay of the card's size and corner radius whose only border is a 2 px accent top one draws the edge over it, following the rounded corners (`feat-chat` `views/voice.rs`). A plain 2 px bar instead pokes out past the corners.
+- Date: 2026-12-17; Status: workaround.
+- Refs: gpui 0.3.0 `src/style.rs` (`Style::border_color`).
 
 ## Real-server scenarios
 

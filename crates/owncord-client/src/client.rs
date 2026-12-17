@@ -302,6 +302,7 @@ pub struct Client {
     handle: ClientHandle,
     output_router: JoinHandle<()>,
     engine_retry: JoinHandle<()>,
+    self_pacer: JoinHandle<()>,
 }
 
 impl std::fmt::Debug for Client {
@@ -314,6 +315,7 @@ impl Drop for Client {
     fn drop(&mut self) {
         self.output_router.abort();
         self.engine_retry.abort();
+        self.self_pacer.abort();
     }
 }
 
@@ -388,6 +390,7 @@ impl Client {
             after_removal: Mutex::new(None),
         });
         let engine_retry = rt.spawn(retry_engine(Arc::clone(&voice), root.clone()));
+        let self_pacer = rt.spawn(pace_self_frames(Arc::clone(&voice), root.clone()));
         let output_router = rt.spawn(route_outputs(voice, outputs, root));
         // The first parse compiles the markup patterns (G-282): not on the
         // first message.
@@ -396,6 +399,7 @@ impl Client {
             handle: ClientHandle { inner },
             output_router,
             engine_retry,
+            self_pacer,
         })
     }
 
@@ -437,8 +441,31 @@ async fn retry_engine(voice: Arc<VoiceOrchestrator>, stop: CancellationToken) {
     }
 }
 
+/// Sends the user's own mute and deafen frames that the server's budget
+/// held back, once it allows them.
+async fn pace_self_frames(voice: Arc<VoiceOrchestrator>, stop: CancellationToken) {
+    loop {
+        // Cancel safety: `cancelled` and `Notify::notified` lose nothing.
+        tokio::select! {
+            biased;
+            () = stop.cancelled() => return,
+            () = voice.self_frames_wanted() => {}
+        }
+        while let Some(at) = voice.self_frames_due() {
+            // Cancel safety: `cancelled` and `sleep_until` lose nothing.
+            tokio::select! {
+                biased;
+                () = stop.cancelled() => return,
+                () = tokio::time::sleep_until(at) => {}
+            }
+            voice.send_due_self_frames();
+        }
+    }
+}
+
 /// Engine outputs: owner-checked; frames of the held call go to its
-/// session, the rest reach the UI with the voice view models (later).
+/// session, and what the outputs say about the held call's media reaches
+/// the UI through the call status.
 async fn route_outputs(
     voice: Arc<VoiceOrchestrator>,
     mut outputs: VoiceOutputReceiver,
@@ -577,6 +604,11 @@ impl ClientHandle {
     /// Call ownership of `session`.
     pub fn ownership(&self, session: SessionId) -> CallOwnership {
         self.inner.voice.ownership(session)
+    }
+
+    /// Follows the call status (the voice panel, UI-11).
+    pub fn call_status(&self) -> watch::Receiver<crate::voice::CallStatus> {
+        self.inner.voice.subscribe_call()
     }
 
     fn session_handle(&self, session: SessionId) -> Result<SessionHandle, ClientError> {

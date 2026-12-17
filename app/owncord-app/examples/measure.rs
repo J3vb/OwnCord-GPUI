@@ -9,6 +9,8 @@
 //! - `MEASURE_MODE=fake|fixture|connect`: a fake-server session (default),
 //!   the sample session without a client session (screenshots), or the
 //!   sign-in screen.
+//! - `MEASURE_CALL=1`: in fixture mode, the sample user is in a secured call
+//!   in Lounge that started 12:41 ago (voice panel screenshots).
 //! - `MEASURE_IDLE_SECS`: idle window for B7 after the caret stops (10).
 //! - `MEASURE_HOLD_SECS`: stay open this long, then quit (0: stay open).
 //!
@@ -157,6 +159,14 @@ fn main() {
                 "fixture" => {
                     if let Some(session) = owncord_client::types::SessionId::new(1) {
                         fixtures::load(&started.models, session, 40, cx);
+                        if std::env::var("MEASURE_CALL").is_ok() {
+                            fixtures::call(
+                                &started.models,
+                                session,
+                                Duration::from_secs(12 * 60 + 41),
+                                cx,
+                            );
+                        }
                     }
                 }
                 "connect" => {}

@@ -8,7 +8,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
+    App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, Styled as _, Subscription, Task, Window, div,
     prelude::FluentBuilder as _,
 };
@@ -17,7 +17,9 @@ use owncord_ui::{
     ComposerEditor, ComposerEvent, FieldEvent, Key, MessageList, MessageListEvent, Text, TextField,
     Theme,
 };
-use owncord_viewmodel::{Date, DraftKey, TimeZone, ViewModels, today, until_tomorrow};
+use owncord_viewmodel::{
+    ConnectionBadge, Date, DraftKey, TimeZone, ViewModels, today, until_tomorrow,
+};
 
 use super::messages::{Names, Revealed};
 use super::rich::NameIndex;
@@ -90,6 +92,13 @@ pub struct ServerShell {
     pub(crate) typing: Entity<super::messages::TypingLine>,
     /// The offline banner, its own view: its countdown ticks each second.
     pub(crate) offline: Entity<super::offline::OfflineBanner>,
+    /// The voice panel, its own view: its timer ticks each second.
+    pub(crate) voice_panel: Entity<super::voice::VoicePanelView>,
+    /// The user bar's voice buttons as last drawn: a call status change
+    /// that leaves them alone (speaking, round trip) redraws nothing here.
+    voice_buttons: super::chrome::VoiceButtons,
+    /// The clock the press budget reads (tests move it).
+    clock: Rc<dyn Fn() -> std::time::Instant>,
     /// The unread revision drawn last: only a counter change redraws the
     /// shell, never a typing change.
     unread_rev: u64,
@@ -177,6 +186,24 @@ impl ServerShell {
             let models = models.clone();
             cx.new(|cx| super::messages::TypingLine::new(models, cx))
         };
+        let voice_panel = {
+            let (models, chat) = (models.clone(), Rc::clone(&chat));
+            cx.new(|cx| super::voice::VoicePanelView::new(models, chat, cx))
+        };
+        // The user bar's mic and deafen follow the user's own controls and
+        // a moderator's mute or deafen; nothing else of the call shows here.
+        let voice = models.read(cx).voice.clone();
+        subs.push(cx.observe(&voice, |this: &mut Self, _, cx| {
+            let now = this.voice_buttons(cx);
+            if now != this.voice_buttons {
+                this.voice_buttons = now;
+                cx.notify();
+            }
+        }));
+        let voice_buttons = {
+            let v = voice.read(cx);
+            super::chrome::voice_buttons(v.controls(), v.moderation())
+        };
         let unread_rev = activity.read(cx).unread_rev();
         subs.push(cx.observe(&members, |this, _, cx| {
             this.remeasure_on_new_names(cx);
@@ -201,6 +228,9 @@ impl ServerShell {
             custom_status,
             typing,
             offline,
+            voice_panel,
+            voice_buttons,
+            clock: Rc::new(std::time::Instant::now),
             unread_rev,
             focus: cx.focus_handle(),
             _subscriptions: subs,
@@ -466,6 +496,57 @@ impl ServerShell {
         });
     }
 
+    /// A click on voice channel `channel`'s row: joins it, unless the
+    /// user is in it or joining it already, or the socket is down (the
+    /// current client's `voiceChannelClick`; there are no participant
+    /// tiles to open, D-27).
+    pub fn click_voice_channel(&mut self, channel: ChannelId, cx: &mut Context<Self>) {
+        self.sidebar_overlay = false;
+        let m = self.models.read(cx);
+        let Some(session) = m.navigator.read(cx).session() else {
+            return;
+        };
+        let connected = m
+            .servers
+            .read(cx)
+            .entries()
+            .iter()
+            .any(|e| e.session == Some(session) && e.badge == ConnectionBadge::Connected);
+        if m.voice.read(cx).joins_on_click(session, channel, connected) {
+            self.chat.join_voice(session, channel, cx);
+        }
+        cx.notify();
+    }
+
+    /// The user bar's voice buttons now.
+    pub fn voice_buttons(&self, cx: &App) -> super::chrome::VoiceButtons {
+        let v = self.models.read(cx).voice.read(cx);
+        super::chrome::voice_buttons(v.controls(), v.moderation())
+    }
+
+    /// Replaces the clock the mute and deafen press budget reads.
+    pub fn set_clock(&mut self, clock: impl Fn() -> std::time::Instant + 'static) {
+        self.clock = Rc::new(clock);
+    }
+
+    /// The user bar's mic button.
+    pub fn toggle_mute(&mut self, cx: &mut Context<Self>) {
+        let now = (self.clock)();
+        let controls = self.models.update(cx, |m, cx| m.toggle_mute(now, cx));
+        for c in controls {
+            self.chat.set_voice_control(c, cx);
+        }
+    }
+
+    /// The user bar's deafen button.
+    pub fn toggle_deafen(&mut self, cx: &mut Context<Self>) {
+        let now = (self.clock)();
+        let controls = self.models.update(cx, |m, cx| m.toggle_deafen(now, cx));
+        for c in controls {
+            self.chat.set_voice_control(c, cx);
+        }
+    }
+
     pub(crate) fn toggle_members(
         &mut self,
         _: &ToggleMembers,
@@ -644,6 +725,9 @@ mod tests {
         ) {
         }
         fn retry_now(&self, _: SessionId, _: &mut gpui::App) {}
+        fn join_voice(&self, _: SessionId, _: ChannelId, _: &mut gpui::App) {}
+        fn leave_voice(&self, _: SessionId, _: &mut gpui::App) {}
+        fn set_voice_control(&self, _: owncord_viewmodel::VoiceControl, _: &mut gpui::App) {}
     }
 
     /// A day that passed while the machine slept (the midnight timer did

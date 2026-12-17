@@ -393,7 +393,8 @@ the engine's, as it needs state.
   with `Client::start_with_servers`, then hands the client
   `Persistence::peer_pins`. An `identity_pins.json` that cannot be read is
   listed in `Persistence::problems` (`SavedDoc::IdentityPins`) and voice
-  fails closed for the run; the sign-in screen shows no notice for it yet.
+  fails closed for the run; the sign-in screen names the file in a yellow
+  notice (`SavedFileNotice::VoicePinsUnreadable`) and sign-in stays on.
   `UnavailableEngine` stays for tests above the voice crate.
 - `SessionServers`: the client keeps `owncord_client::ServerMap`. A
   session's entry (`ConnectParams::server`, set by `over_transport`) is
@@ -414,11 +415,99 @@ the engine's, as it needs state.
   deafened (see "Audio"); a
   change while a call is held goes to it at once. Kept (refused) controls
   collapse to the latest per kind, call and peer, and a `Disconnect` drops
-  those of its call. The app has no control for them yet, and the
-  `voice_mute`/`voice_deafen` frames to the server are not sent yet.
+  those of its call. The user bar's mic and deafen buttons set them
+  (see "Voice UI").
+- Own state to the server (D-120): while a call is held, a mute or deafen
+  change also goes to the server as `voice_mute` / `voice_deafen`
+  (`VoiceFrame::Mute` / `Deafen`), so the roster and other members see it.
+  The orchestrator compares the user's own mute and deafen with what the
+  server has: the last frame it queued for the call, else the user's row as
+  the server last sent it, else a fresh row. On every join the server
+  writes the row's own mute and deafen fresh (off) and restores a
+  moderator's mute or deafen, so after the `Connect`, after a `ready` and
+  after a socket resumed by replay (which
+  gets no roster, so frames queued while it was down were never written;
+  the current client's `wsHandlers.ts`) it forgets the frames it queued and
+  restates any field that differs (`voicePeers.ts`,
+  `restateSelfVoiceState`). Each token also asks core for a voice resync,
+  so the user's row is recorded whichever of the token and the row came
+  first; a resync comes on the same socket behind the frames already
+  queued, so it keeps them as what the server has.
+- Budget: the server takes two `voice_mute` and two `voice_deafen` a second
+  from a user. The orchestrator keeps the send times of the last two of
+  each kind; a frame over the budget waits, and the client's pacing task
+  sends the latest value once the window allows (one undone in the
+  meantime sends nothing). The user bar drops a third press within a
+  second, as the current client's `RateLimiter(2, 1000)`, so presses alone
+  stay within the budget. The two layers are deliberate: the press limit
+  (two presses a second, shared by both buttons) matches the current
+  client, and the orchestrator's budget (two frames per kind per 1.1 s)
+  also covers restates and moderator lifts, which no press drives.
+- Moderator mute and deafen (the current client's `moderatorAudioPlan`,
+  `enforceModeratorAudioState`): the engine applies the user's own mute or
+  a moderator's (`server_muted`), and the user's own deafen or a
+  moderator's (`server_deafened`; a moderator's deafen also sets
+  `server_muted`). On a lift the engine returns to the user's own state, so
+  the mic opens only for a user whose own mute is off. A lift also clears
+  the row's own fields, so the orchestrator restates the user's own mute
+  and deafen then. While a moderator's mute holds no `voice_mute` is sent,
+  and while a moderator's deafen holds no `voice_deafen`: the server
+  refuses the lift, and a frame would make the moderator's state the
+  user's own.
+- Call status (D-120): the orchestrator publishes `CallStatus` on a watch
+  (`ClientHandle::call_status`): `Idle`, `Joining` (the outstanding join of
+  the current attempt) or `Held` with the call's `CallMedia` (the latest
+  engine state, the last connect or key error, whether the call was ever
+  connected, the round-trip time once the engine reports stats, and whether
+  the user is speaking, from the engine's `Speak` frames). It is published
+  after the state lock is released, only when it changed. A call that moves
+  to another device or ends goes back to `Idle`.
 - Nothing in the wiring starts media: the engine's task waits for
   directives, `SystemAudio` starts its device thread on the first device
   list or call, and libwebrtc starts with the first `Room::connect`.
+
+## Voice UI (UI-11, UI-14; D-121, D-122)
+
+- Joining: a voice channel's row in the sidebar joins it
+  (`ServerShell::click_voice_channel`) when the session is connected and
+  the call is not already in or joining that channel, as the current
+  client's `voiceChannelClick.ts`; there are no tiles to open. A row of
+  another voice channel moves the call. Leaving is the panel's red button.
+- Roster (D-121): core sends `DeltaKind::VoiceRosterChanged` with the
+  session's whole roster whenever a `voice_state`, `voice_leave`,
+  `voice_roster` or `ready` changes it. The view model (`VoiceRoster`)
+  lists participants under their channel in arrival order (people who
+  arrive together by user id), named from the member list; an unknown
+  member shows as "Unknown member". The member list's speaker icon reads
+  the same tree.
+- Rosters are kept per session in the view model: the tree lists the
+  roster of the session it shows (none: nobody), and the call's moderation
+  comes from the call's own session.
+- Speaking ring: the user's own, lit while their call is connected and the
+  engine reports them speaking.
+- Panel (UI-11, `feat-chat` `views/voice.rs`, view model `VoiceCall`):
+  shown above the user bar while a call is joining or held. Row 1 is the
+  phase (Connecting…, Securing…, Voice connected with the wifi icon,
+  Reconnecting…, or the current client's failure line; Securing and
+  Reconnecting in amber, as the current client) and the call timer (mm:ss,
+  then hh:mm:ss, the current client's padded `formatDuration`), counted
+  from the join click and kept across a rejoin of the same channel. Row 2
+  is the call's channel name, from that session's channels whichever
+  server is open, the Secured chip once the engine reports the call
+  secured, and the ping when the engine reports a round-trip time. Row 3
+  is camera, screen share, music and leave; the first three are drawn
+  dimmed with "Not available yet" until each feature lands (owner
+  decision, `docs/design.md` UI-11), behind one constant
+  (`UNBUILT_BUTTONS`). The panel redraws only when what it shows changes;
+  the timer ticks it once a second.
+- User bar (UI-14): mic and deafen follow the current client's
+  `VoiceCallbacks.ts`: deafening mutes too, undeafening unmutes unless the
+  user had muted before, unmuting while deafened undeafens, and at most
+  two presses a second act. Under a moderator's mute or deafen the button
+  shows MicOff or HeadphoneOff, is disabled and says "You were muted by a
+  moderator" or "You were deafened by a moderator". The state is per
+  process and carries into and out of calls (D-59). The shell redraws for
+  a call status change only when these buttons change.
 
 ## Interop test (D-58)
 
