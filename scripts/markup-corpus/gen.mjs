@@ -157,6 +157,11 @@ function convert(input) {
           run(ctx, "", { timestamp: [node.unix, node.style] });
           break;
         case "spoiler": {
+          // The port uncovers a nested spoiler with its outer one.
+          if (ctx.spoiler !== null) {
+            inline(node.children, ctx);
+            break;
+          }
           const m = mark();
           inline(node.children, { ...ctx, spoiler: spoilers++ });
           dropIfEmpty(m);
