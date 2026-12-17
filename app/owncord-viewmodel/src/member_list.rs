@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use owncord_client::types::{
-    Delta, DeltaKind, MemberRow, PresenceRow, SessionId, UserId, UserStatus,
+    Delta, DeltaKind, MemberRow, MemberTimeout, PresenceRow, RoleRow, SessionId, UserId, UserStatus,
 };
 
 /// One member as the list shows it.
@@ -35,6 +35,8 @@ impl Member {
 pub struct MemberList {
     session: Option<SessionId>,
     members: Vec<Member>,
+    roles: Arc<[Arc<RoleRow>]>,
+    timeouts: Arc<[MemberTimeout]>,
 }
 
 fn order(a: &Member, b: &Member) -> std::cmp::Ordering {
@@ -75,10 +77,23 @@ impl MemberList {
         &self.members
     }
 
+    /// The server's roles, highest position first.
+    pub fn roles(&self) -> &[Arc<RoleRow>] {
+        &self.roles
+    }
+
+    /// The timeouts this viewer may see; an entry past its end time is over
+    /// even before the next list arrives ([`MemberTimeout::active_at`]).
+    pub fn timeouts(&self) -> &[MemberTimeout] {
+        &self.timeouts
+    }
+
     fn adopt(&mut self, session: SessionId) {
         if self.session != Some(session) {
-            self.session = Some(session);
-            self.members.clear();
+            *self = Self {
+                session: Some(session),
+                ..Self::default()
+            };
         }
     }
 
@@ -136,6 +151,16 @@ impl MemberList {
                     }
                     _ => false,
                 }
+            }
+            DeltaKind::RolesChanged { roles } => {
+                self.adopt(session);
+                self.roles = Arc::clone(roles);
+                true
+            }
+            DeltaKind::TimeoutsChanged { timeouts } => {
+                self.adopt(session);
+                self.timeouts = Arc::clone(timeouts);
+                true
             }
             DeltaKind::SessionEnded if self.session == Some(session) => {
                 *self = Self::default();
@@ -215,6 +240,24 @@ mod tests {
         let names: Vec<_> = l.members().iter().map(|m| &*m.name).collect();
         assert_eq!(names, ["Alice", "bob"]);
         assert_eq!(l.members()[1].status(), UserStatus::Idle);
+        // Roles and timeouts ride the same entity.
+        let roles = DeltaKind::RolesChanged {
+            roles: Arc::from([Arc::new(RoleRow::new(
+                owncord_client::types::RoleId::new(1).unwrap(),
+                "Admin",
+                9,
+            ))]),
+        };
+        assert!(l.apply(&d(1, roles)));
+        assert_eq!(&*l.roles()[0].name, "Admin");
+        let t = MemberTimeout::new(UserId::new(2).unwrap(), 10);
+        assert!(l.apply(&d(
+            1,
+            DeltaKind::TimeoutsChanged {
+                timeouts: Arc::from([t])
+            }
+        )));
+        assert!(!l.timeouts()[0].active_at(10));
         // A member that arrives on its own starts offline.
         assert!(l.apply(&d(1, member(3, "cat"))));
         assert_eq!(l.members()[2].status(), UserStatus::Offline);

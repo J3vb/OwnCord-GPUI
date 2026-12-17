@@ -15,10 +15,11 @@
 
 use owncord_proto::payloads::{
     Auth, AuthError, AuthOk, ChannelCreate, ChannelDelete, ChannelUpdate, ChatDeleted, ChatEdited,
-    ChatMessage, ChatSend, ChatSendOk, ErrorFrame, Ping, Pong, Ready, ServerPayload, ServerRestart,
-    VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin,
-    VoiceLeaveRequest, VoiceLeft, VoiceMoved, VoiceRosterFrame, VoiceSpeak, VoiceStateFrame,
-    VoiceTokenFrame, VoiceWatch,
+    ChatMessage, ChatSend, ChatSendOk, ErrorFrame, MemberBan, MemberJoin, MemberTimeouts,
+    MemberUpdate, MemberUpdateBatch, Ping, Pong, Ready, RolesUpdate, ServerPayload, ServerRestart,
+    UserUpdate, VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeOfferIn, VoiceE2eeOfferOut,
+    VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceMoved, VoiceRosterFrame, VoiceSpeak,
+    VoiceStateFrame, VoiceTokenFrame, VoiceWatch,
 };
 use owncord_proto::{
     ChannelId, ClientFrame, ClientMsgType, Envelope, MessageId, OWNCORD_COMMIT, PROTOCOL_EPOCH,
@@ -151,6 +152,13 @@ fn decoder(kind: &str) -> Option<Decoder> {
         // No fixture journey declares the voice_roster feature; its shape is
         // checked by the payload's unit test.
         "voice_roster" => d::<VoiceRosterFrame>,
+        "member_join" => d::<MemberJoin>,
+        "member_update" => d::<MemberUpdate>,
+        "member_update_batch" => d::<MemberUpdateBatch>,
+        "user_update" => d::<UserUpdate>,
+        "member_ban" => d::<MemberBan>,
+        "roles_update" => d::<RolesUpdate>,
+        "member_timeouts" => d::<MemberTimeouts>,
         _ => return None,
     })
 }
@@ -223,10 +231,28 @@ const BASELINE: &[&str] = &[
     "voice_disconnected",
     "voice_e2ee_announce",
     "voice_e2ee_offer",
+    "member_join",
+    "member_update",
+    "user_update",
+    "member_ban",
+    "roles_update",
+    "member_timeouts",
 ];
+
+/// Modelled types no epoch-2 fixture journey carries: each has a doc-sample
+/// decode test next to its payload instead.
+const MODELLED_WITHOUT_FIXTURE: &[&str] = &["member_update_batch"];
 
 #[test]
 fn coverage_baseline_is_modelled() {
+    for kind in MODELLED_WITHOUT_FIXTURE {
+        assert!(decoder(kind).is_some(), "{kind} lost its decoder");
+        assert!(ServerMsgType::from_wire(kind).is_some());
+        assert!(
+            !fixtures().iter().any(|f| f.frame["type"] == *kind),
+            "{kind} has a fixture now: move it to BASELINE"
+        );
+    }
     for kind in BASELINE {
         assert!(decoder(kind).is_some(), "{kind} lost its decoder");
         assert!(ServerMsgType::from_wire(kind).is_some());
@@ -536,6 +562,108 @@ const FIELDS: &[(&str, &str, Keys)] = &[
             ("retry_after_ms", false),
             ("thread_id", false),
         ],
+    ),
+    (
+        "ready",
+        "/members/0",
+        &[
+            ("id", true),
+            ("username", true),
+            ("avatar", false),
+            ("role", false),
+            ("role_ids", false),
+            ("status", false),
+            ("display_name", false),
+            ("about", false),
+            ("created_at", false),
+            ("custom_status", false),
+            ("mobile", false),
+            ("identity_public_key", false),
+            ("banner", false),
+            ("banner_color", false),
+        ],
+    ),
+    (
+        "ready",
+        "/roles/0",
+        &[
+            ("id", true),
+            ("name", true),
+            ("color", false),
+            ("permissions", true),
+            ("position", true),
+            ("is_default", false),
+            ("hoist", false),
+            ("mentionable", false),
+        ],
+    ),
+    (
+        "ready",
+        "",
+        &[
+            ("members", false),
+            ("roles", false),
+            ("member_timeouts", false),
+            ("activities", false),
+            ("listening", false),
+        ],
+    ),
+    ("member_join", "", &[("user", true), ("status", false)]),
+    (
+        "member_join",
+        "/user",
+        &[
+            ("id", true),
+            ("username", true),
+            ("avatar", false),
+            ("role", false),
+            ("role_ids", false),
+            ("display_name", false),
+            ("about", false),
+            ("created_at", false),
+            ("identity_public_key", false),
+        ],
+    ),
+    (
+        "member_update",
+        "",
+        &[("user_id", true), ("role", true), ("role_ids", true)],
+    ),
+    (
+        "user_update",
+        "",
+        &[
+            ("user_id", true),
+            ("username", true),
+            ("avatar", false),
+            ("display_name", false),
+            ("about", false),
+            ("banner", false),
+            ("banner_color", false),
+            ("identity_public_key", false),
+        ],
+    ),
+    ("member_ban", "", &[("user_id", true)]),
+    ("roles_update", "", &[("roles", true)]),
+    (
+        "roles_update",
+        "/roles/0",
+        &[
+            ("id", true),
+            ("name", true),
+            ("color", false),
+            ("permissions", true),
+            ("position", true),
+            ("is_default", false),
+            ("hoist", false),
+            ("mentionable", false),
+        ],
+    ),
+    ("member_timeouts", "", &[("timeouts", true)]),
+    (
+        "member_timeouts",
+        "/timeouts/0",
+        &[("user_id", true), ("expires_at", true)],
     ),
     (
         "server_restart",

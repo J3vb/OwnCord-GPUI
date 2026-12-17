@@ -15,6 +15,7 @@ use owncord_proto::payloads::{
 use owncord_proto::{ChannelId, ClientMessageId, MessageId, RequestId, UserId, WsErrorCode};
 
 use crate::delta::{DeltaKind, Rev, WindowKey};
+use crate::members::{Members, ReadyMembers};
 use crate::outbox::{Ack, Outbox};
 use crate::rows::{ChannelRow, MessageKey, MessageRow, RowState};
 
@@ -93,6 +94,7 @@ pub struct DomainState {
     /// The latest `voice_e2ee_announce` of each peer, with the channel it
     /// was in when it announced (keys are per join).
     voice_keys: BTreeMap<UserId, (ChannelId, Arc<VoiceE2eeAnnounceIn>)>,
+    members: Members,
     outbox: Outbox,
     visible_clock: u64,
     /// Server clock minus device clock, ms.
@@ -124,6 +126,29 @@ impl DomainState {
     /// Capabilities from the latest `ready`.
     pub fn capabilities(&self) -> Capabilities {
         self.capabilities
+    }
+
+    /// Members, presence, roles and timeouts.
+    pub fn members(&self) -> &Members {
+        &self.members
+    }
+
+    /// The member reducer, for the session's dispatch.
+    pub fn members_mut(&mut self) -> &mut Members {
+        &mut self.members
+    }
+
+    /// `member_ban`, `user_update` and the like go through
+    /// [`DomainState::members_mut`]; a `user_update` of the signed-in user
+    /// also renames their echoes.
+    pub fn apply_user_update(&mut self, u: &owncord_proto::payloads::UserUpdate) -> Vec<DeltaKind> {
+        let out = self.members.apply_user_update(u);
+        if let (Some(me), Some(row)) = (self.me.as_mut(), self.members.get(u.user_id))
+            && me.id == u.user_id
+        {
+            me.name = Arc::clone(&row.name);
+        }
+        out
     }
 
     /// The outbox.
@@ -182,6 +207,19 @@ impl DomainState {
         voice: &[VoiceStateRow],
         clock_offset_ms: Option<i64>,
     ) -> Vec<DeltaKind> {
+        self.apply_ready_with_members(channels, capabilities, voice, clock_offset_ms, None)
+    }
+
+    /// [`DomainState::apply_ready`] plus the member side, all in one delta
+    /// group: channels first, then members, roles and timeouts.
+    pub fn apply_ready_with_members(
+        &mut self,
+        channels: &[ReadyChannel],
+        capabilities: Capabilities,
+        voice: &[VoiceStateRow],
+        clock_offset_ms: Option<i64>,
+        members: Option<ReadyMembers<'_>>,
+    ) -> Vec<DeltaKind> {
         let mut out = Vec::new();
         let mut next = BTreeMap::new();
         for c in channels {
@@ -220,6 +258,9 @@ impl DomainState {
         self.retain_voice_keys();
         if let Some(offset) = clock_offset_ms {
             self.clock_offset_ms = offset;
+        }
+        if let Some(m) = members {
+            out.extend(self.members.apply_ready(m));
         }
         out
     }

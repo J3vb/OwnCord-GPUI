@@ -15,6 +15,7 @@ pub mod connection;
 pub mod delta;
 pub mod error;
 pub mod history;
+pub mod members;
 pub mod outbox;
 pub mod rows;
 pub mod session;

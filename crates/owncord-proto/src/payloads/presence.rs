@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use crate::ids::UserId;
+
 /// A member's presence status as this viewer sees it. `status` is
 /// per-viewer: an invisible member is `Offline` to everyone but
 /// themselves (protocol.md "ready", rule 2).
@@ -62,6 +64,52 @@ impl<'de> Deserialize<'de> for UserStatus {
         let raw = <std::borrow::Cow<'de, str>>::deserialize(d)?;
         Ok(Self::from_wire(&raw))
     }
+}
+
+/// A game as `presence.activity` carries it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct WireActivity {
+    /// Game name; a blank name is no game.
+    pub name: String,
+    /// Start, Unix ms.
+    pub started_at: i64,
+}
+
+/// A song as `presence.listening` carries it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct WireListening {
+    /// Title; blank is no song.
+    pub title: String,
+    /// Artist, may be empty or `null`.
+    #[serde(default)]
+    pub artist: Option<String>,
+    /// Player app; blank is no song.
+    pub player: String,
+    /// Start, Unix ms.
+    pub started_at: i64,
+    /// Length, ms; 0 when unknown.
+    #[serde(default)]
+    pub duration_ms: u64,
+}
+
+/// One entry of `ready.activities[]`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ReadyActivity {
+    /// The member.
+    pub user_id: UserId,
+    /// The game.
+    #[serde(flatten)]
+    pub activity: WireActivity,
+}
+
+/// One entry of `ready.listening[]`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ReadyListening {
+    /// The member.
+    pub user_id: UserId,
+    /// The song.
+    #[serde(flatten)]
+    pub listening: WireListening,
 }
 
 #[cfg(test)]
