@@ -12,6 +12,7 @@ mod chat;
 mod connection;
 mod members;
 mod presence;
+mod read_state;
 mod ready;
 mod rest;
 mod voice;
@@ -34,6 +35,7 @@ pub use presence::{
     Presence, PresenceBatch, ReadyActivity, ReadyListening, Typing, UserStatus, WireActivity,
     WireListening,
 };
+pub use read_state::{ActivityEntry, ChannelActivity, MarkRead, MentionCount, ReadState};
 pub use ready::{Capabilities, ChannelKind, Ready, ReadyCategory, ReadyChannel, VoiceStateRow};
 pub use rest::{
     LoginOutcome, LoginReply, LoginRequest, MessagePage, RestError, RestUser, VerifyTotpRequest,

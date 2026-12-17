@@ -2,7 +2,7 @@
 
 use feat_chat::{ChatActions, SendRejected};
 use gpui::App;
-use owncord_client::types::{ChannelId, SessionId};
+use owncord_client::types::{ChannelId, SessionId, WindowKey};
 use owncord_client::{ClientError, ClientHandle};
 
 /// The production chat actions.
@@ -29,5 +29,23 @@ impl ChatActions for ClientChat {
                     _ => SendRejected::NoSession,
                 }
             })
+    }
+
+    fn load_older(&self, session: SessionId, window: WindowKey, _cx: &mut App) {
+        if let Err(e) = self.0.load_older(session, window) {
+            tracing::debug!(error = %e, "older page not asked for");
+        }
+    }
+
+    fn load_newer(&self, session: SessionId, window: WindowKey, _cx: &mut App) {
+        if let Err(e) = self.0.load_newer(session, window) {
+            tracing::debug!(error = %e, "newer page not asked for");
+        }
+    }
+
+    fn release_history(&self, session: SessionId, window: WindowKey, _cx: &mut App) {
+        if let Err(e) = self.0.release_history(session, window) {
+            tracing::debug!(error = %e, "history not released");
+        }
     }
 }

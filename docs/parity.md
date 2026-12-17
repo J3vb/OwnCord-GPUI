@@ -48,7 +48,7 @@ Settings rows are the settings tabs of the current client.
 | Mentions | partial: parsed (`<@id>`, `<@&id>`, `@name`, `@everyone`, `@here`, `#channel`); resolution and chips not started |
 | Slash commands (plugins) | not started |
 | Typing indicator | partial: core tracks who types per channel (5 s expiry, ends on their message, ban or channel delete); not drawn yet |
-| Read state and unread | not started |
+| Read state and unread | partial: core keeps unread and mention counters per channel from `ready`, `read_state`, `mention_count`, `channel_activity` and live messages, and marks the main channel read while the window is focused and at the bottom; DMs, threads, mark unread and the NEW line not yet; not drawn yet |
 | Message context menu / action bar | not started |
 | Jump to message / permalinks | not started |
 | Media gallery | not started |

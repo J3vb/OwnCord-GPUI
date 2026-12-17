@@ -4,18 +4,17 @@
 //! tree, voice panel slot); main pane (channel header, message list,
 //! composer); right member list; bottom bar (user bar, DM tabs, Direct).
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, ListAlignment, ListState,
+    AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, Styled as _, Subscription, Task, Window, div,
-    prelude::FluentBuilder as _, px,
+    prelude::FluentBuilder as _,
 };
 use owncord_client::types::{ChannelId, SessionId, WindowKey};
-use owncord_ui::{FieldEvent, Key, Text, TextField, Theme};
-use owncord_viewmodel::{
-    Date, ListChange, MessageWindow, TimeZone, ViewModels, today, until_tomorrow,
-};
+use owncord_ui::{FieldEvent, Key, MessageList, MessageListEvent, Text, TextField, Theme};
+use owncord_viewmodel::{Date, TimeZone, ViewModels, today, until_tomorrow};
 
 use crate::ChatActions;
 use crate::actions::{NextChannel, PreviousChannel, SHELL_CONTEXT, ToggleMembers};
@@ -23,8 +22,8 @@ use crate::actions::{NextChannel, PreviousChannel, SHELL_CONTEXT, ToggleMembers}
 /// The open conversation of the main pane.
 pub(crate) struct OpenWindow {
     pub(crate) channel: ChannelId,
-    pub(crate) window: Entity<MessageWindow>,
-    _changes: Subscription,
+    pub(crate) list: Entity<MessageList>,
+    _events: Subscription,
 }
 
 /// The server shell.
@@ -32,9 +31,10 @@ pub struct ServerShell {
     pub(crate) models: Entity<ViewModels>,
     chat: Rc<dyn ChatActions>,
     pub(crate) composer: TextField,
-    pub(crate) list: ListState,
     pub(crate) open: Option<OpenWindow>,
     pub(crate) today: Date,
+    /// `today` for the row renderer, which outlives a borrow of the shell.
+    today_cell: Rc<Cell<Date>>,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
     _new_day: Task<()>,
@@ -85,25 +85,13 @@ impl ServerShell {
         subs.push(cx.observe(&servers, |_, _, cx| cx.notify()));
         subs.push(cx.observe(&members, |_, _, cx| cx.notify()));
 
-        let list = ListState::new(0, ListAlignment::Bottom, px(400.));
-        list.set_follow_mode(gpui::FollowMode::Tail);
-        let nav = navigator.downgrade();
-        list.set_scroll_handler(move |ev, _, cx| {
-            nav.update(cx, |n, cx| {
-                if n.set_main_at_bottom(ev.is_following_tail) {
-                    cx.notify();
-                }
-            })
-            .ok();
-        });
-
         let mut shell = Self {
             models,
             chat,
             composer,
-            list,
             open: None,
             today,
+            today_cell: Rc::new(Cell::new(today)),
             focus: cx.focus_handle(),
             _subscriptions: subs,
             _new_day: Self::refresh_each_day(tz, cx),
@@ -132,6 +120,7 @@ impl ServerShell {
         let now = today(self.models.read(cx).tz());
         if self.today != now {
             self.today = now;
+            self.today_cell.set(now);
             cx.notify();
         }
     }
@@ -187,37 +176,59 @@ impl ServerShell {
     ) {
         self.open = None;
         let Some(channel) = channel else {
-            self.list.reset(0);
             return;
         };
         let entity = self
             .models
             .update(cx, |m, cx| m.window(WindowKey(channel), cx));
-        // Everything already in the window becomes one reset.
-        let count = entity.update(cx, |w, _| {
-            w.take_changes();
-            w.len()
-        });
-        self.list.reset(count);
-        self.list.set_follow_mode(gpui::FollowMode::Tail);
-        self.list.scroll_to_end();
         self.today = today(self.models.read(cx).tz());
-        let changes = cx.observe(&entity, |this, w, cx| {
-            for change in w.update(cx, |w, _| w.take_changes()) {
-                match change {
-                    ListChange::Splice { range, count } => this.list.splice(range, count),
-                    ListChange::Reset { count } => this.list.reset(count),
-                    ListChange::Changed { range } => this.list.remeasure_items(range),
-                }
-            }
-            cx.notify();
+        self.today_cell.set(self.today);
+        let render_row = super::messages::row_renderer(Rc::clone(&self.today_cell));
+        let padding = Theme::of(cx).space.s4;
+        let list = cx.new(|cx| {
+            let mut l = MessageList::new(entity.clone(), render_row, cx);
+            l.set_bottom_padding(padding, cx);
+            l
         });
+        let events = cx.subscribe(&list, move |this, _, ev: &MessageListEvent, cx| {
+            this.on_list(channel, *ev, cx);
+        });
+        // A new list opens at the live edge.
+        self.set_main_at_bottom(true, cx);
         self.open = Some(OpenWindow {
             channel,
-            window: entity,
-            _changes: changes,
+            list,
+            _events: events,
         });
         self.composer.focus(window, cx);
+    }
+
+    /// Turns the list's paging asks into client commands, and keeps the
+    /// navigator's read-state flag.
+    fn on_list(&mut self, channel: ChannelId, ev: MessageListEvent, cx: &mut Context<Self>) {
+        if let MessageListEvent::AtBottom(at) = ev {
+            self.set_main_at_bottom(at, cx);
+            return;
+        }
+        let Some(session) = self.session(cx) else {
+            return;
+        };
+        let w = WindowKey(channel);
+        match ev {
+            MessageListEvent::NeedOlder => self.chat.load_older(session, w, cx),
+            MessageListEvent::NeedNewer => self.chat.load_newer(session, w, cx),
+            MessageListEvent::AtLiveEdge => self.chat.release_history(session, w, cx),
+            MessageListEvent::AtBottom(_) => {}
+        }
+    }
+
+    fn set_main_at_bottom(&self, at: bool, cx: &mut Context<Self>) {
+        let navigator = self.models.read(cx).navigator.clone();
+        navigator.update(cx, |n, cx| {
+            if n.set_main_at_bottom(at) {
+                cx.notify();
+            }
+        });
     }
 
     fn update_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -352,7 +363,7 @@ impl Render for ServerShell {
 
 #[cfg(test)]
 mod tests {
-    use gpui::{AppContext as _, TestAppContext, px, size};
+    use gpui::{TestAppContext, px, size};
     use owncord_viewmodel::fixtures;
 
     use super::*;
@@ -369,6 +380,9 @@ mod tests {
         ) -> Result<(), crate::SendRejected> {
             Ok(())
         }
+        fn load_older(&self, _: SessionId, _: WindowKey, _: &mut gpui::App) {}
+        fn load_newer(&self, _: SessionId, _: WindowKey, _: &mut gpui::App) {}
+        fn release_history(&self, _: SessionId, _: WindowKey, _: &mut gpui::App) {}
     }
 
     /// A day that passed while the machine slept (the midnight timer did

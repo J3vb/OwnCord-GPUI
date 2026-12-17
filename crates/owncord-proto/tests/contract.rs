@@ -14,12 +14,13 @@
 )]
 
 use owncord_proto::payloads::{
-    Auth, AuthError, AuthOk, ChannelCreate, ChannelDelete, ChannelUpdate, ChatDeleted, ChatEdited,
-    ChatMessage, ChatSend, ChatSendOk, ErrorFrame, MemberBan, MemberJoin, MemberTimeouts,
-    MemberUpdate, MemberUpdateBatch, Ping, Pong, Presence, PresenceBatch, Ready, RolesUpdate,
-    ServerPayload, ServerRestart, Typing, UserUpdate, VoiceDisconnected, VoiceE2eeAnnounceIn,
-    VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceMoved,
-    VoiceRosterFrame, VoiceSpeak, VoiceStateFrame, VoiceTokenFrame, VoiceWatch,
+    Auth, AuthError, AuthOk, ChannelActivity, ChannelCreate, ChannelDelete, ChannelUpdate,
+    ChatDeleted, ChatEdited, ChatMessage, ChatSend, ChatSendOk, ErrorFrame, MemberBan, MemberJoin,
+    MemberTimeouts, MemberUpdate, MemberUpdateBatch, MentionCount, Ping, Pong, Presence,
+    PresenceBatch, ReadState, Ready, RolesUpdate, ServerPayload, ServerRestart, Typing, UserUpdate,
+    VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin,
+    VoiceLeaveRequest, VoiceLeft, VoiceMoved, VoiceRosterFrame, VoiceSpeak, VoiceStateFrame,
+    VoiceTokenFrame, VoiceWatch,
 };
 use owncord_proto::{
     ChannelId, ClientFrame, ClientMsgType, Envelope, MessageId, OWNCORD_COMMIT, PROTOCOL_EPOCH,
@@ -159,6 +160,9 @@ fn decoder(kind: &str) -> Option<Decoder> {
         "member_ban" => d::<MemberBan>,
         "roles_update" => d::<RolesUpdate>,
         "member_timeouts" => d::<MemberTimeouts>,
+        "read_state" => d::<ReadState>,
+        "mention_count" => d::<MentionCount>,
+        "channel_activity" => d::<ChannelActivity>,
         "presence" => d::<Presence>,
         "presence_batch" => d::<PresenceBatch>,
         "typing" => d::<Typing>,
@@ -240,6 +244,9 @@ const BASELINE: &[&str] = &[
     "member_ban",
     "roles_update",
     "member_timeouts",
+    "read_state",
+    "mention_count",
+    "channel_activity",
     "presence",
     "presence_batch",
     "typing",
@@ -696,6 +703,33 @@ const FIELDS: &[(&str, &str, Keys)] = &[
         ],
     ),
     ("typing", "", &[("channel_id", true), ("user_id", true)]),
+    (
+        "read_state",
+        "",
+        &[
+            ("channel_id", true),
+            ("last_read_message_id", true),
+            ("unread_count", true),
+            ("mention_count", true),
+        ],
+    ),
+    (
+        "mention_count",
+        "",
+        &[("channel_id", true), ("count", true)],
+    ),
+    ("channel_activity", "", &[("channels", true)]),
+    (
+        "channel_activity",
+        "/channels/0",
+        &[
+            ("channel_id", true),
+            ("message_id", true),
+            ("author_id", true),
+            ("mentions_you", true),
+            ("mentions_everyone", true),
+        ],
+    ),
     (
         "server_restart",
         "",

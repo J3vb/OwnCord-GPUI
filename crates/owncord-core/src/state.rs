@@ -19,6 +19,7 @@ use tokio::time::Instant;
 use crate::delta::{DeltaKind, HistoryEdge, Rev, WindowKey};
 use crate::members::{Members, ReadyMembers};
 use crate::outbox::{Ack, Outbox};
+use crate::read_state::{ReadPanes, ReadTracker};
 use crate::rows::{ChannelRow, MessageKey, MessageRow, RowState};
 use crate::typing::TypingState;
 
@@ -271,6 +272,7 @@ pub struct DomainState {
     voice_keys: BTreeMap<UserId, (ChannelId, Arc<VoiceE2eeAnnounceIn>)>,
     members: Members,
     typing: TypingState,
+    read: ReadTracker,
     outbox: Outbox,
     visible_clock: u64,
     /// Source of page generations (see `Window::page_gen`).
@@ -354,6 +356,62 @@ impl DomainState {
     /// Typing entries whose time is up at `now`.
     pub fn expire_typing(&mut self, now: Instant) -> Vec<DeltaKind> {
         self.typing.expire(now)
+    }
+
+    /// The panes as read state sees them.
+    pub fn set_read_panes(&mut self, panes: ReadPanes) -> Vec<DeltaKind> {
+        self.read.set_panes(panes);
+        self.read_sync()
+    }
+
+    /// Reads the channel being read up to the newest row its window shows,
+    /// once the window is live.
+    fn read_sync(&mut self) -> Vec<DeltaKind> {
+        let shown = self.read.reading().and_then(|c| {
+            self.windows
+                .get(&WindowKey(c))
+                .filter(|w| !w.stale && w.newer == HistoryEdge::End)
+                .and_then(|w| w.rows.keys().next_back().copied())
+        });
+        self.read.sync(shown).into_iter().collect()
+    }
+
+    /// A mark that could not be written goes back in the queue.
+    pub fn requeue_mark(&mut self, channel: ChannelId, id: owncord_proto::MessageId) {
+        self.read.requeue(channel, id);
+    }
+
+    /// `read_state`.
+    pub fn apply_read_state(&mut self, r: &owncord_proto::payloads::ReadState) -> Vec<DeltaKind> {
+        self.read.read_state(r)
+    }
+
+    /// `mention_count`.
+    pub fn apply_mention_count(&mut self, channel: ChannelId, count: u32) -> Vec<DeltaKind> {
+        self.read.mention_count(channel, count)
+    }
+
+    /// `channel_activity`.
+    pub fn apply_channel_activity(
+        &mut self,
+        entries: &[owncord_proto::payloads::ActivityEntry],
+    ) -> Vec<DeltaKind> {
+        self.read.activity(entries)
+    }
+
+    /// When queued `mark_read`s may go out.
+    pub fn next_mark_at(&self) -> Option<Instant> {
+        self.read.next_mark_at()
+    }
+
+    /// The `mark_read`s due at `now`.
+    pub fn take_marks(&mut self, now: Instant) -> Vec<(ChannelId, owncord_proto::MessageId)> {
+        self.read.take_marks(now)
+    }
+
+    /// A channel's unread counters.
+    pub fn unread(&self, channel: ChannelId) -> Option<crate::rows::UnreadRow> {
+        self.read.get(channel)
     }
 
     /// Clears every typing set (the connection dropped).
@@ -468,6 +526,7 @@ impl DomainState {
         for id in removed {
             self.windows.remove(&WindowKey(id));
             self.typing.channel_gone(id);
+            self.read.channel_gone(id);
             out.push(DeltaKind::ChannelRemoved { channel: id });
         }
         self.channels = next;
@@ -487,6 +546,8 @@ impl DomainState {
         if let Some(m) = members {
             out.extend(self.members.apply_ready(m));
         }
+        out.extend(self.read.ready(channels));
+        out.extend(self.read_sync());
         out
     }
 
@@ -508,6 +569,7 @@ impl DomainState {
     /// `channel_delete`.
     pub fn apply_channel_delete(&mut self, id: ChannelId) -> Vec<DeltaKind> {
         let had_typing = self.typing.channel_gone(id);
+        self.read.channel_gone(id);
         let had = self.channels.remove(&id).is_some();
         let had_window = self.windows.remove(&WindowKey(id)).is_some();
         if had || had_window {
@@ -799,7 +861,9 @@ impl DomainState {
         win.deleted_during_fetch.clear();
         win.stale = !live;
         let edges = win.edges(ticket.window);
-        vec![self.snapshot(ticket.window, rev), edges]
+        let mut out = vec![self.snapshot(ticket.window, rev), edges];
+        out.extend(self.read_sync());
+        out
     }
 
     /// The window as a snapshot followed by its history edges: what a view
@@ -1004,6 +1068,8 @@ impl DomainState {
             }
         }
         deltas.push(win.edges(w));
+        // A window back on the live tail reads on.
+        deltas.extend(self.read_sync());
         PageOutcome { deltas, revalidate }
     }
 
@@ -1105,6 +1171,9 @@ impl DomainState {
             self.typing.stopped(m.channel_id, m.user.id)
         };
         out.extend(self.chat_message_rows(m, rev));
+        let me = self.me.as_ref().map(|me| me.id);
+        out.extend(self.read.message(m, me));
+        out.extend(self.read_sync());
         out
     }
 
