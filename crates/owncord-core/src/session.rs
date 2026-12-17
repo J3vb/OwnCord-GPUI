@@ -13,13 +13,14 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use owncord_proto::payloads::{
-    Auth, AuthError, AuthOk, ChannelCreate, ChannelDelete, ChannelFocus, ChannelUpdate,
-    ChatDeleted, ChatEdited, ChatMessage, ChatSendOk, ClientPayload, ErrorFrame, MemberBan,
-    MemberJoin, MemberTimeouts, MemberUpdate, MemberUpdateBatch, MessagePage, Ping, Presence,
-    PresenceBatch, Ready, ReplaySource, RolesUpdate, ServerPayload, ServerRestart, ThreadFocus,
-    Typing, UserUpdate, VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut,
-    VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceMoved,
-    VoiceRosterFrame, VoiceSpeak, VoiceStateFrame, VoiceStateRow, VoiceTokenFrame, VoiceWatch,
+    Auth, AuthError, AuthOk, ChannelActivity, ChannelCreate, ChannelDelete, ChannelFocus,
+    ChannelUpdate, ChatDeleted, ChatEdited, ChatMessage, ChatSendOk, ClientPayload, ErrorFrame,
+    MarkRead, MemberBan, MemberJoin, MemberTimeouts, MemberUpdate, MemberUpdateBatch, MentionCount,
+    MessagePage, Ping, Presence, PresenceBatch, ReadState, Ready, ReplaySource, RolesUpdate,
+    ServerPayload, ServerRestart, ThreadFocus, Typing, UserUpdate, VoiceDisconnected,
+    VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin,
+    VoiceLeaveRequest, VoiceLeft, VoiceMoved, VoiceRosterFrame, VoiceSpeak, VoiceStateFrame,
+    VoiceStateRow, VoiceTokenFrame, VoiceWatch,
 };
 use owncord_proto::{
     ChannelId, ClientFrame, ClientMessageId, Envelope, PROTOCOL_EPOCH, RequestId, ServerMsgType,
@@ -44,6 +45,7 @@ use crate::error::{Busy, TerminalReason};
 use crate::history::{HistoryQuery, HistorySource};
 use crate::members::ReadyMembers;
 use crate::outbox::{MAX_RETRY_WINDOW, OutboxError};
+use crate::read_state::ReadPanes;
 use crate::rows::MessageKey;
 use crate::state::{DomainState, FetchTicket, Me, PageDir, PageTicket};
 use crate::subscriptions::{SubAction, Subscriptions, VisiblePanes};
@@ -1348,6 +1350,7 @@ impl Task {
             let voice_room = self.voice_tx.clone();
             let backlog = self.voice_backlog();
             let typing_at = self.domain.next_typing_expiry();
+            let mark_at = self.domain.next_mark_at();
             // Cancel safety of every arm: CancellationToken::cancelled,
             // Notify::notified, mpsc and watch receives, Interval::tick,
             // sleep_until and Sender::reserve (which only loses its place in
@@ -1417,6 +1420,10 @@ impl Task {
                 }
                 () = sleep_until(auth_at.unwrap_or(far)), if auth_at.is_some() => {
                     break AttemptEnd::Dropped { healthy: None };
+                }
+                // Queued `mark_read`s, at most one batch a second.
+                () = sleep_until(mark_at.unwrap_or(far)), if mark_at.is_some() => {
+                    self.send_marks(&live);
                 }
                 // Next typing expiry; `expire_typing` drops every typer due by now,
                 // so a past deadline fires once and moves on.
@@ -1801,6 +1808,7 @@ impl Task {
                     }),
                 );
                 self.emit(d);
+                self.send_marks(live);
                 // Windows of visible panes survive a ready; repaint them.
                 if let Some(me) = self.domain.me().map(|m| m.id) {
                     self.voice(VoiceSignal::Ready {
@@ -1817,6 +1825,19 @@ impl Task {
             }),
             ServerMsgType::ChatMessage => decode(env).map(|m: ChatMessage| {
                 let d = self.domain.apply_chat_message(&m, next);
+                self.emit(d);
+                self.send_marks(live);
+            }),
+            ServerMsgType::ReadState => decode(env).map(|r: ReadState| {
+                let d = self.domain.apply_read_state(&r);
+                self.emit(d);
+            }),
+            ServerMsgType::MentionCount => decode(env).map(|m: MentionCount| {
+                let d = self.domain.apply_mention_count(m.channel_id, m.count);
+                self.emit(d);
+            }),
+            ServerMsgType::ChannelActivity => decode(env).map(|a: ChannelActivity| {
+                let d = self.domain.apply_channel_activity(&a.channels);
                 self.emit(d);
             }),
             ServerMsgType::ChatSendOk => decode(env).map(|ok: ChatSendOk| {
@@ -2183,6 +2204,34 @@ impl Task {
         }
         for a in self.subs.update(panes, live.is_some()) {
             self.sub_action(a, live);
+        }
+        let read = ReadPanes {
+            reading: panes
+                .main_channel
+                .filter(|_| panes.window_focused && panes.main_at_bottom),
+            live: [panes.main_channel, panes.thread, panes.open_dm],
+        };
+        let d = self.domain.set_read_panes(read);
+        self.emit(d);
+        if let Some(l) = live {
+            self.send_marks(l);
+        }
+    }
+
+    /// Sends the `mark_read`s that are due.
+    fn send_marks(&mut self, live: &Live) {
+        for (channel_id, id) in self.domain.take_marks(Instant::now()) {
+            let sent = write(
+                live,
+                None,
+                &MarkRead {
+                    channel_id,
+                    message_id: Some(id),
+                },
+            );
+            if !sent {
+                self.domain.requeue_mark(channel_id, id);
+            }
         }
     }
 

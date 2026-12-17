@@ -168,9 +168,12 @@ impl FakeServer {
     /// A server with channels 1 `general`, 2 `random` (text) and 10 `Voice`.
     pub fn new() -> Self {
         let channels = vec![
-            json!({"id": 1, "name": "general", "type": "text", "position": 0, "category_id": 0}),
-            json!({"id": 2, "name": "random", "type": "text", "position": 1, "category_id": 0}),
-            json!({"id": 10, "name": "Voice", "type": "voice", "position": 2, "category_id": 0}),
+            json!({"id": 1, "name": "general", "type": "text", "position": 0, "category_id": 0,
+                "unread_count": 0, "mention_count": 0, "last_message_id": 0, "last_read_message_id": 0}),
+            json!({"id": 2, "name": "random", "type": "text", "position": 1, "category_id": 0,
+                "unread_count": 0, "mention_count": 0, "last_message_id": 0, "last_read_message_id": 0}),
+            json!({"id": 10, "name": "Voice", "type": "voice", "position": 2, "category_id": 0,
+                "unread_count": 0, "mention_count": 0, "last_message_id": 0, "last_read_message_id": 0}),
         ];
         Self {
             inner: Arc::new(Inner {
