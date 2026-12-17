@@ -19,8 +19,8 @@ pub use event::{
     TrayCommand, platform_events,
 };
 pub use notify::{
-    MAX_BODY_CHARS, MAX_TITLE_CHARS, MessageNotice, NoNotifier, Notice, NoticeTag, Notifier,
-    NotifyOptions, Place, SystemNotifier,
+    MAX_BODY_CHARS, MAX_TITLE_CHARS, NoNotifier, Notice, NoticeDraft, NoticePlace, NoticeTag,
+    NoticeWords, Notifier, NotifyOptions, SystemNotifier, plain_body,
 };
 pub use tray::{
     MAX_COUNTED_UNREAD, SystemTray, TrayIcon, TrayItem, TrayMenu, TrayModel, TrayStart, TrayText,
