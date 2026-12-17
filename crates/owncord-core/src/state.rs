@@ -14,9 +14,13 @@ use owncord_proto::payloads::{
 };
 use owncord_proto::{ChannelId, ClientMessageId, MessageId, RequestId, UserId, WsErrorCode};
 
+use tokio::time::Instant;
+
 use crate::delta::{DeltaKind, HistoryEdge, Rev, WindowKey};
+use crate::members::{Members, ReadyMembers};
 use crate::outbox::{Ack, Outbox};
 use crate::rows::{ChannelRow, MessageKey, MessageRow, RowState};
+use crate::typing::TypingState;
 
 /// Rows kept per open window (section 8: 500 per open conversation).
 pub const RESIDENT_ROWS: usize = 500;
@@ -265,6 +269,8 @@ pub struct DomainState {
     /// The latest `voice_e2ee_announce` of each peer, with the channel it
     /// was in when it announced (keys are per join).
     voice_keys: BTreeMap<UserId, (ChannelId, Arc<VoiceE2eeAnnounceIn>)>,
+    members: Members,
+    typing: TypingState,
     outbox: Outbox,
     visible_clock: u64,
     /// Source of page generations (see `Window::page_gen`).
@@ -298,6 +304,73 @@ impl DomainState {
     /// Capabilities from the latest `ready`.
     pub fn capabilities(&self) -> Capabilities {
         self.capabilities
+    }
+
+    /// Members, presence, roles and timeouts.
+    pub fn members(&self) -> &Members {
+        &self.members
+    }
+
+    /// The member reducer, for the session's dispatch.
+    pub fn members_mut(&mut self) -> &mut Members {
+        &mut self.members
+    }
+
+    /// `member_ban`, `user_update` and the like go through
+    /// [`DomainState::members_mut`]; a `user_update` of the signed-in user
+    /// also renames their echoes.
+    pub fn apply_user_update(&mut self, u: &owncord_proto::payloads::UserUpdate) -> Vec<DeltaKind> {
+        let out = self.members.apply_user_update(u);
+        if let Some(me) = self.me.as_mut()
+            && me.id == u.user_id
+        {
+            // From the frame itself: the member list may not hold the
+            // signed-in user (an empty or older `ready`).
+            me.name = match &u.display_name {
+                Some(Some(n)) if !n.trim().is_empty() => Arc::from(n.as_str()),
+                Some(_) => Arc::from(u.username.as_str()),
+                None => self
+                    .members
+                    .get(u.user_id)
+                    .map_or_else(|| Arc::clone(&me.name), |r| Arc::clone(&r.name)),
+            };
+        }
+        out
+    }
+
+    /// `typing` at `now`; the signed-in user's own frames are ignored.
+    pub fn apply_typing(
+        &mut self,
+        channel: ChannelId,
+        user: UserId,
+        now: Instant,
+    ) -> Vec<DeltaKind> {
+        if self.me.as_ref().is_some_and(|me| me.id == user) {
+            return Vec::new();
+        }
+        self.typing.typing(channel, user, now)
+    }
+
+    /// Typing entries whose time is up at `now`.
+    pub fn expire_typing(&mut self, now: Instant) -> Vec<DeltaKind> {
+        self.typing.expire(now)
+    }
+
+    /// Clears every typing set (the connection dropped).
+    pub fn clear_typing(&mut self) -> Vec<DeltaKind> {
+        self.typing.clear()
+    }
+
+    /// When the next typing entry ends.
+    pub fn next_typing_expiry(&self) -> Option<Instant> {
+        self.typing.next_expiry()
+    }
+
+    /// `member_ban`: the member leaves and stops typing.
+    pub fn apply_ban(&mut self, user: UserId) -> Vec<DeltaKind> {
+        let mut out = self.typing.user_gone(user);
+        out.extend(self.members.apply_ban(user));
+        out
     }
 
     /// The outbox.
@@ -356,6 +429,19 @@ impl DomainState {
         voice: &[VoiceStateRow],
         clock_offset_ms: Option<i64>,
     ) -> Vec<DeltaKind> {
+        self.apply_ready_with_members(channels, capabilities, voice, clock_offset_ms, None)
+    }
+
+    /// [`DomainState::apply_ready`] plus the member side, all in one delta
+    /// group: channels first, then members, roles and timeouts.
+    pub fn apply_ready_with_members(
+        &mut self,
+        channels: &[ReadyChannel],
+        capabilities: Capabilities,
+        voice: &[VoiceStateRow],
+        clock_offset_ms: Option<i64>,
+        members: Option<ReadyMembers<'_>>,
+    ) -> Vec<DeltaKind> {
         let mut out = Vec::new();
         let mut next = BTreeMap::new();
         for c in channels {
@@ -381,6 +467,7 @@ impl DomainState {
             });
         for id in removed {
             self.windows.remove(&WindowKey(id));
+            self.typing.channel_gone(id);
             out.push(DeltaKind::ChannelRemoved { channel: id });
         }
         self.channels = next;
@@ -394,6 +481,11 @@ impl DomainState {
         self.retain_voice_keys();
         if let Some(offset) = clock_offset_ms {
             self.clock_offset_ms = offset;
+        }
+        // Typing is not replayed: whatever was shown before is stale.
+        out.extend(self.typing.clear());
+        if let Some(m) = members {
+            out.extend(self.members.apply_ready(m));
         }
         out
     }
@@ -415,10 +507,16 @@ impl DomainState {
 
     /// `channel_delete`.
     pub fn apply_channel_delete(&mut self, id: ChannelId) -> Vec<DeltaKind> {
+        let had_typing = self.typing.channel_gone(id);
         let had = self.channels.remove(&id).is_some();
         let had_window = self.windows.remove(&WindowKey(id)).is_some();
         if had || had_window {
             vec![DeltaKind::ChannelRemoved { channel: id }]
+        } else if had_typing {
+            vec![DeltaKind::TypingChanged {
+                channel: id,
+                users: Arc::from([]),
+            }]
         } else {
             Vec::new()
         }
@@ -993,8 +1091,24 @@ impl DomainState {
         Placed::Rows { at_end, unloaded }
     }
 
-    /// `chat_message`.
+    /// `chat_message`: the author stops typing there, and the row goes to
+    /// its window. A message the window already holds (a replay) is older
+    /// than any typing shown now, so it leaves typing alone.
     pub fn apply_chat_message(&mut self, m: &ChatMessage, rev: Rev) -> Vec<DeltaKind> {
+        let replay = self
+            .windows
+            .get(&WindowKey(m.channel_id))
+            .is_some_and(|w| w.rows.contains_key(&m.id));
+        let mut out = if replay {
+            Vec::new()
+        } else {
+            self.typing.stopped(m.channel_id, m.user.id)
+        };
+        out.extend(self.chat_message_rows(m, rev));
+        out
+    }
+
+    fn chat_message_rows(&mut self, m: &ChatMessage, rev: Rev) -> Vec<DeltaKind> {
         let w = WindowKey(m.channel_id);
         let mine = self.me.as_ref().is_some_and(|me| me.id == m.user.id);
         let Some(win) = self.windows.get_mut(&w) else {
@@ -1437,5 +1551,112 @@ mod tests {
         }
         let w = WindowKey(ChannelId::new(5).unwrap());
         assert_eq!(s.window(w).unwrap().rows().count(), RESIDENT_ROWS);
+    }
+
+    #[test]
+    fn ready_orders_channels_members_roles_timeouts_and_clears_typing() {
+        use owncord_proto::payloads::{WireMember, WireRole, WireTimeout};
+        let mut s = state();
+        let t0 = Instant::now();
+        s.apply_typing(ChannelId::new(5).unwrap(), UserId::new(2).unwrap(), t0);
+        let channels: Vec<ReadyChannel> = serde_json::from_value(serde_json::json!([
+            {"id": 5, "name": "general", "type": "text", "position": 0}
+        ]))
+        .unwrap();
+        let members: Vec<WireMember> = serde_json::from_value(serde_json::json!([
+            {"id": 2, "username": "b", "status": "online"}
+        ]))
+        .unwrap();
+        let roles: Vec<WireRole> =
+            serde_json::from_value(serde_json::json!([{"id": 4, "name": "Member"}])).unwrap();
+        let timeouts: Vec<WireTimeout> = serde_json::from_value(serde_json::json!([
+            {"user_id": 2, "expires_at": "2026-12-17T00:00:00Z"}
+        ]))
+        .unwrap();
+        let d = s.apply_ready_with_members(
+            &channels,
+            Capabilities::default(),
+            &[],
+            None,
+            Some(ReadyMembers {
+                members: &members,
+                roles: &roles,
+                timeouts: Some(&timeouts),
+                activities: None,
+                listening: None,
+            }),
+        );
+        let kinds: Vec<&str> = d
+            .iter()
+            .map(|k| match k {
+                DeltaKind::ChannelTreeChanged { .. } => "tree",
+                DeltaKind::TypingChanged { .. } => "typing",
+                DeltaKind::MembersSnapshot { .. } => "members",
+                DeltaKind::RolesChanged { .. } => "roles",
+                DeltaKind::TimeoutsChanged { .. } => "timeouts",
+                _ => "other",
+            })
+            .collect();
+        assert_eq!(kinds, ["tree", "typing", "members", "roles", "timeouts"]);
+        assert_eq!(s.next_typing_expiry(), None);
+    }
+
+    #[test]
+    fn a_message_ends_its_author_typing_and_own_typing_is_ignored() {
+        let mut s = state();
+        let t0 = Instant::now();
+        let c = ChannelId::new(5).unwrap();
+        assert!(
+            s.apply_typing(c, UserId::new(1).unwrap(), t0).is_empty(),
+            "me"
+        );
+        assert_eq!(s.apply_typing(c, UserId::new(2).unwrap(), t0).len(), 1);
+        let d = s.apply_chat_message(&msg(10, 5, 2, "hi", None), Rev(1));
+        assert!(matches!(
+            d.as_slice(),
+            [DeltaKind::TypingChanged { users, .. }, DeltaKind::MessagesAppended { .. }]
+                if users.is_empty()
+        ));
+    }
+
+    #[test]
+    fn a_replayed_message_leaves_typing_and_a_channel_delete_clears_it() {
+        let mut s = state();
+        let t0 = Instant::now();
+        let c = ChannelId::new(5).unwrap();
+        s.apply_chat_message(&msg(10, 5, 2, "hi", None), Rev(1));
+        s.apply_typing(c, UserId::new(2).unwrap(), t0);
+        let d = s.apply_chat_message(&msg(10, 5, 2, "hi", None), Rev(2));
+        assert!(
+            !d.iter()
+                .any(|k| matches!(k, DeltaKind::TypingChanged { .. })),
+            "{d:?}"
+        );
+        // A channel this state never listed still tells the view its
+        // typing set is gone.
+        let other = ChannelId::new(77).unwrap();
+        s.apply_typing(other, UserId::new(3).unwrap(), t0);
+        assert!(matches!(
+            s.apply_channel_delete(other).as_slice(),
+            [DeltaKind::TypingChanged { users, .. }] if users.is_empty()
+        ));
+        assert!(s.apply_channel_delete(other).is_empty());
+    }
+
+    #[test]
+    fn a_self_rename_reaches_echoes_without_a_member_row() {
+        let mut s = state();
+        let u: owncord_proto::payloads::UserUpdate = serde_json::from_value(serde_json::json!({
+            "user_id": 1, "username": "me2", "display_name": "Nick"
+        }))
+        .unwrap();
+        assert!(s.apply_user_update(&u).is_empty(), "no member row");
+        assert_eq!(&*s.me().unwrap().name, "Nick");
+        let u: owncord_proto::payloads::UserUpdate = serde_json::from_value(serde_json::json!({
+            "user_id": 1, "username": "me2", "display_name": null
+        }))
+        .unwrap();
+        s.apply_user_update(&u);
+        assert_eq!(&*s.me().unwrap().name, "me2");
     }
 }
