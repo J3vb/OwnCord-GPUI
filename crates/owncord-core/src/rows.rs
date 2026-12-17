@@ -5,7 +5,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use owncord_proto::payloads::{ChannelKind, ChatMessage, ReadyChannel, UserStatus};
+use owncord_proto::payloads::{ChannelKind, ChatMessage, MessageKind, ReadyChannel, UserStatus};
 use owncord_proto::{
     CategoryId, ChannelId, ClientMessageId, MessageId, RoleId, UserId, WsErrorCode,
 };
@@ -115,6 +115,25 @@ pub fn rich_of(content: &str) -> Arc<RichText> {
     Arc::new(RichText::plain(content))
 }
 
+/// Who a message row names as its author.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Byline {
+    /// A member: `author` is the real author.
+    Member,
+    /// A webhook post: `author_name` is the webhook's name, shown with a bot
+    /// mark; it has no profile and cannot be mentioned or messaged.
+    Webhook {
+        /// Attachment id of its picture.
+        avatar_id: Option<Arc<str>>,
+    },
+    /// An imported message: `author_name` is the name in the export, and
+    /// `author` is the hidden account that owns it.
+    Imported {
+        /// Role colour as `0xRRGGBB`.
+        color: Option<u32>,
+    },
+}
+
 /// One message in a window. Content-bearing: `Debug` prints ids and sizes.
 #[derive(Clone, PartialEq, Eq)]
 pub struct MessageRow {
@@ -124,8 +143,13 @@ pub struct MessageRow {
     pub channel: ChannelId,
     /// Author id.
     pub author: UserId,
-    /// Author display name (display name or handle).
+    /// The name to show: the webhook or imported name, else the display
+    /// name or handle.
     pub author_name: Arc<str>,
+    /// Whose name `author_name` is.
+    pub byline: Byline,
+    /// A server-written row's kind; `None` for an ordinary message.
+    pub kind: Option<MessageKind>,
     /// Markup text, unparsed.
     pub content: Arc<str>,
     /// `content` parsed once, off the UI thread (section 8): always built
@@ -147,17 +171,27 @@ pub struct MessageRow {
 impl MessageRow {
     /// A delivered row from a `chat_message` or a history entry.
     pub fn from_wire(m: &ChatMessage) -> Self {
-        let name = m
+        let member = m
             .user
             .display_name
             .as_deref()
             .filter(|n| !n.is_empty())
             .unwrap_or(&m.user.username);
+        let (name, byline) = if let Some(w) = &m.webhook_author {
+            let avatar_id = w.avatar_id.as_deref().map(Arc::from);
+            (w.name.as_str(), Byline::Webhook { avatar_id })
+        } else if let Some(i) = &m.imported_author {
+            (i.name.as_str(), Byline::Imported { color: i.color })
+        } else {
+            (member, Byline::Member)
+        };
         Self {
             key: MessageKey::Server(m.id),
             channel: m.channel_id,
             author: m.user.id,
             author_name: Arc::from(name),
+            byline,
+            kind: m.kind,
             content: Arc::from(m.content.as_str()),
             rich: rich_of(&m.content),
             timestamp: Arc::from(m.timestamp.0.as_str()),
@@ -166,6 +200,11 @@ impl MessageRow {
             client_message_id: m.client_message_id,
             state: RowState::Delivered,
         }
+    }
+
+    /// A row the server wrote itself (call log, pin, join): read-only.
+    pub fn is_server_row(&self) -> bool {
+        self.kind.is_some()
     }
 
     /// Sets new markup text and its parse.
@@ -189,6 +228,8 @@ impl fmt::Debug for MessageRow {
             .field("key", &self.key)
             .field("channel", &self.channel)
             .field("author", &self.author)
+            .field("byline", &self.byline)
+            .field("kind", &self.kind)
             .field("content_len", &self.content.len())
             .field("state", &self.state)
             .finish_non_exhaustive()
@@ -495,4 +536,55 @@ pub struct UnreadRow {
     pub last_read: Option<MessageId>,
     /// The newest live message, `None` when empty or unknown.
     pub last_message: Option<MessageId>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use owncord_proto::ChatMessageKind;
+
+    fn row(extra: &str) -> MessageRow {
+        let m: ChatMessage = serde_json::from_str(&format!(
+            r#"{{"id":1,"channel_id":1,"user":{{"id":9,"username":"hidden","display_name":"Hidden"}},
+                "content":"x","timestamp":"t"{extra}}}"#
+        ))
+        .unwrap();
+        MessageRow::from_wire(&m)
+    }
+
+    #[test]
+    fn byline_names_the_real_author() {
+        let plain = row("");
+        assert_eq!(
+            (&*plain.author_name, &plain.byline),
+            ("Hidden", &Byline::Member)
+        );
+
+        let hook = row(r#","webhook_author":{"name":"CI","avatar_id":"f"}"#);
+        assert_eq!(&*hook.author_name, "CI");
+        assert_eq!(
+            hook.byline,
+            Byline::Webhook {
+                avatar_id: Some(Arc::from("f"))
+            }
+        );
+
+        let old = row(r##","imported_author":{"name":"Old","color":"#ff0000"}"##);
+        assert_eq!(&*old.author_name, "Old");
+        assert_eq!(
+            old.byline,
+            Byline::Imported {
+                color: Some(0xff_00_00)
+            }
+        );
+    }
+
+    #[test]
+    fn any_kind_is_a_server_row() {
+        assert!(!row("").is_server_row());
+        let pin = row(r#","kind":"pin_add""#);
+        assert_eq!(pin.kind, Some(MessageKind::Known(ChatMessageKind::PinAdd)));
+        assert!(pin.is_server_row());
+        assert!(row(r#","kind":"from_a_newer_server""#).is_server_row());
+    }
 }

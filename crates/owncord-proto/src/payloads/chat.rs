@@ -96,6 +96,54 @@ pub struct MessageAuthor {
     pub role: Option<String>,
 }
 
+/// Who posted a webhook message: shown instead of `user`, with a bot mark.
+/// It has no profile and cannot be mentioned or messaged.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct WebhookAuthor {
+    /// The webhook; absent once it has been deleted.
+    #[serde(default)]
+    pub webhook_id: Option<i64>,
+    /// The webhook's name or the per-message override.
+    pub name: String,
+    /// Attachment id of its picture.
+    #[serde(default)]
+    pub avatar_id: Option<String>,
+}
+
+/// The author of a message imported from an export: shown instead of `user`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ImportedAuthor {
+    /// The display name in the export.
+    pub name: String,
+    /// Role colour as `0xRRGGBB`; a value that is not `#rrggbb` reads as absent.
+    #[serde(default, deserialize_with = "hex_color")]
+    pub color: Option<u32>,
+}
+
+fn hex_color<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error> {
+    let raw = Option::<serde_json::Value>::deserialize(d)?;
+    Ok(raw
+        .as_ref()
+        .and_then(serde_json::Value::as_str)
+        .and_then(|s| {
+            let hex = s.strip_prefix('#')?;
+            if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return None;
+            }
+            u32::from_str_radix(hex, 16).ok()
+        }))
+}
+
+/// A server-written row's kind. Any non-empty `kind` marks a row the server
+/// wrote itself, so a kind this build does not know still counts as one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MessageKind {
+    /// A kind this build knows.
+    Known(ChatMessageKind),
+    /// A kind from a newer server: a read-only server row, shown as text.
+    Unknown,
+}
+
 /// One attachment of a message (api.md, message object).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Attachment {
@@ -162,10 +210,18 @@ pub struct ChatMessage {
     /// applied, it just cannot reconcile an echo.
     #[serde(default, deserialize_with = "lenient_client_message_id")]
     pub client_message_id: Option<ClientMessageId>,
-    /// A system row's kind; `None` for an ordinary message. An unknown kind
-    /// decodes as `None` and the message shows as ordinary text.
+    /// A server row's kind; `None` (or an empty string) for an ordinary
+    /// message.
     #[serde(default, deserialize_with = "message_kind")]
-    pub kind: Option<ChatMessageKind>,
+    pub kind: Option<MessageKind>,
+    /// Set on a webhook message; shown instead of `user`. A malformed block
+    /// reads as absent.
+    #[serde(default, deserialize_with = "lenient")]
+    pub webhook_author: Option<WebhookAuthor>,
+    /// Set on an imported message; shown instead of `user`. A malformed
+    /// block reads as absent.
+    #[serde(default, deserialize_with = "lenient")]
+    pub imported_author: Option<ImportedAuthor>,
 }
 
 impl ServerPayload for ChatMessage {
@@ -182,6 +238,8 @@ impl fmt::Debug for ChatMessage {
             .field("attachments", &self.attachments.len())
             .field("client_message_id", &self.client_message_id)
             .field("kind", &self.kind)
+            .field("webhook", &self.webhook_author.is_some())
+            .field("imported", &self.imported_author.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -193,9 +251,18 @@ fn lenient_client_message_id<'de, D: Deserializer<'de>>(
     Ok(raw.and_then(|s| ClientMessageId::parse(&s).ok()))
 }
 
-fn message_kind<'de, D: Deserializer<'de>>(d: D) -> Result<Option<ChatMessageKind>, D::Error> {
+fn message_kind<'de, D: Deserializer<'de>>(d: D) -> Result<Option<MessageKind>, D::Error> {
     let raw = Option::<std::borrow::Cow<'de, str>>::deserialize(d)?;
-    Ok(raw.and_then(|k| ChatMessageKind::from_wire(&k)))
+    Ok(raw
+        .filter(|k| !k.is_empty())
+        .map(|k| ChatMessageKind::from_wire(&k).map_or(MessageKind::Unknown, MessageKind::Known)))
+}
+
+fn lenient<'de, D: Deserializer<'de>, T: serde::de::DeserializeOwned>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    let raw = Option::<serde_json::Value>::deserialize(d)?;
+    Ok(raw.and_then(|v| serde_json::from_value(v).ok()))
 }
 
 /// `channel_focus` (client to server). Core sends exactly one per change of
@@ -312,20 +379,63 @@ mod tests {
         assert!(!format!("{m:?}").contains("sentinel-content"));
     }
 
+    fn kind_of(raw: &str) -> Option<MessageKind> {
+        let m: ChatMessage = serde_json::from_str(&format!(
+            r#"{{"id":1,"channel_id":1,"user":{{"id":1,"username":"a"}},
+                "content":"x","timestamp":"t"{raw}}}"#
+        ))
+        .unwrap();
+        m.kind
+    }
+
     #[test]
-    fn unknown_kind_is_an_ordinary_message() {
-        let m: ChatMessage = serde_json::from_str(
-            r#"{"id":1,"channel_id":1,"user":{"id":1,"username":"a"},
-                "content":"x","timestamp":"t","kind":"future_kind"}"#,
-        )
-        .unwrap();
-        assert!(m.kind.is_none());
-        let call: ChatMessage = serde_json::from_str(
-            r#"{"id":1,"channel_id":1,"user":{"id":1,"username":"a"},
-                "content":"x","timestamp":"t","kind":"call"}"#,
-        )
-        .unwrap();
-        assert_eq!(call.kind, Some(ChatMessageKind::Call));
+    fn unknown_kind_is_still_a_server_row() {
+        assert_eq!(
+            kind_of(r#","kind":"future_kind""#),
+            Some(MessageKind::Unknown)
+        );
+        assert_eq!(
+            kind_of(r#","kind":"call""#),
+            Some(MessageKind::Known(ChatMessageKind::Call))
+        );
+        assert_eq!(kind_of(r#","kind":"""#), None);
+        assert_eq!(kind_of(r#","kind":null"#), None);
+        assert_eq!(kind_of(""), None);
+    }
+
+    fn authors_of(raw: &str) -> ChatMessage {
+        serde_json::from_str(&format!(
+            r#"{{"id":1,"channel_id":1,"user":{{"id":1,"username":"hidden"}},
+                "content":"x","timestamp":"t",{raw}}}"#
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn webhook_and_imported_authors() {
+        let m = authors_of(r#""webhook_author":{"webhook_id":4,"name":"CI","avatar_id":"f"}"#);
+        let w = m.webhook_author.unwrap();
+        assert_eq!((w.webhook_id, w.name.as_str()), (Some(4), "CI"));
+        assert_eq!(w.avatar_id.as_deref(), Some("f"));
+        let deleted = authors_of(r#""webhook_author":{"name":"CI"}"#);
+        assert_eq!(deleted.webhook_author.unwrap().webhook_id, None);
+
+        let m = authors_of(r##""imported_author":{"name":"Old","color":"#1aBc2f"}"##);
+        let i = m.imported_author.unwrap();
+        assert_eq!((i.name.as_str(), i.color), ("Old", Some(0x1a_bc_2f)));
+        for bad in [r#""red""#, r##""#12345""##, r##""#12345g""##, "7"] {
+            let m = authors_of(&format!(
+                r#""imported_author":{{"name":"Old","color":{bad}}}"#
+            ));
+            assert_eq!(m.imported_author.unwrap().color, None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn malformed_author_block_keeps_the_message() {
+        let m = authors_of(r#""webhook_author":{"id":4},"imported_author":"x""#);
+        assert!(m.webhook_author.is_none() && m.imported_author.is_none());
+        assert_eq!(m.content, "x");
     }
 
     #[test]
