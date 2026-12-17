@@ -109,11 +109,22 @@ pub enum RowState {
     Failed(FailReason),
 }
 
-/// Parses message markup for a row. The one place rows get their
-/// [`RichText`]: plain text until the markup parser lands.
+/// Parses message markup for a row: the one place rows get their
+/// [`RichText`]. Runs on the tokio side only (section 8); the first call
+/// in a process compiles the token patterns (G-282), which
+/// [`warm_markup`] does ahead of the first message.
 pub fn rich_of(content: &str) -> Arc<RichText> {
-    Arc::new(RichText::plain(content))
+    Arc::new(owncord_text::parse(content))
 }
+
+/// Parses a sample that touches every token pattern, so the first real
+/// message does not pay for compiling them (G-282). Call it on a worker.
+pub fn warm_markup() {
+    let _ = owncord_text::parse(WARM_SAMPLE);
+}
+
+const WARM_SAMPLE: &str = "**a** <@1> <@&2> @b #c :d: <t:0:R> https://e.example \
+owncord://message/1/2 owncord://invite/f @everyone @here `g` ||h||\n> i\n- j\n# k";
 
 /// Who a message row names as its author.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -164,8 +175,21 @@ pub struct MessageRow {
     pub attachments: u32,
     /// The retry-safe id, when this row was sent by this client.
     pub client_message_id: Option<ClientMessageId>,
+    /// The server allowed this message's `@everyone` and `@here`: only then
+    /// are they drawn as mentions.
+    pub broadcast: Broadcast,
     /// Delivery state.
     pub state: RowState,
+}
+
+/// Which broadcast mentions the server honoured for a message (its sender
+/// held the permission). An echo honours none until the server answers.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct Broadcast {
+    /// `@everyone`.
+    pub everyone: bool,
+    /// `@here`.
+    pub here: bool,
 }
 
 impl MessageRow {
@@ -198,6 +222,10 @@ impl MessageRow {
             edited_at: m.edited_at.as_ref().map(|t| Arc::from(t.0.as_str())),
             attachments: u32::try_from(m.attachments.len()).unwrap_or(u32::MAX),
             client_message_id: m.client_message_id,
+            broadcast: Broadcast {
+                everyone: m.mentions_everyone,
+                here: m.mentions_here,
+            },
             state: RowState::Delivered,
         }
     }
@@ -540,8 +568,42 @@ pub struct UnreadRow {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use owncord_proto::ChatMessageKind;
+    use owncord_proto::payloads::ChatMessage;
+    use owncord_text::{RunKind, Style};
+
+    use super::*;
+
+    fn wire(content: &str, everyone: bool) -> ChatMessage {
+        serde_json::from_value(serde_json::json!({
+            "id": 7, "channel_id": 1,
+            "user": {"id": 2, "username": "u2"},
+            "content": content, "timestamp": "2026-12-16T00:00:00Z",
+            "mentions_everyone": everyone
+        }))
+        .unwrap()
+    }
+
+    /// A row's markup is parsed, and an edit parses the new text; the
+    /// broadcast flags come from the server and survive the edit.
+    #[test]
+    fn rows_carry_parsed_markup_and_the_broadcast_flags() {
+        warm_markup();
+        let mut row = MessageRow::from_wire(&wire("**hi** @everyone", true));
+        assert!(row.rich.runs()[0].style.contains(Style::STRONG));
+        assert!(row.rich.runs().iter().any(|r| r.kind == RunKind::Everyone));
+        assert_eq!(
+            row.broadcast,
+            Broadcast {
+                everyone: true,
+                here: false
+            }
+        );
+        row.set_content("plain now");
+        assert_eq!(row.rich.text(), "plain now");
+        assert!(row.broadcast.everyone);
+        assert!(!MessageRow::from_wire(&wire("x", false)).broadcast.everyone);
+    }
 
     fn row(extra: &str) -> MessageRow {
         let m: ChatMessage = serde_json::from_str(&format!(
