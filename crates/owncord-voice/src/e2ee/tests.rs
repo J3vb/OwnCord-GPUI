@@ -840,31 +840,144 @@ fn a_member_elected_while_waiting_makes_the_key_itself() {
 }
 
 #[test]
-fn announces_before_the_join_are_queued_and_handled_after_the_holders_announce() {
-    let mut c = client(1);
-    let peers: Vec<FakePeer> = (2..5).map(FakePeer::new).collect();
-    for p in &peers {
-        assert!(
-            c.m.handle(t0(), Input::Announce(p.announce(true, true)))
-                .is_empty()
-        );
-    }
+fn announces_outside_a_join_attempt_carry_over_to_none() {
+    let mut c = client(5);
+    let lower = FakePeer::new(3);
+    assert!(
+        c.m.handle(t0(), Input::Announce(lower.announce(true, true)))
+            .is_empty()
+    );
     let out = c.m.handle(
         t0(),
         Input::JoinStarted {
             role: KeyRole::Holder,
         },
     );
-    let first_announce = out
-        .iter()
-        .position(|a| matches!(a, Action::Send(OutboundSignal::Announce { .. })))
-        .unwrap();
-    let first_offer = out
-        .iter()
-        .position(|a| matches!(a, Action::Send(OutboundSignal::Offer { .. })))
-        .unwrap();
-    assert!(first_announce < first_offer);
-    assert_eq!(offer_targets(&out), vec![uid(2), uid(3), uid(4)]);
+    assert!(offers(&out).is_empty());
+    assert_eq!(c.m.role(), Some(KeyRole::Holder));
+    assert!(join(&c).peers.is_empty() && join(&c).announces.is_empty());
+
+    c.m.handle(t0(), Input::Ended);
+    assert!(
+        c.m.handle(t0(), Input::Announce(lower.announce(true, true)))
+            .is_empty()
+    );
+    c.m.handle(
+        t0(),
+        Input::JoinStarted {
+            role: KeyRole::Holder,
+        },
+    );
+    assert_eq!(c.m.role(), Some(KeyRole::Holder));
+    assert!(join(&c).peers.is_empty());
+}
+
+#[test]
+fn a_keyed_peer_dropped_for_trust_is_rotated_away_like_a_leave() {
+    let (mut c, _) = joined_holder(1, &[1, 2, 3]);
+    let p2 = FakePeer::new(2);
+    let p3 = FakePeer::new(3);
+    for p in [&p2, &p3] {
+        c.m.handle(t0(), Input::Announce(p.announce(true, true)));
+    }
+    let epoch = join(&c).epoch;
+
+    // The user's pin edit leaves 3 with five other keys: blocked.
+    let mut full = PinSet::new();
+    for _ in 0..5 {
+        full.add_verified(IdentityKey::generate().unwrap().public());
+    }
+    let PinRead::Pinned(old) = c.book.read(uid(3)) else {
+        panic!()
+    };
+    c.book.write(uid(3), Some(old), Arc::from(full.encode()));
+    let out = c.m.handle(t0(), Input::PinsChanged(uid(3)));
+    assert_eq!(trusts(&out), vec![(uid(3), PeerTrust::Blocked, true)]);
+    assert_eq!(set_keys(&out).len(), 1, "rotated at once");
+    assert_eq!(offer_targets(&out), vec![uid(2)]);
+    assert!(join(&c).epoch > epoch);
+    let key3 = p3.announce(true, true).public_key;
+    assert!(
+        join(&c)
+            .retired
+            .iter()
+            .any(|(u, k)| *u == uid(3) && *k == key3)
+    );
+
+    // Its leave later needs no second rotation.
+    let out = c.m.handle(t0(), Input::PeerLeft(uid(3)));
+    assert!(set_keys(&out).is_empty());
+
+    // A pin store that stops working drops 2 the same way.
+    c.book.broken.store(true, Ordering::Relaxed);
+    let out = c.m.handle(t0(), Input::PinsChanged(uid(2)));
+    assert_eq!(trusts(&out), vec![(uid(2), PeerTrust::StoreFailed, false)]);
+    assert_eq!(set_keys(&out).len(), 1);
+    assert!(offer_targets(&out).is_empty());
+}
+
+#[test]
+fn a_member_dropping_a_keyed_peer_does_not_make_keys() {
+    let (mut c, _) = joined_member(5, &[1, 5, 7]);
+    let p7 = FakePeer::new(7);
+    c.m.handle(t0(), Input::Announce(p7.announce(true, true)));
+    let mut forged = p7.announce(true, true);
+    forged.signature = FakePeer::new(7).announce(true, true).signature;
+    let out = c.m.handle(t0(), Input::Announce(forged));
+    assert!(set_keys(&out).is_empty());
+    assert_eq!(c.m.role(), Some(KeyRole::Member));
+    assert!(!join(&c).peers.contains_key(&uid(7)));
+}
+
+#[test]
+fn an_announce_before_its_senders_state_does_not_make_the_holder_flap() {
+    let (mut c, _) = joined_holder(5, &[5, 7, 9]);
+    for id in [7, 9] {
+        c.m.handle(
+            t0(),
+            Input::Announce(FakePeer::new(id).announce(true, true)),
+        );
+    }
+    let lower = FakePeer::new(3);
+    c.m.handle(t0(), Input::Announce(lower.announce(true, true)));
+    assert_eq!(c.m.role(), Some(KeyRole::Member));
+    // A higher id's state arrives before the lower one's.
+    let out = c.m.handle(t0(), Input::PeerJoined(uid(11)));
+    assert!(set_keys(&out).is_empty() && offers(&out).is_empty());
+    assert_eq!(c.m.role(), Some(KeyRole::Member));
+    let out = c.m.handle(t0(), Input::PeerJoined(uid(3)));
+    assert!(set_keys(&out).is_empty());
+    assert_eq!(c.m.role(), Some(KeyRole::Member));
+    // Only its leave hands the key back.
+    let out = c.m.handle(t0(), Input::PeerLeft(uid(3)));
+    assert_eq!(c.m.role(), Some(KeyRole::Holder));
+    assert_eq!(set_keys(&out).len(), 1);
+    assert_eq!(offer_targets(&out), vec![uid(7), uid(9)]);
+}
+
+#[test]
+fn a_snapshot_drops_announcers_and_keyed_peers_not_in_it() {
+    let (mut c, _) = joined_holder(1, &[1, 2]);
+    for id in [2, 3] {
+        c.m.handle(
+            t0(),
+            Input::Announce(FakePeer::new(id).announce(true, true)),
+        );
+    }
+    let mut no_key = FakePeer::new(4).announce(true, true);
+    no_key.identity_public_key = None;
+    c.m.handle(t0(), Input::Announce(no_key));
+    assert_eq!(join(&c).announces.len(), 3);
+    let out = c.m.handle(t0(), Input::Roster(vec![uid(1), uid(2)]));
+    assert_eq!(set_keys(&out).len(), 1, "3 held the key");
+    assert_eq!(offer_targets(&out), vec![uid(2)]);
+    let j = join(&c);
+    assert_eq!(j.peers.keys().copied().collect::<Vec<_>>(), vec![uid(2)]);
+    assert_eq!(
+        j.announces.keys().copied().collect::<Vec<_>>(),
+        vec![uid(2)]
+    );
+    assert!(!j.trust.contains_key(&uid(4)));
 }
 
 // ── Offers sent (e2eeOffer.test.ts sending, e2eeAnnounce.ts) ────────────────

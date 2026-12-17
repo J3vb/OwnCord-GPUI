@@ -105,16 +105,19 @@ the engine's, as it needs state.
   `Secured`, `Peer`, `Refused`, `Failed`) and sends `Input::Tick` at
   `next_deadline()`.
 - `JoinStarted` makes a new ephemeral key and resets every per-call state;
-  a holder makes the room key, announces, then offers to the peers whose
-  announces were queued; a member announces and waits 10 s, announces once
+  nothing received before it or after `Ended` is kept. A holder makes the
+  room key and announces; a member announces and waits 10 s, announces once
   more and waits 5 s, then fails closed.
-- The role is the lowest id of the roster and this user. A full roster
+- The role is the lowest id of the roster, the verified announcers and this
+  user (an announce can arrive before its sender's state). A full roster
   (`Roster`, `Resync`) is needed before the machine promotes itself; an
-  announce or an offer from a lower id stands a holder down. A new holder,
-  and a holder whose keyed peer left, rotates.
+  offer from a lower id also stands a holder down. A new holder, and a
+  holder whose keyed peer left, rotates. A snapshot drops every announcer
+  and keyed peer not in it.
 - Announces are checked with `owncord-crypto` and the `PinBook` (compare
   and swap, three tries). Only `Verified`, `FirstSight` and `NewDevice`
-  peers keep a key; any other result drops the peer's key at once.
+  peers keep a key; any other result drops the peer's key at once, which
+  counts as that peer leaving (its key retired, a holder rotates).
   `PinsChanged` checks the peer's latest announce again. A key a peer
   moved off, or that left with it, is retired against replay.
 - Offers: layout by the peer's capabilities, v3 required from a peer that

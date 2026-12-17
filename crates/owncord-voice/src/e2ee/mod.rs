@@ -219,7 +219,6 @@ pub struct E2eeMachine<K: KeySource = SystemKeys> {
     pins: Arc<dyn PinBook>,
     video_decode: Vec<Arc<str>>,
     keys: K,
-    pending: BTreeMap<UserId, PeerAnnounce>,
     join: Option<Join>,
 }
 
@@ -249,7 +248,6 @@ impl<K: KeySource> E2eeMachine<K> {
             pins: security.pins.clone(),
             video_decode,
             keys,
-            pending: BTreeMap::new(),
             join: None,
         })
     }
@@ -291,9 +289,7 @@ impl<K: KeySource> E2eeMachine<K> {
                 if self.join.take().is_some() {
                     out.push(Action::ClearKeys);
                 }
-                self.pending.clear();
             }
-            Input::Announce(a) => self.announce(now, a, &mut out),
             other => {
                 if self.join.is_some() {
                     self.joined_input(now, other, &mut out);
@@ -337,10 +333,11 @@ impl<K: KeySource> E2eeMachine<K> {
                     self.send_announce(out);
                 }
             }
+            Input::Announce(a) => self.announce(now, a, out),
             Input::Offer(offer) => self.offer(now, offer, out),
             Input::PinsChanged(user) => self.recheck(now, user, out),
             Input::Tick => self.tick(now, out),
-            Input::JoinStarted { .. } | Input::Ended | Input::Announce(_) => {}
+            Input::JoinStarted { .. } | Input::Ended => {}
         }
     }
 
@@ -350,7 +347,6 @@ impl<K: KeySource> E2eeMachine<K> {
 
     fn fail(&mut self, why: E2eeFailure, out: &mut Vec<Action>) {
         self.join = None;
-        self.pending.clear();
         out.push(Action::ClearKeys);
         out.push(Action::Failed(why));
     }
@@ -361,7 +357,6 @@ impl<K: KeySource> E2eeMachine<K> {
         if self.join.take().is_some() {
             out.push(Action::ClearKeys);
         }
-        let queued = std::mem::take(&mut self.pending);
         let Ok(ephemeral) = self.keys.ephemeral() else {
             return self.fail(E2eeFailure::NoRoomKey, out);
         };
@@ -397,20 +392,16 @@ impl<K: KeySource> E2eeMachine<K> {
             confirm: None,
             secured: false,
         });
+        // Nothing from before this attempt carries over: the roster and the
+        // peers' announces come after it.
         if role == KeyRole::Holder {
-            // Key first, then the announce, then the queued peers' offers: a
-            // peer can open an offer only once it holds our announce.
+            // Key first, then the announce: a peer can open an offer only
+            // once it holds our announce.
             if !self.new_room_key(now, Placement::LEGACY, out) {
                 return;
             }
             self.send_announce(out);
-            for a in queued.into_values() {
-                self.announce(now, a, out);
-            }
         } else {
-            for a in queued.into_values() {
-                self.announce(now, a, out);
-            }
             self.send_announce(out);
             self.with_join(|j| {
                 j.wait = Some(Wait {
@@ -453,8 +444,15 @@ impl<K: KeySource> E2eeMachine<K> {
         let me = self.me;
         let mut next: BTreeSet<UserId> = list.into_iter().filter(|u| *u != me).collect();
         cap_roster(&mut next);
-        let gone: Vec<UserId> = match &self.join {
-            Some(j) => j.roster.difference(&next).copied().collect(),
+        let gone: BTreeSet<UserId> = match &self.join {
+            Some(j) => j
+                .roster
+                .iter()
+                .chain(j.announces.keys())
+                .chain(j.peers.keys())
+                .filter(|u| !next.contains(u))
+                .copied()
+                .collect(),
             None => return,
         };
         let mut had_key = false;
@@ -470,7 +468,6 @@ impl<K: KeySource> E2eeMachine<K> {
 
     /// Drops everything held for a departed peer; true if it held a key.
     fn forget(&mut self, user: UserId) -> bool {
-        self.pending.remove(&user);
         let Some(j) = self.join.as_mut() else {
             return false;
         };
@@ -486,12 +483,19 @@ impl<K: KeySource> E2eeMachine<K> {
         }
     }
 
-    /// Lowest user id holds the key. Promotion needs a full roster; a
-    /// holder whose keyed peer left rotates (membership forward secrecy).
+    /// Lowest user id of the roster, the verified announcers and this user
+    /// holds the key (an announce can come before its sender's state).
+    /// Promotion needs a full roster; a holder whose keyed peer left rotates
+    /// (membership forward secrecy).
     fn derive_role(&mut self, now: Instant, keyed_peer_left: bool, out: &mut Vec<Action>) {
         let me = self.me;
         let Some(j) = self.join.as_mut() else { return };
-        let lowest = j.roster.first().map_or(me, |l| (*l).min(me));
+        let lowest = [j.roster.first(), j.peers.keys().next(), Some(&me)]
+            .into_iter()
+            .flatten()
+            .min()
+            .copied()
+            .unwrap_or(me);
         match (j.role, lowest == me) {
             (KeyRole::Member, true) if j.snapshot_seen => {
                 j.role = KeyRole::Holder;
@@ -509,12 +513,7 @@ impl<K: KeySource> E2eeMachine<K> {
         if a.user == self.me {
             return;
         }
-        let Some(j) = self.join.as_mut() else {
-            if self.pending.contains_key(&a.user) || self.pending.len() < MAX_PEERS {
-                self.pending.insert(a.user, a);
-            }
-            return;
-        };
+        let Some(j) = self.join.as_mut() else { return };
         if j.retired
             .iter()
             .any(|(u, k)| *u == a.user && **k == *a.public_key)
@@ -546,9 +545,13 @@ impl<K: KeySource> E2eeMachine<K> {
             }));
         }
         let Some(verified) = checked.peer else {
-            // Fail closed: no key goes to or comes from this peer now.
-            j.peers.remove(&user);
+            // Fail closed: no key goes to or comes from this peer now, and
+            // a key it held is rotated away as if it had left.
             j.queue.retain(|q| q.target != user);
+            if let Some(peer) = j.peers.remove(&user) {
+                retire(j, user, peer.public_key);
+                self.derive_role(now, true, out);
+            }
             return;
         };
         let replaced = match j.peers.get_mut(&user) {
@@ -579,8 +582,7 @@ impl<K: KeySource> E2eeMachine<K> {
             return;
         }
         if user < me {
-            stand_down(j);
-            return;
+            return self.derive_role(now, false, out);
         }
         let Some(slot) = j.room.as_ref().map(|r| r.placement.slot) else {
             return;
