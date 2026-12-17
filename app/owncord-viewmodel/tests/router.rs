@@ -139,7 +139,7 @@ fn the_pump_applies_pushed_groups(cx: &mut TestAppContext) {
     let w = Arc::clone(&wake);
     let acc = Arc::new(SharedAccumulator::new(move || w.wake()));
     let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
-    let _pump = cx.update(|cx| start_pump(&models, Arc::clone(&acc), wake, cx));
+    let _pump = cx.update(|cx| start_pump(&models, Arc::clone(&acc), wake, |_| {}, cx));
     acc.push(tree(sid(2)));
     acc.push(DeltaGroup::new(
         sid(2),
@@ -187,4 +187,34 @@ fn a_removed_open_channel_is_left(cx: &mut TestAppContext) {
         let route = models.read(cx).navigator.read(cx).main();
         assert_eq!(route, Route::Server { session: sid(1) });
     });
+}
+
+/// `after_turn` runs once per turn, after the turn's groups were applied,
+/// and `open_window` never creates a window.
+#[gpui::test]
+fn after_turn_sees_the_applied_groups(cx: &mut TestAppContext) {
+    let wake = Arc::new(Wake::new());
+    let w = Arc::clone(&wake);
+    let acc = Arc::new(SharedAccumulator::new(move || w.wake()));
+    let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
+    let seen: Rc<RefCell<Vec<usize>>> = Rc::default();
+    let log = Rc::clone(&seen);
+    let watched = models.clone();
+    let _pump = cx.update(|cx| {
+        start_pump(
+            &models,
+            Arc::clone(&acc),
+            wake,
+            move |cx| {
+                log.borrow_mut()
+                    .push(watched.read(cx).tree.read(cx).text_channels().len())
+            },
+            cx,
+        )
+    });
+    cx.update(|cx| assert!(models.read(cx).open_window(WindowKey(ch(2))).is_none()));
+    acc.push(tree(sid(2)));
+    cx.run_until_parked();
+    assert_eq!(*seen.borrow(), vec![2]);
+    cx.update(|cx| assert!(models.read(cx).open_window(WindowKey(ch(2))).is_none()));
 }

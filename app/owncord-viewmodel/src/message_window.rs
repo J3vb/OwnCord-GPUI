@@ -104,6 +104,11 @@ impl MessageWindow {
         }
     }
 
+    /// The session whose rows the window holds.
+    pub fn session(&self) -> Option<SessionId> {
+        self.session
+    }
+
     /// The window's key.
     pub fn key(&self) -> WindowKey {
         self.key
