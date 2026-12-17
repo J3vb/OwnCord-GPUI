@@ -35,6 +35,10 @@ submit), the CPU-side number the spike plan gates on lavapipe.
 
 Mean per phase: layout 0.6 ms, prepaint 1.1 ms, paint 0.6 ms.
 
+The `Perf` workflow's first run on a GitHub `ubuntu-24.04` runner (same
+build and script, lavapipe, Xvfb 1920x1080) gave 5,997 frames, p50 1.76 ms,
+p95 2.30 ms, p99 2.64 ms, max 10.00 ms, none over 16 ms.
+
 **Reading.** CPU-side p99 is about 4.6 ms against the 6 ms lavapipe gate and
 the 12 ms B5 target, with no frame over 16 ms. Rows are laid out again on
 every frame they are visible (no cache of laid-out rows); B5 does not need
