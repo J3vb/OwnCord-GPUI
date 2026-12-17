@@ -4,7 +4,7 @@
 //! pending certificate, the signed-in token); the view never holds them.
 
 use gpui::{App, SharedString, Task};
-use owncord_client::types::{FailureKind, SecretString, SessionId};
+use owncord_client::types::{FailureKind, SecretString, SessionId, UserId};
 use owncord_client::{ProfileError, SavedServer};
 
 /// What the form submits.
@@ -38,6 +38,8 @@ pub struct SignedInfo {
     pub server: SharedString,
     /// The user's name, when the server sent it.
     pub user_name: Option<SharedString>,
+    /// The user's id, when the server sent it.
+    pub user: Option<UserId>,
 }
 
 /// Where a step led.

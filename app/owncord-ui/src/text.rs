@@ -145,6 +145,44 @@ pub enum Key {
     TotpBack,
     /// "Copy" (certificate fingerprint, UI-03).
     CertCopy,
+    /// "@unknown-user": a user mention that resolves to no member.
+    MentionUnknownUser,
+    /// "@deleted-role": a role mention that resolves to no role.
+    MentionDeletedRole,
+    /// "Copy" on a code block.
+    CodeCopy,
+    /// "{channel} › Jump": a pasted message link.
+    MessageLinkJump,
+    /// "now" (`<t:..:R>`).
+    RelNow,
+    /// "in {amount}" (`<t:..:R>`).
+    RelIn,
+    /// "{amount} ago" (`<t:..:R>`).
+    RelAgo,
+    /// "1 second" (`<t:..:R>`).
+    RelSecond,
+    /// "{n} seconds" (`<t:..:R>`).
+    RelSeconds,
+    /// "1 minute" (`<t:..:R>`).
+    RelMinute,
+    /// "{n} minutes" (`<t:..:R>`).
+    RelMinutes,
+    /// "1 hour" (`<t:..:R>`).
+    RelHour,
+    /// "{n} hours" (`<t:..:R>`).
+    RelHours,
+    /// "1 day" (`<t:..:R>`).
+    RelDay,
+    /// "{n} days" (`<t:..:R>`).
+    RelDays,
+    /// "1 month" (`<t:..:R>`).
+    RelMonth,
+    /// "{n} months" (`<t:..:R>`).
+    RelMonths,
+    /// "1 year" (`<t:..:R>`).
+    RelYear,
+    /// "{n} years" (`<t:..:R>`).
+    RelYears,
     /// "Copied".
     CertCopied,
     /// The optional compare field's label.
@@ -274,6 +312,25 @@ fn english(key: Key) -> &'static str {
         Key::TrayTooltipUnread => "OwnCord \u{2014} {count} unread mentions",
         Key::TotpBack => "Back to sign in",
         Key::CertCopy => "Copy",
+        Key::MentionUnknownUser => "@unknown-user",
+        Key::MentionDeletedRole => "@deleted-role",
+        Key::CodeCopy => "Copy",
+        Key::MessageLinkJump => "{channel} › Jump",
+        Key::RelNow => "now",
+        Key::RelIn => "in {amount}",
+        Key::RelAgo => "{amount} ago",
+        Key::RelSecond => "1 second",
+        Key::RelSeconds => "{n} seconds",
+        Key::RelMinute => "1 minute",
+        Key::RelMinutes => "{n} minutes",
+        Key::RelHour => "1 hour",
+        Key::RelHours => "{n} hours",
+        Key::RelDay => "1 day",
+        Key::RelDays => "{n} days",
+        Key::RelMonth => "1 month",
+        Key::RelMonths => "{n} months",
+        Key::RelYear => "1 year",
+        Key::RelYears => "{n} years",
         Key::CertCopied => "Copied",
         Key::CertCompareLabel => "Fingerprint from the server owner (optional)",
         Key::CertComparePlaceholder => "Paste it here to compare",

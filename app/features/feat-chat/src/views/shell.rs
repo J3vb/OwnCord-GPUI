@@ -16,6 +16,8 @@ use owncord_client::types::{ChannelId, SessionId, WindowKey};
 use owncord_ui::{FieldEvent, Key, MessageList, MessageListEvent, Text, TextField, Theme};
 use owncord_viewmodel::{Date, TimeZone, ViewModels, today, until_tomorrow};
 
+use super::messages::{Names, Revealed};
+use super::rich::NameIndex;
 use crate::ChatActions;
 use crate::actions::{FocusSearch, NextChannel, PreviousChannel, SHELL_CONTEXT, ToggleMembers};
 
@@ -40,6 +42,9 @@ pub struct ServerShell {
     /// The top bar's search field and its picked result (UI-09).
     pub(crate) search: TextField,
     pub(crate) search_pick: usize,
+    /// Names the rows resolve, shared with the row renderer; rebuilt when
+    /// its fingerprint moves.
+    names: Names,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
     _new_day: Task<()>,
@@ -85,7 +90,10 @@ impl ServerShell {
             cx.observe_in(&navigator, window, |this, _, window, cx| {
                 this.sync(window, cx)
             }),
-            cx.observe_in(&tree, window, |this, _, window, cx| this.sync(window, cx)),
+            cx.observe_in(&tree, window, |this, _, window, cx| {
+                this.sync(window, cx);
+                this.remeasure_on_new_names(cx);
+            }),
         ];
         // The midnight timer runs on monotonic time, which stops while the
         // machine sleeps (G-035): a resume past midnight is caught when the
@@ -96,7 +104,10 @@ impl ServerShell {
             }
         }));
         subs.push(cx.observe(&servers, |_, _, cx| cx.notify()));
-        subs.push(cx.observe(&members, |_, _, cx| cx.notify()));
+        subs.push(cx.observe(&members, |this, _, cx| {
+            this.remeasure_on_new_names(cx);
+            cx.notify();
+        }));
 
         let mut shell = Self {
             models,
@@ -108,6 +119,7 @@ impl ServerShell {
             tabs_width: Rc::new(Cell::new(f32::INFINITY)),
             search,
             search_pick: 0,
+            names: Names::default(),
             focus: cx.focus_handle(),
             _subscriptions: subs,
             _new_day: Self::refresh_each_day(tz, cx),
@@ -128,6 +140,20 @@ impl ServerShell {
                 }
             }
         })
+    }
+
+    /// Measures the open list's rows again when a name they may show
+    /// changed (members, roles, channels): mentions resolve to names, so a
+    /// rename can rewrap a row. Presence and voice updates leave it alone.
+    fn remeasure_on_new_names(&mut self, cx: &mut Context<Self>) {
+        let m = self.models.read(cx);
+        if NameIndex::fingerprint(m, cx) == self.names.borrow().fingerprint {
+            return;
+        }
+        *self.names.borrow_mut() = Rc::new(NameIndex::build(m, cx));
+        if let Some(open) = &self.open {
+            open.list.update(cx, MessageList::remeasure_all);
+        }
     }
 
     /// Recomputes `today` in the models' time zone; redraws when the day
@@ -199,7 +225,14 @@ impl ServerShell {
             .update(cx, |m, cx| m.window(WindowKey(channel), cx));
         self.today = today(self.models.read(cx).tz());
         self.today_cell.set(self.today);
-        let render_row = super::messages::row_renderer(Rc::clone(&self.today_cell));
+        *self.names.borrow_mut() = Rc::new(NameIndex::build(self.models.read(cx), cx));
+        let render_row = super::messages::row_renderer(super::messages::RowContext {
+            today: Rc::clone(&self.today_cell),
+            models: self.models.clone(),
+            shell: cx.entity().downgrade(),
+            revealed: Revealed::default(),
+            names: Rc::clone(&self.names),
+        });
         let padding = Theme::of(cx).space.s4;
         let list = cx.new(|cx| {
             let mut l = MessageList::new(entity.clone(), render_row, cx);

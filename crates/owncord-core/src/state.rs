@@ -206,6 +206,7 @@ impl Window {
 /// Applies `chat_edited` to a row.
 fn edit_row(row: &mut MessageRow, e: &ChatEdited) {
     row.set_content(&e.content);
+    row.mentions.users = e.mentions.as_slice().into();
     row.edited_at = e.edited_at.as_ref().map(|t| Arc::from(t.0.as_str()));
     if let Some(list) = &e.attachments {
         row.attachments = u32::try_from(list.len()).unwrap_or(u32::MAX);
@@ -1293,7 +1294,7 @@ impl DomainState {
             edited_at: None,
             attachments: 0,
             client_message_id: Some(local),
-            broadcast: Default::default(),
+            mentions: Default::default(),
             state: RowState::Delivered,
         });
         let unloaded = match Self::insert_row(win, w, Arc::clone(&row), ok.message_id) {
