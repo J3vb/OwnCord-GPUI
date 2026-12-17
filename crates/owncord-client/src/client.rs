@@ -38,6 +38,7 @@ use crate::error::ClientError;
 use crate::settings::SettingsStore;
 use crate::signin::SignOutApi;
 use crate::voice::{OwnershipMap, VoiceOrchestrator};
+use crate::voice_identity::{PeerPinStore, load_identity};
 
 /// Capacity of core -> orchestrator signals per session (section 3.3).
 pub const VOICE_SIGNAL_QUEUE: usize = 256;
@@ -243,6 +244,8 @@ struct Inner {
     /// teardown.
     teardowns: AtomicUsize,
     teardown_done: Notify,
+    /// Peer pins for voice; until set, no call gets security.
+    peer_pins: Mutex<Option<Arc<PeerPinStore>>>,
     /// Tests: runs right after a teardown's registry section.
     #[cfg(test)]
     after_removal: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
@@ -336,6 +339,7 @@ impl Client {
             shutting_down: AtomicBool::new(false),
             teardowns: AtomicUsize::new(0),
             teardown_done: Notify::new(),
+            peer_pins: Mutex::new(None),
             #[cfg(test)]
             after_removal: Mutex::new(None),
         });
@@ -375,6 +379,31 @@ async fn route_outputs(
                 None => return,
             },
         }
+    }
+}
+
+/// Loads (or creates) the identity key of `user` on `host` and sets the
+/// session's call security. On failure joins stay refused.
+async fn set_identity(
+    voice: Arc<VoiceOrchestrator>,
+    session: SessionId,
+    keychain: Keychain,
+    user: UserId,
+    host: String,
+    pins: Arc<PeerPinStore>,
+) {
+    match load_identity(&keychain, user, &host).await {
+        Ok(identity) => {
+            let security = CallSecurity {
+                me: user,
+                identity: identity.secret,
+                pins: pins.book(&host),
+            };
+            if let Err(e) = voice.set_security(session, security) {
+                tracing::warn!(error = %e, "voice identity not accepted");
+            }
+        }
+        Err(e) => tracing::warn!(error = %e, "voice identity unavailable; voice stays off"),
     }
 }
 
@@ -505,6 +534,10 @@ impl ClientHandle {
                 .voice
                 .register(id, session.handle(), params.identity_public_key);
             let router = tokio::spawn(route_signals(Arc::clone(&inner.voice), id, voice_rx));
+            let identity = params
+                .account
+                .as_ref()
+                .map(|a| (a.keychain.clone(), a.user, a.host.clone()));
             reg.sessions.insert(
                 id,
                 Entry {
@@ -515,9 +548,29 @@ impl ClientHandle {
                     account: params.account,
                 },
             );
+            if let (Some((keychain, user, host)), Some(pins)) =
+                (identity, lock(&inner.peer_pins).clone())
+            {
+                // Off the start path: the session connects meanwhile, and
+                // joins answer `VoiceNotReady` until this lands.
+                tokio::spawn(set_identity(
+                    Arc::clone(&inner.voice),
+                    id,
+                    keychain,
+                    user,
+                    host,
+                    pins,
+                ));
+            }
             id
         };
         Ok(id)
+    }
+
+    /// The peer pin store every session's calls use (the app opens it at
+    /// start). Sessions connected before it is set get no call security.
+    pub fn set_peer_pins(&self, pins: Arc<PeerPinStore>) {
+        *lock(&self.inner.peer_pins) = Some(pins);
     }
 
     /// Publishes what the user sees (section 4.7). Latest value wins.

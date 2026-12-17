@@ -32,7 +32,10 @@ pub use delta::{Delta, DeltaGroup, DeltaKind, HistoryEdge, Rev, WindowKey};
 pub use error::{ApiError, Busy, SessionError, TerminalReason};
 pub use history::{HistoryQuery, HistorySource, RestHistory};
 pub use outbox::{Outbox, OutboxError};
-pub use rows::{ChannelRow, FailReason, MemberRow, MessageKey, MessageRow, RowState, rich_of};
+pub use rows::{
+    ChannelRow, FailReason, GameActivity, ListeningActivity, MemberRow, MemberTimeout, MessageKey,
+    MessageRow, PresenceRow, RoleRow, RowState, UnreadRow, rich_of,
+};
 pub use session::{
     AttemptId, CommandRoom, ConnectionState, LeaveOutcome, SendTicket, ServerSession,
     SessionCommand, SessionCounters, SessionExit, SessionHandle, SessionParams, VoiceFrame,

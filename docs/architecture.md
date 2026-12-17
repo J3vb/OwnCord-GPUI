@@ -507,8 +507,11 @@ touch the UI thread. Rows are immutable `Arc<...>` values shared by both sides.
   `MessageReplaced { row }`,
   `MessageRemoved { id }`, `EchoReconciled { local, row }`,
   `WindowSnapshot { window, rev, rows, stale }`, `ChannelTreeChanged`,
-  `ChannelRemoved`, `UnreadChanged`, `MemberChanged`, `MemberRemoved`,
-  `PresenceChanged`, `TypingChanged`, `VoiceRosterChanged`, `SessionEnded`.
+  `ChannelRemoved`, `UnreadChanged`, `MembersSnapshot`, `MemberChanged`,
+  `MemberRemoved`, `PresenceChanged`, `RolesChanged`, `TimeoutsChanged`,
+  `TypingChanged`, `VoiceRosterChanged`, `SessionEnded`. Member profile and
+  presence are separate rows (`MemberRow`, `PresenceRow`), so a status flip
+  never touches the profile; an unknown status text reads as offline.
 - Deltas from one source event form a group; groups are applied in source
   order and never split.
 - Merge table for the accumulator (per key; everything else keeps order):
@@ -524,7 +527,10 @@ touch the UI thread. Rows are immutable `Arc<...>` values shared by both sides.
 | `MessagesUnloaded` | Replaced/Removed of its keys | no merge: the unload is a barrier |
 | any delta for a channel | `ChannelRemoved` | ChannelRemoved only |
 | Member/Presence change for a user | `MemberRemoved` | MemberRemoved only |
+| any member, presence or member snapshot delta | `MembersSnapshot` | MembersSnapshot only |
 | Presence/Typing | Presence/Typing | last write wins |
+| `UnreadChanged` for a channel | `UnreadChanged` (same channel) | last write wins |
+| `RolesChanged` / `TimeoutsChanged` | the same kind | last write wins |
 | anything for a session | `SessionEnded` | SessionEnded only |
 
 - A property test applies random event sequences merged and unmerged and
@@ -1769,6 +1775,7 @@ period with no open crash-class defects.
 | D-50 | Offers are wrapped for and opened from an `owncord_crypto::VerifiedPeer`, which only `verify_announce` makes; `unwrap` takes a minimum layout per peer (v3 from a peer that announced `bound_offers`) | No offer can be opened with a key that did not verify as its claimed sender's; an unbound offer cannot be relayed back to its maker |
 | D-51 | Each `VoiceDirective::Connect` carries `CallSecurity` (user id, identity key as PKCS#8 secret, the server's `PinBook`); the client checks it against the session (key parses, matches the `auth` key, same user; else `VoiceIdentity`) and refuses joins (`VoiceNotReady`) until it is set. `PinBook` is a trait in `owncord-voice-api` the client implements over `identity_pins.json` (reads from memory, compare-and-swap writes, disk write behind; `PinsChanged` tells the engine of outside edits) | Engine stays free of keychain and persistence (layering); no call ever starts without its identity, so nothing is joined that cannot be encrypted (E2E-5) |
 | D-52 | Core keeps the latest `voice_e2ee_announce` per peer of this user's voice channel and hands them over on a resync; call frames (`VoiceFrame`) are written only while a call is held and the socket is open, never queued | A full voice queue loses no peer key; a frame never reaches a socket whose call state it does not match (keys are recomputed after a resume, section 9.4) |
+| D-53 | The identity key is created on first use and stored as base64 PKCS#8; a stored key that does not parse is never replaced (voice stays off for that account). Peer pins are a versioned `identity_pins.json` document (`peers` map of the current client's pin set text per `{host}:{userId}`), read from memory and written behind by one task; an unreadable file fails closed | A silent new key would show the device to every peer as new; a lost pin file would make every peer a first sight again. Same pin text keeps the O-03 import a copy |
 | D-80 | `RichText` carries links and spoilers as per-run overlays (`Run::link` into a link table with parent links, `Run::spoiler` group id) and quotes as a per-block depth (0..=2); list items carry the displayed marker; mentions, `#channel` names, pasted message and invite links and `:shortcode:` emoji are run kinds the renderer resolves. The parser applies the link scheme allowlist: a link it refuses keeps its source as text, as the current client shows it. One `Arc` per message; `RichText::new` admits one form per message | The current client's markup puts styled text, code and mentions inside masked links and spoilers, and lists and headings inside quotes; a run kind or a block kind cannot hold both |
 
 ### 15.2 Maintainer decisions (2026-12-16)
