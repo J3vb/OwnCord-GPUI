@@ -41,7 +41,7 @@ use crate::error::{Busy, TerminalReason};
 use crate::history::{HistoryQuery, HistorySource};
 use crate::outbox::{MAX_RETRY_WINDOW, OutboxError};
 use crate::rows::MessageKey;
-use crate::state::{DomainState, FetchTicket, Me};
+use crate::state::{DomainState, FetchTicket, Me, PageDir, PageTicket};
 use crate::subscriptions::{SubAction, Subscriptions, VisiblePanes};
 
 /// Capacity of the session command queue (UI -> client commands, 256).
@@ -327,6 +327,31 @@ pub enum SessionCommand {
     },
     /// The orchestrator's call ownership changed: `Some` while held here.
     SetCallHeld(Option<ChannelId>),
+    /// Read one page of older history into a window (section 4.8). Ignored
+    /// while a page or revalidation of the window runs, or when nothing is
+    /// older.
+    LoadOlder {
+        /// The window.
+        window: WindowKey,
+    },
+    /// Read one page of newer history into a window detached from the live
+    /// tail. Ignored otherwise.
+    LoadNewer {
+        /// The window.
+        window: WindowKey,
+    },
+    /// The reader is at the live edge: trim loaded history back to the live
+    /// size.
+    ReleaseHistory {
+        /// The window.
+        window: WindowKey,
+    },
+    /// Show the newest messages: a detached window is revalidated, which
+    /// replaces it with the newest page.
+    JumpToPresent {
+        /// The window.
+        window: WindowKey,
+    },
     /// The OS reports the network came back: probe at once (section 4.5).
     NetworkUp,
     /// The user confirmed the pending certificate: dial again.
@@ -347,6 +372,10 @@ impl std::fmt::Debug for SessionCommand {
             Self::VoiceJoin { .. } => "VoiceJoin",
             Self::VoiceLeave { .. } => "VoiceLeave",
             Self::SetCallHeld(_) => "SetCallHeld",
+            Self::LoadOlder { .. } => "LoadOlder",
+            Self::LoadNewer { .. } => "LoadNewer",
+            Self::ReleaseHistory { .. } => "ReleaseHistory",
+            Self::JumpToPresent { .. } => "JumpToPresent",
             Self::NetworkUp => "NetworkUp",
             Self::ResumeAfterCert => "ResumeAfterCert",
             Self::Close { .. } => "Close",
@@ -724,6 +753,9 @@ struct Fetched {
 /// What a history fetch task delivers.
 type FetchResult = (FetchTicket, Result<Fetched, crate::error::ApiError>);
 
+/// What a history page task delivers.
+type PageResult = (PageTicket, Result<MessagePage, crate::error::ApiError>);
+
 /// The live socket of the current attempt.
 struct Live {
     id: AttemptId,
@@ -807,10 +839,15 @@ struct Task {
     close_reply: Option<oneshot::Sender<()>>,
     history_tx: mpsc::Sender<FetchResult>,
     history_rx: mpsc::Receiver<FetchResult>,
+    page_tx: mpsc::Sender<PageResult>,
+    page_rx: mpsc::Receiver<PageResult>,
     aux: JoinSet<()>,
     /// The running fetch of each window (its generation): a newer fetch of
     /// the window aborts it.
     fetches: HashMap<WindowKey, (u64, AbortHandle)>,
+    /// The running history page of each window (its page generation): a
+    /// revalidation of the window aborts it, as its result would be dropped.
+    pages: HashMap<WindowKey, (u64, AbortHandle)>,
 }
 
 impl Task {
@@ -823,6 +860,7 @@ impl Task {
         counters: Arc<SessionCounters>,
     ) -> Self {
         let (history_tx, history_rx) = mpsc::channel(HISTORY_QUEUE);
+        let (page_tx, page_rx) = mpsc::channel(HISTORY_QUEUE);
         let now = Instant::now();
         Self {
             id: p.session_id,
@@ -871,8 +909,11 @@ impl Task {
             close_reply: None,
             history_tx,
             history_rx,
+            page_tx,
+            page_rx,
             aux: JoinSet::new(),
             fetches: HashMap::new(),
+            pages: HashMap::new(),
         }
     }
 
@@ -1097,6 +1138,7 @@ impl Task {
                 },
                 changed = self.panes.changed(), if self.panes_open => self.on_panes(changed, None),
                 Some((ticket, result)) = self.history_rx.recv() => self.finish_fetch(ticket, result),
+                Some((ticket, result)) = self.page_rx.recv() => self.finish_page(ticket, result),
                 permit = voice_room.reserve(), if backlog => self.on_voice_room(permit),
             }
         }
@@ -1246,6 +1288,7 @@ impl Task {
                     self.on_panes(changed, connected.then_some(&live));
                 }
                 Some((ticket, result)) = self.history_rx.recv() => self.finish_fetch(ticket, result),
+                Some((ticket, result)) = self.page_rx.recv() => self.finish_page(ticket, result),
                 permit = voice_room.reserve(), if backlog => self.on_voice_room(permit),
                 _ = heartbeat.tick() => {
                     let now = Instant::now();
@@ -1812,6 +1855,11 @@ impl Task {
                 if let Ok(id) = result {
                     let d = self.domain.echo_appended(id, channel);
                     self.emit(d);
+                    // Sending from deep in history shows the present. Offline,
+                    // the reconnect's revalidation does that.
+                    if live.is_some() && self.domain.is_detached(WindowKey(channel)) {
+                        self.start_fetch(WindowKey(channel));
+                    }
                     if let Some(l) = live {
                         self.write_outbox(id, request, l);
                     }
@@ -1862,6 +1910,23 @@ impl Task {
             }
             SessionCommand::VoiceLeave { reply } => self.queue_leave(live, Some(reply)),
             SessionCommand::SetCallHeld(c) => self.call_held = c,
+            // Offline, pages wait: the reconnect revalidates every window.
+            SessionCommand::LoadOlder { window } if live.is_some() => {
+                self.start_page(window, PageDir::Older);
+            }
+            SessionCommand::LoadNewer { window } if live.is_some() => {
+                self.start_page(window, PageDir::Newer);
+            }
+            SessionCommand::LoadOlder { .. } | SessionCommand::LoadNewer { .. } => {}
+            SessionCommand::ReleaseHistory { window } => {
+                let d = self.domain.release_history(window);
+                self.emit(d);
+            }
+            SessionCommand::JumpToPresent { window } => {
+                if live.is_some() && self.domain.is_detached(window) {
+                    self.start_fetch(window);
+                }
+            }
             SessionCommand::NetworkUp | SessionCommand::ResumeAfterCert => {}
             SessionCommand::Close { reply } => {
                 self.close_reply = Some(reply);
@@ -1953,8 +2018,8 @@ impl Task {
             SubAction::Revalidate { window, dm } => {
                 self.domain.open_window(window, dm);
                 // Paint from cache with a stale marker, then revalidate.
-                let snap = self.domain.snapshot(window, self.rev.next());
-                self.emit(vec![snap]);
+                let snap = self.domain.snapshot_with_edges(window, self.rev.next());
+                self.emit(snap);
                 if live.is_some() {
                     self.start_fetch(window);
                 }
@@ -1963,9 +2028,16 @@ impl Task {
     }
 
     fn start_fetch(&mut self, w: WindowKey) {
+        let edges = self.domain.history_edges(w);
         let Some(ticket) = self.domain.begin_fetch(w) else {
             return;
         };
+        // A page in flight is dropped: its `Loading` edge went back.
+        if self.domain.history_edges(w) != edges
+            && let Some(d) = self.domain.edges_delta(w)
+        {
+            self.emit(vec![d]);
+        }
         let newest = self.domain.newest(w);
         let history = Arc::clone(&self.history);
         let tx = self.history_tx.clone();
@@ -1981,10 +2053,59 @@ impl Task {
             // A separate task may wait for room; the session never does.
             let _ = tx.send((ticket, result)).await;
         });
-        // The older fetch's result would be ignored: stop it.
+        // The older fetch's result would be ignored: stop it, and the page
+        // in flight, whose generation `begin_fetch` just moved on.
         if let Some((_, old)) = self.fetches.insert(w, (ticket.generation, task)) {
             old.abort();
         }
+        if let Some((_, page)) = self.pages.remove(&w) {
+            page.abort();
+        }
+    }
+
+    fn start_page(&mut self, w: WindowKey, dir: PageDir) {
+        let Some((ticket, edges)) = self.domain.begin_page(w, dir) else {
+            return;
+        };
+        self.emit(edges);
+        let history = Arc::clone(&self.history);
+        let tx = self.page_tx.clone();
+        let query = match dir {
+            PageDir::Older => HistoryQuery::Before(ticket.from),
+            PageDir::Newer => HistoryQuery::After(ticket.from),
+        };
+        // One request, no retries: a failed page leaves the edge `Failed`
+        // and the view asks again.
+        let task = self.aux.spawn(async move {
+            let result = history.fetch(w.0, query).await;
+            // A separate task may wait for room; the session never does.
+            let _ = tx.send((ticket, result)).await;
+        });
+        if let Some((_, old)) = self.pages.insert(w, (ticket.generation, task)) {
+            old.abort();
+        }
+    }
+
+    fn finish_page(
+        &mut self,
+        ticket: PageTicket,
+        result: Result<MessagePage, crate::error::ApiError>,
+    ) {
+        if self
+            .pages
+            .get(&ticket.window)
+            .is_some_and(|(generation, _)| *generation == ticket.generation)
+        {
+            self.pages.remove(&ticket.window);
+        }
+        let out = self
+            .domain
+            .finish_page(ticket, result.as_ref().map_err(|_| ()));
+        self.emit(out.deltas);
+        if out.revalidate {
+            self.start_fetch(ticket.window);
+        }
+        while self.aux.try_join_next().is_some() {}
     }
 
     fn finish_fetch(

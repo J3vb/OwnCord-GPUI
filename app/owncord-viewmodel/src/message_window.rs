@@ -272,11 +272,16 @@ impl MessageWindow {
         self.rev = self.rev.max(delta.rev);
         match &delta.kind {
             DeltaKind::MessagesAppended { rows, .. } => {
-                if rows.is_empty() {
+                // A row the window already shows is not shown twice.
+                let fresh: Vec<&Arc<MessageRow>> = rows
+                    .iter()
+                    .filter(|r| self.position(&r.key).is_none())
+                    .collect();
+                if fresh.is_empty() {
                     return false;
                 }
                 let at = self.rows.len();
-                for r in rows {
+                for r in &fresh {
                     let e = self.entry(Arc::clone(r));
                     self.rows.push(e);
                 }
@@ -285,7 +290,7 @@ impl MessageWindow {
                 }
                 self.changes.push(ListChange::Splice {
                     range: at..at,
-                    count: rows.len(),
+                    count: fresh.len(),
                 });
                 true
             }
@@ -450,6 +455,32 @@ mod tests {
                 count: 4
             }]
         );
+    }
+
+    #[test]
+    fn an_append_of_a_shown_row_does_not_show_it_twice() {
+        let mut w = win();
+        w.apply(&d(DeltaKind::MessagesAppended {
+            window: W,
+            rows: vec![msg(1, 7, 0), msg(2, 7, 1)],
+        }));
+        w.take_changes();
+        assert!(w.apply(&d(DeltaKind::MessagesAppended {
+            window: W,
+            rows: vec![msg(2, 7, 1), msg(3, 7, 2)],
+        })));
+        assert_eq!(w.len(), 3);
+        assert_eq!(
+            w.take_changes(),
+            vec![ListChange::Splice {
+                range: 2..2,
+                count: 1
+            }]
+        );
+        assert!(!w.apply(&d(DeltaKind::MessagesAppended {
+            window: W,
+            rows: vec![msg(3, 7, 2)],
+        })));
     }
 
     #[test]

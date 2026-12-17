@@ -763,7 +763,7 @@ Neutral, factual wording only: this repository is public.
 ### G-221 The merged/unmerged accumulator property test failed now and then on an empty window
 - Symptom: `merged_and_unmerged_application_agree` failed in a small share of runs: one view held `{window: []}`, the other no entry for the window.
 - Cause: `DeltaView` creates a window's entry on the first append. When an append and its remove merge away in the accumulator, the merged view never sees the append, so it never creates the entry; the unmerged view keeps an empty list. Both show nothing.
-- Fix: the harness drops empty window lists from both views before comparing.
+- Fix: the harness drops empty window lists from both views before comparing. The test also now checks that the view's rows equal the reducer's rows (as sets: a reconciled echo keeps its place in the view, 4.6).
 - Date: 2026-12-17; Status: resolved (2026-12-17).
 - Refs: `crates/owncord-core/src/accumulator/tests.rs`.
 

@@ -14,12 +14,23 @@ use owncord_proto::payloads::{
 };
 use owncord_proto::{ChannelId, ClientMessageId, MessageId, RequestId, UserId, WsErrorCode};
 
-use crate::delta::{DeltaKind, Rev, WindowKey};
+use crate::delta::{DeltaKind, HistoryEdge, Rev, WindowKey};
 use crate::outbox::{Ack, Outbox};
 use crate::rows::{ChannelRow, MessageKey, MessageRow, RowState};
 
 /// Rows kept per open window (section 8: 500 per open conversation).
 pub const RESIDENT_ROWS: usize = 500;
+/// Rows kept per open window once older history was loaded (section 8:
+/// 2,000 while scrolling history).
+pub const HISTORY_ROWS: usize = 2_000;
+/// Live rows held for a window detached from the live tail, merged when it
+/// reattaches; past this the oldest go and a revalidation closes the gap.
+pub const HELD_LIVE_ROWS: usize = 500;
+/// Deleted ids remembered per window so a history page never brings a
+/// deleted message back.
+const RECENT_DELETES: usize = 1_024;
+/// Edits remembered per window for pages and revalidations in flight.
+const RECENT_EDITS: usize = 256;
 /// Rows kept per cached window that is not visible (section 8).
 pub const CACHED_ROWS: usize = 100;
 /// Non-visible windows kept in the recent cache (section 8).
@@ -45,6 +56,167 @@ pub struct Window {
     deleted_during_fetch: VecDeque<MessageId>,
     /// Visibility order for the recent-window cache.
     last_visible: u64,
+    /// Older pages were loaded: the cap is [`HISTORY_ROWS`].
+    history: bool,
+    /// Edge above the first row.
+    older: HistoryEdge,
+    /// Edge below the last row; anything but `End` means detached from the
+    /// live tail.
+    newer: HistoryEdge,
+    /// The generation of the page this window accepts: set by each page
+    /// start and moved on by each revalidation, from a counter shared by
+    /// all windows, so a page outliving its window never matches a later
+    /// window of the same channel.
+    page_gen: u64,
+    /// Live rows that arrived while detached, by id.
+    held_live: BTreeMap<MessageId, Arc<MessageRow>>,
+    /// The newest held row dropped past [`HELD_LIVE_ROWS`], if any.
+    held_dropped: Option<MessageId>,
+    /// Recently deleted ids.
+    recent_deletes: VecDeque<MessageId>,
+    /// Recent edits, numbered: a page or revalidation read before an edit
+    /// arrived would bring the old text back, so the edits that arrived
+    /// while it ran are applied to what it brings.
+    recent_edits: VecDeque<(u64, Arc<ChatEdited>)>,
+    /// The number of the next edit.
+    edit_seq: u64,
+    /// `edit_seq` when the running page started.
+    page_edits_from: u64,
+    /// `edit_seq` when the running revalidation started.
+    fetch_edits_from: u64,
+    /// Where the last page of each end stopped, when that is past the rows
+    /// (every row it brought was deleted meanwhile): the next page starts
+    /// there, so a page of deleted rows is not read again forever.
+    cursor_older: Option<MessageId>,
+    cursor_newer: Option<MessageId>,
+}
+
+/// Which end of a window a history page extends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageDir {
+    /// Older history, above the first row (`before`).
+    Older,
+    /// Newer history, below the last row (`after`), while detached.
+    Newer,
+}
+
+/// A started history page read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PageTicket {
+    /// The window.
+    pub window: WindowKey,
+    /// Its page generation when the read started.
+    pub generation: u64,
+    /// Which end.
+    pub dir: PageDir,
+    /// The page starts past this id.
+    pub from: MessageId,
+}
+
+/// What [`DomainState::finish_page`] asks of the session.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct PageOutcome {
+    /// The deltas.
+    pub deltas: Vec<DeltaKind>,
+    /// The window reattached but live rows were lost while detached: start a
+    /// revalidation.
+    pub revalidate: bool,
+}
+
+impl Window {
+    fn cap(&self) -> usize {
+        if self.history {
+            HISTORY_ROWS
+        } else {
+            RESIDENT_ROWS
+        }
+    }
+
+    fn detached(&self) -> bool {
+        self.newer != HistoryEdge::End
+    }
+
+    fn edges(&self, w: WindowKey) -> DeltaKind {
+        DeltaKind::HistoryChanged {
+            window: w,
+            older: self.older,
+            newer: self.newer,
+        }
+    }
+
+    /// Unloads the oldest rows past the cap; the older edge becomes `More`.
+    /// Nothing while an older page is in flight: the window runs over the
+    /// cap until it lands (it trims from the newest end then), so live rows
+    /// never cancel the page.
+    fn evict_oldest(&mut self) -> Vec<MessageKey> {
+        let mut gone = Vec::new();
+        if self.older == HistoryEdge::Loading {
+            return gone;
+        }
+        while self.rows.len() > self.cap() {
+            if let Some((id, _)) = self.rows.pop_first() {
+                gone.push(MessageKey::Server(id));
+            }
+        }
+        if !gone.is_empty() {
+            self.older = HistoryEdge::More;
+            self.cursor_older = None;
+        }
+        gone
+    }
+
+    fn remember_delete(&mut self, id: MessageId) {
+        if self.recent_deletes.len() >= RECENT_DELETES {
+            self.recent_deletes.pop_front();
+        }
+        self.recent_deletes.push_back(id);
+    }
+
+    fn remember_edit(&mut self, e: &ChatEdited) {
+        if self.recent_edits.len() >= RECENT_EDITS {
+            self.recent_edits.pop_front();
+        }
+        self.recent_edits
+            .push_back((self.edit_seq, Arc::new(e.clone())));
+        self.edit_seq = self.edit_seq.wrapping_add(1);
+    }
+
+    /// The row as the edits numbered `from` or later leave it.
+    fn with_edits_since(&self, from: u64, row: MessageRow) -> MessageRow {
+        let Some(id) = row.server_id() else {
+            return row;
+        };
+        let mut row = row;
+        for (_, e) in self
+            .recent_edits
+            .iter()
+            .filter(|(n, e)| *n >= from && e.message_id == id)
+        {
+            edit_row(&mut row, e);
+        }
+        row
+    }
+}
+
+/// Applies `chat_edited` to a row.
+fn edit_row(row: &mut MessageRow, e: &ChatEdited) {
+    row.set_content(&e.content);
+    row.edited_at = e.edited_at.as_ref().map(|t| Arc::from(t.0.as_str()));
+    if let Some(list) = &e.attachments {
+        row.attachments = u32::try_from(list.len()).unwrap_or(u32::MAX);
+    }
+}
+
+/// Where a live row went.
+enum Placed {
+    /// Into the rows: whether it went to the end, and the deltas for rows it
+    /// pushed out.
+    Rows {
+        at_end: bool,
+        unloaded: Vec<DeltaKind>,
+    },
+    /// The window is detached: held until it reattaches.
+    Held,
 }
 
 impl Window {
@@ -92,6 +264,8 @@ pub struct DomainState {
     voice: BTreeMap<UserId, VoiceStateRow>,
     outbox: Outbox,
     visible_clock: u64,
+    /// Source of page generations (see `Window::page_gen`).
+    page_seq: u64,
     /// Server clock minus device clock, ms.
     clock_offset_ms: i64,
 }
@@ -267,6 +441,7 @@ impl DomainState {
         let win = self.windows.entry(w).or_insert_with(|| Window {
             stale: true,
             needs_fetch: true,
+            newer: HistoryEdge::End,
             ..Window::default()
         });
         win.dm = dm;
@@ -299,9 +474,16 @@ impl DomainState {
             self.windows.remove(&k);
         }
         for (_, k) in hidden {
-            if let Some(win) = self.windows.get_mut(&k) {
+            // A window with an older page in flight keeps its rows until
+            // the page lands.
+            if let Some(win) = self.windows.get_mut(&k)
+                && win.older != HistoryEdge::Loading
+            {
+                win.history = false;
                 while win.rows.len() > CACHED_ROWS {
                     win.rows.pop_first();
+                    win.older = HistoryEdge::More;
+                    win.cursor_older = None;
                 }
             }
         }
@@ -315,10 +497,37 @@ impl DomainState {
         win.fetch_gen = win.fetch_gen.wrapping_add(1);
         win.fetching = true;
         win.deleted_during_fetch.clear();
+        win.fetch_edits_from = win.edit_seq;
+        // A page in flight would land on rows the revalidation replaces.
+        self.page_seq = self.page_seq.wrapping_add(1);
+        win.page_gen = self.page_seq;
+        win.cursor_older = None;
+        win.cursor_newer = None;
+        if win.older == HistoryEdge::Loading {
+            win.older = HistoryEdge::More;
+        }
+        if win.newer == HistoryEdge::Loading {
+            win.newer = HistoryEdge::More;
+        }
         Some(FetchTicket {
             window: w,
             generation: win.fetch_gen,
         })
+    }
+
+    /// The history edges of `w` (older, newer).
+    pub fn history_edges(&self, w: WindowKey) -> Option<(HistoryEdge, HistoryEdge)> {
+        self.windows.get(&w).map(|win| (win.older, win.newer))
+    }
+
+    /// The history edges of `w` as a delta.
+    pub fn edges_delta(&self, w: WindowKey) -> Option<DeltaKind> {
+        self.windows.get(&w).map(|win| win.edges(w))
+    }
+
+    /// Whether `w` is detached from the live tail (deep in history).
+    pub fn is_detached(&self, w: WindowKey) -> bool {
+        self.windows.get(&w).is_some_and(Window::detached)
     }
 
     /// Whether `w` is a DM window.
@@ -363,6 +572,18 @@ impl DomainState {
         }
         win.fetching = false;
         win.needs_fetch = false;
+        // A detached window jumps to the present: its rows do not reach the
+        // newest page, and history around the reader is phase 2 (4.8).
+        let contiguous = contiguous && !win.detached();
+        let mut held = BTreeMap::new();
+        let mut held_dropped = None;
+        if win.detached() {
+            win.rows.clear();
+            win.history = false;
+            win.newer = HistoryEdge::End;
+            held = std::mem::take(&mut win.held_live);
+            held_dropped = win.held_dropped.take();
+        }
         let fetched: Vec<&ChatMessage> = pages
             .iter()
             .flat_map(|p| p.messages.iter())
@@ -380,11 +601,12 @@ impl DomainState {
         } else if !contiguous {
             win.rows.clear();
         }
+        let newest_fetched = fetched.iter().map(|m| m.id).max();
         for m in fetched {
             if win.deleted_during_fetch.contains(&m.id) {
                 continue;
             }
-            let mut row = MessageRow::from_wire(m);
+            let mut row = win.with_edits_since(win.fetch_edits_from, MessageRow::from_wire(m));
             // REST rows carry no `client_message_id`: a row the live path
             // already reconciled keeps its own.
             if row.client_message_id.is_none()
@@ -399,12 +621,267 @@ impl DomainState {
                 }
             }
         }
-        while win.rows.len() > RESIDENT_ROWS {
-            win.rows.pop_first();
+        if !contiguous {
+            // The rows are the pages now; the newest page says what is above.
+            let more = pages.first().is_none_or(|p| p.has_more);
+            win.history = false;
+            win.older = if more {
+                HistoryEdge::More
+            } else {
+                HistoryEdge::End
+            };
+        } else if win.rows.len() <= pages.first().map_or(0, |p| p.messages.len())
+            && pages.first().is_some_and(|p| !p.has_more)
+        {
+            win.older = HistoryEdge::End;
         }
+        // Live rows held while detached that are newer than the pages (they
+        // arrived while the read ran, the user's own send included) follow
+        // them. If held rows newer than the pages were dropped, the ones
+        // after them would leave a hole: they go too, and the next
+        // revalidation reads them.
+        let lost_above = held_dropped.is_some_and(|d| newest_fetched.is_none_or(|n| d > n));
+        if !lost_above {
+            for (id, r) in held {
+                if newest_fetched.is_none_or(|n| id > n) && !win.deleted_during_fetch.contains(&id)
+                {
+                    win.rows.insert(id, r);
+                }
+            }
+        }
+        win.evict_oldest();
         win.deleted_during_fetch.clear();
         win.stale = !live;
-        vec![self.snapshot(ticket.window, rev)]
+        let edges = win.edges(ticket.window);
+        vec![self.snapshot(ticket.window, rev), edges]
+    }
+
+    /// The window as a snapshot followed by its history edges: what a view
+    /// gets when it opens a window (4.8: edges come with the first snapshot).
+    pub fn snapshot_with_edges(&self, w: WindowKey, rev: Rev) -> Vec<DeltaKind> {
+        let mut out = vec![self.snapshot(w, rev)];
+        if let Some(win) = self.windows.get(&w) {
+            out.push(win.edges(w));
+        }
+        out
+    }
+
+    /// Starts a history page for `dir` of `w`: `None` (and no deltas) when
+    /// that end has nothing to load, a page or revalidation of the window is
+    /// already running, or the window is empty. One page per window at a
+    /// time, so the two ends never race over the cap.
+    pub fn begin_page(
+        &mut self,
+        w: WindowKey,
+        dir: PageDir,
+    ) -> Option<(PageTicket, Vec<DeltaKind>)> {
+        let win = self.windows.get_mut(&w)?;
+        let busy =
+            win.fetching || win.older == HistoryEdge::Loading || win.newer == HistoryEdge::Loading;
+        let edge = match dir {
+            PageDir::Older => win.older,
+            PageDir::Newer => win.newer,
+        };
+        if busy || !matches!(edge, HistoryEdge::More | HistoryEdge::Failed) {
+            return None;
+        }
+        let from = match dir {
+            PageDir::Older => {
+                let first = *win.rows.keys().next()?;
+                win.cursor_older.map_or(first, |c| c.min(first))
+            }
+            PageDir::Newer => {
+                let last = *win.rows.keys().next_back()?;
+                win.cursor_newer.map_or(last, |c| c.max(last))
+            }
+        };
+        match dir {
+            PageDir::Older => win.older = HistoryEdge::Loading,
+            PageDir::Newer => win.newer = HistoryEdge::Loading,
+        }
+        self.page_seq = self.page_seq.wrapping_add(1);
+        win.page_gen = self.page_seq;
+        win.page_edits_from = win.edit_seq;
+        let ticket = PageTicket {
+            window: w,
+            generation: win.page_gen,
+            dir,
+            from,
+        };
+        Some((ticket, vec![win.edges(w)]))
+    }
+
+    /// Applies a history page. A page for an older generation (a
+    /// revalidation ran meanwhile) or a window that is gone is dropped.
+    /// Older rows go above the first row and may push the newest rows out
+    /// (the window detaches); newer rows go below the last and push the
+    /// oldest out; a newer page that reaches the end reattaches the window
+    /// and merges the live rows held meanwhile.
+    pub fn finish_page(
+        &mut self,
+        ticket: PageTicket,
+        page: Result<&MessagePage, ()>,
+    ) -> PageOutcome {
+        let w = ticket.window;
+        let Some(win) = self.windows.get_mut(&w) else {
+            return PageOutcome::default();
+        };
+        let edge = match ticket.dir {
+            PageDir::Older => &mut win.older,
+            PageDir::Newer => &mut win.newer,
+        };
+        if win.page_gen != ticket.generation || *edge != HistoryEdge::Loading {
+            return PageOutcome::default();
+        }
+        let Ok(page) = page else {
+            *edge = HistoryEdge::Failed;
+            return PageOutcome {
+                deltas: vec![win.edges(w)],
+                revalidate: false,
+            };
+        };
+        // Only rows past the end the page extends, new to the window and not
+        // deleted meanwhile (the contract of MessagesPrepended).
+        let bound = match ticket.dir {
+            PageDir::Older => win.rows.keys().next().copied(),
+            PageDir::Newer => win.rows.keys().next_back().copied(),
+        };
+        let mut fresh: Vec<Arc<MessageRow>> = page
+            .messages
+            .iter()
+            .filter(|m| m.channel_id == w.0)
+            .filter(|m| match (ticket.dir, bound) {
+                (PageDir::Older, Some(b)) => m.id < b,
+                (PageDir::Newer, Some(b)) => m.id > b,
+                (_, None) => true,
+            })
+            .filter(|m| !win.recent_deletes.contains(&m.id))
+            .map(|m| Arc::new(win.with_edits_since(win.page_edits_from, MessageRow::from_wire(m))))
+            .collect();
+        fresh.sort_by_key(|r| r.server_id());
+        fresh.dedup_by_key(|r| r.server_id());
+        match ticket.dir {
+            PageDir::Older => {
+                win.cursor_older = page
+                    .messages
+                    .iter()
+                    .map(|m| m.id)
+                    .min()
+                    .or(win.cursor_older);
+            }
+            PageDir::Newer => {
+                win.cursor_newer = page
+                    .messages
+                    .iter()
+                    .map(|m| m.id)
+                    .max()
+                    .or(win.cursor_newer);
+            }
+        }
+        for r in &fresh {
+            if let Some(id) = r.server_id() {
+                win.rows.insert(id, Arc::clone(r));
+            }
+        }
+        let mut deltas = Vec::new();
+        let mut revalidate = false;
+        match ticket.dir {
+            PageDir::Older => {
+                win.history = true;
+                win.older = if page.has_more {
+                    HistoryEdge::More
+                } else {
+                    HistoryEdge::End
+                };
+                let mut gone = Vec::new();
+                while win.rows.len() > win.cap() {
+                    if let Some((id, _)) = win.rows.pop_last() {
+                        gone.push(MessageKey::Server(id));
+                    }
+                }
+                if !gone.is_empty() {
+                    win.cursor_newer = None;
+                }
+                if !gone.is_empty() && !win.detached() {
+                    win.newer = HistoryEdge::More;
+                    win.held_live.clear();
+                    win.held_dropped = None;
+                }
+                if !fresh.is_empty() {
+                    deltas.push(DeltaKind::MessagesPrepended {
+                        window: w,
+                        rows: fresh,
+                    });
+                }
+                if !gone.is_empty() {
+                    gone.reverse();
+                    deltas.push(DeltaKind::MessagesUnloaded {
+                        window: w,
+                        keys: gone,
+                    });
+                }
+            }
+            PageDir::Newer => {
+                let mut rows = fresh;
+                if page.has_more {
+                    win.newer = HistoryEdge::More;
+                } else {
+                    // Reattached: live rows held meanwhile follow the page.
+                    // Held rows newer than the page that were dropped would
+                    // leave a hole before the rest: all go, and a
+                    // revalidation reads on from the page's last row.
+                    win.newer = HistoryEdge::End;
+                    let last = win.rows.keys().next_back().copied();
+                    let held = std::mem::take(&mut win.held_live);
+                    let dropped = win.held_dropped.take();
+                    if dropped.is_some_and(|d| last.is_none_or(|l| d > l)) {
+                        revalidate = true;
+                    } else {
+                        for (id, r) in held {
+                            if last.is_none_or(|l| id > l) {
+                                win.rows.insert(id, Arc::clone(&r));
+                                rows.push(r);
+                            }
+                        }
+                    }
+                }
+                let gone = win.evict_oldest();
+                if !rows.is_empty() {
+                    deltas.push(DeltaKind::MessagesAppended { window: w, rows });
+                }
+                if !gone.is_empty() {
+                    deltas.push(DeltaKind::MessagesUnloaded {
+                        window: w,
+                        keys: gone,
+                    });
+                }
+            }
+        }
+        deltas.push(win.edges(w));
+        PageOutcome { deltas, revalidate }
+    }
+
+    /// The reader is at the live edge: a window that grew with older pages
+    /// trims back to [`RESIDENT_ROWS`] from the top. Nothing while detached
+    /// or while a page is in flight.
+    pub fn release_history(&mut self, w: WindowKey) -> Vec<DeltaKind> {
+        let Some(win) = self.windows.get_mut(&w) else {
+            return Vec::new();
+        };
+        if !win.history || win.detached() || win.older == HistoryEdge::Loading {
+            return Vec::new();
+        }
+        win.history = false;
+        let was = win.older;
+        let keys = win.evict_oldest();
+        let mut out = Vec::new();
+        if !keys.is_empty() {
+            out.push(DeltaKind::MessagesUnloaded { window: w, keys });
+        }
+        if win.older != was {
+            out.push(win.edges(w));
+        }
+        out
     }
 
     /// The fetch failed: the window stays as it is (stale when not live).
@@ -442,22 +919,30 @@ impl DomainState {
 
     // ----- messages -------------------------------------------------------
 
-    /// Inserts a delivered row, keeping the resident cap. Returns the evicted
-    /// keys and whether the row went to the end (append order holds).
-    fn insert_row(
-        win: &mut Window,
-        row: Arc<MessageRow>,
-        id: MessageId,
-    ) -> (Vec<MessageKey>, bool) {
+    /// Places a delivered live row, keeping the cap: into the rows, or held
+    /// while the window is detached from the live tail.
+    fn insert_row(win: &mut Window, w: WindowKey, row: Arc<MessageRow>, id: MessageId) -> Placed {
+        if win.detached() {
+            win.held_live.insert(id, row);
+            while win.held_live.len() > HELD_LIVE_ROWS {
+                if let Some((gone, _)) = win.held_live.pop_first() {
+                    win.held_dropped = win.held_dropped.max(Some(gone));
+                }
+            }
+            return Placed::Held;
+        }
         let at_end = win.rows.keys().next_back().is_none_or(|last| *last < id);
         win.rows.insert(id, row);
-        let mut evicted = Vec::new();
-        while win.rows.len() > RESIDENT_ROWS {
-            if let Some((old, _)) = win.rows.pop_first() {
-                evicted.push(MessageKey::Server(old));
-            }
+        let was = win.older;
+        let keys = win.evict_oldest();
+        let mut unloaded = Vec::new();
+        if !keys.is_empty() {
+            unloaded.push(DeltaKind::MessagesUnloaded { window: w, keys });
         }
-        (evicted, at_end)
+        if win.older != was {
+            unloaded.push(win.edges(w));
+        }
+        Placed::Rows { at_end, unloaded }
     }
 
     /// `chat_message`.
@@ -502,10 +987,20 @@ impl DomainState {
                 }
             };
         }
-        let (evicted, at_end) = Self::insert_row(win, Arc::clone(&row), m.id);
-        if !at_end {
-            return vec![self.snapshot(w, rev)];
-        }
+        let unloaded = match Self::insert_row(win, w, Arc::clone(&row), m.id) {
+            Placed::Held => {
+                // The row waits with the live tail; its echo goes.
+                return match ack {
+                    Ack::Reconciled { local, .. } => vec![DeltaKind::MessageRemoved {
+                        window: w,
+                        key: MessageKey::Local(local),
+                    }],
+                    Ack::AlreadyAcked | Ack::Unknown => Vec::new(),
+                };
+            }
+            Placed::Rows { at_end: false, .. } => return vec![self.snapshot(w, rev)],
+            Placed::Rows { unloaded, .. } => unloaded,
+        };
         let mut out: Vec<DeltaKind> = match ack {
             Ack::Reconciled { local, .. } => vec![DeltaKind::EchoReconciled {
                 window: w,
@@ -517,11 +1012,7 @@ impl DomainState {
                 rows: vec![row],
             }],
         };
-        out.extend(
-            evicted
-                .into_iter()
-                .map(|key| DeltaKind::MessageRemoved { window: w, key }),
-        );
+        out.extend(unloaded);
         out
     }
 
@@ -571,20 +1062,23 @@ impl DomainState {
             client_message_id: Some(local),
             state: RowState::Delivered,
         });
-        let (evicted, at_end) = Self::insert_row(win, Arc::clone(&row), ok.message_id);
-        if !at_end {
-            return vec![self.snapshot(w, rev)];
-        }
+        let unloaded = match Self::insert_row(win, w, Arc::clone(&row), ok.message_id) {
+            Placed::Rows { at_end: false, .. } => return vec![self.snapshot(w, rev)],
+            Placed::Rows { unloaded, .. } => unloaded,
+            // The row waits with the live tail; its echo goes.
+            Placed::Held => {
+                return vec![DeltaKind::MessageRemoved {
+                    window: w,
+                    key: MessageKey::Local(local),
+                }];
+            }
+        };
         let mut out = vec![DeltaKind::EchoReconciled {
             window: w,
             local,
             row,
         }];
-        out.extend(
-            evicted
-                .into_iter()
-                .map(|key| DeltaKind::MessageRemoved { window: w, key }),
-        );
+        out.extend(unloaded);
         out
     }
 
@@ -594,15 +1088,17 @@ impl DomainState {
         let Some(win) = self.windows.get_mut(&w) else {
             return Vec::new();
         };
+        win.remember_edit(e);
+        if let Some(held) = win.held_live.get_mut(&e.message_id) {
+            let mut row = (**held).clone();
+            edit_row(&mut row, e);
+            *held = Arc::new(row);
+        }
         let Some(old) = win.rows.get(&e.message_id) else {
             return Vec::new();
         };
         let mut row = (**old).clone();
-        row.set_content(&e.content);
-        row.edited_at = e.edited_at.as_ref().map(|t| Arc::from(t.0.as_str()));
-        if let Some(list) = &e.attachments {
-            row.attachments = u32::try_from(list.len()).unwrap_or(u32::MAX);
-        }
+        edit_row(&mut row, e);
         if row == **old {
             return Vec::new();
         }
@@ -620,6 +1116,8 @@ impl DomainState {
         if win.fetching && win.deleted_during_fetch.len() < MAX_DELETES_DURING_FETCH {
             win.deleted_during_fetch.push_back(d.message_id);
         }
+        win.remember_delete(d.message_id);
+        win.held_live.remove(&d.message_id);
         if win.rows.remove(&d.message_id).is_some() {
             vec![DeltaKind::MessageRemoved {
                 window: w,
@@ -681,6 +1179,9 @@ impl DomainState {
         self.outbox.echo_row(id, me.id, &me.name).map(|r| r.channel)
     }
 }
+
+#[cfg(test)]
+mod paging_tests;
 
 #[cfg(test)]
 mod tests {

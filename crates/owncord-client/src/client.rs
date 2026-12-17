@@ -19,8 +19,8 @@ use std::time::Duration;
 
 use owncord_core::{
     ConnectionState, Connector, DeltaGroup, DeltaKind, HistorySource, LeaveOutcome, RestHistory,
-    Rev, SendTicket, ServerSession, SessionConfig, SessionHandle, SessionParams, SharedAccumulator,
-    SystemClock, TransportConnector, VisiblePanes, WallClock,
+    Rev, SendTicket, ServerSession, SessionCommand, SessionConfig, SessionHandle, SessionParams,
+    SharedAccumulator, SystemClock, TransportConnector, VisiblePanes, WallClock, WindowKey,
 };
 use owncord_platform::{AccountKind, Keychain, KeychainAccount};
 use owncord_proto::{ChannelId, RequestId, SessionId, UserId};
@@ -532,6 +532,61 @@ impl ClientHandle {
         Ok(self
             .session_handle(session)?
             .send_message(channel, content)?)
+    }
+
+    /// Reads one page of older history into `window` (section 4.8).
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn load_older(&self, session: SessionId, window: WindowKey) -> Result<(), ClientError> {
+        Ok(self
+            .session_handle(session)?
+            .command(SessionCommand::LoadOlder { window })?)
+    }
+
+    /// Reads one page of newer history into a `window` that is detached
+    /// from the live tail.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn load_newer(&self, session: SessionId, window: WindowKey) -> Result<(), ClientError> {
+        Ok(self
+            .session_handle(session)?
+            .command(SessionCommand::LoadNewer { window })?)
+    }
+
+    /// The reader is at the live edge of `window`: loaded history is trimmed
+    /// back to the live size.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn release_history(
+        &self,
+        session: SessionId,
+        window: WindowKey,
+    ) -> Result<(), ClientError> {
+        Ok(self
+            .session_handle(session)?
+            .command(SessionCommand::ReleaseHistory { window })?)
+    }
+
+    /// Shows the newest messages of `window`: a detached window is replaced
+    /// by the newest page.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn jump_to_present(
+        &self,
+        session: SessionId,
+        window: WindowKey,
+    ) -> Result<(), ClientError> {
+        Ok(self
+            .session_handle(session)?
+            .command(SessionCommand::JumpToPresent { window })?)
     }
 
     /// Joins voice because the user clicked (`user_initiated: true`).

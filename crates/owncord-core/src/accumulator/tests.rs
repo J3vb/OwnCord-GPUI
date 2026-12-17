@@ -440,6 +440,20 @@ enum Ev {
     MemberGone {
         user: i64,
     },
+    /// Starts an older or newer history page.
+    PageBegin {
+        channel: i64,
+        older: bool,
+    },
+    /// Finishes a started page with these ids (filtered by the reducer).
+    PageEnd {
+        page: usize,
+        ids: Vec<i64>,
+        more: bool,
+    },
+    Release {
+        channel: i64,
+    },
     Drain,
 }
 
@@ -459,6 +473,9 @@ fn ev() -> impl Strategy<Value = Ev> {
         2 => (1_i64..4, proptest::collection::vec(1_i64..5, 0..3)).prop_map(|(channel, users)| Ev::Typing { channel, users }),
         1 => (1_i64..5, any::<u8>()).prop_map(|(user, name)| Ev::Member { user, name }),
         1 => (1_i64..5).prop_map(|user| Ev::MemberGone { user }),
+        1 => (1_i64..4, any::<bool>()).prop_map(|(channel, older)| Ev::PageBegin { channel, older }),
+        2 => (0_usize..4, proptest::collection::vec(1_i64..40, 0..8), any::<bool>()).prop_map(|(page, ids, more)| Ev::PageEnd { page, ids, more }),
+        1 => (1_i64..4).prop_map(|channel| Ev::Release { channel }),
         2 => Just(Ev::Drain),
     ]
 }
@@ -494,6 +511,7 @@ struct Harness {
     merged: DeltaView,
     unmerged: DeltaView,
     sent: Vec<(ClientMessageId, RequestId)>,
+    pages: Vec<crate::state::PageTicket>,
 }
 
 impl Harness {
@@ -513,6 +531,7 @@ impl Harness {
             merged: DeltaView::default(),
             unmerged: DeltaView::default(),
             sent: Vec::new(),
+            pages: Vec::new(),
         }
     }
 
@@ -627,6 +646,36 @@ impl Harness {
                     None => Vec::new(),
                 }
             }
+            Ev::PageBegin { channel, older } => {
+                let dir = if *older {
+                    crate::state::PageDir::Older
+                } else {
+                    crate::state::PageDir::Newer
+                };
+                match self.state.begin_page(WindowKey(ch(*channel)), dir) {
+                    Some((t, d)) => {
+                        self.pages.push(t);
+                        d
+                    }
+                    None => Vec::new(),
+                }
+            }
+            Ev::PageEnd { page, ids, more } => {
+                if self.pages.is_empty() {
+                    Vec::new()
+                } else {
+                    let t = self.pages.remove(page % self.pages.len());
+                    let page = MessagePage {
+                        messages: ids
+                            .iter()
+                            .map(|i| wire_msg(*i, t.window.0.get(), 2, "h", None))
+                            .collect(),
+                        has_more: *more,
+                    };
+                    self.state.finish_page(t, Ok(&page)).deltas
+                }
+            }
+            Ev::Release { channel } => self.state.release_history(WindowKey(ch(*channel))),
             Ev::Presence { user, status } => vec![DeltaKind::PresenceChanged {
                 user: UserId::new(*user).unwrap(),
                 status: Arc::from(format!("s{status}")),
@@ -686,6 +735,20 @@ proptest! {
         }
         h.finish();
         prop_assert_eq!(&h.merged, &h.unmerged);
+        if !end {
+            // What the view shows is what the reducer holds. Compared as
+            // sets: a reconciled echo keeps its place in the view by design
+            // (4.6), which can differ from id order.
+            for c in 1..4 {
+                let w = WindowKey(ch(c));
+                if let Some(win) = h.state.window(w) {
+                    let held: Vec<i64> = win.rows().filter_map(|r| r.server_id()).map(owncord_proto::MessageId::get).collect();
+                    let mut shown = h.merged.server_ids(w);
+                    shown.sort_unstable();
+                    prop_assert_eq!(shown, held, "window {}", c);
+                }
+            }
+        }
     }
 
     /// The harness does exercise merging (guards against a vacuous pass).
