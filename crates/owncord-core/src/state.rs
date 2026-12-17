@@ -384,7 +384,14 @@ impl DomainState {
             if win.deleted_during_fetch.contains(&m.id) {
                 continue;
             }
-            let row = MessageRow::from_wire(m);
+            let mut row = MessageRow::from_wire(m);
+            // REST rows carry no `client_message_id`: a row the live path
+            // already reconciled keeps its own.
+            if row.client_message_id.is_none()
+                && let Some(old) = win.rows.get(&m.id)
+            {
+                row.client_message_id = old.client_message_id;
+            }
             match win.rows.get(&m.id) {
                 Some(old) if **old == row => {}
                 _ => {
@@ -529,6 +536,7 @@ impl DomainState {
             local,
             channel,
             content,
+            rich,
         } = self
             .outbox
             .acknowledge(ok.client_message_id, request, ok.message_id)
@@ -556,6 +564,7 @@ impl DomainState {
             author: me.id,
             author_name: me.name,
             content,
+            rich,
             timestamp: Arc::from(ok.timestamp.0.as_str()),
             edited_at: None,
             attachments: 0,
@@ -589,7 +598,7 @@ impl DomainState {
             return Vec::new();
         };
         let mut row = (**old).clone();
-        row.content = Arc::from(e.content.as_str());
+        row.set_content(&e.content);
         row.edited_at = e.edited_at.as_ref().map(|t| Arc::from(t.0.as_str()));
         if let Some(list) = &e.attachments {
             row.attachments = u32::try_from(list.len()).unwrap_or(u32::MAX);
@@ -822,6 +831,27 @@ mod tests {
         assert!(s.outbox().is_empty());
         let mid = MessageId::new(20).unwrap();
         assert_eq!(echo_rows(&s, w), vec![MessageKey::Server(mid)]);
+    }
+
+    /// A revalidation that lands after the live row keeps the row's
+    /// `client_message_id`, which REST rows do not carry.
+    #[test]
+    fn a_fetch_after_the_live_row_keeps_its_client_message_id() {
+        let mut s = state();
+        let w = WindowKey(ChannelId::new(5).unwrap());
+        let id = s
+            .outbox_mut()
+            .enqueue(w.0, "hello", 1_800_000_000_000, [7; 16])
+            .unwrap();
+        let ticket = s.begin_fetch(w).unwrap();
+        s.apply_chat_message(&msg(20, 5, 1, "hello", Some(id)), Rev(2));
+        let page = MessagePage {
+            messages: vec![msg(20, 5, 1, "hello", None)],
+            has_more: false,
+        };
+        s.finish_fetch(ticket, &[page], true, true, Rev(3));
+        let row = s.window(w).unwrap().rows().next().unwrap().clone();
+        assert_eq!(row.client_message_id, Some(id));
     }
 
     /// Pages that do not reach the resident rows replace the window up to

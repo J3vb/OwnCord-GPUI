@@ -498,7 +498,13 @@ touch the UI thread. Rows are immutable `Arc<...>` values shared by both sides.
 - Every delta carries `session_id`, a per-session state revision `rev`, and the
   data itself: rows as `Arc<Row>`, never bare ids, so the UI never reads state
   newer than the delta.
-- Kinds include `MessagesAppended { window, rows }`, `MessageReplaced { row }`,
+- Kinds include `MessagesAppended { window, rows }`,
+  `MessagesPrepended { window, rows }` (older history, rows oldest first;
+  every row new to the window and older than its first row),
+  `MessagesUnloaded { window, keys }` (rows that left the window without
+  being deleted: eviction past the cap, trim at the live edge),
+  `HistoryChanged { window, older, newer }` (history edges, 4.8),
+  `MessageReplaced { row }`,
   `MessageRemoved { id }`, `EchoReconciled { local, row }`,
   `WindowSnapshot { window, rev, rows, stale }`, `ChannelTreeChanged`,
   `ChannelRemoved`, `UnreadChanged`, `MemberChanged`, `MemberRemoved`,
@@ -509,11 +515,13 @@ touch the UI thread. Rows are immutable `Arc<...>` values shared by both sides.
 
 | Earlier | Later (same key) | Result |
 | --- | --- | --- |
-| Appended(row) | Replaced(row') | Appended(row') |
-| Appended(row) | Removed | both dropped |
+| Appended/Prepended(row) | Replaced(row') | Appended/Prepended(row') |
+| Appended/Prepended(row) | Removed | both dropped |
 | Replaced | Replaced' | Replaced' |
 | Replaced | Removed | Removed |
-| any message delta for a window | `WindowSnapshot` (rev >= its rev) | snapshot only |
+| any message delta for a window | `WindowSnapshot` (rev >= its rev) | snapshot only (a `HistoryChanged` stays: a snapshot carries no edges, and the overflow snapshot does not re-send them) |
+| `HistoryChanged` | `HistoryChanged` (same window) | last write wins |
+| `MessagesUnloaded` | Replaced/Removed of its keys | no merge: the unload is a barrier |
 | any delta for a channel | `ChannelRemoved` | ChannelRemoved only |
 | Member/Presence change for a user | `MemberRemoved` | MemberRemoved only |
 | Presence/Typing | Presence/Typing | last write wins |
@@ -697,6 +705,22 @@ reach participants whatever they focus.
 - A failed revalidation is tried again after 1, 2 and 4 s; after that the
   window stays stale until the next `auth_ok`. A newer revalidation of a
   window stops the one still running for it.
+- **History paging.** A window reads older history with `before` pages
+  (`HistoryQuery::Before`, newest first, 100 rows) and, when it no longer
+  reaches the live tail, newer history with `after` pages. Each end of a
+  window has a `HistoryEdge` (`More`, `Loading`, `Failed`, `End`), sent as
+  `HistoryChanged` whenever one changes, and always in the group of a
+  window's first snapshot (until then the view treats `older` as
+  `Loading`); older rows arrive as `MessagesPrepended` (core reverses each
+  `before` page to oldest first and sends only rows the window does not
+  hold), rows leaving the window as `MessagesUnloaded`. A window holds 500 rows at the live tail and up to
+  2,000 once older pages are loaded; past that, an older page evicts the
+  newest rows and the window detaches from the tail (`newer` is not `End`):
+  live messages for it are not inserted (no hole), and `after` pages bring
+  it back. At the live edge the list releases its history and the window
+  trims back to 500 from the far end.
+- Every row carries its markup parsed once on the tokio side
+  (`MessageRow::rich`, built only by `rich_of`); the UI never parses.
 - History rows carry no `client_message_id` (the REST message shape omits
   it), so outbox echoes are reconciled by `chat_send_ok` and the
   `chat_message` broadcast.

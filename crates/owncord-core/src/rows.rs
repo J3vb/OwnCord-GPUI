@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use owncord_proto::payloads::{ChannelKind, ChatMessage, ReadyChannel};
 use owncord_proto::{CategoryId, ChannelId, ClientMessageId, MessageId, UserId, WsErrorCode};
+use owncord_text::RichText;
 
 /// A channel in the sidebar tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,6 +107,12 @@ pub enum RowState {
     Failed(FailReason),
 }
 
+/// Parses message markup for a row. The one place rows get their
+/// [`RichText`]: plain text until the markup parser lands.
+pub fn rich_of(content: &str) -> Arc<RichText> {
+    Arc::new(RichText::plain(content))
+}
+
 /// One message in a window. Content-bearing: `Debug` prints ids and sizes.
 #[derive(Clone, PartialEq, Eq)]
 pub struct MessageRow {
@@ -119,6 +126,9 @@ pub struct MessageRow {
     pub author_name: Arc<str>,
     /// Markup text, unparsed.
     pub content: Arc<str>,
+    /// `content` parsed once, off the UI thread (section 8): always built
+    /// with [`rich_of`] from `content`, so the two never disagree.
+    pub rich: Arc<RichText>,
     /// When sent (RFC 3339 text as the server sent it; empty for an echo
     /// that has none yet).
     pub timestamp: Arc<str>,
@@ -147,12 +157,19 @@ impl MessageRow {
             author: m.user.id,
             author_name: Arc::from(name),
             content: Arc::from(m.content.as_str()),
+            rich: rich_of(&m.content),
             timestamp: Arc::from(m.timestamp.0.as_str()),
             edited_at: m.edited_at.as_ref().map(|t| Arc::from(t.0.as_str())),
             attachments: u32::try_from(m.attachments.len()).unwrap_or(u32::MAX),
             client_message_id: m.client_message_id,
             state: RowState::Delivered,
         }
+    }
+
+    /// Sets new markup text and its parse.
+    pub fn set_content(&mut self, content: &str) {
+        self.content = Arc::from(content);
+        self.rich = rich_of(content);
     }
 
     /// The server id, for a delivered row.
