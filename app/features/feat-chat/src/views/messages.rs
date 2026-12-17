@@ -18,7 +18,10 @@ use owncord_ui::{
     Key, LinkOpen, RenderRow, RichAction, RichText, RichTextView, Text, Theme, UserText,
     link_to_open,
 };
-use owncord_viewmodel::{Date, MemberList, TimeLabel, ViewModels, WindowRow, now_unix, time_label};
+use owncord_viewmodel::{
+    Date, DayLabel, MemberList, TimeLabel, ViewModels, WindowRow, clock, day_label, full_date_time,
+    now_unix, time_label,
+};
 
 use super::rich::{ChatResolve, NameIndex};
 use super::shell::ServerShell;
@@ -61,11 +64,25 @@ pub(crate) fn row_renderer(ctx: RowContext) -> RenderRow {
     Rc::new(move |r, ix, _, cx| row(r, ix, &ctx, cx))
 }
 
+fn day_text(label: DayLabel) -> SharedString {
+    match label {
+        DayLabel::Today => Text::new(Key::DayToday).resolve(),
+        DayLabel::Yesterday => Text::new(Key::DayYesterday).resolve(),
+        DayLabel::Other(s) => s.into(),
+    }
+}
+
 fn row(r: &WindowRow, ix: usize, ctx: &Rc<RowContext>, cx: &mut App) -> AnyElement {
+    let today = ctx.today.get();
     let time = match (r.starts_group, r.local_time) {
-        (true, Some(local)) => time_text(time_label(local, ctx.today.get())),
-        _ => SharedString::default(),
+        (true, Some(local)) => time_text(time_label(local, today)),
+        (false, Some(local)) => clock(local).into(),
+        (_, None) => SharedString::default(),
     };
+    let day = r
+        .local_time
+        .filter(|_| r.starts_day)
+        .map(|local| day_text(day_label(local.date(), today)));
     let key = r.row.key;
     let revealed = ctx.revealed.borrow().get(&key).cloned().unwrap_or_default();
     let color = delivery(&r.row.state).body_color(&Theme::of(cx).colors);
@@ -93,12 +110,21 @@ fn row(r: &WindowRow, ix: usize, ctx: &Rc<RowContext>, cx: &mut App) -> AnyEleme
     // each row's height, so the list itself carries the bottom padding.
     div()
         .debug_selector(move || format!("message-row-{ix}"))
-        .child(MessageRowView::new(
-            UserText::new(r.row.author_name.to_string()),
-            body,
-            time,
-            r.starts_group,
-        ))
+        .child(
+            MessageRowView::new(
+                UserText::new(r.row.author_name.to_string()),
+                body,
+                time,
+                r.starts_group,
+            )
+            .day(day)
+            .when_some(r.local_time, |v, local| {
+                v.time_detail(
+                    ElementId::NamedInteger("message-time".into(), ix as u64),
+                    full_date_time(local).into(),
+                )
+            }),
+        )
         .into_any_element()
 }
 

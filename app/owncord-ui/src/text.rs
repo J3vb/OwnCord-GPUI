@@ -89,6 +89,10 @@ pub enum Key {
     DateToday,
     /// "Yesterday at {time}".
     DateYesterday,
+    /// "Today" (a day divider).
+    DayToday,
+    /// "Yesterday" (a day divider).
+    DayYesterday,
     /// "Voice" (voice channels without a category).
     VoiceCategory,
     /// The narrow layout's menu button for the channel list (UI-10).
@@ -354,6 +358,8 @@ fn english(key: Key) -> &'static str {
         Key::ComposerPlaceholder => "Message #{channel}",
         Key::DateToday => "Today at {time}",
         Key::DateYesterday => "Yesterday at {time}",
+        Key::DayToday => "Today",
+        Key::DayYesterday => "Yesterday",
         Key::VoiceCategory => "Voice",
         Key::SearchJumpPlaceholder => "Jump to a channel or server (Ctrl+K)",
         Key::SearchJumpTo => "Jump to",
