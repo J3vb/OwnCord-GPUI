@@ -1278,6 +1278,11 @@ core   ─► client: VoiceInbound { session_id, ... }  (ordered, lossless)
   - A `voice_leave` that finds the session's command queue full stays
     pending: it is queued before that session's next join, on its next
     signal, or at teardown, where one that cannot be queued is owed.
+  - A call signal for the held call that the engine refuses as busy is
+    rebuilt by a resync the orchestrator asks core for; a refused offer
+    makes it lossy, so the engine announces again (D-52). Any other
+    refused directive is kept in order and handed over first, retried on
+    the next directive, core signal or a backing-off timer.
   - Media reconnect and rejoin recovery apply only to `HeldHere`.
   - `voice_disconnected` from a session that does not own the call, and
     `voice_moved` from a session that neither owns the call, has a join
@@ -1335,6 +1340,10 @@ livekit-net 0.2.0 offers a process-global hook (`set_ws_client`,
   diff on a full `ready` and replayed `voice_state`/`voice_leave` become
   explicit join and leave events, so rotation on leave and holder changes are
   never missed across a reconnect.
+- A peer's announce without its own `identity_public_key` reaches the engine
+  with the member's published key (the protocol's verify rule), and again
+  when that key changes; a key the announce carries is never replaced
+  (D-52).
 - The holder is re-derived from the roster (lowest user id) on every join and
   leave; `voice_token.is_key_holder` only sets the initial role.
 - After every `auth_ok` while the call is held here: re-announce, recompute the
@@ -1834,7 +1843,7 @@ period with no open crash-class defects.
 | D-44 | The notification policy ports the current client's rules unchanged: three live sources (`chat_message`, `channel_activity`, `mention_count` rises with a 3 s match window), gates in its order (ignored sender, Suppress @everyone, viewing, level and mute, Do Not Disturb and focus plan, 5 s per-channel coalescing that a mention bypasses), and its notice text | Parity; an earlier draft's 2 s / 5-per-10 s throttles had no source in the current client and would have dropped alerts it shows |
 | D-50 | Offers are wrapped for and opened from an `owncord_crypto::VerifiedPeer`, which only `verify_announce` makes; `unwrap` takes a minimum layout per peer (v3 from a peer that announced `bound_offers`) | No offer can be opened with a key that did not verify as its claimed sender's; an unbound offer cannot be relayed back to its maker |
 | D-51 | Each `VoiceDirective::Connect` carries `CallSecurity` (user id, identity key as PKCS#8 secret, the server's `PinBook`); the client checks it against the session (key parses, matches the `auth` key, same user; else `VoiceIdentity`) and refuses joins (`VoiceNotReady`) until it is set. `PinBook` is a trait in `owncord-voice-api` the client implements over `identity_pins.json` (reads from memory, compare-and-swap writes, disk write behind; `PinsChanged` tells the engine of outside edits) | Engine stays free of keychain and persistence (layering); no call ever starts without its identity, so nothing is joined that cannot be encrypted (E2E-5) |
-| D-52 | Core keeps the latest `voice_e2ee_announce` per peer of this user's voice channel and hands them over on a resync; call frames (`VoiceFrame`) are written only while a call is held and the socket is open, never queued | A full voice queue loses no peer key; a frame never reaches a socket whose call state it does not match (keys are recomputed after a resume, section 9.4) |
+| D-52 | Core keeps the latest `voice_e2ee_announce` per peer of this user's voice channel and hands them over on a resync, each announce without its own identity key filled with the member's published one (and signalled again when that key changes); a call signal the engine refuses as busy is owed to the held call and rebuilt by a resync the orchestrator asks core for (`SessionCommand::VoiceResync`), and any other refused directive is kept in order and handed over first; call frames (`VoiceFrame`) are queued by the orchestrator only for the call it holds, under its lock, and written only to an open socket, never queued | Neither a full voice queue nor a busy engine loses a peer key; a frame needs no separate command to be written, and never reaches a socket after its call's `voice_leave` (keys are recomputed after a resume, section 9.4) |
 | D-53 | The identity key is created on first use and stored as base64 PKCS#8; a stored key that does not parse is never replaced (voice stays off for that account). Peer pins are a versioned `identity_pins.json` document (`peers` map of the current client's pin set text per `{host}:{userId}`), read from memory and written behind by one task; an unreadable file fails closed | A silent new key would show the device to every peer as new; a lost pin file would make every peer a first sight again. Same pin text keeps the O-03 import a copy |
 | D-54 | One pair of LiveKit signalling clients serves every server: registered once at start only if no other client was registered first (`register_livekit_clients`), checked before every join (`livekit_clients_ready`), the pin looked up per URL host key at each connect; hand-written in `owncord-transport` because livekit-net 0.2.0's own clients cannot take a per-host pin verifier | TLS-1 and TLS-7 hold for voice with no change to the SDK; a pin change needs no re-registration |
 | D-55 | The E2EE key-holder machine (`owncord-voice::e2ee::E2eeMachine`) is pure and synchronous: `handle(now, Input) -> Vec<Action>`, time passed in, timers read through `next_deadline`, keys through a `KeySource` trait. The holder is the lowest id of roster, verified announcers and self, re-derived on every roster change (promotion only after a full roster; a snapshot drops announcers not in it); offers are queued per peer and wrapped at send time under one paced budget (60 per 1.1 s); a peer whose announce does not verify, is blocked or whose pins cannot be read or written loses its key at once, which counts as a keyed peer leaving (retired, holder rotates) | Testable without LiveKit, a runtime or a clock; one place decides every key; a queued offer never carries a replaced key; fail closed (E2E-5) |
