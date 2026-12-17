@@ -47,6 +47,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use owncord_core::{
     Busy, CommandRoom, LeaveOutcome, SessionCommand, SessionHandle, VoiceSignal, new_request_id,
 };
+use owncord_crypto::IdentityKey;
 use owncord_proto::payloads::VoiceStateRow;
 use owncord_proto::{ChannelId, RequestId, SessionId, UserId};
 use owncord_voice_api::{
@@ -109,6 +110,9 @@ struct SessionVoice {
     /// E2EE identity and pins for this session's calls; a join is refused
     /// until it is set (E2E-5).
     security: Option<CallSecurity>,
+    /// The identity public key the session sent in `auth`, if any: the key
+    /// in `security` must be the same.
+    auth_identity: Option<String>,
 }
 
 #[derive(Debug)]
@@ -129,6 +133,15 @@ impl SessionVoice {
         match room {
             Some(r) => r.send(cmd),
             None => self.handle.command(cmd),
+        }
+    }
+
+    /// Records the signed-in user. Security set for another user (before
+    /// `auth_ok` named this one) is dropped, so later joins are refused.
+    fn set_me(&mut self, me: UserId) {
+        self.me = Some(me);
+        if self.security.as_ref().is_some_and(|sec| sec.me != me) {
+            self.security = None;
         }
     }
 }
@@ -241,8 +254,14 @@ impl VoiceOrchestrator {
         }
     }
 
-    /// Registers a session (gate open).
-    pub fn register(&self, session: SessionId, handle: SessionHandle) {
+    /// Registers a session (gate open). `auth_identity` is the identity
+    /// public key the session sends in `auth`, if any.
+    pub fn register(
+        &self,
+        session: SessionId,
+        handle: SessionHandle,
+        auth_identity: Option<String>,
+    ) {
         let mut st = self.lock();
         st.sessions.insert(
             session,
@@ -256,6 +275,7 @@ impl VoiceOrchestrator {
                 server_left: None,
                 leave_unsent: false,
                 security: None,
+                auth_identity,
             },
         );
         st.changed = true;
@@ -263,11 +283,34 @@ impl VoiceOrchestrator {
     }
 
     /// Sets the E2EE identity and pins of `session` (after `auth_ok`, once
-    /// the identity key is loaded). Calls joined from then on use it.
-    pub fn set_security(&self, session: SessionId, security: CallSecurity) {
-        if let Some(s) = self.lock().sessions.get_mut(&session) {
-            s.security = Some(security);
+    /// the identity key is loaded). Calls joined from then on use it. The key
+    /// is parsed here (outside the lock), so a corrupt keychain entry is
+    /// refused before any `voice_join`.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::VoiceIdentity`].
+    pub fn set_security(
+        &self,
+        session: SessionId,
+        security: CallSecurity,
+    ) -> Result<(), ClientError> {
+        let public = IdentityKey::from_pkcs8(security.identity.expose_pkcs8())
+            .map_err(|_| ClientError::VoiceIdentity)?
+            .public()
+            .to_base64();
+        let mut st = self.lock();
+        let s = st
+            .sessions
+            .get_mut(&session)
+            .ok_or(ClientError::NoSession)?;
+        let other_key = s.auth_identity.as_ref().is_some_and(|k| *k != public);
+        let other_user = s.me.is_some_and(|me| me != security.me);
+        if other_key || other_user {
+            return Err(ClientError::VoiceIdentity);
         }
+        s.security = Some(security);
+        Ok(())
     }
 
     /// Joins `channel` on `session`. `user_initiated` only for a click. A
@@ -276,7 +319,8 @@ impl VoiceOrchestrator {
     ///
     /// # Errors
     ///
-    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    /// [`ClientError::NoSession`], [`ClientError::VoiceNotReady`] or
+    /// [`ClientError::Busy`].
     pub fn join(
         &self,
         session: SessionId,
@@ -619,7 +663,7 @@ impl VoiceOrchestrator {
             }
             VoiceSignal::Resumed { me, after_restart } => {
                 if let Some(s) = st.sessions.get_mut(&session) {
-                    s.me = Some(me);
+                    s.set_me(me);
                 }
                 if let Some(owner) = held_here {
                     if after_restart {
@@ -792,8 +836,7 @@ impl VoiceOrchestrator {
         let matches = s.outstanding.is_some_and(|o| {
             o.attempt == attempt && t.request.map_or(o.channel == t.channel, |r| r == o.request)
         });
-        let security = s.security.clone().filter(|_| matches);
-        let Some((out, security)) = s.outstanding.filter(|_| matches).zip(security) else {
+        let Some(out) = s.outstanding.filter(|_| matches) else {
             self.counters.stray_tokens.fetch_add(1, Ordering::Relaxed);
             if s.outstanding.is_none() && !holds {
                 // The server joined for a join given up here: leave it. A
@@ -803,6 +846,12 @@ impl VoiceOrchestrator {
             return;
         };
         s.outstanding = None;
+        let Some(security) = s.security.clone() else {
+            // Unreachable while `join` requires security and nothing clears
+            // it; never leave the server holding a join nobody will use.
+            Self::queue_leave(s, None, None);
+            return;
+        };
         let owner = VoiceOwner {
             session_id: session,
             channel: out.channel,
@@ -840,8 +889,8 @@ impl VoiceOrchestrator {
         let Some(s) = st.sessions.get_mut(&session) else {
             return;
         };
-        if me.is_some() {
-            s.me = me;
+        if let Some(me) = me {
+            s.set_me(me);
         }
         let Some(me) = s.me else { return };
         if let Some(owner) = held_here {

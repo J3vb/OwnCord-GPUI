@@ -1,7 +1,7 @@
 //! Value types of the voice interface (section 9.2).
 
 use owncord_proto::{ChannelId, RequestId, SessionId, UserId};
-use secrecy::{SecretSlice, SecretString};
+use secrecy::{ExposeSecret, SecretSlice, SecretString};
 use std::fmt;
 use std::sync::Arc;
 
@@ -71,10 +71,23 @@ impl fmt::Debug for VoiceToken {
 }
 
 /// This device's voice identity key (PKCS#8 DER of an ECDSA P-256 key) for
-/// one `{host}:{userId}` (KEY-6): a secret, redacted in `Debug`. The engine
+/// one `{host}:{userId}` (KEY-6): a secret, redacted in `Debug`, exposed in
+/// one place only. Cloning copies the `Arc`, never the bytes. The engine
 /// parses it with `owncord-crypto`; this crate never looks inside.
 #[derive(Clone)]
-pub struct IdentitySecret(pub Arc<SecretSlice<u8>>);
+pub struct IdentitySecret(Arc<SecretSlice<u8>>);
+
+impl IdentitySecret {
+    /// Wraps the key bytes.
+    pub fn new(pkcs8: SecretSlice<u8>) -> Self {
+        Self(Arc::new(pkcs8))
+    }
+
+    /// The key bytes, for parsing only.
+    pub fn expose_pkcs8(&self) -> &[u8] {
+        self.0.expose_secret()
+    }
+}
 
 impl fmt::Debug for IdentitySecret {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -90,24 +103,42 @@ pub enum PinRead {
     Unpinned,
     /// The stored text.
     Pinned(Arc<str>),
-    /// The store cannot be read: the engine fails closed and shows the peer
-    /// as unverified (E2E-5).
+    /// The store cannot be read: the engine fails closed and reports the
+    /// peer as [`PeerTrust::StoreFailed`] (E2E-5).
     Unavailable,
+}
+
+/// The answer to [`PinBook::write`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PinWrite {
+    /// Accepted into the in-memory pin set (saving to disk follows; a failed
+    /// save is reported by the client on its own path, never here).
+    Stored,
+    /// The stored pins are no longer `expected` (the user confirmed or
+    /// removed a key meanwhile): read again, recompute, retry.
+    Conflict,
+    /// The store refused it: the engine reports the peer as
+    /// [`PeerTrust::StoreFailed`], never as verified.
+    Refused,
 }
 
 /// The identity pins of one server (`<data>/identity_pins.json`, scoped to
 /// the host by the client). Both calls are quick and never block on I/O:
-/// the client serves reads from memory and writes behind (E2E-2).
+/// the client serves reads from memory and writes behind (E2E-2). The user's
+/// own changes (confirm, remove) go through the same store, so the engine
+/// writes with compare-and-swap.
 pub trait PinBook: fmt::Debug + Send + Sync + 'static {
     /// The pins of `user`.
     fn read(&self, user: UserId) -> PinRead;
-    /// Replaces the pins of `user`; `false` when the write was refused, in
-    /// which case the engine marks the peer unverified rather than verified.
-    fn write(&self, user: UserId, pins: Arc<str>) -> bool;
+    /// Replaces the pins of `user` with `new` if they are still `expected`
+    /// (`None`: still unpinned).
+    fn write(&self, user: UserId, expected: Option<Arc<str>>, new: Arc<str>) -> PinWrite;
 }
 
 /// What the engine needs to run E2EE for one call: who this client is, the
-/// key it signs announces with, and where peer pins live.
+/// key it signs announces with, and where peer pins live. The client checks
+/// that the key parses, matches the key sent in `auth` and that `me` is the
+/// session's user before it accepts it.
 #[derive(Debug, Clone)]
 pub struct CallSecurity {
     /// The signed-in user (announce signatures and v3 offers bind it).
@@ -296,6 +327,12 @@ pub enum VoiceInboundEvent {
         channel: ChannelId,
         /// Everyone in it.
         participants: Vec<VoiceParticipant>,
+        /// Their latest announces (core keeps them, so a resync never loses
+        /// a peer's key).
+        announces: Vec<PeerAnnounce>,
+        /// Offers may have been lost too: the engine re-announces, which
+        /// makes the holder offer again.
+        lost: bool,
     },
     /// This user was moved to another channel.
     Moved {
@@ -384,6 +421,15 @@ pub enum VoiceDirective {
         /// Volume.
         volume: PeerVolume,
     },
+    /// The user confirmed or removed one of `user`'s pinned keys: the engine
+    /// re-reads the pins, re-checks the peer's announce, sends a new
+    /// [`VoiceOutputKind::Peer`], and stops or resumes offering to it.
+    PinsChanged {
+        /// The call.
+        owner: VoiceOwner,
+        /// The peer.
+        user: UserId,
+    },
     /// Switch devices (also outside a call, for the next one).
     SetDevices(DeviceSelection),
     /// Leave the room, unpublish, zeroize keys (E2E-4).
@@ -471,7 +517,9 @@ pub struct VoiceStats {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum PeerTrust {
-    /// The signature verified against a key pinned before this call.
+    /// The signature verified against a pinned key the user has confirmed
+    /// (or that was pinned on first sight). A pinned key still waiting for
+    /// confirmation stays [`PeerTrust::NewDevice`], in every call.
     Verified,
     /// The signature verified against a key seen for the first time for
     /// this peer, now pinned (trust on first use).
@@ -479,9 +527,15 @@ pub enum PeerTrust {
     /// The signature verified against a new key of an already pinned peer:
     /// another of their devices, pinned and waiting for the user to confirm.
     NewDevice,
-    /// The announce did not verify, the peer is past the pin limit, or the
-    /// pin store failed: no key is exchanged with this peer.
+    /// The announce did not verify (bad signature, malformed, or no
+    /// identity key): no key is exchanged with this peer.
     Unverified,
+    /// The signature verified against a new key, but the peer already has
+    /// five pinned keys: no key is exchanged until the user confirms this
+    /// key (which replaces the oldest) after comparing safety numbers.
+    Blocked,
+    /// The pin store could not be read or written: no key is exchanged.
+    StoreFailed,
 }
 
 /// A peer's E2EE standing, sent when it changes.
@@ -491,8 +545,8 @@ pub struct PeerSecurity {
     pub user: UserId,
     /// Trust in the peer's current announce.
     pub trust: PeerTrust,
-    /// The peer's safety number (`"AB12 CD34 ..."`), when its identity key
-    /// parsed.
+    /// The safety number (`"AB12 CD34 ..."`) of the key the peer announced
+    /// with, when it parsed (for `Blocked`, the new key to compare).
     pub safety_number: Option<Arc<str>>,
 }
 
@@ -553,8 +607,6 @@ pub enum VoiceOutputKind {
     Error(VoiceError),
     /// A peer's E2EE standing changed.
     Peer(PeerSecurity),
-    /// This device's own safety number for the call (what peers see).
-    OwnSafetyNumber(Arc<str>),
 }
 
 /// One engine output, tagged with the call it belongs to.

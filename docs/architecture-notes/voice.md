@@ -19,16 +19,34 @@ any of it.
 
 - The identity key is per `{host}:{userId}` in the keychain
   (`AccountKind::Identity`, KEY-6), created on first use, loaded off the
-  start path after `auth_ok`. Until it is loaded, `join_voice` answers
+  start path after `auth_ok`. Until it is set, `join_voice` answers
   `VoiceNotReady`.
+- `set_voice_security` parses the key and refuses it (`VoiceIdentity`) when it
+  does not parse, is not the key the session sent in `auth`, or is for another
+  user. Security set before `auth_ok` named the user is dropped if the user
+  differs. A token that arrives with no security set is left at once
+  (`voice_leave`), never held.
 - Peer pins live in `<data>/identity_pins.json`, one text entry per
   `{host}:{userId}` in the current client's format (so they can be imported,
   O-03). The client keeps them in memory and writes behind; the engine sees
   them through `PinBook` (never blocking).
-- A peer is `Verified` (pinned key, good signature), `FirstSight` (new peer,
-  pinned now), `NewDevice` (new key of a pinned peer, pinned unacknowledged and
-  surfaced) or `Unverified` (bad signature, past five keys, or the pin store
-  failed). No key is exchanged with an unverified peer (E2E-5).
+- `PinBook::write` is compare-and-swap on the whole entry: it stores only if
+  the entry is still what the engine read (`Conflict` otherwise, and the
+  engine reads again). `Stored` means stored in memory; a failed disk write
+  is the client's to report, and the entry stays in memory.
+- When pins change outside the engine (the user confirms or removes a key),
+  the client sends `VoiceDirective::PinsChanged` and the engine re-reads that
+  user's entry.
+- A peer is `Verified` (confirmed pinned key, good signature), `FirstSight`
+  (new peer, pinned now), `NewDevice` (new key of a pinned peer, pinned
+  unacknowledged and surfaced), `Unverified` (bad signature), `Blocked` (past
+  five keys) or `StoreFailed` (pins could not be read or written). Keys go
+  only to `Verified`, `FirstSight` and `NewDevice` peers (E2E-5).
+- The user's own safety number is computed by the client from its own key;
+  the engine does not report it.
+- After a resync the core hands the engine the latest announce of each peer
+  still in the call (`VoiceInboundEvent::Resync::announces`); `lost` says
+  signals were dropped, and the engine announces again.
 
 ## Offers (D-50)
 

@@ -30,9 +30,10 @@ use owncord_proto::{ChannelId, SessionId, UserId};
 use owncord_testserver::{FakeServer, MOVED, ManualClock, MemConnector};
 use owncord_transport::TransportError;
 use owncord_voice_api::{
-    CallOwnership, DisconnectReason, FakeVoiceEngine, VoiceDirective, output_channel, test_security,
+    CallOwnership, CallSecurity, DisconnectReason, FakeVoiceEngine, IdentitySecret, MemoryPinBook,
+    TEST_IDENTITY_PUBLIC, VoiceDirective, output_channel, test_security,
 };
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::{ExposeSecret, SecretSlice, SecretString};
 use serde_json::json;
 use tokio::time::Instant;
 
@@ -132,7 +133,7 @@ async fn edge_case_2_call_moves_between_devices_without_rejoin() {
         h.join_voice(sid, ch(10)),
         Err(ClientError::VoiceNotReady)
     ));
-    h.set_voice_security(sid, test_security(uid(7)));
+    h.set_voice_security(sid, test_security(uid(7))).unwrap();
     h.join_voice(sid, ch(10)).unwrap();
     until("held here", || {
         matches!(h.ownership(sid), CallOwnership::HeldHere(_))
@@ -212,7 +213,7 @@ async fn teardown_with_an_in_flight_voice_token() {
     let sid = h.connect(params(&server, A)).await.unwrap();
     connected(&h, sid).await;
     server.script(|s| s.hold_voice_tokens = true);
-    h.set_voice_security(sid, test_security(uid(7)));
+    h.set_voice_security(sid, test_security(uid(7))).unwrap();
     h.join_voice(sid, ch(10)).unwrap();
     until("join written", || {
         server.client_frames_of(A, "voice_join").len() == 1
@@ -267,7 +268,7 @@ async fn teardown_with_a_held_call_leaves_first() {
     let h = client.handle();
     let sid = h.connect(params(&server, A)).await.unwrap();
     connected(&h, sid).await;
-    h.set_voice_security(sid, test_security(uid(7)));
+    h.set_voice_security(sid, test_security(uid(7))).unwrap();
     h.join_voice(sid, ch(10)).unwrap();
     until("held", || {
         matches!(h.ownership(sid), CallOwnership::HeldHere(_))
@@ -299,7 +300,7 @@ async fn a_held_call_rejoins_once_after_a_server_restart() {
     let h = client.handle();
     let sid = h.connect(params(&server, A)).await.unwrap();
     connected(&h, sid).await;
-    h.set_voice_security(sid, test_security(uid(7)));
+    h.set_voice_security(sid, test_security(uid(7))).unwrap();
     h.join_voice(sid, ch(10)).unwrap();
     until("held", || {
         matches!(h.ownership(sid), CallOwnership::HeldHere(_))
@@ -332,7 +333,7 @@ async fn a_held_call_rejoins_once_after_a_server_restart() {
 async fn held(server: &FakeServer, h: &ClientHandle) -> SessionId {
     let sid = h.connect(params(server, A)).await.unwrap();
     connected(h, sid).await;
-    h.set_voice_security(sid, test_security(uid(7)));
+    h.set_voice_security(sid, test_security(uid(7))).unwrap();
     h.join_voice(sid, ch(10)).unwrap();
     until("held", || {
         matches!(h.ownership(sid), CallOwnership::HeldHere(_))
@@ -364,7 +365,7 @@ async fn leaving_before_the_token_arrives_ends_the_join_on_the_server() {
     let sid = h.connect(params(&server, A)).await.unwrap();
     connected(&h, sid).await;
     server.script(|s| s.hold_voice_tokens = true);
-    h.set_voice_security(sid, test_security(uid(7)));
+    h.set_voice_security(sid, test_security(uid(7))).unwrap();
     h.join_voice(sid, ch(10)).unwrap();
     until("joined on the server", || {
         server.call_of_token(A) == Some(10)
@@ -464,7 +465,7 @@ async fn a_join_to_create_hub_joins_the_temp_room() {
     let h = client.handle();
     let sid = h.connect(params(&server, A)).await.unwrap();
     connected(&h, sid).await;
-    h.set_voice_security(sid, test_security(uid(7)));
+    h.set_voice_security(sid, test_security(uid(7))).unwrap();
     h.join_voice(sid, ch(20)).unwrap();
     until(
         "held in the room",
@@ -492,7 +493,7 @@ async fn a_leave_that_found_the_queue_full_is_sent_later() {
     let sid = h.connect(params(&server, A)).await.unwrap();
     connected(&h, sid).await;
     server.script(|s| s.hold_voice_tokens = true);
-    h.set_voice_security(sid, test_security(uid(7)));
+    h.set_voice_security(sid, test_security(uid(7))).unwrap();
     h.join_voice(sid, ch(10)).unwrap();
     until("joined on the server", || {
         server.call_of_token(A) == Some(10)
@@ -534,7 +535,6 @@ async fn a_busy_join_keeps_the_held_call() {
     let sid = held(&server, &h).await;
     let before = engine.directives().len();
     fill_commands(&h, sid);
-    h.set_voice_security(sid, test_security(uid(7)));
     assert!(matches!(h.join_voice(sid, ch(11)), Err(ClientError::Busy)));
     assert!(matches!(h.ownership(sid), CallOwnership::HeldHere(_)));
     assert_eq!(
@@ -558,14 +558,13 @@ async fn a_busy_join_keeps_the_outstanding_join() {
     let sid = h.connect(params(&server, A)).await.unwrap();
     connected(&h, sid).await;
     server.script(|s| s.hold_voice_tokens = true);
-    h.set_voice_security(sid, test_security(uid(7)));
+    h.set_voice_security(sid, test_security(uid(7))).unwrap();
     h.join_voice(sid, ch(10)).unwrap();
     until("joined on the server", || {
         server.call_of_token(A) == Some(10)
     })
     .await;
     fill_commands(&h, sid);
-    h.set_voice_security(sid, test_security(uid(7)));
     assert!(matches!(h.join_voice(sid, ch(11)), Err(ClientError::Busy)));
     tokio::time::sleep(Duration::from_millis(50)).await;
     server.release_voice_tokens();
@@ -597,7 +596,7 @@ async fn a_join_elsewhere_supersedes_an_expected_move() {
     connected(&h, b).await;
     server.broadcast("voice_leave", json!({"channel_id": 10, "user_id": 7}));
     until("ended on a", || h.ownership(a) == CallOwnership::None).await;
-    h.set_voice_security(b, test_security(uid(7)));
+    h.set_voice_security(b, test_security(uid(7))).unwrap();
     h.join_voice(b, ch(11)).unwrap();
     until(
         "held on b",
@@ -690,7 +689,7 @@ async fn a_lossy_resync_gives_up_an_outstanding_join() {
     let sid = h.connect(params(&server, A)).await.unwrap();
     connected(&h, sid).await;
     server.script(|s| s.hold_voice_tokens = true);
-    h.set_voice_security(sid, test_security(uid(7)));
+    h.set_voice_security(sid, test_security(uid(7))).unwrap();
     h.join_voice(sid, ch(10)).unwrap();
     until("joined on the server", || {
         server.call_of_token(A) == Some(10)
@@ -796,7 +795,7 @@ async fn ownership_is_published_outside_the_state_lock() {
     let v = Arc::clone(&voice);
     let (tx, rx) = std::sync::mpsc::channel();
     let caller = std::thread::spawn(move || {
-        v.set_security(sid, test_security(uid(7)));
+        v.set_security(sid, test_security(uid(7))).unwrap();
         let _ = tx.send(v.join(sid, ch(11), true).is_ok());
     });
     let joined = rx.recv_timeout(Duration::from_secs(5));
@@ -1200,8 +1199,8 @@ impl Write for Captured {
     }
 }
 
-/// Canary secrets: password, partial token, TOTP code, session token and
-/// voice token pass through sign-in (with a wrong code first), connect,
+/// Canary secrets: password, partial token, TOTP code, session token, voice
+/// token and voice identity key pass through sign-in (with a wrong code first), connect,
 /// send and a voice join; none appears in any log line or `Debug` output.
 #[tokio::test(start_paused = true)]
 async fn canary_secrets_never_reach_logs_or_debug() {
@@ -1259,7 +1258,10 @@ async fn canary_secrets_never_reach_logs_or_debug() {
     });
     let ticket = h.send_message(sid, ch(1), "hello".to_owned()).unwrap();
     let _ = ticket.result.await;
-    h.set_voice_security(sid, test_security(uid(7)));
+    let security = test_security(uid(7));
+    let pkcs8 = security.identity.expose_pkcs8().to_vec();
+    debug.push_str(&format!("{security:?}"));
+    h.set_voice_security(sid, security).unwrap();
     h.join_voice(sid, ch(10)).unwrap();
     until("held", || {
         matches!(h.ownership(sid), CallOwnership::HeldHere(_))
@@ -1281,5 +1283,75 @@ async fn canary_secrets_never_reach_logs_or_debug() {
         assert!(!logs.contains(secret), "a secret reached the logs");
         assert!(!debug.contains(secret), "a secret reached Debug output");
     }
+    // The identity key: its private scalar follows the first `04 20` (OCTET
+    // STRING, 32 bytes) of the PKCS#8 document; look for it as decimal
+    // bytes (`{:?}` of a slice) and as hex.
+    let at = pkcs8.windows(2).position(|w| w == [4, 32]).unwrap() + 2;
+    let scalar = &pkcs8[at..at + 32];
+    let decimal = format!("{:?}", &scalar[..8]);
+    let decimal = decimal.trim_matches(['[', ']']);
+    let hex: String = scalar[..8].iter().map(|b| format!("{b:02x}")).collect();
+    for text in [&logs, &debug] {
+        assert!(!text.contains(decimal), "the identity key leaked");
+        assert!(
+            !text.to_lowercase().contains(&hex),
+            "the identity key leaked"
+        );
+    }
     assert!(!debug.is_empty());
+}
+
+/// Call security is refused unless its key parses, is the key the session
+/// sent in `auth`, and belongs to the signed-in user; a refused set leaves
+/// joins refused.
+#[tokio::test(start_paused = true)]
+async fn call_security_must_match_the_session() {
+    let server = server();
+    let (client, _engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let mut p = params(&server, A);
+    p.identity_public_key = Some(TEST_IDENTITY_PUBLIC.to_owned());
+    let sid = h.connect(p).await.unwrap();
+    connected(&h, sid).await;
+
+    let corrupt = CallSecurity {
+        me: uid(7),
+        identity: IdentitySecret::new(SecretSlice::from(vec![0_u8; 16])),
+        pins: Arc::new(MemoryPinBook::default()),
+    };
+    assert!(matches!(
+        h.set_voice_security(sid, corrupt),
+        Err(ClientError::VoiceIdentity)
+    ));
+    let other_key = CallSecurity {
+        identity: IdentitySecret::new(SecretSlice::from(
+            owncord_crypto::IdentityKey::generate()
+                .unwrap()
+                .to_pkcs8()
+                .unwrap()
+                .to_vec(),
+        )),
+        ..test_security(uid(7))
+    };
+    assert!(matches!(
+        h.set_voice_security(sid, other_key),
+        Err(ClientError::VoiceIdentity)
+    ));
+    h.voice().on_signal(
+        sid,
+        VoiceSignal::Resumed {
+            me: uid(7),
+            after_restart: false,
+        },
+    );
+    assert!(matches!(
+        h.set_voice_security(sid, test_security(uid(8))),
+        Err(ClientError::VoiceIdentity)
+    ));
+    assert!(matches!(
+        h.join_voice(sid, ch(10)),
+        Err(ClientError::VoiceNotReady)
+    ));
+    h.set_voice_security(sid, test_security(uid(7))).unwrap();
+    h.join_voice(sid, ch(10)).unwrap();
 }

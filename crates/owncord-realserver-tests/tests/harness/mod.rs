@@ -535,14 +535,17 @@ impl Device {
     /// waits until connected.
     pub async fn connect(&mut self, t: Arc<Transport>, token: SecretString, channel: ChannelId) {
         let h = self.h();
+        let me: Value =
+            serde_json::from_slice(&t.get("/api/v1/auth/me", Some(&token), None).await.unwrap())
+                .unwrap();
+        let me = UserId::new(me["id"].as_i64().unwrap()).unwrap();
         let profile = format!("{}/{}", t.addr().key(), self.name);
         let sid = h
             .connect(ConnectParams::over_transport(profile, t, token))
             .await
             .unwrap();
         self.sid = Some(sid);
-        // The fake engine never reads the key; the user id is not checked.
-        h.set_voice_security(sid, test_security(UserId::new(1).unwrap()));
+        h.set_voice_security(sid, test_security(me)).unwrap();
         h.navigate(VisiblePanes {
             session_id: Some(sid),
             main_channel: Some(channel),

@@ -4,7 +4,8 @@
 
 use crate::engine::{EngineBusy, OutputClosed, VoiceEngine, VoiceOutputSender};
 use crate::types::{
-    CallSecurity, DeviceInfo, IdentitySecret, PinBook, PinRead, VoiceDirective, VoiceOutput,
+    CallSecurity, DeviceInfo, IdentitySecret, PinBook, PinRead, PinWrite, VoiceDirective,
+    VoiceOutput,
 };
 use owncord_proto::UserId;
 use secrecy::SecretSlice;
@@ -139,24 +140,41 @@ impl PinBook for MemoryPinBook {
             .map_or(PinRead::Unpinned, |p| PinRead::Pinned(p.clone()))
     }
 
-    fn write(&self, user: UserId, pins: Arc<str>) -> bool {
+    fn write(&self, user: UserId, expected: Option<Arc<str>>, new: Arc<str>) -> PinWrite {
         if self.broken.load(Ordering::Relaxed) {
-            return false;
+            return PinWrite::Refused;
         }
-        self.pins
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(user, pins);
-        true
+        let mut pins = self.pins.lock().unwrap_or_else(PoisonError::into_inner);
+        if pins.get(&user) != expected.as_ref() {
+            return PinWrite::Conflict;
+        }
+        pins.insert(user, new);
+        PinWrite::Stored
     }
 }
 
-/// A [`CallSecurity`] for tests of code that never parses the key (the fake
-/// engine): the identity bytes are not a real key.
+/// PKCS#8 of a P-256 key generated once for tests only; it protects nothing.
+/// Its public key (base64) is [`TEST_IDENTITY_PUBLIC`].
+const TEST_IDENTITY_PKCS8: [u8; 138] = [
+    48, 129, 135, 2, 1, 0, 48, 19, 6, 7, 42, 134, 72, 206, 61, 2, 1, 6, 8, 42, 134, 72, 206, 61, 3,
+    1, 7, 4, 109, 48, 107, 2, 1, 1, 4, 32, 205, 68, 185, 103, 146, 70, 198, 226, 242, 225, 7, 228,
+    158, 192, 50, 163, 101, 49, 90, 139, 81, 173, 65, 200, 17, 182, 116, 104, 51, 145, 164, 67,
+    161, 68, 3, 66, 0, 4, 70, 176, 34, 72, 67, 222, 62, 202, 80, 110, 128, 124, 141, 170, 192, 254,
+    55, 89, 249, 92, 188, 146, 120, 57, 228, 239, 138, 31, 99, 252, 206, 239, 66, 142, 58, 212, 15,
+    133, 7, 218, 4, 105, 208, 202, 255, 14, 92, 138, 242, 240, 154, 252, 191, 32, 248, 111, 88, 23,
+    233, 234, 13, 46, 209, 197,
+];
+
+/// The public half of the key [`test_security`] uses.
+pub const TEST_IDENTITY_PUBLIC: &str =
+    "BEawIkhD3j7KUG6AfI2qwP43WflcvJJ4OeTvih9j/M7vQo461A+FB9oEadDK/w5civLwmvy/IPhvWBfp6g0u0cU=";
+
+/// A [`CallSecurity`] for tests: a fixed test identity key and empty
+/// in-memory pins.
 pub fn test_security(me: UserId) -> CallSecurity {
     CallSecurity {
         me,
-        identity: IdentitySecret(Arc::new(SecretSlice::from(vec![0u8; 8]))),
+        identity: IdentitySecret::new(SecretSlice::from(TEST_IDENTITY_PKCS8.to_vec())),
         pins: Arc::new(MemoryPinBook::default()),
     }
 }
@@ -223,5 +241,30 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(engine.directives().len(), MAX_RECORDED);
+    }
+
+    /// Two writers that read the same entry: the second gets `Conflict` and
+    /// the first one's write stays.
+    #[test]
+    fn pin_writes_are_compare_and_swap() {
+        let book = MemoryPinBook::default();
+        let user = UserId::new(5).unwrap();
+        let a: Arc<str> = Arc::from("A");
+        let b: Arc<str> = Arc::from("B");
+        assert!(matches!(book.read(user), PinRead::Unpinned));
+        assert!(matches!(
+            book.write(user, None, a.clone()),
+            PinWrite::Stored
+        ));
+        assert!(matches!(
+            book.write(user, None, b.clone()),
+            PinWrite::Conflict
+        ));
+        assert!(matches!(book.read(user), PinRead::Pinned(p) if p == a));
+        assert!(matches!(
+            book.write(user, Some(a), b.clone()),
+            PinWrite::Stored
+        ));
+        assert!(matches!(book.read(user), PinRead::Pinned(p) if p == b));
     }
 }

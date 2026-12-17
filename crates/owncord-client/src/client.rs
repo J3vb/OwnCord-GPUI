@@ -478,7 +478,7 @@ impl ClientHandle {
             let session = ServerSession::spawn(SessionParams {
                 session_id: id,
                 token: params.token.clone(),
-                identity_public_key: params.identity_public_key,
+                identity_public_key: params.identity_public_key.clone(),
                 config: params.config,
                 connector: params.connector,
                 history: params.history,
@@ -494,7 +494,9 @@ impl ClientHandle {
             // Registered and routed before the entry is visible, so a
             // teardown always finds both. Lock order: registry, then the
             // orchestrator's state (never the reverse).
-            inner.voice.register(id, session.handle());
+            inner
+                .voice
+                .register(id, session.handle(), params.identity_public_key);
             let router = tokio::spawn(route_signals(Arc::clone(&inner.voice), id, voice_rx));
             reg.sessions.insert(
                 id,
@@ -547,8 +549,18 @@ impl ClientHandle {
 
     /// Sets the voice identity and pins `session`'s calls use; joins are
     /// refused with [`ClientError::VoiceNotReady`] until it is set.
-    pub fn set_voice_security(&self, session: SessionId, security: CallSecurity) {
-        self.inner.voice.set_security(session, security);
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`], or [`ClientError::VoiceIdentity`] when
+    /// the key does not parse, differs from the key the session sent in
+    /// `auth`, or `security.me` is not the session's user.
+    pub fn set_voice_security(
+        &self,
+        session: SessionId,
+        security: CallSecurity,
+    ) -> Result<(), ClientError> {
+        self.inner.voice.set_security(session, security)
     }
 
     /// Leaves the call if it is held on `session`.

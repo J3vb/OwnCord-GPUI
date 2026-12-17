@@ -34,11 +34,11 @@ pub use engine::{
     VoiceOutputSender, output_channel,
 };
 #[cfg(any(test, feature = "test-support"))]
-pub use fake::{FakeVoiceEngine, MemoryPinBook, test_security};
+pub use fake::{FakeVoiceEngine, MemoryPinBook, TEST_IDENTITY_PUBLIC, test_security};
 pub use types::{
     CallOwnership, CallSecurity, DeviceId, DeviceInfo, DeviceKind, DeviceSelection,
     DisconnectReason, E2eeFailure, EngineState, IdentitySecret, JoinAttempt, KeyRole,
     OutboundSignal, PeerAnnounce, PeerOffer, PeerSecurity, PeerTrust, PeerVolume, PinBook, PinRead,
-    VoiceDirective, VoiceError, VoiceInbound, VoiceInboundEvent, VoiceOutput, VoiceOutputKind,
-    VoiceOwner, VoiceParticipant, VoiceStats, VoiceToken,
+    PinWrite, VoiceDirective, VoiceError, VoiceInbound, VoiceInboundEvent, VoiceOutput,
+    VoiceOutputKind, VoiceOwner, VoiceParticipant, VoiceStats, VoiceToken,
 };
