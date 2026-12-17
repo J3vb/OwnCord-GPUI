@@ -15,7 +15,7 @@ use aws_lc_rs::signature::{
 use owncord_proto::UserId;
 use zeroize::Zeroizing;
 
-use crate::exchange::EphemeralPublic;
+use crate::exchange::{EphemeralPublic, VerifiedPeer, js_safe};
 use crate::{CryptoError, encoding};
 
 /// Domain prefix of the signed announce message.
@@ -73,8 +73,8 @@ impl IdentityKey {
     ) -> Result<AnnounceSignature, CryptoError> {
         let sig = self
             .pair
-            .sign(&SystemRandom::new(), &announce_message(user, ephemeral))
-            .map_err(|_| CryptoError::Rng)?;
+            .sign(&SystemRandom::new(), &announce_message(user, ephemeral)?)
+            .map_err(|_| CryptoError::Internal)?;
         AnnounceSignature::from_bytes(sig.as_ref())
     }
 }
@@ -178,27 +178,31 @@ impl fmt::Debug for AnnounceSignature {
     }
 }
 
-/// Checks that `identity` signed `ephemeral` as the key of `user`.
+/// Checks that `identity` signed `ephemeral` as the key of `user`. The
+/// returned [`VerifiedPeer`] is the only way to open an offer from `user`,
+/// so no offer is ever unwrapped with a key that did not pass this check.
+/// Whether `identity` itself is trusted is the pin set's question.
 pub fn verify_announce(
     identity: &IdentityPublicKey,
     user: UserId,
-    ephemeral: &EphemeralPublic,
+    ephemeral: EphemeralPublic,
     signature: &AnnounceSignature,
-) -> Result<(), CryptoError> {
+) -> Result<VerifiedPeer, CryptoError> {
     identity
         .parsed
-        .verify_sig(&announce_message(user, ephemeral), &signature.0)
-        .map_err(|_| CryptoError::BadSignature)
+        .verify_sig(&announce_message(user, &ephemeral)?, &signature.0)
+        .map_err(|_| CryptoError::BadSignature)?;
+    Ok(VerifiedPeer::new(user, ephemeral))
 }
 
-fn announce_message(user: UserId, ephemeral: &EphemeralPublic) -> Vec<u8> {
-    let id = user.get().to_string();
+fn announce_message(user: UserId, ephemeral: &EphemeralPublic) -> Result<Vec<u8>, CryptoError> {
+    let id = js_safe(user)?.to_string();
     let key = ephemeral.as_bytes();
     let mut m = Vec::with_capacity(ANNOUNCE_DOMAIN.len() + id.len() + key.len());
     m.extend_from_slice(ANNOUNCE_DOMAIN);
     m.extend_from_slice(id.as_bytes());
     m.extend_from_slice(key);
-    m
+    Ok(m)
 }
 
 /// A peer's (or this device's) safety number, e.g. `"AB12 CD34 ..."`.
@@ -233,21 +237,26 @@ mod tests {
         let eph = EphemeralKey::generate().unwrap();
         let other = EphemeralKey::generate().unwrap();
         let sig = id.sign_announce(user(42), eph.public()).unwrap();
-        verify_announce(id.public(), user(42), eph.public(), &sig).unwrap();
+        let peer = verify_announce(id.public(), user(42), eph.public().clone(), &sig).unwrap();
+        assert_eq!(peer.user(), user(42));
         assert_eq!(
-            verify_announce(id.public(), user(43), eph.public(), &sig),
-            Err(CryptoError::BadSignature)
+            verify_announce(id.public(), user(43), eph.public().clone(), &sig).unwrap_err(),
+            CryptoError::BadSignature
         );
         assert_eq!(
-            verify_announce(id.public(), user(42), other.public(), &sig),
-            Err(CryptoError::BadSignature)
+            verify_announce(id.public(), user(42), other.public().clone(), &sig).unwrap_err(),
+            CryptoError::BadSignature
+        );
+        assert_eq!(
+            id.sign_announce(user(1 << 53), eph.public()).unwrap_err(),
+            CryptoError::BadFormat
         );
         let again = IdentityKey::from_pkcs8(&id.to_pkcs8().unwrap()).unwrap();
         assert_eq!(again.public(), id.public());
         verify_announce(
             id.public(),
             user(42),
-            eph.public(),
+            eph.public().clone(),
             &again.sign_announce(user(42), eph.public()).unwrap(),
         )
         .unwrap();

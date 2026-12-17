@@ -28,10 +28,10 @@ fn announce_signature_and_safety_number_match() {
     let identity = IdentityPublicKey::from_base64(text(&v, "identity_public")).unwrap();
     let eph = EphemeralPublic::from_base64(text(&v, "sender_ecdh_public")).unwrap();
     let sig = AnnounceSignature::from_base64(text(&v, "announce_signature")).unwrap();
-    verify_announce(&identity, user(&v, "sender_user_id"), &eph, &sig).unwrap();
+    verify_announce(&identity, user(&v, "sender_user_id"), eph.clone(), &sig).unwrap();
     assert_eq!(
-        verify_announce(&identity, user(&v, "recipient_user_id"), &eph, &sig),
-        Err(CryptoError::BadSignature)
+        verify_announce(&identity, user(&v, "recipient_user_id"), eph, &sig).unwrap_err(),
+        CryptoError::BadSignature
     );
     assert_eq!(
         identity.safety_number().as_str(),
@@ -45,22 +45,25 @@ fn client_offers_open_with_every_field() {
     let v = vectors();
     let me = key(&v, "recipient_ecdh_private_d");
     assert_eq!(me.public().to_base64(), text(&v, "recipient_ecdh_public"));
-    let holder = EphemeralPublic::from_base64(text(&v, "sender_ecdh_public")).unwrap();
-    let binding = Binding {
-        sender: user(&v, "sender_user_id"),
-        recipient: user(&v, "recipient_user_id"),
-    };
-    let reversed = Binding {
-        sender: binding.recipient,
-        recipient: binding.sender,
-    };
+    // The holder's key comes only through a verified announce.
+    let holder = verify_announce(
+        &IdentityPublicKey::from_base64(text(&v, "identity_public")).unwrap(),
+        user(&v, "sender_user_id"),
+        EphemeralPublic::from_base64(text(&v, "sender_ecdh_public")).unwrap(),
+        &AnnounceSignature::from_base64(text(&v, "announce_signature")).unwrap(),
+    )
+    .unwrap();
+    let recipient = user(&v, "recipient_user_id");
+    let holder_as_other = VerifiedPeer::new(recipient, holder.key().clone());
     let room_key_text = text(&v, "room_key_text").as_bytes();
     for o in v["offers"].as_array().unwrap() {
         let offer = WrappedOffer {
             encrypted_key: text(o, "encrypted_key").into(),
             iv: text(o, "iv").into(),
         };
-        let got = me.unwrap(&holder, &offer, binding).unwrap();
+        let got = me
+            .unwrap(&holder, recipient, &offer, OfferVersion::V1)
+            .unwrap();
         assert_eq!(got.room_key.frame_key_material().as_slice(), room_key_text);
         assert_eq!(got.epoch.get(), o["epoch"].as_u64().unwrap());
         assert_eq!(
@@ -78,7 +81,8 @@ fn client_offers_open_with_every_field() {
         assert_eq!(got.version, version);
         if version == OfferVersion::V3 {
             assert_eq!(
-                me.unwrap(&holder, &offer, reversed).unwrap_err(),
+                me.unwrap(&holder_as_other, holder.user(), &offer, OfferVersion::V1)
+                    .unwrap_err(),
                 CryptoError::OpenFailed
             );
         }
@@ -92,10 +96,7 @@ fn our_offers_open_on_the_client_side_key_and_back() {
     let v = vectors();
     let holder = key(&v, "sender_ecdh_private_d");
     let me = key(&v, "recipient_ecdh_private_d");
-    let binding = Binding {
-        sender: user(&v, "recipient_user_id"),
-        recipient: user(&v, "sender_user_id"),
-    };
+    let (me_id, holder_id) = (user(&v, "recipient_user_id"), user(&v, "sender_user_id"));
     let room = RoomKey::generate().unwrap();
     for version in [OfferVersion::V1, OfferVersion::V2, OfferVersion::V3] {
         let placement = if version == OfferVersion::V1 {
@@ -108,15 +109,22 @@ fn our_offers_open_on_the_client_side_key_and_back() {
         };
         let offer = me
             .wrap(
-                holder.public(),
+                &VerifiedPeer::new(holder_id, holder.public().clone()),
+                me_id,
                 &room,
                 Epoch::new(3).unwrap(),
                 version,
                 placement,
-                binding,
             )
             .unwrap();
-        let got = holder.unwrap(me.public(), &offer, binding).unwrap();
+        let got = holder
+            .unwrap(
+                &VerifiedPeer::new(me_id, me.public().clone()),
+                holder_id,
+                &offer,
+                version,
+            )
+            .unwrap();
         assert!(got.room_key.same_as(&room));
     }
 }

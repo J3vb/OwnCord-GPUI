@@ -29,8 +29,8 @@ mod pins;
 
 pub use error::CryptoError;
 pub use exchange::{
-    Binding, EphemeralKey, EphemeralPublic, Epoch, KeySlot, OfferVersion, Placement,
-    ROOM_KEY_BYTES, RoomKey, Unwrapped, WrappedOffer,
+    EphemeralKey, EphemeralPublic, Epoch, KeySlot, OfferVersion, Placement, ROOM_KEY_BYTES,
+    RoomKey, Unwrapped, VerifiedPeer, WrappedOffer,
 };
 pub use identity::{
     AnnounceSignature, IdentityKey, IdentityPublicKey, SafetyNumber, verify_announce,

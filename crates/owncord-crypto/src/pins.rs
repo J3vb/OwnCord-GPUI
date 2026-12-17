@@ -124,6 +124,21 @@ impl PinSet {
         }
     }
 
+    /// The user confirmed `key` after comparing safety numbers: it is added
+    /// if new (evicting the oldest key when the set is full, the one case a
+    /// key is evicted) and marked acknowledged.
+    pub fn confirm(&mut self, key: &IdentityPublicKey) {
+        if !self.contains(key) {
+            if self.keys.len() >= MAX_PINS_PER_USER {
+                self.keys.remove(0);
+                self.unacknowledged.remove(0);
+            }
+            self.keys.push(key.to_base64());
+            self.unacknowledged.push(false);
+        }
+        self.acknowledge(key);
+    }
+
     /// The user confirmed `key` (no-op if it is not pinned).
     pub fn acknowledge(&mut self, key: &IdentityPublicKey) {
         if let Some(i) = self.position(key) {
@@ -167,7 +182,14 @@ mod tests {
         assert!(!set.is_unacknowledged(&keys[1]));
         set.remove(&keys[2]);
         assert!(!set.contains(&keys[2]));
-        assert_eq!(PinSet::decode(&set.encode()), Some(set));
+        assert_eq!(PinSet::decode(&set.encode()), Some(set.clone()));
+        set.add_verified(&keys[2]);
+        set.confirm(&keys[5]);
+        assert!(set.contains(&keys[5]) && !set.is_unacknowledged(&keys[5]));
+        assert!(
+            !set.contains(&keys[0]),
+            "a confirmed key past the cap evicts the oldest"
+        );
     }
 
     #[test]

@@ -192,14 +192,56 @@ impl OfferVersion {
     }
 }
 
-/// Who an offer goes from and to. Only v3 mixes it into the wrapping key,
-/// but every unwrap names it so a v3 offer is never opened without it.
+/// Who an offer goes from and to; v3 mixes both ids into the wrapping key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Binding {
-    /// The holder sending the offer (the relayed `from_user_id`).
-    pub sender: UserId,
-    /// The peer it is for.
-    pub recipient: UserId,
+struct Binding {
+    sender: UserId,
+    recipient: UserId,
+}
+
+/// A user id as the current client can hold it (a JS safe integer): larger
+/// ids cannot appear in a signature or v3 binding it can check.
+pub(crate) fn js_safe(user: UserId) -> Result<i64, CryptoError> {
+    let id = user.get();
+    if id as u64 <= Epoch::MAX {
+        Ok(id)
+    } else {
+        Err(CryptoError::BadFormat)
+    }
+}
+
+/// A peer's ephemeral key whose announce signature verified for that peer,
+/// made only by [`crate::verify_announce`]. Offers are wrapped for and
+/// opened from a `VerifiedPeer` only, so the key an offer is opened with is
+/// always the announced key of the user it claims to come from.
+#[derive(Clone, PartialEq, Eq)]
+pub struct VerifiedPeer {
+    user: UserId,
+    key: EphemeralPublic,
+}
+
+impl VerifiedPeer {
+    pub(crate) fn new(user: UserId, key: EphemeralPublic) -> Self {
+        Self { user, key }
+    }
+
+    /// The peer.
+    pub fn user(&self) -> UserId {
+        self.user
+    }
+
+    /// The peer's announced ECDH key.
+    pub fn key(&self) -> &EphemeralPublic {
+        &self.key
+    }
+}
+
+impl fmt::Debug for VerifiedPeer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("VerifiedPeer")
+            .field("user", &self.user)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A validated ECDH public key (uncompressed P-256 point), as announced.
@@ -307,8 +349,8 @@ impl EphemeralKey {
             None => info.extend_from_slice(HKDF_INFO_V1),
             Some(b) => {
                 info.extend_from_slice(HKDF_INFO_V3_LABEL);
-                info.extend_from_slice(&b.sender.get().to_be_bytes());
-                info.extend_from_slice(&b.recipient.get().to_be_bytes());
+                info.extend_from_slice(&js_safe(b.sender)?.to_be_bytes());
+                info.extend_from_slice(&js_safe(b.recipient)?.to_be_bytes());
             }
         }
         let unbound = agreement::agree(
@@ -327,18 +369,21 @@ impl EphemeralKey {
         Ok(LessSafeKey::new(unbound))
     }
 
-    /// Wraps `room_key` for `peer`. `binding.sender` is this client and
-    /// `binding.recipient` the peer. A v1 offer can only carry
+    /// Wraps `room_key` for `peer` from `me`. A v1 offer can only carry
     /// [`Placement::LEGACY`].
     pub fn wrap(
         &self,
-        peer: &EphemeralPublic,
+        peer: &VerifiedPeer,
+        me: UserId,
         room_key: &RoomKey,
         epoch: Epoch,
         version: OfferVersion,
         placement: Placement,
-        binding: Binding,
     ) -> Result<WrappedOffer, CryptoError> {
+        let binding = Binding {
+            sender: me,
+            recipient: peer.user,
+        };
         let mut blob = Vec::with_capacity(HEADER_V2 + ROOM_KEY_BYTES + TAG_BYTES);
         blob.push(version.byte());
         blob.extend_from_slice(&epoch.get().to_be_bytes());
@@ -351,7 +396,7 @@ impl EphemeralKey {
             blob.push(if placement.stage { FLAG_STAGE } else { 0 });
         }
         let header_len = blob.len();
-        let key = self.wrapping_key(peer, (version == OfferVersion::V3).then_some(binding))?;
+        let key = self.wrapping_key(&peer.key, (version == OfferVersion::V3).then_some(binding))?;
         let mut iv = [0u8; NONCE_LEN];
         SystemRandom::new()
             .fill(&mut iv)
@@ -370,16 +415,24 @@ impl EphemeralKey {
         })
     }
 
-    /// Opens an offer from `binding.sender` to this client
-    /// (`binding.recipient`), with every receive check of the current
-    /// client: known layout, slot <= 1, no reserved flag, epoch in range,
-    /// and for v3 the direction.
+    /// Opens an offer relayed as from `peer` to `me`, with every receive
+    /// check of the current client: known layout, slot <= 1, no reserved
+    /// flag, epoch in range, and for v3 the direction. An offer in a layout
+    /// below `min_version` is refused: pass [`OfferVersion::V3`] for a peer
+    /// that announced `bound_offers`, so an unbound offer (whose wrapping key
+    /// is the same both ways) cannot be relayed back as coming from it.
+    /// Epoch rollback is the caller's check: it needs per-peer state.
     pub fn unwrap(
         &self,
-        peer: &EphemeralPublic,
+        peer: &VerifiedPeer,
+        me: UserId,
         offer: &WrappedOffer,
-        binding: Binding,
+        min_version: OfferVersion,
     ) -> Result<Unwrapped, CryptoError> {
+        let binding = Binding {
+            sender: peer.user,
+            recipient: me,
+        };
         let blob = encoding::decode(&offer.encrypted_key)?;
         let iv: [u8; NONCE_LEN] = encoding::decode_array(&offer.iv)?;
         let (version, header_len) = match blob.first() {
@@ -388,6 +441,9 @@ impl EphemeralKey {
             Some(3) => (OfferVersion::V3, HEADER_V2),
             _ => return Err(CryptoError::UnknownOfferFormat),
         };
+        if version < min_version {
+            return Err(CryptoError::UnknownOfferFormat);
+        }
         if blob.len() != header_len + ROOM_KEY_BYTES + TAG_BYTES {
             return Err(CryptoError::BadFormat);
         }
@@ -406,7 +462,7 @@ impl EphemeralKey {
         } else {
             Placement::LEGACY
         };
-        let key = self.wrapping_key(peer, (version == OfferVersion::V3).then_some(binding))?;
+        let key = self.wrapping_key(&peer.key, (version == OfferVersion::V3).then_some(binding))?;
         let mut data = Zeroizing::new(body.to_vec());
         let plain = key
             .open_in_place(
@@ -437,15 +493,29 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
-    fn binding(sender: i64, recipient: i64) -> Binding {
-        Binding {
-            sender: UserId::new(sender).unwrap(),
-            recipient: UserId::new(recipient).unwrap(),
-        }
+    const V1: OfferVersion = OfferVersion::V1;
+    const V2: OfferVersion = OfferVersion::V2;
+    const V3: OfferVersion = OfferVersion::V3;
+
+    fn uid(id: i64) -> UserId {
+        UserId::new(id).unwrap()
     }
 
-    fn placement(slot: KeySlot, stage: bool) -> Placement {
-        Placement { slot, stage }
+    /// A peer as if its announce verified (unit tests only).
+    fn peer(id: i64, key: &EphemeralKey) -> VerifiedPeer {
+        VerifiedPeer::new(uid(id), key.public().clone())
+    }
+
+    fn keys() -> (EphemeralKey, EphemeralKey, RoomKey) {
+        (
+            EphemeralKey::generate().unwrap(),
+            EphemeralKey::generate().unwrap(),
+            RoomKey::generate().unwrap(),
+        )
+    }
+
+    fn staged(slot: KeySlot) -> Placement {
+        Placement { slot, stage: true }
     }
 
     fn tamper(offer: &WrappedOffer, at: usize, xor: u8) -> WrappedOffer {
@@ -459,83 +529,96 @@ mod tests {
 
     #[test]
     fn every_header_byte_is_authenticated_or_checked() {
-        let (a, b) = (
-            EphemeralKey::generate().unwrap(),
-            EphemeralKey::generate().unwrap(),
-        );
-        let key = RoomKey::generate().unwrap();
-        let bd = binding(3, 4);
+        let (a, b, key) = keys();
         let offer = a
             .wrap(
-                b.public(),
+                &peer(4, &b),
+                uid(3),
                 &key,
                 Epoch::new(9).unwrap(),
-                OfferVersion::V3,
-                placement(KeySlot::One, true),
-                bd,
+                V3,
+                staged(KeySlot::One),
             )
             .unwrap();
+        let open = |o: &WrappedOffer| b.unwrap(&peer(3, &a), uid(4), o, V1);
+        assert!(open(&offer).is_ok());
         for at in 0..HEADER_V2 {
-            assert!(
-                b.unwrap(a.public(), &tamper(&offer, at, 0x01), bd).is_err(),
-                "byte {at}"
-            );
+            assert!(open(&tamper(&offer, at, 0x01)).is_err(), "byte {at}");
         }
         assert_eq!(
-            b.unwrap(a.public(), &tamper(&offer, 9, 0x03), bd)
-                .unwrap_err(),
+            open(&tamper(&offer, 9, 0x03)).unwrap_err(),
             CryptoError::BadPlacement
         );
         assert_eq!(
-            b.unwrap(a.public(), &tamper(&offer, 10, 0x02), bd)
-                .unwrap_err(),
+            open(&tamper(&offer, 10, 0x02)).unwrap_err(),
             CryptoError::BadPlacement
         );
         assert_eq!(
-            b.unwrap(a.public(), &tamper(&offer, 0, 0x07), bd)
-                .unwrap_err(),
+            open(&tamper(&offer, 0, 0x07)).unwrap_err(),
             CryptoError::UnknownOfferFormat
         );
         assert_eq!(
-            b.unwrap(a.public(), &tamper(&offer, 20, 0x01), bd)
-                .unwrap_err(),
+            open(&tamper(&offer, 20, 0x01)).unwrap_err(),
             CryptoError::OpenFailed
         );
     }
 
     #[test]
-    fn v3_opens_only_in_its_direction_and_v1_takes_only_legacy() {
-        let (a, b) = (
-            EphemeralKey::generate().unwrap(),
-            EphemeralKey::generate().unwrap(),
-        );
-        let key = RoomKey::generate().unwrap();
+    fn v3_opens_only_in_its_direction() {
+        let (a, b, key) = keys();
         let offer = a
             .wrap(
-                b.public(),
+                &peer(4, &b),
+                uid(3),
                 &key,
                 Epoch::ZERO,
-                OfferVersion::V3,
+                V3,
                 Placement::LEGACY,
-                binding(3, 4),
             )
             .unwrap();
+        // Relayed back to the sender as if the recipient had made it.
         assert_eq!(
-            b.unwrap(a.public(), &offer, binding(4, 3)).unwrap_err(),
+            a.unwrap(&peer(4, &b), uid(3), &offer, V1).unwrap_err(),
             CryptoError::OpenFailed
         );
+        // Relayed as coming from someone else with the same key.
         assert_eq!(
-            b.unwrap(a.public(), &offer, binding(5, 4)).unwrap_err(),
+            b.unwrap(&peer(5, &a), uid(4), &offer, V1).unwrap_err(),
             CryptoError::OpenFailed
         );
+    }
+
+    #[test]
+    fn unbound_offers_are_refused_from_a_peer_that_binds() {
+        let (a, b, key) = keys();
+        for v in [V1, V2] {
+            let offer = a
+                .wrap(
+                    &peer(4, &b),
+                    uid(3),
+                    &key,
+                    Epoch::ZERO,
+                    v,
+                    Placement::LEGACY,
+                )
+                .unwrap();
+            // Unbound: the same wrapping key both ways, so it also opens
+            // relayed back to its maker...
+            assert!(a.unwrap(&peer(4, &b), uid(3), &offer, V1).is_ok());
+            // ...unless the claimed sender announced bound offers.
+            assert_eq!(
+                a.unwrap(&peer(4, &b), uid(3), &offer, V3).unwrap_err(),
+                CryptoError::UnknownOfferFormat
+            );
+        }
         assert_eq!(
             a.wrap(
-                b.public(),
+                &peer(4, &b),
+                uid(3),
                 &key,
                 Epoch::ZERO,
-                OfferVersion::V1,
-                placement(KeySlot::One, false),
-                binding(3, 4)
+                V1,
+                staged(KeySlot::Zero)
             )
             .unwrap_err(),
             CryptoError::BadPlacement
@@ -543,40 +626,46 @@ mod tests {
     }
 
     #[test]
-    fn refuses_headerless_and_out_of_range_epochs() {
-        let (a, b) = (
-            EphemeralKey::generate().unwrap(),
-            EphemeralKey::generate().unwrap(),
-        );
-        let key = RoomKey::generate().unwrap();
+    fn refuses_headerless_out_of_range_epochs_and_ids() {
+        let (a, b, key) = keys();
         let offer = a
             .wrap(
-                b.public(),
+                &peer(4, &b),
+                uid(3),
                 &key,
                 Epoch::ZERO,
-                OfferVersion::V2,
+                V2,
                 Placement::LEGACY,
-                binding(3, 4),
             )
             .unwrap();
+        let open = |o: &WrappedOffer| b.unwrap(&peer(3, &a), uid(4), o, V1);
         let blob = encoding::decode(&offer.encrypted_key).unwrap();
         let headerless = WrappedOffer {
             encrypted_key: encoding::encode(&blob[HEADER_V2..]),
             iv: offer.iv.clone(),
         };
-        assert!(b.unwrap(a.public(), &headerless, binding(3, 4)).is_err());
+        assert!(open(&headerless).is_err());
         let mut big = blob.clone();
-        big[1] = 0x00;
-        big[2] = 0x20; // 2^53
+        big[2] = 0x20; // epoch 2^53
         let big = WrappedOffer {
             encrypted_key: encoding::encode(&big),
             iv: offer.iv.clone(),
         };
-        assert_eq!(
-            b.unwrap(a.public(), &big, binding(3, 4)).unwrap_err(),
-            CryptoError::EpochRange
-        );
+        assert_eq!(open(&big).unwrap_err(), CryptoError::EpochRange);
         assert_eq!(Epoch::new(Epoch::MAX).and_then(Epoch::next), None);
+        let too_big = 1i64 << 53;
+        assert_eq!(
+            a.wrap(
+                &peer(too_big, &b),
+                uid(3),
+                &key,
+                Epoch::ZERO,
+                V3,
+                Placement::LEGACY
+            )
+            .unwrap_err(),
+            CryptoError::BadFormat
+        );
     }
 
     #[test]
@@ -597,11 +686,7 @@ mod tests {
     }
 
     fn version() -> impl Strategy<Value = OfferVersion> {
-        prop_oneof![
-            Just(OfferVersion::V1),
-            Just(OfferVersion::V2),
-            Just(OfferVersion::V3)
-        ]
+        prop_oneof![Just(V1), Just(V2), Just(V3)]
     }
 
     proptest! {
@@ -612,19 +697,18 @@ mod tests {
             epoch in 0..=Epoch::MAX,
             slot in any::<bool>(),
             stage in any::<bool>(),
-            s in 1..i64::MAX,
-            r in 1..i64::MAX,
+            s in 1..=(Epoch::MAX as i64),
+            r in 1..=(Epoch::MAX as i64),
         ) {
-            let (a, b) = (EphemeralKey::generate().unwrap(), EphemeralKey::generate().unwrap());
-            let key = RoomKey::generate().unwrap();
-            let p = if v == OfferVersion::V1 {
+            let (a, b, key) = keys();
+            let p = if v == V1 {
                 Placement::LEGACY
             } else {
-                placement(if slot { KeySlot::One } else { KeySlot::Zero }, stage)
+                Placement { slot: if slot { KeySlot::One } else { KeySlot::Zero }, stage }
             };
             let e = Epoch::new(epoch).unwrap();
-            let offer = a.wrap(b.public(), &key, e, v, p, binding(s, r)).unwrap();
-            let got = b.unwrap(a.public(), &offer, binding(s, r)).unwrap();
+            let offer = a.wrap(&peer(r, &b), uid(s), &key, e, v, p).unwrap();
+            let got = b.unwrap(&peer(s, &a), uid(r), &offer, v).unwrap();
             prop_assert!(got.room_key.same_as(&key));
             prop_assert_eq!((got.epoch, got.placement, got.version), (e, p, v));
         }
