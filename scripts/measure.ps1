@@ -1,0 +1,103 @@
+# B1, B1c, B2 and B7 (docs/spike-plan.md, docs/spike-results.md) from one run
+# of the `measure` example of owncord-app, on Windows.
+#
+#   pwsh scripts/measure.ps1 -Binary <measure.exe> -Out <dir> [-Secs 600]
+#
+# Starts the binary against its in-process fake server and reads, at 30 s and
+# at the end of the run, the private working set (what Task Manager shows as
+# Memory) and the working set, plus the peak working set and private bytes.
+# Writes result.json, summary.md and the binary's own output to -Out.
+# Windows trims the working set of an idle process, so B2 is the private
+# working set; the plain working set can fall far below it (G-322).
+param(
+  [Parameter(Mandatory)] [string] $Binary,
+  [Parameter(Mandatory)] [string] $Out,
+  [ValidateRange(60, 86400)] [int] $Secs = 600
+)
+$ErrorActionPreference = "Stop"
+Set-StrictMode -Version Latest
+
+New-Item -ItemType Directory -Force -Path $Out | Out-Null
+$log = Join-Path $Out "measure.log"
+$err = Join-Path $Out "measure.err.log"
+
+function Get-PrivateWorkingSet([int] $id) {
+  $row = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Filter "IDProcess = $id"
+  if ($null -eq $row) { return $null }
+  return [int64]$row.WorkingSetPrivate
+}
+
+function MB($bytes) {
+  if ($null -eq $bytes) { return $null }
+  return [math]::Round($bytes / 1MB)
+}
+
+$gpu = (Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name) -join ", "
+
+# The app quits by itself once the hold ends (MEASURE_HOLD_SECS counts from
+# READY, about 45 s after start), so it outlives the last sample.
+$env:MEASURE_HOLD_SECS = "$Secs"
+$proc = Start-Process -FilePath $Binary -PassThru -NoNewWindow `
+  -RedirectStandardOutput $log -RedirectStandardError $err
+$start = Get-Date
+
+function Wait-Until([int] $at) {
+  while (((Get-Date) - $start).TotalSeconds -lt $at) {
+    if ($proc.HasExited) {
+      Get-Content $log, $err -ErrorAction SilentlyContinue | Write-Host
+      throw "measure: the app exited before $at s (code $($proc.ExitCode))"
+    }
+    Start-Sleep -Seconds 1
+  }
+  $proc.Refresh()
+}
+
+Wait-Until 30
+$ws30 = $proc.WorkingSet64
+$pws30 = Get-PrivateWorkingSet $proc.Id
+Wait-Until $Secs
+$wsEnd = $proc.WorkingSet64
+$pwsEnd = Get-PrivateWorkingSet $proc.Id
+$peak = $proc.PeakWorkingSet64
+$private = $proc.PrivateMemorySize64
+if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+
+$text = Get-Content $log -Raw -ErrorAction SilentlyContinue
+if ($null -eq $text) { $text = "" }
+if ($text -match "(?m)^ERROR") {
+  Write-Host $text
+  throw "measure: the app reported an error"
+}
+function Field([string] $pattern) {
+  $m = [regex]::Match($text, $pattern)
+  if ($m.Success) { return [int]$m.Groups[1].Value }
+  return $null
+}
+$result = [ordered]@{
+  os               = "windows"
+  renderer         = $gpu
+  secs             = $Secs
+  b1_ms            = Field "(?m)^B1 ms=(\d+)"
+  b1c_ms           = Field "(?m)^B1c ms=(\d+)"
+  b7_frames        = Field "(?m)^B7 frames=(\d+)"
+  b2_rss_30s_mb    = MB $pws30
+  b2_rss_end_mb    = MB $pwsEnd
+  b2_peak_mb       = MB $peak
+  ws_30s_mb        = MB $ws30
+  ws_end_mb        = MB $wsEnd
+  private_bytes_mb = MB $private
+}
+$result | ConvertTo-Json | Set-Content -Path (Join-Path $Out "result.json") -Encoding utf8
+
+$summary = @"
+### Windows: $gpu
+
+| Budget | Target / fail | Result |
+| --- | --- | --- |
+| B1 | <= 500 ms / > 800 ms | $($result.b1_ms) ms |
+| B1c | <= 150 ms / > 300 ms | $($result.b1c_ms) ms |
+| B2 | <= 150 MB / > 220 MB | $(MB $pws30) MB private working set at 30 s, $(MB $pwsEnd) MB at $Secs s (working set $(MB $ws30) / $(MB $wsEnd) MB, peak $(MB $peak) MB, private bytes $(MB $private) MB) |
+| B7 | 0 frames | $($result.b7_frames) frames while idle |
+"@
+Set-Content -Path (Join-Path $Out "summary.md") -Value $summary -Encoding utf8
+Write-Host $summary

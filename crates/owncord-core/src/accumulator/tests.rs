@@ -883,9 +883,8 @@ impl Harness {
     }
 }
 
+// 256 cases by default; the nightly run raises it with PROPTEST_CASES.
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(256))]
-
     #[test]
     fn merged_and_unmerged_application_agree(events in proptest::collection::vec(ev(), 1..120), end in any::<bool>()) {
         let mut h = Harness::new();
