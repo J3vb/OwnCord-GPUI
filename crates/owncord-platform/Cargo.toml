@@ -11,7 +11,7 @@ owncord-proto.workspace = true
 keyring-core.workspace = true
 secrecy.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["rt", "sync", "time", "net", "io-util"] }
+tokio = { workspace = true, features = ["rt", "sync", "time", "net", "io-util", "macros"] }
 tracing.workspace = true
 
 # One real keychain backend per target (KEY-1, D-16); a target without one
@@ -20,6 +20,13 @@ tracing.workspace = true
 # Secret Service over pure-Rust D-Bus (no libdbus, no OpenSSL), its own
 # async-io executor so blocking-pool calls never need a tokio context.
 zbus-secret-service-keyring-store = { version = "=1.0.1", features = ["rt-async-io-crypto-rust"] }
+# Notices (notify/linux.rs) on the same zbus 5 and async-io executor as the
+# Secret Service store; GPUI's own notifications do not fit (D-40, G-262).
+zbus = { version = "=5.19.0", default-features = false, features = ["async-io"] }
+futures-util.workspace = true
+# The tray (tray/linux.rs): used directly, on async-io so zbus 5 keeps one
+# runtime backend (G-263).
+ksni = { version = "=0.3.9", default-features = false, features = ["async-io"] }
 
 # Open flags (O_NOFOLLOW, O_NONBLOCK) for owner-only permissions on Unix.
 [target.'cfg(unix)'.dependencies]
@@ -44,6 +51,10 @@ windows-sys = { version = "0.61.2", features = [
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "sync", "time", "macros", "net", "io-util"] }
 proptest.workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# A stub notification server on a private peer-to-peer connection.
+zbus = { version = "=5.19.0", default-features = false, features = ["async-io", "p2p"] }
 
 # owncord-platform is the one crate allowed `unsafe` (docs/architecture.md
 # section 2.4 item 3), so it cannot inherit `unsafe_code = "forbid"`. Every

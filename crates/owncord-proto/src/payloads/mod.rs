@@ -29,8 +29,9 @@ pub use rest::{
     LoginOutcome, LoginReply, LoginRequest, MessagePage, RestError, RestUser, VerifyTotpRequest,
 };
 pub use voice::{
-    VoiceDisconnected, VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceMoved, VoiceStateFrame,
-    VoiceTokenFrame,
+    VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn,
+    VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceMoved, VoiceRosterFrame,
+    VoiceSpeak, VoiceStateFrame, VoiceTokenFrame, VoiceWatch, VoiceWatching,
 };
 
 use crate::{ClientMsgType, ServerMsgType};

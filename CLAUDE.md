@@ -13,7 +13,8 @@ this repo never changes it.
 - Prefer a maintained library over hand-written code; record the reason in
   `docs/architecture.md` section 15 when we write our own.
 - Every visual or layout choice gets drawn mockup options and an owner pick
-  before it is built. The main window layout is option D (decision D-27).
+  before it is built. The main window layout is option D (decision D-27);
+  decided screens are in `docs/design.md` (UI-01 to UI-14).
 
 ## Public repo rules
 

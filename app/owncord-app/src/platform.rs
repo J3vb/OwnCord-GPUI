@@ -5,19 +5,113 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{AnyWindowHandle, App, Entity, Subscription, Task};
+use std::rc::Rc;
+
+use gpui::{AnyWindowHandle, App, Entity, Subscription, Task, WindowId};
 use owncord_bridge::{Quit, QuitPhase};
 use owncord_client::platform::{
-    DeepLink, InstanceServer, PlatformEvent, PlatformEvents, TrayCommand, server_key_for,
+    DeepLink, InstanceServer, PlatformEvent, PlatformEvents, SystemTray, TrayCommand,
+    server_key_for,
 };
 use owncord_client::types::{ChannelId, SessionId};
 use owncord_viewmodel::ViewModels;
 
-/// The main window, once open.
+/// The main window, once open, and whether one is being opened (so a
+/// launch or click meanwhile does not open a second).
 #[derive(Default)]
-pub struct MainWindow(pub Option<AnyWindowHandle>);
+pub struct MainWindow {
+    handle: Option<AnyWindowHandle>,
+    opening: bool,
+}
+
+impl MainWindow {
+    /// A main window is being opened.
+    pub fn opening(cx: &mut App) {
+        cx.global_mut::<Self>().opening = true;
+    }
+
+    /// The main window opened as `handle`, or failed to (`None`). A
+    /// window closed before this runs counts as not open. With no window
+    /// and no live tray left, the app quits.
+    pub fn opened(handle: Option<AnyWindowHandle>, cx: &mut App) {
+        let handle = handle.filter(|h| cx.windows().iter().any(|w| w.window_id() == h.window_id()));
+        cx.set_global(Self {
+            handle,
+            opening: false,
+        });
+        if handle.is_none() && cx.windows().is_empty() && !(running(cx) && tray_live(cx)) {
+            quit(cx);
+        }
+    }
+}
 
 impl gpui::Global for MainWindow {}
+
+/// Opens the main window again (after close-to-tray, D-42).
+pub struct ReopenMain(pub Rc<dyn Fn(&mut App)>);
+
+impl gpui::Global for ReopenMain {}
+
+/// The tray icon, once a tray host shows it, and whether the host is still
+/// there. Only a live tray keeps the app running without a window.
+#[derive(Default)]
+pub struct Tray {
+    _icon: Option<SystemTray>,
+    present: bool,
+    /// The newest tray-host report, which may come before the icon is kept.
+    shown: Option<bool>,
+}
+
+impl gpui::Global for Tray {}
+
+/// Keeps `tray` for the app's lifetime.
+pub fn set_tray(tray: SystemTray, cx: &mut App) {
+    if running(cx) {
+        let shown = cx.try_global::<Tray>().and_then(|t| t.shown);
+        cx.set_global(Tray {
+            _icon: Some(tray),
+            present: true,
+            shown: Some(shown.unwrap_or(true)),
+        });
+    }
+}
+
+/// Acts as if a tray icon were shown, without one (tests of the window
+/// rules, D-42).
+#[doc(hidden)]
+pub fn set_tray_present(cx: &mut App) {
+    cx.set_global(Tray {
+        _icon: None,
+        present: true,
+        shown: Some(true),
+    });
+}
+
+/// Whether a tray icon is shown now (D-42).
+pub fn tray_live(cx: &App) -> bool {
+    cx.try_global::<Tray>()
+        .is_some_and(|t| t.present && t.shown == Some(true))
+}
+
+/// Whether no quit has started.
+pub fn running(cx: &App) -> bool {
+    Quit::phase(cx).is_none_or(|p| p == QuitPhase::Running)
+}
+
+/// A window closed: forget it if it was the main window; with none left,
+/// quit unless a live tray keeps the app (D-42).
+pub fn window_closed(cx: &mut App, id: WindowId) {
+    if main_window(cx).is_some_and(|w| w.window_id() == id) {
+        MainWindow::opened(None, cx);
+    }
+    if cx.windows().is_empty() && !(running(cx) && tray_live(cx)) {
+        quit(cx);
+    }
+}
+
+fn main_window(cx: &App) -> Option<AnyWindowHandle> {
+    cx.try_global::<MainWindow>().and_then(|w| w.handle)
+}
 
 /// How long a link that arrived before its server's channels loaded (a
 /// link that started the app) waits for them.
@@ -39,6 +133,8 @@ impl gpui::Global for InstanceListener {}
 /// `app.rs`), so a launch that arrives now waits for this process to end
 /// and then starts.
 pub fn quit(cx: &mut App) {
+    // The tray goes first: nothing may reopen a window now.
+    cx.set_global(Tray::default());
     Quit::request(cx);
 }
 
@@ -76,11 +172,37 @@ pub fn watch_pending_links(models: &Entity<ViewModels>, cx: &mut App) -> Subscri
 
 /// Applies one event. Ignored once a quit has started.
 pub fn apply(event: PlatformEvent, models: &Entity<ViewModels>, cx: &mut App) {
-    if Quit::phase(cx).is_some_and(|p| p != QuitPhase::Running) {
+    if !running(cx) {
         return;
     }
     match event {
-        PlatformEvent::Activate | PlatformEvent::Tray(TrayCommand::Open) => {}
+        PlatformEvent::Activate => {}
+        PlatformEvent::Tray(TrayCommand::Open) => {
+            // Show/Hide: a window the user is looking at goes to the tray.
+            if let Some(window) = main_window(cx)
+                && tray_live(cx)
+                && window
+                    .update(cx, |_, window, _| window.is_window_active())
+                    .unwrap_or(false)
+            {
+                let _ = window.update(cx, |_, window, _| window.remove_window());
+                return;
+            }
+        }
+        PlatformEvent::TrayShown(shown) => {
+            if cx.has_global::<Tray>() {
+                cx.global_mut::<Tray>().shown = Some(shown);
+            } else {
+                cx.set_global(Tray {
+                    shown: Some(shown),
+                    ..Tray::default()
+                });
+            }
+            // Without a tray a closed window could never come back.
+            if shown || main_window(cx).is_some() {
+                return;
+            }
+        }
         PlatformEvent::OpenLink(link) => {
             // The newest link wins over one still waiting.
             cx.set_global(PendingLink(None));
@@ -188,10 +310,20 @@ fn open_channel(
     Attempt::Done
 }
 
-/// Brings the main window forward (G-261: the OS may only flash it).
+/// Brings the main window forward, or opens it again when it was closed
+/// to the tray (G-261: the OS may only flash it).
 fn bring_forward(cx: &mut App) {
-    let Some(handle) = cx.try_global::<MainWindow>().and_then(|w| w.0) else {
-        return;
-    };
-    let _ = handle.update(cx, |_, window, _| window.activate_window());
+    match main_window(cx) {
+        Some(handle) => {
+            let _ = handle.update(cx, |_, window, _| window.activate_window());
+        }
+        None => {
+            let opening = cx.try_global::<MainWindow>().is_some_and(|w| w.opening);
+            if let Some(reopen) = cx.try_global::<ReopenMain>().map(|r| Rc::clone(&r.0))
+                && !opening
+            {
+                reopen(cx);
+            }
+        }
+    }
 }

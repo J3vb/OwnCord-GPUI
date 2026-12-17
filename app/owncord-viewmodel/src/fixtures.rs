@@ -98,6 +98,7 @@ pub fn messages(channel: i64, count: usize) -> Arc<[Arc<MessageRow>]> {
                 author: user(author),
                 author_name: Arc::from(PEOPLE[usize::try_from(author - 1).unwrap_or(0)]),
                 content: Arc::from(lines[i % lines.len()]),
+                rich: owncord_client::types::rich_of(lines[i % lines.len()]),
                 timestamp: Arc::from(ts.to_string()),
                 edited_at: None,
                 attachments: 0,

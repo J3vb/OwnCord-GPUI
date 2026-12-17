@@ -59,7 +59,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
-            libvulkan-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev
+            libvulkan-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev \
+            dbus-daemon
       - name: Install the pinned toolchain
         shell: bash
         run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy
@@ -148,8 +149,11 @@ jobs:
           cache: false
       - name: Install gitleaks
         run: go install github.com/zricethezav/gitleaks/v8@v8.30.1
-      - name: Scan the full history
-        run: '"$(go env GOPATH)/bin/gitleaks" git --no-banner --redact --verbose .'
+      # Only the history of the commit under test: without --log-opts
+      # gitleaks runs `git log --all`, which also scans every other fetched
+      # branch, whose allowlist entries are not on this one (G-321).
+      - name: Scan the history of this commit
+        run: '"$(go env GOPATH)/bin/gitleaks" git --no-banner --redact --verbose --log-opts="--full-history HEAD" .'
 
   realserver:
     name: Real-server scenarios (Linux)

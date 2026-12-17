@@ -21,8 +21,10 @@
 
 pub mod instance;
 pub mod keychain;
+pub mod notify;
 pub mod perms;
 pub mod scheme;
+pub mod tray;
 
 pub use keychain::{
     AccountKind, KEYCHAIN_TIMEOUT, Keychain, KeychainAccount, KeyringBackend, MAX_CONCURRENT_CALLS,

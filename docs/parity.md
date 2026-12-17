@@ -45,7 +45,7 @@ Settings rows are the settings tabs of the current client.
 | Reactions | not started |
 | Replies, forward, pin | not started |
 | Polls | not started |
-| Mentions | not started |
+| Mentions | partial: parsed (`<@id>`, `<@&id>`, `@name`, `@everyone`, `@here`, `#channel`); resolution and chips not started |
 | Slash commands (plugins) | not started |
 | Typing indicator | not started |
 | Read state and unread | not started |
@@ -58,7 +58,7 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| Markdown parse + render | not started |
+| Markdown parse + render | partial: parser at parity with the current client on the shared corpus (`owncord-text`, lane E); rendering in lane B. Differences by design: a `:shortcode:` running into a pasted `owncord://` link gives way to the link (the client keeps the emoji when the server has one by that name); unicode emoji are left to the font (O-09), no jumbo emoji-only size yet |
 | Custom emoji and stickers | not started |
 | Image attachments, lightbox | not started |
 | Video / audio attachments | not started; video as poster plus open externally until phase 4 (O-05) |
@@ -122,7 +122,7 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| Desktop notifications | not started |
+| Desktop notifications | partial: Linux adapter (replace per channel, click opens the channel) built and tested; Windows toasts and the when-to-notify rules not started |
 | Unread badge | not started |
 | Taskbar flash / attention | not started |
 | Per-channel notification settings | not started |
@@ -238,7 +238,7 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| System tray | not started |
+| System tray | partial: Linux (StatusNotifierItem): Show/Hide and Quit, close-to-tray with the window reopened on Show, a launch, a link or the tray host going away; Windows tray, unread tooltip, status and voice items not started |
 | Autostart | not started |
 | Global shortcuts | not started |
 | Deep links | partial: `owncord-next://` message and channel links open the channel (signed-in server, channel in the tree) and bring the window forward, also when the link started the app; jump to the message waits for the message list; invite links only bring the window forward until the registration screen exists; handler registered per user in release builds |

@@ -412,6 +412,13 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-16; Status: resolved (2026-12-16).
 - Refs: clippy.toml, app/clippy.toml, clippy 1.100.1.
 
+### G-321 The secret scan reads every fetched branch, not only the PR
+- Symptom: "Secret scan (gitleaks)" fails on a PR for a file that only another open PR's branch adds; that branch carries its own allowlist entry for it.
+- Cause: the job checks out with `fetch-depth: 0`, which fetches all branches, and `gitleaks git` without `--log-opts` runs `git log --all`. Allowlists in `.gitleaks.toml` are read from the checked-out commit, so another branch's findings are judged by this branch's config.
+- Fix: `--log-opts="--full-history HEAD"`, so the scan covers the history of the commit under test (on a PR, the merge commit: main plus the PR). A finding on another branch fails that branch's own PR.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: gitleaks 8.30.1 `sources/git.go`, `.github/workflows/ci.yml` (`secret-scan`).
+
 ## Week-1 voice interop probe
 
 ### G-057 livekit 0.13 has no sender key-index setter
@@ -744,6 +751,29 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-17; Status: resolved (2026-12-17).
 - Refs: `crates/owncord-crypto/testdata/gen-vectors.mjs`.
 
+## Message list
+
+### G-220 A one-row splice over the scroll anchor moves the reader
+- Symptom: editing the message at the top of the viewport, or a regroup of that row after a prepend, snaps the list so the row's top edge sits at the viewport top: the reader jumps by however far into the row they had scrolled.
+- Cause: gpui 0.3.0 `ListState::splice` treats the spliced range as new items; when the range holds the scroll anchor's item it resets the anchor to the range start with `offset_in_item` 0. `remeasure_items(range)` keeps the item and its in-row offset and only marks it for measuring again.
+- Fix: `MessageWindow` records an in-place row change as `ListChange::Changed { range }`, which the list maps to `remeasure_items`; `Splice` is used only when rows come or go. Prepends (`Splice { range: 0..0 }`) above the anchor shift its index and keep the offset.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: gpui 0.3.0 `src/elements/list.rs` (`splice_focusable`, `remeasure_items_with_scroll_anchor`).
+
+### G-221 The merged/unmerged accumulator property test failed now and then on an empty window
+- Symptom: `merged_and_unmerged_application_agree` failed in a small share of runs: one view held `{window: []}`, the other no entry for the window.
+- Cause: `DeltaView` creates a window's entry on the first append. When an append and its remove merge away in the accumulator, the merged view never sees the append, so it never creates the entry; the unmerged view keeps an empty list. Both show nothing.
+- Fix: the harness drops empty window lists from both views before comparing.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `crates/owncord-core/src/accumulator/tests.rs`.
+
+### G-222 A revalidation landing after a sent message cleared its `client_message_id`
+- Symptom: the real-server `fan_out_between_two_clients` scenario failed now and then: the sender's row had no `client_message_id` although its echo had been reconciled.
+- Cause: the connect-time revalidation read the newest page before the send and applied it after the `chat_message`. REST rows carry no `client_message_id`, so the fetched row differed from the live one and replaced it.
+- Fix: `finish_fetch` keeps the resident row's `client_message_id` when the fetched row has none; unit test `a_fetch_after_the_live_row_keeps_its_client_message_id`.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `crates/owncord-core/src/state.rs` (`finish_fetch`), `crates/owncord-realserver-tests/tests/realserver.rs`.
+
 ## Platform integration (lane D)
 
 ### G-260 GPUI 0.3 cannot hide a window on Linux or Windows
@@ -780,10 +810,46 @@ Neutral, factual wording only: this repository is public.
 - Fix: file-path names only (`GenericFilePath`), in a 0700 directory owned by the user, `mode(0o600)`, and both sides compare `SO_PEERCRED` uids.
 - Date: 2026-12-17; Status: resolved (2026-12-17, by design).
 - Refs: interprocess 2.4.11 `src/os/unix/local_socket.rs`.
-
 ### G-265 A Windows pipe listener that counts only its busy handlers stops for good
 - Symptom: with every handler slot busy, one more client connects to the waiting pipe instance; creating the next instance then fails with "all pipe instances are busy", and a listener that treats that as fatal never accepts again while the app keeps the instance lock.
 - Cause: `max_instances` counts every open instance, including the connection that is accepted only to be dropped for lack of a slot, so `slots + 1` is one short; on Unix one `EMFILE` from `accept` ends such a loop the same way.
 - Fix: `max_instances(MAX_CONNECTIONS + 2)`, and the accept loop backs off (100 ms, doubling to 1 s) and retries on any accept or create error instead of returning; test `idle_connections_past_every_slot_do_not_stop_the_listener` on both OS.
 - Date: 2026-12-17; Status: resolved (2026-12-17).
 - Refs: `crates/owncord-platform/src/instance/windows.rs` (`create`), `crates/owncord-platform/src/instance/mod.rs` (`accept_loop`), Win32 `CreateNamedPipeW` (`nMaxInstances`).
+
+## Markup and content
+
+### G-280 A JavaScript `.` stops at `\r`, so a line ending in CR is not a block marker
+- Symptom: a parser port that treats `# title\r` as a heading or `> a\r` as a quote disagrees with the current client on text pasted with Windows line ends.
+- Cause: the client splits lines on `\n` only and matches block markers with `^...(.*)$` without the `s` flag; `.` matches no line terminator (`\r`, U+2028, U+2029), so the whole pattern fails and the line stays paragraph text.
+- Fix: `markup::js::dot_matches_all` guards every block marker; corpus cases cover `\r` and U+2028.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: OwnCord `Client/src/lib/text/markdown.ts` (`HEADING_RE`, `QUOTE_RE`), `crates/owncord-text/src/markup/blocks.rs`.
+
+### G-281 `regex` and JavaScript disagree on `\d`, `\w`, `\s` and case-insensitive matching
+- Symptom: token patterns copied verbatim from the client match more in Rust: Arabic-Indic digits in `<@id>`, Unicode letters in `:shortcode:`, `U+0085` as space, `ſ` for `s` in `https`.
+- Cause: in `regex`, `\d`, `\w`, `\s` and `(?i)` are Unicode-aware; in the client's patterns (`u` flag or not) `\d` and `\w` are ASCII, `\s` is ECMAScript's own set and `i` without `u` folds ASCII only.
+- Fix: the ported patterns spell `[0-9]`, `[A-Za-z0-9_]` and `markup::js::SPACE_CLASS` out, and the URL scheme check compares ASCII case-insensitively in code.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `crates/owncord-text/src/markup/js.rs`, `crates/owncord-text/src/markup/tokens.rs`.
+
+### G-282 The first markup parse takes about 40 ms
+- Symptom: the first `owncord_text::parse` call in a process is far slower than later ones (about 40 ms in a release build, then microseconds).
+- Cause: the token patterns are compiled on first use, and the `\p{L}` and `\p{N}` classes of the mention patterns are large.
+- Fix: parse off the UI thread as section 8 requires (rows are parsed on the runtime side); a warm-up parse at start-up phase 4 hides it entirely.
+- Date: 2026-12-17; Status: workaround.
+- Refs: `crates/owncord-text/src/markup/tokens.rs`.
+
+### G-283 libFuzzer dictionaries take `\xNN`, not `\n`
+- Symptom: `cargo fuzz run markup -- -dict=markup.dict` stops with `ParseDictionaryFile: error in line 30`.
+- Cause: dictionary entries accept only `\\`, `\"` and `\xNN` escapes.
+- Fix: the newline entry is `"\x0A"`.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `crates/owncord-text/fuzz/markup.dict`, LLVM libFuzzer documentation (dictionaries).
+
+### G-284 Node loads the client's TypeScript only with resolve hooks
+- Symptom: running the client's parser in Node (type stripping, Node 23.6 or later) fails with `ERR_MODULE_NOT_FOUND` for `@lib/...` and extensionless relative imports.
+- Cause: the client relies on Vite for its path aliases and extensionless imports; Node resolves neither.
+- Fix: `scripts/markup-corpus/hooks.mjs` registers a synchronous resolve hook that maps the aliases and adds `.ts`, and stubs `localStorage` for the preference helpers; modules that import the stores are not loaded (their patterns are read from the source text).
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `scripts/markup-corpus/hooks.mjs`, Node `module.registerHooks`.

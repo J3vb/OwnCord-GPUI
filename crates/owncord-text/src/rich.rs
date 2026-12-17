@@ -155,9 +155,11 @@ pub enum RunKind {
     /// `@name`: the typed name without the `@`, which may end in `.` or `-`
     /// the name does not have.
     NameMention(Arc<str>),
-    /// `@everyone` (any letter case).
+    /// `@everyone` (any letter case). Drawn as a mention only when the
+    /// server marked the message as mentioning everyone (its sender had the
+    /// permission); otherwise it is the run text.
     Everyone,
-    /// `@here` (any letter case).
+    /// `@here` (any letter case), gated like [`RunKind::Everyone`].
     Here,
     /// `#name`: a channel by name, without the `#`.
     ChannelName(Arc<str>),

@@ -207,6 +207,7 @@ impl ServerShell {
                 match change {
                     ListChange::Splice { range, count } => this.list.splice(range, count),
                     ListChange::Reset { count } => this.list.reset(count),
+                    ListChange::Changed { range } => this.list.remeasure_items(range),
                 }
             }
             cx.notify();

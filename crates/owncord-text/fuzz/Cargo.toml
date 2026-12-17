@@ -1,0 +1,27 @@
+# Fuzz targets for owncord-text (cargo-fuzz, nightly toolchain):
+#   cargo +nightly fuzz run markup -- -dict=markup.dict
+# Seeds: tests/corpus/cases.json, unpacked by seed.sh.
+[package]
+name = "owncord-text-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+license = "AGPL-3.0-only"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "=0.4.13"
+owncord-text = { path = ".." }
+
+[[bin]]
+name = "markup"
+path = "fuzz_targets/markup.rs"
+test = false
+doc = false
+bench = false
+
+# Not a member of the app workspace: built only with cargo-fuzz.
+[workspace]
+members = ["."]

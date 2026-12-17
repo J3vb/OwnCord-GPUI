@@ -8,9 +8,9 @@ use std::sync::Arc;
 
 pub use owncord_desktop::{
     MAX_BODY_CHARS, MAX_COUNTED_UNREAD, MAX_TITLE_CHARS, MessageNotice, NoNotifier, Notice,
-    NoticeTag, NoticeTarget, Notifier, PLATFORM_EVENT_QUEUE, Place, PlatformEvent,
-    PlatformEventSender, PlatformEvents, TrayCommand, TrayItem, TrayMenu, TrayModel, TrayText,
-    platform_events,
+    NoticeTag, NoticeTarget, Notifier, NotifyOptions, PLATFORM_EVENT_QUEUE, Place, PlatformEvent,
+    PlatformEventSender, PlatformEvents, SystemNotifier, SystemTray, TrayCommand, TrayIcon,
+    TrayItem, TrayMenu, TrayModel, TrayText, platform_events,
 };
 pub use owncord_platform::instance::{
     self, InstanceError, InstanceLock, InstanceOptions, InstanceRequest, InstanceServer, Launch,
