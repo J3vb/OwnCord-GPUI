@@ -156,8 +156,12 @@ struct State {
     /// Call signals of the held call the engine refused.
     resync: Option<OwedResync>,
     /// Directives other than call signals that the engine refused, in
-    /// order; nothing is handed to the engine before them.
+    /// order; nothing is handed to the engine before them. At most the
+    /// `Disconnect` of a call the engine joined, then the `Connect` and one
+    /// `Resumed` of the current call.
     pending: VecDeque<VoiceDirective>,
+    /// The engine is being closed: nothing more is handed to it.
+    closed: bool,
     /// Ownership changed since the last publish.
     changed: bool,
     /// Bumped per publish, under the lock.
@@ -300,6 +304,7 @@ impl VoiceOrchestrator {
                 attempt: JoinAttempt(0),
                 resync: None,
                 pending: VecDeque::new(),
+                closed: false,
                 changed: false,
                 generation: 0,
             }),
@@ -373,6 +378,9 @@ impl VoiceOrchestrator {
     /// (`pending`); a `Disconnect` replaces a kept `Connect` or `Resumed`
     /// of the same call.
     fn submit(&self, st: &mut State, d: VoiceDirective) {
+        if st.closed {
+            return;
+        }
         let signal = match &d {
             VoiceDirective::Signal { owner, event } => Some((
                 *owner,
@@ -411,6 +419,9 @@ impl VoiceOrchestrator {
     /// Hands the kept directives to the engine in order. Returns whether
     /// none is left.
     fn flush_pending(&self, st: &mut State) -> bool {
+        if st.closed {
+            return true;
+        }
         while let Some(d) = st.pending.pop_front() {
             if self.engine.submit(d.clone()).is_err() {
                 st.pending.push_front(d);
@@ -421,14 +432,31 @@ impl VoiceOrchestrator {
     }
 
     /// Keeps a directive the engine could not take, to hand over before
-    /// anything else.
+    /// anything else. A `Resumed` replaces a kept one of the same call. A
+    /// `Disconnect` drops the kept `Resumed` of its call, and with a kept
+    /// `Connect` of its call it is dropped too: the engine never joined
+    /// that call.
     fn keep(&self, st: &mut State, d: VoiceDirective) {
-        if let VoiceDirective::Disconnect { owner, .. } = &d {
-            let owner = *owner;
-            st.pending.retain(|p| {
-                !matches!(p, VoiceDirective::Connect { owner: o, .. }
-                    | VoiceDirective::Resumed { owner: o } if *o == owner)
-            });
+        match &d {
+            VoiceDirective::Disconnect { owner, .. } => {
+                let owner = *owner;
+                let before = st.pending.len();
+                st.pending.retain(
+                    |p| !matches!(p, VoiceDirective::Connect { owner: o, .. } if *o == owner),
+                );
+                let never_joined = st.pending.len() != before;
+                st.pending
+                    .retain(|p| !matches!(p, VoiceDirective::Resumed { owner: o } if *o == owner));
+                if never_joined {
+                    return;
+                }
+            }
+            VoiceDirective::Resumed { owner } => {
+                let owner = *owner;
+                st.pending
+                    .retain(|p| !matches!(p, VoiceDirective::Resumed { owner: o } if *o == owner));
+            }
+            _ => {}
         }
         st.pending.push_back(d);
         self.retry.notify_one();
@@ -489,6 +517,15 @@ impl VoiceOrchestrator {
         }
     }
 
+    /// Before the engine is closed: drops what is kept for it, and nothing
+    /// more is handed to it.
+    pub fn close_engine(&self) {
+        let mut st = self.lock();
+        st.closed = true;
+        st.pending.clear();
+        st.resync = None;
+    }
+
     /// Waits until something the engine refused is owed.
     pub async fn retry_wanted(&self) {
         self.retry.notified().await;
@@ -500,6 +537,9 @@ impl VoiceOrchestrator {
     /// a resync the engine keeps refusing is asked for at a falling rate).
     pub fn retry_owed(&self) -> bool {
         let mut st = self.lock();
+        if st.closed {
+            return false;
+        }
         let flushed = self.flush_pending(&mut st);
         if flushed {
             self.ask_resync(&mut st);

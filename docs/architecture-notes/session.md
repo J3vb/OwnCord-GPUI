@@ -130,7 +130,8 @@ lock.
   `Resync` for the call settles it. A refused resync never asks again by
   itself (G-205); the engine retry task asks at a falling rate (G-207).
   Other directives the engine refuses are kept in `pending`, in order, and
-  handed over first.
+  handed over first; `close_engine` sets `closed` under the lock before
+  the engine's `close`, after which nothing is submitted.
 - **Teardown.** Step 1 sets the profile's barrier and counts the teardown
   in `Inner::teardowns` as the session leaves the registry (one critical
   section, so shutdown always sees the session or its teardown), then

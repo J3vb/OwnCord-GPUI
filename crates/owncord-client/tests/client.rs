@@ -15,8 +15,10 @@
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]
 
+use std::future::Future;
 use std::io::Write;
-use std::sync::atomic::Ordering;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -31,9 +33,10 @@ use owncord_proto::{ChannelId, SessionId, UserId};
 use owncord_testserver::{FakeServer, MOVED, ManualClock, MemConnector};
 use owncord_transport::TransportError;
 use owncord_voice_api::{
-    CallOwnership, CallSecurity, DisconnectReason, FakeVoiceEngine, IdentitySecret, JoinAttempt,
-    MemoryPinBook, OutboundSignal, TEST_IDENTITY_PUBLIC, VoiceDirective, VoiceInboundEvent,
-    VoiceOutput, VoiceOutputKind, VoiceOwner, output_channel, test_security,
+    CallOwnership, CallSecurity, DeviceInfo, DisconnectReason, EngineBusy, FakeVoiceEngine,
+    IdentitySecret, JoinAttempt, MemoryPinBook, OutboundSignal, TEST_IDENTITY_PUBLIC,
+    VoiceDirective, VoiceEngine, VoiceInboundEvent, VoiceOutput, VoiceOutputKind, VoiceOwner,
+    output_channel, test_security,
 };
 use secrecy::{ExposeSecret, SecretSlice, SecretString};
 use serde_json::json;
@@ -1686,6 +1689,188 @@ async fn a_refused_disconnect_reaches_the_engine_later() {
         "the kept directive goes first"
     );
     h.shutdown().await;
+}
+
+fn position(engine: &FakeVoiceEngine, f: impl Fn(&VoiceDirective) -> bool) -> Option<usize> {
+    engine.directives().iter().position(f)
+}
+
+/// The engine is full across a leave, a join and its token, with signals
+/// for the new call: once it has room it gets the old call's
+/// `Disconnect`, the new call's `Connect`, then a resync of the new call,
+/// in that order.
+#[tokio::test(start_paused = true)]
+async fn kept_directives_reach_the_engine_in_order_before_the_resync() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = held(&server, &h).await;
+    let CallOwnership::HeldHere(o1) = h.ownership(sid) else {
+        panic!("held")
+    };
+    let _ = engine.take_directives();
+    engine.set_busy(true);
+    h.join_voice(sid, ch(11)).unwrap();
+    until(
+        "held in 11",
+        || matches!(h.ownership(sid), CallOwnership::HeldHere(o) if o.channel == ch(11)),
+    )
+    .await;
+    let CallOwnership::HeldHere(o2) = h.ownership(sid) else {
+        panic!("held")
+    };
+    let mut state = peer_state(2);
+    state = state.replace("\"channel_id\":10", "\"channel_id\":11");
+    server.inject_to(A, &state);
+    server.inject_to(
+        A,
+        &json!({"type": "voice_e2ee_announce", "payload": {
+            "user_id": 2, "public_key": "a2V5", "signature": "c2ln",
+        }})
+        .to_string(),
+    );
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(
+        engine.directives().is_empty(),
+        "the busy engine took nothing"
+    );
+    engine.set_busy(false);
+    until("a resync of the new call", || {
+        position(&engine, |d| {
+            matches!(d, VoiceDirective::Signal { owner, event: VoiceInboundEvent::Resync { .. } }
+                if *owner == o2)
+        })
+        .is_some()
+    })
+    .await;
+    let disconnect = position(
+        &engine,
+        |d| matches!(d, VoiceDirective::Disconnect { owner, .. } if *owner == o1),
+    );
+    let connect = position(
+        &engine,
+        |d| matches!(d, VoiceDirective::Connect { owner, .. } if *owner == o2),
+    );
+    let resync = position(&engine, |d| {
+        matches!(d, VoiceDirective::Signal { owner, event: VoiceInboundEvent::Resync { .. } }
+            if *owner == o2)
+    });
+    assert_eq!(disconnect, Some(0), "{:?}", engine.directives());
+    assert_eq!(connect, Some(1), "{:?}", engine.directives());
+    assert!(resync > connect);
+    h.shutdown().await;
+}
+
+/// Kept directives stay bounded: a second `Resumed` of the call replaces
+/// the kept one, and a `Disconnect` of a call whose `Connect` is still
+/// kept drops both.
+#[tokio::test(start_paused = true)]
+async fn kept_directives_collapse_per_call() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = held(&server, &h).await;
+    let voice = h.voice();
+    let _ = engine.take_directives();
+    engine.set_busy(true);
+    for _ in 0..3 {
+        voice.on_signal(
+            sid,
+            VoiceSignal::Resumed {
+                me: uid(7),
+                after_restart: false,
+            },
+        );
+    }
+    engine.set_busy(false);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let resumed = engine
+        .take_directives()
+        .iter()
+        .filter(|d| matches!(d, VoiceDirective::Resumed { .. }))
+        .count();
+    assert_eq!(resumed, 1);
+
+    server.script(|s| s.hold_voice_tokens = true);
+    h.join_voice(sid, ch(11)).unwrap();
+    until("joined on the server", || {
+        server.call_of_token(A) == Some(11)
+    })
+    .await;
+    let _ = engine.take_directives();
+    engine.set_busy(true);
+    server.release_voice_tokens();
+    until(
+        "held in 11",
+        || matches!(h.ownership(sid), CallOwnership::HeldHere(o) if o.channel == ch(11)),
+    )
+    .await;
+    h.leave_voice(sid);
+    engine.set_busy(false);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let d = engine.directives();
+    assert!(
+        !d.iter().any(|d| matches!(
+            d,
+            VoiceDirective::Connect { .. } | VoiceDirective::Disconnect { .. }
+        )),
+        "{d:?}"
+    );
+    h.shutdown().await;
+}
+
+/// An engine whose close takes a while and that has room again once it
+/// began: it counts directives handed to it after that.
+struct SlowClose {
+    fake: Arc<FakeVoiceEngine>,
+    closing: AtomicBool,
+    late: AtomicUsize,
+}
+
+impl VoiceEngine for SlowClose {
+    fn submit(&self, d: VoiceDirective) -> Result<(), EngineBusy> {
+        if self.closing.load(Ordering::SeqCst) {
+            self.late.fetch_add(1, Ordering::SeqCst);
+        }
+        self.fake.submit(d)
+    }
+
+    fn devices(&self) -> Vec<DeviceInfo> {
+        self.fake.devices()
+    }
+
+    fn close(&self) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
+        self.closing.store(true, Ordering::SeqCst);
+        self.fake.set_busy(false);
+        Box::pin(tokio::time::sleep(Duration::from_millis(900)))
+    }
+}
+
+/// Shutdown while the engine is full and a directive is kept for it:
+/// nothing is handed to the engine once its close has begun.
+#[tokio::test(start_paused = true)]
+async fn nothing_reaches_the_engine_after_its_close_began() {
+    let server = server();
+    let (tx, rx) = output_channel();
+    let fake = Arc::new(FakeVoiceEngine::new(tx));
+    let engine = Arc::new(SlowClose {
+        fake: Arc::clone(&fake),
+        closing: AtomicBool::new(false),
+        late: AtomicUsize::new(0),
+    });
+    let client = Client::start(engine.clone(), rx, ClientTimings::default(), || {}).unwrap();
+    let h = client.handle();
+    let sid = held(&server, &h).await;
+    fake.set_busy(true);
+    // The old call's Disconnect and the new call's Connect are kept.
+    h.join_voice(sid, ch(11)).unwrap();
+    until(
+        "held in 11",
+        || matches!(h.ownership(sid), CallOwnership::HeldHere(o) if o.channel == ch(11)),
+    )
+    .await;
+    let _ = h.shutdown().await;
+    assert_eq!(engine.late.load(Ordering::SeqCst), 0);
 }
 
 /// The call is made while the session's command queue is full: the frames

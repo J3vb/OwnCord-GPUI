@@ -372,6 +372,7 @@ async fn retry_engine(voice: Arc<VoiceOrchestrator>, stop: CancellationToken) {
     loop {
         // Cancel safety: `cancelled` and `Notify::notified` lose nothing.
         tokio::select! {
+            biased;
             () = stop.cancelled() => return,
             () = voice.retry_wanted() => {}
         }
@@ -379,6 +380,7 @@ async fn retry_engine(voice: Arc<VoiceOrchestrator>, stop: CancellationToken) {
         loop {
             // Cancel safety: `cancelled` and `sleep` lose nothing.
             tokio::select! {
+                biased;
                 () = stop.cancelled() => return,
                 () = tokio::time::sleep(wait) => {}
             }
@@ -834,6 +836,8 @@ impl ClientHandle {
         {
             report.aborted = true;
         }
+        // Nothing is handed to the engine once its close has begun.
+        inner.voice.close_engine();
         if tokio::time::timeout_at(deadline.max(Instant::now()), inner.engine.close())
             .await
             .is_err()

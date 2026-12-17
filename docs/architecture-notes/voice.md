@@ -106,8 +106,14 @@ the engine's, as it needs state.
 - Any other directive the engine refuses (`Connect`, `Disconnect`,
   `Resumed`) is kept in order and handed over before anything else, on the
   next directive, core signal or retry; while one is kept, call signals are
-  owed to the resync instead. A `Disconnect` replaces a kept `Connect` or
-  `Resumed` of the same call.
+  owed to the resync instead. Kept directives stay bounded: a `Resumed`
+  replaces a kept one of the same call, and a `Disconnect` drops the kept
+  `Resumed` of its call and, with a kept `Connect` of its call, is dropped
+  with it (the engine never joined). A kept `Connect` holds its token until
+  it is handed over (`EngineBusy` does not hand the directive back, so each
+  directive other than a call signal is cloned before `submit`). Shutdown
+  calls `VoiceOrchestrator::close_engine` before the engine's `close`: kept
+  directives are dropped and nothing more is handed over.
 - Outbound: an engine `Frame` is sent only when its owner holds the call
   now (else counted as stale), checked against the server's limits, and
   queued as `SessionCommand::VoiceFrame` under the orchestrator's lock, so
