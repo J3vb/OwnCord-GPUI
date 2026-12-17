@@ -19,13 +19,39 @@ use owncord_viewmodel::{Date, TimeZone, ViewModels, today, until_tomorrow};
 use super::messages::{Names, Revealed};
 use super::rich::NameIndex;
 use crate::ChatActions;
-use crate::actions::{NextChannel, PreviousChannel, SHELL_CONTEXT, ToggleMembers};
+use crate::actions::{FocusSearch, NextChannel, PreviousChannel, SHELL_CONTEXT, ToggleMembers};
 
 /// The open conversation of the main pane.
 pub(crate) struct OpenWindow {
     pub(crate) channel: ChannelId,
     pub(crate) list: Entity<MessageList>,
     _events: Subscription,
+}
+
+/// How much of the layout a window width keeps (`docs/design.md` UI-10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fold {
+    /// 1280 px and wider: every panel in the layout.
+    Wide,
+    /// Below 1280 px: the member list opens as an overlay.
+    Medium,
+    /// Below 900 px: the sidebar too, behind a menu button; search is an
+    /// icon until it has the focus.
+    Narrow,
+}
+
+impl Fold {
+    /// The fold for a window `width` px wide.
+    #[must_use]
+    pub fn for_width(width: f32) -> Self {
+        if width >= 1280. {
+            Self::Wide
+        } else if width >= 900. {
+            Self::Medium
+        } else {
+            Self::Narrow
+        }
+    }
 }
 
 /// The server shell.
@@ -37,9 +63,18 @@ pub struct ServerShell {
     pub(crate) today: Date,
     /// `today` for the row renderer, which outlives a borrow of the shell.
     today_cell: Rc<Cell<Date>>,
+    /// The server-tab area's width at the last frame (UI-08 fitting).
+    pub(crate) tabs_width: Rc<Cell<f32>>,
+    /// The top bar's search field and its picked result (UI-09).
+    pub(crate) search: TextField,
+    pub(crate) search_pick: usize,
     /// Names the rows resolve, shared with the row renderer; rebuilt when
     /// its fingerprint moves.
     names: Names,
+    /// The member list open over the chat (folded layouts).
+    pub(crate) members_overlay: bool,
+    /// The sidebar open over the chat (narrow layout).
+    pub(crate) sidebar_overlay: bool,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
     _new_day: Task<()>,
@@ -59,6 +94,7 @@ impl ServerShell {
             window,
             cx,
         );
+        let search = TextField::new(Text::new(Key::SearchJumpPlaceholder), false, window, cx);
         let m = models.read(cx);
         let (servers, tree, members, navigator) = (
             m.servers.clone(),
@@ -72,6 +108,13 @@ impl ServerShell {
             composer.subscribe(window, cx, |this, ev, window, cx| {
                 if ev == FieldEvent::Submit {
                     this.send(window, cx);
+                }
+            }),
+            search.subscribe(window, cx, |this, ev, window, cx| match ev {
+                FieldEvent::Submit => this.open_jump(this.search_pick, window, cx),
+                FieldEvent::Changed => {
+                    this.search_pick = 0;
+                    cx.notify();
                 }
             }),
             cx.observe_in(&navigator, window, |this, _, window, cx| {
@@ -103,7 +146,12 @@ impl ServerShell {
             open: None,
             today,
             today_cell: Rc::new(Cell::new(today)),
+            tabs_width: Rc::new(Cell::new(f32::INFINITY)),
+            search,
+            search_pick: 0,
             names: Names::default(),
+            members_overlay: false,
+            sidebar_overlay: false,
             focus: cx.focus_handle(),
             _subscriptions: subs,
             _new_day: Self::refresh_each_day(tz, cx),
@@ -319,6 +367,7 @@ impl ServerShell {
 
     /// Opens `channel` (a click in the tree).
     pub fn select_channel(&mut self, channel: ChannelId, cx: &mut Context<Self>) {
+        self.sidebar_overlay = false;
         let navigator = self.models.read(cx).navigator.clone();
         let Some(session) = navigator.read(cx).session() else {
             return;
@@ -333,15 +382,46 @@ impl ServerShell {
     pub(crate) fn toggle_members(
         &mut self,
         _: &ToggleMembers,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if Self::fold(window) != Fold::Wide {
+            self.members_overlay = !self.members_overlay;
+            self.sidebar_overlay = false;
+            cx.notify();
+            return;
+        }
         let navigator = self.models.read(cx).navigator.clone();
         navigator.update(cx, |n, cx| {
             n.toggle_side_panel();
             cx.notify();
         });
         cx.notify();
+    }
+
+    /// The menu button of the narrow layout.
+    pub(crate) fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.sidebar_overlay = !self.sidebar_overlay;
+        self.members_overlay = false;
+        cx.notify();
+    }
+
+    /// Escape closes an open overlay panel; other keys pass.
+    fn close_overlays(&mut self, ev: &gpui::KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if ev.keystroke.key == "escape"
+            && !ev.keystroke.modifiers.modified()
+            && (self.members_overlay || self.sidebar_overlay)
+        {
+            self.members_overlay = false;
+            self.sidebar_overlay = false;
+            cx.stop_propagation();
+            cx.notify();
+        }
+    }
+
+    /// The fold for `window`'s width now.
+    pub fn fold(window: &Window) -> Fold {
+        Fold::for_width(f32::from(window.viewport_size().width))
     }
 
     pub(crate) fn toggle_direct(&mut self, cx: &mut Context<Self>) {
@@ -357,13 +437,40 @@ impl ServerShell {
 impl Render for ServerShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
-        let show_members = self
+        let fold = Self::fold(window);
+        if fold == Fold::Wide && self.members_overlay {
+            // Widened with the list open: it docks instead of vanishing.
+            self.members_overlay = false;
+            let navigator = self.models.read(cx).navigator.clone();
+            cx.defer(move |cx| {
+                navigator.update(cx, |n, cx| {
+                    if n.side_panel().is_none() {
+                        n.toggle_side_panel();
+                        cx.notify();
+                    }
+                });
+            });
+        }
+        if fold != Fold::Narrow {
+            self.sidebar_overlay = false;
+        }
+        let side_panel = self
             .models
             .read(cx)
             .navigator
             .read(cx)
             .side_panel()
             .is_some();
+        let members_in_layout = fold == Fold::Wide && side_panel;
+        let overlay = |d: gpui::Div| {
+            d.absolute()
+                .occlude()
+                .top_0()
+                .bottom_0()
+                .flex()
+                .shadow_lg()
+                .rounded(t.radius.lg)
+        };
         div()
             .id("server-shell")
             .key_context(SHELL_CONTEXT)
@@ -371,23 +478,46 @@ impl Render for ServerShell {
             .on_action(cx.listener(|this, _: &NextChannel, _, cx| this.step_channel(1, cx)))
             .on_action(cx.listener(|this, _: &PreviousChannel, _, cx| this.step_channel(-1, cx)))
             .on_action(cx.listener(Self::toggle_members))
+            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
+                this.focus_search(window, cx);
+            }))
+            .on_key_down(cx.listener(Self::close_overlays))
             .size_full()
             .flex()
             .flex_col()
             .bg(t.colors.bg_tertiary)
             .text_color(t.colors.text_normal)
-            .child(super::chrome::top_bar(self, cx))
+            .child(super::chrome::top_bar(self, window, cx))
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .flex()
                     .gap(t.space.s2)
                     .px(t.space.s2)
-                    .child(super::panels::sidebar(self, cx))
+                    .when(fold != Fold::Narrow, |d| {
+                        d.child(super::panels::sidebar(self, cx))
+                    })
                     .child(super::messages::main_pane(self, window, cx))
-                    .when(show_members, |d| {
+                    .when(members_in_layout, |d| {
                         d.child(super::panels::member_list(self, cx))
+                    })
+                    .when(self.members_overlay, |d| {
+                        d.child(
+                            overlay(div())
+                                .debug_selector(|| "member-overlay".into())
+                                .right(t.space.s2)
+                                .child(super::panels::member_list(self, cx)),
+                        )
+                    })
+                    .when(self.sidebar_overlay, |d| {
+                        d.child(
+                            overlay(div())
+                                .debug_selector(|| "sidebar-overlay".into())
+                                .left(t.space.s2)
+                                .child(super::panels::sidebar(self, cx)),
+                        )
                     }),
             )
             .child(super::chrome::bottom_bar(self, cx))

@@ -59,7 +59,7 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| Markdown parse + render | partial: parser at parity with the current client on the shared corpus (`owncord-text`, lane E); rendering in lane B. Differences by design: a `:shortcode:` running into a pasted `owncord://` link gives way to the link (the client keeps the emoji when the server has one by that name); unicode emoji are left to the font (O-09), no jumbo emoji-only size yet |
+| Markdown parse + render | partial: parser at parity with the current client on the shared corpus (`owncord-text`, lane E); rendering in lane B. Differences by design: a `:shortcode:` running into a pasted `owncord://` link gives way to the link (the client keeps the emoji when the server has one by that name); unicode emoji are left to the font (O-09), no jumbo emoji-only size yet; a spoiler nested in a spoiler is uncovered with its outer one (the client asks for a second click) |
 | Custom emoji and stickers | not started |
 | Image attachments, lightbox | not started |
 | Video / audio attachments | not started; video as poster plus open externally until phase 4 (O-05) |
@@ -244,7 +244,7 @@ Settings rows are the settings tabs of the current client.
 | Global shortcuts | not started |
 | Deep links | partial: `owncord-next://` message and channel links open the channel (signed-in server, channel in the tree) and bring the window forward, also when the link started the app; jump to the message waits for the message list; invite links only bring the window forward until the registration screen exists; handler registered per user in release builds |
 | Single instance | done: a second launch hands its link to the running app and exits (Windows, Linux) |
-| Window state | partial: custom top bar with window buttons, minimum size 940x600; size and position not saved |
+| Window state | partial: custom top bar with window buttons, minimum size 640x480 (narrow windows fold panels, UI-10); size and position not saved |
 | Pop-out windows | not started |
 | Clipboard | not started |
 | External open | not started |
