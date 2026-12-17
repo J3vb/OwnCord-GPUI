@@ -1716,4 +1716,130 @@ period with no open crash-class defects.
 | D-41 | Single instance: a process-lifetime lock taken in `main` before anything else (Linux `flock` in a 0700 runtime dir, Windows named mutex per user SID) and a separate channel (tokio Unix socket 0600 / named pipe with a per-user DACL; `interprocess` from D-28 not needed) with peer checks and a 4 KiB versioned frame | The lock outlives the listener and works before the runtime; the channel is local, per user and bounded (DL-4) |
 | D-42 | With a live tray, closing the main window closes it and keeps the process; Open, a link or a click builds a new main window; without a tray, closing the last window quits | GPUI cannot hide windows (G-260); matches the current client's default "minimize to tray" |
 | D-43 | The app reaches OS adapters only through `owncord-client::platform` (re-exported `owncord-desktop` types and `owncord-platform` constructors) | Keeps the section 2.4 table: the app depends on `owncord-client`, not on L1/L2 crates |
+| D-50 | Offers are wrapped for and opened from an `owncord_crypto::VerifiedPeer`, which only `verify_announce` makes; `unwrap` takes a minimum layout per peer (v3 from a peer that announced `bound_offers`) | No offer can be opened with a key that did not verify as its claimed sender's; an unbound offer cannot be relayed back to its maker |
+| D-51 | Each `VoiceDirective::Connect` carries `CallSecurity` (user id, identity key as PKCS#8 secret, the server's `PinBook`); the client checks it against the session (key parses, matches the `auth` key, same user; else `VoiceIdentity`) and refuses joins (`VoiceNotReady`) until it is set. `PinBook` is a trait in `owncord-voice-api` the client implements over `identity_pins.json` (reads from memory, compare-and-swap writes, disk write behind; `PinsChanged` tells the engine of outside edits) | Engine stays free of keychain and persistence (layering); no call ever starts without its identity, so nothing is joined that cannot be encrypted (E2E-5) |
 | D-80 | `RichText` carries links and spoilers as per-run overlays (`Run::link` into a link table with parent links, `Run::spoiler` group id) and quotes as a per-block depth (0..=2); list items carry the displayed marker; mentions, `#channel` names, pasted message and invite links and `:shortcode:` emoji are run kinds the renderer resolves. The parser applies the link scheme allowlist: a link it refuses keeps its source as text, as the current client shows it. One `Arc` per message; `RichText::new` admits one form per message | The current client's markup puts styled text, code and mentions inside masked links and spoilers, and lists and headings inside quotes; a run kind or a block kind cannot hold both |
+
+### 15.2 Maintainer decisions (2026-12-16)
+
+Each was put to the maintainer with the trade-off shown; the recommendation
+was chosen in every case and is now binding.
+
+| ID | Question | Decision | Trade-off accepted |
+| --- | --- | --- | --- |
+| O-02 | Several servers live at once, and is B3 a gate? | Keep `ServerSession` per profile; ship one live session (parity); B3 non-gating; several live sessions may be enabled after phase 2 if B3 holds | Unread across servers sooner vs memory and test cost now |
+| O-03 | Coexistence and migration with the current client | Side by side; one-time import of profiles, pins, settings; new voice identity key | Peers see "new key" once vs copying a private key between apps |
+| O-04 | Installer and updater tooling | cargo-packager plus own updater; revisit Velopack if update size hurts | Known trust model vs delta updates |
+| O-05 | Inline video attachment playback | Poster plus "open externally" until phase 4, then OS decoders behind one player interface | Smaller scope now vs parity gap until phase 4 |
+| O-06 | YouTube embeds | Thumbnail card that opens the browser | No web view vs no in-app playback |
+| O-07 | Spell check in the composer | After parity, not a release blocker | Earlier release vs parity gap |
+| O-08 | Local message cache: keep SQLite and cached message bodies in v1, or cut them? | Cut for v1 (no SQLite, no cached bodies): structure-only snapshot (channel tree, read state, last navigation) in one versioned file; outbox and drafts in a small sealed file; SQLite returns when local search or an offline cache is scoped | Less code, no C dependency, no keychain read on the start path, no stale-content risk vs no cached messages at start |
+| O-09 | Colour emoji | System fonts if the spike shows correct rendering on both OS; otherwise a bundled set after a licence check | Smaller binary vs consistent look |
+| O-10 | Upstream OwnCord changes | Yes, incrementally: payload shapes in `schema.json` for both clients; shared policies into `owncord-parse` | Server-repo work vs hand-transcribed shapes that can drift |
+| O-11 | Windows code signing | Apply to a free open-source signing service now; unsigned only until approval | Publisher shown as the service vs cost of a certificate |
+| O-12 | Update source and default | GitHub Releases directly, background checks on by default with a first-run disclosure and a setting; server relay optional later | Timely updates vs a default contact with a third party |
+| O-13 | Linux `.deb` updates | Signed apt repository before the first stable release | Native apt flow vs a privileged helper |
+| O-14 | Trim CI and review load during the spike? | Apply only until the go/stop decision: defer mutation testing, duplication and coverage ratchets, iai-callgrind, golden screenshots, the reproducibility gate, MSRV and the weekly drift job; three reviewer roles (security, concurrency/protocol, voice); restore everything at phase 2 entry | Faster go/stop with fewer gates vs the full quality process from day one |
+
+### 15.3 Pending technical evidence
+
+Link probe (D-05; `ring` and duplicate HTTP stacks from livekit-net), IME
+probe, E2EE interop probe, Windows camera library (D-15), tray and
+global-hotkey message delivery under GPUI's Windows loop (D-19), whether
+`livekit` can run with `default-features = false` once the transport hook is
+registered.
+
+---
+
+## 16. Gotchas policy
+
+`docs/gotchas.md` records every problem met during the work so nobody solves
+it twice. Format per entry:
+
+```
+### G-NNN Short title
+- Symptom: what you see (error text, behaviour).
+- Cause: why it happens.
+- Fix: what to do (or the workaround and its exit condition).
+- Date: YYYY-MM-DD (found); Status: open | workaround | resolved (date).
+- Refs: crate versions, files, links.
+```
+
+Add an entry when: a build, link, toolchain or CI problem took more than a few
+minutes; a library or the protocol behaved differently from its docs or our
+assumption; an upstream bug needed a workaround or pin; a platform difference
+mattered; a test was flaky for a reason worth knowing. Entries describe library,
+protocol and platform behaviour in neutral language. A requirement that this
+repository's own code does not yet meet is written as a requirement (section 7),
+not as a gotcha; its gotcha, if any, lands in the PR that meets it. A PR that
+hits a problem adds the entry in the same PR; reviewers check it. Entries are
+never deleted once published.
+
+---
+
+## 17. Reuse map
+
+Rust modules of the current client (`Client/src-tauri/src/` in OwnCord) and
+where they go. Copied files keep their licence header and name the source path
+at the top. Command-layer glue is not copied.
+
+| Source module(s) | Target | Notes |
+| --- | --- | --- |
+| `crates/owncord-parse` | git dependency | Used as is |
+| `tofu.rs` (verifier logic) | `owncord-transport::tls` | Adapted to `PendingCert` and the writer sink |
+| `credentials.rs`, `credentials/`, `secret_store.rs`, `secret_store/` | `owncord-platform::keychain` (store calls) + `owncord-client::credentials` (logic) | New service name and account scheme |
+| `dpapi.rs`, `fallback_crypto.rs` | `owncord-platform::sealed` | Opt-in fallback (KEY-4) |
+| `json_store.rs` | replaced by `owncord-persist` | `tempfile`-based |
+| `external_content.rs`, `external_content/` | `owncord-transport::broker` (fetching) + `owncord-desktop` (policy) | SSRF rules unchanged |
+| `external_open.rs` | `owncord-platform::open` + `owncord-desktop::open_policy` | |
+| `file_transfer.rs`, `files.rs` | `owncord-transport::files` + `owncord-text` (name sanitising) | |
+| `game_activity.rs`, `game_activity/` | `owncord-desktop::game_activity` (rules) + `owncord-platform::process` (enumeration) | About 5k lines, mostly safe logic |
+| `media_activity.rs`, `media_activity/`, `windows_media.rs`, `linux_media.rs` | `owncord-desktop::media_activity` + `owncord-platform::media_session` | SMTC / MPRIS adapters in platform |
+| `ptt.rs`, `shortcuts.rs`, `mouse_buttons.rs`, `portal_shortcuts.rs`, `portal_shortcuts/` | `owncord-desktop::ptt` (state machine) + `owncord-platform::input` (backends) | |
+| `idle.rs`, `idle_wayland.rs` | `owncord-platform::idle` | |
+| `notification_bus.rs`, `message_notification.rs` | `owncord-desktop::notify` (text, escaping) | Delivery through GPUI's notification API; keep only what GPUI lacks |
+| `unread_badge.rs` | `owncord-desktop::badge` + `owncord-platform::taskbar` | |
+| `tray.rs` | `owncord-desktop::tray_model` + `owncord-platform::tray` | `tray-icon` with `ksni` |
+| `autostart_entry.rs` | `owncord-desktop::autostart` + `owncord-platform::autostart` | New app id |
+| `window_prefs.rs`, `window_activation.rs` | `owncord-desktop::window_prefs` + `owncord-app` | |
+| `crash_log.rs`, `crash_line.rs`, `exception_log.rs`, `exit_info.rs`, `stderr_capture.rs`, `system_crash_report.rs` | `owncord-platform::crash` + `owncord-desktop::crash_format` | Webview failure watching not needed |
+| `launch_env.rs`, `portal_app_id.rs`, `realtime_limits.rs` | `owncord-platform` | |
+| `text.rs`, `region.rs` | `owncord-ui::i18n`, `owncord-platform::region` | |
+| `update_commands.rs`, `update_commands/`, `deb_install.rs` | `owncord-client::updater` (logic) + `owncord-platform::install` (handoff) | Android parts excluded |
+| `native_voice/` (session, keys, capture, playout, volume, hotplug, stats, mic_test, app_sound, codecs, camera, camera_preview, screen, share_audio, music, stream_format) | `owncord-voice` | The loopback video transport (`video.rs`) is replaced by the mailbox path |
+| `windows_app_audio/` | `owncord-voice::app_audio` (Windows) | |
+| `popout.rs` | `owncord-app` (GPUI windows) | |
+| `ws_proxy.rs`, `http_proxy.rs`, `livekit_proxy.rs`, `proxy_common.rs`, `loopback_no_proxy.rs`, `http_pool.rs` | not needed | Pinned TLS is applied directly; LiveKit uses the transport hook |
+| `gpu_adapter.rs`, `linux_pinch.rs`, `linux_spellcheck.rs`, `windows_share_bar.rs`, `exit_watch/` webview parts | not needed | Webview-specific |
+| `sync.rs` | `owncord-desktop::sync` (or each crate's own copy) | The single poison-tolerant lock helper, kept with its lint |
+| `diagnostics.rs` (panic part) | `owncord-app` panic hook | Webview parts not needed |
+| `commands.rs`, `active_session.rs`, `config_gates.rs`, `constants.rs`, `lib.rs`, `main.rs`, `native_voice/page_gone.rs` | not copied | Command-layer, webview and bundle glue; the rules they enforce are restated in sections 3 and 7 |
+| `android_*`, `call_service.rs`, `mobile_audio.rs`, `idle_android.rs`, `push.rs`, `metered_network.rs`, `share_in.rs` | excluded | Android-only |
+
+---
+
+## 18. Developer setup
+
+- **Toolchain:** `rustup` reads `rust-toolchain.toml`. Windows: MSVC build tools
+  and the Windows SDK (`fxc.exe` for GPUI shaders); enable long paths. Linux:
+  the GPUI packages (xkbcommon, wayland, vulkan loader, xcb, fontconfig,
+  freetype, dbus, glib) and `libsecret`/a running Secret Service for keychain
+  tests.
+- **Voice builds:** `scripts/webrtc-toolchain.sh` installs clang 21 and the
+  pinned prebuilt libwebrtc, verifying its SHA-256, and prints the environment
+  (`LK_CUSTOM_WEBRTC`, compiler variables); Windows uses the
+  `+crt-static` rustflags in `.cargo/config.toml`. Only `owncord-voice` and
+  `owncord-app` need it.
+- **Local server:** `cargo xtask dev-server up` starts the OwnCord server at the
+  pinned commit in Docker with a self-signed certificate and a local LiveKit,
+  runs the setup wizard, creates test users and seeds a channel with the
+  10,000-message fixture from `owncord-bench`. `down` removes it with its
+  volume.
+- **Plain HTTP for local work:** enable the developer setting and connect to
+  `http://127.0.0.1:<port>` (NET-2); the UI marks it unencrypted.
+- **Checks:** `scripts/ci-check.sh` runs the PR gate locally in CI order
+  (fmt, clippy, nextest, doc tests, xtask checks, deny) and prints only
+  failures.
+- **Logs:** `OWNCORD_LOG=debug` raises our targets; LiveKit and libwebrtc stay
+  capped at `warn` unless `OWNCORD_LOG_MEDIA=1` is also set on a development
+  build.

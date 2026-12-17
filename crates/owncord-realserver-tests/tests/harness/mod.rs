@@ -14,11 +14,13 @@ use owncord_core::{
     ConnectionState, DeltaGroup, DeltaView, SessionHandle, VisiblePanes, WindowKey,
 };
 use owncord_core::{MessageRow, RowState};
-use owncord_proto::{ChannelId, SessionId};
+use owncord_proto::{ChannelId, SessionId, UserId};
 use owncord_transport::{
     AddrPolicy, PinStore, ServerAddr, Transport, TransportError, TransportOptions,
 };
-use owncord_voice_api::{CallOwnership, FakeVoiceEngine, VoiceDirective, output_channel};
+use owncord_voice_api::{
+    CallOwnership, FakeVoiceEngine, VoiceDirective, output_channel, test_security,
+};
 use secrecy::SecretString;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -533,12 +535,17 @@ impl Device {
     /// waits until connected.
     pub async fn connect(&mut self, t: Arc<Transport>, token: SecretString, channel: ChannelId) {
         let h = self.h();
+        let me: Value =
+            serde_json::from_slice(&t.get("/api/v1/auth/me", Some(&token), None).await.unwrap())
+                .unwrap();
+        let me = UserId::new(me["id"].as_i64().unwrap()).unwrap();
         let profile = format!("{}/{}", t.addr().key(), self.name);
         let sid = h
             .connect(ConnectParams::over_transport(profile, t, token))
             .await
             .unwrap();
         self.sid = Some(sid);
+        h.set_voice_security(sid, test_security(me)).unwrap();
         h.navigate(VisiblePanes {
             session_id: Some(sid),
             main_channel: Some(channel),
