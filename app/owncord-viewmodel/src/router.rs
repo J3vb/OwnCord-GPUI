@@ -13,6 +13,7 @@ use owncord_bridge::{EventPump, PumpBudget, Wake};
 use owncord_client::types::{DeltaGroup, DeltaKind, SessionId, SharedAccumulator, WindowKey};
 
 use crate::channel_tree::ChannelTree;
+use crate::composer_draft::ComposerDrafts;
 use crate::member_list::MemberList;
 use crate::message_window::MessageWindow;
 use crate::navigator::Navigator;
@@ -52,6 +53,8 @@ pub struct ViewModels {
     pub members: Entity<MemberList>,
     /// Navigation.
     pub navigator: Entity<Navigator>,
+    /// Unsent composer text per conversation (no observers).
+    pub drafts: Entity<ComposerDrafts>,
     windows: HashMap<WindowKey, Entity<MessageWindow>>,
     tz: TimeZone,
     ended: Vec<SessionId>,
@@ -77,6 +80,7 @@ impl ViewModels {
             tree: cx.new(|_| ChannelTree::new()),
             members: cx.new(|_| MemberList::new()),
             navigator: cx.new(|_| Navigator::new()),
+            drafts: cx.new(|_| ComposerDrafts::new()),
             windows: HashMap::new(),
             tz,
             ended: Vec::new(),
@@ -136,6 +140,8 @@ impl ViewModels {
                         if let Some(w) = self.windows.remove(&WindowKey(*channel)) {
                             drop(w);
                         }
+                        self.drafts
+                            .update(cx, |d, _| d.channel_removed(session, *channel));
                         // Leave the channel before observers of the tree
                         // look for it (the shell then opens the first one).
                         self.navigator.update(cx, |n, cx| {
@@ -190,6 +196,7 @@ impl ViewModels {
         if out.ended {
             self.remember_ended(session);
             self.windows.clear();
+            self.drafts.update(cx, |d, _| d.session_ended(session));
             self.servers.update(cx, |s, cx| {
                 if s.session_ended(session) {
                     cx.notify();

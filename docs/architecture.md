@@ -678,7 +678,7 @@ at_bottom: per pane }` to the client over a `watch`. Core derives from
 | `VoicePanel` | app | call ownership, timer, ping, secured state |
 | `Speaking` | session | speaking set (mailbox-fed, <= 10 Hz) |
 | `VideoTile` | track subscription | mailbox dirty |
-| `ComposerDraft` | conversation | local edits only |
+| `ComposerDrafts` | app, one draft per `DraftKey` (sign-in, conversation) | nothing observes it: the composer parks and takes back its text; a session end drops that sign-in's drafts |
 | `Settings` | app | mirror of `SettingsStore`, per key group |
 | `Navigator` | app | navigation changes |
 
@@ -1738,7 +1738,7 @@ reviewed for architecture before lane work uses it.
 | --- | --- | --- | --- |
 | A Voice engine | `owncord-voice`, `owncord-crypto`, `tests/interop` | `owncord-voice-api`, transport's LiveKit clients, E2EE golden vectors | E2EE audio call with a current-client user on both OS; call move between the two clients |
 | B Message list | `MessageList`, `RichTextElement`, `feat-chat` list views, `owncord-bench` | `MessageWindow` API, `RichText` AST, `ImageStore` API | 10k scroll meets B5; anchoring and prepend tests |
-| C Composer and IME | `ComposerEditor`, `feat-chat` composer | `ComposerDraft`, `ClientHandle::send_message` | CJK IME composes and sends on Windows, X11 and Wayland |
+| C Composer and IME | `ComposerEditor`, `feat-chat` composer | `ComposerDrafts`, `ChatActions::send_message` (returns `SendRejected`), `message_too_long` | CJK IME composes and sends on Windows, X11 and Wayland |
 | D Platform integration | `owncord-platform`, `owncord-desktop`, `owncord-app` wiring | Adapter traits, `PlatformEvent`, `Navigator` | Single instance, deep links, tray, notifications with click-through |
 | E Markup and content | `owncord-text` parser, link policy | `RichText` AST, shared corpus | Parser parity on the corpus, fuzz target |
 | F Protocol and state breadth | payloads, reducers | `Delta` types, handling table (5.5) | Coverage meter rising; members, read state, typing, presence |
