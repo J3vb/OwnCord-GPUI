@@ -598,7 +598,11 @@ Rules:
   `wake`.
 - **Backoff**: 1 s to 30 s, exponential with full jitter. The failure count
   resets only after a connection stayed healthy for 60 s, so a server that
-  accepts and then closes is not redialled once a second.
+  accepts and then closes is not redialled once a second. While it waits,
+  `ConnectionState::Reconnecting` carries the next dial time (the offline
+  banner's countdown, UI-07) and whether Retry now may cut the wait short;
+  `Client::retry_now` sends the same signal as the network coming back, so
+  it never shortens a `server_restart` or `SERVER_BUSY` wait.
 - **`server_restart`**: with `delay_seconds > 0`, keep the session and show a
   countdown; first redial at `delay_seconds` plus a uniform offset in
   `[0, reconnect_spread_ms]` (a network-return signal does not shorten it);
@@ -1165,7 +1169,9 @@ markup, image, file-name, deep-link and broker vectors; fuzz corpus replay.
   (`NeedOlder` within 30 rows of the oldest held row, `NeedNewer` likewise
   while detached, `AtLiveEdge` to release history, `AtBottom` for read
   state); a `Failed` end is asked again at most every 2 s. It never calls
-  the client: the feature does.
+  the client: the feature does. With no rows it draws placeholder rows
+  until the window's older end is `End`, then the feature's start view
+  ("Welcome to #name", UI-07).
   The reference epoch is a hash of every member name, handle and role
   list, role name and colour, channel name and the reader's id; when it
   moves, the feature rebuilds its name index and calls
@@ -1481,6 +1487,9 @@ Additional windows: video pop-outs, optionally a compact incoming-call window.
   arguments) for UI text and `UserText` for user content, so "no literal UI
   strings" is type-enforced; `xtask check-ui-strings` catches the rest.
 - Dates, times and numbers use the system region from `owncord-platform`.
+  Until that lands, the list (UI-06) shows 24-hour times, ISO dates in
+  group headers and English day names in day dividers
+  (`owncord-viewmodel::time`).
 
 ### 10.6 Settings
 
@@ -1850,6 +1859,7 @@ period with no open crash-class defects.
 | D-56 | `owncord_voice::LiveKitEngine` is one task that owns all call state: the `E2eeMachine`, a copy of the slot 0/1 keys and the send slot, and the room. Directives arrive on a bounded queue (`EngineBusy` when full); joins and closes run as futures in the task's own `JoinSet`, each join with its own cancellation token fired when its call ends or the engine stops; the room sits behind an internal `RoomConnector`/`MediaRoom` trait. A room is joined only after `Secured`, with every key in place, and only when every earlier room of this client is closed. A lost room is joined again up to three times (1, 2, 4 s; the count starts again after 30 s up), a removal by the media server never. The token URL is resolved against the session's server, which the app supplies (`SessionServers`); audio goes through an `AudioIo` seam | No lock across `.await`; the state handling is tested with a scripted room, no LiveKit server; no media before the room key (E2E-5); two rooms with one identity would drop each other (G-213) |
 | D-80 | `RichText` carries links and spoilers as per-run overlays (`Run::link` into a link table with parent links, `Run::spoiler` group id) and quotes as a per-block depth (0..=2); list items carry the displayed marker; mentions, `#channel` names, pasted message and invite links and `:shortcode:` emoji are run kinds the renderer resolves. The parser applies the link scheme allowlist: a link it refuses keeps its source as text, as the current client shows it. One `Arc` per message; `RichText::new` admits one form per message | The current client's markup puts styled text, code and mentions inside masked links and spoilers, and lists and headings inside quotes; a run kind or a block kind cannot hold both |
 | D-110 | `owncord-client::persistence` opens the data directories and one `PersistWriter` for the app, loads `pins.json` and `profiles.json` into `PinStore` and `ProfileStore`, and is the quit sequence's persist step. A store's sink encodes its document under the store's lock into a newest-bytes slot per file and wakes one forwarding task; a file that is corrupt or newer stays untouched, its store runs in memory for the run and the sign-in screen names the file; unreadable pins keep sign-in off (an empty pin store would show a changed certificate as a first use). A saved server keeps the user ids that signed in to it, so removing it ends its sessions and deletes those accounts' keychain entries (KEY-6 forget). Other saved files (voice identity pins, settings) take the same writer through `Persistence::disk` | Sinks never wait (bounded channels only, D-08) and a burst of changes writes each file once; TLS-12: a bad file is never replaced by an empty one |
+| D-111 | Remember password and Auto connect (UI-01): `profiles.json` keeps only which account's password is remembered (`remembered`) and `auto_login`; the password lives in the keychain (`password:` entry, KEY-2). It is saved after `connect` returned `Ok` (section 3.5) and read back; a failed save is followed by a delete, so a late write cannot leave an orphan. Signing in with the box cleared forgets that account's saved password, and a newly remembered account replaces the previous one of that server. The saved password is read by the backend, never put in the form, and only for the saved username. A refused saved password is forgotten and Auto connect turned off, so no later launch sends it again; a missing entry clears the flags; a keyring that does not answer changes nothing and says so. Auto connect runs once per app run, for one server at most | The current client's per-profile auto-login, without its password in app files (KEY-3); a changed password must not cost a failed login per launch |
 
 ### 15.2 Maintainer decisions (2026-12-16)
 

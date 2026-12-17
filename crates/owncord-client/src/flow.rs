@@ -12,6 +12,8 @@
 use std::sync::Arc;
 
 use owncord_platform::{AccountKind, Keychain, KeychainAccount};
+use owncord_proto::decode_json;
+use owncord_proto::payloads::HealthReply;
 use owncord_proto::{SessionId, UserId};
 use owncord_transport::{
     AddrError, AddrPolicy, PendingCert, PinError, PinStore, ServerAddr, ServerKey, Transport,
@@ -45,6 +47,24 @@ pub enum FlowError {
     Client(#[from] ClientError),
 }
 
+/// A saved server's health line (UI-01): `GET /api/v1/health`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServerHealth {
+    /// It answered.
+    Up {
+        /// Members connected now, when the server says.
+        online: Option<u32>,
+        /// How long the answer took.
+        latency: std::time::Duration,
+    },
+    /// It answered that a subsystem is failing (503 `degraded`).
+    Degraded,
+    /// No answer, or not a health reply.
+    Unreachable,
+    /// Its certificate is not pinned yet (or changed): nothing was asked.
+    Untrusted,
+}
+
 /// What the sign-in screen tells the user about a [`FlowError`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -65,6 +85,21 @@ pub enum FailureKind {
     SignOutPending,
     /// The session could not start.
     Session,
+    /// The saved password is no longer in the keychain.
+    SavedPasswordGone,
+    /// The keychain did not answer (locked, or no Secret Service).
+    Keychain,
+}
+
+/// What the keychain answered for a remembered password.
+#[derive(Debug)]
+pub enum SavedPassword {
+    /// The password.
+    Found(SecretString),
+    /// No entry: it was removed (a sign-out) or never written.
+    Missing,
+    /// The keychain failed or timed out; the entry may still be there.
+    Unreadable,
 }
 
 impl FlowError {
@@ -232,6 +267,85 @@ impl SignInFlow {
         all
     }
 
+    /// The password remembered for `user` at the server `key`, if the
+    /// keychain holds one.
+    pub async fn saved_password(&self, key: &str, user: UserId) -> SavedPassword {
+        let Some(keychain) = &self.keychain else {
+            return SavedPassword::Unreadable;
+        };
+        let Ok(account) = KeychainAccount::new(AccountKind::Password, user, key) else {
+            return SavedPassword::Missing;
+        };
+        match keychain.get(&account).await {
+            Ok(Some(found)) => SavedPassword::Found(found),
+            Ok(None) => SavedPassword::Missing,
+            Err(e) => {
+                tracing::warn!(error = %e, "the remembered password could not be read");
+                SavedPassword::Unreadable
+            }
+        }
+    }
+
+    /// Remembers `password` for `user` at the server `key` (read back
+    /// before it counts). Call only after `connect` returned `Ok` for that
+    /// profile (section 3.5). Without a keychain nothing is saved.
+    pub async fn save_password(&self, key: &str, user: UserId, password: SecretString) -> bool {
+        let Some(keychain) = &self.keychain else {
+            return false;
+        };
+        let Ok(account) = KeychainAccount::new(AccountKind::Password, user, key) else {
+            return false;
+        };
+        match keychain.set(&account, password).await {
+            Ok(()) => true,
+            Err(e) => {
+                tracing::warn!(error = %e, "the password could not be remembered");
+                false
+            }
+        }
+    }
+
+    /// Forgets the password remembered for `user` at the server `key`.
+    /// Absent counts as removed.
+    pub async fn drop_password(&self, key: &str, user: UserId) -> bool {
+        let Some(keychain) = &self.keychain else {
+            return true;
+        };
+        match KeychainAccount::new(AccountKind::Password, user, key) {
+            Ok(account) => keychain.delete(&account).await.is_ok(),
+            Err(_) => false,
+        }
+    }
+
+    /// Asks the server at `address` how it is, timing the answer. No token
+    /// is sent; an unpinned certificate is not offered for trust here.
+    pub async fn health(&self, address: &str) -> ServerHealth {
+        let Ok(target) = self.target(address) else {
+            return ServerHealth::Unreachable;
+        };
+        let started = std::time::Instant::now();
+        match target
+            .transport
+            .get("/api/v1/health", None, Some(4096))
+            .await
+        {
+            Ok(body) => match std::str::from_utf8(&body)
+                .ok()
+                .and_then(|text| decode_json::<HealthReply>("health", text).ok())
+            {
+                None => ServerHealth::Unreachable,
+                Some(reply) if reply.status == "ok" => ServerHealth::Up {
+                    online: reply.online_users,
+                    latency: started.elapsed(),
+                },
+                Some(_) => ServerHealth::Degraded,
+            },
+            Err(TransportError::Http { status: 503, .. }) => ServerHealth::Degraded,
+            Err(TransportError::PinRejected(_)) => ServerHealth::Untrusted,
+            Err(_) => ServerHealth::Unreachable,
+        }
+    }
+
     /// Parses `address` and builds its transport.
     ///
     /// # Errors
@@ -382,8 +496,53 @@ pub async fn connect_then_remember(
 }
 
 #[cfg(test)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
+)]
 mod tests {
+    use owncord_platform::KeyringBackend;
+    use secrecy::ExposeSecret as _;
+
     use super::*;
+
+    #[tokio::test]
+    async fn a_remembered_password_reads_back_until_dropped() {
+        let keychain = Keychain::new(Arc::new(KeyringBackend::in_memory().unwrap()));
+        let flow = SignInFlow::new(
+            Arc::new(PinStore::new(None)),
+            Some(keychain),
+            AddrPolicy::default(),
+        );
+        let (a, b) = (UserId::new(1).unwrap(), UserId::new(2).unwrap());
+        let missing = |r: SavedPassword| matches!(r, SavedPassword::Missing);
+        assert!(missing(flow.saved_password("s:443", a).await));
+        assert!(flow.save_password("s:443", a, "pw".into()).await);
+        let SavedPassword::Found(back) = flow.saved_password("s:443", a).await else {
+            panic!("the password reads back");
+        };
+        assert_eq!(back.expose_secret(), "pw");
+        assert!(
+            missing(flow.saved_password("s:443", b).await),
+            "per account"
+        );
+        assert!(missing(flow.saved_password("t:443", a).await), "per server");
+        assert!(flow.drop_password("s:443", a).await);
+        assert!(missing(flow.saved_password("s:443", a).await));
+        assert!(
+            flow.drop_password("s:443", a).await,
+            "absent counts as removed"
+        );
+        let none = SignInFlow::in_memory();
+        assert!(!none.save_password("s:443", a, "pw".into()).await);
+        assert!(
+            matches!(
+                none.saved_password("s:443", a).await,
+                SavedPassword::Unreadable
+            ),
+            "no keychain is not the same as no entry"
+        );
+    }
 
     #[test]
     fn failures_map_to_what_the_screen_says() {

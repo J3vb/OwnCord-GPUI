@@ -38,8 +38,8 @@ pub use router::{Applied, OnSessionEnded, ViewModels, start_pump};
 pub use server_list::{ConnectionBadge, ServerEntry, ServerList};
 pub use source::AccumulatorSource;
 pub use time::{
-    RelUnit, TimeLabel, local_time, now_unix, relative, time_label, today, until_next_day,
-    until_tomorrow,
+    DayLabel, RelUnit, TimeLabel, clock, day_label, full_date_time, local_time, now_unix, relative,
+    time_label, today, until_next_day, until_tomorrow,
 };
 
 /// Local date and time of a row, as the view models compute it.

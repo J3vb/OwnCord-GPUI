@@ -81,6 +81,10 @@ pub enum Key {
     ErrorServer,
     /// "Could not start your session. Try signing in again.".
     ErrorSessionFailed,
+    /// The remembered password is gone or was refused.
+    ErrorSavedPasswordGone,
+    /// The system keyring did not answer.
+    ErrorKeychain,
     /// "Too many requests. Try again later.".
     ErrorRateLimited,
     /// "Message #{channel}".
@@ -89,6 +93,14 @@ pub enum Key {
     DateToday,
     /// "Yesterday at {time}".
     DateYesterday,
+    /// "Welcome to #{channel}" (an empty channel).
+    ChannelWelcome,
+    /// "This is the start of the channel. Say hi!".
+    ChannelWelcomeHint,
+    /// "Today" (a day divider).
+    DayToday,
+    /// "Yesterday" (a day divider).
+    DayYesterday,
     /// "Voice" (voice channels without a category).
     VoiceCategory,
     /// The narrow layout's menu button for the channel list (UI-10).
@@ -133,6 +145,26 @@ pub enum Key {
     MembersOfflineGroup,
     /// A count past 99: "99+".
     CountOver99,
+    /// A saved server's member count: "{count} online" (UI-01).
+    ServerOnline,
+    /// A saved server's answer time: "{ms} ms".
+    ServerLatency,
+    /// A saved server that did not answer.
+    ServerUnreachable,
+    /// A saved server that answered that something is failing.
+    ServerDegraded,
+    /// "Remember password" (UI-01 form).
+    RememberPassword,
+    /// "Auto connect" (UI-01 form).
+    AutoConnect,
+    /// Under an empty password field when the saved one will be used.
+    PasswordSaved,
+    /// The marker on a saved server that signs in at launch.
+    ServersAutoLogin,
+    /// Row menu: sign in to this server at launch.
+    ServersAutoLoginOn,
+    /// Row menu: stop signing in to this server at launch.
+    ServersAutoLoginOff,
     /// "Idle" (UI-14 status menu).
     StatusIdle,
     /// "Do Not Disturb".
@@ -350,10 +382,18 @@ fn english(key: Key) -> &'static str {
         Key::ErrorUnreachable => "Server unreachable",
         Key::ErrorServer => "Server error",
         Key::ErrorSessionFailed => "Could not start your session. Try signing in again.",
+        Key::ErrorSavedPasswordGone => "The saved password no longer works. Type your password.",
+        Key::ErrorKeychain => {
+            "The system keyring did not answer. Unlock it and try again, or type your password."
+        }
         Key::ErrorRateLimited => "Too many requests. Try again later.",
         Key::ComposerPlaceholder => "Message #{channel}",
         Key::DateToday => "Today at {time}",
         Key::DateYesterday => "Yesterday at {time}",
+        Key::ChannelWelcome => "Welcome to #{channel}",
+        Key::ChannelWelcomeHint => "This is the start of the channel. Say hi!",
+        Key::DayToday => "Today",
+        Key::DayYesterday => "Yesterday",
         Key::VoiceCategory => "Voice",
         Key::SearchJumpPlaceholder => "Jump to a channel or server (Ctrl+K)",
         Key::SearchJumpTo => "Jump to",
@@ -378,6 +418,16 @@ fn english(key: Key) -> &'static str {
         Key::MembersOnlineGroup => "ONLINE \u{2014} {count}",
         Key::MembersOfflineGroup => "OFFLINE \u{2014} {count}",
         Key::CountOver99 => "99+",
+        Key::ServerOnline => "{count} online",
+        Key::ServerLatency => "{ms} ms",
+        Key::ServerUnreachable => "Unreachable",
+        Key::ServerDegraded => "Having problems",
+        Key::RememberPassword => "Remember password",
+        Key::AutoConnect => "Auto connect",
+        Key::PasswordSaved => "Leave empty to use the saved password",
+        Key::ServersAutoLogin => "Auto-login",
+        Key::ServersAutoLoginOn => "Sign in at launch",
+        Key::ServersAutoLoginOff => "Don't sign in at launch",
         Key::StatusIdle => "Idle",
         Key::StatusDnd => "Do Not Disturb",
         Key::StatusInvisible => "Invisible",

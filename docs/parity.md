@@ -15,12 +15,12 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| Connect page, saved server profiles | not started |
+| Connect page, saved server profiles | partial: saved server list with add, remove and pick (UI-01), online count and response time per server, Remember password and Auto connect |
 | Login form (password) | partial: server address, username and password; no saved-server panel or remember-me yet |
 | TOTP second step | partial: six-digit code step with Escape back to the form; look needs a mockup pick |
 | Register by invite | not started |
 | Account recovery | not started |
-| Auto-login / saved credentials | not started |
+| Auto-login / saved credentials | partial: Remember password (OS keychain) and Auto connect per saved server (UI-01); no notice yet when the OS has no keychain |
 | Certificate trust (TOFU) | partial: trust/refuse prompt for a new certificate at sign-in; pins kept in memory only, prompt look needs a mockup pick |
 | Logout / session end | in progress: "Signing out" wait while the previous sign-in tears down |
 | Session revalidation / ban / kick | not started |
@@ -37,7 +37,7 @@ Settings rows are the settings tabs of the current client.
 | Feature | Status |
 | --- | --- |
 | Channel list / sidebar | partial: categories, text and voice channels, voice participants, keyboard next/previous, unread channels bright with a pip and a red mention count (UI-13); no collapse or context menu |
-| Message list | partial: plain text, grouped by author with time labels, follows the newest message; no rich content |
+| Message list | partial: rich text, grouped by author, day dividers ("Today", "Yesterday", full date), follow-up times on hover, the full date and time on hovering a time, placeholder rows while loading, a welcome line in an empty channel, 10,000-row scroll measured (B5); dates and times are not region-aware yet; no attachments, reactions or hover toolbar |
 | History fetch, windows, gap fill | not started |
 | Composer | partial: single-line plain text send; no multiline, mentions, attachments or drafts |
 | Optimistic send + retry | not started |

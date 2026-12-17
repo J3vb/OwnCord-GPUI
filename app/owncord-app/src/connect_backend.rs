@@ -1,10 +1,14 @@
 //! `ConnectBackend` over the client's sign-in flow: each step runs on tokio
 //! and resolves on the UI thread. The pending secrets (password for a step
 //! resumed after a certificate prompt, the TOTP challenge, the signed-in
-//! token while a sign-out finishes) stay here, never in view state.
+//! token while a sign-out finishes, and, with Remember password ticked, the
+//! password until the session starts) stay here, never in view state.
+//! The remembered password is read from the keychain here too, so it never
+//! reaches the form.
 
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use feat_connect::{
@@ -16,7 +20,8 @@ use owncord_client::persistence::{LoadIssue, SavedDoc};
 use owncord_client::types::{FailureKind, PendingCert, PinStore, SecretString, SessionId, UserId};
 use owncord_client::{
     ClientHandle, Connected, FlowError, Persistence, ProfileError, ProfileStore, Retry,
-    SavedServer, SignInFlow, SignInStep, SignedIn, Target, TeardownKind, TotpChallenge,
+    SavedPassword, SavedServer, ServerHealth, SignInFlow, SignInStep, SignedIn, Target,
+    TeardownKind, TotpChallenge,
 };
 use tokio::sync::OnceCell;
 
@@ -60,6 +65,19 @@ pub trait SignInSteps: Send + Sync + 'static {
     ) -> StepFuture<'a, Result<Connected, Box<Retry<SignedIn>>>>;
     /// See [`SignInFlow::forget_accounts`].
     fn forget_accounts<'a>(&'a self, key: &'a str, users: &'a [UserId]) -> StepFuture<'a, bool>;
+    /// See [`SignInFlow::health`].
+    fn health<'a>(&'a self, address: &'a str) -> StepFuture<'a, ServerHealth>;
+    /// See [`SignInFlow::saved_password`].
+    fn saved_password<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, SavedPassword>;
+    /// See [`SignInFlow::save_password`].
+    fn save_password<'a>(
+        &'a self,
+        key: &'a str,
+        user: UserId,
+        password: SecretString,
+    ) -> StepFuture<'a, bool>;
+    /// See [`SignInFlow::drop_password`].
+    fn drop_password<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool>;
 }
 
 impl SignInSteps for SignInFlow {
@@ -100,6 +118,27 @@ impl SignInSteps for SignInFlow {
     fn forget_accounts<'a>(&'a self, key: &'a str, users: &'a [UserId]) -> StepFuture<'a, bool> {
         Box::pin(SignInFlow::forget_accounts(self, key, users))
     }
+
+    fn health<'a>(&'a self, address: &'a str) -> StepFuture<'a, ServerHealth> {
+        Box::pin(SignInFlow::health(self, address))
+    }
+
+    fn saved_password<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, SavedPassword> {
+        Box::pin(SignInFlow::saved_password(self, key, user))
+    }
+
+    fn save_password<'a>(
+        &'a self,
+        key: &'a str,
+        user: UserId,
+        password: SecretString,
+    ) -> StepFuture<'a, bool> {
+        Box::pin(SignInFlow::save_password(self, key, user, password))
+    }
+
+    fn drop_password<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool> {
+        Box::pin(SignInFlow::drop_password(self, key, user))
+    }
 }
 
 #[derive(Default)]
@@ -111,6 +150,21 @@ struct Pending {
     cert: Option<PendingCert>,
     /// The address and username of the attempt, saved once it connects.
     who: Option<(String, String)>,
+    /// What to remember once it connects.
+    keep: Keep,
+    /// The account whose saved password this attempt sent, so a refusal
+    /// forgets it.
+    saved_from: Option<UserId>,
+}
+
+/// The Remember password and Auto connect choice of an attempt.
+#[derive(Default)]
+enum Keep {
+    /// Remember nothing; a password remembered before is forgotten.
+    #[default]
+    Nothing,
+    /// Remember this password, and sign in at launch when `auto`.
+    Password { password: SecretString, auto: bool },
 }
 
 /// The production backend.
@@ -125,6 +179,8 @@ pub struct ClientConnect {
     /// Sessions this backend started, by server key, so removing the
     /// server ends them.
     live: Arc<Mutex<Vec<(String, SessionId)>>>,
+    /// The launch sign-in was handed out (once per run).
+    auto_taken: Arc<AtomicBool>,
 }
 
 impl ClientConnect {
@@ -155,6 +211,7 @@ impl ClientConnect {
             client,
             pending: Arc::new(Mutex::new(Pending::default())),
             live: Arc::default(),
+            auto_taken: Arc::default(),
         }
     }
 
@@ -173,6 +230,7 @@ impl ClientConnect {
             client,
             pending: Arc::new(Mutex::new(Pending::default())),
             live: Arc::default(),
+            auto_taken: Arc::default(),
         }
     }
 
@@ -219,6 +277,84 @@ impl ClientConnect {
         }
     }
 
+    /// Remembers (or forgets) the password of the account that just
+    /// connected, after `connect` returned `Ok` (section 3.5), and records
+    /// the choice on the saved server. A password remembered before for
+    /// another account of the server is forgotten.
+    /// When the server did not name the account, nothing is remembered.
+    /// A save that failed (or timed out and may still land) is followed by
+    /// a delete, which the keychain's per-account lock orders after it.
+    async fn keep_login(
+        &self,
+        flow: &dyn SignInSteps,
+        key: &str,
+        user: Option<UserId>,
+        keep: Keep,
+    ) {
+        let (saved, auto) = match (user, keep) {
+            (Some(u), Keep::Password { password, auto }) => {
+                (flow.save_password(key, u, password).await, auto)
+            }
+            _ => (false, false),
+        };
+        if let (false, Some(u)) = (saved, user) {
+            flow.drop_password(key, u).await;
+        }
+        let remembered = user.filter(|_| saved);
+        match self.profiles.set_login(key, remembered, auto) {
+            Ok(Some(before)) if Some(before) != user => {
+                flow.drop_password(key, before).await;
+            }
+            Ok(_) => {}
+            Err(e) => {
+                tracing::warn!(error = %e, "the sign-in choice was not saved");
+                if let Some(u) = remembered {
+                    flow.drop_password(key, u).await;
+                }
+            }
+        }
+    }
+
+    /// The password the keychain remembers for `username` at the saved
+    /// server `key`. A password that is gone (a sign-out removed it)
+    /// stops the server claiming one; a keychain that did not answer
+    /// changes nothing.
+    async fn saved_password(
+        &self,
+        key: &str,
+        username: &str,
+    ) -> Result<(SecretString, UserId), FailureKind> {
+        let server = self.profiles.list().into_iter().find(|s| s.key == key);
+        let Some((user, true)) = server.map(|s| (s.remembered, s.username == username)) else {
+            return Err(FailureKind::SavedPasswordGone);
+        };
+        let Some(user) = user else {
+            return Err(FailureKind::SavedPasswordGone);
+        };
+        match self.flow().await.saved_password(key, user).await {
+            SavedPassword::Found(p) => Ok((p, user)),
+            SavedPassword::Missing => {
+                let _ = self.profiles.set_login(key, None, false);
+                Err(FailureKind::SavedPasswordGone)
+            }
+            SavedPassword::Unreadable => Err(FailureKind::Keychain),
+        }
+    }
+
+    /// The server refused the saved password of `user` at `key` (changed
+    /// elsewhere): forget it, so no later launch sends it again.
+    async fn forget_saved(&self, key: &str, user: UserId) {
+        if self
+            .profiles
+            .list()
+            .iter()
+            .any(|s| s.key == key && s.remembered == Some(user))
+        {
+            let _ = self.profiles.set_login(key, None, false);
+        }
+        self.flow().await.drop_password(key, user).await;
+    }
+
     fn cert_step(&self, e: &FlowError) -> Option<BackendStep> {
         let FlowError::Certificate(p) = e else {
             return None;
@@ -232,7 +368,8 @@ impl ClientConnect {
     }
 
     /// The password step. The password stays pending only for a step
-    /// stopped by a certificate prompt, which resumes it.
+    /// stopped by a certificate prompt, which resumes it; any other failure
+    /// ends the attempt and clears everything pending.
     async fn password_step(
         self,
         username: String,
@@ -244,12 +381,20 @@ impl ClientConnect {
         self.with(|s| s.password = Some((username.clone(), password.clone())));
         let flow = self.flow().await;
         let step = flow.password(&target, username, password).await;
-        match step {
-            Ok(step) => self.after_sign_in(step).await,
-            Err(e) => self.cert_step(&e).ok_or_else(|| {
-                self.with(|s| s.password = None);
-                e.kind()
-            }),
+        let e = match step {
+            Ok(step) => return self.after_sign_in(step).await,
+            Err(e) => e,
+        };
+        if let Some(prompt) = self.cert_step(&e) {
+            return Ok(prompt);
+        }
+        let saved_from = self.with(std::mem::take).saved_from;
+        match (e.kind(), saved_from) {
+            (FailureKind::InvalidCredentials, Some(user)) => {
+                self.forget_saved(target.key().as_str(), user).await;
+                Err(FailureKind::SavedPasswordGone)
+            }
+            (kind, _) => Err(kind),
         }
     }
 
@@ -274,9 +419,11 @@ impl ClientConnect {
         let flow = self.flow().await;
         match flow.connect(&self.client, &target, signed).await {
             Ok(done) => {
-                let who = self.with(|s| std::mem::take(s).who);
+                let Pending { who, keep, .. } = self.with(std::mem::take);
                 if let Some((address, username)) = who {
                     self.remember(&target, &address, &username, done.user);
+                    self.keep_login(&*flow, target.key().as_str(), done.user, keep)
+                        .await;
                 }
                 self.live
                     .lock()
@@ -315,11 +462,29 @@ impl ConnectBackend for ClientConnect {
                 .await
                 .target(&request.address)
                 .map_err(|e| e.kind())?;
+            let (password, saved_from) = if request.use_saved {
+                let (p, user) = this
+                    .saved_password(target.key().as_str(), &request.username)
+                    .await?;
+                (p, Some(user))
+            } else {
+                (request.password, None)
+            };
+            let keep = if request.remember {
+                Keep::Password {
+                    password: password.clone(),
+                    auto: request.auto_login,
+                }
+            } else {
+                Keep::Nothing
+            };
             this.with(|s| {
                 s.target = Some(target);
                 s.who = Some((request.address.trim().to_owned(), request.username.clone()));
+                s.keep = keep;
+                s.saved_from = saved_from;
             });
-            this.password_step(request.username, request.password).await
+            this.password_step(request.username, password).await
         })
     }
 
@@ -396,9 +561,13 @@ impl ConnectBackend for ClientConnect {
             for session in sessions {
                 this.client.teardown(session, TeardownKind::Forget).await;
             }
-            if !server.accounts.is_empty() {
+            let mut accounts = server.accounts.clone();
+            if let Some(u) = server.remembered.filter(|u| !accounts.contains(u)) {
+                accounts.push(u);
+            }
+            if !accounts.is_empty() {
                 let flow = this.flow().await;
-                if !flow.forget_accounts(&server.key, &server.accounts).await {
+                if !flow.forget_accounts(&server.key, &accounts).await {
                     tracing::warn!("a removed server's keychain entries were not all deleted");
                 }
             }
@@ -412,6 +581,24 @@ impl ConnectBackend for ClientConnect {
 
     fn add_server(&self, name: &str, address: &str) -> Result<String, ProfileError> {
         self.profiles.add(name, address)
+    }
+
+    fn set_auto_login(&self, key: &str, on: bool) -> bool {
+        self.profiles.set_auto_login(key, on).unwrap_or(false)
+    }
+
+    fn take_auto_connect(&self) -> Option<String> {
+        if self.blocked() || self.auto_taken.swap(true, Ordering::SeqCst) {
+            return None;
+        }
+        self.profiles.auto_login().map(|s| s.key)
+    }
+
+    fn check_health(&self, address: &str, cx: &mut App) -> gpui::Task<ServerHealth> {
+        let (this, address) = (self.clone(), address.to_owned());
+        let task = spawn_tokio(cx, async move { this.flow().await.health(&address).await });
+        cx.background_executor()
+            .spawn(async move { task.await.unwrap_or(ServerHealth::Unreachable) })
     }
 }
 
@@ -438,6 +625,7 @@ mod tests {
         SignedIn,
         Cert(&'static str),
         Fail,
+        Refused,
     }
 
     enum Connect {
@@ -453,6 +641,12 @@ mod tests {
         connect: Mutex<VecDeque<Connect>>,
         trusted: Mutex<Vec<String>>,
         forgotten: Mutex<Vec<(String, Vec<i64>)>>,
+        /// Passwords the password step was given.
+        typed: Mutex<Vec<String>>,
+        /// The fake keychain's remembered passwords.
+        kept: Mutex<std::collections::HashMap<(String, i64), String>>,
+        /// The fake keychain does not answer.
+        locked: Mutex<bool>,
     }
 
     impl FakeSteps {
@@ -463,6 +657,9 @@ mod tests {
                 connect: Mutex::new(connect.into()),
                 trusted: Mutex::default(),
                 forgotten: Mutex::default(),
+                typed: Mutex::default(),
+                kept: Mutex::default(),
+                locked: Mutex::default(),
             })
         }
     }
@@ -476,8 +673,13 @@ mod tests {
             &'a self,
             _target: &'a Target,
             _username: String,
-            _password: SecretString,
+            password: SecretString,
         ) -> StepFuture<'a, Result<SignInStep, FlowError>> {
+            use owncord_client::types::ExposeSecret as _;
+            self.typed
+                .lock()
+                .unwrap()
+                .push(password.expose_secret().to_owned());
             let next = self.password.lock().unwrap().pop_front();
             Box::pin(async move {
                 match next {
@@ -488,6 +690,9 @@ mod tests {
                         fp,
                         None,
                     ))),
+                    Some(Password::Refused) => {
+                        Err(owncord_client::test_support::refused_password())
+                    }
                     Some(Password::Fail) | None => Err(FlowError::Client(ClientError::Busy)),
                 }
             })
@@ -542,6 +747,51 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push((key.to_owned(), users.iter().map(|u| u.get()).collect()));
+            Box::pin(std::future::ready(true))
+        }
+
+        fn health<'a>(&'a self, _: &'a str) -> StepFuture<'a, ServerHealth> {
+            Box::pin(std::future::ready(ServerHealth::Unreachable))
+        }
+
+        fn saved_password<'a>(
+            &'a self,
+            key: &'a str,
+            user: UserId,
+        ) -> StepFuture<'a, SavedPassword> {
+            let found = if *self.locked.lock().unwrap() {
+                SavedPassword::Unreadable
+            } else {
+                self.kept
+                    .lock()
+                    .unwrap()
+                    .get(&(key.to_owned(), user.get()))
+                    .map_or(SavedPassword::Missing, |p| {
+                        SavedPassword::Found(SecretString::from(p.clone()))
+                    })
+            };
+            Box::pin(std::future::ready(found))
+        }
+
+        fn save_password<'a>(
+            &'a self,
+            key: &'a str,
+            user: UserId,
+            password: SecretString,
+        ) -> StepFuture<'a, bool> {
+            use owncord_client::types::ExposeSecret as _;
+            self.kept.lock().unwrap().insert(
+                (key.to_owned(), user.get()),
+                password.expose_secret().to_owned(),
+            );
+            Box::pin(std::future::ready(true))
+        }
+
+        fn drop_password<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool> {
+            self.kept
+                .lock()
+                .unwrap()
+                .remove(&(key.to_owned(), user.get()));
             Box::pin(std::future::ready(true))
         }
     }
@@ -601,6 +851,26 @@ mod tests {
             address: "chat.example".to_owned(),
             username: "me".to_owned(),
             password: SecretString::from("password"),
+            use_saved: false,
+            remember: false,
+            auto_login: false,
+        }
+    }
+
+    fn remembering(auto_login: bool) -> SignInRequest {
+        SignInRequest {
+            remember: true,
+            auto_login,
+            ..request()
+        }
+    }
+
+    fn saved_request() -> SignInRequest {
+        SignInRequest {
+            password: SecretString::from(""),
+            use_saved: true,
+            remember: true,
+            ..request()
         }
     }
 
@@ -611,6 +881,7 @@ mod tests {
                 && s.totp.is_none()
                 && s.signed.is_none()
                 && s.cert.is_none()
+                && matches!(s.keep, Keep::Nothing)
         })
     }
 
@@ -738,5 +1009,189 @@ mod tests {
         assert_eq!(*s.steps.forgotten.lock().unwrap(), [(key, vec![7])]);
         assert!(s.backend.saved_servers().is_empty());
         assert!(s.backend.live.lock().unwrap().is_empty());
+    }
+
+    fn kept(s: &Setup) -> Vec<((String, i64), String)> {
+        let mut v: Vec<_> = s.steps.kept.lock().unwrap().clone().into_iter().collect();
+        v.sort();
+        v
+    }
+
+    /// Remember password keeps the password only once the session started,
+    /// a later sign-in can use it without typing, and clearing the tick box
+    /// forgets it. Auto connect is handed out once per run.
+    #[gpui::test]
+    fn a_remembered_password_signs_in_until_the_box_is_cleared(cx: &mut TestAppContext) {
+        let s = setup(
+            cx,
+            FakeSteps::new(
+                vec![
+                    Password::Totp,
+                    Password::SignedIn,
+                    Password::SignedIn,
+                    Password::SignedIn,
+                ],
+                vec![Connect::Fail, Connect::Ok, Connect::Ok, Connect::Ok],
+            ),
+        );
+        let key = s.backend.profiles.add("", "chat.example").unwrap();
+        let b = s.backend.clone();
+        assert_eq!(
+            run(cx, |cx| b.sign_in(remembering(true), cx)),
+            Ok(BackendStep::NeedsTotp)
+        );
+        let b = s.backend.clone();
+        assert_eq!(
+            run(cx, |cx| b.verify_totp(SecretString::from("123456"), cx)),
+            Ok(BackendStep::NotConnected(FailureKind::Session))
+        );
+        assert!(kept(&s).is_empty(), "no session, nothing remembered");
+        assert!(nothing_pending(&s.backend));
+        assert_eq!(s.backend.take_auto_connect(), None);
+
+        let b = s.backend.clone();
+        assert!(matches!(
+            run(cx, |cx| b.sign_in(remembering(true), cx)),
+            Ok(BackendStep::Connected(_))
+        ));
+        assert_eq!(kept(&s), [((key, 7), "password".to_owned())]);
+        let saved = s.backend.saved_servers();
+        assert_eq!(saved[0].remembered, UserId::new(7));
+        assert!(saved[0].auto_login);
+        assert!(
+            nothing_pending(&s.backend),
+            "the password left with the session"
+        );
+
+        let b = s.backend.clone();
+        assert!(matches!(
+            run(cx, |cx| b.sign_in(saved_request(), cx)),
+            Ok(BackendStep::Connected(_))
+        ));
+        assert_eq!(
+            s.steps.typed.lock().unwrap().last().map(String::as_str),
+            Some("password"),
+            "the saved password was sent"
+        );
+        assert!(
+            !s.backend.saved_servers()[0].auto_login,
+            "Auto connect was not ticked this time"
+        );
+
+        let b = s.backend.clone();
+        assert!(matches!(
+            run(cx, |cx| b.sign_in(request(), cx)),
+            Ok(BackendStep::Connected(_))
+        ));
+        assert!(kept(&s).is_empty(), "a cleared box forgets the password");
+        assert_eq!(s.backend.saved_servers()[0].remembered, None);
+    }
+
+    /// A saved password that is gone fails the sign-in without sending
+    /// anything and stops the server claiming one; the launch sign-in is
+    /// handed out once.
+    #[gpui::test]
+    fn a_missing_saved_password_asks_for_it(cx: &mut TestAppContext) {
+        let s = setup(cx, FakeSteps::new(vec![], vec![]));
+        let key = s.backend.profiles.add("", "chat.example").unwrap();
+        s.backend
+            .profiles
+            .remember(&key, "chat.example", "me", UserId::new(7), 0)
+            .unwrap();
+        s.backend
+            .profiles
+            .set_login(&key, UserId::new(7), true)
+            .unwrap();
+        assert_eq!(s.backend.take_auto_connect(), Some(key.clone()));
+        assert_eq!(s.backend.take_auto_connect(), None, "once per run");
+        let b = s.backend.clone();
+        assert_eq!(
+            run(cx, |cx| b.sign_in(saved_request(), cx)),
+            Err(FailureKind::SavedPasswordGone)
+        );
+        assert!(s.steps.typed.lock().unwrap().is_empty());
+        let saved = s.backend.saved_servers();
+        assert_eq!((saved[0].remembered, saved[0].auto_login), (None, false));
+    }
+
+    /// A failed password step with Remember ticked keeps nothing; a saved
+    /// password the server refuses is forgotten so no later launch sends
+    /// it again; a keyring that does not answer changes nothing.
+    #[gpui::test]
+    fn refused_or_unreadable_saved_passwords(cx: &mut TestAppContext) {
+        let s = setup(
+            cx,
+            FakeSteps::new(
+                vec![Password::Fail, Password::SignedIn, Password::Refused],
+                vec![Connect::Ok],
+            ),
+        );
+        s.backend.profiles.add("", "chat.example").unwrap();
+        let b = s.backend.clone();
+        assert_eq!(
+            run(cx, |cx| b.sign_in(remembering(true), cx)),
+            Err(FailureKind::Session)
+        );
+        assert!(
+            nothing_pending(&s.backend),
+            "the password left with the failure"
+        );
+
+        let b = s.backend.clone();
+        assert!(matches!(
+            run(cx, |cx| b.sign_in(remembering(true), cx)),
+            Ok(BackendStep::Connected(_))
+        ));
+        *s.steps.locked.lock().unwrap() = true;
+        let b = s.backend.clone();
+        assert_eq!(
+            run(cx, |cx| b.sign_in(saved_request(), cx)),
+            Err(FailureKind::Keychain)
+        );
+        let saved = s.backend.saved_servers();
+        assert_eq!(
+            (saved[0].remembered, saved[0].auto_login),
+            (UserId::new(7), true)
+        );
+        assert_eq!(kept(&s).len(), 1, "a locked keyring keeps the password");
+
+        *s.steps.locked.lock().unwrap() = false;
+        let b = s.backend.clone();
+        assert_eq!(
+            run(cx, |cx| b.sign_in(saved_request(), cx)),
+            Err(FailureKind::SavedPasswordGone)
+        );
+        assert!(kept(&s).is_empty(), "a refused password is forgotten");
+        let saved = s.backend.saved_servers();
+        assert_eq!((saved[0].remembered, saved[0].auto_login), (None, false));
+        assert!(nothing_pending(&s.backend));
+        assert_eq!(s.backend.take_auto_connect(), None);
+    }
+
+    /// The saved password belongs to the saved username: another username
+    /// gets nothing from the keychain.
+    #[gpui::test]
+    fn a_saved_password_is_only_for_its_username(cx: &mut TestAppContext) {
+        let s = setup(
+            cx,
+            FakeSteps::new(vec![Password::SignedIn], vec![Connect::Ok]),
+        );
+        s.backend.profiles.add("", "chat.example").unwrap();
+        let b = s.backend.clone();
+        assert!(matches!(
+            run(cx, |cx| b.sign_in(remembering(false), cx)),
+            Ok(BackendStep::Connected(_))
+        ));
+        let other = SignInRequest {
+            username: "someone".to_owned(),
+            ..saved_request()
+        };
+        let b = s.backend.clone();
+        assert_eq!(
+            run(cx, |cx| b.sign_in(other, cx)),
+            Err(FailureKind::SavedPasswordGone)
+        );
+        assert!(s.steps.typed.lock().unwrap().len() == 1, "nothing was sent");
+        assert_eq!(kept(&s).len(), 1, "and nothing was forgotten");
     }
 }
