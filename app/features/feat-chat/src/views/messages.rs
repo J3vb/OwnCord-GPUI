@@ -1,15 +1,18 @@
-//! The main pane: channel header, the plain-text message list on GPUI's
-//! `ListState`, and the composer. Rich text, attachments and the hover
-//! toolbar arrive with lanes B and C.
+//! The main pane: channel header, the message list (`MessageList`) and the
+//! composer. Rich text, attachments and the hover toolbar arrive with
+//! lanes B and C.
+
+use std::cell::Cell;
+use std::rc::Rc;
 
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, Styled as _, Window, div, list, prelude::FluentBuilder as _, px,
+    SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::RowState;
 use owncord_ui::components::{Delivery, MessageRowView};
-use owncord_ui::{Key, Text, Theme, UserText};
-use owncord_viewmodel::{TimeLabel, time_label};
+use owncord_ui::{Key, RenderRow, Text, Theme, UserText};
+use owncord_viewmodel::{Date, TimeLabel, WindowRow, time_label};
 
 use super::shell::ServerShell;
 
@@ -29,15 +32,14 @@ fn time_text(label: TimeLabel) -> SharedString {
     }
 }
 
-fn row(shell: &ServerShell, ix: usize, cx: &gpui::App) -> AnyElement {
-    let Some(open) = &shell.open else {
-        return div().into_any_element();
-    };
-    let Some(r) = open.window.read(cx).rows().get(ix) else {
-        return div().into_any_element();
-    };
+/// Draws the main pane's rows; `today` names "Today" and "Yesterday".
+pub(crate) fn row_renderer(today: Rc<Cell<Date>>) -> RenderRow {
+    Rc::new(move |r, ix, _, _| row(r, ix, today.get()))
+}
+
+fn row(r: &WindowRow, ix: usize, today: Date) -> AnyElement {
     let time = match (r.starts_group, r.local_time) {
-        (true, Some(local)) => time_text(time_label(local, shell.today)),
+        (true, Some(local)) => time_text(time_label(local, today)),
         _ => SharedString::default(),
     };
     // No per-row spacing that depends on the row's place: the list caches
@@ -77,13 +79,10 @@ pub fn main_pane(
             )
         },
     );
-    let messages = list(
-        shell.list.clone(),
-        cx.processor(|this, ix, _window, cx| row(this, ix, cx)),
-    )
-    .flex_1()
-    .min_h_0()
-    .pb(t.space.s4);
+    let messages = div()
+        .flex_1()
+        .min_h_0()
+        .when_some(shell.open.as_ref(), |d, open| d.child(open.list.clone()));
     div()
         .debug_selector(|| "main-pane".into())
         .flex_1()

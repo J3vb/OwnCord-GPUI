@@ -13,6 +13,7 @@ pub mod chrome;
 pub mod components;
 pub mod destinations;
 pub mod kit;
+pub mod message_list;
 pub mod overlay;
 #[cfg(feature = "test-support")]
 pub mod testing;
@@ -21,6 +22,7 @@ pub mod theme;
 
 pub use destinations::DestinationRegistry;
 pub use kit::{Button, ButtonKind, CheckBox, FieldEvent, TextField};
+pub use message_list::{Anchor, MessageList, MessageListEvent, RenderRow};
 pub use overlay::OverlayHost;
 pub use text::{Key, Text, UserText};
 pub use theme::{Theme, ThemeTokens};
@@ -34,5 +36,4 @@ pub fn init(cx: &mut gpui::App) {
 // Layer edges from docs/architecture.md section 2.4 not used yet; their
 // lanes replace these with real imports.
 use owncord_bridge as _;
-use owncord_client as _;
 use owncord_text as _;
