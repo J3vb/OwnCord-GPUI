@@ -395,10 +395,15 @@ impl AlertPolicy {
             return None;
         }
         let popup = plan.popup.then(|| {
-            let author = view
-                .user_name(msg.user.id)
-                .or_else(|| msg.user.display_name.clone())
-                .unwrap_or_else(|| msg.user.username.clone());
+            // A webhook message is owned by one hidden account: name it by
+            // its byline. An imported message never arrives live.
+            let author = match &msg.webhook_author {
+                Some(hook) => words.webhook_author(&hook.name),
+                None => view
+                    .user_name(msg.user.id)
+                    .or_else(|| msg.user.display_name.clone())
+                    .unwrap_or_else(|| msg.user.username.clone()),
+            };
             let body = plain_body(rich, &words.spoiler, &|id| view.user_name(id));
             let shown = Shown {
                 place: notice_place(place.as_ref(), msg.channel_id),
@@ -862,6 +867,15 @@ mod tests {
         assert_eq!(popup.target.message, Some(mid(5)));
         assert!(a.flash);
         assert_eq!(a.chime, Some(Chime::Message));
+    }
+
+    #[test]
+    fn a_webhook_message_is_named_by_its_byline() {
+        let mut r = Rig::new();
+        let mut m = message(GENERAL, 5, ANA, "deployed");
+        m.webhook_author = serde_json::from_value(serde_json::json!({"name": "CI"})).ok();
+        let a = r.msg(&m, 0).unwrap();
+        assert_eq!(title(&a), "CI (BOT) in #general");
     }
 
     #[test]

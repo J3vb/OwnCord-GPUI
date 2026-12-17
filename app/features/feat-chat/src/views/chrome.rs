@@ -20,6 +20,7 @@ use owncord_ui::{Button, ButtonKind, Key, MenuItem, Text, Theme, UserText};
 use owncord_viewmodel::ConnectionBadge;
 
 use super::shell::{Fold, ServerShell};
+use super::status_menu::{status_menu, status_name};
 use super::tabs::{TabMode, TabSizes, fit_tabs};
 use crate::actions::ToggleMembers;
 
@@ -75,7 +76,7 @@ fn mention_pill(count: u32, cx: &gpui::App) -> gpui::Div {
         .font_weight(FontWeight::BOLD)
         .text_color(t.colors.on_fill)
         .child(if count > 99 {
-            SharedString::new_static("99+")
+            owncord_ui::Text::new(owncord_ui::Key::CountOver99).resolve()
         } else {
             SharedString::from(count.to_string())
         })
@@ -408,6 +409,11 @@ pub fn bottom_bar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl In
         .map(|n| SharedString::from(n.to_string()))
         .unwrap_or_default();
     let me = cx.entity().downgrade();
+    let own = shell.own_presence(cx);
+    let own_line: SharedString = own.custom.as_ref().map_or_else(
+        || status_name(own.status),
+        |c| SharedString::from(c.to_string()),
+    );
     let card = |d: gpui::Div| {
         d.h_full()
             .rounded(t.radius.lg)
@@ -431,28 +437,54 @@ pub fn bottom_bar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl In
                 .flex()
                 .items_center()
                 .gap(t.space.s2)
-                .child(Avatar::new(user.clone(), px(32.)))
+                .relative()
                 .child(
                     div()
+                        .id("user-identity")
+                        .debug_selector(|| "user-identity".into())
                         .flex_1()
                         .min_w_0()
+                        .h_full()
                         .flex()
-                        .flex_col()
+                        .items_center()
+                        .gap(t.space.s2)
+                        .px(t.space.s1)
+                        .rounded(t.radius.sm)
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(c.bg_hover))
+                        .tooltip(owncord_ui::kit::tooltip(
+                            Text::new(Key::StatusChange).resolve(),
+                        ))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.toggle_status_menu(window, cx);
+                        }))
                         .child(
-                            div()
-                                .truncate()
-                                .text_size(t.text.md)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(c.header_primary)
-                                .child(user),
+                            Avatar::new(user.clone(), px(32.)).status(own.status, c.bg_secondary),
                         )
                         .child(
                             div()
-                                .text_size(t.text.xs)
-                                .text_color(c.text_muted)
-                                .child(Text::new(Key::Online).resolve()),
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_size(t.text.md)
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(c.header_primary)
+                                        .child(user),
+                                )
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_size(t.text.xs)
+                                        .text_color(c.text_muted)
+                                        .child(own_line),
+                                ),
                         ),
                 )
+                .when(shell.status_menu, |d| d.child(status_menu(shell, cx)))
                 // Mic, deafen and settings arrive with the voice and
                 // settings lanes; they show without effect until then.
                 .child(Button::icon(

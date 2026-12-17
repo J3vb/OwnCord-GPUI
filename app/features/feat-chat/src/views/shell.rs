@@ -57,7 +57,7 @@ impl Fold {
 /// The server shell.
 pub struct ServerShell {
     pub(crate) models: Entity<ViewModels>,
-    chat: Rc<dyn ChatActions>,
+    pub(crate) chat: Rc<dyn ChatActions>,
     pub(crate) composer: TextField,
     pub(crate) open: Option<OpenWindow>,
     pub(crate) today: Date,
@@ -75,6 +75,18 @@ pub struct ServerShell {
     pub(crate) members_overlay: bool,
     /// The sidebar open over the chat (narrow layout).
     pub(crate) sidebar_overlay: bool,
+    /// The user bar's status menu is open (UI-14).
+    pub(crate) status_menu: bool,
+    /// The status picked in each session, shown before the server's echo.
+    pub(crate) chosen_status:
+        std::collections::HashMap<SessionId, owncord_client::types::UserStatus>,
+    /// The status menu's custom status field.
+    pub(crate) custom_status: TextField,
+    /// The typing line, its own view: typing is the chattiest change.
+    pub(crate) typing: Entity<super::messages::TypingLine>,
+    /// The unread revision drawn last: only a counter change redraws the
+    /// shell, never a typing change.
+    unread_rev: u64,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
     _new_day: Task<()>,
@@ -95,12 +107,15 @@ impl ServerShell {
             cx,
         );
         let search = TextField::new(Text::new(Key::SearchJumpPlaceholder), false, window, cx);
+        let custom_status =
+            TextField::new(Text::new(Key::StatusCustomPlaceholder), false, window, cx);
         let m = models.read(cx);
-        let (servers, tree, members, navigator) = (
+        let (servers, tree, members, navigator, activity) = (
             m.servers.clone(),
             m.tree.clone(),
             m.members.clone(),
             m.navigator.clone(),
+            m.activity.clone(),
         );
         let tz = m.tz().clone();
         let today = today(&tz);
@@ -115,6 +130,11 @@ impl ServerShell {
                 FieldEvent::Changed => {
                     this.search_pick = 0;
                     cx.notify();
+                }
+            }),
+            custom_status.subscribe(window, cx, |this, ev, _, cx| {
+                if ev == FieldEvent::Submit {
+                    this.commit_custom_status(cx);
                 }
             }),
             cx.observe_in(&navigator, window, |this, _, window, cx| {
@@ -134,6 +154,18 @@ impl ServerShell {
             }
         }));
         subs.push(cx.observe(&servers, |_, _, cx| cx.notify()));
+        subs.push(cx.observe(&activity, |this, activity, cx| {
+            let rev = activity.read(cx).unread_rev();
+            if rev != this.unread_rev {
+                this.unread_rev = rev;
+                cx.notify();
+            }
+        }));
+        let typing = {
+            let models = models.clone();
+            cx.new(|cx| super::messages::TypingLine::new(models, cx))
+        };
+        let unread_rev = activity.read(cx).unread_rev();
         subs.push(cx.observe(&members, |this, _, cx| {
             this.remeasure_on_new_names(cx);
             cx.notify();
@@ -152,6 +184,11 @@ impl ServerShell {
             names: Names::default(),
             members_overlay: false,
             sidebar_overlay: false,
+            status_menu: false,
+            chosen_status: std::collections::HashMap::new(),
+            custom_status,
+            typing,
+            unread_rev,
             focus: cx.focus_handle(),
             _subscriptions: subs,
             _new_day: Self::refresh_each_day(tz, cx),
@@ -202,6 +239,11 @@ impl ServerShell {
     /// The open channel (tests).
     pub fn open_channel(&self) -> Option<ChannelId> {
         self.open.as_ref().map(|o| o.channel)
+    }
+
+    /// The typing line's text now (tests).
+    pub fn typing_text(&self, cx: &gpui::App) -> Option<gpui::SharedString> {
+        self.typing.read(cx).text(cx)
     }
 
     /// The composer (tests).
@@ -410,10 +452,11 @@ impl ServerShell {
     fn close_overlays(&mut self, ev: &gpui::KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         if ev.keystroke.key == "escape"
             && !ev.keystroke.modifiers.modified()
-            && (self.members_overlay || self.sidebar_overlay)
+            && (self.members_overlay || self.sidebar_overlay || self.status_menu)
         {
             self.members_overlay = false;
             self.sidebar_overlay = false;
+            self.status_menu = false;
             cx.stop_propagation();
             cx.notify();
         }
@@ -546,6 +589,15 @@ mod tests {
         fn load_older(&self, _: SessionId, _: WindowKey, _: &mut gpui::App) {}
         fn load_newer(&self, _: SessionId, _: WindowKey, _: &mut gpui::App) {}
         fn release_history(&self, _: SessionId, _: WindowKey, _: &mut gpui::App) {}
+        fn set_presence(
+            &self,
+            _: SessionId,
+            _: Option<owncord_client::types::UserStatus>,
+            _: Option<String>,
+            _: owncord_client::types::UserStatus,
+            _: &mut gpui::App,
+        ) {
+        }
     }
 
     /// A day that passed while the machine slept (the midnight timer did

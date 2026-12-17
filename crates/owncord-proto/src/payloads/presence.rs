@@ -5,10 +5,10 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use std::fmt;
 
-use super::ServerPayload;
 use super::members::present;
-use crate::ServerMsgType;
+use super::{ClientPayload, ServerPayload};
 use crate::ids::{ChannelId, UserId};
+use crate::{ClientMsgType, ServerMsgType};
 
 /// A member's presence status as this viewer sees it. `status` is
 /// per-viewer: an invisible member is `Offline` to everyone but
@@ -208,9 +208,59 @@ impl ServerPayload for Typing {
     const TYPE: ServerMsgType = ServerMsgType::Typing;
 }
 
+/// `presence_update` (client to server): the viewer's own status and,
+/// when `custom_status` is set, its custom status line (`""` clears it;
+/// left out, the stored text stays). The server allows one a user every
+/// 10 s (protocol.md "presence_update"). Content-bearing: `Debug` prints
+/// sizes.
+#[derive(Clone, PartialEq, Eq, Serialize)]
+pub struct PresenceUpdate {
+    /// Online, idle, do not disturb or invisible; never offline.
+    pub status: UserStatus,
+    /// The custom status line, at most 128 characters.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custom_status: Option<String>,
+}
+
+impl ClientPayload for PresenceUpdate {
+    const TYPE: ClientMsgType = ClientMsgType::PresenceUpdate;
+}
+
+impl fmt::Debug for PresenceUpdate {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PresenceUpdate")
+            .field("status", &self.status)
+            .field(
+                "custom_status_len",
+                &self.custom_status.as_ref().map(String::len),
+            )
+            .finish()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn presence_update_leaves_out_an_unset_custom_status() {
+        let plain = PresenceUpdate {
+            status: UserStatus::Dnd,
+            custom_status: None,
+        };
+        let json = serde_json::to_value(&plain).unwrap();
+        assert_eq!(json, serde_json::json!({"status": "dnd"}));
+        let clear = PresenceUpdate {
+            status: UserStatus::Online,
+            custom_status: Some(String::new()),
+        };
+        let json = serde_json::to_value(&clear).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"status": "online", "custom_status": ""})
+        );
+        assert!(!format!("{plain:?}").contains("dnd\""));
+    }
 
     #[test]
     fn presence_tells_absent_from_null() {

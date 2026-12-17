@@ -15,7 +15,7 @@ use feat_chat::{ChatActions, SendRejected, ServerShell};
 use gpui::{
     App, AppContext as _, Bounds, Entity, Pixels, Size, TestAppContext, VisualTestContext, px, size,
 };
-use owncord_client::types::{ChannelId, SessionId, WindowKey};
+use owncord_client::types::{ChannelId, SessionId, UserStatus, WindowKey};
 use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
 
 #[derive(Default)]
@@ -24,6 +24,8 @@ struct Sent(
     Cell<Option<SendRejected>>,
     /// Paging asks, in order: ("older" | "newer" | "release", channel).
     RefCell<Vec<(&'static str, ChannelId)>>,
+    /// Status changes, in order.
+    RefCell<Vec<(Option<UserStatus>, Option<String>)>>,
 );
 
 struct Chat(Rc<Sent>);
@@ -50,6 +52,16 @@ impl ChatActions for Chat {
     }
     fn release_history(&self, _: SessionId, w: WindowKey, _: &mut App) {
         self.0.2.borrow_mut().push(("release", w.0));
+    }
+    fn set_presence(
+        &self,
+        _: SessionId,
+        status: Option<UserStatus>,
+        custom: Option<String>,
+        _: UserStatus,
+        _: &mut App,
+    ) {
+        self.0.3.borrow_mut().push((status, custom));
     }
 }
 
@@ -299,15 +311,17 @@ fn a_session_whose_channels_arrive_later_opens_its_first_channel(cx: &mut TestAp
 
 /// A message appended below the last row leaves no gap: the row that was
 /// last keeps the height the list measured for it, and the space under the
-/// newest row stays the list's bottom padding.
+/// newest row stays the list's bottom padding, above the typing line.
 #[gpui::test]
 fn an_appended_message_leaves_no_gap_above_it(cx: &mut TestAppContext) {
     use owncord_client::types::{DeltaGroup, DeltaKind, Rev, WindowKey};
 
     let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let typing = bounds(&mut vcx, "typing-line");
     let composer = bounds(&mut vcx, "composer");
+    assert_eq!(typing.bottom(), composer.origin.y);
     let last = bounds(&mut vcx, "message-row-11");
-    assert_eq!(last.bottom() + px(16.), composer.origin.y);
+    assert_eq!(last.bottom() + px(16.), typing.origin.y);
 
     let rows = fixtures::messages(fixtures::GENERAL, 13);
     vcx.update(|_, cx| {
@@ -330,7 +344,7 @@ fn an_appended_message_leaves_no_gap_above_it(cx: &mut TestAppContext) {
     let newest = bounds(&mut vcx, "message-row-12");
     assert_eq!(before.bottom(), newest.origin.y, "no gap between the rows");
     assert_eq!(before.size.height, last.size.height);
-    assert_eq!(newest.bottom() + px(16.), composer.origin.y);
+    assert_eq!(newest.bottom() + px(16.), typing.origin.y);
 }
 
 /// The open channel is removed: the shell opens the first text channel.
@@ -431,4 +445,118 @@ fn ctrl_k_jumps_to_a_channel(cx: &mut TestAppContext) {
         vcx.debug_bounds("jump-results").is_none(),
         "Escape closes it"
     );
+}
+
+/// UI-08 and UI-13: an unread counter reaches the server tab and the typing
+/// line names who types.
+#[gpui::test]
+fn unread_counts_reach_the_tab_and_end_with_the_channel(cx: &mut TestAppContext) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev, UnreadRow, UserId};
+
+    let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let mut row = UnreadRow::default();
+    row.unread = 4;
+    row.mentions = 2;
+    let apply = |kinds: Vec<DeltaKind>, rev: u64, vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            models.update(cx, |m, cx| {
+                m.apply_group(DeltaGroup::new(session(), Rev(rev), kinds), cx);
+            });
+        });
+        vcx.run_until_parked();
+    };
+    let tab = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let m = models.read(cx);
+            let e = m.servers.read(cx).active().cloned().unwrap();
+            (e.unread, e.mentions)
+        })
+    };
+    apply(
+        vec![
+            DeltaKind::UnreadChanged {
+                channel: ch(2),
+                unread: row,
+            },
+            DeltaKind::TypingChanged {
+                channel: ch(fixtures::GENERAL),
+                users: vec![UserId::new(1).unwrap(), UserId::new(99).unwrap()].into(),
+            },
+        ],
+        2,
+        &mut vcx,
+    );
+    assert_eq!(tab(&mut vcx), (true, 2));
+    let typing = vcx.update(|_, cx| {
+        let m = models.read(cx);
+        m.activity
+            .read(cx)
+            .typing(session(), ch(fixtures::GENERAL))
+            .len()
+    });
+    assert_eq!(typing, 2);
+    let line = vcx.update(|_, cx| shell.read(cx).typing_text(cx));
+    assert_eq!(line.as_deref(), Some("owl and Someone are typing..."));
+    let _ = bounds(&mut vcx, "typing-line");
+    let _ = bounds(&mut vcx, "member-list");
+    // A channel that goes away takes its counters with it.
+    apply(
+        vec![DeltaKind::ChannelRemoved { channel: ch(2) }],
+        3,
+        &mut vcx,
+    );
+    assert_eq!(tab(&mut vcx), (false, 0));
+}
+
+/// UI-14: a click on the user bar's name opens the status menu; a status
+/// goes out with the custom status left alone, Enter in the field sets the
+/// custom status, and Escape closes the menu.
+#[gpui::test]
+fn the_status_menu_sets_a_status_and_a_custom_status(cx: &mut TestAppContext) {
+    use owncord_client::types::UserId;
+
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.servers
+                .update(cx, |s, _| s.set_user(session(), UserId::new(1).unwrap()));
+        });
+    });
+    let click = |vcx: &mut VisualTestContext, name: &'static str| {
+        let b = bounds(vcx, name);
+        vcx.simulate_click(b.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+    };
+    click(&mut vcx, "user-identity");
+    bounds(&mut vcx, "status-menu");
+    click(&mut vcx, "status-dnd");
+    assert!(
+        vcx.debug_bounds("status-menu").is_none(),
+        "closes on a pick"
+    );
+    assert_eq!(sent.3.borrow().as_slice(), &[(Some(UserStatus::Dnd), None)]);
+    // The bar shows the pick at once, before any echo.
+    let shown = vcx.update(|_, cx| shell.read(cx).own_presence(cx).status);
+    assert_eq!(shown, UserStatus::Dnd);
+
+    click(&mut vcx, "user-identity");
+    click(&mut vcx, "custom-status");
+    vcx.simulate_input("  heads down ");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(
+        sent.3.borrow().last(),
+        Some(&(None, Some("heads down".to_owned()))),
+        "a custom status keeps the chosen status"
+    );
+    assert!(vcx.debug_bounds("status-menu").is_none());
+
+    click(&mut vcx, "user-identity");
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert!(
+        vcx.debug_bounds("status-menu").is_none(),
+        "Escape closes it"
+    );
+    assert_eq!(sent.3.borrow().len(), 2);
 }

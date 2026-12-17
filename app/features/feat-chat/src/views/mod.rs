@@ -6,4 +6,5 @@ pub mod panels;
 pub(crate) mod rich;
 pub mod search;
 pub mod shell;
+pub mod status_menu;
 pub mod tabs;

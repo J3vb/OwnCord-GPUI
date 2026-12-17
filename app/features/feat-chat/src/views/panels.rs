@@ -3,15 +3,18 @@
 
 use gpui::{
     Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, px,
+    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::ChannelKind;
 use owncord_ui::components::{
     CategoryHeader, ChannelGlyph, ChannelRowView, MemberRowView, VoiceParticipantRow, section_label,
 };
 use owncord_ui::kit::{IconName, icon};
+use owncord_ui::theme::parse_hex;
 use owncord_ui::{Key, Text, Theme, UserText};
 use owncord_viewmodel::GroupKey;
+use owncord_viewmodel::member_groups::{GroupKind, MemberGroup};
+use owncord_viewmodel::member_list::Member;
 
 use super::shell::ServerShell;
 
@@ -35,6 +38,8 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
         .map(|e| SharedString::from(e.name.to_string()))
         .unwrap_or_default();
     let tree = m.tree.read(cx);
+    let activity = m.activity.read(cx);
+    let session = tree.session();
     let open = shell.open_channel();
     let me = cx.entity().downgrade();
 
@@ -53,12 +58,14 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
             let id = ch.id;
             let me = me.clone();
             let is_text = ch.kind != ChannelKind::Voice;
+            let (unread, mentions) = session.map_or((0, 0), |s| activity.unread(s, id));
             let mut row = ChannelRowView::new(
                 ("channel", id.get().unsigned_abs()),
                 UserText::new(ch.name.to_string()),
                 glyph(ch.kind),
             )
-            .active(open == Some(id));
+            .active(open == Some(id))
+            .unread(unread > 0, mentions);
             if is_text {
                 row = row.on_click(move |_, cx| {
                     me.update(cx, |s, cx| s.select_channel(id, cx)).ok();
@@ -123,17 +130,59 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
         )
 }
 
-/// The right member list card.
+/// A group's header text: "OWNER — 1", "ONLINE — 3", "OFFLINE — 2".
+pub(crate) fn group_label(group: &MemberGroup) -> SharedString {
+    let count = group.entries.len().to_string();
+    let text = match (&group.kind, &group.name) {
+        (GroupKind::Online, _) => Text::new(Key::MembersOnlineGroup),
+        (GroupKind::Offline, _) => Text::new(Key::MembersOfflineGroup),
+        (_, name) => Text::new(Key::MembersRoleGroup)
+            .arg("role", name.as_deref().unwrap_or_default().to_uppercase()),
+    };
+    text.arg("count", count).resolve()
+}
+
+/// The line under a member's name: the custom status wins over the game.
+pub(crate) fn member_line(m: &Member) -> Option<SharedString> {
+    let p = &m.presence;
+    if let Some(custom) = p.custom_status.as_ref().filter(|s| !s.trim().is_empty()) {
+        return Some(SharedString::from(custom.to_string()));
+    }
+    p.activity.as_ref().map(|game| {
+        Text::new(Key::MemberPlaying)
+            .arg("game", game.name.to_string())
+            .resolve()
+    })
+}
+
+/// The right member list card (design UI-13).
 pub fn member_list(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoElement + use<> {
     let t = *Theme::of(cx);
     let c = t.colors;
-    let members = shell.models.read(cx).members.read(cx).clone();
-    let rows = members.members().iter().map(|m| {
-        MemberRowView::new(
-            ("member", m.user.get().unsigned_abs()),
-            UserText::new(m.name.to_string()),
-        )
-    });
+    let m = shell.models.read(cx);
+    let members = m.members.read(cx).clone();
+    let in_voice = m.tree.read(cx).voice_users();
+    let mut rows = Vec::new();
+    for group in members.groups() {
+        rows.push(section_label(group_label(group), cx).into_any_element());
+        for entry in &group.entries {
+            let Some(member) = members.members().get(entry.index) else {
+                continue;
+            };
+            rows.push(
+                MemberRowView::new(
+                    ("member", member.user.get().unsigned_abs()),
+                    UserText::new(member.name.to_string()),
+                )
+                .status(member.status())
+                .color(entry.color.as_deref().and_then(parse_hex))
+                .line(member_line(member))
+                .in_voice(in_voice.contains(&member.user))
+                .into_any_element(),
+            );
+        }
+    }
+    let empty = rows.is_empty();
     div()
         .id("member-list")
         .debug_selector(|| "member-list".into())
@@ -144,6 +193,94 @@ pub fn member_list(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl I
         .border_1()
         .border_color(c.border)
         .overflow_y_scroll()
-        .child(section_label(Text::new(Key::MembersHeading).resolve(), cx))
+        .pb(t.space.s2)
         .children(rows)
+        .when(empty, |d| {
+            d.child(section_label(Text::new(Key::MembersHeading).resolve(), cx))
+                .child(
+                    div()
+                        .px(t.space.s4)
+                        .text_size(t.text.md)
+                        .text_color(c.text_muted)
+                        .child(Text::new(Key::MembersEmpty).resolve()),
+                )
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use owncord_client::types::{
+        Delta, DeltaKind, GameActivity, MemberRow, PresenceRow, Rev, RoleId, SessionId, UserId,
+        UserStatus,
+    };
+    use owncord_viewmodel::MemberList;
+    use owncord_viewmodel::member_groups::{GroupEntry, GroupKind, MemberGroup};
+
+    use super::{group_label, member_line};
+
+    fn group(kind: GroupKind, name: Option<&str>, count: usize) -> MemberGroup {
+        MemberGroup {
+            kind,
+            name: name.map(Arc::from),
+            entries: (0..count)
+                .map(|index| GroupEntry { index, color: None })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn group_headers_carry_their_counts() {
+        let owner = group(GroupKind::Role(RoleId::new(1).unwrap()), Some("Owner"), 1);
+        assert_eq!(group_label(&owner).as_ref(), "OWNER \u{2014} 1");
+        assert_eq!(
+            group_label(&group(GroupKind::Online, None, 3)).as_ref(),
+            "ONLINE \u{2014} 3"
+        );
+        assert_eq!(
+            group_label(&group(GroupKind::Offline, None, 2)).as_ref(),
+            "OFFLINE \u{2014} 2"
+        );
+    }
+
+    #[test]
+    fn a_custom_status_wins_over_the_game() {
+        let mut both = PresenceRow::new(UserStatus::Online);
+        both.custom_status = Some(Arc::from("brb"));
+        both.activity = GameActivity::new("Chess", 0);
+        let mut game = PresenceRow::new(UserStatus::Online);
+        game.activity = GameActivity::new("Chess", 0);
+        let mut blank = PresenceRow::new(UserStatus::Idle);
+        blank.custom_status = Some(Arc::from("  "));
+        let rows = [both, game, blank];
+        let mut l = MemberList::new();
+        l.apply(&Delta {
+            session_id: SessionId::new(1).unwrap(),
+            rev: Rev(1),
+            kind: DeltaKind::MembersSnapshot {
+                members: rows
+                    .into_iter()
+                    .zip(1..)
+                    .map(|(p, n)| {
+                        let name = format!("m{n}");
+                        (
+                            Arc::new(MemberRow::new(UserId::new(n).unwrap(), &name)),
+                            Arc::new(p),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .into(),
+            },
+        });
+        let lines: Vec<_> = l
+            .members()
+            .iter()
+            .map(|m| member_line(m).map(|s| s.to_string()))
+            .collect();
+        assert_eq!(
+            lines,
+            [Some("brb".into()), Some("Playing Chess".into()), None]
+        );
+    }
 }

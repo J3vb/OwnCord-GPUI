@@ -32,8 +32,25 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) -> Self {
         let navigator = models.read(cx).navigator.clone();
+        // Activation callbacks report changes only: start from the truth.
+        let active = window.is_window_active();
+        navigator.update(cx, |n, cx| {
+            if n.set_window_focused(active) {
+                cx.notify();
+            }
+        });
         let subs = vec![
             cx.observe(&navigator, |_, _, cx| cx.notify()),
+            // Closed (to the tray, D-42): nothing is being read, whatever
+            // the last activation callback said.
+            cx.on_release(|this: &mut Self, cx| {
+                let navigator = this.models.read(cx).navigator.clone();
+                navigator.update(cx, |n, cx| {
+                    if n.set_window_focused(false) {
+                        cx.notify();
+                    }
+                });
+            }),
             cx.observe_window_activation(window, |this, window, cx| {
                 let active = window.is_window_active();
                 let navigator = this.models.read(cx).navigator.clone();

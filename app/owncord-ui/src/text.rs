@@ -125,6 +125,48 @@ pub enum Key {
     TotpInvalidCode,
     /// The member list heading.
     MembersHeading,
+    /// A role group's header: "{role} — {count}" (UI-13).
+    MembersRoleGroup,
+    /// "ONLINE — {count}".
+    MembersOnlineGroup,
+    /// "OFFLINE — {count}".
+    MembersOfflineGroup,
+    /// A count past 99: "99+".
+    CountOver99,
+    /// "Idle" (UI-14 status menu).
+    StatusIdle,
+    /// "Do Not Disturb".
+    StatusDnd,
+    /// "Invisible".
+    StatusInvisible,
+    /// The note under Do Not Disturb.
+    StatusDndNote,
+    /// The note under Invisible.
+    StatusInvisibleNote,
+    /// The custom status field's placeholder.
+    StatusCustomPlaceholder,
+    /// Clears the custom status.
+    StatusClearCustom,
+    /// Opens the status menu (the user bar's tooltip).
+    StatusChange,
+    /// "Copy User ID".
+    CopyUserId,
+    /// The member list with nobody in it.
+    MembersEmpty,
+    /// A member's game line: "Playing {game}".
+    MemberPlaying,
+    /// "In a voice channel" (the speaker icon's tooltip).
+    MemberInVoice,
+    /// "{name} is typing...".
+    TypingOne,
+    /// "{first} and {second} are typing...".
+    TypingTwo,
+    /// "{first}, {second}, and {third} are typing...".
+    TypingThree,
+    /// "Several people are typing...".
+    TypingMany,
+    /// A typist whose name is not known yet.
+    TypingSomeone,
     /// "Mute".
     Mute,
     /// "Deafen".
@@ -143,6 +185,34 @@ pub enum Key {
     TrayTooltipUnreadOne,
     /// "OwnCord — {count} unread mentions"; `{count}` may end in `+`.
     TrayTooltipUnread,
+    /// "{author} in {place}" (notification title).
+    NoticeInPlace,
+    /// "{author} mentioned you in {place}" (notification title).
+    NoticeMentioned,
+    /// "New message in {place}" (notification title without an author).
+    NoticeNewIn,
+    /// "You were mentioned in {place}" (notification title without an author).
+    NoticeMentionedIn,
+    /// "{channel} › {thread}" (a followed thread's place).
+    NoticeInThread,
+    /// "Channel {id}": the name of a channel the client does not know.
+    NoticeChannelFallback,
+    /// "Spoiler": what a hidden spoiler shows in a notification body.
+    NoticeSpoiler,
+    /// "sent an attachment" (notification body).
+    NoticeAttachmentOne,
+    /// "sent {count} attachments" (notification body).
+    NoticeAttachmentOther,
+    /// "OwnCord" (notification title in streamer mode).
+    NoticeStreamerTitle,
+    /// "New message" (notification body in streamer mode).
+    NoticeStreamerBody,
+    /// "{name} (BOT)": a webhook's byline in a notification title.
+    NoticeWebhookTagged,
+    /// "Webhook": the byline of a webhook whose name is empty.
+    NoticeWebhookUnknown,
+    /// "Open" (the click action of a notification).
+    NoticeOpen,
     /// "Back to sign in" (code step, UI-02).
     TotpBack,
     /// "Copy" (certificate fingerprint, UI-03).
@@ -304,6 +374,27 @@ fn english(key: Key) -> &'static str {
         Key::PasswordRequired => "Password is required.",
         Key::TotpInvalidCode => "Enter a 6-digit code or an 11-character recovery code.",
         Key::MembersHeading => "MEMBERS",
+        Key::MembersRoleGroup => "{role} \u{2014} {count}",
+        Key::MembersOnlineGroup => "ONLINE \u{2014} {count}",
+        Key::MembersOfflineGroup => "OFFLINE \u{2014} {count}",
+        Key::CountOver99 => "99+",
+        Key::StatusIdle => "Idle",
+        Key::StatusDnd => "Do Not Disturb",
+        Key::StatusInvisible => "Invisible",
+        Key::StatusDndNote => "You will not receive desktop notifications",
+        Key::StatusInvisibleNote => "You will appear offline",
+        Key::StatusCustomPlaceholder => "Set a custom status",
+        Key::StatusClearCustom => "Clear custom status",
+        Key::StatusChange => "Change status",
+        Key::CopyUserId => "Copy User ID",
+        Key::MembersEmpty => "No members online",
+        Key::MemberPlaying => "Playing {game}",
+        Key::MemberInVoice => "In a voice channel",
+        Key::TypingOne => "{name} is typing...",
+        Key::TypingTwo => "{first} and {second} are typing...",
+        Key::TypingThree => "{first}, {second}, and {third} are typing...",
+        Key::TypingMany => "Several people are typing...",
+        Key::TypingSomeone => "Someone",
         Key::Mute => "Mute",
         Key::Deafen => "Deafen",
         Key::Settings => "Settings",
@@ -313,6 +404,20 @@ fn english(key: Key) -> &'static str {
         Key::TrayTooltip => "OwnCord",
         Key::TrayTooltipUnreadOne => "OwnCord \u{2014} 1 unread mention",
         Key::TrayTooltipUnread => "OwnCord \u{2014} {count} unread mentions",
+        Key::NoticeInPlace => "{author} in {place}",
+        Key::NoticeMentioned => "{author} mentioned you in {place}",
+        Key::NoticeNewIn => "New message in {place}",
+        Key::NoticeMentionedIn => "You were mentioned in {place}",
+        Key::NoticeInThread => "{channel} \u{203a} {thread}",
+        Key::NoticeChannelFallback => "Channel {id}",
+        Key::NoticeSpoiler => "Spoiler",
+        Key::NoticeAttachmentOne => "sent an attachment",
+        Key::NoticeAttachmentOther => "sent {count} attachments",
+        Key::NoticeStreamerTitle => "OwnCord",
+        Key::NoticeStreamerBody => "New message",
+        Key::NoticeWebhookTagged => "{name} (BOT)",
+        Key::NoticeWebhookUnknown => "Webhook",
+        Key::NoticeOpen => "Open",
         Key::TotpBack => "Back to sign in",
         Key::CertCopy => "Copy",
         Key::MentionUnknownUser => "@unknown-user",
