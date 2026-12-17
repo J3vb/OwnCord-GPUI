@@ -13,7 +13,9 @@
 use std::rc::Rc;
 
 use gpui::{AppContext as _, Entity, TestAppContext};
-use owncord_app::platform::{apply, watch_pending_links};
+use owncord_app::platform::{
+    MainWindow, ReopenMain, apply, set_tray_present, tray_live, watch_pending_links, window_closed,
+};
 use owncord_client::platform::{DeepLink, LinkHost, NoticeTarget, PlatformEvent, deep_link};
 use owncord_client::types::{ChannelId, MessageId, SessionId};
 use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
@@ -121,4 +123,64 @@ fn a_link_that_starts_the_app_opens_once_the_channels_load(cx: &mut TestAppConte
     cx.update(|cx| fixtures::load(&models, session, 5, cx));
     cx.run_until_parked();
     assert_eq!(main_channel(&models, cx), Some(general()));
+}
+
+fn count_reopens(cx: &mut TestAppContext) -> Rc<std::cell::Cell<u32>> {
+    let reopened = Rc::new(std::cell::Cell::new(0));
+    let r = Rc::clone(&reopened);
+    cx.update(|cx| {
+        cx.set_global(MainWindow::default());
+        cx.set_global(ReopenMain(Rc::new(move |_| r.set(r.get() + 1))));
+    });
+    reopened
+}
+
+/// D-42: with the window closed to a live tray, Activate opens it again,
+/// once, even while it is still opening; the tray going away with no window
+/// opens it too.
+#[gpui::test]
+fn a_closed_window_comes_back_on_activate_and_when_the_tray_goes(cx: &mut TestAppContext) {
+    let (models, _) = loaded(cx);
+    let reopened = count_reopens(cx);
+    cx.update(|cx| {
+        set_tray_present(cx);
+        apply(PlatformEvent::Activate, &models, cx);
+    });
+    assert_eq!(reopened.get(), 1);
+    cx.update(|cx| {
+        MainWindow::opening(cx);
+        apply(PlatformEvent::Activate, &models, cx);
+    });
+    assert_eq!(reopened.get(), 1, "no second window while one opens");
+    cx.update(|cx| {
+        MainWindow::opened(None, cx);
+        apply(PlatformEvent::TrayShown(true), &models, cx);
+    });
+    assert_eq!(reopened.get(), 1, "the tray coming back opens nothing");
+    cx.update(|cx| apply(PlatformEvent::TrayShown(false), &models, cx));
+    assert_eq!(reopened.get(), 2, "no tray and no window: open one");
+    assert!(!cx.update(|cx| tray_live(cx)));
+}
+
+/// Closing the main window keeps the app while a tray shows the icon.
+#[gpui::test]
+fn closing_the_window_to_a_live_tray_keeps_the_app(cx: &mut TestAppContext) {
+    let (models, _) = loaded(cx);
+    let reopened = count_reopens(cx);
+    let window = cx.add_window(|_, _| gpui::Empty);
+    let id = window.window_id();
+    cx.update(|cx| {
+        MainWindow::opened(Some(window.into()), cx);
+        set_tray_present(cx);
+    });
+    window
+        .update(cx, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| {
+        window_closed(cx, id);
+        assert!(tray_live(cx), "not quitting: quit would drop the tray");
+        apply(PlatformEvent::Activate, &models, cx);
+    });
+    assert_eq!(reopened.get(), 1);
 }

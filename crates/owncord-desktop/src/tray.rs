@@ -6,7 +6,11 @@
 use std::fmt;
 use std::sync::Arc;
 
-use crate::event::TrayCommand;
+pub use owncord_platform::tray::TrayIcon;
+pub use owncord_platform::tray::TrayState;
+use owncord_platform::tray::{TrayAction, TrayEntry, TrayEvent, TrayHandler};
+
+use crate::event::{PlatformEvent, PlatformEventSender, TrayCommand};
 
 /// Most unread messages the tooltip counts exactly.
 pub const MAX_COUNTED_UNREAD: u32 = 99;
@@ -90,6 +94,92 @@ impl TrayModel {
     }
 }
 
+impl TrayMenu {
+    /// The menu as the OS adapter draws it.
+    pub fn state(&self) -> TrayState {
+        TrayState {
+            tooltip: self.tooltip.clone(),
+            entries: self
+                .items
+                .iter()
+                .map(|item| TrayEntry {
+                    action: match item.command {
+                        TrayCommand::Open => TrayAction::Open,
+                        TrayCommand::Quit => TrayAction::Quit,
+                    },
+                    label: item.label.clone(),
+                })
+                .collect(),
+        }
+    }
+}
+
+/// What a tray event asks of the app.
+fn event_for(event: TrayEvent) -> PlatformEvent {
+    match event {
+        TrayEvent::Action(TrayAction::Open) => PlatformEvent::Tray(TrayCommand::Open),
+        TrayEvent::Action(TrayAction::Quit) => PlatformEvent::Tray(TrayCommand::Quit),
+        TrayEvent::Shown(shown) => PlatformEvent::TrayShown(shown),
+    }
+}
+
+/// The OS tray icon. Dropping it removes the icon.
+#[derive(Debug)]
+pub struct SystemTray {
+    #[cfg(target_os = "linux")]
+    inner: owncord_platform::tray::LinuxTray,
+}
+
+impl SystemTray {
+    /// Shows the icon with `menu`; clicks and tray-host changes arrive as
+    /// [`PlatformEvent`]s. `None` where no tray host is available (or no
+    /// adapter yet): the app then runs without a tray (D-42).
+    pub async fn start(
+        app_id: &str,
+        title: &str,
+        icon: &TrayIcon,
+        menu: &TrayMenu,
+        events: PlatformEventSender,
+    ) -> Option<Self> {
+        let handler: TrayHandler = Arc::new(move |e| {
+            events.offer(event_for(e));
+        });
+        #[cfg(target_os = "linux")]
+        {
+            match owncord_platform::tray::LinuxTray::spawn(
+                app_id,
+                title,
+                icon,
+                menu.state(),
+                handler,
+            )
+            .await
+            {
+                Ok(inner) => Some(Self { inner }),
+                Err(e) => {
+                    tracing::info!(error = %e, "running without a tray");
+                    None
+                }
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (app_id, title, icon, menu, handler);
+            None
+        }
+    }
+
+    /// Redraws the tooltip and menu.
+    pub async fn update(&self, menu: &TrayMenu) {
+        #[cfg(target_os = "linux")]
+        if !self.inner.update(menu.state()).await {
+            tracing::debug!("the tray has ended");
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = menu;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -103,6 +193,33 @@ mod tests {
                 format!("App: {n}{} unread", if more { "+" } else { "" })
             }),
         }
+    }
+
+    #[test]
+    fn tray_events_become_platform_events_and_the_menu_maps_to_os_entries() {
+        assert_eq!(
+            event_for(TrayEvent::Action(TrayAction::Quit)),
+            PlatformEvent::Tray(TrayCommand::Quit)
+        );
+        assert_eq!(
+            event_for(TrayEvent::Shown(false)),
+            PlatformEvent::TrayShown(false)
+        );
+        let state = TrayModel::default().menu(&text()).state();
+        assert_eq!(state.tooltip, "App");
+        assert_eq!(
+            state.entries,
+            [
+                TrayEntry {
+                    action: TrayAction::Open,
+                    label: "Open".into()
+                },
+                TrayEntry {
+                    action: TrayAction::Quit,
+                    label: "Quit".into()
+                },
+            ]
+        );
     }
 
     #[test]

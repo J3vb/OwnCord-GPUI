@@ -19,7 +19,7 @@ use owncord_voice::UnavailableEngine;
 
 use crate::chat::ClientChat;
 use crate::connect_backend::ClientConnect;
-use crate::platform::{InstanceListener, MainWindow};
+use crate::platform::{InstanceListener, MainWindow, ReopenMain};
 use crate::shell::AppShell;
 
 /// Called once the main window is open.
@@ -116,6 +116,8 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
     let (events_tx, events) = os::platform_events();
     let first_event = instance.as_ref().map(|(_, req)| os::event_for(&req.launch));
     let serving = instance.map(|(lock, _)| lock).zip(slot.handle());
+    // The tray belongs to a real run, not to tests or measurements.
+    let with_tray = serving.is_some();
     owncord_ui::kit::application().run(move |cx| {
         owncord_ui::init(cx);
         Tokio::init(cx, slot);
@@ -135,6 +137,9 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             events_tx.offer(first);
         }
         open_main_window(config, models, registry, handle, cx);
+        if with_tray {
+            start_tray(events_tx.clone(), cx);
+        }
     });
     // Keep the client (and its output router) alive for the whole run.
     drop(client);
@@ -274,8 +279,8 @@ fn exit_after_hang() {
     std::process::exit(1);
 }
 
-/// Wires the quit path (section 3.6): closing the last window quits
-/// through the bridge's shutdown sequence, which runs the client's shutdown
+/// Wires the quit path (section 3.6): closing the last window without a
+/// live tray (D-42) quits through the bridge's shutdown sequence, which runs the client's shutdown
 /// (step 2), the persist stop (step 3, none yet) and the runtime's shutdown
 /// (step 5) before GPUI quits; `on_hang` is the watchdog's action (step 6).
 /// GPUI's own quit handlers get 200 ms (G-131), so the sequence runs before
@@ -297,12 +302,7 @@ pub fn install_quit(client: ClientHandle, on_hang: Box<dyn FnOnce() + Send>, cx:
             on_hang,
         },
     );
-    cx.on_window_closed(|cx, _| {
-        if cx.windows().is_empty() {
-            crate::platform::quit(cx);
-        }
-    })
-    .detach();
+    cx.on_window_closed(crate::platform::window_closed).detach();
 }
 
 fn open_main_window(
@@ -312,18 +312,25 @@ fn open_main_window(
     client: ClientHandle,
     cx: &mut App,
 ) {
-    let bounds = Bounds::centered(None, config.window_size, cx);
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
-        window_min_size: Some(MIN_WINDOW),
-        app_id: Some(os::APP_ID.to_owned()),
-        ..owncord_ui::chrome::window_options()
-    };
-    let m = models.clone();
-    let opened = owncord_ui::kit::open_window(options, cx, move |window, cx| {
-        owncord_ui::chrome::request_client_decorations(window);
-        cx.new(|cx| AppShell::new(m, registry, window, cx))
-    });
+    let size = config.window_size;
+    let (m, r) = (models.clone(), Rc::clone(&registry));
+    // Close-to-tray (D-42) closes the window; Open builds it again over the
+    // same view models.
+    cx.set_global(ReopenMain(Rc::new(move |cx| {
+        MainWindow::opening(cx);
+        let opened = open_shell(&m, &r, size, cx);
+        cx.spawn(async move |cx| {
+            let opened = opened.await;
+            if let Err(e) = &opened {
+                tracing::error!(error = %e, "the main window did not open again");
+            }
+            cx.update(|cx| MainWindow::opened(opened.ok().map(|(w, _)| w), cx));
+        })
+        .detach();
+    })));
+    cx.set_global(MainWindow::default());
+    MainWindow::opening(cx);
+    let opened = open_shell(&models, &registry, size, cx);
     let on_started = config.on_started;
     cx.spawn(async move |cx| {
         let opened = opened.await;
@@ -335,12 +342,71 @@ fn open_main_window(
         let Ok((window, _)) = opened else {
             return;
         };
-        cx.update(|cx| cx.set_global(MainWindow(Some(window))));
+        cx.update(|cx| MainWindow::opened(Some(window), cx));
         if let Some(f) = on_started {
             cx.update(|cx| f(Started { client, models }, cx));
         }
     })
     .detach();
+}
+
+fn open_shell(
+    models: &Entity<ViewModels>,
+    registry: &Rc<DestinationRegistry>,
+    size: Size<gpui::Pixels>,
+    cx: &mut App,
+) -> Task<gpui::Result<(gpui::AnyWindowHandle, Entity<AppShell>)>> {
+    let bounds = Bounds::centered(None, size, cx);
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_min_size: Some(MIN_WINDOW),
+        app_id: Some(os::APP_ID.to_owned()),
+        ..owncord_ui::chrome::window_options()
+    };
+    let (m, registry) = (models.clone(), Rc::clone(registry));
+    owncord_ui::kit::open_window(options, cx, move |window, cx| {
+        owncord_ui::chrome::request_client_decorations(window);
+        cx.new(|cx| AppShell::new(m, registry, window, cx))
+    })
+}
+
+/// Shows the tray icon once the runtime runs (design note section 4). The
+/// app keeps running without one.
+fn start_tray(events: os::PlatformEventSender, cx: &mut App) {
+    let menu = os::TrayModel::default().menu(&tray_text());
+    let icon = os::TrayIcon {
+        width: 32,
+        height: 32,
+        rgba: TRAY_ICON.to_vec(),
+    };
+    let started = spawn_tokio(cx, async move {
+        os::SystemTray::start(os::APP_ID, os::DISPLAY_NAME, &icon, &menu, events).await
+    });
+    cx.spawn(async move |cx| {
+        if let Ok(Some(tray)) = started.await {
+            cx.update(|cx| crate::platform::set_tray(tray, cx));
+        }
+    })
+    .detach();
+}
+
+/// The current client's icon as RGBA8 (assets/README.md).
+const TRAY_ICON: &[u8; 32 * 32 * 4] = include_bytes!("../assets/icon-32.rgba");
+
+fn tray_text() -> os::TrayText {
+    use owncord_ui::text::{Key, Text};
+    os::TrayText {
+        open: Text::new(Key::TrayShowHide).resolve().to_string(),
+        quit: Text::new(Key::TrayQuit).resolve().to_string(),
+        tooltip: Text::new(Key::TrayTooltip).resolve().to_string(),
+        tooltip_unread: Arc::new(|count, more| match (count, more) {
+            (1, false) => Text::new(Key::TrayTooltipUnreadOne).resolve().to_string(),
+            (n, more) => Text::new(Key::TrayTooltipUnread)
+                .arg("count", format!("{n}{}", if more { "+" } else { "" }))
+                .resolve()
+                .to_string(),
+        }),
+    }
 }
 
 #[cfg(test)]
