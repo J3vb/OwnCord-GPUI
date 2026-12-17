@@ -33,6 +33,9 @@ struct Fake {
     servers: RefCell<Vec<SavedServer>>,
     notices: Vec<SavedFileNotice>,
     health: RefCell<std::collections::HashMap<String, ServerHealth>>,
+    /// (use_saved, remember, auto_login) of each sign-in.
+    choices: RefCell<Vec<(bool, bool, bool)>>,
+    auto: RefCell<Option<String>>,
 }
 
 impl Fake {
@@ -66,6 +69,10 @@ impl ConnectBackend for Shared {
             req.username,
             req.password.expose_secret()
         ));
+        self.0
+            .choices
+            .borrow_mut()
+            .push((req.use_saved, req.remember, req.auto_login));
         Task::ready(self.0.next())
     }
     fn verify_totp(&self, code: SecretString, cx: &mut App) -> StepTask {
@@ -118,6 +125,17 @@ impl ConnectBackend for Shared {
                 .unwrap_or(ServerHealth::Untrusted),
         )
     }
+    fn set_auto_login(&self, key: &str, on: bool) -> bool {
+        let mut servers = self.0.servers.borrow_mut();
+        let Some(s) = servers.iter_mut().find(|s| s.key == key) else {
+            return false;
+        };
+        s.auto_login = on && s.remembered.is_some();
+        s.auto_login
+    }
+    fn take_auto_connect(&self) -> Option<String> {
+        self.0.auto.borrow_mut().take()
+    }
     fn add_server(&self, name: &str, address: &str) -> Result<String, ProfileError> {
         let key = address.trim().to_lowercase();
         if self.0.servers.borrow().iter().any(|s| s.key == key) {
@@ -136,6 +154,8 @@ fn saved(key: &str, name: &str, username: &str) -> SavedServer {
         username: username.into(),
         last_connected: None,
         accounts: Vec::new(),
+        remembered: None,
+        auto_login: false,
     }
 }
 
@@ -584,4 +604,96 @@ fn saved_servers_show_their_health(cx: &mut TestAppContext) {
     vcx.executor().advance_clock(Duration::from_secs(16));
     vcx.run_until_parked();
     assert_eq!(line(&mut vcx, "work").as_deref(), Some("Having problems"));
+}
+
+fn remembered(key: &str, name: &str, username: &str, auto_login: bool) -> SavedServer {
+    SavedServer {
+        remembered: owncord_client::types::UserId::new(7),
+        auto_login,
+        ..saved(key, name, username)
+    }
+}
+
+/// UI-01: a server with a remembered password signs in with an empty
+/// password field, the tick boxes follow the server, and Auto connect
+/// ticks Remember password while clearing Remember clears Auto connect.
+#[gpui::test]
+fn a_remembered_server_signs_in_without_typing(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    fake.servers.borrow_mut().extend([
+        remembered("home", "Home", "alice", false),
+        saved("work", "Work", "bob"),
+    ]);
+    fake.replies.borrow_mut().push_back(Ok(connected()));
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.update(|w, cx| view.update(cx, |v, cx| v.pick_server("home", w, cx)));
+    assert_eq!(
+        vcx.read_entity(&view, |v, _| v.login_choices()),
+        (true, false)
+    );
+    assert!(vcx.read_entity(&view, |v, cx| v.uses_saved_password(cx)));
+    assert!(vcx.debug_bounds("password-saved").is_some());
+    vcx.update(|_, cx| view.update(cx, |v, cx| v.set_auto_login(true, cx)));
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(*fake.choices.borrow(), [(true, true, true)]);
+    assert_eq!(
+        fake.calls.borrow().first().map(String::as_str),
+        Some("sign_in home:8443 alice "),
+        "no password left the form"
+    );
+
+    vcx.update(|w, cx| view.update(cx, |v, cx| v.pick_server("work", w, cx)));
+    assert_eq!(
+        vcx.read_entity(&view, |v, _| v.login_choices()),
+        (false, false)
+    );
+    assert!(!vcx.read_entity(&view, |v, cx| v.uses_saved_password(cx)));
+    vcx.update(|_, cx| {
+        view.update(cx, |v, cx| {
+            v.set_auto_login(true, cx);
+            v.set_remember(false, cx);
+        })
+    });
+    assert_eq!(
+        vcx.read_entity(&view, |v, _| v.login_choices()),
+        (false, false)
+    );
+}
+
+/// UI-01: typing a different username, or a password, stops the saved
+/// password from being used; Auto connect signs in once at launch and the
+/// row menu can turn it off.
+#[gpui::test]
+fn auto_connect_signs_in_at_launch_and_the_menu_turns_it_off(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    fake.servers
+        .borrow_mut()
+        .push(remembered("home", "Home", "alice", true));
+    *fake.auto.borrow_mut() = Some("home".into());
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.run_until_parked();
+    assert_eq!(*fake.choices.borrow(), [(true, true, true)]);
+    assert!(vcx.debug_bounds("auto-login-home").is_some());
+    vcx.run_until_parked();
+    assert_eq!(
+        stage(&view, &mut vcx),
+        Stage::Form,
+        "the failed sign-in returns to the form"
+    );
+
+    vcx.update(|w, cx| view.update(cx, |v, cx| v.pick_server("home", w, cx)));
+    vcx.simulate_input("x");
+    assert!(
+        !vcx.read_entity(&view, |v, cx| v.uses_saved_password(cx)),
+        "a typed password wins"
+    );
+    vcx.update(|_, cx| view.update(cx, |v, cx| v.set_server_auto_login("home", false, cx)));
+    assert!(!fake.servers.borrow()[0].auto_login);
+    assert_eq!(
+        vcx.read_entity(&view, |v, _| v.login_choices()),
+        (true, false)
+    );
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("auto-login-home").is_none());
 }
