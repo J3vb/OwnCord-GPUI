@@ -236,6 +236,24 @@ impl ChannelTree {
         true
     }
 
+    /// Replaces every voice channel's participants (the roster). Returns
+    /// whether anything changed.
+    pub fn set_voice(&mut self, voice: HashMap<ChannelId, Vec<VoiceParticipant>>) -> bool {
+        let same = voice.len() == self.voice.len()
+            && voice
+                .iter()
+                .all(|(c, people)| self.voice_participants(*c) == people.as_slice());
+        if same {
+            return false;
+        }
+        self.voice = voice
+            .into_iter()
+            .filter(|(_, people)| !people.is_empty())
+            .map(|(c, people)| (c, Arc::from(people)))
+            .collect();
+        true
+    }
+
     /// Applies one delta of `session`. Returns whether the tree changed.
     /// A delta of another session replaces the tree only when it carries
     /// the whole tree (a new session's first `ready`).

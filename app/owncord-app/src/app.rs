@@ -11,7 +11,7 @@ use gpui::{
 };
 use owncord_bridge::{Quit, QuitSteps, RuntimeSlot, ShutdownPlan, Tokio, Wake, spawn_tokio};
 use owncord_client::platform::{self as os, InstanceLock, InstanceRequest, PlatformEvent};
-use owncord_client::types::{ConnectionState, SessionId};
+use owncord_client::types::{CallStatus, ConnectionState, SessionId};
 use owncord_client::{ClientHandle, PersistRoot, Persistence};
 use owncord_ui::DestinationRegistry;
 use owncord_viewmodel::{TimeZone, ViewModels, start_pump};
@@ -148,6 +148,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         };
         let pump = start_pump(&models, handle.deltas(), wake, drain, cx);
         let mut watchers = publish_navigation(&models, &handle, cx);
+        watch_call(&handle, &models, cx);
         let registry = Rc::new(destinations(&models, &handle, &persistence, cx));
         install_quit(
             handle.clone(),
@@ -273,6 +274,42 @@ fn watch_state(
                 if s.set_state(session, &state) {
                     cx.notify();
                 }
+            });
+            if !open {
+                return;
+            }
+        }
+    })
+    .detach();
+}
+
+/// Follows the client's call status into the view models (the voice
+/// panel and the user's own speaking ring) until the client stops.
+fn watch_call(client: &ClientHandle, models: &Entity<ViewModels>, cx: &mut App) {
+    let mut rx = client.call_status();
+    let first = rx.borrow().clone();
+    models.update(cx, |m, cx| {
+        m.set_call_status(first, std::time::Instant::now(), cx);
+    });
+    let models = models.downgrade();
+    cx.spawn(async move |cx| {
+        loop {
+            let next = cx.update(|cx| {
+                spawn_tokio(cx, async move {
+                    let open = rx.changed().await.is_ok();
+                    let status: CallStatus = rx.borrow_and_update().clone();
+                    (rx, open, status)
+                })
+            });
+            let Ok((back, open, status)) = next.await else {
+                return;
+            };
+            rx = back;
+            let Some(models) = models.upgrade() else {
+                return;
+            };
+            models.update(cx, |m, cx| {
+                m.set_call_status(status, std::time::Instant::now(), cx);
             });
             if !open {
                 return;

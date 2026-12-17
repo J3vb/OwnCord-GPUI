@@ -630,6 +630,7 @@ impl ConnectView {
                 let (key, path) = match n {
                     SavedFileNotice::PinsUnreadable(p) => (Key::SavedPinsUnreadable, p),
                     SavedFileNotice::ServersUnreadable(p) => (Key::SavedServersUnreadable, p),
+                    SavedFileNotice::VoicePinsUnreadable(p) => (Key::SavedVoicePinsUnreadable, p),
                     SavedFileNotice::Newer(p) => (Key::SavedFileNewer, p),
                 };
                 let colour = if n.blocks_sign_in() {

@@ -76,6 +76,9 @@ pub enum SavedFileNotice {
     /// The saved servers could not be read: the list starts empty and is
     /// not saved.
     ServersUnreadable(SharedString),
+    /// The voice peer pins could not be read: voice calls are off this
+    /// run (sign-in is not).
+    VoicePinsUnreadable(SharedString),
     /// A file from a newer version: read, but not saved this run.
     Newer(SharedString),
 }

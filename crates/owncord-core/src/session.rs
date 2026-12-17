@@ -17,10 +17,10 @@ use owncord_proto::payloads::{
     ChannelFocus, ChannelUpdate, ChatDeleted, ChatEdited, ChatMessage, ChatSendOk, ClientPayload,
     ErrorFrame, MarkRead, MemberBan, MemberJoin, MemberTimeouts, MemberUpdate, MemberUpdateBatch,
     MentionCount, MessagePage, Ping, Presence, PresenceBatch, ReadState, Ready, ReplaySource,
-    RolesUpdate, ServerPayload, ServerRestart, ThreadFocus, Typing, UserUpdate, VoiceDisconnected,
-    VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin,
-    VoiceLeaveRequest, VoiceLeft, VoiceMoved, VoiceRosterFrame, VoiceSpeak, VoiceStateFrame,
-    VoiceStateRow, VoiceTokenFrame, VoiceWatch,
+    RolesUpdate, ServerPayload, ServerRestart, ThreadFocus, Typing, UserUpdate, VoiceDeafen,
+    VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn,
+    VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceMoved, VoiceMute,
+    VoiceRosterFrame, VoiceSpeak, VoiceStateFrame, VoiceStateRow, VoiceTokenFrame, VoiceWatch,
 };
 use owncord_proto::{
     ChannelId, ClientFrame, ClientMessageId, Envelope, PROTOCOL_EPOCH, RequestId, ServerMsgType,
@@ -446,6 +446,10 @@ pub enum VoiceFrame {
     Speak(VoiceSpeak),
     /// `voice_watch`.
     Watch(VoiceWatch),
+    /// `voice_mute`: the user's own mute, so the others see it.
+    Mute(VoiceMute),
+    /// `voice_deafen`: the user's own deafen.
+    Deafen(VoiceDeafen),
 }
 
 /// Counters for diagnostics and tests.
@@ -1990,11 +1994,17 @@ impl Task {
                 });
             }),
             ServerMsgType::VoiceState => decode(env).map(|s: VoiceStateFrame| {
-                self.domain.apply_voice_state(&s.0);
+                if self.domain.apply_voice_state(&s.0) {
+                    let d = vec![self.domain.voice_roster_changed()];
+                    self.emit(d);
+                }
                 self.voice(VoiceSignal::State(s.0));
             }),
             ServerMsgType::VoiceLeave => decode(env).map(|l: VoiceLeft| {
-                self.domain.apply_voice_left(l.channel_id, l.user_id);
+                if self.domain.apply_voice_left(l.channel_id, l.user_id) {
+                    let d = vec![self.domain.voice_roster_changed()];
+                    self.emit(d);
+                }
                 self.voice(VoiceSignal::Left {
                     channel: l.channel_id,
                     user: l.user_id,
@@ -2013,9 +2023,14 @@ impl Task {
             ServerMsgType::VoiceRoster => decode(env).map(|r: VoiceRosterFrame| {
                 // States, then keys (protocol.md `voice_roster`); watch sets
                 // have no consumer yet.
+                let mut changed = false;
                 for s in r.states {
-                    self.domain.apply_voice_state(&s);
+                    changed |= self.domain.apply_voice_state(&s);
                     self.voice(VoiceSignal::State(s));
+                }
+                if changed {
+                    let d = vec![self.domain.voice_roster_changed()];
+                    self.emit(d);
                 }
                 for a in r.keys {
                     self.voice_announce(a);
@@ -2277,6 +2292,8 @@ impl Task {
                     VoiceFrame::Offer(o) => write(l, Some(new_request_id()), o),
                     VoiceFrame::Speak(s) => write(l, Some(new_request_id()), s),
                     VoiceFrame::Watch(w) => write(l, Some(new_request_id()), w),
+                    VoiceFrame::Mute(m) => write(l, Some(new_request_id()), m),
+                    VoiceFrame::Deafen(d) => write(l, Some(new_request_id()), d),
                 });
                 if !sent {
                     bump(&self.counters.voice_frames_unsent);

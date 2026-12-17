@@ -167,6 +167,20 @@ enum Keep {
     Password { password: SecretString, auto: bool },
 }
 
+/// The sign-in screen's notice for a saved file that did not load.
+fn notice(p: &owncord_client::persistence::LoadProblem) -> SavedFileNotice {
+    let path = SharedString::from(p.path.display().to_string());
+    match (p.doc, p.issue) {
+        (_, LoadIssue::Newer) => SavedFileNotice::Newer(path),
+        (SavedDoc::Pins, LoadIssue::Unreadable) => SavedFileNotice::PinsUnreadable(path),
+        (SavedDoc::Servers, LoadIssue::Unreadable) => SavedFileNotice::ServersUnreadable(path),
+        // Voice stays off this run (D-53); sign-in still works.
+        (SavedDoc::IdentityPins, LoadIssue::Unreadable) => {
+            SavedFileNotice::VoicePinsUnreadable(path)
+        }
+    }
+}
+
 /// The production backend.
 #[derive(Clone)]
 pub struct ClientConnect {
@@ -187,25 +201,7 @@ impl ClientConnect {
     /// A backend over `client` and the saved stores of `persistence`; the
     /// keychain opens on first use.
     pub fn new(client: ClientHandle, persistence: &Persistence) -> Self {
-        let notices = persistence
-            .problems()
-            .iter()
-            .filter_map(|p| {
-                let path = SharedString::from(p.path.display().to_string());
-                Some(match (p.doc, p.issue) {
-                    (_, LoadIssue::Newer) => SavedFileNotice::Newer(path),
-                    (SavedDoc::Pins, LoadIssue::Unreadable) => {
-                        SavedFileNotice::PinsUnreadable(path)
-                    }
-                    (SavedDoc::Servers, LoadIssue::Unreadable) => {
-                        SavedFileNotice::ServersUnreadable(path)
-                    }
-                    // Voice stays off this run; the sign-in screen has no
-                    // notice for it yet (a UI change of its own).
-                    (SavedDoc::IdentityPins, LoadIssue::Unreadable) => return None,
-                })
-            })
-            .collect();
+        let notices = persistence.problems().iter().map(notice).collect();
         Self {
             flow: Arc::new(OnceCell::new()),
             pins: Arc::clone(&persistence.pins),
@@ -622,6 +618,36 @@ mod tests {
     use owncord_voice::UnavailableEngine;
 
     use super::*;
+
+    /// Every saved file that did not load is named on the sign-in screen:
+    /// unreadable voice peer pins with a notice that leaves sign-in on.
+    #[test]
+    fn every_unreadable_saved_file_has_a_notice() {
+        use owncord_client::persistence::LoadProblem;
+        let at = |doc, issue| {
+            notice(&LoadProblem {
+                doc,
+                issue,
+                path: std::path::PathBuf::from("/data/f.json"),
+            })
+        };
+        let path = SharedString::from("/data/f.json");
+        let voice = at(SavedDoc::IdentityPins, LoadIssue::Unreadable);
+        assert_eq!(voice, SavedFileNotice::VoicePinsUnreadable(path.clone()));
+        assert!(!voice.blocks_sign_in());
+        assert_eq!(
+            at(SavedDoc::Pins, LoadIssue::Unreadable),
+            SavedFileNotice::PinsUnreadable(path.clone())
+        );
+        assert_eq!(
+            at(SavedDoc::Servers, LoadIssue::Unreadable),
+            SavedFileNotice::ServersUnreadable(path.clone())
+        );
+        assert_eq!(
+            at(SavedDoc::IdentityPins, LoadIssue::Newer),
+            SavedFileNotice::Newer(path)
+        );
+    }
 
     enum Password {
         Totp,

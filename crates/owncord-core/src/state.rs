@@ -592,7 +592,10 @@ impl DomainState {
             });
         }
         self.capabilities = capabilities;
-        self.voice = voice.iter().map(|v| (v.user_id, v.clone())).collect();
+        let voice: BTreeMap<UserId, VoiceStateRow> =
+            voice.iter().map(|v| (v.user_id, v.clone())).collect();
+        let voice_changed = voice != self.voice;
+        self.voice = voice;
         self.retain_voice_keys();
         if let Some(offset) = clock_offset_ms {
             self.clock_offset_ms = offset;
@@ -601,6 +604,9 @@ impl DomainState {
         out.extend(self.typing.clear());
         if let Some(m) = members {
             out.extend(self.members.apply_ready(m));
+        }
+        if voice_changed {
+            out.push(self.voice_roster_changed());
         }
         out.extend(self.read.ready(channels));
         out.extend(self.read_sync());
@@ -642,10 +648,22 @@ impl DomainState {
 
     // ----- voice roster ---------------------------------------------------
 
-    /// `voice_state`.
-    pub fn apply_voice_state(&mut self, row: &VoiceStateRow) {
+    /// `voice_state`. Returns whether the roster changed (then the session
+    /// sends [`DomainState::voice_roster_changed`]).
+    pub fn apply_voice_state(&mut self, row: &VoiceStateRow) -> bool {
+        if self.voice.get(&row.user_id) == Some(row) {
+            return false;
+        }
         self.voice.insert(row.user_id, row.clone());
         self.retain_voice_keys();
+        true
+    }
+
+    /// The whole voice roster as a delta.
+    pub fn voice_roster_changed(&self) -> DeltaKind {
+        DeltaKind::VoiceRosterChanged {
+            roster: self.voice.values().cloned().collect(),
+        }
     }
 
     /// `voice_e2ee_announce`, live or from `voice_roster`. Kept only for

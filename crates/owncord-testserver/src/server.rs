@@ -320,6 +320,17 @@ impl FakeServer {
             .collect()
     }
 
+    /// Client frames of any of `kinds` sent with device token `token`, in
+    /// arrival order.
+    pub fn client_frames_of_any(&self, token: &str, kinds: &[&str]) -> Vec<Value> {
+        self.lock()
+            .log
+            .iter()
+            .filter(|(t, f)| t.as_deref() == Some(token) && kinds.iter().any(|k| f["type"] == *k))
+            .map(|(_, f)| f.clone())
+            .collect()
+    }
+
     /// Sends the `voice_token` replies held back by
     /// [`Script::hold_voice_tokens`].
     pub fn release_voice_tokens(&self) {

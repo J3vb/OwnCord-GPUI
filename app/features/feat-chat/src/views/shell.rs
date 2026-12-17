@@ -17,7 +17,9 @@ use owncord_ui::{
     ComposerEditor, ComposerEvent, FieldEvent, Key, MessageList, MessageListEvent, Text, TextField,
     Theme,
 };
-use owncord_viewmodel::{Date, DraftKey, TimeZone, ViewModels, today, until_tomorrow};
+use owncord_viewmodel::{
+    ConnectionBadge, Date, DraftKey, TimeZone, ViewModels, today, until_tomorrow,
+};
 
 use super::messages::{Names, Revealed};
 use super::rich::NameIndex;
@@ -90,6 +92,8 @@ pub struct ServerShell {
     pub(crate) typing: Entity<super::messages::TypingLine>,
     /// The offline banner, its own view: its countdown ticks each second.
     pub(crate) offline: Entity<super::offline::OfflineBanner>,
+    /// The voice panel, its own view: its timer ticks each second.
+    pub(crate) voice_panel: Entity<super::voice::VoicePanelView>,
     /// The unread revision drawn last: only a counter change redraws the
     /// shell, never a typing change.
     unread_rev: u64,
@@ -177,6 +181,13 @@ impl ServerShell {
             let models = models.clone();
             cx.new(|cx| super::messages::TypingLine::new(models, cx))
         };
+        let voice_panel = {
+            let (models, chat) = (models.clone(), Rc::clone(&chat));
+            cx.new(|cx| super::voice::VoicePanelView::new(models, chat, cx))
+        };
+        // The user bar's mic and deafen follow the user's own controls.
+        let voice = models.read(cx).voice.clone();
+        subs.push(cx.observe(&voice, |_, _, cx| cx.notify()));
         let unread_rev = activity.read(cx).unread_rev();
         subs.push(cx.observe(&members, |this, _, cx| {
             this.remeasure_on_new_names(cx);
@@ -201,6 +212,7 @@ impl ServerShell {
             custom_status,
             typing,
             offline,
+            voice_panel,
             unread_rev,
             focus: cx.focus_handle(),
             _subscriptions: subs,
@@ -466,6 +478,44 @@ impl ServerShell {
         });
     }
 
+    /// A click on voice channel `channel`'s row: joins it, unless the
+    /// user is in it or joining it already, or the socket is down (the
+    /// current client's `voiceChannelClick`; there are no participant
+    /// tiles to open, D-27).
+    pub fn click_voice_channel(&mut self, channel: ChannelId, cx: &mut Context<Self>) {
+        self.sidebar_overlay = false;
+        let m = self.models.read(cx);
+        let Some(session) = m.navigator.read(cx).session() else {
+            return;
+        };
+        let connected = m
+            .servers
+            .read(cx)
+            .entries()
+            .iter()
+            .any(|e| e.session == Some(session) && e.badge == ConnectionBadge::Connected);
+        if m.voice.read(cx).joins_on_click(session, channel, connected) {
+            self.chat.join_voice(session, channel, cx);
+        }
+        cx.notify();
+    }
+
+    /// The user bar's mic button.
+    pub fn toggle_mute(&mut self, cx: &mut Context<Self>) {
+        let controls = self.models.update(cx, |m, cx| m.toggle_mute(cx));
+        for c in controls {
+            self.chat.set_voice_control(c, cx);
+        }
+    }
+
+    /// The user bar's deafen button.
+    pub fn toggle_deafen(&mut self, cx: &mut Context<Self>) {
+        let controls = self.models.update(cx, |m, cx| m.toggle_deafen(cx));
+        for c in controls {
+            self.chat.set_voice_control(c, cx);
+        }
+    }
+
     pub(crate) fn toggle_members(
         &mut self,
         _: &ToggleMembers,
@@ -644,6 +694,9 @@ mod tests {
         ) {
         }
         fn retry_now(&self, _: SessionId, _: &mut gpui::App) {}
+        fn join_voice(&self, _: SessionId, _: ChannelId, _: &mut gpui::App) {}
+        fn leave_voice(&self, _: SessionId, _: &mut gpui::App) {}
+        fn set_voice_control(&self, _: owncord_viewmodel::VoiceControl, _: &mut gpui::App) {}
     }
 
     /// A day that passed while the machine slept (the midnight timer did

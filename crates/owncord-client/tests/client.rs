@@ -23,8 +23,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use owncord_client::{
-    AccountData, Client, ClientError, ClientHandle, ClientTimings, ConnectParams, PeerPinStore,
-    SignInApi, SignInStep, SignOutApi, TeardownKind, connect_then_remember, load_identity, sign_in,
+    AccountData, CallMedia, CallStatus, Client, ClientError, ClientHandle, ClientTimings,
+    ConnectParams, PeerPinStore, SignInApi, SignInStep, SignOutApi, TeardownKind,
+    connect_then_remember, load_identity, sign_in,
 };
 use owncord_core::{ConnectionState, DeltaKind, SessionConfig, VisiblePanes, VoiceSignal};
 use owncord_platform::{AccountKind, Keychain, KeychainAccount, KeyringBackend};
@@ -33,10 +34,10 @@ use owncord_proto::{ChannelId, SessionId, UserId};
 use owncord_testserver::{FakeServer, MOVED, ManualClock, MemConnector};
 use owncord_transport::TransportError;
 use owncord_voice_api::{
-    CallOwnership, CallSecurity, DeviceInfo, DisconnectReason, EngineBusy, FakeVoiceEngine,
-    IdentitySecret, JoinAttempt, MemoryPinBook, OutboundSignal, TEST_IDENTITY_PUBLIC,
-    VoiceDirective, VoiceEngine, VoiceInboundEvent, VoiceOutput, VoiceOutputKind, VoiceOwner,
-    output_channel, test_security,
+    CallOwnership, CallSecurity, DeviceInfo, DisconnectReason, EngineBusy, EngineState,
+    FakeVoiceEngine, IdentitySecret, JoinAttempt, MemoryPinBook, OutboundSignal,
+    TEST_IDENTITY_PUBLIC, VoiceDirective, VoiceEngine, VoiceError, VoiceInboundEvent, VoiceOutput,
+    VoiceOutputKind, VoiceOwner, output_channel, test_security,
 };
 use secrecy::{ExposeSecret, SecretSlice, SecretString};
 use serde_json::json;
@@ -176,6 +177,11 @@ async fn edge_case_2_call_moves_between_devices_without_rejoin() {
     });
     assert!(disconnected, "the engine left the room");
     assert_eq!(other.call(), Some(10));
+    assert_eq!(
+        *h.call_status().borrow(),
+        CallStatus::Idle,
+        "the voice panel closes"
+    );
 
     // Both stay connected, and nothing rejoins: not over time, not after a
     // reconnect of this client.
@@ -2359,5 +2365,296 @@ async fn kept_peer_volumes_are_bounded_and_evict_the_oldest() {
     for kept in [111, 100 + max + 9] {
         assert!(controls.contains(&format!("volume {kept}=50")), "{kept}");
     }
+    h.shutdown().await;
+}
+
+/// A `Disconnect` kept for a busy engine drops the kept controls of its own
+/// call only: after a leave and a join while the engine is full, it gets
+/// the old call's `Disconnect`, then the new call's `Connect` and controls,
+/// in that order, and none of the old call's controls.
+#[tokio::test(start_paused = true)]
+async fn a_kept_disconnect_drops_only_its_own_calls_controls() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = held(&server, &h).await;
+    let CallOwnership::HeldHere(a) = h.ownership(sid) else {
+        panic!("held")
+    };
+    let _ = engine.take_directives();
+    engine.set_busy(true);
+    // Kept for call A, then dropped by A's Disconnect.
+    h.set_voice_muted(true);
+    h.set_peer_volume(sid, uid(8), owncord_voice_api::PeerVolume::new(40))
+        .unwrap();
+    h.join_voice(sid, ch(11)).unwrap();
+    until(
+        "held in 11",
+        || matches!(h.ownership(sid), CallOwnership::HeldHere(o) if o.channel == ch(11)),
+    )
+    .await;
+    let CallOwnership::HeldHere(b) = h.ownership(sid) else {
+        panic!("held")
+    };
+    assert!(
+        engine.directives().is_empty(),
+        "the busy engine took nothing"
+    );
+    engine.set_busy(false);
+    until("B's controls", || controls_of(&engine, b).len() >= 3).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let d = engine.directives();
+    assert!(
+        matches!(&d[0], VoiceDirective::Disconnect { owner, .. } if *owner == a),
+        "{d:?}"
+    );
+    assert!(
+        matches!(&d[1], VoiceDirective::Connect { owner, .. } if *owner == b),
+        "{d:?}"
+    );
+    assert!(controls_of(&engine, a).is_empty(), "{d:?}");
+    assert_eq!(
+        controls_of(&engine, b),
+        ["muted=true", "deafened=false", "volume 8=40"]
+    );
+    let calls = d
+        .iter()
+        .filter(|d| !matches!(d, VoiceDirective::Signal { .. }))
+        .count();
+    assert_eq!(calls, 5, "{d:?}");
+    h.shutdown().await;
+}
+
+fn self_frames(server: &FakeServer) -> Vec<String> {
+    server
+        .client_frames_of_any(A, &["voice_mute", "voice_deafen"])
+        .into_iter()
+        .map(|f| {
+            let key = if f["type"] == "voice_mute" {
+                "muted"
+            } else {
+                "deafened"
+            };
+            format!("{key}={}", f["payload"][key])
+        })
+        .collect()
+}
+
+/// The user's own mute and deafen reach the server only while a call is
+/// held: toggles out of a call send nothing; a join restates what differs
+/// from the server's fresh row; toggles in the call go out at once.
+#[tokio::test(start_paused = true)]
+async fn own_mute_and_deafen_reach_the_server_while_in_a_call() {
+    let server = server();
+    let (client, _engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = h.connect(params(&server, A)).await.unwrap();
+    connected(&h, sid).await;
+    h.set_voice_muted(true);
+    h.set_voice_muted(false);
+    h.set_voice_muted(true);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(self_frames(&server).is_empty(), "no call, no frame");
+    h.set_voice_security(sid, test_security(uid(7))).unwrap();
+    h.join_voice(sid, ch(10)).unwrap();
+    until("restated", || !self_frames(&server).is_empty()).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(
+        self_frames(&server),
+        ["muted=true"],
+        "a fresh row is unmuted: only the mute"
+    );
+    h.set_voice_deafened(true);
+    h.set_voice_muted(false);
+    until("sent", || self_frames(&server).len() == 3).await;
+    assert_eq!(
+        self_frames(&server),
+        ["muted=true", "deafened=true", "muted=false"]
+    );
+    h.leave_voice(sid);
+    h.set_voice_deafened(false);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(self_frames(&server).len(), 3, "left: nothing more");
+    h.shutdown().await;
+}
+
+fn own_row(deafened: bool, server_deafened: bool) -> VoiceStateRow {
+    VoiceStateRow {
+        channel_id: ch(10),
+        user_id: uid(7),
+        muted: false,
+        deafened,
+        server_muted: false,
+        server_deafened,
+        camera: false,
+        screenshare: false,
+    }
+}
+
+/// Edge case 1: the user deafens while the call's media reconnects and
+/// the frame cannot be written. The engine gets the deafen at once and the
+/// panel still shows the call reconnecting; the server learns it from the
+/// restate after the next roster shows its row out of date, once, and a
+/// moderator's deafen is never restated as the user's own.
+#[tokio::test(start_paused = true)]
+async fn a_deafen_while_the_call_reconnects_reaches_the_server_after_the_roster() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = held(&server, &h).await;
+    let CallOwnership::HeldHere(owner) = h.ownership(sid) else {
+        panic!("held")
+    };
+    let status = h.call_status();
+    engine
+        .emit(VoiceOutput {
+            owner,
+            kind: VoiceOutputKind::State(EngineState::Reconnecting),
+        })
+        .await
+        .unwrap();
+    until("reconnecting", || {
+        matches!(&*status.borrow(), CallStatus::Held { media, .. }
+            if media.state == Some(EngineState::Reconnecting))
+    })
+    .await;
+    // The session cannot take the frame: it is lost.
+    fill_commands(&h, sid);
+    h.set_voice_deafened(true);
+    assert_eq!(
+        controls_of(&engine, owner).last().map(String::as_str),
+        Some("deafened=true"),
+        "the engine has it at once"
+    );
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(server.client_frames_of(A, "voice_deafen").is_empty());
+    // The roster after the reconnect still shows the row undeafened.
+    let voice = h.voice();
+    voice.on_signal(
+        sid,
+        VoiceSignal::Ready {
+            me: uid(7),
+            roster: vec![own_row(false, false)],
+            after_restart: false,
+        },
+    );
+    until("restated", || {
+        !server.client_frames_of(A, "voice_deafen").is_empty()
+    })
+    .await;
+    // The echo of that frame: nothing more to restate.
+    voice.on_signal(
+        sid,
+        VoiceSignal::Ready {
+            me: uid(7),
+            roster: vec![own_row(true, false)],
+            after_restart: false,
+        },
+    );
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let frames = server.client_frames_of(A, "voice_deafen");
+    assert_eq!(frames.len(), 1);
+    assert_eq!(frames[0]["payload"]["deafened"], true);
+    assert!(matches!(&*status.borrow(), CallStatus::Held { media, .. }
+        if media.state == Some(EngineState::Reconnecting)));
+    // A moderator deafened the user, who undeafens: the engine follows,
+    // the server is not asked to lift the moderator's deafen.
+    voice.on_signal(
+        sid,
+        VoiceSignal::Ready {
+            me: uid(7),
+            roster: vec![own_row(true, true)],
+            after_restart: false,
+        },
+    );
+    h.set_voice_deafened(false);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(server.client_frames_of(A, "voice_deafen").len(), 1);
+    h.shutdown().await;
+}
+
+/// The call status follows a join from the click to the engine's states
+/// and errors, for the held call only.
+#[tokio::test(start_paused = true)]
+async fn the_call_status_follows_the_join_and_the_engine() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = h.connect(params(&server, A)).await.unwrap();
+    connected(&h, sid).await;
+    h.set_voice_security(sid, test_security(uid(7))).unwrap();
+    let status = h.call_status();
+    server.script(|s| s.hold_voice_tokens = true);
+    h.join_voice(sid, ch(10)).unwrap();
+    assert_eq!(
+        *status.borrow(),
+        CallStatus::Joining {
+            session: sid,
+            channel: ch(10)
+        },
+        "from the click"
+    );
+    until("joined on the server", || {
+        server.call_of_token(A) == Some(10)
+    })
+    .await;
+    server.release_voice_tokens();
+    until("held", || {
+        matches!(&*status.borrow(), CallStatus::Held { .. })
+    })
+    .await;
+    let CallStatus::Held { owner, media } = status.borrow().clone() else {
+        panic!("held")
+    };
+    assert_eq!(media, CallMedia::default(), "nothing reported yet");
+    let out = |kind| VoiceOutput { owner, kind };
+    engine
+        .emit(out(VoiceOutputKind::State(EngineState::Connected {
+            secured: true,
+        })))
+        .await
+        .unwrap();
+    engine
+        .emit(out(VoiceOutputKind::Frame(OutboundSignal::Speak(true))))
+        .await
+        .unwrap();
+    until(
+        "speaking",
+        || matches!(&*status.borrow(), CallStatus::Held { media, .. } if media.speaking),
+    )
+    .await;
+    // An output of another call changes nothing.
+    let stale = VoiceOwner {
+        join_attempt: JoinAttempt(999),
+        ..owner
+    };
+    engine
+        .emit(VoiceOutput {
+            owner: stale,
+            kind: VoiceOutputKind::Error(VoiceError::Connect),
+        })
+        .await
+        .unwrap();
+    engine
+        .emit(out(VoiceOutputKind::Error(VoiceError::Connect)))
+        .await
+        .unwrap();
+    engine
+        .emit(out(VoiceOutputKind::State(EngineState::Disconnected(
+            DisconnectReason::ConnectionLost,
+        ))))
+        .await
+        .unwrap();
+    until("failed", || {
+        matches!(&*status.borrow(), CallStatus::Held { media, .. }
+            if media.error == Some(VoiceError::Connect))
+    })
+    .await;
+    let CallStatus::Held { media, .. } = status.borrow().clone() else {
+        panic!("held")
+    };
+    assert!(media.was_connected && !media.speaking);
+    h.leave_voice(sid);
+    until("idle", || *status.borrow() == CallStatus::Idle).await;
     h.shutdown().await;
 }

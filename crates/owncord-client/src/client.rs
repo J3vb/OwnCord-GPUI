@@ -438,7 +438,8 @@ async fn retry_engine(voice: Arc<VoiceOrchestrator>, stop: CancellationToken) {
 }
 
 /// Engine outputs: owner-checked; frames of the held call go to its
-/// session, the rest reach the UI with the voice view models (later).
+/// session, and what the outputs say about the held call's media reaches
+/// the UI through the call status.
 async fn route_outputs(
     voice: Arc<VoiceOrchestrator>,
     mut outputs: VoiceOutputReceiver,
@@ -577,6 +578,11 @@ impl ClientHandle {
     /// Call ownership of `session`.
     pub fn ownership(&self, session: SessionId) -> CallOwnership {
         self.inner.voice.ownership(session)
+    }
+
+    /// Follows the call status (the voice panel, UI-11).
+    pub fn call_status(&self) -> watch::Receiver<crate::voice::CallStatus> {
+        self.inner.voice.subscribe_call()
     }
 
     fn session_handle(&self, session: SessionId) -> Result<SessionHandle, ClientError> {

@@ -409,6 +409,8 @@ pub fn bottom_bar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl In
         .map(|n| SharedString::from(n.to_string()))
         .unwrap_or_default();
     let me = cx.entity().downgrade();
+    let (mute, deafen) = (me.clone(), me.clone());
+    let voice = shell.models.read(cx).voice.read(cx).controls();
     let own = shell.own_presence(cx);
     let own_line: SharedString = own.custom.as_ref().map_or_else(
         || status_name(own.status),
@@ -485,18 +487,49 @@ pub fn bottom_bar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl In
                         ),
                 )
                 .when(shell.status_menu, |d| d.child(status_menu(shell, cx)))
-                // Mic, deafen and settings arrive with the voice and
-                // settings lanes; they show without effect until then.
-                .child(Button::icon(
-                    "user-mute",
-                    IconName::Mic,
-                    Text::new(Key::Mute),
-                ))
-                .child(Button::icon(
-                    "user-deafen",
-                    IconName::Headphones,
-                    Text::new(Key::Deafen),
-                ))
+                // Mic and deafen work in and out of a call (UI-14, D-59);
+                // deafened shows the mic muted too, as the current client.
+                .child(
+                    div().debug_selector(|| "user-mute".into()).child(
+                        Button::icon(
+                            "user-mute",
+                            if voice.muted() {
+                                IconName::MicOff
+                            } else {
+                                IconName::Mic
+                            },
+                            Text::new(if voice.muted() {
+                                Key::Unmute
+                            } else {
+                                Key::Mute
+                            }),
+                        )
+                        .on_click(move |_, cx| {
+                            mute.update(cx, |s, cx| s.toggle_mute(cx)).ok();
+                        }),
+                    ),
+                )
+                .child(
+                    div().debug_selector(|| "user-deafen".into()).child(
+                        Button::icon(
+                            "user-deafen",
+                            if voice.deafened() {
+                                IconName::HeadphoneOff
+                            } else {
+                                IconName::Headphones
+                            },
+                            Text::new(if voice.deafened() {
+                                Key::Undeafen
+                            } else {
+                                Key::Deafen
+                            }),
+                        )
+                        .on_click(move |_, cx| {
+                            deafen.update(cx, |s, cx| s.toggle_deafen(cx)).ok();
+                        }),
+                    ),
+                )
+                // Settings arrive with the settings lane.
                 .child(Button::icon(
                     "user-settings",
                     IconName::Settings,

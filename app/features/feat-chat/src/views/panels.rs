@@ -66,17 +66,27 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
             )
             .active(open == Some(id))
             .unread(unread > 0, mentions);
-            if is_text {
-                row = row.on_click(move |_, cx| {
+            row = if is_text {
+                row.on_click(move |_, cx| {
                     me.update(cx, |s, cx| s.select_channel(id, cx)).ok();
-                });
-            }
+                })
+            } else {
+                // A voice channel's row joins it (D-27).
+                row.on_click(move |_, cx| {
+                    me.update(cx, |s, cx| s.click_voice_channel(id, cx)).ok();
+                })
+            };
             rows.push(row.into_any_element());
             for p in tree.voice_participants(id) {
+                let name = if p.name.is_empty() {
+                    Text::new(Key::VoiceUnknownMember).resolve()
+                } else {
+                    SharedString::from(p.name.to_string())
+                };
                 rows.push(
                     VoiceParticipantRow::new(
                         ("participant", p.user.get().unsigned_abs()),
-                        UserText::new(p.name.to_string()),
+                        UserText::new(name),
                         p.speaking,
                     )
                     .into_any_element(),
@@ -121,13 +131,9 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
                 .pb(t.space.s2)
                 .children(rows),
         )
-        // The voice panel shows here while a call is held (section 10.1);
-        // calls arrive with lane A.
-        .child(
-            div()
-                .id("voice-panel-slot")
-                .debug_selector(|| "voice-panel-slot".into()),
-        )
+        // The voice panel, above the user bar while a call is held or
+        // joining (section 10.1, UI-11).
+        .child(shell.voice_panel.clone())
 }
 
 /// A group's header text: "OWNER — 1", "ONLINE — 3", "OFFLINE — 2".

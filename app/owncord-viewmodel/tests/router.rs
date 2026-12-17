@@ -18,6 +18,9 @@ use owncord_client::types::{
     Byline, ChannelId, ChannelKind, ChannelRow, DeltaGroup, DeltaKind, DeltaSink as _, MessageId,
     MessageKey, MessageRow, Rev, RowState, SessionId, SharedAccumulator, UserId, WindowKey,
 };
+use owncord_client::types::{
+    CallMedia, CallStatus, EngineState, JoinAttempt, RequestId, VoiceOwner, VoiceStateRow,
+};
 use owncord_viewmodel::{Route, TimeZone, ViewModels, start_pump};
 
 fn sid(n: u64) -> SessionId {
@@ -217,4 +220,103 @@ fn after_turn_sees_the_applied_groups(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(*seen.borrow(), vec![2]);
     cx.update(|cx| assert!(models.read(cx).open_window(WindowKey(ch(2))).is_none()));
+}
+
+fn in_voice(user: i64, chan: i64) -> VoiceStateRow {
+    VoiceStateRow {
+        channel_id: ch(chan),
+        user_id: UserId::new(user).unwrap(),
+        muted: false,
+        deafened: false,
+        server_muted: false,
+        server_deafened: false,
+        camera: false,
+        screenshare: false,
+    }
+}
+
+/// A roster delta lists participants under their channel in arrival
+/// order; the user's own ring lights only while their call is connected
+/// and speaking, and goes when the call moves to another device.
+#[gpui::test]
+fn the_voice_roster_reaches_the_tree_and_the_own_ring_follows_the_call(cx: &mut TestAppContext) {
+    let s = sid(2);
+    let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
+    let roster = |rows: Vec<VoiceStateRow>| {
+        DeltaGroup::new(
+            s,
+            Rev(2),
+            vec![DeltaKind::VoiceRosterChanged {
+                roster: Arc::from(rows),
+            }],
+        )
+    };
+    let people = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            models
+                .read(cx)
+                .tree
+                .read(cx)
+                .voice_participants(ch(2))
+                .iter()
+                .map(|p| (p.user.get(), p.speaking))
+                .collect::<Vec<_>>()
+        })
+    };
+    cx.update(|cx| {
+        models.update(cx, |m, cx| {
+            m.servers.update(cx, |l, _| {
+                l.signed_in("a:1", "a:1", s);
+                l.set_user(s, UserId::new(7).unwrap());
+            });
+            m.apply_group(tree(s), cx);
+            m.apply_group(roster(vec![in_voice(9, 2), in_voice(7, 2)]), cx);
+            m.apply_group(
+                roster(vec![in_voice(9, 2), in_voice(7, 2), in_voice(3, 2)]),
+                cx,
+            );
+        });
+    });
+    assert_eq!(people(cx), [(7, false), (9, false), (3, false)]);
+
+    let owner = VoiceOwner {
+        session_id: s,
+        channel: ch(2),
+        join_attempt: JoinAttempt(1),
+        request_id: RequestId::from_random_bytes([4; 16]),
+    };
+    let held = |state: EngineState, speaking: bool| CallStatus::Held {
+        owner,
+        media: CallMedia {
+            state: Some(state),
+            was_connected: true,
+            speaking,
+            ..CallMedia::default()
+        },
+    };
+    let set = |cx: &mut TestAppContext, status: CallStatus| {
+        cx.update(|cx| {
+            models.update(cx, |m, cx| {
+                m.set_call_status(status, std::time::Instant::now(), cx)
+            })
+        });
+    };
+    set(cx, held(EngineState::Connected { secured: true }, true));
+    assert_eq!(people(cx), [(7, true), (9, false), (3, false)]);
+    set(cx, held(EngineState::Reconnecting, false));
+    assert_eq!(people(cx), [(7, false), (9, false), (3, false)]);
+    set(cx, held(EngineState::Connected { secured: true }, true));
+    // The call moved to another device: the panel closes, the ring goes.
+    set(cx, CallStatus::Idle);
+    assert_eq!(people(cx), [(7, false), (9, false), (3, false)]);
+    cx.update(|cx| {
+        assert!(
+            models
+                .read(cx)
+                .voice
+                .read(cx)
+                .panel(std::time::Instant::now())
+                .is_none()
+        );
+    });
 }

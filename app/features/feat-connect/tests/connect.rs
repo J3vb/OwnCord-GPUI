@@ -571,6 +571,26 @@ fn unreadable_pins_keep_sign_in_off(cx: &mut TestAppContext) {
     assert!(fake.calls.borrow().is_empty(), "nothing was sent");
 }
 
+/// Unreadable saved voice keys only turn voice off: sign-in still goes out.
+#[gpui::test]
+fn unreadable_voice_keys_leave_sign_in_on(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake {
+        notices: vec![SavedFileNotice::VoicePinsUnreadable(
+            "/data/identity_pins.json".into(),
+        )],
+        ..Fake::default()
+    });
+    let (_view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.simulate_input("h");
+    vcx.simulate_keystrokes("tab");
+    vcx.simulate_input("u");
+    vcx.simulate_keystrokes("tab");
+    vcx.simulate_input("p");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(fake.calls.borrow().len(), 1, "sign-in was sent");
+}
+
 /// UI-01: each saved server row shows its health once the check answers,
 /// and checks again on the slower schedule.
 #[gpui::test]

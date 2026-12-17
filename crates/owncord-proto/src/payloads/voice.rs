@@ -1,7 +1,8 @@
 //! Voice signalling frames step 1 needs for call ownership (protocol.md
 //! "Voice Signaling"; architecture section 9.2): `voice_join`,
 //! `voice_leave` (both directions), `voice_token`, `voice_state`,
-//! `voice_moved` and `voice_disconnected`; and the E2EE and presence frames
+//! `voice_moved` and `voice_disconnected`; the user's own `voice_mute` and
+//! `voice_deafen`; and the E2EE and presence frames
 //! of a call (protocol.md "Voice End-to-End Encryption"): `voice_e2ee_announce`
 //! and `voice_e2ee_offer` (both directions), `voice_roster`, `voice_speak`
 //! and `voice_watch`.
@@ -296,6 +297,30 @@ pub struct VoiceSpeak {
 
 impl ClientPayload for VoiceSpeak {
     const TYPE: ClientMsgType = ClientMsgType::VoiceSpeak;
+}
+
+/// `voice_mute` (client to server): this user's own microphone mute, sent
+/// while a call is held so the others see it (protocol.md
+/// "voice_mute / voice_deafen").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct VoiceMute {
+    /// Muted.
+    pub muted: bool,
+}
+
+impl ClientPayload for VoiceMute {
+    const TYPE: ClientMsgType = ClientMsgType::VoiceMute;
+}
+
+/// `voice_deafen` (client to server): this user's own deafen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct VoiceDeafen {
+    /// Deafened.
+    pub deafened: bool,
+}
+
+impl ClientPayload for VoiceDeafen {
+    const TYPE: ClientMsgType = ClientMsgType::VoiceDeafen;
 }
 
 /// `voice_watch` (client to server): the whole watch set, idempotent.

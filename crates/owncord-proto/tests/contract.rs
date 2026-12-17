@@ -18,9 +18,9 @@ use owncord_proto::payloads::{
     ChatDeleted, ChatEdited, ChatMessage, ChatSend, ChatSendOk, ErrorFrame, MemberBan, MemberJoin,
     MemberTimeouts, MemberUpdate, MemberUpdateBatch, MentionCount, Ping, Pong, Presence,
     PresenceBatch, ReadState, Ready, RolesUpdate, ServerPayload, ServerRestart, Typing, UserUpdate,
-    VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin,
-    VoiceLeaveRequest, VoiceLeft, VoiceMoved, VoiceRosterFrame, VoiceSpeak, VoiceStateFrame,
-    VoiceTokenFrame, VoiceWatch,
+    VoiceDeafen, VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeOfferIn, VoiceE2eeOfferOut,
+    VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceMoved, VoiceMute, VoiceRosterFrame, VoiceSpeak,
+    VoiceStateFrame, VoiceTokenFrame, VoiceWatch,
 };
 use owncord_proto::{
     ChannelId, ClientFrame, ClientMsgType, Envelope, MessageId, OWNCORD_COMMIT, PROTOCOL_EPOCH,
@@ -367,6 +367,22 @@ fn ours(kind: &str, fixture: &Value) -> Option<String> {
             };
             ClientFrame::new(id, &offer).to_json().unwrap()
         }
+        "voice_mute" => ClientFrame::new(
+            id,
+            &VoiceMute {
+                muted: p["muted"].as_bool().unwrap(),
+            },
+        )
+        .to_json()
+        .unwrap(),
+        "voice_deafen" => ClientFrame::new(
+            id,
+            &VoiceDeafen {
+                deafened: p["deafened"].as_bool().unwrap(),
+            },
+        )
+        .to_json()
+        .unwrap(),
         "voice_speak" => ClientFrame::new(
             id,
             &VoiceSpeak {
@@ -424,6 +440,8 @@ fn c2s_frames_we_build_match_fixture_key_sets() {
         "voice_join",
         "voice_leave",
         "voice_e2ee_offer",
+        "voice_mute",
+        "voice_deafen",
         "voice_speak",
         "voice_watch",
     ] {

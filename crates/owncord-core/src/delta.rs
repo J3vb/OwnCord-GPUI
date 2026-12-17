@@ -6,6 +6,7 @@
 
 use std::sync::Arc;
 
+use owncord_proto::payloads::VoiceStateRow;
 use owncord_proto::{ChannelId, ClientMessageId, SessionId, UserId};
 
 use crate::rows::{
@@ -179,6 +180,13 @@ pub enum DeltaKind {
         channel: ChannelId,
         /// The counters.
         unread: UnreadRow,
+    },
+    /// Who is in which voice channel of this server (the whole roster, by
+    /// user id; the channel tree lists them under their channel, D-27). Last
+    /// write wins per session.
+    VoiceRosterChanged {
+        /// Every voice participant, by user id.
+        roster: Arc<[VoiceStateRow]>,
     },
     /// The set of users typing in a channel.
     TypingChanged {

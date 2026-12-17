@@ -34,7 +34,15 @@ gpui_kit::assets::icon_assets!(
         ShieldCheck,
         X,
         Server,
-        WifiOff
+        WifiOff,
+        Wifi,
+        MicOff,
+        HeadphoneOff,
+        Lock,
+        Video,
+        Monitor,
+        Music,
+        PhoneOff
     ]
 );
 

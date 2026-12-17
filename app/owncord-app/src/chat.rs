@@ -4,6 +4,7 @@ use feat_chat::{ChatActions, SendRejected};
 use gpui::App;
 use owncord_client::types::{ChannelId, SessionId, UserStatus, WindowKey};
 use owncord_client::{ClientError, ClientHandle};
+use owncord_viewmodel::VoiceControl;
 
 /// The production chat actions.
 #[derive(Clone)]
@@ -52,6 +53,23 @@ impl ChatActions for ClientChat {
     fn release_history(&self, session: SessionId, window: WindowKey, _cx: &mut App) {
         if let Err(e) = self.0.release_history(session, window) {
             tracing::debug!(error = %e, "history not released");
+        }
+    }
+
+    fn join_voice(&self, session: SessionId, channel: ChannelId, _cx: &mut App) {
+        if let Err(e) = self.0.join_voice(session, channel) {
+            tracing::warn!(error = %e, "voice join not sent");
+        }
+    }
+
+    fn leave_voice(&self, session: SessionId, _cx: &mut App) {
+        self.0.leave_voice(session);
+    }
+
+    fn set_voice_control(&self, control: VoiceControl, _cx: &mut App) {
+        match control {
+            VoiceControl::Mute(muted) => self.0.set_voice_muted(muted),
+            VoiceControl::Deafen(deafened) => self.0.set_voice_deafened(deafened),
         }
     }
 

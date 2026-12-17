@@ -5,12 +5,14 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{App, AppContext as _, Entity, Task, WeakEntity};
 use jiff::tz::TimeZone;
 use owncord_bridge::{EventPump, PumpBudget, Wake};
-use owncord_client::types::{DeltaGroup, DeltaKind, SessionId, SharedAccumulator, WindowKey};
+use owncord_client::types::{
+    CallStatus, DeltaGroup, DeltaKind, SessionId, SharedAccumulator, UserId, WindowKey,
+};
 
 use crate::activity::Activity;
 use crate::channel_tree::ChannelTree;
@@ -20,6 +22,7 @@ use crate::message_window::MessageWindow;
 use crate::navigator::Navigator;
 use crate::server_list::ServerList;
 use crate::source::AccumulatorSource;
+use crate::voice::{Moderation, VoiceCall, VoiceControl, VoiceRoster};
 
 /// Most ended sessions remembered (their late groups are dropped). Session
 /// ids only grow, so older ones are covered by [`ViewModels::floor`].
@@ -60,6 +63,10 @@ pub struct ViewModels {
     pub navigator: Entity<Navigator>,
     /// Unsent composer text per conversation (no observers).
     pub drafts: Entity<ComposerDrafts>,
+    /// The call and the user's own mute and deafen (voice panel, user bar).
+    pub voice: Entity<VoiceCall>,
+    /// Who is in which voice channel of the tree's session.
+    roster: VoiceRoster,
     windows: HashMap<WindowKey, Entity<MessageWindow>>,
     tz: TimeZone,
     ended: Vec<SessionId>,
@@ -87,6 +94,8 @@ impl ViewModels {
             activity: cx.new(|_| Activity::new()),
             navigator: cx.new(|_| Navigator::new()),
             drafts: cx.new(|_| ComposerDrafts::new()),
+            voice: cx.new(|_| VoiceCall::new()),
+            roster: VoiceRoster::new(),
             windows: HashMap::new(),
             tz,
             ended: Vec::new(),
@@ -143,9 +152,17 @@ impl ViewModels {
         }
         let mut out = Applied::default();
         let mut touched: Vec<WindowKey> = Vec::new();
+        // The participants are rebuilt once per group, when the roster, the
+        // tree or the names they show changed.
+        let mut voice = false;
         for delta in &group.deltas {
             match &delta.kind {
+                DeltaKind::VoiceRosterChanged { roster } => {
+                    self.roster.set(session, Arc::clone(roster));
+                    voice = true;
+                }
                 DeltaKind::ChannelTreeChanged { .. } | DeltaKind::ChannelRemoved { .. } => {
+                    voice = true;
                     out.tree |= self.tree.update(cx, |t, _| t.apply(delta));
                     if let DeltaKind::ChannelRemoved { channel } = &delta.kind {
                         if let Some(w) = self.windows.remove(&WindowKey(*channel)) {
@@ -165,6 +182,7 @@ impl ViewModels {
                 }
                 DeltaKind::SessionEnded => {
                     out.ended = true;
+                    self.roster.session_ended(session);
                     out.tree |= self.tree.update(cx, |t, _| t.apply(delta));
                     out.members |= self.members.update(cx, |m, _| m.apply(delta));
                     out.activity |= self.activity.update(cx, |a, _| a.apply(delta));
@@ -180,7 +198,9 @@ impl ViewModels {
                 | DeltaKind::PresenceChanged { .. }
                 | DeltaKind::RolesChanged { .. }
                 | DeltaKind::TimeoutsChanged { .. } => {
-                    out.members |= self.members.update(cx, |m, _| m.apply(delta));
+                    let changed = self.members.update(cx, |m, _| m.apply(delta));
+                    out.members |= changed;
+                    voice |= changed;
                 }
                 DeltaKind::UnreadChanged { .. } | DeltaKind::TypingChanged { .. } => {
                     out.activity |= self.activity.update(cx, |a, _| a.apply(delta));
@@ -194,6 +214,9 @@ impl ViewModels {
                     }
                 }
             }
+        }
+        if voice {
+            out.tree |= self.refresh_voice(cx);
         }
         if out.tree {
             self.tree.update(cx, |_, cx| cx.notify());
@@ -233,6 +256,94 @@ impl ViewModels {
             (self.on_ended)(session);
         }
         out
+    }
+}
+
+impl ViewModels {
+    /// Rebuilds the tree's voice participants from the roster, the member
+    /// names and the user's own speaking ring. Returns whether the tree
+    /// changed (the caller notifies).
+    fn refresh_voice(&mut self, cx: &mut App) -> bool {
+        let Some(session) = self.tree.read(cx).session() else {
+            return false;
+        };
+        if self.roster.session() != Some(session) {
+            return false;
+        }
+        let members = self.members.read(cx);
+        let names: HashMap<UserId, Arc<str>> = if members.session() == Some(session) {
+            members
+                .members()
+                .iter()
+                .map(|m| (m.user, Arc::clone(&m.name)))
+                .collect()
+        } else {
+            HashMap::new()
+        };
+        let me = self.me(session, cx);
+        let speaking = self.voice.read(cx).speaking(session);
+        let people = self
+            .roster
+            .participants(|u| names.get(&u).cloned(), me, speaking);
+        self.tree.update(cx, |t, _| t.set_voice(people))
+    }
+
+    fn me(&self, session: SessionId, cx: &App) -> Option<UserId> {
+        self.servers
+            .read(cx)
+            .entries()
+            .iter()
+            .find(|e| e.session == Some(session))
+            .and_then(|e| e.user)
+    }
+
+    /// Takes the client's call status at `now`: the voice panel and the
+    /// user's own speaking ring follow it.
+    pub fn set_call_status(&mut self, status: CallStatus, now: Instant, cx: &mut App) {
+        if self.voice.update(cx, |v, _| v.set_status(status, now)) {
+            self.voice.update(cx, |_, cx| cx.notify());
+        }
+        if self.refresh_voice(cx) {
+            self.tree.update(cx, |_, cx| cx.notify());
+        }
+    }
+
+    /// A moderator's mute or deafen of the user in the held call, from the
+    /// server's row.
+    pub fn moderation(&self, cx: &App) -> Moderation {
+        let CallStatus::Held { owner, .. } = self.voice.read(cx).status() else {
+            return Moderation::default();
+        };
+        if self.roster.session() != Some(owner.session_id) {
+            return Moderation::default();
+        }
+        self.me(owner.session_id, cx)
+            .and_then(|me| self.roster.row(me))
+            .filter(|r| r.channel_id == owner.channel)
+            .map_or_else(Moderation::default, |r| Moderation {
+                muted: r.server_muted,
+                deafened: r.server_deafened,
+            })
+    }
+
+    /// The user bar's mic button: the controls to send, in order.
+    pub fn toggle_mute(&mut self, cx: &mut App) -> Vec<VoiceControl> {
+        let moderation = self.moderation(cx);
+        self.voice.update(cx, |v, cx| {
+            let out = v.controls_mut().toggle_mute(moderation);
+            cx.notify();
+            out
+        })
+    }
+
+    /// The user bar's deafen button: the controls to send, in order.
+    pub fn toggle_deafen(&mut self, cx: &mut App) -> Vec<VoiceControl> {
+        let moderation = self.moderation(cx);
+        self.voice.update(cx, |v, cx| {
+            let out = v.controls_mut().toggle_deafen(moderation);
+            cx.notify();
+            out
+        })
     }
 }
 
