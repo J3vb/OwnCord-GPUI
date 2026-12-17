@@ -13,11 +13,19 @@ owncord-voice-api.workspace = true
 owncord-transport.workspace = true
 owncord-platform.workspace = true
 zeroize.workspace = true
+secrecy.workspace = true
+owncord-parse.workspace = true
+livekit.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
+url.workspace = true
+tracing.workspace = true
+tokio-util.workspace = true
+futures-util.workspace = true
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["rt", "sync", "time", "macros", "test-util"] }
 owncord-voice-api = { workspace = true, features = ["test-support"] }
 proptest.workspace = true
-secrecy.workspace = true
 
 [lints]
 workspace = true

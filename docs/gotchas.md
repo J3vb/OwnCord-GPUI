@@ -167,14 +167,14 @@ Neutral, factual wording only: this repository is public.
 ### G-023 LiveKit on Windows needs a static CRT
 - Symptom: link failures for the `x86_64-pc-windows-msvc` target.
 - Cause: the prebuilt libwebrtc is built with the static CRT.
-- Fix: `.cargo/config.toml`: `[target.x86_64-pc-windows-msvc] rustflags = ["-C", "target-feature=+crt-static"]`. Verify GPUI links with it (link probe).
-- Date: 2026-12-16; Status: open (verify in link probe).
+- Fix: `.cargo/config.toml`: `[target.x86_64-pc-windows-msvc] rustflags = ["-C", "target-feature=+crt-static"]`, set for the whole workspace since `owncord-voice` links LiveKit. Verify GPUI links with it (link probe, Windows CI job). Cargo ignores `rustflags` from `.cargo/config.toml` when the `RUSTFLAGS` environment variable is set (also an empty one): a job or shell that sets it must add `-C target-feature=+crt-static` itself.
+- Date: 2026-12-16; Status: open (applied 2026-12-17; Windows CI to confirm).
 
 ### G-024 webrtc-sys downloads libwebrtc at build time
 - Symptom: builds fail without network; CI caches can hold unverified archives.
 - Cause: `webrtc-sys-build` downloads a prebuilt archive from the SDK's GitHub releases (tag tied to the crate version).
-- Fix: pin the archive and its SHA-256, provide it through `LK_CUSTOM_WEBRTC` from a verified download or cache; release jobs never restore caches.
-- Date: 2026-12-16; Status: open (toolchain script to port).
+- Fix: pin the archive and its SHA-256, provide it through `LK_CUSTOM_WEBRTC` from a verified download or cache; release jobs never restore caches. Linux: `scripts/webrtc-toolchain.sh` (used by CI) keeps the archive, checks its digest on every run and unpacks it afresh.
+- Date: 2026-12-16; Status: open (Linux pinned 2026-12-17; Windows digest open).
 
 ### G-025 The LiveKit Rust SDK has no stereo publish option
 - Symptom: screen-share audio arrives mono.
@@ -439,6 +439,60 @@ Neutral, factual wording only: this repository is public.
 - Fix: `--log-opts="--full-history HEAD"`, so the scan covers the history of the commit under test (on a PR, the merge commit: main plus the PR). A finding on another branch fails that branch's own PR.
 - Date: 2026-12-17; Status: resolved (2026-12-17).
 - Refs: gitleaks 8.30.1 `sources/git.go`, `.github/workflows/ci.yml` (`secret-scan`).
+
+### G-208 livekit 0.13 brings chrono, which is marked unmaintained
+- Symptom: `cargo deny check advisories` fails with RUSTSEC-2026-0543 once `owncord-voice` depends on `livekit`.
+- Cause: livekit 0.13.0, livekit-data-stream and pbjson-types (through livekit-protocol) use `chrono`, whose maintainers declared it unmaintained; no LiveKit release has moved off it.
+- Fix: the advisory is ignored in `deny.toml` with this id as the reason; re-check on every LiveKit bump and drop the ignore when chrono leaves the tree.
+- Date: 2026-12-17; Status: accepted (re-check per bump).
+- Refs: `cargo tree -i chrono`, RUSTSEC-2026-0543.
+
+### G-209 The LLVM 21 release tarball is 2 GB; only clang is needed
+- Symptom: where apt.llvm.org is unreachable (G-059), the fallback `LLVM-21.1.8-Linux-X64.tar.xz` takes 2 GB to download and far more unpacked, on a disk already holding a large `target/`.
+- Cause: the release archive holds the whole toolchain.
+- Fix: unpack only what webrtc-sys uses: `tar -xJf LLVM-21.1.8-Linux-X64.tar.xz --wildcards '*/bin/clang*' '*/bin/lld*' '*/bin/ld.lld' '*/bin/llvm-ar' '*/lib/clang/*'`, delete the archive, and point `CC`/`CXX` at `bin/clang` and `bin/clang++`; `LK_CUSTOM_WEBRTC` as in G-059. `owncord-voice` then builds and links its tests in about a minute.
+- Date: 2026-12-17; Status: workaround (developer machines without apt.llvm.org).
+
+### G-210 `KeyProvider::with_shared_key` always fills slot 0
+- Symptom: a member whose first room key is placed in slot 1 also has that key in slot 0 of the SDK's key ring.
+- Cause: livekit 0.13.0's shared-key constructor takes a key and sets it at index 0; `KeyProvider::new` would make a per-participant (not shared) provider.
+- Fix: the room is built with the slot-0 key when the call has one, else with the first key it has, then every other slot is set; the machine's next key for slot 0 overwrites the copy. The slot copy in the engine, not the SDK ring, is what a new room is built from.
+- Date: 2026-12-17; Status: resolved by design.
+- Refs: livekit 0.13.0 `src/room/e2ee/key_provider.rs`; `crates/owncord-voice/src/room/livekit.rs`.
+
+### G-211 Two `DisconnectReason` types in livekit 0.13
+- Symptom: matching `RoomEvent::Disconnected { reason }` against `livekit::prelude::DisconnectReason` does not compile ("expected `livekit::prelude::DisconnectReason`, found `livekit::DisconnectReason`").
+- Cause: the prelude exports the participant module's own enum; the room event carries the protocol enum re-exported at the crate root as `livekit::DisconnectReason`. The variant names match.
+- Fix: import `livekit::DisconnectReason` for room events.
+- Date: 2026-12-17; Status: resolved.
+
+### G-212 The SDK delivers room events on an unbounded channel
+- Symptom: `Room::connect` returns an `UnboundedReceiver<RoomEvent>`; the workspace allows only bounded queues (D-08).
+- Cause: livekit 0.13.0's API.
+- Fix: one forwarding task per room reads the SDK stream at once, keeps only connection events (reconnecting, reconnected, disconnected) for the engine on a bounded queue of 32, and handles publish events itself (send slot, G-057). The task belongs to the room and is aborted and awaited when the room closes.
+- Date: 2026-12-17; Status: workaround.
+- Refs: `crates/owncord-voice/src/room/livekit.rs` (`forward`).
+
+### G-213 Two rooms with one identity drop each other
+- Symptom (avoided): a rejoin or a new call whose room connects while an older room of the same client is still open or still joining is ended by the media server as a duplicate identity, or ends the older one.
+- Cause: LiveKit allows one participant per identity in a room; the token's identity is the user.
+- Fix: the engine counts rooms still closing, including joins that finish after their call ended (those rooms are closed at once) and joins it gave up (counted for the wait of G-214, which usually but not always covers their close), and starts a join only when that count is zero. Tested with a held close and held joins.
+- Date: 2026-12-17; Status: resolved by design.
+- Refs: `crates/owncord-voice/src/engine/task.rs` (`join_if_due`), `crates/owncord-voice/src/engine/tests.rs`.
+
+### G-214 A cancelled `Room::connect` is closed by the SDK in a task of its own
+- Symptom: a join given up (call ended, engine closed, join timed out) cannot be awaited until the room it may have made is gone.
+- Cause: livekit 0.13.0 wraps a half-made room in `CloseOnDrop`; dropping the connect future spawns `close(JoinFailure)` on the current runtime and returns no handle. That close has no time bound of its own.
+- Fix: the room's connect wrapper (`give_up_join`) races the SDK join against the join's cancellation token and the 20 s bound; when it gives up it waits 2 s before it returns, or 250 ms when the engine is stopping (to stay in the shutdown budget of section 3.6), and the engine counts the join as closing until then. The 2 s wait usually covers the SDK's close, so the next room usually does not overlap it (G-213); it is not a guarantee.
+- Date: 2026-12-17; Status: workaround (re-check per LiveKit bump).
+- Refs: livekit 0.13.0 `src/room/mod.rs` (`CloseOnDrop`); `crates/owncord-voice/src/room/livekit.rs`.
+
+### G-215 Every workflow that builds owncord-app needs the libwebrtc toolchain
+- Symptom: the `B5 scroll (lavapipe)` perf job fails with `failed to run custom build command for webrtc-sys` (panic in its `build.rs`) once `owncord-app` depends on `owncord-voice`.
+- Cause: the job installed only GPUI's libraries; webrtc-sys needs clang >= 21, the pinned libwebrtc (G-051, G-059) and the glib headers, which only the main CI job set up.
+- Fix: `perf.yml` installs `libglib2.0-dev pkg-config` and runs `scripts/webrtc-toolchain.sh` before building, like `ci.yml`. A new workflow that builds the app copies both steps.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `.github/workflows/perf.yml`, `.github/workflows/ci.yml` (`rust`).
 
 ## Week-1 voice interop probe
 

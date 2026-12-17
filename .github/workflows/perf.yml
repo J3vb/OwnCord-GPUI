@@ -21,6 +21,7 @@ on:
       - "crates/owncord-text/**"
       - "crates/owncord-bench/**"
       - "Cargo.lock"
+      - "scripts/webrtc-toolchain.sh"
       - ".github/workflows/perf.yml"
 
 permissions: {}
@@ -45,14 +46,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # GPUI's build libraries (G-130), then Xvfb and Mesa's software Vulkan
-      # to draw without a GPU.
+      # GPUI's build libraries (G-130), the glib headers for owncord-voice's
+      # LiveKit glue, then Xvfb and Mesa's software Vulkan to draw without a
+      # GPU.
       - name: Linux packages
         run: |
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
             libvulkan-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev \
-            dbus-daemon xvfb mesa-vulkan-drivers
+            dbus-daemon libglib2.0-dev pkg-config xvfb mesa-vulkan-drivers
+      # owncord-app links owncord-voice, so this job needs clang >= 21 and the
+      # pinned libwebrtc like the main CI job (G-215).
+      - name: libwebrtc toolchain
+        run: bash scripts/webrtc-toolchain.sh
       - name: Install the pinned toolchain
         shell: bash
         run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal --component clippy
