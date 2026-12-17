@@ -4,8 +4,6 @@
 //! `TrayCommand`s.
 
 use std::fmt;
-use std::future::Future;
-use std::pin::Pin;
 use std::sync::Arc;
 
 pub use owncord_platform::tray::TrayIcon;
@@ -136,17 +134,20 @@ pub struct SystemTray {
 
 /// How a tray starts: at once on the calling thread (Windows: the icon
 /// belongs to the UI thread), or later on the runtime (Linux: D-Bus).
+/// `Later` exists only on Linux: the Windows tray is not `Send` (G-268).
 pub enum TrayStart {
     /// Done; `None` where no tray is available.
     Ready(Option<SystemTray>),
     /// Run this on the tokio runtime.
-    Later(Pin<Box<dyn Future<Output = Option<SystemTray>> + Send>>),
+    #[cfg(target_os = "linux")]
+    Later(std::pin::Pin<Box<dyn Future<Output = Option<SystemTray>> + Send>>),
 }
 
 impl fmt::Debug for TrayStart {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Ready(tray) => f.debug_tuple("Ready").field(tray).finish(),
+            #[cfg(target_os = "linux")]
             Self::Later(_) => f.write_str("Later"),
         }
     }

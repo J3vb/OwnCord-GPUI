@@ -832,6 +832,13 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-17; Status: resolved (2026-12-17).
 - Refs: `crates/owncord-platform/src/notify/windows.rs` (`set_process_app_id`), `app/owncord-app/src/main.rs`.
 
+### G-268 The Windows tray is not `Send`, so no async path may carry it
+- Symptom: the app fails to compile for Windows only: `Rc<RefCell<tray_icon::...::TrayIcon>>` cannot be sent between threads, at a `spawn_tokio` call that never runs on Windows.
+- Cause: `tray_icon::TrayIcon` holds an `Rc` (it belongs to the thread that made it). A `TrayStart::Later` variant whose future returns `SystemTray` must be `Send`, and the match arm type-checks on every OS even when the variant is never built there. Linux-hosted clippy did not see it (G-266).
+- Fix: the `Later` variant and its match arm exist only on Linux (`#[cfg(target_os = "linux")]`); Windows builds the tray on the UI thread and returns `Ready`.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: tray-icon 0.28.0 `src/lib.rs` (`TrayIcon`), `crates/owncord-desktop/src/tray.rs` (`TrayStart`), `app/owncord-app/src/app.rs` (`start_tray`).
+
 ## Markup and content
 
 ### G-280 A JavaScript `.` stops at `\r`, so a line ending in CR is not a block marker
