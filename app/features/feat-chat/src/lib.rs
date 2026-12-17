@@ -18,11 +18,33 @@ use owncord_viewmodel::{RouteKind, ViewModels};
 
 pub use views::shell::ServerShell;
 
+/// Why a message was not taken for sending. The composer keeps its text
+/// in every case, so nothing typed is lost.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SendRejected {
+    /// The session's command queue is full; trying again later can work.
+    Busy,
+    /// The session is gone (signed out, or switching servers).
+    NoSession,
+}
+
 /// What the shell asks of the client. The app implements it over
 /// `ClientHandle`; tests over fakes.
 pub trait ChatActions: 'static {
     /// Sends `text` to `channel` (a local echo appears through the deltas).
-    fn send_message(&self, session: SessionId, channel: ChannelId, text: String, cx: &mut App);
+    /// The caller checks length and emptiness first (`owncord-proto`'s
+    /// `MAX_MESSAGE_CHARS`); `Err` means the message was not queued.
+    ///
+    /// # Errors
+    ///
+    /// [`SendRejected`] when the message was not queued.
+    fn send_message(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        text: String,
+        cx: &mut App,
+    ) -> Result<(), SendRejected>;
 
     /// Reads one page of older history into `window` (the reader nears its
     /// oldest row).

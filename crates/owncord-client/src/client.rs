@@ -34,6 +34,7 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
+use crate::alert_queue::AlertQueue;
 use crate::error::ClientError;
 use crate::settings::SettingsStore;
 use crate::signin::SignOutApi;
@@ -229,6 +230,7 @@ impl Registry {
 
 struct Inner {
     deltas: Arc<SharedAccumulator>,
+    alerts: Arc<AlertQueue>,
     voice: Arc<VoiceOrchestrator>,
     engine: Arc<dyn VoiceEngine>,
     settings: Arc<SettingsStore>,
@@ -279,6 +281,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct Client {
     handle: ClientHandle,
     output_router: JoinHandle<()>,
+    engine_retry: JoinHandle<()>,
 }
 
 impl std::fmt::Debug for Client {
@@ -290,6 +293,7 @@ impl std::fmt::Debug for Client {
 impl Drop for Client {
     fn drop(&mut self) {
         self.output_router.abort();
+        self.engine_retry.abort();
     }
 }
 
@@ -325,8 +329,11 @@ impl Client {
             settings.subscribe_voice(),
         ));
         let root = CancellationToken::new();
+        let wake = Arc::new(wake);
+        let alerts_wake = Arc::clone(&wake);
         let inner = Arc::new(Inner {
-            deltas: Arc::new(SharedAccumulator::new(wake)),
+            deltas: Arc::new(SharedAccumulator::new(move || wake())),
+            alerts: Arc::new(AlertQueue::new(move || alerts_wake())),
             voice: Arc::clone(&voice),
             engine,
             settings,
@@ -343,6 +350,7 @@ impl Client {
             #[cfg(test)]
             after_removal: Mutex::new(None),
         });
+        let engine_retry = rt.spawn(retry_engine(Arc::clone(&voice), root.clone()));
         let output_router = rt.spawn(route_outputs(voice, outputs, root));
         // The first parse compiles the markup patterns (G-282): not on the
         // first message.
@@ -350,12 +358,45 @@ impl Client {
         Ok(Self {
             handle: ClientHandle { inner },
             output_router,
+            engine_retry,
         })
     }
 
     /// A command handle.
     pub fn handle(&self) -> ClientHandle {
         self.handle.clone()
+    }
+}
+
+/// First wait of [`retry_engine`] after something the engine refused.
+const ENGINE_RETRY_FIRST: Duration = Duration::from_millis(50);
+/// Longest wait of [`retry_engine`] while the engine stays full.
+const ENGINE_RETRY_MAX: Duration = Duration::from_secs(1);
+
+/// Hands the engine what it refused while it was full: woken when
+/// something is owed, then tries again after 50 ms, doubling up to 1 s,
+/// until nothing is owed.
+async fn retry_engine(voice: Arc<VoiceOrchestrator>, stop: CancellationToken) {
+    loop {
+        // Cancel safety: `cancelled` and `Notify::notified` lose nothing.
+        tokio::select! {
+            biased;
+            () = stop.cancelled() => return,
+            () = voice.retry_wanted() => {}
+        }
+        let mut wait = ENGINE_RETRY_FIRST;
+        loop {
+            // Cancel safety: `cancelled` and `sleep` lose nothing.
+            tokio::select! {
+                biased;
+                () = stop.cancelled() => return,
+                () = tokio::time::sleep(wait) => {}
+            }
+            if !voice.retry_owed() {
+                break;
+            }
+            wait = (wait * 2).min(ENGINE_RETRY_MAX);
+        }
     }
 }
 
@@ -426,6 +467,11 @@ impl ClientHandle {
     /// The delta accumulator the UI pump drains.
     pub fn deltas(&self) -> Arc<SharedAccumulator> {
         Arc::clone(&self.inner.deltas)
+    }
+
+    /// The alert inputs the UI drains after each pump turn.
+    pub fn alerts(&self) -> Arc<AlertQueue> {
+        Arc::clone(&self.inner.alerts)
     }
 
     /// The settings store.
@@ -523,7 +569,7 @@ impl ClientHandle {
                 history: params.history,
                 clock: params.clock,
                 sink: Arc::clone(&inner.deltas) as _,
-                alerts: None,
+                alerts: Some(Arc::clone(&inner.alerts) as _),
                 voice: voice_tx,
                 panes: inner.panes.subscribe(),
                 first_sign_in: params.first_sign_in,
@@ -731,6 +777,7 @@ impl ClientHandle {
             }
         }
         inner.deltas.close_gate(session);
+        inner.alerts.close_gate(session);
         inner.voice.close_gate(session);
         entry.session.begin_teardown();
         let task = tokio::spawn(teardown_steps(
@@ -804,6 +851,8 @@ impl ClientHandle {
         {
             report.aborted = true;
         }
+        // Nothing is handed to the engine once its close has begun.
+        inner.voice.close_engine();
         if tokio::time::timeout_at(deadline.max(Instant::now()), inner.engine.close())
             .await
             .is_err()
