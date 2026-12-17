@@ -133,6 +133,24 @@ pub enum Key {
     MembersOfflineGroup,
     /// A count past 99: "99+".
     CountOver99,
+    /// "Idle" (UI-14 status menu).
+    StatusIdle,
+    /// "Do Not Disturb".
+    StatusDnd,
+    /// "Invisible".
+    StatusInvisible,
+    /// The note under Do Not Disturb.
+    StatusDndNote,
+    /// The note under Invisible.
+    StatusInvisibleNote,
+    /// The custom status field's placeholder.
+    StatusCustomPlaceholder,
+    /// Clears the custom status.
+    StatusClearCustom,
+    /// Opens the status menu (the user bar's tooltip).
+    StatusChange,
+    /// "Copy User ID".
+    CopyUserId,
     /// The member list with nobody in it.
     MembersEmpty,
     /// A member's game line: "Playing {game}".
@@ -332,6 +350,15 @@ fn english(key: Key) -> &'static str {
         Key::MembersOnlineGroup => "ONLINE \u{2014} {count}",
         Key::MembersOfflineGroup => "OFFLINE \u{2014} {count}",
         Key::CountOver99 => "99+",
+        Key::StatusIdle => "Idle",
+        Key::StatusDnd => "Do Not Disturb",
+        Key::StatusInvisible => "Invisible",
+        Key::StatusDndNote => "You will not receive desktop notifications",
+        Key::StatusInvisibleNote => "You will appear offline",
+        Key::StatusCustomPlaceholder => "Set a custom status",
+        Key::StatusClearCustom => "Clear custom status",
+        Key::StatusChange => "Change status",
+        Key::CopyUserId => "Copy User ID",
         Key::MembersEmpty => "No members online",
         Key::MemberPlaying => "Playing {game}",
         Key::MemberInVoice => "In a voice channel",
