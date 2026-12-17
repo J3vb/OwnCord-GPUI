@@ -96,11 +96,12 @@ impl ServerShell {
         );
         let search = TextField::new(Text::new(Key::SearchJumpPlaceholder), false, window, cx);
         let m = models.read(cx);
-        let (servers, tree, members, navigator) = (
+        let (servers, tree, members, navigator, activity) = (
             m.servers.clone(),
             m.tree.clone(),
             m.members.clone(),
             m.navigator.clone(),
+            m.activity.clone(),
         );
         let tz = m.tz().clone();
         let today = today(&tz);
@@ -134,6 +135,7 @@ impl ServerShell {
             }
         }));
         subs.push(cx.observe(&servers, |_, _, cx| cx.notify()));
+        subs.push(cx.observe(&activity, |_, _, cx| cx.notify()));
         subs.push(cx.observe(&members, |this, _, cx| {
             this.remeasure_on_new_names(cx);
             cx.notify();

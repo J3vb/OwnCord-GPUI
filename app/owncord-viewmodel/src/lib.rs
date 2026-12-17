@@ -12,6 +12,7 @@
 //! holds them as GPUI entities and routes delta groups to them, notifying
 //! only the ones that changed.
 
+pub mod activity;
 pub mod channel_tree;
 pub mod composer_draft;
 #[cfg(feature = "fixtures")]
@@ -25,6 +26,7 @@ pub mod server_list;
 pub mod source;
 pub mod time;
 
+pub use activity::Activity;
 pub use channel_tree::{ChannelGroup, ChannelTree, GroupKey, VoiceParticipant, group_channels};
 pub use composer_draft::{ComposerDrafts, DraftKey};
 pub use member_groups::{GroupEntry, GroupKind, MemberGroup};

@@ -125,6 +125,28 @@ pub enum Key {
     TotpInvalidCode,
     /// The member list heading.
     MembersHeading,
+    /// A role group's header: "{role} — {count}" (UI-13).
+    MembersRoleGroup,
+    /// "ONLINE — {count}".
+    MembersOnlineGroup,
+    /// "OFFLINE — {count}".
+    MembersOfflineGroup,
+    /// The member list with nobody in it.
+    MembersEmpty,
+    /// A member's game line: "Playing {game}".
+    MemberPlaying,
+    /// "In a voice channel" (the speaker icon's tooltip).
+    MemberInVoice,
+    /// "{name} is typing...".
+    TypingOne,
+    /// "{first} and {second} are typing...".
+    TypingTwo,
+    /// "{first}, {second}, and {third} are typing...".
+    TypingThree,
+    /// "Several people are typing...".
+    TypingMany,
+    /// A typist whose name is not known yet.
+    TypingSomeone,
     /// "Mute".
     Mute,
     /// "Deafen".
@@ -304,6 +326,17 @@ fn english(key: Key) -> &'static str {
         Key::PasswordRequired => "Password is required.",
         Key::TotpInvalidCode => "Enter a 6-digit code or an 11-character recovery code.",
         Key::MembersHeading => "MEMBERS",
+        Key::MembersRoleGroup => "{role} \u{2014} {count}",
+        Key::MembersOnlineGroup => "ONLINE \u{2014} {count}",
+        Key::MembersOfflineGroup => "OFFLINE \u{2014} {count}",
+        Key::MembersEmpty => "No members online",
+        Key::MemberPlaying => "Playing {game}",
+        Key::MemberInVoice => "In a voice channel",
+        Key::TypingOne => "{name} is typing...",
+        Key::TypingTwo => "{first} and {second} are typing...",
+        Key::TypingThree => "{first}, {second}, and {third} are typing...",
+        Key::TypingMany => "Several people are typing...",
+        Key::TypingSomeone => "Someone",
         Key::Mute => "Mute",
         Key::Deafen => "Deafen",
         Key::Settings => "Settings",

@@ -12,13 +12,13 @@ use gpui::{
     ParentElement as _, SharedString, Styled as _, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use owncord_client::types::{MessageKey, RowState};
+use owncord_client::types::{MessageKey, RowState, UserId};
 use owncord_ui::components::{Delivery, MessageRowView};
 use owncord_ui::{
     Key, LinkOpen, RenderRow, RichAction, RichText, RichTextView, Text, Theme, UserText,
     link_to_open,
 };
-use owncord_viewmodel::{Date, TimeLabel, ViewModels, WindowRow, now_unix, time_label};
+use owncord_viewmodel::{Date, MemberList, TimeLabel, ViewModels, WindowRow, now_unix, time_label};
 
 use super::rich::{ChatResolve, NameIndex};
 use super::shell::ServerShell;
@@ -137,6 +137,30 @@ fn on_action(
     }
 }
 
+/// The typing line for `users`, names from `members`; `None` when nobody
+/// types. Wording as the current client's `typing.*` strings.
+pub(crate) fn typing_text(users: &[UserId], members: &MemberList) -> Option<SharedString> {
+    let name = |u: &UserId| -> SharedString {
+        members.members().iter().find(|m| m.user == *u).map_or_else(
+            || Text::new(Key::TypingSomeone).resolve(),
+            |m| m.name.to_string().into(),
+        )
+    };
+    let text = match users {
+        [] => return None,
+        [a] => Text::new(Key::TypingOne).arg("name", name(a)),
+        [a, b] => Text::new(Key::TypingTwo)
+            .arg("first", name(a))
+            .arg("second", name(b)),
+        [a, b, c] => Text::new(Key::TypingThree)
+            .arg("first", name(a))
+            .arg("second", name(b))
+            .arg("third", name(c)),
+        _ => Text::new(Key::TypingMany),
+    };
+    Some(text.resolve())
+}
+
 /// The main pane card.
 pub fn main_pane(
     shell: &ServerShell,
@@ -160,6 +184,17 @@ pub fn main_pane(
             )
         },
     );
+    let typing = {
+        let m = shell.models.read(cx);
+        let session = m.tree.read(cx).session();
+        match (session, shell.open_channel()) {
+            (Some(session), Some(channel)) => typing_text(
+                m.activity.read(cx).typing(session, channel),
+                m.members.read(cx),
+            ),
+            _ => None,
+        }
+    };
     let messages = div()
         .flex_1()
         .min_h_0()
@@ -212,10 +247,83 @@ pub fn main_pane(
         .child(messages)
         .child(
             div()
+                .debug_selector(|| "typing-line".into())
+                .flex_none()
+                .h(px(20.))
+                .px(t.space.s4)
+                .truncate()
+                .text_size(t.text.sm)
+                .text_color(c.text_muted)
+                .when_some(typing, |d, text| {
+                    d.font_weight(FontWeight::MEDIUM).child(text)
+                }),
+        )
+        .child(
+            div()
                 .debug_selector(|| "composer".into())
                 .flex_none()
                 .px(t.space.s4)
-                .pb(t.space.s6)
+                .pb(t.space.s4)
                 .child(shell.composer.render("composer".into())),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use owncord_client::types::{
+        Delta, DeltaKind, MemberRow, PresenceRow, Rev, SessionId, UserId, UserStatus,
+    };
+    use owncord_viewmodel::MemberList;
+
+    use super::typing_text;
+
+    fn u(n: i64) -> UserId {
+        UserId::new(n).unwrap()
+    }
+
+    fn list(names: &[&str]) -> MemberList {
+        let members: Vec<_> = names
+            .iter()
+            .zip(1..)
+            .map(|(name, n)| {
+                (
+                    Arc::new(MemberRow::new(u(n), name)),
+                    Arc::new(PresenceRow::new(UserStatus::Online)),
+                )
+            })
+            .collect();
+        let mut l = MemberList::new();
+        l.apply(&Delta {
+            session_id: SessionId::new(1).unwrap(),
+            rev: Rev(1),
+            kind: DeltaKind::MembersSnapshot {
+                members: members.into(),
+            },
+        });
+        l
+    }
+
+    #[test]
+    fn the_typing_line_names_up_to_three_people() {
+        let l = list(&["ada", "bo", "cy", "di"]);
+        let t = |users: &[UserId]| typing_text(users, &l).map(|s| s.to_string());
+        assert_eq!(t(&[]), None);
+        assert_eq!(t(&[u(1)]).as_deref(), Some("ada is typing..."));
+        assert_eq!(
+            t(&[u(1), u(2)]).as_deref(),
+            Some("ada and bo are typing...")
+        );
+        assert_eq!(
+            t(&[u(1), u(2), u(3)]).as_deref(),
+            Some("ada, bo, and cy are typing...")
+        );
+        assert_eq!(
+            t(&[u(1), u(2), u(3), u(4)]).as_deref(),
+            Some("Several people are typing...")
+        );
+        // A typist the member list does not hold yet.
+        assert_eq!(t(&[u(9)]).as_deref(), Some("Someone is typing..."));
+    }
 }
