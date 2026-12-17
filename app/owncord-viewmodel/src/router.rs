@@ -155,7 +155,8 @@ impl ViewModels {
                         }
                     }
                 }
-                DeltaKind::MemberChanged { .. }
+                DeltaKind::MembersSnapshot { .. }
+                | DeltaKind::MemberChanged { .. }
                 | DeltaKind::MemberRemoved { .. }
                 | DeltaKind::PresenceChanged { .. } => {
                     out.members |= self.members.update(cx, |m, _| m.apply(delta));
@@ -167,7 +168,8 @@ impl ViewModels {
                             touched.push(key);
                         }
                     }
-                    // Typing gets its entity with its lane (phase 1 lane F).
+                    // Typing, roles, timeouts and unread counters get their
+                    // entities with their reducers (phase 1 lane F).
                 }
             }
         }
