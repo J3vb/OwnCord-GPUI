@@ -329,9 +329,12 @@ pub fn main_pane(
             )
         },
     );
+    // Offline, what is shown stays readable but dimmed (UI-07).
+    let offline = super::offline::shown_lost(&shell.models, cx).is_some();
     let messages = div()
         .flex_1()
         .min_h_0()
+        .when(offline, |d| d.opacity(0.6))
         .when_some(shell.open.as_ref(), |d, open| d.child(open.list.clone()));
     div()
         .debug_selector(|| "main-pane".into())
@@ -344,6 +347,7 @@ pub fn main_pane(
         .border_1()
         .border_color(c.border)
         .overflow_hidden()
+        .child(shell.offline.clone())
         .child(
             div()
                 .h(t.layout.header_height)

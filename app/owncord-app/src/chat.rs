@@ -43,6 +43,12 @@ impl ChatActions for ClientChat {
         }
     }
 
+    fn retry_now(&self, session: SessionId, _cx: &mut App) {
+        if let Err(e) = self.0.retry_now(session) {
+            tracing::debug!(error = %e, "retry not asked for");
+        }
+    }
+
     fn release_history(&self, session: SessionId, window: WindowKey, _cx: &mut App) {
         if let Err(e) = self.0.release_history(session, window) {
             tracing::debug!(error = %e, "history not released");

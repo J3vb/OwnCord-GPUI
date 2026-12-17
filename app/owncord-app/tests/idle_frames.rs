@@ -42,6 +42,7 @@ impl ChatActions for NoChat {
         _: &mut App,
     ) {
     }
+    fn retry_now(&self, _: SessionId, _: &mut App) {}
 }
 
 /// Advances the clock in 16 ms steps (a 60 Hz display) and returns the
