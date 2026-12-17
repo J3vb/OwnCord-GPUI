@@ -27,6 +27,10 @@ pub struct SavedServer {
     /// The accounts that signed in here, oldest first; removing the server
     /// clears their keychain entries.
     pub accounts: Vec<UserId>,
+    /// The account whose password the keychain remembers here, if any.
+    pub remembered: Option<UserId>,
+    /// Sign in with the remembered password at launch.
+    pub auto_login: bool,
 }
 
 impl From<ProfileEntry> for SavedServer {
@@ -38,6 +42,8 @@ impl From<ProfileEntry> for SavedServer {
             username: e.username,
             last_connected: e.last_connected,
             accounts: e.accounts.into_iter().filter_map(UserId::new).collect(),
+            remembered: e.remembered.and_then(UserId::new),
+            auto_login: e.auto_login && e.remembered.and_then(UserId::new).is_some(),
         }
     }
 }
@@ -51,6 +57,8 @@ impl From<&SavedServer> for ProfileEntry {
             username: s.username.clone(),
             last_connected: s.last_connected,
             accounts: s.accounts.iter().map(|u| u.get()).collect(),
+            remembered: s.remembered.map(UserId::get),
+            auto_login: s.auto_login,
         }
     }
 }
@@ -93,6 +101,14 @@ impl fmt::Debug for ProfileStore {
             .field("len", &self.read().len())
             .field("has_sink", &self.sink.is_some())
             .finish()
+    }
+}
+
+/// Auto connect signs in to one server: turning it on for `key` turns it
+/// off for the others.
+fn only_auto(list: &mut [SavedServer], key: &str) {
+    for other in list.iter_mut().filter(|e| e.key != key) {
+        other.auto_login = false;
     }
 }
 
@@ -169,6 +185,8 @@ impl ProfileStore {
                 username: String::new(),
                 last_connected: None,
                 accounts: Vec::new(),
+                remembered: None,
+                auto_login: false,
             });
             Ok(())
         })?;
@@ -224,9 +242,74 @@ impl ProfileStore {
                 username: username.to_owned(),
                 last_connected: Some(now),
                 accounts,
+                remembered: None,
+                auto_login: false,
             });
             Ok(())
         })
+    }
+
+    /// Sets which account's password is remembered for the server `key`
+    /// and whether it signs in at launch; Auto connect needs a remembered
+    /// password. Returns the account remembered before, so the caller can
+    /// remove its password from the keychain when it changed.
+    ///
+    /// # Errors
+    ///
+    /// [`ProfileError::Invalid`] when the server is not in the list.
+    pub fn set_login(
+        &self,
+        key: &str,
+        remembered: Option<UserId>,
+        auto_login: bool,
+    ) -> Result<Option<UserId>, ProfileError> {
+        let mut before = None;
+        self.update(|list| {
+            let entry = list
+                .iter_mut()
+                .find(|e| e.key == key)
+                .ok_or(ProfileError::Invalid)?;
+            before = entry.remembered;
+            entry.remembered = remembered;
+            entry.auto_login = auto_login && remembered.is_some();
+            if entry.auto_login {
+                only_auto(list, key);
+            }
+            Ok(())
+        })?;
+        Ok(before)
+    }
+
+    /// Turns Auto connect on or off for the server `key`; on needs a
+    /// remembered password. Returns whether it is on now.
+    ///
+    /// # Errors
+    ///
+    /// [`ProfileError::Invalid`] when the server is not in the list.
+    pub fn set_auto_login(&self, key: &str, on: bool) -> Result<bool, ProfileError> {
+        let mut now = false;
+        self.update(|list| {
+            let entry = list
+                .iter_mut()
+                .find(|e| e.key == key)
+                .ok_or(ProfileError::Invalid)?;
+            entry.auto_login = on && entry.remembered.is_some();
+            now = entry.auto_login;
+            if now {
+                only_auto(list, key);
+            }
+            Ok(())
+        })?;
+        Ok(now)
+    }
+
+    /// The first server set to sign in at launch, if any.
+    #[must_use]
+    pub fn auto_login(&self) -> Option<SavedServer> {
+        self.read()
+            .iter()
+            .find(|s| s.auto_login && s.remembered.is_some())
+            .cloned()
     }
 
     /// Removes the server with `key` from the list and returns it, so the
@@ -356,5 +439,39 @@ mod tests {
             Some(&10),
             "a returning account moves to the end"
         );
+    }
+
+    #[test]
+    fn auto_login_needs_a_remembered_password() {
+        let store = ProfileStore::new(None);
+        let (a, b) = (UserId::new(1).unwrap(), UserId::new(2).unwrap());
+        store.remember("s", "s", "alice", Some(a), 0).unwrap();
+        assert_eq!(store.set_login("s", None, true), Ok(None));
+        assert!(!store.list()[0].auto_login, "no password, no auto login");
+        assert!(store.auto_login().is_none());
+        assert_eq!(store.set_login("s", Some(a), true), Ok(None));
+        assert_eq!(store.auto_login().map(|s| s.remembered), Some(Some(a)));
+        assert_eq!(
+            store.set_login("s", Some(b), false),
+            Ok(Some(a)),
+            "the caller learns whose password to drop"
+        );
+        assert!(store.auto_login().is_none());
+        assert_eq!(store.set_auto_login("s", true), Ok(true));
+        assert_eq!(store.set_auto_login("s", false), Ok(false));
+        store.remember("t", "t", "tom", Some(a), 0).unwrap();
+        store.set_login("t", Some(a), true).unwrap();
+        store.set_auto_login("s", true).unwrap();
+        let on: Vec<bool> = store.list().iter().map(|s| s.auto_login).collect();
+        assert_eq!(on, [true, false], "one server signs in at launch");
+        store.set_login("t", Some(a), false).unwrap();
+        assert_eq!(
+            store.set_login("gone", None, false),
+            Err(ProfileError::Invalid)
+        );
+        let file = ProfileStore::to_file(&store.list());
+        assert_eq!(file.servers[0].remembered, Some(2));
+        let back = ProfileStore::from_file(file, None).list();
+        assert_eq!(back[0].remembered, Some(b));
     }
 }

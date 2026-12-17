@@ -12,9 +12,12 @@ use gpui::{
     ParentElement as _, Render, Styled as _, Subscription, Task, Window, div,
     prelude::FluentBuilder as _,
 };
-use owncord_client::types::{ChannelId, SessionId, WindowKey};
-use owncord_ui::{FieldEvent, Key, MessageList, MessageListEvent, Text, TextField, Theme};
-use owncord_viewmodel::{Date, TimeZone, ViewModels, today, until_tomorrow};
+use owncord_client::types::{ChannelId, SessionId, WindowKey, message_too_long};
+use owncord_ui::{
+    ComposerEditor, ComposerEvent, FieldEvent, Key, MessageList, MessageListEvent, Text, TextField,
+    Theme,
+};
+use owncord_viewmodel::{Date, DraftKey, TimeZone, ViewModels, today, until_tomorrow};
 
 use super::messages::{Names, Revealed};
 use super::rich::NameIndex;
@@ -23,6 +26,7 @@ use crate::actions::{FocusSearch, NextChannel, PreviousChannel, SHELL_CONTEXT, T
 
 /// The open conversation of the main pane.
 pub(crate) struct OpenWindow {
+    pub(crate) session: SessionId,
     pub(crate) channel: ChannelId,
     pub(crate) list: Entity<MessageList>,
     _events: Subscription,
@@ -58,7 +62,7 @@ impl Fold {
 pub struct ServerShell {
     pub(crate) models: Entity<ViewModels>,
     pub(crate) chat: Rc<dyn ChatActions>,
-    pub(crate) composer: TextField,
+    pub(crate) composer: ComposerEditor,
     pub(crate) open: Option<OpenWindow>,
     pub(crate) today: Date,
     /// `today` for the row renderer, which outlives a borrow of the shell.
@@ -102,9 +106,8 @@ impl ServerShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let composer = TextField::new(
+        let composer = ComposerEditor::new(
             Text::new(Key::ComposerPlaceholder).arg("channel", ""),
-            false,
             window,
             cx,
         );
@@ -123,7 +126,7 @@ impl ServerShell {
         let today = today(&tz);
         let mut subs = vec![
             composer.subscribe(window, cx, |this, ev, window, cx| {
-                if ev == FieldEvent::Submit {
+                if ev == ComposerEvent::Submit {
                     this.send(window, cx);
                 }
             }),
@@ -257,7 +260,7 @@ impl ServerShell {
     }
 
     /// The composer (tests).
-    pub fn composer(&self) -> &TextField {
+    pub fn composer(&self) -> &ComposerEditor {
         &self.composer
     }
 
@@ -287,21 +290,39 @@ impl ServerShell {
                 channel = Some(first);
             }
         }
-        if channel != self.open_channel() {
-            self.show_window(channel, window, cx);
+        let target = session.zip(channel);
+        if target != self.open.as_ref().map(|o| (o.session, o.channel)) {
+            self.show_window(target, window, cx);
         }
         self.update_placeholder(window, cx);
         cx.notify();
     }
 
+    /// Parks the composer's text as the draft of the conversation it was
+    /// typed in.
+    fn park_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(open) = self.open.take() else {
+            return;
+        };
+        self.composer.end_composition(window, cx);
+        let text = self.composer.value(cx).to_string();
+        let key = DraftKey {
+            session: open.session,
+            channel: open.channel,
+        };
+        let drafts = self.models.read(cx).drafts.clone();
+        drafts.update(cx, |d, _| d.set(key, text));
+        self.composer.set_value("", window, cx);
+    }
+
     fn show_window(
         &mut self,
-        channel: Option<ChannelId>,
+        target: Option<(SessionId, ChannelId)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open = None;
-        let Some(channel) = channel else {
+        self.park_draft(window, cx);
+        let Some((session, channel)) = target else {
             return;
         };
         let entity = self
@@ -331,10 +352,16 @@ impl ServerShell {
         // A new list opens at the live edge.
         self.set_main_at_bottom(true, cx);
         self.open = Some(OpenWindow {
+            session,
             channel,
             list,
             _events: events,
         });
+        let drafts = self.models.read(cx).drafts.clone();
+        let draft = drafts.update(cx, |d, _| d.take(DraftKey { session, channel }));
+        if !draft.is_empty() {
+            self.composer.set_value(draft, window, cx);
+        }
         self.composer.focus(window, cx);
     }
 
@@ -384,22 +411,27 @@ impl ServerShell {
         self.composer.set_placeholder(text, window, cx);
     }
 
-    /// Sends the composer's text (Enter).
+    /// Sends the composer's text (Enter). Text is sent as typed; only a
+    /// message of nothing but whitespace is not sent.
     pub fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.composer.value(cx);
-        let text = text.trim();
-        let (Some(session), Some(channel)) = (self.session(cx), self.open_channel()) else {
+        // An Enter the input method did not take while the composer still
+        // holds marked text means the input method dropped its composition
+        // without saying so (G-240): keep the text as typed, send next time.
+        if self.composer.is_composing(cx) {
+            self.composer.end_composition(window, cx);
+            return;
+        }
+        let Some(open) = self.open.as_ref() else {
             return;
         };
-        if text.is_empty() {
+        let (session, channel) = (open.session, open.channel);
+        let text = self.composer.value(cx).to_string();
+        // Too long stays in the composer; the length hint is a design pick.
+        if text.trim().is_empty() || message_too_long(&text) {
             return;
         }
         // A message that was not queued stays in the composer.
-        if self
-            .chat
-            .send_message(session, channel, text.to_owned(), cx)
-            .is_ok()
-        {
+        if self.chat.send_message(session, channel, text, cx).is_ok() {
             self.composer.set_value("", window, cx);
         }
     }
