@@ -38,6 +38,15 @@ public static class Kb {
     [DllImport("user32.dll")] public static extern IntPtr GetKeyboardLayout(uint thread);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, IntPtr pid);
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+    [DllImport("imm32.dll")] public static extern IntPtr ImmGetDefaultIMEWnd(IntPtr h);
+    // WM_IME_CONTROL to the window's default IME window works across
+    // processes, unlike ImmGetContext.
+    public static int ImeControl(IntPtr h, int cmd, int value) {
+        var ime = ImmGetDefaultIMEWnd(h);
+        if (ime == IntPtr.Zero) return -1;
+        return SendMessage(ime, 0x0283, (IntPtr)cmd, (IntPtr)value).ToInt32();
+    }
     public static void Key(ushort vk, bool up) {
         var i = new INPUT[1];
         i[0].type = 1; i[0].u.ki.wVk = vk; i[0].u.ki.dwFlags = up ? 2u : 0u;
@@ -132,6 +141,7 @@ function Judge([string]$scenario, [bool]$ok, [string]$expected, [string]$got) {
     $r = if ($ok) { 'PASS' } else { 'FAIL' }
     "$Ime`t$scenario`t$r`t$expected`t$got" | Add-Content -Path $summary -Encoding utf8
     "  ${scenario}: $r (expected $expected, got $got)"
+    if (-not $ok) { Slice $script:m | Select-Object -Last 40 | ForEach-Object { "    probe: $_" } }
 }
 
 if ($Ime -eq 'pinyin') {
@@ -148,8 +158,24 @@ if ($Ime -eq 'pinyin') {
     $got = @(Commits $m) -join '|'
     Judge '8-esc-cancel' ($got -eq '') 'nothing sent' $got
 } else {
-    # The Microsoft IME starts in alphanumeric mode: Kanji key (VK_KANJI 0x19) toggles hiragana.
-    [Kb]::Key(0x19, $false); [Kb]::Key(0x19, $true); Start-Sleep -Milliseconds 300
+    # The Microsoft IME starts closed or in alphanumeric mode, and a Kanji
+    # key toggle depends on that start state (G-249): open it and set
+    # hiragana (native, full shape, roman) directly, then read it back.
+    $mode = 'none'
+    for ($i = 0; $i -lt 10; $i++) {
+        [Kb]::ImeControl($hwnd, 0x0006, 1) | Out-Null
+        [Kb]::ImeControl($hwnd, 0x0002, 0x19) | Out-Null
+        Start-Sleep -Milliseconds 300
+        $open = [Kb]::ImeControl($hwnd, 0x0005, 0)
+        $conv = [Kb]::ImeControl($hwnd, 0x0001, 0)
+        $mode = "open $open, conversion 0x{0:X}" -f $conv
+        if ($open -eq 1 -and ($conv -band 1)) { break }
+    }
+    if (-not ($mode -like 'open 1,*')) {
+        [Kb]::Key(0x19, $false); [Kb]::Key(0x19, $true); Start-Sleep -Milliseconds 500
+        $mode += "; after Kanji key: open $([Kb]::ImeControl($hwnd, 0x0005, 0))"
+    }
+    "ime mode: $mode" | Tee-Object -FilePath (Join-Path $Out 'env.txt') -Append
     $m = Mark; Keys n, i, h, o, n, g, o; Shot '5-nihongo-preedit'; Keys space; Shot '5-nihongo-converted'; Keys enter; Keys enter
     $got = @(Commits $m) -join '|'
     Judge '5a-nihongo' ($got -eq '日本語') '日本語' $got

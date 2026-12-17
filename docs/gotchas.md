@@ -700,7 +700,7 @@ Neutral, factual wording only: this repository is public.
 ### G-247 Microsoft input methods compose on GitHub Windows runners
 - Symptom: none; this records how. The IME is tested in CI on windows-2025.
 - Cause: the runner session is interactive. `Add-WindowsCapability Language.Basic~~~zh-CN` (or `ja-JP`), `Set-WinUserLanguageList` with the input-method TIP, a `WM_INPUTLANGCHANGEREQUEST` to the window and `SendInput` key events make Microsoft Pinyin and the Microsoft Japanese IME compose in the app.
-- Fix: `probes/ime/scripts/run-windows.ps1`. The Japanese IME starts in alphanumeric mode: send VK_KANJI first.
+- Fix: `probes/ime/scripts/run-windows.ps1`. The Japanese IME needs hiragana mode set first (G-249).
 - Date: 2026-12-17; Status: in CI.
 - Refs: `.github/workflows/probes.yml` job `ime-windows`.
 
@@ -710,6 +710,13 @@ Neutral, factual wording only: this repository is public.
 - Fix: the gpui-base change is tested from the app and the IME runs; CI runs only `gpui_platform_linux`'s unit tests.
 - Date: 2026-12-17; Status: open upstream.
 - Refs: `patches/README.md`.
+
+### G-249 A Kanji key toggle leaves the Japanese IME in the wrong mode on some runs
+- Symptom: the strict Windows Japanese probe committed nothing on one run out of four, on a head whose earlier runs passed.
+- Cause: VK_KANJI toggles the IME, so the result depends on the mode the IME starts in, which is not the same on every fresh runner.
+- Fix: the script opens the IME and sets hiragana (native, full shape, roman: `0x19`) with `WM_IME_CONTROL` to the window's default IME window (`ImmGetDefaultIMEWnd`), which works across processes, reads it back and logs it; the Kanji key stays as a fallback. A failed scenario now prints the probe's last output lines in the job log, since artifacts are not always reachable.
+- Date: 2026-12-17; Status: fixed.
+- Refs: `probes/ime/scripts/run-windows.ps1`.
 
 ## Session core
 
