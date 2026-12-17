@@ -1305,7 +1305,7 @@ Decided layout (D-27). Regions:
 
 | Region | Content |
 | --- | --- |
-| Top bar (one bar, about 40 px) | Server icon and name, server tabs (with unread markers and an overflow rule), centred search (Ctrl+K), connection state with ping, member-list toggle, minimise/maximise/close. Empty space drags the window; double click maximises |
+| Top bar (one bar, about 40 px) | Server icon and name, server tabs (with unread markers and an overflow rule), centred search (Ctrl+K jumps, Ctrl+F searches messages; UI-09), connection state with ping, member-list toggle, minimise/maximise/close. Empty space drags the window; double click maximises |
 | Left sidebar | Server header, channel tree (categories, text and voice channels; voice participants listed only under their voice channel, with a speaking ring); below it the **voice panel** when a call is held here: row 1 status and call timer, row 2 channel name, Secured chip and ping, row 3 buttons (camera, screen share, music, hang up). No participant tiles. Mic and deafen live on the user bar |
 | Main pane | The `main` route: channel header, message list, typing line, composer (or forum, search results, settings) |
 | Right panel | Member list by default; thread, pins or search results when chosen (`side_panel`) |
@@ -1399,21 +1399,23 @@ app/features/feat-chat/
 Business rules live in `owncord-core` and `owncord-client`; views are thin.
 Features never import each other.
 
-### 10.9 Design decisions still open (look, not structure)
+### 10.9 Design decisions (look, not structure)
 
-1. Palettes of the built-in themes beyond Gunmetal, typography and fonts, icon
-   set, density levels, radii, elevation, motion.
+Decided screens are in [`design.md`](design.md) (UI-01 to UI-14): sign-in and
+saved servers, two-factor step, certificate prompts, icons (Lucide), fonts
+(Inter and JetBrains Mono, bundled), times and dates, loading, empty and
+offline states, server tab overflow, the search field, narrow-window folding,
+voice panel, DM tabs, member list and user bar. Still open:
+
+1. Palettes of the built-in themes beyond Gunmetal, density levels, radii,
+   elevation, motion.
 2. Window chrome details: Windows snap layouts, Linux resize edges and Wayland
    vs X11 behaviour of the custom top bar; fallback to OS decorations behind a
    setting.
-3. Top bar overflow below about 1,100 px (server tabs and search).
-4. Message presentation details: compact vs cosy, avatar size, hover toolbar.
-5. DM popup size and how many may be expanded at once (default one).
-6. Video grid and stage layouts, screen-share viewer, pop-outs.
-7. Empty, loading, error, offline and stale states.
-8. Certificate trust and key-change screens (content rules TLS-5, E2E-2).
-9. Colour emoji rendering (O-09).
-10. Narrow-window fold rules for sidebar and member list.
+3. Message presentation details: compact vs cosy, avatar size, hover toolbar.
+4. Video grid and stage layouts, screen-share viewer, pop-outs.
+5. Voice identity key-change screens (E2E-2).
+6. Colour emoji rendering (O-09).
 
 Design work produces a token file and screen specs that `owncord-ui` consumes;
 golden screenshots document each accepted option.
