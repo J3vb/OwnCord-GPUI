@@ -189,6 +189,13 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-16; Status: open (toolchain script to port).
 - Refs: webrtc-sys 0.4.0 `build.rs` compares the clang major with the floor of the archive's libc++ and stops with "requires clang 21 or later"; the link-probe workflow installs clang 21 from apt.llvm.org with the signing key pinned by fingerprint.
 
+### G-202 livekit-net's `has_ws_client()` is true for anyone's client
+- Symptom: a readiness check built on `has_ws_client() && has_http_client()` alone would pass after another crate in the process registered its own (unpinned) client first.
+- Cause: livekit-net 0.2.0 reports that some client is registered, not whose; and the first registration wins (G-012).
+- Fix: `register_livekit_clients` registers only when both slots are empty and keeps the clients it registered; `livekit_clients_ready` compares what `ws_client()` and `http_client()` resolve with those (pointer equality), so a registration that won a slot in between is caught. Tested in its own test binary per case, since the slots are per process.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: crates.io `livekit-net` 0.2.0 `src/lib.rs`, `crates/owncord-transport/src/livekit.rs`, `crates/owncord-transport/tests/livekit_foreign_registration.rs`.
+
 ## Platform
 
 ### G-027 Keyring without a platform store silently uses memory
@@ -784,7 +791,7 @@ Neutral, factual wording only: this repository is public.
 ### G-221 The merged/unmerged accumulator property test failed now and then on an empty window
 - Symptom: `merged_and_unmerged_application_agree` failed in a small share of runs: one view held `{window: []}`, the other no entry for the window.
 - Cause: `DeltaView` creates a window's entry on the first append. When an append and its remove merge away in the accumulator, the merged view never sees the append, so it never creates the entry; the unmerged view keeps an empty list. Both show nothing.
-- Fix: the harness drops empty window lists from both views before comparing.
+- Fix: the harness drops empty window lists from both views before comparing. The test also now checks that the view's rows equal the reducer's rows (as sets: a reconciled echo keeps its place in the view, 4.6).
 - Date: 2026-12-17; Status: resolved (2026-12-17).
 - Refs: `crates/owncord-core/src/accumulator/tests.rs`.
 

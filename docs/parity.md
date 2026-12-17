@@ -96,7 +96,7 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| Member list | partial: one list in name order; core keeps profiles, roles, timeouts and presence from `ready` and the member frames (view model holds them, not drawn yet); no role groups or profile popup |
+| Member list | partial: core keeps profiles, roles, timeouts and presence; the view model groups members as UI-13 (hoisted roles, then Online, then Offline, role name colours); not drawn yet; no profile popup |
 | Profile popup / card | not started |
 | Own profile edit | not started |
 | Permissions (client-side) | not started |

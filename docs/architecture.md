@@ -722,9 +722,32 @@ reach participants whatever they focus.
   hold), rows leaving the window as `MessagesUnloaded`. A window holds 500 rows at the live tail and up to
   2,000 once older pages are loaded; past that, an older page evicts the
   newest rows and the window detaches from the tail (`newer` is not `End`):
-  live messages for it are not inserted (no hole), and `after` pages bring
-  it back. At the live edge the list releases its history and the window
+  live messages for it are held (up to 500, in order) instead of inserted,
+  so there is no hole, and `after` pages bring it back: the page that
+  reaches the end reattaches the window and appends the held rows. A held
+  row that settles the user's own echo removes the echo (the row comes back
+  with the tail). If held rows newer than where the window reattaches were
+  dropped, the held rows are discarded and the window is revalidated from
+  there, so there is no hole. At the live edge the list
+  releases its history (`ClientHandle::release_history`) and the window
   trims back to 500 from the far end.
+- One page per window at a time (either end), never while the window is
+  revalidating; each page is one request (a failure sets the edge to
+  `Failed` and the view asks again). A revalidation moves the window's page
+  generation on (from a counter shared by all windows), so a page that
+  arrives afterwards is dropped (its `Loading` edge goes back to `More` and
+  is sent). Deleted ids are remembered per window (last 1,024) so a page
+  never brings a deleted message back, and recent edits (last 256) are
+  applied to the rows of a page or revalidation that started before them.
+  While an older page is in flight, live rows do not evict from the top
+  (the window runs over its cap until the page lands), so a busy channel
+  cannot starve paging. Offline, pages and jumps to the present wait for
+  the reconnect's revalidation.
+- A revalidation of a detached window, a send from it and
+  `ClientHandle::jump_to_present` replace it with the newest page; live rows
+  held meanwhile that are newer than that page follow it. Keeping
+  the reader's place across a reconnect while detached (`messages/around`
+  for the anchor) is phase 2.
 - Every row carries its markup parsed once on the tokio side
   (`MessageRow::rich`, built only by `rich_of`); the UI never parses.
 - History rows carry no `client_message_id` (the REST message shape omits
@@ -1232,6 +1255,20 @@ livekit-net 0.2.0 offers a process-global hook (`set_ws_client`,
 - LiveKit's own TLS features stay off, so the SDK cannot dial `wss` by itself
   (fail closed); `deny.toml` bans enabling them.
 - Media (DTLS-SRTP) is not pinned; confidentiality comes from E2EE.
+- `LiveKitClients` (D-54) checks each URL before it dials: `wss`/`https`
+  only to a host key with a pin; plain `ws`/`http` only to a loopback IP
+  under the developer setting (NET-2); no userinfo. The pin is read at each
+  connect, so a confirmed, changed or forgotten pin applies to the next
+  one. A first-use or changed certificate fails the handshake; the prompt
+  is the server connection's to raise, never the voice join's. Signalling
+  frames are capped at 4 MiB and HTTP replies at 1 MiB; every HTTP status
+  is returned to the SDK, a redirect is never followed; the SDK's
+  `Accept-Encoding` is dropped, so replies come back uncompressed. A send
+  that fails or times out closes the connection, and `close` ends a pending
+  receive. Errors never carry the URL (its query holds the access token),
+  and the network libraries' own logs stay capped at `warn` even when the
+  media cap is lifted (`NETWORK_TARGETS`), since their trace output prints
+  whole requests.
 
 ### 9.4 E2EE
 
@@ -1753,6 +1790,7 @@ period with no open crash-class defects.
 | D-51 | Each `VoiceDirective::Connect` carries `CallSecurity` (user id, identity key as PKCS#8 secret, the server's `PinBook`); the client checks it against the session (key parses, matches the `auth` key, same user; else `VoiceIdentity`) and refuses joins (`VoiceNotReady`) until it is set. `PinBook` is a trait in `owncord-voice-api` the client implements over `identity_pins.json` (reads from memory, compare-and-swap writes, disk write behind; `PinsChanged` tells the engine of outside edits) | Engine stays free of keychain and persistence (layering); no call ever starts without its identity, so nothing is joined that cannot be encrypted (E2E-5) |
 | D-52 | Core keeps the latest `voice_e2ee_announce` per peer of this user's voice channel and hands them over on a resync; call frames (`VoiceFrame`) are written only while a call is held and the socket is open, never queued | A full voice queue loses no peer key; a frame never reaches a socket whose call state it does not match (keys are recomputed after a resume, section 9.4) |
 | D-53 | The identity key is created on first use and stored as base64 PKCS#8; a stored key that does not parse is never replaced (voice stays off for that account). Peer pins are a versioned `identity_pins.json` document (`peers` map of the current client's pin set text per `{host}:{userId}`), read from memory and written behind by one task; an unreadable file fails closed | A silent new key would show the device to every peer as new; a lost pin file would make every peer a first sight again. Same pin text keeps the O-03 import a copy |
+| D-54 | One pair of LiveKit signalling clients serves every server: registered once at start only if no other client was registered first (`register_livekit_clients`), checked before every join (`livekit_clients_ready`), the pin looked up per URL host key at each connect; hand-written in `owncord-transport` because livekit-net 0.2.0's own clients cannot take a per-host pin verifier | TLS-1 and TLS-7 hold for voice with no change to the SDK; a pin change needs no re-registration |
 | D-80 | `RichText` carries links and spoilers as per-run overlays (`Run::link` into a link table with parent links, `Run::spoiler` group id) and quotes as a per-block depth (0..=2); list items carry the displayed marker; mentions, `#channel` names, pasted message and invite links and `:shortcode:` emoji are run kinds the renderer resolves. The parser applies the link scheme allowlist: a link it refuses keeps its source as text, as the current client shows it. One `Arc` per message; `RichText::new` admits one form per message | The current client's markup puts styled text, code and mentions inside masked links and spoilers, and lists and headings inside quotes; a run kind or a block kind cannot hold both |
 
 ### 15.2 Maintainer decisions (2026-12-16)
