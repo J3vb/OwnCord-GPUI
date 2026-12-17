@@ -1165,7 +1165,9 @@ markup, image, file-name, deep-link and broker vectors; fuzz corpus replay.
   (`NeedOlder` within 30 rows of the oldest held row, `NeedNewer` likewise
   while detached, `AtLiveEdge` to release history, `AtBottom` for read
   state); a `Failed` end is asked again at most every 2 s. It never calls
-  the client: the feature does.
+  the client: the feature does. With no rows it draws placeholder rows
+  until the window's older end is `End`, then the feature's start view
+  ("Welcome to #name", UI-07).
   The reference epoch is a hash of every member name, handle and role
   list, role name and colour, channel name and the reader's id; when it
   moves, the feature rebuilds its name index and calls
@@ -1209,6 +1211,14 @@ markup, image, file-name, deep-link and broker vectors; fuzz corpus replay.
   always-on counters (frames, queue depths, drops, cache bytes), and
   `--bench scroll|startup|idle|video-grid` against a local fixture server
   producing JSON.
+  B5 runs as `owncord-app`'s `scroll` example (feature `bench`, which turns on
+  GPUI's `profiler` feature): the real shell over a 10,000-message
+  `owncord-bench` channel, wheel events injected through
+  `Window::dispatch_event`, and GPUI's own `FrameTiming` (draw start and end,
+  per-phase time) read through `FrameTimingCollector`, so we keep no frame
+  recorder of our own. The `Perf` workflow runs it under Xvfb and lavapipe
+  nightly and on PRs that touch the list, and fails above a CPU-side draw
+  p99 of 6 ms.
 
 ---
 
@@ -1473,6 +1483,9 @@ Additional windows: video pop-outs, optionally a compact incoming-call window.
   arguments) for UI text and `UserText` for user content, so "no literal UI
   strings" is type-enforced; `xtask check-ui-strings` catches the rest.
 - Dates, times and numbers use the system region from `owncord-platform`.
+  Until that lands, the list (UI-06) shows 24-hour times, ISO dates in
+  group headers and English day names in day dividers
+  (`owncord-viewmodel::time`).
 
 ### 10.6 Settings
 

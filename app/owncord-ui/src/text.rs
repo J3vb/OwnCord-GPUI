@@ -89,6 +89,14 @@ pub enum Key {
     DateToday,
     /// "Yesterday at {time}".
     DateYesterday,
+    /// "Welcome to #{channel}" (an empty channel).
+    ChannelWelcome,
+    /// "This is the start of the channel. Say hi!".
+    ChannelWelcomeHint,
+    /// "Today" (a day divider).
+    DayToday,
+    /// "Yesterday" (a day divider).
+    DayYesterday,
     /// "Voice" (voice channels without a category).
     VoiceCategory,
     /// The narrow layout's menu button for the channel list (UI-10).
@@ -133,6 +141,14 @@ pub enum Key {
     MembersOfflineGroup,
     /// A count past 99: "99+".
     CountOver99,
+    /// A saved server's member count: "{count} online" (UI-01).
+    ServerOnline,
+    /// A saved server's answer time: "{ms} ms".
+    ServerLatency,
+    /// A saved server that did not answer.
+    ServerUnreachable,
+    /// A saved server that answered that something is failing.
+    ServerDegraded,
     /// "Idle" (UI-14 status menu).
     StatusIdle,
     /// "Do Not Disturb".
@@ -354,6 +370,10 @@ fn english(key: Key) -> &'static str {
         Key::ComposerPlaceholder => "Message #{channel}",
         Key::DateToday => "Today at {time}",
         Key::DateYesterday => "Yesterday at {time}",
+        Key::ChannelWelcome => "Welcome to #{channel}",
+        Key::ChannelWelcomeHint => "This is the start of the channel. Say hi!",
+        Key::DayToday => "Today",
+        Key::DayYesterday => "Yesterday",
         Key::VoiceCategory => "Voice",
         Key::SearchJumpPlaceholder => "Jump to a channel or server (Ctrl+K)",
         Key::SearchJumpTo => "Jump to",
@@ -378,6 +398,10 @@ fn english(key: Key) -> &'static str {
         Key::MembersOnlineGroup => "ONLINE \u{2014} {count}",
         Key::MembersOfflineGroup => "OFFLINE \u{2014} {count}",
         Key::CountOver99 => "99+",
+        Key::ServerOnline => "{count} online",
+        Key::ServerLatency => "{ms} ms",
+        Key::ServerUnreachable => "Unreachable",
+        Key::ServerDegraded => "Having problems",
         Key::StatusIdle => "Idle",
         Key::StatusDnd => "Do Not Disturb",
         Key::StatusInvisible => "Invisible",

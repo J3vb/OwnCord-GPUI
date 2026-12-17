@@ -329,9 +329,11 @@ impl ServerShell {
             names: Rc::clone(&self.names),
         });
         let padding = Theme::of(cx).space.s4;
+        let models = self.models.clone();
         let list = cx.new(|cx| {
             let mut l = MessageList::new(entity.clone(), render_row, cx);
             l.set_bottom_padding(padding, cx);
+            l.set_start_view(Rc::new(super::messages::start_view(models, channel)), cx);
             l
         });
         let events = cx.subscribe(&list, move |this, _, ev: &MessageListEvent, cx| {

@@ -1,0 +1,74 @@
+name: Perf
+
+# B5 (docs/architecture.md section 1): the scripted fling over a 10,000-message
+# channel on the real app shell, under Xvfb with Mesa lavapipe. Software
+# Vulkan makes GPU time meaningless, so the gate is the CPU-side draw time
+# per frame (layout, prepaint and paint), p99 <= 6 ms. Runs nightly, by
+# hand, and on PRs that touch the list, its rows or the markup.
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "app/owncord-ui/src/message_list.rs"
+      - "app/owncord-ui/src/rich_text.rs"
+      - "app/owncord-ui/src/components.rs"
+      - "app/features/feat-chat/src/views/**"
+      - "app/owncord-viewmodel/src/message_window.rs"
+      - "app/owncord-app/examples/scroll.rs"
+      - "crates/owncord-text/**"
+      - "crates/owncord-bench/**"
+      - "Cargo.lock"
+      - ".github/workflows/perf.yml"
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_RELEASE_DEBUG: "0"
+
+jobs:
+  scroll:
+    name: B5 scroll (lavapipe)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # GPUI's build libraries (G-130), then Xvfb and Mesa's software Vulkan
+      # to draw without a GPU.
+      - name: Linux packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libvulkan-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev \
+            dbus-daemon xvfb mesa-vulkan-drivers
+      - name: Install the pinned toolchain
+        shell: bash
+        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal --component clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Clippy (the bench feature)
+        run: cargo clippy --locked -p owncord-app --features bench --examples -- -D warnings
+      - name: Build (release)
+        run: cargo build --locked --release -p owncord-app --features bench --example scroll
+      - name: Fling over 10,000 messages
+        shell: bash
+        env:
+          VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.json
+          SCROLL_GATE_P99_MS: "6"
+        run: |
+          xvfb-run -a -s "-screen 0 1920x1080x24" \
+            target/release/examples/scroll | tee "$RUNNER_TEMP/b5.txt"
+          grep '^B5 ' "$RUNNER_TEMP/b5.txt" >> "$GITHUB_STEP_SUMMARY"
