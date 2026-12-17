@@ -33,7 +33,8 @@ gpui_kit::assets::icon_assets!(
         MessageSquare,
         ShieldCheck,
         X,
-        Server
+        Server,
+        WifiOff
     ]
 );
 
