@@ -952,3 +952,10 @@ Neutral, factual wording only: this repository is public.
 - Fix: `scripts/markup-corpus/hooks.mjs` registers a synchronous resolve hook that maps the aliases and adds `.ts`, and stubs `localStorage` for the preference helpers; modules that import the stores are not loaded (their patterns are read from the source text).
 - Date: 2026-12-17; Status: resolved (2026-12-17).
 - Refs: `scripts/markup-corpus/hooks.mjs`, Node `module.registerHooks`.
+
+### G-285 A spoiler nested in a spoiler broke the one-spoiler-per-run model
+- Symptom: a rare message (the minimal one is in the test `a_nested_spoiler_joins_its_outer_one`) fell back to plain text; a property test caught it on Windows CI, where its random seed happened to build one.
+- Cause: the client's parser can nest a spoiler node inside another. A run holds one spoiler id, so the inner spoiler split the outer one, and `RichText::new` rejects a spoiler that is not contiguous (`BadOverlay`).
+- Fix: an inner spoiler joins its outer one in the Rust lowering and in the corpus generator; a unit test and three corpus cases cover it.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `crates/owncord-text/src/markup/mod.rs` (`Builder::inline`), `scripts/markup-corpus/gen.mjs`.
