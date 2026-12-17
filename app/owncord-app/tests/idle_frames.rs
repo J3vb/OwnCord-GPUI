@@ -33,6 +33,15 @@ impl ChatActions for NoChat {
     fn load_older(&self, _: SessionId, _: WindowKey, _: &mut App) {}
     fn load_newer(&self, _: SessionId, _: WindowKey, _: &mut App) {}
     fn release_history(&self, _: SessionId, _: WindowKey, _: &mut App) {}
+    fn set_presence(
+        &self,
+        _: SessionId,
+        _: Option<owncord_client::types::UserStatus>,
+        _: Option<String>,
+        _: owncord_client::types::UserStatus,
+        _: &mut App,
+    ) {
+    }
 }
 
 /// Advances the clock in 16 ms steps (a 60 Hz display) and returns the

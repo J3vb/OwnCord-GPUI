@@ -112,11 +112,11 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| Own status | not started |
+| Own status | partial: the user bar's status menu (UI-14) sets Online, Idle, Do Not Disturb or Invisible and the custom status line, and copies the user ID; changes wait for the server's one-per-10-s budget and a rate-limited one goes again; status durations, "clear after", a message when the server refuses a change, Edit profile, Sign out and keeping the chosen status across launches not started |
 | Auto-idle | not started |
-| Game activity | partial: core keeps game activity from `ready` and `presence`; not drawn yet |
+| Game activity | partial: core keeps game activity from `ready` and `presence`; the member list shows "Playing {game}" |
 | Music / listening activity | partial: core keeps listening activity from `ready` and `presence`; not drawn yet |
-| Typing, latency | partial: typing tracked in core (see Typing indicator); latency not started |
+| Typing, latency | partial: typing tracked and drawn (see Typing indicator); latency not started |
 | Streamer mode | not started |
 
 ## Notifications and unread
