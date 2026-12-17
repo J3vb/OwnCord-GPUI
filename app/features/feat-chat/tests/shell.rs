@@ -294,3 +294,79 @@ fn a_removed_open_channel_opens_the_first_one(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     assert_eq!(open_channel(&shell, &mut vcx), Some(ch(fixtures::GENERAL)));
 }
+
+/// UI-08: tabs that do not fit shrink to icons, then the rest go behind
+/// `+N`; the active tab stays whole, and a click opens a server.
+#[gpui::test]
+fn server_tabs_fold_into_icons_and_a_more_menu(cx: &mut TestAppContext) {
+    let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let servers = vcx.read_entity(&models, |m, _| m.servers.clone());
+    vcx.update(|_, cx| {
+        servers.update(cx, |s, _| {
+            for i in 0..12 {
+                let session = SessionId::new(100 + i).unwrap();
+                s.signed_in(
+                    &format!("s{i}"),
+                    &format!("A rather long server name {i}"),
+                    session,
+                );
+            }
+            s.activate(session());
+        });
+    });
+    // The first frame measures the tab area, the second fits it.
+    vcx.update(|w, _| w.refresh());
+    vcx.run_until_parked();
+    vcx.update(|w, _| w.refresh());
+    vcx.run_until_parked();
+    let area = bounds(&mut vcx, "server-tabs");
+    let more = bounds(&mut vcx, "server-tabs-more");
+    assert!(
+        more.right() <= area.right() + px(0.5),
+        "{more:?} in {area:?}"
+    );
+    let active = bounds(&mut vcx, "server-tab-0");
+    let icon = bounds(&mut vcx, "server-tab-1");
+    assert!(icon.size.width < active.size.width, "the others are icons");
+
+    vcx.simulate_click(icon.center(), gpui::Modifiers::none());
+    vcx.run_until_parked();
+    let active = vcx.read_entity(&servers, |s, _| s.active().and_then(|e| e.session));
+    assert_eq!(active, SessionId::new(100));
+    let _ = shell;
+}
+
+/// UI-09: Ctrl+K focuses the search field; typing lists channels before
+/// servers, Down picks the next, Enter opens it and the composer gets the
+/// focus back.
+#[gpui::test]
+fn ctrl_k_jumps_to_a_channel(cx: &mut TestAppContext) {
+    let (shell, _, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    vcx.simulate_keystrokes("ctrl-k");
+    vcx.simulate_input("m");
+    vcx.run_until_parked();
+    let labels: Vec<String> = vcx.read_entity(&shell, |s, cx| {
+        s.jump_results(cx)
+            .into_iter()
+            .map(|r| r.label.to_string())
+            .collect()
+    });
+    assert_eq!(labels, ["music", "games", "chat.example:8443"]);
+    bounds(&mut vcx, "jump-results");
+
+    vcx.simulate_keystrokes("down enter");
+    vcx.run_until_parked();
+    assert_eq!(open_channel(&shell, &mut vcx), Some(ch(2)));
+    vcx.simulate_input("hi");
+    let typed = vcx.read_entity(&shell, |s, cx| s.composer().value(cx));
+    assert_eq!(typed.as_ref(), "hi");
+
+    vcx.simulate_keystrokes("ctrl-k");
+    vcx.simulate_input("zzz");
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert!(
+        vcx.debug_bounds("jump-results").is_none(),
+        "Escape closes it"
+    );
+}

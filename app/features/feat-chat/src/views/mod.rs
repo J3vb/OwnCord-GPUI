@@ -4,4 +4,6 @@ pub mod chrome;
 pub mod messages;
 pub mod panels;
 pub(crate) mod rich;
+pub mod search;
 pub mod shell;
+pub mod tabs;
