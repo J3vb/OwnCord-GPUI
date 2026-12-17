@@ -47,7 +47,7 @@ Settings rows are the settings tabs of the current client.
 | Polls | not started |
 | Mentions | partial: parsed (`<@id>`, `<@&id>`, `@name`, `@everyone`, `@here`, `#channel`); resolution and chips not started |
 | Slash commands (plugins) | not started |
-| Typing indicator | not started |
+| Typing indicator | partial: core tracks who types per channel (5 s expiry, ends on their message, ban or channel delete); not drawn yet |
 | Read state and unread | not started |
 | Message context menu / action bar | not started |
 | Jump to message / permalinks | not started |
@@ -113,9 +113,9 @@ Settings rows are the settings tabs of the current client.
 | --- | --- |
 | Own status | not started |
 | Auto-idle | not started |
-| Game activity | not started |
-| Music / listening activity | not started |
-| Typing, latency | not started |
+| Game activity | partial: core keeps game activity from `ready` and `presence`; not drawn yet |
+| Music / listening activity | partial: core keeps listening activity from `ready` and `presence`; not drawn yet |
+| Typing, latency | partial: typing tracked in core (see Typing indicator); latency not started |
 | Streamer mode | not started |
 
 ## Notifications and unread

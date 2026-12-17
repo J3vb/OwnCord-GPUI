@@ -51,7 +51,11 @@ impl TypingState {
         let set = self.by_channel.entry(channel).or_default();
         let new = set.insert(user, now + TYPING_TTL).is_none();
         if set.len() > MAX_TYPERS_PER_CHANNEL
-            && let Some(oldest) = set.iter().min_by_key(|(_, at)| **at).map(|(u, _)| *u)
+            && let Some(oldest) = set
+                .iter()
+                .filter(|(u, _)| **u != user)
+                .min_by_key(|(_, at)| **at)
+                .map(|(u, _)| *u)
         {
             set.remove(&oldest);
         }
@@ -91,9 +95,9 @@ impl TypingState {
     }
 
     /// The channel is gone: its set goes without a delta (the channel's
-    /// own removal delta covers it).
-    pub fn channel_gone(&mut self, channel: ChannelId) {
-        self.by_channel.remove(&channel);
+    /// own removal delta covers it). Returns whether anyone was typing.
+    pub fn channel_gone(&mut self, channel: ChannelId) -> bool {
+        self.by_channel.remove(&channel).is_some()
     }
 
     /// Clears every set (a `ready`).
@@ -186,5 +190,18 @@ mod tests {
         let d = t.typing(c(1), u(500), t0 + Duration::from_secs(1));
         assert_eq!(users(&d[0]).len(), MAX_TYPERS_PER_CHANNEL);
         assert!(!users(&d[0]).contains(&1));
+    }
+
+    #[test]
+    fn a_full_set_keeps_the_newcomer_on_a_tie() {
+        let mut t = TypingState::new();
+        let t0 = Instant::now();
+        for i in 2..=33 {
+            t.typing(c(1), u(i), t0);
+        }
+        let d = t.typing(c(1), u(1), t0);
+        let now = users(&d[0]);
+        assert_eq!(now.len(), MAX_TYPERS_PER_CHANNEL);
+        assert!(now.contains(&1));
     }
 }

@@ -305,3 +305,17 @@ fn a_full_presence_batch_marks_the_rest_offline() {
     m.apply_presence_batch(&[], false);
     assert_eq!(m.presence(uid(2)).unwrap().status, UserStatus::Online);
 }
+
+#[test]
+fn offline_presence_without_text_keys_still_clears_the_text() {
+    let mut m = Members::new();
+    m.apply_ready(ready(&[wire_member(1, "a", "online")], &[]));
+    m.apply_presence(&presence(json!({
+        "user_id": 1, "status": "online", "activity": {"name": "Factorio", "started_at": 3}
+    })));
+    m.apply_presence(&presence(json!({"user_id": 1, "status": "offline"})));
+    let p = m.presence(uid(1)).unwrap();
+    assert_eq!(p.status, UserStatus::Offline);
+    assert_eq!(p.custom_status, None);
+    assert!(p.activity.is_none());
+}

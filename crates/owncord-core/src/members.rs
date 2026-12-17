@@ -79,7 +79,7 @@ fn timeouts_from_wire(list: &[WireTimeout]) -> Arc<[MemberTimeout]> {
         .filter_map(|t| match t.expires_at.parse::<jiff::Timestamp>() {
             Ok(at) => Some(MemberTimeout::new(t.user_id, at.as_millisecond())),
             Err(_) => {
-                tracing::debug!(
+                tracing::warn!(
                     user = t.user_id.get(),
                     "timeout with an unreadable end time dropped"
                 );
@@ -108,9 +108,14 @@ fn song(w: &WireListening) -> Option<ListeningActivity> {
 
 /// `old` with what a presence frame says.
 fn merged(old: &PresenceRow, p: &Presence) -> PresenceRow {
+    // An offline member shows no text, game or song (protocol.md), even
+    // when an older server leaves those keys out.
+    if p.status == UserStatus::Offline {
+        return PresenceRow::new(UserStatus::Offline);
+    }
     let mut next = old.clone();
     next.status = p.status;
-    next.mobile = p.mobile && p.status != UserStatus::Offline;
+    next.mobile = p.mobile;
     if let Some(c) = &p.custom_status {
         next.custom_status = arc_opt(c.as_ref());
     }

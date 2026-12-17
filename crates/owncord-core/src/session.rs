@@ -1114,6 +1114,10 @@ impl Task {
                 AttemptEnd::Stopped => return self.drain(Some(live)).await,
                 other => {
                     self.end_attempt(live).await;
+                    // No frames arrive until the next attempt, and typing
+                    // is not replayed: what is shown would never expire.
+                    let d = self.domain.clear_typing();
+                    self.emit(d);
                     wait = match other {
                         AttemptEnd::Terminal(r) => {
                             self.terminate(r);
@@ -1371,6 +1375,8 @@ impl Task {
                 () = sleep_until(auth_at.unwrap_or(far)), if auth_at.is_some() => {
                     break AttemptEnd::Dropped { healthy: None };
                 }
+                // Next typing expiry; `expire_typing` drops every typer due by now,
+                // so a past deadline fires once and moves on.
                 () = sleep_until(typing_at.unwrap_or(far)), if typing_at.is_some() => {
                     let d = self.domain.expire_typing(Instant::now());
                     self.emit(d);

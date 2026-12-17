@@ -158,7 +158,7 @@ impl DomainState {
                 None => self
                     .members
                     .get(u.user_id)
-                    .map_or_else(|| Arc::from(u.username.as_str()), |r| Arc::clone(&r.name)),
+                    .map_or_else(|| Arc::clone(&me.name), |r| Arc::clone(&r.name)),
             };
         }
         out
@@ -180,6 +180,11 @@ impl DomainState {
     /// Typing entries whose time is up at `now`.
     pub fn expire_typing(&mut self, now: Instant) -> Vec<DeltaKind> {
         self.typing.expire(now)
+    }
+
+    /// Clears every typing set (the connection dropped).
+    pub fn clear_typing(&mut self) -> Vec<DeltaKind> {
+        self.typing.clear()
     }
 
     /// When the next typing entry ends.
@@ -328,11 +333,16 @@ impl DomainState {
 
     /// `channel_delete`.
     pub fn apply_channel_delete(&mut self, id: ChannelId) -> Vec<DeltaKind> {
-        self.typing.channel_gone(id);
+        let had_typing = self.typing.channel_gone(id);
         let had = self.channels.remove(&id).is_some();
         let had_window = self.windows.remove(&WindowKey(id)).is_some();
         if had || had_window {
             vec![DeltaKind::ChannelRemoved { channel: id }]
+        } else if had_typing {
+            vec![DeltaKind::TypingChanged {
+                channel: id,
+                users: Arc::from([]),
+            }]
         } else {
             Vec::new()
         }
@@ -597,9 +607,18 @@ impl DomainState {
     }
 
     /// `chat_message`: the author stops typing there, and the row goes to
-    /// its window.
+    /// its window. A message the window already holds (a replay) is older
+    /// than any typing shown now, so it leaves typing alone.
     pub fn apply_chat_message(&mut self, m: &ChatMessage, rev: Rev) -> Vec<DeltaKind> {
-        let mut out = self.typing.stopped(m.channel_id, m.user.id);
+        let replay = self
+            .windows
+            .get(&WindowKey(m.channel_id))
+            .is_some_and(|w| w.rows.contains_key(&m.id));
+        let mut out = if replay {
+            Vec::new()
+        } else {
+            self.typing.stopped(m.channel_id, m.user.id)
+        };
         out.extend(self.chat_message_rows(m, rev));
         out
     }
@@ -1097,6 +1116,30 @@ mod tests {
             [DeltaKind::TypingChanged { users, .. }, DeltaKind::MessagesAppended { .. }]
                 if users.is_empty()
         ));
+    }
+
+    #[test]
+    fn a_replayed_message_leaves_typing_and_a_channel_delete_clears_it() {
+        let mut s = state();
+        let t0 = Instant::now();
+        let c = ChannelId::new(5).unwrap();
+        s.apply_chat_message(&msg(10, 5, 2, "hi", None), Rev(1));
+        s.apply_typing(c, UserId::new(2).unwrap(), t0);
+        let d = s.apply_chat_message(&msg(10, 5, 2, "hi", None), Rev(2));
+        assert!(
+            !d.iter()
+                .any(|k| matches!(k, DeltaKind::TypingChanged { .. })),
+            "{d:?}"
+        );
+        // A channel this state never listed still tells the view its
+        // typing set is gone.
+        let other = ChannelId::new(77).unwrap();
+        s.apply_typing(other, UserId::new(3).unwrap(), t0);
+        assert!(matches!(
+            s.apply_channel_delete(other).as_slice(),
+            [DeltaKind::TypingChanged { users, .. }] if users.is_empty()
+        ));
+        assert!(s.apply_channel_delete(other).is_empty());
     }
 
     #[test]
