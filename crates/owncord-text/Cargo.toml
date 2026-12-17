@@ -10,8 +10,13 @@ repository.workspace = true
 owncord-proto.workspace = true
 unicode-normalization.workspace = true
 thiserror.workspace = true
+regex.workspace = true
+url.workspace = true
+idna.workspace = true
+unicode-security.workspace = true
 
 [dev-dependencies]
+serde_json.workspace = true
 proptest.workspace = true
 unicode-normalization.workspace = true
 

@@ -45,7 +45,7 @@ Settings rows are the settings tabs of the current client.
 | Reactions | not started |
 | Replies, forward, pin | not started |
 | Polls | not started |
-| Mentions | not started |
+| Mentions | partial: parsed (`<@id>`, `<@&id>`, `@name`, `@everyone`, `@here`, `#channel`); resolution and chips not started |
 | Slash commands (plugins) | not started |
 | Typing indicator | not started |
 | Read state and unread | not started |
@@ -58,7 +58,7 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| Markdown parse + render | not started |
+| Markdown parse + render | partial: parser at parity with the current client on the shared corpus (`owncord-text`, lane E); rendering in lane B. Differences by design: a `:shortcode:` running into a pasted `owncord://` link gives way to the link (the client keeps the emoji when the server has one by that name); unicode emoji are left to the font (O-09), no jumbo emoji-only size yet |
 | Custom emoji and stickers | not started |
 | Image attachments, lightbox | not started |
 | Video / audio attachments | not started; video as poster plus open externally until phase 4 (O-05) |
