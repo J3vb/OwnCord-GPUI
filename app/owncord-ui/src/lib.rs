@@ -20,7 +20,9 @@ pub mod text;
 pub mod theme;
 
 pub use destinations::DestinationRegistry;
-pub use kit::{Button, ButtonKind, FieldEvent, TextField};
+pub use kit::{
+    Button, ButtonKind, COMPOSER_MAX_ROWS, ComposerEditor, ComposerEvent, FieldEvent, TextField,
+};
 pub use overlay::OverlayHost;
 pub use text::{Key, Text, UserText};
 pub use theme::{Theme, ThemeTokens};

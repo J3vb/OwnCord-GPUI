@@ -21,7 +21,15 @@ use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
 
 struct NoChat;
 impl ChatActions for NoChat {
-    fn send_message(&self, _: SessionId, _: ChannelId, _: String, _: &mut App) {}
+    fn send_message(
+        &self,
+        _: SessionId,
+        _: ChannelId,
+        _: String,
+        _: &mut App,
+    ) -> Result<(), feat_chat::SendRejected> {
+        Ok(())
+    }
 }
 
 /// Advances the clock in 16 ms steps (a 60 Hz display) and returns the

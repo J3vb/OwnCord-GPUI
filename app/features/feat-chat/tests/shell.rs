@@ -8,10 +8,10 @@
     reason = "G-071: integration-test helpers are not #[test] fns"
 )]
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use feat_chat::{ChatActions, ServerShell};
+use feat_chat::{ChatActions, SendRejected, ServerShell};
 use gpui::{
     App, AppContext as _, Bounds, Entity, Pixels, Size, TestAppContext, VisualTestContext, px, size,
 };
@@ -19,13 +19,26 @@ use owncord_client::types::{ChannelId, SessionId};
 use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
 
 #[derive(Default)]
-struct Sent(RefCell<Vec<(SessionId, ChannelId, String)>>);
+struct Sent(
+    RefCell<Vec<(SessionId, ChannelId, String)>>,
+    Cell<Option<SendRejected>>,
+);
 
 struct Chat(Rc<Sent>);
 
 impl ChatActions for Chat {
-    fn send_message(&self, session: SessionId, channel: ChannelId, text: String, _: &mut App) {
+    fn send_message(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        text: String,
+        _: &mut App,
+    ) -> Result<(), SendRejected> {
+        if let Some(rejected) = self.0.1.get() {
+            return Err(rejected);
+        }
         self.0.0.borrow_mut().push((session, channel, text));
+        Ok(())
     }
 }
 
@@ -69,6 +82,26 @@ fn open_with_models(
     });
     vcx.run_until_parked();
     (shell, sent, vcx, models)
+}
+
+/// A message the client did not queue (full command queue) stays in the
+/// composer, and goes out with the next Enter once the queue has room.
+#[gpui::test]
+fn a_rejected_send_keeps_the_text(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    sent.1.set(Some(SendRejected::Busy));
+    vcx.simulate_input("你好 world");
+    vcx.simulate_keystrokes("enter");
+    assert!(sent.0.borrow().is_empty());
+    let kept = vcx.update(|_, cx| shell.read(cx).composer().value(cx).to_string());
+    assert_eq!(kept, "你好 world");
+
+    sent.1.set(None);
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(
+        sent.0.borrow().as_slice(),
+        [(session(), ch(1), "你好 world".to_owned())]
+    );
 }
 
 fn open_channel(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> Option<ChannelId> {
