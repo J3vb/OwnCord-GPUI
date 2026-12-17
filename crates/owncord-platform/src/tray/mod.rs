@@ -9,6 +9,10 @@ use std::sync::Arc;
 mod linux;
 #[cfg(target_os = "linux")]
 pub use linux::{LinuxTray, TrayError};
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::{TrayError, WindowsTray};
 
 /// What a tray click asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

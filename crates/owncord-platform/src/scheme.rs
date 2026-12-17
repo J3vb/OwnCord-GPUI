@@ -152,6 +152,17 @@ mod imp {
     use super::{Registration, SchemeSpec};
 
     pub(super) fn register(spec: SchemeSpec<'_>, exe: &Path) -> io::Result<Registration> {
+        // Toasts from an unpackaged app show under this id's name (D-40).
+        let app_id = format!(r"Software\Classes\AppUserModelId\{}", spec.app_id);
+        let named = CURRENT_USER
+            .open(&app_id)
+            .and_then(|k| k.get_string("DisplayName"));
+        if !named.is_ok_and(|n| n == spec.display_name) {
+            CURRENT_USER
+                .create(&app_id)
+                .and_then(|k| k.set_string("DisplayName", spec.display_name))
+                .map_err(io::Error::from)?;
+        }
         let command = format!("\"{}\" -- \"%1\"", exe.display());
         let base = format!(r"Software\Classes\{}", spec.scheme);
         let current = CURRENT_USER

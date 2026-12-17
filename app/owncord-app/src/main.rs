@@ -32,6 +32,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    os::set_process_app_id();
     let settings = LogSettings::from_env();
     let (guard, bad_directive) = match logging::init(&settings) {
         Ok(guard) => (Some(guard), None),

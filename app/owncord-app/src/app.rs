@@ -392,15 +392,19 @@ fn start_tray(events: os::PlatformEventSender, cx: &mut App) {
         height: 32,
         rgba: TRAY_ICON.to_vec(),
     };
-    let started = spawn_tokio(cx, async move {
-        os::SystemTray::start(os::APP_ID, os::DISPLAY_NAME, &icon, &menu, events).await
-    });
-    cx.spawn(async move |cx| {
-        if let Ok(Some(tray)) = started.await {
-            cx.update(|cx| crate::platform::set_tray(tray, cx));
+    match os::SystemTray::start(os::APP_ID, os::DISPLAY_NAME, &icon, &menu, events) {
+        os::TrayStart::Ready(Some(tray)) => crate::platform::set_tray(tray, cx),
+        os::TrayStart::Ready(None) => {}
+        os::TrayStart::Later(start) => {
+            let started = spawn_tokio(cx, start);
+            cx.spawn(async move |cx| {
+                if let Ok(Some(tray)) = started.await {
+                    cx.update(|cx| crate::platform::set_tray(tray, cx));
+                }
+            })
+            .detach();
         }
-    })
-    .detach();
+    }
 }
 
 /// The current client's icon as RGBA8 (assets/README.md).
