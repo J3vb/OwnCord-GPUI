@@ -4,10 +4,14 @@
 mod livekit;
 mod url;
 
+use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
 
+use futures_util::Stream;
 use owncord_crypto::KeySlot;
+use owncord_proto::UserId;
 use owncord_voice_api::VoiceToken;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -22,8 +26,30 @@ pub(crate) type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>
 /// Capacity of a room's event queue to the engine.
 pub(crate) const ROOM_EVENT_CAPACITY: usize = 32;
 
-/// What a room reports about its media connection.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Decoded audio of one remote track: 48 kHz mono, about 10 ms per item.
+pub(crate) type PcmStream = Pin<Box<dyn Stream<Item = Vec<i16>> + Send + 'static>>;
+
+/// A remote microphone track this client now receives.
+pub(crate) struct RemoteAudio {
+    /// The track's id in the room.
+    pub(crate) sid: Arc<str>,
+    /// Its participant's user, when the identity names one.
+    pub(crate) user: Option<UserId>,
+    /// Its decoded audio; ends when the track does.
+    pub(crate) pcm: PcmStream,
+}
+
+impl fmt::Debug for RemoteAudio {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RemoteAudio")
+            .field("sid", &self.sid)
+            .field("user", &self.user)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What a room reports: its media connection and remote audio tracks.
+#[derive(Debug)]
 pub(crate) enum RoomSignal {
     /// The SDK is restoring the media connection.
     Reconnecting,
@@ -35,7 +61,39 @@ pub(crate) enum RoomSignal {
     /// The media server removed this participant (another join with the
     /// same identity, removed, room deleted): no rejoin.
     Removed,
+    /// A remote microphone track to play.
+    RemoteAudio(RemoteAudio),
+    /// A remote track stopped arriving (unsubscribed, unpublished, its
+    /// participant left).
+    RemoteAudioEnded {
+        /// The track's id.
+        sid: Arc<str>,
+    },
 }
+
+/// The user id in a participant identity: `user-<id>`, optionally followed
+/// by `:<join token>` (the server's `participantIdentity`).
+pub(crate) fn identity_user(identity: &str) -> Option<UserId> {
+    let rest = identity.strip_prefix("user-")?;
+    let digits = rest.split_once(':').map_or(rest, |(d, _)| d);
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    UserId::new(digits.parse().ok()?)
+}
+
+/// This client's published microphone track.
+pub(crate) trait LocalMic: Send + Sync + 'static {
+    /// Where captured frames go: the track's source.
+    fn sink(&self) -> Arc<dyn crate::audio::FrameSink>;
+    /// Mutes the track in place (the publication stays, no renegotiation).
+    fn set_muted(&self, muted: bool);
+}
+
+/// The microphone was not published (no publish grant, a timeout, or the
+/// media server did not take it encrypted: then it is withdrawn).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PublishFailed;
 
 /// One frame key for one slot.
 pub(crate) struct SlotKey {
@@ -93,8 +151,31 @@ pub(crate) trait MediaRoom: Send + Sync + 'static {
     /// later.
     fn send_with(&self, slot: KeySlot);
 
+    /// Publishes a microphone track. The future sets the send key slot on
+    /// the track's new sender right after the publish returns and checks
+    /// the track is encrypted, before it hands the track back: no frame is
+    /// fed before that (E2E-5, G-057). Bounded in time.
+    fn publish_microphone(&self) -> BoxFuture<Result<Box<dyn LocalMic>, PublishFailed>>;
+
     /// Leaves the room and ends its tasks. Bounded in time. The room stays
     /// with its owner meanwhile, so a close that is dropped half-way can be
     /// started again.
     fn close(&self) -> BoxFuture<()>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::identity_user;
+
+    #[test]
+    fn a_participant_identity_names_its_user() {
+        let id = |raw: i64| owncord_proto::UserId::new(raw);
+        assert_eq!(identity_user("user-12"), id(12));
+        assert_eq!(identity_user("user-12:join-token"), id(12));
+        for bad in [
+            "user-", "user-0", "user--1", "user-1x", "12", "bot-3", "user-+4",
+        ] {
+            assert_eq!(identity_user(bad), None, "{bad}");
+        }
+    }
 }

@@ -7,10 +7,18 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use futures_util::{FutureExt, StreamExt};
 use livekit::DisconnectReason;
 use livekit::e2ee::key_provider::{KeyProvider, KeyProviderOptions};
 use livekit::e2ee::{E2eeOptions, EncryptionType};
-use livekit::prelude::{Room, RoomEvent, RoomOptions};
+use livekit::options::TrackPublishOptions;
+use livekit::prelude::{
+    LocalAudioTrack, LocalTrack, RemoteTrack, Room, RoomEvent, RoomOptions, TrackSource,
+};
+use livekit::webrtc::audio_frame::AudioFrame;
+use livekit::webrtc::audio_source::native::NativeAudioSource;
+use livekit::webrtc::audio_source::{AudioSourceOptions, RtcAudioSource};
+use livekit::webrtc::audio_stream::native::NativeAudioStream;
 use owncord_crypto::KeySlot;
 use secrecy::ExposeSecret;
 use tokio::sync::mpsc;
@@ -18,15 +26,19 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    BoxFuture, JoinFailed, Joined, MediaRoom, ROOM_EVENT_CAPACITY, RoomConnector, RoomRequest,
-    RoomSignal,
+    BoxFuture, JoinFailed, Joined, LocalMic, MediaRoom, PublishFailed, ROOM_EVENT_CAPACITY,
+    RemoteAudio, RoomConnector, RoomRequest, RoomSignal, identity_user,
 };
+use crate::audio::{FRAME, FrameSink, SAMPLE_RATE};
 
 /// The longest a join may take, signalling retries included.
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// The longest leaving a room may take.
 pub(crate) const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// The longest publishing the microphone may take.
+pub(crate) const PUBLISH_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Joins LiveKit rooms through the pinned signalling clients.
 #[derive(Debug, Default, Clone, Copy)]
@@ -174,8 +186,8 @@ async fn join(request: RoomRequest) -> Result<Joined, JoinFailed> {
     })
 }
 
-/// Hands the room's connection events to the engine and keeps the send
-/// slot on tracks published later.
+/// Hands the room's connection events and remote microphone tracks to the
+/// engine and keeps the send slot on tracks published later.
 async fn forward(
     mut events: tokio::sync::mpsc::UnboundedReceiver<RoomEvent>,
     tx: mpsc::Sender<RoomSignal>,
@@ -193,6 +205,25 @@ async fn forward(
                 use_slot(&room, &provider, slot);
                 continue;
             }
+            RoomEvent::TrackSubscribed {
+                track: RemoteTrack::Audio(track),
+                publication,
+                participant,
+            } if publication.source() == TrackSource::Microphone => {
+                let stream =
+                    NativeAudioStream::new(track.rtc_track(), SAMPLE_RATE_I32, 1).map(|frame| {
+                        // An owned frame: no copy.
+                        frame.data.into_owned()
+                    });
+                RoomSignal::RemoteAudio(RemoteAudio {
+                    sid: Arc::from(publication.sid().to_string()),
+                    user: identity_user(participant.identity().as_str()),
+                    pcm: Box::pin(stream),
+                })
+            }
+            RoomEvent::TrackUnsubscribed { publication, .. } => RoomSignal::RemoteAudioEnded {
+                sid: Arc::from(publication.sid().to_string()),
+            },
             _ => continue,
         };
         if tx.send(signal).await.is_err() {
@@ -200,6 +231,10 @@ async fn forward(
         }
     }
 }
+
+/// The sample rate as libwebrtc's stream takes it.
+#[expect(clippy::cast_possible_wrap, reason = "48 000 fits i32")]
+const SAMPLE_RATE_I32: i32 = SAMPLE_RATE as i32;
 
 fn classify(reason: DisconnectReason) -> RoomSignal {
     match reason {
@@ -237,6 +272,50 @@ impl MediaRoom for LiveKitRoom {
         use_slot(&self.room, &self.provider, slot);
     }
 
+    fn publish_microphone(&self) -> BoxFuture<Result<Box<dyn LocalMic>, PublishFailed>> {
+        let (room, provider, send) = (self.room.clone(), self.provider.clone(), self.send.clone());
+        Box::pin(async move {
+            // Unbuffered (queue 0): the sender hands over whole 10 ms frames
+            // and `capture_frame` completes at once.
+            let source = NativeAudioSource::new(AudioSourceOptions::default(), SAMPLE_RATE, 1, 0);
+            let track = LocalAudioTrack::create_audio_track(
+                "microphone",
+                RtcAudioSource::Native(source.clone()),
+            );
+            let options = TrackPublishOptions {
+                source: TrackSource::Microphone,
+                ..TrackPublishOptions::default()
+            };
+            let published = tokio::time::timeout(
+                PUBLISH_TIMEOUT,
+                room.local_participant()
+                    .publish_track(LocalTrack::Audio(track.clone()), options),
+            )
+            .await;
+            let Ok(Ok(publication)) = published else {
+                return Err(PublishFailed);
+            };
+            // The sender cryptor was made inside `publish_track` at key
+            // index 0 (G-057): set the call's send slot on it before any
+            // frame reaches the source (E2E-5).
+            let slot = KeySlot::try_from(send.load(Ordering::Acquire)).unwrap_or(KeySlot::Zero);
+            use_slot(&room, &provider, slot);
+            if publication.encryption_type() == EncryptionType::None {
+                // Never send media the server took unencrypted.
+                let _ = tokio::time::timeout(
+                    CLOSE_TIMEOUT,
+                    room.local_participant().unpublish_track(&publication.sid()),
+                )
+                .await;
+                return Err(PublishFailed);
+            }
+            Ok(Box::new(LiveKitMic {
+                track,
+                sink: Arc::new(SourceSink(source)),
+            }) as Box<dyn LocalMic>)
+        })
+    }
+
     fn close(&self) -> BoxFuture<()> {
         let forward = self.take_forward();
         let room = self.room.clone();
@@ -249,6 +328,47 @@ impl MediaRoom for LiveKitRoom {
         })
     }
 }
+
+/// The published microphone: its track and its source.
+struct LiveKitMic {
+    track: LocalAudioTrack,
+    sink: Arc<SourceSink>,
+}
+
+impl LocalMic for LiveKitMic {
+    fn sink(&self) -> Arc<dyn FrameSink> {
+        self.sink.clone()
+    }
+
+    fn set_muted(&self, muted: bool) {
+        if muted {
+            self.track.mute();
+        } else {
+            self.track.unmute();
+        }
+    }
+}
+
+/// Feeds the microphone track's source.
+struct SourceSink(NativeAudioSource);
+
+impl FrameSink for SourceSink {
+    fn capture(&self, frame: &[i16; FRAME]) {
+        let frame = AudioFrame {
+            data: frame.as_slice().into(),
+            sample_rate: SAMPLE_RATE,
+            num_channels: 1,
+            samples_per_channel: SAMPLES_PER_FRAME,
+        };
+        // Unbuffered source: the future is ready on its first poll.
+        if let Some(Err(e)) = self.0.capture_frame(&frame).now_or_never() {
+            tracing::debug!(target: "owncord_voice", error = %e.message, "frame not captured");
+        }
+    }
+}
+
+#[expect(clippy::cast_possible_truncation, reason = "480 fits u32")]
+const SAMPLES_PER_FRAME: u32 = FRAME as u32;
 
 impl Drop for LiveKitRoom {
     fn drop(&mut self) {

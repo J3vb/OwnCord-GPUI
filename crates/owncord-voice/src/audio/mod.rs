@@ -1,0 +1,110 @@
+//! The call's audio path (section 9.5): device list, capture into the room,
+//! playout of remote tracks, mute, deafen and per-peer volume.
+//!
+//! The engine reaches audio only through [`AudioIo`]. [`SystemAudio`] is
+//! the implementation on the machine's devices (cpal, D-57); [`NoAudio`]
+//! lists and opens no device and publishes nothing.
+//!
+//! ```text
+//! capture:  device callback ─► framer ─► rtrb ring ─► oc-audio-send thread
+//!           ─► CaptureStage (APM, RNNoise, gate: hook) ─► FrameSink (the track)
+//! playout:  remote track ─► reader task (engine) ─► PeerFeed ─► rtrb ring per track
+//!           ─► mixer (gain, deafen) in the output callback ─► device
+//! ```
+
+mod backend;
+mod capture;
+mod frames;
+mod host;
+mod mixer;
+mod system;
+#[cfg(test)]
+mod tests;
+
+use std::fmt;
+use std::sync::Arc;
+
+use owncord_proto::UserId;
+use owncord_voice_api::{DeviceInfo, DeviceKind, DeviceSelection, PeerVolume};
+use tokio::sync::mpsc;
+
+pub use capture::{CaptureStage, FrameSink, PassThrough};
+pub use frames::{FRAME, SAMPLE_RATE};
+pub use mixer::{PeerFeed, PeerKey};
+pub use system::SystemAudio;
+
+/// Capacity of the audio side's event queue to the engine.
+pub(crate) const AUDIO_EVENTS: usize = 16;
+
+/// What the audio side tells the engine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AudioEvent {
+    /// The voice gate's verdict on the microphone changed (`None`: no gate
+    /// runs, so this client has no speaking verdict of its own).
+    Ring(Option<bool>),
+    /// No device of this kind could be opened (none listed, or every one
+    /// failed); retried as devices change.
+    DeviceFailed(DeviceKind),
+}
+
+/// The audio side of the engine. Calls are quick and never block on a
+/// device; the engine calls them from its task.
+pub trait AudioIo: fmt::Debug + Send + Sync + 'static {
+    /// The devices that can be opened now (the last list; asking starts a
+    /// new one, so a later call sees hot-plug changes).
+    fn devices(&self) -> Vec<DeviceInfo>;
+    /// The devices to use from now on (also between calls).
+    fn select(&self, devices: &DeviceSelection);
+    /// Mutes or unmutes the microphone: muted, no frame is sent and the
+    /// capture device is closed.
+    fn set_muted(&self, muted: bool);
+    /// Deafens or undeafens playout.
+    fn set_deafened(&self, deafened: bool);
+    /// One peer's playback volume.
+    fn set_volume(&self, user: UserId, volume: PeerVolume);
+
+    /// Whether a microphone track is worth publishing (a capture device
+    /// path exists).
+    fn captures(&self) -> bool {
+        false
+    }
+    /// A call started: open playout; mute and deafen start off.
+    fn start_call(&self) {}
+    /// The call ended: close capture and playout, forget its volumes.
+    fn end_call(&self) {}
+    /// Where captured frames go from now on (`None`: nowhere). The engine
+    /// attaches the published track only after its send key slot is set.
+    fn attach_microphone(&self, _sink: Option<Arc<dyn FrameSink>>) {}
+    /// A playout ring for a new remote track of `user` (`None`: unknown
+    /// participant, played at unity). `None` when nothing plays.
+    fn add_peer(&self, _user: Option<UserId>) -> Option<PeerFeed> {
+        None
+    }
+    /// The track behind `key` ended.
+    fn remove_peer(&self, _key: PeerKey) {}
+    /// The event queue to the engine; the first call takes it.
+    fn take_events(&self) -> Option<mpsc::Receiver<AudioEvent>> {
+        None
+    }
+}
+
+/// No audio devices: nothing is captured or played.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NoAudio;
+
+impl AudioIo for NoAudio {
+    fn devices(&self) -> Vec<DeviceInfo> {
+        Vec::new()
+    }
+
+    fn select(&self, _devices: &DeviceSelection) {}
+
+    fn set_muted(&self, _muted: bool) {}
+
+    fn set_deafened(&self, _deafened: bool) {}
+
+    fn set_volume(&self, _user: UserId, _volume: PeerVolume) {}
+}
+
+#[cfg(test)]
+pub(crate) use mixer::{MixerControl, SharedMixer, mixer as new_mixer};

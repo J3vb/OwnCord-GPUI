@@ -176,8 +176,8 @@ the engine's, as it needs state.
 - Directives for any owner but the current call's are ignored. `Connect`
   for a new owner ends the current call (`Error(Superseded)` for the old
   owner) before the new one starts. Mute, deafen, peer volume and devices
-  go to the `AudioIo` seam (`owncord_voice::audio`); `NoAudio`, the only
-  implementation so far, lists no device and publishes no track.
+  go to the `AudioIo` seam (`owncord_voice::audio`, see "Audio" below);
+  `NoAudio` lists no device and publishes no track.
 - URL (TLS-7): the token's `url` is resolved against the session's server,
   which the app supplies through `SessionServers`. A server path becomes
   `wss://<server host>/path` (`ws://` for a NET-2 plain loopback server);
@@ -234,10 +234,90 @@ the engine's, as it needs state.
 - Send slot on new tracks: livekit 0.13 makes a track's sender cryptor
   inside `publish_track`, starting at key index 0 (G-057). The room sets
   the send slot on every own cryptor on `LocalTrackPublished`, which
-  reaches it after `publish_track` returned. The audio path that publishes
-  the microphone must therefore call the room's send-slot update right
-  after `publish_track` returns and only then start feeding frames into
-  the source, so no frame is encrypted with the slot-0 key while the
-  call sends with slot 1.
+  reaches it after `publish_track` returned. The microphone publish
+  (`MediaRoom::publish_microphone`) therefore sets the send slot right
+  after `publish_track` returns, and the engine sets the call's current
+  slot on the room once more when the publish comes back, before it
+  attaches capture to the track: no frame reaches the source before its
+  sender uses the call's slot, also when the slot moved while the publish
+  ran (tested with a held publish across a key switch).
 - libwebrtc starts with the first `Room::connect`; building the engine and
   `devices` never touch it.
+
+## Audio (D-57)
+
+- `owncord_voice::audio::SystemAudio` is the `AudioIo` the app builds
+  (`SystemAudio::new()`) and hands to `LiveKitEngine::start`. Nothing is
+  opened before the first device list or call. One device thread
+  (`oc-audio`) owns the cpal host (WASAPI on Windows; PulseAudio protocol,
+  ALSA as the fallback, on Linux) and opens, switches and closes streams;
+  the engine's calls only queue a command (bounded; a dropped command is
+  harmless, the thread re-reads the wanted state) or touch wait-free state.
+  Formats: 48 kHz in any PCM sample format the device offers, converted to
+  f32 at the callback edge into a buffer allocated when the stream is
+  built (the current client's `stream_format.rs` choice).
+- Capture: the input callback mixes the device's channels to mono, frames
+  exact 10 ms frames in a fixed array and writes them to an `rtrb` ring of
+  100 ms; a full ring drops the frame and counts it. A sender thread per
+  capture stream (`oc-audio-send`, woken by the callback) takes whole
+  frames off the ring, runs the `CaptureStage` hook and hands the frame to
+  the attached `FrameSink`: the published track's `NativeAudioSource`
+  (unbuffered, so `capture_frame` completes at once). The device callback
+  never calls into libwebrtc. APM, RNNoise and the voice gate are not
+  ported yet; they go into the `CaptureStage` hook (`PassThrough` now).
+- Publish: once the room is live, keyed and secured and the microphone is
+  not muted, the engine publishes it (`TrackSource::Microphone`, bounded at
+  10 s, given up when the room goes). A publication the media server took
+  unencrypted is withdrawn and counts as a failed publish; a failed
+  publish (no publish grant, timeout) leaves the call listen-only and is
+  tried again on the next unmute. See "Send slot on new tracks" for the
+  key slot order.
+- Mute and deafen follow the current client: deafen also mutes the
+  microphone; a mute keeps the publication and mutes the track in place,
+  stops sending at once and closes the capture device (the OS in-use
+  indicator goes out); an unmute reopens it. A call that starts muted
+  publishes on its first unmute. Both start off for each call.
+- Playout: each subscribed remote microphone track (`TrackSubscribed`,
+  forwarded by the room's event task) gets a reader task in the engine's
+  own `JoinSet` that copies the `NativeAudioStream`'s 48 kHz mono frames
+  into an `rtrb` ring of its own (250 ms; a full ring drops the newest
+  audio while no device plays). The output callback (20 ms period asked
+  for) mixes every ring with the current client's rules: a ring plays only
+  once it holds 30 ms, primes again after running dry, drops its oldest
+  audio back to 30 ms above 200 ms, and trims a backlog that stays above
+  30 ms plus one period for 2 s. Peers, gains (per user, 0 to 200 %, 0 is
+  the local mute; kept for the call so a later track plays at it) and
+  deafen (silence, rings emptied) reach the callback on a command ring; a
+  removed ring goes back on a return ring and is freed off the audio
+  thread. Everything plays on the front pair, mono on both; a mono device
+  gets the mix as is. The output callback takes the mixer with `try_lock`:
+  during a device switch the new stream can run next to the old one for a
+  moment and plays silence for that period.
+- A track that ends (`TrackUnsubscribed`) has its reader aborted and its
+  ring removed. A lost room releases everything it fed (publish in flight,
+  capture into its track, every reader and ring) before it is closed; the
+  next room publishes and plays again from new rings, so a reconnect never
+  mixes the old room's audio into the new one.
+- Devices: `devices()` returns the last list (input and output, the
+  default first and marked) and asks the thread to list again, so a later
+  call sees hot-plug changes. `select` applies at once to running streams
+  and to the next call. A chosen device that is missing falls back to the
+  default; a stream the host reports broken (unplugged, sound server gone)
+  is reopened within 250 ms on its device or the default; every 2 s the
+  thread lists again, follows a moved default while none is chosen and
+  returns to a chosen device that came back. When no device of a kind
+  opens, the call gets `Error(Device)` once, and the thread keeps trying.
+  PulseAudio monitor sources are not listed as microphones.
+- Speaking: the voice gate's verdict (from the `CaptureStage`) reaches the
+  engine as an `AudioEvent::Ring`; the engine reports the ring to the call
+  as `OutboundSignal::Speak` with the current client's rules (on change,
+  again every second while lit, silence never repeated, a call that heard
+  nothing is told only once the ring lights; a mute darkens it). With no
+  gate there is no verdict and nothing is sent, as in the current client:
+  listeners use the media server's speaker detection. The voice API has no
+  output yet for who is speaking in the room or for a changed device list.
+- Not ported yet: the current client's capture-start timeout and stuck
+  stream count (a start that hangs holds the device thread, never the
+  engine), its per-backend host pool and rebuild after a sound-server
+  restart, unsubscribing remote audio while deafened, screen-share and
+  music audio tracks, the mic test and app sounds.

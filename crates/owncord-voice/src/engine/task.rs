@@ -1,10 +1,11 @@
 //! The engine task: one call at a time, one room per join attempt.
 
+use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures_util::FutureExt;
+use futures_util::{FutureExt, StreamExt};
 use owncord_crypto::KeySlot;
 use owncord_proto::UserId;
 use owncord_voice_api::{
@@ -13,16 +14,18 @@ use owncord_voice_api::{
     VoiceOwner, VoiceToken,
 };
 use tokio::sync::mpsc;
-use tokio::task::JoinSet;
+use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
 use super::SessionServers;
-use crate::audio::AudioIo;
+use super::ring::RingAnnouncer;
+use crate::audio::{AudioEvent, AudioIo, PeerFeed, PeerKey};
 use crate::e2ee::{Action, E2eeMachine, FrameKey, Input};
 use crate::room::{
-    JoinFailed, Joined, MediaRoom, RoomConnector, RoomRequest, RoomSignal, SlotKey, signal_url,
+    BoxFuture, JoinFailed, Joined, LocalMic, MediaRoom, PcmStream, PublishFailed, RemoteAudio,
+    RoomConnector, RoomRequest, RoomSignal, SlotKey, signal_url,
 };
 
 /// Codecs this engine announces it decodes.
@@ -54,7 +57,59 @@ enum Media {
         room: LiveRoom,
         events: mpsc::Receiver<RoomSignal>,
         since: Instant,
+        audio: LiveAudio,
     },
+}
+
+/// The microphone of a live room.
+#[derive(Default)]
+enum Mic {
+    /// Not published (muted since the join, or no capture path).
+    #[default]
+    None,
+    /// Publishing; `cancel` gives it up.
+    Publishing(CancellationToken),
+    /// Published; frames flow while unmuted.
+    Live(Box<dyn LocalMic>),
+    /// The publish failed; tried again on the next unmute.
+    Failed,
+}
+
+/// One remote track being played: its playout ring and its reader task.
+struct Track {
+    key: PeerKey,
+    reader: AbortHandle,
+}
+
+/// The audio of a live room: the microphone and the remote tracks.
+#[derive(Default)]
+struct LiveAudio {
+    mic: Mic,
+    tracks: HashMap<Arc<str>, Track>,
+}
+
+impl LiveAudio {
+    /// Stops everything this room's audio feeds: a publish in flight, the
+    /// capture into its track, every track reader and playout ring.
+    fn release(self, audio: &dyn AudioIo) {
+        match self.mic {
+            Mic::Publishing(cancel) => cancel.cancel(),
+            Mic::Live(_) => audio.attach_microphone(None),
+            Mic::None | Mic::Failed => {}
+        }
+        for track in self.tracks.into_values() {
+            track.reader.abort();
+            audio.remove_peer(track.key);
+        }
+    }
+}
+
+/// Copies one remote track's decoded audio into its playout ring.
+async fn read_track(mut pcm: PcmStream, mut feed: PeerFeed) {
+    while let Some(samples) = pcm.next().await {
+        // A full ring (nothing playing) drops what does not fit.
+        feed.push(&samples);
+    }
 }
 
 /// A joined room, from the moment its join returns until its close has
@@ -77,6 +132,10 @@ impl LiveRoom {
 
     fn is_open(&self) -> bool {
         self.0.is_some()
+    }
+
+    fn publish_microphone(&self) -> Option<BoxFuture<Result<Box<dyn LocalMic>, PublishFailed>>> {
+        self.0.as_ref().map(|r| r.publish_microphone())
     }
 
     /// Closes the room; the room stays inside until the close has finished.
@@ -112,6 +171,13 @@ struct Call {
     failures: u32,
     /// A room was joined once in this call: retries are reconnects.
     was_live: bool,
+    /// Self-muted.
+    muted: bool,
+    /// Self-deafened (also mutes the microphone, as the current client).
+    deafened: bool,
+    /// The voice gate's verdict (`None`: no gate runs).
+    verdict: Option<bool>,
+    ring: RingAnnouncer,
 }
 
 impl Call {
@@ -121,6 +187,16 @@ impl Call {
             KeySlot::Zero => zero,
             KeySlot::One => one,
         }
+    }
+
+    /// The microphone sends nothing: muted or deafened.
+    fn mic_muted(&self) -> bool {
+        self.muted || self.deafened
+    }
+
+    /// This client's speaking ring now.
+    fn ring_state(&self) -> Option<bool> {
+        self.verdict.map(|v| v && !self.mic_muted())
     }
 
     fn slot_keys(&self) -> Vec<SlotKey> {
@@ -143,6 +219,11 @@ enum Done {
         id: u64,
         result: Result<(LiveRoom, mpsc::Receiver<RoomSignal>), JoinFailed>,
     },
+    /// The microphone publish of room `id` ended.
+    Published {
+        id: u64,
+        result: Result<Box<dyn LocalMic>, PublishFailed>,
+    },
     Closed,
 }
 
@@ -161,6 +242,11 @@ pub(super) struct EngineTask {
     /// identity).
     closing: usize,
     next_room: u64,
+    /// Remote track readers (see [`read_track`]); aborted when their track
+    /// ends or their room is left.
+    readers: JoinSet<()>,
+    /// What the audio side reports (gate verdicts, device failures).
+    audio_events: Option<mpsc::Receiver<AudioEvent>>,
 }
 
 fn now() -> std::time::Instant {
@@ -175,6 +261,7 @@ impl EngineTask {
         audio: Arc<dyn AudioIo>,
         stop: CancellationToken,
     ) -> Self {
+        let audio_events = audio.take_events();
         Self {
             outputs,
             connector,
@@ -185,6 +272,8 @@ impl EngineTask {
             work: JoinSet::new(),
             closing: 0,
             next_room: 0,
+            readers: JoinSet::new(),
+            audio_events,
         }
     }
 
@@ -205,6 +294,8 @@ impl EngineTask {
                     }
                 }
                 signal = room_signal(&mut self.call) => self.room_signal(signal).await,
+                Some(event) = audio_event(&mut self.audio_events) => self.audio_event(event).await,
+                Some(_) = self.readers.join_next(), if !self.readers.is_empty() => {}
                 () = sleep_until(deadline) => self.tick().await,
             }
         }
@@ -282,13 +373,16 @@ impl EngineTask {
                 }
             }
             VoiceDirective::SetMuted { owner, muted } => {
-                if self.current(&owner) {
-                    self.audio.set_muted(muted);
+                if let Some(call) = self.call.as_mut().filter(|c| c.owner == owner) {
+                    call.muted = muted;
+                    self.apply_mute().await;
                 }
             }
             VoiceDirective::SetDeafened { owner, deafened } => {
-                if self.current(&owner) {
+                if let Some(call) = self.call.as_mut().filter(|c| c.owner == owner) {
+                    call.deafened = deafened;
                     self.audio.set_deafened(deafened);
+                    self.apply_mute().await;
                 }
             }
             VoiceDirective::SetPeerVolume {
@@ -357,7 +451,12 @@ impl EngineTask {
             media: Media::Idle,
             failures: 0,
             was_live: false,
+            muted: false,
+            deafened: false,
+            verdict: None,
+            ring: RingAnnouncer::default(),
         });
+        self.audio.start_call();
         self.feed(Input::JoinStarted { role }).await;
     }
 
@@ -547,7 +646,10 @@ impl EngineTask {
         drop(call.machine.handle(now(), Input::Ended));
         call.keys = [None, None];
         match std::mem::replace(&mut call.media, Media::Idle) {
-            Media::Live { room, .. } => self.close_room(room),
+            Media::Live { room, audio, .. } => {
+                audio.release(&*self.audio);
+                self.close_room(room);
+            }
             Media::Joining { cancel, .. } => {
                 // Counted until the join returns; cancelled, it returns at
                 // once (after the room it may have made is closed).
@@ -556,6 +658,7 @@ impl EngineTask {
             }
             Media::Idle | Media::Backoff(_) => {}
         }
+        self.audio.end_call();
         Some(call.owner)
     }
 
@@ -565,6 +668,7 @@ impl EngineTask {
                 self.closing = self.closing.saturating_sub(1);
                 self.join_if_due();
             }
+            Done::Published { id, result } => self.published(id, result),
             Done::Joined { id, result } => {
                 let current = self
                     .call
@@ -604,14 +708,194 @@ impl EngineTask {
             room,
             events,
             since: Instant::now(),
+            audio: LiveAudio::default(),
         };
         call.was_live = true;
         let owner = call.owner;
         let secured = call.secured;
         if keyed {
             self.state(owner, EngineState::Connected { secured }).await;
+            self.publish_if_due();
         } else {
             self.fail_closed(E2eeFailure::NoRoomKey).await;
+        }
+    }
+
+    // ── Audio ───────────────────────────────────────────────────────────────
+
+    /// Publishes the microphone when the room is live, keyed and secured,
+    /// the microphone is not muted, and a capture path exists. The publish
+    /// runs in the task set; its result comes back as `Done::Published`.
+    fn publish_if_due(&mut self) {
+        if !self.audio.captures() {
+            return;
+        }
+        let Some(call) = self.call.as_mut() else {
+            return;
+        };
+        if !call.secured || call.mic_muted() {
+            return;
+        }
+        let Media::Live {
+            id, room, audio, ..
+        } = &mut call.media
+        else {
+            return;
+        };
+        if !matches!(audio.mic, Mic::None | Mic::Failed) {
+            return;
+        }
+        let Some(publish) = room.publish_microphone() else {
+            return;
+        };
+        let id = *id;
+        let cancel = self.stop.child_token();
+        audio.mic = Mic::Publishing(cancel.clone());
+        self.work.spawn(async move {
+            let result = tokio::select! {
+                r = AssertUnwindSafe(publish).catch_unwind() => r.unwrap_or(Err(PublishFailed)),
+                () = cancel.cancelled() => Err(PublishFailed),
+            };
+            Done::Published { id, result }
+        });
+    }
+
+    /// A microphone publish ended. The send slot is set on the room again
+    /// (the new track's sender included) before the capture is attached, so
+    /// no frame goes out under another slot's key (E2E-5).
+    fn published(&mut self, id: u64, result: Result<Box<dyn LocalMic>, PublishFailed>) {
+        let Some(call) = self.call.as_mut() else {
+            return;
+        };
+        let muted = call.mic_muted();
+        let send = call.send;
+        let Media::Live {
+            id: live,
+            room,
+            audio,
+            ..
+        } = &mut call.media
+        else {
+            return;
+        };
+        if *live != id || !matches!(audio.mic, Mic::Publishing(_)) {
+            return;
+        }
+        match result {
+            Ok(mic) => {
+                room.send_with(send);
+                mic.set_muted(muted);
+                self.audio.attach_microphone(Some(mic.sink()));
+                audio.mic = Mic::Live(mic);
+            }
+            Err(PublishFailed) => {
+                tracing::info!(target: "owncord_voice", "microphone not published");
+                audio.mic = Mic::Failed;
+            }
+        }
+    }
+
+    /// Applies the call's mute (self-mute or deafen) to the capture and the
+    /// track, publishes on an unmute, and reports the ring.
+    async fn apply_mute(&mut self) {
+        let Some(call) = self.call.as_ref() else {
+            return;
+        };
+        let muted = call.mic_muted();
+        self.audio.set_muted(muted);
+        if let Media::Live {
+            audio: LiveAudio {
+                mic: Mic::Live(mic),
+                ..
+            },
+            ..
+        } = &call.media
+        {
+            mic.set_muted(muted);
+        }
+        if !muted {
+            self.publish_if_due();
+        }
+        self.ring(false).await;
+    }
+
+    /// Sends the ring report the call has not heard (`repeat`: the repeat
+    /// timer fired).
+    async fn ring(&mut self, repeat: bool) {
+        let Some(call) = self.call.as_mut() else {
+            return;
+        };
+        let state = call.ring_state();
+        let owner = call.owner;
+        if let Some(speaking) = call.ring.update(state, Instant::now(), repeat) {
+            self.emit(
+                owner,
+                VoiceOutputKind::Frame(owncord_voice_api::OutboundSignal::Speak(speaking)),
+            )
+            .await;
+        }
+    }
+
+    async fn audio_event(&mut self, event: AudioEvent) {
+        match event {
+            AudioEvent::Ring(verdict) => {
+                if let Some(call) = self.call.as_mut() {
+                    call.verdict = verdict;
+                    self.ring(false).await;
+                }
+            }
+            AudioEvent::DeviceFailed(_) => {
+                if let Some(owner) = self.call.as_ref().map(|c| c.owner) {
+                    self.emit(owner, VoiceOutputKind::Error(VoiceError::Device))
+                        .await;
+                }
+            }
+        }
+    }
+
+    /// A remote microphone track of room `id` to play: its reader copies
+    /// the decoded audio into a playout ring of its own.
+    fn remote_audio(&mut self, id: u64, track: RemoteAudio) {
+        let Some(Call {
+            media: Media::Live {
+                id: live, audio, ..
+            },
+            ..
+        }) = self.call.as_mut()
+        else {
+            return;
+        };
+        if *live != id {
+            return;
+        }
+        if let Some(old) = audio.tracks.remove(&track.sid) {
+            old.reader.abort();
+            self.audio.remove_peer(old.key);
+        }
+        let Some(feed) = self.audio.add_peer(track.user) else {
+            return;
+        };
+        let key = feed.key();
+        let reader = self.readers.spawn(read_track(track.pcm, feed));
+        audio.tracks.insert(track.sid, Track { key, reader });
+    }
+
+    fn remote_audio_ended(&mut self, id: u64, sid: &str) {
+        let Some(Call {
+            media: Media::Live {
+                id: live, audio, ..
+            },
+            ..
+        }) = self.call.as_mut()
+        else {
+            return;
+        };
+        if *live != id {
+            return;
+        }
+        if let Some(track) = audio.tracks.remove(sid) {
+            track.reader.abort();
+            self.audio.remove_peer(track.key);
         }
     }
 
@@ -638,6 +922,13 @@ impl EngineTask {
 
     async fn room_signal(&mut self, signal: (u64, Option<RoomSignal>)) {
         let (id, signal) = signal;
+        let signal = match signal {
+            Some(RoomSignal::RemoteAudio(track)) => return self.remote_audio(id, track),
+            Some(RoomSignal::RemoteAudioEnded { sid }) => {
+                return self.remote_audio_ended(id, &sid);
+            }
+            other => other,
+        };
         let Some(call) = self.call.as_mut() else {
             return;
         };
@@ -661,16 +952,19 @@ impl EngineTask {
                 }
             }
             Some(RoomSignal::Lost) | None => {
-                if let Media::Live { room, since, .. } =
-                    std::mem::replace(&mut call.media, Media::Idle)
+                if let Media::Live {
+                    room, since, audio, ..
+                } = std::mem::replace(&mut call.media, Media::Idle)
                 {
                     if since.elapsed() >= STABLE_AFTER {
                         call.failures = 0;
                     }
+                    audio.release(&*self.audio);
                     self.close_room(room);
                 }
                 self.join_failed().await;
             }
+            Some(RoomSignal::RemoteAudio(_) | RoomSignal::RemoteAudioEnded { .. }) => {}
         }
     }
 
@@ -683,7 +977,11 @@ impl EngineTask {
             Media::Backoff(due) => Some(due),
             _ => None,
         };
-        machine.into_iter().chain(backoff).min()
+        machine
+            .into_iter()
+            .chain(backoff)
+            .chain(call.ring.deadline())
+            .min()
     }
 
     async fn tick(&mut self) {
@@ -705,6 +1003,14 @@ impl EngineTask {
         if machine_due {
             self.feed(Input::Tick).await;
         }
+        let ring_due = self
+            .call
+            .as_ref()
+            .and_then(|c| c.ring.deadline())
+            .is_some_and(|due| due <= at);
+        if ring_due {
+            self.ring(true).await;
+        }
     }
 
     // ── Shutdown ────────────────────────────────────────────────────────────
@@ -724,6 +1030,15 @@ impl EngineTask {
                 self.close_room(room);
             }
         }
+        self.readers.shutdown().await;
+    }
+}
+
+/// The next audio event; pending when the audio side has no queue.
+async fn audio_event(events: &mut Option<mpsc::Receiver<AudioEvent>>) -> Option<AudioEvent> {
+    match events {
+        Some(rx) => rx.recv().await,
+        None => std::future::pending().await,
     }
 }
 
