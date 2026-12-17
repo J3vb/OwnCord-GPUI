@@ -767,6 +767,13 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-17; Status: resolved (2026-12-17).
 - Refs: `crates/owncord-core/src/accumulator/tests.rs`.
 
+### G-222 A revalidation landing after a sent message cleared its `client_message_id`
+- Symptom: the real-server `fan_out_between_two_clients` scenario failed now and then: the sender's row had no `client_message_id` although its echo had been reconciled.
+- Cause: the connect-time revalidation read the newest page before the send and applied it after the `chat_message`. REST rows carry no `client_message_id`, so the fetched row differed from the live one and replaced it.
+- Fix: `finish_fetch` keeps the resident row's `client_message_id` when the fetched row has none; unit test `a_fetch_after_the_live_row_keeps_its_client_message_id`.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `crates/owncord-core/src/state.rs` (`finish_fetch`), `crates/owncord-realserver-tests/tests/realserver.rs`.
+
 ## Platform integration (lane D)
 
 ### G-260 GPUI 0.3 cannot hide a window on Linux or Windows
