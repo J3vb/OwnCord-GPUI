@@ -161,7 +161,7 @@ pub fn member_list(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl I
     let c = t.colors;
     let m = shell.models.read(cx);
     let members = m.members.read(cx).clone();
-    let tree = m.tree.read(cx);
+    let in_voice = m.tree.read(cx).voice_users();
     let mut rows = Vec::new();
     for group in members.groups() {
         rows.push(section_label(group_label(group), cx).into_any_element());
@@ -177,7 +177,7 @@ pub fn member_list(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl I
                 .status(member.status())
                 .color(entry.color.as_deref().and_then(parse_hex))
                 .line(member_line(member))
-                .in_voice(tree.in_voice(member.user))
+                .in_voice(in_voice.contains(&member.user))
                 .into_any_element(),
             );
         }

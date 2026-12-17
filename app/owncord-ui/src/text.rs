@@ -131,6 +131,8 @@ pub enum Key {
     MembersOnlineGroup,
     /// "OFFLINE — {count}".
     MembersOfflineGroup,
+    /// A count past 99: "99+".
+    CountOver99,
     /// The member list with nobody in it.
     MembersEmpty,
     /// A member's game line: "Playing {game}".
@@ -329,6 +331,7 @@ fn english(key: Key) -> &'static str {
         Key::MembersRoleGroup => "{role} \u{2014} {count}",
         Key::MembersOnlineGroup => "ONLINE \u{2014} {count}",
         Key::MembersOfflineGroup => "OFFLINE \u{2014} {count}",
+        Key::CountOver99 => "99+",
         Key::MembersEmpty => "No members online",
         Key::MemberPlaying => "Playing {game}",
         Key::MemberInVoice => "In a voice channel",

@@ -239,11 +239,17 @@ impl RenderOnce for ChannelRowView {
                     div()
                         .absolute()
                         .left(-t.space.s2)
-                        .top(px(10.))
-                        .w(px(4.))
-                        .h(px(8.))
-                        .rounded_r(px(4.))
-                        .bg(c.header_primary),
+                        .top_0()
+                        .bottom_0()
+                        .flex()
+                        .items_center()
+                        .child(
+                            div()
+                                .w(px(4.))
+                                .h(px(8.))
+                                .rounded_r(px(4.))
+                                .bg(c.header_primary),
+                        ),
                 )
             })
             .child(
@@ -266,7 +272,7 @@ impl RenderOnce for ChannelRowView {
 pub fn mention_pill(count: u32, cx: &App) -> impl IntoElement + use<> {
     let t = Theme::of(cx);
     let label: SharedString = if count > 99 {
-        "99+".into()
+        Text::new(Key::CountOver99).resolve()
     } else {
         count.to_string().into()
     };
@@ -503,10 +509,14 @@ impl RenderOnce for MemberRowView {
             .gap(t.space.s3)
             .text_size(t.text.lg)
             .hover(move |s| s.bg(c.bg_hover))
-            .when(away, |d| d.opacity(0.4))
-            .child(Avatar::new(self.name.clone(), px(32.)).status(self.status, c.bg_secondary))
+            .child(
+                div().flex_none().when(away, |d| d.opacity(0.4)).child(
+                    Avatar::new(self.name.clone(), px(32.)).status(self.status, c.bg_secondary),
+                ),
+            )
             .child(
                 div()
+                    .when(away, |d| d.opacity(0.5))
                     .flex_1()
                     .min_w_0()
                     .flex()

@@ -54,7 +54,7 @@ pub struct ViewModels {
     pub tree: Entity<ChannelTree>,
     /// The member list of the live session.
     pub members: Entity<MemberList>,
-    /// Unread counters and typing of the live session.
+    /// Unread counters and typing, by session.
     pub activity: Entity<Activity>,
     /// Navigation.
     pub navigator: Entity<Navigator>,

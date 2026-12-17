@@ -209,11 +209,12 @@ impl ChannelTree {
         self.voice.get(&channel).map_or(&[], |v| v)
     }
 
-    /// Whether `user` is in any voice channel (the member list's speaker).
-    pub fn in_voice(&self, user: UserId) -> bool {
+    /// Everyone in a voice channel (the member list's speaker).
+    pub fn voice_users(&self) -> std::collections::HashSet<UserId> {
         self.voice
             .values()
-            .any(|v| v.iter().any(|p| p.user == user))
+            .flat_map(|v| v.iter().map(|p| p.user))
+            .collect()
     }
 
     /// Sets the participants of a voice channel. Returns whether anything
@@ -376,11 +377,11 @@ mod tests {
             }],
         ));
         assert_eq!(t.voice_participants(v).len(), 1);
-        assert!(t.in_voice(UserId::new(3).unwrap()));
-        assert!(!t.in_voice(UserId::new(4).unwrap()));
+        assert!(t.voice_users().contains(&UserId::new(3).unwrap()));
+        assert!(!t.voice_users().contains(&UserId::new(4).unwrap()));
         assert!(t.apply(&d(DeltaKind::ChannelRemoved { channel: v })));
         assert!(t.voice_participants(v).is_empty());
-        assert!(!t.in_voice(UserId::new(3).unwrap()));
+        assert!(t.voice_users().is_empty());
         // Another session's removal does not touch this tree.
         let other = Delta {
             session_id: SessionId::new(2).unwrap(),

@@ -161,6 +161,69 @@ pub(crate) fn typing_text(users: &[UserId], members: &MemberList) -> Option<Shar
     Some(text.resolve())
 }
 
+/// The line above the composer naming who types in the open channel. Its
+/// own view, so a typing change redraws only this line.
+pub struct TypingLine {
+    models: Entity<ViewModels>,
+    _subscriptions: Vec<gpui::Subscription>,
+}
+
+impl TypingLine {
+    /// The line over `models`.
+    pub fn new(models: Entity<ViewModels>, cx: &mut Context<Self>) -> Self {
+        let m = models.read(cx);
+        let (activity, members, navigator, tree) = (
+            m.activity.clone(),
+            m.members.clone(),
+            m.navigator.clone(),
+            m.tree.clone(),
+        );
+        let subs = vec![
+            cx.observe(&activity, |_, _, cx| cx.notify()),
+            cx.observe(&members, |_, _, cx| cx.notify()),
+            cx.observe(&navigator, |_, _, cx| cx.notify()),
+            cx.observe(&tree, |_, _, cx| cx.notify()),
+        ];
+        Self {
+            models,
+            _subscriptions: subs,
+        }
+    }
+
+    /// The text drawn now, `None` when nobody types.
+    pub fn text(&self, cx: &App) -> Option<SharedString> {
+        let m = self.models.read(cx);
+        let nav = m.navigator.read(cx);
+        let (session, channel) = (nav.session()?, nav.main_channel()?);
+        // The members are those of the tree's session; another session's
+        // typists would get the wrong names.
+        if m.tree.read(cx).session() != Some(session) {
+            return None;
+        }
+        typing_text(
+            m.activity.read(cx).typing(session, channel),
+            m.members.read(cx),
+        )
+    }
+}
+
+impl gpui::Render for TypingLine {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = *Theme::of(cx);
+        let text = self.text(cx);
+        div()
+            .debug_selector(|| "typing-line".into())
+            .flex_none()
+            .h(px(20.))
+            .px(t.space.s4)
+            .truncate()
+            .text_size(t.text.sm)
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(t.colors.text_muted)
+            .when_some(text, |d, text| d.child(text))
+    }
+}
+
 /// The main pane card.
 pub fn main_pane(
     shell: &ServerShell,
@@ -184,17 +247,6 @@ pub fn main_pane(
             )
         },
     );
-    let typing = {
-        let m = shell.models.read(cx);
-        let session = m.tree.read(cx).session();
-        match (session, shell.open_channel()) {
-            (Some(session), Some(channel)) => typing_text(
-                m.activity.read(cx).typing(session, channel),
-                m.members.read(cx),
-            ),
-            _ => None,
-        }
-    };
     let messages = div()
         .flex_1()
         .min_h_0()
@@ -245,19 +297,7 @@ pub fn main_pane(
                 }),
         )
         .child(messages)
-        .child(
-            div()
-                .debug_selector(|| "typing-line".into())
-                .flex_none()
-                .h(px(20.))
-                .px(t.space.s4)
-                .truncate()
-                .text_size(t.text.sm)
-                .text_color(c.text_muted)
-                .when_some(typing, |d, text| {
-                    d.font_weight(FontWeight::MEDIUM).child(text)
-                }),
-        )
+        .child(shell.typing.clone())
         .child(
             div()
                 .debug_selector(|| "composer".into())

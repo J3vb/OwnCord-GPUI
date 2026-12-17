@@ -3,7 +3,7 @@
 //! count, and the typing line. Chatty, so it is its own entity: a typing
 //! change never wakes the channel tree or the message list.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use owncord_client::types::{ChannelId, Delta, DeltaKind, SessionId, UnreadRow, UserId};
@@ -18,6 +18,12 @@ struct SessionActivity {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Activity {
     sessions: HashMap<SessionId, SessionActivity>,
+    /// Sessions that ended: a counter or typing delta after the end, even
+    /// later in the same group, is dropped.
+    ended: HashSet<SessionId>,
+    /// Bumped on every unread counter change, so a view that draws only
+    /// counters can skip typing changes.
+    unread_rev: u64,
 }
 
 impl Activity {
@@ -50,6 +56,11 @@ impl Activity {
         (any, mentions)
     }
 
+    /// Changes with every unread counter change, never with typing.
+    pub fn unread_rev(&self) -> u64 {
+        self.unread_rev
+    }
+
     /// Who is typing in `channel` of `session`.
     pub fn typing(&self, session: SessionId, channel: ChannelId) -> &[UserId] {
         self.sessions
@@ -61,10 +72,17 @@ impl Activity {
     /// Applies `delta`; returns whether anything changed.
     pub fn apply(&mut self, delta: &Delta) -> bool {
         let session = delta.session_id;
+        if self.ended.contains(&session) {
+            return false;
+        }
         match &delta.kind {
             DeltaKind::UnreadChanged { channel, unread } => {
                 let s = self.sessions.entry(session).or_default();
-                s.unread.insert(*channel, *unread) != Some(*unread)
+                let changed = s.unread.insert(*channel, *unread) != Some(*unread);
+                if changed {
+                    self.unread_rev += 1;
+                }
+                changed
             }
             DeltaKind::TypingChanged { channel, users } => {
                 let s = self.sessions.entry(session).or_default();
@@ -83,9 +101,19 @@ impl Activity {
                 };
                 let a = s.unread.remove(channel).is_some();
                 let b = s.typing.remove(channel).is_some();
+                if a {
+                    self.unread_rev += 1;
+                }
                 a || b
             }
-            DeltaKind::SessionEnded => self.sessions.remove(&session).is_some(),
+            DeltaKind::SessionEnded => {
+                self.ended.insert(session);
+                let had = self.sessions.remove(&session);
+                if had.as_ref().is_some_and(|s| !s.unread.is_empty()) {
+                    self.unread_rev += 1;
+                }
+                had.is_some()
+            }
             _ => false,
         }
     }
@@ -110,6 +138,50 @@ mod tests {
         r.unread = unread;
         r.mentions = mentions;
         r
+    }
+
+    #[test]
+    fn nothing_comes_back_after_the_session_ends() {
+        let s1 = SessionId::new(1).unwrap();
+        let ch = ChannelId::new(1).unwrap();
+        let mut a = Activity::new();
+        assert!(a.apply(&delta(
+            1,
+            DeltaKind::UnreadChanged {
+                channel: ch,
+                unread: row(1, 0)
+            }
+        )));
+        let rev = a.unread_rev();
+        assert!(a.apply(&delta(1, DeltaKind::SessionEnded)));
+        assert_ne!(a.unread_rev(), rev);
+        // Later in the same group: dropped, not a new entry.
+        assert!(!a.apply(&delta(
+            1,
+            DeltaKind::UnreadChanged {
+                channel: ch,
+                unread: row(5, 5)
+            }
+        )));
+        assert!(!a.apply(&delta(
+            1,
+            DeltaKind::TypingChanged {
+                channel: ch,
+                users: vec![UserId::new(2).unwrap()].into()
+            }
+        )));
+        assert_eq!(a.totals(s1), (false, 0));
+        assert!(a.typing(s1, ch).is_empty());
+        // Typing never moves the unread revision.
+        let rev = a.unread_rev();
+        a.apply(&delta(
+            2,
+            DeltaKind::TypingChanged {
+                channel: ch,
+                users: vec![UserId::new(2).unwrap()].into(),
+            },
+        ));
+        assert_eq!(a.unread_rev(), rev);
     }
 
     #[test]

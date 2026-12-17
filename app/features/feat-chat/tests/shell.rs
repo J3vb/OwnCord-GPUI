@@ -435,13 +435,13 @@ fn ctrl_k_jumps_to_a_channel(cx: &mut TestAppContext) {
     );
 }
 
-/// UI-08 and UI-13: an unread counter reaches the server tab, and a typing
-/// change and the member list draw without waking anything else.
+/// UI-08 and UI-13: an unread counter reaches the server tab and the typing
+/// line names who types.
 #[gpui::test]
 fn unread_counts_reach_the_tab_and_end_with_the_channel(cx: &mut TestAppContext) {
     use owncord_client::types::{DeltaGroup, DeltaKind, Rev, UnreadRow, UserId};
 
-    let (_shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     let mut row = UnreadRow::default();
     row.unread = 4;
     row.mentions = 2;
@@ -483,6 +483,8 @@ fn unread_counts_reach_the_tab_and_end_with_the_channel(cx: &mut TestAppContext)
             .len()
     });
     assert_eq!(typing, 2);
+    let line = vcx.update(|_, cx| shell.read(cx).typing_text(cx));
+    assert_eq!(line.as_deref(), Some("owl and Someone are typing..."));
     let _ = bounds(&mut vcx, "typing-line");
     let _ = bounds(&mut vcx, "member-list");
     // A channel that goes away takes its counters with it.
