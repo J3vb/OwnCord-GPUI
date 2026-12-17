@@ -181,7 +181,11 @@ impl ServerShell {
         match k.key.as_str() {
             "down" if count > 0 => self.search_pick = (self.search_pick + 1) % count,
             "up" if count > 0 => self.search_pick = (self.search_pick + count - 1) % count,
-            "escape" => self.leave_search(window, cx),
+            "escape" => {
+                self.members_overlay = false;
+                self.sidebar_overlay = false;
+                self.leave_search(window, cx);
+            }
             _ => return,
         }
         cx.stop_propagation();
@@ -198,6 +202,8 @@ pub fn search_field(
     let t = *Theme::of(cx);
     let c = t.colors;
     let focused = shell.search.is_focused(window, cx);
+    // UI-10: below 900 px the field is an icon until it has the focus.
+    let folded = !focused && ServerShell::fold(window) == super::shell::Fold::Narrow;
     let results = if focused {
         shell.jump_results(cx)
     } else {
@@ -290,11 +296,19 @@ pub fn search_field(
         .id("search")
         .debug_selector(|| "search".into())
         .relative()
-        .w(px(360.))
-        .flex_shrink(1.)
-        .min_w(px(120.))
+        .map(|d| {
+            if folded {
+                d.w(px(28.))
+                    .flex_none()
+                    .overflow_hidden()
+                    .pl(px(6.))
+                    .cursor_pointer()
+            } else {
+                d.w(px(360.)).flex_shrink(1.).min_w(px(120.)).pl(t.space.s3)
+            }
+        })
+        .on_click(cx.listener(|this, _, window, cx| this.focus_search(window, cx)))
         .h(px(28.))
-        .pl(t.space.s3)
         .flex()
         .items_center()
         .gap(t.space.s1)
