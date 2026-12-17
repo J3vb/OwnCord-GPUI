@@ -59,6 +59,18 @@ impl IdentityKey {
         Ok(Zeroizing::new(doc.as_ref().to_vec()))
     }
 
+    /// The PKCS#8 document as padded base64, for a text-only secret store
+    /// (the keychain).
+    pub fn to_pkcs8_text(&self) -> Result<Zeroizing<String>, CryptoError> {
+        Ok(Zeroizing::new(encoding::encode(&self.to_pkcs8()?)))
+    }
+
+    /// Loads a key written by [`IdentityKey::to_pkcs8_text`].
+    pub fn from_pkcs8_text(text: &str) -> Result<Self, CryptoError> {
+        let der = Zeroizing::new(encoding::decode(text)?);
+        Self::from_pkcs8(&der)
+    }
+
     /// The public half.
     pub fn public(&self) -> &IdentityPublicKey {
         &self.public
@@ -253,6 +265,12 @@ mod tests {
         );
         let again = IdentityKey::from_pkcs8(&id.to_pkcs8().unwrap()).unwrap();
         assert_eq!(again.public(), id.public());
+        let text = id.to_pkcs8_text().unwrap();
+        assert_eq!(
+            IdentityKey::from_pkcs8_text(&text).unwrap().public(),
+            id.public()
+        );
+        assert!(IdentityKey::from_pkcs8_text("QUJD").is_err());
         verify_announce(
             id.public(),
             user(42),

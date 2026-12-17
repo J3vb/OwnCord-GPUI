@@ -5386,6 +5386,7 @@ dependencies = [
  "owncord-core",
  "owncord-crypto",
  "owncord-desktop",
+ "owncord-parse",
  "owncord-persist",
  "owncord-platform",
  "owncord-proto",

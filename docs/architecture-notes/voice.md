@@ -26,10 +26,21 @@ any of it.
   user. Security set before `auth_ok` named the user is dropped if the user
   differs. A token that arrives with no security set is left at once
   (`voice_leave`), never held.
-- Peer pins live in `<data>/identity_pins.json`, one text entry per
-  `{host}:{userId}` in the current client's format (so they can be imported,
-  O-03). The client keeps them in memory and writes behind; the engine sees
-  them through `PinBook` (never blocking).
+- The key is stored as base64 PKCS#8. A stored key that does not parse is
+  left untouched and voice stays off for that account: replacing it would
+  show this device to every peer as a new device. Forget removes it;
+  sign-out keeps it.
+- `ClientHandle::connect` loads the key in its own task when the session
+  has an account and the app has set the peer pin store
+  (`set_peer_pins`); the session connects meanwhile.
+- Peer pins live in `<data>/identity_pins.json`, a versioned document whose
+  `peers` map holds one pin set text per `{host}:{userId}` (the host as its
+  server key, `owncord_parse::pins::identity_pin_key`), the same text the
+  current client stores, so its pins can be imported (O-03). The client
+  keeps them in memory and one task writes them behind through the persist
+  writer; the engine sees them through `PinBook` (never blocking). A file
+  that cannot be read makes every read `Unavailable` and every write
+  refused; a file from a newer build is read but never written.
 - `PinBook::write` is compare-and-swap on the whole entry: it stores only if
   the entry is still what the engine read (`Conflict` otherwise, and the
   engine reads again). `Stored` means stored in memory; a failed disk write

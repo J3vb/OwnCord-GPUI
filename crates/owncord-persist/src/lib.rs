@@ -10,11 +10,13 @@
 //! Layer rules: `docs/architecture.md` section 2.3 and 2.4.
 //!
 //! Step 1 ships [`paths`], [`atomic`] writes, versioned [`document`]s, the
-//! [`writer`] task and the [`pins`] file document (section 11, TLS-12).
+//! [`writer`] task, the [`pins`] file document (section 11, TLS-12) and the
+//! voice [`identity_pins`] document.
 
 pub mod atomic;
 pub mod document;
 mod error;
+pub mod identity_pins;
 pub mod paths;
 pub mod pins;
 pub mod writer;
@@ -25,6 +27,10 @@ pub use atomic::{
 };
 pub use document::{Access, DocFile, Document, Migration, MigrationError};
 pub use error::PersistError;
+pub use identity_pins::{
+    IdentityPinFile, MAX_IDENTITY_PIN_ENTRIES, MAX_IDENTITY_PIN_KEY_BYTES,
+    MAX_IDENTITY_PIN_VALUE_BYTES,
+};
 pub use paths::AppPaths;
 pub use pins::{MAX_PIN_ENTRIES, MAX_PIN_KEY_BYTES, MAX_PIN_VALUE_BYTES, PinFile};
 pub use writer::{PersistWriter, WRITER_QUEUE_CAPACITY, WriterError, WriterHandle};

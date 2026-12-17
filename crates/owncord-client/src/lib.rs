@@ -21,6 +21,7 @@ pub mod signin;
 pub mod test_support;
 pub mod types;
 pub mod voice;
+pub mod voice_identity;
 
 pub use client::{
     AccountData, Client, ClientHandle, ClientTimings, ConnectParams, TeardownKind, TeardownReport,
@@ -33,6 +34,7 @@ pub use flow::{
 pub use settings::{NetworkSettings, SettingsStore};
 pub use signin::{SignInApi, SignInStep, SignOutApi, SignedIn, TotpChallenge, sign_in};
 pub use voice::{OwnershipMap, VoiceCounters, VoiceOrchestrator};
+pub use voice_identity::{IdentityError, LoadedIdentity, PeerPinStore, PinCounters, load_identity};
 
 // Layer edges from docs/architecture.md section 2.4 not used yet; their
 // lanes replace these with real imports. `cargo xtask check-deps` keeps the
