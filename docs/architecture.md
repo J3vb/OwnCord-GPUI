@@ -1233,8 +1233,13 @@ livekit-net 0.2.0 offers a process-global hook (`set_ws_client`,
   one. A first-use or changed certificate fails the handshake; the prompt
   is the server connection's to raise, never the voice join's. Signalling
   frames are capped at 4 MiB and HTTP replies at 1 MiB; every HTTP status
-  is returned to the SDK, a redirect is never followed. Errors never carry
-  the URL (its query holds the access token).
+  is returned to the SDK, a redirect is never followed; the SDK's
+  `Accept-Encoding` is dropped, so replies come back uncompressed. A send
+  that fails or times out closes the connection, and `close` ends a pending
+  receive. Errors never carry the URL (its query holds the access token),
+  and the network libraries' own logs stay capped at `warn` even when the
+  media cap is lifted (`NETWORK_TARGETS`), since their trace output prints
+  whole requests.
 
 ### 9.4 E2EE
 

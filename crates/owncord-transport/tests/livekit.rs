@@ -36,6 +36,8 @@ enum Reply {
     WsEcho,
     /// Raw HTTP response bytes.
     Http(Vec<u8>),
+    /// Complete the upgrade, then read nothing and never answer a close.
+    WsSilent,
 }
 
 struct Server {
@@ -45,6 +47,8 @@ struct Server {
     accepted: Arc<AtomicUsize>,
     /// Bytes read after a completed TLS handshake.
     app_bytes: Arc<AtomicUsize>,
+    /// The last HTTP request head, lowercased.
+    last_request: Arc<std::sync::Mutex<String>>,
 }
 
 fn certificate() -> (CertificateDer<'static>, PrivateKeyDer<'static>) {
@@ -78,11 +82,21 @@ async fn start(reply: Reply) -> Server {
     let addr = listener.local_addr().unwrap();
     let accepted = Arc::new(AtomicUsize::new(0));
     let app_bytes = Arc::new(AtomicUsize::new(0));
-    let (acc, app) = (Arc::clone(&accepted), Arc::clone(&app_bytes));
+    let last_request = Arc::new(std::sync::Mutex::new(String::new()));
+    let (acc, app, last) = (
+        Arc::clone(&accepted),
+        Arc::clone(&app_bytes),
+        Arc::clone(&last_request),
+    );
     tokio::spawn(async move {
         while let Ok((tcp, _)) = listener.accept().await {
             acc.fetch_add(1, Ordering::SeqCst);
-            let (acceptor, reply, app) = (acceptor.clone(), reply.clone(), Arc::clone(&app));
+            let (acceptor, reply, app, last) = (
+                acceptor.clone(),
+                reply.clone(),
+                Arc::clone(&app),
+                Arc::clone(&last),
+            );
             tokio::spawn(async move {
                 let Ok(mut tls) = acceptor.accept(tcp).await else {
                     return;
@@ -99,10 +113,19 @@ async fn start(reply: Reply) -> Server {
                             }
                         }
                     }
+                    Reply::WsSilent => {
+                        let Ok(ws) = tokio_tungstenite::accept_async(tls).await else {
+                            return;
+                        };
+                        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                        drop(ws);
+                    }
                     Reply::Http(bytes) => {
                         let mut buf = [0u8; 4096];
                         let n = tls.read(&mut buf).await.unwrap_or(0);
                         app.fetch_add(n, Ordering::SeqCst);
+                        *last.lock().unwrap() =
+                            String::from_utf8_lossy(&buf[..n]).to_ascii_lowercase();
                         let _ = tls.write_all(&bytes).await;
                         let _ = tls.shutdown().await;
                     }
@@ -115,6 +138,7 @@ async fn start(reply: Reply) -> Server {
         cert,
         accepted,
         app_bytes,
+        last_request,
     }
 }
 
@@ -218,13 +242,61 @@ async fn a_changed_certificate_fails_the_handshake_before_any_byte() {
 }
 
 async fn http_reply(reply: Reply) -> Result<livekit_net::HttpResponse, LkError> {
+    http_exchange(reply, token()).await.0
+}
+
+async fn http_exchange(
+    reply: Reply,
+    headers: Vec<Header>,
+) -> (Result<livekit_net::HttpResponse, LkError>, String) {
     let server = start(reply).await;
     let pins = pin(&server, fingerprint_hex(server.cert.as_ref()));
     let url = format!("https://{}/livekit/rtc/validate", server.addr);
-    clients(&pins)
+    let result = clients(&pins)
         .http_client()
-        .request(HttpMethod::Get, url, token(), None)
+        .request(HttpMethod::Get, url, headers, None)
+        .await;
+    let request = server.last_request.lock().unwrap().clone();
+    (result, request)
+}
+
+#[tokio::test]
+async fn the_request_carries_the_token_but_asks_for_no_compression() {
+    let mut headers = token();
+    headers.push(Header {
+        name: "Accept-Encoding".to_owned(),
+        value: "gzip".to_owned(),
+    });
+    let (reply, request) = http_exchange(http("200 OK", "", "{}"), headers).await;
+    assert_eq!(reply.unwrap().status, 200);
+    assert!(
+        request.contains("authorization: bearer canary-token-41c2"),
+        "{request}"
+    );
+    assert!(!request.contains("gzip"), "{request}");
+}
+
+#[tokio::test]
+async fn close_ends_a_pending_recv_and_later_sends_fail() {
+    let server = start(Reply::WsSilent).await;
+    let pins = pin(&server, fingerprint_hex(server.cert.as_ref()));
+    let url = format!("wss://{}/livekit/rtc?access_token=t", server.addr);
+    let conn = clients(&pins)
+        .ws_client()
+        .connect(url, token(), 5_000)
         .await
+        .unwrap()
+        .connection;
+    let reader = Arc::clone(&conn);
+    let pending = tokio::spawn(async move { reader.recv().await });
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    conn.close().await;
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(2), pending)
+        .await
+        .expect("recv ends after close")
+        .unwrap();
+    assert!(matches!(ended, Ok(None)));
+    assert!(matches!(conn.send(vec![1]).await, Err(LkError::Closed)));
 }
 
 #[tokio::test]

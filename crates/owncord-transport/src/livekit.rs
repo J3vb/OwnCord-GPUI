@@ -17,7 +17,7 @@ use futures_util::{SinkExt, StreamExt};
 use livekit_net::{Header, HttpMethod, HttpResponse, WsConnectResult};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use tokio::net::TcpStream;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, watch};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
@@ -41,9 +41,14 @@ pub const LIVEKIT_MAX_HTTP_BODY_BYTES: u64 = 1024 * 1024;
 /// Most headers the SDK may hand over for one request.
 const MAX_HEADERS: usize = 32;
 
-/// Set by the first registration attempt: `true` when our clients became
-/// the registered ones, `false` when another client was there first.
-static REGISTERED: OnceLock<bool> = OnceLock::new();
+/// The clients we registered, set by the first registration attempt
+/// (`None` when another client was there first).
+static REGISTERED: OnceLock<Option<Registered>> = OnceLock::new();
+
+struct Registered {
+    ws: Arc<dyn livekit_net::WsClient>,
+    http: Arc<dyn livekit_net::HttpClient>,
+}
 
 /// Registers `clients` as the process-wide LiveKit clients. Call once at
 /// start, before any room connects.
@@ -54,23 +59,36 @@ pub fn register_livekit_clients(clients: &LiveKitClients) -> bool {
     let mut this_call = false;
     REGISTERED.get_or_init(|| {
         if livekit_net::has_ws_client() || livekit_net::has_http_client() {
-            return false;
+            return None;
         }
-        livekit_net::set_ws_client(clients.ws_client());
-        livekit_net::set_http_client(clients.http_client());
+        let ours = Registered {
+            ws: clients.ws_client(),
+            http: clients.http_client(),
+        };
+        livekit_net::set_ws_client(Arc::clone(&ours.ws));
+        livekit_net::set_http_client(Arc::clone(&ours.http));
         this_call = true;
-        true
+        Some(ours)
     });
     this_call && livekit_clients_ready()
 }
 
 /// Whether our clients serve LiveKit. Checked before every join; `false`
-/// refuses the join, so the SDK can never dial with its own clients.
+/// refuses the join, so the SDK can never dial with another client. It
+/// compares the clients livekit-net resolves with ours (G-202): another
+/// registration that won a slot between our check and our set is caught.
 #[must_use]
 pub fn livekit_clients_ready() -> bool {
-    REGISTERED.get() == Some(&true)
-        && livekit_net::has_ws_client()
-        && livekit_net::has_http_client()
+    let Some(Some(ours)) = REGISTERED.get() else {
+        return false;
+    };
+    let same_ws = livekit_net::ws_client().is_some_and(|c| same(&c, &ours.ws));
+    let same_http = livekit_net::http_client().is_some_and(|c| same(&c, &ours.http));
+    same_ws && same_http
+}
+
+fn same<T: ?Sized>(a: &Arc<T>, b: &Arc<T>) -> bool {
+    std::ptr::addr_eq(Arc::as_ptr(a), Arc::as_ptr(b))
 }
 
 /// The pinned WebSocket and HTTP clients LiveKit signalling uses.
@@ -208,6 +226,8 @@ fn lk_error(err: &TransportError) -> livekit_net::TransportError {
     }
 }
 
+/// The SDK's headers as a map. `Accept-Encoding` is dropped: the HTTP client
+/// has no decoder, so a reply is always the plain body livekit-net expects.
 fn header_map(headers: Vec<Header>) -> Result<HeaderMap, livekit_net::TransportError> {
     if headers.len() > MAX_HEADERS {
         return Err(livekit_net::TransportError::Other(
@@ -220,6 +240,9 @@ fn header_map(headers: Vec<Header>) -> Result<HeaderMap, livekit_net::TransportE
             .map_err(|_| livekit_net::TransportError::Other("bad header name".into()))?;
         let mut value = HeaderValue::from_str(&h.value)
             .map_err(|_| livekit_net::TransportError::Other("bad header value".into()))?;
+        if name == reqwest::header::ACCEPT_ENCODING {
+            continue;
+        }
         if name == reqwest::header::AUTHORIZATION {
             value.set_sensitive(true);
         }
@@ -261,6 +284,7 @@ impl livekit_net::WsClient for WsClient {
             connection: Arc::new(WsConnection {
                 sink: Mutex::new(sink),
                 stream: Mutex::new(stream),
+                closed: watch::Sender::new(false),
             }),
         })
     }
@@ -305,22 +329,49 @@ async fn open_ws(
 struct WsConnection {
     sink: Mutex<SplitSink<Socket, Message>>,
     stream: Mutex<SplitStream<Socket>>,
+    /// Set by `close` or a failed send: later sends fail and a pending
+    /// `recv` ends, so a peer that never answers cannot hold the socket.
+    closed: watch::Sender<bool>,
+}
+
+impl WsConnection {
+    fn give_up(&self) {
+        self.closed.send_replace(true);
+    }
 }
 
 #[async_trait::async_trait]
 impl livekit_net::WsConnection for WsConnection {
     async fn send(&self, frame: Vec<u8>) -> Result<(), livekit_net::TransportError> {
+        if *self.closed.borrow() {
+            return Err(livekit_net::TransportError::Closed);
+        }
         let mut sink = self.sink.lock().await;
-        tokio::time::timeout(WS_SEND_TIMEOUT, sink.send(Message::Binary(frame.into())))
-            .await
-            .map_err(|_| livekit_net::TransportError::Timeout)?
-            .map_err(|e| lk_error(&TransportError::from_ws(&e)))
+        let sent =
+            tokio::time::timeout(WS_SEND_TIMEOUT, sink.send(Message::Binary(frame.into()))).await;
+        match sent {
+            Ok(Ok(())) => Ok(()),
+            // A frame cut off mid-write must not be followed by another.
+            Ok(Err(e)) => {
+                self.give_up();
+                Err(lk_error(&TransportError::from_ws(&e)))
+            }
+            Err(_) => {
+                self.give_up();
+                Err(livekit_net::TransportError::Timeout)
+            }
+        }
     }
 
     async fn recv(&self) -> Result<Option<Vec<u8>>, livekit_net::TransportError> {
+        let mut closed = self.closed.subscribe();
         let mut stream = self.stream.lock().await;
         loop {
-            match stream.next().await {
+            let next = tokio::select! {
+                _ = closed.wait_for(|c| *c) => return Ok(None),
+                next = stream.next() => next,
+            };
+            match next {
                 None | Some(Ok(Message::Close(_))) => return Ok(None),
                 Some(Ok(Message::Binary(b))) => return Ok(Some(b.to_vec())),
                 // Pings are answered by the library while this is polled;
@@ -332,6 +383,7 @@ impl livekit_net::WsConnection for WsConnection {
     }
 
     async fn close(&self) {
+        self.give_up();
         let mut sink = self.sink.lock().await;
         let _ = tokio::time::timeout(WS_CLOSE_TIMEOUT, sink.close()).await;
     }
