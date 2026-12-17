@@ -291,9 +291,14 @@ impl ServerShell {
         if text.is_empty() {
             return;
         }
-        self.chat
-            .send_message(session, channel, text.to_owned(), cx);
-        self.composer.set_value("", window, cx);
+        // A message that was not queued stays in the composer.
+        if self
+            .chat
+            .send_message(session, channel, text.to_owned(), cx)
+            .is_ok()
+        {
+            self.composer.set_value("", window, cx);
+        }
     }
 
     fn step_channel(&mut self, step: isize, cx: &mut Context<Self>) {
@@ -399,7 +404,15 @@ mod tests {
     struct NoChat;
 
     impl ChatActions for NoChat {
-        fn send_message(&self, _: SessionId, _: ChannelId, _: String, _: &mut gpui::App) {}
+        fn send_message(
+            &self,
+            _: SessionId,
+            _: ChannelId,
+            _: String,
+            _: &mut gpui::App,
+        ) -> Result<(), crate::SendRejected> {
+            Ok(())
+        }
         fn load_older(&self, _: SessionId, _: WindowKey, _: &mut gpui::App) {}
         fn load_newer(&self, _: SessionId, _: WindowKey, _: &mut gpui::App) {}
         fn release_history(&self, _: SessionId, _: WindowKey, _: &mut gpui::App) {}

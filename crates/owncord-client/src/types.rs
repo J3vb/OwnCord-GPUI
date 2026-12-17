@@ -9,7 +9,9 @@ pub use owncord_core::{
     MemberTimeout, Mentions, MessageKey, MessageRow, PresenceRow, Rev, RoleRow, RowState,
     SharedAccumulator, UnreadRow, VisiblePanes, WindowKey, rich_of,
 };
-pub use owncord_proto::payloads::{ChannelKind, MessageKind, UserStatus};
+pub use owncord_proto::payloads::{
+    ChannelKind, MAX_MESSAGE_CHARS, MessageKind, UserStatus, message_too_long,
+};
 pub use owncord_proto::{
     CategoryId, ChannelId, ClientMessageId, MessageId, RoleId, SessionId, UserId,
 };
