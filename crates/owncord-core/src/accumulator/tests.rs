@@ -660,6 +660,12 @@ impl Harness {
     fn finish(&mut self) {
         let groups = self.acc.take_all();
         self.merged.apply_all(groups.iter());
+        // An append merged away with its remove never creates the window's
+        // entry in the merged view; an empty list and none show the same
+        // (G-221).
+        for v in [&mut self.merged, &mut self.unmerged] {
+            v.windows.retain(|_, rows| !rows.is_empty());
+        }
     }
 }
 

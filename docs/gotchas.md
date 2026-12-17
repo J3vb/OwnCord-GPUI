@@ -760,6 +760,13 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-17; Status: resolved (2026-12-17).
 - Refs: gpui 0.3.0 `src/elements/list.rs` (`splice_focusable`, `remeasure_items_with_scroll_anchor`).
 
+### G-221 The merged/unmerged accumulator property test failed now and then on an empty window
+- Symptom: `merged_and_unmerged_application_agree` failed in a small share of runs: one view held `{window: []}`, the other no entry for the window.
+- Cause: `DeltaView` creates a window's entry on the first append. When an append and its remove merge away in the accumulator, the merged view never sees the append, so it never creates the entry; the unmerged view keeps an empty list. Both show nothing.
+- Fix: the harness drops empty window lists from both views before comparing.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `crates/owncord-core/src/accumulator/tests.rs`.
+
 ## Platform integration (lane D)
 
 ### G-260 GPUI 0.3 cannot hide a window on Linux or Windows
