@@ -386,3 +386,37 @@ eval "$(probes/voice-interop/scripts/linux-toolchain.sh)"
 probes/voice-interop/harness/run.sh <OwnCord checkout> \
   probes/voice-interop/target/release/voice-interop-probe
 ```
+
+## A6: voice interop test, real client stack (2026-12-17)
+
+`tests/interop` (D-58, `docs/architecture-notes/voice.md` "Interop test"):
+the real `owncord-client` session and voice orchestrator, `LiveKitEngine` and
+the pinned LiveKit signalling, on a synthetic audio device, against the
+current web client (Chrome for Testing 158.0.8127.88 through Playwright) on
+the OwnCord server and `livekit-server` built at the pinned commit.
+
+**Local run, Linux.** A cloud container VM (4 vCPU, Linux 6.18), Node 26.15.0,
+Go 1.24.7 with the toolchain the server needs fetched on demand, a debug
+build of `interop_peer`, OwnCord at `c3477503efaf` (from `git archive`),
+`harness/run.sh`'s steps run by hand.
+
+| Case | Result (3 full runs) |
+| --- | --- |
+| Web holds the key, our client joins | pass; web decodes 440 Hz, we decode 660 Hz at a power share above 0.999 |
+| Our client holds the key, web joins | pass, same figures |
+| Call moves web to ours | pass; the moved web client leaves, bob and we decode each other |
+| Call moves ours to web | pass; `Disconnected(MovedToOtherDevice)`, no rejoin in 6 s |
+| Two of our clients, pinned TLS | pass |
+
+The first full run failed both move cases on the web client's new-device
+notice (G-361), fixed in the test; the three full runs after that were green.
+Follow-up (review of the first commit, full analysis windows, encrypted-track
+checks): of 4 full runs 3 were 5 of 5; one failed case 3 on the voice widget
+(G-367), and case 3 alone then failed 2 of 10 times before the check was
+changed to the web client's own leave line. The first GitHub Linux run failed
+case 5 on a 480-sample analysis window (G-365), fixed by judging full windows
+only. The first windows-2025 run failed all cases with the peer stuck in
+`Connecting`; its log showed STUN pings to the loopback media address failing, fixed in the harness (G-368; Windows CI to confirm). Linux with the machine's own address as the media address: 5 of 5.
+
+**Not yet measured.** The Windows run (`windows-2025`) and the GitHub Linux
+runner: they run in `.github/workflows/interop.yml`.

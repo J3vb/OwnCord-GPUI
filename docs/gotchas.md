@@ -536,7 +536,7 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-17; Status: open (voice API change).
 - Refs: `crates/owncord-voice/src/engine/ring.rs`, OwnCord `docs/protocol.md` (`voice_speak`).
 
-## Week-1 voice interop probe
+## Voice interop
 
 ### G-057 livekit 0.13 has no sender key-index setter
 - Symptom: code ported from the current client's native session (livekit 0.10 + patch) does not compile: `E2eeManager::set_sender_key_index` is gone.
@@ -658,6 +658,69 @@ Neutral, factual wording only: this repository is public.
 - Fix: grant `FILE_ALL_ACCESS` (specific rights, stored as one entry with object and container inherit), and have `is_owner_only` accept a protected DACL whose every entry allows only the current user, with at least one entry that is not inherit-only.
 - Date: 2026-12-16; Status: resolved pending a Windows CI run (2026-12-16).
 - Refs: Win32 `SetEntriesInAclW`, `SetNamedSecurityInfoW`; windows-sys 0.61.2.
+
+### G-360 A playout feed can only be made by a mixer, so a test cannot read what the engine decoded
+- Symptom: a synthetic `AudioIo` for the interop test gets a `PeerFeed` from `add_peer` only through a mixer, and nothing but the mixer's output callback reads its ring; the test had no way to record the peer's audio.
+- Cause: `PeerFeed` wraps the producer end of an `rtrb` ring whose consumer lives in the mixer (D-57); `rtrb` is allowed only in `owncord-voice` (`xtask/layers.toml`), so a test crate cannot make a ring of its own either.
+- Fix: `PeerFeed::tap` and `PeerTap::drain` behind the `test-support` feature of `owncord-voice`; only dev crates enable it. `tests/interop/src/audio.rs` drains each tap every 10 ms into a per-user recorder.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `crates/owncord-voice/src/audio/mixer.rs`, D-58.
+
+### G-361 A call that moves between devices of one account looks like a key change to the other side
+- Symptom: after the same account moves a call from one client to the other, the web client of another user logs two warnings that the interop test's key-error watcher counted as failures: "peer is using a new device key, accepted and pinned" and "peer public key changed", both naming the moving account's user id.
+- Cause: each device has its own identity key; the account's second device is a new key of an already pinned peer, which the web client accepts (trust on first use) and says so. The same warnings never appear in a call without a move.
+- Fix: the watcher takes the moving account's user id and files exactly these two notices, when they name that user, as notices rather than errors (`watchKeyErrors(page, userId)`); the web-to-ours case asserts that the other user's page did log one. Every other E2EE, decrypt or key message, and the same notices about any other user, still fail the test.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `tests/interop/harness/interop.spec.ts`, docs/architecture.md section 9.4 (`NewDevice`).
+
+### G-362 Two of our clients cannot share one test process
+- Symptom: a second client built in a process that already registered the LiveKit signalling clients cannot register its own pins; `register_livekit_clients` returns `false` and joins are refused.
+- Cause: livekit-net holds one WebSocket and one HTTP client per process, first registration wins (G-012); our clients are one pair for every server.
+- Fix: every client of the interop test is its own process (`interop_peer`), started by the Playwright spec, which also gives each its own identity key (an in-memory keychain), so each is a new device. The program stops with an error when the registration is not ours.
+- Date: 2026-12-17; Status: resolved by design.
+- Refs: `crates/owncord-transport/src/livekit.rs`, `tests/interop/src/bin/interop_peer.rs`.
+
+### G-363 A second Playwright run started right after the first fails at the web server
+- Symptom: `playwright test` ends with "Found another Vite preview process for this project" and "Process from config.webServer was not able to start" when it starts a moment after a run that just ended.
+- Cause: Vite 8 keeps a command lock for `vite preview` per project; the previous run's preview process was still shutting down.
+- Fix: none needed in CI, where one run starts per fresh checkout; locally, wait until `pgrep -f "vite.*preview"` finds nothing before the next run.
+- Date: 2026-12-17; Status: workaround.
+- Refs: OwnCord `Client/tests/e2e/config/playwright.config.fullstack.ts`.
+
+### G-364 A join right after connect is refused until the identity key has loaded
+- Symptom: `join_voice` answers `VoiceNotReady` for the first moments of a session, although the connection state is already `Connected`.
+- Cause: the identity key loads in a task of its own after the session starts, and the session's call security is set only then (D-51); the app never joins before a click, so only a program that joins at once meets it.
+- Fix: `interop_peer` repeats the join every 100 ms while the answer is `VoiceNotReady`, for at most 30 s, and reports `join_failed` for any other answer.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `crates/owncord-client/src/voice.rs` (`join`), `tests/interop/src/bin/interop_peer.rs`.
+
+### G-365 A report taken as audio starts measures a few milliseconds
+- Symptom: on a CI runner the two-client case failed with the dominant frequency 25 Hz off (415 and 550 Hz measured against 440 and 550); the reports just before showed analysis windows of 480 and 3,840 samples.
+- Cause: a report analyses what the recorder holds, and the first report after a track starts holds only a few milliseconds, whose frequency resolution (100 Hz for 10 ms) cannot tell a tone from its neighbours.
+- Fix: the spec judges only reports whose window holds at least 24,000 samples (half a second), and only after three such reports in a row pass; the web side judges three polls in a row, each over 1.5 s, by the share of power near the tone.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `tests/interop/harness/interop.spec.ts` (`hearsTone`, `expectPeerHears`, `expectWebHears`).
+
+### G-366 The SDK raises no cryptor failure for every kind of wrong key
+- Symptom: a call whose frames do not decrypt can end with no frame cryptor failure state.
+- Cause: see G-060; livekit 0.13 reports some failures only as silence.
+- Fix: the interop test counts the cryptor states the engine passes on (`MediaEvent::E2eeState`) and fails on a failure after the audio is established, and it judges the decoded tone itself (frequency and power share), which silence and noise both fail. The state count is a second signal, never the only one.
+- Date: 2026-12-17; Status: workaround.
+- Refs: G-060, `crates/owncord-voice/src/room/livekit.rs`.
+
+### G-367 The web client's voice widget can stay drawn after a call moves away
+- Symptom: in the web-to-ours move case, the web user's voice widget could stay drawn for a while after the call moved to our client (about one run in five on Linux).
+- Cause: not traced.
+- Fix: the case waits for the web client's console line `Left voice session` and does not assert the widget; ownership is still checked from our client's side and from the other user's page.
+- Date: 2026-12-17; Status: workaround.
+- Refs: `tests/interop/harness/interop.spec.ts` (case 3).
+
+### G-368 Windows: libwebrtc cannot reach a loopback-only media address
+- Symptom: on the windows-2025 job every case failed. Cases 1 to 4 saw the peer's engine state `Connecting` and no other state for 60 s; in case 5 the first peer went from `Connecting` to `Disconnected(UserLeft)`, which is the harness quitting it after the same timeout. The web side connected. The peer's log (G-368 diagnostics) is about 900 lines of `Failed to send STUN ping err=-1` from the Ethernet adapter's address (10.1.0.x) to 127.0.0.x.
+- Cause: libwebrtc's network manager gathers on the Ethernet adapter only (loopback is ignored), and Windows refuses to send from that socket to 127.0.0.1, which Linux routes through `lo`. The pinned OwnCord fixture binds LiveKit's media to 127.0.0.1 (`node_ip` and `ips.includes`), so on Windows our peer has no reachable pair; Chrome does use loopback and connects. A connectivity limit of this client: any Windows setup whose media server offers only a loopback address (an OwnCord and LiveKit on one PC with `node_ip: 127.0.0.1`) would meet it, while the web client connects. Tracked as an open row in docs/parity.md.
+- Fix (test): in the harness. The fixture writes `livekit.yaml` with no setting for another address, so the spec wraps `fs.promises.writeFile` and swaps the loopback media address in that one file for the machine's address (`OWNCORD_INTEROP_RTC_IP`, default on Windows: the first non-loopback, non-link-local IPv4; Linux keeps the fixture's loopback). The signalling listener stays on loopback. Checked on Linux with the machine's own address: all 5 cases pass, and an address nobody holds reproduces the Windows symptom (the peer's engine never leaves `Connecting`).
+- Date: 2026-12-17; Status: workaround (Windows CI to confirm).
+- Refs: `tests/interop/harness/interop.spec.ts` (`useRtcAddress`).
 
 ## Input methods (IME probe)
 

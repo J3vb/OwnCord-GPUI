@@ -312,6 +312,19 @@ the engine's, as it needs state.
   gets the mix as is. The output callback takes the mixer with `try_lock`:
   during a device switch the new stream can run next to the old one for a
   moment and plays silence for that period.
+- Encrypted tracks only (E2E-5): a remote microphone track is played only
+  when its publication's `encryption_type` is the call's scheme (`Gcm`) and
+  the SDK holds a receiver frame cryptor for it (`classify_subscription` in
+  `room/livekit.rs`, fed by the cryptor table's lookup in `forward()`). Any other (a publication the server relays
+  in the clear, or another scheme) is unsubscribed in the SDK, never read,
+  and reported as `RoomSignal::RemoteAudioRefused`; the engine logs one
+  warning (no participant, no URL) and tells the audio side with
+  `MediaEvent::TrackRefused`. A played track is `MediaEvent::TrackPlayed`.
+  The SDK's frame cryptor states (`RoomEvent::E2eeStateChanged`) arrive as
+  `RoomSignal::E2ee`, are logged when they report a failure, and reach the
+  audio side as `MediaEvent::E2eeState`. `AudioIo::media_event` does nothing
+  by default; `SystemAudio` ignores it. Neither signal is a call output or
+  changes the call: they are diagnostics for tests and, later, a stats view.
 - A track that ends (`TrackUnsubscribed`) has its reader aborted and its
   ring removed. A lost room releases everything it fed (publish in flight,
   capture into its track, every reader and ring) before it is closed; the
@@ -356,3 +369,97 @@ the engine's, as it needs state.
   is listed anew, 15 s later while nothing plays for it, a new choice is
   made or the next call starts), unsubscribing remote audio while deafened, screen-share and
   music audio tracks, the mic test and app sounds.
+
+## Interop test (D-58)
+
+`tests/interop` (`owncord-interop-tests`, a dev crate) proves the pass mark
+of the spike: an E2EE call between this client's real stack and the current
+web client, each side decoding the other's audio, and a call that moves
+between the two clients. It supersedes the week-1 probe for that purpose;
+`probes/voice-interop` and its workflow stay as they were.
+
+- **What runs.** `interop_peer` (`tests/interop/src/bin/interop_peer.rs`) is
+  one client in one process: `TransportOptions` and a `PinStore`, the
+  process-wide LiveKit clients registered through `register_livekit_clients`
+  (the program stops when that returns `false`), sign-in, `Client` with an
+  `AccountData` (so the client's own `set_identity` loads the identity key
+  from an in-memory keychain and sets the call security, as the app does),
+  `LiveKitEngine::start` with a `ServerMap` (`SessionServers`), and a
+  `SyntheticAudio` device. Nothing between the audio seam and the SFU is
+  faked. It reads commands on stdin (`join`, `leave`, `report`, `quit`) and
+  writes JSON lines; the engine's states, errors and peer trust are read by
+  `observe`, which sits between engine and client and forwards every output.
+- **Audio.** `SyntheticAudio` implements `AudioIo`: `captures()` is true,
+  `attach_microphone` starts a task that hands the sink a 10 ms frame of a
+  whole-Hz sine every 10 ms (muting stops it), and `add_peer` returns a
+  `PeerFeed::tap` that a task drains every 10 ms into a per-user recorder
+  (newest 10 s). A report measures the newest second per user: RMS, the
+  strongest frequency from 100 Hz to 4 kHz (Goertzel, 5 Hz steps), and the
+  share of power at the frequency the peer is expected to send. A pass needs
+  the right frequency and a share above one half, so silence, a wrong key
+  (the SDK delivers noise or silence, G-060) and a mixed-up peer all fail.
+- **The web side.** `harness/interop.spec.ts` runs inside an OwnCord checkout
+  at the pinned commit with OwnCord's own fullstack fixtures (server,
+  LiveKit, users alice and bob, Chromium with a 660 Hz fake microphone).
+  It measures the web client's live inbound tracks with a Web Audio
+  analyser over 1.5 s: dominant frequency, level, and the share of the
+  100 Hz to 4 kHz power within 15 Hz of the expected tone. A tone counts on
+  three polls in a row with a share above one half, so noise from frames
+  that did not decrypt does not pass. It also reads the page's E2EE
+  counters (keys given to the E2EE worker, decode transforms installed,
+  encryption never switched off) and fails on any E2EE, decrypt or key
+  message in the console, except the two new-device notices that name the
+  moving account in the call-move cases (G-361); the web-to-ours case also
+  requires the other user's page to have logged one. Our tone is 440 Hz.
+- **The peer side.** A report is judged only when its window holds at least
+  24,000 samples, on three reports in a row (G-365), and needs RMS above 500,
+  the right frequency (within 10 Hz), a power share above one half, audio
+  within the last 1.5 s, at least one played encrypted track from that user
+  and none refused as unencrypted. `expectPeerClean` then needs: no engine
+  error, a secured connection, no refused track, every peer trusted
+  (`Verified`, `FirstSight` or `NewDevice`, an allowlist), and no frame
+  cryptor failure after the audio was established (after the move was seen,
+  in the ours-to-web case). A cryptor failure earlier, while keys were
+  moving, is not judged; the tone check is the decisive one (G-366).
+- **Cases.**
+  1. web alice holds the key, our bob joins: both hear the other's tone;
+  2. our alice holds the key, web bob joins: the same;
+  3. move web to ours: web alice and web bob are in the call, our alice
+     joins; web alice leaves the call (her console says so, G-367), our alice holds
+     the call, bob hears 440 Hz, our alice hears bob's 660 Hz (all checks of
+     both sides above), and bob's page logged the new-device notice;
+  4. move ours to web: our alice and web bob are in the call, web alice
+     joins; our client reports `elsewhere_on_account` and the engine's
+     `Disconnected(MovedToOtherDevice)`, stays out for 6 s and is clean
+     after the move (`expectPeerClean` from the moment it saw the move);
+     bob's 440 Hz track is gone, and web alice and web bob hear each other's
+     660 Hz tone on the web side's checks;
+  5. two of our clients over a self-signed server: REST, WebSocket and
+     LiveKit signalling (`/livekit` on the server) all through the pinned
+     certificate; both sides pass the peer-side checks.
+  LiveKit's media address: the fixture's is loopback, which libwebrtc on
+  Windows cannot send to, so the spec swaps in the machine's own IPv4 address
+  there (`OWNCORD_INTEROP_RTC_IP`; Linux keeps loopback, G-368).
+  A failed case prints the peers' logs (the peer always logs to stderr), the server log and the web consoles.
+  Every started peer is stopped after its test (quit, then killed after 8 s).
+  A CI run that lacks the peer or the LiveKit binary fails; a local one skips.
+- **Running it.** `cargo build --release -p owncord-interop-tests --bin
+  interop_peer`, then `tests/interop/harness/run.sh <owncord-checkout>
+  target/release/interop_peer`. The checkout must be at the commit in
+  `crates/owncord-proto/schema/OWNCORD_COMMIT` (the e2e support files differ
+  between OwnCord commits; `git archive <commit> | tar -x -C <dir>` gives a
+  clean tree) and needs Go, Node 26 and, for the browser,
+  `OWNCORD_INTEROP_CHROMIUM` or Playwright's own download. The script builds
+  the server, installs the pinned `livekit-server`, builds the web bundle and
+  runs Playwright. Plain `cargo test` runs the unit tests of the tone
+  analysis, the synthetic device, the observer and the server map; the
+  end-to-end run needs a server and is the workflow's job
+  (`.github/workflows/interop.yml`: Linux and Windows at the pin on
+  path-filtered PRs and nightly, Linux at OwnCord `dev` head nightly and on
+  demand).
+- **Not covered.** Video and screen share; the web room's own view of a
+  remote publication's encryption type (the page does not expose its room;
+  the E2EE worker counters stand in); the cpal device path (the unit
+  tests of `audio/` and the `SystemAudio` measurements cover it); a wrong
+  key on purpose (the probe's negative control used a flag the real stack
+  does not have); more than three participants.

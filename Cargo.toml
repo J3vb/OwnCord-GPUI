@@ -27,6 +27,7 @@ members = [
     "app/features/feat-connect",
     "app/features/feat-chat",
     "app/owncord-app",
+    "tests/interop",
     "xtask",
 ]
 # Throwaway probes are standalone packages with their own lockfiles.

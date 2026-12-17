@@ -1,0 +1,433 @@
+//! The interop peer: the real client stack in one process, driven over
+//! stdin and reporting on stdout (one JSON object per line).
+//!
+//! ```text
+//! interop-peer --server http://127.0.0.1:PORT --user alice --channel voice-one
+//!              --tone-hz 440 --expect-hz 660 [--pin SHA256-HEX]
+//! ```
+//!
+//! The password comes from `OWNCORD_INTEROP_PASSWORD`. Commands on stdin:
+//! `join`, `leave`, `report`, `quit`. A plain `http` server must be on this
+//! machine (the developer setting, NET-2); an `https` server needs `--pin`,
+//! the leaf certificate's SHA-256, and is trusted only when the certificate
+//! it presents has exactly that fingerprint (the trust-on-first-use flow of
+//! a real sign-in, with the answer given up front).
+//!
+//! `harness/interop.spec.ts` is the only caller.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "G-071: the whole crate is test support"
+)]
+#![allow(
+    clippy::disallowed_methods,
+    reason = "G-070: #[tokio::main] expands to Runtime::block_on; a test program"
+)]
+
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::time::Duration;
+
+use owncord_client::{
+    AccountData, Client, ClientError, ClientHandle, ClientTimings, ConnectParams, PeerPinStore,
+    SignInApi, SignInStep, sign_in,
+};
+use owncord_core::ConnectionState;
+use owncord_interop_tests::audio::SyntheticAudio;
+use owncord_interop_tests::observe::{Observed, observe};
+use owncord_interop_tests::servers::{MemoryBackend, ServerMap};
+use owncord_platform::Keychain;
+use owncord_proto::{ChannelId, SessionId, UserId};
+use owncord_transport::{
+    AddrPolicy, LiveKitClients, PinStore, ServerAddr, Transport, TransportError, TransportOptions,
+    register_livekit_clients,
+};
+use owncord_voice::LiveKitEngine;
+use owncord_voice_api::CallOwnership;
+use secrecy::{ExposeSecret, SecretString};
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::time::Instant;
+
+/// Prints one event line.
+fn emit(event: &str, fields: Value) {
+    let mut line = json!({ "event": event });
+    if let (Some(obj), Some(more)) = (line.as_object_mut(), fields.as_object()) {
+        obj.extend(more.clone());
+    }
+    println!("{line}");
+}
+
+struct Args {
+    server: String,
+    user: String,
+    channel: String,
+    tone_hz: u32,
+    expect_hz: f64,
+    pin: Option<String>,
+}
+
+fn parse_args() -> Result<Args, String> {
+    let mut args = std::env::args().skip(1);
+    let (mut server, mut user, mut channel) = (None, None, None);
+    let (mut tone_hz, mut expect_hz, mut pin) = (440_u32, 660.0_f64, None);
+    while let Some(flag) = args.next() {
+        let mut value = || args.next().ok_or(format!("{flag} needs a value"));
+        match flag.as_str() {
+            "--server" => server = Some(value()?),
+            "--user" => user = Some(value()?),
+            "--channel" => channel = Some(value()?),
+            "--tone-hz" => tone_hz = value()?.parse().map_err(|_| "bad --tone-hz")?,
+            "--expect-hz" => expect_hz = value()?.parse().map_err(|_| "bad --expect-hz")?,
+            "--pin" => pin = Some(value()?),
+            other => return Err(format!("unknown argument {other}")),
+        }
+    }
+    Ok(Args {
+        server: server.ok_or("--server is required")?,
+        user: user.ok_or("--user is required")?,
+        channel: channel.ok_or("--channel is required")?,
+        tone_hz,
+        expect_hz,
+        pin,
+    })
+}
+
+/// The 64 hex digits of a SHA-256 pin, lowercase. Accepts colon-separated
+/// pairs and a `sha256:` prefix; anything else is an error.
+fn parse_pin(text: &str) -> Result<String, String> {
+    let body = text.trim();
+    let body = match body.get(..7) {
+        Some(prefix) if prefix.eq_ignore_ascii_case("sha256:") => &body[7..],
+        _ => body,
+    };
+    let hex: String = body.chars().filter(|c| *c != ':').collect();
+    if hex.len() != 64 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(
+            "--pin must be a SHA-256 as 64 hex digits (colons and a sha256: prefix are accepted)"
+                .into(),
+        );
+    }
+    Ok(hex.to_ascii_lowercase())
+}
+
+/// Lowercase hex without separators.
+fn bare_hex(s: &str) -> String {
+    s.chars()
+        .filter(char::is_ascii_hexdigit)
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+/// The transport to `addr`, with the certificate confirmed when it is the
+/// pinned one (and only then).
+async fn pinned_transport(
+    addr: &ServerAddr,
+    pins: &Arc<PinStore>,
+    pin: Option<&str>,
+) -> Result<Arc<Transport>, String> {
+    let t = Transport::new(addr.clone(), Arc::clone(pins), TransportOptions::default())
+        .map_err(|e| format!("transport: {e:?}"))?;
+    if addr.is_tls() {
+        let want = parse_pin(pin.ok_or("an https server needs --pin")?)?;
+        match t.get("/api/v1/info", None, None).await {
+            Err(TransportError::PinRejected(pending)) => {
+                if bare_hex(pending.fingerprint()) != want {
+                    return Err("the server's certificate is not the pinned one".into());
+                }
+                pins.confirm(&pending).map_err(|e| format!("pin: {e:?}"))?;
+            }
+            other => return Err(format!("expected a certificate to confirm, got {other:?}")),
+        }
+    }
+    t.get("/api/v1/info", None, None)
+        .await
+        .map_err(|e| format!("info: {e:?}"))?;
+    Ok(Arc::new(t))
+}
+
+fn ownership_text(o: CallOwnership) -> Value {
+    match o {
+        CallOwnership::None => json!("none"),
+        CallOwnership::HeldHere(_) => json!("held_here"),
+        CallOwnership::ElsewhereOnAccount { channel } => {
+            json!({ "elsewhere_on_account": channel.get() })
+        }
+    }
+}
+
+struct Peer {
+    handle: ClientHandle,
+    session: SessionId,
+    channel: ChannelId,
+    audio: Arc<SyntheticAudio>,
+    observed: Observed,
+    expect_hz: f64,
+    user: String,
+}
+
+impl Peer {
+    async fn join(&self) {
+        let end = Instant::now() + Duration::from_secs(30);
+        loop {
+            match self.handle.join_voice(self.session, self.channel) {
+                Ok(_) => {
+                    emit("join_requested", json!({}));
+                    return;
+                }
+                // The identity key loads after the session starts.
+                Err(ClientError::VoiceNotReady) if Instant::now() < end => {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                Err(e) => {
+                    emit("join_failed", json!({ "error": format!("{e:?}") }));
+                    return;
+                }
+            }
+        }
+    }
+
+    fn report(&self) {
+        let log = self.observed.snapshot();
+        let last = |v: &[String]| v.iter().rev().take(8).rev().cloned().collect::<Vec<_>>();
+        let notes = self.audio.notes();
+        let count = |m: &std::collections::HashMap<Option<UserId>, u32>, u: Option<UserId>| {
+            m.get(&u).copied().unwrap_or(0)
+        };
+        let heard: Vec<Value> = self
+            .audio
+            .heard(1000, self.expect_hz)
+            .into_iter()
+            .map(|h| {
+                json!({
+                    "user": h.user.map(UserId::get),
+                    "encrypted_tracks": count(&notes.played, h.user),
+                    "unencrypted_tracks": count(&notes.refused, h.user),
+                    "total_samples": h.total,
+                    "idle_ms": h.idle.map(|d| d.as_millis()),
+                    "window_samples": h.report.samples,
+                    "rms": h.report.rms,
+                    "dominant_hz": h.report.dominant_hz,
+                    "expected_share": h.report.expected_share,
+                })
+            })
+            .collect();
+        emit(
+            "report",
+            json!({
+                "user": self.user,
+                "ownership": ownership_text(self.handle.ownership(self.session)),
+                "secured_connects": log.secured_connects,
+                "states": last(&log.states),
+                "errors": log.errors,
+                "peers": log.peers,
+                "frames_sent": self.audio.frames_sent(),
+                "e2ee_ok": notes.e2ee_ok,
+                "e2ee_failures": notes
+                    .e2ee_failures
+                    .iter()
+                    .map(|(u, state, at)| json!({
+                        "user": u.map(UserId::get),
+                        "state": state,
+                        "at_ms": at,
+                    }))
+                    .collect::<Vec<_>>(),
+                "refused_tracks": notes.refused.values().sum::<u32>(),
+                "now_ms": self.audio.now_ms(),
+                "heard": heard,
+            }),
+        );
+    }
+}
+
+async fn run() -> Result<(), String> {
+    let args = parse_args()?;
+    let password = SecretString::from(
+        std::env::var("OWNCORD_INTEROP_PASSWORD").map_err(|_| "OWNCORD_INTEROP_PASSWORD")?,
+    );
+    let policy = AddrPolicy {
+        allow_plain_loopback: true,
+    };
+    let addr = ServerAddr::parse(&args.server, policy).map_err(|e| format!("server: {e:?}"))?;
+    let pins = Arc::new(PinStore::new(None));
+    let transport = pinned_transport(&addr, &pins, args.pin.as_deref()).await?;
+
+    // The process-wide LiveKit signalling clients, once, before any join.
+    let clients = LiveKitClients::new(Arc::clone(&pins), TransportOptions::default(), policy);
+    if !register_livekit_clients(&clients) {
+        return Err("the LiveKit signalling clients were not registered".into());
+    }
+
+    let api: Arc<dyn SignInApi> = transport.clone();
+    let signed = match sign_in(
+        api,
+        args.user.clone(),
+        password.expose_secret().to_owned().into(),
+    )
+    .await
+    .map_err(|e| format!("sign-in: {e:?}"))?
+    {
+        SignInStep::SignedIn(s) => s,
+        other => return Err(format!("expected a session, got {other:?}")),
+    };
+    let me = signed
+        .user
+        .as_ref()
+        .map(|u| u.id)
+        .ok_or("the sign-in reply has no user")?;
+    let channels: Value = serde_json::from_slice(
+        &transport
+            .get("/api/v1/channels", Some(&signed.token), None)
+            .await
+            .map_err(|e| format!("channels: {e:?}"))?,
+    )
+    .map_err(|e| format!("channels: {e}"))?;
+    let channel = channels
+        .as_array()
+        .and_then(|all| {
+            all.iter()
+                .find(|c| c["type"] == "voice" && c["name"] == args.channel.as_str())
+        })
+        .and_then(|c| c["id"].as_i64())
+        .and_then(ChannelId::new)
+        .ok_or_else(|| format!("no voice channel {}", args.channel))?;
+
+    // The real stack: engine on the synthetic device, client over it.
+    let rt = tokio::runtime::Handle::current();
+    let servers = Arc::new(ServerMap::default());
+    let audio = SyntheticAudio::new(rt.clone(), args.tone_hz);
+    let (engine, outputs) = LiveKitEngine::start(&rt, servers.clone(), audio.clone());
+    let (outputs, observed, _forwarder) = observe(outputs, |kind, text| {
+        emit(kind, json!({ "text": text }));
+    });
+    let client = Client::start(engine, outputs, ClientTimings::default(), || {})
+        .map_err(|e| format!("client: {e:?}"))?;
+    let handle = client.handle();
+    handle.set_peer_pins(PeerPinStore::in_memory());
+
+    let profile = format!("{}/{}", addr.key(), args.user);
+    let mut params = ConnectParams::over_transport(profile, Arc::clone(&transport), signed.token);
+    params.account = Some(AccountData {
+        api: transport.clone(),
+        keychain: Keychain::new(Arc::new(MemoryBackend::default())),
+        user: me,
+        host: addr.key().to_string(),
+        dirs: Vec::new(),
+    });
+    let session = handle
+        .connect(params)
+        .await
+        .map_err(|e| format!("connect: {e:?}"))?;
+    servers.set(session, addr.clone());
+    let state = handle
+        .connection_state(session)
+        .map_err(|e| format!("state: {e:?}"))?;
+    let end = Instant::now() + Duration::from_secs(60);
+    while !matches!(*state.borrow(), ConnectionState::Connected { .. }) {
+        if Instant::now() > end {
+            return Err("the session did not connect in 60 s".into());
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    emit(
+        "ready",
+        json!({ "user_id": me.get(), "channel_id": channel.get() }),
+    );
+
+    let peer = Peer {
+        handle: handle.clone(),
+        session,
+        channel,
+        audio,
+        observed,
+        expect_hz: args.expect_hz,
+        user: args.user,
+    };
+    let mut lines = BufReader::new(tokio::io::stdin()).lines();
+    while let Ok(Some(line)) = lines.next_line().await {
+        match line.trim() {
+            "join" => peer.join().await,
+            "leave" => {
+                handle.leave_voice(session);
+                emit("leave_requested", json!({}));
+            }
+            "report" => peer.report(),
+            "quit" => break,
+            "" => {}
+            other => emit("unknown_command", json!({ "command": other })),
+        }
+    }
+    handle.leave_voice(session);
+    let end = Instant::now() + Duration::from_secs(5);
+    while handle.ownership(session) != CallOwnership::None && Instant::now() < end {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let report = handle.shutdown().await;
+    emit("exit", json!({ "aborted": report.aborted }));
+    drop(client);
+    Ok(())
+}
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    // The log goes to stderr (stdout carries the JSON lines); the harness
+    // sets the filter and prints it when a case fails.
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .with_writer(std::io::stderr)
+        .with_ansi(false)
+        .try_init();
+    match run().await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            emit("fatal", json!({ "error": e }));
+            ExitCode::from(2)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HEX: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+
+    #[test]
+    fn a_pin_is_read_with_or_without_colons_and_prefix() {
+        let colons = HEX
+            .as_bytes()
+            .chunks(2)
+            .map(|c| std::str::from_utf8(c).unwrap())
+            .collect::<Vec<_>>()
+            .join(":");
+        for ok in [
+            HEX.to_owned(),
+            colons.to_uppercase(),
+            format!("sha256:{HEX}"),
+            format!("SHA256:{colons}"),
+            format!("  {HEX}\n"),
+        ] {
+            assert_eq!(parse_pin(&ok).unwrap(), HEX, "{ok}");
+        }
+    }
+
+    #[test]
+    fn other_pin_input_is_refused() {
+        for bad in [
+            "",
+            "abc",
+            &HEX[..62],
+            &format!("{HEX}00"),
+            &format!("sha1:{HEX}"),
+            &format!("{}zz", &HEX[..62]),
+            &format!("{} {}", &HEX[..32], &HEX[32..]),
+        ] {
+            assert!(parse_pin(bad).is_err(), "{bad}");
+        }
+    }
+}

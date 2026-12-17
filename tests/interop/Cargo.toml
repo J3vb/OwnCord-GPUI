@@ -1,0 +1,31 @@
+[package]
+name = "owncord-interop-tests"
+description = "OwnCord-GPUI dev: see the crate documentation."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+# The voice interop test (docs/architecture.md section 12, voice row; D-58):
+# the real client stack and LiveKit engine in a process of their own, driven
+# by `harness/run.sh` against the current client. Links libwebrtc, so a
+# build needs the toolchain of ci.yml's `rust` job (G-215).
+
+[dependencies]
+owncord-proto.workspace = true
+owncord-core.workspace = true
+owncord-client.workspace = true
+owncord-transport.workspace = true
+owncord-voice = { workspace = true, features = ["test-support"] }
+owncord-voice-api.workspace = true
+owncord-platform.workspace = true
+secrecy.workspace = true
+serde_json.workspace = true
+tracing-subscriber.workspace = true
+tokio = { workspace = true, features = ["io-std", "io-util", "macros", "rt", "rt-multi-thread", "sync", "time"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

@@ -73,6 +73,8 @@ enum Log {
     Attach,
     Detach,
     AudioMuted(bool),
+    /// The engine told the audio side what it learned about remote media.
+    Media(crate::audio::MediaEvent),
     AddPeer {
         user: Option<i64>,
         key: PeerKey,
@@ -390,6 +392,9 @@ impl AudioIo for FakeAudio {
     fn remove_peer(&self, key: PeerKey) {
         self.control.lock().unwrap().remove(key);
         self.script.push(Log::RemovePeer { key });
+    }
+    fn media_event(&self, event: crate::audio::MediaEvent) {
+        self.script.push(Log::Media(event));
     }
     fn take_events(&self) -> Option<mpsc::Receiver<AudioEvent>> {
         self.events.lock().unwrap().take()
@@ -1590,6 +1595,56 @@ mod audio {
         h.settle().await;
         assert_eq!(h.script.log().last(), Some(&Log::RemovePeer { key: 2 }));
         assert!(pcm.is_closed());
+        h.engine.close().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unencrypted_remote_track_is_never_played_and_cryptor_states_are_passed_on() {
+        use crate::audio::MediaEvent;
+        let script = Arc::new(Script::default());
+        let audio = FakeAudio::new(script.clone());
+        let h = Harness::with_script(script, audio.clone());
+        let a = owner(1);
+        h.submit(connect(a, KeyRole::Holder));
+        h.settle().await;
+        // The room refused a track the publisher did not encrypt.
+        h.script
+            .signal(
+                1,
+                RoomSignal::RemoteAudioRefused {
+                    user: UserId::new(7),
+                },
+            )
+            .await;
+        h.settle().await;
+        let log = h.script.log();
+        assert!(log.contains(&Log::Media(MediaEvent::TrackRefused {
+            user: UserId::new(7)
+        })));
+        assert!(!log.iter().any(|l| matches!(l, Log::AddPeer { .. })));
+        // An encrypted track plays and is reported as such.
+        let (track, _pcm) = remote_track("TR_ok", 7);
+        h.script.signal(1, track).await;
+        h.script
+            .signal(
+                1,
+                RoomSignal::E2ee {
+                    user: UserId::new(7),
+                    ok: false,
+                    state: "decryption_failed",
+                },
+            )
+            .await;
+        h.settle().await;
+        let log = h.script.log();
+        assert!(log.contains(&Log::Media(MediaEvent::TrackPlayed {
+            user: UserId::new(7)
+        })));
+        assert!(log.contains(&Log::Media(MediaEvent::E2eeState {
+            user: UserId::new(7),
+            ok: false,
+            state: "decryption_failed"
+        })));
         h.engine.close().await;
     }
 

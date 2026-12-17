@@ -30,10 +30,11 @@
 # below the client; client test helpers sit behind its `test-support` feature.
 "owncord-testserver" = ["owncord-proto", "owncord-text", "owncord-crypto", "owncord-voice-api", "owncord-transport", "owncord-persist", "owncord-platform", "owncord-desktop", "owncord-core", "owncord-testutil"]
 "owncord-realserver-tests" = ["owncord-proto", "owncord-core", "owncord-client", "owncord-transport", "owncord-voice-api"]
+"owncord-interop-tests" = ["owncord-proto", "owncord-core", "owncord-client", "owncord-transport", "owncord-voice-api", "owncord-voice", "owncord-platform"]
 "owncord-bench" = ["owncord-proto", "owncord-text", "owncord-crypto", "owncord-voice-api", "owncord-transport", "owncord-persist", "owncord-platform", "owncord-desktop", "owncord-core", "owncord-client", "owncord-testutil"]
 
 [dev_crates]
-names = ["owncord-testutil", "owncord-testserver", "owncord-bench", "owncord-realserver-tests"]
+names = ["owncord-testutil", "owncord-testserver", "owncord-bench", "owncord-realserver-tests", "owncord-interop-tests"]
 
 # Third-party crates that only the listed workspace crates may name directly.
 # Keys are exact names, `prefix*` or `*suffix` globs; the most specific

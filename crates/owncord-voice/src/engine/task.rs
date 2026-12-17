@@ -21,7 +21,7 @@ use zeroize::Zeroizing;
 
 use super::SessionServers;
 use super::ring::RingAnnouncer;
-use crate::audio::{AudioEvent, AudioIo, PeerFeed, PeerKey};
+use crate::audio::{AudioEvent, AudioIo, MediaEvent, PeerFeed, PeerKey};
 use crate::e2ee::{Action, E2eeMachine, FrameKey, Input};
 use crate::room::{
     BoxFuture, JoinFailed, Joined, LocalMic, MediaRoom, PcmStream, PublishFailed, RemoteAudio,
@@ -915,8 +915,41 @@ impl EngineTask {
             return;
         };
         let key = feed.key();
+        self.audio
+            .media_event(MediaEvent::TrackPlayed { user: track.user });
         let reader = self.readers.spawn(read_track(track.pcm, feed));
         audio.tracks.insert(track.sid, Track { key, reader });
+    }
+
+    /// Whether room `id` is the live room of the held call.
+    fn is_live_room(&self, id: u64) -> bool {
+        matches!(
+            self.call.as_ref().map(|c| &c.media),
+            Some(Media::Live { id: live, .. }) if *live == id
+        )
+    }
+
+    /// A remote microphone track that is not encrypted with the call's
+    /// scheme: never played (the room already unsubscribed it). Logged once
+    /// per track, without the participant (E2E-5).
+    fn remote_audio_refused(&mut self, id: u64, user: Option<UserId>) {
+        if !self.is_live_room(id) {
+            return;
+        }
+        tracing::warn!("a remote microphone track is not end-to-end encrypted: not played");
+        self.audio.media_event(MediaEvent::TrackRefused { user });
+    }
+
+    /// A frame cryptor state of a participant: logged when it failed.
+    fn e2ee_state(&mut self, id: u64, user: Option<UserId>, ok: bool, state: &'static str) {
+        if !self.is_live_room(id) {
+            return;
+        }
+        if !ok {
+            tracing::warn!(state, "a frame cryptor reports a failure");
+        }
+        self.audio
+            .media_event(MediaEvent::E2eeState { user, ok, state });
     }
 
     fn remote_audio_ended(&mut self, id: u64, sid: &str) {
@@ -966,6 +999,12 @@ impl EngineTask {
             Some(RoomSignal::RemoteAudioEnded { sid }) => {
                 return self.remote_audio_ended(id, &sid);
             }
+            Some(RoomSignal::RemoteAudioRefused { user }) => {
+                return self.remote_audio_refused(id, user);
+            }
+            Some(RoomSignal::E2ee { user, ok, state }) => {
+                return self.e2ee_state(id, user, ok, state);
+            }
             other => other,
         };
         let Some(call) = self.call.as_mut() else {
@@ -1003,7 +1042,12 @@ impl EngineTask {
                 }
                 self.join_failed().await;
             }
-            Some(RoomSignal::RemoteAudio(_) | RoomSignal::RemoteAudioEnded { .. }) => {}
+            Some(
+                RoomSignal::RemoteAudio(_)
+                | RoomSignal::RemoteAudioEnded { .. }
+                | RoomSignal::RemoteAudioRefused { .. }
+                | RoomSignal::E2ee { .. },
+            ) => {}
         }
     }
 

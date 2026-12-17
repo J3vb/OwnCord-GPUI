@@ -6,6 +6,11 @@ edition.workspace = true
 publish.workspace = true
 repository.workspace = true
 
+[features]
+# `audio::PeerFeed::tap` for a synthetic playout (the interop test, D-58);
+# dev crates only.
+test-support = []
+
 [dependencies]
 owncord-proto.workspace = true
 owncord-crypto.workspace = true
