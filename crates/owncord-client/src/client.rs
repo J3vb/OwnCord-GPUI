@@ -17,12 +17,14 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use owncord_core::presence::PresenceChange;
 use owncord_core::{
     ConnectionState, Connector, DeltaGroup, DeltaKind, HistorySource, LeaveOutcome, RestHistory,
     Rev, SendTicket, ServerSession, SessionCommand, SessionConfig, SessionHandle, SessionParams,
     SharedAccumulator, SystemClock, TransportConnector, VisiblePanes, WallClock, WindowKey,
 };
 use owncord_platform::{AccountKind, Keychain, KeychainAccount};
+use owncord_proto::payloads::UserStatus;
 use owncord_proto::{ChannelId, RequestId, SessionId, UserId};
 use owncord_transport::Transport;
 use owncord_voice_api::{
@@ -642,6 +644,36 @@ impl ClientHandle {
         Ok(self
             .session_handle(session)?
             .send_message(channel, content)?)
+    }
+
+    /// Sets the viewer's own status in `session` (`None` keeps the one
+    /// last chosen, else `current`, the one the server last sent) and, when
+    /// `custom_status` is `Some`, its custom status line (`""` clears it).
+    /// Changes wait for the server's one-per-10-s budget; the member list
+    /// shows the new status once the server's `presence` comes back (UI-14).
+    /// [`UserStatus::Offline`] is not a choice and is ignored.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn set_presence(
+        &self,
+        session: SessionId,
+        status: Option<UserStatus>,
+        custom_status: Option<String>,
+        current: UserStatus,
+    ) -> Result<(), ClientError> {
+        let status = status.filter(|s| *s != UserStatus::Offline);
+        if status.is_none() && custom_status.is_none() {
+            return Ok(());
+        }
+        Ok(self
+            .session_handle(session)?
+            .command(SessionCommand::SetPresence(PresenceChange {
+                status,
+                custom_status,
+                current,
+            }))?)
     }
 
     /// Reads one page of older history into `window` (section 4.8).

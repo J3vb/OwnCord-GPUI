@@ -12,7 +12,7 @@ pub mod views;
 use std::rc::Rc;
 
 use gpui::{App, AppContext as _, Entity};
-use owncord_client::types::{ChannelId, SessionId, WindowKey};
+use owncord_client::types::{ChannelId, SessionId, UserStatus, WindowKey};
 use owncord_ui::DestinationRegistry;
 use owncord_viewmodel::{RouteKind, ViewModels};
 
@@ -56,6 +56,19 @@ pub trait ChatActions: 'static {
 
     /// The reader reached the live edge of `window`: loaded history may go.
     fn release_history(&self, session: SessionId, window: WindowKey, cx: &mut App);
+
+    /// Sets the viewer's own status in `session` (`None` keeps the one
+    /// last chosen, else `current`) and, when `Some`, the custom status
+    /// line (`""` clears it). The member list follows once the server's
+    /// `presence` arrives (UI-14).
+    fn set_presence(
+        &self,
+        session: SessionId,
+        status: Option<UserStatus>,
+        custom_status: Option<String>,
+        current: UserStatus,
+        cx: &mut App,
+    );
 }
 
 /// Registers the server shell as the `Server` destination.

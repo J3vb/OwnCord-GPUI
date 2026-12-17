@@ -17,12 +17,13 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use owncord_core::presence::PresenceChange;
 use owncord_core::{
     ConnectionState, Connector, DeltaView, HistorySource, ServerSession, SessionCommand,
     SessionConfig, SessionHandle, SessionParams, SharedAccumulator, TerminalReason,
     TransportConnector, VisiblePanes, VoiceFrame, VoiceSignal, WindowKey,
 };
-use owncord_proto::payloads::VoiceSpeak;
+use owncord_proto::payloads::{UserStatus, VoiceSpeak};
 use owncord_proto::{ChannelId, SessionId};
 use owncord_testserver::{FakeServer, ManualClock, MemConnector, TlsFake};
 use secrecy::SecretString;
@@ -1587,5 +1588,75 @@ async fn an_error_answering_a_call_frame_never_fails_the_join() {
             "the join was not refused"
         );
     }
+    h.finish().await;
+}
+
+fn presence(status: UserStatus, custom: Option<&str>) -> SessionCommand {
+    SessionCommand::SetPresence(PresenceChange {
+        status: Some(status),
+        custom_status: custom.map(str::to_owned),
+        current: UserStatus::Online,
+    })
+}
+
+/// UI-14: changes inside the server's 10 s budget wait and go out as the
+/// last one; a refused frame goes again in the next window, and a change
+/// made offline goes out once connected.
+#[tokio::test(start_paused = true)]
+async fn presence_changes_wait_for_the_budget_and_survive_a_refusal() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    let sent = |h: &Harness| h.server.client_frames("presence_update");
+    h.handle
+        .command(presence(UserStatus::Dnd, Some("focus")))
+        .unwrap();
+    h.until("first", Duration::from_secs(5), |h| sent(h).len() == 1)
+        .await;
+    assert_eq!(sent(&h)[0]["payload"]["status"], "dnd");
+    assert_eq!(sent(&h)[0]["payload"]["custom_status"], "focus");
+    h.handle.command(presence(UserStatus::Idle, None)).unwrap();
+    h.handle
+        .command(presence(UserStatus::Online, None))
+        .unwrap();
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(sent(&h).len(), 1, "waits for the window");
+    h.until("second", Duration::from_secs(10), |h| sent(h).len() == 2)
+        .await;
+    let second = &sent(&h)[1]["payload"];
+    assert_eq!(second["status"], "online");
+    assert!(second.get("custom_status").is_none());
+
+    // Another client of the same user spent the budget: the server
+    // refuses ours, and it goes again a window later.
+    tokio::time::sleep(Duration::from_secs(12)).await;
+    h.server.spend_presence_budget(ME);
+    h.handle.command(presence(UserStatus::Idle, None)).unwrap();
+    h.until("refused", Duration::from_secs(5), |h| sent(h).len() == 3)
+        .await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(sent(&h).len(), 3, "waits a window after the refusal");
+    h.until("retried", Duration::from_secs(10), |h| sent(h).len() == 4)
+        .await;
+    assert_eq!(sent(&h)[3]["payload"]["status"], "idle");
+
+    // Changed offline: sent after the next auth.
+    h.conn().fail_next_dials(1);
+    h.server.cut_all();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    h.handle
+        .command(presence(UserStatus::Invisible, Some("")))
+        .unwrap();
+    h.until("reconnect", Duration::from_secs(60), |h| {
+        h.auths().len() >= 2
+    })
+    .await;
+    h.connected().await;
+    h.until("after auth", Duration::from_secs(15), |h| {
+        sent(h).len() == 5
+    })
+    .await;
+    let last = &sent(&h)[4]["payload"];
+    assert_eq!(last["status"], "invisible");
+    assert_eq!(last["custom_status"], "");
     h.finish().await;
 }
