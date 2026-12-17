@@ -30,7 +30,7 @@ members = [
     "xtask",
 ]
 # Throwaway probes are standalone packages with their own lockfiles.
-exclude = ["probes"]
+exclude = ["probes", "patches"]
 
 [workspace.package]
 version = "0.0.0"
@@ -158,3 +158,8 @@ await_holding_lock = "deny"
 [profile.release]
 overflow-checks = true
 panic = "unwind"
+
+# Patched upstream crates; see patches/README.md and decision D-70.
+[patch.crates-io]
+gpui_platform_linux = { path = "patches/gpui_platform_linux-0.3.0" }
+gpui-base = { path = "patches/gpui-base-1.0.0" }

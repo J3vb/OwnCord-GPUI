@@ -81,6 +81,11 @@ jobs:
         run: cargo nextest run --locked --workspace --profile ci
       - name: Doc tests
         run: cargo test --locked --workspace --doc
+      # Patched upstream crates (D-70) are not workspace members; run the
+      # unit tests we added to them. gpui-base's published tests do not build.
+      - name: Patched crate tests
+        if: runner.os == 'Linux'
+        run: cargo test --locked -p gpui_platform_linux --lib
 
   deny:
     name: cargo-deny
@@ -117,6 +122,8 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo xtask all
+      - name: Patched crates match upstream + patch
+        run: bash patches/verify.sh
 
   workflow-lint:
     name: Workflow lint (actionlint)
