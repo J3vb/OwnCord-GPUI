@@ -209,6 +209,14 @@ impl ChannelTree {
         self.voice.get(&channel).map_or(&[], |v| v)
     }
 
+    /// Everyone in a voice channel (the member list's speaker).
+    pub fn voice_users(&self) -> std::collections::HashSet<UserId> {
+        self.voice
+            .values()
+            .flat_map(|v| v.iter().map(|p| p.user))
+            .collect()
+    }
+
     /// Sets the participants of a voice channel. Returns whether anything
     /// changed. The voice lane feeds this from roster deltas.
     pub fn set_voice_participants(
@@ -369,8 +377,11 @@ mod tests {
             }],
         ));
         assert_eq!(t.voice_participants(v).len(), 1);
+        assert!(t.voice_users().contains(&UserId::new(3).unwrap()));
+        assert!(!t.voice_users().contains(&UserId::new(4).unwrap()));
         assert!(t.apply(&d(DeltaKind::ChannelRemoved { channel: v })));
         assert!(t.voice_participants(v).is_empty());
+        assert!(t.voice_users().is_empty());
         // Another session's removal does not touch this tree.
         let other = Delta {
             session_id: SessionId::new(2).unwrap(),
