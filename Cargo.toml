@@ -79,6 +79,10 @@ serde_json = { version = "1.0.157", features = ["raw_value"] }
 serde_path_to_error = "0.1.20"
 thiserror = "2.0.17"
 secrecy = "0.10.3"
+# Key material is wiped on drop (E2E-4); the same line secrecy uses.
+zeroize = "1.9.2"
+# Base64 of E2EE key material on the wire (standard alphabet).
+base64 = "0.22.1"
 uuid = { version = "1.19.0", default-features = false, features = ["std"] }
 url = "2.5.7"
 unicode-normalization = "0.1.26"
