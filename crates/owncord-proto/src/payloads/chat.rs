@@ -10,6 +10,13 @@ use std::fmt;
 /// Most characters (Unicode scalar values) the server accepts in a message.
 pub const MAX_MESSAGE_CHARS: usize = 4000;
 
+/// Whether `content` is over [`MAX_MESSAGE_CHARS`] (counted in Unicode
+/// scalar values). The outbox and the composer share
+/// this check.
+pub fn message_too_long(content: &str) -> bool {
+    content.chars().count() > MAX_MESSAGE_CHARS
+}
+
 /// An RFC 3339 instant as the server sends it. Kept as text; parsed where it
 /// is shown, so a format change never fails a frame.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
@@ -343,6 +350,13 @@ impl ClientPayload for ThreadFocus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_limit_counts_characters_not_bytes() {
+        assert!(!message_too_long(&"你".repeat(MAX_MESSAGE_CHARS)));
+        assert!(message_too_long(&"a".repeat(MAX_MESSAGE_CHARS + 1)));
+        assert!(!message_too_long(""));
+    }
 
     #[test]
     fn chat_send_minimal_shape() {

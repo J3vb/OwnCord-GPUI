@@ -2028,3 +2028,38 @@ async fn an_unreadable_identity_key_keeps_voice_off_and_the_entry() {
     );
     h.shutdown().await;
 }
+
+/// A live message reaches the alert queue tagged with its session; after
+/// teardown starts nothing more of that session is queued.
+#[tokio::test(start_paused = true)]
+async fn live_messages_reach_the_alert_queue_until_teardown() {
+    let server = server();
+    let (client, _engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = h.connect(params(&server, A)).await.unwrap();
+    connected(&h, sid).await;
+    let alerts = h.alerts();
+    let id = 900;
+    server.broadcast(
+        "chat_message",
+        json!({"id": id, "channel_id": 2, "user": {"id": 3, "username": "u3"},
+            "content": "hello", "timestamp": "2026-12-16T00:00:00Z"}),
+    );
+    let mut seen = Vec::new();
+    until("the alert", || {
+        seen.extend(alerts.take_all());
+        seen.iter().any(|(s, a)| {
+            *s == sid && matches!(a, owncord_core::LiveAlert::Message(m) if m.id.get() == id)
+        })
+    })
+    .await;
+    let _ = h.teardown(sid, TeardownKind::SignOut).await;
+    server.broadcast(
+        "chat_message",
+        json!({"id": 901, "channel_id": 2, "user": {"id": 3, "username": "u3"},
+            "content": "after", "timestamp": "2026-12-16T00:00:00Z"}),
+    );
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(alerts.take_all().is_empty(), "the gate closed at teardown");
+    h.shutdown().await;
+}
