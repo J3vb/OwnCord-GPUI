@@ -20,8 +20,9 @@ use std::time::Duration;
 use owncord_core::{
     ConnectionState, Connector, DeltaView, HistorySource, ServerSession, SessionCommand,
     SessionConfig, SessionHandle, SessionParams, SharedAccumulator, TerminalReason,
-    TransportConnector, VisiblePanes, VoiceSignal, WindowKey,
+    TransportConnector, VisiblePanes, VoiceFrame, VoiceSignal, WindowKey,
 };
+use owncord_proto::payloads::VoiceSpeak;
 use owncord_proto::{ChannelId, SessionId};
 use owncord_testserver::{FakeServer, ManualClock, MemConnector, TlsFake};
 use secrecy::SecretString;
@@ -1189,5 +1190,137 @@ async fn real_tls_connect_and_pin_change_pause() {
     pins.confirm(&pending).unwrap();
     h.handle.command(SessionCommand::ResumeAfterCert).unwrap();
     h.connected().await;
+    h.finish().await;
+}
+
+fn voice_state(user: i64, channel: i64) -> String {
+    json!({"type": "voice_state", "payload": {
+        "channel_id": channel, "user_id": user, "username": format!("u{user}"),
+        "muted": false, "deafened": false, "camera": false, "screenshare": false,
+        "server_muted": false, "server_deafened": false,
+    }})
+    .to_string()
+}
+
+fn announce(user: i64, key: &str) -> String {
+    json!({"type": "voice_e2ee_announce", "payload": {
+        "user_id": user, "public_key": key, "signature": "c2ln", "key_slots": true,
+    }})
+    .to_string()
+}
+
+/// The voice queue overflows while peers announce: the resync that follows
+/// carries the latest announce of each peer in this user's channel, so no
+/// peer key is lost. Announces from another channel and over the server's
+/// limits are not kept.
+#[tokio::test(start_paused = true)]
+async fn a_resync_carries_the_latest_announce_of_each_peer() {
+    let mut h = Harness::mem_opts(server(), |_| {}, 1);
+    h.connected().await;
+    // `ready` filled the queue; nobody reads it while these arrive.
+    h.server.inject(&voice_state(ME, 10));
+    h.server.inject(&voice_state(2, 10));
+    h.server.inject(&voice_state(3, 11));
+    h.server.inject(&announce(2, "b2xk"));
+    h.server.inject(&announce(3, "b3RoZXI="));
+    h.server.inject(&announce(2, "bmV3"));
+    h.server.inject(&announce(2, &"A".repeat(129)));
+    h.until("frames applied", Duration::from_secs(5), |h| {
+        h.handle
+            .counters()
+            .voice_frames_refused
+            .load(Ordering::SeqCst)
+            == 1
+    })
+    .await;
+    let mut announces = None;
+    for _ in 0..40 {
+        let sig = tokio::time::timeout(Duration::from_secs(5), h.voice.recv())
+            .await
+            .expect("a voice signal")
+            .unwrap();
+        if let VoiceSignal::Resync { announces: a, .. } = sig {
+            announces = Some(a);
+            break;
+        }
+    }
+    let announces = announces.expect("a resync");
+    let keys: Vec<(i64, &str)> = announces
+        .iter()
+        .map(|a| (a.user_id.get(), a.public_key.as_str()))
+        .collect();
+    assert_eq!(keys, vec![(2, "bmV3")]);
+    h.finish().await;
+}
+
+/// `voice_roster` is applied as every state, then every key; a key for a
+/// member of the roster is signalled after that member's state.
+#[tokio::test(start_paused = true)]
+async fn a_voice_roster_frame_signals_states_then_keys() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    while h.voice.try_recv().is_ok() {}
+    h.server.inject(&voice_state(ME, 10));
+    h.server.inject(
+        &json!({"type": "voice_roster", "payload": {
+            "channel_id": 10,
+            "states": [
+                {"channel_id": 10, "user_id": 2, "username": "b", "muted": false,
+                 "deafened": false, "camera": false, "screenshare": false,
+                 "server_muted": false, "server_deafened": false}
+            ],
+            "keys": [{"user_id": 2, "public_key": "a2V5", "signature": "c2ln"}],
+            "watching": [{"user_id": 2, "user_ids": [5]}],
+        }})
+        .to_string(),
+    );
+    let mut got = Vec::new();
+    while got.len() < 3 {
+        let sig = tokio::time::timeout(Duration::from_secs(5), h.voice.recv())
+            .await
+            .expect("a voice signal")
+            .unwrap();
+        got.push(match sig {
+            VoiceSignal::State(r) => format!("state {}", r.user_id.get()),
+            VoiceSignal::Announce(a) => format!("key {}", a.user_id.get()),
+            other => format!("{other:?}"),
+        });
+    }
+    assert_eq!(got, vec!["state 7", "state 2", "key 2"]);
+    h.finish().await;
+}
+
+/// Call frames go out only while a call is held and the socket is open;
+/// otherwise they are dropped and counted, never queued.
+#[tokio::test(start_paused = true)]
+async fn call_frames_are_written_only_while_a_call_is_held() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    let speak = || {
+        SessionCommand::VoiceFrame(VoiceFrame::Speak(VoiceSpeak {
+            speaking: Some(true),
+        }))
+    };
+    h.handle.command(speak()).unwrap();
+    h.until("dropped", Duration::from_secs(5), |h| {
+        h.handle
+            .counters()
+            .voice_frames_unsent
+            .load(Ordering::SeqCst)
+            == 1
+    })
+    .await;
+    h.handle
+        .command(SessionCommand::SetCallHeld(Some(ch(10))))
+        .unwrap();
+    h.handle.command(speak()).unwrap();
+    h.until("written", Duration::from_secs(5), |h| {
+        h.server.client_frames_of(TOKEN, "voice_speak").len() == 1
+    })
+    .await;
+    assert_eq!(
+        h.server.client_frames_of(TOKEN, "voice_speak")[0]["payload"],
+        json!({"speaking": true})
+    );
     h.finish().await;
 }

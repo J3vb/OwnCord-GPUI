@@ -15,8 +15,10 @@ use std::time::Duration;
 use owncord_proto::payloads::{
     Auth, AuthError, AuthOk, ChannelCreate, ChannelDelete, ChannelFocus, ChannelUpdate,
     ChatDeleted, ChatEdited, ChatMessage, ChatSendOk, ClientPayload, ErrorFrame, MessagePage, Ping,
-    Ready, ReplaySource, ServerPayload, ServerRestart, ThreadFocus, VoiceDisconnected, VoiceJoin,
-    VoiceLeaveRequest, VoiceLeft, VoiceMoved, VoiceStateFrame, VoiceStateRow, VoiceTokenFrame,
+    Ready, ReplaySource, ServerPayload, ServerRestart, ThreadFocus, VoiceDisconnected,
+    VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin,
+    VoiceLeaveRequest, VoiceLeft, VoiceMoved, VoiceRosterFrame, VoiceSpeak, VoiceStateFrame,
+    VoiceStateRow, VoiceTokenFrame, VoiceWatch,
 };
 use owncord_proto::{
     ChannelId, ClientFrame, ClientMessageId, Envelope, PROTOCOL_EPOCH, RequestId, ServerMsgType,
@@ -193,10 +195,18 @@ pub enum VoiceSignal {
         /// The refusal code.
         code: Option<WsErrorCode>,
     },
+    /// `voice_e2ee_announce` of a peer in this user's voice channel (live
+    /// or from `voice_roster`). Core keeps the latest per peer for
+    /// [`VoiceSignal::Resync`].
+    Announce(Arc<VoiceE2eeAnnounceIn>),
+    /// `voice_e2ee_offer` relayed to this user.
+    Offer(VoiceE2eeOfferIn),
     /// The queue overflowed: rebuild the call state from this roster.
     Resync {
         /// Everyone in voice.
         roster: Vec<VoiceStateRow>,
+        /// The latest announce of each peer still in this user's channel.
+        announces: Vec<Arc<VoiceE2eeAnnounceIn>>,
         /// Signals a roster cannot rebuild (more than the parked limit)
         /// were dropped too: the held call and an outstanding join are
         /// reconciled against the roster.
@@ -254,9 +264,22 @@ impl std::fmt::Debug for VoiceSignal {
                 .field("request", request)
                 .field("code", code)
                 .finish(),
-            Self::Resync { roster, lost } => f
+            Self::Announce(a) => f
+                .debug_struct("Announce")
+                .field("user", &a.user_id)
+                .finish_non_exhaustive(),
+            Self::Offer(o) => f
+                .debug_struct("Offer")
+                .field("from", &o.from_user_id)
+                .finish_non_exhaustive(),
+            Self::Resync {
+                roster,
+                announces,
+                lost,
+            } => f
                 .debug_struct("Resync")
                 .field("roster", &roster.len())
+                .field("announces", &announces.len())
                 .field("lost", lost)
                 .finish(),
         }
@@ -269,7 +292,7 @@ impl VoiceSignal {
     fn rebuilt_by_resync(&self) -> bool {
         matches!(
             self,
-            Self::State(_) | Self::Left { .. } | Self::Resync { .. }
+            Self::State(_) | Self::Left { .. } | Self::Announce(_) | Self::Resync { .. }
         )
     }
 }
@@ -327,6 +350,10 @@ pub enum SessionCommand {
     },
     /// The orchestrator's call ownership changed: `Some` while held here.
     SetCallHeld(Option<ChannelId>),
+    /// A frame of the call held here. Written only to an open socket while
+    /// a call is held; otherwise dropped and counted, never queued (the
+    /// engine announces again after a resume, section 9.4).
+    VoiceFrame(VoiceFrame),
     /// The OS reports the network came back: probe at once (section 4.5).
     NetworkUp,
     /// The user confirmed the pending certificate: dial again.
@@ -347,12 +374,27 @@ impl std::fmt::Debug for SessionCommand {
             Self::VoiceJoin { .. } => "VoiceJoin",
             Self::VoiceLeave { .. } => "VoiceLeave",
             Self::SetCallHeld(_) => "SetCallHeld",
+            Self::VoiceFrame(_) => "VoiceFrame",
             Self::NetworkUp => "NetworkUp",
             Self::ResumeAfterCert => "ResumeAfterCert",
             Self::Close { .. } => "Close",
         };
         f.write_str(name)
     }
+}
+
+/// A client frame of the call held here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum VoiceFrame {
+    /// `voice_e2ee_announce`.
+    Announce(VoiceE2eeAnnounceOut),
+    /// `voice_e2ee_offer`.
+    Offer(VoiceE2eeOfferOut),
+    /// `voice_speak`.
+    Speak(VoiceSpeak),
+    /// `voice_watch`.
+    Watch(VoiceWatch),
 }
 
 /// Counters for diagnostics and tests.
@@ -370,6 +412,11 @@ pub struct SessionCounters {
     pub cseq_gaps: AtomicU64,
     /// Voice signals replaced by a resync.
     pub voice_dropped: AtomicU64,
+    /// Voice frames from the server outside its limits, dropped.
+    pub voice_frames_refused: AtomicU64,
+    /// Call frames not written: no open socket, a full writer queue or no
+    /// call held.
+    pub voice_frames_unsent: AtomicU64,
     /// Sequenced frames applied.
     pub applied: AtomicU64,
     /// Connection attempts started.
@@ -893,6 +940,20 @@ impl Task {
         }
     }
 
+    /// A peer's announce: refused outside the server's limits, kept for a
+    /// resync, and signalled only when kept (an announce from outside this
+    /// user's channel reaches nobody).
+    fn voice_announce(&mut self, a: VoiceE2eeAnnounceIn) {
+        if !a.within_limits() {
+            bump(&self.counters.voice_frames_refused);
+            return;
+        }
+        let a = Arc::new(a);
+        if self.domain.apply_voice_announce(Arc::clone(&a)) {
+            self.voice(VoiceSignal::Announce(a));
+        }
+    }
+
     /// Never waits. When the queue is full, a signal a roster can rebuild
     /// is dropped and a resync is owed; any other signal is parked and sent,
     /// in order, once there is room. Nothing overtakes a waiting signal.
@@ -928,8 +989,13 @@ impl Task {
     fn flush_voice(&mut self) {
         if self.voice_resync_owed {
             let roster = self.domain.voice_roster();
+            let announces = self.domain.voice_keys();
             let lost = self.voice_lost;
-            match self.voice_tx.try_send(VoiceSignal::Resync { roster, lost }) {
+            match self.voice_tx.try_send(VoiceSignal::Resync {
+                roster,
+                announces,
+                lost,
+            }) {
                 Ok(()) => {
                     self.voice_resync_owed = false;
                     self.voice_lost = false;
@@ -1710,6 +1776,27 @@ impl Task {
                     user: l.user_id,
                 });
             }),
+            ServerMsgType::VoiceE2eeAnnounce => decode(env).map(|a: VoiceE2eeAnnounceIn| {
+                self.voice_announce(a);
+            }),
+            ServerMsgType::VoiceE2eeOffer => decode(env).map(|o: VoiceE2eeOfferIn| {
+                if o.within_limits() {
+                    self.voice(VoiceSignal::Offer(o));
+                } else {
+                    bump(&self.counters.voice_frames_refused);
+                }
+            }),
+            ServerMsgType::VoiceRoster => decode(env).map(|r: VoiceRosterFrame| {
+                // States, then keys (protocol.md `voice_roster`); watch sets
+                // have no consumer yet.
+                for s in r.states {
+                    self.domain.apply_voice_state(&s);
+                    self.voice(VoiceSignal::State(s));
+                }
+                for a in r.keys {
+                    self.voice_announce(a);
+                }
+            }),
             ServerMsgType::VoiceMoved => decode(env).map(|m: VoiceMoved| {
                 self.voice(VoiceSignal::Moved {
                     to: m.to_channel_id,
@@ -1862,6 +1949,18 @@ impl Task {
             }
             SessionCommand::VoiceLeave { reply } => self.queue_leave(live, Some(reply)),
             SessionCommand::SetCallHeld(c) => self.call_held = c,
+            SessionCommand::VoiceFrame(frame) => {
+                let sent = self.call_held.is_some()
+                    && live.is_some_and(|l| match &frame {
+                        VoiceFrame::Announce(a) => write(l, None, a),
+                        VoiceFrame::Offer(o) => write(l, None, o),
+                        VoiceFrame::Speak(s) => write(l, None, s),
+                        VoiceFrame::Watch(w) => write(l, None, w),
+                    });
+                if !sent {
+                    bump(&self.counters.voice_frames_unsent);
+                }
+            }
             SessionCommand::NetworkUp | SessionCommand::ResumeAfterCert => {}
             SessionCommand::Close { reply } => {
                 self.close_reply = Some(reply);

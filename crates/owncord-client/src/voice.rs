@@ -45,15 +45,19 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use owncord_core::{
-    Busy, CommandRoom, LeaveOutcome, SessionCommand, SessionHandle, VoiceSignal, new_request_id,
+    Busy, CommandRoom, LeaveOutcome, SessionCommand, SessionHandle, VoiceFrame, VoiceSignal,
+    new_request_id,
 };
 use owncord_crypto::IdentityKey;
-use owncord_proto::payloads::{Auth, VoiceStateRow};
+use owncord_proto::payloads::{
+    Auth, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferOut, VoiceSpeak, VoiceStateRow,
+    VoiceWatch,
+};
 use owncord_proto::{ChannelId, RequestId, SessionId, UserId};
 use owncord_voice_api::{
     CallOwnership, CallSecurity, DeviceSelection, DisconnectReason, JoinAttempt, KeyRole,
-    VoiceDirective, VoiceEngine, VoiceInboundEvent, VoiceOutput, VoiceOwner, VoiceParticipant,
-    VoiceToken,
+    OutboundSignal, PeerAnnounce, PeerOffer, VoiceDirective, VoiceEngine, VoiceInboundEvent,
+    VoiceOutput, VoiceOutputKind, VoiceOwner, VoiceParticipant, VoiceToken,
 };
 use tokio::sync::{oneshot, watch};
 
@@ -67,6 +71,11 @@ pub type OwnershipMap = BTreeMap<SessionId, CallOwnership>;
 pub struct VoiceCounters {
     /// Signals dropped because the session's gate was closed.
     pub gated: AtomicU64,
+    /// Call frames not sent: over the protocol's limits or a full command
+    /// queue.
+    pub frames_dropped: AtomicU64,
+    /// Peer announces and offers that arrived with no call held here.
+    pub unheld_e2ee: AtomicU64,
     /// Tokens that matched no outstanding join.
     pub stray_tokens: AtomicU64,
     /// Call security dropped because `auth_ok` named another user than it
@@ -169,6 +178,72 @@ pub struct VoiceOrchestrator {
 impl std::fmt::Debug for VoiceOrchestrator {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("VoiceOrchestrator").finish_non_exhaustive()
+    }
+}
+
+/// Most ids a `voice_watch` may carry (protocol.md).
+const MAX_WATCHED: usize = 16;
+/// Longest key text the server accepts.
+const MAX_KEY_TEXT: usize = 128;
+
+/// The wire frame for an engine signal, or `None` when it breaks the
+/// server's limits (the server would refuse it).
+fn wire_frame(sig: &OutboundSignal) -> Option<VoiceFrame> {
+    let key = |t: &Arc<str>| (t.len() <= MAX_KEY_TEXT).then(|| t.to_string());
+    Some(match sig {
+        OutboundSignal::Announce {
+            public_key,
+            signature,
+            identity_public_key,
+            video_decode,
+            key_slots,
+            bound_offers,
+        } => VoiceFrame::Announce(VoiceE2eeAnnounceOut {
+            public_key: key(public_key)?,
+            signature: key(signature)?,
+            identity_public_key: key(identity_public_key)?,
+            video_decode: video_decode.iter().map(ToString::to_string).collect(),
+            key_slots: *key_slots,
+            bound_offers: *bound_offers,
+        }),
+        OutboundSignal::Offer {
+            target,
+            encrypted_key,
+            iv,
+        } => VoiceFrame::Offer(VoiceE2eeOfferOut {
+            target_user_id: *target,
+            encrypted_key: key(encrypted_key)?,
+            iv: key(iv)?,
+        }),
+        OutboundSignal::Speak(on) => VoiceFrame::Speak(VoiceSpeak {
+            speaking: Some(*on),
+        }),
+        OutboundSignal::Watch { screens, music } => {
+            if screens.len() > MAX_WATCHED {
+                return None;
+            }
+            VoiceFrame::Watch(VoiceWatch {
+                user_ids: screens.clone(),
+                music_id: *music,
+            })
+        }
+        _ => return None,
+    })
+}
+
+fn peer_announce(a: &VoiceE2eeAnnounceIn) -> PeerAnnounce {
+    PeerAnnounce {
+        user: a.user_id,
+        public_key: a.public_key.as_str().into(),
+        signature: a.signature.as_str().into(),
+        identity_public_key: a.identity_public_key.as_deref().map(Arc::from),
+        video_decode: a
+            .video_decode
+            .iter()
+            .map(|c| Arc::from(c.as_str()))
+            .collect(),
+        key_slots: a.key_slots,
+        bound_offers: a.bound_offers,
     }
 }
 
@@ -587,6 +662,34 @@ impl VoiceOrchestrator {
         ok
     }
 
+    /// Sends a frame of the held call to its session. Dropped (and
+    /// counted) when `output` is not for the held call, breaks the
+    /// protocol's limits, or finds the session's command queue full; the
+    /// engine heals a lost frame by announcing again after a resume.
+    pub fn send_frame(&self, output: &VoiceOutput) {
+        let VoiceOutputKind::Frame(sig) = &output.kind else {
+            return;
+        };
+        let Some(frame) = wire_frame(sig) else {
+            self.counters.frames_dropped.fetch_add(1, Ordering::Relaxed);
+            return;
+        };
+        let st = self.lock();
+        if st.held != Some(output.owner) {
+            drop(st);
+            self.counters.stale_outputs.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        let sent = st
+            .sessions
+            .get(&output.owner.session_id)
+            .is_some_and(|s| s.command(None, SessionCommand::VoiceFrame(frame)).is_ok());
+        drop(st);
+        if !sent {
+            self.counters.frames_dropped.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
     /// One signal from `session`'s core, in order.
     pub fn on_signal(&self, session: SessionId, signal: VoiceSignal) {
         // Read before the state lock: no other lock is taken under it.
@@ -656,19 +759,52 @@ impl VoiceOrchestrator {
                         DisconnectReason::RemovedByServer,
                         CallOwnership::None,
                     );
-                    self.on_roster(st, session, Some(me), &roster, None);
+                    self.on_roster(st, session, Some(me), &roster, None, None);
                     return;
                 }
-                self.on_roster(st, session, Some(me), &roster, held_here);
+                self.on_roster(st, session, Some(me), &roster, held_here, None);
             }
-            VoiceSignal::Resync { roster, lost } => {
+            VoiceSignal::Resync {
+                roster,
+                announces,
+                lost,
+            } => {
                 let held_here = if lost {
                     self.after_lost_signals(st, session, &roster, held_here)
                 } else {
                     held_here
                 };
-                self.on_roster(st, session, None, &roster, held_here);
+                self.on_roster(
+                    st,
+                    session,
+                    None,
+                    &roster,
+                    held_here,
+                    Some((&announces, lost)),
+                );
             }
+            VoiceSignal::Announce(a) => match held_here {
+                Some(owner) => self.submit(VoiceDirective::Signal {
+                    owner,
+                    event: VoiceInboundEvent::Announce(peer_announce(&a)),
+                }),
+                None => {
+                    self.counters.unheld_e2ee.fetch_add(1, Ordering::Relaxed);
+                }
+            },
+            VoiceSignal::Offer(o) => match held_here {
+                Some(owner) => self.submit(VoiceDirective::Signal {
+                    owner,
+                    event: VoiceInboundEvent::Offer(PeerOffer {
+                        from: o.from_user_id,
+                        encrypted_key: o.encrypted_key.into(),
+                        iv: o.iv.into(),
+                    }),
+                }),
+                None => {
+                    self.counters.unheld_e2ee.fetch_add(1, Ordering::Relaxed);
+                }
+            },
             VoiceSignal::Resumed { me, after_restart } => {
                 if let Some(s) = st.sessions.get_mut(&session)
                     && s.set_me(me)
@@ -898,6 +1034,7 @@ impl VoiceOrchestrator {
         me: Option<UserId>,
         roster: &[VoiceStateRow],
         held_here: Option<VoiceOwner>,
+        resync: Option<(&[Arc<VoiceE2eeAnnounceIn>], bool)>,
     ) {
         let Some(s) = st.sessions.get_mut(&session) else {
             return;
@@ -911,18 +1048,28 @@ impl VoiceOrchestrator {
         }
         let Some(me) = s.me else { return };
         if let Some(owner) = held_here {
-            let participants = roster
+            let participants: Vec<VoiceParticipant> = roster
                 .iter()
                 .filter(|r| r.channel_id == owner.channel)
                 .map(participant)
                 .collect();
-            self.submit(VoiceDirective::Signal {
-                owner,
-                event: VoiceInboundEvent::Roster {
+            let event = match resync {
+                Some((announces, lost)) => VoiceInboundEvent::Resync {
+                    channel: owner.channel,
+                    announces: announces
+                        .iter()
+                        .filter(|a| participants.iter().any(|p| p.user == a.user_id))
+                        .map(|a| peer_announce(a))
+                        .collect(),
+                    participants,
+                    lost,
+                },
+                None => VoiceInboundEvent::Roster {
                     channel: owner.channel,
                     participants,
                 },
-            });
+            };
+            self.submit(VoiceDirective::Signal { owner, event });
             return;
         }
         let mine = roster
