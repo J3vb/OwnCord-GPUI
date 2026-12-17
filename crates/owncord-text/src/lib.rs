@@ -10,13 +10,15 @@
 //! Layer rules: `docs/architecture.md` section 2.3 and 2.4.
 //!
 //! Step 1 ships the plain-text sanitiser ([`sanitize_plain`]) and the frozen
-//! [`RichText`] AST; the markup parser is lane E.
+//! [`RichText`] AST; the markup parser is lane E. The deep-link grammar
+//! is [`deep_link`].
 
 #![cfg_attr(
     not(test),
     deny(clippy::indexing_slicing, clippy::arithmetic_side_effects)
 )]
 
+pub mod deep_link;
 mod rich;
 mod sanitize;
 
