@@ -188,8 +188,8 @@ pub const TOGGLE_WINDOW: Duration = Duration::from_secs(1);
 #[derive(Debug, Default)]
 pub struct VoiceCall {
     status: CallStatus,
-    /// The channel the timer runs for, and since when.
-    since: Option<(ChannelId, Instant)>,
+    /// The session and channel the timer runs for, and since when.
+    since: Option<(SessionId, ChannelId, Instant)>,
     controls: SelfVoice,
     /// A moderator's mute or deafen of the user in the call.
     moderation: Moderation,
@@ -287,8 +287,8 @@ impl VoiceCall {
     pub fn set_status(&mut self, status: CallStatus, now: Instant) -> bool {
         match (call_place(&status), self.since) {
             (None, _) => self.since = None,
-            (Some((_, c)), Some((old, _))) if old == c => {}
-            (Some((_, c)), _) => self.since = Some((c, now)),
+            (Some(place), Some((s, c, _))) if place == (s, c) => {}
+            (Some((s, c)), _) => self.since = Some((s, c, now)),
         }
         if status == self.status {
             return false;
@@ -307,9 +307,9 @@ impl VoiceCall {
     /// The voice panel at `now`; `None` while there is no call.
     pub fn panel(&self, now: Instant) -> Option<VoicePanel> {
         let (session, channel) = call_place(&self.status)?;
-        let elapsed = self
-            .since
-            .map_or(Duration::ZERO, |(_, at)| now.saturating_duration_since(at));
+        let elapsed = self.since.map_or(Duration::ZERO, |(_, _, at)| {
+            now.saturating_duration_since(at)
+        });
         let (phase, secured, ping_ms) = match &self.status {
             CallStatus::Held { media, .. } => {
                 let phase = match &media.state {
@@ -595,6 +595,27 @@ mod tests {
         assert_eq!(
             call.panel(at + Duration::from_secs(5)).unwrap().elapsed,
             Duration::from_secs(5)
+        );
+    }
+
+    #[test]
+    fn the_same_channel_id_on_another_server_starts_the_timer_again() {
+        let t0 = Instant::now();
+        let mut call = VoiceCall::new();
+        let connected = media(Some(EngineState::Connected { secured: true }), None);
+        call.set_status(held(10, 1, connected.clone()), t0);
+        let other = SessionId::new(2).unwrap();
+        let at = t0 + Duration::from_secs(30);
+        call.set_status(
+            CallStatus::Joining {
+                session: other,
+                channel: ch(10),
+            },
+            at,
+        );
+        assert_eq!(
+            call.panel(at + Duration::from_secs(4)).unwrap().elapsed,
+            Duration::from_secs(4)
         );
     }
 
