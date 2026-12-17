@@ -598,7 +598,11 @@ Rules:
   `wake`.
 - **Backoff**: 1 s to 30 s, exponential with full jitter. The failure count
   resets only after a connection stayed healthy for 60 s, so a server that
-  accepts and then closes is not redialled once a second.
+  accepts and then closes is not redialled once a second. While it waits,
+  `ConnectionState::Reconnecting` carries the next dial time (the offline
+  banner's countdown, UI-07) and whether Retry now may cut the wait short;
+  `Client::retry_now` sends the same signal as the network coming back, so
+  it never shortens a `server_restart` or `SERVER_BUSY` wait.
 - **`server_restart`**: with `delay_seconds > 0`, keep the session and show a
   countdown; first redial at `delay_seconds` plus a uniform offset in
   `[0, reconnect_spread_ms]` (a network-return signal does not shorten it);
@@ -1165,7 +1169,9 @@ markup, image, file-name, deep-link and broker vectors; fuzz corpus replay.
   (`NeedOlder` within 30 rows of the oldest held row, `NeedNewer` likewise
   while detached, `AtLiveEdge` to release history, `AtBottom` for read
   state); a `Failed` end is asked again at most every 2 s. It never calls
-  the client: the feature does.
+  the client: the feature does. With no rows it draws placeholder rows
+  until the window's older end is `End`, then the feature's start view
+  ("Welcome to #name", UI-07).
   The reference epoch is a hash of every member name, handle and role
   list, role name and colour, channel name and the reader's id; when it
   moves, the feature rebuilds its name index and calls
@@ -1481,6 +1487,9 @@ Additional windows: video pop-outs, optionally a compact incoming-call window.
   arguments) for UI text and `UserText` for user content, so "no literal UI
   strings" is type-enforced; `xtask check-ui-strings` catches the rest.
 - Dates, times and numbers use the system region from `owncord-platform`.
+  Until that lands, the list (UI-06) shows 24-hour times, ISO dates in
+  group headers and English day names in day dividers
+  (`owncord-viewmodel::time`).
 
 ### 10.6 Settings
 

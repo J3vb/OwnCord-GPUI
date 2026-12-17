@@ -104,7 +104,7 @@ pub fn now_unix() -> i64 {
 
 /// The label of `local` seen on `today`.
 pub fn time_label(local: DateTime, today: Date) -> TimeLabel {
-    let clock = format!("{:02}:{:02}", local.hour(), local.minute());
+    let clock = clock(local);
     let date = local.date();
     if date == today {
         return TimeLabel::Today(clock);
@@ -120,10 +120,58 @@ pub fn time_label(local: DateTime, today: Date) -> TimeLabel {
     ))
 }
 
+/// A day divider's day, split so the UI layer words "Today" and
+/// "Yesterday".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DayLabel {
+    /// Today.
+    Today,
+    /// Yesterday.
+    Yesterday,
+    /// Another day, written out ("Monday 14 December 2026").
+    Other(String),
+}
+
+/// The divider label of `date` seen on `today`.
+pub fn day_label(date: Date, today: Date) -> DayLabel {
+    if date == today {
+        return DayLabel::Today;
+    }
+    if today.yesterday().is_ok_and(|y| y == date) {
+        return DayLabel::Yesterday;
+    }
+    DayLabel::Other(date.strftime("%A %-d %B %Y").to_string())
+}
+
+/// The full date and time a hovered time shows ("Monday 14 December 2026
+/// 18:14").
+pub fn full_date_time(local: DateTime) -> String {
+    local.strftime("%A %-d %B %Y %H:%M").to_string()
+}
+
+/// The clock time alone ("18:14"), as follow-up lines show it on hover.
+pub fn clock(local: DateTime) -> String {
+    format!("{:02}:{:02}", local.hour(), local.minute())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use jiff::civil::date;
+
+    #[test]
+    fn days_are_today_yesterday_or_written_out() {
+        let today = date(2026, 12, 17);
+        assert_eq!(day_label(today, today), DayLabel::Today);
+        assert_eq!(day_label(date(2026, 12, 16), today), DayLabel::Yesterday);
+        assert_eq!(
+            day_label(date(2026, 12, 14), today),
+            DayLabel::Other("Monday 14 December 2026".into())
+        );
+        let t = date(2026, 12, 14).at(18, 4, 0, 0);
+        assert_eq!(full_date_time(t), "Monday 14 December 2026 18:04");
+        assert_eq!(clock(t), "18:04");
+    }
 
     #[test]
     fn relative_times_take_the_largest_whole_unit() {

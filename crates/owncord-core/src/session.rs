@@ -114,6 +114,11 @@ pub enum ConnectionState {
     Reconnecting {
         /// Failures counted so far.
         failures: u32,
+        /// When the next dial starts (the "Retrying in 4 s" countdown).
+        retry_at: std::time::Instant,
+        /// Whether [`SessionCommand::NetworkUp`] (Retry now) dials at once:
+        /// `false` while waiting out an announced server restart.
+        can_retry_now: bool,
     },
     /// `SERVER_BUSY`: waiting silently.
     ServerBusy,
@@ -393,7 +398,9 @@ pub enum SessionCommand {
     /// The viewer's own status and, when set, custom status line (`""`
     /// clears it). Waits for the server's budget ([`crate::presence`]).
     SetPresence(crate::presence::PresenceChange),
-    /// The OS reports the network came back: probe at once (section 4.5).
+    /// The OS reports the network came back, or the user pressed Retry
+    /// now: probe at once (section 4.5). A backoff wait ends at once; an
+    /// announced restart or `SERVER_BUSY` wait does not.
     NetworkUp,
     /// The user confirmed the pending certificate: dial again.
     ResumeAfterCert,
@@ -1254,10 +1261,13 @@ impl Task {
         let (until, shortenable) = match wait {
             Wait::Now => return !self.stop.is_cancelled(),
             Wait::For(d) => {
+                let until = Instant::now() + d;
                 self.set_state(ConnectionState::Reconnecting {
                     failures: self.backoff.failures(),
+                    retry_at: until.into_std(),
+                    can_retry_now: true,
                 });
-                (Instant::now() + d, true)
+                (until, true)
             }
             Wait::Busy(d) => {
                 self.set_state(ConnectionState::ServerBusy);
@@ -1266,6 +1276,8 @@ impl Task {
             Wait::Restart(at) => {
                 self.set_state(ConnectionState::Reconnecting {
                     failures: self.backoff.failures(),
+                    retry_at: at.into_std(),
+                    can_retry_now: false,
                 });
                 (at, false)
             }
