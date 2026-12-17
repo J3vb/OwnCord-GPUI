@@ -232,11 +232,8 @@ activation only asks for attention (G-261).
   the server, no mutes, no blocks, every preference on, "Suppress
   @everyone" off, not Do Not Disturb). The flash and the chime are planned
   here and delivered when the window and audio lanes offer them.
-  Waiting on the protocol crate: the webhook byline and its BOT mark
-  (`ChatMessage` has no `webhook_author` yet, so the account's name shows),
-  and the server-row gate for kinds this client does not know (the current
-  client ignores every non-empty `kind`; the decoder maps an unknown kind to
-  none).
+  A message with any `kind`, an unknown one included, is a server row and
+  never alerts, as in the current client.
 - **Text** in `owncord-desktop::notify`, as the current client words it
   (`lib/notificationDelivery.ts`, `i18n/connect.ts`): plain text through
   `sanitize_plain`; title at most 80 characters and body at most 100, each
