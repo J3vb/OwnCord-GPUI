@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use owncord_proto::payloads::{
     Capabilities, ChatDeleted, ChatEdited, ChatMessage, ChatSendOk, MessagePage, ReadyChannel,
-    VoiceStateRow,
+    VoiceE2eeAnnounceIn, VoiceStateRow,
 };
 use owncord_proto::{ChannelId, ClientMessageId, MessageId, RequestId, UserId, WsErrorCode};
 
@@ -90,6 +90,9 @@ pub struct DomainState {
     windows: BTreeMap<WindowKey, Window>,
     capabilities: Capabilities,
     voice: BTreeMap<UserId, VoiceStateRow>,
+    /// The latest `voice_e2ee_announce` of each peer, with the channel it
+    /// was in when it announced (keys are per join).
+    voice_keys: BTreeMap<UserId, (ChannelId, Arc<VoiceE2eeAnnounceIn>)>,
     outbox: Outbox,
     visible_clock: u64,
     /// Server clock minus device clock, ms.
@@ -153,6 +156,15 @@ impl DomainState {
         self.voice.values().cloned().collect()
     }
 
+    /// The stored announces of peers still in the channel they announced
+    /// in.
+    pub fn voice_keys(&self) -> Vec<Arc<VoiceE2eeAnnounceIn>> {
+        self.voice_keys
+            .values()
+            .map(|(_, a)| Arc::clone(a))
+            .collect()
+    }
+
     /// The channel tree.
     pub fn channel_tree(&self) -> Arc<[Arc<ChannelRow>]> {
         sorted_tree(&self.channels)
@@ -205,6 +217,7 @@ impl DomainState {
         }
         self.capabilities = capabilities;
         self.voice = voice.iter().map(|v| (v.user_id, v.clone())).collect();
+        self.retain_voice_keys();
         if let Some(offset) = clock_offset_ms {
             self.clock_offset_ms = offset;
         }
@@ -242,6 +255,40 @@ impl DomainState {
     /// `voice_state`.
     pub fn apply_voice_state(&mut self, row: &VoiceStateRow) {
         self.voice.insert(row.user_id, row.clone());
+        self.retain_voice_keys();
+    }
+
+    /// `voice_e2ee_announce`, live or from `voice_roster`. Kept only for
+    /// another user the roster shows in this user's voice channel; returns
+    /// whether it was kept.
+    pub fn apply_voice_announce(&mut self, announce: Arc<VoiceE2eeAnnounceIn>) -> bool {
+        let Some(me) = self.me.as_ref().map(|m| m.id) else {
+            return false;
+        };
+        let channel_of = |u: &UserId| self.voice.get(u).map(|v| v.channel_id);
+        let Some(channel) = channel_of(&announce.user_id)
+            .filter(|c| announce.user_id != me && channel_of(&me) == Some(*c))
+        else {
+            return false;
+        };
+        self.voice_keys
+            .insert(announce.user_id, (channel, announce));
+        true
+    }
+
+    /// Drops the keys of peers that left voice or changed channel, and
+    /// every key once this user is out of the channel they were stored
+    /// for.
+    fn retain_voice_keys(&mut self) {
+        let mine = self
+            .me
+            .as_ref()
+            .and_then(|m| self.voice.get(&m.id))
+            .map(|v| v.channel_id);
+        let voice = &self.voice;
+        self.voice_keys.retain(|user, (channel, _)| {
+            Some(*channel) == mine && voice.get(user).is_some_and(|v| v.channel_id == *channel)
+        });
     }
 
     /// `voice_leave` broadcast. Returns whether the roster changed.
@@ -252,6 +299,7 @@ impl DomainState {
             .is_some_and(|v| v.channel_id == channel)
         {
             self.voice.remove(&user);
+            self.retain_voice_keys();
             true
         } else {
             false
