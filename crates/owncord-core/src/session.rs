@@ -13,11 +13,11 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use owncord_proto::payloads::{
-    Auth, AuthError, AuthOk, ChannelActivity, ChannelCreate, ChannelDelete, ChannelFocus,
-    ChannelUpdate, ChatDeleted, ChatEdited, ChatMessage, ChatSendOk, ClientPayload, ErrorFrame,
-    MarkRead, MemberBan, MemberJoin, MemberTimeouts, MemberUpdate, MemberUpdateBatch, MentionCount,
-    MessagePage, Ping, Presence, PresenceBatch, ReadState, Ready, ReplaySource, RolesUpdate,
-    ServerPayload, ServerRestart, ThreadFocus, Typing, UserUpdate, VoiceDisconnected,
+    ActivityEntry, Auth, AuthError, AuthOk, ChannelActivity, ChannelCreate, ChannelDelete,
+    ChannelFocus, ChannelUpdate, ChatDeleted, ChatEdited, ChatMessage, ChatSendOk, ClientPayload,
+    ErrorFrame, MarkRead, MemberBan, MemberJoin, MemberTimeouts, MemberUpdate, MemberUpdateBatch,
+    MentionCount, MessagePage, Ping, Presence, PresenceBatch, ReadState, Ready, ReplaySource,
+    RolesUpdate, ServerPayload, ServerRestart, ThreadFocus, Typing, UserUpdate, VoiceDisconnected,
     VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin,
     VoiceLeaveRequest, VoiceLeft, VoiceMoved, VoiceRosterFrame, VoiceSpeak, VoiceStateFrame,
     VoiceStateRow, VoiceTokenFrame, VoiceWatch,
@@ -36,6 +36,7 @@ use tokio::time::{Instant, Interval, MissedTickBehavior, sleep_until};
 use tokio_util::sync::CancellationToken;
 
 use crate::accumulator::DeltaSink;
+use crate::alerts::{AlertMemory, AlertSink, LiveAlert, ReplayGate};
 use crate::connection::{
     Backoff, Connector, CseqTracker, FrameReader, FrameWriter, READER_QUEUE, SeqState, SeqVerdict,
     SessionConfig, Socket, WRITER_QUEUE, WallClock, gap_delay, jitter,
@@ -491,6 +492,8 @@ pub struct SessionParams {
     pub clock: Arc<dyn WallClock>,
     /// Receives delta groups; never blocks.
     pub sink: Arc<dyn DeltaSink>,
+    /// Receives alert inputs for notifications; never blocks.
+    pub alerts: Option<Arc<dyn AlertSink>>,
     /// Voice signals to the orchestrator (capacity [`VOICE_QUEUE`]).
     pub voice: mpsc::Sender<VoiceSignal>,
     /// The visible panes.
@@ -846,6 +849,9 @@ struct Task {
     history: Arc<dyn HistorySource>,
     clock: Arc<dyn WallClock>,
     sink: Arc<dyn DeltaSink>,
+    alerts: Option<Arc<dyn AlertSink>>,
+    replay: ReplayGate,
+    alert_memory: AlertMemory,
     voice_tx: mpsc::Sender<VoiceSignal>,
     voice_resync_owed: bool,
     /// A signal a roster cannot rebuild was dropped: the owed resync says
@@ -933,6 +939,9 @@ impl Task {
             clock: p.clock,
             root: p.parent.clone(),
             sink: p.sink,
+            alerts: p.alerts,
+            replay: ReplayGate::default(),
+            alert_memory: AlertMemory::default(),
             voice_tx: p.voice,
             voice_resync_owed: false,
             voice_lost: false,
@@ -977,6 +986,12 @@ impl Task {
     }
 
     // ----- outputs ---------------------------------------------------------
+
+    fn alert(&self, alert: LiveAlert) {
+        if let Some(sink) = self.alerts.as_ref().filter(|_| !self.stop.is_cancelled()) {
+            sink.offer(self.id, alert);
+        }
+    }
 
     fn emit(&mut self, kinds: Vec<DeltaKind>) {
         if kinds.is_empty() || self.stop.is_cancelled() {
@@ -1717,6 +1732,7 @@ impl Task {
             name: Arc::from(name),
         });
         ctx.expect_ready = ok.replay_source == ReplaySource::None;
+        self.replay.auth_ok(!ctx.expect_ready, self.clock.now_ms());
         if ctx.expect_ready {
             // A new seq epoch: watermark 0, duplicate filter cleared. Only a
             // full resync settles an owed `full_state`; a replay leaves it
@@ -1824,21 +1840,50 @@ impl Task {
                 }
             }),
             ServerMsgType::ChatMessage => decode(env).map(|m: ChatMessage| {
+                let replay = self.replay.is_replay(&m, self.clock.now_ms());
                 let d = self.domain.apply_chat_message(&m, next);
                 self.emit(d);
                 self.send_marks(live);
+                if !replay {
+                    self.alert(LiveAlert::Message(Arc::new(m)));
+                }
             }),
             ServerMsgType::ReadState => decode(env).map(|r: ReadState| {
                 let d = self.domain.apply_read_state(&r);
                 self.emit(d);
             }),
             ServerMsgType::MentionCount => decode(env).map(|m: MentionCount| {
-                let d = self.domain.apply_mention_count(m.channel_id, m.count);
+                let c = m.channel_id;
+                // The channel being read keeps no total; its frames are not
+                // rises.
+                let previous = match self.domain.unread(c) {
+                    _ if self.domain.reading() == Some(c) => None,
+                    Some(row) => Some(row.mentions),
+                    None => Some(self.alert_memory.untracked_mentions(c, m.count)),
+                };
+                let d = self.domain.apply_mention_count(c, m.count);
                 self.emit(d);
+                if let Some(previous) = previous.filter(|p| *p != m.count) {
+                    self.alert(LiveAlert::MentionCount {
+                        channel: m.channel_id,
+                        previous,
+                        count: m.count,
+                    });
+                }
             }),
             ServerMsgType::ChannelActivity => decode(env).map(|a: ChannelActivity| {
+                // Judged before the counters take the entries in: an entry
+                // at or below the channel's newest known message was seen.
+                let domain = &self.domain;
+                let fresh: Arc<[ActivityEntry]> = self
+                    .alert_memory
+                    .fresh_activity(&a.channels, |c| domain.unread(c).map(|r| r.last_message))
+                    .into();
                 let d = self.domain.apply_channel_activity(&a.channels);
                 self.emit(d);
+                if !fresh.is_empty() {
+                    self.alert(LiveAlert::Activity(fresh));
+                }
             }),
             ServerMsgType::ChatSendOk => decode(env).map(|ok: ChatSendOk| {
                 let d = self.domain.apply_chat_send_ok(&ok, env.id, next);
