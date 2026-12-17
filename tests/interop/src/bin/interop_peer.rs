@@ -32,12 +32,12 @@ use std::time::Duration;
 
 use owncord_client::{
     AccountData, Client, ClientError, ClientHandle, ClientTimings, ConnectParams, PeerPinStore,
-    SignInApi, SignInStep, sign_in,
+    ServerMap, SignInApi, SignInStep, sign_in,
 };
 use owncord_core::ConnectionState;
 use owncord_interop_tests::audio::SyntheticAudio;
 use owncord_interop_tests::observe::{Observed, observe};
-use owncord_interop_tests::servers::{MemoryBackend, ServerMap};
+use owncord_interop_tests::servers::{EngineServers, MemoryBackend};
 use owncord_platform::Keychain;
 use owncord_proto::{ChannelId, SessionId, UserId};
 use owncord_transport::{
@@ -296,14 +296,21 @@ async fn run() -> Result<(), String> {
 
     // The real stack: engine on the synthetic device, client over it.
     let rt = tokio::runtime::Handle::current();
-    let servers = Arc::new(ServerMap::default());
+    let servers = ServerMap::new();
     let audio = SyntheticAudio::new(rt.clone(), args.tone_hz);
-    let (engine, outputs) = LiveKitEngine::start(&rt, servers.clone(), audio.clone());
+    let (engine, outputs) = LiveKitEngine::start(
+        &rt,
+        Arc::new(EngineServers(Arc::clone(&servers))),
+        audio.clone(),
+    );
     let (outputs, observed, _forwarder) = observe(outputs, |kind, text| {
         emit(kind, json!({ "text": text }));
     });
-    let client = Client::start(engine, outputs, ClientTimings::default(), || {})
-        .map_err(|e| format!("client: {e:?}"))?;
+    // The client keeps each session's server in `servers` (over_transport
+    // names it), as the app does.
+    let client =
+        Client::start_with_servers(engine, outputs, ClientTimings::default(), servers, || {})
+            .map_err(|e| format!("client: {e:?}"))?;
     let handle = client.handle();
     handle.set_peer_pins(PeerPinStore::in_memory());
 
@@ -320,7 +327,6 @@ async fn run() -> Result<(), String> {
         .connect(params)
         .await
         .map_err(|e| format!("connect: {e:?}"))?;
-    servers.set(session, addr.clone());
     let state = handle
         .connection_state(session)
         .map_err(|e| format!("state: {e:?}"))?;

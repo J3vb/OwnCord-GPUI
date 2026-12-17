@@ -17,5 +17,6 @@ pub mod logging;
 pub mod metrics;
 pub mod platform;
 pub mod shell;
+pub mod voice;
 
 pub use app::{RunConfig, StartError, Started, run};

@@ -1,37 +1,25 @@
-//! The two pieces of the app the test needs and the app does not have yet
-//! (`owncord-app` wires them at the voice step): the session-to-server map
-//! the engine resolves a token's URL against, and a keychain in memory.
+//! The engine's view of the client's session-to-server map, as the app
+//! has it (`owncord-app`'s `voice::EngineServers`; a test crate cannot link
+//! the app), and a keychain in memory.
 
 use std::collections::HashMap;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
+use owncord_client::ServerMap;
 use owncord_platform::{PlatformError, SecretBackend};
 use owncord_proto::SessionId;
 use owncord_transport::ServerAddr;
 use owncord_voice::SessionServers;
 use secrecy::SecretString;
 
-/// Which server each live session is signed in to.
-#[derive(Debug, Default)]
-pub struct ServerMap(Mutex<HashMap<SessionId, ServerAddr>>);
+/// The client's [`ServerMap`] (kept by `Client::start_with_servers`) as
+/// the engine reads it.
+#[derive(Debug)]
+pub struct EngineServers(pub Arc<ServerMap>);
 
-impl ServerMap {
-    /// Records the server of `session`. Call it before the first join.
-    pub fn set(&self, session: SessionId, server: ServerAddr) {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(session, server);
-    }
-}
-
-impl SessionServers for ServerMap {
+impl SessionServers for EngineServers {
     fn server(&self, session: SessionId) -> Option<ServerAddr> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&session)
-            .cloned()
+        self.0.server(session)
     }
 }
 
@@ -74,19 +62,11 @@ mod tests {
     use owncord_client::load_identity;
     use owncord_platform::Keychain;
     use owncord_proto::UserId;
-    use owncord_transport::AddrPolicy;
-    use std::sync::Arc;
 
     #[test]
-    fn a_session_resolves_to_its_server() {
-        let map = ServerMap::default();
-        let s = SessionId::new(1).unwrap();
-        assert!(map.server(s).is_none());
-        let addr =
-            ServerAddr::parse("https://chat.example.org:8443", AddrPolicy::default()).unwrap();
-        map.set(s, addr.clone());
-        assert_eq!(map.server(s).unwrap().key(), addr.key());
-        assert!(map.server(SessionId::new(2).unwrap()).is_none());
+    fn the_engine_sees_no_server_for_an_unknown_session() {
+        let servers = EngineServers(ServerMap::new());
+        assert!(servers.server(SessionId::new(1).unwrap()).is_none());
     }
 
     #[tokio::test]

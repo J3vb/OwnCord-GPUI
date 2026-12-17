@@ -1,4 +1,5 @@
-//! The engine the app runs until it builds the LiveKit engine.
+//! An engine with no media, for tests above the voice crate that need a
+//! real `VoiceEngine` but no LiveKit (the app runs `LiveKitEngine`).
 
 use std::future::Future;
 use std::pin::Pin;
@@ -10,7 +11,6 @@ use owncord_voice_api::{
 };
 
 /// A voice engine with no media: it accepts directives and does nothing.
-/// Step 1 offers no way to join voice, so nothing submits a `Connect`.
 #[derive(Debug)]
 pub struct UnavailableEngine {
     // Held so the client's output loop stays open until shutdown.

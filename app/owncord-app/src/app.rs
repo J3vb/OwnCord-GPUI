@@ -12,10 +12,9 @@ use gpui::{
 use owncord_bridge::{Quit, QuitSteps, RuntimeSlot, ShutdownPlan, Tokio, Wake, spawn_tokio};
 use owncord_client::platform::{self as os, InstanceLock, InstanceRequest, PlatformEvent};
 use owncord_client::types::{ConnectionState, SessionId};
-use owncord_client::{Client, ClientHandle, ClientTimings, PersistRoot, Persistence};
+use owncord_client::{ClientHandle, PersistRoot, Persistence};
 use owncord_ui::DestinationRegistry;
 use owncord_viewmodel::{TimeZone, ViewModels, start_pump};
-use owncord_voice::UnavailableEngine;
 
 use crate::alerts;
 use crate::chat::ClientChat;
@@ -114,13 +113,17 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             .handle()
             .ok_or(owncord_client::ClientError::NoRuntime)?;
         let _enter = rt.enter();
-        let (engine, outputs) = UnavailableEngine::start();
-        let w = Arc::clone(&wake);
-        let client = Client::start(engine, outputs, ClientTimings::default(), move || w.wake())?;
         let persistence = match &config.persist {
             Some(root) => Persistence::open(root),
             None => Persistence::in_memory(),
         };
+        // The LiveKit engine and its signalling clients, before any join;
+        // nothing media-related starts until the first call (D-59).
+        let w = Arc::clone(&wake);
+        let client = crate::voice::start_client(Arc::clone(&persistence.pins), move || w.wake())?;
+        client
+            .handle()
+            .set_peer_pins(Arc::clone(&persistence.peer_pins));
         (client, persistence)
     };
     let (client, persistence) = client;
@@ -313,7 +316,8 @@ fn exit_after_hang() {
 
 /// Wires the quit path (section 3.6): closing the last window without a
 /// live tray (D-42) quits through the bridge's shutdown sequence, which runs the client's shutdown
-/// (step 2), the persist stop (step 3: `persist`) and the runtime's shutdown
+/// (step 2), the persist stop (step 3: `persist`, which flushes the voice
+/// peer pins before it stops the writer) and the runtime's shutdown
 /// (step 5) before GPUI quits; `on_hang` is the watchdog's action (step 6).
 /// GPUI's own quit handlers get 200 ms (G-131), so the sequence runs before
 /// `App::quit`, not inside its handler.

@@ -9,7 +9,10 @@
 //! Locks: `Inner::registry` (live sessions and unacknowledged barriers) is
 //! one `std::sync::Mutex`, held only to check, insert, remove or look up
 //! entries, never across `.await`; a session leaves the registry and its
-//! profile's barrier is set in the same critical section.
+//! profile's barrier is set in the same critical section. The session's
+//! entry in the voice engine's [`ServerMap`] is added and removed in the
+//! same sections (its lock is taken under the registry's, never the
+//! reverse).
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -26,9 +29,9 @@ use owncord_core::{
 use owncord_platform::{AccountKind, Keychain, KeychainAccount};
 use owncord_proto::payloads::UserStatus;
 use owncord_proto::{ChannelId, RequestId, SessionId, UserId};
-use owncord_transport::Transport;
+use owncord_transport::{ServerAddr, Transport};
 use owncord_voice_api::{
-    CallOwnership, CallSecurity, VoiceEngine, VoiceOutputKind, VoiceOutputReceiver,
+    CallOwnership, CallSecurity, PeerVolume, VoiceEngine, VoiceOutputKind, VoiceOutputReceiver,
 };
 use secrecy::SecretString;
 use tokio::sync::{Notify, mpsc, watch};
@@ -38,10 +41,11 @@ use tokio_util::sync::CancellationToken;
 
 use crate::alert_queue::AlertQueue;
 use crate::error::ClientError;
+use crate::servers::ServerMap;
 use crate::settings::SettingsStore;
 use crate::signin::SignOutApi;
 use crate::voice::{OwnershipMap, VoiceOrchestrator};
-use crate::voice_identity::{PeerPinStore, load_identity};
+use crate::voice_identity::{IdentityError, LoadedIdentity, PeerPinStore, load_identity};
 
 /// Capacity of core -> orchestrator signals per session (section 3.3).
 pub const VOICE_SIGNAL_QUEUE: usize = 256;
@@ -64,6 +68,11 @@ pub struct ClientTimings {
     /// The part of [`ClientTimings::shutdown`] kept for closing the voice
     /// engine (1 s); teardowns get the rest.
     pub engine_close: Duration,
+    /// How long `connect` waits for the voice identity key so the session's
+    /// `auth` carries it (2 s, D-59); a slower keychain lets the session
+    /// start without it, and the key still sets the call security when it
+    /// lands.
+    pub identity: Duration,
 }
 
 impl Default for ClientTimings {
@@ -75,6 +84,7 @@ impl Default for ClientTimings {
             logout: Duration::from_secs(2),
             shutdown: Duration::from_secs(3),
             engine_close: Duration::from_secs(1),
+            identity: Duration::from_secs(2),
         }
     }
 }
@@ -125,6 +135,10 @@ pub struct ConnectParams {
     pub leave_owed: bool,
     /// What sign-out and forget remove; `None` keeps nothing to remove.
     pub account: Option<AccountData>,
+    /// The server the session signs in to, for the voice engine's URL
+    /// checks ([`ServerMap`]); `None` for an in-process connector, whose
+    /// calls then fail to connect.
+    pub server: Option<ServerAddr>,
 }
 
 impl std::fmt::Debug for ConnectParams {
@@ -158,6 +172,7 @@ impl ConnectParams {
             first_sign_in: false,
             leave_owed: false,
             account: None,
+            server: None,
         }
     }
 
@@ -165,6 +180,7 @@ impl ConnectParams {
     pub fn over_transport(profile: String, transport: Arc<Transport>, token: SecretString) -> Self {
         Self {
             profile,
+            server: Some(transport.addr().clone()),
             history: Arc::new(RestHistory::new(Arc::clone(&transport), token.clone())),
             connector: Arc::new(TransportConnector::new(transport)),
             token,
@@ -250,6 +266,8 @@ struct Inner {
     teardown_done: Notify,
     /// Peer pins for voice; until set, no call gets security.
     peer_pins: Mutex<Option<Arc<PeerPinStore>>>,
+    /// The server of every session in `registry`, for the voice engine.
+    servers: Arc<ServerMap>,
     /// Tests: runs right after a teardown's registry section.
     #[cfg(test)]
     after_removal: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
@@ -324,6 +342,22 @@ impl Client {
         timings: ClientTimings,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self, ClientError> {
+        Self::start_with_servers(engine, outputs, timings, ServerMap::new(), wake)
+    }
+
+    /// As [`Client::start`], keeping the server of each live session in
+    /// `servers`, the map the voice engine was built with (D-59).
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoRuntime`] outside a tokio runtime.
+    pub fn start_with_servers(
+        engine: Arc<dyn VoiceEngine>,
+        outputs: VoiceOutputReceiver,
+        timings: ClientTimings,
+        servers: Arc<ServerMap>,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Result<Self, ClientError> {
         let rt = tokio::runtime::Handle::try_current().map_err(|_| ClientError::NoRuntime)?;
         let settings = Arc::new(SettingsStore::new());
         let voice = Arc::new(VoiceOrchestrator::new(
@@ -349,6 +383,7 @@ impl Client {
             teardowns: AtomicUsize::new(0),
             teardown_done: Notify::new(),
             peer_pins: Mutex::new(None),
+            servers,
             #[cfg(test)]
             after_removal: Mutex::new(None),
         });
@@ -428,22 +463,62 @@ async fn route_outputs(
     }
 }
 
-/// Loads (or creates) the identity key of `user` on `host` and sets the
-/// session's call security. On failure joins stay refused.
-async fn set_identity(
-    voice: Arc<VoiceOrchestrator>,
-    session: SessionId,
-    keychain: Keychain,
+/// A session's voice identity key load: who it is for and how far it got.
+struct IdentityLoad {
     user: UserId,
     host: String,
     pins: Arc<PeerPinStore>,
+    key: IdentityKeyState,
+}
+
+enum IdentityKeyState {
+    /// Loaded before the session started; `auth` carries its public key.
+    Ready(Result<LoadedIdentity, IdentityError>),
+    /// Still loading when the session had to start.
+    Later(JoinHandle<Result<LoadedIdentity, IdentityError>>),
+}
+
+impl IdentityLoad {
+    /// Sets the session's call security once the key is there: at once
+    /// when it was loaded before the session started, else from a task of
+    /// its own. On failure joins stay refused.
+    fn finish(self, voice: Arc<VoiceOrchestrator>, session: SessionId) {
+        let Self {
+            user,
+            host,
+            pins,
+            key,
+        } = self;
+        match key {
+            IdentityKeyState::Ready(result) => {
+                set_identity(&voice, session, user, &host, &pins, result);
+            }
+            IdentityKeyState::Later(load) => {
+                tokio::spawn(async move {
+                    let result = load.await.unwrap_or(Err(IdentityError::Keychain));
+                    set_identity(&voice, session, user, &host, &pins, result);
+                });
+            }
+        }
+    }
+}
+
+/// Sets the session's call security from a loaded identity key of `user`
+/// on `host`. On failure joins stay refused.
+fn set_identity(
+    voice: &VoiceOrchestrator,
+    session: SessionId,
+    user: UserId,
+    host: &str,
+    pins: &Arc<PeerPinStore>,
+    result: Result<LoadedIdentity, IdentityError>,
 ) {
-    match load_identity(&keychain, user, &host).await {
+    match result {
         Ok(identity) => {
             let security = CallSecurity {
                 me: user,
                 identity: identity.secret,
-                pins: pins.book(&host),
+                pins: pins.book(host),
             };
             if let Err(e) = voice.set_security(session, security) {
                 tracing::warn!(error = %e, "voice identity not accepted");
@@ -532,7 +607,7 @@ impl ClientHandle {
     ///
     /// [`ClientError::BarrierPending`], [`ClientError::ProfileLive`] when a
     /// session of the profile is live, or [`ClientError::ShuttingDown`].
-    pub async fn connect(&self, params: ConnectParams) -> Result<SessionId, ClientError> {
+    pub async fn connect(&self, mut params: ConnectParams) -> Result<SessionId, ClientError> {
         let inner = &self.inner;
         let wait = async {
             loop {
@@ -546,6 +621,7 @@ impl ClientHandle {
         tokio::time::timeout(inner.timings.barrier, wait)
             .await
             .map_err(|_| ClientError::BarrierPending)?;
+        let identity = self.load_identity_for(&mut params).await;
         let (voice_tx, voice_rx) = mpsc::channel(VOICE_SIGNAL_QUEUE);
         let id = {
             // Checked and inserted in one critical section: two connects of
@@ -586,10 +662,10 @@ impl ClientHandle {
                 .voice
                 .register(id, session.handle(), params.identity_public_key);
             let router = tokio::spawn(route_signals(Arc::clone(&inner.voice), id, voice_rx));
-            let identity = params
-                .account
-                .as_ref()
-                .map(|a| (a.keychain.clone(), a.user, a.host.clone()));
+            if let Some(server) = params.server {
+                // Visible to the engine before any join can name the session.
+                inner.servers.insert(id, server);
+            }
             reg.sessions.insert(
                 id,
                 Entry {
@@ -600,23 +676,46 @@ impl ClientHandle {
                     account: params.account,
                 },
             );
-            if let (Some((keychain, user, host)), Some(pins)) =
-                (identity, lock(&inner.peer_pins).clone())
-            {
-                // Off the start path: the session connects meanwhile, and
-                // joins answer `VoiceNotReady` until this lands.
-                tokio::spawn(set_identity(
-                    Arc::clone(&inner.voice),
-                    id,
-                    keychain,
-                    user,
-                    host,
-                    pins,
-                ));
+            if let Some(identity) = identity {
+                // Joins answer `VoiceNotReady` until the security is set.
+                identity.finish(Arc::clone(&inner.voice), id);
             }
             id
         };
         Ok(id)
+    }
+
+    /// Loads the voice identity key of `params`' account when the peer pin
+    /// store is set, waiting at most [`ClientTimings::identity`] so the
+    /// session's `auth` carries the public key (E2E-3); a load still
+    /// running then goes on in its own task.
+    async fn load_identity_for(&self, params: &mut ConnectParams) -> Option<IdentityLoad> {
+        let account = params.account.as_ref()?;
+        let pins = lock(&self.inner.peer_pins).clone()?;
+        let (keychain, user, host) = (account.keychain.clone(), account.user, account.host.clone());
+        let key_host = host.clone();
+        let mut load = tokio::spawn(async move { load_identity(&keychain, user, &key_host).await });
+        let key = match tokio::time::timeout(self.inner.timings.identity, &mut load).await {
+            Ok(joined) => {
+                let result = joined.unwrap_or(Err(IdentityError::Keychain));
+                if let Ok(identity) = &result {
+                    params
+                        .identity_public_key
+                        .get_or_insert_with(|| identity.public.clone());
+                }
+                IdentityKeyState::Ready(result)
+            }
+            Err(_) => {
+                tracing::info!("voice identity key still loading; signing in without it");
+                IdentityKeyState::Later(load)
+            }
+        };
+        Some(IdentityLoad {
+            user,
+            host,
+            pins,
+            key,
+        })
     }
 
     /// The peer pin store every session's calls use (the app opens it at
@@ -778,6 +877,32 @@ impl ClientHandle {
         let _ = self.inner.voice.leave(session);
     }
 
+    /// Mutes or unmutes the microphone of the held call and of every later
+    /// call.
+    pub fn set_voice_muted(&self, muted: bool) {
+        self.inner.voice.set_muted(muted);
+    }
+
+    /// Deafens or undeafens the held call and every later call.
+    pub fn set_voice_deafened(&self, deafened: bool) {
+        self.inner.voice.set_deafened(deafened);
+    }
+
+    /// Sets the playback volume of `user` on `session`'s server, for the
+    /// held call and every later call of the session.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`].
+    pub fn set_peer_volume(
+        &self,
+        session: SessionId,
+        user: UserId,
+        volume: PeerVolume,
+    ) -> Result<(), ClientError> {
+        self.inner.voice.set_peer_volume(session, user, volume)
+    }
+
     /// The UI pump applied the `SessionEnded` barrier of `session`.
     pub fn ack_session_ended(&self, session: SessionId) {
         lock(&self.inner.registry)
@@ -811,6 +936,7 @@ impl ClientHandle {
             let Some(entry) = reg.sessions.remove(&session) else {
                 return TeardownReport::default();
             };
+            inner.servers.remove(session);
             reg.barriers.insert(entry.profile.clone(), session);
             (entry, Running::new(inner))
         };
@@ -1048,6 +1174,7 @@ mod tests {
                 first_sign_in: false,
                 leave_owed: false,
                 account: None,
+                server: None,
             })
             .await
             .unwrap();

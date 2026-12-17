@@ -39,7 +39,11 @@
 //! - a call signal the engine refuses as busy is owed to the held call and
 //!   rebuilt by a resync core is asked for, so the engine still gets every
 //!   peer's latest announce (a refused offer makes that resync lossy, and
-//!   the engine announces again).
+//!   the engine announces again);
+//! - the user's mute, deafen and per-peer volumes are kept here and handed
+//!   to the engine right after each `Connect` (a first join and every
+//!   rejoin), in order behind it, so a call never starts in another state
+//!   than the user's; a change while a call is held goes to it at once.
 //!
 //! Engine frames (E2EE announce and offers, speaking, watch) are routed by
 //! the voice lane; step 1 checks their owner and counts them.
@@ -60,8 +64,8 @@ use owncord_proto::payloads::{
 use owncord_proto::{ChannelId, RequestId, SessionId, UserId};
 use owncord_voice_api::{
     CallOwnership, CallSecurity, DeviceSelection, DisconnectReason, JoinAttempt, KeyRole,
-    OutboundSignal, PeerAnnounce, PeerOffer, VoiceDirective, VoiceEngine, VoiceInboundEvent,
-    VoiceOutput, VoiceOutputKind, VoiceOwner, VoiceParticipant, VoiceToken,
+    OutboundSignal, PeerAnnounce, PeerOffer, PeerVolume, VoiceDirective, VoiceEngine,
+    VoiceInboundEvent, VoiceOutput, VoiceOutputKind, VoiceOwner, VoiceParticipant, VoiceToken,
 };
 use tokio::sync::{Notify, oneshot, watch};
 
@@ -131,6 +135,10 @@ struct SessionVoice {
     /// The identity public key the session sent in `auth`, if any: the key
     /// in `security` must be the same.
     auth_identity: Option<String>,
+    /// Playback volumes the user set for peers of this session's server
+    /// (user ids are per server); only those other than the default, at
+    /// most [`MAX_PEER_VOLUMES`].
+    volumes: HashMap<UserId, PeerVolume>,
 }
 
 /// Call signals of the held call the engine refused: a resync from core
@@ -157,9 +165,14 @@ struct State {
     resync: Option<OwedResync>,
     /// Directives other than call signals that the engine refused, in
     /// order; nothing is handed to the engine before them. At most the
-    /// `Disconnect` of a call the engine joined, then the `Connect` and one
-    /// `Resumed` of the current call.
+    /// `Disconnect` of a call the engine joined, then the `Connect`, one
+    /// `Resumed`, one `SetMuted`, one `SetDeafened` and one `SetPeerVolume`
+    /// per peer of the current call.
     pending: VecDeque<VoiceDirective>,
+    /// The user muted the microphone (every call, until unmuted).
+    muted: bool,
+    /// The user deafened (every call, until undeafened).
+    deafened: bool,
     /// The engine is being closed: nothing more is handed to it.
     closed: bool,
     /// Ownership changed since the last publish.
@@ -215,6 +228,9 @@ impl std::fmt::Debug for VoiceOrchestrator {
 
 /// Most ids a `voice_watch` may carry (protocol.md).
 const MAX_WATCHED: usize = 16;
+/// Most peer volumes kept per session; a volume for one more peer still
+/// reaches the held call.
+pub const MAX_PEER_VOLUMES: usize = 1024;
 /// Longest key text the server accepts.
 const MAX_KEY_TEXT: usize = 128;
 
@@ -304,6 +320,8 @@ impl VoiceOrchestrator {
                 attempt: JoinAttempt(0),
                 resync: None,
                 pending: VecDeque::new(),
+                muted: false,
+                deafened: false,
                 closed: false,
                 changed: false,
                 generation: 0,
@@ -432,10 +450,11 @@ impl VoiceOrchestrator {
     }
 
     /// Keeps a directive the engine could not take, to hand over before
-    /// anything else. A `Resumed` replaces a kept one of the same call. A
-    /// `Disconnect` drops the kept `Resumed` of its call, and with a kept
-    /// `Connect` of its call it is dropped too: the engine never joined
-    /// that call.
+    /// anything else. A `Resumed` replaces a kept one of the same call, and
+    /// a mute, deafen or peer volume replaces the kept one of the same call
+    /// (and peer). A `Disconnect` drops the kept `Resumed`, mute, deafen and
+    /// volumes of its call, and with a kept `Connect` of its call it is
+    /// dropped too: the engine never joined that call.
     fn keep(&self, st: &mut State, d: VoiceDirective) {
         match &d {
             VoiceDirective::Disconnect { owner, .. } => {
@@ -445,8 +464,13 @@ impl VoiceOrchestrator {
                     |p| !matches!(p, VoiceDirective::Connect { owner: o, .. } if *o == owner),
                 );
                 let never_joined = st.pending.len() != before;
-                st.pending
-                    .retain(|p| !matches!(p, VoiceDirective::Resumed { owner: o } if *o == owner));
+                st.pending.retain(|p| match p {
+                    VoiceDirective::Resumed { owner: o }
+                    | VoiceDirective::SetMuted { owner: o, .. }
+                    | VoiceDirective::SetDeafened { owner: o, .. }
+                    | VoiceDirective::SetPeerVolume { owner: o, .. } => *o != owner,
+                    _ => true,
+                });
                 if never_joined {
                     return;
                 }
@@ -455,6 +479,25 @@ impl VoiceOrchestrator {
                 let owner = *owner;
                 st.pending
                     .retain(|p| !matches!(p, VoiceDirective::Resumed { owner: o } if *o == owner));
+            }
+            VoiceDirective::SetMuted { owner, .. } => {
+                let owner = *owner;
+                st.pending.retain(
+                    |p| !matches!(p, VoiceDirective::SetMuted { owner: o, .. } if *o == owner),
+                );
+            }
+            VoiceDirective::SetDeafened { owner, .. } => {
+                let owner = *owner;
+                st.pending.retain(
+                    |p| !matches!(p, VoiceDirective::SetDeafened { owner: o, .. } if *o == owner),
+                );
+            }
+            VoiceDirective::SetPeerVolume { owner, user, .. } => {
+                let (owner, user) = (*owner, *user);
+                st.pending.retain(|p| {
+                    !matches!(p, VoiceDirective::SetPeerVolume { owner: o, user: u, .. }
+                        if *o == owner && *u == user)
+                });
             }
             _ => {}
         }
@@ -571,6 +614,7 @@ impl VoiceOrchestrator {
                 leave_unsent: false,
                 security: None,
                 auth_identity: auth_identity.filter(|k| Auth::identity_key_is_valid(k)),
+                volumes: HashMap::new(),
             },
         );
         st.changed = true;
@@ -606,6 +650,90 @@ impl VoiceOrchestrator {
         }
         s.security = Some(security);
         Ok(())
+    }
+
+    /// Mutes or unmutes the microphone: the held call at once, and every
+    /// later call from its start.
+    pub fn set_muted(&self, muted: bool) {
+        let mut st = self.lock();
+        st.muted = muted;
+        if let Some(owner) = st.held {
+            self.submit(&mut st, VoiceDirective::SetMuted { owner, muted });
+        }
+        self.release(st);
+    }
+
+    /// Deafens or undeafens: the held call at once, and every later call
+    /// from its start.
+    pub fn set_deafened(&self, deafened: bool) {
+        let mut st = self.lock();
+        st.deafened = deafened;
+        if let Some(owner) = st.held {
+            self.submit(&mut st, VoiceDirective::SetDeafened { owner, deafened });
+        }
+        self.release(st);
+    }
+
+    /// Sets the playback volume of `user` on `session`'s server: the held
+    /// call at once when it is that session's, and every later call of the
+    /// session from its start.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`].
+    pub fn set_peer_volume(
+        &self,
+        session: SessionId,
+        user: UserId,
+        volume: PeerVolume,
+    ) -> Result<(), ClientError> {
+        let mut st = self.lock();
+        let s = st
+            .sessions
+            .get_mut(&session)
+            .filter(|s| s.gate_open)
+            .ok_or(ClientError::NoSession)?;
+        if volume == PeerVolume::DEFAULT {
+            s.volumes.remove(&user);
+        } else if s.volumes.len() < MAX_PEER_VOLUMES || s.volumes.contains_key(&user) {
+            s.volumes.insert(user, volume);
+        }
+        if let Some(owner) = st.held.filter(|o| o.session_id == session) {
+            self.submit(
+                &mut st,
+                VoiceDirective::SetPeerVolume {
+                    owner,
+                    user,
+                    volume,
+                },
+            );
+        }
+        self.release(st);
+        Ok(())
+    }
+
+    /// Hands the user's mute, deafen and peer volumes to the engine for
+    /// `owner`'s call, right after its `Connect`: the engine starts every
+    /// call unmuted, undeafened and at full volume.
+    fn send_controls(&self, st: &mut State, owner: VoiceOwner) {
+        let (muted, deafened) = (st.muted, st.deafened);
+        self.submit(st, VoiceDirective::SetMuted { owner, muted });
+        self.submit(st, VoiceDirective::SetDeafened { owner, deafened });
+        let volumes: Vec<(UserId, PeerVolume)> = st
+            .sessions
+            .get(&owner.session_id)
+            .map(|s| s.volumes.iter().map(|(u, v)| (*u, *v)).collect())
+            .unwrap_or_default();
+        for (user, volume) in volumes {
+            self.submit(
+                st,
+                VoiceDirective::SetPeerVolume {
+                    owner,
+                    user,
+                    volume,
+                },
+            );
+        }
     }
 
     /// Joins `channel` on `session`. `user_initiated` only for a click. A
@@ -1248,6 +1376,7 @@ impl VoiceOrchestrator {
                 security,
             },
         );
+        self.send_controls(st, owner);
         st.changed = true;
     }
 
