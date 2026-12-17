@@ -105,7 +105,7 @@ pub fn messages(channel: i64, count: usize) -> Arc<[Arc<MessageRow>]> {
                 edited_at: None,
                 attachments: 0,
                 client_message_id: None,
-                broadcast: Default::default(),
+                mentions: Default::default(),
                 state: RowState::Delivered,
             })
         })

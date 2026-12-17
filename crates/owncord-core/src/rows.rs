@@ -175,21 +175,25 @@ pub struct MessageRow {
     pub attachments: u32,
     /// The retry-safe id, when this row was sent by this client.
     pub client_message_id: Option<ClientMessageId>,
-    /// The server allowed this message's `@everyone` and `@here`: only then
-    /// are they drawn as mentions.
-    pub broadcast: Broadcast,
+    /// The mentions the server honoured: only those are drawn as pings.
+    pub mentions: Mentions,
     /// Delivery state.
     pub state: RowState,
 }
 
-/// Which broadcast mentions the server honoured for a message (its sender
-/// held the permission). An echo honours none until the server answers.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub struct Broadcast {
+/// The mentions the server honoured for a message: `@everyone` and `@here`
+/// only when its sender held the permission, and the users and roles it
+/// resolved and notified. An echo honours none until the server answers.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+pub struct Mentions {
     /// `@everyone`.
     pub everyone: bool,
     /// `@here`.
     pub here: bool,
+    /// Users the message mentions.
+    pub users: Arc<[UserId]>,
+    /// Roles the message mentions.
+    pub roles: Arc<[RoleId]>,
 }
 
 impl MessageRow {
@@ -222,9 +226,11 @@ impl MessageRow {
             edited_at: m.edited_at.as_ref().map(|t| Arc::from(t.0.as_str())),
             attachments: u32::try_from(m.attachments.len()).unwrap_or(u32::MAX),
             client_message_id: m.client_message_id,
-            broadcast: Broadcast {
+            mentions: Mentions {
                 everyone: m.mentions_everyone,
                 here: m.mentions_here,
+                users: m.mentions.as_slice().into(),
+                roles: m.mention_roles.as_slice().into(),
             },
             state: RowState::Delivered,
         }
@@ -592,17 +598,11 @@ mod tests {
         let mut row = MessageRow::from_wire(&wire("**hi** @everyone", true));
         assert!(row.rich.runs()[0].style.contains(Style::STRONG));
         assert!(row.rich.runs().iter().any(|r| r.kind == RunKind::Everyone));
-        assert_eq!(
-            row.broadcast,
-            Broadcast {
-                everyone: true,
-                here: false
-            }
-        );
+        assert_eq!((row.mentions.everyone, row.mentions.here), (true, false));
         row.set_content("plain now");
         assert_eq!(row.rich.text(), "plain now");
-        assert!(row.broadcast.everyone);
-        assert!(!MessageRow::from_wire(&wire("x", false)).broadcast.everyone);
+        assert!(row.mentions.everyone);
+        assert!(!MessageRow::from_wire(&wire("x", false)).mentions.everyone);
     }
 
     fn row(extra: &str) -> MessageRow {

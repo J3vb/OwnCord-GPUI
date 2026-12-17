@@ -2,18 +2,25 @@
 //! composer. Rich text, attachments and the hover toolbar arrive with
 //! lanes B and C.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Context, ElementId, Entity, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, Styled as _, WeakEntity, Window, div,
+    prelude::FluentBuilder as _, px,
 };
-use owncord_client::types::RowState;
+use owncord_client::types::{MessageKey, RowState};
 use owncord_ui::components::{Delivery, MessageRowView};
-use owncord_ui::{Key, RenderRow, Text, Theme, UserText};
-use owncord_viewmodel::{Date, TimeLabel, WindowRow, time_label};
+use owncord_ui::{
+    Key, LinkOpen, RenderRow, RichAction, RichText, RichTextView, Text, Theme, UserText,
+    link_to_open,
+};
+use owncord_viewmodel::{Date, TimeLabel, ViewModels, WindowRow, now_unix, time_label};
 
+use super::rich::{ChatResolve, NameIndex};
 use super::shell::ServerShell;
 
 fn delivery(state: &RowState) -> Delivery {
@@ -32,28 +39,102 @@ fn time_text(label: TimeLabel) -> SharedString {
     }
 }
 
-/// Draws the main pane's rows; `today` names "Today" and "Yesterday".
-pub(crate) fn row_renderer(today: Rc<Cell<Date>>) -> RenderRow {
-    Rc::new(move |r, ix, _, _| row(r, ix, today.get()))
+/// Spoilers the reader opened, per message; one open window's worth.
+pub(crate) type Revealed = Rc<RefCell<HashMap<MessageKey, Rc<HashSet<u32>>>>>;
+
+/// The names rows resolve; the shell swaps in a new index when they change.
+pub(crate) type Names = Rc<RefCell<Rc<NameIndex>>>;
+
+/// What the main pane's rows need besides the row: `today` names "Today"
+/// and "Yesterday", `models` resolve mentions, `shell` acts on clicks.
+pub(crate) struct RowContext {
+    pub(crate) today: Rc<Cell<Date>>,
+    pub(crate) models: Entity<ViewModels>,
+    pub(crate) shell: WeakEntity<ServerShell>,
+    pub(crate) revealed: Revealed,
+    pub(crate) names: Names,
 }
 
-fn row(r: &WindowRow, ix: usize, today: Date) -> AnyElement {
+/// Draws the main pane's rows.
+pub(crate) fn row_renderer(ctx: RowContext) -> RenderRow {
+    let ctx = Rc::new(ctx);
+    Rc::new(move |r, ix, _, cx| row(r, ix, &ctx, cx))
+}
+
+fn row(r: &WindowRow, ix: usize, ctx: &Rc<RowContext>, cx: &mut App) -> AnyElement {
     let time = match (r.starts_group, r.local_time) {
-        (true, Some(local)) => time_text(time_label(local, today)),
+        (true, Some(local)) => time_text(time_label(local, ctx.today.get())),
         _ => SharedString::default(),
     };
+    let key = r.row.key;
+    let revealed = ctx.revealed.borrow().get(&key).cloned().unwrap_or_default();
+    let color = delivery(&r.row.state).body_color(&Theme::of(cx).colors);
+    let body = {
+        let index = Rc::clone(&ctx.names.borrow());
+        let resolve = ChatResolve {
+            index: &index,
+            tz: ctx.models.read(cx).tz(),
+            now: now_unix(),
+        };
+        RichTextView::new(
+            ElementId::NamedInteger("message-body".into(), ix as u64),
+            &r.row.rich,
+            &r.row.mentions,
+            &resolve,
+        )
+    };
+    let on_ctx = Rc::clone(ctx);
+    let rich = Arc::clone(&r.row.rich);
+    let body = body
+        .revealed(revealed)
+        .text_color(color)
+        .on_action(move |action, window, cx| on_action(&on_ctx, key, &rich, action, window, cx));
     // No per-row spacing that depends on the row's place: the list caches
     // each row's height, so the list itself carries the bottom padding.
     div()
         .debug_selector(move || format!("message-row-{ix}"))
         .child(MessageRowView::new(
             UserText::new(r.row.author_name.to_string()),
-            UserText::new(r.row.content.to_string()),
+            body,
             time,
             r.starts_group,
-            delivery(&r.row.state),
         ))
         .into_any_element()
+}
+
+fn on_action(
+    ctx: &RowContext,
+    key: MessageKey,
+    rich: &RichText,
+    action: RichAction,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    match action {
+        RichAction::Spoiler(id) => {
+            let mut map = ctx.revealed.borrow_mut();
+            let set = map.entry(key).or_default();
+            if !set.contains(&id) {
+                Rc::make_mut(set).insert(id);
+                window.refresh();
+            }
+        }
+        RichAction::Link(ix) => match link_to_open(rich, ix) {
+            LinkOpen::Open(url) => cx.open_url(&url),
+            // The ask before leaving for an untrusted host is a later
+            // screen; until then such a link stays shut.
+            LinkOpen::Confirm { .. } | LinkOpen::Refused => {}
+        },
+        RichAction::Channel(channel) | RichAction::Message { channel, .. } => {
+            // The jump to the message itself comes with history jumps.
+            drop(
+                ctx.shell
+                    .update(cx, |shell, cx| shell.select_channel(channel, cx)),
+            );
+        }
+        // Profiles and invites are screens of later lanes.
+        RichAction::User(_) | RichAction::Invite { .. } => {}
+    }
 }
 
 /// The main pane card.

@@ -858,6 +858,20 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-17; Status: resolved (2026-12-17).
 - Refs: `app/owncord-ui/src/message_list.rs`.
 
+### G-225 GPUI text runs have no padding or corner radius
+- Symptom: mention, channel and timestamp chips could not get the current client's 2 px side padding and rounded corners.
+- Cause: in gpui 0.3.0 a `TextRun` carries font, colour, background, underline and strikethrough only; a styled stretch inside wrapped text is not an element, so it has no box to pad or round.
+- Fix: chips are a tinted run (background and text colour as the current client), without padding or radius; a chip that must be a box would split the text into elements and lose wrapping inside it. `RichTextView` keeps every run's length exact, which GPUI checks.
+- Date: 2026-12-17; Status: accepted.
+- Refs: gpui 0.3.0 `src/text_system.rs` (`TextRun`); `app/owncord-ui/src/rich_text.rs`.
+
+### G-226 `ListState::remeasure` moves the reader
+- Symptom: remeasuring every row after a rename would scroll the list to the same fraction of the new total height, not keep the row on screen.
+- Cause: gpui 0.3.0 `ListState::remeasure` uses a proportional scroll anchor; only `remeasure_items` keeps the top row and its offset.
+- Fix: `MessageList::remeasure_all` calls `remeasure_items(0..count)`. Covered by `remeasuring_every_row_keeps_the_reader_in_place` (owncord-ui `tests/message_list.rs`).
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: gpui 0.3.0 `src/elements/list.rs` (`remeasure`, `remeasure_items`).
+
 ## Platform integration (lane D)
 
 ### G-260 GPUI 0.3 cannot hide a window on Linux or Windows

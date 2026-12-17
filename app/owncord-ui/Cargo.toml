@@ -22,6 +22,7 @@ test-support = ["gpui/test-support", "gpui-kit/test-support"]
 gpui = { workspace = true, features = ["test-support"] }
 gpui-kit = { workspace = true, features = ["test-support"] }
 owncord-viewmodel = { workspace = true, features = ["fixtures"] }
+serde_json.workspace = true
 
 [lints]
 workspace = true
@@ -32,4 +33,8 @@ required-features = ["test-support"]
 
 [[test]]
 name = "message_list"
+required-features = ["test-support"]
+
+[[test]]
+name = "rich_text"
 required-features = ["test-support"]

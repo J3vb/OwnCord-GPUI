@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use owncord_client::types::{ConnectionState, SessionId};
+use owncord_client::types::{ConnectionState, SessionId, UserId};
 
 /// The connection state as the top bar shows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -53,6 +53,8 @@ pub struct ServerEntry {
     pub badge: ConnectionBadge,
     /// The signed-in user's name (the user bar), when known.
     pub user_name: Option<Arc<str>>,
+    /// The signed-in user's id (mentions of the reader), when known.
+    pub user: Option<UserId>,
 }
 
 /// The servers in top-bar order and the active one.
@@ -90,6 +92,7 @@ impl ServerList {
                     session: None,
                     badge: ConnectionBadge::Offline,
                     user_name: None,
+                    user: None,
                 });
                 self.entries.len() - 1
             }
@@ -115,6 +118,26 @@ impl ServerList {
             }
             _ => false,
         }
+    }
+
+    /// Records the id of the user signed in on `session`. Returns whether
+    /// it changed.
+    pub fn set_user(&mut self, session: SessionId, user: UserId) -> bool {
+        match self.entries.iter_mut().find(|e| e.session == Some(session)) {
+            Some(e) if e.user != Some(user) => {
+                e.user = Some(user);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The user signed in on `session`.
+    pub fn user(&self, session: SessionId) -> Option<UserId> {
+        self.entries
+            .iter()
+            .find(|e| e.session == Some(session))
+            .and_then(|e| e.user)
     }
 
     /// Records the connection state of `session`. Returns whether a badge

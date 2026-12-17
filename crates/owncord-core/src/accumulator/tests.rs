@@ -38,7 +38,7 @@ fn row(id: i64, text: &str) -> Arc<MessageRow> {
         edited_at: None,
         attachments: 0,
         client_message_id: None,
-        broadcast: Default::default(),
+        mentions: Default::default(),
         state: RowState::Delivered,
     })
 }

@@ -398,6 +398,9 @@ impl ConnectView {
             if let Some(name) = &info.user_name {
                 changed |= s.set_user_name(info.session, name);
             }
+            if let Some(user) = info.user {
+                changed |= s.set_user(info.session, user);
+            }
             if changed {
                 cx.notify();
             }
