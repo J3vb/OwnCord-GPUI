@@ -52,15 +52,20 @@ jobs:
         with:
           persist-credentials: false
       # The app crates link GPUI, whose Linux font and window code builds
-      # against these system libraries (G-130). No libwebrtc packages: no
-      # workspace crate in this job links LiveKit.
-      - name: Linux packages (GPUI)
+      # against these system libraries (G-130). owncord-voice links LiveKit:
+      # its C++ glue needs the glib headers.
+      - name: Linux packages (GPUI, libwebrtc)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
             libvulkan-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev \
-            dbus-daemon
+            dbus-daemon libglib2.0-dev pkg-config
+      # clang >= 21 and the prebuilt libwebrtc, pinned by SHA-256 (G-026,
+      # G-059, G-024); sets CC, CXX and LK_CUSTOM_WEBRTC for later steps.
+      - name: libwebrtc toolchain (Linux)
+        if: runner.os == 'Linux'
+        run: bash scripts/webrtc-toolchain.sh
       - name: Install the pinned toolchain
         shell: bash
         run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy
@@ -76,6 +81,11 @@ jobs:
         run: cargo nextest run --locked --workspace --profile ci
       - name: Doc tests
         run: cargo test --locked --workspace --doc
+      # Patched upstream crates (D-70) are not workspace members; run the
+      # unit tests we added to them. gpui-base's published tests do not build.
+      - name: Patched crate tests
+        if: runner.os == 'Linux'
+        run: cargo test --locked -p gpui_platform_linux --lib
 
   deny:
     name: cargo-deny
@@ -112,6 +122,8 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo xtask all
+      - name: Patched crates match upstream + patch
+        run: bash patches/verify.sh
 
   workflow-lint:
     name: Workflow lint (actionlint)

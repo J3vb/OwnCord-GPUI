@@ -2,6 +2,7 @@
 //! connection badge for the live one.
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use owncord_client::types::{ConnectionState, SessionId, UserId};
 
@@ -40,6 +41,26 @@ impl From<&ConnectionState> for ConnectionBadge {
     }
 }
 
+/// Why a session that was connected is not now (the offline banner,
+/// UI-07). `None` on [`ServerEntry::lost`] while connected, before the
+/// first connection, and once the session needs the user (certificate) or
+/// ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lost {
+    /// Dialling again.
+    Dialling,
+    /// Waiting until `at`; `can_retry_now` when Retry now may cut it short
+    /// (not while waiting out an announced restart).
+    Waiting {
+        /// When the next dial starts.
+        at: Instant,
+        /// Retry now may cut the wait short.
+        can_retry_now: bool,
+    },
+    /// The server said it is busy; it says when to come back.
+    Busy,
+}
+
 /// One server in the list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerEntry {
@@ -59,6 +80,26 @@ pub struct ServerEntry {
     pub mentions: u32,
     /// The signed-in user's id (mentions of the reader), when known.
     pub user: Option<UserId>,
+    /// The connection was lost and is being won back.
+    pub lost: Option<Lost>,
+    connected_once: bool,
+}
+
+impl ServerEntry {
+    fn new(key: &str, name: &str) -> Self {
+        Self {
+            key: Arc::from(key),
+            name: Arc::from(name),
+            session: None,
+            badge: ConnectionBadge::Offline,
+            user_name: None,
+            unread: false,
+            mentions: 0,
+            user: None,
+            lost: None,
+            connected_once: false,
+        }
+    }
 }
 
 /// The servers in top-bar order and the active one.
@@ -90,16 +131,7 @@ impl ServerList {
         let at = match self.entries.iter().position(|e| &*e.key == key) {
             Some(i) => i,
             None => {
-                self.entries.push(ServerEntry {
-                    key: Arc::from(key),
-                    name: Arc::from(name),
-                    session: None,
-                    badge: ConnectionBadge::Offline,
-                    user_name: None,
-                    unread: false,
-                    mentions: 0,
-                    user: None,
-                });
+                self.entries.push(ServerEntry::new(key, name));
                 self.entries.len() - 1
             }
         };
@@ -110,6 +142,8 @@ impl ServerList {
         {
             e.session = Some(session);
             e.badge = ConnectionBadge::Connecting;
+            e.lost = None;
+            e.connected_once = false;
             changed = true;
         }
         changed
@@ -175,17 +209,23 @@ impl ServerList {
             .and_then(|e| e.user)
     }
 
-    /// Records the connection state of `session`. Returns whether a badge
-    /// changed.
+    /// Records the connection state of `session`. Returns whether the badge
+    /// or the lost state changed.
     pub fn set_state(&mut self, session: SessionId, state: &ConnectionState) -> bool {
         let badge = ConnectionBadge::from(state);
-        match self.entries.iter_mut().find(|e| e.session == Some(session)) {
-            Some(e) if e.badge != badge => {
-                e.badge = badge;
-                true
-            }
-            _ => false,
-        }
+        let Some(e) = self.entries.iter_mut().find(|e| e.session == Some(session)) else {
+            return false;
+        };
+        e.connected_once |= badge == ConnectionBadge::Connected;
+        let lost = if e.connected_once {
+            lost_of(state)
+        } else {
+            None
+        };
+        let changed = (e.badge, e.lost) != (badge, lost);
+        e.badge = badge;
+        e.lost = lost;
+        changed
     }
 
     /// The session ended: its entry stays, signed out.
@@ -194,12 +234,29 @@ impl ServerList {
             Some(e) => {
                 e.session = None;
                 e.badge = ConnectionBadge::Offline;
+                e.lost = None;
                 e.unread = false;
                 e.mentions = 0;
                 true
             }
             None => false,
         }
+    }
+}
+
+fn lost_of(state: &ConnectionState) -> Option<Lost> {
+    match state {
+        ConnectionState::Connecting { .. } => Some(Lost::Dialling),
+        ConnectionState::Reconnecting {
+            retry_at,
+            can_retry_now,
+            ..
+        } => Some(Lost::Waiting {
+            at: *retry_at,
+            can_retry_now: *can_retry_now,
+        }),
+        ConnectionState::ServerBusy => Some(Lost::Busy),
+        _ => None,
     }
 }
 
@@ -225,5 +282,54 @@ mod tests {
         assert!(l.entry(s).is_none(), "an ended session has no entry");
         assert_eq!(l.entries().len(), 1);
         assert_eq!(l.active().unwrap().session, None);
+    }
+
+    #[test]
+    fn only_a_connection_that_was_up_counts_as_lost() {
+        use owncord_client::types::AttemptId;
+        let s = SessionId::new(3).unwrap();
+        let mut l = ServerList::new();
+        l.signed_in("chat.example", "chat.example", s);
+        let at = Instant::now();
+        let waiting = ConnectionState::Reconnecting {
+            failures: 1,
+            retry_at: at,
+            can_retry_now: true,
+        };
+        assert!(l.set_state(s, &waiting));
+        assert_eq!(l.active().unwrap().lost, None, "never connected yet");
+        l.set_state(
+            s,
+            &ConnectionState::Connected {
+                attempt: AttemptId(1),
+            },
+        );
+        assert_eq!(l.active().unwrap().lost, None);
+        assert!(l.set_state(s, &waiting));
+        assert_eq!(
+            l.active().unwrap().lost,
+            Some(Lost::Waiting {
+                at,
+                can_retry_now: true
+            })
+        );
+        assert!(l.set_state(
+            s,
+            &ConnectionState::Connecting {
+                attempt: AttemptId(2)
+            }
+        ));
+        assert_eq!(l.active().unwrap().lost, Some(Lost::Dialling));
+        assert!(l.set_state(
+            s,
+            &ConnectionState::Connected {
+                attempt: AttemptId(2)
+            }
+        ));
+        assert_eq!(l.active().unwrap().lost, None);
+        l.set_state(s, &waiting);
+        // A new session on the server starts over.
+        l.signed_in("chat.example", "chat.example", SessionId::new(4).unwrap());
+        assert_eq!(l.active().unwrap().lost, None);
     }
 }

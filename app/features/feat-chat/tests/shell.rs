@@ -26,6 +26,8 @@ struct Sent(
     RefCell<Vec<(&'static str, ChannelId)>>,
     /// Status changes, in order.
     RefCell<Vec<(Option<UserStatus>, Option<String>)>>,
+    /// Retry now presses, by session.
+    RefCell<Vec<SessionId>>,
 );
 
 struct Chat(Rc<Sent>);
@@ -62,6 +64,9 @@ impl ChatActions for Chat {
         _: &mut App,
     ) {
         self.0.3.borrow_mut().push((status, custom));
+    }
+    fn retry_now(&self, session: SessionId, _: &mut App) {
+        self.0.4.borrow_mut().push(session);
     }
 }
 
@@ -371,6 +376,129 @@ fn a_removed_open_channel_opens_the_first_one(cx: &mut TestAppContext) {
     assert_eq!(open_channel(&shell, &mut vcx), Some(ch(fixtures::GENERAL)));
 }
 
+fn composer_text(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> String {
+    vcx.update(|_, cx| shell.read(cx).composer().value(cx).to_string())
+}
+
+fn preedit(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext, text: &str, caret: usize) {
+    let composer = vcx.read_entity(shell, |s, _| s.composer().clone());
+    vcx.update(|window, cx| composer.simulate_preedit(text, caret, window, cx));
+}
+
+fn commit(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext, text: &str) {
+    let composer = vcx.read_entity(shell, |s, _| s.composer().clone());
+    vcx.update(|window, cx| composer.simulate_commit(text, window, cx));
+}
+
+/// Unsent text stays with its conversation: leaving parks it, coming back
+/// brings it back, and other conversations start empty.
+#[gpui::test]
+fn a_draft_stays_with_its_channel(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    vcx.simulate_input("half a thought");
+    vcx.simulate_keystrokes("alt-down");
+    assert_eq!(open_channel(&shell, &mut vcx), Some(ch(2)));
+    assert_eq!(composer_text(&shell, &mut vcx), "");
+    vcx.simulate_keystrokes("alt-up");
+    assert_eq!(composer_text(&shell, &mut vcx), "half a thought");
+    assert!(sent.0.borrow().is_empty());
+}
+
+/// An input method composes, then commits; the composed text is sent with
+/// the next Enter, never the marked text on its own.
+#[gpui::test]
+fn a_composition_commits_then_sends(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    preedit(&shell, &mut vcx, "ni'hao", 6);
+    let composing = vcx.update(|_, cx| shell.read(cx).composer().is_composing(cx));
+    assert!(composing);
+    preedit(&shell, &mut vcx, "你好", 2);
+    commit(&shell, &mut vcx, "你好");
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(
+        sent.0.borrow().as_slice(),
+        [(session(), ch(1), "你好".to_owned())]
+    );
+}
+
+/// Edge case: the channel changes while an input method is composing. The
+/// shown composition is kept as typed text in the old channel's draft (as
+/// the platforms do when a field loses focus) and the new channel starts
+/// empty and not composing.
+#[gpui::test]
+fn switching_channels_mid_composition_parks_the_shown_text(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    vcx.simulate_input("x ");
+    preedit(&shell, &mut vcx, "日本語", 3);
+    vcx.simulate_keystrokes("alt-down");
+    assert_eq!(open_channel(&shell, &mut vcx), Some(ch(2)));
+    assert_eq!(composer_text(&shell, &mut vcx), "");
+    let composing = vcx.update(|_, cx| shell.read(cx).composer().is_composing(cx));
+    assert!(!composing);
+    vcx.simulate_keystrokes("alt-up");
+    assert_eq!(composer_text(&shell, &mut vcx), "x 日本語");
+    assert!(sent.0.borrow().is_empty());
+}
+
+/// Edge case: an Enter reaches the composer while it still holds marked
+/// text (the input method dropped its composition without saying so). That
+/// Enter ends the composition and keeps the text; the next one sends it.
+#[gpui::test]
+fn an_enter_during_a_stale_composition_does_not_send(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    preedit(&shell, &mut vcx, "にほん", 3);
+    vcx.simulate_keystrokes("enter");
+    assert!(sent.0.borrow().is_empty());
+    assert_eq!(composer_text(&shell, &mut vcx), "にほん");
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(
+        sent.0.borrow().as_slice(),
+        [(session(), ch(1), "にほん".to_owned())]
+    );
+}
+
+/// A message over the server's length limit stays in the composer.
+#[gpui::test]
+fn a_too_long_message_is_not_sent(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    let long = "字".repeat(owncord_client::types::MAX_MESSAGE_CHARS + 1);
+    commit(&shell, &mut vcx, &long);
+    vcx.simulate_keystrokes("enter");
+    assert!(sent.0.borrow().is_empty());
+    assert_eq!(
+        composer_text(&shell, &mut vcx).chars().count(),
+        long.chars().count()
+    );
+}
+
+/// Shift+Enter starts a new line; Enter sends both lines.
+#[gpui::test]
+fn shift_enter_is_a_newline(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    vcx.simulate_input("one");
+    vcx.simulate_keystrokes("shift-enter");
+    vcx.simulate_input("two");
+    assert!(sent.0.borrow().is_empty());
+    assert_eq!(composer_text(&shell, &mut vcx), "one\ntwo");
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(
+        sent.0.borrow().as_slice(),
+        [(session(), ch(1), "one\ntwo".to_owned())]
+    );
+    assert_eq!(composer_text(&shell, &mut vcx), "");
+}
+
+/// Edge case: the input method's caret sat inside the composition when an
+/// Enter ended it; typing goes on after the kept text, not inside it.
+#[gpui::test]
+fn typing_after_an_ended_composition_goes_to_the_end(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    preedit(&shell, &mut vcx, "にほん", 1);
+    vcx.simulate_keystrokes("enter");
+    assert!(sent.0.borrow().is_empty());
+    vcx.simulate_input("x");
+    assert_eq!(composer_text(&shell, &mut vcx), "にほんx");
+}
 /// UI-08: tabs that do not fit shrink to icons, then the rest go behind
 /// `+N`; the active tab stays whole, and a click opens a server.
 #[gpui::test]
@@ -559,4 +687,44 @@ fn the_status_menu_sets_a_status_and_a_custom_status(cx: &mut TestAppContext) {
         "Escape closes it"
     );
     assert_eq!(sent.3.borrow().len(), 2);
+}
+
+/// A lost connection shows the offline banner with Retry now; the press
+/// reaches the client; the banner goes once the session is back.
+#[gpui::test]
+fn the_offline_banner_offers_retry_until_reconnected(cx: &mut TestAppContext) {
+    use owncord_client::types::{AttemptId, ConnectionState};
+    let (_shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    assert!(vcx.debug_bounds("offline-banner").is_none());
+    let set = |vcx: &mut VisualTestContext, state: ConnectionState| {
+        vcx.update(|_, cx| {
+            let servers = models.read(cx).servers.clone();
+            servers.update(cx, |s, cx| {
+                if s.set_state(session(), &state) {
+                    cx.notify();
+                }
+            });
+        });
+        vcx.run_until_parked();
+    };
+    set(
+        &mut vcx,
+        ConnectionState::Reconnecting {
+            failures: 1,
+            retry_at: std::time::Instant::now() + std::time::Duration::from_secs(30),
+            can_retry_now: true,
+        },
+    );
+    assert!(vcx.debug_bounds("offline-banner").is_some());
+    let retry = bounds(&mut vcx, "offline-retry-now");
+    vcx.simulate_click(retry.center(), gpui::Modifiers::none());
+    assert_eq!(sent.4.borrow().as_slice(), [session()]);
+
+    set(
+        &mut vcx,
+        ConnectionState::Connected {
+            attempt: AttemptId(2),
+        },
+    );
+    assert!(vcx.debug_bounds("offline-banner").is_none());
 }

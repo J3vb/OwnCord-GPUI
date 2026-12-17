@@ -1,0 +1,1041 @@
+//! The engine's state handling against a scripted room (no LiveKit server).
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use owncord_crypto::KeySlot;
+use owncord_proto::{ChannelId, RequestId, SessionId, UserId};
+use owncord_transport::{AddrPolicy, ServerAddr};
+use owncord_voice_api::{
+    DeviceSelection, DisconnectReason, EngineBusy, EngineState, JoinAttempt, KeyRole,
+    OutboundSignal, PeerAnnounce, PeerOffer, VOICE_QUEUE_CAPACITY, VoiceDirective, VoiceEngine,
+    VoiceInboundEvent, VoiceOutput, VoiceOutputKind, VoiceOutputReceiver, VoiceOwner,
+    VoiceParticipant, VoiceToken, test_security,
+};
+use secrecy::{ExposeSecret, SecretString};
+use tokio::sync::{mpsc, oneshot};
+use tokio_util::sync::CancellationToken;
+
+use super::task::{MAX_JOIN_TRIES, STABLE_AFTER, retry_delay};
+use super::{LiveKitEngine, SessionServers};
+use crate::audio::{AudioIo, NoAudio};
+use crate::e2ee::{Action, E2eeMachine, Input, KEY_SWITCH_DELAY, ROTATION_INTERVAL, SystemKeys};
+use crate::room::{
+    BoxFuture, JoinFailed, Joined, MediaRoom, ROOM_EVENT_CAPACITY, RoomConnector, RoomRequest,
+    RoomSignal,
+};
+
+// ── Scripted room ───────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Log {
+    Join {
+        room: u64,
+        url: String,
+        token: String,
+        keys: Vec<(KeySlot, Vec<u8>)>,
+        send: KeySlot,
+    },
+    SetKey {
+        room: u64,
+        slot: KeySlot,
+        key: Vec<u8>,
+    },
+    SendWith {
+        room: u64,
+        slot: KeySlot,
+    },
+    Close {
+        room: u64,
+    },
+    Cancelled {
+        room: u64,
+    },
+}
+
+/// How the next join ends.
+enum Plan {
+    Join,
+    Fail,
+    /// Waits for the test: `true` joins, `false` fails; a cancel ends it.
+    Hold(oneshot::Receiver<bool>),
+    /// Like `Hold`, but finishes even when cancelled (a join that completes
+    /// in the same instant it is given up).
+    Stubborn(oneshot::Receiver<bool>),
+}
+
+#[derive(Default)]
+struct Script {
+    log: Mutex<Vec<Log>>,
+    not_ready: AtomicBool,
+    refuse_keys: AtomicBool,
+    rooms: AtomicU64,
+    plans: Mutex<VecDeque<Plan>>,
+    closes: Mutex<VecDeque<oneshot::Receiver<()>>>,
+    events: Mutex<HashMap<u64, mpsc::Sender<RoomSignal>>>,
+}
+
+impl Script {
+    fn log(&self) -> Vec<Log> {
+        self.log.lock().unwrap().clone()
+    }
+
+    fn push(&self, entry: Log) {
+        self.log.lock().unwrap().push(entry);
+    }
+
+    fn plan(&self, plan: Plan) {
+        self.plans.lock().unwrap().push_back(plan);
+    }
+
+    fn hold(&self) -> oneshot::Sender<bool> {
+        let (tx, rx) = oneshot::channel();
+        self.plan(Plan::Hold(rx));
+        tx
+    }
+
+    fn stubborn(&self) -> oneshot::Sender<bool> {
+        let (tx, rx) = oneshot::channel();
+        self.plan(Plan::Stubborn(rx));
+        tx
+    }
+
+    fn hold_close(&self) -> oneshot::Sender<()> {
+        let (tx, rx) = oneshot::channel();
+        self.closes.lock().unwrap().push_back(rx);
+        tx
+    }
+
+    fn joins(&self) -> Vec<u64> {
+        self.log()
+            .iter()
+            .filter_map(|l| match l {
+                Log::Join { room, .. } => Some(*room),
+                _ => None,
+            })
+            .collect()
+    }
+
+    async fn signal(&self, room: u64, signal: RoomSignal) {
+        let tx = self.events.lock().unwrap().get(&room).unwrap().clone();
+        tx.send(signal).await.unwrap();
+    }
+}
+
+#[derive(Clone)]
+struct FakeConnector(Arc<Script>);
+
+impl RoomConnector for FakeConnector {
+    fn clients_ready(&self) -> bool {
+        !self.0.not_ready.load(Ordering::SeqCst)
+    }
+
+    fn connect(
+        &self,
+        request: RoomRequest,
+        cancel: CancellationToken,
+        _stop: CancellationToken,
+    ) -> BoxFuture<Result<Joined, JoinFailed>> {
+        let script = self.0.clone();
+        let room = script.rooms.fetch_add(1, Ordering::SeqCst) + 1;
+        script.push(Log::Join {
+            room,
+            url: request.url.to_string(),
+            token: request.token.0.expose_secret().to_owned(),
+            keys: request
+                .keys
+                .iter()
+                .map(|k| (k.slot, k.material.to_vec()))
+                .collect(),
+            send: request.send,
+        });
+        let plan = script
+            .plans
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or(Plan::Join);
+        Box::pin(async move {
+            let join = match plan {
+                Plan::Join => true,
+                Plan::Fail => false,
+                Plan::Hold(rx) => tokio::select! {
+                    r = rx => r.unwrap_or(false),
+                    () = cancel.cancelled() => {
+                        script.push(Log::Cancelled { room });
+                        false
+                    }
+                },
+                Plan::Stubborn(rx) => rx.await.unwrap_or(false),
+            };
+            if !join {
+                return Err(JoinFailed);
+            }
+            let (tx, events) = mpsc::channel(ROOM_EVENT_CAPACITY);
+            script.events.lock().unwrap().insert(room, tx);
+            Ok(Joined {
+                room: Box::new(FakeRoom { room, script }),
+                events,
+            })
+        })
+    }
+}
+
+struct FakeRoom {
+    room: u64,
+    script: Arc<Script>,
+}
+
+impl MediaRoom for FakeRoom {
+    fn set_key(&self, slot: KeySlot, material: &[u8]) -> bool {
+        self.script.push(Log::SetKey {
+            room: self.room,
+            slot,
+            key: material.to_vec(),
+        });
+        !self.script.refuse_keys.load(Ordering::SeqCst)
+    }
+
+    fn send_with(&self, slot: KeySlot) {
+        self.script.push(Log::SendWith {
+            room: self.room,
+            slot,
+        });
+    }
+
+    fn close(&self) -> BoxFuture<()> {
+        let gate = self.script.closes.lock().unwrap().pop_front();
+        let (script, room) = (self.script.clone(), self.room);
+        Box::pin(async move {
+            if let Some(gate) = gate {
+                let _ = gate.await;
+            }
+            script.events.lock().unwrap().remove(&room);
+            script.push(Log::Close { room });
+        })
+    }
+}
+
+#[derive(Debug)]
+struct OneServer;
+
+impl SessionServers for OneServer {
+    fn server(&self, _session: SessionId) -> Option<ServerAddr> {
+        ServerAddr::parse("chat.example.org", AddrPolicy::default()).ok()
+    }
+}
+
+// ── Harness ─────────────────────────────────────────────────────────────────
+
+fn uid(id: i64) -> UserId {
+    UserId::new(id).unwrap()
+}
+
+const ME: i64 = 2;
+
+fn owner(attempt: u64) -> VoiceOwner {
+    VoiceOwner {
+        session_id: SessionId::new(1).unwrap(),
+        channel: ChannelId::new(10).unwrap(),
+        join_attempt: JoinAttempt(attempt),
+        request_id: RequestId::from_random_bytes([attempt as u8; 16]),
+    }
+}
+
+fn connect(owner: VoiceOwner, role: KeyRole) -> VoiceDirective {
+    VoiceDirective::Connect {
+        owner,
+        url: Arc::from("/livekit"),
+        token: VoiceToken(SecretString::from(format!(
+            "token-{}",
+            owner.join_attempt.0
+        ))),
+        initial_role: role,
+        devices: DeviceSelection::default(),
+        security: test_security(uid(ME)),
+    }
+}
+
+fn signal(owner: VoiceOwner, event: VoiceInboundEvent) -> VoiceDirective {
+    VoiceDirective::Signal { owner, event }
+}
+
+fn participant(user: i64) -> VoiceParticipant {
+    VoiceParticipant {
+        channel: ChannelId::new(10).unwrap(),
+        user: uid(user),
+        muted: false,
+        deafened: false,
+        server_muted: false,
+        server_deafened: false,
+        camera: false,
+        screenshare: false,
+    }
+}
+
+struct Harness {
+    engine: Arc<LiveKitEngine>,
+    out: VoiceOutputReceiver,
+    /// Outputs read but not asked for yet.
+    kept: VecDeque<VoiceOutput>,
+    script: Arc<Script>,
+}
+
+impl Harness {
+    fn new() -> Self {
+        Self::with_audio(Arc::new(NoAudio))
+    }
+
+    fn with_audio(audio: Arc<dyn AudioIo>) -> Self {
+        let script = Arc::new(Script::default());
+        let (engine, out) = LiveKitEngine::with_connector(
+            &tokio::runtime::Handle::current(),
+            Arc::new(FakeConnector(script.clone())),
+            Arc::new(OneServer),
+            audio,
+        );
+        Self {
+            engine,
+            out,
+            kept: VecDeque::new(),
+            script,
+        }
+    }
+
+    fn submit(&self, d: VoiceDirective) {
+        self.engine.submit(d).unwrap();
+    }
+
+    /// Lets the engine and its joins run until they wait.
+    async fn settle(&self) {
+        for _ in 0..64 {
+            tokio::task::yield_now().await;
+        }
+    }
+
+    /// Every output so far for `owner`, as short text.
+    async fn outputs(&mut self, owner: VoiceOwner) -> Vec<String> {
+        self.settle().await;
+        while let Some(o) = self.out.try_recv() {
+            self.kept.push_back(o);
+        }
+        let (mine, rest) = std::mem::take(&mut self.kept)
+            .into_iter()
+            .partition::<Vec<_>, _>(|o| o.owner == owner);
+        self.kept = rest.into();
+        mine.iter().map(|o| describe(&o.kind)).collect()
+    }
+
+    /// Waits (in paused time) for the next output of `owner`.
+    async fn next(&mut self, owner: VoiceOwner) -> (String, VoiceOutputKind) {
+        if let Some(at) = self.kept.iter().position(|o| o.owner == owner) {
+            let o = self.kept.remove(at).unwrap();
+            return (describe(&o.kind), o.kind);
+        }
+        loop {
+            let o = tokio::time::timeout(Duration::from_secs(600), self.out.recv())
+                .await
+                .expect("no output")
+                .expect("engine gone");
+            if o.owner == owner {
+                return (describe(&o.kind), o.kind);
+            }
+            self.kept.push_back(o);
+        }
+    }
+}
+
+fn describe(kind: &VoiceOutputKind) -> String {
+    match kind {
+        VoiceOutputKind::Frame(OutboundSignal::Announce { .. }) => "announce".into(),
+        VoiceOutputKind::Frame(OutboundSignal::Offer { target, .. }) => {
+            format!("offer:{}", target.get())
+        }
+        VoiceOutputKind::Frame(f) => format!("frame:{f:?}"),
+        VoiceOutputKind::State(EngineState::Connected { secured }) => {
+            format!("connected:{secured}")
+        }
+        VoiceOutputKind::State(EngineState::Disconnected(r)) => format!("disconnected:{r:?}"),
+        VoiceOutputKind::State(s) => format!("{s:?}").to_lowercase(),
+        VoiceOutputKind::Error(e) => format!("error:{e:?}"),
+        VoiceOutputKind::Peer(p) => format!("peer:{}:{:?}", p.user.get(), p.trust),
+        other => format!("{other:?}"),
+    }
+}
+
+fn announce_of(user: i64, kind: &VoiceOutputKind) -> PeerAnnounce {
+    let VoiceOutputKind::Frame(frame) = kind else {
+        panic!("not a frame: {kind:?}");
+    };
+    as_peer_announce(user, frame)
+}
+
+fn as_peer_announce(user: i64, frame: &OutboundSignal) -> PeerAnnounce {
+    let OutboundSignal::Announce {
+        public_key,
+        signature,
+        identity_public_key,
+        video_decode,
+        key_slots,
+        bound_offers,
+    } = frame
+    else {
+        panic!("not an announce: {frame:?}");
+    };
+    PeerAnnounce {
+        user: uid(user),
+        public_key: public_key.clone(),
+        signature: signature.clone(),
+        identity_public_key: Some(identity_public_key.clone()),
+        video_decode: video_decode.clone(),
+        key_slots: *key_slots,
+        bound_offers: *bound_offers,
+    }
+}
+
+/// A key holder at user 1, driven by hand with the paused clock.
+struct Holder {
+    m: E2eeMachine,
+    frames: Vec<OutboundSignal>,
+    key: Vec<u8>,
+}
+
+impl Holder {
+    fn new() -> Self {
+        let m = E2eeMachine::new(&test_security(uid(1)), Vec::new(), SystemKeys).unwrap();
+        let mut h = Self {
+            m,
+            frames: Vec::new(),
+            key: Vec::new(),
+        };
+        h.handle(Input::JoinStarted {
+            role: KeyRole::Holder,
+        });
+        h
+    }
+
+    fn handle(&mut self, input: Input) {
+        let now = tokio::time::Instant::now().into_std();
+        for action in self.m.handle(now, input) {
+            match action {
+                Action::Send(f) => self.frames.push(f),
+                Action::SetKey { material, .. } => self.key = material.expose().to_vec(),
+                Action::Failed(f) => panic!("holder failed: {f:?}"),
+                _ => {}
+            }
+        }
+    }
+
+    fn announce(&self) -> PeerAnnounce {
+        let a = self
+            .frames
+            .iter()
+            .find(|f| matches!(f, OutboundSignal::Announce { .. }))
+            .unwrap();
+        as_peer_announce(1, a)
+    }
+
+    /// Offers made since the last call, as the member receives them.
+    fn take_offers(&mut self) -> Vec<PeerOffer> {
+        let frames = std::mem::take(&mut self.frames);
+        let (offers, rest): (Vec<_>, Vec<_>) = frames
+            .into_iter()
+            .partition(|f| matches!(f, OutboundSignal::Offer { .. }));
+        self.frames = rest;
+        offers
+            .into_iter()
+            .map(|f| match f {
+                OutboundSignal::Offer {
+                    encrypted_key, iv, ..
+                } => PeerOffer {
+                    from: uid(1),
+                    encrypted_key,
+                    iv,
+                },
+                _ => unreachable!(),
+            })
+            .collect()
+    }
+}
+
+// ── Tests ───────────────────────────────────────────────────────────────────
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
+)]
+mod flows {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_holder_joins_with_its_key_once_secured() {
+        let mut h = Harness::new();
+        let a = owner(1);
+        h.submit(connect(a, KeyRole::Holder));
+        assert_eq!(
+            h.outputs(a).await,
+            ["connecting", "announce", "connected:true"]
+        );
+        let log = h.script.log();
+        let Log::Join {
+            room,
+            url,
+            token,
+            keys,
+            send,
+        } = &log[0]
+        else {
+            panic!("{log:?}");
+        };
+        assert_eq!(url, "wss://chat.example.org/livekit");
+        assert_eq!(token, "token-1");
+        assert_eq!(*send, KeySlot::Zero);
+        assert_eq!(keys.len(), 1);
+        assert_eq!(keys[0].0, KeySlot::Zero);
+        // The key is put in again once joined, then the send slot.
+        assert_eq!(
+            log[1..],
+            [
+                Log::SetKey {
+                    room: *room,
+                    slot: KeySlot::Zero,
+                    key: keys[0].1.clone(),
+                },
+                Log::SendWith {
+                    room: *room,
+                    slot: KeySlot::Zero,
+                },
+            ]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_member_without_a_key_never_joins_and_fails_closed() {
+        let mut h = Harness::new();
+        let a = owner(1);
+        h.submit(connect(a, KeyRole::Member));
+        h.submit(signal(
+            a,
+            VoiceInboundEvent::Roster {
+                channel: a.channel,
+                participants: vec![participant(1), participant(ME)],
+            },
+        ));
+        let mut seen = Vec::new();
+        loop {
+            let (text, _) = h.next(a).await;
+            let end = text.starts_with("disconnected");
+            seen.push(text);
+            if end {
+                break;
+            }
+        }
+        assert_eq!(
+            seen,
+            [
+                "connecting",
+                "announce",
+                "announce",
+                "error:E2ee(NoRoomKey)",
+                "disconnected:ConnectionLost"
+            ]
+        );
+        assert!(h.script.log().is_empty(), "no room before a key");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_member_joins_with_the_offered_key_and_switches_staged_slots() {
+        let mut h = Harness::new();
+        let a = owner(1);
+        let mut holder = Holder::new();
+        h.submit(connect(a, KeyRole::Member));
+        assert_eq!(h.next(a).await.0, "connecting");
+        let (_, own) = h.next(a).await;
+        let mine = announce_of(ME, &own);
+
+        holder.handle(Input::Roster(vec![uid(1), uid(ME)]));
+        holder.handle(Input::Announce(mine));
+        let offers = holder.take_offers();
+        assert_eq!(offers.len(), 1);
+
+        h.submit(signal(
+            a,
+            VoiceInboundEvent::Roster {
+                channel: a.channel,
+                participants: vec![participant(1), participant(ME)],
+            },
+        ));
+        h.submit(signal(a, VoiceInboundEvent::Announce(holder.announce())));
+        for o in offers {
+            h.submit(signal(a, VoiceInboundEvent::Offer(o)));
+        }
+        assert_eq!(h.outputs(a).await, ["peer:1:FirstSight", "connected:true"]);
+        let Log::Join { room, keys, .. } = &h.script.log()[0] else {
+            panic!()
+        };
+        let room = *room;
+        assert_eq!(keys.iter().map(|k| &k.1).collect::<Vec<_>>(), [&holder.key]);
+
+        // Rotation: the next key is staged in the other slot, received with
+        // at once and sent with only after the switch delay.
+        let first_slot = keys[0].0;
+        tokio::time::advance(ROTATION_INTERVAL).await;
+        holder.handle(Input::Tick);
+        for o in holder.take_offers() {
+            h.submit(signal(a, VoiceInboundEvent::Offer(o)));
+        }
+        h.settle().await;
+        let staged = Log::SetKey {
+            room,
+            slot: first_slot.other(),
+            key: holder.key.clone(),
+        };
+        let log = h.script.log();
+        let at = log.iter().position(|l| *l == staged).expect("staged key");
+        assert!(!log[at..].iter().any(|l| matches!(l, Log::SendWith { .. })));
+        tokio::time::advance(KEY_SWITCH_DELAY).await;
+        h.settle().await;
+        assert_eq!(
+            h.script.log().last(),
+            Some(&Log::SendWith {
+                room,
+                slot: first_slot.other(),
+            })
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_new_join_waits_until_the_old_room_is_closed() {
+        let mut h = Harness::new();
+        let (a, b) = (owner(1), owner(2));
+        h.submit(connect(a, KeyRole::Holder));
+        h.settle().await;
+        let slow_close = h.script.hold_close();
+        h.submit(connect(b, KeyRole::Holder));
+        assert_eq!(h.outputs(a).await.last().unwrap(), "error:Superseded");
+        assert_eq!(
+            h.script.joins(),
+            [1],
+            "no second room while the first closes"
+        );
+        slow_close.send(()).unwrap();
+        h.settle().await;
+        let log = h.script.log();
+        let closed = log
+            .iter()
+            .position(|l| *l == Log::Close { room: 1 })
+            .unwrap();
+        let joined = log
+            .iter()
+            .position(|l| matches!(l, Log::Join { room: 2, .. }))
+            .unwrap();
+        assert!(closed < joined, "{log:?}");
+        assert_eq!(
+            h.outputs(b).await,
+            ["connecting", "announce", "connected:true"]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_join_that_finishes_after_its_call_ended_is_closed_first() {
+        let mut h = Harness::new();
+        let (a, b) = (owner(1), owner(2));
+        let first = h.script.stubborn();
+        h.submit(connect(a, KeyRole::Holder));
+        h.settle().await;
+        h.submit(connect(b, KeyRole::Holder));
+        h.settle().await;
+        assert_eq!(h.script.joins(), [1]);
+        first.send(true).unwrap();
+        h.settle().await;
+        let log = h.script.log();
+        let closed = log
+            .iter()
+            .position(|l| *l == Log::Close { room: 1 })
+            .unwrap();
+        let joined = log
+            .iter()
+            .position(|l| matches!(l, Log::Join { room: 2, .. }))
+            .unwrap();
+        assert!(closed < joined, "{log:?}");
+        assert!(
+            !log.iter().any(|l| matches!(l, Log::SetKey { room: 1, .. })),
+            "the stale room gets no key: {log:?}"
+        );
+        assert!(!h.outputs(a).await.contains(&"connected:true".to_owned()));
+        assert_eq!(h.outputs(b).await.last().unwrap(), "connected:true");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn disconnect_closes_the_room_and_later_directives_are_ignored() {
+        let mut h = Harness::new();
+        let a = owner(1);
+        h.submit(connect(a, KeyRole::Holder));
+        h.settle().await;
+        h.submit(VoiceDirective::Disconnect {
+            owner: a,
+            reason: DisconnectReason::UserLeft,
+        });
+        h.submit(VoiceDirective::Resumed { owner: a });
+        h.submit(VoiceDirective::Resumed { owner: owner(9) });
+        assert_eq!(
+            h.outputs(a).await,
+            [
+                "connecting",
+                "announce",
+                "connected:true",
+                "disconnected:UserLeft"
+            ]
+        );
+        assert_eq!(h.script.log().last(), Some(&Log::Close { room: 1 }));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn resumed_announces_again() {
+        let mut h = Harness::new();
+        let a = owner(1);
+        h.submit(connect(a, KeyRole::Holder));
+        h.settle().await;
+        let _ = h.outputs(a).await;
+        h.submit(VoiceDirective::Resumed { owner: owner(9) });
+        assert!(h.outputs(a).await.is_empty());
+        h.submit(VoiceDirective::Resumed { owner: a });
+        assert_eq!(h.outputs(a).await, ["announce"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn joins_are_refused_without_the_pinned_signalling_clients() {
+        let mut h = Harness::new();
+        h.script.not_ready.store(true, Ordering::SeqCst);
+        let a = owner(1);
+        h.submit(connect(a, KeyRole::Holder));
+        assert_eq!(
+            h.outputs(a).await,
+            ["connecting", "error:Connect", "disconnected:ConnectionLost"]
+        );
+        assert!(h.script.log().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_url_off_the_server_host_is_refused() {
+        let mut h = Harness::new();
+        let a = owner(1);
+        let VoiceDirective::Connect {
+            owner,
+            token,
+            initial_role,
+            devices,
+            security,
+            ..
+        } = connect(a, KeyRole::Holder)
+        else {
+            unreachable!()
+        };
+        h.submit(VoiceDirective::Connect {
+            owner,
+            url: Arc::from("wss://elsewhere.example/livekit"),
+            token,
+            initial_role,
+            devices,
+            security,
+        });
+        assert_eq!(
+            h.outputs(a).await,
+            ["connecting", "error:Connect", "disconnected:ConnectionLost"]
+        );
+        assert!(h.script.log().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_key_the_room_refuses_ends_the_call() {
+        let mut h = Harness::new();
+        h.script.refuse_keys.store(true, Ordering::SeqCst);
+        let a = owner(1);
+        h.submit(connect(a, KeyRole::Holder));
+        assert_eq!(
+            h.outputs(a).await,
+            [
+                "connecting",
+                "announce",
+                "error:E2ee(NoRoomKey)",
+                "disconnected:ConnectionLost"
+            ]
+        );
+        assert_eq!(h.script.log().last(), Some(&Log::Close { room: 1 }));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_lost_room_is_joined_again_with_the_latest_token() {
+        let mut h = Harness::new();
+        let a = owner(1);
+        h.submit(connect(a, KeyRole::Holder));
+        h.settle().await;
+        let _ = h.outputs(a).await;
+        h.submit(VoiceDirective::RefreshToken {
+            owner: a,
+            token: VoiceToken(SecretString::from("fresh")),
+        });
+        h.settle().await;
+        h.script.signal(1, RoomSignal::Reconnecting).await;
+        h.script.signal(1, RoomSignal::Reconnected).await;
+        h.script.signal(1, RoomSignal::Lost).await;
+        assert_eq!(
+            h.outputs(a).await,
+            ["reconnecting", "connected:true", "reconnecting"]
+        );
+        tokio::time::advance(retry_delay(1)).await;
+        assert_eq!(h.outputs(a).await, ["connected:true"]);
+        let log = h.script.log();
+        assert!(log.contains(&Log::Close { room: 1 }));
+        let Some(Log::Join { token, keys, .. }) =
+            log.iter().find(|l| matches!(l, Log::Join { room: 2, .. }))
+        else {
+            panic!("{log:?}")
+        };
+        assert_eq!(token, "fresh");
+        assert_eq!(keys.len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn rejoins_stop_after_the_retry_budget() {
+        let mut h = Harness::new();
+        let a = owner(1);
+        h.submit(connect(a, KeyRole::Holder));
+        h.settle().await;
+        let _ = h.outputs(a).await;
+        for _ in 0..MAX_JOIN_TRIES {
+            h.script.plan(Plan::Fail);
+        }
+        h.script.signal(1, RoomSignal::Lost).await;
+        let mut seen = Vec::new();
+        loop {
+            let (text, _) = h.next(a).await;
+            let end = text.starts_with("disconnected");
+            seen.push(text);
+            if end {
+                break;
+            }
+        }
+        assert_eq!(
+            seen,
+            [
+                "reconnecting",
+                "reconnecting",
+                "reconnecting",
+                "error:Connect",
+                "disconnected:ConnectionLost"
+            ]
+        );
+        assert_eq!(h.script.joins().len(), MAX_JOIN_TRIES as usize);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn removal_by_the_media_server_ends_the_call_without_a_rejoin() {
+        let mut h = Harness::new();
+        let a = owner(1);
+        h.submit(connect(a, KeyRole::Holder));
+        h.settle().await;
+        let _ = h.outputs(a).await;
+        h.script.signal(1, RoomSignal::Removed).await;
+        assert_eq!(h.outputs(a).await, ["disconnected:RemovedByServer"]);
+        tokio::time::advance(Duration::from_secs(60)).await;
+        h.settle().await;
+        assert_eq!(h.script.joins(), [1]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn close_leaves_the_room_and_joins_a_join_that_still_finishes() {
+        let h = Harness::new();
+        h.submit(connect(owner(1), KeyRole::Holder));
+        h.settle().await;
+        let held = h.script.stubborn();
+        h.submit(connect(owner(2), KeyRole::Holder));
+        h.settle().await;
+        let close = h.engine.close();
+        held.send(true).unwrap();
+        close.await;
+        let log = h.script.log();
+        assert!(log.contains(&Log::Close { room: 1 }));
+        assert!(log.contains(&Log::Close { room: 2 }), "{log:?}");
+        h.engine.close().await;
+        assert_eq!(h.engine.submit(connect(owner(3), KeyRole::Holder)), Ok(()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn close_cancels_a_hung_join_within_the_shutdown_budget() {
+        let h = Harness::new();
+        let _never = h.script.hold();
+        h.submit(connect(owner(1), KeyRole::Holder));
+        h.settle().await;
+        tokio::time::timeout(Duration::from_secs(3), h.engine.close())
+            .await
+            .expect("close within the app's 3 s budget");
+        assert!(h.script.log().contains(&Log::Cancelled { room: 1 }));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_new_call_does_not_wait_for_the_hung_join_of_the_old_one() {
+        let mut h = Harness::new();
+        let (a, b) = (owner(1), owner(2));
+        let _never = h.script.hold();
+        h.submit(connect(a, KeyRole::Holder));
+        h.settle().await;
+        h.submit(connect(b, KeyRole::Holder));
+        assert_eq!(
+            h.outputs(b).await,
+            ["connecting", "announce", "connected:true"]
+        );
+        let log = h.script.log();
+        let cancelled = log
+            .iter()
+            .position(|l| *l == Log::Cancelled { room: 1 })
+            .unwrap();
+        let joined = log
+            .iter()
+            .position(|l| matches!(l, Log::Join { room: 2, .. }))
+            .unwrap();
+        assert!(cancelled < joined, "{log:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn dropping_the_engine_closes_its_room() {
+        let Harness { engine, script, .. } = Harness::new();
+        engine.submit(connect(owner(1), KeyRole::Holder)).unwrap();
+        for _ in 0..64 {
+            tokio::task::yield_now().await;
+        }
+        drop(engine);
+        for _ in 0..64 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(script.log().last(), Some(&Log::Close { room: 1 }));
+    }
+
+    #[derive(Debug)]
+    struct PanicOnMute;
+
+    impl AudioIo for PanicOnMute {
+        fn devices(&self) -> Vec<owncord_voice_api::DeviceInfo> {
+            Vec::new()
+        }
+        fn select(&self, _: &DeviceSelection) {}
+        fn set_muted(&self, _: bool) {
+            panic!("audio device failure");
+        }
+        fn set_deafened(&self, _: bool) {}
+        fn set_volume(&self, _: UserId, _: owncord_voice_api::PeerVolume) {}
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_panic_in_the_engine_task_still_closes_the_room() {
+        let h = Harness::with_audio(Arc::new(PanicOnMute));
+        let a = owner(1);
+        h.submit(connect(a, KeyRole::Holder));
+        h.settle().await;
+        h.submit(VoiceDirective::SetMuted {
+            owner: a,
+            muted: true,
+        });
+        h.settle().await;
+        assert_eq!(h.script.log().last(), Some(&Log::Close { room: 1 }));
+        h.engine.close().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_panic_while_a_close_is_in_flight_still_closes_that_room() {
+        let h = Harness::with_audio(Arc::new(PanicOnMute));
+        let (a, b) = (owner(1), owner(2));
+        h.submit(connect(a, KeyRole::Holder));
+        h.settle().await;
+        let _slow = h.script.hold_close();
+        h.submit(connect(b, KeyRole::Holder));
+        h.settle().await;
+        assert!(!h.script.log().contains(&Log::Close { room: 1 }));
+        h.submit(VoiceDirective::SetMuted {
+            owner: b,
+            muted: true,
+        });
+        h.settle().await;
+        assert!(h.script.log().contains(&Log::Close { room: 1 }));
+        h.engine.close().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_room_that_drops_right_after_joining_uses_up_the_retry_budget() {
+        let mut h = Harness::new();
+        let a = owner(1);
+        h.submit(connect(a, KeyRole::Holder));
+        h.settle().await;
+        let _ = h.outputs(a).await;
+        let mut ended = false;
+        for room in 1..=u64::from(MAX_JOIN_TRIES) {
+            h.script.signal(room, RoomSignal::Lost).await;
+            h.settle().await;
+            tokio::time::advance(Duration::from_secs(8)).await;
+            h.settle().await;
+            if h.outputs(a)
+                .await
+                .iter()
+                .any(|o| o.starts_with("disconnected"))
+            {
+                ended = true;
+                break;
+            }
+        }
+        assert!(ended, "joins: {:?}", h.script.joins());
+        assert_eq!(h.script.joins().len(), MAX_JOIN_TRIES as usize);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_room_that_stayed_up_starts_a_fresh_retry_budget() {
+        let mut h = Harness::new();
+        let a = owner(1);
+        h.submit(connect(a, KeyRole::Holder));
+        h.settle().await;
+        let _ = h.outputs(a).await;
+        for room in 1..=u64::from(MAX_JOIN_TRIES) + 2 {
+            tokio::time::advance(STABLE_AFTER).await;
+            h.script.signal(room, RoomSignal::Lost).await;
+            h.settle().await;
+            tokio::time::advance(retry_delay(1)).await;
+            h.settle().await;
+        }
+        let seen = h.outputs(a).await;
+        assert!(
+            !seen.iter().any(|o| o.starts_with("disconnected")),
+            "{seen:?}"
+        );
+        assert_eq!(h.script.joins().len(), MAX_JOIN_TRIES as usize + 3);
+    }
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
+)]
+mod queue {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_full_directive_queue_answers_busy_until_the_engine_drains() {
+        let h = Harness::new();
+        // The engine task has not run yet on this single-threaded runtime.
+        for _ in 0..VOICE_QUEUE_CAPACITY {
+            h.submit(VoiceDirective::SetDevices(DeviceSelection::default()));
+        }
+        assert_eq!(
+            h.engine
+                .submit(VoiceDirective::SetDevices(DeviceSelection::default())),
+            Err(EngineBusy)
+        );
+        h.settle().await;
+        assert_eq!(
+            h.engine
+                .submit(VoiceDirective::SetDevices(DeviceSelection::default())),
+            Ok(())
+        );
+        h.engine.close().await;
+    }
+}

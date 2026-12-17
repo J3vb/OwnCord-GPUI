@@ -1,2 +1,7 @@
 [alias]
 xtask = "run --locked --quiet --package xtask --"
+
+# The prebuilt libwebrtc linked by owncord-voice is built with the static CRT
+# (G-023); the link probe builds GPUI, aws-lc and libwebrtc with the same flag.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

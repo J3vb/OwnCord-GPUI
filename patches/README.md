@@ -1,0 +1,55 @@
+# Patched upstream crates
+
+Decision D-70 in `docs/architecture.md`. We ship a few upstream crates with
+small fixes until the fixes are released upstream. Each one is listed in
+[`patches.toml`](patches.toml) and vendored here as the released crate plus
+our change:
+
+| Crate | Version | Licence | Change |
+| --- | --- | --- | --- |
+| `gpui_platform_linux` | 0.3.0 | Apache-2.0 | IME on X11 and Wayland: the caret inside a composition, Escape under IBus 1.5.29, the candidate popup after a window move, the text-input-v3 caret (G-240 to G-243) |
+| `gpui-base` | 1.0.0 | Apache-2.0 | Draws the caret where the input method put it inside the marked text (G-244) |
+
+`<name>-<version>/` is the crate as published on crates.io, without the
+`.cargo-ok`, `.cargo_vcs_info.json` and `Cargo.lock` files cargo adds when it
+unpacks it, plus our change. `<name>-<version>.patch` is the whole change as a
+unified diff. Every modified source file starts with a `// Modified for
+OwnCord-GPUI` notice (Apache-2.0 section 4(b)); the crates keep their own
+licence files.
+
+The root `Cargo.toml` uses them through `[patch.crates-io]`. The directory is
+excluded from the workspace, so our clippy and test settings do not apply to
+upstream code.
+
+## Checks
+
+- `cargo xtask check-patches` (offline, in `cargo xtask all`): every crate in
+  `patches.toml` is in `[patch.crates-io]` at its directory, `Cargo.lock`
+  resolves it from that path and has no `[[patch.unused]]` entry (cargo
+  silently drops a patch whose version no longer matches), the licence
+  matches, and every patched `.rs` file has the notice.
+- `bash patches/verify.sh` (CI, needs network): downloads each `.crate` from
+  crates.io, checks its SHA-256 against `patches.toml`, applies the `.patch`
+  and compares the result with the vendored directory.
+- CI runs the unit tests we added (`cargo test -p gpui_platform_linux --lib`).
+  The published `gpui-base` test suite does not build (its test helpers are
+  not in the package), so its change is checked by the app's tests and the
+  IME runs.
+- cargo-deny matches advisories against crates.io packages, so it does not
+  see these path crates. When RustSec lists an advisory for one of them,
+  apply the fix here too.
+
+## Changing a patched crate
+
+1. Edit the files under `<name>-<version>/` (keep the notice at the top).
+2. Run `bash patches/verify.sh --write` to regenerate the `.patch` files,
+   then `bash patches/verify.sh` and `cargo xtask check-patches`.
+
+## Moving to a new upstream version
+
+1. Check whether the release fixes the problem; if so, delete the directory,
+   its `.patch`, its `patches.toml` entry and its `[patch.crates-io]` line.
+2. Otherwise unpack the new `.crate`, drop the three cargo files, apply the
+   old `.patch` (`patch -p2` inside the new directory), fix any rejects,
+   rename the directory, update `patches.toml` (version, SHA-256) and
+   `[patch.crates-io]`, and run the checks above.

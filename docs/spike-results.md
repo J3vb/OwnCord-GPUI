@@ -189,13 +189,39 @@ preedit-draw but ignores its caret position and does not handle preedit-done,
 which fits the caret and Esc rows; Fcitx5's Esc clears the preedit through
 some other path (not traced).
 
+### Linux and Windows with the patched crates (2026-12-17)
+
+**Build.** `probes/ime` with `[patch.crates-io]` on `patches/` (D-70),
+`cargo build --release` (gpui 0.3.0, gpui-kit 1.0.0, patched
+`gpui_platform_linux` 0.3.0 and `gpui-base` 1.0.0). Same container, IMEs and
+script as above; the scenario 4 caret judgement now expects the caret to stay
+at the end under IBus (G-241), and the window-move check types one more key
+after the move (G-243).
+
+| Scenario | X11 + IBus | X11 + Fcitx5 | Wayland (sway) + Fcitx5 |
+|---|---|---|---|
+| 4 caret inside the preedit | PASS 20 of 20 (10 runs, single and multi; stays at the end, `2..2`) | PASS 20 of 20 (`9..9` to `7..7` after Left Left) | PASS 2 of 2 (`9..9` to `7..7`) |
+| `nihao` then Esc, then Enter | PASS 20 of 20, nothing sent | PASS 20 of 20 | PASS 2 of 2 |
+| Window moved during composition | PASS 10 of 10 (offset `38,209` before and `52,209` after the next key) | PASS 10 of 10 | not run |
+| Strings 1 to 6 | PASS (one full run) | PASS (one full run) | PASS (one full run) |
+
+Fcitx5 over XIM still needed a second probe start in 1 of 10 runs (G-090,
+open).
+
+**Windows (GitHub-hosted `windows-2025`).** `probes/ime/scripts/run-windows.ps1`
+in the "Probes" workflow, run 49977139908 (unpatched build; the Linux patches
+do not touch Windows): Microsoft Pinyin composed `ni'hao` and committed
+`你好`; Esc then Enter sent nothing. The Microsoft Japanese IME composed
+`にほんご` and committed `日本語`. Keys came from `SendInput` into a real
+desktop session (G-247). The job now judges each scenario and fails on a FAIL.
+
 **Not automated here, and why.**
 
 - Wayland + IBus: IBus reaches Wayland clients only through GNOME Shell, and
   `gnome-shell --headless` aborts in this container because there is no
   systemd-logind (G-087). Weston has no text-input v3; sway's input-method v2
   has no IBus frontend. A GitHub runner has systemd and may work; untried.
-- KDE Plasma Wayland, Windows: no headless path tried.
+- KDE Plasma Wayland: no headless path tried. Windows: see above.
 - Emoji pickers (string 7): not scripted.
 - X11 runs had no window manager; a desktop with one can change focus and
   popup behaviour.

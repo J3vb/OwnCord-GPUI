@@ -16,6 +16,7 @@ on:
       - ".github/workflows/nightly.yml"
       - "scripts/measure.sh"
       - "scripts/measure.ps1"
+      - "scripts/webrtc-toolchain.sh"
 
 permissions: {}
 
@@ -43,12 +44,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Linux packages (GPUI)
+      # owncord-app links owncord-voice (LiveKit): glib headers, clang >= 21
+      # and the pinned libwebrtc, as in the PR job (G-215).
+      - name: Linux packages (GPUI, libwebrtc)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
-            libvulkan-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev
+            libvulkan-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev \
+            dbus-daemon libglib2.0-dev pkg-config
+      - name: libwebrtc toolchain (Linux)
+        if: runner.os == 'Linux'
+        run: bash scripts/webrtc-toolchain.sh
       - name: Install the pinned toolchain
         shell: bash
         run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
@@ -227,7 +234,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
             libvulkan-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev \
-            xvfb mesa-vulkan-drivers
+            libglib2.0-dev pkg-config xvfb mesa-vulkan-drivers
+      - name: libwebrtc toolchain (Linux)
+        if: runner.os == 'Linux'
+        run: bash scripts/webrtc-toolchain.sh
       - name: Install the pinned toolchain
         shell: bash
         run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
