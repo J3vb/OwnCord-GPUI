@@ -17,7 +17,7 @@ use super::frames::{
     CHECK_EVERY, FOLLOW_EVERY, FRAME, Framer, MAX_QUEUED, PEER_RING, PRIME, TRIM_AFTER,
 };
 use super::mixer::{MAX_LANES, mixer};
-use super::system::MAX_BREAKS;
+use super::system::{MAX_BREAKS, REFUSE_EXPIRY};
 use super::{AudioEvent, AudioIo, SystemAudio};
 
 // ── Framer ──────────────────────────────────────────────────────────────────
@@ -295,6 +295,8 @@ struct Rig {
     output: Option<OpenOut>,
     /// Every open, in order.
     opened: Vec<(Direction, String)>,
+    /// Every attempt to open, refused ones too.
+    tried: Vec<(Direction, String)>,
 }
 
 type SharedRig = Arc<Mutex<Rig>>;
@@ -361,6 +363,7 @@ impl Backend for FakeHost {
         health: Arc<StreamHealth>,
     ) -> Result<OpenStream, BackendError> {
         let mut rig = self.0.lock().unwrap();
+        rig.tried.push((Direction::Input, id.0.to_string()));
         if rig.refuse.contains(id) || !rig.inputs.iter().any(|d| d.id == *id) {
             return Err(BackendError("refused".into()));
         }
@@ -387,6 +390,7 @@ impl Backend for FakeHost {
         health: Arc<StreamHealth>,
     ) -> Result<OpenStream, BackendError> {
         let mut rig = self.0.lock().unwrap();
+        rig.tried.push((Direction::Output, id.0.to_string()));
         if rig.refuse.contains(id) || !rig.outputs.iter().any(|d| d.id == *id) {
             return Err(BackendError("refused".into()));
         }
@@ -635,8 +639,11 @@ fn a_device_that_errors_mid_call_falls_back_to_the_default() {
     assert!(open_input(&rig).is_none() && open_output(&rig).is_none());
 }
 
+/// No device opens at first: each is tried once, the call is told once,
+/// and with nothing playing the devices are tried again after
+/// [`REFUSE_EXPIRY`], not on every turn.
 #[test]
-fn no_device_that_opens_is_reported_once_and_tried_again_when_replugged() {
+fn no_device_that_opens_is_reported_once_and_tried_again_after_the_expiry() {
     let rig = rig();
     {
         let mut r = rig.lock().unwrap();
@@ -646,35 +653,92 @@ fn no_device_that_opens_is_reported_once_and_tried_again_when_replugged() {
     let a = audio(&rig);
     let mut events = a.take_events().unwrap();
     a.start_call();
+    let started = Instant::now();
     wait_until("a failure report", || {
         matches!(
             events.try_recv(),
             Ok(AudioEvent::DeviceFailed(DeviceKind::AudioOutput))
         )
     });
-    // Each device was tried once; neither is tried again while listed.
     let tries = || {
         rig.lock()
             .unwrap()
-            .opened
+            .tried
             .iter()
             .filter(|(d, _)| *d == Direction::Output)
             .count()
     };
-    rig.lock().unwrap().refuse.clear();
-    std::thread::park_timeout(FOLLOW_EVERY + CHECK_EVERY * 2);
-    assert_eq!(tries(), 0, "refused devices are left alone");
-    // Unplugged and plugged back in: tried again, and it opens.
-    let spk = rig.lock().unwrap().outputs.remove(0);
-    let _ = a.devices();
-    wait_until("the list without spk-1", || a.devices().len() == 3);
-    rig.lock().unwrap().outputs.insert(0, spk);
-    let _ = a.devices();
-    wait_until("output opens once replugged", || {
-        open_output(&rig).is_some()
-    });
-    assert_eq!(open_output(&rig).as_deref(), Some("spk-1"));
+    assert_eq!(tries(), 2, "each device tried once");
+    std::thread::park_timeout(REFUSE_EXPIRY / 2);
+    if started.elapsed() < REFUSE_EXPIRY {
+        assert_eq!(tries(), 2, "not tried again before the expiry");
+    }
+    wait_until("tried again", || tries() >= 4);
+    assert!(started.elapsed() >= REFUSE_EXPIRY);
+    assert!(open_output(&rig).is_none());
     assert!(events.try_recv().is_err(), "reported once");
+}
+
+/// Every device fails briefly as the call starts (sound server not ready):
+/// both lanes recover on their own, without a replug or a new choice.
+#[test]
+fn a_brief_failure_of_every_device_at_call_start_recovers_on_its_own() {
+    let rig = rig();
+    {
+        let mut r = rig.lock().unwrap();
+        for d in ["mic-1", "mic-2", "spk-1", "spk-2"] {
+            r.refuse.insert(id(d));
+        }
+    }
+    let a = audio(&rig);
+    let mut events = a.take_events().unwrap();
+    let frames = Arc::new(Frames::default());
+    a.start_call();
+    a.attach_microphone(Some(frames.clone()));
+    wait_until("every device tried", || {
+        let r = rig.lock().unwrap();
+        r.tried.len() >= 4 && r.opened.is_empty()
+    });
+    rig.lock().unwrap().refuse.clear();
+    wait_until("both lanes open", || {
+        open_input(&rig).is_some() && open_output(&rig).is_some()
+    });
+    assert_eq!(open_input(&rig).as_deref(), Some("mic-1"));
+    assert_eq!(open_output(&rig).as_deref(), Some("spk-1"));
+    let mut seen = Vec::new();
+    while let Ok(e) = events.try_recv() {
+        seen.push(e);
+    }
+    assert_eq!(
+        seen.iter()
+            .filter(|e| matches!(e, AudioEvent::DeviceFailed(_)))
+            .count(),
+        2,
+        "one report per lane: {seen:?}"
+    );
+}
+
+/// The chosen output does not open while the default already plays: the
+/// fallback is the stream that is open, so no second stream is opened.
+#[test]
+fn a_chosen_output_that_does_not_open_keeps_the_playing_stream() {
+    let rig = rig();
+    let (a, _frames) = start(&rig);
+    let first = rig.lock().unwrap().output.as_ref().unwrap().serial;
+    rig.lock().unwrap().refuse.insert(id("spk-2"));
+    a.select(&DeviceSelection {
+        input: None,
+        output: Some(id("spk-2")),
+        camera: None,
+    });
+    wait_until("spk-2 tried", || {
+        rig.lock().unwrap().tried.iter().any(|(_, d)| d == "spk-2")
+    });
+    std::thread::park_timeout(CHECK_EVERY * 2);
+    let r = rig.lock().unwrap();
+    assert_eq!(r.output.as_ref().unwrap().serial, first, "same stream");
+    let spk1 = r.opened.iter().filter(|(_, d)| d == "spk-1").count();
+    assert_eq!(spk1, 1, "the default was not opened twice");
 }
 
 /// A chosen device that does not open is not opened again on each follow
@@ -848,6 +912,10 @@ fn a_device_thread_that_stopped_is_reported() {
             Ok(AudioEvent::DeviceFailed(DeviceKind::AudioOutput))
         )
     });
+    assert!(matches!(
+        events.try_recv(),
+        Ok(AudioEvent::DeviceFailed(DeviceKind::AudioInput))
+    ));
     a.start_call();
     assert!(events.try_recv().is_err(), "reported once");
 }

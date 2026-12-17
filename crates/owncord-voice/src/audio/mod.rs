@@ -44,9 +44,10 @@ pub enum AudioEvent {
     /// runs, so this client has no speaking verdict of its own).
     Ring(Option<bool>),
     /// No device of this kind can be used (none listed, none opens, or its
-    /// stream keeps stopping), or the device thread is gone (sent as
-    /// `AudioOutput`). Sent once; devices are tried again as they are
-    /// listed anew, the selection changes or the next call starts.
+    /// stream keeps stopping), or the device thread is gone (sent for both
+    /// kinds). Sent once; devices are tried again as they are listed anew,
+    /// 15 s later while nothing plays, when the selection changes or when
+    /// the next call starts.
     DeviceFailed(DeviceKind),
 }
 

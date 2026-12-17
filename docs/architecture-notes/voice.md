@@ -261,7 +261,8 @@ the engine's, as it needs state.
   thread reads the wanted state on every turn: every 250 ms while a call
   runs or a stream is open, and on each wake. Between calls it sleeps
   until woken; a device list request is a flag it answers on its next
-  turn. If the thread is found gone, the call gets `Error(Device)` once.
+  turn. If the thread is found gone, the call gets `Error(Device)` once for
+  playout and once for capture.
   Formats: any PCM sample format the device offers, converted to f32 at
   the callback edge into a buffer allocated when the stream is built (the
   current client's `stream_format.rs` choice); playout at 48 kHz, capture
@@ -282,8 +283,10 @@ the engine's, as it needs state.
   10 s, given up when the room goes). A publication the media server took
   unencrypted is withdrawn and counts as a failed publish. A failed
   publish (no publish grant, timeout) is reported once as `Error(Device)`
-  and tried again after 1, 2 and 4 s; after the fourth failure in a row
-  the call stays listen-only until the next unmute tries again. See
+  and tried again after 1, 2 and 4 s while the microphone is unmuted (a
+  muted or deafened call waits for the unmute, which tries at once); after
+  the fourth failure in a row the call stays listen-only until the next
+  unmute tries again. See
   "Send slot on new tracks" for the key slot order.
 - Mute and deafen follow the current client: deafen also mutes the
   microphone; a mute keeps the publication and mutes the track in place,
@@ -324,9 +327,13 @@ the engine's, as it needs state.
   any other error closes it. A closed stream reopens on its device or the
   default after 250 ms, doubling with each break; a device whose stream
   breaks 5 times within a minute, or that does not open, is skipped: the
-  thread falls back to the next usable device (the default first) and
-  does not try it again until it leaves the device list and returns, the
-  selection changes or a new call starts. Every 2 s during a call the
+  thread falls back to the next usable device (the default first, never
+  a second stream on the device already playing) and, while that
+  fallback plays, does not try it again until it leaves the device list
+  and returns, the selection changes or a new call starts. When nothing
+  plays for that direction, skipped devices are tried again after 15 s,
+  so a device that was only briefly unavailable (sound server starting,
+  a Bluetooth profile switch, a busy device) comes back on its own. Every 2 s during a call the
   thread lists again, follows a moved default while none is chosen and
   returns to a chosen device that came back. When no device of a kind can
   be used, the call gets `Error(Device)` once; a stream that then runs for
@@ -346,5 +353,6 @@ the engine's, as it needs state.
   engine), its per-backend host pool and rebuild after a sound-server
   restart (until then the cpal host is built once per `SystemAudio`; a
   device skipped while the sound server was away is tried again when it
-  is listed anew, a new choice is made or the next call starts), unsubscribing remote audio while deafened, screen-share and
+  is listed anew, 15 s later while nothing plays for it, a new choice is
+  made or the next call starts), unsubscribing remote audio while deafened, screen-share and
   music audio tracks, the mic test and app sounds.

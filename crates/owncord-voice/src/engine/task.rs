@@ -769,6 +769,10 @@ impl EngineTask {
             _ => 0,
         };
         let Some(publish) = room.publish_microphone() else {
+            // No publish path in this room: no timed retry either.
+            if let Mic::Failed { retry_at, .. } = &mut audio.mic {
+                *retry_at = None;
+            }
             return;
         };
         let id = *id;
@@ -1012,7 +1016,12 @@ impl EngineTask {
             Media::Backoff(due) => Some(due),
             _ => None,
         };
+        // A retry counts only while it can run: a muted microphone or an
+        // unsecured call waits for the unmute (which publishes at once),
+        // so a retry time already passed must not wake the task again.
+        let can_publish = call.secured && !call.mic_muted() && self.audio.captures();
         let publish = match &call.media {
+            _ if !can_publish => None,
             Media::Live {
                 audio:
                     LiveAudio {

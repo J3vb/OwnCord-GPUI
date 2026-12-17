@@ -57,6 +57,14 @@ fn break_delay(breaks: usize) -> Duration {
     CHECK_EVERY * (1 << shift)
 }
 
+/// How long devices that failed stay skipped while no stream plays for
+/// their lane (short in tests, so they need not wait).
+pub(crate) const REFUSE_EXPIRY: Duration = if cfg!(test) {
+    Duration::from_secs(1)
+} else {
+    Duration::from_secs(15)
+};
+
 /// The most often one direction logs a warning (a device that will not
 /// open, a stream that breaks, glitches).
 const WARN_EVERY: Duration = Duration::from_secs(60);
@@ -224,10 +232,9 @@ impl SystemAudio {
     fn report_lost(&self) {
         if !self.lost.swap(true, Ordering::AcqRel) {
             tracing::warn!(target: "owncord_voice", "audio device thread is not running");
-            let _ = self
-                .shared
-                .events
-                .try_send(AudioEvent::DeviceFailed(DeviceKind::AudioOutput));
+            for kind in [DeviceKind::AudioOutput, DeviceKind::AudioInput] {
+                let _ = self.shared.events.try_send(AudioEvent::DeviceFailed(kind));
+            }
         }
     }
 
@@ -400,9 +407,12 @@ impl Throttle {
 struct Lane {
     open: Option<Open>,
     /// Devices that did not open, or whose stream kept breaking: skipped
-    /// until they leave the list (and return), the selection changes or a
-    /// new call starts.
+    /// while another device plays for this lane, until they leave the list
+    /// (and return), the selection changes or a new call starts. With no
+    /// stream open they are tried again at `expire_at`.
     refused: Vec<DeviceId>,
+    /// When the refusals of a lane with no open stream lapse.
+    expire_at: Option<Instant>,
     /// The device the counted breaks were on, and when they happened.
     broke_on: Option<DeviceId>,
     breaks: Vec<Instant>,
@@ -419,6 +429,7 @@ impl Lane {
     /// Forgets every failure (a new call or a new choice).
     fn forgive(&mut self) {
         self.refused.clear();
+        self.expire_at = None;
         self.broke_on = None;
         self.breaks.clear();
         self.retry_at = None;
@@ -679,6 +690,8 @@ impl DeviceThread {
 
     /// Opens `direction` on the device it should be on, then on the next
     /// usable one while opening fails; each device that fails is refused.
+    /// Stops at the device already playing for the lane. With nothing
+    /// playing, refusals lapse after [`REFUSE_EXPIRY`].
     /// Capture closes the old stream first (two would both send); playout
     /// opens the new one first, so a device that fails to open leaves sound
     /// playing. Waits out a reopen delay; reports once when nothing opens.
@@ -688,16 +701,36 @@ impl DeviceThread {
             return;
         }
         lane.retry_at = None;
+        // Nothing plays for this lane: refusals lapse after a while, so a
+        // device that was only briefly unavailable is used again.
+        if lane.open.is_none() && lane.expire_at.is_some_and(|at| now >= at) {
+            lane.expire_at = None;
+            lane.refused.clear();
+            if lane.warn.ready(now) {
+                tracing::info!(target: "owncord_voice", ?direction, "trying audio devices again");
+            }
+        }
         if direction == Direction::Input {
             lane.open = None;
         }
         while let Some((device, fell_back)) = self.target(direction) {
+            // Already playing there: keep that stream.
+            if self
+                .lane(direction)
+                .open
+                .as_ref()
+                .is_some_and(|o| o.device == device)
+            {
+                return;
+            }
             if fell_back && self.lane(direction).warn.ready(now) {
                 tracing::info!(target: "owncord_voice", ?direction, "chosen audio device unavailable; using the default");
             }
             match self.open_on(direction, &device, now) {
                 Ok(open) => {
-                    self.lane(direction).open = Some(open);
+                    let lane = self.lane(direction);
+                    lane.open = Some(open);
+                    lane.expire_at = None;
                     return;
                 }
                 Err(e) => {
@@ -709,7 +742,11 @@ impl DeviceThread {
                 }
             }
         }
-        if self.lane(direction).open.is_none() {
+        let lane = self.lane(direction);
+        if lane.open.is_none() {
+            if lane.expire_at.is_none() {
+                lane.expire_at = Some(now + REFUSE_EXPIRY);
+            }
             self.report(direction);
         }
     }

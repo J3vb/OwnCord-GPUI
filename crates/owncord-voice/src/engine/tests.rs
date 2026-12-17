@@ -310,6 +310,9 @@ struct FakeAudio {
     mixer: crate::audio::SharedMixer,
     events: Mutex<Option<mpsc::Receiver<AudioEvent>>>,
     events_tx: mpsc::Sender<AudioEvent>,
+    /// How often the engine asked whether it may capture (once per
+    /// publish check): a measure of how often its timer fires.
+    asked: AtomicU64,
 }
 
 impl std::fmt::Debug for FakeAudio {
@@ -328,6 +331,7 @@ impl FakeAudio {
             mixer,
             events: Mutex::new(Some(events)),
             events_tx,
+            asked: AtomicU64::new(0),
         })
     }
 
@@ -357,6 +361,7 @@ impl AudioIo for FakeAudio {
             .set_gain(user, f32::from(volume.percent()) / 100.0);
     }
     fn captures(&self) -> bool {
+        self.asked.fetch_add(1, Ordering::SeqCst);
         true
     }
     fn start_call(&self) {
@@ -1409,6 +1414,55 @@ mod audio {
             muted: false,
         });
         h.settle().await;
+        assert!(h.script.log().contains(&Log::Frame { room: 1 }));
+        h.engine.close().await;
+    }
+
+    /// A publish fails and the microphone is muted before its retry: the
+    /// retry time passes without waking the engine, nothing is published
+    /// while muted, and the unmute publishes once.
+    #[tokio::test(start_paused = true)]
+    async fn a_publish_retry_waits_quietly_while_muted() {
+        let script = Arc::new(Script::default());
+        let audio = FakeAudio::new(script.clone());
+        let mut h = Harness::with_script(script, audio.clone());
+        h.script.hold_publish().send(false).unwrap();
+        let publishes = |h: &Harness| {
+            h.script
+                .log()
+                .iter()
+                .filter(|l| matches!(l, Log::Publish { .. }))
+                .count()
+        };
+        let a = owner(1);
+        h.submit(connect(a, KeyRole::Holder));
+        assert_eq!(
+            h.outputs(a).await,
+            ["connecting", "announce", "connected:true", "error:Device"]
+        );
+        h.submit(VoiceDirective::SetMuted {
+            owner: a,
+            muted: true,
+        });
+        h.settle().await;
+        // Well past every retry time.
+        tokio::time::advance(Duration::from_secs(30)).await;
+        h.settle().await;
+        let asked = audio.asked.load(Ordering::SeqCst);
+        for _ in 0..10 {
+            h.settle().await;
+        }
+        assert!(
+            audio.asked.load(Ordering::SeqCst) - asked <= 1,
+            "the engine keeps waking while muted"
+        );
+        assert_eq!(publishes(&h), 1);
+        h.submit(VoiceDirective::SetMuted {
+            owner: a,
+            muted: false,
+        });
+        h.settle().await;
+        assert_eq!(publishes(&h), 2);
         assert!(h.script.log().contains(&Log::Frame { room: 1 }));
         h.engine.close().await;
     }
