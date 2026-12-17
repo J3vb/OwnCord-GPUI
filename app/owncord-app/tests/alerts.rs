@@ -17,7 +17,10 @@ use gpui::{AppContext as _, Entity, TestAppContext};
 use owncord_app::alerts::{self, drain_at, poll_at, timer_armed, tracked_sessions};
 use owncord_client::AlertQueue;
 use owncord_client::platform::{Notice, NoticeTag, Notifier};
-use owncord_client::types::{AlertSink as _, ChannelId, LiveAlert, SessionId, UserId};
+use owncord_client::types::{
+    AlertSink as _, ChannelId, DeltaGroup, DeltaKind, LiveAlert, MemberRow, PresenceRow, Rev,
+    SessionId, UserId, UserStatus,
+};
 use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
 
 #[derive(Default)]
@@ -227,6 +230,48 @@ fn a_session_that_ends_with_a_pending_rise_never_alerts(cx: &mut TestAppContext)
     cx.update(|cx| poll_at(&rig.models, rig.t0 + Duration::from_secs(8), cx));
     assert!(rig.recorder.notices().is_empty());
     assert_eq!(tracked_sessions_of(cx), 0);
+}
+
+/// A rise polled a moment before it is due (a timer that woke early) stays
+/// pending, keeps a timer armed and alerts at the next poll.
+#[gpui::test]
+fn a_rise_polled_early_alerts_at_the_next_poll(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    rig.look_at(false, true, cx);
+    rig.offer(1, rise(GAMES), cx);
+    cx.update(|cx| poll_at(&rig.models, rig.t0 + Duration::from_secs(1), cx));
+    assert!(rig.recorder.notices().is_empty());
+    assert!(cx.update(|cx| timer_armed(cx)));
+    cx.update(|cx| poll_at(&rig.models, rig.t0 + Duration::from_secs(4), cx));
+    assert_eq!(rig.recorder.notices().len(), 1);
+}
+
+/// The member list follows another session's member delta while the tree
+/// stays: its names are not used for this session.
+#[gpui::test]
+fn another_sessions_member_list_is_not_asked(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    rig.look_at(false, true, cx);
+    let other = DeltaGroup::new(
+        session(2),
+        Rev(1),
+        vec![DeltaKind::MembersSnapshot {
+            members: vec![(
+                Arc::new(MemberRow::new(UserId::new(FOX).unwrap(), "wolf")),
+                Arc::new(PresenceRow::new(UserStatus::Online)),
+            )]
+            .into(),
+        }],
+    );
+    cx.update(|cx| {
+        rig.models.update(cx, |m, cx| {
+            m.apply_group(other, cx);
+        });
+    });
+    rig.offer(1, chat(GAMES, 9, FOX), cx);
+    let notices = rig.recorder.notices();
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].title, "fox_u in #games");
 }
 
 fn tracked_sessions_of(cx: &mut TestAppContext) -> usize {

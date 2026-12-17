@@ -74,6 +74,11 @@ impl MemberList {
         Self::default()
     }
 
+    /// The session the list belongs to (it follows the last member delta).
+    pub fn session(&self) -> Option<SessionId> {
+        self.session
+    }
+
     /// The members, in name order.
     pub fn members(&self) -> &[Member] {
         &self.members

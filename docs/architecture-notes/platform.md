@@ -241,8 +241,13 @@ activation only asks for attention (G-261).
   earliest due rise over all policies. The view answers only for the live
   session's channel tree and member list: a message on another signed-in
   server is titled with the channel fallback ("#Channel 7") and its activity
-  entries do not alert. Only the popup is delivered; flash and chime wait
-  for their lanes.
+  entries do not alert; each of tree, member list and message window counts
+  only while it holds that session. DMs and threads are not in the view
+  models yet, so they are unknown places too, and the watermark is the
+  newest loaded row until the unread pointer reaches the view models. Focus
+  is read from the window when the shell opens and cleared when it closes
+  (close-to-tray). Only the popup is delivered; flash and chime wait for
+  their lanes.
 - **Text** in `owncord-desktop::notify`, as the current client words it
   (`lib/notificationDelivery.ts`, `i18n/connect.ts`): plain text through
   `sanitize_plain`; title at most 80 characters and body at most 100, each

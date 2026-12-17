@@ -10,7 +10,8 @@
 //! The view the policy asks answers for the live session only: the channel
 //! tree and member list belong to one session at a time, so another signed-in
 //! session's channels are unknown (a message there is titled with the
-//! channel fallback and its activity entries do not alert).
+//! channel fallback and its activity entries do not alert). DMs and threads
+//! are not in the view models yet, so they are unknown places too.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -129,6 +130,9 @@ pub fn poll_at(models: &Entity<ViewModels>, now: Instant, cx: &mut App) {
         return;
     }
     cx.update_global::<Alerts, _>(|alerts, cx| {
+        // This poll consumes the timer: whatever stays pending (a timer that
+        // woke a hair early, a session without a view) gets a new one below.
+        alerts.timer = None;
         alerts.forget_ended(models, cx);
         let mut sessions: Vec<SessionId> = alerts.policies.keys().copied().collect();
         sessions.sort_unstable();
@@ -242,8 +246,11 @@ struct ModelView<'a> {
     me: UserId,
     key: Arc<str>,
     label: Option<String>,
-    /// The channel tree and member list belong to this session.
+    /// The channel tree belongs to this session.
     live: bool,
+    /// The member list belongs to this session (it follows member deltas
+    /// on its own, so it can hold another session than the tree).
+    members_live: bool,
 }
 
 impl<'a> ModelView<'a> {
@@ -266,11 +273,12 @@ impl<'a> ModelView<'a> {
             key: Arc::clone(&entry.key),
             label: (signed_in > 1).then(|| entry.name.to_string()),
             live: models.tree.read(cx).session() == Some(session),
+            members_live: models.members.read(cx).session() == Some(session),
         })
     }
 
     fn member(&self, user: UserId) -> Option<&'a owncord_viewmodel::Member> {
-        if !self.live {
+        if !self.members_live {
             return None;
         }
         self.models
@@ -353,16 +361,14 @@ impl AlertView for ModelView<'_> {
         if !self.live {
             return None;
         }
-        let window = self.models.open_window(WindowKey(channel))?;
-        window
-            .read(self.cx)
-            .rows()
-            .iter()
-            .rev()
-            .find_map(|r| match r.row.key {
-                MessageKey::Server(id) => Some(id),
-                MessageKey::Local(_) => None,
-            })
+        let window = self.models.open_window(WindowKey(channel))?.read(self.cx);
+        if window.session() != Some(self.session) {
+            return None;
+        }
+        window.rows().iter().rev().find_map(|r| match r.row.key {
+            MessageKey::Server(id) => Some(id),
+            MessageKey::Local(_) => None,
+        })
     }
 
     fn streamer_mode(&self) -> bool {
