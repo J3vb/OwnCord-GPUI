@@ -1324,3 +1324,88 @@ async fn call_frames_are_written_only_while_a_call_is_held() {
     );
     h.finish().await;
 }
+
+/// The voice queue is full when a join is answered: the `voice_token` is
+/// parked and the peers' states and keys that follow are dropped. A resync
+/// carrying them comes after the token, so the call it makes gets its keys.
+#[tokio::test(start_paused = true)]
+async fn keys_dropped_behind_a_parked_token_follow_it() {
+    let mut h = Harness::mem_opts(server(), |_| {}, 1);
+    h.connected().await;
+    // `ready` filled the queue; nobody reads it while these arrive.
+    h.server.inject(
+        &json!({"type": "voice_token", "payload": {
+            "channel_id": 10, "token": "t", "url": "/livekit", "is_key_holder": false,
+        }})
+        .to_string(),
+    );
+    h.server.inject(&voice_state(ME, 10));
+    h.server.inject(&voice_state(2, 10));
+    h.server.inject(&announce(2, "a2V5"));
+    h.until("frames applied", Duration::from_secs(5), |h| {
+        h.handle.counters().voice_dropped.load(Ordering::SeqCst) >= 3
+    })
+    .await;
+    let mut order = Vec::new();
+    for _ in 0..10 {
+        let Ok(Some(sig)) = tokio::time::timeout(Duration::from_secs(1), h.voice.recv()).await
+        else {
+            break;
+        };
+        order.push(match sig {
+            VoiceSignal::Token { .. } => "token".to_owned(),
+            VoiceSignal::Resync { announces, .. } => format!("resync {}", announces.len()),
+            VoiceSignal::Ready { .. } => "ready".to_owned(),
+            other => format!("{other:?}"),
+        });
+    }
+    let token = order.iter().position(|s| s == "token").expect("the token");
+    assert!(
+        order[token + 1..].iter().any(|s| s == "resync 1"),
+        "a resync with the key follows the token: {order:?}"
+    );
+    h.finish().await;
+}
+
+/// A call frame carries its own id: an error answering it is never read as
+/// a refusal of the join still outstanding.
+#[tokio::test(start_paused = true)]
+async fn an_error_answering_a_call_frame_never_fails_the_join() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    h.server.script(|s| s.hold_voice_tokens = true);
+    h.handle
+        .command(SessionCommand::SetCallHeld(Some(ch(10))))
+        .unwrap();
+    h.handle
+        .command(SessionCommand::VoiceJoin {
+            request: owncord_core::new_request_id(),
+            channel: ch(20),
+            user_initiated: true,
+        })
+        .unwrap();
+    h.handle
+        .command(SessionCommand::VoiceFrame(VoiceFrame::Speak(VoiceSpeak {
+            speaking: Some(true),
+        })))
+        .unwrap();
+    h.until("written", Duration::from_secs(5), |h| {
+        h.server.client_frames_of(TOKEN, "voice_speak").len() == 1
+    })
+    .await;
+    let id = h.server.client_frames_of(TOKEN, "voice_speak")[0]["id"].clone();
+    assert!(id.is_string(), "the frame carries an id");
+    while h.voice.try_recv().is_ok() {}
+    h.server.inject(
+        &json!({"type": "error", "id": id, "payload": {"code": "RATE_LIMITED", "message": "slow down"}})
+            .to_string(),
+    );
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    while let Ok(sig) = h.voice.try_recv() {
+        assert!(
+            !matches!(sig, VoiceSignal::JoinFailed { .. }),
+            "the join was not refused"
+        );
+    }
+    h.finish().await;
+}

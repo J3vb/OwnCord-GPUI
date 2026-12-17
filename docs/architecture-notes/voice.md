@@ -63,7 +63,9 @@ the engine's, as it needs state.
   announce of each other user in this user's voice channel, keyed by the
   channel it was made in, and forgets it when that user leaves or changes
   channel, or when this user does. `Announce` is rebuilt by a resync (the
-  stored announces ride on `Resync`); a dropped `Offer` sets `lost`.
+  stored announces ride on `Resync`); a dropped `Offer` sets `lost`. A
+  signal dropped behind parked ones (a `Token` waiting for room) owes its
+  resync after them, so the call the token makes still gets every key.
 - The orchestrator hands announces and offers to the engine only for the
   call held by that session; with no call held they are counted and
   dropped. A resync becomes `VoiceInboundEvent::Resync` with the announces
@@ -74,3 +76,5 @@ the engine's, as it needs state.
   a call is held and the socket is open; otherwise it is dropped and
   counted, never queued: after a resume the engine announces again
   (`VoiceDirective::Resumed`).
+- Each call frame carries its own request id, so an error answering it is
+  never read as an id-less refusal of a join.

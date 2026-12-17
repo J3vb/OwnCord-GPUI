@@ -817,6 +817,12 @@ struct Task {
     voice_lost: bool,
     /// Signals a roster cannot rebuild, waiting for room in order.
     voice_parked: VecDeque<VoiceSignal>,
+    /// A signal was dropped behind the parked ones: a resync is owed after
+    /// them (a resync before them would reach the orchestrator before the
+    /// `Token` that makes the call, and its keys would be discarded).
+    voice_resync_after: bool,
+    /// The resync after the parked signals says signals were lost.
+    voice_lost_after: bool,
     panes: watch::Receiver<VisiblePanes>,
     /// The panes sender is alive; once it is gone the last panes stay in
     /// effect and the `changed` arm is switched off.
@@ -888,6 +894,8 @@ impl Task {
             voice_tx: p.voice,
             voice_resync_owed: false,
             voice_lost: false,
+            voice_resync_after: false,
+            voice_lost_after: false,
             voice_parked: VecDeque::new(),
             panes: p.panes,
             panes_open: true,
@@ -972,21 +980,31 @@ impl Task {
     }
 
     fn voice_backlog(&self) -> bool {
-        self.voice_resync_owed || !self.voice_parked.is_empty()
+        self.voice_resync_owed || self.voice_resync_after || !self.voice_parked.is_empty()
     }
 
     fn park_voice(&mut self, sig: VoiceSignal) {
         if sig.rebuilt_by_resync() || self.voice_parked.len() >= VOICE_PARKED {
             bump(&self.counters.voice_dropped);
-            self.voice_lost |= !sig.rebuilt_by_resync();
-            self.voice_resync_owed = true;
+            let lost = !sig.rebuilt_by_resync();
+            if self.voice_parked.is_empty() {
+                self.voice_lost |= lost;
+                self.voice_resync_owed = true;
+            } else {
+                self.voice_lost_after |= lost;
+                self.voice_resync_after = true;
+            }
         } else {
             self.voice_parked.push_back(sig);
         }
     }
 
-    /// Sends the owed resync, then the parked signals, while there is room.
+    /// Sends the owed resync, then the parked signals, then the resync owed
+    /// after them, while there is room.
     fn flush_voice(&mut self) {
+        if self.voice_tx.capacity() == 0 {
+            return;
+        }
         if self.voice_resync_owed {
             let roster = self.domain.voice_roster();
             let announces = self.domain.voice_keys();
@@ -1005,6 +1023,8 @@ impl Task {
                     self.voice_resync_owed = false;
                     self.voice_lost = false;
                     self.voice_parked.clear();
+                    self.voice_resync_after = false;
+                    self.voice_lost_after = false;
                     return;
                 }
             }
@@ -1018,9 +1038,17 @@ impl Task {
                 }
                 Err(TrySendError::Closed(_)) => {
                     self.voice_parked.clear();
+                    self.voice_resync_after = false;
+                    self.voice_lost_after = false;
                     return;
                 }
             }
+        }
+        if self.voice_resync_after {
+            self.voice_resync_after = false;
+            self.voice_resync_owed = true;
+            self.voice_lost |= std::mem::take(&mut self.voice_lost_after);
+            self.flush_voice();
         }
     }
 
@@ -1952,10 +1980,12 @@ impl Task {
             SessionCommand::VoiceFrame(frame) => {
                 let sent = self.call_held.is_some()
                     && live.is_some_and(|l| match &frame {
-                        VoiceFrame::Announce(a) => write(l, None, a),
-                        VoiceFrame::Offer(o) => write(l, None, o),
-                        VoiceFrame::Speak(s) => write(l, None, s),
-                        VoiceFrame::Watch(w) => write(l, None, w),
+                        // An id, so an error answering the frame is never
+                        // read as an id-less join refusal.
+                        VoiceFrame::Announce(a) => write(l, Some(new_request_id()), a),
+                        VoiceFrame::Offer(o) => write(l, Some(new_request_id()), o),
+                        VoiceFrame::Speak(s) => write(l, Some(new_request_id()), s),
+                        VoiceFrame::Watch(w) => write(l, Some(new_request_id()), w),
                     });
                 if !sent {
                     bump(&self.counters.voice_frames_unsent);
