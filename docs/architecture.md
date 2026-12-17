@@ -993,7 +993,8 @@ Byte-compatible with the current client (section 9.4 has the protocol).
   trusted; mixed-script hosts shown in punycode.
 - **REN-4** `<@id>` and `<@&id>` resolve by id; `@name` and `#name` by name
   against the member and channel stores, the way the current client does;
-  nothing unresolved is drawn as a mention.
+  `@everyone` and `@here` only when the server marked the message as
+  mentioning everyone; nothing unresolved is drawn as a mention.
 - **REN-5** Code highlighting off the UI thread, size cap 20 KB, backtrack
   limit and time budget, plain text above the cap.
 - **REN-6** Bidi controls isolated; zero-width and combining-mark floods capped.
