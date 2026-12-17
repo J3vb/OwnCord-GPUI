@@ -185,6 +185,34 @@ pub enum Key {
     TrayTooltipUnreadOne,
     /// "OwnCord — {count} unread mentions"; `{count}` may end in `+`.
     TrayTooltipUnread,
+    /// "{author} in {place}" (notification title).
+    NoticeInPlace,
+    /// "{author} mentioned you in {place}" (notification title).
+    NoticeMentioned,
+    /// "New message in {place}" (notification title without an author).
+    NoticeNewIn,
+    /// "You were mentioned in {place}" (notification title without an author).
+    NoticeMentionedIn,
+    /// "{channel} › {thread}" (a followed thread's place).
+    NoticeInThread,
+    /// "Channel {id}": the name of a channel the client does not know.
+    NoticeChannelFallback,
+    /// "Spoiler": what a hidden spoiler shows in a notification body.
+    NoticeSpoiler,
+    /// "sent an attachment" (notification body).
+    NoticeAttachmentOne,
+    /// "sent {count} attachments" (notification body).
+    NoticeAttachmentOther,
+    /// "OwnCord" (notification title in streamer mode).
+    NoticeStreamerTitle,
+    /// "New message" (notification body in streamer mode).
+    NoticeStreamerBody,
+    /// "{name} (BOT)": a webhook's byline in a notification title.
+    NoticeWebhookTagged,
+    /// "Webhook": the byline of a webhook whose name is empty.
+    NoticeWebhookUnknown,
+    /// "Open" (the click action of a notification).
+    NoticeOpen,
     /// "Back to sign in" (code step, UI-02).
     TotpBack,
     /// "Copy" (certificate fingerprint, UI-03).
@@ -376,6 +404,20 @@ fn english(key: Key) -> &'static str {
         Key::TrayTooltip => "OwnCord",
         Key::TrayTooltipUnreadOne => "OwnCord \u{2014} 1 unread mention",
         Key::TrayTooltipUnread => "OwnCord \u{2014} {count} unread mentions",
+        Key::NoticeInPlace => "{author} in {place}",
+        Key::NoticeMentioned => "{author} mentioned you in {place}",
+        Key::NoticeNewIn => "New message in {place}",
+        Key::NoticeMentionedIn => "You were mentioned in {place}",
+        Key::NoticeInThread => "{channel} \u{203a} {thread}",
+        Key::NoticeChannelFallback => "Channel {id}",
+        Key::NoticeSpoiler => "Spoiler",
+        Key::NoticeAttachmentOne => "sent an attachment",
+        Key::NoticeAttachmentOther => "sent {count} attachments",
+        Key::NoticeStreamerTitle => "OwnCord",
+        Key::NoticeStreamerBody => "New message",
+        Key::NoticeWebhookTagged => "{name} (BOT)",
+        Key::NoticeWebhookUnknown => "Webhook",
+        Key::NoticeOpen => "Open",
         Key::TotpBack => "Back to sign in",
         Key::CertCopy => "Copy",
         Key::MentionUnknownUser => "@unknown-user",

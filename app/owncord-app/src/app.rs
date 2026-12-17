@@ -17,6 +17,7 @@ use owncord_ui::DestinationRegistry;
 use owncord_viewmodel::{TimeZone, ViewModels, start_pump};
 use owncord_voice::UnavailableEngine;
 
+use crate::alerts;
 use crate::chat::ClientChat;
 use crate::connect_backend::ClientConnect;
 use crate::platform::{InstanceListener, MainWindow, ReopenMain};
@@ -133,7 +134,16 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         owncord_ui::init(cx);
         Tokio::init(cx, slot);
         let models = build_models(&handle, cx);
-        let pump = start_pump(&models, handle.deltas(), wake, cx);
+        alerts::install_silent(cx);
+        let (queue, weak) = (handle.alerts(), models.downgrade());
+        // A queued alert wakes the pump too; draining after the turn finds
+        // the view models holding that turn's deltas.
+        let drain = move |cx: &mut App| {
+            if let Some(models) = weak.upgrade() {
+                alerts::drain(&queue, &models, cx);
+            }
+        };
+        let pump = start_pump(&models, handle.deltas(), wake, drain, cx);
         let mut watchers = publish_navigation(&models, &handle, cx);
         let registry = Rc::new(destinations(&models, &handle, &persistence, cx));
         install_quit(
@@ -155,6 +165,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         open_main_window(config, models, registry, handle, cx);
         if with_tray {
             start_tray(events_tx.clone(), cx);
+            start_notifier(events_tx.clone(), cx);
         }
     });
     // Keep the client (and its output router) alive for the whole run.
@@ -430,6 +441,23 @@ fn start_tray(events: os::PlatformEventSender, cx: &mut App) {
     }
 }
 
+/// Connects to the OS notification service and swaps it in for the silent
+/// notifier. The app keeps running without one.
+fn start_notifier(events: os::PlatformEventSender, cx: &mut App) {
+    let options = os::NotifyOptions {
+        app_name: os::DISPLAY_NAME.to_owned(),
+        app_id: os::APP_ID.to_owned(),
+        open_label: alerts::open_label(),
+    };
+    let started = spawn_tokio(cx, os::SystemNotifier::start(options, events));
+    cx.spawn(async move |cx| {
+        if let Ok(Some(notifier)) = started.await {
+            cx.update(|cx| alerts::set_notifier(Arc::new(notifier), cx));
+        }
+    })
+    .detach();
+}
+
 /// The current client's icon as RGBA8 (assets/README.md).
 const TRAY_ICON: &[u8; 32 * 32 * 4] = include_bytes!("../assets/icon-32.rgba");
 
@@ -465,7 +493,7 @@ mod tests {
         let deltas = Arc::new(SharedAccumulator::new(move || w.wake()));
         let models = cx.update(|cx| {
             let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
-            let pump = start_pump(&m, Arc::clone(&deltas), wake, cx);
+            let pump = start_pump(&m, Arc::clone(&deltas), wake, |_| {}, cx);
             keep_for_app_lifetime(vec![pump], Vec::new(), cx);
             m
         });

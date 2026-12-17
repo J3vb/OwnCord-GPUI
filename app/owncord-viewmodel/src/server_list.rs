@@ -162,6 +162,11 @@ impl ServerList {
         }
     }
 
+    /// The entry signed in as `session`.
+    pub fn entry(&self, session: SessionId) -> Option<&ServerEntry> {
+        self.entries.iter().find(|e| e.session == Some(session))
+    }
+
     /// The user signed in on `session`.
     pub fn user(&self, session: SessionId) -> Option<UserId> {
         self.entries
@@ -214,7 +219,10 @@ mod tests {
         assert_eq!(l.active().unwrap().user_name.as_deref(), Some("alice"));
         assert!(l.set_state(s, &ConnectionState::Closed));
         assert!(!l.set_state(SessionId::new(4).unwrap(), &ConnectionState::Closed));
+        assert_eq!(l.entry(s).unwrap().name.as_ref(), "chat.example");
+        assert!(l.entry(SessionId::new(4).unwrap()).is_none());
         assert!(l.session_ended(s));
+        assert!(l.entry(s).is_none(), "an ended session has no entry");
         assert_eq!(l.entries().len(), 1);
         assert_eq!(l.active().unwrap().session, None);
     }
