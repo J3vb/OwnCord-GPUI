@@ -5,6 +5,7 @@
 
 use gpui::{App, SharedString, Task};
 use owncord_client::types::{FailureKind, SecretString, SessionId};
+use owncord_client::{ProfileError, SavedServer};
 
 /// What the form submits.
 #[derive(Debug)]
@@ -57,6 +58,27 @@ pub enum BackendStep {
     NotConnected(FailureKind),
 }
 
+/// A saved file that did not load, shown on the sign-in screen
+/// (TLS-12, section 11.2). Each holds the file's path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SavedFileNotice {
+    /// The certificate pins could not be read: sign-in is off this run.
+    PinsUnreadable(SharedString),
+    /// The saved servers could not be read: the list starts empty and is
+    /// not saved.
+    ServersUnreadable(SharedString),
+    /// A file from a newer version: read, but not saved this run.
+    Newer(SharedString),
+}
+
+impl SavedFileNotice {
+    /// Whether sign-in must not run.
+    #[must_use]
+    pub fn blocks_sign_in(&self) -> bool {
+        matches!(self, Self::PinsUnreadable(_))
+    }
+}
+
 /// The result of a step.
 pub type StepTask = Task<Result<BackendStep, FailureKind>>;
 
@@ -73,4 +95,17 @@ pub trait ConnectBackend: 'static {
     fn retry_connect(&self, cx: &mut App) -> StepTask;
     /// Forgets every pending step (cancel, certificate refused).
     fn abandon(&self);
+    /// The saved servers, in list order (UI-01).
+    fn saved_servers(&self) -> Vec<SavedServer>;
+    /// Removes a saved server from the list and its accounts' keychain
+    /// entries (KEY-6); nothing on the server changes.
+    fn forget_server(&self, key: &str, cx: &mut App);
+    /// The saved files that did not load this run.
+    fn saved_file_notices(&self) -> Vec<SavedFileNotice>;
+    /// Adds a server by hand (the Add Server dialog); returns its key.
+    ///
+    /// # Errors
+    ///
+    /// Why the list refused it.
+    fn add_server(&self, name: &str, address: &str) -> Result<String, ProfileError>;
 }

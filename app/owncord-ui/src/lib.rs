@@ -13,6 +13,7 @@ pub mod chrome;
 pub mod components;
 pub mod destinations;
 pub mod kit;
+pub mod logo;
 pub mod message_list;
 pub mod overlay;
 #[cfg(feature = "test-support")]
@@ -21,7 +22,8 @@ pub mod text;
 pub mod theme;
 
 pub use destinations::DestinationRegistry;
-pub use kit::{Button, ButtonKind, CheckBox, FieldEvent, TextField};
+pub use kit::{Button, ButtonKind, CheckBox, FieldEvent, MenuItem, TextField};
+pub use logo::OcLogo;
 pub use message_list::{Anchor, MessageList, MessageListEvent, RenderRow};
 pub use overlay::OverlayHost;
 pub use text::{Key, Text, UserText};

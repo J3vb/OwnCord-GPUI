@@ -7,13 +7,16 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use feat_connect::{BackendStep, CertPrompt, ConnectBackend, SignInRequest, SignedInfo, StepTask};
+use feat_connect::{
+    BackendStep, CertPrompt, ConnectBackend, SavedFileNotice, SignInRequest, SignedInfo, StepTask,
+};
 use gpui::{App, SharedString};
 use owncord_bridge::spawn_tokio;
-use owncord_client::types::{FailureKind, PendingCert, SecretString};
+use owncord_client::persistence::{LoadIssue, SavedDoc};
+use owncord_client::types::{FailureKind, PendingCert, PinStore, SecretString, SessionId, UserId};
 use owncord_client::{
-    ClientHandle, Connected, FlowError, Retry, SignInFlow, SignInStep, SignedIn, Target,
-    TotpChallenge,
+    ClientHandle, Connected, FlowError, Persistence, ProfileError, ProfileStore, Retry,
+    SavedServer, SignInFlow, SignInStep, SignedIn, Target, TeardownKind, TotpChallenge,
 };
 use tokio::sync::OnceCell;
 
@@ -55,6 +58,8 @@ pub trait SignInSteps: Send + Sync + 'static {
         target: &'a Target,
         signed: SignedIn,
     ) -> StepFuture<'a, Result<Connected, Box<Retry<SignedIn>>>>;
+    /// See [`SignInFlow::forget_accounts`].
+    fn forget_accounts<'a>(&'a self, key: &'a str, users: &'a [UserId]) -> StepFuture<'a, bool>;
 }
 
 impl SignInSteps for SignInFlow {
@@ -91,6 +96,10 @@ impl SignInSteps for SignInFlow {
     ) -> StepFuture<'a, Result<Connected, Box<Retry<SignedIn>>>> {
         Box::pin(SignInFlow::connect(self, client, target, signed))
     }
+
+    fn forget_accounts<'a>(&'a self, key: &'a str, users: &'a [UserId]) -> StepFuture<'a, bool> {
+        Box::pin(SignInFlow::forget_accounts(self, key, users))
+    }
 }
 
 #[derive(Default)]
@@ -100,33 +109,75 @@ struct Pending {
     totp: Option<TotpChallenge>,
     signed: Option<SignedIn>,
     cert: Option<PendingCert>,
+    /// The address and username of the attempt, saved once it connects.
+    who: Option<(String, String)>,
 }
 
 /// The production backend.
 #[derive(Clone)]
 pub struct ClientConnect {
     flow: Arc<OnceCell<Arc<dyn SignInSteps>>>,
+    pins: Arc<PinStore>,
+    profiles: Arc<ProfileStore>,
+    notices: Arc<[SavedFileNotice]>,
     client: ClientHandle,
     pending: Arc<Mutex<Pending>>,
+    /// Sessions this backend started, by server key, so removing the
+    /// server ends them.
+    live: Arc<Mutex<Vec<(String, SessionId)>>>,
 }
 
 impl ClientConnect {
-    /// A backend over `client`; the keychain opens on first use.
-    pub fn new(client: ClientHandle) -> Self {
+    /// A backend over `client` and the saved stores of `persistence`; the
+    /// keychain opens on first use.
+    pub fn new(client: ClientHandle, persistence: &Persistence) -> Self {
+        let notices = persistence
+            .problems()
+            .iter()
+            .map(|p| {
+                let path = SharedString::from(p.path.display().to_string());
+                match (p.doc, p.issue) {
+                    (_, LoadIssue::Newer) => SavedFileNotice::Newer(path),
+                    (SavedDoc::Pins, LoadIssue::Unreadable) => {
+                        SavedFileNotice::PinsUnreadable(path)
+                    }
+                    (SavedDoc::Servers, LoadIssue::Unreadable) => {
+                        SavedFileNotice::ServersUnreadable(path)
+                    }
+                }
+            })
+            .collect();
         Self {
             flow: Arc::new(OnceCell::new()),
+            pins: Arc::clone(&persistence.pins),
+            profiles: Arc::clone(&persistence.profiles),
+            notices,
             client,
             pending: Arc::new(Mutex::new(Pending::default())),
+            live: Arc::default(),
         }
     }
 
-    /// A backend over `client` driving `steps`.
-    pub fn with_steps(client: ClientHandle, steps: Arc<dyn SignInSteps>) -> Self {
+    /// A backend over `client` driving `steps`, saving servers to
+    /// `profiles`.
+    pub fn with_steps(
+        client: ClientHandle,
+        steps: Arc<dyn SignInSteps>,
+        profiles: Arc<ProfileStore>,
+    ) -> Self {
         Self {
             flow: Arc::new(OnceCell::new_with(Some(steps))),
+            pins: Arc::new(PinStore::new(None)),
+            profiles,
+            notices: Arc::from([]),
             client,
             pending: Arc::new(Mutex::new(Pending::default())),
+            live: Arc::default(),
         }
+    }
+
+    fn blocked(&self) -> bool {
+        self.notices.iter().any(SavedFileNotice::blocks_sign_in)
     }
 
     fn with<R>(&self, f: impl FnOnce(&mut Pending) -> R) -> R {
@@ -137,7 +188,8 @@ impl ClientConnect {
         Arc::clone(
             self.flow
                 .get_or_init(|| async {
-                    Arc::new(SignInFlow::open_default().await) as Arc<dyn SignInSteps>
+                    let pins = Arc::clone(&self.pins);
+                    Arc::new(SignInFlow::open_with_pins(pins).await) as Arc<dyn SignInSteps>
                 })
                 .await,
         )
@@ -151,6 +203,20 @@ impl ClientConnect {
         let task = spawn_tokio(cx, step);
         cx.background_executor()
             .spawn(async move { task.await.unwrap_or(Err(FailureKind::Session)) })
+    }
+
+    /// Saves the server that just connected (section 4.9). A list that
+    /// cannot take it is logged, not shown: the session runs either way.
+    fn remember(&self, target: &Target, address: &str, username: &str, user: Option<UserId>) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
+        if let Err(e) = self
+            .profiles
+            .remember(target.key().as_str(), address, username, user, now)
+        {
+            tracing::warn!(error = %e, "the server was not added to the saved list");
+        }
     }
 
     fn cert_step(&self, e: &FlowError) -> Option<BackendStep> {
@@ -208,7 +274,14 @@ impl ClientConnect {
         let flow = self.flow().await;
         match flow.connect(&self.client, &target, signed).await {
             Ok(done) => {
-                self.with(|s| *s = Pending::default());
+                let who = self.with(|s| std::mem::take(s).who);
+                if let Some((address, username)) = who {
+                    self.remember(&target, &address, &username, done.user);
+                }
+                self.live
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push((target.key().as_str().to_owned(), done.session));
                 Ok(BackendStep::Connected(SignedInfo {
                     session: done.session,
                     server: done.server.into(),
@@ -230,6 +303,9 @@ impl ClientConnect {
 
 impl ConnectBackend for ClientConnect {
     fn sign_in(&self, request: SignInRequest, cx: &mut App) -> StepTask {
+        if self.blocked() {
+            return gpui::Task::ready(Err(FailureKind::Certificate));
+        }
         let this = self.clone();
         self.spawn(cx, async move {
             this.with(|s| *s = Pending::default());
@@ -238,7 +314,10 @@ impl ConnectBackend for ClientConnect {
                 .await
                 .target(&request.address)
                 .map_err(|e| e.kind())?;
-            this.with(|s| s.target = Some(target));
+            this.with(|s| {
+                s.target = Some(target);
+                s.who = Some((request.address.trim().to_owned(), request.username.clone()));
+            });
             this.password_step(request.username, request.password).await
         })
     }
@@ -294,6 +373,45 @@ impl ConnectBackend for ClientConnect {
     fn abandon(&self) {
         self.with(|s| *s = Pending::default());
     }
+
+    fn saved_servers(&self) -> Vec<SavedServer> {
+        self.profiles.list()
+    }
+
+    fn forget_server(&self, key: &str, cx: &mut App) {
+        let Some(server) = self.profiles.forget(key) else {
+            return;
+        };
+        let sessions: Vec<SessionId> = {
+            let mut live = self.live.lock().unwrap_or_else(PoisonError::into_inner);
+            let (gone, kept) = std::mem::take(&mut *live)
+                .into_iter()
+                .partition(|(k, _)| k == key);
+            *live = kept;
+            gone.into_iter().map(|(_, s)| s).collect()
+        };
+        let this = self.clone();
+        spawn_tokio(cx, async move {
+            for session in sessions {
+                this.client.teardown(session, TeardownKind::Forget).await;
+            }
+            if !server.accounts.is_empty() {
+                let flow = this.flow().await;
+                if !flow.forget_accounts(&server.key, &server.accounts).await {
+                    tracing::warn!("a removed server's keychain entries were not all deleted");
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn saved_file_notices(&self) -> Vec<SavedFileNotice> {
+        self.notices.to_vec()
+    }
+
+    fn add_server(&self, name: &str, address: &str) -> Result<String, ProfileError> {
+        self.profiles.add(name, address)
+    }
 }
 
 #[cfg(test)]
@@ -333,6 +451,7 @@ mod tests {
         password: Mutex<VecDeque<Password>>,
         connect: Mutex<VecDeque<Connect>>,
         trusted: Mutex<Vec<String>>,
+        forgotten: Mutex<Vec<(String, Vec<i64>)>>,
     }
 
     impl FakeSteps {
@@ -342,6 +461,7 @@ mod tests {
                 password: Mutex::new(password.into()),
                 connect: Mutex::new(connect.into()),
                 trusted: Mutex::default(),
+                forgotten: Mutex::default(),
             })
         }
     }
@@ -400,7 +520,7 @@ mod tests {
                     Some(Connect::Ok) => Ok(Connected {
                         session: SessionId::new(1).unwrap(),
                         server: "chat.example:443".to_owned(),
-                        user: None,
+                        user: UserId::new(7),
                         user_name: None,
                         token_saved: false,
                     }),
@@ -410,6 +530,18 @@ mod tests {
                     })),
                 }
             })
+        }
+
+        fn forget_accounts<'a>(
+            &'a self,
+            key: &'a str,
+            users: &'a [UserId],
+        ) -> StepFuture<'a, bool> {
+            self.forgotten
+                .lock()
+                .unwrap()
+                .push((key.to_owned(), users.iter().map(|u| u.get()).collect()));
+            Box::pin(std::future::ready(true))
         }
     }
 
@@ -430,7 +562,8 @@ mod tests {
             Client::start(engine, outputs, ClientTimings::default(), || {}).unwrap()
         };
         cx.update(|cx| Tokio::init(cx, slot));
-        let backend = ClientConnect::with_steps(client.handle(), steps.clone() as _);
+        let profiles = Arc::new(ProfileStore::new(None));
+        let backend = ClientConnect::with_steps(client.handle(), steps.clone() as _, profiles);
         Setup {
             backend,
             steps,
@@ -572,5 +705,37 @@ mod tests {
         ));
         assert_eq!(*s.steps.trusted.lock().unwrap(), ["AA"]);
         assert!(nothing_pending(&s.backend));
+    }
+
+    /// A server saved by a sign-in remembers the account, and removing it
+    /// clears that account's keychain entries.
+    #[gpui::test]
+    fn removing_a_saved_server_clears_its_accounts(cx: &mut TestAppContext) {
+        let s = setup(
+            cx,
+            FakeSteps::new(vec![Password::SignedIn], vec![Connect::Ok]),
+        );
+        let b = s.backend.clone();
+        assert!(matches!(
+            run(cx, |cx| b.sign_in(request(), cx)),
+            Ok(BackendStep::Connected(_))
+        ));
+        let saved = s.backend.saved_servers();
+        assert_eq!(saved.len(), 1);
+        let key = saved[0].key.clone();
+        assert_eq!(saved[0].accounts, [UserId::new(7).unwrap()]);
+
+        let b = s.backend.clone();
+        cx.update(|cx| b.forget_server(&key, cx));
+        let end = Instant::now() + Duration::from_secs(10);
+        let (_tx, rx) = sync_channel::<()>(1);
+        while s.steps.forgotten.lock().unwrap().is_empty() {
+            assert!(Instant::now() < end, "the keychain step did not run");
+            cx.run_until_parked();
+            let _ = rx.recv_timeout(Duration::from_millis(5));
+        }
+        assert_eq!(*s.steps.forgotten.lock().unwrap(), [(key, vec![7])]);
+        assert!(s.backend.saved_servers().is_empty());
+        assert!(s.backend.live.lock().unwrap().is_empty());
     }
 }
