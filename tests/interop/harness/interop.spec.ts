@@ -14,6 +14,9 @@
 // Requires OWNCORD_E2E_LIVEKIT_BINARY and OWNCORD_INTEROP_PEER (the program).
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import fsp from "node:fs/promises";
+import { networkInterfaces } from "node:os";
+import { syncBuiltinESMExports } from "node:module";
 import { connect } from "node:tls";
 import type { Page } from "@playwright/test";
 import { test, expect } from "../fullstack/fixtures";
@@ -35,6 +38,41 @@ const PLAIN_MIC = {
   autoInputSensitivity: false,
   voiceSensitivity: 100,
 };
+
+/** The address LiveKit offers its media on. libwebrtc on Windows gathers on
+ *  the Ethernet adapter only and cannot send from it to 127.0.0.1, so the
+ *  fixture's loopback-only media address leaves our peer without a reachable
+ *  pair (G-368). `OWNCORD_INTEROP_RTC_IP` sets it, Windows defaults to the
+ *  first non-loopback IPv4 address, Linux keeps the fixture's loopback. */
+function rtcAddress(): string | undefined {
+  const set = process.env.OWNCORD_INTEROP_RTC_IP;
+  if (set) return set;
+  if (process.platform !== "win32") return undefined;
+  return Object.values(networkInterfaces())
+    .flat()
+    .find((i) => i && i.family === "IPv4" && !i.internal)?.address;
+}
+
+/** The fixture writes `livekit.yaml` with a loopback media address and has
+ *  no setting for another; this swaps the address in the text it writes, so
+ *  Chrome and our peer both reach the SFU on the machine's own address. The
+ *  signalling listener stays on loopback. */
+function useRtcAddress(ip: string) {
+  const write = fsp.writeFile;
+  fsp.writeFile = (async (file: any, data: any, ...rest: any[]) => {
+    if (typeof file === "string" && /livekit\.yaml$/.test(file) && typeof data === "string") {
+      const swapped = data
+        .replace(/node_ip: 127\.0\.0\.1/, `node_ip: ${ip}`)
+        .replace(/includes: \[127\.0\.0\.1\/32\]/, `includes: [${ip}/32]`);
+      if (swapped === data) throw new Error("livekit.yaml has no loopback media address to swap");
+      data = swapped;
+    }
+    return (write as any)(file, data, ...rest);
+  }) as typeof fsp.writeFile;
+  syncBuiltinESMExports();
+}
+const rtcIp = rtcAddress();
+if (rtcIp) useRtcAddress(rtcIp);
 
 test.use({ media: true });
 test.setTimeout(240_000);

@@ -416,7 +416,7 @@ checks): of 4 full runs 3 were 5 of 5; one failed case 3 on the voice widget
 changed to the web client's own leave line. The first GitHub Linux run failed
 case 5 on a 480-sample analysis window (G-365), fixed by judging full windows
 only. The first windows-2025 run failed all cases with the peer stuck in
-`Connecting` (G-368, diagnostics added, cause open).
+`Connecting`; its log showed STUN pings to the loopback media address failing, fixed in the harness (G-368; Windows CI to confirm). Linux with the machine's own address as the media address: 5 of 5.
 
 **Not yet measured.** The Windows run (`windows-2025`) and the GitHub Linux
 runner: they run in `.github/workflows/interop.yml`.

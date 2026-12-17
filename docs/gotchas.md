@@ -715,12 +715,12 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-17; Status: workaround.
 - Refs: `tests/interop/harness/interop.spec.ts` (case 3).
 
-### G-368 Windows runner: our peer stays in `Connecting` (diagnostics first)
-- Symptom: on the windows-2025 job every case failed. Cases 1 to 4 saw the peer's engine state `Connecting` and no other state for 60 s; in case 5 the first peer went from `Connecting` to `Disconnected(UserLeft)`, which is the harness quitting it after the same timeout. The web side connected to LiveKit.
-- Read, not proven: the URLs are loopback IP literals on both sides (the server origin and the `/livekit` path of the voice token, so no name resolution), the fixture's LiveKit config already binds RTC to `127.0.0.1` with `node_ip` and the loopback candidate on (its own comment names Windows runners), and the plain-ws dial is the same code on both systems. What remains is ICE from libwebrtc to the loopback-only server, or a failure in the SDK's signalling that the engine reports only as `Connecting`.
-- Fix (diagnostics): the peer always installs a `tracing` subscriber on stderr, filter `info,owncord_voice=debug,owncord_transport=debug,livekit=debug,livekit_api=debug,libwebrtc=info` (`OWNCORD_INTEROP_RUST_LOG` overrides it); a failed case prints each peer's last 200 log lines, the server log's last 150 lines and the web pages' consoles to the job log.
-- Date: 2026-12-17; Status: open (the next windows-2025 run names the cause).
-- Refs: `tests/interop/src/bin/interop_peer.rs`, `tests/interop/harness/interop.spec.ts`.
+### G-368 Windows: libwebrtc cannot reach a loopback-only media address
+- Symptom: on the windows-2025 job every case failed. Cases 1 to 4 saw the peer's engine state `Connecting` and no other state for 60 s; in case 5 the first peer went from `Connecting` to `Disconnected(UserLeft)`, which is the harness quitting it after the same timeout. The web side connected. The peer's log (G-368 diagnostics) is about 900 lines of `Failed to send STUN ping err=-1` from the Ethernet adapter's address (10.1.0.x) to 127.0.0.x.
+- Cause: libwebrtc's network manager gathers on the Ethernet adapter only (loopback is ignored), and Windows refuses to send from that socket to 127.0.0.1, which Linux routes through `lo`. The pinned OwnCord fixture binds LiveKit's media to 127.0.0.1 (`node_ip` and `ips.includes`), so on Windows our peer has no reachable pair; Chrome does use loopback and connects. A test setup issue only: a real server is never on the client's loopback.
+- Fix: in the harness, not the engine. The fixture writes `livekit.yaml` with no setting for another address, so the spec wraps `fs.promises.writeFile` and swaps the loopback media address in that one file for the machine's address (`OWNCORD_INTEROP_RTC_IP`, default on Windows: the first non-loopback IPv4; Linux keeps the fixture's loopback). The signalling listener stays on loopback. Checked on Linux with the machine's own address: all 5 cases pass, and an address nobody holds reproduces the Windows symptom (the peer's engine never leaves `Connecting`).
+- Date: 2026-12-17; Status: workaround (Windows CI to confirm).
+- Refs: `tests/interop/harness/interop.spec.ts` (`useRtcAddress`).
 
 ## Input methods (IME probe)
 

@@ -436,6 +436,9 @@ between the two clients. It supersedes the week-1 probe for that purpose;
   5. two of our clients over a self-signed server: REST, WebSocket and
      LiveKit signalling (`/livekit` on the server) all through the pinned
      certificate; both sides pass the peer-side checks.
+  LiveKit's media address: the fixture's is loopback, which libwebrtc on
+  Windows cannot send to, so the spec swaps in the machine's own IPv4 address
+  there (`OWNCORD_INTEROP_RTC_IP`; Linux keeps loopback, G-368).
   A failed case prints the peers' logs (the peer always logs to stderr, G-368), the server log and the web consoles.
   Every started peer is stopped after its test (quit, then killed after 8 s).
   A CI run that lacks the peer or the LiveKit binary fails; a local one skips.
