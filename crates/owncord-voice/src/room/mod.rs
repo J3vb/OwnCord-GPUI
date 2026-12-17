@@ -63,11 +63,26 @@ pub(crate) enum RoomSignal {
     Removed,
     /// A remote microphone track to play.
     RemoteAudio(RemoteAudio),
+    /// A remote microphone track whose publication is not frame-encrypted
+    /// with the call's scheme: not played, and unsubscribed (E2E-5).
+    RemoteAudioRefused {
+        /// Its participant's user, when the identity names one.
+        user: Option<UserId>,
+    },
     /// A remote track stopped arriving (unsubscribed, unpublished, its
     /// participant left).
     RemoteAudioEnded {
         /// The track's id.
         sid: Arc<str>,
+    },
+    /// The SDK's frame cryptor of a participant changed state.
+    E2ee {
+        /// The participant's user, when the identity names one.
+        user: Option<UserId>,
+        /// `false` for a failed state (decryption, encryption, key).
+        ok: bool,
+        /// The state's name.
+        state: &'static str,
     },
 }
 

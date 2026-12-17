@@ -40,13 +40,48 @@ test.use({ media: true });
 test.setTimeout(240_000);
 
 const peerBinary = process.env.OWNCORD_INTEROP_PEER;
-test.skip(!peerBinary || !process.env.OWNCORD_E2E_LIVEKIT_BINARY, "needs the peer and LiveKit");
+const missing = !peerBinary || !process.env.OWNCORD_E2E_LIVEKIT_BINARY;
+// A run that cannot start the peer or LiveKit is a failure in CI, never a skip.
+if (missing && process.env.CI)
+  throw new Error("OWNCORD_INTEROP_PEER and OWNCORD_E2E_LIVEKIT_BINARY are required in CI");
+test.skip(missing, "needs the peer and LiveKit");
 
 type Line = { event: string } & Record<string, any>;
 
+/** Every peer a test started: stopped after the test, whatever happened. */
+const running: Array<{ stop: () => Promise<unknown> }> = [];
+/** The server logs of the peers' servers, printed with a failed case. */
+const logs = new Set<() => string>();
+/** Each watched page's console, printed with a failed case. */
+const consoles = new Map<string, string[]>();
+test.afterEach(async ({}, testInfo) => {
+  const peers = running.splice(0);
+  const results = await Promise.all(peers.map((p) => p.stop()));
+  // A failed case prints each peer's log, so a CI job log is enough to read
+  // what the engine and the SDK did (artifacts are not always reachable).
+  const failed = testInfo.status !== testInfo.expectedStatus;
+  if (failed)
+    for (const log of logs)
+      console.log(`---- server log (last 150 lines) ----\n${log().split("\n").slice(-150).join("\n")}\n---- end ----`);
+  logs.clear();
+  if (failed) {
+    for (const [name, lines] of consoles)
+      console.log(`---- ${name} console (last 120 lines) ----\n${lines.slice(-120).join("\n")}\n---- end ----`);
+    peers.forEach((p, i) => {
+      const tail = p.stderrText().split("\n").slice(-200).join("\n");
+      console.log(`---- peer ${p.user} log (last 200 lines, exit ${results[i].code}) ----\n${tail}\n---- end ----`);
+    });
+  }
+  consoles.clear();
+});
+
+/** The peer's log filter: the engine, the transport and the SDK in detail. */
+const PEER_LOG =
+  "info,owncord_voice=debug,owncord_transport=debug,livekit=debug,livekit_api=debug,libwebrtc=info";
+
 /** The `interop_peer` program: lines out, commands in. */
 function runPeer(
-  server: { origin: string },
+  server: { origin: string; log?: () => string },
   user: string,
   opts: { tone: number; expect: number; pin?: string },
 ) {
@@ -72,7 +107,7 @@ function runPeer(
       String(opts.expect),
       ...(opts.pin ? ["--pin", opts.pin] : []),
     ],
-    { env: { ...process.env, OWNCORD_INTEROP_PASSWORD: TEST_PASSWORD, RUST_LOG: "warn" } },
+    { env: { ...process.env, OWNCORD_INTEROP_PASSWORD: TEST_PASSWORD, RUST_LOG: process.env.OWNCORD_INTEROP_RUST_LOG ?? PEER_LOG } },
   );
   let buf = "";
   let stderr = "";
@@ -116,42 +151,86 @@ function runPeer(
         reject: (e) => (clearTimeout(timer), reject(e)),
       });
     });
-  const send = (cmd: string) => child.stdin.write(`${cmd}\n`);
+  child.stdin.on("error", () => undefined); // the peer may exit first
+  const send = (cmd: string) => {
+    if (!exited) child.stdin.write(`${cmd}\n`);
+  };
   /** A fresh report of what the peer heard and what its engine said. */
   const report = async (): Promise<Line> => {
     const before = lines.filter((l) => l.event === "report").length;
     send("report");
     return next("report", (l) => lines.filter((x) => x.event === "report").indexOf(l) >= before);
   };
-  const quit = async () => {
+  /** Asks the peer to leave and exit; killed when it takes longer than `ms`. */
+  const quit = async (ms = 8_000) => {
     if (!exited) send("quit");
-    return done;
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<null>((r) => (timer = setTimeout(() => r(null), ms)));
+    const result = await Promise.race([done, late]);
+    clearTimeout(timer);
+    if (result === null) {
+      child.kill();
+      return { code: null as number | null, stderr: "killed after the quit timeout" };
+    }
+    return result;
   };
   /** The engine reached a secured connection (the key is in use). */
   const secured = (after = 0) =>
     next("engine_state", (l) => /Connected \{ secured: true \}/.test(l.text) && lines.indexOf(l) >= after);
-  return { lines, send, next, report, quit, secured, done };
+  if (server.log) logs.add(server.log);
+  const peer = { user, stderrText: () => stderr, lines, send, next, report, quit, secured, done, stop: quit };
+  running.push(peer);
+  return peer;
 }
 type Peer = ReturnType<typeof runPeer>;
 
-/** The web client's notice that a user's key is new: expected when the same
- *  account moves a call between devices, since each device has its own key. */
+/** The web client's notice that a user's key is new: expected for the one
+ *  account that moves a call between devices, since each device has its own
+ *  key. */
 const NEW_DEVICE = /new device key — accepted and pinned|peer public key changed/;
 
-/** The web client's E2EE complaints (decrypt failures, key errors). With
- *  `moved`, the new-device notice of a call move is not a complaint. */
-function watchKeyErrors(page: Page, moved = false): string[] {
-  const errors: string[] = [];
+/** What a page's console said about E2EE. With `movedUser`, the new-device
+ *  notices about that user's key are `notices`, not complaints: they are the
+ *  expected sign of the move. Every other E2EE, decrypt or key message is an
+ *  error. */
+function watchKeyErrors(page: Page, movedUser?: number) {
+  const all: string[] = [];
+  const out = { errors: [] as string[], notices: [] as string[], console: all };
+  consoles.set(`web page ${consoles.size + 1}`, all);
   page.on("console", (msg) => {
     const text = msg.text();
+    all.push(`${msg.type()} ${text.slice(0, 400)}`);
+    if (all.length > 600) all.shift();
     if (
-      (msg.type() === "error" || msg.type() === "warning") &&
-      /E2EE|decrypt|encryption|InvalidKey|MissingKey/i.test(text) &&
-      !(moved && NEW_DEVICE.test(text))
+      (msg.type() !== "error" && msg.type() !== "warning") ||
+      !/E2EE|decrypt|encryption|InvalidKey|MissingKey/i.test(text)
     )
-      errors.push(`${msg.type()}: ${text}`);
+      return;
+    if (
+      movedUser !== undefined &&
+      NEW_DEVICE.test(text) &&
+      new RegExp(`userId: ${movedUser}\\b`).test(text)
+    )
+      out.notices.push(text);
+    else out.errors.push(`${msg.type()}: ${text}`);
   });
-  return errors;
+  return out;
+}
+
+/** The web page's frame encryption is on: the E2EE worker got keys and
+ *  decode transforms, and never had encryption switched off. */
+async function expectWebEncrypted(page: Page) {
+  const e2ee = await page.evaluate(() => {
+    const m = (window as any).__ocMedia;
+    return {
+      keys: m.keyMessages as number,
+      decoders: m.decodeTransforms as number,
+      plaintext: m.plaintextEnables as number,
+    };
+  });
+  expect(e2ee.keys, "the E2EE worker received no key").toBeGreaterThan(0);
+  expect(e2ee.decoders, "no inbound track has a decode transform").toBeGreaterThan(0);
+  expect(e2ee.plaintext, "encryption was switched off").toBe(0);
 }
 
 /** Decoded inbound audio energy gained over `ms` (WebRTC totalAudioEnergy). */
@@ -162,65 +241,89 @@ async function energyOver(page: Page, ms: number): Promise<{ energy: number; sam
   return { energy: b.audioEnergy - a.audioEnergy, samples: b.audioSamples - a.audioSamples };
 }
 
-type WebTone = { hz: number; rms: number };
+type WebTone = { hz: number; rms: number; share: number };
 
-/** The dominant frequency and level of every live inbound audio track of the
- *  page (what the web client's own peer connections decoded), through a
- *  Web Audio analyser. */
-async function webTones(page: Page, ms = 1500): Promise<WebTone[]> {
-  return page.evaluate(async (ms) => {
-    const media = (window as any).__ocMedia;
-    const tracks: MediaStreamTrack[] = media.peers
-      .filter((p: RTCPeerConnection) => p.connectionState !== "closed")
-      .flatMap((p: RTCPeerConnection) => p.getReceivers().map((r) => r.track))
-      .filter((t: MediaStreamTrack) => t.kind === "audio" && t.readyState === "live");
-    const ctx = new AudioContext();
-    await ctx.resume();
-    const probes = tracks.map((track) => {
-      const stream = new MediaStream([track]);
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 16384;
-      analyser.smoothingTimeConstant = 0;
-      ctx.createMediaStreamSource(stream).connect(analyser);
-      return { analyser, power: new Float64Array(analyser.frequencyBinCount), rounds: 0 };
-    });
-    const end = performance.now() + ms;
-    while (performance.now() < end) {
-      await new Promise((r) => setTimeout(r, 100));
-      for (const p of probes) {
-        const db = new Float32Array(p.analyser.frequencyBinCount);
-        p.analyser.getFloatFrequencyData(db);
-        db.forEach((v, i) => (p.power[i] += Number.isFinite(v) ? 10 ** (v / 10) : 0));
-        p.rounds++;
+/** The dominant frequency, level and the share of the 100 Hz to 4 kHz power
+ *  that lies within 15 Hz of `want`, for every live inbound audio track of
+ *  the page (what the web client's own peer connections decoded), through a
+ *  Web Audio analyser averaged over `ms`. */
+async function webTones(page: Page, want: number, ms = 1500): Promise<WebTone[]> {
+  return page.evaluate(
+    async ({ ms, want }) => {
+      const media = (window as any).__ocMedia;
+      const tracks: MediaStreamTrack[] = media.peers
+        .filter((p: RTCPeerConnection) => p.connectionState !== "closed")
+        .flatMap((p: RTCPeerConnection) => p.getReceivers().map((r) => r.track))
+        .filter((t: MediaStreamTrack) => t.kind === "audio" && t.readyState === "live");
+      const ctx = new AudioContext();
+      await ctx.resume();
+      const probes = tracks.map((track) => {
+        const stream = new MediaStream([track]);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 16384;
+        analyser.smoothingTimeConstant = 0;
+        ctx.createMediaStreamSource(stream).connect(analyser);
+        return { analyser, power: new Float64Array(analyser.frequencyBinCount), rounds: 0 };
+      });
+      const end = performance.now() + ms;
+      while (performance.now() < end) {
+        await new Promise((r) => setTimeout(r, 100));
+        for (const p of probes) {
+          const db = new Float32Array(p.analyser.frequencyBinCount);
+          p.analyser.getFloatFrequencyData(db);
+          db.forEach((v, i) => (p.power[i] += Number.isFinite(v) ? 10 ** (v / 10) : 0));
+          p.rounds++;
+        }
       }
-    }
-    const out = probes.map((p) => {
-      const time = new Float32Array(p.analyser.fftSize);
-      p.analyser.getFloatTimeDomainData(time);
-      const rms = Math.sqrt(time.reduce((s, v) => s + v * v, 0) / time.length) * 32768;
-      const binHz = ctx.sampleRate / p.analyser.fftSize;
-      let best = 0;
-      for (let i = Math.ceil(100 / binHz); i < Math.floor(4000 / binHz); i++)
-        if (p.power[i] > p.power[best]) best = i;
-      return { hz: p.rounds > 0 && p.power[best] > 0 ? best * binHz : 0, rms };
-    });
-    await ctx.close();
-    return out;
-  }, ms);
+      const out = probes.map((p) => {
+        const time = new Float32Array(p.analyser.fftSize);
+        p.analyser.getFloatTimeDomainData(time);
+        const rms = Math.sqrt(time.reduce((s, v) => s + v * v, 0) / time.length) * 32768;
+        const binHz = ctx.sampleRate / p.analyser.fftSize;
+        let best = 0;
+        let band = 0;
+        let near = 0;
+        for (let i = Math.ceil(100 / binHz); i < Math.floor(4000 / binHz); i++) {
+          if (p.power[i] > p.power[best]) best = i;
+          band += p.power[i];
+          if (Math.abs(i * binHz - want) <= 15) near += p.power[i];
+        }
+        return {
+          hz: p.rounds > 0 && p.power[best] > 0 ? best * binHz : 0,
+          rms,
+          share: band > 0 ? near / band : 0,
+        };
+      });
+      await ctx.close();
+      return out;
+    },
+    { ms, want },
+  );
 }
 
 const near = (hz: number, want: number) => Math.abs(hz - want) <= 15;
 
-/** Waits until some live inbound track of `page` carries `want` Hz. */
-async function expectWebHears(page: Page, want: number, timeout = 45_000) {
+/** A track carries a clean `want` Hz tone: loud, at the frequency, and most
+ *  of the power there (noise from frames that did not decrypt has none). */
+const clean = (t: WebTone, want: number) => near(t.hz, want) && t.rms > 100 && t.share > 0.5;
+
+/** Waits until some live inbound track of `page` carries `want` Hz cleanly on
+ *  three polls in a row. */
+async function expectWebHears(page: Page, want: number, timeout = 60_000) {
   let last: WebTone[] = [];
+  let streak = 0;
   await expect
     .poll(
       async () => {
-        last = await webTones(page);
-        return last.some((t) => near(t.hz, want) && t.rms > 100);
+        last = await webTones(page, want);
+        streak = last.some((t) => clean(t, want)) ? streak + 1 : 0;
+        return streak >= 3;
       },
-      { timeout, message: `the web client never decoded a ${want} Hz tone; saw ${JSON.stringify(last)}` },
+      {
+        timeout,
+        intervals: [250],
+        message: `the web client never decoded a clean ${want} Hz tone; saw ${JSON.stringify(last)}`,
+      },
     )
     .toBe(true);
 }
@@ -230,23 +333,63 @@ function heardFrom(report: Line, user: number) {
   return (report.heard as any[]).find((h) => h.user === user);
 }
 
-/** The peer decodes `from`'s tone: loud enough, at the right frequency, and
- *  most of the power sits there. */
-function expectPeerHears(report: Line, from: number, hz: number) {
+/** The shortest analysis window worth judging: half a second of audio. A
+ *  report taken as audio starts measures a few milliseconds, whose frequency
+ *  resolution is far too coarse. */
+const FULL_WINDOW = 24_000;
+
+/** Whether `report` shows `from`'s tone: a full window, loud enough, at the
+ *  right frequency, most of the power there, and the audio came from tracks
+ *  the engine found encrypted (none left unplayed as unencrypted). */
+function hearsTone(report: Line, from: number, hz: number): boolean {
   const h = heardFrom(report, from);
-  expect(h, `the peer heard nothing from user ${from}: ${JSON.stringify(report.heard)}`).toBeTruthy();
-  expect(h.idle_ms, `audio from user ${from} stopped`).toBeLessThan(1500);
-  expect(h.rms).toBeGreaterThan(500);
-  expect(Math.abs(h.dominant_hz - hz)).toBeLessThanOrEqual(10);
-  expect(h.expected_share).toBeGreaterThan(0.5);
+  return (
+    !!h &&
+    h.window_samples >= FULL_WINDOW &&
+    h.idle_ms !== null &&
+    h.idle_ms < 1500 &&
+    h.rms > 500 &&
+    Math.abs(h.dominant_hz - hz) <= 10 &&
+    h.expected_share > 0.5 &&
+    h.encrypted_tracks >= 1 &&
+    h.unencrypted_tracks === 0
+  );
 }
 
-/** No key errors, no E2EE failures, no engine errors on the peer's side. */
-function expectPeerClean(report: Line) {
+/** Polls the peer's reports until `from`'s tone is heard on three full-window
+ *  reports in a row; returns the last. */
+async function expectPeerHears(peer: Peer, from: number, hz: number, timeout = 60_000) {
+  let report: Line | undefined;
+  let streak = 0;
+  await expect
+    .poll(
+      async () => {
+        report = await peer.report();
+        streak = hearsTone(report, from, hz) ? streak + 1 : 0;
+        return streak >= 3;
+      },
+      {
+        timeout,
+        intervals: [300],
+        message: `the peer never decoded a clean ${hz} Hz tone from user ${from}`,
+      },
+    )
+    .toBe(true);
+  return report!;
+}
+
+/** No engine error, a secured connection, only trusted peers, nothing played
+ *  from an unencrypted track, and no frame cryptor failure after `settledMs`
+ *  (the peer's clock, taken when its audio was established: a failure while
+ *  keys were still moving, as in a call move, is not judged). */
+function expectPeerClean(report: Line, settledMs: number) {
   expect(report.errors, "engine errors").toEqual([]);
   expect(report.secured_connects).toBeGreaterThan(0);
+  expect(report.refused_tracks, "an unencrypted track was offered").toBe(0);
   for (const p of report.peers as string[])
-    expect(p, "a peer was not trusted").not.toMatch(/Unverified|Blocked|StoreFailed/);
+    expect(p, "a peer was not trusted").toMatch(/:(Verified|FirstSight|NewDevice)$/);
+  const late = (report.e2ee_failures as any[]).filter((f) => f.at_ms > settledMs);
+  expect(late, "frame cryptor failures after the audio was established").toEqual([]);
 }
 
 async function until(what: string, f: () => Promise<boolean> | boolean, timeout = 30_000) {
@@ -257,7 +400,7 @@ test("the web client holds the key; our client joins; both hear each other's ton
   server,
   alice,
 }) => {
-  const keyErrors = watchKeyErrors(alice);
+  const keys = watchKeyErrors(alice);
   await setPrefs(alice, PLAIN_MIC);
   await joinVoice(alice); // alice, user 1: the lowest id, so the key holder
   const peer = runPeer(server, "bob", { tone: OURS_HZ, expect: WEB_HZ });
@@ -266,17 +409,13 @@ test("the web client holds the key; our client joins; both hear each other's ton
   await peer.secured();
 
   await expectWebHears(alice, OURS_HZ);
-  const energy = await energyOver(alice, 4_000);
-  expect(energy.energy).toBeGreaterThan(0.01);
-  await until("our client decodes the web tone", async () => {
-    const h = heardFrom(await peer.report(), 1);
-    return !!h && h.expected_share > 0.5;
-  });
+  await expectWebEncrypted(alice);
+  expect((await energyOver(alice, 4_000)).energy).toBeGreaterThan(0.01);
+  const heard = await expectPeerHears(peer, 1, WEB_HZ);
   const report = await peer.report();
-  expectPeerHears(report, 1, WEB_HZ);
-  expectPeerClean(report);
+  expectPeerClean(report, heard.now_ms);
   expect(report.frames_sent).toBeGreaterThan(100);
-  expect(keyErrors).toEqual([]);
+  expect(keys.errors).toEqual([]);
   expect((await peer.quit()).code).toBe(0);
 });
 
@@ -284,7 +423,7 @@ test("our client holds the key; the web client joins; both hear each other's ton
   server,
   bob,
 }) => {
-  const keyErrors = watchKeyErrors(bob);
+  const keys = watchKeyErrors(bob);
   await setPrefs(bob, PLAIN_MIC);
   // alice (user 1) is the lowest id, so our client is the key holder and
   // offers the key to the web client when it joins.
@@ -295,14 +434,10 @@ test("our client holds the key; the web client joins; both hear each other's ton
   await joinVoice(bob);
 
   await expectWebHears(bob, OURS_HZ);
-  await until("our client decodes the web tone", async () => {
-    const h = heardFrom(await peer.report(), 2);
-    return !!h && h.expected_share > 0.5;
-  });
-  const report = await peer.report();
-  expectPeerHears(report, 2, WEB_HZ);
-  expectPeerClean(report);
-  expect(keyErrors).toEqual([]);
+  await expectWebEncrypted(bob);
+  const heard = await expectPeerHears(peer, 2, WEB_HZ);
+  expectPeerClean(await peer.report(), heard.now_ms);
+  expect(keys.errors).toEqual([]);
   expect((await peer.quit()).code).toBe(0);
 });
 
@@ -311,8 +446,10 @@ test("the call moves from the web client to ours and still decrypts", async ({
   alice,
   bob,
 }) => {
-  const aliceErrors = watchKeyErrors(alice, true);
-  const bobErrors = watchKeyErrors(bob, true);
+  // alice (user 1) is the account that moves; her new key is expected news
+  // on bob's page only.
+  const aliceKeys = watchKeyErrors(alice, 1);
+  const bobKeys = watchKeyErrors(bob, 1);
   await setPrefs(alice, PLAIN_MIC);
   await setPrefs(bob, PLAIN_MIC);
   // alice (web) and bob (web) are in the call; alice holds the key.
@@ -326,20 +463,24 @@ test("the call moves from the web client to ours and still decrypts", async ({
   await peer.next("ready");
   peer.send("join");
   await peer.secured();
-  await expect(alice.locator(".voice-widget.visible")).toBeHidden({ timeout: 30_000 });
+  // The web client left the call: its own log says so. (The voice widget is
+  // not asserted: while the client's reconnect attempt overlaps the leave it
+  // can stay drawn for a while, G-367.)
+  await expect
+    .poll(() => aliceKeys.console.some((l) => /Left voice session/.test(l)), { timeout: 30_000 })
+    .toBe(true);
 
   // bob decodes our tone, and we decode bob's.
   await expectWebHears(bob, OURS_HZ);
-  await until("our client decodes bob after the move", async () => {
-    const h = heardFrom(await peer.report(), 2);
-    return !!h && h.expected_share > 0.5 && h.idle_ms < 1500;
-  });
+  await expectWebEncrypted(bob);
+  const heard = await expectPeerHears(peer, 2, WEB_HZ);
   const report = await peer.report();
-  expectPeerHears(report, 2, WEB_HZ);
-  expectPeerClean(report);
+  expectPeerClean(report, heard.now_ms);
   expect(report.ownership).toBe("held_here");
-  expect(aliceErrors).toEqual([]);
-  expect(bobErrors).toEqual([]);
+  // bob's page saw alice's key change to the new device's, as it should.
+  expect(bobKeys.notices.length, "no new-device notice on bob's page").toBeGreaterThan(0);
+  expect(aliceKeys.errors).toEqual([]);
+  expect(bobKeys.errors).toEqual([]);
   expect((await peer.quit()).code).toBe(0);
 });
 
@@ -348,8 +489,8 @@ test("the call moves from our client to the web client and still decrypts", asyn
   alice,
   bob,
 }) => {
-  const aliceErrors = watchKeyErrors(alice, true);
-  const bobErrors = watchKeyErrors(bob, true);
+  const aliceKeys = watchKeyErrors(alice, 1);
+  const bobKeys = watchKeyErrors(bob, 1);
   await setPrefs(alice, PLAIN_MIC);
   await setPrefs(bob, PLAIN_MIC);
   // alice's call is on our client, with bob (web).
@@ -359,31 +500,35 @@ test("the call moves from our client to the web client and still decrypts", asyn
   await peer.secured();
   await joinVoice(bob);
   await expectWebHears(bob, OURS_HZ);
-  await until("our client decodes bob", async () => {
-    const h = heardFrom(await peer.report(), 2);
-    return !!h && h.expected_share > 0.5;
-  });
+  await expectPeerHears(peer, 2, WEB_HZ);
 
   // alice joins on the web client: the call moves there.
   await joinVoice(alice);
+  let movedAt = 0; // the peer's clock when it learned of the move
   await until("our client sees the call elsewhere", async () => {
-    const o = (await peer.report()).ownership;
-    return typeof o === "object" && "elsewhere_on_account" in o;
+    const r = await peer.report();
+    const moved = typeof r.ownership === "object" && "elsewhere_on_account" in r.ownership;
+    if (moved) movedAt = r.now_ms;
+    return moved;
   });
   await peer.next("engine_state", (l) => /MovedToOtherDevice/.test(l.text));
   await expectWebHears(alice, WEB_HZ);
   await expectWebHears(bob, WEB_HZ);
+  await expectWebEncrypted(alice);
+  await expectWebEncrypted(bob);
   // bob no longer hears our tone: that track ended with the move.
   await until("our track is gone for bob", async () =>
-    (await webTones(bob, 500)).every((t) => !near(t.hz, OURS_HZ)),
+    (await webTones(bob, OURS_HZ, 1_000)).every((t) => !clean(t, OURS_HZ)),
   );
   // The moved client stays out (it never rejoins by itself).
   await alice.waitForTimeout(6_000);
   const report = await peer.report();
   expect(report.ownership).toEqual({ elsewhere_on_account: expect.any(Number) });
-  expect(report.errors, "engine errors").toEqual([]);
-  expect(aliceErrors).toEqual([]);
-  expect(bobErrors).toEqual([]);
+  // Its engine ended the call cleanly: no error, a secured call, no
+  // unencrypted track, trusted peers, no cryptor failure after the move.
+  expectPeerClean(report, movedAt);
+  expect(aliceKeys.errors).toEqual([]);
+  expect(bobKeys.errors).toEqual([]);
   expect((await peer.quit()).code).toBe(0);
 });
 
@@ -412,17 +557,9 @@ test("two of our clients over a self-signed server: pinned REST, WebSocket and s
     await a.secured();
     b.send("join");
     await b.secured();
-    await until("both decode the other's tone", async () => {
-      const [ra, rb] = await Promise.all([a.report(), b.report()]);
-      const ha = heardFrom(ra, 2);
-      const hb = heardFrom(rb, 1);
-      return !!ha && !!hb && ha.expected_share > 0.5 && hb.expected_share > 0.5;
-    }, 45_000);
-    const [ra, rb] = await Promise.all([a.report(), b.report()]);
-    expectPeerHears(ra, 2, 550);
-    expectPeerHears(rb, 1, OURS_HZ);
-    expectPeerClean(ra);
-    expectPeerClean(rb);
+    const [ra, rb] = await Promise.all([expectPeerHears(a, 2, 550), expectPeerHears(b, 1, OURS_HZ)]);
+    expectPeerClean(await a.report(), ra.now_ms);
+    expectPeerClean(await b.report(), rb.now_ms);
     for (const p of peers) expect((await p.quit()).code).toBe(0);
   } finally {
     for (const p of peers) void p.quit();

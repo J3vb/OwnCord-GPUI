@@ -18,6 +18,7 @@ use livekit::webrtc::audio_frame::AudioFrame;
 use livekit::webrtc::audio_source::native::NativeAudioSource;
 use livekit::webrtc::audio_source::{AudioSourceOptions, RtcAudioSource};
 use livekit::webrtc::audio_stream::native::NativeAudioStream;
+use livekit::webrtc::native::frame_cryptor::EncryptionState;
 use owncord_crypto::KeySlot;
 use secrecy::ExposeSecret;
 use tokio::sync::mpsc;
@@ -231,16 +232,33 @@ async fn forward(
                 publication,
                 participant,
             } if publication.source() == TrackSource::Microphone => {
-                let stream =
-                    NativeAudioStream::new(track.rtc_track(), SAMPLE_RATE_I32, 1).map(|frame| {
-                        // An owned frame: no copy.
-                        frame.data.into_owned()
-                    });
-                RoomSignal::RemoteAudio(RemoteAudio {
-                    sid: Arc::from(publication.sid().to_string()),
+                if !plays(publication.encryption_type()) {
+                    // Never play media the publisher did not encrypt.
+                    publication.set_subscribed(false);
+                    RoomSignal::RemoteAudioRefused {
+                        user: identity_user(participant.identity().as_str()),
+                    }
+                } else {
+                    let stream = NativeAudioStream::new(track.rtc_track(), SAMPLE_RATE_I32, 1).map(
+                        |frame| {
+                            // An owned frame: no copy.
+                            frame.data.into_owned()
+                        },
+                    );
+                    RoomSignal::RemoteAudio(RemoteAudio {
+                        sid: Arc::from(publication.sid().to_string()),
+                        user: identity_user(participant.identity().as_str()),
+                        pcm: Box::pin(stream),
+                    })
+                }
+            }
+            RoomEvent::E2eeStateChanged { participant, state } => {
+                let (ok, name) = e2ee_state(state);
+                RoomSignal::E2ee {
                     user: identity_user(participant.identity().as_str()),
-                    pcm: Box::pin(stream),
-                })
+                    ok,
+                    state: name,
+                }
             }
             RoomEvent::TrackUnsubscribed { publication, .. } => RoomSignal::RemoteAudioEnded {
                 sid: Arc::from(publication.sid().to_string()),
@@ -250,6 +268,28 @@ async fn forward(
         if tx.send(signal).await.is_err() {
             return;
         }
+    }
+}
+
+/// Whether a remote microphone publication may be played: only one the
+/// publisher encrypted with the scheme this room's key provider uses
+/// (`EncryptionType::Gcm`). A publication the server relays in the clear,
+/// or under another scheme, is left unsubscribed (E2E-5).
+fn plays(encryption: EncryptionType) -> bool {
+    encryption == EncryptionType::Gcm
+}
+
+/// A frame cryptor state as (healthy, name). Anything that says frames did
+/// not decrypt or encrypt, or a key is missing, is not healthy.
+fn e2ee_state(state: EncryptionState) -> (bool, &'static str) {
+    match state {
+        EncryptionState::New => (true, "new"),
+        EncryptionState::Ok => (true, "ok"),
+        EncryptionState::KeyRatcheted => (true, "key_ratcheted"),
+        EncryptionState::EncryptionFailed => (false, "encryption_failed"),
+        EncryptionState::DecryptionFailed => (false, "decryption_failed"),
+        EncryptionState::MissingKey => (false, "missing_key"),
+        EncryptionState::InternalError => (false, "internal_error"),
     }
 }
 
@@ -467,5 +507,32 @@ mod tests {
         .await;
         assert!(result.is_err());
         assert_eq!(start.elapsed(), CONNECT_TIMEOUT + GIVE_UP_WAIT);
+    }
+}
+
+#[cfg(test)]
+mod policy_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_publication_encrypted_with_our_scheme_plays() {
+        assert!(plays(EncryptionType::Gcm));
+        assert!(!plays(EncryptionType::None));
+        assert!(!plays(EncryptionType::Custom));
+    }
+
+    #[test]
+    fn failed_cryptor_states_are_not_healthy() {
+        for (state, healthy) in [
+            (EncryptionState::New, true),
+            (EncryptionState::Ok, true),
+            (EncryptionState::KeyRatcheted, true),
+            (EncryptionState::EncryptionFailed, false),
+            (EncryptionState::DecryptionFailed, false),
+            (EncryptionState::MissingKey, false),
+            (EncryptionState::InternalError, false),
+        ] {
+            assert_eq!(e2ee_state(state).0, healthy, "{state:?}");
+        }
     }
 }

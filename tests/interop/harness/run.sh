@@ -31,6 +31,9 @@ if [ -z "${OWNCORD_INTEROP_CHROMIUM:-}" ]; then
   npx playwright install $deps chromium
 fi
 
-OWNCORD_E2E_LIVEKIT_BINARY=tests/e2e/.bin/livekit-server${OS:+.exe} \
+livekit=tests/e2e/.bin/livekit-server
+case "$(uname -s)" in MINGW* | MSYS* | CYGWIN*) livekit="$livekit.exe" ;; esac
+
+OWNCORD_E2E_LIVEKIT_BINARY="$livekit" \
 OWNCORD_INTEROP_PEER="$peer" \
   npx playwright test --config tests/e2e/config/playwright.config.interop.ts "${@:3}"

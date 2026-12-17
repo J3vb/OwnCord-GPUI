@@ -27,15 +27,14 @@ on:
     paths:
       - ".github/workflows/interop.yml"
       - "tests/interop/**"
-      - "crates/owncord-voice/**"
-      - "crates/owncord-voice-api/**"
-      - "crates/owncord-crypto/**"
-      - "crates/owncord-transport/**"
-      - "crates/owncord-client/**"
-      - "crates/owncord-core/**"
-      - "crates/owncord-proto/schema/OWNCORD_COMMIT"
-      - "scripts/webrtc-toolchain.sh"
+      # The peer's whole dependency closure lives under crates/ (the pinned
+      # OwnCord commit file is there too).
+      - "crates/**"
+      - "Cargo.toml"
       - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".cargo/**"
+      - "scripts/webrtc-toolchain.sh"
 
 permissions: {}
 

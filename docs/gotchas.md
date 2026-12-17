@@ -667,9 +667,9 @@ Neutral, factual wording only: this repository is public.
 - Refs: `crates/owncord-voice/src/audio/mixer.rs`, D-58.
 
 ### G-361 A call that moves between devices of one account looks like a key change to the other side
-- Symptom: after the same account moves a call from one client to the other, the web client of a third user logs two warnings that the interop test's key-error watcher counted as failures: "peer is using a new device key, accepted and pinned" and "peer public key changed".
+- Symptom: after the same account moves a call from one client to the other, the web client of another user logs two warnings that the interop test's key-error watcher counted as failures: "peer is using a new device key, accepted and pinned" and "peer public key changed", both naming the moving account's user id.
 - Cause: each device has its own identity key; the account's second device is a new key of an already pinned peer, which the web client accepts (trust on first use) and says so. The same warnings never appear in a call without a move.
-- Fix: the watcher ignores exactly these two notices in the two move tests (`watchKeyErrors(page, true)`); every other E2EE, decrypt or key message still fails the test, in every test.
+- Fix: the watcher takes the moving account's user id and files exactly these two notices, when they name that user, as notices rather than errors (`watchKeyErrors(page, userId)`); the web-to-ours case asserts that the other user's page did log one. Every other E2EE, decrypt or key message, and the same notices about any other user, still fail the test.
 - Date: 2026-12-17; Status: resolved (2026-12-17).
 - Refs: `tests/interop/harness/interop.spec.ts`, docs/architecture.md section 9.4 (`NewDevice`).
 
@@ -693,6 +693,34 @@ Neutral, factual wording only: this repository is public.
 - Fix: `interop_peer` repeats the join every 100 ms while the answer is `VoiceNotReady`, for at most 30 s, and reports `join_failed` for any other answer.
 - Date: 2026-12-17; Status: resolved (2026-12-17).
 - Refs: `crates/owncord-client/src/voice.rs` (`join`), `tests/interop/src/bin/interop_peer.rs`.
+
+### G-365 A report taken as audio starts measures a few milliseconds
+- Symptom: on a CI runner the two-client case failed with the dominant frequency 25 Hz off (415 and 550 Hz measured against 440 and 550); the reports just before showed analysis windows of 480 and 3,840 samples.
+- Cause: a report analyses what the recorder holds, and the first report after a track starts holds only a few milliseconds, whose frequency resolution (100 Hz for 10 ms) cannot tell a tone from its neighbours.
+- Fix: the spec judges only reports whose window holds at least 24,000 samples (half a second), and only after three such reports in a row pass; the web side judges three polls in a row, each over 1.5 s, by the share of power near the tone.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `tests/interop/harness/interop.spec.ts` (`hearsTone`, `expectPeerHears`, `expectWebHears`).
+
+### G-366 The SDK raises no cryptor failure for every kind of wrong key
+- Symptom: a call whose frames do not decrypt can end with no frame cryptor failure state.
+- Cause: see G-060; livekit 0.13 reports some failures only as silence.
+- Fix: the interop test counts the cryptor states the engine passes on (`MediaEvent::E2eeState`) and fails on a failure after the audio is established, and it judges the decoded tone itself (frequency and power share), which silence and noise both fail. The state count is a second signal, never the only one.
+- Date: 2026-12-17; Status: workaround.
+- Refs: G-060, `crates/owncord-voice/src/room/livekit.rs`.
+
+### G-367 The web client can keep its voice widget drawn after a call move
+- Symptom: in the web-to-ours move case, the web user's voice widget stayed shown for the whole 30 s wait, though the client had left the call and our client held it (about one run in five on Linux).
+- Cause: the client's console shows the leave (`Left voice session`), then a reconnect attempt that starts within the same second and is abandoned a few seconds later; the widget follows the attempt's state until the page changes. This is the web client's own timing, not part of the call stack under test.
+- Fix: the case waits for the web client's leave in its console log and does not assert the widget; ownership is still checked from our client's side (`Connected`, then the key holder's tone) and from the other user's page.
+- Date: 2026-12-17; Status: workaround.
+- Refs: `tests/interop/harness/interop.spec.ts` (case 3).
+
+### G-368 Windows runner: our peer stays in `Connecting` (diagnostics first)
+- Symptom: on the windows-2025 job every case failed. Cases 1 to 4 saw the peer's engine state `Connecting` and no other state for 60 s; in case 5 the first peer went from `Connecting` to `Disconnected(UserLeft)`, which is the harness quitting it after the same timeout. The web side connected to LiveKit.
+- Read, not proven: the URLs are loopback IP literals on both sides (the server origin and the `/livekit` path of the voice token, so no name resolution), the fixture's LiveKit config already binds RTC to `127.0.0.1` with `node_ip` and the loopback candidate on (its own comment names Windows runners), and the plain-ws dial is the same code on both systems. What remains is ICE from libwebrtc to the loopback-only server, or a failure in the SDK's signalling that the engine reports only as `Connecting`.
+- Fix (diagnostics): the peer always installs a `tracing` subscriber on stderr, filter `info,owncord_voice=debug,owncord_transport=debug,livekit=debug,livekit_api=debug,libwebrtc=info` (`OWNCORD_INTEROP_RUST_LOG` overrides it); a failed case prints each peer's last 200 log lines, the server log's last 150 lines and the web pages' consoles to the job log.
+- Date: 2026-12-17; Status: open (the next windows-2025 run names the cause).
+- Refs: `tests/interop/src/bin/interop_peer.rs`, `tests/interop/harness/interop.spec.ts`.
 
 ## Input methods (IME probe)
 

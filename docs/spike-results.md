@@ -410,8 +410,13 @@ build of `interop_peer`, OwnCord at `c3477503efaf` (from `git archive`),
 
 The first full run failed both move cases on the web client's new-device
 notice (G-361), fixed in the test; the three full runs after that were green.
-The first full run's log also shows one engine `Reconnecting` state in one
-case (the log does not say which); no later run repeated it.
+Follow-up (review of the first commit, full analysis windows, encrypted-track
+checks): of 4 full runs 3 were 5 of 5; one failed case 3 on the voice widget
+(G-367), and case 3 alone then failed 2 of 10 times before the check was
+changed to the web client's own leave line. The first GitHub Linux run failed
+case 5 on a 480-sample analysis window (G-365), fixed by judging full windows
+only. The first windows-2025 run failed all cases with the peer stuck in
+`Connecting` (G-368, diagnostics added, cause open).
 
 **Not yet measured.** The Windows run (`windows-2025`) and the GitHub Linux
 runner: they run in `.github/workflows/interop.yml`.

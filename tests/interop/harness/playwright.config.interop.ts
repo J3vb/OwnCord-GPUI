@@ -2,7 +2,7 @@
 // to Client/tests/e2e/config/ in an OwnCord checkout; it extends that
 // checkout's fullstack config (J3vb/OwnCord, AGPL-3.0) with a steady 660 Hz
 // fake microphone, so the other side can measure a constant tone.
-import { writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defineConfig } from "@playwright/test";
@@ -34,7 +34,8 @@ function sineWav(path: string): string {
   return path;
 }
 
-const wav = sineWav(join(tmpdir(), "owncord-interop-660hz.wav"));
+// A directory of its own per run: two runs on one machine never share a file.
+const wav = sineWav(join(mkdtempSync(join(tmpdir(), "owncord-interop-")), "660hz.wav"));
 
 export default defineConfig({
   ...base,

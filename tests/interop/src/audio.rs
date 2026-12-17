@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use owncord_proto::UserId;
-use owncord_voice::audio::{AudioIo, FRAME, FrameSink, PeerFeed, PeerKey, SAMPLE_RATE};
+use owncord_voice::audio::{AudioIo, FRAME, FrameSink, MediaEvent, PeerFeed, PeerKey, SAMPLE_RATE};
 use owncord_voice_api::{DeviceInfo, DeviceSelection, PeerVolume};
 use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
@@ -45,6 +45,20 @@ pub struct Heard {
     pub report: ToneReport,
 }
 
+/// What the engine said about remote media, per user and in total.
+#[derive(Debug, Default, Clone)]
+pub struct MediaNotes {
+    /// Encrypted tracks played, per user.
+    pub played: HashMap<Option<UserId>, u32>,
+    /// Tracks left unplayed because they were not encrypted, per user.
+    pub refused: HashMap<Option<UserId>, u32>,
+    /// Healthy frame cryptor states seen.
+    pub e2ee_ok: u64,
+    /// Failed frame cryptor states: user, state name, ms since the device
+    /// was made.
+    pub e2ee_failures: Vec<(Option<UserId>, &'static str, u128)>,
+}
+
 #[derive(Debug, Default)]
 struct Recorder {
     /// Per user (`None`: a track of an unknown participant).
@@ -57,6 +71,8 @@ pub struct SyntheticAudio {
     handle: Handle,
     tone_hz: f64,
     recorder: Arc<Mutex<Recorder>>,
+    notes: Mutex<MediaNotes>,
+    born: std::time::Instant,
     muted: Arc<AtomicBool>,
     /// Frames the track source took.
     sent: Arc<AtomicU64>,
@@ -83,6 +99,8 @@ impl SyntheticAudio {
             handle,
             tone_hz: f64::from(tone_hz),
             recorder: Arc::default(),
+            notes: Mutex::default(),
+            born: std::time::Instant::now(),
             muted: Arc::default(),
             sent: Arc::default(),
             state: Mutex::default(),
@@ -92,6 +110,17 @@ impl SyntheticAudio {
     /// Frames of 10 ms the published track has taken so far.
     pub fn frames_sent(&self) -> u64 {
         self.sent.load(Ordering::Relaxed)
+    }
+
+    /// What the engine said about remote media so far.
+    pub fn notes(&self) -> MediaNotes {
+        lock(&self.notes).clone()
+    }
+
+    /// Milliseconds since this device was made (the clock of
+    /// [`MediaNotes::e2ee_failures`]).
+    pub fn now_ms(&self) -> u128 {
+        self.born.elapsed().as_millis()
     }
 
     /// Per user: samples received in total and the measurement of the last
@@ -216,6 +245,20 @@ impl AudioIo for SyntheticAudio {
         Some(feed)
     }
 
+    fn media_event(&self, event: MediaEvent) {
+        let mut notes = lock(&self.notes);
+        match event {
+            MediaEvent::TrackPlayed { user } => *notes.played.entry(user).or_default() += 1,
+            MediaEvent::TrackRefused { user } => *notes.refused.entry(user).or_default() += 1,
+            MediaEvent::E2eeState { ok: true, .. } => notes.e2ee_ok += 1,
+            MediaEvent::E2eeState { user, state, .. } => {
+                let at = self.born.elapsed().as_millis();
+                notes.e2ee_failures.push((user, state, at));
+            }
+            _ => {}
+        }
+    }
+
     fn remove_peer(&self, key: PeerKey) {
         if let Some(reader) = lock(&self.state).readers.remove(&key) {
             reader.abort();
@@ -281,5 +324,27 @@ mod tests {
         // The track ends: what it delivered stays for the report.
         audio.remove_peer(feed.key());
         assert_eq!(audio.heard(1000, 660.0).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn media_events_are_counted_per_user() {
+        let audio = SyntheticAudio::new(Handle::current(), 440);
+        let u = UserId::new(7);
+        audio.media_event(MediaEvent::TrackPlayed { user: u });
+        audio.media_event(MediaEvent::TrackRefused { user: u });
+        audio.media_event(MediaEvent::E2eeState {
+            user: u,
+            ok: true,
+            state: "ok",
+        });
+        audio.media_event(MediaEvent::E2eeState {
+            user: u,
+            ok: false,
+            state: "decryption_failed",
+        });
+        let n = audio.notes();
+        assert_eq!((n.played[&u], n.refused[&u], n.e2ee_ok), (1, 1, 1));
+        assert_eq!(n.e2ee_failures.len(), 1);
+        assert_eq!(n.e2ee_failures[0].1, "decryption_failed");
     }
 }

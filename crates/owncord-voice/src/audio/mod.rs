@@ -53,6 +53,34 @@ pub enum AudioEvent {
     DeviceFailed(DeviceKind),
 }
 
+/// What the engine learned about remote media: diagnostics and tests, never
+/// a decision of the audio side.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum MediaEvent {
+    /// A remote microphone track whose publication is encrypted with the
+    /// call's scheme is now played.
+    TrackPlayed {
+        /// Its participant's user, when the identity names one.
+        user: Option<UserId>,
+    },
+    /// A remote microphone track whose publication is not encrypted with
+    /// the call's scheme was left unplayed and unsubscribed (E2E-5).
+    TrackRefused {
+        /// Its participant's user, when the identity names one.
+        user: Option<UserId>,
+    },
+    /// A participant's frame cryptor changed state.
+    E2eeState {
+        /// The participant's user, when the identity names one.
+        user: Option<UserId>,
+        /// `false` for a decryption, encryption or key failure.
+        ok: bool,
+        /// The state's name.
+        state: &'static str,
+    },
+}
+
 /// The audio side of the engine. Calls are quick and never block on a
 /// device; the engine calls them from its task.
 pub trait AudioIo: fmt::Debug + Send + Sync + 'static {
@@ -88,6 +116,9 @@ pub trait AudioIo: fmt::Debug + Send + Sync + 'static {
     }
     /// The track behind `key` ended.
     fn remove_peer(&self, _key: PeerKey) {}
+    /// What the engine learned about remote media (see [`MediaEvent`]).
+    /// Quick; never waits.
+    fn media_event(&self, _event: MediaEvent) {}
     /// The event queue to the engine; the first call takes it.
     fn take_events(&self) -> Option<mpsc::Receiver<AudioEvent>> {
         None

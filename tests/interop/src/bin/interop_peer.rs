@@ -95,6 +95,24 @@ fn parse_args() -> Result<Args, String> {
     })
 }
 
+/// The 64 hex digits of a SHA-256 pin, lowercase. Accepts colon-separated
+/// pairs and a `sha256:` prefix; anything else is an error.
+fn parse_pin(text: &str) -> Result<String, String> {
+    let body = text.trim();
+    let body = match body.get(..7) {
+        Some(prefix) if prefix.eq_ignore_ascii_case("sha256:") => &body[7..],
+        _ => body,
+    };
+    let hex: String = body.chars().filter(|c| *c != ':').collect();
+    if hex.len() != 64 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(
+            "--pin must be a SHA-256 as 64 hex digits (colons and a sha256: prefix are accepted)"
+                .into(),
+        );
+    }
+    Ok(hex.to_ascii_lowercase())
+}
+
 /// Lowercase hex without separators.
 fn bare_hex(s: &str) -> String {
     s.chars()
@@ -113,7 +131,7 @@ async fn pinned_transport(
     let t = Transport::new(addr.clone(), Arc::clone(pins), TransportOptions::default())
         .map_err(|e| format!("transport: {e:?}"))?;
     if addr.is_tls() {
-        let want = bare_hex(pin.ok_or("an https server needs --pin")?);
+        let want = parse_pin(pin.ok_or("an https server needs --pin")?)?;
         match t.get("/api/v1/info", None, None).await {
             Err(TransportError::PinRejected(pending)) => {
                 if bare_hex(pending.fingerprint()) != want {
@@ -174,6 +192,10 @@ impl Peer {
     fn report(&self) {
         let log = self.observed.snapshot();
         let last = |v: &[String]| v.iter().rev().take(8).rev().cloned().collect::<Vec<_>>();
+        let notes = self.audio.notes();
+        let count = |m: &std::collections::HashMap<Option<UserId>, u32>, u: Option<UserId>| {
+            m.get(&u).copied().unwrap_or(0)
+        };
         let heard: Vec<Value> = self
             .audio
             .heard(1000, self.expect_hz)
@@ -181,6 +203,8 @@ impl Peer {
             .map(|h| {
                 json!({
                     "user": h.user.map(UserId::get),
+                    "encrypted_tracks": count(&notes.played, h.user),
+                    "unencrypted_tracks": count(&notes.refused, h.user),
                     "total_samples": h.total,
                     "idle_ms": h.idle.map(|d| d.as_millis()),
                     "window_samples": h.report.samples,
@@ -200,6 +224,18 @@ impl Peer {
                 "errors": log.errors,
                 "peers": log.peers,
                 "frames_sent": self.audio.frames_sent(),
+                "e2ee_ok": notes.e2ee_ok,
+                "e2ee_failures": notes
+                    .e2ee_failures
+                    .iter()
+                    .map(|(u, state, at)| json!({
+                        "user": u.map(UserId::get),
+                        "state": state,
+                        "at_ms": at,
+                    }))
+                    .collect::<Vec<_>>(),
+                "refused_tracks": notes.refused.values().sum::<u32>(),
+                "now_ms": self.audio.now_ms(),
                 "heard": heard,
             }),
         );
@@ -336,11 +372,62 @@ async fn run() -> Result<(), String> {
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    // The log goes to stderr (stdout carries the JSON lines); the harness
+    // sets the filter and prints it when a case fails.
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .with_writer(std::io::stderr)
+        .with_ansi(false)
+        .try_init();
     match run().await {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             emit("fatal", json!({ "error": e }));
             ExitCode::from(2)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HEX: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+
+    #[test]
+    fn a_pin_is_read_with_or_without_colons_and_prefix() {
+        let colons = HEX
+            .as_bytes()
+            .chunks(2)
+            .map(|c| std::str::from_utf8(c).unwrap())
+            .collect::<Vec<_>>()
+            .join(":");
+        for ok in [
+            HEX.to_owned(),
+            colons.to_uppercase(),
+            format!("sha256:{HEX}"),
+            format!("SHA256:{colons}"),
+            format!("  {HEX}\n"),
+        ] {
+            assert_eq!(parse_pin(&ok).unwrap(), HEX, "{ok}");
+        }
+    }
+
+    #[test]
+    fn other_pin_input_is_refused() {
+        for bad in [
+            "",
+            "abc",
+            &HEX[..62],
+            &format!("{HEX}00"),
+            &format!("sha1:{HEX}"),
+            &format!("{}zz", &HEX[..62]),
+            &format!("{} {}", &HEX[..32], &HEX[32..]),
+        ] {
+            assert!(parse_pin(bad).is_err(), "{bad}");
         }
     }
 }
