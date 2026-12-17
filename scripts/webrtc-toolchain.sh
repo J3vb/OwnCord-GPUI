@@ -49,6 +49,10 @@ fi
 if ! pkg-config --exists glib-2.0 2>/dev/null; then
   sudo apt-get install -y -qq libglib2.0-dev pkg-config
 fi
+# owncord-voice's audio devices (cpal's ALSA host) need the ALSA headers (G-216).
+if ! pkg-config --exists alsa 2>/dev/null; then
+  sudo apt-get install -y -qq libasound2-dev
+fi
 "$CXX_BIN" --version | head -1
 
 # The archive is kept and checked against the pinned digest on every run;

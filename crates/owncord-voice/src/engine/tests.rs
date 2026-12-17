@@ -18,13 +18,13 @@ use secrecy::{ExposeSecret, SecretString};
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
-use super::task::{MAX_JOIN_TRIES, STABLE_AFTER, retry_delay};
+use super::task::{MAX_JOIN_TRIES, MAX_PUBLISH_TRIES, STABLE_AFTER, retry_delay};
 use super::{LiveKitEngine, SessionServers};
-use crate::audio::{AudioIo, NoAudio};
+use crate::audio::{AudioEvent, AudioIo, FRAME, FrameSink, NoAudio, PeerFeed, PeerKey};
 use crate::e2ee::{Action, E2eeMachine, Input, KEY_SWITCH_DELAY, ROTATION_INTERVAL, SystemKeys};
 use crate::room::{
-    BoxFuture, JoinFailed, Joined, MediaRoom, ROOM_EVENT_CAPACITY, RoomConnector, RoomRequest,
-    RoomSignal,
+    BoxFuture, JoinFailed, Joined, LocalMic, MediaRoom, PublishFailed, ROOM_EVENT_CAPACITY,
+    RemoteAudio, RoomConnector, RoomRequest, RoomSignal,
 };
 
 // ── Scripted room ───────────────────────────────────────────────────────────
@@ -53,6 +53,35 @@ enum Log {
     Cancelled {
         room: u64,
     },
+    /// The room was asked to publish the microphone.
+    Publish {
+        room: u64,
+    },
+    /// The publish returned the track.
+    Published {
+        room: u64,
+    },
+    MicMuted {
+        room: u64,
+        muted: bool,
+    },
+    /// A captured frame reached the room's microphone source.
+    Frame {
+        room: u64,
+    },
+    /// The audio side: capture attached to a track, or detached.
+    Attach,
+    Detach,
+    AudioMuted(bool),
+    AddPeer {
+        user: Option<i64>,
+        key: PeerKey,
+    },
+    RemovePeer {
+        key: PeerKey,
+    },
+    StartCall,
+    EndCall,
 }
 
 /// How the next join ends.
@@ -74,6 +103,7 @@ struct Script {
     rooms: AtomicU64,
     plans: Mutex<VecDeque<Plan>>,
     closes: Mutex<VecDeque<oneshot::Receiver<()>>>,
+    publishes: Mutex<VecDeque<oneshot::Receiver<bool>>>,
     events: Mutex<HashMap<u64, mpsc::Sender<RoomSignal>>>,
 }
 
@@ -99,6 +129,13 @@ impl Script {
     fn stubborn(&self) -> oneshot::Sender<bool> {
         let (tx, rx) = oneshot::channel();
         self.plan(Plan::Stubborn(rx));
+        tx
+    }
+
+    /// The next publish waits for the test: `true` publishes.
+    fn hold_publish(&self) -> oneshot::Sender<bool> {
+        let (tx, rx) = oneshot::channel();
+        self.publishes.lock().unwrap().push_back(rx);
         tx
     }
 
@@ -205,6 +242,21 @@ impl MediaRoom for FakeRoom {
         });
     }
 
+    fn publish_microphone(&self) -> BoxFuture<Result<Box<dyn LocalMic>, PublishFailed>> {
+        let (script, room) = (self.script.clone(), self.room);
+        script.push(Log::Publish { room });
+        let gate = script.publishes.lock().unwrap().pop_front();
+        Box::pin(async move {
+            if let Some(gate) = gate
+                && !gate.await.unwrap_or(false)
+            {
+                return Err(PublishFailed);
+            }
+            script.push(Log::Published { room });
+            Ok(Box::new(FakeMic { room, script }) as Box<dyn LocalMic>)
+        })
+    }
+
     fn close(&self) -> BoxFuture<()> {
         let gate = self.script.closes.lock().unwrap().pop_front();
         let (script, room) = (self.script.clone(), self.room);
@@ -216,6 +268,147 @@ impl MediaRoom for FakeRoom {
             script.push(Log::Close { room });
         })
     }
+}
+
+struct FakeMic {
+    room: u64,
+    script: Arc<Script>,
+}
+
+impl LocalMic for FakeMic {
+    fn sink(&self) -> Arc<dyn FrameSink> {
+        Arc::new(FakeSource {
+            room: self.room,
+            script: self.script.clone(),
+        })
+    }
+
+    fn set_muted(&self, muted: bool) {
+        self.script.push(Log::MicMuted {
+            room: self.room,
+            muted,
+        });
+    }
+}
+
+struct FakeSource {
+    room: u64,
+    script: Arc<Script>,
+}
+
+impl FrameSink for FakeSource {
+    fn capture(&self, _frame: &[i16; FRAME]) {
+        self.script.push(Log::Frame { room: self.room });
+    }
+}
+
+/// An audio side that logs into the script, starts "capturing" into a
+/// track the moment it is attached, and plays through a real mixer.
+struct FakeAudio {
+    script: Arc<Script>,
+    control: Mutex<crate::audio::MixerControl>,
+    mixer: crate::audio::SharedMixer,
+    events: Mutex<Option<mpsc::Receiver<AudioEvent>>>,
+    events_tx: mpsc::Sender<AudioEvent>,
+    /// How often the engine asked whether it may capture (once per
+    /// publish check): a measure of how often its timer fires.
+    asked: AtomicU64,
+}
+
+impl std::fmt::Debug for FakeAudio {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("FakeAudio")
+    }
+}
+
+impl FakeAudio {
+    fn new(script: Arc<Script>) -> Arc<Self> {
+        let (mixer, control) = crate::audio::new_mixer();
+        let (events_tx, events) = mpsc::channel(16);
+        Arc::new(Self {
+            script,
+            control: Mutex::new(control),
+            mixer,
+            events: Mutex::new(Some(events)),
+            events_tx,
+            asked: AtomicU64::new(0),
+        })
+    }
+
+    /// One 10 ms mono pull of the mixer, as the output device would.
+    fn play(&self) -> Vec<f32> {
+        let mut out = vec![0.0; FRAME];
+        self.mixer.render(&mut out, 1);
+        out
+    }
+}
+
+impl AudioIo for FakeAudio {
+    fn devices(&self) -> Vec<owncord_voice_api::DeviceInfo> {
+        Vec::new()
+    }
+    fn select(&self, _: &DeviceSelection) {}
+    fn set_muted(&self, muted: bool) {
+        self.script.push(Log::AudioMuted(muted));
+    }
+    fn set_deafened(&self, deafened: bool) {
+        self.control.lock().unwrap().set_deafened(deafened);
+    }
+    fn set_volume(&self, user: UserId, volume: owncord_voice_api::PeerVolume) {
+        self.control
+            .lock()
+            .unwrap()
+            .set_gain(user, f32::from(volume.percent()) / 100.0);
+    }
+    fn captures(&self) -> bool {
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        true
+    }
+    fn start_call(&self) {
+        self.script.push(Log::StartCall);
+    }
+    fn end_call(&self) {
+        self.script.push(Log::EndCall);
+    }
+    fn attach_microphone(&self, sink: Option<Arc<dyn FrameSink>>) {
+        match sink {
+            Some(sink) => {
+                self.script.push(Log::Attach);
+                sink.capture(&[0; FRAME]);
+            }
+            None => self.script.push(Log::Detach),
+        }
+    }
+    fn add_peer(&self, user: Option<UserId>) -> Option<PeerFeed> {
+        let feed = self.control.lock().unwrap().add(user);
+        self.script.push(Log::AddPeer {
+            user: user.map(UserId::get),
+            key: feed.key(),
+        });
+        Some(feed)
+    }
+    fn remove_peer(&self, key: PeerKey) {
+        self.control.lock().unwrap().remove(key);
+        self.script.push(Log::RemovePeer { key });
+    }
+    fn take_events(&self) -> Option<mpsc::Receiver<AudioEvent>> {
+        self.events.lock().unwrap().take()
+    }
+}
+
+/// A remote track whose decoded audio the test sends.
+fn remote_track(sid: &str, user: i64) -> (RoomSignal, mpsc::Sender<Vec<i16>>) {
+    let (tx, rx) = mpsc::channel::<Vec<i16>>(64);
+    let pcm =
+        futures_util::stream::unfold(rx, |mut rx| async move { rx.recv().await.map(|v| (v, rx)) });
+    (
+        RoomSignal::RemoteAudio(RemoteAudio {
+            sid: Arc::from(sid),
+            user: UserId::new(user),
+            pcm: Box::pin(pcm),
+        }),
+        tx,
+    )
 }
 
 #[derive(Debug)]
@@ -289,7 +482,10 @@ impl Harness {
     }
 
     fn with_audio(audio: Arc<dyn AudioIo>) -> Self {
-        let script = Arc::new(Script::default());
+        Self::with_script(Arc::new(Script::default()), audio)
+    }
+
+    fn with_script(script: Arc<Script>, audio: Arc<dyn AudioIo>) -> Self {
         let (engine, out) = LiveKitEngine::with_connector(
             &tokio::runtime::Handle::current(),
             Arc::new(FakeConnector(script.clone())),
@@ -1036,6 +1232,413 @@ mod queue {
                 .submit(VoiceDirective::SetDevices(DeviceSelection::default())),
             Ok(())
         );
+        h.engine.close().await;
+    }
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
+)]
+mod audio {
+    use super::*;
+
+    fn audio_log(script: &Script) -> Vec<Log> {
+        script
+            .log()
+            .into_iter()
+            .filter(|l| !matches!(l, Log::Join { .. } | Log::SetKey { .. }))
+            .collect()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_microphone_is_published_after_the_join_and_sends_after_its_slot_is_set() {
+        let script = Arc::new(Script::default());
+        let audio = FakeAudio::new(script.clone());
+        let mut h = Harness::with_script(script, audio);
+        let a = owner(1);
+        h.submit(connect(a, KeyRole::Holder));
+        assert_eq!(
+            h.outputs(a).await,
+            ["connecting", "announce", "connected:true"]
+        );
+        assert_eq!(
+            audio_log(&h.script),
+            [
+                Log::StartCall,
+                Log::SendWith {
+                    room: 1,
+                    slot: KeySlot::Zero
+                },
+                Log::Publish { room: 1 },
+                Log::Published { room: 1 },
+                Log::SendWith {
+                    room: 1,
+                    slot: KeySlot::Zero
+                },
+                Log::MicMuted {
+                    room: 1,
+                    muted: false
+                },
+                Log::Attach,
+                Log::Frame { room: 1 },
+            ]
+        );
+        h.submit(VoiceDirective::Disconnect {
+            owner: a,
+            reason: DisconnectReason::UserLeft,
+        });
+        h.settle().await;
+        let log = audio_log(&h.script);
+        let tail = &log[log.len() - 3..];
+        assert_eq!(tail, [Log::Detach, Log::EndCall, Log::Close { room: 1 }]);
+        h.engine.close().await;
+    }
+
+    /// E2E-5: the send slot moves while the publish runs; the new track is
+    /// put on the current slot before the first captured frame reaches it.
+    #[tokio::test(start_paused = true)]
+    async fn a_slot_switch_during_the_publish_reaches_the_track_before_any_frame() {
+        let script = Arc::new(Script::default());
+        let audio = FakeAudio::new(script.clone());
+        let mut h = Harness::with_script(script, audio);
+        let publish = h.script.hold_publish();
+        let a = owner(1);
+        let mut holder = Holder::new();
+        h.submit(connect(a, KeyRole::Member));
+        assert_eq!(h.next(a).await.0, "connecting");
+        let (_, own) = h.next(a).await;
+        holder.handle(Input::Roster(vec![uid(1), uid(ME)]));
+        holder.handle(Input::Announce(announce_of(ME, &own)));
+        h.submit(signal(
+            a,
+            VoiceInboundEvent::Roster {
+                channel: a.channel,
+                participants: vec![participant(1), participant(ME)],
+            },
+        ));
+        h.submit(signal(a, VoiceInboundEvent::Announce(holder.announce())));
+        for o in holder.take_offers() {
+            h.submit(signal(a, VoiceInboundEvent::Offer(o)));
+        }
+        assert_eq!(h.outputs(a).await, ["peer:1:FirstSight", "connected:true"]);
+        let next_slot = h
+            .script
+            .log()
+            .iter()
+            .find_map(|l| match l {
+                Log::Join { keys, .. } => Some(keys[0].0.other()),
+                _ => None,
+            })
+            .unwrap();
+
+        tokio::time::advance(ROTATION_INTERVAL).await;
+        holder.handle(Input::Tick);
+        for o in holder.take_offers() {
+            h.submit(signal(a, VoiceInboundEvent::Offer(o)));
+        }
+        h.settle().await;
+        tokio::time::advance(KEY_SWITCH_DELAY).await;
+        h.settle().await;
+        assert!(
+            !h.script
+                .log()
+                .iter()
+                .any(|l| matches!(l, Log::Frame { .. }))
+        );
+
+        publish.send(true).unwrap();
+        h.settle().await;
+        let log = h.script.log();
+        let published = log
+            .iter()
+            .position(|l| *l == Log::Published { room: 1 })
+            .unwrap();
+        let first_frame = log
+            .iter()
+            .position(|l| *l == Log::Frame { room: 1 })
+            .unwrap();
+        let reset = log[published..first_frame].iter().position(|l| {
+            *l == Log::SendWith {
+                room: 1,
+                slot: next_slot,
+            }
+        });
+        assert!(reset.is_some(), "{log:?}");
+        h.engine.close().await;
+    }
+
+    /// A failed publish is reported once and retried after 1, 2 and 4 s;
+    /// after the fourth failure it waits for the next unmute.
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_publish_is_reported_once_and_retried_with_backoff() {
+        let script = Arc::new(Script::default());
+        let audio = FakeAudio::new(script.clone());
+        let mut h = Harness::with_script(script, audio);
+        for _ in 0..MAX_PUBLISH_TRIES {
+            h.script.hold_publish().send(false).unwrap();
+        }
+        let publishes = |h: &Harness| {
+            h.script
+                .log()
+                .iter()
+                .filter(|l| matches!(l, Log::Publish { .. }))
+                .count()
+        };
+        let a = owner(1);
+        h.submit(connect(a, KeyRole::Holder));
+        assert_eq!(
+            h.outputs(a).await,
+            ["connecting", "announce", "connected:true", "error:Device"]
+        );
+        assert_eq!(publishes(&h), 1);
+        for (n, wait) in [(2, 1), (3, 2), (4, 4)] {
+            tokio::time::advance(Duration::from_millis(wait * 1000 - 1)).await;
+            h.settle().await;
+            assert_eq!(publishes(&h), n - 1, "not before {wait} s");
+            tokio::time::advance(Duration::from_millis(1)).await;
+            h.settle().await;
+            assert_eq!(publishes(&h), n);
+        }
+        tokio::time::advance(Duration::from_secs(60)).await;
+        h.settle().await;
+        assert_eq!(publishes(&h), MAX_PUBLISH_TRIES as usize, "given up");
+        assert!(h.outputs(a).await.is_empty(), "reported once");
+        // The next unmute tries again, and this one is published.
+        h.submit(VoiceDirective::SetMuted {
+            owner: a,
+            muted: true,
+        });
+        h.submit(VoiceDirective::SetMuted {
+            owner: a,
+            muted: false,
+        });
+        h.settle().await;
+        assert!(h.script.log().contains(&Log::Frame { room: 1 }));
+        h.engine.close().await;
+    }
+
+    /// A publish fails and the microphone is muted before its retry: the
+    /// retry time passes without waking the engine, nothing is published
+    /// while muted, and the unmute publishes once.
+    #[tokio::test(start_paused = true)]
+    async fn a_publish_retry_waits_quietly_while_muted() {
+        let script = Arc::new(Script::default());
+        let audio = FakeAudio::new(script.clone());
+        let mut h = Harness::with_script(script, audio.clone());
+        h.script.hold_publish().send(false).unwrap();
+        let publishes = |h: &Harness| {
+            h.script
+                .log()
+                .iter()
+                .filter(|l| matches!(l, Log::Publish { .. }))
+                .count()
+        };
+        let a = owner(1);
+        h.submit(connect(a, KeyRole::Holder));
+        assert_eq!(
+            h.outputs(a).await,
+            ["connecting", "announce", "connected:true", "error:Device"]
+        );
+        h.submit(VoiceDirective::SetMuted {
+            owner: a,
+            muted: true,
+        });
+        h.settle().await;
+        // Well past every retry time.
+        tokio::time::advance(Duration::from_secs(30)).await;
+        h.settle().await;
+        let asked = audio.asked.load(Ordering::SeqCst);
+        for _ in 0..10 {
+            h.settle().await;
+        }
+        assert!(
+            audio.asked.load(Ordering::SeqCst) - asked <= 1,
+            "the engine keeps waking while muted"
+        );
+        assert_eq!(publishes(&h), 1);
+        h.submit(VoiceDirective::SetMuted {
+            owner: a,
+            muted: false,
+        });
+        h.settle().await;
+        assert_eq!(publishes(&h), 2);
+        assert!(h.script.log().contains(&Log::Frame { room: 1 }));
+        h.engine.close().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_muted_call_publishes_on_unmute_and_deafen_mutes_the_microphone() {
+        let script = Arc::new(Script::default());
+        let audio = FakeAudio::new(script.clone());
+        let h = Harness::with_script(script, audio);
+        let a = owner(1);
+        h.submit(connect(a, KeyRole::Holder));
+        h.submit(VoiceDirective::SetMuted {
+            owner: a,
+            muted: true,
+        });
+        h.settle().await;
+        assert!(!h.script.log().contains(&Log::Publish { room: 1 }));
+        h.submit(VoiceDirective::SetMuted {
+            owner: a,
+            muted: false,
+        });
+        h.settle().await;
+        assert!(h.script.log().contains(&Log::Frame { room: 1 }));
+        h.submit(VoiceDirective::SetDeafened {
+            owner: a,
+            deafened: true,
+        });
+        h.settle().await;
+        let log = h.script.log();
+        assert_eq!(
+            log[log.len() - 2..],
+            [
+                Log::AudioMuted(true),
+                Log::MicMuted {
+                    room: 1,
+                    muted: true
+                }
+            ]
+        );
+        // Undeafen while still self-muted keeps the microphone muted.
+        h.submit(VoiceDirective::SetMuted {
+            owner: a,
+            muted: true,
+        });
+        h.submit(VoiceDirective::SetDeafened {
+            owner: a,
+            deafened: false,
+        });
+        h.settle().await;
+        assert_eq!(
+            h.script.log().last(),
+            Some(&Log::MicMuted {
+                room: 1,
+                muted: true
+            })
+        );
+        h.engine.close().await;
+    }
+
+    /// Headline edge case 2: a reconnect replaces the room while a remote
+    /// track is being played. The old room's reader is stopped and its ring
+    /// removed; the same track in the new room plays from a new ring.
+    #[tokio::test(start_paused = true)]
+    async fn a_lost_room_releases_its_tracks_and_the_new_room_plays_again() {
+        let script = Arc::new(Script::default());
+        let audio = FakeAudio::new(script.clone());
+        let mut h = Harness::with_script(script, audio.clone());
+        let a = owner(1);
+        h.submit(connect(a, KeyRole::Holder));
+        h.settle().await;
+        h.submit(VoiceDirective::SetPeerVolume {
+            owner: a,
+            user: uid(7),
+            volume: owncord_voice_api::PeerVolume::new(50),
+        });
+        let (track, pcm) = remote_track("TR_a", 7);
+        h.script.signal(1, track).await;
+        h.settle().await;
+        pcm.send(vec![10_000; 1_440]).await.unwrap();
+        h.settle().await;
+        let out = audio.play();
+        let want = 10_000.0 / 32768.0 * 0.5;
+        assert!(out.iter().all(|s| (*s - want).abs() < 1e-6), "{}", out[0]);
+        assert!(h.script.log().contains(&Log::AddPeer {
+            user: Some(7),
+            key: 1
+        }));
+
+        // The room is lost mid-stream.
+        h.script.signal(1, RoomSignal::Lost).await;
+        assert_eq!(
+            h.outputs(a).await,
+            ["connecting", "announce", "connected:true", "reconnecting"]
+        );
+        let log = h.script.log();
+        assert!(log.contains(&Log::RemovePeer { key: 1 }));
+        assert!(log.contains(&Log::Detach));
+        assert!(pcm.is_closed(), "the old reader is stopped");
+
+        tokio::time::advance(retry_delay(1)).await;
+        h.settle().await;
+        let (track, pcm) = remote_track("TR_a", 7);
+        h.script.signal(2, track).await;
+        h.settle().await;
+        pcm.send(vec![10_000; 1_440]).await.unwrap();
+        h.settle().await;
+        assert!(h.script.log().contains(&Log::AddPeer {
+            user: Some(7),
+            key: 2
+        }));
+        assert!(h.script.log().contains(&Log::Frame { room: 2 }));
+        // Still at the volume set for the call.
+        let out = audio.play();
+        assert!(out.iter().all(|s| (*s - want).abs() < 1e-6), "{}", out[0]);
+
+        // The track ends: its ring goes, the reader stops.
+        h.script
+            .signal(
+                2,
+                RoomSignal::RemoteAudioEnded {
+                    sid: Arc::from("TR_a"),
+                },
+            )
+            .await;
+        h.settle().await;
+        assert_eq!(h.script.log().last(), Some(&Log::RemovePeer { key: 2 }));
+        assert!(pcm.is_closed());
+        h.engine.close().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_gate_verdict_is_reported_as_the_speaking_ring() {
+        let script = Arc::new(Script::default());
+        let audio = FakeAudio::new(script.clone());
+        let mut h = Harness::with_script(script, audio.clone());
+        let a = owner(1);
+        h.submit(connect(a, KeyRole::Holder));
+        h.settle().await;
+        let speak = |on: bool| format!("frame:{:?}", OutboundSignal::Speak(on));
+        // No gate: no verdict, nothing sent.
+        audio.events_tx.send(AudioEvent::Ring(None)).await.unwrap();
+        audio
+            .events_tx
+            .send(AudioEvent::Ring(Some(false)))
+            .await
+            .unwrap();
+        assert_eq!(
+            h.outputs(a).await,
+            ["connecting", "announce", "connected:true"]
+        );
+        audio
+            .events_tx
+            .send(AudioEvent::Ring(Some(true)))
+            .await
+            .unwrap();
+        assert_eq!(h.outputs(a).await, [speak(true)]);
+        // Repeated every second while lit.
+        tokio::time::advance(Duration::from_secs(1)).await;
+        assert_eq!(h.outputs(a).await, [speak(true)]);
+        // A mute darkens the ring.
+        h.submit(VoiceDirective::SetMuted {
+            owner: a,
+            muted: true,
+        });
+        assert_eq!(h.outputs(a).await, [speak(false)]);
+        tokio::time::advance(Duration::from_secs(3)).await;
+        assert!(h.outputs(a).await.is_empty(), "silence is not repeated");
+        // A device that cannot open is reported to the call.
+        audio
+            .events_tx
+            .send(AudioEvent::DeviceFailed(
+                owncord_voice_api::DeviceKind::AudioInput,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(h.outputs(a).await, ["error:Device"]);
         h.engine.close().await;
     }
 }

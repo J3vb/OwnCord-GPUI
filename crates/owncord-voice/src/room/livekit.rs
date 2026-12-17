@@ -3,14 +3,21 @@
 //! (J3vb/OwnCord `Client/src-tauri/src/native_voice/session.rs`, AGPL-3.0).
 
 use std::future::Future;
-use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use futures_util::{FutureExt, StreamExt};
 use livekit::DisconnectReason;
 use livekit::e2ee::key_provider::{KeyProvider, KeyProviderOptions};
 use livekit::e2ee::{E2eeOptions, EncryptionType};
-use livekit::prelude::{Room, RoomEvent, RoomOptions};
+use livekit::options::TrackPublishOptions;
+use livekit::prelude::{
+    LocalAudioTrack, LocalTrack, RemoteTrack, Room, RoomEvent, RoomOptions, TrackSource,
+};
+use livekit::webrtc::audio_frame::AudioFrame;
+use livekit::webrtc::audio_source::native::NativeAudioSource;
+use livekit::webrtc::audio_source::{AudioSourceOptions, RtcAudioSource};
+use livekit::webrtc::audio_stream::native::NativeAudioStream;
 use owncord_crypto::KeySlot;
 use secrecy::ExposeSecret;
 use tokio::sync::mpsc;
@@ -18,15 +25,19 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    BoxFuture, JoinFailed, Joined, MediaRoom, ROOM_EVENT_CAPACITY, RoomConnector, RoomRequest,
-    RoomSignal,
+    BoxFuture, JoinFailed, Joined, LocalMic, MediaRoom, PublishFailed, ROOM_EVENT_CAPACITY,
+    RemoteAudio, RoomConnector, RoomRequest, RoomSignal, identity_user,
 };
+use crate::audio::{FRAME, FrameSink, SAMPLE_RATE};
 
 /// The longest a join may take, signalling retries included.
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// The longest leaving a room may take.
 pub(crate) const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// The longest publishing the microphone may take.
+pub(crate) const PUBLISH_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Joins LiveKit rooms through the pinned signalling clients.
 #[derive(Debug, Default, Clone, Copy)]
@@ -102,6 +113,29 @@ fn set_key(provider: &KeyProvider, slot: KeySlot, material: &[u8]) -> bool {
     ring_index(provider, slot).is_some_and(|i| provider.set_shared_key(material.to_vec(), i))
 }
 
+/// The call's send slot. Storing it and putting it on this participant's
+/// cryptors happen under one lock, so of the engine (a new slot), the
+/// event forwarder (a track published) and a publish (its new sender), the
+/// last to apply always applies the latest slot. The lock is never held
+/// across an `.await`: applying is synchronous.
+struct SendSlot(Mutex<KeySlot>);
+
+impl SendSlot {
+    fn new(slot: KeySlot) -> Self {
+        Self(Mutex::new(slot))
+    }
+
+    /// Stores `new` (when given) and applies the current slot with `apply`,
+    /// all under the lock.
+    fn apply(&self, new: Option<KeySlot>, apply: impl FnOnce(KeySlot)) {
+        let mut slot = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(new) = new {
+            *slot = new;
+        }
+        apply(*slot);
+    }
+}
+
 /// livekit 0.13 has no sender key index (G-057): set it on this
 /// participant's own cryptors.
 fn use_slot(room: &Room, provider: &KeyProvider, slot: KeySlot) {
@@ -153,8 +187,8 @@ async fn join(request: RoomRequest) -> Result<Joined, JoinFailed> {
         .map_err(|_| JoinFailed)?;
     room.e2ee_manager().set_enabled(true);
     let room = Arc::new(room);
-    use_slot(&room, &provider, send);
-    let send = Arc::new(AtomicU8::new(send.index()));
+    let send = Arc::new(SendSlot::new(send));
+    send.apply(None, |slot| use_slot(&room, &provider, slot));
     let (tx, rx) = mpsc::channel(ROOM_EVENT_CAPACITY);
     let forward = tokio::spawn(forward(
         events,
@@ -174,14 +208,14 @@ async fn join(request: RoomRequest) -> Result<Joined, JoinFailed> {
     })
 }
 
-/// Hands the room's connection events to the engine and keeps the send
-/// slot on tracks published later.
+/// Hands the room's connection events and remote microphone tracks to the
+/// engine and keeps the send slot on tracks published later.
 async fn forward(
     mut events: tokio::sync::mpsc::UnboundedReceiver<RoomEvent>,
     tx: mpsc::Sender<RoomSignal>,
     room: Arc<Room>,
     provider: KeyProvider,
-    send: Arc<AtomicU8>,
+    send: Arc<SendSlot>,
 ) {
     while let Some(event) = events.recv().await {
         let signal = match event {
@@ -189,10 +223,28 @@ async fn forward(
             RoomEvent::Reconnected => RoomSignal::Reconnected,
             RoomEvent::Disconnected { reason } => classify(reason),
             RoomEvent::LocalTrackPublished { .. } => {
-                let slot = KeySlot::try_from(send.load(Ordering::Acquire)).unwrap_or(KeySlot::Zero);
-                use_slot(&room, &provider, slot);
+                send.apply(None, |slot| use_slot(&room, &provider, slot));
                 continue;
             }
+            RoomEvent::TrackSubscribed {
+                track: RemoteTrack::Audio(track),
+                publication,
+                participant,
+            } if publication.source() == TrackSource::Microphone => {
+                let stream =
+                    NativeAudioStream::new(track.rtc_track(), SAMPLE_RATE_I32, 1).map(|frame| {
+                        // An owned frame: no copy.
+                        frame.data.into_owned()
+                    });
+                RoomSignal::RemoteAudio(RemoteAudio {
+                    sid: Arc::from(publication.sid().to_string()),
+                    user: identity_user(participant.identity().as_str()),
+                    pcm: Box::pin(stream),
+                })
+            }
+            RoomEvent::TrackUnsubscribed { publication, .. } => RoomSignal::RemoteAudioEnded {
+                sid: Arc::from(publication.sid().to_string()),
+            },
             _ => continue,
         };
         if tx.send(signal).await.is_err() {
@@ -200,6 +252,10 @@ async fn forward(
         }
     }
 }
+
+/// The sample rate as libwebrtc's stream takes it.
+#[expect(clippy::cast_possible_wrap, reason = "48 000 fits i32")]
+const SAMPLE_RATE_I32: i32 = SAMPLE_RATE as i32;
 
 fn classify(reason: DisconnectReason) -> RoomSignal {
     match reason {
@@ -214,7 +270,7 @@ fn classify(reason: DisconnectReason) -> RoomSignal {
 struct LiveKitRoom {
     room: Arc<Room>,
     provider: KeyProvider,
-    send: Arc<AtomicU8>,
+    send: Arc<SendSlot>,
     forward: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -233,8 +289,52 @@ impl MediaRoom for LiveKitRoom {
     }
 
     fn send_with(&self, slot: KeySlot) {
-        self.send.store(slot.index(), Ordering::Release);
-        use_slot(&self.room, &self.provider, slot);
+        self.send.apply(Some(slot), |slot| {
+            use_slot(&self.room, &self.provider, slot)
+        });
+    }
+
+    fn publish_microphone(&self) -> BoxFuture<Result<Box<dyn LocalMic>, PublishFailed>> {
+        let (room, provider, send) = (self.room.clone(), self.provider.clone(), self.send.clone());
+        Box::pin(async move {
+            // Unbuffered (queue 0): the sender hands over whole 10 ms frames
+            // and `capture_frame` completes at once.
+            let source = NativeAudioSource::new(AudioSourceOptions::default(), SAMPLE_RATE, 1, 0);
+            let track = LocalAudioTrack::create_audio_track(
+                "microphone",
+                RtcAudioSource::Native(source.clone()),
+            );
+            let options = TrackPublishOptions {
+                source: TrackSource::Microphone,
+                ..TrackPublishOptions::default()
+            };
+            let published = tokio::time::timeout(
+                PUBLISH_TIMEOUT,
+                room.local_participant()
+                    .publish_track(LocalTrack::Audio(track.clone()), options),
+            )
+            .await;
+            let Ok(Ok(publication)) = published else {
+                return Err(PublishFailed);
+            };
+            // The sender cryptor was made inside `publish_track` at key
+            // index 0 (G-057): set the call's send slot on it before any
+            // frame reaches the source (E2E-5).
+            send.apply(None, |slot| use_slot(&room, &provider, slot));
+            if publication.encryption_type() == EncryptionType::None {
+                // Never send media the server took unencrypted.
+                let _ = tokio::time::timeout(
+                    CLOSE_TIMEOUT,
+                    room.local_participant().unpublish_track(&publication.sid()),
+                )
+                .await;
+                return Err(PublishFailed);
+            }
+            Ok(Box::new(LiveKitMic {
+                track,
+                sink: Arc::new(SourceSink(source)),
+            }) as Box<dyn LocalMic>)
+        })
     }
 
     fn close(&self) -> BoxFuture<()> {
@@ -249,6 +349,47 @@ impl MediaRoom for LiveKitRoom {
         })
     }
 }
+
+/// The published microphone: its track and its source.
+struct LiveKitMic {
+    track: LocalAudioTrack,
+    sink: Arc<SourceSink>,
+}
+
+impl LocalMic for LiveKitMic {
+    fn sink(&self) -> Arc<dyn FrameSink> {
+        self.sink.clone()
+    }
+
+    fn set_muted(&self, muted: bool) {
+        if muted {
+            self.track.mute();
+        } else {
+            self.track.unmute();
+        }
+    }
+}
+
+/// Feeds the microphone track's source.
+struct SourceSink(NativeAudioSource);
+
+impl FrameSink for SourceSink {
+    fn capture(&self, frame: &[i16; FRAME]) {
+        let frame = AudioFrame {
+            data: frame.as_slice().into(),
+            sample_rate: SAMPLE_RATE,
+            num_channels: 1,
+            samples_per_channel: SAMPLES_PER_FRAME,
+        };
+        // Unbuffered source: the future is ready on its first poll.
+        if let Some(Err(e)) = self.0.capture_frame(&frame).now_or_never() {
+            tracing::debug!(target: "owncord_voice", error = %e.message, "frame not captured");
+        }
+    }
+}
+
+#[expect(clippy::cast_possible_truncation, reason = "480 fits u32")]
+const SAMPLES_PER_FRAME: u32 = FRAME as u32;
 
 impl Drop for LiveKitRoom {
     fn drop(&mut self) {
@@ -282,6 +423,37 @@ mod tests {
     async fn a_given_up_join_waits_briefly_when_the_engine_stops() {
         assert_eq!(given_up_after(false).await, GIVE_UP_WAIT);
         assert_eq!(given_up_after(true).await, GIVE_UP_WAIT_STOPPING);
+    }
+
+    /// Two writers race on the send slot: the forwarder re-applies the
+    /// current slot while the engine sets a new one. The engine's write
+    /// waits for the forwarder's apply, so the new slot is applied last.
+    #[test]
+    fn the_send_slot_applied_last_is_the_latest() {
+        use std::sync::mpsc::sync_channel;
+        let slot = Arc::new(SendSlot::new(KeySlot::Zero));
+        let applied = Arc::new(Mutex::new(Vec::new()));
+        let (done_tx, done_rx) = sync_channel::<()>(1);
+        slot.apply(None, |current| {
+            // Mid-apply, the engine sets slot 1 on another thread.
+            let engine = std::thread::spawn({
+                let (slot, applied) = (slot.clone(), applied.clone());
+                move || {
+                    slot.apply(Some(KeySlot::One), |s| applied.lock().unwrap().push(s));
+                    let _ = done_tx.send(());
+                }
+            });
+            // Without the lock the engine would apply first, and this
+            // stale apply would land after it.
+            assert!(
+                done_rx.recv_timeout(Duration::from_millis(100)).is_err(),
+                "the engine's write waits for this apply"
+            );
+            applied.lock().unwrap().push(current);
+            drop(engine);
+        });
+        done_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(*applied.lock().unwrap(), [KeySlot::Zero, KeySlot::One]);
     }
 
     #[tokio::test(start_paused = true)]

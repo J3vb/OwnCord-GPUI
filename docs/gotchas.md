@@ -508,6 +508,34 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-17; Status: resolved (2026-12-17).
 - Refs: `.github/workflows/perf.yml`, `.github/workflows/ci.yml` (`rust`).
 
+### G-216 cpal's ALSA host needs the ALSA headers to build
+- Symptom: `owncord-voice` fails to build on Linux in `alsa-sys`'s build script (pkg-config cannot find `alsa`) once it depends on cpal.
+- Cause: cpal always builds its ALSA host on Linux (the fallback below PulseAudio), and `alsa-sys` links `libasound` found through pkg-config. Windows uses WASAPI and needs nothing.
+- Fix: `libasound2-dev` in the Linux package steps of `ci.yml` and `perf.yml` (every job that builds `owncord-voice` or the app), and `scripts/webrtc-toolchain.sh` installs it when missing. A new workflow that builds the app copies both.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: cpal 0.18.2 `Cargo.toml` (Linux `alsa` dependency), `.github/workflows/ci.yml`, `.github/workflows/perf.yml`.
+
+### G-217 cpal streams: a failed build drops its data closure, errors include xruns, capture keeps the device's rate
+- Symptom (avoided): (1) the second attempt to open a stream (the device refused a fixed 10 ms or 20 ms buffer, so the default size is tried) would have no callback to run; (2) a stream treated every error-callback call as fatal would be closed and reopened on each underrun; (3) a capture device whose mix rate is not 48 kHz (44.1 kHz is common on Windows) would offer no usable capture config.
+- Cause: (1) `build_input_stream` and `build_output_stream` take the data closure by value and drop it when the build fails; our callbacks (`Box<dyn FnMut>` holding the capture ring or the mixer) cannot be cloned. (2) cpal 0.18 reports underruns and overruns (`ErrorKind::Xrun`), a refused realtime priority and device changes through the same error callback as a lost device. (3) WASAPI shared-mode capture runs at the engine's mix rate and cpal does not convert it.
+- Fix: (1) the callback waits in a slot the build attempts share; the data closure of the stream that runs takes it out on its first call (one uncontended lock, never again). (2) `host::classify` sorts errors by `Error::kind()`: `Xrun`, `RealtimeDenied` and `DeviceChanged` only bump a counter; every other kind sets the stream's failed flag. The error callback never logs; the device thread does, at most once a minute. (3) capture opens at the device's rate (48 kHz when offered) and the sender thread resamples with `rubato` (D-57).
+- Date: 2026-12-17; Status: resolved by design.
+- Refs: cpal 0.18.2 `src/traits.rs`, `src/error.rs`; `crates/owncord-voice/src/audio/host.rs` (`CallbackSlot`, `classify`, `pick_capture_config`), `audio/resample.rs`.
+
+### G-218 A cargo run without the libwebrtc toolchain rebuilds webrtc-sys and fails
+- Symptom: `cargo build` or `cargo test` in a new shell stops in `webrtc-sys`'s build script with "clang++ is clang 18, but the hermetic libc++ ... requires clang 21 or later", after a build that worked minutes before; the next run with the toolchain rebuilds `webrtc-sys` again (minutes).
+- Cause: `CC`, `CXX` and `LK_CUSTOM_WEBRTC` come from `eval "$(bash scripts/webrtc-toolchain.sh)"` and live only in the shell that ran it; `webrtc-sys` reruns its build script whenever they change (G-026, G-209).
+- Fix: run the `eval` in every shell before any cargo command (agent tools that start a new shell per command need it in each command), and keep it the same between runs so `webrtc-sys` is not rebuilt.
+- Date: 2026-12-17; Status: workaround (developer machines).
+- Refs: `scripts/webrtc-toolchain.sh`, webrtc-sys 0.4.0 `build.rs`.
+
+### G-219 `OutboundSignal::Speak` carries no "no verdict"
+- Symptom: when the voice gate stops deciding while the ring is lit (gate turned off mid-call), the engine cannot send `voice_speak` with `speaking: null`, which tells listeners to go back to the media server's speaker detection.
+- Cause: the frozen voice API's `OutboundSignal::Speak(bool)` has no third state, though the protocol (`VoiceSpeak.speaking: Option<bool>`) has one.
+- Fix: the engine reports that case as dark (`Speak(false)`) once; listeners return to the media server's detection 3 s later, when the report expires. Only reachable with a gate (none runs yet). A `Speak(Option<bool>)` belongs in a separate voice API change.
+- Date: 2026-12-17; Status: open (voice API change).
+- Refs: `crates/owncord-voice/src/engine/ring.rs`, OwnCord `docs/protocol.md` (`voice_speak`).
+
 ## Week-1 voice interop probe
 
 ### G-057 livekit 0.13 has no sender key-index setter

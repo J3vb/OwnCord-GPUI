@@ -5,6 +5,7 @@
 //! owns, and the E2EE machine is driven from it. Nothing is shared under a
 //! lock with that task.
 
+mod ring;
 mod task;
 #[cfg(test)]
 mod tests;
