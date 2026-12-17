@@ -10,6 +10,15 @@ repository.workspace = true
 name = "owncord-native"
 path = "src/main.rs"
 
+[features]
+# GPUI's frame timing (draw start and end per frame) for the B5 scroll
+# measurement (`examples/scroll.rs`); off in every shipped build.
+bench = ["gpui/profiler"]
+
+[[example]]
+name = "scroll"
+required-features = ["bench"]
+
 [dependencies]
 owncord-client.workspace = true
 owncord-voice.workspace = true
@@ -31,6 +40,7 @@ gpui = { workspace = true, features = ["test-support"] }
 owncord-ui = { workspace = true, features = ["test-support"] }
 owncord-viewmodel = { workspace = true, features = ["fixtures"] }
 owncord-testserver.workspace = true
+owncord-bench.workspace = true
 log.workspace = true
 tokio = { workspace = true, features = ["rt", "sync"] }
 tracing-log.workspace = true

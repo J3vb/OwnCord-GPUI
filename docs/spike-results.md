@@ -5,6 +5,46 @@ Newest first.
 
 ---
 
+## B5: scroll frame time, 10,000 messages (lane B)
+
+### Linux, headless (2026-12-17)
+
+**Environment.** Agent cloud container: Ubuntu 24.04.5, kernel 6.18, 4 vCPU
+(Intel Xeon @ 2.30 GHz), no GPU. Rendering through Mesa lavapipe (software
+Vulkan; G-040). Xvfb 1920x1080x24, no window manager. Window 1280x800.
+
+**Build.** `app/owncord-app/examples/scroll.rs`, **release** build
+(`cargo build --release -p owncord-app --features bench --example scroll`,
+`CARGO_PROFILE_RELEASE_DEBUG=0`). gpui 0.3.0 with its `profiler` feature.
+
+**How.** The real app shell with the sample session (no client session)
+opens `general` with 10,000 rows of the `owncord-bench` mix: 42% short lines,
+18% two sentences, 10% paragraphs of 60 to 140 words, and mentions, code
+blocks, quotes, lists, links, spoilers and headings, all as parsed rich text.
+After the first frames, the run injects one wheel event every 16 ms:
+trackpad-style flings of 40 events starting at 600 px and slowing by 8% per
+event, 3,000 events up (about 542,000 px) and 3,000 down. Frame
+time is GPUI's own per-frame draw time (layout, prepaint and paint; no GPU
+submit), the CPU-side number the spike plan gates on lavapipe.
+
+| Run | Frames | p50 | p95 | p99 | Max | > 16 ms | > 33 ms |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 5,999 | 2.20 ms | 3.68 ms | 4.63 ms | 15.85 ms | 0 | 0 |
+| 2 | 5,996 | 2.24 ms | 3.72 ms | 4.85 ms | 9.58 ms | 0 | 0 |
+| 3 | 5,997 | 2.26 ms | 3.59 ms | 4.54 ms | 9.59 ms | 0 | 0 |
+
+Mean per phase: layout 0.6 ms, prepaint 1.1 ms, paint 0.6 ms.
+
+**Reading.** CPU-side p99 is about 4.6 ms against the 6 ms lavapipe gate and
+the 12 ms B5 target, with no frame over 16 ms. Rows are laid out again on
+every frame they are visible (no cache of laid-out rows); B5 does not need
+one yet. GPU time is not in these numbers and needs a reference machine.
+
+**Not measured here.** Windows; a real GPU; rows with images (B4/B5 with
+1,000 images waits for the image store).
+
+---
+
 ## B1, B2, B7: first numbers (step 1)
 
 ### Linux, headless (2026-12-16)

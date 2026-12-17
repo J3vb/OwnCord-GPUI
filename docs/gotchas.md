@@ -851,6 +851,13 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-17; Status: resolved (2026-12-17).
 - Refs: gpui 0.3.0 `src/elements/list.rs` (`remeasure`, `remeasure_items`).
 
+### G-227 CI clippy skips an example behind `required-features`
+- Symptom: the B5 `scroll` example could break without the PR gate noticing.
+- Cause: `cargo clippy --workspace --all-targets` builds an example only when its `required-features` are on, and the gate turns on no features; `--all-features` is not an option there, because it would also turn on GPUI's profiler and other test-only features for every crate.
+- Fix: the `Perf` workflow runs `cargo clippy -p owncord-app --features bench --examples` before it builds and runs the example.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `.github/workflows/perf.yml`; `app/owncord-app/Cargo.toml` (`[[example]] scroll`).
+
 ## Platform integration (lane D)
 
 ### G-260 GPUI 0.3 cannot hide a window on Linux or Windows

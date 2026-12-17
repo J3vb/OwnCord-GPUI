@@ -1209,6 +1209,14 @@ markup, image, file-name, deep-link and broker vectors; fuzz corpus replay.
   always-on counters (frames, queue depths, drops, cache bytes), and
   `--bench scroll|startup|idle|video-grid` against a local fixture server
   producing JSON.
+  B5 runs as `owncord-app`'s `scroll` example (feature `bench`, which turns on
+  GPUI's `profiler` feature): the real shell over a 10,000-message
+  `owncord-bench` channel, wheel events injected through
+  `Window::dispatch_event`, and GPUI's own `FrameTiming` (draw start and end,
+  per-phase time) read through `FrameTimingCollector`, so we keep no frame
+  recorder of our own. The `Perf` workflow runs it under Xvfb and lavapipe
+  nightly and on PRs that touch the list, and fails above a CPU-side draw
+  p99 of 6 ms.
 
 ---
 
