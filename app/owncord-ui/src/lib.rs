@@ -23,7 +23,10 @@ pub mod text;
 pub mod theme;
 
 pub use destinations::DestinationRegistry;
-pub use kit::{Button, ButtonKind, CheckBox, FieldEvent, MenuItem, TextField};
+pub use kit::{
+    Button, ButtonKind, COMPOSER_MAX_ROWS, CheckBox, ComposerEditor, ComposerEvent, FieldEvent,
+    MenuItem, TextField,
+};
 pub use logo::OcLogo;
 pub use message_list::{Anchor, MessageList, MessageListEvent, RenderRow};
 pub use overlay::OverlayHost;
