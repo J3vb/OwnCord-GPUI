@@ -5589,6 +5589,7 @@ dependencies = [
 name = "owncord-testserver"
 version = "0.0.0"
 dependencies = [
+ "jiff 1.1.1",
  "owncord-core",
  "owncord-proto",
  "owncord-transport",

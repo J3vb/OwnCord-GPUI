@@ -186,6 +186,16 @@ activation only asks for attention (G-261).
      alerts "You were mentioned in #general" with no body and opens the
      channel. A lowered total takes back pending rises. Off while "Suppress
      @everyone" is on (the total does not say which kind raised it).
+  Core offers the three to an `AlertSink` (`SessionParams.alerts`, never
+  blocks) as `LiveAlert`s from the reducer: every live message; activity
+  entries newer than their channel's newest known message, judged entry by
+  entry before the counters take them in; and a mention total that changed,
+  with the total before it (none for the channel being read). Ids the
+  counters do not track (followed threads) get the same treatment from
+  `AlertMemory`, at most 1024 of them. A resume's replayed `chat_message` is told apart as the
+  current client does (`ReplayGate`, from `isReplayedFrame`): within 5 s of
+  a replaying `auth_ok`, a frame stamped before it in server-clock terms,
+  with the skew sampled from the last live frame.
   A followed thread is judged and named by its parent ("#parent › thread")
   and a click on an activity entry opens the parent.
 
