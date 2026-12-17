@@ -2886,3 +2886,74 @@ async fn a_move_to_another_channel_never_shows_idle() {
     assert!(!seen.contains(&CallStatus::Idle), "{seen:?}");
     h.shutdown().await;
 }
+
+/// Each token asks core for a voice resync, so the roster records the
+/// user's own row whichever of the token and the row came first.
+#[tokio::test(start_paused = true)]
+async fn every_token_asks_for_a_voice_resync() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = held(&server, &h).await;
+    h.join_voice(sid, ch(11)).unwrap();
+    until(
+        "held in 11",
+        || matches!(h.ownership(sid), CallOwnership::HeldHere(o) if o.channel == ch(11)),
+    )
+    .await;
+    let owners = connect_owners(&engine);
+    assert_eq!(owners.len(), 2);
+    until("a resync per call", || {
+        owners.iter().all(|owner| {
+            engine.directives().iter().any(|d| {
+                matches!(d, VoiceDirective::Signal { owner: o, event: VoiceInboundEvent::Resync { .. } }
+                    if o == owner)
+            })
+        })
+    })
+    .await;
+    assert!(h.voice().counters().resyncs_asked.load(Ordering::SeqCst) >= 2);
+    h.shutdown().await;
+}
+
+/// Frames the budget held back in one call never go out for the next:
+/// after a move, the new call's own state is compared afresh (here its
+/// fresh row already matches), and after a leave nothing goes out.
+#[tokio::test(start_paused = true)]
+async fn held_back_frames_follow_the_current_call_only() {
+    let server = server();
+    let (client, _engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = held(&server, &h).await;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    h.set_voice_muted(true);
+    h.set_voice_muted(false);
+    h.set_voice_muted(true);
+    h.join_voice(sid, ch(11)).unwrap();
+    h.set_voice_muted(false);
+    until(
+        "held in 11",
+        || matches!(h.ownership(sid), CallOwnership::HeldHere(o) if o.channel == ch(11)),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(
+        self_frames(&server),
+        ["muted=true", "muted=false"],
+        "the held mute was the old call's"
+    );
+
+    // Held back again, then left: nothing more.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    h.set_voice_deafened(true);
+    h.set_voice_deafened(false);
+    h.set_voice_deafened(true);
+    h.leave_voice(sid);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(
+        self_frames(&server)[2..],
+        ["deafened=true", "deafened=false"],
+        "nothing after the leave"
+    );
+    h.shutdown().await;
+}

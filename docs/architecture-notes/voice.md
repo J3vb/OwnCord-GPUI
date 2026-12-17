@@ -424,19 +424,25 @@ the engine's, as it needs state.
   server has: the last frame it queued for the call, else the user's row as
   the server last sent it, else a fresh row. On every join the server
   writes the row's own mute and deafen fresh (off) and restores a
-  moderator's mute or deafen, so after the `Connect`, after a roster
-  (`voice_roster`, `ready`) and after a socket resumed by replay (which
+  moderator's mute or deafen, so after the `Connect`, after a `ready` and
+  after a socket resumed by replay (which
   gets no roster, so frames queued while it was down were never written;
   the current client's `wsHandlers.ts`) it forgets the frames it queued and
   restates any field that differs (`voicePeers.ts`,
-  `restateSelfVoiceState`).
+  `restateSelfVoiceState`). Each token also asks core for a voice resync,
+  so the user's row is recorded whichever of the token and the row came
+  first; a resync comes on the same socket behind the frames already
+  queued, so it keeps them as what the server has.
 - Budget: the server takes two `voice_mute` and two `voice_deafen` a second
   from a user. The orchestrator keeps the send times of the last two of
   each kind; a frame over the budget waits, and the client's pacing task
   sends the latest value once the window allows (one undone in the
   meantime sends nothing). The user bar drops a third press within a
   second, as the current client's `RateLimiter(2, 1000)`, so presses alone
-  stay within the budget.
+  stay within the budget. The two layers are deliberate: the press limit
+  (two presses a second, shared by both buttons) matches the current
+  client, and the orchestrator's budget (two frames per kind per 1.1 s)
+  also covers restates and moderator lifts, which no press drives.
 - Moderator mute and deafen (the current client's `moderatorAudioPlan`,
   `enforceModeratorAudioState`): the engine applies the user's own mute or
   a moderator's (`server_muted`), and the user's own deafen or a

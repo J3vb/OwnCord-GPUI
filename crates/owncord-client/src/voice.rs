@@ -47,8 +47,9 @@
 //! - the user's own mute and deafen reach the server too (`voice_mute`,
 //!   `voice_deafen`) so the others see them: at once on a change while a
 //!   call is held, and restated whenever the server's row for the user can
-//!   differ (after a `Connect`, the server writes a fresh row unmuted and
-//!   undeafened; after a `ready` or resync roster, which shows the row),
+//!   differ (after a `Connect`, the server writes the row's own mute and
+//!   deafen fresh and restores a moderator's; after a `ready` or resync
+//!   roster, which shows the row; after a socket resumed by replay),
 //!   except where a moderator's mute or deafen is in force (the current
 //!   client's `restateSelfVoiceState`);
 //! - [`CallStatus`] tells the UI about the call: a join waiting for its
@@ -1105,7 +1106,7 @@ impl VoiceOrchestrator {
 
     /// Hands the user's mute, deafen and peer volumes to the engine for
     /// `owner`'s call, right after its `Connect`: the engine starts every
-    /// call unmuted, undeafened and at full volume.
+    /// call muted and deafened, at full volume, until it has them.
     fn send_controls(&self, st: &mut State, owner: VoiceOwner) {
         let (muted, deafened) = Self::effective_audio(st);
         st.engine_audio = (muted, deafened);
@@ -1798,6 +1799,15 @@ impl VoiceOrchestrator {
         );
         self.send_controls(st, owner);
         self.sync_self(st, owner);
+        // A resync of core's roster records the user's row (`own_row`)
+        // whichever of the token and the `voice_state` came first.
+        let asked = st
+            .sessions
+            .get(&session)
+            .is_some_and(|s| s.handle.command(SessionCommand::VoiceResync).is_ok());
+        if asked {
+            self.counters.resyncs_asked.fetch_add(1, Ordering::Relaxed);
+        }
         st.changed = true;
     }
 
@@ -1828,8 +1838,14 @@ impl VoiceOrchestrator {
             {
                 st.own_row = Some(OwnRow::of(row));
                 // The row as the server has it now: anything the user
-                // changed while it could not be told is restated.
-                st.told = Told::default();
+                // changed while it could not be told is restated. A
+                // `ready` follows a new socket, which may have lost frames
+                // queued for the old one; a resync comes on the same
+                // socket, behind the frames already queued, so those stay
+                // what the server has.
+                if resync.is_none() {
+                    st.told = Told::default();
+                }
                 self.push_audio(st, owner);
                 self.sync_self(st, owner);
             }

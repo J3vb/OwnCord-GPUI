@@ -1708,3 +1708,49 @@ async fn presence_changes_wait_for_the_budget_and_survive_a_refusal() {
     assert_eq!(last["custom_status"], "");
     h.finish().await;
 }
+
+/// The roster kinds `voice_state` and `voice_leave` that enter the session
+/// task leave the accumulator as `VoiceRosterChanged` carrying the whole
+/// roster; the same row again sends none.
+#[tokio::test(start_paused = true)]
+async fn voice_frames_reach_the_accumulator_as_roster_deltas() {
+    use owncord_core::DeltaKind;
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    h.pump();
+    let rosters = |h: &mut Harness| -> Vec<Vec<i64>> {
+        h.acc
+            .take_all()
+            .iter()
+            .flat_map(|g| g.deltas.iter())
+            .filter_map(|d| match &d.kind {
+                DeltaKind::VoiceRosterChanged { roster } => {
+                    Some(roster.iter().map(|r| r.user_id.get()).collect())
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    h.server.inject(&voice_state(2, 10));
+    let mut seen = Vec::new();
+    h.until("a roster delta", Duration::from_secs(10), |h| {
+        seen.extend(rosters(h));
+        !seen.is_empty()
+    })
+    .await;
+    assert_eq!(seen, [vec![2]]);
+    h.server.inject(&voice_state(2, 10));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(rosters(&mut h).is_empty(), "the same row again");
+    h.server.inject(
+        &json!({"type": "voice_leave", "payload": {"channel_id": 10, "user_id": 2}}).to_string(),
+    );
+    let mut seen = Vec::new();
+    h.until("the leave", Duration::from_secs(10), |h| {
+        seen.extend(rosters(h));
+        !seen.is_empty()
+    })
+    .await;
+    assert_eq!(seen, [Vec::<i64>::new()]);
+    h.finish().await;
+}
