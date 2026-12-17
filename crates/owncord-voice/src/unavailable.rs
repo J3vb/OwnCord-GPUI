@@ -1,4 +1,4 @@
-//! The engine the app runs until the LiveKit engine lands (phase 1 lane A).
+//! The engine the app runs until it builds the LiveKit engine.
 
 use std::future::Future;
 use std::pin::Pin;

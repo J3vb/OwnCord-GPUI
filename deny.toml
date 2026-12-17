@@ -45,6 +45,9 @@ ignore = [
     # gpui-kit =1.0.0 (pinned, D-01) uses the `paste` proc-macro at build time;
     # its author archived it. Nothing of it runs in the binary.
     { id = "RUSTSEC-2024-0436", reason = "paste: unmaintained build-time macro, arrives with the pinned gpui-kit =1.0.0 (G-129)" },
+    # livekit =0.13.0 (pinned, D-07) and its protocol crates use chrono for
+    # timestamps; no LiveKit release has moved off it yet.
+    { id = "RUSTSEC-2026-0543", reason = "chrono: unmaintained, arrives with the pinned livekit =0.13.0 (G-208)" },
 ]
 
 [licenses]

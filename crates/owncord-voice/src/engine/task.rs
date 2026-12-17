@@ -1,0 +1,683 @@
+//! The engine task: one call at a time, one room per join attempt.
+
+use std::panic::AssertUnwindSafe;
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures_util::FutureExt;
+use owncord_crypto::KeySlot;
+use owncord_proto::UserId;
+use owncord_voice_api::{
+    CallSecurity, DeviceSelection, DisconnectReason, E2eeFailure, EngineState, KeyRole,
+    VoiceDirective, VoiceError, VoiceInboundEvent, VoiceOutput, VoiceOutputKind, VoiceOutputSender,
+    VoiceOwner, VoiceToken,
+};
+use tokio::sync::mpsc;
+use tokio::task::JoinSet;
+use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
+use zeroize::Zeroizing;
+
+use super::SessionServers;
+use crate::audio::AudioIo;
+use crate::e2ee::{Action, E2eeMachine, FrameKey, Input};
+use crate::room::{
+    JoinFailed, Joined, MediaRoom, RoomConnector, RoomRequest, RoomSignal, SlotKey, signal_url,
+};
+
+/// Codecs this engine announces it decodes.
+const VIDEO_DECODE: &[&str] = &["vp8"];
+
+/// Joins of one call that may fail in a row before it ends. The first try
+/// and each rejoin after a lost connection count; a joined room resets it.
+pub(crate) const MAX_JOIN_TRIES: u32 = 4;
+
+/// Wait before the n-th retry (n from 1): 1 s, 2 s, 4 s.
+pub(crate) fn retry_delay(n: u32) -> Duration {
+    Duration::from_secs(1 << n.saturating_sub(1).min(4))
+}
+
+enum Media {
+    /// No room: no key yet, or waiting for older rooms to close.
+    Idle,
+    /// A retry is due at this instant.
+    Backoff(Instant),
+    /// Join `id` is running.
+    Joining(u64),
+    /// In room `id`.
+    Live {
+        id: u64,
+        room: Box<dyn MediaRoom>,
+        events: mpsc::Receiver<RoomSignal>,
+    },
+}
+
+struct Call {
+    owner: VoiceOwner,
+    url: url::Url,
+    token: VoiceToken,
+    machine: E2eeMachine,
+    keys: [Option<FrameKey>; 2],
+    send: KeySlot,
+    secured: bool,
+    media: Media,
+    /// Joins that failed in a row.
+    failures: u32,
+    /// A room was joined once in this call: retries are reconnects.
+    was_live: bool,
+}
+
+impl Call {
+    fn key_mut(&mut self, slot: KeySlot) -> &mut Option<FrameKey> {
+        let [zero, one] = &mut self.keys;
+        match slot {
+            KeySlot::Zero => zero,
+            KeySlot::One => one,
+        }
+    }
+
+    fn slot_keys(&self) -> Vec<SlotKey> {
+        [KeySlot::Zero, KeySlot::One]
+            .into_iter()
+            .zip(&self.keys)
+            .filter_map(|(slot, key)| {
+                key.as_ref().map(|k| SlotKey {
+                    slot,
+                    material: Zeroizing::new(k.expose().to_vec()),
+                })
+            })
+            .collect()
+    }
+}
+
+/// A finished background future.
+enum Done {
+    Joined {
+        id: u64,
+        result: Result<Joined, JoinFailed>,
+    },
+    Closed,
+}
+
+pub(super) struct EngineTask {
+    outputs: VoiceOutputSender,
+    connector: Arc<dyn RoomConnector>,
+    servers: Arc<dyn SessionServers>,
+    audio: Arc<dyn AudioIo>,
+    stop: CancellationToken,
+    call: Option<Call>,
+    /// Joins and closes in flight.
+    work: JoinSet<Done>,
+    /// Rooms of ended calls not yet closed (joins still running count). A
+    /// new room is joined only when this is zero, so two rooms of this
+    /// client never overlap (the media server would drop one as a duplicate
+    /// identity).
+    closing: usize,
+    next_room: u64,
+}
+
+fn now() -> std::time::Instant {
+    Instant::now().into_std()
+}
+
+impl EngineTask {
+    pub(super) fn new(
+        outputs: VoiceOutputSender,
+        connector: Arc<dyn RoomConnector>,
+        servers: Arc<dyn SessionServers>,
+        audio: Arc<dyn AudioIo>,
+        stop: CancellationToken,
+    ) -> Self {
+        Self {
+            outputs,
+            connector,
+            servers,
+            audio,
+            stop,
+            call: None,
+            work: JoinSet::new(),
+            closing: 0,
+            next_room: 0,
+        }
+    }
+
+    pub(super) async fn run(mut self, mut inbox: mpsc::Receiver<VoiceDirective>) {
+        while !self.stop.is_cancelled() {
+            let deadline = self.deadline();
+            tokio::select! {
+                () = self.stop.cancelled() => break,
+                directive = inbox.recv() => match directive {
+                    Some(d) => self.directive(d).await,
+                    None => break,
+                },
+                Some(done) = self.work.join_next(), if !self.work.is_empty() => {
+                    // Every future is wrapped in `catch_unwind` and never
+                    // aborted, so a join error does not happen.
+                    if let Ok(done) = done {
+                        self.done(done).await;
+                    }
+                }
+                signal = room_signal(&mut self.call) => self.room_signal(signal).await,
+                () = sleep_until(deadline) => self.tick().await,
+            }
+        }
+        inbox.close();
+        self.shutdown().await;
+    }
+
+    // ── Outputs ─────────────────────────────────────────────────────────────
+
+    /// Sends one output, waiting while the queue is full (lossless). Only a
+    /// stop ends the wait: then the output is dropped, as nothing reads it.
+    async fn emit(&self, owner: VoiceOwner, kind: VoiceOutputKind) {
+        tokio::select! {
+            biased;
+            _ = self.outputs.send(VoiceOutput { owner, kind }) => {}
+            () = self.stop.cancelled() => {}
+        }
+    }
+
+    async fn state(&self, owner: VoiceOwner, state: EngineState) {
+        self.emit(owner, VoiceOutputKind::State(state)).await;
+    }
+
+    /// Reports `error` and that the call ended.
+    async fn failed(&self, owner: VoiceOwner, error: VoiceError, reason: DisconnectReason) {
+        self.emit(owner, VoiceOutputKind::Error(error)).await;
+        self.state(owner, EngineState::Disconnected(reason)).await;
+    }
+
+    // ── Directives ──────────────────────────────────────────────────────────
+
+    fn current(&self, owner: &VoiceOwner) -> bool {
+        self.call.as_ref().is_some_and(|c| c.owner == *owner)
+    }
+
+    async fn directive(&mut self, directive: VoiceDirective) {
+        match directive {
+            VoiceDirective::Connect {
+                owner,
+                url,
+                token,
+                initial_role,
+                devices,
+                security,
+            } => {
+                self.connect(owner, &url, token, initial_role, &devices, &security)
+                    .await;
+            }
+            VoiceDirective::Disconnect { owner, reason } => {
+                if self.current(&owner) {
+                    self.end();
+                    self.state(owner, EngineState::Disconnected(reason)).await;
+                }
+            }
+            VoiceDirective::Signal { owner, event } => {
+                if self.current(&owner) {
+                    for input in self.inputs(event) {
+                        self.feed(input).await;
+                    }
+                }
+            }
+            VoiceDirective::Resumed { owner } => {
+                if self.current(&owner) {
+                    self.feed(Input::Resumed).await;
+                }
+            }
+            VoiceDirective::PinsChanged { owner, user } => {
+                if self.current(&owner) {
+                    self.feed(Input::PinsChanged(user)).await;
+                }
+            }
+            VoiceDirective::RefreshToken { owner, token } => {
+                if let Some(call) = self.call.as_mut().filter(|c| c.owner == owner) {
+                    call.token = token;
+                }
+            }
+            VoiceDirective::SetMuted { owner, muted } => {
+                if self.current(&owner) {
+                    self.audio.set_muted(muted);
+                }
+            }
+            VoiceDirective::SetDeafened { owner, deafened } => {
+                if self.current(&owner) {
+                    self.audio.set_deafened(deafened);
+                }
+            }
+            VoiceDirective::SetPeerVolume {
+                owner,
+                user,
+                volume,
+            } => {
+                if self.current(&owner) {
+                    self.audio.set_volume(user, volume);
+                }
+            }
+            VoiceDirective::SetDevices(devices) => self.audio.select(&devices),
+            _ => {}
+        }
+    }
+
+    async fn connect(
+        &mut self,
+        owner: VoiceOwner,
+        url: &str,
+        token: VoiceToken,
+        role: KeyRole,
+        devices: &DeviceSelection,
+        security: &CallSecurity,
+    ) {
+        if self.current(&owner) {
+            return;
+        }
+        if let Some(old) = self.call.as_ref().map(|c| c.owner) {
+            self.end();
+            self.emit(old, VoiceOutputKind::Error(VoiceError::Superseded))
+                .await;
+        }
+        self.audio.select(devices);
+        self.state(owner, EngineState::Connecting).await;
+        let url = self
+            .servers
+            .server(owner.session_id)
+            .and_then(|server| signal_url(&server, url).ok());
+        let Some(url) = url.filter(|_| self.connector.clients_ready()) else {
+            return self
+                .failed(owner, VoiceError::Connect, DisconnectReason::ConnectionLost)
+                .await;
+        };
+        let decode = VIDEO_DECODE.iter().map(|c| Arc::from(*c)).collect();
+        let machine = match E2eeMachine::new(security, decode, crate::e2ee::SystemKeys) {
+            Ok(m) => m,
+            Err(why) => {
+                return self
+                    .failed(
+                        owner,
+                        VoiceError::E2ee(why),
+                        DisconnectReason::ConnectionLost,
+                    )
+                    .await;
+            }
+        };
+        self.call = Some(Call {
+            owner,
+            url,
+            token,
+            machine,
+            keys: [None, None],
+            send: KeySlot::Zero,
+            secured: false,
+            media: Media::Idle,
+            failures: 0,
+            was_live: false,
+        });
+        self.feed(Input::JoinStarted { role }).await;
+    }
+
+    /// The machine inputs of one signalling event for the current call.
+    fn inputs(&self, event: VoiceInboundEvent) -> Vec<Input> {
+        let Some(channel) = self.call.as_ref().map(|c| c.owner.channel) else {
+            return Vec::new();
+        };
+        let users = |list: Vec<owncord_voice_api::VoiceParticipant>| -> Vec<UserId> {
+            list.into_iter().map(|p| p.user).collect()
+        };
+        match event {
+            VoiceInboundEvent::State(p) if p.channel == channel => vec![Input::PeerJoined(p.user)],
+            // In another channel: no longer in this call.
+            VoiceInboundEvent::State(p) => vec![Input::PeerLeft(p.user)],
+            VoiceInboundEvent::Left { channel: c, user } if c == channel => {
+                vec![Input::PeerLeft(user)]
+            }
+            VoiceInboundEvent::Roster {
+                channel: c,
+                participants,
+            } if c == channel => vec![Input::Roster(users(participants))],
+            VoiceInboundEvent::Resync {
+                channel: c,
+                participants,
+                announces,
+                lost,
+            } if c == channel => vec![Input::Resync {
+                roster: users(participants),
+                announces,
+                lost,
+            }],
+            VoiceInboundEvent::Announce(a) => vec![Input::Announce(a)],
+            VoiceInboundEvent::Offer(o) => vec![Input::Offer(o)],
+            // Token, moves and server-side ends are the orchestrator's: it
+            // answers them with Connect or Disconnect.
+            _ => Vec::new(),
+        }
+    }
+
+    // ── E2EE ────────────────────────────────────────────────────────────────
+
+    async fn feed(&mut self, input: Input) {
+        let Some(call) = self.call.as_mut() else {
+            return;
+        };
+        let actions = call.machine.handle(now(), input);
+        self.apply(actions).await;
+    }
+
+    /// Carries out the machine's actions in order. A key the room refuses,
+    /// or a `Failed`, ends the call (E2E-5).
+    async fn apply(&mut self, actions: Vec<Action>) {
+        for action in actions {
+            let Some(call) = self.call.as_mut() else {
+                return;
+            };
+            let owner = call.owner;
+            match action {
+                Action::Send(frame) => self.emit(owner, VoiceOutputKind::Frame(frame)).await,
+                Action::SetKey {
+                    slot,
+                    material,
+                    send,
+                } => {
+                    let applied = match &call.media {
+                        Media::Live { room, .. } => {
+                            let ok = room.set_key(slot, material.expose());
+                            if ok && send {
+                                room.send_with(slot);
+                            }
+                            ok
+                        }
+                        _ => true,
+                    };
+                    *call.key_mut(slot) = Some(material);
+                    if send {
+                        call.send = slot;
+                    }
+                    if !applied {
+                        return self.fail_closed(E2eeFailure::NoRoomKey).await;
+                    }
+                }
+                Action::SendWith(slot) => {
+                    call.send = slot;
+                    if let Media::Live { room, .. } = &call.media {
+                        room.send_with(slot);
+                    }
+                }
+                Action::ClearKeys => call.keys = [None, None],
+                Action::Secured => {
+                    call.secured = true;
+                    self.join_if_due();
+                }
+                Action::Peer(peer) => self.emit(owner, VoiceOutputKind::Peer(peer)).await,
+                Action::Refused { why, .. } => {
+                    tracing::debug!(target: "owncord_voice", ?why, "offer refused");
+                }
+                Action::Failed(why) => return self.fail_closed(why).await,
+            }
+        }
+    }
+
+    async fn fail_closed(&mut self, why: E2eeFailure) {
+        if let Some(owner) = self.end() {
+            self.failed(
+                owner,
+                VoiceError::E2ee(why),
+                DisconnectReason::ConnectionLost,
+            )
+            .await;
+        }
+    }
+
+    // ── Rooms ───────────────────────────────────────────────────────────────
+
+    /// Starts a join when the call is secured, has no room, and every older
+    /// room is closed. Media never flows before the room key is in place
+    /// (fail closed).
+    fn join_if_due(&mut self) {
+        if self.closing > 0 || self.stop.is_cancelled() {
+            return;
+        }
+        let ready = self.connector.clients_ready();
+        let Some(call) = self.call.as_mut() else {
+            return;
+        };
+        if !call.secured || !matches!(call.media, Media::Idle) {
+            return;
+        }
+        let keys = call.slot_keys();
+        if keys.is_empty() {
+            return;
+        }
+        self.next_room += 1;
+        let id = self.next_room;
+        call.media = Media::Joining(id);
+        if !ready {
+            // Signalling clients missing: the join fails like a refused one.
+            self.work.spawn(async move {
+                Done::Joined {
+                    id,
+                    result: Err(JoinFailed),
+                }
+            });
+            return;
+        }
+        let join = self.connector.connect(RoomRequest {
+            url: call.url.clone(),
+            token: call.token.clone(),
+            keys,
+            send: call.send,
+        });
+        self.work.spawn(async move {
+            let result = AssertUnwindSafe(join)
+                .catch_unwind()
+                .await
+                .unwrap_or(Err(JoinFailed));
+            Done::Joined { id, result }
+        });
+    }
+
+    fn close_room(&mut self, room: Box<dyn MediaRoom>) {
+        self.closing += 1;
+        let close = room.close();
+        self.work.spawn(async move {
+            let _ = AssertUnwindSafe(close).catch_unwind().await;
+            Done::Closed
+        });
+    }
+
+    /// Ends the current call: machine first (keys wiped), then its room is
+    /// closed in the background. Returns the call's owner.
+    fn end(&mut self) -> Option<VoiceOwner> {
+        let mut call = self.call.take()?;
+        drop(call.machine.handle(now(), Input::Ended));
+        call.keys = [None, None];
+        match std::mem::replace(&mut call.media, Media::Idle) {
+            Media::Live { room, .. } => self.close_room(room),
+            Media::Joining(_) => self.closing += 1,
+            Media::Idle | Media::Backoff(_) => {}
+        }
+        Some(call.owner)
+    }
+
+    async fn done(&mut self, done: Done) {
+        match done {
+            Done::Closed => {
+                self.closing = self.closing.saturating_sub(1);
+                self.join_if_due();
+            }
+            Done::Joined { id, result } => {
+                let current = self
+                    .call
+                    .as_ref()
+                    .is_some_and(|c| matches!(c.media, Media::Joining(j) if j == id));
+                if !current {
+                    // A join of an ended call: close what it made.
+                    self.closing = self.closing.saturating_sub(1);
+                    match result {
+                        Ok(joined) => self.close_room(joined.room),
+                        Err(JoinFailed) => self.join_if_due(),
+                    }
+                    return;
+                }
+                match result {
+                    Ok(joined) => self.joined(id, joined).await,
+                    Err(JoinFailed) => self.join_failed().await,
+                }
+            }
+        }
+    }
+
+    async fn joined(&mut self, id: u64, joined: Joined) {
+        let Some(call) = self.call.as_mut() else {
+            return;
+        };
+        // Keys may have changed while the join ran: put the current ones in.
+        let mut keyed = true;
+        for (slot, key) in [KeySlot::Zero, KeySlot::One].into_iter().zip(&call.keys) {
+            if let Some(key) = key {
+                keyed &= joined.room.set_key(slot, key.expose());
+            }
+        }
+        joined.room.send_with(call.send);
+        call.media = Media::Live {
+            id,
+            room: joined.room,
+            events: joined.events,
+        };
+        call.failures = 0;
+        call.was_live = true;
+        let owner = call.owner;
+        let secured = call.secured;
+        if keyed {
+            self.state(owner, EngineState::Connected { secured }).await;
+        } else {
+            self.fail_closed(E2eeFailure::NoRoomKey).await;
+        }
+    }
+
+    /// A join failed, or a joined room was lost: retry after a delay, up to
+    /// [`MAX_JOIN_TRIES`] failures in a row (section 9.2, held calls only).
+    async fn join_failed(&mut self) {
+        let Some(call) = self.call.as_mut() else {
+            return;
+        };
+        call.failures += 1;
+        if call.failures >= MAX_JOIN_TRIES {
+            if let Some(owner) = self.end() {
+                self.failed(owner, VoiceError::Connect, DisconnectReason::ConnectionLost)
+                    .await;
+            }
+            return;
+        }
+        call.media = Media::Backoff(Instant::now() + retry_delay(call.failures));
+        if call.was_live {
+            let owner = call.owner;
+            self.state(owner, EngineState::Reconnecting).await;
+        }
+    }
+
+    async fn room_signal(&mut self, signal: (u64, Option<RoomSignal>)) {
+        let (id, signal) = signal;
+        let Some(call) = self.call.as_mut() else {
+            return;
+        };
+        if !matches!(call.media, Media::Live { id: live, .. } if live == id) {
+            return;
+        }
+        let owner = call.owner;
+        let secured = call.secured;
+        match signal {
+            Some(RoomSignal::Reconnecting) => self.state(owner, EngineState::Reconnecting).await,
+            Some(RoomSignal::Reconnected) => {
+                self.state(owner, EngineState::Connected { secured }).await;
+            }
+            Some(RoomSignal::Removed) => {
+                if let Some(owner) = self.end() {
+                    self.state(
+                        owner,
+                        EngineState::Disconnected(DisconnectReason::RemovedByServer),
+                    )
+                    .await;
+                }
+            }
+            Some(RoomSignal::Lost) | None => {
+                if let Media::Live { room, .. } = std::mem::replace(&mut call.media, Media::Idle) {
+                    self.close_room(room);
+                }
+                self.join_failed().await;
+            }
+        }
+    }
+
+    // ── Timers ──────────────────────────────────────────────────────────────
+
+    fn deadline(&self) -> Option<Instant> {
+        let call = self.call.as_ref()?;
+        let machine = call.machine.next_deadline().map(Instant::from_std);
+        let backoff = match call.media {
+            Media::Backoff(due) => Some(due),
+            _ => None,
+        };
+        machine.into_iter().chain(backoff).min()
+    }
+
+    async fn tick(&mut self) {
+        let Some(call) = self.call.as_mut() else {
+            return;
+        };
+        let at = Instant::now();
+        if let Media::Backoff(due) = call.media
+            && due <= at
+        {
+            call.media = Media::Idle;
+            self.join_if_due();
+        }
+        let machine_due = self
+            .call
+            .as_ref()
+            .and_then(|c| c.machine.next_deadline())
+            .is_some_and(|due| Instant::from_std(due) <= at);
+        if machine_due {
+            self.feed(Input::Tick).await;
+        }
+    }
+
+    // ── Shutdown ────────────────────────────────────────────────────────────
+
+    /// Ends the call and joins every join and close still running; rooms
+    /// that finish joining now are closed at once. No outputs: nothing reads
+    /// them any more.
+    async fn shutdown(&mut self) {
+        if let Some(mut call) = self.call.take() {
+            drop(call.machine.handle(now(), Input::Ended));
+            call.keys = [None, None];
+            if let Media::Live { room, .. } = call.media {
+                room.close().await;
+            }
+        }
+        while let Some(done) = self.work.join_next().await {
+            if let Ok(Done::Joined {
+                result: Ok(joined), ..
+            }) = done
+            {
+                joined.room.close().await;
+            }
+        }
+    }
+}
+
+/// The next signal of the current call's room, tagged with its id; pending
+/// while there is no live room.
+async fn room_signal(call: &mut Option<Call>) -> (u64, Option<RoomSignal>) {
+    match call {
+        Some(Call {
+            media: Media::Live { id, events, .. },
+            ..
+        }) => (*id, events.recv().await),
+        _ => std::future::pending().await,
+    }
+}
+
+async fn sleep_until(deadline: Option<Instant>) {
+    match deadline {
+        Some(at) => tokio::time::sleep_until(at).await,
+        None => std::future::pending().await,
+    }
+}

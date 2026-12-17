@@ -129,3 +129,62 @@ the engine's, as it needs state.
   announces once more if no offer confirms its key within 5 s.
 - Bounds: 200 peers (roster, announces, keys, queue), 1,024 retired keys,
   60 offer timestamps.
+
+## Engine (D-56)
+
+- `owncord_voice::LiveKitEngine` is the `VoiceEngine` the app builds with
+  `LiveKitEngine::start(runtime, servers, audio)`. One task owns every
+  piece of call state: the current call (owner, signalling URL, token, the
+  `E2eeMachine`, a copy of the keys in slots 0 and 1, the send slot) and
+  its room. Nothing is shared with the task under a lock.
+- `submit` is `try_send` on a queue of 256: `EngineBusy` when full; after
+  `close` it accepts and drops. Outputs go out in order and wait while the
+  client's queue is full; only `close` ends that wait (the output is
+  dropped then, as nothing reads it).
+- Directives for any owner but the current call's are ignored. `Connect`
+  for a new owner ends the current call (`Error(Superseded)` for the old
+  owner) before the new one starts. Mute, deafen, peer volume and devices
+  go to the `AudioIo` seam (`owncord_voice::audio`); `NoAudio`, the only
+  implementation so far, lists no device and publishes no track.
+- URL (TLS-7): the token's `url` is resolved against the session's server,
+  which the app supplies through `SessionServers`. A server path becomes
+  `wss://<server host>/path` (`ws://` for a NET-2 plain loopback server);
+  an absolute `wss`/`https` URL must name the server's own host key; a
+  plain `ws`/`http` URL is used only when it and the server are both on
+  this machine (`validate_voice_url`). Anything else, or signalling
+  clients that are not the pinned ones (`livekit_clients_ready`, checked
+  at `Connect` and before every join), ends the call with
+  `Error(Connect)`.
+- Keys: the engine carries out the machine's actions in order. `SetKey`
+  and `SendWith` update the slot copy and, with a room, the key provider
+  (`EncryptionType::Gcm`, shared key, ratchet window 0, failure tolerance
+  -1); the slot is checked against the provider's ring before every SDK
+  call (G-021). The send slot is set on this participant's own frame
+  cryptors, again for each track published later (G-057).
+- Fail closed (E2E-5): the room is joined only after `Secured`, with every
+  key the call holds; keys that changed while the join ran are put in
+  again before `Connected { secured: true }`. A key the SDK refuses, or a
+  machine `Failed`, ends the call: `Error(E2ee(..))`, then
+  `Disconnected(ConnectionLost)`.
+- Rooms: one per join, behind the crate's `RoomConnector`/`MediaRoom`
+  traits (the LiveKit one in `room/livekit.rs`, a scripted one in the
+  tests). Joins (bounded at 20 s) and closes (2 s) run as futures in the
+  task's `JoinSet`, so directives keep flowing meanwhile. A new room is
+  joined only when every earlier room of this client is closed, including
+  one whose join finished after its call ended: two rooms with one
+  identity would drop each other (G-213).
+- Media reconnect (section 9.2; the engine only ever holds a call held
+  here): the SDK's own reconnects show as `Reconnecting` and `Connected`.
+  A lost room is closed and joined again with the latest token, up to
+  three times (after 1, 2 and 4 s); when the third rejoin fails too, the
+  call ends with `Error(Connect)`. A first join that fails is retried the
+  same way.
+  A removal by the media server (another join with this identity, removed,
+  room deleted or closed) ends it with `Disconnected(RemovedByServer)` and
+  no rejoin.
+- `close` stops the task: the machine ends (keys wiped), the room is
+  closed, and every join and close still running is awaited; a room that
+  finishes joining then is closed at once. Dropping the engine aborts the
+  task instead.
+- libwebrtc starts with the first `Room::connect`; building the engine and
+  `devices` never touch it.

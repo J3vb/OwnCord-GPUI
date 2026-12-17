@@ -61,7 +61,7 @@ owncord-testserver = { path = "crates/owncord-testserver" }
 # Exact pins for the pre-stable UI and media stacks are added here by the
 # first crate that uses them (Cargo warns about unused workspace
 # dependencies): gpui_platform =0.3.0, gpui-kit =1.0.0 with default features
-# off (D-01), livekit =0.13.0 (D-07). probes/link pins the same versions.
+# off (D-01). probes/link pins the same versions.
 # gpui itself arrives with owncord-bridge (step 1), without default features:
 # the bridge needs only globals, tasks and executors, not the platform.
 gpui = { version = "=0.3.0", default-features = false }
@@ -95,6 +95,10 @@ tokio = { version = "1.48.0", default-features = false }
 tokio-util = { version = "0.7.20", default-features = false }
 # Jitter for backoff and gap resumes; seedable in tests. Not for secrets.
 fastrand = "2.3.0"
+# The LiveKit SDK (D-07), only in owncord-voice. `native` is the libwebrtc
+# backend; its TLS features stay off (deny.toml): signalling dials through
+# the transport hook (section 9.3).
+livekit = { version = "=0.13.0", default-features = false, features = ["native"] }
 # The SDK's process-global signalling hook (G-012), the exact version
 # livekit =0.13.0 resolves, so both see the same registration. Its own
 # clients stay off (deny.toml).

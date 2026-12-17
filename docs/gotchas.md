@@ -440,6 +440,46 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-17; Status: resolved (2026-12-17).
 - Refs: gitleaks 8.30.1 `sources/git.go`, `.github/workflows/ci.yml` (`secret-scan`).
 
+### G-208 livekit 0.13 brings chrono, which is marked unmaintained
+- Symptom: `cargo deny check advisories` fails with RUSTSEC-2026-0543 once `owncord-voice` depends on `livekit`.
+- Cause: livekit 0.13.0, livekit-data-stream and pbjson-types (through livekit-protocol) use `chrono`, whose maintainers declared it unmaintained; no LiveKit release has moved off it.
+- Fix: the advisory is ignored in `deny.toml` with this id as the reason; re-check on every LiveKit bump and drop the ignore when chrono leaves the tree.
+- Date: 2026-12-17; Status: accepted (re-check per bump).
+- Refs: `cargo tree -i chrono`, RUSTSEC-2026-0543.
+
+### G-209 The LLVM 21 release tarball is 2 GB; only clang is needed
+- Symptom: where apt.llvm.org is unreachable (G-059), the fallback `LLVM-21.1.8-Linux-X64.tar.xz` takes 2 GB to download and far more unpacked, on a disk already holding a large `target/`.
+- Cause: the release archive holds the whole toolchain.
+- Fix: unpack only what webrtc-sys uses: `tar -xJf LLVM-21.1.8-Linux-X64.tar.xz --wildcards '*/bin/clang*' '*/bin/lld*' '*/bin/ld.lld' '*/bin/llvm-ar' '*/lib/clang/*'`, delete the archive, and point `CC`/`CXX` at `bin/clang` and `bin/clang++`; `LK_CUSTOM_WEBRTC` as in G-059. `owncord-voice` then builds and links its tests in about a minute.
+- Date: 2026-12-17; Status: workaround (developer machines without apt.llvm.org).
+
+### G-210 `KeyProvider::with_shared_key` always fills slot 0
+- Symptom: a member whose first room key is placed in slot 1 also has that key in slot 0 of the SDK's key ring.
+- Cause: livekit 0.13.0's shared-key constructor takes a key and sets it at index 0; `KeyProvider::new` would make a per-participant (not shared) provider.
+- Fix: the room is built with the slot-0 key when the call has one, else with the first key it has, then every other slot is set; the machine's next key for slot 0 overwrites the copy. The slot copy in the engine, not the SDK ring, is what a new room is built from.
+- Date: 2026-12-17; Status: resolved by design.
+- Refs: livekit 0.13.0 `src/room/e2ee/key_provider.rs`; `crates/owncord-voice/src/room/livekit.rs`.
+
+### G-211 Two `DisconnectReason` types in livekit 0.13
+- Symptom: matching `RoomEvent::Disconnected { reason }` against `livekit::prelude::DisconnectReason` does not compile ("expected `livekit::prelude::DisconnectReason`, found `livekit::DisconnectReason`").
+- Cause: the prelude exports the participant module's own enum; the room event carries the protocol enum re-exported at the crate root as `livekit::DisconnectReason`. The variant names match.
+- Fix: import `livekit::DisconnectReason` for room events.
+- Date: 2026-12-17; Status: resolved.
+
+### G-212 The SDK delivers room events on an unbounded channel
+- Symptom: `Room::connect` returns an `UnboundedReceiver<RoomEvent>`; the workspace allows only bounded queues (D-08).
+- Cause: livekit 0.13.0's API.
+- Fix: one forwarding task per room reads the SDK stream at once, keeps only connection events (reconnecting, reconnected, disconnected) for the engine on a bounded queue of 32, and handles publish events itself (send slot, G-057). The task belongs to the room and is aborted and awaited when the room closes.
+- Date: 2026-12-17; Status: workaround.
+- Refs: `crates/owncord-voice/src/room/livekit.rs` (`forward`).
+
+### G-213 Two rooms with one identity drop each other
+- Symptom (avoided): a rejoin or a new call whose room connects while an older room of the same client is still open or still joining is ended by the media server as a duplicate identity, or ends the older one.
+- Cause: LiveKit allows one participant per identity in a room; the token's identity is the user.
+- Fix: the engine counts rooms still closing, including joins that finish after their call ended (those rooms are closed at once), and starts a join only when that count is zero. Tested with a held close and a held join.
+- Date: 2026-12-17; Status: resolved by design.
+- Refs: `crates/owncord-voice/src/engine/task.rs` (`join_if_due`), `crates/owncord-voice/src/engine/tests.rs`.
+
 ## Week-1 voice interop probe
 
 ### G-057 livekit 0.13 has no sender key-index setter
