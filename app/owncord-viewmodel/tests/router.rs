@@ -15,7 +15,7 @@ use std::sync::Arc;
 use gpui::{AppContext as _, TestAppContext};
 use owncord_bridge::Wake;
 use owncord_client::types::{
-    ChannelId, ChannelKind, ChannelRow, DeltaGroup, DeltaKind, DeltaSink as _, MessageId,
+    Byline, ChannelId, ChannelKind, ChannelRow, DeltaGroup, DeltaKind, DeltaSink as _, MessageId,
     MessageKey, MessageRow, Rev, RowState, SessionId, SharedAccumulator, UserId, WindowKey,
 };
 use owncord_viewmodel::{Route, TimeZone, ViewModels, start_pump};
@@ -50,12 +50,15 @@ fn msg(id: i64, chan: i64) -> Arc<MessageRow> {
         channel: ch(chan),
         author: UserId::new(7).unwrap(),
         author_name: Arc::from("me"),
+        byline: Byline::Member,
+        kind: None,
         content: Arc::from("hello"),
         rich: owncord_client::types::rich_of("hello"),
         timestamp: Arc::from("2026-12-16T18:00:00Z"),
         edited_at: None,
         attachments: 0,
         client_message_id: None,
+        broadcast: Default::default(),
         state: RowState::Delivered,
     })
 }

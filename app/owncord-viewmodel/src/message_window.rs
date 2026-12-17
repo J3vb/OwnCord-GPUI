@@ -382,7 +382,9 @@ pub fn index_by_key(rows: &[WindowRow]) -> HashMap<MessageKey, usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use owncord_client::types::{ChannelId, ClientMessageId, MessageId, RowState, UserId, rich_of};
+    use owncord_client::types::{
+        Byline, ChannelId, ClientMessageId, MessageId, RowState, UserId, rich_of,
+    };
     use proptest::prelude::*;
 
     const W: WindowKey = WindowKey(match ChannelId::new(1) {
@@ -400,12 +402,15 @@ mod tests {
             channel: W.0,
             author: UserId::new(author).unwrap(),
             author_name: Arc::from(format!("user{author}")),
+            byline: Byline::Member,
+            kind: None,
             content: Arc::from(format!("m{id}")),
             rich: rich_of(&format!("m{id}")),
             timestamp: Arc::from(format!("2026-12-16T18:{minute:02}:00Z")),
             edited_at: None,
             attachments: 0,
             client_message_id: None,
+            broadcast: Default::default(),
             state: RowState::Delivered,
         })
     }

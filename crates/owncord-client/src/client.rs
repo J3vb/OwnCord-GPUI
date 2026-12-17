@@ -347,6 +347,9 @@ impl Client {
         });
         let engine_retry = rt.spawn(retry_engine(Arc::clone(&voice), root.clone()));
         let output_router = rt.spawn(route_outputs(voice, outputs, root));
+        // The first parse compiles the markup patterns (G-282): not on the
+        // first message.
+        drop(rt.spawn_blocking(owncord_core::warm_markup));
         Ok(Self {
             handle: ClientHandle { inner },
             output_router,

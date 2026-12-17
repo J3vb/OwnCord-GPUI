@@ -17,7 +17,7 @@ use tokio::time::Instant;
 
 use owncord_text::RichText;
 
-use crate::rows::{FailReason, MessageKey, MessageRow, RowState, rich_of};
+use crate::rows::{Byline, FailReason, MessageKey, MessageRow, RowState, rich_of};
 
 /// Most entries per (server, account).
 pub const MAX_OUTBOX_ENTRIES: usize = 64;
@@ -395,12 +395,15 @@ fn echo(e: &Entry, me: UserId, my_name: &Arc<str>) -> MessageRow {
         channel: e.channel,
         author: me,
         author_name: Arc::clone(my_name),
+        byline: Byline::Member,
+        kind: None,
         content: Arc::clone(&e.content),
         rich: Arc::clone(&e.rich),
         timestamp: Arc::from(""),
         edited_at: None,
         attachments: 0,
         client_message_id: Some(e.id),
+        broadcast: Default::default(),
         state: match e.state {
             EntryState::Pending => RowState::Pending,
             EntryState::Failed(r) => RowState::Failed(r),

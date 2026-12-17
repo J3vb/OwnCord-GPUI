@@ -5664,6 +5664,9 @@ dependencies = [
  "owncord-proto",
  "owncord-transport",
  "owncord-voice-api",
+ "proptest",
+ "secrecy",
+ "zeroize",
 ]
 
 [[package]]

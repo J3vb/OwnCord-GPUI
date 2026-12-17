@@ -7,7 +7,7 @@ use std::sync::Arc;
 use gpui::{App, Entity};
 use jiff::Timestamp;
 use owncord_client::types::{
-    AttemptId, CategoryId, ChannelId, ChannelKind, ChannelRow, ConnectionState, DeltaGroup,
+    AttemptId, Byline, CategoryId, ChannelId, ChannelKind, ChannelRow, ConnectionState, DeltaGroup,
     DeltaKind, MemberRow, MessageId, MessageKey, MessageRow, PresenceRow, Rev, RowState, SessionId,
     UserId, UserStatus, WindowKey,
 };
@@ -97,12 +97,15 @@ pub fn messages(channel: i64, count: usize) -> Arc<[Arc<MessageRow>]> {
                 channel: chan,
                 author: user(author),
                 author_name: Arc::from(PEOPLE[usize::try_from(author - 1).unwrap_or(0)]),
+                byline: Byline::Member,
+                kind: None,
                 content: Arc::from(lines[i % lines.len()]),
                 rich: owncord_client::types::rich_of(lines[i % lines.len()]),
                 timestamp: Arc::from(ts.to_string()),
                 edited_at: None,
                 attachments: 0,
                 client_message_id: None,
+                broadcast: Default::default(),
                 state: RowState::Delivered,
             })
         })
