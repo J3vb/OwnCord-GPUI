@@ -25,6 +25,8 @@ pub enum HistoryQuery {
     Latest,
     /// Messages after this id, oldest first.
     After(owncord_proto::MessageId),
+    /// Messages before this id, newest first (older history).
+    Before(owncord_proto::MessageId),
 }
 
 /// Reads history pages.
@@ -71,6 +73,9 @@ impl HistorySource for RestHistory {
             }
             HistoryQuery::After(id) => {
                 format!("/api/v1/channels/{channel}/messages?after={id}&limit={PAGE_LIMIT}")
+            }
+            HistoryQuery::Before(id) => {
+                format!("/api/v1/channels/{channel}/messages?before={id}&limit={PAGE_LIMIT}")
             }
         };
         Box::pin(async move {

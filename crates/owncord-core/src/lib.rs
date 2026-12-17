@@ -28,15 +28,15 @@ pub use connection::{
     Backoff, Connector, FrameReader, FrameWriter, SessionConfig, Socket, SystemClock,
     TransportConnector, WallClock,
 };
-pub use delta::{Delta, DeltaGroup, DeltaKind, Rev, WindowKey};
+pub use delta::{Delta, DeltaGroup, DeltaKind, HistoryEdge, Rev, WindowKey};
 pub use error::{ApiError, Busy, SessionError, TerminalReason};
 pub use history::{HistoryQuery, HistorySource, RestHistory};
 pub use outbox::{Outbox, OutboxError};
-pub use rows::{ChannelRow, FailReason, MemberRow, MessageKey, MessageRow, RowState};
+pub use rows::{ChannelRow, FailReason, MemberRow, MessageKey, MessageRow, RowState, rich_of};
 pub use session::{
     AttemptId, CommandRoom, ConnectionState, LeaveOutcome, SendTicket, ServerSession,
-    SessionCommand, SessionCounters, SessionExit, SessionHandle, SessionParams, VoiceSignal,
-    new_request_id,
+    SessionCommand, SessionCounters, SessionExit, SessionHandle, SessionParams, VoiceFrame,
+    VoiceSignal, new_request_id,
 };
 pub use subscriptions::{SubAction, Subscriptions, VisiblePanes};
 

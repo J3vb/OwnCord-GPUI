@@ -30,8 +30,9 @@ use owncord_proto::{ChannelId, SessionId, UserId};
 use owncord_testserver::{FakeServer, MOVED, ManualClock, MemConnector};
 use owncord_transport::TransportError;
 use owncord_voice_api::{
-    CallOwnership, CallSecurity, DisconnectReason, FakeVoiceEngine, IdentitySecret, MemoryPinBook,
-    TEST_IDENTITY_PUBLIC, VoiceDirective, output_channel, test_security,
+    CallOwnership, CallSecurity, DisconnectReason, FakeVoiceEngine, IdentitySecret, JoinAttempt,
+    MemoryPinBook, OutboundSignal, TEST_IDENTITY_PUBLIC, VoiceDirective, VoiceInboundEvent,
+    VoiceOutput, VoiceOutputKind, VoiceOwner, output_channel, test_security,
 };
 use secrecy::{ExposeSecret, SecretSlice, SecretString};
 use serde_json::json;
@@ -663,6 +664,7 @@ async fn a_lossy_resync_reconciles_the_held_call() {
         sid,
         VoiceSignal::Resync {
             roster: Vec::new(),
+            announces: Vec::new(),
             lost: false,
         },
     );
@@ -671,6 +673,7 @@ async fn a_lossy_resync_reconciles_the_held_call() {
         sid,
         VoiceSignal::Resync {
             roster: Vec::new(),
+            announces: Vec::new(),
             lost: true,
         },
     );
@@ -699,6 +702,7 @@ async fn a_lossy_resync_gives_up_an_outstanding_join() {
         sid,
         VoiceSignal::Resync {
             roster: Vec::new(),
+            announces: Vec::new(),
             lost: true,
         },
     );
@@ -1397,5 +1401,93 @@ async fn security_for_another_user_is_dropped_with_its_join() {
         h.join_voice(sid, ch(10)),
         Err(ClientError::VoiceNotReady)
     ));
+    h.shutdown().await;
+}
+
+/// E2EE signalling of the held call flows both ways: a peer's announce and
+/// offer reach the engine for the held owner, and the engine's frames reach
+/// the server. A frame from an owner that no longer holds the call (a
+/// superseded join) is never sent.
+#[tokio::test(start_paused = true)]
+async fn e2ee_signalling_flows_both_ways_for_the_held_call_only() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = held(&server, &h).await;
+    let CallOwnership::HeldHere(owner) = h.ownership(sid) else {
+        panic!("held")
+    };
+    server.inject_to(
+        A,
+        &json!({"type": "voice_state", "payload": {
+            "channel_id": 10, "user_id": 2, "username": "b", "muted": false,
+            "deafened": false, "camera": false, "screenshare": false,
+            "server_muted": false, "server_deafened": false,
+        }})
+        .to_string(),
+    );
+    server.inject_to(
+        A,
+        &json!({"type": "voice_e2ee_announce", "payload": {
+            "user_id": 2, "public_key": "a2V5", "signature": "c2ln", "bound_offers": true,
+        }})
+        .to_string(),
+    );
+    server.inject_to(
+        A,
+        &json!({"type": "voice_e2ee_offer", "payload": {
+            "from_user_id": 2, "encrypted_key": "ZW5j", "iv": "aXY=",
+        }})
+        .to_string(),
+    );
+    until("announce and offer reach the engine", || {
+        let d = engine.directives();
+        let announce = d.iter().any(|d| {
+            matches!(d, VoiceDirective::Signal { owner: o, event: VoiceInboundEvent::Announce(a) }
+                if *o == owner && a.user == uid(2) && a.bound_offers && &*a.public_key == "a2V5")
+        });
+        let offer = d.iter().any(|d| {
+            matches!(d, VoiceDirective::Signal { owner: o, event: VoiceInboundEvent::Offer(p) }
+                if *o == owner && p.from == uid(2) && &*p.iv == "aXY=")
+        });
+        announce && offer
+    })
+    .await;
+
+    let frame = |owner| VoiceOutput {
+        owner,
+        kind: VoiceOutputKind::Frame(OutboundSignal::Announce {
+            public_key: "bXk=".into(),
+            signature: "c2ln".into(),
+            identity_public_key: TEST_IDENTITY_PUBLIC.into(),
+            video_decode: vec!["vp8".into()],
+            key_slots: true,
+            bound_offers: true,
+        }),
+    };
+    let stale = VoiceOwner {
+        join_attempt: JoinAttempt(owner.join_attempt.0 + 1),
+        ..owner
+    };
+    engine.emit(frame(stale)).await.unwrap();
+    engine.emit(frame(owner)).await.unwrap();
+    until("the announce is sent", || {
+        !server.client_frames_of(A, "voice_e2ee_announce").is_empty()
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let sent = server.client_frames_of(A, "voice_e2ee_announce");
+    assert_eq!(sent.len(), 1, "only the held owner's frame is sent");
+    assert_eq!(
+        sent[0]["payload"]["identity_public_key"],
+        json!(TEST_IDENTITY_PUBLIC)
+    );
+    assert_eq!(
+        h.voice()
+            .counters()
+            .stale_outputs
+            .load(std::sync::atomic::Ordering::SeqCst),
+        1
+    );
     h.shutdown().await;
 }

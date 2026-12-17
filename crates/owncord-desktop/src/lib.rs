@@ -19,10 +19,7 @@ pub use event::{
     TrayCommand, platform_events,
 };
 pub use notify::{
-    MAX_BODY_CHARS, MAX_TITLE_CHARS, MessageNotice, NoNotifier, Notice, NoticeTag, Notifier, Place,
+    MAX_BODY_CHARS, MAX_TITLE_CHARS, MessageNotice, NoNotifier, Notice, NoticeTag, Notifier,
+    NotifyOptions, Place, SystemNotifier,
 };
-pub use tray::{MAX_COUNTED_UNREAD, TrayItem, TrayMenu, TrayModel, TrayText};
-
-// Layer edge from docs/architecture.md section 2.4, declared ahead of use;
-// the platform adapters are wired in lane D's next PRs.
-use owncord_platform as _;
+pub use tray::{MAX_COUNTED_UNREAD, SystemTray, TrayIcon, TrayItem, TrayMenu, TrayModel, TrayText};

@@ -51,6 +51,7 @@ fn msg(id: i64, chan: i64) -> Arc<MessageRow> {
         author: UserId::new(7).unwrap(),
         author_name: Arc::from("me"),
         content: Arc::from("hello"),
+        rich: owncord_client::types::rich_of("hello"),
         timestamp: Arc::from("2026-12-16T18:00:00Z"),
         edited_at: None,
         attachments: 0,

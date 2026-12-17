@@ -136,7 +136,14 @@ or pointing at another binary:
   loop dispatches every thread message; `tray-icon` re-adds the icon on
   `TaskbarCreated`), with one process-wide event handler that forwards by
   tray id.
-- Left click and Open send `TrayCommand::Open`; Quit sends `Quit`.
+- Left click and Show/Hide (the current client's label) send
+  `TrayCommand::Open`; Quit sends `Quit`. With a live tray, `Open` closes the
+  main window when it is the active window (Show/Hide), else opens it or
+  brings it forward. The icon is the current client's (`app/owncord-app/
+  assets/README.md`). `TrayShown(bool)` reports the tray host coming and
+  going.
+- A window being opened counts as open, so a launch or click meanwhile does
+  not open a second one.
 
 Window and quit rules (D-42; parity with the current client's "minimize to
 tray", default on):

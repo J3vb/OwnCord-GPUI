@@ -1,0 +1,62 @@
+//! The tray icon (design note `docs/architecture-notes/platform.md`
+//! section 4, D-19, D-42). The adapter draws what it is given and reports
+//! clicks and whether a tray host shows it; the menu's content and words
+//! come from `owncord-desktop::tray`.
+
+use std::sync::Arc;
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::{LinuxTray, TrayError};
+
+/// What a tray click asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrayAction {
+    /// Show the main window.
+    Open,
+    /// Quit the app.
+    Quit,
+}
+
+/// One menu entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrayEntry {
+    /// What a click sends.
+    pub action: TrayAction,
+    /// The label, plain text.
+    pub label: String,
+}
+
+/// The tooltip and menu to draw.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TrayState {
+    /// The tooltip, plain text.
+    pub tooltip: String,
+    /// Menu entries, top to bottom.
+    pub entries: Vec<TrayEntry>,
+}
+
+/// An icon image, RGBA8, row-major.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrayIcon {
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+    /// `width * height * 4` bytes.
+    pub rgba: Vec<u8>,
+}
+
+/// What the tray reports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrayEvent {
+    /// The icon or a menu entry was clicked.
+    Action(TrayAction),
+    /// Whether a tray host shows the icon now. `false` when the desktop's
+    /// tray went away; `true` when it came back.
+    Shown(bool),
+}
+
+/// Called with each tray event, on the adapter's thread; must not block.
+pub type TrayHandler = Arc<dyn Fn(TrayEvent) + Send + Sync>;

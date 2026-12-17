@@ -498,7 +498,13 @@ touch the UI thread. Rows are immutable `Arc<...>` values shared by both sides.
 - Every delta carries `session_id`, a per-session state revision `rev`, and the
   data itself: rows as `Arc<Row>`, never bare ids, so the UI never reads state
   newer than the delta.
-- Kinds include `MessagesAppended { window, rows }`, `MessageReplaced { row }`,
+- Kinds include `MessagesAppended { window, rows }`,
+  `MessagesPrepended { window, rows }` (older history, rows oldest first;
+  every row new to the window and older than its first row),
+  `MessagesUnloaded { window, keys }` (rows that left the window without
+  being deleted: eviction past the cap, trim at the live edge),
+  `HistoryChanged { window, older, newer }` (history edges, 4.8),
+  `MessageReplaced { row }`,
   `MessageRemoved { id }`, `EchoReconciled { local, row }`,
   `WindowSnapshot { window, rev, rows, stale }`, `ChannelTreeChanged`,
   `ChannelRemoved`, `UnreadChanged`, `MemberChanged`, `MemberRemoved`,
@@ -509,11 +515,13 @@ touch the UI thread. Rows are immutable `Arc<...>` values shared by both sides.
 
 | Earlier | Later (same key) | Result |
 | --- | --- | --- |
-| Appended(row) | Replaced(row') | Appended(row') |
-| Appended(row) | Removed | both dropped |
+| Appended/Prepended(row) | Replaced(row') | Appended/Prepended(row') |
+| Appended/Prepended(row) | Removed | both dropped |
 | Replaced | Replaced' | Replaced' |
 | Replaced | Removed | Removed |
-| any message delta for a window | `WindowSnapshot` (rev >= its rev) | snapshot only |
+| any message delta for a window | `WindowSnapshot` (rev >= its rev) | snapshot only (a `HistoryChanged` stays: a snapshot carries no edges, and the overflow snapshot does not re-send them) |
+| `HistoryChanged` | `HistoryChanged` (same window) | last write wins |
+| `MessagesUnloaded` | Replaced/Removed of its keys | no merge: the unload is a barrier |
 | any delta for a channel | `ChannelRemoved` | ChannelRemoved only |
 | Member/Presence change for a user | `MemberRemoved` | MemberRemoved only |
 | Presence/Typing | Presence/Typing | last write wins |
@@ -697,6 +705,22 @@ reach participants whatever they focus.
 - A failed revalidation is tried again after 1, 2 and 4 s; after that the
   window stays stale until the next `auth_ok`. A newer revalidation of a
   window stops the one still running for it.
+- **History paging.** A window reads older history with `before` pages
+  (`HistoryQuery::Before`, newest first, 100 rows) and, when it no longer
+  reaches the live tail, newer history with `after` pages. Each end of a
+  window has a `HistoryEdge` (`More`, `Loading`, `Failed`, `End`), sent as
+  `HistoryChanged` whenever one changes, and always in the group of a
+  window's first snapshot (until then the view treats `older` as
+  `Loading`); older rows arrive as `MessagesPrepended` (core reverses each
+  `before` page to oldest first and sends only rows the window does not
+  hold), rows leaving the window as `MessagesUnloaded`. A window holds 500 rows at the live tail and up to
+  2,000 once older pages are loaded; past that, an older page evicts the
+  newest rows and the window detaches from the tail (`newer` is not `End`):
+  live messages for it are not inserted (no hole), and `after` pages bring
+  it back. At the live edge the list releases its history and the window
+  trims back to 500 from the far end.
+- Every row carries its markup parsed once on the tokio side
+  (`MessageRow::rich`, built only by `rich_of`); the UI never parses.
 - History rows carry no `client_message_id` (the REST message shape omits
   it), so outbox echoes are reconciled by `chat_send_ok` and the
   `chat_message` broadcast.
@@ -1305,7 +1329,7 @@ Decided layout (D-27). Regions:
 
 | Region | Content |
 | --- | --- |
-| Top bar (one bar, about 40 px) | Server icon and name, server tabs (with unread markers and an overflow rule), centred search (Ctrl+K), connection state with ping, member-list toggle, minimise/maximise/close. Empty space drags the window; double click maximises |
+| Top bar (one bar, about 40 px) | Server icon and name, server tabs (with unread markers and an overflow rule), centred search (Ctrl+K jumps, Ctrl+F searches messages; UI-09), connection state with ping, member-list toggle, minimise/maximise/close. Empty space drags the window; double click maximises |
 | Left sidebar | Server header, channel tree (categories, text and voice channels; voice participants listed only under their voice channel, with a speaking ring); below it the **voice panel** when a call is held here: row 1 status and call timer, row 2 channel name, Secured chip and ping, row 3 buttons (camera, screen share, music, hang up). No participant tiles. Mic and deafen live on the user bar |
 | Main pane | The `main` route: channel header, message list, typing line, composer (or forum, search results, settings) |
 | Right panel | Member list by default; thread, pins or search results when chosen (`side_panel`) |
@@ -1399,21 +1423,23 @@ app/features/feat-chat/
 Business rules live in `owncord-core` and `owncord-client`; views are thin.
 Features never import each other.
 
-### 10.9 Design decisions still open (look, not structure)
+### 10.9 Design decisions (look, not structure)
 
-1. Palettes of the built-in themes beyond Gunmetal, typography and fonts, icon
-   set, density levels, radii, elevation, motion.
+Decided screens are in [`design.md`](design.md) (UI-01 to UI-14): sign-in and
+saved servers, two-factor step, certificate prompts, icons (Lucide), fonts
+(Inter and JetBrains Mono, bundled), times and dates, loading, empty and
+offline states, server tab overflow, the search field, narrow-window folding,
+voice panel, DM tabs, member list and user bar. Still open:
+
+1. Palettes of the built-in themes beyond Gunmetal, density levels, radii,
+   elevation, motion.
 2. Window chrome details: Windows snap layouts, Linux resize edges and Wayland
    vs X11 behaviour of the custom top bar; fallback to OS decorations behind a
    setting.
-3. Top bar overflow below about 1,100 px (server tabs and search).
-4. Message presentation details: compact vs cosy, avatar size, hover toolbar.
-5. DM popup size and how many may be expanded at once (default one).
-6. Video grid and stage layouts, screen-share viewer, pop-outs.
-7. Empty, loading, error, offline and stale states.
-8. Certificate trust and key-change screens (content rules TLS-5, E2E-2).
-9. Colour emoji rendering (O-09).
-10. Narrow-window fold rules for sidebar and member list.
+3. Message presentation details: compact vs cosy, avatar size, hover toolbar.
+4. Video grid and stage layouts, screen-share viewer, pop-outs.
+5. Voice identity key-change screens (E2E-2).
+6. Colour emoji rendering (O-09).
 
 Design work produces a token file and screen specs that `owncord-ui` consumes;
 golden screenshots document each accepted option.
@@ -1719,6 +1745,7 @@ period with no open crash-class defects.
 | D-43 | The app reaches OS adapters only through `owncord-client::platform` (re-exported `owncord-desktop` types and `owncord-platform` constructors) | Keeps the section 2.4 table: the app depends on `owncord-client`, not on L1/L2 crates |
 | D-50 | Offers are wrapped for and opened from an `owncord_crypto::VerifiedPeer`, which only `verify_announce` makes; `unwrap` takes a minimum layout per peer (v3 from a peer that announced `bound_offers`) | No offer can be opened with a key that did not verify as its claimed sender's; an unbound offer cannot be relayed back to its maker |
 | D-51 | Each `VoiceDirective::Connect` carries `CallSecurity` (user id, identity key as PKCS#8 secret, the server's `PinBook`); the client checks it against the session (key parses, matches the `auth` key, same user; else `VoiceIdentity`) and refuses joins (`VoiceNotReady`) until it is set. `PinBook` is a trait in `owncord-voice-api` the client implements over `identity_pins.json` (reads from memory, compare-and-swap writes, disk write behind; `PinsChanged` tells the engine of outside edits) | Engine stays free of keychain and persistence (layering); no call ever starts without its identity, so nothing is joined that cannot be encrypted (E2E-5) |
+| D-52 | Core keeps the latest `voice_e2ee_announce` per peer of this user's voice channel and hands them over on a resync; call frames (`VoiceFrame`) are written only while a call is held and the socket is open, never queued | A full voice queue loses no peer key; a frame never reaches a socket whose call state it does not match (keys are recomputed after a resume, section 9.4) |
 | D-80 | `RichText` carries links and spoilers as per-run overlays (`Run::link` into a link table with parent links, `Run::spoiler` group id) and quotes as a per-block depth (0..=2); list items carry the displayed marker; mentions, `#channel` names, pasted message and invite links and `:shortcode:` emoji are run kinds the renderer resolves. The parser applies the link scheme allowlist: a link it refuses keeps its source as text, as the current client shows it. One `Arc` per message; `RichText::new` admits one form per message | The current client's markup puts styled text, code and mentions inside masked links and spoilers, and lists and headings inside quotes; a run kind or a block kind cannot hold both |
 
 ### 15.2 Maintainer decisions (2026-12-16)

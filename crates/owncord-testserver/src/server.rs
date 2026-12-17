@@ -1016,7 +1016,7 @@ struct FakeHistory {
 
 impl HistorySource for FakeHistory {
     /// Pages of at most [`HISTORY_PAGE`] messages, newest first for
-    /// `Latest`, oldest first for `After`; `has_more` says whether more lie
+    /// `Latest` and `Before`, oldest first for `After`; `has_more` says whether more lie
     /// beyond the page in that direction.
     fn fetch(
         &self,
@@ -1039,6 +1039,17 @@ impl HistorySource for FakeHistory {
                         let count = rest.clone().count();
                         (
                             rest.take(HISTORY_PAGE).map(|(_, v)| v.clone()).collect(),
+                            count > HISTORY_PAGE,
+                        )
+                    }
+                    (Some(m), HistoryQuery::Before(before)) => {
+                        let rest = m.range(..before.get());
+                        let count = rest.clone().count();
+                        (
+                            rest.rev()
+                                .take(HISTORY_PAGE)
+                                .map(|(_, v)| v.clone())
+                                .collect(),
                             count > HISTORY_PAGE,
                         )
                     }

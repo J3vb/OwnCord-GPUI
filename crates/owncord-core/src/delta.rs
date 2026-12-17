@@ -28,6 +28,21 @@ impl Rev {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct WindowKey(pub ChannelId);
 
+/// One end of a window's history (section 4.8, history paging).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum HistoryEdge {
+    /// More rows exist past this end and can be loaded.
+    #[default]
+    More,
+    /// A page for this end is being read.
+    Loading,
+    /// The last read for this end failed; loading again retries it.
+    Failed,
+    /// Nothing exists past this end (the channel's first message, or the
+    /// live tail).
+    End,
+}
+
 /// What changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -38,6 +53,25 @@ pub enum DeltaKind {
         window: WindowKey,
         /// The rows.
         rows: Vec<Arc<MessageRow>>,
+    },
+    /// Older history before the first row of a window, in order. Contract:
+    /// every row is new to the window and older than its first row, so the
+    /// view never filters (an accumulator merge into this delta would be
+    /// lost by a filter). Section 4.8, history paging.
+    MessagesPrepended {
+        /// The window.
+        window: WindowKey,
+        /// The rows, oldest first.
+        rows: Vec<Arc<MessageRow>>,
+    },
+    /// Rows left the window without being deleted: the far end of a window
+    /// that grew past its cap, or a trim back to the live size (section
+    /// 4.8). The keys form runs at the window's start or end.
+    MessagesUnloaded {
+        /// The window.
+        window: WindowKey,
+        /// The rows that left.
+        keys: Vec<MessageKey>,
     },
     /// A row changed in place (edit, echo state change).
     MessageReplaced {
@@ -80,6 +114,18 @@ pub enum DeltaKind {
         window: WindowKey,
         /// Stale when `true`.
         stale: bool,
+    },
+    /// How far a window reaches into its history at each end. Sent when an
+    /// edge changes; last write wins per window. A `WindowSnapshot` does not
+    /// reset the edges: the reducer sends this after it when they changed.
+    HistoryChanged {
+        /// The window.
+        window: WindowKey,
+        /// Older than the first row.
+        older: HistoryEdge,
+        /// Newer than the last row: anything but `End` means the window is
+        /// detached from the live tail and live messages are not added.
+        newer: HistoryEdge,
     },
     /// The channel tree changed; carries the whole sorted tree. Unchanged
     /// rows keep their `Arc` across `ready` diffs.
@@ -126,6 +172,9 @@ impl DeltaKind {
     pub fn window(&self) -> Option<WindowKey> {
         match self {
             Self::MessagesAppended { window, .. }
+            | Self::MessagesPrepended { window, .. }
+            | Self::MessagesUnloaded { window, .. }
+            | Self::HistoryChanged { window, .. }
             | Self::MessageReplaced { window, .. }
             | Self::MessageRemoved { window, .. }
             | Self::EchoReconciled { window, .. }
