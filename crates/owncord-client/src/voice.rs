@@ -48,7 +48,7 @@ use owncord_core::{
     Busy, CommandRoom, LeaveOutcome, SessionCommand, SessionHandle, VoiceSignal, new_request_id,
 };
 use owncord_crypto::IdentityKey;
-use owncord_proto::payloads::VoiceStateRow;
+use owncord_proto::payloads::{Auth, VoiceStateRow};
 use owncord_proto::{ChannelId, RequestId, SessionId, UserId};
 use owncord_voice_api::{
     CallOwnership, CallSecurity, DeviceSelection, DisconnectReason, JoinAttempt, KeyRole,
@@ -69,6 +69,9 @@ pub struct VoiceCounters {
     pub gated: AtomicU64,
     /// Tokens that matched no outstanding join.
     pub stray_tokens: AtomicU64,
+    /// Call security dropped because `auth_ok` named another user than it
+    /// was set for.
+    pub security_dropped: AtomicU64,
     /// Engine outputs for an owner that is not the current call.
     pub stale_outputs: AtomicU64,
     /// Directives the engine refused as busy.
@@ -137,12 +140,17 @@ impl SessionVoice {
     }
 
     /// Records the signed-in user. Security set for another user (before
-    /// `auth_ok` named this one) is dropped, so later joins are refused.
-    fn set_me(&mut self, me: UserId) {
+    /// `auth_ok` named this one) is dropped, so later joins are refused, and
+    /// an outstanding join is given up: its token then counts as stray and
+    /// is left. Returns whether security was dropped.
+    fn set_me(&mut self, me: UserId) -> bool {
         self.me = Some(me);
         if self.security.as_ref().is_some_and(|sec| sec.me != me) {
             self.security = None;
+            self.outstanding = None;
+            return true;
         }
+        false
     }
 }
 
@@ -275,7 +283,7 @@ impl VoiceOrchestrator {
                 server_left: None,
                 leave_unsent: false,
                 security: None,
-                auth_identity,
+                auth_identity: auth_identity.filter(|k| Auth::identity_key_is_valid(k)),
             },
         );
         st.changed = true;
@@ -662,8 +670,12 @@ impl VoiceOrchestrator {
                 self.on_roster(st, session, None, &roster, held_here);
             }
             VoiceSignal::Resumed { me, after_restart } => {
-                if let Some(s) = st.sessions.get_mut(&session) {
-                    s.set_me(me);
+                if let Some(s) = st.sessions.get_mut(&session)
+                    && s.set_me(me)
+                {
+                    self.counters
+                        .security_dropped
+                        .fetch_add(1, Ordering::Relaxed);
                 }
                 if let Some(owner) = held_here {
                     if after_restart {
@@ -847,8 +859,9 @@ impl VoiceOrchestrator {
         };
         s.outstanding = None;
         let Some(security) = s.security.clone() else {
-            // Unreachable while `join` requires security and nothing clears
-            // it; never leave the server holding a join nobody will use.
+            // Unreachable: `join` requires security and `set_me` gives up
+            // the outstanding join when it drops it. Never leave the server
+            // holding a join nobody will use.
             Self::queue_leave(s, None, None);
             return;
         };
@@ -889,8 +902,12 @@ impl VoiceOrchestrator {
         let Some(s) = st.sessions.get_mut(&session) else {
             return;
         };
-        if let Some(me) = me {
-            s.set_me(me);
+        if let Some(me) = me
+            && s.set_me(me)
+        {
+            self.counters
+                .security_dropped
+                .fetch_add(1, Ordering::Relaxed);
         }
         let Some(me) = s.me else { return };
         if let Some(owner) = held_here {

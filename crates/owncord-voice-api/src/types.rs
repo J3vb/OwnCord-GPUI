@@ -327,8 +327,9 @@ pub enum VoiceInboundEvent {
         channel: ChannelId,
         /// Everyone in it.
         participants: Vec<VoiceParticipant>,
-        /// Their latest announces (core keeps them, so a resync never loses
-        /// a peer's key).
+        /// Their latest announces, so a resync never loses a peer's key.
+        /// Filled once core keeps announces (next lane A change); empty
+        /// until then.
         announces: Vec<PeerAnnounce>,
         /// Offers may have been lost too: the engine re-announces, which
         /// makes the holder offer again.

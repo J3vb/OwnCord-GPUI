@@ -1355,3 +1355,47 @@ async fn call_security_must_match_the_session() {
     h.set_voice_security(sid, test_security(uid(7))).unwrap();
     h.join_voice(sid, ch(10)).unwrap();
 }
+
+/// `auth_ok` naming another user than the call security was set for drops
+/// it: the outstanding join is given up, its token is left on the server
+/// and never reaches the engine, and later joins wait for new security.
+#[tokio::test(start_paused = true)]
+async fn security_for_another_user_is_dropped_with_its_join() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = h.connect(params(&server, A)).await.unwrap();
+    connected(&h, sid).await;
+    server.script(|s| s.hold_voice_tokens = true);
+    h.set_voice_security(sid, test_security(uid(7))).unwrap();
+    h.join_voice(sid, ch(10)).unwrap();
+    until("joined on the server", || {
+        server.call_of_token(A) == Some(10)
+    })
+    .await;
+    h.voice().on_signal(
+        sid,
+        VoiceSignal::Resumed {
+            me: uid(9),
+            after_restart: false,
+        },
+    );
+    server.release_voice_tokens();
+    until("left on the server", || server.call_of_token(A).is_none()).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(connects(&engine), 0, "the token never reached the engine");
+    assert_eq!(h.ownership(sid), CallOwnership::None);
+    let voice = h.voice();
+    let counters = voice.counters();
+    assert_eq!(
+        counters
+            .security_dropped
+            .load(std::sync::atomic::Ordering::SeqCst),
+        1
+    );
+    assert!(matches!(
+        h.join_voice(sid, ch(10)),
+        Err(ClientError::VoiceNotReady)
+    ));
+    h.shutdown().await;
+}
