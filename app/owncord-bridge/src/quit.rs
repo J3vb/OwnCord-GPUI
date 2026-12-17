@@ -61,13 +61,21 @@ pub enum QuitPhase {
 }
 
 /// The quit sequence, a GPUI global.
-#[derive(Debug)]
 pub struct Quit {
     plan: ShutdownPlan,
     steps: Option<QuitSteps>,
     phase: QuitPhase,
     watchdog: Option<Watchdog>,
     done: Option<Receiver<ShutdownReport>>,
+    on_start: Vec<Box<dyn FnOnce()>>,
+}
+
+impl std::fmt::Debug for Quit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Quit")
+            .field("phase", &self.phase)
+            .finish_non_exhaustive()
+    }
 }
 
 impl gpui::Global for Quit {}
@@ -88,12 +96,29 @@ impl Quit {
             phase: QuitPhase::Running,
             watchdog: None,
             done: None,
+            on_start: Vec::new(),
         });
         cx.on_app_quit(|cx| {
             Self::on_app_quit(cx);
             std::future::ready(())
         })
         .detach();
+    }
+
+    /// Runs `f` on the UI thread the moment a quit starts, on every path
+    /// (a request, the last window closing, or the platform quitting), or
+    /// at once if one has already started. Ignored before
+    /// [`Quit::install`].
+    pub fn on_start(cx: &mut App, f: impl FnOnce() + 'static) {
+        if !cx.has_global::<Self>() {
+            return;
+        }
+        let q = cx.global_mut::<Self>();
+        if q.phase == QuitPhase::Running {
+            q.on_start.push(Box::new(f));
+        } else {
+            f();
+        }
     }
 
     /// Where the sequence is; `None` before [`Quit::install`].
@@ -155,6 +180,9 @@ impl Quit {
             return Start::AlreadyStarted;
         }
         q.phase = QuitPhase::Stopping;
+        for f in std::mem::take(&mut q.on_start) {
+            f();
+        }
         let Some(steps) = q.steps.take() else {
             return Start::NoRuntime;
         };
@@ -365,5 +393,36 @@ mod tests {
         });
         // The request's own task finds the sequence finished.
         cx.run_until_parked();
+    }
+
+    fn count_hook(cx: &mut TestAppContext) -> Arc<std::sync::atomic::AtomicUsize> {
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let c = Arc::clone(&calls);
+        cx.update(|cx| Quit::on_start(cx, move || _ = c.fetch_add(1, Ordering::SeqCst)));
+        calls
+    }
+
+    /// An `on_start` hook runs once when a requested quit starts; one added
+    /// after the start runs at once.
+    #[gpui::test]
+    fn start_hooks_run_once_on_a_request(cx: &mut TestAppContext) {
+        let (_log, _hung) = install(cx);
+        let calls = count_hook(cx);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        cx.update(Quit::request);
+        cx.update(Quit::request);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        let late = count_hook(cx);
+        assert_eq!(late.load(Ordering::SeqCst), 1, "a late hook runs at once");
+        until_stopped(cx);
+    }
+
+    /// The platform quitting on its own runs the hooks too.
+    #[gpui::test]
+    fn start_hooks_run_on_a_platform_quit(cx: &mut TestAppContext) {
+        let (_log, _hung) = install(cx);
+        let calls = count_hook(cx);
+        cx.update(|cx| cx.shutdown());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 }
