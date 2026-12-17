@@ -677,6 +677,20 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-17; Status: resolved (2026-12-17).
 - Refs: `crates/owncord-persist/src/writer.rs`, `crates/owncord-client/src/voice_identity.rs` (`a_pin_written_just_before_exit_is_on_disk`, `a_failed_disk_write_is_counted`).
 
+### G-205 Asking core for a resync whenever the engine refuses one trades resyncs in a loop
+- Symptom: in the design of the recovery of call signals the voice engine refuses as busy, asking core for a resync on every refusal makes a refused resync ask for the next one: under paused tokio time a test never goes idle, and in the app the session task and the voice router stay busy for as long as the engine stays full.
+- Cause: the resync core sends in answer is itself a call signal. When the engine refuses it too, asking again at once closes a loop between core and the orchestrator that no outside event breaks.
+- Fix: a refused resync marks the owed resync as not asked and asks nothing; it is asked for again only on a later event that is not that resync (a core signal, an engine output, or a directive the engine took). Any signal other than a resync that is refused asks at once, once per owed resync. `call_signals_the_engine_refused_come_back_in_a_resync` checks that the counters stand still while the engine stays busy.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `crates/owncord-client/src/voice.rs` (`VoiceOrchestrator::submit`, `ask_resync`), `crates/owncord-client/tests/client.rs`.
+
+### G-206 `FakeVoiceEngine::directives` keeps what it took before it was made busy
+- Symptom: a test that asserted the busy fake engine took nothing saw the `Connect` of the call made before.
+- Cause: `set_busy(true)` only makes later `submit` calls answer `EngineBusy`; refused directives are not recorded, but earlier accepted ones stay in the list.
+- Fix: call `take_directives()` before `set_busy(true)` when a test checks what the engine took while busy.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `crates/owncord-voice-api/src/fake.rs`, `crates/owncord-client/tests/client.rs`.
+
 ## Shell and app (step 1)
 
 ### G-125 A detached task that never wakes is dropped with what it holds

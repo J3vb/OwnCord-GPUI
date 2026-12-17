@@ -16,6 +16,7 @@
 )]
 
 use std::io::Write;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -502,10 +503,7 @@ async fn a_leave_that_found_the_queue_full_is_sent_later() {
     .await;
     // Nothing awaits here, so the session task cannot drain the queue.
     let session = h.session(sid).unwrap();
-    while session
-        .command(owncord_core::SessionCommand::SetCallHeld(None))
-        .is_ok()
-    {}
+    while session.command(filler()).is_ok() {}
     h.leave_voice(sid);
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert!(server.client_frames_of(A, "voice_leave").is_empty());
@@ -517,13 +515,17 @@ async fn a_leave_that_found_the_queue_full_is_sent_later() {
     h.shutdown().await;
 }
 
+/// A command the session drops at once: trimming a window it has not got.
+fn filler() -> owncord_core::SessionCommand {
+    owncord_core::SessionCommand::ReleaseHistory {
+        window: owncord_core::WindowKey(ch(999)),
+    }
+}
+
 fn fill_commands(h: &ClientHandle, sid: SessionId) {
     // Nothing awaits after this, so the session task cannot drain the queue.
     let session = h.session(sid).unwrap();
-    while session
-        .command(owncord_core::SessionCommand::SetCallHeld(Some(ch(10))))
-        .is_ok()
-    {}
+    while session.command(filler()).is_ok() {}
 }
 
 /// A join that finds the session's command queue full answers `Busy` and
@@ -1489,6 +1491,124 @@ async fn e2ee_signalling_flows_both_ways_for_the_held_call_only() {
             .load(std::sync::atomic::Ordering::SeqCst),
         1
     );
+    h.shutdown().await;
+}
+
+fn speak(owner: VoiceOwner) -> VoiceOutput {
+    VoiceOutput {
+        owner,
+        kind: VoiceOutputKind::Frame(OutboundSignal::Speak(true)),
+    }
+}
+
+/// The engine refuses a peer's announce and offer as busy, and again the
+/// resync asked for at once. Once it has room, its next output asks again:
+/// a lossy resync with the peer's latest announce reaches the engine for
+/// the held call.
+#[tokio::test(start_paused = true)]
+async fn call_signals_the_engine_refused_come_back_in_a_resync() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = held(&server, &h).await;
+    let CallOwnership::HeldHere(owner) = h.ownership(sid) else {
+        panic!("held")
+    };
+    let voice = h.voice();
+    let busy = || voice.counters().engine_busy.load(Ordering::SeqCst);
+    let asked = || voice.counters().resyncs_asked.load(Ordering::SeqCst);
+    let _ = engine.take_directives();
+    engine.set_busy(true);
+    server.inject_to(
+        A,
+        &json!({"type": "voice_state", "payload": {
+            "channel_id": 10, "user_id": 2, "username": "b", "muted": false,
+            "deafened": false, "camera": false, "screenshare": false,
+            "server_muted": false, "server_deafened": false,
+        }})
+        .to_string(),
+    );
+    server.inject_to(
+        A,
+        &json!({"type": "voice_e2ee_announce", "payload": {
+            "user_id": 2, "public_key": "a2V5", "signature": "c2ln",
+        }})
+        .to_string(),
+    );
+    server.inject_to(
+        A,
+        &json!({"type": "voice_e2ee_offer", "payload": {
+            "from_user_id": 2, "encrypted_key": "ZW5j", "iv": "aXY=",
+        }})
+        .to_string(),
+    );
+    until("the signals and a resync were refused", || {
+        busy() >= 4 && asked() >= 1
+    })
+    .await;
+    // Refused resyncs are not asked for again on their own.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let (busy_then, asked_then) = (busy(), asked());
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!((busy(), asked()), (busy_then, asked_then), "no resync loop");
+    engine.set_busy(false);
+    assert!(
+        engine.directives().is_empty(),
+        "the busy engine took nothing"
+    );
+    engine.emit(speak(owner)).await.unwrap();
+    until("a resync with the peer's key", || {
+        engine.directives().iter().any(|d| {
+            matches!(d, VoiceDirective::Signal {
+                owner: o,
+                event: VoiceInboundEvent::Resync { announces, lost: true, .. },
+            } if *o == owner
+                && announces.iter().any(|a| a.user == uid(2) && &*a.public_key == "a2V5"))
+        })
+    })
+    .await;
+    h.shutdown().await;
+}
+
+/// The call is made while the session's command queue is full: the frames
+/// the engine sends for it still reach the server, as a call frame needs
+/// no other command before it.
+#[tokio::test(start_paused = true)]
+async fn a_call_made_on_a_full_command_queue_still_sends_its_frames() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = h.connect(params(&server, A)).await.unwrap();
+    connected(&h, sid).await;
+    server.script(|s| s.hold_voice_tokens = true);
+    h.set_voice_security(sid, test_security(uid(7))).unwrap();
+    let request = h.join_voice(sid, ch(10)).unwrap();
+    until("joined on the server", || {
+        server.call_of_token(A) == Some(10)
+    })
+    .await;
+    fill_commands(&h, sid);
+    h.voice().on_signal(
+        sid,
+        VoiceSignal::Token {
+            channel: ch(10),
+            request: Some(request),
+            url: "/livekit".to_owned(),
+            direct_url: None,
+            token: SecretString::from("t"),
+            key_holder: false,
+        },
+    );
+    let CallOwnership::HeldHere(owner) = h.ownership(sid) else {
+        panic!("held")
+    };
+    assert_eq!(connects(&engine), 1);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    engine.emit(speak(owner)).await.unwrap();
+    until("the frame is written", || {
+        !server.client_frames_of(A, "voice_speak").is_empty()
+    })
+    .await;
     h.shutdown().await;
 }
 

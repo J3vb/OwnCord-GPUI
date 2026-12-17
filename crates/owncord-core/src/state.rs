@@ -462,12 +462,42 @@ impl DomainState {
     }
 
     /// The stored announces of peers still in the channel they announced
-    /// in.
+    /// in, each with its identity key filled in
+    /// ([`DomainState::voice_announce_with_identity`]).
     pub fn voice_keys(&self) -> Vec<Arc<VoiceE2eeAnnounceIn>> {
         self.voice_keys
             .values()
-            .map(|(_, a)| Arc::clone(a))
+            .map(|(_, a)| self.voice_announce_with_identity(a))
             .collect()
+    }
+
+    /// `announce` as the voice engine verifies it: an announce without its
+    /// own `identity_public_key` gets the member's published key, as the
+    /// protocol's verify rule says. A key the announce carries is kept, and
+    /// so is an announce whose member has none (or one past the server's
+    /// limits). Filled when read, so a key published after the announce is
+    /// used by the next resync.
+    pub fn voice_announce_with_identity(
+        &self,
+        announce: &Arc<VoiceE2eeAnnounceIn>,
+    ) -> Arc<VoiceE2eeAnnounceIn> {
+        if announce.identity_public_key.is_some() {
+            return Arc::clone(announce);
+        }
+        let Some(key) = self
+            .members
+            .get(announce.user_id)
+            .and_then(|m| m.identity_public_key.as_deref())
+        else {
+            return Arc::clone(announce);
+        };
+        let mut filled = (**announce).clone();
+        filled.identity_public_key = Some(key.to_owned());
+        if filled.within_limits() {
+            Arc::new(filled)
+        } else {
+            Arc::clone(announce)
+        }
     }
 
     /// The channel tree.

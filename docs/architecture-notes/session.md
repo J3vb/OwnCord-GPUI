@@ -38,7 +38,7 @@ the root fires even if the shutdown future is dropped.
 
 | Queue | Capacity | Sender | Receiver | Full policy |
 | --- | --- | --- | --- | --- |
-| Session commands (`SessionCommand`) | 256 | `SessionHandle`, voice orchestrator | session task | `try_send`; the caller gets `Busy`. A voice join first reserves (`SessionHandle::reserve`) a place for every command it queues on the session, so `Busy` changes nothing |
+| Session commands (`SessionCommand`) | 256 | `SessionHandle`, voice orchestrator | session task | `try_send`; the caller gets `Busy`. A voice join first reserves (`SessionHandle::reserve`) a place for every command it queues on the session, so `Busy` changes nothing. A `VoiceResync` that finds it full stays owed in the orchestrator and is asked again on its next event |
 | Reader -> reducer (`Inbound`) | 1024 | reader | session task | `try_send`; on full the reader sets `overflowed` and wakes the session, which applies what was read and resumes from the applied watermark (counted) |
 | Writer (`Outbound`) | 256 | session task | writer | `try_send`; a full queue counts as a failed write (outbox frames stay unwritten and are re-sent; pings drop). `voice_leave` is counted in `leaves_unwritten` (an `AtomicUsize` shared with the writer) until the writer wrote it; only then is its `LeaveOutcome::Sent` answered. A leave not written when the attempt ends is owed: re-sent after the next `auth_ok`, reported in `SessionExit::leave_owed`. The `auth` frame is serialised into one buffer sized up front and travels as a zeroizing string (`Outbound::Secret`) |
 | History results | 64 | fetch tasks | session task | fetch task awaits (bounded by its own JoinSet size); stale tickets are ignored |
@@ -58,7 +58,7 @@ the root fires even if the shutdown future is dropped.
 | Lock | Kind | Guards | Held for |
 | --- | --- | --- | --- |
 | `SharedAccumulator::inner` | `std::sync::Mutex` | pending groups, merge bookkeeping, ended and gated sessions | one push or one swap; `wake` runs after release |
-| `VoiceOrchestrator::state` | `std::sync::Mutex` | sessions' call ownership, outstanding joins, pending leaves (`leave_unsent`), expected move rejoins (`server_left`), the held call, `JoinAttempt`, the ownership generation | one decision, including the non-blocking `engine.submit` and command `try_send`s it makes, so directives keep decision order. The device selection is read before it is taken; the ownership `watch` is written after it is released |
+| `VoiceOrchestrator::state` | `std::sync::Mutex` | sessions' call ownership, outstanding joins, pending leaves (`leave_unsent`), expected move rejoins (`server_left`), the held call, `JoinAttempt`, the resync owed for refused call signals (`resync`), the ownership generation | one decision, including the non-blocking `engine.submit` and command `try_send`s it makes, so directives keep decision order. The device selection is read before it is taken; the ownership `watch` is written after it is released |
 | `Inner::registry` | `std::sync::Mutex` | live sessions and unacknowledged `SessionEnded` barriers, one map each | check, insert, remove or look up; `connect` checks the profile and inserts in one section, teardown removes the session, sets the barrier and counts itself in `Inner::teardowns` in one section |
 | `Mailbox::slots` | `std::sync::Mutex` | key -> slot map | create, remove or snapshot the map |
 | Mailbox slot value | `std::sync::Mutex<Option<V>>` + `AtomicBool` dirty | one latest value | one store or one take |
@@ -116,10 +116,18 @@ lock.
   pending and is queued before that session's next join, on its next
   signal, or at teardown (owed when it cannot be queued there). A join
   reserves room in the session's command queue for the held call's
-  `SetCallHeld` and `voice_leave` (or a pending leave) and the
-  `voice_join` before it ends the call or bumps the attempt; when the
-  queue has no room it answers `Busy` and the call, the attempt and the
-  outstanding join stay as they were.
+  `voice_leave` (or a pending leave) and the `voice_join` before it ends
+  the call or bumps the attempt; when the queue has no room it answers
+  `Busy` and the call, the attempt and the outstanding join stay as they
+  were. Call frames are queued under the state lock only for the held
+  call, so each is ahead of that call's `voice_leave`; the session needs no
+  separate call-held command to write them. A call signal the engine
+  refuses is owed to the held call (`State::resync`, under the state lock)
+  and asked of core as `SessionCommand::VoiceResync` (`try_send`; a full
+  queue leaves it to the next core signal, engine output or accepted
+  directive). Core owes the resync after any parked signals; the next
+  `Resync` for the call settles it. A refused resync never asks again by
+  itself (G-205).
 - **Teardown.** Step 1 sets the profile's barrier and counts the teardown
   in `Inner::teardowns` as the session leaves the registry (one critical
   section, so shutdown always sees the session or its teardown), then

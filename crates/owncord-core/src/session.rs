@@ -201,7 +201,8 @@ pub enum VoiceSignal {
     },
     /// `voice_e2ee_announce` of a peer in this user's voice channel (live
     /// or from `voice_roster`). Core keeps the latest per peer for
-    /// [`VoiceSignal::Resync`].
+    /// [`VoiceSignal::Resync`]. An announce without its own identity key
+    /// carries the member's published one.
     Announce(Arc<VoiceE2eeAnnounceIn>),
     /// `voice_e2ee_offer` relayed to this user.
     Offer(VoiceE2eeOfferIn),
@@ -209,7 +210,8 @@ pub enum VoiceSignal {
     Resync {
         /// Everyone in voice.
         roster: Vec<VoiceStateRow>,
-        /// The latest announce of each peer still in this user's channel.
+        /// The latest announce of each peer still in this user's channel,
+        /// identity keys filled in as for [`VoiceSignal::Announce`].
         announces: Vec<Arc<VoiceE2eeAnnounceIn>>,
         /// Signals a roster cannot rebuild (more than the parked limit)
         /// were dropped too: the held call and an outstanding join are
@@ -352,8 +354,10 @@ pub enum SessionCommand {
         /// Whether it reached the socket.
         reply: oneshot::Sender<LeaveOutcome>,
     },
-    /// The orchestrator's call ownership changed: `Some` while held here.
-    SetCallHeld(Option<ChannelId>),
+    /// The orchestrator needs the call state again (the engine refused a
+    /// call signal): a [`VoiceSignal::Resync`] follows, after any signals
+    /// already waiting.
+    VoiceResync,
     /// Read one page of older history into a window (section 4.8). Ignored
     /// while a page or revalidation of the window runs, or when nothing is
     /// older.
@@ -379,9 +383,11 @@ pub enum SessionCommand {
         /// The window.
         window: WindowKey,
     },
-    /// A frame of the call held here. Written only to an open socket while
-    /// a call is held; otherwise dropped and counted, never queued (the
-    /// engine announces again after a resume, section 9.4).
+    /// A frame of the call held here. The orchestrator queues one only for
+    /// the call it holds, under its state lock, so it is ahead of that
+    /// call's `voice_leave`. Written only to an open socket; otherwise
+    /// dropped and counted, never queued (the engine announces again after
+    /// a resume, section 9.4).
     VoiceFrame(VoiceFrame),
     /// The OS reports the network came back: probe at once (section 4.5).
     NetworkUp,
@@ -402,7 +408,7 @@ impl std::fmt::Debug for SessionCommand {
             Self::Discard { .. } => "Discard",
             Self::VoiceJoin { .. } => "VoiceJoin",
             Self::VoiceLeave { .. } => "VoiceLeave",
-            Self::SetCallHeld(_) => "SetCallHeld",
+            Self::VoiceResync => "VoiceResync",
             Self::LoadOlder { .. } => "LoadOlder",
             Self::LoadNewer { .. } => "LoadNewer",
             Self::ReleaseHistory { .. } => "ReleaseHistory",
@@ -447,8 +453,7 @@ pub struct SessionCounters {
     pub voice_dropped: AtomicU64,
     /// Voice frames from the server outside its limits, dropped.
     pub voice_frames_refused: AtomicU64,
-    /// Call frames not written: no open socket, a full writer queue or no
-    /// call held.
+    /// Call frames not written: no open socket or a full writer queue.
     pub voice_frames_unsent: AtomicU64,
     /// Sequenced frames applied.
     pub applied: AtomicU64,
@@ -885,7 +890,6 @@ struct Task {
     leave_owed: bool,
     /// `voice_leave` frames queued to a writer and not yet written.
     leaves_unwritten: Arc<AtomicUsize>,
-    call_held: Option<ChannelId>,
     restart: Option<RestartPlan>,
     restart_recovery: bool,
     first_auth: Option<(Instant, Instant)>,
@@ -958,7 +962,6 @@ impl Task {
             wake_next_dial: false,
             leave_owed: p.leave_owed,
             leaves_unwritten: Arc::new(AtomicUsize::new(0)),
-            call_held: None,
             restart: None,
             restart_recovery: false,
             gap_streak: 0,
@@ -1003,6 +1006,7 @@ impl Task {
         }
         let a = Arc::new(a);
         if self.domain.apply_voice_announce(Arc::clone(&a)) {
+            let a = self.domain.voice_announce_with_identity(&a);
             self.voice(VoiceSignal::Announce(a));
         }
     }
@@ -1095,6 +1099,20 @@ impl Task {
             self.voice_lost |= std::mem::take(&mut self.voice_lost_after);
             self.flush_voice();
         }
+    }
+
+    /// Owes a [`VoiceSignal::Resync`] (not lossy), after the parked signals
+    /// when there are any, and sends what has room.
+    fn owe_voice_resync(&mut self) {
+        if self.stop.is_cancelled() {
+            return;
+        }
+        if self.voice_parked.is_empty() {
+            self.voice_resync_owed = true;
+        } else {
+            self.voice_resync_after = true;
+        }
+        self.flush_voice();
     }
 
     /// The `reserve` arm found room in the voice queue.
@@ -2116,7 +2134,7 @@ impl Task {
                 }
             }
             SessionCommand::VoiceLeave { reply } => self.queue_leave(live, Some(reply)),
-            SessionCommand::SetCallHeld(c) => self.call_held = c,
+            SessionCommand::VoiceResync => self.owe_voice_resync(),
             // Offline, pages wait: the reconnect revalidates every window.
             SessionCommand::LoadOlder { window } if live.is_some() => {
                 self.start_page(window, PageDir::Older);
@@ -2135,15 +2153,14 @@ impl Task {
                 }
             }
             SessionCommand::VoiceFrame(frame) => {
-                let sent = self.call_held.is_some()
-                    && live.is_some_and(|l| match &frame {
-                        // An id, so an error answering the frame is never
-                        // read as an id-less join refusal.
-                        VoiceFrame::Announce(a) => write(l, Some(new_request_id()), a),
-                        VoiceFrame::Offer(o) => write(l, Some(new_request_id()), o),
-                        VoiceFrame::Speak(s) => write(l, Some(new_request_id()), s),
-                        VoiceFrame::Watch(w) => write(l, Some(new_request_id()), w),
-                    });
+                let sent = live.is_some_and(|l| match &frame {
+                    // An id, so an error answering the frame is never
+                    // read as an id-less join refusal.
+                    VoiceFrame::Announce(a) => write(l, Some(new_request_id()), a),
+                    VoiceFrame::Offer(o) => write(l, Some(new_request_id()), o),
+                    VoiceFrame::Speak(s) => write(l, Some(new_request_id()), s),
+                    VoiceFrame::Watch(w) => write(l, Some(new_request_id()), w),
+                });
                 if !sent {
                     bump(&self.counters.voice_frames_unsent);
                 }

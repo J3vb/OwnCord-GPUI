@@ -1253,6 +1253,77 @@ async fn a_resync_carries_the_latest_announce_of_each_peer() {
     h.finish().await;
 }
 
+/// A peer's announce without its own identity key carries the member's
+/// published key (the protocol's verify rule), live and in a resync; a key
+/// the announce carries is never replaced, and a member with none leaves
+/// the announce as it came.
+#[tokio::test(start_paused = true)]
+async fn an_announce_without_an_identity_key_gets_the_members_key() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    for (id, key) in [
+        (2, Some("bWVtYmVyMg==")),
+        (3, Some("bWVtYmVyMw==")),
+        (4, None),
+    ] {
+        let mut user = json!({"id": id, "username": format!("u{id}"), "role_ids": []});
+        if let Some(k) = key {
+            user["identity_public_key"] = json!(k);
+        }
+        h.server
+            .broadcast("member_join", json!({"user": user, "status": "online"}));
+    }
+    h.server.inject(&voice_state(ME, 10));
+    for id in [2, 3, 4] {
+        h.server.inject(&voice_state(id, 10));
+    }
+    h.server.inject(&announce(2, "a2V5Mg=="));
+    h.server.inject(
+        &json!({"type": "voice_e2ee_announce", "payload": {
+            "user_id": 3, "public_key": "a2V5Mw==", "signature": "c2ln",
+            "identity_public_key": "b3du",
+        }})
+        .to_string(),
+    );
+    h.server.inject(&announce(4, "a2V5NA=="));
+    let mut live = Vec::new();
+    while live.len() < 3 {
+        let sig = tokio::time::timeout(Duration::from_secs(5), h.voice.recv())
+            .await
+            .expect("a voice signal")
+            .unwrap();
+        if let VoiceSignal::Announce(a) = sig {
+            live.push((a.user_id.get(), a.identity_public_key.clone()));
+        }
+    }
+    let want = vec![
+        (2, Some("bWVtYmVyMg==".to_owned())),
+        (3, Some("b3du".to_owned())),
+        (4, None),
+    ];
+    assert_eq!(live, want);
+    h.handle.command(SessionCommand::VoiceResync).unwrap();
+    let resync = loop {
+        let sig = tokio::time::timeout(Duration::from_secs(5), h.voice.recv())
+            .await
+            .expect("a voice signal")
+            .unwrap();
+        if let VoiceSignal::Resync {
+            announces, lost, ..
+        } = sig
+        {
+            assert!(!lost, "an asked-for resync is not lossy");
+            break announces;
+        }
+    };
+    let keys: Vec<_> = resync
+        .iter()
+        .map(|a| (a.user_id.get(), a.identity_public_key.clone()))
+        .collect();
+    assert_eq!(keys, want);
+    h.finish().await;
+}
+
 /// `voice_roster` is applied as every state, then every key; a key for a
 /// member of the roster is signalled after that member's state.
 #[tokio::test(start_paused = true)]
@@ -1290,10 +1361,11 @@ async fn a_voice_roster_frame_signals_states_then_keys() {
     h.finish().await;
 }
 
-/// Call frames go out only while a call is held and the socket is open;
-/// otherwise they are dropped and counted, never queued.
+/// A call frame is written to the open socket as it comes, with no other
+/// command before it; with the socket down it is dropped and counted,
+/// never queued.
 #[tokio::test(start_paused = true)]
-async fn call_frames_are_written_only_while_a_call_is_held() {
+async fn call_frames_are_written_only_to_an_open_socket() {
     let mut h = Harness::mem(server());
     h.connected().await;
     let speak = || {
@@ -1301,18 +1373,6 @@ async fn call_frames_are_written_only_while_a_call_is_held() {
             speaking: Some(true),
         }))
     };
-    h.handle.command(speak()).unwrap();
-    h.until("dropped", Duration::from_secs(5), |h| {
-        h.handle
-            .counters()
-            .voice_frames_unsent
-            .load(Ordering::SeqCst)
-            == 1
-    })
-    .await;
-    h.handle
-        .command(SessionCommand::SetCallHeld(Some(ch(10))))
-        .unwrap();
     h.handle.command(speak()).unwrap();
     h.until("written", Duration::from_secs(5), |h| {
         h.server.client_frames_of(TOKEN, "voice_speak").len() == 1
@@ -1322,6 +1382,22 @@ async fn call_frames_are_written_only_while_a_call_is_held() {
         h.server.client_frames_of(TOKEN, "voice_speak")[0]["payload"],
         json!({"speaking": true})
     );
+    h.conn().fail_next_dials(1000);
+    h.server.cut_all();
+    h.until("offline", Duration::from_secs(5), |h| {
+        !matches!(h.state(), ConnectionState::Connected { .. })
+    })
+    .await;
+    h.handle.command(speak()).unwrap();
+    h.until("dropped", Duration::from_secs(5), |h| {
+        h.handle
+            .counters()
+            .voice_frames_unsent
+            .load(Ordering::SeqCst)
+            == 1
+    })
+    .await;
+    assert_eq!(h.server.client_frames_of(TOKEN, "voice_speak").len(), 1);
     h.finish().await;
 }
 
@@ -1374,9 +1450,6 @@ async fn an_error_answering_a_call_frame_never_fails_the_join() {
     let mut h = Harness::mem(server());
     h.connected().await;
     h.server.script(|s| s.hold_voice_tokens = true);
-    h.handle
-        .command(SessionCommand::SetCallHeld(Some(ch(10))))
-        .unwrap();
     h.handle
         .command(SessionCommand::VoiceJoin {
             request: owncord_core::new_request_id(),
