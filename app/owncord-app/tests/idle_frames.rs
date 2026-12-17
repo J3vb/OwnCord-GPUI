@@ -21,7 +21,15 @@ use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
 
 struct NoChat;
 impl ChatActions for NoChat {
-    fn send_message(&self, _: SessionId, _: ChannelId, _: String, _: &mut App) {}
+    fn send_message(
+        &self,
+        _: SessionId,
+        _: ChannelId,
+        _: String,
+        _: &mut App,
+    ) -> Result<(), feat_chat::SendRejected> {
+        Ok(())
+    }
     fn load_older(&self, _: SessionId, _: WindowKey, _: &mut App) {}
     fn load_newer(&self, _: SessionId, _: WindowKey, _: &mut App) {}
     fn release_history(&self, _: SessionId, _: WindowKey, _: &mut App) {}

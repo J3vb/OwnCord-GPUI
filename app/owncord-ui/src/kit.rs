@@ -8,11 +8,12 @@ use std::time::Duration;
 
 use gpui::{
     AnyWindowHandle, App, AppContext as _, AssetSource, Context, ElementId, Entity, FocusHandle,
-    IntoElement, Render, SharedString, Styled as _, Subscription, Task, Window, WindowOptions,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
+    Subscription, Task, Window, WindowOptions,
 };
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox as KitCheckbox;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{Icon as KitIcon, Sizable as _};
 
@@ -228,6 +229,103 @@ impl TextField {
     /// it (the top bar's search).
     pub fn render_plain(&self, id: ElementId) -> impl IntoElement + use<> {
         Input::new(&self.state).id(id).appearance(false).small()
+    }
+}
+
+/// What a [`ComposerEditor`] reports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ComposerEvent {
+    /// The text changed (typing, paste, an IME commit).
+    Changed,
+    /// Enter (without Shift) asked to send. Never raised for the Enter that
+    /// an input method uses to commit a composition.
+    Submit,
+}
+
+/// Most rows the composer grows to before it scrolls.
+pub const COMPOSER_MAX_ROWS: usize = 10;
+
+/// The message composer (section 10.3): multi-line, grows from one row to
+/// [`COMPOSER_MAX_ROWS`], Enter sends, Shift+Enter inserts a newline, IME
+/// through the kit's input handler. Mentions, emoji tokens and caret-anchored
+/// popups build on this type in phase 2.
+#[derive(Debug, Clone)]
+pub struct ComposerEditor {
+    state: Entity<TextareaState>,
+}
+
+impl ComposerEditor {
+    /// An empty composer with `placeholder`.
+    pub fn new(placeholder: Text, window: &mut Window, cx: &mut App) -> Self {
+        let state = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(1, COMPOSER_MAX_ROWS)
+                .submit_on_enter(true)
+                .placeholder(placeholder.resolve())
+        });
+        Self { state }
+    }
+
+    /// The current text, including any text an IME is still composing.
+    pub fn value(&self, cx: &App) -> SharedString {
+        self.state.read(cx).value()
+    }
+
+    /// Whether an input method is composing (the marked text is not final).
+    pub fn is_composing(&self, cx: &App) -> bool {
+        self.state.read(cx).is_composing()
+    }
+
+    /// Replaces the text; the caret goes to the end.
+    pub fn set_value(&self, value: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
+        let value = value.into();
+        self.state
+            .update(cx, |s, cx| s.set_value(value, window, cx));
+    }
+
+    /// Replaces the placeholder.
+    pub fn set_placeholder(&self, placeholder: Text, window: &mut Window, cx: &mut App) {
+        self.state.update(cx, |s, cx| {
+            s.set_placeholder(placeholder.resolve(), window, cx)
+        });
+    }
+
+    /// Moves keyboard focus here.
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        self.state.update(cx, |s, cx| s.focus(window, cx));
+    }
+
+    /// Whether the composer has keyboard focus.
+    pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
+        gpui::Focusable::focus_handle(self.state.read(cx), cx).is_focused(window)
+    }
+
+    /// Calls `f` on every change and on Enter.
+    pub fn subscribe<T: 'static>(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<T>,
+        f: impl Fn(&mut T, ComposerEvent, &mut Window, &mut Context<T>) + 'static,
+    ) -> Subscription {
+        cx.subscribe_in(
+            &self.state,
+            window,
+            move |this, _, ev: &InputEvent, w, cx| match ev {
+                InputEvent::Change => f(this, ComposerEvent::Changed, w, cx),
+                InputEvent::PressEnter { shift: false, .. } => {
+                    f(this, ComposerEvent::Submit, w, cx)
+                }
+                _ => {}
+            },
+        )
+    }
+
+    /// The element, `id` for tests and focus order.
+    pub fn render(&self, id: ElementId) -> impl IntoElement + use<> {
+        gpui::div()
+            .id(id)
+            .w_full()
+            .child(Textarea::new(&self.state))
     }
 }
 

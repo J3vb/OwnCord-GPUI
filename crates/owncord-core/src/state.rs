@@ -410,6 +410,11 @@ impl DomainState {
         self.read.take_marks(now)
     }
 
+    /// The channel whose counters the reader keeps at zero (it is read).
+    pub fn reading(&self) -> Option<ChannelId> {
+        self.read.reading()
+    }
+
     /// A channel's unread counters.
     pub fn unread(&self, channel: ChannelId) -> Option<crate::rows::UnreadRow> {
         self.read.get(channel)

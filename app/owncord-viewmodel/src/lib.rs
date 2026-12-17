@@ -13,6 +13,7 @@
 //! only the ones that changed.
 
 pub mod channel_tree;
+pub mod composer_draft;
 #[cfg(feature = "fixtures")]
 pub mod fixtures;
 pub mod member_groups;
@@ -25,6 +26,7 @@ pub mod source;
 pub mod time;
 
 pub use channel_tree::{ChannelGroup, ChannelTree, GroupKey, VoiceParticipant, group_channels};
+pub use composer_draft::{ComposerDrafts, DraftKey};
 pub use member_groups::{GroupEntry, GroupKind, MemberGroup};
 pub use member_list::{Member, MemberList};
 pub use message_window::{GROUP_THRESHOLD_MS, ListChange, MessageWindow, WindowRow};

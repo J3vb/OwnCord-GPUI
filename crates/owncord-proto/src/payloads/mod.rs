@@ -21,7 +21,7 @@ pub use channels::{ChannelCreate, ChannelDelete, ChannelUpdate};
 pub use chat::{
     Attachment, ChannelFocus, ChatDeleted, ChatEdited, ChatMessage, ChatSend, ChatSendOk,
     ImportedAuthor, MAX_MESSAGE_CHARS, MessageAuthor, MessageKind, ThreadFocus, Timestamp,
-    WebhookAuthor,
+    WebhookAuthor, message_too_long,
 };
 pub use connection::{
     Auth, AuthError, AuthOk, ErrorFrame, GameActivityPolicy, MAX_IDENTITY_KEY_LEN,
