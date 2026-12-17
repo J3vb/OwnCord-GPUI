@@ -19,7 +19,7 @@ use owncord_ui::theme::{avatar_color, avatar_initial};
 use owncord_ui::{Button, ButtonKind, Key, MenuItem, Text, Theme, UserText};
 use owncord_viewmodel::ConnectionBadge;
 
-use super::shell::ServerShell;
+use super::shell::{Fold, ServerShell};
 use super::tabs::{TabMode, TabSizes, fit_tabs};
 use crate::actions::ToggleMembers;
 
@@ -318,7 +318,9 @@ pub fn top_bar(
         _ => c.yellow,
     };
     let tabs = server_tabs(shell, window, cx);
+    let narrow = ServerShell::fold(window) == Fold::Narrow;
     let me = cx.entity().downgrade();
+    let menu = cx.entity().downgrade();
     let bar = TopBar::new()
         .h(t.layout.top_bar_height)
         .bg(c.bg_tertiary)
@@ -331,6 +333,20 @@ pub fn top_bar(
                 .flex()
                 .items_center()
                 .gap(t.space.s4)
+                .when(narrow, |d| {
+                    d.child(
+                        div().debug_selector(|| "sidebar-menu".into()).child(
+                            Button::icon(
+                                "sidebar-menu",
+                                IconName::Menu,
+                                Text::new(Key::ChannelsMenu),
+                            )
+                            .on_click(move |_, cx| {
+                                menu.update(cx, |s, cx| s.toggle_sidebar(cx)).ok();
+                            }),
+                        ),
+                    )
+                })
                 .child(
                     div()
                         .flex_none()
