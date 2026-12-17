@@ -5422,6 +5422,7 @@ dependencies = [
  "owncord-platform",
  "owncord-proto",
  "owncord-text",
+ "tokio",
 ]
 
 [[package]]
