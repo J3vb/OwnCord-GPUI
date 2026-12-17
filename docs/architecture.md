@@ -1226,10 +1226,13 @@ livekit-net 0.2.0 offers a process-global hook (`set_ws_client`,
   `"owncord-voice-e2ee-announce-v1" || userId || ephemeral pubkey`; per-join
   ECDH P-256 with a reusable private key; HKDF-SHA256 (salt
   `"owncord-voice-e2ee-v1"`, info per offer version); AES-256-GCM offers v1, v2
-  and v3 with all receive checks (version, slot <= 1, reserved flags, epoch
-  rollback, v3 binding); safety numbers.
+  and v3 with all stateless receive checks (version, slot <= 1, reserved
+  flags, epoch range, v3 binding, a minimum layout per peer); safety numbers;
+  pin sets. Offers are wrapped for and opened from a `VerifiedPeer` only,
+  which only a verified announce produces.
 - `owncord-voice::e2ee` key-holder state machine (port of the current client's
-  logic), driving the LiveKit key provider (`EncryptionType::Gcm`, shared key =
+  logic; owns the per-peer epoch rollback check and requires v3 offers from a
+  peer that announced `bound_offers`), driving the LiveKit key provider (`EncryptionType::Gcm`, shared key =
   UTF-8 bytes of the base64 room key, ratchet window 0, failure tolerance -1,
   slots 0/1 validated before every SDK call).
 - Roster events reach the machine in order through `VoiceInbound`: the roster

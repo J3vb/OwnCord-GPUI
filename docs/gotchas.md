@@ -737,6 +737,13 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-16; Status: resolved (2026-12-16).
 - Refs: OwnCord `docs/server-configuration.md` (first-run setup wizard), `docs/api.md` (`POST /admin/api/setup`).
 
+### G-200 Node's `module.register()` is deprecated for loading the client's TypeScript
+- Symptom: `testdata/gen-vectors.mjs` printed `DEP0205 module.register() is deprecated` while importing the current client's `e2eeCrypto.ts`.
+- Cause: Node 26 deprecates the off-thread `register()` loader hooks in favour of the in-thread `registerHooks()`. The hook is needed at all because the client imports `@lib/logger` (a bundler alias) and relative paths without the `.ts` extension, which Node's type stripping does not add.
+- Fix: the generator uses `registerHooks({ resolve })` to map `@lib/logger` to a silent stub and add `.ts` to extensionless relative imports; the client's files run unchanged.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `crates/owncord-crypto/testdata/gen-vectors.mjs`.
+
 ## Message list
 
 ### G-220 A one-row splice over the scroll anchor moves the reader
