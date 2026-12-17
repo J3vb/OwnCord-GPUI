@@ -89,6 +89,41 @@ trip.
 **Not measured here.** Windows; a release build; a real server over the
 network; Wayland.
 
+### Release build, CI runners (2026-12-17, lane G)
+
+**Environment.** GitHub-hosted runners, no GPU. Linux: `ubuntu-24.04`
+(image 20261129.29, 4 vCPU), Xvfb 1920x1080x24 with no window manager, Mesa
+lavapipe (software Vulkan). Windows: `windows-2025` (image
+win25-vs2026 20261213.340), display adapter "Microsoft Hyper-V Video", no
+GPU. Other jobs ran on other runners at the same time.
+
+**Build.** `measure` example, **release** build (`cargo build --release -p
+owncord-app --example measure`) at `19a2885`, which is `main` at `2744b5d`
+plus the nightly workflow. Same run as step 1: real app wiring, in-process
+fake server, one server, 40 messages, window 1280x800. Measured by
+`scripts/measure.sh` (Linux: `VmRSS`, `VmHWM`) and `scripts/measure.ps1`
+(Windows: working set, peak working set, private bytes), 600 s each, from
+the first run of the `Nightly` workflow.
+
+| Budget | Target / fail | Linux (lavapipe) | Windows (no GPU) |
+| --- | --- | --- | --- |
+| B1 | <= 500 ms / > 800 ms | 7,176 ms | 176 ms |
+| B1c | <= 150 ms / > 300 ms | 6,819 ms | 105 ms |
+| B2 | <= 150 MB / > 220 MB | 173 MB RSS at 30 s and 600 s (peak 173 MB) | 62 MB working set at 30 s, 16 MB at 600 s (peak 65 MB, private bytes 32 MB) |
+| B7 | 0 frames | 0 | 0 |
+
+**Reading.** The release build drops Linux B2 from 236 MB (debug, step 1) to
+173 MB on the runner; a 90 s release run in the agent container gave 169 MB.
+Both are below the 220 MB fail mark but above the 150 MB target, and both
+include the software Vulkan driver's own memory, so they are an upper bound
+for Linux. On Windows the process uses 32 MB of private memory; its working
+set fell from 62 MB to 16 MB while idle (G-322), so later runs report the
+private working set (what Task Manager shows) next to it. Linux B1 on the
+runner is dominated by lavapipe start-up (778 ms in the agent container with
+the same build) and says nothing about the target. The GPU-machine number and
+the comparison with the current client on the same PC are still open; the
+nightly keeps these runner numbers as a trend.
+
 ---
 
 ## IME probe

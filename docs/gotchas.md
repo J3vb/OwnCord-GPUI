@@ -447,6 +447,13 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-17; Status: resolved (2026-12-17).
 - Refs: gitleaks 8.30.1 `sources/git.go`, `.github/workflows/ci.yml` (`secret-scan`).
 
+### G-322 The working set of the idle app on a Windows runner falls far below its private memory
+- Symptom: the nightly measurement on `windows-2025` read 62 MB working set 30 s after start and 16 MB after 600 s idle, with 32 MB private bytes; a working-set B2 would look better than the memory the app really holds.
+- Cause: Windows can trim the working set of an idle process (pages move to the standby list and come back on touch); why it trims this process on the runner (memory pressure, window state) is not established.
+- Fix: `scripts/measure.ps1` reports the private working set (Task Manager's Memory column) as B2, with the working set and private bytes beside it; compare clients with the same counter on the same PC.
+- Date: 2026-12-17; Status: workaround (cause open).
+- Refs: `scripts/measure.ps1`, `Win32_PerfFormattedData_PerfProc_Process.WorkingSetPrivate`, first `Nightly` run of PR #24.
+
 ## Week-1 voice interop probe
 
 ### G-057 livekit 0.13 has no sender key-index setter
