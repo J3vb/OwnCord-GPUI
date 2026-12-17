@@ -191,6 +191,12 @@ impl SignInFlow {
     /// A flow with an in-memory pin store (pins last for this run) over the
     /// OS keychain when one opens; without one nothing is remembered.
     pub async fn open_default() -> Self {
+        Self::open_with_pins(Arc::new(PinStore::new(None))).await
+    }
+
+    /// A flow over `pins` (loaded from and saved to disk by the app) and the
+    /// OS keychain when one opens.
+    pub async fn open_with_pins(pins: Arc<PinStore>) -> Self {
         let keychain = match Keychain::open_system().await {
             Ok(k) => Some(k),
             Err(e) => {
@@ -198,11 +204,32 @@ impl SignInFlow {
                 None
             }
         };
-        Self::new(
-            Arc::new(PinStore::new(None)),
-            keychain,
-            AddrPolicy::default(),
-        )
+        Self::new(pins, keychain, AddrPolicy::default())
+    }
+
+    /// Removes the keychain entries of `users` at the server `key`: token,
+    /// remembered password, outbox key and identity key (KEY-6, forget).
+    /// Absent entries count as removed; without a keychain there is
+    /// nothing to remove. Returns whether every entry went.
+    pub async fn forget_accounts(&self, key: &str, users: &[UserId]) -> bool {
+        let Some(keychain) = &self.keychain else {
+            return true;
+        };
+        let mut all = true;
+        for &user in users {
+            for kind in [
+                AccountKind::Token,
+                AccountKind::Password,
+                AccountKind::OutboxKey,
+                AccountKind::Identity,
+            ] {
+                all &= match KeychainAccount::new(kind, user, key) {
+                    Ok(name) => keychain.delete(&name).await.is_ok(),
+                    Err(_) => false,
+                };
+            }
+        }
+        all
     }
 
     /// Parses `address` and builds its transport.

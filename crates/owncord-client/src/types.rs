@@ -13,5 +13,5 @@ pub use owncord_proto::payloads::{ChannelKind, MessageKind, UserStatus};
 pub use owncord_proto::{
     CategoryId, ChannelId, ClientMessageId, MessageId, RoleId, SessionId, UserId,
 };
-pub use owncord_transport::{AddrError, PendingCert, ServerKey};
+pub use owncord_transport::{AddrError, PendingCert, PinStore, ServerKey};
 pub use secrecy::{ExposeSecret, SecretString};

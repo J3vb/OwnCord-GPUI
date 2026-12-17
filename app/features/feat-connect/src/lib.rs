@@ -10,6 +10,7 @@
 pub mod backend;
 pub mod cert;
 pub mod flow;
+pub mod servers;
 pub mod view;
 
 use std::rc::Rc;
@@ -18,7 +19,9 @@ use gpui::{App, AppContext as _, Entity};
 use owncord_ui::DestinationRegistry;
 use owncord_viewmodel::{RouteKind, ViewModels};
 
-pub use backend::{BackendStep, CertPrompt, ConnectBackend, SignInRequest, SignedInfo, StepTask};
+pub use backend::{
+    BackendStep, CertPrompt, ConnectBackend, SavedFileNotice, SignInRequest, SignedInfo, StepTask,
+};
 pub use flow::{ConnectFlow, MAX_SIGN_OUT_WAITS, Next, Stage};
 pub use view::ConnectView;
 
@@ -37,5 +40,5 @@ pub fn register(
     });
 }
 
-// The bridge arrives in this crate with the saved-server list.
+// Layer edge from docs/architecture.md section 2.4 not used yet.
 use owncord_bridge as _;

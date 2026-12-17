@@ -14,13 +14,14 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use feat_connect::{
-    BackendStep, CertPrompt, ConnectBackend, ConnectView, SignInRequest, SignedInfo, Stage,
-    StepTask,
+    BackendStep, CertPrompt, ConnectBackend, ConnectView, SavedFileNotice, SignInRequest,
+    SignedInfo, Stage, StepTask,
 };
 use gpui::{
     App, AppContext as _, Entity, SharedString, Task, TestAppContext, VisualTestContext, px, size,
 };
 use owncord_client::types::{ExposeSecret, FailureKind, SecretString, SessionId};
+use owncord_client::{ProfileError, SavedServer};
 use owncord_viewmodel::{Route, TimeZone, ViewModels};
 
 #[derive(Default)]
@@ -29,6 +30,8 @@ struct Fake {
     replies: RefCell<VecDeque<Result<BackendStep, FailureKind>>>,
     retry_delay: Duration,
     totp_delay: Duration,
+    servers: RefCell<Vec<SavedServer>>,
+    notices: Vec<SavedFileNotice>,
 }
 
 impl Fake {
@@ -93,6 +96,35 @@ impl ConnectBackend for Shared {
     }
     fn abandon(&self) {
         self.0.calls.borrow_mut().push("abandon".into());
+    }
+    fn saved_servers(&self) -> Vec<SavedServer> {
+        self.0.servers.borrow().clone()
+    }
+    fn forget_server(&self, key: &str, _cx: &mut App) {
+        self.0.calls.borrow_mut().push(format!("forget {key}"));
+        self.0.servers.borrow_mut().retain(|s| s.key != key);
+    }
+    fn saved_file_notices(&self) -> Vec<SavedFileNotice> {
+        self.0.notices.clone()
+    }
+    fn add_server(&self, name: &str, address: &str) -> Result<String, ProfileError> {
+        let key = address.trim().to_lowercase();
+        if self.0.servers.borrow().iter().any(|s| s.key == key) {
+            return Err(ProfileError::Duplicate);
+        }
+        self.0.servers.borrow_mut().push(saved(&key, name, ""));
+        Ok(key)
+    }
+}
+
+fn saved(key: &str, name: &str, username: &str) -> SavedServer {
+    SavedServer {
+        key: key.into(),
+        address: format!("{key}:8443"),
+        name: name.into(),
+        username: username.into(),
+        last_connected: None,
+        accounts: Vec::new(),
     }
 }
 
@@ -416,4 +448,93 @@ fn a_changed_certificate_needs_the_tick_box(cx: &mut TestAppContext) {
         Some("trust bb:bb")
     );
     assert_eq!(stage(&view, &mut vcx), Stage::Form);
+}
+
+/// UI-01: picking a saved server fills the form and focuses the password;
+/// removing one asks first, and Cancel keeps it.
+#[gpui::test]
+fn a_saved_server_fills_the_form_and_removal_asks_first(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    fake.servers
+        .borrow_mut()
+        .extend([saved("home", "Home", "alice"), saved("work", "Work", "")]);
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.update(|w, cx| view.update(cx, |v, cx| v.pick_server("home", w, cx)));
+    let (host, user) = vcx.read_entity(&view, |v, cx| v.form_values(cx));
+    assert_eq!((host.as_ref(), user.as_ref()), ("home:8443", "alice"));
+    vcx.simulate_input("pw");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(
+        fake.calls.borrow().first().map(String::as_str),
+        Some("sign_in home:8443 alice pw"),
+        "the password field had the focus"
+    );
+
+    vcx.update(|w, cx| view.update(cx, |v, cx| v.ask_remove_server("work", w, cx)));
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert_eq!(vcx.read_entity(&view, |v, _| v.saved_servers().len()), 2);
+    vcx.simulate_input("x");
+    let (host, _) = vcx.read_entity(&view, |v, cx| v.form_values(cx));
+    assert_eq!(
+        host.as_ref(),
+        "home:8443x",
+        "Escape gave the focus back to the form"
+    );
+    vcx.update(|w, cx| view.update(cx, |v, cx| v.remove_server("work", w, cx)));
+    vcx.run_until_parked();
+    let keys: Vec<String> = vcx.read_entity(&view, |v, _| {
+        v.saved_servers().iter().map(|s| s.key.clone()).collect()
+    });
+    assert_eq!(keys, vec!["home".to_owned()]);
+}
+
+/// UI-01: Add Server keeps the dialog open with the reason when the list
+/// refuses, and picks the new server when it is added.
+#[gpui::test]
+fn add_server_reports_a_duplicate_and_picks_a_new_one(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    fake.servers
+        .borrow_mut()
+        .push(saved("home", "Home", "alice"));
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.update(|w, cx| view.update(cx, |v, cx| v.open_add_server(w, cx)));
+    // The name field has the focus.
+    vcx.simulate_input("Again");
+    vcx.simulate_keystrokes("tab");
+    vcx.simulate_input("home");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(vcx.read_entity(&view, |v, _| v.saved_servers().len()), 1);
+
+    vcx.simulate_keystrokes("backspace backspace backspace backspace");
+    vcx.simulate_input("lab");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(vcx.read_entity(&view, |v, _| v.saved_servers().len()), 2);
+    assert_eq!(
+        vcx.read_entity(&view, |v, _| v.selected_server().map(str::to_owned)),
+        Some("lab".to_owned())
+    );
+    let (host, _) = vcx.read_entity(&view, |v, cx| v.form_values(cx));
+    assert_eq!(host.as_ref(), "lab:8443");
+}
+
+/// Pins that could not be read keep sign-in off, and the screen says why.
+#[gpui::test]
+fn unreadable_pins_keep_sign_in_off(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake {
+        notices: vec![SavedFileNotice::PinsUnreadable("/data/pins.json".into())],
+        ..Fake::default()
+    });
+    let (_view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.simulate_input("h");
+    vcx.simulate_keystrokes("tab");
+    vcx.simulate_input("u");
+    vcx.simulate_keystrokes("tab");
+    vcx.simulate_input("p");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert!(fake.calls.borrow().is_empty(), "nothing was sent");
 }
