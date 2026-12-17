@@ -630,7 +630,8 @@ Neutral, factual wording only: this repository is public.
 ### G-090 Some probe starts get no XIM connection to Fcitx5
 - Symptom: under X11 with `XMODIFIERS=@im=fcitx`, a probe start occasionally receives every key as plain ASCII for its whole lifetime; `fcitx5-remote` keeps printing 0. The next start against the same Fcitx5 works. Seen in 4 of about 10 starts in the agent container, each after Fcitx5 had registered `@server=fcitx`; not seen with IBus.
 - Cause: not confirmed. gpui 0.3.0 connects to the XIM server once at start-up and drops the error (`X11rbClient::init(..).ok()`), so a failed handshake leaves the window without an input method and nothing in the log.
-- Fix: the headless script restarts the probe (up to five times) and records the number of starts as scenario `0-xim-connect`. Re-check on a real desktop; if it shows there, the app needs an XIM reconnect path.
+- Fix: the headless script restarts the probe (up to five times) and records the number of starts as scenario `0-xim-connect` (KNOWN when a later start connects, so the strict CI run does not fail on it). Re-check on a real desktop; if it shows there, the app needs an XIM reconnect path.
+- Update 2026-12-17: traced with prints in the patched crate over 8 runs. In some failing starts the XIM handshake never got the reply to XIM_OPEN; in others the handshake finished before the window had keyboard focus and no FocusIn followed. Making the context only after XIM_OPEN and only for a focused window did not help and was dropped.
 - Date: 2026-12-16; Status: open.
 - Refs: gpui_platform_linux 0.3.0 `linux/x11/client.rs`, zed-xim 0.3.0.
 
@@ -646,6 +647,69 @@ Neutral, factual wording only: this repository is public.
 - Cause: the scenarios ran on after the retry loop gave up, and `xdotool` addressed the window of the probe that had just been stopped; `set -e` ended the script.
 - Fix: when no start connects, the script writes a FAIL row `0-xim-connect`, skips that cell's scenarios, finishes the other cells and exits 3 (harness error). Scenario FAILs still exit 0.
 - Date: 2026-12-16; Status: resolved (2026-12-16).
+
+### G-240 IBus 1.5.29 leaves the composition on screen after Escape (X11)
+- Symptom: under X11 with IBus, Escape during a pinyin composition clears IBus's candidate popup, but the app keeps the marked text, and the next Enter sends it.
+- Cause: the engine hides the preedit, and ibus-daemon queues that for the client's post-process step, but IBus 1.5.29's input context handles no queued "hide" there (1.5.32 adds it), so ibus-x11 never sends PreeditDraw or PreeditDone. The Escape press is taken; only its release comes back.
+- Fix: the patched `gpui_platform_linux` (D-70) watches, under IBus only, for the forwarded release of an Escape press it sent while composing, with no preedit update in between, and ends the composition then, on both sides (it resets the input context). Any draw, caret move, commit, done or focus change cancels the watch.
+- Date: 2026-12-17; Status: fixed in patches/.
+- Refs: ibus 1.5.29 `src/ibusinputcontext.c`, `client/x11/main.c`; `patches/gpui_platform_linux-0.3.0/src/linux/x11/xim_handler.rs`.
+
+### G-241 IBus over XIM always reports the caret at the end of the preedit
+- Symptom: moving the caret with Left inside a pinyin composition under IBus moves nothing in the app.
+- Cause: ibus-x11 sends PreeditDraw with caret = length every time; the pinyin cursor moves inside IBus's own candidate popup. This is IBus's design, not a lost event.
+- Fix: none needed. The headless IME run expects the caret to stay at the end under IBus (scenario 4-caret-in-preedit).
+- Date: 2026-12-17; Status: by design.
+- Refs: ibus `client/x11/main.c` `_update_preedit_text_cb`.
+
+### G-242 Fcitx5 gives the caret as a highlight, not a caret position
+- Symptom: after Left Left in a Fcitx5 composition, gpui drew the caret at the end (X11) or highlighted the start of the preedit (Wayland).
+- Cause: over XIM Fcitx5 sends caret 0 and marks the text before its cursor with REVERSE feedback; over text-input-v3 it sends `cursor_begin` 0 and `cursor_end` = cursor. gpui 0.3.0 used the XIM caret as is and passed the text-input-v3 span on as a selection. XIM PreeditDraw also counts in characters and can change a part of the text (`chg_first`, `chg_len`).
+- Fix: the patched `gpui_platform_linux` keeps a preedit buffer that applies each draw, converts characters to UTF-16, places the caret after a leading REVERSE run when the caret is 0, and on Wayland puts the caret at `cursor_end`.
+- Date: 2026-12-17; Status: fixed in patches/.
+- Refs: XIM protocol PreeditDraw; wayland-protocols text-input-unstable-v3 `preedit_string`.
+
+### G-243 The candidate popup stays behind when the window moves (X11)
+- Symptom: moving the window while composing left the candidate popup at the old place, sometimes even after the next key.
+- Cause: gpui 0.3.0 sent the caret spot (SpotLocation) only after a preedit update, so the input method drew the popup for the next key at the old place first. IBus 1.5.29's panel also moves a shown popup only on its next update, not on a new spot alone.
+- Fix: the patched `gpui_platform_linux` sends the spot again on a ConfigureNotify of the focused window while composing (only when its geometry changed). The popup is in place from the next key on.
+- Date: 2026-12-17; Status: fixed in patches/ (the popup still moves only with the next key under IBus).
+- Refs: ibus 1.5.29 `ui/gtk3/candidatepanel.vala` `set_cursor_location`.
+
+### G-244 gpui-base draws the caret at the end of the marked text
+- Symptom: with the platform caret fixed, the composer still drew the caret after the last composed character.
+- Cause: gpui-base 1.0.0's input element replaced the caret with the end of the marked range whenever text was marked, ignoring the selection the input method set.
+- Fix: the patched `gpui-base` draws the caret at the input method's caret when it lies inside the marked text, else at its end.
+- Date: 2026-12-17; Status: fixed in patches/.
+- Refs: `patches/gpui-base-1.0.0/src/input/base/element.rs` `ime_caret_offset`.
+
+### G-245 GPUI cannot cancel the platform's composition
+- Symptom: there is no call to end an input method's composition when the app moves the text elsewhere (a channel switch while composing).
+- Cause: gpui 0.3.0 has no public reset-IME call; the platforms end compositions themselves only on focus loss or a click.
+- Fix: `ComposerEditor::end_composition` keeps the shown composition as typed text (what the platforms do on focus loss) before the composer's text is parked or sent. A key the input method still sends lands as new text.
+- Date: 2026-12-17; Status: worked around.
+- Refs: `app/owncord-ui/src/kit.rs`.
+
+### G-246 A submit-on-Enter textarea types a newline after the submit
+- Symptom: the composer sent "text\n" and kept a newline after sending.
+- Cause: gpui-base 1.0.0's Enter handler raises `PressEnter` and lets the action propagate; a key that nothing handles is then typed as text, so the Enter becomes "\n".
+- Fix: the composer wrapper stops plain Enter in a key-down listener, which runs after the bindings: the submit stays, the newline goes. Shift+Enter is still the editor's newline.
+- Date: 2026-12-17; Status: worked around.
+- Refs: gpui-base 1.0.0 `input/base/state.rs` `enter`.
+
+### G-247 Microsoft input methods compose on GitHub Windows runners
+- Symptom: none; this records how. The IME is tested in CI on windows-2025.
+- Cause: the runner session is interactive. `Add-WindowsCapability Language.Basic~~~zh-CN` (or `ja-JP`), `Set-WinUserLanguageList` with the input-method TIP, a `WM_INPUTLANGCHANGEREQUEST` to the window and `SendInput` key events make Microsoft Pinyin and the Microsoft Japanese IME compose in the app.
+- Fix: `probes/ime/scripts/run-windows.ps1`. The Japanese IME starts in alphanumeric mode: send VK_KANJI first.
+- Date: 2026-12-17; Status: in CI.
+- Refs: `.github/workflows/probes.yml` job `ime-windows`.
+
+### G-248 The published gpui-base test suite does not build
+- Symptom: `cargo test --manifest-path patches/gpui-base-1.0.0/Cargo.toml` fails with unresolved `crate::test_support`.
+- Cause: the test helper module is not in the published package.
+- Fix: the gpui-base change is tested from the app and the IME runs; CI runs only `gpui_platform_linux`'s unit tests.
+- Date: 2026-12-17; Status: open upstream.
+- Refs: `patches/README.md`.
 
 ## Session core
 

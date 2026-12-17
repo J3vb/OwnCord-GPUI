@@ -1,15 +1,21 @@
 name: Probes
 
-# Throwaway week-1 probes (docs/architecture.md section 14). Builds the binaries
-# a human runs by hand; nothing here gates a merge.
+# The IME probe (docs/architecture.md section 14): builds the binary a human
+# runs by hand, and runs real input methods against it on Linux (IBus, Fcitx5;
+# X11 and Wayland) and Windows (Microsoft Pinyin and Japanese). It links the
+# patched GPUI crates (D-70), so a FAIL here on a PR that touches them must be
+# fixed before the merge.
 on:
   push:
     paths:
       - "probes/ime/**"
+      - "patches/**"
       - ".github/workflows/probes.yml"
   pull_request:
     paths:
       - "probes/ime/**"
+      - "patches/**"
+      - "Cargo.toml"
       - ".github/workflows/probes.yml"
   workflow_dispatch:
 
@@ -70,8 +76,7 @@ jobs:
     # Runs the README test strings against real IMEs with no desktop: Xvfb and
     # Mesa lavapipe (software Vulkan), IBus and Fcitx5 over XIM, and sway
     # headless with Fcitx5 over text-input-v3. Key events come from xdotool and
-    # wtype. Results are in the step summary and the artifact; a FAIL in a
-    # scenario does not fail the job (it is a finding, not a harness error).
+    # wtype. Results are in the artifact; a FAIL in a scenario fails the job.
     name: IME probe headless run (ubuntu-24.04)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -94,7 +99,7 @@ jobs:
         working-directory: probes/ime
         run: cargo build --release --locked
       - name: Run IME scenarios
-        run: probes/ime/scripts/run-headless-linux.sh --out "$RUNNER_TEMP/ime-headless"
+        run: probes/ime/scripts/run-headless-linux.sh --strict --out "$RUNNER_TEMP/ime-headless"
       # actions/upload-artifact v4
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
@@ -103,5 +108,41 @@ jobs:
           path: |
             ${{ runner.temp }}/ime-headless
             !${{ runner.temp }}/ime-headless/bin
+          retention-days: 14
+          if-no-files-found: error
+
+  ime-windows:
+    # A Microsoft IME on a GitHub-hosted Windows runner composes keys sent
+    # with SendInput into the probe's input (G-247). A FAIL fails the job.
+    name: IME probe Windows run (${{ matrix.ime }})
+    runs-on: windows-2025
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        ime: [pinyin, japanese]
+    steps:
+      # actions/checkout v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      # dtolnay/rust-toolchain stable (gpui tracks the latest stable Rust)
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+      # Swatinem/rust-cache v2.9.3
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: probes/ime
+      - name: Build (release)
+        working-directory: probes/ime
+        run: cargo build --release --locked
+      - name: Run IME scenarios
+        shell: pwsh
+        run: probes/ime/scripts/run-windows.ps1 -Probe probes/ime/target/release/owncord-ime-probe.exe -Out "$env:RUNNER_TEMP/ime-windows" -Ime ${{ matrix.ime }} -Strict
+      # actions/upload-artifact v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ime-windows-${{ matrix.ime }}
+          path: ${{ runner.temp }}/ime-windows
           retention-days: 14
           if-no-files-found: error

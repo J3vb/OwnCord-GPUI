@@ -13,3 +13,7 @@ gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-pre
 gpui = "=0.3.0"
 gpui_platform = "=0.3.0"
 unicode-segmentation = "1"
+
+[patch.crates-io]
+gpui_platform_linux = { path = "../../patches/gpui_platform_linux-0.3.0" }
+gpui-base = { path = "../../patches/gpui-base-1.0.0" }
