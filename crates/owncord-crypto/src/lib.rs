@@ -7,9 +7,35 @@
 //!
 //! Never: No network, no keychain access, no LiveKit types.
 //!
-//! Layer rules: `docs/architecture.md` section 2.3 and 2.4.
+//! Layer rules: `docs/architecture.md` section 2.3 and 2.4. Design: section
+//! 7.4 (E2E-1..5) and 9.4.
+//!
+//! Byte-compatible with the current client. Ported from J3vb/OwnCord
+//! (AGPL-3.0) `Client/src/lib/net/e2eeCrypto.ts`,
+//! `Client/src/lib/net/keyPlacement.ts` and
+//! `Client/src/lib/net/identityPins.ts`; `testdata/vectors.json` is made by
+//! those files themselves (`testdata/gen-vectors.mjs`).
+//!
+//! Every type that holds private key material wipes it on drop (the
+//! aws-lc-rs keys free through `OPENSSL_cleanse`; room keys and exported
+//! identity keys are `Zeroizing`) and prints as `[redacted]` in `Debug`
+//! (E2E-4).
 
-// Layer edges from docs/architecture.md section 2.4, declared ahead of use
-// so the layering compiles from day one; step 1 replaces these with real
-// imports. `cargo xtask check-deps` keeps the edges inside the table.
-use owncord_proto as _;
+mod encoding;
+mod error;
+mod exchange;
+mod identity;
+mod pins;
+
+pub use error::CryptoError;
+pub use exchange::{
+    Binding, EphemeralKey, EphemeralPublic, Epoch, KeySlot, OfferVersion, Placement,
+    ROOM_KEY_BYTES, RoomKey, Unwrapped, WrappedOffer,
+};
+pub use identity::{
+    AnnounceSignature, IdentityKey, IdentityPublicKey, SafetyNumber, verify_announce,
+};
+pub use pins::{MAX_PINS_PER_USER, PinOutcome, PinSet};
+
+#[cfg(test)]
+mod golden;
