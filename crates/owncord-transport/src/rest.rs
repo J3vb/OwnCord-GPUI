@@ -256,7 +256,7 @@ impl Transport {
 
 /// Reads a body with `Content-Length` checked first, then a counting read
 /// (NET-3).
-async fn read_capped(
+pub(crate) async fn read_capped(
     response: &mut reqwest::Response,
     cap: u64,
 ) -> Result<Vec<u8>, TransportError> {

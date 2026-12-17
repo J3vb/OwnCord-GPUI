@@ -4341,6 +4341,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "02b614978e47ce529faee66579f2b2fe19c94aa96d910a6a9a8043b2b02d8175"
 
 [[package]]
+name = "livekit-net"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f0fb7676f2ea3384495fa6d1c56b77305874da9aaacca27e46be78c9410ac35a"
+dependencies = [
+ "async-trait",
+ "flate2",
+ "http",
+ "log",
+ "url",
+]
+
+[[package]]
 name = "lock_api"
 version = "0.4.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5598,8 +5611,10 @@ dependencies = [
 name = "owncord-transport"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
  "aws-lc-rs",
  "futures-util",
+ "livekit-net",
  "owncord-parse",
  "owncord-proto",
  "rcgen",

@@ -33,6 +33,19 @@ pub const DEFAULT_DIRECTIVE: &str = "info";
 /// `livekit_net`, ...).
 pub const MEDIA_TARGETS: &[&str] = &["livekit", "libwebrtc", "webrtc_sys"];
 
+/// Target prefixes of the network libraries under `owncord-transport`. Their
+/// trace output prints whole requests, and a LiveKit signalling request
+/// carries its access token, so they are capped at [`MEDIA_CAP`] always,
+/// even when the media cap is lifted.
+pub const NETWORK_TARGETS: &[&str] = &[
+    "tungstenite",
+    "tokio_tungstenite",
+    "hyper",
+    "reqwest",
+    "rustls",
+    "h2",
+];
+
 /// Ceiling for [`MEDIA_TARGETS`] unless lifted.
 pub const MEDIA_CAP: LevelFilter = LevelFilter::WARN;
 
@@ -98,10 +111,13 @@ impl std::fmt::Display for LogInitError {
 
 impl std::error::Error for LogInitError {}
 
-/// The media cap as a filter: everything passes except [`MEDIA_TARGETS`]
-/// above [`MEDIA_CAP`].
+/// The media cap as a filter: everything passes except [`NETWORK_TARGETS`]
+/// and (unless lifted) [`MEDIA_TARGETS`] above [`MEDIA_CAP`].
 pub fn media_cap(uncapped: bool) -> Targets {
-    let all = Targets::new().with_default(LevelFilter::TRACE);
+    let all = NETWORK_TARGETS.iter().fold(
+        Targets::new().with_default(LevelFilter::TRACE),
+        |targets, target| targets.with_target(*target, MEDIA_CAP),
+    );
     if uncapped {
         return all;
     }
@@ -257,6 +273,29 @@ mod tests {
             out.contains("media warning via log"),
             "bridge must deliver: {out}"
         );
+    }
+
+    #[test]
+    fn network_library_logs_stay_capped_when_media_is_lifted() {
+        static BRIDGE: std::sync::Once = std::sync::Once::new();
+        BRIDGE.call_once(|| {
+            let _ = tracing_log::LogTracer::init();
+        });
+        let settings = LogSettings::from_values(Some("trace".into()), Some("1".into()), true);
+        assert!(settings.media_uncapped);
+        let out = run(&settings, || {
+            log::trace!(target: "tungstenite::handshake::client", "Request: /rtc?access_token=log-token-marker");
+            log::debug!(target: "hyper_util::client", "request log-hyper-marker");
+            log::debug!(target: "livekit::x", "lifted media log-media-marker");
+            log::warn!(target: "tungstenite::protocol", "network warning via log");
+        });
+        assert!(!out.contains("log-token-marker"), "{out}");
+        assert!(!out.contains("log-hyper-marker"), "{out}");
+        assert!(
+            out.contains("log-media-marker"),
+            "media cap must lift: {out}"
+        );
+        assert!(out.contains("network warning via log"), "{out}");
     }
 
     #[test]
