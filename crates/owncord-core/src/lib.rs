@@ -15,11 +15,13 @@ pub mod connection;
 pub mod delta;
 pub mod error;
 pub mod history;
+pub mod members;
 pub mod outbox;
 pub mod rows;
 pub mod session;
 pub mod state;
 pub mod subscriptions;
+pub mod typing;
 
 pub use accumulator::{
     DeltaAccumulator, DeltaSink, DeltaView, PushOutcome, SharedAccumulator, WINDOW_OVERFLOW_ROWS,
@@ -32,7 +34,10 @@ pub use delta::{Delta, DeltaGroup, DeltaKind, HistoryEdge, Rev, WindowKey};
 pub use error::{ApiError, Busy, SessionError, TerminalReason};
 pub use history::{HistoryQuery, HistorySource, RestHistory};
 pub use outbox::{Outbox, OutboxError};
-pub use rows::{ChannelRow, FailReason, MemberRow, MessageKey, MessageRow, RowState, rich_of};
+pub use rows::{
+    ChannelRow, FailReason, GameActivity, ListeningActivity, MemberRow, MemberTimeout, MessageKey,
+    MessageRow, PresenceRow, RoleRow, RowState, UnreadRow, rich_of,
+};
 pub use session::{
     AttemptId, CommandRoom, ConnectionState, LeaveOutcome, SendTicket, ServerSession,
     SessionCommand, SessionCounters, SessionExit, SessionHandle, SessionParams, VoiceFrame,

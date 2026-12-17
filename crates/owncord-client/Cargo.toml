@@ -21,6 +21,7 @@ owncord-persist.workspace = true
 owncord-platform.workspace = true
 owncord-desktop.workspace = true
 owncord-core.workspace = true
+owncord-parse.workspace = true
 secrecy.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }

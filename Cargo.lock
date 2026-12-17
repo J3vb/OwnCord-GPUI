@@ -5386,6 +5386,7 @@ dependencies = [
  "owncord-core",
  "owncord-crypto",
  "owncord-desktop",
+ "owncord-parse",
  "owncord-persist",
  "owncord-platform",
  "owncord-proto",
@@ -5407,6 +5408,7 @@ name = "owncord-core"
 version = "0.0.0"
 dependencies = [
  "fastrand",
+ "jiff 1.1.1",
  "owncord-crypto",
  "owncord-persist",
  "owncord-proto",

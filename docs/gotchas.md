@@ -663,6 +663,13 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-16; Status: resolved (2026-12-16).
 - Refs: tokio 1.54 `JoinSet` drop, `crates/owncord-testserver/tests/session.rs`.
 
+### G-201 A queued persist write reports no disk failure, and dies with the writer
+- Symptom: in review, the peer pin flusher counted no failure on a full or read-only disk, and a pin stored just before exit could miss the file.
+- Cause: `WriterHandle::write` only queues; a disk error shows up only from `flush` or `stop`. A write-behind task that has not queued yet when the app stops the writer gets `Closed`, and its change is lost.
+- Fix: the flusher waits on `flush` after each write and counts its error; `PeerPinStore::flush` queues the newest pins and waits, and the app calls it before stopping the writer. Any other write-behind store must do the same.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `crates/owncord-persist/src/writer.rs`, `crates/owncord-client/src/voice_identity.rs` (`a_pin_written_just_before_exit_is_on_disk`, `a_failed_disk_write_is_counted`).
+
 ## Shell and app (step 1)
 
 ### G-125 A detached task that never wakes is dropped with what it holds

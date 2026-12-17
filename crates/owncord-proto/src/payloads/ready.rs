@@ -1,7 +1,7 @@
-//! `ready` (server to client), the subset step 1 reads (protocol.md "Initial
+//! `ready` (server to client), the subset this client reads so far (protocol.md "Initial
 //! State (ready)"). Fields not listed here are ignored; later lanes add them.
 
-use super::ServerPayload;
+use super::{ReadyActivity, ReadyListening, ServerPayload, WireMember, WireRole, WireTimeout};
 use crate::ServerMsgType;
 use crate::ids::{CategoryId, ChannelId, MessageId, UserId, zero_as_none};
 use serde::{Deserialize, Deserializer};
@@ -180,6 +180,22 @@ pub struct Ready {
     /// Message of the day.
     #[serde(default)]
     pub motd: Option<String>,
+    /// Every registered member with this viewer's view of their status.
+    #[serde(default)]
+    pub members: Vec<WireMember>,
+    /// Every role, position descending.
+    #[serde(default)]
+    pub roles: Vec<WireRole>,
+    /// Active timeouts this viewer may see; absent on an older server
+    /// (show none).
+    #[serde(default)]
+    pub member_timeouts: Option<Vec<WireTimeout>>,
+    /// Games being played; absent without the `game_activity` capability.
+    #[serde(default)]
+    pub activities: Option<Vec<ReadyActivity>>,
+    /// Songs being listened to; absent without `listening_activity`.
+    #[serde(default)]
+    pub listening: Option<Vec<ReadyListening>>,
 }
 
 impl ServerPayload for Ready {

@@ -5,10 +5,13 @@
 pub use crate::flow::FailureKind;
 pub use owncord_core::{
     AttemptId, ChannelRow, ConnectionState, Delta, DeltaGroup, DeltaKind, DeltaSink, FailReason,
-    HistoryEdge, MemberRow, MessageKey, MessageRow, Rev, RowState, SharedAccumulator, VisiblePanes,
-    WindowKey, rich_of,
+    GameActivity, HistoryEdge, ListeningActivity, MemberRow, MemberTimeout, MessageKey, MessageRow,
+    PresenceRow, Rev, RoleRow, RowState, SharedAccumulator, UnreadRow, VisiblePanes, WindowKey,
+    rich_of,
 };
-pub use owncord_proto::payloads::{ChannelKind, MAX_MESSAGE_CHARS, message_too_long};
-pub use owncord_proto::{CategoryId, ChannelId, ClientMessageId, MessageId, SessionId, UserId};
+pub use owncord_proto::payloads::{ChannelKind, MAX_MESSAGE_CHARS, UserStatus, message_too_long};
+pub use owncord_proto::{
+    CategoryId, ChannelId, ClientMessageId, MessageId, RoleId, SessionId, UserId,
+};
 pub use owncord_transport::{AddrError, PendingCert, ServerKey};
 pub use secrecy::{ExposeSecret, SecretString};

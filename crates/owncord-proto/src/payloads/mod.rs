@@ -10,6 +10,8 @@
 mod channels;
 mod chat;
 mod connection;
+mod members;
+mod presence;
 mod ready;
 mod rest;
 mod voice;
@@ -23,6 +25,14 @@ pub use connection::{
     Auth, AuthError, AuthOk, ErrorFrame, GameActivityPolicy, MAX_IDENTITY_KEY_LEN,
     NotificationDefault, NotificationLevel, Ping, Pong, ReplaySource, SelfUser, ServerRestart,
     ServerSettings, UploadPolicy, VideoBitrateCap, VoiceTextChat,
+};
+pub use members::{
+    MemberBan, MemberJoin, MemberTimeouts, MemberUpdate, MemberUpdateBatch, RolesUpdate,
+    UserUpdate, WireMember, WireRole, WireTimeout,
+};
+pub use presence::{
+    Presence, PresenceBatch, ReadyActivity, ReadyListening, Typing, UserStatus, WireActivity,
+    WireListening,
 };
 pub use ready::{Capabilities, ChannelKind, Ready, ReadyCategory, ReadyChannel, VoiceStateRow};
 pub use rest::{
