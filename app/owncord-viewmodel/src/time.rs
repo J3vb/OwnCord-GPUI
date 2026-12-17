@@ -48,6 +48,60 @@ pub fn until_next_day(tz: &TimeZone, now: Timestamp) -> Duration {
         .max(Duration::from_millis(1))
 }
 
+/// `unix` seconds in `tz`; `None` out of range.
+pub fn local_time(unix: i64, tz: &TimeZone) -> Option<DateTime> {
+    Timestamp::from_second(unix).ok().map(|t| tz.to_datetime(t))
+}
+
+/// The unit of a relative time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RelUnit {
+    /// Seconds.
+    Second,
+    /// Minutes.
+    Minute,
+    /// Hours.
+    Hour,
+    /// Days.
+    Day,
+    /// Months (30 days).
+    Month,
+    /// Years (365 days).
+    Year,
+}
+
+/// `unix` relative to `now` (both Unix seconds), as the current client's
+/// `<t:..:R>` does (J3vb/OwnCord `Client/src/lib/text/discordTimestamp.ts`):
+/// the largest unit the gap fills, rounded. `None` is "now"; otherwise
+/// whether it is in the future, the count and the unit.
+pub fn relative(unix: i64, now: i64) -> Option<(bool, i64, RelUnit)> {
+    const UNITS: [(RelUnit, i64); 6] = [
+        (RelUnit::Year, 365 * 86_400),
+        (RelUnit::Month, 30 * 86_400),
+        (RelUnit::Day, 86_400),
+        (RelUnit::Hour, 3_600),
+        (RelUnit::Minute, 60),
+        (RelUnit::Second, 1),
+    ];
+    let diff = i128::from(unix) - i128::from(now);
+    if diff == 0 {
+        return None;
+    }
+    let abs = diff.abs();
+    let (unit, size) = UNITS
+        .into_iter()
+        .find(|&(_, size)| abs >= i128::from(size))
+        .unwrap_or((RelUnit::Second, 1));
+    let size = i128::from(size);
+    let n = (abs + size / 2) / size;
+    Some((diff > 0, i64::try_from(n).unwrap_or(i64::MAX), unit))
+}
+
+/// The current Unix time in seconds.
+pub fn now_unix() -> i64 {
+    Timestamp::now().as_second()
+}
+
 /// The label of `local` seen on `today`.
 pub fn time_label(local: DateTime, today: Date) -> TimeLabel {
     let clock = format!("{:02}:{:02}", local.hour(), local.minute());
@@ -70,6 +124,21 @@ pub fn time_label(local: DateTime, today: Date) -> TimeLabel {
 mod tests {
     use super::*;
     use jiff::civil::date;
+
+    #[test]
+    fn relative_times_take_the_largest_whole_unit() {
+        assert_eq!(relative(100, 100), None);
+        assert_eq!(
+            relative(100 + 3 * 86_400, 100),
+            Some((true, 3, RelUnit::Day))
+        );
+        assert_eq!(relative(100, 100 + 5_400), Some((false, 2, RelUnit::Hour)));
+        assert_eq!(relative(130, 100), Some((true, 30, RelUnit::Second)));
+        assert_eq!(
+            relative(i64::MIN, i64::MAX).map(|r| r.2),
+            Some(RelUnit::Year)
+        );
+    }
 
     #[test]
     fn the_next_day_starts_at_local_midnight() {
