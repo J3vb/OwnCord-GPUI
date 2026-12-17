@@ -7,10 +7,11 @@ use std::path::Path;
 use std::sync::Arc;
 
 pub use owncord_desktop::{
-    MAX_BODY_CHARS, MAX_COUNTED_UNREAD, MAX_TITLE_CHARS, MessageNotice, NoNotifier, Notice,
-    NoticeTag, NoticeTarget, Notifier, NotifyOptions, PLATFORM_EVENT_QUEUE, Place, PlatformEvent,
-    PlatformEventSender, PlatformEvents, SystemNotifier, SystemTray, TrayCommand, TrayIcon,
-    TrayItem, TrayMenu, TrayModel, TrayStart, TrayText, platform_events,
+    MAX_BODY_CHARS, MAX_COUNTED_UNREAD, MAX_TITLE_CHARS, NoNotifier, Notice, NoticeDraft,
+    NoticePlace, NoticeTag, NoticeTarget, NoticeWords, Notifier, NotifyOptions,
+    PLATFORM_EVENT_QUEUE, PlatformEvent, PlatformEventSender, PlatformEvents, SystemNotifier,
+    SystemTray, TrayCommand, TrayIcon, TrayItem, TrayMenu, TrayModel, TrayStart, TrayText,
+    plain_body, platform_events,
 };
 pub use owncord_platform::instance::{
     self, InstanceError, InstanceLock, InstanceOptions, InstanceRequest, InstanceServer, Launch,

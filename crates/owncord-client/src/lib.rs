@@ -14,6 +14,7 @@
 pub mod client;
 pub mod error;
 pub mod flow;
+pub mod notify;
 pub mod platform;
 pub mod settings;
 pub mod signin;

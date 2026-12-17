@@ -122,7 +122,7 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| Desktop notifications | partial: Linux adapter (replace per channel, click opens the channel) built and tested; Windows toasts (replace per channel by tag, click opens the channel through the `owncord-next://` link) built; the when-to-notify rules not started |
+| Desktop notifications | partial: Linux adapter (replace per channel, click opens the channel) built and tested; Windows toasts (replace per channel by tag, click opens the channel through the `owncord-next://` link) built; the when-to-notify rules (a port of the current client's, D-44) built and tested, not yet fed by the session or shown by the app; flash and chime planned only |
 | Unread badge | not started |
 | Taskbar flash / attention | not started |
 | Per-channel notification settings | not started |
