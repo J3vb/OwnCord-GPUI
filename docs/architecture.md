@@ -198,7 +198,7 @@ tree), `feat-dms` (DM tabs, Direct popup), `feat-settings`. Later:
 | `owncord-viewmodel` | GPUI `Entity` per domain slice (section 4.7), applying `Delta`s; presentation-derived data per window (day dividers, author grouping, block filtering); `Navigator` and `VisiblePanes` | Widgets, layout |
 | `owncord-ui` | The only importer of `gpui-kit`; component facade, theme tokens and themes, i18n catalogs and `Text`, icons, overlay host, shared composite components (message list, rich text element, composer editor, avatar, member row), keymap and action registry | Talking to `owncord-client` commands (it renders view models and emits actions) |
 | `feat-*` | Screens and flows of one area: views, actions, route registrations | Depending on another `feat-*` crate, on `gpui-kit` directly, or on any `crates/` crate except through `owncord-client` re-exports |
-| `owncord-app` | `main`, process setup (hardening, crash hooks, provider install, tracing, runtime), window, shell layout, destination table, tray/hotkey/deep-link wiring, notifications through GPUI, constructs the real `owncord-voice` engine and hands it to the client | Feature logic |
+| `owncord-app` | `main`, process setup (single-instance check first, hardening, crash hooks, provider install, tracing, runtime), window, shell layout, destination table, `PlatformEvent` dispatch (tray, hotkey, deep links, notification clicks) through `owncord-client::platform`, constructs the real `owncord-voice` engine and hands it to the client | Feature logic |
 
 ### 2.4 Dependency rules (CI-enforced)
 
@@ -239,7 +239,7 @@ listed workspace crates may name them):
 | `reqwest`, `tokio-tungstenite`, `hyper*`, `rustls`, `rustls-platform-verifier`, `webpki-roots`, `livekit-net` | `owncord-transport` |
 | `livekit`, `libwebrtc`, `cpal`, `nnnoiseless`, `rtrb` | `owncord-voice` |
 | `tempfile`, `directories` | `owncord-persist` |
-| `keyring-core` and store crates, `tray-icon`, `global-hotkey`, `ashpd`, `zbus`, `interprocess`, `windows`, `libc`, `nix` | `owncord-platform` |
+| `keyring-core` and store crates, `tray-icon`, `ksni`, `global-hotkey`, `ashpd`, `zbus`, `interprocess`, `windows`, `libc`, `nix` | `owncord-platform` |
 | `image` and format decoder crates, `quick_cache` | `owncord-client` |
 | `aws-lc-rs` | `owncord-transport`, `owncord-crypto` |
 
@@ -1036,6 +1036,8 @@ Byte-compatible with the current client (section 9.4 has the protocol).
   positive `i64` ids, `host` via `ServerAddr`, <= 2 KiB).
 - **DL-2** A deep link only navigates or pre-fills; anything else asks.
 - **DL-3** The URL is the single argument after `--`.
+- Design of DL-1..DL-4, the tray and notifications:
+  `docs/architecture-notes/platform.md`.
 - **DL-4** Single-instance IPC (`interprocess`): Unix socket in
   `$XDG_RUNTIME_DIR` with mode 0600, or a named pipe restricted to the user SID
   and rejecting remote clients; messages length-prefixed, <= 4 KiB.
@@ -1684,7 +1686,7 @@ period with no open crash-class defects.
 | D-16 | `keyring-core =1.1.0` with per-OS store crates; service `com.owncord.native` | Real backend guaranteed at compile time |
 | D-17 | No database in v1: versioned JSON documents for settings, profiles, pins, updater state and the structure-only warm snapshot; one sealed file for drafts and outbox | O-08 |
 | D-18 | Images fetched and decoded by `ImageStore` with format-specific decoders; GPUI never fetches | TLS-8 and limits apply; GPUI's `image` features cannot be narrowed |
-| D-19 | Notifications through GPUI; tray via `tray-icon` (`default-features = false`, `ksni`); global keys via `global-hotkey` (Windows, X11) and the portal (Wayland) | Maintained; no GTK |
+| D-19 | Notifications through own adapters (D-40); tray via `ksni` on Linux and `tray-icon` (`default-features = false`) on Windows (G-263); global keys via `global-hotkey` (Windows, X11) and the portal (Wayland) | Maintained; no GTK |
 | D-20 | `tracing` everywhere; `tracing-appender` non-blocking lossy writer; LiveKit/libwebrtc `log` bridged and capped at `warn` | One facade; tokens in signal URLs |
 | D-21 | Fluent catalogs with generated typed keys | Literal UI text impossible by type |
 | D-22 | Pinned toolchain for the app; MSRV checked for `crates/` library crates | GPUI tracks latest stable |
@@ -1705,6 +1707,10 @@ period with no open crash-class defects.
 | D-37 | `owncord-voice` has an `UnavailableEngine` that refuses every join and holds its output channel open; it is the engine until the LiveKit engine is wired in the app | The client and app run and are measured without media code; nothing reports a call that cannot happen |
 | D-38 | The sign-in sequence (password, TOTP step, certificate pin, sign-out barrier, retry) lives in `owncord-client::flow` as `SignInFlow`; the keychain token is written only after `connect` returns Ok, and failures map to a closed `FailureKind` the UI words | Headless and testable without GPUI; one place decides when a token is kept |
 | D-39 | `owncord-viewmodel` feature `fixtures` provides a sample session (channels, people, messages, voice participants) for interaction tests, screenshots and the measurement example only | One shared sample instead of per-test copies; never enabled in the shipped binary |
+| D-40 | Notifications through own adapters in `owncord-platform`, not GPUI's API: Linux one zbus connection to `org.freedesktop.Notifications` (`replaces_id`, signals on the same connection, body-markup escaping); Windows WinRT toasts with protocol activation on a worker thread | GPUI's Linux path holds a thread per notice and cannot replace or withdraw; its Windows click works only while the process runs (G-262); the current client met the same limits |
+| D-41 | Single instance: a process-lifetime lock taken in `main` before anything else (Linux `flock` in a 0700 runtime dir, Windows named mutex per user SID) and a separate channel (`interprocess` Unix socket 0600 / pipe with a per-user DACL) with peer checks and a 4 KiB versioned frame | The lock outlives the listener and works before the runtime; the channel is local, per user and bounded (DL-4) |
+| D-42 | With a live tray, closing the main window closes it and keeps the process; Open, a link or a click builds a new main window; without a tray, closing the last window quits | GPUI cannot hide windows (G-260); matches the current client's default "minimize to tray" |
+| D-43 | The app reaches OS adapters only through `owncord-client::platform` (re-exported `owncord-desktop` types and `owncord-platform` constructors) | Keeps the section 2.4 table: the app depends on `owncord-client`, not on L1/L2 crates |
 | D-50 | Offers are wrapped for and opened from an `owncord_crypto::VerifiedPeer`, which only `verify_announce` makes; `unwrap` takes a minimum layout per peer (v3 from a peer that announced `bound_offers`) | No offer can be opened with a key that did not verify as its claimed sender's; an unbound offer cannot be relayed back to its maker |
 | D-51 | Each `VoiceDirective::Connect` carries `CallSecurity` (user id, identity key as PKCS#8 secret, the server's `PinBook`); the client checks it against the session (key parses, matches the `auth` key, same user; else `VoiceIdentity`) and refuses joins (`VoiceNotReady`) until it is set. `PinBook` is a trait in `owncord-voice-api` the client implements over `identity_pins.json` (reads from memory, compare-and-swap writes, disk write behind; `PinsChanged` tells the engine of outside edits) | Engine stays free of keychain and persistence (layering); no call ever starts without its identity, so nothing is joined that cannot be encrypted (E2E-5) |
 

@@ -1,0 +1,135 @@
+//! `PlatformEvent`: what the OS adapters hand to the app (design note
+//! `docs/architecture-notes/platform.md` section 1).
+//!
+//! Every adapter offers its events to one bounded queue and never waits: a
+//! full queue drops the event and counts it. Events carry validated values
+//! only; raw URLs and OS strings stop at the adapter.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use owncord_proto::{ChannelId, MessageId, SessionId};
+use owncord_text::deep_link::DeepLink;
+use tokio::sync::mpsc;
+
+/// Capacity of the platform event queue.
+pub const PLATFORM_EVENT_QUEUE: usize = 32;
+
+/// One thing the OS asked the app to do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PlatformEvent {
+    /// Bring the main window forward (another launch without a link).
+    Activate,
+    /// Open a deep link (another launch, or this launch's own command line).
+    OpenLink(DeepLink),
+    /// A tray click or menu item.
+    Tray(TrayCommand),
+    /// The user clicked a notification.
+    NotificationActivated(NoticeTarget),
+}
+
+/// A tray click or menu item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum TrayCommand {
+    /// Left click on the icon, or the Open item: show the main window.
+    Open,
+    /// The Quit item.
+    Quit,
+}
+
+/// Where a notification click leads: the message in its channel on its
+/// server. Handled exactly like a message deep link plus activation.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct NoticeTarget {
+    /// The sign-in the notice belongs to; a click after it ended is dropped
+    /// (D-29).
+    pub session: SessionId,
+    /// The server key (as `ServerKey::as_str` gives it).
+    pub server: Arc<str>,
+    /// The channel.
+    pub channel: ChannelId,
+    /// The newest message the notice showed.
+    pub message: Option<MessageId>,
+}
+
+/// The sending side of the platform event queue. Cheap to clone; never
+/// blocks.
+#[derive(Debug, Clone)]
+pub struct PlatformEventSender {
+    tx: mpsc::Sender<PlatformEvent>,
+    dropped: Arc<AtomicU64>,
+}
+
+impl PlatformEventSender {
+    /// Offers an event; returns `false` (and counts it) when the queue is
+    /// full or the app no longer listens.
+    pub fn offer(&self, event: PlatformEvent) -> bool {
+        let sent = self.tx.try_send(event).is_ok();
+        if !sent {
+            self.dropped.fetch_add(1, Ordering::Relaxed);
+        }
+        sent
+    }
+
+    /// Events dropped so far.
+    pub fn dropped(&self) -> u64 {
+        self.dropped.load(Ordering::Relaxed)
+    }
+}
+
+/// The receiving side, drained by the app on its UI thread. The receiver
+/// works on any executor.
+#[derive(Debug)]
+pub struct PlatformEvents {
+    rx: mpsc::Receiver<PlatformEvent>,
+}
+
+impl PlatformEvents {
+    /// The next event; `None` once every sender is gone.
+    pub async fn next(&mut self) -> Option<PlatformEvent> {
+        self.rx.recv().await
+    }
+
+    /// The next event if one is waiting.
+    pub fn try_next(&mut self) -> Option<PlatformEvent> {
+        self.rx.try_recv().ok()
+    }
+}
+
+/// A new platform event queue of [`PLATFORM_EVENT_QUEUE`] events.
+pub fn platform_events() -> (PlatformEventSender, PlatformEvents) {
+    let (tx, rx) = mpsc::channel(PLATFORM_EVENT_QUEUE);
+    (
+        PlatformEventSender {
+            tx,
+            dropped: Arc::default(),
+        },
+        PlatformEvents { rx },
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_full_queue_drops_and_counts_instead_of_waiting() {
+        let (tx, mut rx) = platform_events();
+        for _ in 0..PLATFORM_EVENT_QUEUE {
+            assert!(tx.offer(PlatformEvent::Activate));
+        }
+        assert!(!tx.offer(PlatformEvent::Tray(TrayCommand::Quit)));
+        assert_eq!(tx.dropped(), 1);
+        assert_eq!(rx.try_next(), Some(PlatformEvent::Activate));
+        assert!(tx.offer(PlatformEvent::Tray(TrayCommand::Open)));
+    }
+
+    #[test]
+    fn offering_after_the_app_stopped_listening_is_not_an_error() {
+        let (tx, rx) = platform_events();
+        drop(rx);
+        assert!(!tx.offer(PlatformEvent::Activate));
+    }
+}
