@@ -1,8 +1,9 @@
 //! `MemberList`: the members of the live session for the right panel, in
-//! name order. Roles and their groups arrive with the member lane (phase 1
-//! lane F); step 1 shows one list.
+//! name order, with their groups (design UI-13, [`crate::member_groups`]).
 
 use std::sync::Arc;
+
+use crate::member_groups::{MemberGroup, group};
 
 use owncord_client::types::{
     Delta, DeltaKind, MemberRow, MemberTimeout, PresenceRow, RoleRow, SessionId, UserId, UserStatus,
@@ -37,6 +38,7 @@ pub struct MemberList {
     members: Vec<Member>,
     roles: Arc<[Arc<RoleRow>]>,
     timeouts: Arc<[MemberTimeout]>,
+    groups: Arc<[MemberGroup]>,
 }
 
 fn order(a: &Member, b: &Member) -> std::cmp::Ordering {
@@ -77,6 +79,11 @@ impl MemberList {
         &self.members
     }
 
+    /// The groups to show, in order; entries index [`Self::members`].
+    pub fn groups(&self) -> &[MemberGroup] {
+        &self.groups
+    }
+
     /// The server's roles, highest position first.
     pub fn roles(&self) -> &[Arc<RoleRow>] {
         &self.roles
@@ -99,6 +106,14 @@ impl MemberList {
 
     /// Applies one delta. Returns whether the list changed.
     pub fn apply(&mut self, delta: &Delta) -> bool {
+        let changed = self.apply_rows(delta);
+        if changed {
+            self.groups = group(&self.members, &self.roles).into();
+        }
+        changed
+    }
+
+    fn apply_rows(&mut self, delta: &Delta) -> bool {
         let session = delta.session_id;
         match &delta.kind {
             DeltaKind::MembersSnapshot { members } => {
