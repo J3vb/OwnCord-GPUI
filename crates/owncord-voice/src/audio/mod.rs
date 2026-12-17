@@ -31,6 +31,8 @@ use tokio::sync::mpsc;
 
 pub use capture::{CaptureStage, FrameSink, PassThrough};
 pub use frames::{FRAME, SAMPLE_RATE};
+#[cfg(feature = "test-support")]
+pub use mixer::PeerTap;
 pub use mixer::{PeerFeed, PeerKey};
 pub use system::SystemAudio;
 

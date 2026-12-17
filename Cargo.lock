@@ -6298,6 +6298,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "owncord-interop-tests"
+version = "0.0.0"
+dependencies = [
+ "owncord-client",
+ "owncord-core",
+ "owncord-platform",
+ "owncord-proto",
+ "owncord-transport",
+ "owncord-voice",
+ "owncord-voice-api",
+ "secrecy",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "owncord-parse"
 version = "0.1.0"
 source = "git+https://github.com/J3vb/OwnCord?rev=c3477503efaf6f982c526e99558ea17a44bd0d13#c3477503efaf6f982c526e99558ea17a44bd0d13"

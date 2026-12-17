@@ -1,0 +1,285 @@
+//! The synthetic audio device: capture is a known tone, playout is a
+//! recorder. It sits in the engine's `AudioIo` seam (D-57), so everything
+//! above the device is the real stack: the track the tone is published on,
+//! the E2EE frame cryptors, the SFU, and the reader that decodes the
+//! peer's track into the playout ring.
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use owncord_proto::UserId;
+use owncord_voice::audio::{AudioIo, FRAME, FrameSink, PeerFeed, PeerKey, SAMPLE_RATE};
+use owncord_voice_api::{DeviceInfo, DeviceSelection, PeerVolume};
+use tokio::runtime::Handle;
+use tokio::task::JoinHandle;
+use tokio::time::{Instant, MissedTickBehavior};
+
+use crate::tone::{ToneGen, ToneReport, analyze};
+
+/// How much of each peer's audio is kept: the newest 10 s.
+const KEEP: usize = SAMPLE_RATE as usize * 10;
+
+/// What the tracks of one remote user delivered.
+#[derive(Debug, Default)]
+struct Track {
+    /// The newest samples.
+    recent: VecDeque<i16>,
+    /// Every sample ever delivered.
+    total: u64,
+    /// When the last samples came.
+    last: Option<Instant>,
+}
+
+/// What one remote user's audio looked like at the time of the question.
+#[derive(Debug, Clone)]
+pub struct Heard {
+    /// The user (`None`: a track of an unknown participant).
+    pub user: Option<UserId>,
+    /// Samples received in total.
+    pub total: u64,
+    /// Time since the last samples came (`None`: none ever).
+    pub idle: Option<Duration>,
+    /// The measurement of the newest window.
+    pub report: ToneReport,
+}
+
+#[derive(Debug, Default)]
+struct Recorder {
+    /// Per user (`None`: a track of an unknown participant).
+    by_user: HashMap<Option<UserId>, Track>,
+}
+
+/// The audio device of a test process.
+#[derive(Debug)]
+pub struct SyntheticAudio {
+    handle: Handle,
+    tone_hz: f64,
+    recorder: Arc<Mutex<Recorder>>,
+    muted: Arc<AtomicBool>,
+    /// Frames the track source took.
+    sent: Arc<AtomicU64>,
+    state: Mutex<State>,
+}
+
+#[derive(Debug, Default)]
+struct State {
+    next_key: PeerKey,
+    capture: Option<JoinHandle<()>>,
+    readers: HashMap<PeerKey, JoinHandle<()>>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    // Critical sections only touch plain data.
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl SyntheticAudio {
+    /// A device whose microphone plays `tone_hz` (whole Hz), with tasks on
+    /// `handle`'s runtime.
+    pub fn new(handle: Handle, tone_hz: u32) -> Arc<Self> {
+        Arc::new(Self {
+            handle,
+            tone_hz: f64::from(tone_hz),
+            recorder: Arc::default(),
+            muted: Arc::default(),
+            sent: Arc::default(),
+            state: Mutex::default(),
+        })
+    }
+
+    /// Frames of 10 ms the published track has taken so far.
+    pub fn frames_sent(&self) -> u64 {
+        self.sent.load(Ordering::Relaxed)
+    }
+
+    /// Per user: samples received in total and the measurement of the last
+    /// `window_ms` against `expected_hz`.
+    pub fn heard(&self, window_ms: u32, expected_hz: f64) -> Vec<Heard> {
+        let want = (SAMPLE_RATE as usize * window_ms as usize) / 1000;
+        let rec = lock(&self.recorder);
+        let mut out: Vec<_> = rec
+            .by_user
+            .iter()
+            .map(|(user, heard)| {
+                let skip = heard.recent.len().saturating_sub(want);
+                let window: Vec<i16> = heard.recent.iter().skip(skip).copied().collect();
+                Heard {
+                    user: *user,
+                    total: heard.total,
+                    idle: heard.last.map(|at| at.elapsed()),
+                    report: analyze(&window, expected_hz),
+                }
+            })
+            .collect();
+        out.sort_by_key(|h| h.user.map(UserId::get));
+        out
+    }
+}
+
+/// Takes the frames off the sink's side of the world: one 10 ms frame per
+/// tick, the way a capture device would deliver them.
+async fn capture_loop(
+    sink: Arc<dyn FrameSink>,
+    mut tone: ToneGen,
+    muted: Arc<AtomicBool>,
+    sent: Arc<AtomicU64>,
+) {
+    let mut tick = tokio::time::interval_at(
+        Instant::now() + Duration::from_millis(10),
+        Duration::from_millis(10),
+    );
+    tick.set_missed_tick_behavior(MissedTickBehavior::Burst);
+    loop {
+        tick.tick().await;
+        if muted.load(Ordering::Relaxed) {
+            continue;
+        }
+        sink.capture(&tone.next_frame());
+        sent.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+impl AudioIo for SyntheticAudio {
+    fn devices(&self) -> Vec<DeviceInfo> {
+        Vec::new()
+    }
+
+    fn select(&self, _devices: &DeviceSelection) {}
+
+    fn set_muted(&self, muted: bool) {
+        self.muted.store(muted, Ordering::Relaxed);
+    }
+
+    fn set_deafened(&self, _deafened: bool) {}
+
+    fn set_volume(&self, _user: UserId, _volume: PeerVolume) {}
+
+    fn captures(&self) -> bool {
+        true
+    }
+
+    fn start_call(&self) {}
+
+    fn end_call(&self) {
+        let mut st = lock(&self.state);
+        if let Some(capture) = st.capture.take() {
+            capture.abort();
+        }
+        for (_, reader) in st.readers.drain() {
+            reader.abort();
+        }
+    }
+
+    fn attach_microphone(&self, sink: Option<Arc<dyn FrameSink>>) {
+        let mut st = lock(&self.state);
+        if let Some(old) = st.capture.take() {
+            old.abort();
+        }
+        if let Some(sink) = sink {
+            st.capture = Some(self.handle.spawn(capture_loop(
+                sink,
+                ToneGen::new(self.tone_hz),
+                Arc::clone(&self.muted),
+                Arc::clone(&self.sent),
+            )));
+        }
+    }
+
+    fn add_peer(&self, user: Option<UserId>) -> Option<PeerFeed> {
+        let mut st = lock(&self.state);
+        st.next_key += 1;
+        let key = st.next_key;
+        let (feed, mut tap) = PeerFeed::tap(key);
+        let recorder = Arc::clone(&self.recorder);
+        let reader = self.handle.spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_millis(10));
+            tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+            let mut buf = Vec::with_capacity(FRAME * 8);
+            loop {
+                tick.tick().await;
+                buf.clear();
+                if tap.drain(&mut buf) == 0 {
+                    continue;
+                }
+                let mut rec = lock(&recorder);
+                let heard = rec.by_user.entry(user).or_default();
+                heard.total += buf.len() as u64;
+                heard.last = Some(Instant::now());
+                heard.recent.extend(buf.iter().copied());
+                let extra = heard.recent.len().saturating_sub(KEEP);
+                heard.recent.drain(..extra);
+            }
+        });
+        st.readers.insert(key, reader);
+        Some(feed)
+    }
+
+    fn remove_peer(&self, key: PeerKey) {
+        if let Some(reader) = lock(&self.state).readers.remove(&key) {
+            reader.abort();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Count(AtomicU64, Mutex<Vec<i16>>);
+
+    impl FrameSink for Count {
+        fn capture(&self, frame: &[i16; FRAME]) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            lock(&self.1).extend_from_slice(frame);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn capture_sends_the_tone_in_ten_ms_frames_until_muted() {
+        let audio = SyntheticAudio::new(Handle::current(), 440);
+        let sink = Arc::new(Count(AtomicU64::new(0), Mutex::default()));
+        audio.attach_microphone(Some(sink.clone()));
+        tokio::time::sleep(Duration::from_millis(1005)).await;
+        assert!((99..=101).contains(&sink.0.load(Ordering::Relaxed)));
+        let r = analyze(&lock(&sink.1)[..SAMPLE_RATE as usize], 440.0);
+        assert!(r.expected_share > 0.95, "{r:?}");
+        audio.set_muted(true);
+        let before = sink.0.load(Ordering::Relaxed);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(sink.0.load(Ordering::Relaxed), before);
+        audio.set_muted(false);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(sink.0.load(Ordering::Relaxed) > before);
+        audio.attach_microphone(None);
+        let stopped = sink.0.load(Ordering::Relaxed);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(sink.0.load(Ordering::Relaxed), stopped);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn playout_records_what_the_engine_decoded_per_user() {
+        let audio = SyntheticAudio::new(Handle::current(), 440);
+        let u = UserId::new(7);
+        let mut feed = audio.add_peer(u).unwrap();
+        let mut tone = ToneGen::new(660.0);
+        for _ in 0..150 {
+            assert_eq!(feed.push(&tone.next_frame()), 0);
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let heard = audio.heard(1000, 660.0);
+        assert_eq!(heard.len(), 1);
+        assert_eq!(heard[0].user, u);
+        assert_eq!(heard[0].total, 150 * FRAME as u64);
+        assert!(heard[0].idle.unwrap() <= Duration::from_millis(20));
+        assert!(
+            heard[0].report.expected_share > 0.95,
+            "{:?}",
+            heard[0].report
+        );
+        // The track ends: what it delivered stays for the report.
+        audio.remove_peer(feed.key());
+        assert_eq!(audio.heard(1000, 660.0).len(), 1);
+    }
+}

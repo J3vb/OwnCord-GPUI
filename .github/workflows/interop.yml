@@ -1,0 +1,154 @@
+name: Voice interop
+
+# E2EE voice interop with the current OwnCord client (docs/architecture.md
+# section 12, voice row; D-58). The real client stack (session, voice
+# orchestrator, LiveKitEngine with a synthetic audio device) runs as
+# `interop_peer` next to the current web client (Playwright, OwnCord's own
+# end-to-end fixtures) on a real OwnCord server and LiveKit SFU, built at
+# the commit pinned in crates/owncord-proto/schema/OWNCORD_COMMIT (D-23).
+# Both sides send a known tone and must decode the other's; a call moves
+# between the two clients both ways. Linux and Windows.
+#
+# Nothing here gates a merge until the go/stop decision (O-14): PR runs are
+# path-filtered, the nightly run covers the rest, and the `dev` head row is
+# early warning only (never on a PR).
+
+on:
+  schedule:
+    # 03:17 UTC, after the nightly workflow.
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      owncord_ref:
+        description: J3vb/OwnCord commit for the pinned rows (default, the pinned commit)
+        required: false
+        default: ""
+  pull_request:
+    paths:
+      - ".github/workflows/interop.yml"
+      - "tests/interop/**"
+      - "crates/owncord-voice/**"
+      - "crates/owncord-voice-api/**"
+      - "crates/owncord-crypto/**"
+      - "crates/owncord-transport/**"
+      - "crates/owncord-client/**"
+      - "crates/owncord-core/**"
+      - "crates/owncord-proto/schema/OWNCORD_COMMIT"
+      - "scripts/webrtc-toolchain.sh"
+      - "Cargo.lock"
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUST_BACKTRACE: short
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      # The `dev` row is the early warning of the nightly: never on a PR.
+      - id: matrix
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          rows='{"os":"ubuntu-24.04","owncord":"pin"},{"os":"windows-2025","owncord":"pin"}'
+          if [ "$EVENT" != pull_request ]; then
+            rows="$rows"',{"os":"ubuntu-24.04","owncord":"dev"}'
+          fi
+          echo "matrix=[$rows]" >> "$GITHUB_OUTPUT"
+
+  interop:
+    name: Interop, OwnCord ${{ matrix.owncord }} (${{ matrix.os }})
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: OwnCord commit
+        id: owncord
+        env:
+          WHICH: ${{ matrix.owncord }}
+          OVERRIDE: ${{ inputs.owncord_ref }}
+        run: |
+          if [ "$WHICH" = dev ]; then
+            sha="$(git ls-remote https://github.com/J3vb/OwnCord refs/heads/dev | cut -f1)"
+          elif [ -n "$OVERRIDE" ]; then
+            sha="$OVERRIDE"
+          else
+            sha="$(tr -d '[:space:]' < crates/owncord-proto/schema/OWNCORD_COMMIT)"
+          fi
+          if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then echo "not a commit id: $sha" >&2; exit 1; fi
+          echo "commit=$sha" >> "$GITHUB_OUTPUT"
+          echo "OwnCord commit: \`$sha\` (${WHICH})" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: J3vb/OwnCord
+          ref: ${{ steps.owncord.outputs.commit }}
+          path: owncord
+          persist-credentials: false
+      # owncord-voice links LiveKit: its C++ glue needs the glib headers, its
+      # audio devices (cpal) the ALSA headers (G-215, G-216).
+      - name: Linux packages (libwebrtc)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libglib2.0-dev libasound2-dev pkg-config
+      # clang >= 21 and the prebuilt libwebrtc, pinned by SHA-256; sets CC,
+      # CXX and LK_CUSTOM_WEBRTC for later steps.
+      - name: libwebrtc toolchain (Linux)
+        if: runner.os == 'Linux'
+        run: bash scripts/webrtc-toolchain.sh
+      - name: Install the pinned toolchain
+        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: owncord/Server/go.mod
+          cache-dependency-path: owncord/Server/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: owncord/Client/package-lock.json
+      # Release: the audio callbacks and the tone generator keep real time
+      # with margin on a shared runner.
+      - name: Build the interop peer
+        run: cargo build --locked --release -p owncord-interop-tests --bin interop_peer
+      - name: Run the interop
+        env:
+          GOTOOLCHAIN: auto
+        run: |
+          peer=target/release/interop_peer
+          if [ -f "$peer.exe" ]; then peer="$peer.exe"; fi
+          tests/interop/harness/run.sh owncord "$peer"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: interop-report-${{ matrix.owncord }}-${{ runner.os }}
+          path: owncord/Client/test-results/interop/
+          retention-days: 14
+          if-no-files-found: ignore

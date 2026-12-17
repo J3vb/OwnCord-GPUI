@@ -356,3 +356,72 @@ the engine's, as it needs state.
   is listed anew, 15 s later while nothing plays for it, a new choice is
   made or the next call starts), unsubscribing remote audio while deafened, screen-share and
   music audio tracks, the mic test and app sounds.
+
+## Interop test (D-58)
+
+`tests/interop` (`owncord-interop-tests`, a dev crate) proves the pass mark
+of the spike: an E2EE call between this client's real stack and the current
+web client, each side decoding the other's audio, and a call that moves
+between the two clients. It supersedes the week-1 probe for that purpose;
+`probes/voice-interop` and its workflow stay as they were.
+
+- **What runs.** `interop_peer` (`tests/interop/src/bin/interop_peer.rs`) is
+  one client in one process: `TransportOptions` and a `PinStore`, the
+  process-wide LiveKit clients registered through `register_livekit_clients`
+  (the program stops when that returns `false`), sign-in, `Client` with an
+  `AccountData` (so the client's own `set_identity` loads the identity key
+  from an in-memory keychain and sets the call security, as the app does),
+  `LiveKitEngine::start` with a `ServerMap` (`SessionServers`), and a
+  `SyntheticAudio` device. Nothing between the audio seam and the SFU is
+  faked. It reads commands on stdin (`join`, `leave`, `report`, `quit`) and
+  writes JSON lines; the engine's states, errors and peer trust are read by
+  `observe`, which sits between engine and client and forwards every output.
+- **Audio.** `SyntheticAudio` implements `AudioIo`: `captures()` is true,
+  `attach_microphone` starts a task that hands the sink a 10 ms frame of a
+  whole-Hz sine every 10 ms (muting stops it), and `add_peer` returns a
+  `PeerFeed::tap` that a task drains every 10 ms into a per-user recorder
+  (newest 10 s). A report measures the newest second per user: RMS, the
+  strongest frequency from 100 Hz to 4 kHz (Goertzel, 5 Hz steps), and the
+  share of power at the frequency the peer is expected to send. A pass needs
+  the right frequency and a share above one half, so silence, a wrong key
+  (the SDK delivers noise or silence, G-060) and a mixed-up peer all fail.
+- **The web side.** `harness/interop.spec.ts` runs inside an OwnCord checkout
+  at the pinned commit with OwnCord's own fullstack fixtures (server,
+  LiveKit, users alice and bob, Chromium with a 660 Hz fake microphone).
+  It measures the web client's inbound tracks with a Web Audio analyser
+  (dominant frequency, level) and WebRTC `totalAudioEnergy`, and fails on
+  any E2EE, decrypt or key message in its console, except the new-device
+  notices of a call move (G-361). Our tone is 440 Hz.
+- **Cases.**
+  1. web alice holds the key, our bob joins: both hear the other's tone;
+  2. our alice holds the key, web bob joins: the same;
+  3. move web to ours: web alice and web bob are in the call, our alice
+     joins; web alice leaves the call (voice widget gone), our alice holds
+     the call, bob hears 440 Hz, our alice hears bob's 660 Hz;
+  4. move ours to web: our alice and web bob are in the call, web alice
+     joins; our client reports `elsewhere_on_account` and the engine's
+     `Disconnected(MovedToOtherDevice)`, stays out for 6 s, bob's 440 Hz
+     track is gone and he hears the web alice, who hears him;
+  5. two of our clients over a self-signed server: REST, WebSocket and
+     LiveKit signalling (`/livekit` on the server) all through the pinned
+     certificate; both hear the other's tone.
+  Every case also needs no engine error, a `Connected { secured: true }`
+  and no peer reported `Unverified`, `Blocked` or `StoreFailed`.
+- **Running it.** `cargo build --release -p owncord-interop-tests --bin
+  interop_peer`, then `tests/interop/harness/run.sh <owncord-checkout>
+  target/release/interop_peer`. The checkout must be at the commit in
+  `crates/owncord-proto/schema/OWNCORD_COMMIT` (the e2e support files differ
+  between OwnCord commits; `git archive <commit> | tar -x -C <dir>` gives a
+  clean tree) and needs Go, Node 26 and, for the browser,
+  `OWNCORD_INTEROP_CHROMIUM` or Playwright's own download. The script builds
+  the server, installs the pinned `livekit-server`, builds the web bundle and
+  runs Playwright. Plain `cargo test` runs the unit tests of the tone
+  analysis, the synthetic device, the observer and the server map; the
+  end-to-end run needs a server and is the workflow's job
+  (`.github/workflows/interop.yml`: Linux and Windows at the pin on
+  path-filtered PRs and nightly, Linux at OwnCord `dev` head nightly and on
+  demand).
+- **Not covered.** Video and screen share; the cpal device path (the unit
+  tests of `audio/` and the `SystemAudio` measurements cover it); a wrong
+  key on purpose (the probe's negative control used a flag the real stack
+  does not have); more than three participants.

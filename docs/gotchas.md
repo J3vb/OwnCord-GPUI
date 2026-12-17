@@ -536,7 +536,7 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-17; Status: open (voice API change).
 - Refs: `crates/owncord-voice/src/engine/ring.rs`, OwnCord `docs/protocol.md` (`voice_speak`).
 
-## Week-1 voice interop probe
+## Voice interop
 
 ### G-057 livekit 0.13 has no sender key-index setter
 - Symptom: code ported from the current client's native session (livekit 0.10 + patch) does not compile: `E2eeManager::set_sender_key_index` is gone.
@@ -658,6 +658,41 @@ Neutral, factual wording only: this repository is public.
 - Fix: grant `FILE_ALL_ACCESS` (specific rights, stored as one entry with object and container inherit), and have `is_owner_only` accept a protected DACL whose every entry allows only the current user, with at least one entry that is not inherit-only.
 - Date: 2026-12-16; Status: resolved pending a Windows CI run (2026-12-16).
 - Refs: Win32 `SetEntriesInAclW`, `SetNamedSecurityInfoW`; windows-sys 0.61.2.
+
+### G-360 A playout feed can only be made by a mixer, so a test cannot read what the engine decoded
+- Symptom: a synthetic `AudioIo` for the interop test gets a `PeerFeed` from `add_peer` only through a mixer, and nothing but the mixer's output callback reads its ring; the test had no way to record the peer's audio.
+- Cause: `PeerFeed` wraps the producer end of an `rtrb` ring whose consumer lives in the mixer (D-57); `rtrb` is allowed only in `owncord-voice` (`xtask/layers.toml`), so a test crate cannot make a ring of its own either.
+- Fix: `PeerFeed::tap` and `PeerTap::drain` behind the `test-support` feature of `owncord-voice`; only dev crates enable it. `tests/interop/src/audio.rs` drains each tap every 10 ms into a per-user recorder.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `crates/owncord-voice/src/audio/mixer.rs`, D-58.
+
+### G-361 A call that moves between devices of one account looks like a key change to the other side
+- Symptom: after the same account moves a call from one client to the other, the web client of a third user logs two warnings that the interop test's key-error watcher counted as failures: "peer is using a new device key, accepted and pinned" and "peer public key changed".
+- Cause: each device has its own identity key; the account's second device is a new key of an already pinned peer, which the web client accepts (trust on first use) and says so. The same warnings never appear in a call without a move.
+- Fix: the watcher ignores exactly these two notices in the two move tests (`watchKeyErrors(page, true)`); every other E2EE, decrypt or key message still fails the test, in every test.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `tests/interop/harness/interop.spec.ts`, docs/architecture.md section 9.4 (`NewDevice`).
+
+### G-362 Two of our clients cannot share one test process
+- Symptom: a second client built in a process that already registered the LiveKit signalling clients cannot register its own pins; `register_livekit_clients` returns `false` and joins are refused.
+- Cause: livekit-net holds one WebSocket and one HTTP client per process, first registration wins (G-012); our clients are one pair for every server.
+- Fix: every client of the interop test is its own process (`interop_peer`), started by the Playwright spec, which also gives each its own identity key (an in-memory keychain), so each is a new device. The program stops with an error when the registration is not ours.
+- Date: 2026-12-17; Status: resolved by design.
+- Refs: `crates/owncord-transport/src/livekit.rs`, `tests/interop/src/bin/interop_peer.rs`.
+
+### G-363 A second Playwright run started right after the first fails at the web server
+- Symptom: `playwright test` ends with "Found another Vite preview process for this project" and "Process from config.webServer was not able to start" when it starts a moment after a run that just ended.
+- Cause: Vite 8 keeps a command lock for `vite preview` per project; the previous run's preview process was still shutting down.
+- Fix: none needed in CI, where one run starts per fresh checkout; locally, wait until `pgrep -f "vite.*preview"` finds nothing before the next run.
+- Date: 2026-12-17; Status: workaround.
+- Refs: OwnCord `Client/tests/e2e/config/playwright.config.fullstack.ts`.
+
+### G-364 A join right after connect is refused until the identity key has loaded
+- Symptom: `join_voice` answers `VoiceNotReady` for the first moments of a session, although the connection state is already `Connected`.
+- Cause: the identity key loads in a task of its own after the session starts, and the session's call security is set only then (D-51); the app never joins before a click, so only a program that joins at once meets it.
+- Fix: `interop_peer` repeats the join every 100 ms while the answer is `VoiceNotReady`, for at most 30 s, and reports `join_failed` for any other answer.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `crates/owncord-client/src/voice.rs` (`join`), `tests/interop/src/bin/interop_peer.rs`.
 
 ## Input methods (IME probe)
 

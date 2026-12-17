@@ -52,7 +52,42 @@ pub struct PeerFeed {
     ring: Producer<i16>,
 }
 
+/// The reading end of a feed made by [`PeerFeed::tap`]: what the engine
+/// decoded for one remote track, taken off the ring by a test instead of
+/// the output callback (the interop test's synthetic playout).
+#[cfg(feature = "test-support")]
+#[derive(Debug)]
+pub struct PeerTap {
+    ring: Consumer<i16>,
+}
+
+#[cfg(feature = "test-support")]
+impl PeerTap {
+    /// Moves everything queued onto `out`; returns how many samples.
+    pub fn drain(&mut self, out: &mut Vec<i16>) -> usize {
+        let queued = self.ring.slots();
+        match self.ring.read_chunk(queued) {
+            Ok(chunk) => {
+                let (a, b) = chunk.as_slices();
+                out.extend_from_slice(a);
+                out.extend_from_slice(b);
+                chunk.commit_all();
+                queued
+            }
+            Err(_) => 0,
+        }
+    }
+}
+
 impl PeerFeed {
+    /// A feed read by the caller, not by a mixer (test support: a
+    /// synthetic playout that records what the engine decoded).
+    #[cfg(feature = "test-support")]
+    pub fn tap(key: PeerKey) -> (Self, PeerTap) {
+        let (ring, consumer) = RingBuffer::new(PEER_RING);
+        (Self { key, ring }, PeerTap { ring: consumer })
+    }
+
     /// The track's key, for [`super::AudioIo::remove_peer`].
     pub fn key(&self) -> PeerKey {
         self.key
