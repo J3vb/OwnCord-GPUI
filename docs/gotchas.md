@@ -476,14 +476,14 @@ Neutral, factual wording only: this repository is public.
 ### G-213 Two rooms with one identity drop each other
 - Symptom (avoided): a rejoin or a new call whose room connects while an older room of the same client is still open or still joining is ended by the media server as a duplicate identity, or ends the older one.
 - Cause: LiveKit allows one participant per identity in a room; the token's identity is the user.
-- Fix: the engine counts rooms still closing, including joins that finish after their call ended (those rooms are closed at once) and joins it gave up (G-214), and starts a join only when that count is zero. Tested with a held close and held joins.
+- Fix: the engine counts rooms still closing, including joins that finish after their call ended (those rooms are closed at once) and joins it gave up (counted for the wait of G-214, which usually but not always covers their close), and starts a join only when that count is zero. Tested with a held close and held joins.
 - Date: 2026-12-17; Status: resolved by design.
 - Refs: `crates/owncord-voice/src/engine/task.rs` (`join_if_due`), `crates/owncord-voice/src/engine/tests.rs`.
 
 ### G-214 A cancelled `Room::connect` is closed by the SDK in a task of its own
 - Symptom: a join given up (call ended, engine closed, join timed out) cannot be awaited until the room it may have made is gone.
-- Cause: livekit 0.13.0 wraps a half-made room in `CloseOnDrop`; dropping the connect future spawns `close(JoinFailure)` on the current runtime and returns no handle.
-- Fix: the room's connect wrapper races the SDK join against the join's cancellation token and the 20 s bound; when it gives up it waits the close bound (2 s) before it returns, and the engine counts the join as closing until then, so the next room never overlaps it (G-213) and `close` finishes within the shutdown budget.
+- Cause: livekit 0.13.0 wraps a half-made room in `CloseOnDrop`; dropping the connect future spawns `close(JoinFailure)` on the current runtime and returns no handle. That close has no time bound of its own.
+- Fix: the room's connect wrapper (`give_up_join`) races the SDK join against the join's cancellation token and the 20 s bound; when it gives up it waits 2 s before it returns, or 250 ms when the engine is stopping (to stay in the shutdown budget of section 3.6), and the engine counts the join as closing until then. The 2 s wait usually covers the SDK's close, so the next room usually does not overlap it (G-213); it is not a guarantee.
 - Date: 2026-12-17; Status: workaround (re-check per LiveKit bump).
 - Refs: livekit 0.13.0 `src/room/mod.rs` (`CloseOnDrop`); `crates/owncord-voice/src/room/livekit.rs`.
 

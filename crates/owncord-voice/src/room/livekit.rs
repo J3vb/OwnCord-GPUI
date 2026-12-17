@@ -2,8 +2,9 @@
 //! provider follow the interop probe and the current client's native session
 //! (J3vb/OwnCord `Client/src-tauri/src/native_voice/session.rs`, AGPL-3.0).
 
-use std::sync::Arc;
+use std::future::Future;
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use livekit::DisconnectReason;
@@ -40,21 +41,44 @@ impl RoomConnector for LiveKitConnector {
         &self,
         request: RoomRequest,
         cancel: CancellationToken,
+        stop: CancellationToken,
     ) -> BoxFuture<Result<Joined, JoinFailed>> {
-        Box::pin(async move {
-            tokio::select! {
-                joined = join(request) => return joined,
-                () = cancel.cancelled() => {}
-                () = tokio::time::sleep(CONNECT_TIMEOUT) => {}
-            }
-            // The join future is dropped: the SDK closes a room it made in a
-            // task of its own that cannot be joined from here (G-214). The
-            // close is bounded like ours, so this join stays counted until
-            // that bound has passed.
-            tokio::time::sleep(CLOSE_TIMEOUT).await;
-            Err(JoinFailed)
-        })
+        Box::pin(give_up_join(join(request), cancel, stop))
     }
+}
+
+/// How long a given-up join waits for the SDK's own close of the room it
+/// may have made (G-214): long enough that it usually covers the close, or
+/// briefly when the engine is stopping, to stay in the shutdown budget.
+pub(crate) const GIVE_UP_WAIT: Duration = CLOSE_TIMEOUT;
+/// The wait when the engine is stopping.
+pub(crate) const GIVE_UP_WAIT_STOPPING: Duration = Duration::from_millis(250);
+
+/// Runs `join` until it returns, `cancel` fires or [`CONNECT_TIMEOUT`]
+/// passes. Given up, the join future is dropped: the SDK then closes a room
+/// it made in a task of its own that cannot be joined from here, and has no
+/// time bound of its own; this waits [`GIVE_UP_WAIT`] (which usually covers
+/// it), or [`GIVE_UP_WAIT_STOPPING`] once `stop` fired, before it returns.
+pub(crate) async fn give_up_join<F>(
+    join: F,
+    cancel: CancellationToken,
+    stop: CancellationToken,
+) -> Result<Joined, JoinFailed>
+where
+    F: Future<Output = Result<Joined, JoinFailed>>,
+{
+    tokio::select! {
+        joined = join => return joined,
+        () = cancel.cancelled() => {}
+        () = tokio::time::sleep(CONNECT_TIMEOUT) => {}
+    }
+    let wait = if stop.is_cancelled() {
+        GIVE_UP_WAIT_STOPPING
+    } else {
+        GIVE_UP_WAIT
+    };
+    tokio::time::sleep(wait).await;
+    Err(JoinFailed)
 }
 
 /// livekit-client's external key provider: shared key, no ratchet, no
@@ -144,7 +168,7 @@ async fn join(request: RoomRequest) -> Result<Joined, JoinFailed> {
             room,
             provider,
             send,
-            forward: Some(forward),
+            forward: Mutex::new(Some(forward)),
         }),
         events: rx,
     })
@@ -191,7 +215,16 @@ struct LiveKitRoom {
     room: Arc<Room>,
     provider: KeyProvider,
     send: Arc<AtomicU8>,
-    forward: Option<JoinHandle<()>>,
+    forward: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl LiveKitRoom {
+    fn take_forward(&self) -> Option<JoinHandle<()>> {
+        self.forward
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    }
 }
 
 impl MediaRoom for LiveKitRoom {
@@ -204,21 +237,63 @@ impl MediaRoom for LiveKitRoom {
         use_slot(&self.room, &self.provider, slot);
     }
 
-    fn close(mut self: Box<Self>) -> BoxFuture<()> {
+    fn close(&self) -> BoxFuture<()> {
+        let forward = self.take_forward();
+        let room = self.room.clone();
         Box::pin(async move {
-            if let Some(forward) = self.forward.take() {
+            if let Some(forward) = forward {
                 forward.abort();
                 let _ = forward.await;
             }
-            let _ = tokio::time::timeout(CLOSE_TIMEOUT, self.room.close()).await;
+            let _ = tokio::time::timeout(CLOSE_TIMEOUT, room.close()).await;
         })
     }
 }
 
 impl Drop for LiveKitRoom {
     fn drop(&mut self) {
-        if let Some(forward) = self.forward.take() {
+        if let Some(forward) = self.take_forward() {
             forward.abort();
         }
+    }
+}
+
+#[cfg(test)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
+)]
+mod tests {
+    use super::*;
+
+    async fn given_up_after(stopping: bool) -> Duration {
+        let (cancel, stop) = (CancellationToken::new(), CancellationToken::new());
+        cancel.cancel();
+        if stopping {
+            stop.cancel();
+        }
+        let start = tokio::time::Instant::now();
+        let result = give_up_join(std::future::pending(), cancel, stop).await;
+        assert!(result.is_err());
+        start.elapsed()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_given_up_join_waits_briefly_when_the_engine_stops() {
+        assert_eq!(given_up_after(false).await, GIVE_UP_WAIT);
+        assert_eq!(given_up_after(true).await, GIVE_UP_WAIT_STOPPING);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_hung_join_is_given_up_at_the_connect_bound() {
+        let start = tokio::time::Instant::now();
+        let result = give_up_join(
+            std::future::pending(),
+            CancellationToken::new(),
+            CancellationToken::new(),
+        )
+        .await;
+        assert!(result.is_err());
+        assert_eq!(start.elapsed(), CONNECT_TIMEOUT + GIVE_UP_WAIT);
     }
 }

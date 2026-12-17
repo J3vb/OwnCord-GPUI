@@ -71,13 +71,15 @@ pub(crate) trait RoomConnector: Send + Sync + 'static {
     fn clients_ready(&self) -> bool;
 
     /// Joins a room with E2EE on. The future is bounded in time and ends
-    /// soon after `cancel` fires; a room made by a join that ends without
-    /// returning it is closed before the future completes, so the next join
-    /// never overlaps it (G-213).
+    /// soon after `cancel` fires. A join that ends without returning its
+    /// room waits a while for that room's close, which usually covers it
+    /// (G-214); a shorter while when `stop` fired too (the engine is
+    /// closing within the shutdown budget).
     fn connect(
         &self,
         request: RoomRequest,
         cancel: CancellationToken,
+        stop: CancellationToken,
     ) -> BoxFuture<Result<Joined, JoinFailed>>;
 }
 
@@ -91,6 +93,8 @@ pub(crate) trait MediaRoom: Send + Sync + 'static {
     /// later.
     fn send_with(&self, slot: KeySlot);
 
-    /// Leaves the room and ends its tasks. Bounded in time.
-    fn close(self: Box<Self>) -> BoxFuture<()>;
+    /// Leaves the room and ends its tasks. Bounded in time. The room stays
+    /// with its owner meanwhile, so a close that is dropped half-way can be
+    /// started again.
+    fn close(&self) -> BoxFuture<()>;
 }

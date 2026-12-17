@@ -136,6 +136,7 @@ impl RoomConnector for FakeConnector {
         &self,
         request: RoomRequest,
         cancel: CancellationToken,
+        _stop: CancellationToken,
     ) -> BoxFuture<Result<Joined, JoinFailed>> {
         let script = self.0.clone();
         let room = script.rooms.fetch_add(1, Ordering::SeqCst) + 1;
@@ -204,14 +205,15 @@ impl MediaRoom for FakeRoom {
         });
     }
 
-    fn close(self: Box<Self>) -> BoxFuture<()> {
+    fn close(&self) -> BoxFuture<()> {
         let gate = self.script.closes.lock().unwrap().pop_front();
+        let (script, room) = (self.script.clone(), self.room);
         Box::pin(async move {
             if let Some(gate) = gate {
                 let _ = gate.await;
             }
-            self.script.events.lock().unwrap().remove(&self.room);
-            self.script.push(Log::Close { room: self.room });
+            script.events.lock().unwrap().remove(&room);
+            script.push(Log::Close { room });
         })
     }
 }
@@ -938,6 +940,25 @@ mod flows {
         });
         h.settle().await;
         assert_eq!(h.script.log().last(), Some(&Log::Close { room: 1 }));
+        h.engine.close().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_panic_while_a_close_is_in_flight_still_closes_that_room() {
+        let h = Harness::with_audio(Arc::new(PanicOnMute));
+        let (a, b) = (owner(1), owner(2));
+        h.submit(connect(a, KeyRole::Holder));
+        h.settle().await;
+        let _slow = h.script.hold_close();
+        h.submit(connect(b, KeyRole::Holder));
+        h.settle().await;
+        assert!(!h.script.log().contains(&Log::Close { room: 1 }));
+        h.submit(VoiceDirective::SetMuted {
+            owner: b,
+            muted: true,
+        });
+        h.settle().await;
+        assert!(h.script.log().contains(&Log::Close { room: 1 }));
         h.engine.close().await;
     }
 

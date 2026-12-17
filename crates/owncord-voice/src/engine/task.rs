@@ -57,9 +57,11 @@ enum Media {
     },
 }
 
-/// A joined room. One dropped with the room still inside (the task unwound
-/// without closing it) starts the room's close on the runtime, so the media
-/// server never keeps a session this client no longer drives.
+/// A joined room, from the moment its join returns until its close has
+/// finished. One dropped with the room still inside (the task unwound, or a
+/// close in flight was dropped with the task set) starts the room's close
+/// on the runtime, so the media server never keeps a session this client
+/// no longer drives.
 struct LiveRoom(Option<Box<dyn MediaRoom>>);
 
 impl LiveRoom {
@@ -73,8 +75,16 @@ impl LiveRoom {
         }
     }
 
-    fn take(mut self) -> Option<Box<dyn MediaRoom>> {
-        self.0.take()
+    fn is_open(&self) -> bool {
+        self.0.is_some()
+    }
+
+    /// Closes the room; the room stays inside until the close has finished.
+    async fn close(mut self) {
+        if let Some(room) = &self.0 {
+            room.close().await;
+        }
+        self.0 = None;
     }
 }
 
@@ -84,6 +94,7 @@ impl Drop for LiveRoom {
             && let Ok(runtime) = tokio::runtime::Handle::try_current()
         {
             drop(runtime.spawn(room.close()));
+            drop(room);
         }
     }
 }
@@ -130,7 +141,7 @@ impl Call {
 enum Done {
     Joined {
         id: u64,
-        result: Result<Joined, JoinFailed>,
+        result: Result<(LiveRoom, mpsc::Receiver<RoomSignal>), JoinFailed>,
     },
     Closed,
 }
@@ -506,24 +517,25 @@ impl EngineTask {
                 send: call.send,
             },
             cancel,
+            self.stop.clone(),
         );
         self.work.spawn(async move {
             let result = AssertUnwindSafe(join)
                 .catch_unwind()
                 .await
-                .unwrap_or(Err(JoinFailed));
+                .unwrap_or(Err(JoinFailed))
+                .map(|Joined { room, events }| (LiveRoom(Some(room)), events));
             Done::Joined { id, result }
         });
     }
 
     fn close_room(&mut self, room: LiveRoom) {
-        let Some(room) = room.take() else {
+        if !room.is_open() {
             return;
-        };
+        }
         self.closing += 1;
-        let close = room.close();
         self.work.spawn(async move {
-            let _ = AssertUnwindSafe(close).catch_unwind().await;
+            let _ = AssertUnwindSafe(room.close()).catch_unwind().await;
             Done::Closed
         });
     }
@@ -562,24 +574,23 @@ impl EngineTask {
                     // A join of an ended call: close what it made.
                     self.closing = self.closing.saturating_sub(1);
                     match result {
-                        Ok(joined) => self.close_room(LiveRoom(Some(joined.room))),
+                        Ok((room, _)) => self.close_room(room),
                         Err(JoinFailed) => self.join_if_due(),
                     }
                     return;
                 }
                 match result {
-                    Ok(joined) => self.joined(id, joined).await,
+                    Ok((room, events)) => self.joined(id, room, events).await,
                     Err(JoinFailed) => self.join_failed().await,
                 }
             }
         }
     }
 
-    async fn joined(&mut self, id: u64, joined: Joined) {
+    async fn joined(&mut self, id: u64, room: LiveRoom, events: mpsc::Receiver<RoomSignal>) {
         let Some(call) = self.call.as_mut() else {
             return;
         };
-        let room = LiveRoom(Some(joined.room));
         // Keys may have changed while the join ran: put the current ones in.
         let mut keyed = true;
         for (slot, key) in [KeySlot::Zero, KeySlot::One].into_iter().zip(&call.keys) {
@@ -591,7 +602,7 @@ impl EngineTask {
         call.media = Media::Live {
             id,
             room,
-            events: joined.events,
+            events,
             since: Instant::now(),
         };
         call.was_live = true;
@@ -706,10 +717,11 @@ impl EngineTask {
         self.end();
         while let Some(done) = self.work.join_next().await {
             if let Ok(Done::Joined {
-                result: Ok(joined), ..
+                result: Ok((room, _)),
+                ..
             }) = done
             {
-                self.close_room(LiveRoom(Some(joined.room)));
+                self.close_room(room);
             }
         }
     }

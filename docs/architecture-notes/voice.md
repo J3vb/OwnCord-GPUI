@@ -177,11 +177,12 @@ the engine's, as it needs state.
   cancellation token (a child of the engine's stop token) that ending the
   call fires, so a new call or `close` never waits for a hung join. A
   join given up or timed out drops the SDK's connect, whose room the SDK
-  closes in a task of its own; the join stays counted for the close bound
-  (2 s) after that (G-214). A new room is joined only when every earlier
-  room of this client is closed, including one whose join finished after
-  its call ended: two rooms with one identity would drop each other
-  (G-213).
+  closes in a task of its own with no bound; the join stays counted for
+  2 s after that, which usually covers that close, or 250 ms when the
+  engine is stopping (G-214). A new room is joined only when every
+  earlier room of this client is closed or counted out that way,
+  including one whose join finished after its call ended: two rooms with
+  one identity would drop each other (G-213).
 - Media reconnect (section 9.2; the engine only ever holds a call held
   here): the SDK's own reconnects show as `Reconnecting` and `Connected`.
   A lost room is closed and joined again with the latest token, up to
@@ -197,7 +198,9 @@ the engine's, as it needs state.
   is cancelled, the room is closed, and every join and close still running
   is awaited side by side (about 2 s at most, inside the 3 s shutdown
   budget of section 3.6); a room that finishes joining then is closed at
-  once. Dropping the engine stops the task the same way without waiting
+  once. A room stays with the engine until its close has finished, so a
+  close cut short (the task unwound with it in flight) starts again on
+  the runtime. Dropping the engine stops the task the same way without waiting
   for it. A joined room that is dropped without being closed (the task
   panicked) starts its own close on the runtime.
 - Send slot on new tracks: livekit 0.13 makes a track's sender cryptor
