@@ -802,6 +802,20 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-17; Status: resolved (2026-12-17).
 - Refs: `crates/owncord-core/src/state.rs` (`finish_fetch`), `crates/owncord-realserver-tests/tests/realserver.rs`.
 
+### G-223 Reading a `ListState` inside its scroll handler panics
+- Symptom: the first wheel scroll over the message list panicked with "RefCell already mutably borrowed" in gpui's `list.rs`.
+- Cause: gpui 0.3.0 calls the `set_scroll_handler` callback from inside `ListState`'s scroll code while its state is mutably borrowed, so any `ListState` getter (`is_following_tail`, `logical_scroll_top`, `item_is_below_viewport`) called from the handler panics.
+- Fix: the handler reads only the `ListScrollEvent` (`visible_range`, `count`, `is_following_tail`); `MessageList` reads the state itself only outside the handler. Covered by `the_ends_ask_for_pages_and_report_the_live_edge` (owncord-ui `tests/message_list.rs`).
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: gpui 0.3.0 `src/elements/list.rs` (`scroll`, `set_scroll_handler`).
+
+### G-224 A list's index-based anchor read after its data changed names the wrong row
+- Symptom: after a revalidation snapshot that deleted the row at the top of the viewport, the list came back at the right row but with the old row's pixel offset.
+- Cause: the window had already changed when its observer ran, so reading "the row at the list's top index" from the window gave the row that moved into that index, not the one the list showed.
+- Fix: `MessageList` keeps the keys of its list items as of the last applied batch and reads the anchor from them.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `app/owncord-ui/src/message_list.rs`.
+
 ## Platform integration (lane D)
 
 ### G-260 GPUI 0.3 cannot hide a window on Linux or Windows

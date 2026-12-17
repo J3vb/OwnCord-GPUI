@@ -21,10 +21,15 @@ test-support = ["gpui/test-support", "gpui-kit/test-support"]
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 gpui-kit = { workspace = true, features = ["test-support"] }
+owncord-viewmodel = { workspace = true, features = ["fixtures"] }
 
 [lints]
 workspace = true
 
 [[test]]
 name = "overlay"
+required-features = ["test-support"]
+
+[[test]]
+name = "message_list"
 required-features = ["test-support"]

@@ -15,17 +15,30 @@ use feat_chat::{ChatActions, ServerShell};
 use gpui::{
     App, AppContext as _, Bounds, Entity, Pixels, Size, TestAppContext, VisualTestContext, px, size,
 };
-use owncord_client::types::{ChannelId, SessionId};
+use owncord_client::types::{ChannelId, SessionId, WindowKey};
 use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
 
 #[derive(Default)]
-struct Sent(RefCell<Vec<(SessionId, ChannelId, String)>>);
+struct Sent(
+    RefCell<Vec<(SessionId, ChannelId, String)>>,
+    /// Paging asks, in order: ("older" | "newer" | "release", channel).
+    RefCell<Vec<(&'static str, ChannelId)>>,
+);
 
 struct Chat(Rc<Sent>);
 
 impl ChatActions for Chat {
     fn send_message(&self, session: SessionId, channel: ChannelId, text: String, _: &mut App) {
         self.0.0.borrow_mut().push((session, channel, text));
+    }
+    fn load_older(&self, _: SessionId, w: WindowKey, _: &mut App) {
+        self.0.1.borrow_mut().push(("older", w.0));
+    }
+    fn load_newer(&self, _: SessionId, w: WindowKey, _: &mut App) {
+        self.0.1.borrow_mut().push(("newer", w.0));
+    }
+    fn release_history(&self, _: SessionId, w: WindowKey, _: &mut App) {
+        self.0.1.borrow_mut().push(("release", w.0));
     }
 }
 
