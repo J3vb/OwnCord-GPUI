@@ -1,8 +1,8 @@
 name: Nightly
 
 # Deeper and slower checks than the PR gate (docs/architecture.md sections 12
-# and 13), trimmed per O-14 until the go/stop decision: no mutation testing,
-# golden screenshots or fuzzing yet. Nothing here gates a merge; a red night
+# and 13), trimmed per O-14 until the go/stop decision: no mutation testing
+# or golden screenshots yet. Nothing here gates a merge; a red night
 # is fixed or quarantined like a red PR.
 
 on:
@@ -172,6 +172,37 @@ jobs:
       - name: Update the lockfile in the runner only
         run: cargo update
       - run: cargo deny --all-features check advisories bans sources
+
+  fuzz:
+    # Corpus replay runs on every PR as a normal test; here the target runs
+    # for 10 minutes from the parity corpus seeds. A crash input is uploaded.
+    name: Fuzz markup parser (10 min)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: crates/owncord-text/fuzz
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # libFuzzer instrumentation needs a nightly compiler.
+      - name: Install nightly
+        run: rustup toolchain install nightly --profile minimal
+      - name: Install cargo-fuzz
+        run: cargo +nightly install cargo-fuzz@0.13.2 --locked
+      - name: Seed from the parity corpus
+        run: ./seed.sh
+      - name: Fuzz
+        run: cargo +nightly fuzz run markup -- -dict=markup.dict -max_total_time=600
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: fuzz-markup-crashes
+          path: crates/owncord-text/fuzz/artifacts/markup
+          retention-days: 30
 
   measure:
     # B1, B1c, B2 and B7 on a release build, 10 minutes each. The runners have
