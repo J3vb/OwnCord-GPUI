@@ -1,0 +1,59 @@
+diff -ruN a/gpui-base-1.0.0/src/input/base/element.rs b/gpui-base-1.0.0/src/input/base/element.rs
+--- a/gpui-base-1.0.0/src/input/base/element.rs
++++ b/gpui-base-1.0.0/src/input/base/element.rs
+@@ -1,3 +1,6 @@
++// Modified for OwnCord-GPUI (see patches/README.md): the caret inside an IME
++// composition is drawn at the IME's caret instead of the end of the marked text.
++
+ use crate::input::{
+     DiagnosticColors, DiagnosticEntry, DiagnosticSeverity, DiagnosticTag, DisplayMap,
+     EditorLineNumberRenderer, FoldRange, InputExtras as _, InputModeKind, OverviewRulerLane,
+@@ -31,7 +34,7 @@
+ };
+ 
+ use super::{
+-    GutterColumn, InputBaseState, PrepaintCaretGeometry, RangeDecorationStyle, TextDecoration,
++    GutterColumn, InputBaseState, cursor::CursorSelection, PrepaintCaretGeometry, RangeDecorationStyle, TextDecoration,
+     layout::{LastLayout, WhitespaceIndicators},
+     mode::LayoutMode,
+     tab_stops::{expand_tabs, expanded_width, tab_stop_width},
+@@ -1422,8 +1425,8 @@
+         let mut selected_range = selection;
+         let mut cursor = selection.cursor_offset();
+         if let Some(ime_marked_range) = &state.ime_marked_range {
+-            selected_range = (ime_marked_range.end..ime_marked_range.end).into();
+-            cursor = ime_marked_range.end;
++            cursor = ime_caret_offset(ime_marked_range, &selection);
++            selected_range = (cursor..cursor).into();
+         }
+         let is_selected_all = selected_range.len() == state.text.len();
+         let selection_changed = state.last_selected_range != Some(selected_range);
+@@ -1535,8 +1538,8 @@
+             let mut cursor = selection.cursor_offset();
+             if is_active {
+                 if let Some(ime_marked_range) = &state.ime_marked_range {
+-                    selected_range = (ime_marked_range.end..ime_marked_range.end).into();
+-                    cursor = ime_marked_range.end;
++                    cursor = ime_caret_offset(ime_marked_range, selection);
++                    selected_range = (cursor..cursor).into();
+                 }
+             }
+             let is_selected_all = selected_range.len() == state.text.len();
+@@ -5592,6 +5595,17 @@
+     result
+ }
+ 
++/// OwnCord-GPUI change: inside a composition the caret is drawn where the
++/// IME put it, not always at the end of the marked text.
++fn ime_caret_offset(marked: &CursorSelection, selection: &CursorSelection) -> usize {
++    let caret = selection.cursor_offset();
++    if (marked.start..=marked.end).contains(&caret) {
++        caret
++    } else {
++        marked.end
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;

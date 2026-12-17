@@ -276,6 +276,28 @@ impl ComposerEditor {
         self.state.read(cx).is_composing()
     }
 
+    /// Keeps the text an input method is composing as typed text and ends
+    /// the composition here, as the platforms do when a field loses focus.
+    /// Call it before the text is parked or sent elsewhere: GPUI has no call
+    /// that cancels the platform's composition (G-245), so a key the input
+    /// method still sends lands in the composer as new text.
+    pub fn end_composition(&self, window: &mut Window, cx: &mut App) {
+        self.state.update(cx, |s, cx| {
+            use gpui::EntityInputHandler as _;
+            let Some(marked) = s.marked_text_range(window, cx) else {
+                return;
+            };
+            // The input method's caret may sit inside the marked text; put it
+            // after the text before it becomes plain text, so typing goes on
+            // at the end.
+            if let Some(text) = s.text_for_range(marked.clone(), &mut None, window, cx) {
+                let end = text.encode_utf16().count();
+                s.replace_and_mark_text_in_range(Some(marked), &text, Some(end..end), window, cx);
+            }
+            s.unmark_text(window, cx);
+        });
+    }
+
     /// Replaces the text; the caret goes to the end.
     pub fn set_value(&self, value: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
         let value = value.into();
@@ -298,6 +320,30 @@ impl ComposerEditor {
     /// Whether the composer has keyboard focus.
     pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
         gpui::Focusable::focus_handle(self.state.read(cx), cx).is_focused(window)
+    }
+
+    /// Plays what a platform input method sends: marked `text` with the
+    /// caret at `caret` (UTF-16), or an empty text that cancels.
+    #[cfg(feature = "test-support")]
+    pub fn simulate_preedit(&self, text: &str, caret: usize, window: &mut Window, cx: &mut App) {
+        self.state.update(cx, |s, cx| {
+            gpui::EntityInputHandler::replace_and_mark_text_in_range(
+                s,
+                None,
+                text,
+                Some(caret..caret),
+                window,
+                cx,
+            )
+        });
+    }
+
+    /// Plays an input method committing `text`.
+    #[cfg(feature = "test-support")]
+    pub fn simulate_commit(&self, text: &str, window: &mut Window, cx: &mut App) {
+        self.state.update(cx, |s, cx| {
+            gpui::EntityInputHandler::replace_text_in_range(s, None, text, window, cx)
+        });
     }
 
     /// Calls `f` on every change and on Enter.
@@ -325,6 +371,17 @@ impl ComposerEditor {
         gpui::div()
             .id(id)
             .w_full()
+            // The kit's submit-on-Enter raises its event and lets the key go
+            // on, and a key nothing takes is typed: the Enter would land as a
+            // newline after the send (G-246). Key listeners run after the
+            // bindings, so stopping it here keeps the submit and drops the
+            // newline. Shift+Enter is the editor's own newline.
+            .capture_key_down(|ev, _, cx| {
+                let m = &ev.keystroke.modifiers;
+                if ev.keystroke.key == "enter" && !m.shift && !m.alt {
+                    cx.stop_propagation();
+                }
+            })
             .child(Textarea::new(&self.state))
     }
 }

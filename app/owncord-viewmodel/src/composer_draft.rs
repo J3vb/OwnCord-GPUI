@@ -7,7 +7,7 @@
 //! text typed under one account never shows under the next. Keeping drafts
 //! across restarts (the sealed drafts file, D-17) builds on this type later.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use owncord_client::types::{ChannelId, SessionId};
 
@@ -24,6 +24,11 @@ pub struct DraftKey {
 #[derive(Debug, Default)]
 pub struct ComposerDrafts {
     drafts: HashMap<DraftKey, String>,
+    /// Sessions that ended (ids are never reused): text parked for them
+    /// after the end, by a view that has not caught up yet, is dropped.
+    ended: HashSet<SessionId>,
+    /// Channels that were removed, for the same reason.
+    removed: HashSet<DraftKey>,
 }
 
 impl ComposerDrafts {
@@ -41,7 +46,10 @@ impl ComposerDrafts {
     /// removes the draft.
     pub fn set(&mut self, key: DraftKey, text: impl Into<String>) {
         let text = text.into();
-        if text.trim().is_empty() {
+        if text.trim().is_empty()
+            || self.ended.contains(&key.session)
+            || self.removed.contains(&key)
+        {
             self.drafts.remove(&key);
         } else {
             self.drafts.insert(key, text);
@@ -56,6 +64,8 @@ impl ComposerDrafts {
     /// Drops every draft of `session` (its sign-in ended). Returns whether
     /// any was dropped.
     pub fn session_ended(&mut self, session: SessionId) -> bool {
+        self.ended.insert(session);
+        self.removed.retain(|k| k.session != session);
         let before = self.drafts.len();
         self.drafts.retain(|k, _| k.session != session);
         self.drafts.len() != before
@@ -63,7 +73,9 @@ impl ComposerDrafts {
 
     /// Drops the draft of a channel that no longer exists.
     pub fn channel_removed(&mut self, session: SessionId, channel: ChannelId) -> bool {
-        self.drafts.remove(&DraftKey { session, channel }).is_some()
+        let key = DraftKey { session, channel };
+        self.removed.insert(key);
+        self.drafts.remove(&key).is_some()
     }
 
     /// How many conversations have a draft.
@@ -125,5 +137,19 @@ mod tests {
         d.set(key(1, 10), "a");
         assert!(d.channel_removed(SessionId::new(1).unwrap(), ChannelId::new(10).unwrap()));
         assert!(!d.channel_removed(SessionId::new(1).unwrap(), ChannelId::new(10).unwrap()));
+    }
+
+    // Edge case: the composer parks its text after the router already
+    // dropped the drafts (it hears of the end or the removal later).
+    #[test]
+    fn text_parked_after_the_end_is_dropped() {
+        let mut d = ComposerDrafts::new();
+        d.session_ended(SessionId::new(1).unwrap());
+        d.set(key(1, 10), "late");
+        d.channel_removed(SessionId::new(2).unwrap(), ChannelId::new(20).unwrap());
+        d.set(key(2, 20), "late");
+        assert!(d.is_empty());
+        d.set(key(2, 21), "kept");
+        assert_eq!(d.get(key(2, 21)), "kept");
     }
 }

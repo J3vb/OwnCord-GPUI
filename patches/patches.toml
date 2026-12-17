@@ -1,0 +1,19 @@
+# Upstream crates we ship patched (decision D-70). Each [[crate]] is vendored
+# at patches/<name>-<version>/ and listed in the root Cargo.toml
+# [patch.crates-io]; patches/<name>-<version>.patch is the full change.
+# sha256 is the SHA-256 of the upstream .crate file from crates.io.
+# `cargo xtask check-patches` and `patches/verify.sh` check all of this.
+
+[[crate]]
+name = "gpui_platform_linux"
+version = "0.3.0"
+sha256 = "661f1ddbc3dd778f083f4bdffc931dfc13ad02c6d4c1b6b434c4b85dbcf12f51"
+licence = "Apache-2.0"
+reason = "IME: caret inside a composition, IBus Escape, popup follows a moved window, text-input-v3 caret"
+
+[[crate]]
+name = "gpui-base"
+version = "1.0.0"
+sha256 = "4c7a05a747520b5773fdb405b8b22aec17148831864905274dae850125d58783"
+licence = "Apache-2.0"
+reason = "IME: draw the caret where the input method put it inside the marked text"

@@ -7,6 +7,7 @@
 mod clippy_config;
 mod deps;
 mod egress;
+mod patches;
 mod source;
 mod unsafe_check;
 mod workspace;
@@ -18,8 +19,7 @@ use anyhow::Result;
 /// A check returns the problems it found.
 type Check = fn(&workspace::Workspace) -> Result<Vec<String>>;
 
-const USAGE: &str =
-    "usage: cargo xtask [all|check-deps|check-unsafe|check-egress|check-clippy-config]";
+const USAGE: &str = "usage: cargo xtask [all|check-deps|check-unsafe|check-egress|check-clippy-config|check-patches]";
 
 fn main() -> ExitCode {
     let arg = std::env::args().nth(1).unwrap_or_else(|| "all".to_owned());
@@ -28,6 +28,7 @@ fn main() -> ExitCode {
         ("check-unsafe", unsafe_check::run),
         ("check-egress", egress::run),
         ("check-clippy-config", clippy_config::run),
+        ("check-patches", patches::run),
     ];
     let selected: Vec<_> = match arg.as_str() {
         "all" => checks,
