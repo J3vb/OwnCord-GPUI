@@ -1,6 +1,7 @@
-//! Capture: the input callback turns device audio into whole 10 ms mono
-//! frames on a wait-free ring; a sender thread takes them off the ring, runs
-//! the processing hook and hands each frame to the published track.
+//! Capture: the input callback mixes device audio to mono onto a wait-free
+//! ring at the device's rate; a sender thread takes it off the ring,
+//! converts it to whole 10 ms 48 kHz frames (`resample.rs`), runs the
+//! processing hook and hands each frame to the published track.
 //!
 //! The framing and mono mix-down follow J3vb/OwnCord
 //! `Client/src-tauri/src/native_voice/capture.rs` (AGPL-3.0). Unlike the
@@ -16,7 +17,8 @@ use rtrb::{Consumer, Producer, RingBuffer};
 use tokio::sync::mpsc;
 
 use super::AudioEvent;
-use super::frames::{CAPTURE_RING, FRAME, Framer, to_i16};
+use super::frames::FRAME;
+use super::resample::ToFrames;
 
 /// Where captured frames go: the published microphone track's source.
 pub trait FrameSink: Send + Sync + 'static {
@@ -56,7 +58,7 @@ pub(crate) struct CaptureShared {
     muted: AtomicBool,
     events: mpsc::Sender<AudioEvent>,
     stage: StageFactory,
-    /// Frames dropped because the sender thread fell behind.
+    /// Device-rate samples dropped because the sender thread fell behind.
     pub(crate) dropped: AtomicU64,
 }
 
@@ -97,23 +99,24 @@ impl CaptureShared {
         self.muted.load(Ordering::Acquire)
     }
 
-    fn report(&self, verdict: Option<bool>) {
-        // A full queue drops the report; the next change is sent again.
-        let _ = self.events.try_send(AudioEvent::Ring(verdict));
+    /// Reports a verdict; `false` when the queue had no room for it.
+    fn report(&self, verdict: Option<bool>) -> bool {
+        self.events.try_send(AudioEvent::Ring(verdict)).is_ok()
     }
 }
 
-/// The input callback's state: framer, ring and the thread to wake.
+/// The input callback's state: the ring of device-rate mono samples and
+/// the thread to wake.
 pub(crate) struct CaptureFront {
-    framer: Framer,
-    ring: Producer<i16>,
+    ring: Producer<f32>,
     sender: Thread,
     shared: Arc<CaptureShared>,
 }
 
 impl CaptureFront {
     /// One device callback: `data` interleaved, `channels` wide. Mixed to
-    /// mono, framed, queued; no allocation, no lock.
+    /// mono and queued at the device's rate; no allocation, no lock. What
+    /// does not fit (the sender fell behind) is dropped and counted.
     pub(crate) fn on_input(&mut self, data: &[f32], channels: usize) {
         let width = channels.max(1);
         #[expect(
@@ -121,22 +124,22 @@ impl CaptureFront {
             reason = "a channel count is far below f32's exact range"
         )]
         let scale = 1.0 / width as f32;
-        let mono = data
-            .chunks_exact(width)
-            .map(|f| to_i16(f.iter().sum::<f32>() * scale));
-        let Self {
-            framer,
-            ring,
-            sender,
-            shared,
-        } = self;
-        framer.push(mono, |frame| {
-            if ring.push_entire_slice(frame).is_ok() {
-                sender.unpark();
-            } else {
-                shared.dropped.fetch_add(1, Ordering::Relaxed);
-            }
-        });
+        let frames = data.len() / width;
+        let fits = frames.min(self.ring.slots());
+        if let Ok(chunk) = self.ring.write_chunk_uninit(fits) {
+            chunk.fill_from_iter(
+                data.chunks_exact(width)
+                    .map(|f| f.iter().sum::<f32>() * scale),
+            );
+        }
+        if fits < frames {
+            self.shared
+                .dropped
+                .fetch_add((frames - fits) as u64, Ordering::Relaxed);
+        }
+        if fits > 0 {
+            self.sender.unpark();
+        }
     }
 }
 
@@ -150,19 +153,26 @@ pub(crate) struct Sender {
 const IDLE: Duration = Duration::from_millis(50);
 
 impl Sender {
-    /// Starts a sender thread and returns it with the callback state that
-    /// feeds it.
-    pub(crate) fn start(shared: &Arc<CaptureShared>) -> std::io::Result<(Self, CaptureFront)> {
-        let (producer, consumer) = RingBuffer::new(CAPTURE_RING);
+    /// Starts a sender thread for a device running at `rate` Hz and returns
+    /// it with the callback state that feeds it. The thread converts the
+    /// device's rate to 48 kHz frames.
+    pub(crate) fn start(
+        shared: &Arc<CaptureShared>,
+        rate: u32,
+    ) -> Result<(Self, CaptureFront), String> {
+        let frames = ToFrames::new(rate)?;
+        // 100 ms at the device's rate, and never less than a few blocks.
+        let capacity = (usize::try_from(rate).unwrap_or(usize::MAX) / 10).max(frames.block() * 4);
+        let (producer, consumer) = RingBuffer::new(capacity);
         let stop = Arc::new(AtomicBool::new(false));
         let thread = std::thread::Builder::new()
             .name("oc-audio-send".into())
             .spawn({
                 let (shared, stop) = (shared.clone(), stop.clone());
-                move || send_loop(consumer, &shared, &stop)
-            })?;
+                move || send_loop(consumer, frames, &shared, &stop)
+            })
+            .map_err(|e| e.to_string())?;
         let front = CaptureFront {
-            framer: Framer::default(),
             ring: producer,
             sender: thread.thread().clone(),
             shared: shared.clone(),
@@ -187,29 +197,37 @@ impl Drop for Sender {
     }
 }
 
-fn send_loop(mut ring: Consumer<i16>, shared: &CaptureShared, stop: &AtomicBool) {
+fn send_loop(
+    mut ring: Consumer<f32>,
+    mut frames: ToFrames,
+    shared: &CaptureShared,
+    stop: &AtomicBool,
+) {
     let mut stage = (shared.stage)();
-    let mut frame = [0_i16; FRAME];
-    let mut verdict = None;
+    let mut work = [0_i16; FRAME];
+    // The verdict the engine was last told.
+    let mut told = None;
     loop {
-        while ring.pop_entire_slice(&mut frame).is_ok() {
-            let now = stage.process(&mut frame);
-            if now != verdict {
-                verdict = now;
-                shared.report(verdict);
+        frames.drain(&mut ring, |frame| {
+            work.copy_from_slice(frame);
+            let verdict = stage.process(&mut work);
+            // A report the queue had no room for is sent again on the next
+            // frame.
+            if verdict != told && shared.report(verdict) {
+                told = verdict;
             }
             if !shared.muted()
                 && let Some(sink) = shared.sink()
             {
-                sink.capture(&frame);
+                sink.capture(&work);
             }
-        }
+        });
         if stop.load(Ordering::Acquire) {
             break;
         }
         std::thread::park_timeout(IDLE);
     }
-    if verdict.is_some() {
+    if told.is_some() {
         shared.report(None);
     }
 }

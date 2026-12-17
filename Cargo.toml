@@ -110,6 +110,9 @@ livekit-net = { version = "=0.2.0", default-features = false }
 cpal = { version = "0.18.2", default-features = false, features = ["pulseaudio"] }
 # Wait-free SPSC rings for the audio callbacks (section 3.1, D-28).
 rtrb = "0.3.6"
+# Capture at the device's own rate, resampled to 48 kHz off the callback
+# (D-57): the synchronous FFT resampler, no allocation while processing.
+rubato = { version = "5.1.1", default-features = false, features = ["fft_resampler"] }
 async-trait = "0.1.92"
 futures-util = { version = "0.3.31", default-features = false, features = ["std", "sink"] }
 # TLS and HTTP stack (D-05, D-06): rustls with aws-lc-rs installed by us.

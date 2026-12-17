@@ -1,17 +1,23 @@
 //! The audio path against a scripted device host (no audio device in CI).
 
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use owncord_proto::UserId;
 use owncord_voice_api::{DeviceId, DeviceInfo, DeviceKind, DeviceSelection, PeerVolume};
 
-use super::backend::{Backend, BackendError, Direction, InputCallback, OpenStream, OutputCallback};
+use super::backend::{
+    Backend, BackendError, Direction, Fault, InputCallback, InputFactory, OpenStream,
+    OutputCallback, StreamHealth,
+};
 use super::capture::{CaptureStage, FrameSink};
-use super::frames::{FRAME, Framer, MAX_QUEUED, PEER_RING, PRIME, TRIM_AFTER};
+use super::frames::{
+    CHECK_EVERY, FOLLOW_EVERY, FRAME, Framer, MAX_QUEUED, PEER_RING, PRIME, TRIM_AFTER,
+};
 use super::mixer::{MAX_LANES, mixer};
+use super::system::MAX_BREAKS;
 use super::{AudioEvent, AudioIo, SystemAudio};
 
 // ── Framer ──────────────────────────────────────────────────────────────────
@@ -219,20 +225,60 @@ fn a_track_ending_while_its_ring_is_read_frees_its_lane() {
     }
 }
 
+/// No output plays, so nothing drains the command ring: what does not fit
+/// waits on the control side, folded, and none of it is lost.
+#[test]
+fn mixer_commands_wait_while_no_output_plays_and_none_is_lost() {
+    let (m, mut ctl) = mixer();
+    let mut feeds: Vec<_> = (0..MAX_LANES)
+        .map(|n| ctl.add(Some(uid(n as i64 + 1))))
+        .collect();
+    // 200 adds, then gains far past the ring's room.
+    for round in 0..10 {
+        for n in 0..MAX_LANES {
+            ctl.set_gain(uid(n as i64 + 1), if round == 9 { 0.5 } else { 2.0 });
+        }
+    }
+    // Two tracks end while their adds may still be waiting.
+    let gone = [feeds.remove(0).key(), feeds.remove(0).key()];
+    for key in gone {
+        ctl.remove(key);
+    }
+    assert!(
+        ctl.pending() <= MAX_LANES * 2 + 2,
+        "folded: {}",
+        ctl.pending()
+    );
+    // The device opens: the callback drains the ring, the control side
+    // sends the rest as room appears.
+    while ctl.pending() > 0 {
+        pull(&m);
+        ctl.flush();
+    }
+    pull(&m);
+    m.with(|mx| assert_eq!(mx.lanes(), MAX_LANES - 2));
+    for f in &mut feeds {
+        f.push(&vec![100; PRIME]);
+    }
+    let out = pull(&m);
+    let want = level(100) * 0.5 * (MAX_LANES - 2) as f32;
+    assert!((out[0] - want).abs() < 1e-3, "{} vs {want}", out[0]);
+}
+
 // ── Scripted device host ────────────────────────────────────────────────────
 
 struct OpenIn {
     serial: u64,
     device: DeviceId,
     data: InputCallback,
-    failed: Arc<AtomicBool>,
+    health: Arc<StreamHealth>,
 }
 
 struct OpenOut {
     serial: u64,
     device: DeviceId,
     data: OutputCallback,
-    failed: Arc<AtomicBool>,
+    health: Arc<StreamHealth>,
 }
 
 #[derive(Default)]
@@ -241,6 +287,10 @@ struct Rig {
     outputs: Vec<DeviceInfo>,
     /// Devices whose streams do not open.
     refuse: HashSet<DeviceId>,
+    /// The capture rate the host opens at (`None`: 48 kHz).
+    input_rate: Option<u32>,
+    /// Listing devices panics (the device thread ends).
+    panic_on_list: bool,
     input: Option<OpenIn>,
     output: Option<OpenOut>,
     /// Every open, in order.
@@ -294,6 +344,10 @@ struct FakeHost(SharedRig);
 impl Backend for FakeHost {
     fn list(&mut self, direction: Direction) -> Result<Vec<DeviceInfo>, BackendError> {
         let rig = self.0.lock().unwrap();
+        if rig.panic_on_list {
+            drop(rig);
+            panic!("scripted host failure");
+        }
         Ok(match direction {
             Direction::Input => rig.inputs.clone(),
             Direction::Output => rig.outputs.clone(),
@@ -303,20 +357,21 @@ impl Backend for FakeHost {
     fn open_input(
         &mut self,
         id: &DeviceId,
-        data: InputCallback,
-        failed: Arc<AtomicBool>,
+        data: InputFactory<'_>,
+        health: Arc<StreamHealth>,
     ) -> Result<OpenStream, BackendError> {
         let mut rig = self.0.lock().unwrap();
         if rig.refuse.contains(id) || !rig.inputs.iter().any(|d| d.id == *id) {
             return Err(BackendError("refused".into()));
         }
+        let data = data(rig.input_rate.unwrap_or(48_000))?;
         let serial = SERIAL.fetch_add(1, Ordering::SeqCst);
         rig.opened.push((Direction::Input, id.0.to_string()));
         rig.input = Some(OpenIn {
             serial,
             device: id.clone(),
             data,
-            failed,
+            health,
         });
         Ok(Box::new(Closes {
             rig: self.0.clone(),
@@ -329,7 +384,7 @@ impl Backend for FakeHost {
         &mut self,
         id: &DeviceId,
         data: OutputCallback,
-        failed: Arc<AtomicBool>,
+        health: Arc<StreamHealth>,
     ) -> Result<OpenStream, BackendError> {
         let mut rig = self.0.lock().unwrap();
         if rig.refuse.contains(id) || !rig.outputs.iter().any(|d| d.id == *id) {
@@ -341,7 +396,7 @@ impl Backend for FakeHost {
             serial,
             device: id.clone(),
             data,
-            failed,
+            health,
         });
         Ok(Box::new(Closes {
             rig: self.0.clone(),
@@ -558,16 +613,8 @@ fn a_device_that_errors_mid_call_falls_back_to_the_default() {
         let mut r = rig.lock().unwrap();
         r.inputs.retain(|d| d.id.0.as_ref() != "mic-2");
         r.outputs.retain(|d| d.id.0.as_ref() != "spk-2");
-        r.input
-            .as_ref()
-            .unwrap()
-            .failed
-            .store(true, Ordering::SeqCst);
-        r.output
-            .as_ref()
-            .unwrap()
-            .failed
-            .store(true, Ordering::SeqCst);
+        r.input.as_ref().unwrap().health.report(Fault::Fatal);
+        r.output.as_ref().unwrap().health.report(Fault::Fatal);
     }
     wait_until("fallback streams", || {
         open_input(&rig).as_deref() == Some("mic-1")
@@ -589,7 +636,7 @@ fn a_device_that_errors_mid_call_falls_back_to_the_default() {
 }
 
 #[test]
-fn no_device_that_opens_is_reported_once_and_retried() {
+fn no_device_that_opens_is_reported_once_and_tried_again_when_replugged() {
     let rig = rig();
     {
         let mut r = rig.lock().unwrap();
@@ -605,9 +652,223 @@ fn no_device_that_opens_is_reported_once_and_retried() {
             Ok(AudioEvent::DeviceFailed(DeviceKind::AudioOutput))
         )
     });
+    // Each device was tried once; neither is tried again while listed.
+    let tries = || {
+        rig.lock()
+            .unwrap()
+            .opened
+            .iter()
+            .filter(|(d, _)| *d == Direction::Output)
+            .count()
+    };
     rig.lock().unwrap().refuse.clear();
-    wait_until("output opens once possible", || open_output(&rig).is_some());
+    std::thread::park_timeout(FOLLOW_EVERY + CHECK_EVERY * 2);
+    assert_eq!(tries(), 0, "refused devices are left alone");
+    // Unplugged and plugged back in: tried again, and it opens.
+    let spk = rig.lock().unwrap().outputs.remove(0);
+    let _ = a.devices();
+    wait_until("the list without spk-1", || a.devices().len() == 3);
+    rig.lock().unwrap().outputs.insert(0, spk);
+    let _ = a.devices();
+    wait_until("output opens once replugged", || {
+        open_output(&rig).is_some()
+    });
+    assert_eq!(open_output(&rig).as_deref(), Some("spk-1"));
     assert!(events.try_recv().is_err(), "reported once");
+}
+
+/// A chosen device that does not open is not opened again on each follow
+/// period while the default plays.
+#[test]
+fn a_chosen_device_that_does_not_open_is_not_retried_every_follow_period() {
+    let rig = rig();
+    rig.lock().unwrap().refuse.insert(id("spk-2"));
+    let a = audio(&rig);
+    a.select(&DeviceSelection {
+        input: None,
+        output: Some(id("spk-2")),
+        camera: None,
+    });
+    a.start_call();
+    wait_until("the default plays", || {
+        open_output(&rig).as_deref() == Some("spk-1")
+    });
+    let opened = rig.lock().unwrap().opened.len();
+    std::thread::park_timeout(FOLLOW_EVERY * 2 + CHECK_EVERY * 2);
+    assert_eq!(rig.lock().unwrap().opened.len(), opened);
+    assert_eq!(open_output(&rig).as_deref(), Some("spk-1"));
+    // A new choice forgives it: chosen again, it is tried again.
+    rig.lock().unwrap().refuse.clear();
+    a.select(&DeviceSelection::default());
+    std::thread::park_timeout(CHECK_EVERY * 2);
+    a.select(&DeviceSelection {
+        input: None,
+        output: Some(id("spk-2")),
+        camera: None,
+    });
+    wait_until("the chosen device", || {
+        open_output(&rig).as_deref() == Some("spk-2")
+    });
+}
+
+/// A stream that opens and then keeps stopping is reopened with a growing
+/// delay, then given up for the default, with one report.
+#[test]
+fn a_stream_that_keeps_stopping_backs_off_then_falls_back_once() {
+    let rig = rig();
+    let a = audio(&rig);
+    let mut events = a.take_events().unwrap();
+    a.select(&DeviceSelection {
+        input: None,
+        output: Some(id("spk-2")),
+        camera: None,
+    });
+    a.start_call();
+    let started = Instant::now();
+    let mut stops = 0;
+    while stops < MAX_BREAKS {
+        wait_until("spk-2 open", || {
+            open_output(&rig).as_deref() == Some("spk-2")
+        });
+        rig.lock()
+            .unwrap()
+            .output
+            .as_ref()
+            .unwrap()
+            .health
+            .report(Fault::Fatal);
+        stops += 1;
+        wait_until("the stream closed", || {
+            open_output(&rig).as_deref() != Some("spk-2")
+        });
+    }
+    wait_until("the default plays", || {
+        open_output(&rig).as_deref() == Some("spk-1")
+    });
+    // Four reopen delays: 250 + 500 + 1000 + 2000 ms.
+    assert!(started.elapsed() >= Duration::from_millis(3_750));
+    let spk2 = |r: &Rig| r.opened.iter().filter(|(_, d)| d == "spk-2").count();
+    assert_eq!(spk2(&rig.lock().unwrap()), MAX_BREAKS);
+    assert!(matches!(
+        events.try_recv(),
+        Ok(AudioEvent::DeviceFailed(DeviceKind::AudioOutput))
+    ));
+    assert!(events.try_recv().is_err(), "reported once");
+    std::thread::park_timeout(FOLLOW_EVERY + CHECK_EVERY);
+    assert_eq!(spk2(&rig.lock().unwrap()), MAX_BREAKS, "given up");
+}
+
+/// An underrun is counted and the stream runs on; a lost device ends it.
+#[test]
+fn a_glitch_keeps_the_stream_and_a_fatal_error_reopens_it() {
+    let rig = rig();
+    let (_a, _frames) = start(&rig);
+    let serial = |r: &SharedRig| r.lock().unwrap().output.as_ref().unwrap().serial;
+    let first = serial(&rig);
+    rig.lock()
+        .unwrap()
+        .output
+        .as_ref()
+        .unwrap()
+        .health
+        .report(Fault::Glitch);
+    std::thread::park_timeout(CHECK_EVERY * 3);
+    assert_eq!(serial(&rig), first, "a glitch keeps the stream");
+    rig.lock()
+        .unwrap()
+        .output
+        .as_ref()
+        .unwrap()
+        .health
+        .report(Fault::Fatal);
+    wait_until("a new stream", || {
+        rig.lock()
+            .unwrap()
+            .output
+            .as_ref()
+            .is_some_and(|o| o.serial != first)
+    });
+}
+
+/// A burst of changes larger than any queue ends on the last one: the
+/// thread reads the wanted state on every turn.
+#[test]
+fn a_burst_of_selections_ends_on_the_last_one() {
+    let rig = rig();
+    let (a, _frames) = start(&rig);
+    for n in 0..500 {
+        let out = if n % 2 == 0 { "spk-2" } else { "spk-1" };
+        a.select(&DeviceSelection {
+            input: None,
+            output: Some(id(out)),
+            camera: None,
+        });
+    }
+    wait_until("the last choice", || {
+        open_output(&rig).as_deref() == Some("spk-1")
+    });
+    a.select(&DeviceSelection {
+        input: Some(id("mic-2")),
+        output: Some(id("spk-2")),
+        camera: None,
+    });
+    wait_until("both moved", || {
+        open_output(&rig).as_deref() == Some("spk-2")
+            && open_input(&rig).as_deref() == Some("mic-2")
+    });
+}
+
+/// Between calls the thread sleeps until asked, and still lists devices.
+#[test]
+fn between_calls_a_device_list_request_is_still_answered() {
+    let rig = rig();
+    let a = audio(&rig);
+    let _ = a.devices();
+    wait_until("the first list", || a.devices().len() == 4);
+    rig.lock()
+        .unwrap()
+        .inputs
+        .push(device("mic-3", DeviceKind::AudioInput, false));
+    wait_until("the new device listed", || a.devices().len() == 5);
+    assert!(rig.lock().unwrap().opened.is_empty(), "nothing opened");
+}
+
+/// The device thread is gone: the engine is told once.
+#[test]
+fn a_device_thread_that_stopped_is_reported() {
+    let rig = rig();
+    rig.lock().unwrap().panic_on_list = true;
+    let a = audio(&rig);
+    let mut events = a.take_events().unwrap();
+    let _ = a.devices();
+    wait_until("the report", || {
+        let _ = a.devices();
+        matches!(
+            events.try_recv(),
+            Ok(AudioEvent::DeviceFailed(DeviceKind::AudioOutput))
+        )
+    });
+    a.start_call();
+    assert!(events.try_recv().is_err(), "reported once");
+}
+
+/// Capture on a 44.1 kHz device: 10 ms there becomes whole 48 kHz frames.
+#[test]
+fn capture_on_a_44_1_khz_device_sends_whole_48_khz_frames() {
+    let rig = rig();
+    rig.lock().unwrap().input_rate = Some(44_100);
+    let (_a, frames) = start(&rig);
+    // One second in 10 ms device callbacks, paced so the 100 ms ring
+    // never overflows.
+    for n in 1..=100 {
+        assert!(speak(&rig, 441, 0.25));
+        if n % 5 == 0 {
+            wait_until("the sender to keep up", || frames.count() + 6 >= n);
+        }
+    }
+    wait_until("about a second of frames", || frames.count() >= 95);
+    assert!(frames.count() <= 100);
+    assert!(frames.0.lock().unwrap().iter().all(|f| f.len() == FRAME));
 }
 
 #[test]

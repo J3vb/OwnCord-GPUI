@@ -6,8 +6,8 @@
 //! lists and opens no device and publishes nothing.
 //!
 //! ```text
-//! capture:  device callback ─► framer ─► rtrb ring ─► oc-audio-send thread
-//!           ─► CaptureStage (APM, RNNoise, gate: hook) ─► FrameSink (the track)
+//! capture:  device callback (mono, device rate) ─► rtrb ring ─► oc-audio-send
+//!           thread ─► resampler to 48 kHz ─► framer ─► CaptureStage (APM, RNNoise, gate: hook) ─► FrameSink (the track)
 //! playout:  remote track ─► reader task (engine) ─► PeerFeed ─► rtrb ring per track
 //!           ─► mixer (gain, deafen) in the output callback ─► device
 //! ```
@@ -17,6 +17,7 @@ mod capture;
 mod frames;
 mod host;
 mod mixer;
+mod resample;
 mod system;
 #[cfg(test)]
 mod tests;
@@ -42,8 +43,10 @@ pub enum AudioEvent {
     /// The voice gate's verdict on the microphone changed (`None`: no gate
     /// runs, so this client has no speaking verdict of its own).
     Ring(Option<bool>),
-    /// No device of this kind could be opened (none listed, or every one
-    /// failed); retried as devices change.
+    /// No device of this kind can be used (none listed, none opens, or its
+    /// stream keeps stopping), or the device thread is gone (sent as
+    /// `AudioOutput`). Sent once; devices are tried again as they are
+    /// listed anew, the selection changes or the next call starts.
     DeviceFailed(DeviceKind),
 }
 

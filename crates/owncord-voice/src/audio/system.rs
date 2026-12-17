@@ -1,10 +1,11 @@
 //! [`SystemAudio`]: the audio path on the machine's devices.
 //!
 //! One device thread (`oc-audio`) opens, switches and closes streams, so
-//! the engine task never waits on a device: its calls only queue a command
-//! or touch wait-free state. The thread falls back to the default device
-//! when the chosen one is missing or its stream breaks, follows a moved
-//! default, and returns to a chosen device that comes back.
+//! the engine task never waits on a device: its calls only write the wanted
+//! state, wake the thread, or touch wait-free state. The thread falls back
+//! to the default device when the chosen one is missing, does not open or
+//! keeps breaking, follows a moved default, and returns to a chosen device
+//! that comes back.
 //!
 //! Device selection, fallback and following port the rules of J3vb/OwnCord
 //! `Client/src-tauri/src/native_voice/playout.rs` (`switch_output`,
@@ -13,32 +14,52 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use owncord_proto::UserId;
 use owncord_voice_api::{DeviceId, DeviceInfo, DeviceKind, DeviceSelection, PeerVolume};
 use tokio::sync::mpsc;
 
-use super::backend::{Backend, BackendFactory, Direction, OpenStream};
+use super::backend::{
+    Backend, BackendError, BackendFactory, Direction, InputCallback, OpenStream, StreamHealth,
+};
 use super::capture::{CaptureShared, FrameSink, PassThrough, Sender, StageFactory};
 use super::frames::{CHECK_EVERY, FOLLOW_EVERY};
 use super::host::CpalHost;
 use super::mixer::{MixerControl, PeerFeed, PeerKey, SharedMixer, mixer};
 use super::{AUDIO_EVENTS, AudioEvent, AudioIo};
 
-/// Commands to the device thread. Bounded; a full queue drops a command,
-/// and the state it carries is read again on the next one.
-const COMMANDS: usize = 64;
+/// Commands to the device thread. Wakes are coalesced (at most one is
+/// queued), so the queue only ever holds a wake and the stop.
+const COMMANDS: usize = 4;
 
 enum Cmd {
-    /// Re-read the wanted state (selection, call, capture) and apply it.
-    Apply,
-    /// List devices again.
-    Refresh,
+    /// Look at the shared state again (wanted state, device list request).
+    Wake,
     Stop,
 }
+
+/// A stream that breaks this many times on one device within
+/// [`BREAK_WINDOW`] is given up for the call: the thread falls back.
+pub(crate) const MAX_BREAKS: usize = 5;
+
+/// The window [`MAX_BREAKS`] counts in; a stream that runs this long
+/// without breaking also clears its direction's failure report.
+pub(crate) const BREAK_WINDOW: Duration = Duration::from_secs(60);
+
+/// Reopening after the n-th break waits `CHECK_EVERY * 2^(n-1)`.
+fn break_delay(breaks: usize) -> Duration {
+    let shift = u32::try_from(breaks.saturating_sub(1))
+        .unwrap_or(u32::MAX)
+        .min(4);
+    CHECK_EVERY * (1 << shift)
+}
+
+/// The most often one direction logs a warning (a device that will not
+/// open, a stream that breaks, glitches).
+const WARN_EVERY: Duration = Duration::from_secs(60);
 
 /// What the device thread should do, written by the control side.
 #[derive(Debug, Clone, Default)]
@@ -53,8 +74,15 @@ struct Wanted {
 /// State shared between the control side and the device thread.
 struct Shared {
     wanted: Mutex<Wanted>,
+    /// A device list was asked for since the thread last listed.
+    refresh: AtomicBool,
+    /// A wake is queued and not yet taken.
+    wake: AtomicBool,
     devices: Mutex<Arc<[DeviceInfo]>>,
     mixer: Arc<SharedMixer>,
+    /// The mixer's control side: the engine's calls and the device thread
+    /// (which sends what the command ring had no room for) both use it.
+    control: Mutex<MixerControl>,
     capture: Arc<CaptureShared>,
     events: mpsc::Sender<AudioEvent>,
 }
@@ -65,6 +93,10 @@ impl Shared {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    fn control(&self) -> MutexGuard<'_, MixerControl> {
+        self.control.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -77,11 +109,12 @@ struct Worker {
 /// with [`SystemAudio::new`] and hand it to `LiveKitEngine::start`.
 pub struct SystemAudio {
     shared: Arc<Shared>,
-    control: Mutex<MixerControl>,
     factory: Mutex<Option<BackendFactory>>,
     worker: Mutex<Option<Worker>>,
     events: Mutex<Option<mpsc::Receiver<AudioEvent>>>,
     muted: AtomicBool,
+    /// The device thread was found gone and that was reported.
+    lost: AtomicBool,
 }
 
 impl std::fmt::Debug for SystemAudio {
@@ -106,16 +139,19 @@ impl SystemAudio {
         Self {
             shared: Arc::new(Shared {
                 wanted: Mutex::new(Wanted::default()),
+                refresh: AtomicBool::new(false),
+                wake: AtomicBool::new(false),
                 devices: Mutex::new(Arc::from(Vec::new())),
                 mixer: Arc::new(shared_mixer),
+                control: Mutex::new(control),
                 capture: Arc::new(CaptureShared::new(events_tx.clone(), stage)),
                 events: events_tx,
             }),
-            control: Mutex::new(control),
             factory: Mutex::new(Some(factory)),
             worker: Mutex::new(None),
             events: Mutex::new(Some(events)),
             muted: AtomicBool::new(false),
+            lost: AtomicBool::new(false),
         }
     }
 
@@ -124,12 +160,10 @@ impl SystemAudio {
         &self.shared.mixer
     }
 
-    fn control(&self) -> std::sync::MutexGuard<'_, MixerControl> {
-        self.control.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Queues `cmd` for the device thread, starting it on first use.
-    fn command(&self, cmd: Cmd) {
+    /// Wakes the device thread, starting it on first use. A wake already
+    /// queued covers this one: the thread reads the shared state after
+    /// taking it.
+    fn wake(&self) {
         let mut worker = self.worker.lock().unwrap_or_else(PoisonError::into_inner);
         if worker.is_none() {
             let factory = self
@@ -154,16 +188,46 @@ impl SystemAudio {
                 }
                 Err(e) => {
                     tracing::warn!(target: "owncord_voice", error = %e, "audio thread did not start");
+                    drop(worker);
+                    self.report_lost();
                     return;
                 }
             }
         }
+        if worker
+            .as_ref()
+            .and_then(|w| w.thread.as_ref())
+            .is_some_and(JoinHandle::is_finished)
+        {
+            drop(worker);
+            self.report_lost();
+            return;
+        }
+        if self.shared.wake.swap(true, Ordering::AcqRel) {
+            return;
+        }
         if let Some(w) = worker.as_ref() {
-            match w.commands.try_send(cmd) {
-                Ok(()) | Err(TrySendError::Disconnected(_)) => {}
-                // A queued Apply reads the latest wanted state anyway.
-                Err(TrySendError::Full(_)) => {}
+            match w.commands.try_send(Cmd::Wake) {
+                // Full: a command is queued, so the thread wakes and reads
+                // the shared state anyway.
+                Ok(()) | Err(TrySendError::Full(_)) => {}
+                Err(TrySendError::Disconnected(_)) => {
+                    drop(worker);
+                    self.report_lost();
+                }
             }
+        }
+    }
+
+    /// The device thread is gone (it could not start, or it ended): no
+    /// stream opens any more. Reported to the engine once.
+    fn report_lost(&self) {
+        if !self.lost.swap(true, Ordering::AcqRel) {
+            tracing::warn!(target: "owncord_voice", "audio device thread is not running");
+            let _ = self
+                .shared
+                .events
+                .try_send(AudioEvent::DeviceFailed(DeviceKind::AudioOutput));
         }
     }
 
@@ -173,7 +237,7 @@ impl SystemAudio {
             .wanted
             .lock()
             .unwrap_or_else(PoisonError::into_inner));
-        self.command(Cmd::Apply);
+        self.wake();
     }
 
     fn capture_wanted(&self) -> bool {
@@ -201,7 +265,8 @@ impl Drop for SystemAudio {
 
 impl AudioIo for SystemAudio {
     fn devices(&self) -> Vec<DeviceInfo> {
-        self.command(Cmd::Refresh);
+        self.shared.refresh.store(true, Ordering::Release);
+        self.wake();
         self.shared
             .devices
             .lock()
@@ -222,11 +287,12 @@ impl AudioIo for SystemAudio {
     }
 
     fn set_deafened(&self, deafened: bool) {
-        self.control().set_deafened(deafened);
+        self.shared.control().set_deafened(deafened);
     }
 
     fn set_volume(&self, user: UserId, volume: PeerVolume) {
-        self.control()
+        self.shared
+            .control()
             .set_gain(user, f32::from(volume.percent()) / 100.0);
     }
 
@@ -242,7 +308,7 @@ impl AudioIo for SystemAudio {
 
     fn end_call(&self) {
         self.shared.capture.set_sink(None);
-        self.control().reset();
+        self.shared.control().reset();
         self.update(|w| {
             w.call = false;
             w.capture = false;
@@ -256,11 +322,11 @@ impl AudioIo for SystemAudio {
     }
 
     fn add_peer(&self, user: Option<UserId>) -> Option<PeerFeed> {
-        Some(self.control().add(user))
+        Some(self.shared.control().add(user))
     }
 
     fn remove_peer(&self, key: PeerKey) {
-        self.control().remove(key);
+        self.shared.control().remove(key);
     }
 
     fn take_events(&self) -> Option<mpsc::Receiver<AudioEvent>> {
@@ -276,7 +342,10 @@ impl AudioIo for SystemAudio {
 /// An open stream and the device it is on.
 struct Open {
     device: DeviceId,
-    failed: Arc<AtomicBool>,
+    health: Arc<StreamHealth>,
+    since: Instant,
+    /// Glitches already logged.
+    glitches: u64,
     /// The capture's sender thread; dropped after the stream.
     sender: Option<Sender>,
     stream: Option<OpenStream>,
@@ -309,24 +378,62 @@ pub(crate) fn resolve(
         .map(|d| (d.id.clone(), selected.is_some()))
 }
 
+/// At most one warning per [`WARN_EVERY`].
+#[derive(Debug, Default)]
+struct Throttle(Option<Instant>);
+
+impl Throttle {
+    fn ready(&mut self, now: Instant) -> bool {
+        if self
+            .0
+            .is_some_and(|last| now.duration_since(last) < WARN_EVERY)
+        {
+            return false;
+        }
+        self.0 = Some(now);
+        true
+    }
+}
+
+/// One direction's stream and what the thread remembers about it.
+#[derive(Default)]
+struct Lane {
+    open: Option<Open>,
+    /// Devices that did not open, or whose stream kept breaking: skipped
+    /// until they leave the list (and return), the selection changes or a
+    /// new call starts.
+    refused: Vec<DeviceId>,
+    /// The device the counted breaks were on, and when they happened.
+    broke_on: Option<DeviceId>,
+    breaks: Vec<Instant>,
+    /// No reopen before this (after a break).
+    retry_at: Option<Instant>,
+    /// A failure was reported to the engine and no stream has run cleanly
+    /// for [`BREAK_WINDOW`] since.
+    reported: bool,
+    warn: Throttle,
+    glitch_note: Throttle,
+}
+
+impl Lane {
+    /// Forgets every failure (a new call or a new choice).
+    fn forgive(&mut self) {
+        self.refused.clear();
+        self.broke_on = None;
+        self.breaks.clear();
+        self.retry_at = None;
+        self.reported = false;
+    }
+}
+
 struct DeviceThread {
     backend: Box<dyn Backend>,
     shared: Arc<Shared>,
     wanted: Wanted,
     inputs: Vec<DeviceInfo>,
     outputs: Vec<DeviceInfo>,
-    input: Option<Open>,
-    output: Option<Open>,
-    /// A failure to open was reported for this direction and not yet
-    /// followed by a success.
-    reported: [bool; 2],
-}
-
-const fn slot(direction: Direction) -> usize {
-    match direction {
-        Direction::Input => 0,
-        Direction::Output => 1,
-    }
+    input: Lane,
+    output: Lane,
 }
 
 impl DeviceThread {
@@ -337,48 +444,87 @@ impl DeviceThread {
             wanted: Wanted::default(),
             inputs: Vec::new(),
             outputs: Vec::new(),
-            input: None,
-            output: None,
-            reported: [false; 2],
+            input: Lane::default(),
+            output: Lane::default(),
         }
     }
 
+    /// One turn per wake, and every [`CHECK_EVERY`] while a call runs or a
+    /// stream is open; between calls it sleeps until woken.
     fn run(mut self, inbox: &Receiver<Cmd>) {
         self.refresh();
         let mut follow_at = Instant::now() + FOLLOW_EVERY;
         loop {
-            match inbox.recv_timeout(CHECK_EVERY) {
-                Ok(Cmd::Stop) | Err(RecvTimeoutError::Disconnected) => break,
-                Ok(Cmd::Apply) => {
-                    let before = std::mem::replace(&mut self.wanted, self.shared.wanted());
-                    if before.selection != self.wanted.selection {
-                        self.refresh();
-                    }
-                    self.apply(before.selection != self.wanted.selection);
-                }
-                Ok(Cmd::Refresh) => self.refresh(),
-                Err(RecvTimeoutError::Timeout) => {}
-            }
-            self.recover();
-            if Instant::now() >= follow_at {
-                follow_at = Instant::now() + FOLLOW_EVERY;
+            // Cleared before reading: a change made after this wakes again.
+            self.shared.wake.store(false, Ordering::Release);
+            if self.shared.refresh.swap(false, Ordering::AcqRel) {
                 self.refresh();
-                self.apply(true);
+            }
+            let mut follow = self.sync();
+            let now = Instant::now();
+            self.recover(now);
+            if self.wanted.call && now >= follow_at {
+                follow_at = now + FOLLOW_EVERY;
+                self.refresh();
+                follow = true;
+            }
+            self.apply(follow, now);
+            self.watch(now);
+            self.shared.control().flush();
+            let busy = self.wanted.call || self.input.open.is_some() || self.output.open.is_some();
+            let cmd = if busy {
+                inbox.recv_timeout(CHECK_EVERY)
+            } else {
+                inbox.recv().map_err(|_| RecvTimeoutError::Disconnected)
+            };
+            match cmd {
+                Ok(Cmd::Stop) | Err(RecvTimeoutError::Disconnected) => break,
+                Ok(Cmd::Wake) | Err(RecvTimeoutError::Timeout) => {}
             }
         }
         // Capture first: its sender must not outlive the call's sink.
-        self.input = None;
-        self.output = None;
+        self.input.open = None;
+        self.output.open = None;
+    }
+
+    /// Takes the wanted state. A new call or a new choice forgives earlier
+    /// failures; a new choice also lists devices again. Returns whether the
+    /// running streams should follow their selection now.
+    fn sync(&mut self) -> bool {
+        let before = std::mem::replace(&mut self.wanted, self.shared.wanted());
+        if self.wanted.call && !before.call {
+            self.input.forgive();
+            self.output.forgive();
+        }
+        let input = before.selection.input != self.wanted.selection.input;
+        let output = before.selection.output != self.wanted.selection.output;
+        if input {
+            self.input.forgive();
+        }
+        if output {
+            self.output.forgive();
+        }
+        if input || output {
+            self.refresh();
+        }
+        input || output
     }
 
     /// Lists both directions and publishes the list. A host that does not
-    /// answer keeps the last list.
+    /// answer keeps the last list. A refused device that left the list is
+    /// forgotten, so it is tried again when it returns.
     fn refresh(&mut self) {
         if let Ok(list) = self.backend.list(Direction::Input) {
             self.inputs = list;
         }
         if let Ok(list) = self.backend.list(Direction::Output) {
             self.outputs = list;
+        }
+        for (lane, listed) in [
+            (&mut self.input, &self.inputs),
+            (&mut self.output, &self.outputs),
+        ] {
+            lane.refused.retain(|d| listed.iter().any(|l| l.id == *d));
         }
         let all: Arc<[DeviceInfo]> = self.inputs.iter().chain(&self.outputs).cloned().collect();
         *self
@@ -395,103 +541,176 @@ impl DeviceThread {
         }
     }
 
-    fn open_slot(&mut self, direction: Direction) -> &mut Option<Open> {
+    fn lane(&mut self, direction: Direction) -> &mut Lane {
         match direction {
             Direction::Input => &mut self.input,
             Direction::Output => &mut self.output,
         }
     }
 
+    /// The device `direction` should be on: its selection resolved among
+    /// the listed devices not refused. The flag says it is a fallback.
     fn target(&self, direction: Direction) -> Option<(DeviceId, bool)> {
-        match direction {
-            Direction::Input => resolve(self.wanted.selection.input.as_ref(), &self.inputs),
-            Direction::Output => resolve(self.wanted.selection.output.as_ref(), &self.outputs),
-        }
+        let (selected, listed, lane) = match direction {
+            Direction::Input => (
+                self.wanted.selection.input.as_ref(),
+                &self.inputs,
+                &self.input,
+            ),
+            Direction::Output => (
+                self.wanted.selection.output.as_ref(),
+                &self.outputs,
+                &self.output,
+            ),
+        };
+        let usable: Vec<DeviceInfo> = listed
+            .iter()
+            .filter(|d| !lane.refused.contains(&d.id))
+            .cloned()
+            .collect();
+        resolve(selected, &usable)
     }
 
     /// Brings both streams to the wanted state. `follow` also moves a
     /// running stream to the device its selection resolves to now (a new
     /// choice, a moved default, a chosen device that came back).
-    fn apply(&mut self, follow: bool) {
+    fn apply(&mut self, follow: bool, now: Instant) {
         for direction in [Direction::Input, Direction::Output] {
             let wanted = self.want(direction);
-            let open = self.open_slot(direction).as_ref().map(|o| o.device.clone());
+            let open = self.lane(direction).open.as_ref().map(|o| o.device.clone());
             match (wanted, open) {
-                (false, Some(_)) => *self.open_slot(direction) = None,
-                (true, None) => self.open(direction),
+                (false, Some(_)) => self.lane(direction).open = None,
+                (true, None) => self.open(direction, now),
                 (true, Some(on))
                     if follow && self.target(direction).is_some_and(|(t, _)| t != on) =>
                 {
-                    self.open(direction);
+                    self.open(direction, now);
                 }
                 _ => {}
             }
         }
     }
 
-    /// Reopens a stream the host reported broken, on its device or the
-    /// fallback (the device may be gone).
-    fn recover(&mut self) {
+    /// Closes a stream the host reported broken. It is reopened (on its
+    /// device or the fallback) after a delay that doubles with each break;
+    /// a device that breaks [`MAX_BREAKS`] times within [`BREAK_WINDOW`] is
+    /// given up and reported once.
+    fn recover(&mut self, now: Instant) {
+        let mut broke = false;
         for direction in [Direction::Input, Direction::Output] {
-            let failed = self
-                .open_slot(direction)
+            let lane = self.lane(direction);
+            let Some(device) = lane
+                .open
                 .as_ref()
-                .is_some_and(|o| o.failed.load(Ordering::Acquire));
-            if failed {
-                tracing::info!(target: "owncord_voice", ?direction, "audio stream broke; reopening");
-                *self.open_slot(direction) = None;
-                self.refresh();
-                if self.want(direction) {
-                    self.open(direction);
+                .filter(|o| o.health.failed())
+                .map(|o| o.device.clone())
+            else {
+                continue;
+            };
+            lane.open = None;
+            if lane.broke_on.as_ref() != Some(&device) {
+                lane.broke_on = Some(device.clone());
+                lane.breaks.clear();
+            }
+            lane.breaks
+                .retain(|t| now.duration_since(*t) < BREAK_WINDOW);
+            lane.breaks.push(now);
+            let breaks = lane.breaks.len();
+            if breaks >= MAX_BREAKS {
+                if lane.warn.ready(now) {
+                    tracing::warn!(target: "owncord_voice", ?direction, "audio stream keeps stopping; using another device");
                 }
+                lane.refused.push(device);
+                lane.broke_on = None;
+                lane.breaks.clear();
+                lane.retry_at = None;
+                self.report(direction);
+            } else {
+                if lane.warn.ready(now) {
+                    tracing::info!(target: "owncord_voice", ?direction, breaks, "audio stream stopped; reopening");
+                }
+                lane.retry_at = Some(now + break_delay(breaks));
+            }
+            broke = true;
+        }
+        if broke {
+            self.refresh();
+        }
+    }
+
+    /// Logs glitches (at most once a minute per direction) and clears the
+    /// failure report of a stream that has run cleanly for a while.
+    fn watch(&mut self, now: Instant) {
+        for direction in [Direction::Input, Direction::Output] {
+            let lane = self.lane(direction);
+            let Some(open) = lane.open.as_mut() else {
+                continue;
+            };
+            let glitches = open.health.glitches();
+            if glitches > open.glitches && lane.glitch_note.ready(now) {
+                tracing::info!(
+                    target: "owncord_voice",
+                    ?direction,
+                    glitches = glitches - open.glitches,
+                    "audio stream glitches"
+                );
+                open.glitches = glitches;
+            }
+            if now.duration_since(open.since) >= BREAK_WINDOW {
+                lane.reported = false;
+                lane.breaks.clear();
             }
         }
     }
 
-    /// Opens `direction` on the device its selection resolves to, falling
-    /// back to the default when that does not open. Capture closes the old
-    /// stream first (two would both send); playout opens the new one first,
-    /// so a device that fails to open leaves sound playing.
-    fn open(&mut self, direction: Direction) {
+    /// Tells the engine once that `direction` has no working device.
+    fn report(&mut self, direction: Direction) {
+        let lane = self.lane(direction);
+        if lane.reported {
+            return;
+        }
+        lane.reported = true;
+        let kind = match direction {
+            Direction::Input => DeviceKind::AudioInput,
+            Direction::Output => DeviceKind::AudioOutput,
+        };
+        let _ = self.shared.events.try_send(AudioEvent::DeviceFailed(kind));
+    }
+
+    /// Opens `direction` on the device it should be on, then on the next
+    /// usable one while opening fails; each device that fails is refused.
+    /// Capture closes the old stream first (two would both send); playout
+    /// opens the new one first, so a device that fails to open leaves sound
+    /// playing. Waits out a reopen delay; reports once when nothing opens.
+    fn open(&mut self, direction: Direction, now: Instant) {
+        let lane = self.lane(direction);
+        if lane.retry_at.is_some_and(|at| now < at) {
+            return;
+        }
+        lane.retry_at = None;
         if direction == Direction::Input {
-            self.input = None;
+            lane.open = None;
         }
-        let default = match direction {
-            Direction::Input => resolve(None, &self.inputs),
-            Direction::Output => resolve(None, &self.outputs),
-        }
-        .map(|(d, _)| d);
-        let mut candidates: Vec<DeviceId> = Vec::new();
-        if let Some((target, fell_back)) = self.target(direction) {
-            if fell_back {
-                tracing::info!(target: "owncord_voice", ?direction, "chosen audio device missing; using the default");
+        while let Some((device, fell_back)) = self.target(direction) {
+            if fell_back && self.lane(direction).warn.ready(now) {
+                tracing::info!(target: "owncord_voice", ?direction, "chosen audio device unavailable; using the default");
             }
-            candidates.push(target);
-        }
-        if let Some(default) = default
-            && !candidates.contains(&default)
-        {
-            candidates.push(default);
-        }
-        for device in candidates {
-            match self.open_on(direction, &device) {
+            match self.open_on(direction, &device, now) {
                 Ok(open) => {
-                    *self.open_slot(direction) = Some(open);
-                    self.reported[slot(direction)] = false;
+                    self.lane(direction).open = Some(open);
                     return;
                 }
                 Err(e) => {
-                    tracing::warn!(target: "owncord_voice", ?direction, error = %e, "audio device did not open");
+                    let lane = self.lane(direction);
+                    if lane.warn.ready(now) {
+                        tracing::warn!(target: "owncord_voice", ?direction, error = %e, "audio device did not open");
+                    }
+                    lane.refused.push(device);
                 }
             }
         }
-        if self.open_slot(direction).is_none() && !self.reported[slot(direction)] {
-            self.reported[slot(direction)] = true;
-            let kind = match direction {
-                Direction::Input => DeviceKind::AudioInput,
-                Direction::Output => DeviceKind::AudioOutput,
-            };
-            let _ = self.shared.events.try_send(AudioEvent::DeviceFailed(kind));
+        if self.lane(direction).open.is_none() {
+            self.report(direction);
         }
     }
 
@@ -499,38 +718,46 @@ impl DeviceThread {
         &mut self,
         direction: Direction,
         device: &DeviceId,
-    ) -> Result<Open, super::backend::BackendError> {
-        let failed = Arc::new(AtomicBool::new(false));
-        match direction {
+        now: Instant,
+    ) -> Result<Open, BackendError> {
+        let health = Arc::new(StreamHealth::default());
+        let (sender, stream) = match direction {
             Direction::Input => {
-                let (sender, mut front) = Sender::start(&self.shared.capture)
-                    .map_err(|e| super::backend::BackendError(e.to_string()))?;
+                let capture = self.shared.capture.clone();
+                let mut sender = None;
                 let stream = self.backend.open_input(
                     device,
-                    Box::new(move |data, channels| front.on_input(data, channels)),
-                    failed.clone(),
+                    &mut |rate| {
+                        // Asked once the host knows the stream's rate; the
+                        // sender thread ends if the stream then fails to open.
+                        let (s, mut front) = Sender::start(&capture, rate).map_err(BackendError)?;
+                        sender = Some(s);
+                        let callback: InputCallback = Box::new(move |data, channels| {
+                            front.on_input(data, channels);
+                        });
+                        Ok(callback)
+                    },
+                    health.clone(),
                 )?;
-                Ok(Open {
-                    device: device.clone(),
-                    failed,
-                    sender: Some(sender),
-                    stream: Some(stream),
-                })
+                (sender, stream)
             }
             Direction::Output => {
                 let mixer = self.shared.mixer.clone();
                 let stream = self.backend.open_output(
                     device,
                     Box::new(move |out, channels| mixer.render(out, channels)),
-                    failed.clone(),
+                    health.clone(),
                 )?;
-                Ok(Open {
-                    device: device.clone(),
-                    failed,
-                    sender: None,
-                    stream: Some(stream),
-                })
+                (None, stream)
             }
-        }
+        };
+        Ok(Open {
+            device: device.clone(),
+            health,
+            since: now,
+            glitches: 0,
+            sender,
+            stream: Some(stream),
+        })
     }
 }

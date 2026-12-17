@@ -3,7 +3,6 @@
 //! (J3vb/OwnCord `Client/src-tauri/src/native_voice/session.rs`, AGPL-3.0).
 
 use std::future::Future;
-use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -114,6 +113,29 @@ fn set_key(provider: &KeyProvider, slot: KeySlot, material: &[u8]) -> bool {
     ring_index(provider, slot).is_some_and(|i| provider.set_shared_key(material.to_vec(), i))
 }
 
+/// The call's send slot. Storing it and putting it on this participant's
+/// cryptors happen under one lock, so of the engine (a new slot), the
+/// event forwarder (a track published) and a publish (its new sender), the
+/// last to apply always applies the latest slot. The lock is never held
+/// across an `.await`: applying is synchronous.
+struct SendSlot(Mutex<KeySlot>);
+
+impl SendSlot {
+    fn new(slot: KeySlot) -> Self {
+        Self(Mutex::new(slot))
+    }
+
+    /// Stores `new` (when given) and applies the current slot with `apply`,
+    /// all under the lock.
+    fn apply(&self, new: Option<KeySlot>, apply: impl FnOnce(KeySlot)) {
+        let mut slot = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(new) = new {
+            *slot = new;
+        }
+        apply(*slot);
+    }
+}
+
 /// livekit 0.13 has no sender key index (G-057): set it on this
 /// participant's own cryptors.
 fn use_slot(room: &Room, provider: &KeyProvider, slot: KeySlot) {
@@ -165,8 +187,8 @@ async fn join(request: RoomRequest) -> Result<Joined, JoinFailed> {
         .map_err(|_| JoinFailed)?;
     room.e2ee_manager().set_enabled(true);
     let room = Arc::new(room);
-    use_slot(&room, &provider, send);
-    let send = Arc::new(AtomicU8::new(send.index()));
+    let send = Arc::new(SendSlot::new(send));
+    send.apply(None, |slot| use_slot(&room, &provider, slot));
     let (tx, rx) = mpsc::channel(ROOM_EVENT_CAPACITY);
     let forward = tokio::spawn(forward(
         events,
@@ -193,7 +215,7 @@ async fn forward(
     tx: mpsc::Sender<RoomSignal>,
     room: Arc<Room>,
     provider: KeyProvider,
-    send: Arc<AtomicU8>,
+    send: Arc<SendSlot>,
 ) {
     while let Some(event) = events.recv().await {
         let signal = match event {
@@ -201,8 +223,7 @@ async fn forward(
             RoomEvent::Reconnected => RoomSignal::Reconnected,
             RoomEvent::Disconnected { reason } => classify(reason),
             RoomEvent::LocalTrackPublished { .. } => {
-                let slot = KeySlot::try_from(send.load(Ordering::Acquire)).unwrap_or(KeySlot::Zero);
-                use_slot(&room, &provider, slot);
+                send.apply(None, |slot| use_slot(&room, &provider, slot));
                 continue;
             }
             RoomEvent::TrackSubscribed {
@@ -249,7 +270,7 @@ fn classify(reason: DisconnectReason) -> RoomSignal {
 struct LiveKitRoom {
     room: Arc<Room>,
     provider: KeyProvider,
-    send: Arc<AtomicU8>,
+    send: Arc<SendSlot>,
     forward: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -268,8 +289,9 @@ impl MediaRoom for LiveKitRoom {
     }
 
     fn send_with(&self, slot: KeySlot) {
-        self.send.store(slot.index(), Ordering::Release);
-        use_slot(&self.room, &self.provider, slot);
+        self.send.apply(Some(slot), |slot| {
+            use_slot(&self.room, &self.provider, slot)
+        });
     }
 
     fn publish_microphone(&self) -> BoxFuture<Result<Box<dyn LocalMic>, PublishFailed>> {
@@ -298,8 +320,7 @@ impl MediaRoom for LiveKitRoom {
             // The sender cryptor was made inside `publish_track` at key
             // index 0 (G-057): set the call's send slot on it before any
             // frame reaches the source (E2E-5).
-            let slot = KeySlot::try_from(send.load(Ordering::Acquire)).unwrap_or(KeySlot::Zero);
-            use_slot(&room, &provider, slot);
+            send.apply(None, |slot| use_slot(&room, &provider, slot));
             if publication.encryption_type() == EncryptionType::None {
                 // Never send media the server took unencrypted.
                 let _ = tokio::time::timeout(
@@ -402,6 +423,37 @@ mod tests {
     async fn a_given_up_join_waits_briefly_when_the_engine_stops() {
         assert_eq!(given_up_after(false).await, GIVE_UP_WAIT);
         assert_eq!(given_up_after(true).await, GIVE_UP_WAIT_STOPPING);
+    }
+
+    /// Two writers race on the send slot: the forwarder re-applies the
+    /// current slot while the engine sets a new one. The engine's write
+    /// waits for the forwarder's apply, so the new slot is applied last.
+    #[test]
+    fn the_send_slot_applied_last_is_the_latest() {
+        use std::sync::mpsc::sync_channel;
+        let slot = Arc::new(SendSlot::new(KeySlot::Zero));
+        let applied = Arc::new(Mutex::new(Vec::new()));
+        let (done_tx, done_rx) = sync_channel::<()>(1);
+        slot.apply(None, |current| {
+            // Mid-apply, the engine sets slot 1 on another thread.
+            let engine = std::thread::spawn({
+                let (slot, applied) = (slot.clone(), applied.clone());
+                move || {
+                    slot.apply(Some(KeySlot::One), |s| applied.lock().unwrap().push(s));
+                    let _ = done_tx.send(());
+                }
+            });
+            // Without the lock the engine would apply first, and this
+            // stale apply would land after it.
+            assert!(
+                done_rx.recv_timeout(Duration::from_millis(100)).is_err(),
+                "the engine's write waits for this apply"
+            );
+            applied.lock().unwrap().push(current);
+            drop(engine);
+        });
+        done_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(*applied.lock().unwrap(), [KeySlot::Zero, KeySlot::One]);
     }
 
     #[tokio::test(start_paused = true)]

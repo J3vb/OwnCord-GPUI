@@ -3,22 +3,26 @@
 //!
 //! Ported from J3vb/OwnCord `Client/src-tauri/src/native_voice/stream_format.rs`
 //! and the stream-opening parts of `playout.rs` and `capture.rs`
-//! (AGPL-3.0): the same format choice at 48 kHz, the same device order and
-//! the same monitor-source filter. Every sample format is converted to f32
-//! at the callback edge into a buffer allocated when the stream is built.
+//! (AGPL-3.0): the same format choice, the same device order and the same
+//! monitor-source filter. Playout opens at 48 kHz; capture opens at the
+//! device's own rate (48 kHz when offered) and is resampled off the
+//! callback (`resample.rs`). Every sample format is converted to f32 at the
+//! callback edge into a buffer allocated when the stream is built.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{
-    BufferSize, ChannelCount, FromSample, Sample, SampleFormat, SampleRate, SizedSample,
+    BufferSize, ChannelCount, ErrorKind, FromSample, Sample, SampleFormat, SampleRate, SizedSample,
     StreamConfig, SupportedStreamConfigRange,
 };
 use owncord_voice_api::{DeviceId, DeviceInfo, DeviceKind};
 
-use super::backend::{Backend, BackendError, Direction, InputCallback, OpenStream, OutputCallback};
-use super::frames::{FRAME, MIX_FRAMES, OPEN_TIMEOUT, PERIOD_FRAMES, SAMPLE_RATE};
+use super::backend::{
+    Backend, BackendError, Direction, Fault, InputCallback, InputFactory, OpenStream,
+    OutputCallback, StreamHealth,
+};
+use super::frames::{MIX_FRAMES, OPEN_TIMEOUT, PERIOD_FRAMES, SAMPLE_RATE};
 
 /// The formats a stream converts from, best first: every PCM format cpal
 /// builds a stream in, but 64-bit.
@@ -72,6 +76,36 @@ pub(crate) fn pick_config(
             };
             (config, r.sample_format())
         })
+}
+
+/// The capture config: 48 kHz when any range offers it, else the device's
+/// default rate, else the highest rate of the first range that has a usable
+/// format. The capture path resamples whatever it gets to 48 kHz.
+pub(crate) fn pick_capture_config(
+    supported: &[SupportedStreamConfigRange],
+    native: Option<SampleRate>,
+    want_channels: Option<ChannelCount>,
+) -> Option<(StreamConfig, SampleFormat)> {
+    [SAMPLE_RATE]
+        .into_iter()
+        .chain(native)
+        .chain(
+            supported
+                .iter()
+                .map(SupportedStreamConfigRange::max_sample_rate),
+        )
+        .find_map(|rate| pick_config(supported.iter().cloned(), rate, want_channels))
+}
+
+/// What a cpal stream error means. Underruns, overruns, a refused realtime
+/// priority and a device format change leave the stream running; the rest
+/// end it. Kinds cpal adds later count as ending it, so the stream is
+/// reopened rather than left silent.
+pub(crate) fn classify(kind: ErrorKind) -> Fault {
+    match kind {
+        ErrorKind::Xrun | ErrorKind::RealtimeDenied | ErrorKind::DeviceChanged => Fault::Glitch,
+        _ => Fault::Fatal,
+    }
 }
 
 /// A PulseAudio monitor source is the loopback of what a sink plays, not a
@@ -170,16 +204,24 @@ impl Backend for CpalHost {
     fn open_input(
         &mut self,
         id: &DeviceId,
-        data: InputCallback,
-        failed: Arc<AtomicBool>,
+        data: InputFactory<'_>,
+        health: Arc<StreamHealth>,
     ) -> Result<OpenStream, BackendError> {
         let device = self.find(Direction::Input, id)?;
-        let supported = device
+        let supported: Vec<_> = device
             .supported_input_configs()
-            .map_err(|e| err("input configs", e))?;
-        let channels = device.default_input_config().ok().map(|c| c.channels());
-        let (config, format) = pick_config(supported, SAMPLE_RATE, channels)
-            .ok_or_else(|| BackendError("no 48 kHz input format".into()))?;
+            .map_err(|e| err("input configs", e))?
+            .collect();
+        let default = device.default_input_config().ok();
+        let (config, format) = pick_capture_config(
+            &supported,
+            default
+                .as_ref()
+                .map(cpal::SupportedStreamConfig::sample_rate),
+            default.as_ref().map(cpal::SupportedStreamConfig::channels),
+        )
+        .ok_or_else(|| BackendError("no usable input format".into()))?;
+        let data = data(config.sample_rate)?;
         // Shared by the two build attempts; the stream that runs takes it.
         let slot: CallbackSlot<InputCallback> = Arc::new(Mutex::new(Some(data)));
         let build = |buffer_size| {
@@ -189,10 +231,11 @@ impl Backend for CpalHost {
             };
             typed!(
                 format,
-                build_input(&device, config, slot.clone(), failed.clone())
+                build_input(&device, config, slot.clone(), health.clone())
             )
         };
-        let frame = u32::try_from(FRAME).unwrap_or(480);
+        // 10 ms at the stream's rate.
+        let frame = config.sample_rate / 100;
         let stream = build(BufferSize::Fixed(frame)).or_else(|_| build(BufferSize::Default))?;
         stream.play().map_err(|e| err("starting capture", e))?;
         Ok(Box::new(stream))
@@ -202,7 +245,7 @@ impl Backend for CpalHost {
         &mut self,
         id: &DeviceId,
         data: OutputCallback,
-        failed: Arc<AtomicBool>,
+        health: Arc<StreamHealth>,
     ) -> Result<OpenStream, BackendError> {
         let device = self.find(Direction::Output, id)?;
         let supported = device
@@ -219,7 +262,7 @@ impl Backend for CpalHost {
             };
             typed!(
                 format,
-                build_output(&device, config, slot.clone(), failed.clone())
+                build_output(&device, config, slot.clone(), health.clone())
             )
         };
         let stream =
@@ -243,7 +286,7 @@ fn build_input<T>(
     device: &cpal::Device,
     config: StreamConfig,
     slot: CallbackSlot<InputCallback>,
-    failed: Arc<AtomicBool>,
+    health: Arc<StreamHealth>,
 ) -> Result<cpal::Stream, BackendError>
 where
     T: SizedSample,
@@ -272,10 +315,7 @@ where
                     callback(buf, channels);
                 }
             },
-            move |e| {
-                tracing::warn!(target: "owncord_voice", error = %e, "capture stream error");
-                failed.store(true, Ordering::Release);
-            },
+            move |e: cpal::Error| health.report(classify(e.kind())),
             Some(OPEN_TIMEOUT),
         )
         .map_err(|e| err("opening capture", e))
@@ -285,7 +325,7 @@ fn build_output<T>(
     device: &cpal::Device,
     config: StreamConfig,
     slot: CallbackSlot<OutputCallback>,
-    failed: Arc<AtomicBool>,
+    health: Arc<StreamHealth>,
 ) -> Result<cpal::Stream, BackendError>
 where
     T: SizedSample + FromSample<f32>,
@@ -313,10 +353,7 @@ where
                     }
                 }
             },
-            move |e| {
-                tracing::warn!(target: "owncord_voice", error = %e, "playout stream error");
-                failed.store(true, Ordering::Release);
-            },
+            move |e: cpal::Error| health.report(classify(e.kind())),
             Some(OPEN_TIMEOUT),
         )
         .map_err(|e| err("opening playout", e))
@@ -364,6 +401,42 @@ mod tests {
     fn none_without_48k() {
         let ranges = vec![range(SampleFormat::F32, 2, 44_100, 44_100)];
         assert_eq!(picked(ranges, Some(2)), None);
+    }
+
+    #[test]
+    fn capture_prefers_48k_then_the_native_rate() {
+        let ranges = vec![
+            range(SampleFormat::F32, 2, 44_100, 44_100),
+            range(SampleFormat::I16, 1, 16_000, 48_000),
+        ];
+        let (config, format) = pick_capture_config(&ranges, Some(44_100), Some(2)).unwrap();
+        assert_eq!((config.sample_rate, format), (48_000, SampleFormat::I16));
+        let ranges = vec![range(SampleFormat::F32, 2, 44_100, 44_100)];
+        let (config, _) = pick_capture_config(&ranges, Some(44_100), Some(2)).unwrap();
+        assert_eq!(config.sample_rate, 44_100);
+        let ranges = vec![range(SampleFormat::I16, 1, 16_000, 16_000)];
+        let (config, _) = pick_capture_config(&ranges, None, None).unwrap();
+        assert_eq!(config.sample_rate, 16_000);
+    }
+
+    #[test]
+    fn an_xrun_is_a_glitch_and_a_lost_device_ends_the_stream() {
+        let health = StreamHealth::default();
+        health.report(classify(ErrorKind::Xrun));
+        health.report(classify(ErrorKind::RealtimeDenied));
+        health.report(classify(ErrorKind::DeviceChanged));
+        assert!(!health.failed());
+        assert_eq!(health.glitches(), 3);
+        health.report(classify(ErrorKind::DeviceNotAvailable));
+        assert!(health.failed());
+        for kind in [
+            ErrorKind::StreamInvalidated,
+            ErrorKind::HostUnavailable,
+            ErrorKind::BackendError,
+            ErrorKind::Other,
+        ] {
+            assert_eq!(classify(kind), Fault::Fatal, "{kind:?}");
+        }
     }
 
     #[test]

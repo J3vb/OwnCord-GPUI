@@ -5,7 +5,7 @@
 use std::any::Any;
 use std::fmt;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use owncord_voice_api::{DeviceId, DeviceInfo};
 
@@ -16,6 +16,11 @@ pub(crate) type InputCallback = Box<dyn FnMut(&[f32], usize) + Send + 'static>;
 /// A device callback for playout: fill interleaved f32 `out`, `channels`
 /// wide. Same rules.
 pub(crate) type OutputCallback = Box<dyn FnMut(&mut [f32], usize) + Send + 'static>;
+
+/// Builds the capture callback once the stream's rate is known: the host
+/// opens capture at the device's own rate, and the callback's consumer
+/// converts it to 48 kHz.
+pub(crate) type InputFactory<'a> = &'a mut dyn FnMut(u32) -> Result<InputCallback, BackendError>;
 
 /// An open stream; dropping it stops and closes it.
 pub(crate) type OpenStream = Box<dyn Any>;
@@ -37,26 +42,67 @@ impl fmt::Display for BackendError {
     }
 }
 
+/// What a stream error means for the stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Fault {
+    /// The stream runs on (an underrun or overrun, a priority the OS did
+    /// not grant, a format change the host absorbed): counted, not acted on.
+    Glitch,
+    /// The stream stopped for good: the device thread reopens it.
+    Fatal,
+}
+
+/// A stream's error callback reports here; the device thread reads it. Two
+/// atomics: the error callback never locks, allocates or logs.
+#[derive(Debug, Default)]
+pub(crate) struct StreamHealth {
+    failed: AtomicBool,
+    glitches: AtomicU64,
+}
+
+impl StreamHealth {
+    /// Records one stream error.
+    pub(crate) fn report(&self, fault: Fault) {
+        match fault {
+            Fault::Glitch => {
+                self.glitches.fetch_add(1, Ordering::Relaxed);
+            }
+            Fault::Fatal => self.failed.store(true, Ordering::Release),
+        }
+    }
+
+    /// The stream stopped for good.
+    pub(crate) fn failed(&self) -> bool {
+        self.failed.load(Ordering::Acquire)
+    }
+
+    /// Glitches since the stream opened.
+    pub(crate) fn glitches(&self) -> u64 {
+        self.glitches.load(Ordering::Relaxed)
+    }
+}
+
 /// An audio host. Lives on the device thread only.
 pub(crate) trait Backend {
     /// The devices of `direction` now, the default first and each once.
     fn list(&mut self, direction: Direction) -> Result<Vec<DeviceInfo>, BackendError>;
 
-    /// Opens a 48 kHz capture stream on `id` that calls `data`; `failed` is
-    /// set when the host reports the stream broken (unplugged, server gone).
+    /// Opens a capture stream on `id` at the device's own rate (48 kHz when
+    /// offered) and calls `data` with that rate for the callback. Stream
+    /// errors are reported to `health`.
     fn open_input(
         &mut self,
         id: &DeviceId,
-        data: InputCallback,
-        failed: Arc<AtomicBool>,
+        data: InputFactory<'_>,
+        health: Arc<StreamHealth>,
     ) -> Result<OpenStream, BackendError>;
 
-    /// Opens a 48 kHz playout stream on `id`, the same way.
+    /// Opens a 48 kHz playout stream on `id`; errors go to `health`.
     fn open_output(
         &mut self,
         id: &DeviceId,
         data: OutputCallback,
-        failed: Arc<AtomicBool>,
+        health: Arc<StreamHealth>,
     ) -> Result<OpenStream, BackendError>;
 }
 

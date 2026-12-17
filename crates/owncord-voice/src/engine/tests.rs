@@ -18,7 +18,7 @@ use secrecy::{ExposeSecret, SecretString};
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
-use super::task::{MAX_JOIN_TRIES, STABLE_AFTER, retry_delay};
+use super::task::{MAX_JOIN_TRIES, MAX_PUBLISH_TRIES, STABLE_AFTER, retry_delay};
 use super::{LiveKitEngine, SessionServers};
 use crate::audio::{AudioEvent, AudioIo, FRAME, FrameSink, NoAudio, PeerFeed, PeerKey};
 use crate::e2ee::{Action, E2eeMachine, Input, KEY_SWITCH_DELAY, ROTATION_INTERVAL, SystemKeys};
@@ -1360,6 +1360,56 @@ mod audio {
             }
         });
         assert!(reset.is_some(), "{log:?}");
+        h.engine.close().await;
+    }
+
+    /// A failed publish is reported once and retried after 1, 2 and 4 s;
+    /// after the fourth failure it waits for the next unmute.
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_publish_is_reported_once_and_retried_with_backoff() {
+        let script = Arc::new(Script::default());
+        let audio = FakeAudio::new(script.clone());
+        let mut h = Harness::with_script(script, audio);
+        for _ in 0..MAX_PUBLISH_TRIES {
+            h.script.hold_publish().send(false).unwrap();
+        }
+        let publishes = |h: &Harness| {
+            h.script
+                .log()
+                .iter()
+                .filter(|l| matches!(l, Log::Publish { .. }))
+                .count()
+        };
+        let a = owner(1);
+        h.submit(connect(a, KeyRole::Holder));
+        assert_eq!(
+            h.outputs(a).await,
+            ["connecting", "announce", "connected:true", "error:Device"]
+        );
+        assert_eq!(publishes(&h), 1);
+        for (n, wait) in [(2, 1), (3, 2), (4, 4)] {
+            tokio::time::advance(Duration::from_millis(wait * 1000 - 1)).await;
+            h.settle().await;
+            assert_eq!(publishes(&h), n - 1, "not before {wait} s");
+            tokio::time::advance(Duration::from_millis(1)).await;
+            h.settle().await;
+            assert_eq!(publishes(&h), n);
+        }
+        tokio::time::advance(Duration::from_secs(60)).await;
+        h.settle().await;
+        assert_eq!(publishes(&h), MAX_PUBLISH_TRIES as usize, "given up");
+        assert!(h.outputs(a).await.is_empty(), "reported once");
+        // The next unmute tries again, and this one is published.
+        h.submit(VoiceDirective::SetMuted {
+            owner: a,
+            muted: true,
+        });
+        h.submit(VoiceDirective::SetMuted {
+            owner: a,
+            muted: false,
+        });
+        h.settle().await;
+        assert!(h.script.log().contains(&Log::Frame { room: 1 }));
         h.engine.close().await;
     }
 

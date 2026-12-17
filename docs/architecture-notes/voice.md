@@ -240,7 +240,12 @@ the engine's, as it needs state.
   slot on the room once more when the publish comes back, before it
   attaches capture to the track: no frame reaches the source before its
   sender uses the call's slot, also when the slot moved while the publish
-  ran (tested with a held publish across a key switch).
+  ran (tested with a held publish across a key switch). The room keeps
+  the slot behind one lock and applies it to the cryptors while holding
+  it, from all three places (the engine's `send_with`, the event task on
+  `LocalTrackPublished`, the publish), so the last apply always uses the
+  latest slot; applying is synchronous, so the lock is never held across
+  an `.await`.
 - libwebrtc starts with the first `Room::connect`; building the engine and
   `devices` never touch it.
 
@@ -251,27 +256,35 @@ the engine's, as it needs state.
   opened before the first device list or call. One device thread
   (`oc-audio`) owns the cpal host (WASAPI on Windows; PulseAudio protocol,
   ALSA as the fallback, on Linux) and opens, switches and closes streams;
-  the engine's calls only queue a command (bounded; a dropped command is
-  harmless, the thread re-reads the wanted state) or touch wait-free state.
-  Formats: 48 kHz in any PCM sample format the device offers, converted to
-  f32 at the callback edge into a buffer allocated when the stream is
-  built (the current client's `stream_format.rs` choice).
-- Capture: the input callback mixes the device's channels to mono, frames
-  exact 10 ms frames in a fixed array and writes them to an `rtrb` ring of
-  100 ms; a full ring drops the frame and counts it. A sender thread per
-  capture stream (`oc-audio-send`, woken by the callback) takes whole
-  frames off the ring, runs the `CaptureStage` hook and hands the frame to
-  the attached `FrameSink`: the published track's `NativeAudioSource`
+  the engine's calls write the wanted state and wake the thread (wakes
+  are coalesced, at most one is queued) or touch wait-free state. The
+  thread reads the wanted state on every turn: every 250 ms while a call
+  runs or a stream is open, and on each wake. Between calls it sleeps
+  until woken; a device list request is a flag it answers on its next
+  turn. If the thread is found gone, the call gets `Error(Device)` once.
+  Formats: any PCM sample format the device offers, converted to f32 at
+  the callback edge into a buffer allocated when the stream is built (the
+  current client's `stream_format.rs` choice); playout at 48 kHz, capture
+  at the device's own rate (48 kHz when offered).
+- Capture: the input callback mixes the device's channels to mono and
+  writes the samples, at the device's rate, to an `rtrb` ring of 100 ms;
+  what does not fit is dropped and counted. A sender thread per capture
+  stream (`oc-audio-send`, woken by the callback) takes the samples off the
+  ring, converts them to exact 10 ms 48 kHz frames (a 48 kHz device passes
+  straight through; any other rate goes through `rubato`'s FFT resampler,
+  whose buffers are allocated when the stream opens), runs the
+  `CaptureStage` hook and hands the frame to the attached `FrameSink`: the published track's `NativeAudioSource`
   (unbuffered, so `capture_frame` completes at once). The device callback
   never calls into libwebrtc. APM, RNNoise and the voice gate are not
   ported yet; they go into the `CaptureStage` hook (`PassThrough` now).
 - Publish: once the room is live, keyed and secured and the microphone is
   not muted, the engine publishes it (`TrackSource::Microphone`, bounded at
   10 s, given up when the room goes). A publication the media server took
-  unencrypted is withdrawn and counts as a failed publish; a failed
-  publish (no publish grant, timeout) leaves the call listen-only and is
-  tried again on the next unmute. See "Send slot on new tracks" for the
-  key slot order.
+  unencrypted is withdrawn and counts as a failed publish. A failed
+  publish (no publish grant, timeout) is reported once as `Error(Device)`
+  and tried again after 1, 2 and 4 s; after the fourth failure in a row
+  the call stays listen-only until the next unmute tries again. See
+  "Send slot on new tracks" for the key slot order.
 - Mute and deafen follow the current client: deafen also mutes the
   microphone; a mute keeps the publication and mutes the track in place,
   stops sending at once and closes the capture device (the OS in-use
@@ -289,7 +302,10 @@ the engine's, as it needs state.
   the local mute; kept for the call so a later track plays at it) and
   deafen (silence, rings emptied) reach the callback on a command ring; a
   removed ring goes back on a return ring and is freed off the audio
-  thread. Everything plays on the front pair, mono on both; a mono device
+  thread. While no device plays nothing drains the command ring; commands
+  it has no room for wait on the control side (each track once, each
+  gain and deafen at its latest value, an add and its remove cancel out)
+  and go first when room appears, so no add, remove or gain is lost. Everything plays on the front pair, mono on both; a mono device
   gets the mix as is. The output callback takes the mixer with `try_lock`:
   during a device switch the new stream can run next to the old one for a
   moment and plays silence for that period.
@@ -302,11 +318,20 @@ the engine's, as it needs state.
   default first and marked) and asks the thread to list again, so a later
   call sees hot-plug changes. `select` applies at once to running streams
   and to the next call. A chosen device that is missing falls back to the
-  default; a stream the host reports broken (unplugged, sound server gone)
-  is reopened within 250 ms on its device or the default; every 2 s the
+  default. Stream errors are sorted by kind: underruns, overruns, a
+  refused realtime priority and a device format change leave the stream
+  running and are counted (logged at most once a minute per direction);
+  any other error closes it. A closed stream reopens on its device or the
+  default after 250 ms, doubling with each break; a device whose stream
+  breaks 5 times within a minute, or that does not open, is skipped: the
+  thread falls back to the next usable device (the default first) and
+  does not try it again until it leaves the device list and returns, the
+  selection changes or a new call starts. Every 2 s during a call the
   thread lists again, follows a moved default while none is chosen and
-  returns to a chosen device that came back. When no device of a kind
-  opens, the call gets `Error(Device)` once, and the thread keeps trying.
+  returns to a chosen device that came back. When no device of a kind can
+  be used, the call gets `Error(Device)` once; a stream that then runs for
+  a minute clears that. Warnings are logged at most once a minute per
+  direction.
   PulseAudio monitor sources are not listed as microphones.
 - Speaking: the voice gate's verdict (from the `CaptureStage`) reaches the
   engine as an `AudioEvent::Ring`; the engine reports the ring to the call
@@ -319,5 +344,7 @@ the engine's, as it needs state.
 - Not ported yet: the current client's capture-start timeout and stuck
   stream count (a start that hangs holds the device thread, never the
   engine), its per-backend host pool and rebuild after a sound-server
-  restart, unsubscribing remote audio while deafened, screen-share and
+  restart (until then the cpal host is built once per `SystemAudio`; a
+  device skipped while the sound server was away is tried again when it
+  is listed anew, a new choice is made or the next call starts), unsubscribing remote audio while deafened, screen-share and
   music audio tracks, the mic test and app sounds.

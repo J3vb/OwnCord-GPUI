@@ -501,12 +501,12 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-17; Status: resolved (2026-12-17).
 - Refs: cpal 0.18.2 `Cargo.toml` (Linux `alsa` dependency), `.github/workflows/ci.yml`, `.github/workflows/perf.yml`.
 
-### G-217 A failed cpal stream build drops its data closure
-- Symptom (avoided): the second attempt to open a stream (the device refused a fixed 10 ms or 20 ms buffer, so the default size is tried) would have no callback to run.
-- Cause: `build_input_stream` and `build_output_stream` take the data closure by value and drop it when the build fails; our callbacks (`Box<dyn FnMut>` holding the capture ring or the mixer) cannot be cloned.
-- Fix: the callback waits in a slot the build attempts share; the data closure of the stream that runs takes it out on its first call (one uncontended lock, never again). A failed build leaves it in the slot for the next attempt.
+### G-217 cpal streams: a failed build drops its data closure, errors include xruns, capture keeps the device's rate
+- Symptom (avoided): (1) the second attempt to open a stream (the device refused a fixed 10 ms or 20 ms buffer, so the default size is tried) would have no callback to run; (2) a stream treated every error-callback call as fatal would be closed and reopened on each underrun; (3) a capture device whose mix rate is not 48 kHz (44.1 kHz is common on Windows) would offer no usable capture config.
+- Cause: (1) `build_input_stream` and `build_output_stream` take the data closure by value and drop it when the build fails; our callbacks (`Box<dyn FnMut>` holding the capture ring or the mixer) cannot be cloned. (2) cpal 0.18 reports underruns and overruns (`ErrorKind::Xrun`), a refused realtime priority and device changes through the same error callback as a lost device. (3) WASAPI shared-mode capture runs at the engine's mix rate and cpal does not convert it.
+- Fix: (1) the callback waits in a slot the build attempts share; the data closure of the stream that runs takes it out on its first call (one uncontended lock, never again). (2) `host::classify` sorts errors by `Error::kind()`: `Xrun`, `RealtimeDenied` and `DeviceChanged` only bump a counter; every other kind sets the stream's failed flag. The error callback never logs; the device thread does, at most once a minute. (3) capture opens at the device's rate (48 kHz when offered) and the sender thread resamples with `rubato` (D-57).
 - Date: 2026-12-17; Status: resolved by design.
-- Refs: cpal 0.18.2 `src/traits.rs`; `crates/owncord-voice/src/audio/host.rs` (`CallbackSlot`).
+- Refs: cpal 0.18.2 `src/traits.rs`, `src/error.rs`; `crates/owncord-voice/src/audio/host.rs` (`CallbackSlot`, `classify`, `pick_capture_config`), `audio/resample.rs`.
 
 ### G-218 A cargo run without the libwebrtc toolchain rebuilds webrtc-sys and fails
 - Symptom: `cargo build` or `cargo test` in a new shell stops in `webrtc-sys`'s build script with "clang++ is clang 18, but the hermetic libc++ ... requires clang 21 or later", after a build that worked minutes before; the next run with the toolchain rebuilds `webrtc-sys` again (minutes).

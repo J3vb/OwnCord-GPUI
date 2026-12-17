@@ -7,7 +7,8 @@
 
 use std::time::Duration;
 
-/// Every stream, ring and the published track run at 48 kHz.
+/// Playout, every ring after the capture resampler and the published track
+/// run at 48 kHz.
 pub const SAMPLE_RATE: u32 = 48_000;
 
 /// One 10 ms mono frame: the unit `NativeAudioSource` takes unbuffered,
@@ -37,10 +38,6 @@ pub const PERIOD_FRAMES: u32 = SAMPLE_RATE / 50;
 /// the writer, decides what is dropped while a device plays; a full ring
 /// (no device playing) drops the newest audio.
 pub const PEER_RING: usize = MAX_QUEUED + SAMPLE_RATE as usize * 50 / 1000;
-
-/// The capture ring between the input callback and the sender thread:
-/// 100 ms of whole frames.
-pub const CAPTURE_RING: usize = FRAME * 10;
 
 /// The most of one device pull mixed at once (100 ms); a larger pull is
 /// mixed in pieces, so the mix buffer is allocated when the stream is

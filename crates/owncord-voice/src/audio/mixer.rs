@@ -10,7 +10,7 @@
 //! never allocates or frees: a ring it lets go goes back to the control
 //! side on a return ring to be dropped there.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, TryLockError};
 
 use owncord_proto::UserId;
@@ -260,6 +260,9 @@ impl SharedMixer {
 pub(crate) struct MixerControl {
     commands: Producer<MixCmd>,
     spent: Consumer<Consumer<i16>>,
+    /// Commands the ring had no room for (no output callback drains it while
+    /// no device plays), oldest first; sent before anything newer.
+    pending: VecDeque<MixCmd>,
     gains: HashMap<UserId, f32>,
     deafened: bool,
     next: PeerKey,
@@ -274,6 +277,7 @@ pub(crate) fn mixer() -> (SharedMixer, MixerControl) {
         MixerControl {
             commands,
             spent,
+            pending: VecDeque::new(),
             gains: HashMap::new(),
             deafened: false,
             next: 0,
@@ -282,12 +286,62 @@ pub(crate) fn mixer() -> (SharedMixer, MixerControl) {
 }
 
 impl MixerControl {
+    /// Sends `cmd` after every command still pending. What the ring has no
+    /// room for waits in the pending list, which holds each track at most
+    /// once and each gain and deafen only at its latest value, so it stays
+    /// as small as the call.
     fn send(&mut self, cmd: MixCmd) {
+        self.flush();
+        if !self.pending.is_empty() {
+            self.hold(cmd);
+            return;
+        }
+        if let Err(rtrb::PushError::Full(cmd)) = self.commands.push(cmd) {
+            self.hold(cmd);
+        }
+    }
+
+    /// Sends what is pending, in order, as far as the ring has room.
+    pub(crate) fn flush(&mut self) {
         // Frees what the callback let go first, so the return ring has room.
         while self.spent.pop().is_ok() {}
-        if self.commands.push(cmd).is_err() {
-            tracing::warn!(target: "owncord_voice", "audio mixer command queue full");
+        while let Some(cmd) = self.pending.pop_front() {
+            if let Err(rtrb::PushError::Full(cmd)) = self.commands.push(cmd) {
+                self.pending.push_front(cmd);
+                break;
+            }
         }
+    }
+
+    /// Commands waiting for room in the ring.
+    #[cfg(test)]
+    pub(crate) fn pending(&self) -> usize {
+        self.pending.len()
+    }
+
+    /// Adds `cmd` to the pending list, folding it into what is there: a
+    /// newer gain or deafen replaces the older one, and removing a track
+    /// whose add is still pending drops both (the ring is freed here).
+    fn hold(&mut self, cmd: MixCmd) {
+        match &cmd {
+            MixCmd::Gain { user, .. } => {
+                let user = *user;
+                self.pending
+                    .retain(|c| !matches!(c, MixCmd::Gain { user: u, .. } if *u == user));
+            }
+            MixCmd::Deafen(_) => self.pending.retain(|c| !matches!(c, MixCmd::Deafen(_))),
+            MixCmd::Remove(key) => {
+                let key = *key;
+                let before = self.pending.len();
+                self.pending
+                    .retain(|c| !matches!(c, MixCmd::Add { key: k, .. } if *k == key));
+                if self.pending.len() != before {
+                    return;
+                }
+            }
+            MixCmd::Add { .. } => {}
+        }
+        self.pending.push_back(cmd);
     }
 
     /// A ring for a new track of `user` (unknown: played at unity).

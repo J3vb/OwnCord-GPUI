@@ -71,9 +71,18 @@ enum Mic {
     Publishing(CancellationToken),
     /// Published; frames flow while unmuted.
     Live(Box<dyn LocalMic>),
-    /// The publish failed; tried again on the next unmute.
-    Failed,
+    /// The last `tries` publishes failed. Retried at `retry_at` (after
+    /// [`retry_delay`]), up to [`MAX_PUBLISH_TRIES`] in a row; after that
+    /// on the next unmute.
+    Failed {
+        tries: u32,
+        retry_at: Option<Instant>,
+    },
 }
+
+/// Publishes of one room's microphone that may fail in a row before the
+/// engine waits for the next unmute.
+pub(crate) const MAX_PUBLISH_TRIES: u32 = 4;
 
 /// One remote track being played: its playout ring and its reader task.
 struct Track {
@@ -95,7 +104,7 @@ impl LiveAudio {
         match self.mic {
             Mic::Publishing(cancel) => cancel.cancel(),
             Mic::Live(_) => audio.attach_microphone(None),
-            Mic::None | Mic::Failed => {}
+            Mic::None | Mic::Failed { .. } => {}
         }
         for track in self.tracks.into_values() {
             track.reader.abort();
@@ -178,6 +187,8 @@ struct Call {
     /// The voice gate's verdict (`None`: no gate runs).
     verdict: Option<bool>,
     ring: RingAnnouncer,
+    /// Failed microphone publishes in a row in the current room.
+    publish_tries: u32,
 }
 
 impl Call {
@@ -455,6 +466,7 @@ impl EngineTask {
             deafened: false,
             verdict: None,
             ring: RingAnnouncer::default(),
+            publish_tries: 0,
         });
         self.audio.start_call();
         self.feed(Input::JoinStarted { role }).await;
@@ -668,7 +680,7 @@ impl EngineTask {
                 self.closing = self.closing.saturating_sub(1);
                 self.join_if_due();
             }
-            Done::Published { id, result } => self.published(id, result),
+            Done::Published { id, result } => self.published(id, result).await,
             Done::Joined { id, result } => {
                 let current = self
                     .call
@@ -715,7 +727,7 @@ impl EngineTask {
         let secured = call.secured;
         if keyed {
             self.state(owner, EngineState::Connected { secured }).await;
-            self.publish_if_due();
+            self.publish_if_due(false);
         } else {
             self.fail_closed(E2eeFailure::NoRoomKey).await;
         }
@@ -724,9 +736,11 @@ impl EngineTask {
     // ── Audio ───────────────────────────────────────────────────────────────
 
     /// Publishes the microphone when the room is live, keyed and secured,
-    /// the microphone is not muted, and a capture path exists. The publish
-    /// runs in the task set; its result comes back as `Done::Published`.
-    fn publish_if_due(&mut self) {
+    /// the microphone is not muted, and a capture path exists. After a
+    /// failure it waits for its retry time unless `now` (an unmute). The
+    /// publish runs in the task set; its result comes back as
+    /// `Done::Published`.
+    fn publish_if_due(&mut self, now: bool) {
         if !self.audio.captures() {
             return;
         }
@@ -742,15 +756,25 @@ impl EngineTask {
         else {
             return;
         };
-        if !matches!(audio.mic, Mic::None | Mic::Failed) {
+        let due = match audio.mic {
+            Mic::None => true,
+            Mic::Failed { retry_at, .. } => now || retry_at.is_some_and(|at| at <= Instant::now()),
+            Mic::Publishing(_) | Mic::Live(_) => false,
+        };
+        if !due {
             return;
         }
+        let tries = match audio.mic {
+            Mic::Failed { tries, .. } => tries,
+            _ => 0,
+        };
         let Some(publish) = room.publish_microphone() else {
             return;
         };
         let id = *id;
         let cancel = self.stop.child_token();
         audio.mic = Mic::Publishing(cancel.clone());
+        call.publish_tries = tries;
         self.work.spawn(async move {
             let result = tokio::select! {
                 r = AssertUnwindSafe(publish).catch_unwind() => r.unwrap_or(Err(PublishFailed)),
@@ -763,7 +787,7 @@ impl EngineTask {
     /// A microphone publish ended. The send slot is set on the room again
     /// (the new track's sender included) before the capture is attached, so
     /// no frame goes out under another slot's key (E2E-5).
-    fn published(&mut self, id: u64, result: Result<Box<dyn LocalMic>, PublishFailed>) {
+    async fn published(&mut self, id: u64, result: Result<Box<dyn LocalMic>, PublishFailed>) {
         let Some(call) = self.call.as_mut() else {
             return;
         };
@@ -787,10 +811,21 @@ impl EngineTask {
                 mic.set_muted(muted);
                 self.audio.attach_microphone(Some(mic.sink()));
                 audio.mic = Mic::Live(mic);
+                call.publish_tries = 0;
             }
             Err(PublishFailed) => {
-                tracing::info!(target: "owncord_voice", "microphone not published");
-                audio.mic = Mic::Failed;
+                let tries = call.publish_tries + 1;
+                call.publish_tries = tries;
+                let retry_at =
+                    (tries < MAX_PUBLISH_TRIES).then(|| Instant::now() + retry_delay(tries));
+                tracing::info!(target: "owncord_voice", tries, "microphone not published");
+                audio.mic = Mic::Failed { tries, retry_at };
+                // Told once per run of failures.
+                if tries == 1 {
+                    let owner = call.owner;
+                    self.emit(owner, VoiceOutputKind::Error(VoiceError::Device))
+                        .await;
+                }
             }
         }
     }
@@ -814,7 +849,7 @@ impl EngineTask {
             mic.set_muted(muted);
         }
         if !muted {
-            self.publish_if_due();
+            self.publish_if_due(true);
         }
         self.ring(false).await;
     }
@@ -977,10 +1012,22 @@ impl EngineTask {
             Media::Backoff(due) => Some(due),
             _ => None,
         };
+        let publish = match &call.media {
+            Media::Live {
+                audio:
+                    LiveAudio {
+                        mic: Mic::Failed { retry_at, .. },
+                        ..
+                    },
+                ..
+            } => *retry_at,
+            _ => None,
+        };
         machine
             .into_iter()
             .chain(backoff)
             .chain(call.ring.deadline())
+            .chain(publish)
             .min()
     }
 
@@ -1011,6 +1058,7 @@ impl EngineTask {
         if ring_due {
             self.ring(true).await;
         }
+        self.publish_if_due(false);
     }
 
     // ── Shutdown ────────────────────────────────────────────────────────────
