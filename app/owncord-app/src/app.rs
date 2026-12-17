@@ -158,6 +158,10 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         }
         let (dispatch, pending) = crate::platform::dispatch(events, models.clone(), cx);
         watchers.push(pending);
+        if with_tray {
+            // Before the tray starts: its icon shows the count this keeps.
+            watchers.push(crate::platform::watch_unread(&models, tray_text(), cx));
+        }
         keep_for_app_lifetime(vec![pump, dispatch], watchers, cx);
         if let Some(first) = first_event.filter(|e| *e != PlatformEvent::Activate) {
             events_tx.offer(first);
