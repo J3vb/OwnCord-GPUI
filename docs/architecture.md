@@ -1038,7 +1038,7 @@ Byte-compatible with the current client (section 9.4 has the protocol).
 - **DL-3** The URL is the single argument after `--`.
 - Design of DL-1..DL-4, the tray and notifications:
   `docs/architecture-notes/platform.md`.
-- **DL-4** Single-instance IPC (`interprocess`): Unix socket in
+- **DL-4** Single-instance IPC (tokio Unix socket / named pipe, D-41): Unix socket in
   `$XDG_RUNTIME_DIR` with mode 0600, or a named pipe restricted to the user SID
   and rejecting remote clients; messages length-prefixed, <= 4 KiB.
 
@@ -1708,6 +1708,6 @@ period with no open crash-class defects.
 | D-38 | The sign-in sequence (password, TOTP step, certificate pin, sign-out barrier, retry) lives in `owncord-client::flow` as `SignInFlow`; the keychain token is written only after `connect` returns Ok, and failures map to a closed `FailureKind` the UI words | Headless and testable without GPUI; one place decides when a token is kept |
 | D-39 | `owncord-viewmodel` feature `fixtures` provides a sample session (channels, people, messages, voice participants) for interaction tests, screenshots and the measurement example only | One shared sample instead of per-test copies; never enabled in the shipped binary |
 | D-40 | Notifications through own adapters in `owncord-platform`, not GPUI's API: Linux one zbus connection to `org.freedesktop.Notifications` (`replaces_id`, signals on the same connection, body-markup escaping); Windows WinRT toasts with protocol activation on a worker thread | GPUI's Linux path holds a thread per notice and cannot replace or withdraw; its Windows click works only while the process runs (G-262); the current client met the same limits |
-| D-41 | Single instance: a process-lifetime lock taken in `main` before anything else (Linux `flock` in a 0700 runtime dir, Windows named mutex per user SID) and a separate channel (`interprocess` Unix socket 0600 / pipe with a per-user DACL) with peer checks and a 4 KiB versioned frame | The lock outlives the listener and works before the runtime; the channel is local, per user and bounded (DL-4) |
+| D-41 | Single instance: a process-lifetime lock taken in `main` before anything else (Linux `flock` in a 0700 runtime dir, Windows named mutex per user SID) and a separate channel (tokio Unix socket 0600 / named pipe with a per-user DACL; `interprocess` from D-28 not needed) with peer checks and a 4 KiB versioned frame | The lock outlives the listener and works before the runtime; the channel is local, per user and bounded (DL-4) |
 | D-42 | With a live tray, closing the main window closes it and keeps the process; Open, a link or a click builds a new main window; without a tray, closing the last window quits | GPUI cannot hide windows (G-260); matches the current client's default "minimize to tray" |
 | D-43 | The app reaches OS adapters only through `owncord-client::platform` (re-exported `owncord-desktop` types and `owncord-platform` constructors) | Keeps the section 2.4 table: the app depends on `owncord-client`, not on L1/L2 crates |

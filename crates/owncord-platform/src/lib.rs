@@ -13,13 +13,16 @@
 //!
 //! Layer rules: `docs/architecture.md` section 2.3 and 2.4.
 //!
-//! Step 1 ships two adapters: the OS keychain ([`keychain`], KEY-1, KEY-2,
-//! KEY-8) and owner-only file permissions ([`perms`]).
+//! Adapters so far: the OS keychain ([`keychain`], KEY-1, KEY-2, KEY-8),
+//! owner-only file permissions ([`perms`]) and the single instance
+//! ([`instance`], DL-3, DL-4).
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
+pub mod instance;
 pub mod keychain;
 pub mod perms;
+pub mod scheme;
 
 pub use keychain::{
     AccountKind, KEYCHAIN_TIMEOUT, Keychain, KeychainAccount, KeyringBackend, MAX_CONCURRENT_CALLS,

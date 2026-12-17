@@ -1,6 +1,6 @@
 [package]
 name = "owncord-platform"
-description = "OwnCord-GPUI L1: thin OS adapters (keychain, owner-only file permissions); the only crate with unsafe."
+description = "OwnCord-GPUI L1: thin OS adapters (keychain, file permissions, single instance, ...); the only crate with unsafe."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -11,7 +11,8 @@ owncord-proto.workspace = true
 keyring-core.workspace = true
 secrecy.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["rt", "sync", "time"] }
+tokio = { workspace = true, features = ["rt", "sync", "time", "net", "io-util"] }
+tracing.workspace = true
 
 # One real keychain backend per target (KEY-1, D-16); a target without one
 # does not compile (src/keychain/system.rs).
@@ -26,6 +27,8 @@ libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-native-keyring-store = { version = "=1.1.0", default-features = false }
+# The per-user URL handler key (scheme.rs).
+windows-registry = "=0.6.1"
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
     "Win32_Security",
@@ -33,10 +36,13 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_Storage_FileSystem",
     "Win32_System_SystemServices",
     "Win32_System_Threading",
+    "Win32_System_Pipes",
+    "Win32_UI_WindowsAndMessaging",
 ] }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "sync", "time", "macros", "net", "io-util"] }
+proptest.workspace = true
 
 # owncord-platform is the one crate allowed `unsafe` (docs/architecture.md
 # section 2.4 item 3), so it cannot inherit `unsafe_code = "forbid"`. Every

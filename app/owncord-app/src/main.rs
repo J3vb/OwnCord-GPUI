@@ -4,9 +4,27 @@ use std::process::ExitCode;
 
 use owncord_app::logging::{self, LogInitError, LogSettings};
 use owncord_app::{RunConfig, metrics};
+use owncord_client::platform::{self as os, InstanceOptions, Reply, Startup};
 
 fn main() -> ExitCode {
     metrics::mark_start();
+    // First, before the log file is opened: a second launch hands over its
+    // request and exits (design note docs/architecture-notes/platform.md
+    // section 2). It writes only to stderr.
+    let request = os::launch_request();
+    let lock = match os::instance::start(InstanceOptions::default(), &request) {
+        Ok(Startup::Primary(lock)) => lock,
+        Ok(Startup::Forwarded(reply)) => {
+            if reply == Reply::Busy {
+                eprintln!("owncord-native is running but busy; try again");
+            }
+            return ExitCode::SUCCESS;
+        }
+        Err(e) => {
+            eprintln!("owncord-native: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
     let settings = LogSettings::from_env();
     let (guard, bad_directive) = match logging::init(&settings) {
         Ok(guard) => (Some(guard), None),
@@ -22,7 +40,11 @@ fn main() -> ExitCode {
         version = env!("CARGO_PKG_VERSION"),
         "owncord-native starting"
     );
-    let code = match owncord_app::run(RunConfig::default()) {
+    let config = RunConfig {
+        instance: Some((lock, request)),
+        ..RunConfig::default()
+    };
+    let code = match owncord_app::run(config) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             tracing::error!(error = %e, "owncord-native could not start");

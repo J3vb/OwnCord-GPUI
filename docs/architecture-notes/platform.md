@@ -47,8 +47,12 @@ second launch touches no file of the primary and exits in milliseconds.
 | Channel | Unix socket `instance.sock`, a file-path name (never an abstract name), mode 0600; bound only by the lock holder after unlinking a stale file | pipe `\\.\pipe\com.owncord.native.<user SID>` with an explicit DACL for the user's SID only; remote clients rejected |
 | Peer check | both sides compare `SO_PEERCRED` uid with their own | the secondary resolves `GetNamedPipeServerProcessId`, compares that process token's user SID with its own, then calls `AllowSetForegroundWindow(pid)` |
 
-Library: `interprocess` (D-28) for the socket and the pipe (tokio listener);
-the locks are a few direct OS calls in `owncord-platform::instance`.
+Library: tokio's own `UnixListener` (with `peer_cred`) and Windows named
+pipes (`ServerOptions` with `first_pipe_instance`, `reject_remote_clients`
+and a raw security descriptor), already in the tree, instead of
+`interprocess`; the locks are a few direct OS calls in
+`owncord-platform::instance`. A second launch runs a current-thread
+runtime only for its exchange.
 
 Frame v1, one request per connection: `u32` little-endian length, then the
 payload, at most 4 KiB. Payload = version `1`, kind (`1` activate, `2` open

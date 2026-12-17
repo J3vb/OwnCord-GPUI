@@ -241,7 +241,8 @@ Settings rows are the settings tabs of the current client.
 | System tray | not started |
 | Autostart | not started |
 | Global shortcuts | not started |
-| Deep links | not started |
+| Deep links | partial: `owncord-next://` message and channel links open the channel (signed-in server, channel in the tree) and bring the window forward; jump to the message waits for the message list; invite links only bring the window forward until the registration screen exists; handler registered per user in release builds |
+| Single instance | done: a second launch hands its link to the running app and exits (Windows, Linux) |
 | Window state | partial: custom top bar with window buttons, minimum size 940x600; size and position not saved |
 | Pop-out windows | not started |
 | Clipboard | not started |
