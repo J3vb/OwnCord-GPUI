@@ -2,6 +2,9 @@
 //! thread (G-263: used directly, not through `tray-icon`, so a missing tray
 //! host is reported instead of assumed away).
 
+use std::future::Future;
+use std::sync::{Arc, Mutex, PoisonError};
+
 use ksni::TrayMethods as _;
 use ksni::menu::{MenuItem, StandardItem};
 
@@ -106,9 +109,44 @@ fn argb(icon: &TrayIcon) -> Result<ksni::Icon, TrayError> {
     })
 }
 
+/// The newest state asked for. Updates apply this, not the state they were
+/// made with, so tasks that run out of order still end on the newest.
+#[derive(Debug, Default)]
+struct Latest(Mutex<TrayState>);
+
+impl Latest {
+    fn set(&self, state: TrayState) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = state;
+    }
+
+    fn get(&self) -> TrayState {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+/// Records `state` as the newest and returns the work that applies the
+/// newest recorded state (not necessarily `state`) through `apply`.
+fn record_then_apply<A, F>(
+    latest: &Arc<Latest>,
+    state: TrayState,
+    apply: A,
+) -> impl Future<Output = bool> + Send + 'static
+where
+    A: FnOnce(TrayState) -> F + Send + 'static,
+    F: Future<Output = bool> + Send,
+{
+    latest.set(state);
+    let latest = Arc::clone(latest);
+    async move { apply(latest.get()).await }
+}
+
 /// The tray icon while it lives; dropping it removes the icon.
 pub struct LinuxTray {
     handle: ksni::Handle<Item>,
+    latest: Arc<Latest>,
 }
 
 impl std::fmt::Debug for LinuxTray {
@@ -132,6 +170,7 @@ impl LinuxTray {
         state: TrayState,
         handler: TrayHandler,
     ) -> Result<Self, TrayError> {
+        let latest = Arc::new(Latest(Mutex::new(state.clone())));
         let item = Item {
             id: id.to_owned(),
             title: title.to_owned(),
@@ -143,15 +182,22 @@ impl LinuxTray {
             .spawn()
             .await
             .map_err(|e| TrayError::Unavailable(e.to_string()))?;
-        Ok(Self { handle })
+        Ok(Self { handle, latest })
     }
 
-    /// Replaces the tooltip and menu; `false` when the tray has ended.
-    pub async fn update(&self, state: TrayState) -> bool {
-        self.handle
-            .update(|item| item.state = state)
-            .await
-            .is_some()
+    /// Replaces the tooltip and menu. Returns at once with the work to run
+    /// on any executor (so the UI thread never waits on D-Bus); the work
+    /// applies the newest state asked for, so two updates that run out of
+    /// order still end on the newer one. Its result is `false` when the
+    /// tray has ended.
+    pub fn update_later(&self, state: TrayState) -> impl Future<Output = bool> + Send + 'static {
+        let handle = self.handle.clone();
+        record_then_apply(&self.latest, state, move |newest| async move {
+            handle
+                .update(move |item| item.state = newest)
+                .await
+                .is_some()
+        })
     }
 }
 
@@ -162,8 +208,38 @@ impl Drop for LinuxTray {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
+)]
 mod tests {
     use super::*;
+
+    fn state(tooltip: &str) -> TrayState {
+        TrayState {
+            tooltip: tooltip.to_owned(),
+            entries: Vec::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn an_earlier_update_that_runs_last_still_applies_the_newest_state() {
+        let latest = Arc::new(Latest::default());
+        let applied = Arc::new(Mutex::new(Vec::new()));
+        let task = |tooltip: &str| {
+            let applied = Arc::clone(&applied);
+            record_then_apply(&latest, state(tooltip), move |newest| async move {
+                applied.lock().unwrap().push(newest.tooltip);
+                true
+            })
+        };
+        let a = task("A");
+        let b = task("B");
+        // B runs first, then A: both show B.
+        assert!(b.await);
+        assert!(a.await);
+        assert_eq!(*applied.lock().unwrap(), ["B", "B"]);
+    }
 
     #[test]
     fn rgba_becomes_argb_and_a_short_buffer_is_refused() {

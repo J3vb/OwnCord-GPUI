@@ -24,4 +24,5 @@ pub use notify::{
 };
 pub use tray::{
     MAX_COUNTED_UNREAD, SystemTray, TrayIcon, TrayItem, TrayMenu, TrayModel, TrayStart, TrayText,
+    TrayUpdate,
 };
