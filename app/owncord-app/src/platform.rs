@@ -10,11 +10,11 @@ use std::rc::Rc;
 use gpui::{AnyWindowHandle, App, Entity, Subscription, Task, WindowId};
 use owncord_bridge::{Quit, QuitPhase};
 use owncord_client::platform::{
-    DeepLink, InstanceServer, PlatformEvent, PlatformEvents, SystemTray, TrayCommand,
-    server_key_for,
+    DeepLink, InstanceServer, PlatformEvent, PlatformEvents, SystemTray, TrayCommand, TrayModel,
+    TrayText, TrayUpdate, server_key_for,
 };
 use owncord_client::types::{ChannelId, SessionId};
-use owncord_viewmodel::ViewModels;
+use owncord_viewmodel::{ServerList, ViewModels};
 
 /// The main window, once open, and whether one is being opened (so a
 /// launch or click meanwhile does not open a second).
@@ -56,7 +56,7 @@ impl gpui::Global for ReopenMain {}
 /// there. Only a live tray keeps the app running without a window.
 #[derive(Default)]
 pub struct Tray {
-    _icon: Option<SystemTray>,
+    icon: Option<SystemTray>,
     present: bool,
     /// The newest tray-host report, which may come before the icon is kept.
     shown: Option<bool>,
@@ -69,10 +69,82 @@ pub fn set_tray(tray: SystemTray, cx: &mut App) {
     if running(cx) {
         let shown = cx.try_global::<Tray>().and_then(|t| t.shown);
         cx.set_global(Tray {
-            _icon: Some(tray),
+            icon: Some(tray),
             present: true,
             shown: Some(shown.unwrap_or(true)),
         });
+        // The count may have changed before the icon existed (Linux starts
+        // the tray later): show the current one.
+        push_menu(cx);
+    }
+}
+
+/// What the tray shows besides its fixed items: the unread mentions over
+/// all signed-in servers, and the words for them.
+struct TrayUnread {
+    model: TrayModel,
+    text: TrayText,
+}
+
+impl gpui::Global for TrayUnread {}
+
+/// The unread mentions over the signed-in servers. A signed-out server's
+/// count is not counted; the sum saturates.
+pub fn unread_mentions(servers: &ServerList) -> u32 {
+    servers
+        .entries()
+        .iter()
+        .filter(|e| e.session.is_some())
+        .fold(0, |sum, e| sum.saturating_add(e.mentions))
+}
+
+/// Keeps the tray tooltip's unread count in step with the server list for
+/// as long as the returned subscription lives. Call when the tray is
+/// started.
+pub fn watch_unread(models: &Entity<ViewModels>, text: TrayText, cx: &mut App) -> Subscription {
+    cx.set_global(TrayUnread {
+        model: TrayModel::default(),
+        text,
+    });
+    let servers = models.read(cx).servers.clone();
+    cx.observe(&servers, |servers, cx| {
+        let unread = unread_mentions(servers.read(cx));
+        if cx.global_mut::<TrayUnread>().model.set_unread(unread) {
+            push_menu(cx);
+        }
+    })
+}
+
+/// The tooltip the tray would show now (tests of the unread count).
+#[doc(hidden)]
+pub fn tray_tooltip(cx: &App) -> Option<String> {
+    cx.try_global::<TrayUnread>()
+        .map(|t| t.model.menu(&t.text).tooltip)
+}
+
+/// Draws the current menu on the live icon, if there is one. The OS call
+/// never blocks the UI thread.
+fn push_menu(cx: &mut App) {
+    let Some(menu) = cx.try_global::<TrayUnread>().map(|t| t.model.menu(&t.text)) else {
+        return;
+    };
+    let Some(update) = cx
+        .try_global::<Tray>()
+        .and_then(|t| t.icon.as_ref())
+        .map(|icon| icon.update(&menu))
+    else {
+        return;
+    };
+    match update {
+        TrayUpdate::Done => {}
+        #[cfg(target_os = "linux")]
+        TrayUpdate::Later(work) => {
+            let task = owncord_bridge::spawn_tokio(cx, work);
+            cx.spawn(async move |_| {
+                let _ = task.await;
+            })
+            .detach();
+        }
     }
 }
 
@@ -81,7 +153,7 @@ pub fn set_tray(tray: SystemTray, cx: &mut App) {
 #[doc(hidden)]
 pub fn set_tray_present(cx: &mut App) {
     cx.set_global(Tray {
-        _icon: None,
+        icon: None,
         present: true,
         shown: Some(true),
     });

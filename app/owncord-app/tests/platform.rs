@@ -14,11 +14,14 @@ use std::rc::Rc;
 
 use gpui::{AppContext as _, Entity, TestAppContext};
 use owncord_app::platform::{
-    MainWindow, ReopenMain, apply, set_tray_present, tray_live, watch_pending_links, window_closed,
+    MainWindow, ReopenMain, apply, set_tray_present, tray_live, tray_tooltip, unread_mentions,
+    watch_pending_links, watch_unread, window_closed,
 };
-use owncord_client::platform::{DeepLink, LinkHost, NoticeTarget, PlatformEvent, deep_link};
+use owncord_client::platform::{
+    DeepLink, LinkHost, NoticeTarget, PlatformEvent, TrayText, deep_link,
+};
 use owncord_client::types::{ChannelId, MessageId, SessionId};
-use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
+use owncord_viewmodel::{ServerList, TimeZone, ViewModels, fixtures};
 
 fn loaded(cx: &mut TestAppContext) -> (Entity<ViewModels>, SessionId) {
     let session = SessionId::new(1).unwrap();
@@ -205,4 +208,62 @@ fn a_window_closed_while_opening_is_not_kept(cx: &mut TestAppContext) {
         apply(PlatformEvent::Activate, &models, cx);
     });
     assert_eq!(reopened.get(), 1);
+}
+
+fn tray_text() -> TrayText {
+    TrayText {
+        open: "Open".into(),
+        quit: "Quit".into(),
+        tooltip: "App".into(),
+        tooltip_unread: std::sync::Arc::new(|n, more| {
+            format!("App: {n}{} unread", if more { "+" } else { "" })
+        }),
+    }
+}
+
+fn session(n: u64) -> SessionId {
+    SessionId::new(n).unwrap()
+}
+
+/// A signed-out server's mentions are not counted, and the sum saturates.
+#[test]
+fn the_tray_counts_mentions_of_signed_in_servers_and_saturates() {
+    let mut list = ServerList::new();
+    assert_eq!(unread_mentions(&list), 0);
+    list.signed_in("a", "A", session(1));
+    list.signed_in("b", "B", session(2));
+    list.signed_in("c", "C", session(3));
+    list.set_unread(session(1), true, 2);
+    list.set_unread(session(2), true, 5);
+    list.set_unread(session(3), true, 40);
+    assert_eq!(unread_mentions(&list), 47);
+    list.session_ended(session(3));
+    assert_eq!(unread_mentions(&list), 7, "signed out: not counted");
+    list.set_unread(session(1), true, u32::MAX);
+    assert_eq!(unread_mentions(&list), u32::MAX, "saturates");
+}
+
+/// The count that changed before any tray icon existed is the one the icon
+/// shows when it arrives: the kept model always holds the current count.
+#[gpui::test]
+fn a_count_that_changed_before_the_icon_exists_is_kept_for_it(cx: &mut TestAppContext) {
+    let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
+    let _watch = cx.update(|cx| watch_unread(&models, tray_text(), cx));
+    assert_eq!(cx.update(|cx| tray_tooltip(cx)).as_deref(), Some("App"));
+    let servers = cx.update(|cx| models.read(cx).servers.clone());
+    let set = |mentions, cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            servers.update(cx, |s, cx| {
+                s.signed_in("a", "A", session(1));
+                if s.set_unread(session(1), mentions > 0, mentions) {
+                    cx.notify();
+                }
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|cx| tray_tooltip(cx)).unwrap()
+    };
+    assert_eq!(set(3, cx), "App: 3 unread");
+    assert_eq!(set(500, cx), "App: 99+ unread");
+    assert_eq!(set(0, cx), "App");
 }
