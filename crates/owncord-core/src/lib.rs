@@ -21,6 +21,7 @@ pub mod rows;
 pub mod session;
 pub mod state;
 pub mod subscriptions;
+pub mod typing;
 
 pub use accumulator::{
     DeltaAccumulator, DeltaSink, DeltaView, PushOutcome, SharedAccumulator, WINDOW_OVERFLOW_ROWS,

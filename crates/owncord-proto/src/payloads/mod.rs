@@ -30,7 +30,10 @@ pub use members::{
     MemberBan, MemberJoin, MemberTimeouts, MemberUpdate, MemberUpdateBatch, RolesUpdate,
     UserUpdate, WireMember, WireRole, WireTimeout,
 };
-pub use presence::{ReadyActivity, ReadyListening, UserStatus, WireActivity, WireListening};
+pub use presence::{
+    Presence, PresenceBatch, ReadyActivity, ReadyListening, Typing, UserStatus, WireActivity,
+    WireListening,
+};
 pub use ready::{Capabilities, ChannelKind, Ready, ReadyCategory, ReadyChannel, VoiceStateRow};
 pub use rest::{
     LoginOutcome, LoginReply, LoginRequest, MessagePage, RestError, RestUser, VerifyTotpRequest,

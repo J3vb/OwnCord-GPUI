@@ -1,5 +1,6 @@
 use super::*;
 use owncord_proto::RoleId;
+use owncord_proto::payloads::Presence;
 use serde_json::json;
 
 fn uid(n: i64) -> UserId {
@@ -53,8 +54,12 @@ fn ready_snapshots_once_and_keeps_arcs_when_nothing_changed() {
     let a = Arc::clone(m.get(uid(1)).unwrap());
     assert!(m.apply_ready(ready(&members, &roles)).is_empty());
     assert!(Arc::ptr_eq(&a, m.get(uid(1)).unwrap()));
-    // An absent hoist reads as hoisted.
+    // An absent hoist reads as hoisted; an explicit false stays false.
     assert!(m.roles()[0].hoist);
+    let mut flat = role(5, "Flat", 0);
+    flat.hoist = Some(false);
+    m.set_roles(&[flat]);
+    assert!(!m.roles()[0].hoist);
 }
 
 #[test]
@@ -107,11 +112,22 @@ fn join_keeps_earlier_presence_text_and_absent_status_is_offline() {
         "user": {"id": 1, "username": "a", "role": "member", "role_ids": [4], "about": "bio"}
     }))
     .unwrap();
+    let online: MemberJoin = serde_json::from_value(json!({
+        "user": {"id": 1, "username": "a", "role": "member", "role_ids": [4], "about": "bio"},
+        "status": "idle"
+    }))
+    .unwrap();
+    m.apply_join(&online);
+    assert_eq!(
+        m.presence(uid(1)).unwrap().custom_status.as_deref(),
+        Some("busy"),
+        "a present member keeps the text a presence told"
+    );
     let d = m.apply_join(&j);
     let p = m.presence(uid(1)).unwrap();
     assert_eq!(p.status, UserStatus::Offline);
-    assert_eq!(p.custom_status.as_deref(), Some("busy"));
-    assert!(matches!(d.last(), Some(DeltaKind::PresenceChanged { .. })));
+    assert_eq!(p.custom_status, None, "offline shows no text");
+    assert!(matches!(d.as_slice(), [DeltaKind::PresenceChanged { .. }]));
     // A new member arrives with the frame's status.
     let j: MemberJoin = serde_json::from_value(json!({
         "user": {"id": 9, "username": "new", "role": "member", "role_ids": [4]},
@@ -119,7 +135,13 @@ fn join_keeps_earlier_presence_text_and_absent_status_is_offline() {
     }))
     .unwrap();
     let d = m.apply_join(&j);
-    assert_eq!(d.len(), 2);
+    assert!(matches!(
+        d.as_slice(),
+        [
+            DeltaKind::MemberChanged { .. },
+            DeltaKind::PresenceChanged { .. }
+        ]
+    ));
     assert_eq!(m.presence(uid(9)).unwrap().status, UserStatus::Online);
 }
 
@@ -209,4 +231,77 @@ fn timeouts_replace_wholesale_and_unreadable_times_are_dropped() {
     assert!(
         matches!(d.last(), Some(DeltaKind::TimeoutsChanged { timeouts }) if timeouts.is_empty())
     );
+}
+
+#[test]
+fn user_update_without_a_key_clears_the_pinned_one() {
+    let mut m = Members::new();
+    let mut w = wire_member(1, "a", "online");
+    w.identity_public_key = Some("k1".into());
+    m.apply_ready(ready(&[w], &[]));
+    let u: UserUpdate = serde_json::from_value(json!({"user_id": 1, "username": "a"})).unwrap();
+    m.apply_user_update(&u);
+    assert_eq!(m.get(uid(1)).unwrap().identity_public_key, None);
+}
+
+fn presence(v: serde_json::Value) -> Presence {
+    serde_json::from_value(v).unwrap()
+}
+
+#[test]
+fn presence_replaces_what_it_carries_and_keeps_what_it_omits() {
+    let mut m = Members::new();
+    m.apply_ready(ready(&[wire_member(1, "a", "online")], &[]));
+    let d = m.apply_presence(&presence(json!({
+        "user_id": 1, "status": "dnd",
+        "activity": {"name": "Factorio", "started_at": 3}, "mobile": true
+    })));
+    assert_eq!(d.len(), 1);
+    let p = m.presence(uid(1)).unwrap();
+    assert_eq!(p.status, UserStatus::Dnd);
+    assert_eq!(p.custom_status.as_deref(), Some("busy"), "absent keeps");
+    assert!(p.mobile);
+    assert!(p.activity.is_some());
+    // null clears; the same frame twice emits nothing.
+    let clear = presence(json!({"user_id": 1, "status": "dnd", "custom_status": null,
+        "activity": null, "listening": null}));
+    m.apply_presence(&clear);
+    assert!(m.apply_presence(&clear).is_empty());
+    let p = m.presence(uid(1)).unwrap();
+    assert_eq!(p.custom_status, None);
+    assert!(p.activity.is_none());
+    assert!(!p.mobile);
+    // A user the list lacks is ignored.
+    assert!(
+        m.apply_presence(&presence(json!({"user_id": 9, "status": "online"})))
+            .is_empty()
+    );
+}
+
+/// Edge case: a full snapshot marks everyone it leaves out offline and
+/// clears their text; an unknown entry is ignored.
+#[test]
+fn a_full_presence_batch_marks_the_rest_offline() {
+    let mut m = Members::new();
+    m.apply_ready(ready(
+        &[wire_member(1, "a", "online"), wire_member(2, "b", "online")],
+        &[],
+    ));
+    let updates = vec![
+        presence(json!({"user_id": 1, "status": "idle", "custom_status": null})),
+        presence(json!({"user_id": 9, "status": "online"})),
+    ];
+    let d = m.apply_presence_batch(&updates, true);
+    assert_eq!(d.len(), 2);
+    assert_eq!(m.presence(uid(1)).unwrap().status, UserStatus::Idle);
+    let b = m.presence(uid(2)).unwrap();
+    assert_eq!(b.status, UserStatus::Offline);
+    assert_eq!(b.custom_status, None);
+    // Not full: an unlisted member keeps their status.
+    m.apply_presence_batch(
+        &[presence(json!({"user_id": 2, "status": "online"}))],
+        false,
+    );
+    m.apply_presence_batch(&[], false);
+    assert_eq!(m.presence(uid(2)).unwrap().status, UserStatus::Online);
 }

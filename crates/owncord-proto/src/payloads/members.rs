@@ -87,19 +87,24 @@ impl fmt::Debug for WireMember {
     }
 }
 
-/// A role as `ready.roles[]` and `roles_update` carry it.
+/// A role as `ready.roles[]` and `roles_update` carry it. Only `id` is
+/// required: a role with an odd entry must not fail a whole `ready`
+/// (missing permissions read as none, the fail-safe value).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct WireRole {
     /// Role id.
     pub id: RoleId,
     /// Name.
+    #[serde(default)]
     pub name: String,
     /// Colour, `null` when unset.
     #[serde(default)]
     pub color: Option<String>,
     /// Permission bits.
+    #[serde(default)]
     pub permissions: u64,
     /// Sort position; higher ranks first.
+    #[serde(default)]
     pub position: i64,
     /// The default role.
     #[serde(default)]

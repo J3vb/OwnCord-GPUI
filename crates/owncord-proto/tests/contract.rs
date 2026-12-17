@@ -16,10 +16,10 @@
 use owncord_proto::payloads::{
     Auth, AuthError, AuthOk, ChannelCreate, ChannelDelete, ChannelUpdate, ChatDeleted, ChatEdited,
     ChatMessage, ChatSend, ChatSendOk, ErrorFrame, MemberBan, MemberJoin, MemberTimeouts,
-    MemberUpdate, MemberUpdateBatch, Ping, Pong, Ready, RolesUpdate, ServerPayload, ServerRestart,
-    UserUpdate, VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeOfferIn, VoiceE2eeOfferOut,
-    VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceMoved, VoiceRosterFrame, VoiceSpeak,
-    VoiceStateFrame, VoiceTokenFrame, VoiceWatch,
+    MemberUpdate, MemberUpdateBatch, Ping, Pong, Presence, PresenceBatch, Ready, RolesUpdate,
+    ServerPayload, ServerRestart, Typing, UserUpdate, VoiceDisconnected, VoiceE2eeAnnounceIn,
+    VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceMoved,
+    VoiceRosterFrame, VoiceSpeak, VoiceStateFrame, VoiceTokenFrame, VoiceWatch,
 };
 use owncord_proto::{
     ChannelId, ClientFrame, ClientMsgType, Envelope, MessageId, OWNCORD_COMMIT, PROTOCOL_EPOCH,
@@ -159,6 +159,9 @@ fn decoder(kind: &str) -> Option<Decoder> {
         "member_ban" => d::<MemberBan>,
         "roles_update" => d::<RolesUpdate>,
         "member_timeouts" => d::<MemberTimeouts>,
+        "presence" => d::<Presence>,
+        "presence_batch" => d::<PresenceBatch>,
+        "typing" => d::<Typing>,
         _ => return None,
     })
 }
@@ -237,6 +240,9 @@ const BASELINE: &[&str] = &[
     "member_ban",
     "roles_update",
     "member_timeouts",
+    "presence",
+    "presence_batch",
+    "typing",
 ];
 
 /// Modelled types no epoch-2 fixture journey carries: each has a doc-sample
@@ -588,10 +594,10 @@ const FIELDS: &[(&str, &str, Keys)] = &[
         "/roles/0",
         &[
             ("id", true),
-            ("name", true),
+            ("name", false),
             ("color", false),
-            ("permissions", true),
-            ("position", true),
+            ("permissions", false),
+            ("position", false),
             ("is_default", false),
             ("hoist", false),
             ("mentionable", false),
@@ -650,10 +656,10 @@ const FIELDS: &[(&str, &str, Keys)] = &[
         "/roles/0",
         &[
             ("id", true),
-            ("name", true),
+            ("name", false),
             ("color", false),
-            ("permissions", true),
-            ("position", true),
+            ("permissions", false),
+            ("position", false),
             ("is_default", false),
             ("hoist", false),
             ("mentionable", false),
@@ -665,6 +671,31 @@ const FIELDS: &[(&str, &str, Keys)] = &[
         "/timeouts/0",
         &[("user_id", true), ("expires_at", true)],
     ),
+    (
+        "presence",
+        "",
+        &[
+            ("user_id", true),
+            ("status", true),
+            ("custom_status", false),
+            ("activity", false),
+            ("listening", false),
+            ("mobile", false),
+        ],
+    ),
+    ("presence_batch", "", &[("updates", true), ("full", false)]),
+    (
+        "presence_batch",
+        "/updates/0",
+        &[
+            ("user_id", true),
+            ("status", true),
+            ("custom_status", false),
+            ("activity", false),
+            ("listening", false),
+        ],
+    ),
+    ("typing", "", &[("channel_id", true), ("user_id", true)]),
     (
         "server_restart",
         "",

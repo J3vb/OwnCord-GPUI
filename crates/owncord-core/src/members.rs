@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use owncord_proto::UserId;
 use owncord_proto::payloads::{
-    MemberJoin, MemberUpdate, ReadyActivity, ReadyListening, UserStatus, UserUpdate, WireMember,
-    WireRole, WireTimeout,
+    MemberJoin, MemberUpdate, Presence, ReadyActivity, ReadyListening, UserStatus, UserUpdate,
+    WireActivity, WireListening, WireMember, WireRole, WireTimeout,
 };
 
 use crate::delta::DeltaKind;
@@ -76,14 +76,51 @@ fn role_from_wire(r: &WireRole) -> RoleRow {
 fn timeouts_from_wire(list: &[WireTimeout]) -> Arc<[MemberTimeout]> {
     let mut out: Vec<MemberTimeout> = list
         .iter()
-        .filter_map(|t| {
-            let at: jiff::Timestamp = t.expires_at.parse().ok()?;
-            Some(MemberTimeout::new(t.user_id, at.as_millisecond()))
+        .filter_map(|t| match t.expires_at.parse::<jiff::Timestamp>() {
+            Ok(at) => Some(MemberTimeout::new(t.user_id, at.as_millisecond())),
+            Err(_) => {
+                tracing::debug!(
+                    user = t.user_id.get(),
+                    "timeout with an unreadable end time dropped"
+                );
+                None
+            }
         })
         .collect();
     out.sort_by_key(|t| t.user);
     out.dedup_by_key(|t| t.user);
     out.into()
+}
+
+fn game(w: &WireActivity) -> Option<GameActivity> {
+    GameActivity::new(&w.name, w.started_at)
+}
+
+fn song(w: &WireListening) -> Option<ListeningActivity> {
+    ListeningActivity::new(
+        &w.title,
+        w.artist.as_deref().unwrap_or(""),
+        &w.player,
+        w.started_at,
+        w.duration_ms,
+    )
+}
+
+/// `old` with what a presence frame says.
+fn merged(old: &PresenceRow, p: &Presence) -> PresenceRow {
+    let mut next = old.clone();
+    next.status = p.status;
+    next.mobile = p.mobile && p.status != UserStatus::Offline;
+    if let Some(c) = &p.custom_status {
+        next.custom_status = arc_opt(c.as_ref());
+    }
+    if let Some(a) = &p.activity {
+        next.activity = a.as_ref().and_then(game);
+    }
+    if let Some(l) = &p.listening {
+        next.listening = l.as_ref().and_then(song);
+    }
+    next
 }
 
 /// Whether two maps hold the same `Arc`s under the same keys.
@@ -147,25 +184,13 @@ impl Members {
             .activities
             .unwrap_or_default()
             .iter()
-            .filter_map(|a| {
-                GameActivity::new(&a.activity.name, a.activity.started_at).map(|g| (a.user_id, g))
-            })
+            .filter_map(|a| game(&a.activity).map(|g| (a.user_id, g)))
             .collect();
         let songs: BTreeMap<UserId, ListeningActivity> = r
             .listening
             .unwrap_or_default()
             .iter()
-            .filter_map(|l| {
-                let w = &l.listening;
-                ListeningActivity::new(
-                    &w.title,
-                    w.artist.as_deref().unwrap_or(""),
-                    &w.player,
-                    w.started_at,
-                    w.duration_ms,
-                )
-                .map(|s| (l.user_id, s))
-            })
+            .filter_map(|l| song(&l.listening).map(|s| (l.user_id, s)))
             .collect();
         let mut rows = BTreeMap::new();
         let mut presence = BTreeMap::new();
@@ -216,8 +241,9 @@ impl Members {
     }
 
     /// `member_join`: adds or replaces the member; their presence takes the
-    /// frame's status (absent reads as offline) and keeps the custom status,
-    /// game and song a presence told before (a presence follows the join).
+    /// frame's status (absent reads as offline). A present member keeps the
+    /// custom status, game and song a presence told before (a presence
+    /// follows the join); an offline one shows none.
     pub fn apply_join(&mut self, j: &MemberJoin) -> Vec<DeltaKind> {
         let id = j.user.id;
         let mut out = Vec::new();
@@ -226,11 +252,14 @@ impl Members {
             self.rows.insert(id, Arc::clone(&row));
             out.push(DeltaKind::MemberChanged { row });
         }
-        let mut p = self
-            .presence
-            .get(&id)
-            .map_or_else(PresenceRow::default, |p| (**p).clone());
-        p.status = j.status.unwrap_or_default();
+        let status = j.status.unwrap_or_default();
+        // Offline shows no text, game or song, as in `ready`; otherwise
+        // what a presence told before stays until the next presence.
+        let mut p = match self.presence.get(&id) {
+            Some(p) if status != UserStatus::Offline => (**p).clone(),
+            _ => PresenceRow::default(),
+        };
+        p.status = status;
         out.extend(self.set_presence(id, p));
         out
     }
@@ -275,9 +304,9 @@ impl Members {
         row.about = patch(&old.about, &u.about);
         row.banner = patch(&old.banner, &u.banner);
         row.banner_color = patch(&old.banner_color, &u.banner_color);
-        if let Some(k) = &u.identity_public_key {
-            row.identity_public_key = Some(Arc::from(k.as_str()));
-        }
+        // A full snapshot: no key means none is published (a peer that
+        // pinned one sees the change).
+        row.identity_public_key = arc_opt(u.identity_public_key.as_ref());
         if row == **old {
             return Vec::new();
         }
@@ -344,6 +373,36 @@ impl Members {
         let presence = Arc::new(p);
         self.presence.insert(user, Arc::clone(&presence));
         vec![DeltaKind::PresenceChanged { user, presence }]
+    }
+
+    /// `presence`, or one `presence_batch` entry: the frame's status and
+    /// every field it carries; an absent field keeps the held value. A
+    /// member shown offline is never shown on the phone.
+    pub fn apply_presence(&mut self, p: &Presence) -> Vec<DeltaKind> {
+        let Some(old) = self.presence.get(&p.user_id) else {
+            return self.set_presence(p.user_id, merged(&PresenceRow::default(), p));
+        };
+        let next = merged(old, p);
+        self.set_presence(p.user_id, next)
+    }
+
+    /// `presence_batch`: the entries in order. With `full`, every known
+    /// member the frame leaves out is offline, with no custom status, game
+    /// or song (what `ready` shows for an offline member).
+    pub fn apply_presence_batch(&mut self, updates: &[Presence], full: bool) -> Vec<DeltaKind> {
+        let mut out = Vec::new();
+        if full {
+            let listed: std::collections::BTreeSet<UserId> =
+                updates.iter().map(|u| u.user_id).collect();
+            let gone: Vec<UserId> = self.ids().filter(|id| !listed.contains(id)).collect();
+            for id in gone {
+                out.extend(self.set_presence(id, PresenceRow::new(UserStatus::Offline)));
+            }
+        }
+        for u in updates {
+            out.extend(self.apply_presence(u));
+        }
+        out
     }
 
     /// Every known member id.

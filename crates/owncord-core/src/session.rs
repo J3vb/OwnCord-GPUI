@@ -15,11 +15,11 @@ use std::time::Duration;
 use owncord_proto::payloads::{
     Auth, AuthError, AuthOk, ChannelCreate, ChannelDelete, ChannelFocus, ChannelUpdate,
     ChatDeleted, ChatEdited, ChatMessage, ChatSendOk, ClientPayload, ErrorFrame, MemberBan,
-    MemberJoin, MemberTimeouts, MemberUpdate, MemberUpdateBatch, MessagePage, Ping, Ready,
-    ReplaySource, RolesUpdate, ServerPayload, ServerRestart, ThreadFocus, UserUpdate,
-    VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn,
-    VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceMoved, VoiceRosterFrame,
-    VoiceSpeak, VoiceStateFrame, VoiceStateRow, VoiceTokenFrame, VoiceWatch,
+    MemberJoin, MemberTimeouts, MemberUpdate, MemberUpdateBatch, MessagePage, Ping, Presence,
+    PresenceBatch, Ready, ReplaySource, RolesUpdate, ServerPayload, ServerRestart, ThreadFocus,
+    Typing, UserUpdate, VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut,
+    VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceMoved,
+    VoiceRosterFrame, VoiceSpeak, VoiceStateFrame, VoiceStateRow, VoiceTokenFrame, VoiceWatch,
 };
 use owncord_proto::{
     ChannelId, ClientFrame, ClientMessageId, Envelope, PROTOCOL_EPOCH, RequestId, ServerMsgType,
@@ -1301,6 +1301,7 @@ impl Task {
             // A clone, so the `reserve` arm does not borrow `self`.
             let voice_room = self.voice_tx.clone();
             let backlog = self.voice_backlog();
+            let typing_at = self.domain.next_typing_expiry();
             // Cancel safety of every arm: CancellationToken::cancelled,
             // Notify::notified, mpsc and watch receives, Interval::tick,
             // sleep_until and Sender::reserve (which only loses its place in
@@ -1369,6 +1370,10 @@ impl Task {
                 }
                 () = sleep_until(auth_at.unwrap_or(far)), if auth_at.is_some() => {
                     break AttemptEnd::Dropped { healthy: None };
+                }
+                () = sleep_until(typing_at.unwrap_or(far)), if typing_at.is_some() => {
+                    let d = self.domain.expire_typing(Instant::now());
+                    self.emit(d);
                 }
                 () = sleep_until(ctx.gap_at.unwrap_or(far)), if ctx.gap_at.is_some() => {
                     // Apply what was already read before resuming.
@@ -1868,7 +1873,24 @@ impl Task {
                 self.emit(d);
             }),
             ServerMsgType::MemberBan => decode(env).map(|b: MemberBan| {
-                let d = self.domain.members_mut().apply_ban(b.user_id);
+                let d = self.domain.apply_ban(b.user_id);
+                self.emit(d);
+            }),
+            ServerMsgType::Presence => decode(env).map(|p: Presence| {
+                let d = self.domain.members_mut().apply_presence(&p);
+                self.emit(d);
+            }),
+            ServerMsgType::PresenceBatch => decode(env).map(|b: PresenceBatch| {
+                let d = self
+                    .domain
+                    .members_mut()
+                    .apply_presence_batch(&b.updates, b.full);
+                self.emit(d);
+            }),
+            ServerMsgType::Typing => decode(env).map(|t: Typing| {
+                let d = self
+                    .domain
+                    .apply_typing(t.channel_id, t.user_id, Instant::now());
                 self.emit(d);
             }),
             ServerMsgType::RolesUpdate => decode(env).map(|r: RolesUpdate| {
