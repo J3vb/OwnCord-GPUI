@@ -34,6 +34,7 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
+use crate::alert_queue::AlertQueue;
 use crate::error::ClientError;
 use crate::settings::SettingsStore;
 use crate::signin::SignOutApi;
@@ -229,6 +230,7 @@ impl Registry {
 
 struct Inner {
     deltas: Arc<SharedAccumulator>,
+    alerts: Arc<AlertQueue>,
     voice: Arc<VoiceOrchestrator>,
     engine: Arc<dyn VoiceEngine>,
     settings: Arc<SettingsStore>,
@@ -325,8 +327,11 @@ impl Client {
             settings.subscribe_voice(),
         ));
         let root = CancellationToken::new();
+        let wake = Arc::new(wake);
+        let alerts_wake = Arc::clone(&wake);
         let inner = Arc::new(Inner {
-            deltas: Arc::new(SharedAccumulator::new(wake)),
+            deltas: Arc::new(SharedAccumulator::new(move || wake())),
+            alerts: Arc::new(AlertQueue::new(move || alerts_wake())),
             voice: Arc::clone(&voice),
             engine,
             settings,
@@ -428,6 +433,11 @@ impl ClientHandle {
         Arc::clone(&self.inner.deltas)
     }
 
+    /// The alert inputs the UI drains after each pump turn.
+    pub fn alerts(&self) -> Arc<AlertQueue> {
+        Arc::clone(&self.inner.alerts)
+    }
+
     /// The settings store.
     pub fn settings(&self) -> Arc<SettingsStore> {
         Arc::clone(&self.inner.settings)
@@ -523,7 +533,7 @@ impl ClientHandle {
                 history: params.history,
                 clock: params.clock,
                 sink: Arc::clone(&inner.deltas) as _,
-                alerts: None,
+                alerts: Some(Arc::clone(&inner.alerts) as _),
                 voice: voice_tx,
                 panes: inner.panes.subscribe(),
                 first_sign_in: params.first_sign_in,
@@ -731,6 +741,7 @@ impl ClientHandle {
             }
         }
         inner.deltas.close_gate(session);
+        inner.alerts.close_gate(session);
         inner.voice.close_gate(session);
         entry.session.begin_teardown();
         let task = tokio::spawn(teardown_steps(

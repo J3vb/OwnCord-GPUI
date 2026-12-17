@@ -11,6 +11,7 @@
 //! Layer rules: `docs/architecture.md` section 2.3 and 2.4. Concurrency
 //! notes: `docs/architecture-notes/session.md`.
 
+pub mod alert_queue;
 pub mod client;
 pub mod error;
 pub mod flow;
@@ -26,6 +27,7 @@ pub mod types;
 pub mod voice;
 pub mod voice_identity;
 
+pub use alert_queue::{ALERT_QUEUE, AlertQueue};
 pub use client::{
     AccountData, Client, ClientHandle, ClientTimings, ConnectParams, TeardownKind, TeardownReport,
     VOICE_SIGNAL_QUEUE,
