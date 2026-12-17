@@ -858,6 +858,13 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-17; Status: resolved (2026-12-17).
 - Refs: `.github/workflows/perf.yml`; `app/owncord-app/Cargo.toml` (`[[example]] scroll`).
 
+### G-228 A revalidation snapshot can stand in for `EchoReconciled`
+- Symptom: the real-server `fan_out_between_two_clients` failed now and then with "fan-out 1 from bob: echo reconciled", although the row was shown once with its `client_message_id`.
+- Cause: a window's first revalidation can land just after the user's first send. The accumulator folds a window's pending message deltas into a later `WindowSnapshot` of that window (by design, `accumulator.rs`), so the view gets the reconciled row inside the snapshot and never sees `EchoReconciled`.
+- Fix: the test accepts the swap either as `EchoReconciled` or as a `WindowSnapshot` after the send that holds the server row; it still requires one row with the echo's `client_message_id`.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `crates/owncord-realserver-tests/tests/realserver.rs`; `crates/owncord-core/src/accumulator.rs`.
+
 ## Platform integration (lane D)
 
 ### G-260 GPUI 0.3 cannot hide a window on Linux or Windows
