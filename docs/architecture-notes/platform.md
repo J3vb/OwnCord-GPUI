@@ -203,7 +203,8 @@ activation only asks for attention (G-261).
     runs (section 2). The process sets
     `SetCurrentProcessExplicitAppUserModelID("com.owncord.native")` and
     registers `HKCU\Software\Classes\AppUserModelId\com.owncord.native` with
-    the display name.
+    the display name, both in `main` before any window or toast and in every
+    build (an unpackaged app's toasts are dropped silently without the key).
 - **Click-through**: Linux maps the clicked id to its `NoticeTarget` and
   offers `PlatformEvent::NotificationActivated`; Windows arrives as
   `PlatformEvent::OpenLink`. Both end in the `message` link navigation of

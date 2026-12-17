@@ -21,7 +21,8 @@ pub mod theme;
 
 pub use destinations::DestinationRegistry;
 pub use kit::{
-    Button, ButtonKind, COMPOSER_MAX_ROWS, ComposerEditor, ComposerEvent, FieldEvent, TextField,
+    Button, ButtonKind, COMPOSER_MAX_ROWS, CheckBox, ComposerEditor, ComposerEvent, FieldEvent,
+    TextField,
 };
 pub use overlay::OverlayHost;
 pub use text::{Key, Text, UserText};

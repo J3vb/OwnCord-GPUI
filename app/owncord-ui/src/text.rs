@@ -137,6 +137,22 @@ pub enum Key {
     TrayTooltipUnreadOne,
     /// "OwnCord — {count} unread mentions"; `{count}` may end in `+`.
     TrayTooltipUnread,
+    /// "Back to sign in" (code step, UI-02).
+    TotpBack,
+    /// "Copy" (certificate fingerprint, UI-03).
+    CertCopy,
+    /// "Copied".
+    CertCopied,
+    /// The optional compare field's label.
+    CertCompareLabel,
+    /// The compare field's placeholder.
+    CertComparePlaceholder,
+    /// The pasted fingerprint equals the shown one.
+    CertCompareMatch,
+    /// The pasted fingerprint differs.
+    CertCompareMismatch,
+    /// The tick box a changed certificate needs before Accept.
+    CertCheckedWithOwner,
 }
 
 fn english(key: Key) -> &'static str {
@@ -212,6 +228,14 @@ fn english(key: Key) -> &'static str {
         Key::TrayTooltip => "OwnCord",
         Key::TrayTooltipUnreadOne => "OwnCord \u{2014} 1 unread mention",
         Key::TrayTooltipUnread => "OwnCord \u{2014} {count} unread mentions",
+        Key::TotpBack => "Back to sign in",
+        Key::CertCopy => "Copy",
+        Key::CertCopied => "Copied",
+        Key::CertCompareLabel => "Fingerprint from the server owner (optional)",
+        Key::CertComparePlaceholder => "Paste it here to compare",
+        Key::CertCompareMatch => "Matches, character for character",
+        Key::CertCompareMismatch => "Does not match",
+        Key::CertCheckedWithOwner => "I checked the new fingerprint with the server owner",
     }
 }
 

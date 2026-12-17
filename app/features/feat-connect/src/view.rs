@@ -2,8 +2,8 @@
 //! (J3vb/OwnCord `Client/src/styles/login.css`: `.form-container`,
 //! `.form-logo`, `.form-label`, `.form-input`, `.btn-primary`,
 //! `.error-banner`, `.totp-*`) without the background animations, which
-//! would draw frames while idle (B7), and without the saved-server panel
-//! (a later lane).
+//! would draw frames while idle (B7). The code step follows
+//! `docs/design.md` UI-02 and the certificate prompt UI-03.
 
 use std::rc::Rc;
 
@@ -15,6 +15,7 @@ use gpui::{
 };
 use owncord_client::types::SecretString;
 use owncord_ui::chrome::TopBar;
+use owncord_ui::theme::MONO_FONT;
 use owncord_ui::{Button, ButtonKind, FieldEvent, Key, OverlayHost, Text, TextField, Theme};
 use owncord_viewmodel::ViewModels;
 
@@ -48,6 +49,7 @@ pub struct ConnectView {
     backend: Rc<dyn ConnectBackend>,
     models: Entity<ViewModels>,
     overlay: Entity<OverlayHost>,
+    cert: Option<Entity<CertificateCard>>,
     step: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -73,10 +75,9 @@ impl ConnectView {
             host.subscribe(window, cx, on_form),
             username.subscribe(window, cx, on_form),
             password.subscribe(window, cx, on_form),
-            code.subscribe(window, cx, |this, ev, window, cx| {
-                if ev == FieldEvent::Submit {
-                    this.submit_code(window, cx);
-                }
+            code.subscribe(window, cx, |this, ev, window, cx| match ev {
+                FieldEvent::Submit => this.submit_code(window, cx),
+                FieldEvent::Changed => this.code_changed(window, cx),
             }),
         ];
         host.focus(window, cx);
@@ -89,6 +90,7 @@ impl ConnectView {
             backend,
             models,
             overlay: cx.new(OverlayHost::new),
+            cert: None,
             step: None,
             _subscriptions: subs,
         }
@@ -97,6 +99,16 @@ impl ConnectView {
     /// The state machine (tests).
     pub fn flow(&self) -> &ConnectFlow {
         &self.flow
+    }
+
+    /// Replaces the code field's text (tests).
+    pub fn set_code_for_test(&mut self, code: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.code.set_value(code.to_owned(), window, cx);
+    }
+
+    /// The certificate prompt shown, if any (tests).
+    pub fn certificate_card(&self) -> Option<Entity<CertificateCard>> {
+        self.cert.clone()
     }
 
     /// Submits the sign-in form (Enter in a field, or the button).
@@ -129,6 +141,14 @@ impl ConnectView {
         self.run(task, window, cx);
     }
 
+    /// UI-02: a 6-digit code submits by itself after the sixth digit; a
+    /// recovery code waits for Enter or Verify.
+    fn code_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.flow.stage() == &Stage::Totp && is_six_digits(&self.code.value(cx)) {
+            self.submit_code(window, cx);
+        }
+    }
+
     fn cancel_totp(&mut self, _: &CancelTotp, window: &mut Window, cx: &mut Context<Self>) {
         if self.flow.stage() == &Stage::Totp && self.flow.back_to_form() {
             self.backend.abandon();
@@ -140,7 +160,15 @@ impl ConnectView {
 
     /// The user trusts the prompted certificate.
     pub fn trust_certificate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A changed certificate needs its tick box first (TLS-5), whoever
+        // calls this.
+        let changed = matches!(self.flow.stage(), Stage::Certificate(p) if p.previous.is_some());
+        let ticked = self.cert.as_ref().map(|c| c.read(cx).can_accept());
+        if ticked == Some(false) || (changed && ticked.is_none()) {
+            return;
+        }
         if let Some(fingerprint) = self.flow.trust() {
+            self.cert = None;
             self.overlay.update(cx, |o, cx| o.clear(cx));
             let task = self.backend.trust_certificate(fingerprint, cx);
             self.run(task, window, cx);
@@ -150,6 +178,7 @@ impl ConnectView {
     /// The user refused the prompted certificate.
     pub fn reject_certificate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.flow.back_to_form() {
+            self.cert = None;
             self.backend.abandon();
             self.overlay.update(cx, |o, cx| o.clear(cx));
             self.host.focus(window, cx);
@@ -174,7 +203,12 @@ impl ConnectView {
         cx: &mut Context<Self>,
     ) {
         self.step = None;
-        match self.flow.finish(result) {
+        let next = self.flow.finish(result);
+        // A code is used once: back on the form, the field starts empty.
+        if !matches!(self.flow.stage(), Stage::Totp | Stage::Verifying) {
+            self.code.set_value("", window, cx);
+        }
+        match next {
             Next::RetryConnect => {
                 let task = self.backend.retry_connect(cx);
                 self.run(task, window, cx);
@@ -191,13 +225,16 @@ impl ConnectView {
             Stage::Totp => self.code.focus(window, cx),
             Stage::Certificate(prompt) => {
                 let me = cx.entity().downgrade();
-                let card = cx.new(|_| CertificateCard::new(prompt, me.clone()));
+                let card = cx.new(|cx| CertificateCard::new(prompt, me.clone(), window, cx));
                 let on_dismiss = Box::new(move |window: &mut Window, cx: &mut App| {
                     me.update(cx, |v, cx| v.reject_certificate(window, cx)).ok();
                 });
                 self.overlay.update(cx, |o, cx| {
-                    o.push(card.into(), Some(on_dismiss), window, cx)
+                    o.push(card.clone().into(), Some(on_dismiss), window, cx)
                 });
+                let safe = card.read(cx).safe_button();
+                window.focus(&safe, cx);
+                self.cert = Some(card);
             }
             _ => {}
         }
@@ -243,6 +280,25 @@ impl ConnectView {
                     .child(Text::new(label).resolve().to_uppercase()),
             )
             .child(field.render(id.into()))
+    }
+
+    fn code_field(&self, cx: &App) -> impl IntoElement + use<> {
+        let t = Theme::of(cx);
+        div()
+            .mb(t.space.s4)
+            .child(
+                div()
+                    .mb(px(6.))
+                    .text_size(t.text.xs)
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(t.colors.text_muted)
+                    .child(Text::new(Key::TotpLabel).resolve().to_uppercase()),
+            )
+            .child(
+                div()
+                    .font_family(MONO_FONT)
+                    .child(self.code.render("totp".into())),
+            )
     }
 
     fn error_banner(&self, cx: &App) -> Option<AnyElement> {
@@ -362,7 +418,7 @@ impl ConnectView {
                     .child(Text::new(Key::TotpDescription).resolve()),
             )
             .children(self.error_banner(cx))
-            .child(self.field(Key::TotpLabel, &self.code, "totp", cx))
+            .child(self.code_field(cx))
             .child(
                 Button::new("totp-verify", ButtonKind::Primary, Text::new(label))
                     .large()
@@ -374,7 +430,7 @@ impl ConnectView {
             )
             .child(
                 div().mt(t.space.s2).child(
-                    Button::new("totp-cancel", ButtonKind::Ghost, Text::new(Key::Cancel))
+                    Button::new("totp-cancel", ButtonKind::Ghost, Text::new(Key::TotpBack))
                         .full_width()
                         .disabled(busy)
                         .on_click(move |window, cx| {
@@ -385,6 +441,10 @@ impl ConnectView {
             )
             .into_any_element()
     }
+}
+
+fn is_six_digits(code: &str) -> bool {
+    code.len() == 6 && code.bytes().all(|b| b.is_ascii_digit())
 }
 
 impl Render for ConnectView {
