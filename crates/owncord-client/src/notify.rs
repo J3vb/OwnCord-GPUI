@@ -872,8 +872,12 @@ mod tests {
         assert!(r.msg(&message(GENERAL, 6, ANA, "blocked"), 1).is_none());
         r.view.blocked.clear();
         let mut row = message(GENERAL, 7, ANA, "call");
-        row.kind = Some(owncord_proto::ChatMessageKind::PinAdd);
+        row.kind = Some(owncord_proto::payloads::MessageKind::Known(
+            owncord_proto::ChatMessageKind::PinAdd,
+        ));
         assert!(r.msg(&row, 2).is_none());
+        row.kind = Some(owncord_proto::payloads::MessageKind::Unknown);
+        assert!(r.msg(&row, 2).is_none(), "a newer server's row kind");
         let mut e = entry(GENERAL, 8);
         e.author = Some(user(ME));
         assert!(r.activity(&e, 3).is_none());

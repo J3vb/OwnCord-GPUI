@@ -118,6 +118,8 @@ mod tests {
             mentions_here: false,
             client_message_id: None,
             kind: None,
+            webhook_author: None,
+            imported_author: None,
         }
     }
 
