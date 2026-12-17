@@ -164,6 +164,7 @@ fn main() {
             }
             report(cx);
         })),
+        instance: None,
     };
     if let Err(e) = owncord_app::run(config) {
         println!("ERROR {e}");

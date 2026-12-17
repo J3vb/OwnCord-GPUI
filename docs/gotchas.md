@@ -412,6 +412,13 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-16; Status: resolved (2026-12-16).
 - Refs: clippy.toml, app/clippy.toml, clippy 1.100.1.
 
+### G-321 The secret scan reads every fetched branch, not only the PR
+- Symptom: "Secret scan (gitleaks)" fails on a PR for a file that only another open PR's branch adds; that branch carries its own allowlist entry for it.
+- Cause: the job checks out with `fetch-depth: 0`, which fetches all branches, and `gitleaks git` without `--log-opts` runs `git log --all`. Allowlists in `.gitleaks.toml` are read from the checked-out commit, so another branch's findings are judged by this branch's config.
+- Fix: `--log-opts="--full-history HEAD"`, so the scan covers the history of the commit under test (on a PR, the merge commit: main plus the PR). A finding on another branch fails that branch's own PR.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: gitleaks 8.30.1 `sources/git.go`, `.github/workflows/ci.yml` (`secret-scan`).
+
 ## Week-1 voice interop probe
 
 ### G-057 livekit 0.13 has no sender key-index setter
@@ -789,3 +796,10 @@ Neutral, factual wording only: this repository is public.
 - Fix: file-path names only (`GenericFilePath`), in a 0700 directory owned by the user, `mode(0o600)`, and both sides compare `SO_PEERCRED` uids.
 - Date: 2026-12-17; Status: resolved (2026-12-17, by design).
 - Refs: interprocess 2.4.11 `src/os/unix/local_socket.rs`.
+
+### G-265 A Windows pipe listener that counts only its busy handlers stops for good
+- Symptom: with every handler slot busy, one more client connects to the waiting pipe instance; creating the next instance then fails with "all pipe instances are busy", and a listener that treats that as fatal never accepts again while the app keeps the instance lock.
+- Cause: `max_instances` counts every open instance, including the connection that is accepted only to be dropped for lack of a slot, so `slots + 1` is one short; on Unix one `EMFILE` from `accept` ends such a loop the same way.
+- Fix: `max_instances(MAX_CONNECTIONS + 2)`, and the accept loop backs off (100 ms, doubling to 1 s) and retries on any accept or create error instead of returning; test `idle_connections_past_every_slot_do_not_stop_the_listener` on both OS.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `crates/owncord-platform/src/instance/windows.rs` (`create`), `crates/owncord-platform/src/instance/mod.rs` (`accept_loop`), Win32 `CreateNamedPipeW` (`nMaxInstances`).
