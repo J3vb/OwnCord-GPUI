@@ -54,3 +54,27 @@ Offers are opened only from a `VerifiedPeer` (made by a verified announce)
 and only in at least the layout the peer announced it reads: a peer that
 announced `bound_offers` must send v3. The per-peer epoch rollback check is
 the engine's, as it needs state.
+
+## Signalling path (D-52)
+
+- Inbound: core decodes `voice_e2ee_announce`, `voice_e2ee_offer` and
+  `voice_roster` (states, then keys; watch sets have no consumer yet). Frames
+  over the server's limits are dropped and counted. Core keeps the latest
+  announce of each other user in this user's voice channel, keyed by the
+  channel it was made in, and forgets it when that user leaves or changes
+  channel, or when this user does. `Announce` is rebuilt by a resync (the
+  stored announces ride on `Resync`); a dropped `Offer` sets `lost`. A
+  signal dropped behind parked ones (a `Token` waiting for room) owes its
+  resync after them, so the call the token makes still gets every key.
+- The orchestrator hands announces and offers to the engine only for the
+  call held by that session; with no call held they are counted and
+  dropped. A resync becomes `VoiceInboundEvent::Resync` with the announces
+  of the call's participants.
+- Outbound: an engine `Frame` is sent only when its owner holds the call
+  now (else counted as stale), checked against the server's limits, and
+  queued as `SessionCommand::VoiceFrame`. The session writes it only while
+  a call is held and the socket is open; otherwise it is dropped and
+  counted, never queued: after a resume the engine announces again
+  (`VoiceDirective::Resumed`).
+- Each call frame carries its own request id, so an error answering it is
+  never read as an id-less refusal of a join.

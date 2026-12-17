@@ -25,7 +25,9 @@ use owncord_core::{
 use owncord_platform::{AccountKind, Keychain, KeychainAccount};
 use owncord_proto::{ChannelId, RequestId, SessionId, UserId};
 use owncord_transport::Transport;
-use owncord_voice_api::{CallOwnership, CallSecurity, VoiceEngine, VoiceOutputReceiver};
+use owncord_voice_api::{
+    CallOwnership, CallSecurity, VoiceEngine, VoiceOutputKind, VoiceOutputReceiver,
+};
 use secrecy::SecretString;
 use tokio::sync::{Notify, mpsc, watch};
 use tokio::task::JoinHandle;
@@ -350,7 +352,8 @@ impl Client {
     }
 }
 
-/// Engine outputs: owner-checked; step 1 routes no frames yet (voice lane).
+/// Engine outputs: owner-checked; frames of the held call go to its
+/// session, the rest reach the UI with the voice view models (later).
 async fn route_outputs(
     voice: Arc<VoiceOrchestrator>,
     mut outputs: VoiceOutputReceiver,
@@ -363,7 +366,11 @@ async fn route_outputs(
             () = stop.cancelled() => return,
             out = outputs.recv() => match out {
                 Some(o) => {
-                    let _accepted = voice.accept_output(&o);
+                    if matches!(o.kind, VoiceOutputKind::Frame(_)) {
+                        voice.send_frame(&o);
+                    } else {
+                        let _accepted = voice.accept_output(&o);
+                    }
                 }
                 None => return,
             },
