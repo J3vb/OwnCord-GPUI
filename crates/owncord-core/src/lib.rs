@@ -18,6 +18,7 @@ pub mod error;
 pub mod history;
 pub mod members;
 pub mod outbox;
+pub mod presence;
 pub mod read_state;
 pub mod rows;
 pub mod session;

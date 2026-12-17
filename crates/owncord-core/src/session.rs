@@ -390,6 +390,9 @@ pub enum SessionCommand {
     /// dropped and counted, never queued (the engine announces again after
     /// a resume, section 9.4).
     VoiceFrame(VoiceFrame),
+    /// The viewer's own status and, when set, custom status line (`""`
+    /// clears it). Waits for the server's budget ([`crate::presence`]).
+    SetPresence(crate::presence::PresenceChange),
     /// The OS reports the network came back: probe at once (section 4.5).
     NetworkUp,
     /// The user confirmed the pending certificate: dial again.
@@ -415,6 +418,7 @@ impl std::fmt::Debug for SessionCommand {
             Self::ReleaseHistory { .. } => "ReleaseHistory",
             Self::JumpToPresent { .. } => "JumpToPresent",
             Self::VoiceFrame(_) => "VoiceFrame",
+            Self::SetPresence(_) => "SetPresence",
             Self::NetworkUp => "NetworkUp",
             Self::ResumeAfterCert => "ResumeAfterCert",
             Self::Close { .. } => "Close",
@@ -902,6 +906,7 @@ struct Task {
     gap_streak: u32,
     last_gap: Option<Instant>,
     outstanding_join: Option<(RequestId, ChannelId)>,
+    presence: crate::presence::PresenceOut,
     terminal: Option<TerminalReason>,
     close_reply: Option<oneshot::Sender<()>>,
     history_tx: mpsc::Sender<FetchResult>,
@@ -976,6 +981,7 @@ impl Task {
             gap_streak: 0,
             last_gap: None,
             outstanding_join: None,
+            presence: crate::presence::PresenceOut::default(),
             terminal: None,
             close_reply: None,
             history_tx,
@@ -1403,6 +1409,7 @@ impl Task {
             let backlog = self.voice_backlog();
             let typing_at = self.domain.next_typing_expiry();
             let mark_at = self.domain.next_mark_at();
+            let presence_at = self.presence.due_at(Instant::now());
             // Cancel safety of every arm: CancellationToken::cancelled,
             // Notify::notified, mpsc and watch receives, Interval::tick,
             // sleep_until and Sender::reserve (which only loses its place in
@@ -1477,6 +1484,10 @@ impl Task {
                 () = sleep_until(mark_at.unwrap_or(far)), if mark_at.is_some() => {
                     self.send_marks(&live);
                 }
+                // The viewer's waiting status change, once the budget allows.
+                () = sleep_until(presence_at.unwrap_or(far)), if connected && presence_at.is_some() => {
+                    self.flush_presence(&live);
+                }
                 // Next typing expiry; `expire_typing` drops every typer due by now,
                 // so a past deadline fires once and moves on.
                 () = sleep_until(typing_at.unwrap_or(far)), if typing_at.is_some() => {
@@ -1497,8 +1508,10 @@ impl Task {
         if matches!(end, AttemptEnd::Dropped { .. })
             && let Some(e) = self.drain_inbound(&mut in_rx, &live, &mut ctx)
         {
+            self.presence.connection_lost();
             return (e, live);
         }
+        self.presence.connection_lost();
         (end, live)
     }
 
@@ -2104,6 +2117,9 @@ impl Task {
             _ => {}
         }
         if let Some(req) = request {
+            if self.presence.refused(req, code, Instant::now()) {
+                return None;
+            }
             if let Some((id, channel)) = self.domain.refuse_send(req, code) {
                 let d = self.domain.echo_changed(id, channel);
                 self.emit(d);
@@ -2130,8 +2146,27 @@ impl Task {
 
     // ----- commands --------------------------------------------------------
 
+    fn flush_presence(&mut self, live: &Live) {
+        let now = Instant::now();
+        let Some((change, frame)) = self.presence.take_due(now) else {
+            return;
+        };
+        let id = new_request_id();
+        if write(live, Some(id), &frame) {
+            self.presence.sent(id, change, now);
+        } else {
+            self.presence.unsent(change, now);
+        }
+    }
+
     fn handle_command(&mut self, cmd: SessionCommand, live: Option<&Live>) {
         match cmd {
+            SessionCommand::SetPresence(update) => {
+                self.presence.set(update);
+                if let Some(l) = live {
+                    self.flush_presence(l);
+                }
+            }
             SessionCommand::Send {
                 request,
                 channel,

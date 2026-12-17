@@ -2,7 +2,7 @@
 
 use feat_chat::{ChatActions, SendRejected};
 use gpui::App;
-use owncord_client::types::{ChannelId, SessionId, WindowKey};
+use owncord_client::types::{ChannelId, SessionId, UserStatus, WindowKey};
 use owncord_client::{ClientError, ClientHandle};
 
 /// The production chat actions.
@@ -46,6 +46,19 @@ impl ChatActions for ClientChat {
     fn release_history(&self, session: SessionId, window: WindowKey, _cx: &mut App) {
         if let Err(e) = self.0.release_history(session, window) {
             tracing::debug!(error = %e, "history not released");
+        }
+    }
+
+    fn set_presence(
+        &self,
+        session: SessionId,
+        status: Option<UserStatus>,
+        custom_status: Option<String>,
+        current: UserStatus,
+        _cx: &mut App,
+    ) {
+        if let Err(e) = self.0.set_presence(session, status, custom_status, current) {
+            tracing::warn!(error = %e, "status change not queued");
         }
     }
 }
