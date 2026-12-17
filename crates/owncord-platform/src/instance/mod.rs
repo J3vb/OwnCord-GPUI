@@ -44,6 +44,10 @@ pub const MAX_CONNECTIONS: usize = 4;
 
 /// Deadline for one connection on the primary side.
 pub const CONNECTION_DEADLINE: Duration = Duration::from_secs(2);
+/// Pause between a second launch's attempts, and the first accept back-off.
+const RETRY: Duration = Duration::from_millis(100);
+/// Longest pause after repeated accept failures.
+const MAX_BACKOFF: Duration = Duration::from_secs(1);
 
 /// Where and how long to look for the running instance.
 #[derive(Debug, Clone)]
@@ -53,8 +57,8 @@ pub struct InstanceOptions {
     /// Unix only: the directory for the lock and the socket. `None` picks
     /// the user's runtime directory.
     pub dir: Option<std::path::PathBuf>,
-    /// How long a second launch retries the connection while the primary
-    /// binds.
+    /// How long a second launch keeps trying while the lock is held and
+    /// nothing answers (the primary is still binding, or hangs).
     pub connect_wait: Duration,
     /// How long a second launch waits for the reply.
     pub reply_wait: Duration,
@@ -136,6 +140,23 @@ impl InstanceServer {
     pub fn begin_shutdown(&self) {
         self.shutting_down.store(true, Ordering::SeqCst);
     }
+
+    /// A handle that calls [`Self::begin_shutdown`] from anywhere, for the
+    /// app's quit sequence.
+    pub fn shutdown_switch(&self) -> ShutdownSwitch {
+        ShutdownSwitch(Arc::clone(&self.shutting_down))
+    }
+}
+
+/// Switches an [`InstanceServer`] to answering [`Reply::ShuttingDown`].
+#[derive(Debug, Clone)]
+pub struct ShutdownSwitch(Arc<AtomicBool>);
+
+impl ShutdownSwitch {
+    /// See [`InstanceServer::begin_shutdown`].
+    pub fn begin_shutdown(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
 }
 
 impl Drop for InstanceServer {
@@ -180,45 +201,52 @@ enum Outcome {
     Primary(os::Lock),
 }
 
-/// Forwards the request; on "shutting down", waits for the lock.
+/// Forwards the request until the running instance answers, or takes the
+/// lock once it is free. A primary that is quitting (reply 2), has just
+/// stopped listening, or died mid-exchange frees the lock soon after, so
+/// every failed exchange tries the lock before it tries again; a reply from
+/// whichever process holds the lock now ends the wait.
 async fn second_launch(
     paths: &os::Paths,
     options: &InstanceOptions,
     payload: &[u8],
 ) -> Result<Outcome, InstanceError> {
-    let reply = forward(paths, options, payload).await?;
-    if reply != Reply::ShuttingDown {
-        return Ok(Outcome::Forwarded(reply));
-    }
-    let until = tokio::time::Instant::now() + options.shutdown_wait;
+    let mut deadline = tokio::time::Instant::now() + options.connect_wait;
+    let mut quitting = false;
     loop {
+        match forward_once(paths, options, payload).await {
+            Ok(Reply::ShuttingDown) => {
+                if !quitting {
+                    quitting = true;
+                    deadline = tokio::time::Instant::now() + options.shutdown_wait;
+                }
+            }
+            Ok(reply) => return Ok(Outcome::Forwarded(reply)),
+            Err(InstanceError::Io(_) | InstanceError::NoAnswer) => {}
+            Err(e) => return Err(e),
+        }
         if let Some(lock) = os::Lock::try_acquire(paths)? {
             return Ok(Outcome::Primary(lock));
         }
-        if tokio::time::Instant::now() >= until {
-            return Err(InstanceError::StillQuitting);
+        if tokio::time::Instant::now() >= deadline {
+            return Err(if quitting {
+                InstanceError::StillQuitting
+            } else {
+                InstanceError::NoAnswer
+            });
         }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        tokio::time::sleep(RETRY).await;
     }
 }
 
-async fn forward(
+/// One connection: send the request, read the one-byte reply.
+async fn forward_once(
     paths: &os::Paths,
     options: &InstanceOptions,
     payload: &[u8],
 ) -> Result<Reply, InstanceError> {
-    let until = tokio::time::Instant::now() + options.connect_wait;
-    let mut conn = loop {
-        match os::connect(paths).await {
-            Ok(c) => break c,
-            Err(InstanceError::Io(_)) if tokio::time::Instant::now() < until => {
-                tokio::time::sleep(Duration::from_millis(100)).await;
-            }
-            Err(InstanceError::Io(_)) => return Err(InstanceError::NoAnswer),
-            Err(e) => return Err(e),
-        }
-    };
     let exchange = async {
+        let mut conn = os::connect(paths).await?;
         let len = u32::try_from(payload.len()).map_err(|_| FrameError::TooLarge)?;
         conn.write_all(&len.to_le_bytes()).await?;
         conn.write_all(payload).await?;
@@ -255,13 +283,21 @@ impl InstanceLock {
 async fn accept_loop(mut listener: os::Listener, flag: Arc<AtomicBool>, handler: RequestHandler) {
     let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     let mut handlers = JoinSet::new();
+    let mut backoff = RETRY;
     loop {
         while handlers.try_join_next().is_some() {}
         let conn = match listener.accept().await {
-            Ok(c) => c,
+            Ok(c) => {
+                backoff = RETRY;
+                c
+            }
             Err(e) => {
-                tracing::warn!(error = %e, "single-instance listener stopped");
-                return;
+                // Out of descriptors or pipe instances: wait for handlers
+                // to finish rather than stop serving for good.
+                tracing::debug!(error = %e, "single-instance accept failed; retrying");
+                tokio::time::sleep(backoff).await;
+                backoff = (backoff * 2).min(MAX_BACKOFF);
+                continue;
             }
         };
         let Ok(slot) = Arc::clone(&slots).try_acquire_owned() else {

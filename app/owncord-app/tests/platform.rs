@@ -13,7 +13,7 @@
 use std::rc::Rc;
 
 use gpui::{AppContext as _, Entity, TestAppContext};
-use owncord_app::platform::apply;
+use owncord_app::platform::{apply, watch_pending_links};
 use owncord_client::platform::{DeepLink, LinkHost, NoticeTarget, PlatformEvent, deep_link};
 use owncord_client::types::{ChannelId, MessageId, SessionId};
 use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
@@ -99,5 +99,26 @@ fn a_notification_click_for_an_ended_sign_in_is_dropped(cx: &mut TestAppContext)
     cx.update(|cx| apply(click(SessionId::new(2).unwrap()), &models, cx));
     assert_eq!(main_channel(&models, cx), None);
     cx.update(|cx| apply(click(session), &models, cx));
+    assert_eq!(main_channel(&models, cx), Some(general()));
+}
+
+/// The link that started the app arrives before any sign-in: it waits and
+/// opens once that server's channels load; a newer link replaces it.
+#[gpui::test]
+fn a_link_that_starts_the_app_opens_once_the_channels_load(cx: &mut TestAppContext) {
+    let session = SessionId::new(1).unwrap();
+    let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
+    let _watch = cx.update(|cx| watch_pending_links(&models, cx));
+    cx.update(|cx| {
+        apply(link("owncord-next://channel/999999"), &models, cx);
+        apply(
+            link("owncord-next://channel/1?host=chat.example%3A8443"),
+            &models,
+            cx,
+        );
+    });
+    assert_eq!(main_channel(&models, cx), None);
+    cx.update(|cx| fixtures::load(&models, session, 5, cx));
+    cx.run_until_parked();
     assert_eq!(main_channel(&models, cx), Some(general()));
 }

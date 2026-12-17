@@ -14,7 +14,7 @@ pub use owncord_desktop::{
 };
 pub use owncord_platform::instance::{
     self, InstanceError, InstanceLock, InstanceOptions, InstanceRequest, InstanceServer, Launch,
-    Reply, Startup, launch_from_args,
+    Reply, ShutdownSwitch, Startup, launch_from_args,
 };
 pub use owncord_platform::scheme::Registration;
 pub use owncord_text::deep_link::{self, DeepLink, DeepLinkError, InviteCode, LinkHost};

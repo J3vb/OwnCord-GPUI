@@ -1,10 +1,11 @@
 //! `owncord-native`: the desktop client binary.
 
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use owncord_app::logging::{self, LogInitError, LogSettings};
 use owncord_app::{RunConfig, metrics};
-use owncord_client::platform::{self as os, InstanceOptions, Reply, Startup};
+use owncord_client::platform::{self as os, InstanceError, InstanceOptions, Reply, Startup};
 
 fn main() -> ExitCode {
     metrics::mark_start();
@@ -13,11 +14,17 @@ fn main() -> ExitCode {
     // section 2). It writes only to stderr.
     let request = os::launch_request();
     let lock = match os::instance::start(InstanceOptions::default(), &request) {
-        Ok(Startup::Primary(lock)) => lock,
+        Ok(Startup::Primary(lock)) => Arc::new(lock),
         Ok(Startup::Forwarded(reply)) => {
             if reply == Reply::Busy {
                 eprintln!("owncord-native is running but busy; try again");
             }
+            return ExitCode::SUCCESS;
+        }
+        // The running instance holds the lock but does not answer: this
+        // launch must not run beside it (design note section 2).
+        Err(e @ InstanceError::NoAnswer) => {
+            eprintln!("owncord-native: {e}");
             return ExitCode::SUCCESS;
         }
         Err(e) => {
@@ -41,7 +48,7 @@ fn main() -> ExitCode {
         "owncord-native starting"
     );
     let config = RunConfig {
-        instance: Some((lock, request)),
+        instance: Some((Arc::clone(&lock), request)),
         ..RunConfig::default()
     };
     let code = match owncord_app::run(config) {
@@ -52,5 +59,7 @@ fn main() -> ExitCode {
         }
     };
     drop(guard);
+    // Held until the log is flushed, so a new primary never shares it.
+    drop(lock);
     code
 }

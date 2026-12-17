@@ -3,7 +3,9 @@
 //! deep links, and (with their adapters) tray and notification clicks.
 //! Only this module turns them into window and `Navigator` changes.
 
-use gpui::{AnyWindowHandle, App, Entity, Task};
+use std::time::{Duration, Instant};
+
+use gpui::{AnyWindowHandle, App, Entity, Subscription, Task};
 use owncord_bridge::{Quit, QuitPhase};
 use owncord_client::platform::{
     DeepLink, InstanceServer, PlatformEvent, PlatformEvents, TrayCommand, server_key_for,
@@ -17,26 +19,57 @@ pub struct MainWindow(pub Option<AnyWindowHandle>);
 
 impl gpui::Global for MainWindow {}
 
-/// The single-instance listener, told first when the app quits.
+/// How long a link that arrived before its server's channels loaded (a
+/// link that started the app) waits for them.
+pub const PENDING_LINK_TTL: Duration = Duration::from_secs(60);
+
+/// The newest link still waiting for its server's channel tree.
+#[derive(Default)]
+struct PendingLink(Option<(DeepLink, Instant)>);
+
+impl gpui::Global for PendingLink {}
+
+/// The single-instance listener, kept for the app's lifetime.
 pub struct InstanceListener(pub InstanceServer);
 
 impl gpui::Global for InstanceListener {}
 
-/// Quits through the shutdown sequence (section 3.6), after telling the
-/// single-instance listener to answer "shutting down", so a launch that
-/// arrives now waits for this process to end and then starts.
+/// Quits through the shutdown sequence (section 3.6). Its start switches
+/// the single-instance listener to answering "shutting down" (wired in
+/// `app.rs`), so a launch that arrives now waits for this process to end
+/// and then starts.
 pub fn quit(cx: &mut App) {
-    if let Some(listener) = cx.try_global::<InstanceListener>() {
-        listener.0.begin_shutdown();
-    }
     Quit::request(cx);
 }
 
-/// Drains `events` for the app's lifetime, applying each in order.
-pub fn dispatch(mut events: PlatformEvents, models: Entity<ViewModels>, cx: &mut App) -> Task<()> {
-    cx.spawn(async move |cx| {
+/// Drains `events` for the app's lifetime, applying each in order, and
+/// retries a waiting link whenever the channel tree changes. Keep both.
+pub fn dispatch(
+    mut events: PlatformEvents,
+    models: Entity<ViewModels>,
+    cx: &mut App,
+) -> (Task<()>, Subscription) {
+    let pending = watch_pending_links(&models, cx);
+    let task = cx.spawn(async move |cx| {
         while let Some(event) = events.next().await {
             cx.update(|cx| apply(event, &models, cx));
+        }
+    });
+    (task, pending)
+}
+
+/// Retries the waiting link (if any) each time the channel tree changes,
+/// until it opens, is refused, or is older than [`PENDING_LINK_TTL`].
+pub fn watch_pending_links(models: &Entity<ViewModels>, cx: &mut App) -> Subscription {
+    let tree = models.read(cx).tree.clone();
+    let models = models.clone();
+    cx.observe(&tree, move |_, cx| {
+        let Some((link, since)) = cx.try_global::<PendingLink>().and_then(|p| p.0.clone()) else {
+            return;
+        };
+        cx.set_global(PendingLink(None));
+        if since.elapsed() <= PENDING_LINK_TTL && open_link(&link, &models, cx) == Attempt::NotYet {
+            cx.set_global(PendingLink(Some((link, since))));
         }
     })
 }
@@ -48,7 +81,13 @@ pub fn apply(event: PlatformEvent, models: &Entity<ViewModels>, cx: &mut App) {
     }
     match event {
         PlatformEvent::Activate | PlatformEvent::Tray(TrayCommand::Open) => {}
-        PlatformEvent::OpenLink(link) => open_link(&link, models, cx),
+        PlatformEvent::OpenLink(link) => {
+            // The newest link wins over one still waiting.
+            cx.set_global(PendingLink(None));
+            if open_link(&link, models, cx) == Attempt::NotYet {
+                cx.set_global(PendingLink(Some((link, Instant::now()))));
+            }
+        }
         PlatformEvent::NotificationActivated(target) => {
             let known = models
                 .read(cx)
@@ -58,7 +97,7 @@ pub fn apply(event: PlatformEvent, models: &Entity<ViewModels>, cx: &mut App) {
                 .iter()
                 .any(|e| e.session == Some(target.session));
             if known {
-                open_channel(target.session, target.channel, models, cx);
+                _ = open_channel(target.session, target.channel, models, cx);
             }
         }
         PlatformEvent::Tray(TrayCommand::Quit) => {
@@ -70,18 +109,28 @@ pub fn apply(event: PlatformEvent, models: &Entity<ViewModels>, cx: &mut App) {
     bring_forward(cx);
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Attempt {
+    /// Opened, or nothing to open.
+    Done,
+    /// The named server is not signed in, or its channels are not loaded.
+    NotYet,
+    /// The server's channels are loaded and the channel is not one of them.
+    Refused,
+}
+
 /// A link may only navigate or pre-fill (DL-2).
-fn open_link(link: &DeepLink, models: &Entity<ViewModels>, cx: &mut App) {
+fn open_link(link: &DeepLink, models: &Entity<ViewModels>, cx: &mut App) -> Attempt {
     match link {
         DeepLink::Message { channel, host, .. } | DeepLink::Channel { channel, host } => {
             match session_for(host.as_ref(), models, cx) {
                 Some(session) => open_channel(session, *channel, models, cx),
-                None => tracing::info!("a link names a server that is not signed in"),
+                None => Attempt::NotYet,
             }
         }
         // Registration invites pre-fill the registration screen once it
         // exists (docs/parity.md); until then the window only comes forward.
-        DeepLink::Invite { .. } => {}
+        DeepLink::Invite { .. } => Attempt::Done,
     }
 }
 
@@ -108,12 +157,20 @@ fn session_for(
 
 /// Opens `channel` only when it is in that session's channel tree, so a
 /// crafted id never reaches the server as a focus change.
-fn open_channel(session: SessionId, channel: ChannelId, models: &Entity<ViewModels>, cx: &mut App) {
+fn open_channel(
+    session: SessionId,
+    channel: ChannelId,
+    models: &Entity<ViewModels>,
+    cx: &mut App,
+) -> Attempt {
     let m = models.read(cx);
     let tree = m.tree.read(cx);
-    if tree.session() != Some(session) || tree.channel(channel).is_none() {
+    if tree.session() != Some(session) {
+        return Attempt::NotYet;
+    }
+    if tree.channel(channel).is_none() {
         tracing::info!("a link names a channel this session does not show");
-        return;
+        return Attempt::Refused;
     }
     let navigator = m.navigator.clone();
     navigator.update(cx, |n, cx| {
@@ -121,6 +178,7 @@ fn open_channel(session: SessionId, channel: ChannelId, models: &Entity<ViewMode
             cx.notify();
         }
     });
+    Attempt::Done
 }
 
 /// Brings the main window forward (G-261: the OS may only flash it).

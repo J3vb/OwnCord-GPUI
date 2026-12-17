@@ -83,10 +83,13 @@ mod imp {
         let mut quoted = String::from("\"");
         for c in exe.to_string_lossy().chars() {
             match c {
-                '"' | '`' | '$' | '\\' => {
+                // Escaped once for the quoted argument (`\"`, `\\`), then
+                // the backslash again for the string value.
+                '"' | '`' | '$' => {
                     quoted.push_str("\\\\");
                     quoted.push(c);
                 }
+                '\\' => quoted.push_str("\\\\\\\\"),
                 '%' => quoted.push_str("%%"),
                 '\n' | '\r' => {}
                 c => quoted.push(c),
@@ -183,9 +186,11 @@ mod tests {
 
     #[test]
     fn the_entry_passes_the_url_after_the_separator_and_quotes_the_path() {
-        let text = desktop_entry(SPEC, Path::new("/opt/Own Cord/$bin%"));
+        let text = desktop_entry(SPEC, Path::new("/opt/Own Cord/$bin%\\x"));
+        // `\$` and `\\` after argument quoting, then each `\` doubled for
+        // the string value.
         assert!(
-            text.contains("Exec=\"/opt/Own Cord/\\\\$bin%%\" -- %u\n"),
+            text.contains(r#"Exec="/opt/Own Cord/\\$bin%%\\\\x" -- %u"#),
             "{text}"
         );
         assert!(text.contains("MimeType=x-scheme-handler/owncord-next;\n"));

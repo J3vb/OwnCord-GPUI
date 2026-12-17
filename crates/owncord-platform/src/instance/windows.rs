@@ -21,8 +21,9 @@ use windows_sys::Win32::Security::{
     TOKEN_USER, TokenUser,
 };
 use windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId;
+use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows_sys::Win32::System::Threading::{
-    CreateMutexW, GetCurrentProcess, OpenProcess, OpenProcessToken,
+    CreateMutexW, GetCurrentProcess, GetCurrentProcessId, OpenProcess, OpenProcessToken,
     PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
@@ -118,6 +119,17 @@ fn current_user() -> io::Result<Vec<u64>> {
     token_user(&process_token(me)?)
 }
 
+fn current_session() -> io::Result<u32> {
+    let mut session = 0_u32;
+    // SAFETY: GetCurrentProcessId has no preconditions.
+    let me = unsafe { GetCurrentProcessId() };
+    // SAFETY: `session` is a valid out pointer for the call.
+    if unsafe { ProcessIdToSessionId(me, &mut session) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(session)
+}
+
 fn sid_string(user: &[u64]) -> io::Result<String> {
     let mut text: *mut u16 = null_mut();
     // SAFETY: the SID points into `user`, which is alive; `text` receives a
@@ -154,9 +166,13 @@ impl Paths {
     pub(super) fn new(options: &InstanceOptions) -> Result<Self, InstanceError> {
         let sid = sid_string(&current_user()?)?;
         let name = format!("{}.{sid}", options.name);
+        // The mutex is per logon session (`Local\`) but pipe names are
+        // machine-wide, so the pipe also names the session: a second
+        // session of the same user then has its own lock and channel.
+        let session = current_session()?;
         Ok(Self {
             mutex: wide(&format!("Local\\{name}")),
-            pipe: format!(r"\\.\pipe\{name}"),
+            pipe: format!(r"\\.\pipe\{name}.{session}"),
             // Owner this user; protected DACL with one entry: full access
             // for this user only.
             sddl: wide(&format!("O:{sid}D:P(A;;GA;;;{sid})")),
@@ -262,7 +278,9 @@ fn create(pipe: &str, security: &mut Security, first: bool) -> io::Result<NamedP
     options
         .first_pipe_instance(first)
         .reject_remote_clients(true)
-        .max_instances(super::MAX_CONNECTIONS + 1);
+        // The busy handlers, the connection that finds every slot taken
+        // (accepted, then dropped), and the one waiting for a client.
+        .max_instances(super::MAX_CONNECTIONS + 2);
     // SAFETY: the attributes and the descriptor they point to live in
     // `security`, which outlives the call.
     unsafe {

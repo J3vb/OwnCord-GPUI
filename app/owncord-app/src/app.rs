@@ -35,7 +35,7 @@ pub struct RunConfig {
     /// request (design note `docs/architecture-notes/platform.md` section
     /// 2); `None` runs without single-instance handling (tests,
     /// measurements).
-    pub instance: Option<(InstanceLock, InstanceRequest)>,
+    pub instance: Option<(Arc<InstanceLock>, InstanceRequest)>,
 }
 
 impl Default for RunConfig {
@@ -115,31 +115,29 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
     let handle = client.handle();
     let (events_tx, events) = os::platform_events();
     let first_event = instance.as_ref().map(|(_, req)| os::event_for(&req.launch));
-    let lock = instance.map(|(lock, _)| Arc::new(lock));
-    let serving = lock.clone().zip(slot.handle());
+    let serving = instance.map(|(lock, _)| lock).zip(slot.handle());
     owncord_ui::kit::application().run(move |cx| {
         owncord_ui::init(cx);
         Tokio::init(cx, slot);
         let models = build_models(&handle, cx);
         let pump = start_pump(&models, handle.deltas(), wake, cx);
-        let watchers = publish_navigation(&models, &handle, cx);
+        let mut watchers = publish_navigation(&models, &handle, cx);
         let registry = Rc::new(destinations(&models, &handle, cx));
         install_quit(handle.clone(), Box::new(exit_after_hang), cx);
         if let Some((lock, rt)) = serving {
             let _enter = rt.enter();
             serve_later_launches(&lock, events_tx.clone(), cx);
         }
-        let dispatch = crate::platform::dispatch(events, models.clone(), cx);
+        let (dispatch, pending) = crate::platform::dispatch(events, models.clone(), cx);
+        watchers.push(pending);
         keep_for_app_lifetime(vec![pump, dispatch], watchers, cx);
         if let Some(first) = first_event.filter(|e| *e != PlatformEvent::Activate) {
             events_tx.offer(first);
         }
         open_main_window(config, models, registry, handle, cx);
     });
-    // Keep the client (and its output router) alive for the whole run, and
-    // the instance lock until the process ends.
+    // Keep the client (and its output router) alive for the whole run.
     drop(client);
-    drop(lock);
     Ok(())
 }
 
@@ -249,7 +247,12 @@ fn watch_state(
 /// runtime's context.
 fn serve_later_launches(lock: &InstanceLock, events: os::PlatformEventSender, cx: &mut App) {
     match lock.serve(os::instance_handler(events)) {
-        Ok(server) => cx.set_global(InstanceListener(server)),
+        Ok(server) => {
+            // Every quit path, not only the app's own requests.
+            let switch = server.shutdown_switch();
+            Quit::on_start(cx, move || switch.begin_shutdown());
+            cx.set_global(InstanceListener(server));
+        }
         Err(e) => tracing::warn!(error = %e, "later launches will not reach this instance"),
     }
     if cfg!(debug_assertions) {

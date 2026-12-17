@@ -132,6 +132,94 @@ fn a_lock_without_a_listener_is_no_answer_not_a_second_instance() {
     assert!(matches!(got, Err(InstanceError::NoAnswer)), "{got:?}");
 }
 
+/// A primary that stops listening (it is past its quit step, or died)
+/// frees the lock soon after: the launch that found no listener takes it.
+#[test]
+fn a_launch_that_finds_no_listener_starts_once_the_lock_is_freed() {
+    let opts = options();
+    let Startup::Primary(lock) = start(opts.clone(), &activate()).unwrap() else {
+        panic!("first launch");
+    };
+    let o = opts.clone();
+    let late = std::thread::spawn(move || start(o, &open("owncord-next://channel/1")));
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test: the late launch must find the lock held first"
+    )]
+    std::thread::sleep(Duration::from_millis(300));
+    drop(lock);
+    let got = late.join().unwrap().unwrap();
+    assert!(matches!(got, Startup::Primary(_)), "{got:?}");
+}
+
+/// Two launches during one quit: one becomes the primary, the other then
+/// reaches it instead of giving up.
+#[test]
+fn two_launches_during_one_quit_end_in_one_primary_that_gets_the_other() {
+    let rt = runtime();
+    let opts = options();
+    let (lock, server, _) = primary(&opts, &rt, Reply::Accepted);
+    server.begin_shutdown();
+    let (tx, rx) = std::sync::mpsc::sync_channel(2);
+    for link in ["owncord-next://channel/1", "owncord-next://channel/2"] {
+        let (o, tx) = (opts.clone(), tx.clone());
+        std::thread::spawn(move || tx.send(start(o, &open(link))).unwrap());
+    }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test: both launches must meet the quitting primary first"
+    )]
+    std::thread::sleep(Duration::from_millis(300));
+    drop(server);
+    drop(lock);
+    let first = rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+    let Startup::Primary(new_lock) = first else {
+        panic!("the first to finish takes the lock: {first:?}");
+    };
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&seen);
+    let _rt = rt.enter();
+    let _server = new_lock
+        .serve(Arc::new(move |r| {
+            log.lock().unwrap().push(r);
+            Reply::Accepted
+        }))
+        .unwrap();
+    let second = rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+    assert!(
+        matches!(second, Startup::Forwarded(Reply::Accepted)),
+        "{second:?}"
+    );
+    assert_eq!(seen.lock().unwrap().len(), 1);
+}
+
+/// Idle connections that take every slot, plus one more, do not stop the
+/// listener: once they close, a launch is served again.
+#[test]
+fn idle_connections_past_every_slot_do_not_stop_the_listener() {
+    let rt = runtime();
+    let opts = options();
+    let (_lock, _server, seen) = primary(&opts, &rt, Reply::Accepted);
+    let paths = os::Paths::new(&opts).unwrap();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test: holds raw connections from the test thread"
+    )]
+    rt.block_on(async {
+        let mut idle = Vec::new();
+        for _ in 0..=MAX_CONNECTIONS {
+            idle.push(os::connect(&paths).await.unwrap());
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    });
+    assert!(matches!(
+        second(&opts, activate()).unwrap(),
+        Startup::Forwarded(Reply::Accepted)
+    ));
+    assert_eq!(seen.lock().unwrap().len(), 1);
+}
+
 #[test]
 fn malformed_and_oversize_frames_get_no_reply() {
     let rt = runtime();
