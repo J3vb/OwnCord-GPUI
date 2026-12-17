@@ -22,3 +22,8 @@ targetRules = ["generic-api-key"]
 condition = "AND"
 paths = ['''^crates/owncord-proto/fixtures/epoch-2/voice-join-e2ee-leave\.json$''']
 regexes = ['''ZW5jcnlwdGVkLXJvb20ta2V5LWZpeHR1cmU=''']
+
+[[allowlists]]
+description = "owncord-crypto golden vectors: keys generated for the test by testdata/gen-vectors.mjs, used nowhere else"
+targetRules = ["generic-api-key"]
+paths = ['''^crates/owncord-crypto/testdata/vectors\.json$''']
