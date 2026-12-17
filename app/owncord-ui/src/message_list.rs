@@ -151,6 +151,14 @@ impl MessageList {
         })
     }
 
+    /// Measures every row again where it stands (names, roles or channels
+    /// that rows resolve changed), keeping the reader in place.
+    pub fn remeasure_all(&mut self, cx: &mut Context<Self>) {
+        let count = self.list.item_count();
+        self.list.remeasure_items(0..count);
+        cx.notify();
+    }
+
     /// Scrolls to the live edge and follows it.
     pub fn scroll_to_end(&mut self, cx: &mut Context<Self>) {
         self.list.set_follow_mode(gpui::FollowMode::Tail);

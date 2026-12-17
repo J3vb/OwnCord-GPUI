@@ -4,8 +4,8 @@
 
 pub use crate::flow::FailureKind;
 pub use owncord_core::{
-    AttemptId, Broadcast, Byline, ChannelRow, ConnectionState, Delta, DeltaGroup, DeltaKind,
-    DeltaSink, FailReason, GameActivity, HistoryEdge, ListeningActivity, MemberRow, MemberTimeout,
+    AttemptId, Byline, ChannelRow, ConnectionState, Delta, DeltaGroup, DeltaKind, DeltaSink,
+    FailReason, GameActivity, HistoryEdge, ListeningActivity, MemberRow, MemberTimeout, Mentions,
     MessageKey, MessageRow, PresenceRow, Rev, RoleRow, RowState, SharedAccumulator, UnreadRow,
     VisiblePanes, WindowKey, rich_of,
 };

@@ -6,7 +6,7 @@
 //! `messages.css` `.message`, `.msg-avatar`, `.msg-author`, `.msg-time`).
 
 use gpui::{
-    AnyElement, App, ElementId, FontWeight, InteractiveElement as _, IntoElement,
+    AnyElement, App, ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _,
     Window, div, prelude::FluentBuilder as _, px, relative,
 };
@@ -243,33 +243,42 @@ pub enum Delivery {
     Failed,
 }
 
-/// One message row: plain text, with author, avatar and time when it
-/// starts a group.
+impl Delivery {
+    /// The body text colour for this state.
+    pub fn body_color(self, c: &crate::theme::Colors) -> Hsla {
+        match self {
+            Self::Delivered => c.text_normal,
+            Self::Pending => c.text_muted,
+            Self::Failed => c.text_danger,
+        }
+    }
+}
+
+/// One message row: the body, with author, avatar and time when it starts
+/// a group.
 #[derive(IntoElement)]
 pub struct MessageRowView {
     author: SharedString,
-    content: SharedString,
+    body: AnyElement,
     time: SharedString,
     starts_group: bool,
-    delivery: Delivery,
 }
 
 impl MessageRowView {
-    /// A row. `time` is the formatted time (`Today at 18:02` for a group
-    /// head, `18:02` for the rest).
+    /// A row. `body` is the drawn content (a `RichTextView`); `time` is the
+    /// formatted time (`Today at 18:02` for a group head, `18:02` for the
+    /// rest).
     pub fn new(
         author: UserText,
-        content: UserText,
+        body: impl IntoElement,
         time: SharedString,
         starts_group: bool,
-        delivery: Delivery,
     ) -> Self {
         Self {
             author: author.0,
-            content: content.0,
+            body: body.into_any_element(),
             time,
             starts_group,
-            delivery,
         }
     }
 }
@@ -279,16 +288,10 @@ impl RenderOnce for MessageRowView {
         let t = Theme::of(cx);
         let c = t.colors;
         let l = t.layout;
-        let body_color = match self.delivery {
-            Delivery::Delivered => c.text_normal,
-            Delivery::Pending => c.text_muted,
-            Delivery::Failed => c.text_danger,
-        };
         let body = div()
             .text_size(t.text.lg)
             .line_height(relative(1.45))
-            .text_color(body_color)
-            .child(self.content);
+            .child(self.body);
         let row = div()
             .relative()
             .w_full()

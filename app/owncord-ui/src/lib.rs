@@ -16,6 +16,7 @@ pub mod kit;
 pub mod logo;
 pub mod message_list;
 pub mod overlay;
+pub mod rich_text;
 #[cfg(feature = "test-support")]
 pub mod testing;
 pub mod text;
@@ -29,6 +30,10 @@ pub use kit::{
 pub use logo::OcLogo;
 pub use message_list::{Anchor, MessageList, MessageListEvent, RenderRow};
 pub use overlay::OverlayHost;
+pub use owncord_text::{RichText, TimestampStyle};
+pub use rich_text::{
+    LinkOpen, NoResolve, OnAction, Resolve, RichAction, RichTextView, link_to_open,
+};
 pub use text::{Key, Text, UserText};
 pub use theme::{Theme, ThemeTokens};
 
@@ -41,4 +46,3 @@ pub fn init(cx: &mut gpui::App) {
 // Layer edges from docs/architecture.md section 2.4 not used yet; their
 // lanes replace these with real imports.
 use owncord_bridge as _;
-use owncord_text as _;

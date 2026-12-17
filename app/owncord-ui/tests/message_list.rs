@@ -45,11 +45,16 @@ fn id_of(key: MessageKey) -> i64 {
     }
 }
 
+thread_local! {
+    /// Added to every row's height: a rename that rewraps the rows.
+    static GROWTH: std::cell::Cell<f32> = const { std::cell::Cell::new(0.) };
+}
+
 /// Rows of different heights, so a wrong anchor shows as a moved row.
 fn render_row() -> RenderRow {
     Rc::new(|r, _, _, _| {
         let id = id_of(r.row.key);
-        let extra = f32::from(u8::try_from(id % 4).unwrap()) * 7.;
+        let extra = f32::from(u8::try_from(id % 4).unwrap()) * 7. + GROWTH.get();
         div()
             .debug_selector(move || format!("row-{id}"))
             .h(px(20. + extra))
@@ -209,6 +214,28 @@ fn an_in_place_change_of_the_top_row_keeps_the_reader_in_place(cx: &mut TestAppC
     );
     assert_eq!(o.anchor(), anchor);
     assert_eq!(o.bounds(anchor.key).origin.y, y);
+}
+
+/// A name that every row shows changes (a mention resolves wider): every
+/// row is measured again and the reader's row stays where it was.
+#[gpui::test]
+fn remeasuring_every_row_keeps_the_reader_in_place(cx: &mut TestAppContext) {
+    GROWTH.set(0.);
+    let mut o = open(cx);
+    o.scroll_to(60, 9.);
+    let anchor = o.anchor();
+    let y = o.bounds(anchor.key).origin.y;
+    let below = o.rows[usize::try_from(id_of(anchor.key)).unwrap()].key;
+    let gap = o.bounds(below).origin.y - y;
+    GROWTH.set(11.);
+    o.vcx
+        .update(|_, cx| o.list.update(cx, MessageList::remeasure_all));
+    o.vcx.run_until_parked();
+    assert_eq!(o.anchor(), anchor);
+    assert_eq!(o.bounds(anchor.key).origin.y, y);
+    // The rows did grow: the next row moved down by the growth.
+    assert_eq!(o.bounds(below).origin.y - y, gap + px(11.));
+    GROWTH.set(0.);
 }
 
 /// A revalidation snapshot resets the list; the reader comes back to the

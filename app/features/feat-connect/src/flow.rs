@@ -236,6 +236,7 @@ mod tests {
             session: SessionId::new(1).unwrap(),
             server: "chat.example:443".into(),
             user_name: None,
+            user: None,
         }
     }
 
