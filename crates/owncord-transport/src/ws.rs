@@ -230,17 +230,30 @@ impl Transport {
     }
 
     async fn dial(&self) -> Result<TcpStream, TransportError> {
-        let host = self.addr().host();
-        let port = self.addr().port();
-        let addrs: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), port))
-            .await
-            .map_err(|_| TransportError::Dns)?
-            .take(MAX_CONNECT_ADDRS)
-            .collect();
-        let count = u32::try_from(addrs.len()).unwrap_or(1).max(1);
-        let per_addr = (self.options().connect_timeout / count).max(MIN_PER_ADDR_TIMEOUT);
-        dial_addrs(&addrs, per_addr).await
+        dial(
+            &self.addr().host(),
+            self.addr().port(),
+            self.options().connect_timeout,
+        )
+        .await
     }
+}
+
+/// Resolves `host` and connects to its addresses in turn (no proxy,
+/// TLS-10). The caller bounds the whole step with `connect_timeout`.
+pub(crate) async fn dial(
+    host: &str,
+    port: u16,
+    connect_timeout: Duration,
+) -> Result<TcpStream, TransportError> {
+    let addrs: Vec<SocketAddr> = tokio::net::lookup_host((host, port))
+        .await
+        .map_err(|_| TransportError::Dns)?
+        .take(MAX_CONNECT_ADDRS)
+        .collect();
+    let count = u32::try_from(addrs.len()).unwrap_or(1).max(1);
+    let per_addr = (connect_timeout / count).max(MIN_PER_ADDR_TIMEOUT);
+    dial_addrs(&addrs, per_addr).await
 }
 
 /// Tries each address in order, each with its own deadline, so an

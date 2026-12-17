@@ -21,6 +21,11 @@ impl ServerKey {
         Self(key.to_owned())
     }
 
+    /// A key already normalised by `owncord_parse::pins`.
+    pub(crate) fn from_store_key(key: String) -> Self {
+        Self(key)
+    }
+
     /// The key as stored.
     #[must_use]
     pub fn as_str(&self) -> &str {

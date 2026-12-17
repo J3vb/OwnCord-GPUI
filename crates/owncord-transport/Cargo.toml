@@ -14,8 +14,10 @@ test-support = ["dep:tokio-rustls", "tokio/io-util"]
 [dependencies]
 owncord-proto.workspace = true
 owncord-parse.workspace = true
+async-trait.workspace = true
 aws-lc-rs.workspace = true
 futures-util.workspace = true
+livekit-net.workspace = true
 reqwest.workspace = true
 rustls.workspace = true
 secrecy.workspace = true
