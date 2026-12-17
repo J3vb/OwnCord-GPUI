@@ -11,7 +11,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 
-use owncord_proto::payloads::{ChatSend, MAX_MESSAGE_CHARS};
+use owncord_proto::payloads::{ChatSend, message_too_long};
 use owncord_proto::{ChannelId, ClientMessageId, MessageId, RequestId, UserId, WsErrorCode};
 use tokio::time::Instant;
 
@@ -166,7 +166,7 @@ impl Outbox {
         if content.trim().is_empty() {
             return Err(OutboxError::Empty);
         }
-        if content.chars().count() > MAX_MESSAGE_CHARS {
+        if message_too_long(content) {
             return Err(OutboxError::TooLong);
         }
         if self.entries.len() >= MAX_OUTBOX_ENTRIES
@@ -414,6 +414,7 @@ fn echo(e: &Entry, me: UserId, my_name: &Arc<str>) -> MessageRow {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use owncord_proto::payloads::MAX_MESSAGE_CHARS;
 
     const NOW_MS: u64 = 1_800_000_000_000;
 
