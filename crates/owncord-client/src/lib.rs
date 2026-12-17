@@ -14,7 +14,10 @@
 pub mod client;
 pub mod error;
 pub mod flow;
+pub mod notify;
+pub mod persistence;
 pub mod platform;
+pub mod profiles;
 pub mod settings;
 pub mod signin;
 #[cfg(feature = "test-support")]
@@ -31,6 +34,8 @@ pub use error::{ClientError, SignInError};
 pub use flow::{
     Connected, FlowError, Retry, SignInFlow, Target, connect_then_remember, profile_key,
 };
+pub use persistence::{PersistRoot, Persistence};
+pub use profiles::{ProfileError, ProfileSink, ProfileStore, SavedServer};
 pub use settings::{NetworkSettings, SettingsStore};
 pub use signin::{SignInApi, SignInStep, SignOutApi, SignedIn, TotpChallenge, sign_in};
 pub use voice::{OwnershipMap, VoiceCounters, VoiceOrchestrator};

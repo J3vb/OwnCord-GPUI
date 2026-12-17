@@ -153,6 +153,42 @@ pub enum Key {
     CertCompareMismatch,
     /// The tick box a changed certificate needs before Accept.
     CertCheckedWithOwner,
+    /// "Servers" (saved-server list heading, UI-01).
+    ServersHeading,
+    /// The saved-server list is empty.
+    ServersEmpty,
+    /// "Add Server".
+    ServersAdd,
+    /// The row menu's tooltip.
+    ServersMenu,
+    /// "Remove server" (row menu).
+    ServersRemove,
+    /// The remove confirmation's title.
+    ServersRemoveTitle,
+    /// The remove confirmation; `{name}` is the server.
+    ServersRemoveBody,
+    /// "Remove".
+    ServersRemoveConfirm,
+    /// The pins file did not load; sign-in is off (`{path}`).
+    SavedPinsUnreadable,
+    /// The saved-server file did not load (`{path}`).
+    SavedServersUnreadable,
+    /// A saved file from a newer version (`{path}`).
+    SavedFileNewer,
+    /// "Server Name".
+    ServersAddNameLabel,
+    /// "My Server".
+    ServersAddNamePlaceholder,
+    /// "Host Address".
+    ServersAddHostLabel,
+    /// The typed address does not parse.
+    ServersAddInvalidHost,
+    /// The server is saved already.
+    ServersAddDuplicate,
+    /// The list holds the most servers it can.
+    ServersAddFull,
+    /// The tagline under the logo.
+    BrandTagline,
 }
 
 fn english(key: Key) -> &'static str {
@@ -236,6 +272,32 @@ fn english(key: Key) -> &'static str {
         Key::CertCompareMatch => "Matches, character for character",
         Key::CertCompareMismatch => "Does not match",
         Key::CertCheckedWithOwner => "I checked the new fingerprint with the server owner",
+        Key::ServersHeading => "Servers",
+        Key::ServersEmpty => "No saved servers yet — add one below.",
+        Key::ServersAdd => "Add Server",
+        Key::ServersMenu => "Server options",
+        Key::ServersRemove => "Remove server",
+        Key::ServersRemoveTitle => "Remove saved server?",
+        Key::ServersRemoveBody => {
+            "Remove {name} from this app? Your account on the server is not touched. You can add it again, but the saved sign-in is deleted."
+        }
+        Key::SavedPinsUnreadable => {
+            "Saved certificates could not be read from {path}. Sign-in is off, so a changed certificate cannot pass as a new server. Fix or remove that file, then restart OwnCord."
+        }
+        Key::SavedServersUnreadable => {
+            "Saved servers could not be read from {path}. The list starts empty and changes are not saved until the file is fixed or removed."
+        }
+        Key::SavedFileNewer => {
+            "{path} was saved by a newer version of OwnCord. Changes are not saved this run."
+        }
+        Key::ServersRemoveConfirm => "Remove",
+        Key::ServersAddNameLabel => "Server Name",
+        Key::ServersAddNamePlaceholder => "My Server",
+        Key::ServersAddHostLabel => "Host Address",
+        Key::ServersAddInvalidHost => "Invalid server address (expected host or host:port)",
+        Key::ServersAddDuplicate => "This server is already in your list.",
+        Key::ServersAddFull => "The saved-server list is full. Remove a server first.",
+        Key::BrandTagline => "Self-hosted chat \u{2014} Your server, your rules",
     }
 }
 

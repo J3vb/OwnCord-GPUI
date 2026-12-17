@@ -13,12 +13,10 @@
 // Layer edges from docs/architecture.md section 2.4, declared ahead of use
 // so the layering compiles from day one; step 1 replaces these with real
 // imports. `cargo xtask check-deps` keeps the edges inside the table.
-use owncord_crypto as _;
 use owncord_platform as _;
-use owncord_proto as _;
 use owncord_transport as _;
-use owncord_voice_api as _;
 
+pub mod e2ee;
 mod unavailable;
 
 pub use unavailable::UnavailableEngine;

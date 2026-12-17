@@ -1,0 +1,360 @@
+//! The saved-server list (section 4.9): what the sign-in screen offers to
+//! pick from. In memory, read without I/O, persisted through an injected
+//! [`ProfileSink`] the same way pins are (TLS-13). Holds no secret (KEY-3).
+
+use std::fmt;
+use std::sync::{Arc, PoisonError, RwLock};
+
+use owncord_persist::{
+    MAX_PROFILE_ACCOUNTS, MAX_PROFILE_FIELD_BYTES, MAX_PROFILES, ProfileEntry, ProfileFile,
+};
+use owncord_proto::UserId;
+use owncord_transport::{AddrPolicy, ServerAddr};
+
+/// One saved server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedServer {
+    /// The server key: one entry per server.
+    pub key: String,
+    /// The address as the user typed it, put back in the form on pick.
+    pub address: String,
+    /// The name shown in the list.
+    pub name: String,
+    /// The last username signed in with.
+    pub username: String,
+    /// Unix seconds of the last sign-in.
+    pub last_connected: Option<i64>,
+    /// The accounts that signed in here, oldest first; removing the server
+    /// clears their keychain entries.
+    pub accounts: Vec<UserId>,
+}
+
+impl From<ProfileEntry> for SavedServer {
+    fn from(e: ProfileEntry) -> Self {
+        Self {
+            key: e.key,
+            address: e.address,
+            name: e.name,
+            username: e.username,
+            last_connected: e.last_connected,
+            accounts: e.accounts.into_iter().filter_map(UserId::new).collect(),
+        }
+    }
+}
+
+impl From<&SavedServer> for ProfileEntry {
+    fn from(s: &SavedServer) -> Self {
+        Self {
+            key: s.key.clone(),
+            address: s.address.clone(),
+            name: s.name.clone(),
+            username: s.username.clone(),
+            last_connected: s.last_connected,
+            accounts: s.accounts.iter().map(|u| u.get()).collect(),
+        }
+    }
+}
+
+/// Receives the full list after every change, to queue a disk write.
+/// Called with the store's write lock held, so lists arrive in order; it
+/// must not block or call back into the store.
+pub trait ProfileSink: Send + Sync + 'static {
+    /// The list changed; `servers` is the new full list.
+    fn profiles_changed(&self, servers: &[SavedServer]);
+}
+
+/// Why a list change was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ProfileError {
+    /// The list holds [`MAX_PROFILES`] servers.
+    #[error("too many saved servers")]
+    Full,
+    /// A field is empty where it may not be, or too long.
+    #[error("a saved-server field is empty or too long")]
+    Invalid,
+    /// The address does not parse.
+    #[error("not a server address")]
+    Address,
+    /// The server is already in the list.
+    #[error("the server is already saved")]
+    Duplicate,
+}
+
+/// The saved servers.
+pub struct ProfileStore {
+    servers: RwLock<Vec<SavedServer>>,
+    sink: Option<Arc<dyn ProfileSink>>,
+}
+
+impl fmt::Debug for ProfileStore {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ProfileStore")
+            .field("len", &self.read().len())
+            .field("has_sink", &self.sink.is_some())
+            .finish()
+    }
+}
+
+fn field_ok(s: &str) -> bool {
+    s.len() <= MAX_PROFILE_FIELD_BYTES
+}
+
+impl ProfileStore {
+    /// An empty list.
+    #[must_use]
+    pub fn new(sink: Option<Arc<dyn ProfileSink>>) -> Self {
+        Self {
+            servers: RwLock::new(Vec::new()),
+            sink,
+        }
+    }
+
+    /// The list loaded from `file` (already checked by
+    /// [`ProfileFile::load`]).
+    #[must_use]
+    pub fn from_file(file: ProfileFile, sink: Option<Arc<dyn ProfileSink>>) -> Self {
+        Self {
+            servers: RwLock::new(file.servers.into_iter().map(SavedServer::from).collect()),
+            sink,
+        }
+    }
+
+    /// The list as the document stores it.
+    #[must_use]
+    pub fn to_file(servers: &[SavedServer]) -> ProfileFile {
+        ProfileFile {
+            servers: servers.iter().map(ProfileEntry::from).collect(),
+        }
+    }
+
+    /// The saved servers in list order.
+    #[must_use]
+    pub fn list(&self) -> Vec<SavedServer> {
+        self.read().clone()
+    }
+
+    /// Adds a server by hand (the Add server dialog) at the end of the
+    /// list. Returns its key.
+    ///
+    /// # Errors
+    ///
+    /// [`ProfileError::Address`], [`ProfileError::Duplicate`],
+    /// [`ProfileError::Full`] or [`ProfileError::Invalid`].
+    pub fn add(&self, name: &str, address: &str) -> Result<String, ProfileError> {
+        let address = address.trim();
+        let key = ServerAddr::parse(address, AddrPolicy::default())
+            .map_err(|_| ProfileError::Address)?
+            .key()
+            .as_str()
+            .to_owned();
+        let name = match name.trim() {
+            "" => key.as_str(),
+            n => n,
+        };
+        if ![name, address].iter().all(|f| field_ok(f)) {
+            return Err(ProfileError::Invalid);
+        }
+        self.update(|list| {
+            if list.iter().any(|e| e.key == key) {
+                return Err(ProfileError::Duplicate);
+            }
+            if list.len() >= MAX_PROFILES {
+                return Err(ProfileError::Full);
+            }
+            list.push(SavedServer {
+                key: key.clone(),
+                address: address.to_owned(),
+                name: name.to_owned(),
+                username: String::new(),
+                last_connected: None,
+                accounts: Vec::new(),
+            });
+            Ok(())
+        })?;
+        Ok(key)
+    }
+
+    /// Records a sign-in that reached a session: updates the server's entry
+    /// in place (its name and position stay) or adds one at the end, named
+    /// after `key` until the user renames it. `user`, when known, joins the
+    /// server's accounts (the oldest leaves past [`MAX_PROFILE_ACCOUNTS`]).
+    ///
+    /// # Errors
+    ///
+    /// [`ProfileError::Full`] for a new server when the list is full;
+    /// [`ProfileError::Invalid`] for an empty key or an over-long field.
+    pub fn remember(
+        &self,
+        key: &str,
+        address: &str,
+        username: &str,
+        user: Option<UserId>,
+        now: i64,
+    ) -> Result<(), ProfileError> {
+        let add_user = |accounts: &mut Vec<UserId>| {
+            if let Some(u) = user {
+                accounts.retain(|a| *a != u);
+                accounts.push(u);
+                if accounts.len() > MAX_PROFILE_ACCOUNTS {
+                    accounts.remove(0);
+                }
+            }
+        };
+        if key.is_empty() || ![key, address, username].iter().all(|f| field_ok(f)) {
+            return Err(ProfileError::Invalid);
+        }
+        self.update(|list| {
+            if let Some(entry) = list.iter_mut().find(|e| e.key == key) {
+                address.clone_into(&mut entry.address);
+                username.clone_into(&mut entry.username);
+                entry.last_connected = Some(now);
+                add_user(&mut entry.accounts);
+                return Ok(());
+            }
+            if list.len() >= MAX_PROFILES {
+                return Err(ProfileError::Full);
+            }
+            let mut accounts = Vec::new();
+            add_user(&mut accounts);
+            list.push(SavedServer {
+                key: key.to_owned(),
+                address: address.to_owned(),
+                name: key.to_owned(),
+                username: username.to_owned(),
+                last_connected: Some(now),
+                accounts,
+            });
+            Ok(())
+        })
+    }
+
+    /// Removes the server with `key` from the list and returns it, so the
+    /// caller can clear its accounts' keychain entries. Nothing on the
+    /// server changes.
+    pub fn forget(&self, key: &str) -> Option<SavedServer> {
+        let mut removed = None;
+        self.update(|list| {
+            let at = list
+                .iter()
+                .position(|e| e.key == key)
+                .ok_or(ProfileError::Invalid)?;
+            removed = Some(list.remove(at));
+            Ok(())
+        })
+        .ok()?;
+        removed
+    }
+
+    fn read(&self) -> std::sync::RwLockReadGuard<'_, Vec<SavedServer>> {
+        self.servers.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn update(
+        &self,
+        change: impl FnOnce(&mut Vec<SavedServer>) -> Result<(), ProfileError>,
+    ) -> Result<(), ProfileError> {
+        let mut list = self.servers.write().unwrap_or_else(PoisonError::into_inner);
+        change(&mut list)?;
+        if let Some(sink) = &self.sink {
+            sink.profiles_changed(&list);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use super::*;
+
+    #[derive(Default)]
+    struct Recorder(Mutex<Vec<Vec<String>>>);
+
+    impl ProfileSink for Recorder {
+        fn profiles_changed(&self, servers: &[SavedServer]) {
+            self.0
+                .lock()
+                .unwrap()
+                .push(servers.iter().map(|s| s.key.clone()).collect());
+        }
+    }
+
+    #[test]
+    fn a_sign_in_updates_its_entry_in_place_and_new_servers_go_last() {
+        let sink = Arc::new(Recorder::default());
+        let store = ProfileStore::new(Some(sink.clone()));
+        store.remember("a", "a:8443", "alice", None, 1).unwrap();
+        store.remember("b", "b", "bob", None, 2).unwrap();
+        store.remember("a", "A:8443", "alice2", None, 3).unwrap();
+        let list = store.list();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].key, "a");
+        assert_eq!(list[0].address, "A:8443");
+        assert_eq!(list[0].username, "alice2");
+        assert_eq!(list[0].last_connected, Some(3));
+        assert_eq!(sink.0.lock().unwrap().len(), 3);
+        assert_eq!(store.forget("a").map(|s| s.key), Some("a".to_owned()));
+        assert!(
+            store.forget("a").is_none(),
+            "a second forget changes nothing"
+        );
+        assert_eq!(
+            sink.0.lock().unwrap().last().unwrap(),
+            &vec!["b".to_owned()]
+        );
+        assert_eq!(sink.0.lock().unwrap().len(), 4, "a no-op writes nothing");
+    }
+
+    #[test]
+    fn a_server_added_by_hand_is_keyed_like_a_sign_in() {
+        let store = ProfileStore::new(None);
+        let key = store.add(" Home ", " Chat.Example.org:8443 ").unwrap();
+        assert_eq!(
+            store.add("", "chat.example.org:8443"),
+            Err(ProfileError::Duplicate)
+        );
+        assert_eq!(store.add("x", "not a host!"), Err(ProfileError::Address));
+        store
+            .remember(&key, "chat.example.org:8443", "alice", None, 5)
+            .unwrap();
+        let list = store.list();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].name, "Home", "a sign-in keeps the chosen name");
+        assert_eq!(list[0].username, "alice");
+    }
+
+    #[test]
+    fn a_full_list_refuses_a_new_server_but_updates_a_known_one() {
+        let store = ProfileStore::new(None);
+        for i in 0..MAX_PROFILES {
+            store.remember(&format!("s{i}"), "x", "u", None, 0).unwrap();
+        }
+        assert_eq!(
+            store.remember("new", "x", "u", None, 0),
+            Err(ProfileError::Full)
+        );
+        assert_eq!(store.remember("s0", "x", "u", None, 9), Ok(()));
+        assert_eq!(
+            store.remember("", "x", "u", None, 0),
+            Err(ProfileError::Invalid)
+        );
+        for id in 1..=20 {
+            store.remember("s1", "x", "u", UserId::new(id), 0).unwrap();
+        }
+        store.remember("s1", "x", "u", UserId::new(10), 0).unwrap();
+        let accounts: Vec<i64> = store.list()[1].accounts.iter().map(|u| u.get()).collect();
+        assert_eq!(accounts.len(), MAX_PROFILE_ACCOUNTS);
+        assert_eq!(
+            accounts.first(),
+            Some(&5),
+            "the oldest accounts leave first"
+        );
+        assert_eq!(
+            accounts.last(),
+            Some(&10),
+            "a returning account moves to the end"
+        );
+    }
+}

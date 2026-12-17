@@ -2,8 +2,9 @@
 //! (J3vb/OwnCord `Client/src/styles/login.css`: `.form-container`,
 //! `.form-logo`, `.form-label`, `.form-input`, `.btn-primary`,
 //! `.error-banner`, `.totp-*`) without the background animations, which
-//! would draw frames while idle (B7). The code step follows
-//! `docs/design.md` UI-02 and the certificate prompt UI-03.
+//! would draw frames while idle (B7). The saved-server list and the logo
+//! follow `docs/design.md` UI-01, the code step UI-02 and the certificate
+//! prompt UI-03.
 
 use std::rc::Rc;
 
@@ -14,14 +15,21 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::SecretString;
+use owncord_client::{ProfileError, SavedServer};
 use owncord_ui::chrome::TopBar;
+use owncord_ui::kit::IconName;
 use owncord_ui::theme::MONO_FONT;
-use owncord_ui::{Button, ButtonKind, FieldEvent, Key, OverlayHost, Text, TextField, Theme};
+use owncord_ui::theme::{avatar_color, avatar_initial};
+use owncord_ui::{
+    Button, ButtonKind, FieldEvent, Key, MenuItem, OcLogo, OverlayHost, Text, TextField, Theme,
+    UserText,
+};
 use owncord_viewmodel::ViewModels;
 
-use crate::backend::{ConnectBackend, SignInRequest, SignedInfo, StepTask};
+use crate::backend::{ConnectBackend, SavedFileNotice, SignInRequest, SignedInfo, StepTask};
 use crate::cert::CertificateCard;
 use crate::flow::{ConnectFlow, Next, Stage};
+use crate::servers::{AddServerDialog, RemoveServerDialog};
 
 actions!(
     connect,
@@ -50,6 +58,9 @@ pub struct ConnectView {
     models: Entity<ViewModels>,
     overlay: Entity<OverlayHost>,
     cert: Option<Entity<CertificateCard>>,
+    servers: Vec<SavedServer>,
+    selected: Option<String>,
+    notices: Vec<SavedFileNotice>,
     step: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -81,6 +92,8 @@ impl ConnectView {
             }),
         ];
         host.focus(window, cx);
+        let servers = backend.saved_servers();
+        let notices = backend.saved_file_notices();
         Self {
             flow: ConnectFlow::new(),
             host,
@@ -91,6 +104,9 @@ impl ConnectView {
             models,
             overlay: cx.new(OverlayHost::new),
             cert: None,
+            servers,
+            selected: None,
+            notices,
             step: None,
             _subscriptions: subs,
         }
@@ -99,6 +115,133 @@ impl ConnectView {
     /// The state machine (tests).
     pub fn flow(&self) -> &ConnectFlow {
         &self.flow
+    }
+
+    /// The saved servers shown (tests).
+    pub fn saved_servers(&self) -> &[SavedServer] {
+        &self.servers
+    }
+
+    /// The server picked from the list, if any.
+    pub fn selected_server(&self) -> Option<&str> {
+        self.selected.as_deref()
+    }
+
+    /// The address and username fields (tests).
+    pub fn form_values(&self, cx: &App) -> (SharedString, SharedString) {
+        (self.host.value(cx), self.username.value(cx))
+    }
+
+    /// Picks a saved server: its address and username fill the form and
+    /// the password field takes the focus.
+    pub fn pick_server(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.flow.is_busy() {
+            return;
+        }
+        let Some(server) = self.servers.iter().find(|s| s.key == key).cloned() else {
+            return;
+        };
+        self.host.set_value(server.address.clone(), window, cx);
+        self.username.set_value(server.username.clone(), window, cx);
+        self.password.set_value("", window, cx);
+        if server.username.is_empty() {
+            self.username.focus(window, cx);
+        } else {
+            self.password.focus(window, cx);
+        }
+        self.selected = Some(server.key);
+        cx.notify();
+    }
+
+    /// Opens the Add Server dialog.
+    pub fn open_add_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.flow.is_busy() {
+            return;
+        }
+        let me = cx.entity().downgrade();
+        let dialog = cx.new(|cx| AddServerDialog::new(me.clone(), window, cx));
+        let on_dismiss = self.refocus_on_dismiss(cx);
+        self.overlay.update(cx, |o, cx| {
+            o.push(dialog.clone().into(), Some(on_dismiss), window, cx);
+        });
+        // The overlay took the focus; the name field gets it.
+        let name = dialog.read(cx).name_field();
+        name.focus(window, cx);
+    }
+
+    /// The Add Server dialog's submit: adds, closes the dialog and picks
+    /// the new server.
+    ///
+    /// # Errors
+    ///
+    /// Why the list refused it; the dialog stays open.
+    pub fn add_server(
+        &mut self,
+        name: &str,
+        address: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), ProfileError> {
+        let key = self.backend.add_server(name, address)?;
+        self.close_dialog(window, cx);
+        self.servers = self.backend.saved_servers();
+        self.pick_server(&key, window, cx);
+        Ok(())
+    }
+
+    /// Asks before `key` leaves the list.
+    pub fn ask_remove_server(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.flow.is_busy() {
+            return;
+        }
+        let Some(server) = self.servers.iter().find(|s| s.key == key) else {
+            return;
+        };
+        let (me, key, name) = (
+            cx.entity().downgrade(),
+            server.key.clone(),
+            SharedString::from(shown_name(server).to_owned()),
+        );
+        let dialog = cx.new(|_| RemoveServerDialog::new(me, key, name));
+        let on_dismiss = self.refocus_on_dismiss(cx);
+        self.overlay.update(cx, |o, cx| {
+            o.push(dialog.into(), Some(on_dismiss), window, cx);
+        });
+    }
+
+    /// The remove confirmation: the server leaves the list; the form keeps
+    /// what it holds.
+    pub fn remove_server(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.backend.forget_server(key, cx);
+        self.servers = self.backend.saved_servers();
+        if self.selected.as_deref() == Some(key) {
+            self.selected = None;
+        }
+        self.close_dialog(window, cx);
+    }
+
+    /// An overlay dismiss (Escape, outside click) that gives the focus back
+    /// to the form, as [`Self::close_dialog`] does.
+    fn refocus_on_dismiss(&self, cx: &mut Context<Self>) -> owncord_ui::overlay::OnDismiss {
+        let me = cx.entity().downgrade();
+        Box::new(move |window: &mut Window, cx: &mut App| {
+            let me = me.clone();
+            window.defer(cx, move |window, cx| {
+                me.update(cx, |v, cx| v.host.focus(window, cx)).ok();
+            });
+        })
+    }
+
+    /// Whether a saved file that did not load keeps sign-in off.
+    fn sign_in_blocked(&self) -> bool {
+        self.notices.iter().any(SavedFileNotice::blocks_sign_in)
+    }
+
+    /// Closes the top dialog and gives the focus back to the form.
+    pub fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.overlay.update(cx, |o, cx| o.close_top(cx));
+        self.host.focus(window, cx);
+        cx.notify();
     }
 
     /// Replaces the code field's text (tests).
@@ -113,6 +256,9 @@ impl ConnectView {
 
     /// Submits the sign-in form (Enter in a field, or the button).
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sign_in_blocked() {
+            return;
+        }
         let host = self.host.value(cx);
         let username = self.username.value(cx);
         let password = self.password.value(cx);
@@ -242,6 +388,8 @@ impl ConnectView {
 
     fn connected(&mut self, info: SignedInfo, window: &mut Window, cx: &mut Context<Self>) {
         self.password.set_value("", window, cx);
+        self.servers = self.backend.saved_servers();
+        self.selected = Some(info.server.to_string());
         self.code.set_value("", window, cx);
         let models = self.models.read(cx);
         let (servers, navigator) = (models.servers.clone(), models.navigator.clone());
@@ -319,6 +467,39 @@ impl ConnectView {
         )
     }
 
+    fn notice_banners(&self, cx: &App) -> Vec<AnyElement> {
+        let t = Theme::of(cx);
+        self.notices
+            .iter()
+            .enumerate()
+            .map(|(i, n)| {
+                let (key, path) = match n {
+                    SavedFileNotice::PinsUnreadable(p) => (Key::SavedPinsUnreadable, p),
+                    SavedFileNotice::ServersUnreadable(p) => (Key::SavedServersUnreadable, p),
+                    SavedFileNotice::Newer(p) => (Key::SavedFileNewer, p),
+                };
+                let colour = if n.blocks_sign_in() {
+                    t.colors.red
+                } else {
+                    t.colors.yellow
+                };
+                div()
+                    .id(("saved-file-notice", i))
+                    .mb(t.space.s4)
+                    .px(px(14.))
+                    .py(px(12.))
+                    .rounded(t.radius.sm)
+                    .bg(colour.opacity(0.12))
+                    .border_l_4()
+                    .border_color(colour)
+                    .text_size(t.text.sm)
+                    .text_color(t.colors.text_normal)
+                    .child(Text::new(key).arg("path", path.clone()).resolve())
+                    .into_any_element()
+            })
+            .collect()
+    }
+
     fn logo(&self, cx: &App) -> impl IntoElement + use<> {
         let t = Theme::of(cx);
         div()
@@ -326,13 +507,7 @@ impl ConnectView {
             .flex()
             .flex_col()
             .items_center()
-            .child(
-                div()
-                    .size(px(56.))
-                    .mb(t.space.s3)
-                    .rounded(t.radius.lg)
-                    .bg(t.colors.accent),
-            )
+            .child(div().mb(t.space.s3).child(OcLogo::new(px(56.))))
             .child(
                 div()
                     .text_size(t.text.display)
@@ -346,7 +521,151 @@ impl ConnectView {
                     .mt(t.space.s1)
                     .text_size(t.text.md)
                     .text_color(t.colors.text_muted)
-                    .child(Text::new(Key::SignInSubtitle).resolve()),
+                    .child(Text::new(Key::BrandTagline).resolve()),
+            )
+    }
+
+    fn server_row(&self, server: &SavedServer, cx: &mut Context<Self>) -> AnyElement {
+        let t = *Theme::of(cx);
+        let c = t.colors;
+        let active = self.selected.as_deref() == Some(server.key.as_str());
+        let name = shown_name(server).to_owned();
+        let (pick, ask) = (cx.entity().downgrade(), cx.entity().downgrade());
+        let (k1, k2) = (server.key.clone(), server.key.clone());
+        let id = SharedString::from(format!("server-{}", server.key));
+        div()
+            .id(gpui::ElementId::Name(id.clone()))
+            .mx(t.space.s2)
+            .px(t.space.s3)
+            .py(t.space.s2)
+            .rounded(t.radius.md)
+            .flex()
+            .items_center()
+            .gap(t.space.s3)
+            .cursor_pointer()
+            .map(|d| {
+                if active {
+                    d.bg(c.bg_active)
+                } else {
+                    d.hover(move |s| s.bg(c.bg_hover))
+                }
+            })
+            .on_click(move |_, window, cx| {
+                pick.update(cx, |v, cx| v.pick_server(&k1, window, cx)).ok();
+            })
+            .child(
+                div()
+                    .flex_none()
+                    .size(px(40.))
+                    .rounded(t.radius.md)
+                    .bg(avatar_color(&name))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(c.on_fill)
+                    .font_weight(FontWeight::BOLD)
+                    .text_size(t.text.lg)
+                    .child(avatar_initial(&name)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(t.text.md)
+                            .text_color(c.header_primary)
+                            .child(UserText::new(name).0),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(t.text.sm)
+                            .text_color(c.text_muted)
+                            .child(UserText::new(server.address.clone()).0),
+                    ),
+            )
+            .child(
+                Button::icon(
+                    gpui::ElementId::Name(SharedString::from(format!("{id}-menu"))),
+                    IconName::EllipsisVertical,
+                    Text::new(Key::ServersMenu),
+                )
+                .disabled(self.flow.is_busy())
+                .with_menu(vec![
+                    MenuItem::new(Text::new(Key::ServersRemove), move |window, cx| {
+                        ask.update(cx, |v, cx| v.ask_remove_server(&k2, window, cx))
+                            .ok();
+                    })
+                    .danger(),
+                ]),
+            )
+            .into_any_element()
+    }
+
+    fn server_panel(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let t = *Theme::of(cx);
+        let rows: Vec<AnyElement> = self
+            .servers
+            .iter()
+            .map(|s| self.server_row(s, cx))
+            .collect();
+        let empty = rows.is_empty();
+        let add = cx.entity().downgrade();
+        div()
+            .id("server-panel")
+            .flex_none()
+            .w(px(400.))
+            .h_full()
+            .flex()
+            .flex_col()
+            .bg(t.colors.bg_secondary)
+            .border_r_1()
+            .border_color(t.colors.border)
+            .child(
+                div()
+                    .px(t.space.s5)
+                    .pt(t.space.s5)
+                    .pb(t.space.s2)
+                    .text_size(t.text.xs)
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(t.colors.text_faint)
+                    .child(Text::new(Key::ServersHeading).resolve().to_uppercase()),
+            )
+            .child(
+                div()
+                    .id("server-list")
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .children(rows)
+                    .when(empty, |d| {
+                        d.child(
+                            div()
+                                .px(t.space.s5)
+                                .py(t.space.s2)
+                                .text_size(t.text.sm)
+                                .text_color(t.colors.text_muted)
+                                .child(Text::new(Key::ServersEmpty).resolve()),
+                        )
+                    }),
+            )
+            .child(
+                div().p(t.space.s4).child(
+                    Button::new(
+                        "add-server",
+                        ButtonKind::Secondary,
+                        Text::new(Key::ServersAdd),
+                    )
+                    .full_width()
+                    .disabled(self.flow.is_busy())
+                    .on_click(move |window, cx| {
+                        add.update(cx, |v, cx| v.open_add_server(window, cx)).ok();
+                    }),
+                ),
             )
     }
 
@@ -360,6 +679,7 @@ impl ConnectView {
         div()
             .id("sign-in-form")
             .child(self.logo(cx))
+            .children(self.notice_banners(cx))
             .children(self.error_banner(cx))
             .child(self.field(Key::HostLabel, &self.host, "host", cx))
             .child(self.field(Key::UsernameLabel, &self.username, "username", cx))
@@ -369,6 +689,7 @@ impl ConnectView {
                     .large()
                     .full_width()
                     .loading(busy)
+                    .disabled(self.sign_in_blocked())
                     .on_click({
                         let me = cx.entity().downgrade();
                         move |window, cx| {
@@ -443,6 +764,15 @@ impl ConnectView {
     }
 }
 
+/// The name a saved server shows: its name, or its key when it has none.
+fn shown_name(server: &SavedServer) -> &str {
+    if server.name.is_empty() {
+        &server.key
+    } else {
+        &server.name
+    }
+}
+
 fn is_six_digits(code: &str) -> bool {
     code.len() == 6 && code.bytes().all(|b| b.is_ascii_digit())
 }
@@ -474,14 +804,22 @@ impl Render for ConnectView {
             .child(TopBar::new().h(bar_h).bg(bar_bg))
             .child(
                 div()
-                    .id("connect-panel")
                     .flex_1()
+                    .min_h_0()
                     .flex()
-                    .items_center()
-                    .justify_center()
-                    .p(px(40.))
-                    .overflow_y_scroll()
-                    .child(div().w_full().max_w(form_w).child(content)),
+                    .child(self.server_panel(cx))
+                    .child(
+                        div()
+                            .id("connect-panel")
+                            .flex_1()
+                            .h_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .p(px(40.))
+                            .overflow_y_scroll()
+                            .child(div().w_full().max_w(form_w).child(content)),
+                    ),
             )
             .when(self.overlay.read(cx).depth() > 0, |d| {
                 d.child(self.overlay.clone())

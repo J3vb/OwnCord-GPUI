@@ -3,6 +3,7 @@
 //! breaking gpui-kit release changes one crate.
 
 use std::borrow::Cow;
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
@@ -13,6 +14,7 @@ use gpui::{
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox as KitCheckbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{Icon as KitIcon, Sizable as _};
 
 use crate::text::Text;
@@ -413,6 +415,53 @@ impl IntoElement for Button {
 
     fn into_element(self) -> Self::Element {
         self.inner.into_element()
+    }
+}
+
+/// A menu entry's handler.
+type MenuHandler = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// One entry of a button's menu.
+#[derive(Clone)]
+pub struct MenuItem {
+    label: Text,
+    danger: bool,
+    on_click: MenuHandler,
+}
+
+impl MenuItem {
+    /// An entry labelled `label`.
+    pub fn new(label: Text, on_click: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        Self {
+            label,
+            danger: false,
+            on_click: Rc::new(on_click),
+        }
+    }
+
+    /// Draws the entry in the danger colour (remove, delete).
+    #[must_use]
+    pub fn danger(mut self) -> Self {
+        self.danger = true;
+        self
+    }
+}
+
+impl Button {
+    /// Opens a menu of `items` under the button on click.
+    pub fn with_menu(self, items: Vec<MenuItem>) -> impl IntoElement {
+        self.inner.dropdown_menu(move |mut menu, _, _| {
+            for item in &items {
+                let f = Rc::clone(&item.on_click);
+                let mut entry =
+                    PopupMenuItem::new(item.label.resolve()).on_click(move |_, w, cx| f(w, cx));
+                if item.danger {
+                    entry = entry.danger();
+                }
+                menu = menu.item(entry);
+            }
+            menu
+        })
     }
 }
 
