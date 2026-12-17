@@ -13,7 +13,6 @@ use owncord_text::{
     TextRange, is_bidi_control, is_zero_width, sanitize_plain,
 };
 use proptest::prelude::*;
-use std::sync::Arc;
 use unicode_normalization::char::is_combining_mark;
 
 /// Text that leans on the characters the sanitiser cares about.
@@ -128,13 +127,13 @@ proptest! {
             .collect();
         let blocks = vec![Block {
             kind: BlockKind::Paragraph,
-            quote: 0,
+            quote_depth: 0,
             first_run: 0,
             end_run: runs.len() as u32,
         }];
         let valid = points.iter().all(|&p| input.is_char_boundary(p));
         let built = RichText::new(RichTextParts {
-            text: Arc::from(input.as_str()),
+            text: input.clone(),
             runs,
             blocks,
             ..RichTextParts::default()

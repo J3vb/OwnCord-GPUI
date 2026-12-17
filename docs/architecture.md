@@ -988,9 +988,12 @@ Byte-compatible with the current client (section 9.4 has the protocol).
   16, depth counter); no backtracking regex on user text.
 - **REN-2** HTML renders as text.
 - **REN-3** Clickable links only for `http`/`https` and internal
-  `owncord-next://` routes; masked links show the real host and ask unless the
-  domain is trusted; mixed-script hosts shown in punycode.
-- **REN-4** Mentions resolve by id from the member store.
+  `owncord-next://` routes (the parser keeps any other link as its source
+  text); masked links show the real host and ask unless the domain is
+  trusted; mixed-script hosts shown in punycode.
+- **REN-4** `<@id>` and `<@&id>` resolve by id; `@name` and `#name` by name
+  against the member and channel stores, the way the current client does;
+  nothing unresolved is drawn as a mention.
 - **REN-5** Code highlighting off the UI thread, size cap 20 KB, backtrack
   limit and time budget, plain text above the cap.
 - **REN-6** Bidi controls isolated; zero-width and combining-mark floods capped.
@@ -1089,7 +1092,9 @@ markup, image, file-name, deep-link and broker vectors; fuzz corpus replay.
 - **Message list.** GPUI `list`/`ListState` (variable height), anchored by
   `(message_id, offset)`, tail-follow at the bottom, prepend without jumps.
   Heights cached by `(message_id, edit_version, width bucket 8 px, density,
-  font scale, theme epoch)` in a bounded LRU; image rows reserve their final
+  font scale, theme epoch, reference epoch)` in a bounded LRU, where the
+  reference epoch moves when members, roles, channels or emoji change (they
+  decide chip widths); image rows reserve their final
   size from attachment dimensions. Markup parsed once per `(message_id,
   edit_version)` into `Arc<RichText>`; highlighting lazy and capped. Resident
   window 500 rows per open conversation (2,000 while scrolling history); recent
@@ -1702,7 +1707,7 @@ period with no open crash-class defects.
 | D-37 | `owncord-voice` has an `UnavailableEngine` that refuses every join and holds its output channel open; it is the engine until the LiveKit engine is wired in the app | The client and app run and are measured without media code; nothing reports a call that cannot happen |
 | D-38 | The sign-in sequence (password, TOTP step, certificate pin, sign-out barrier, retry) lives in `owncord-client::flow` as `SignInFlow`; the keychain token is written only after `connect` returns Ok, and failures map to a closed `FailureKind` the UI words | Headless and testable without GPUI; one place decides when a token is kept |
 | D-39 | `owncord-viewmodel` feature `fixtures` provides a sample session (channels, people, messages, voice participants) for interaction tests, screenshots and the measurement example only | One shared sample instead of per-test copies; never enabled in the shipped binary |
-| D-40 | `RichText` carries links and spoilers as per-run overlays (`Run::link` into a link table, `Run::spoiler` group id) and quotes as a per-block depth (0..=2); mentions, `#channel` names, pasted message and invite links and `:shortcode:` emoji are run kinds the renderer resolves, falling back to the run text | The current client's markup puts styled text, code and mentions inside masked links and spoilers, and lists and headings inside quotes; a run kind or a block kind cannot hold both |
+| D-80 | `RichText` carries links and spoilers as per-run overlays (`Run::link` into a link table with parent links, `Run::spoiler` group id) and quotes as a per-block depth (0..=2); list items carry the displayed marker; mentions, `#channel` names, pasted message and invite links and `:shortcode:` emoji are run kinds the renderer resolves. The parser applies the link scheme allowlist: a link it refuses keeps its source as text, as the current client shows it. One `Arc` per message; `RichText::new` admits one form per message | The current client's markup puts styled text, code and mentions inside masked links and spoilers, and lists and headings inside quotes; a run kind or a block kind cannot hold both |
 
 ### 15.2 Maintainer decisions (2026-12-16)
 
