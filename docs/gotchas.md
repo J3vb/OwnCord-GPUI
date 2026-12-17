@@ -196,6 +196,20 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-17; Status: resolved (2026-12-17).
 - Refs: crates.io `livekit-net` 0.2.0 `src/lib.rs`, `crates/owncord-transport/src/livekit.rs`, `crates/owncord-transport/tests/livekit_foreign_registration.rs`.
 
+### G-203 A test's unopenable holder offers end a waiting member's join
+- Symptom: a scripted test of `owncord-voice::e2ee` ended the join with `Action::Failed(NoRoomKey)` before any timer ran.
+- Cause: while a member waits for its first room key, an offer from the peer it derives as holder that does not open ends the first wait at once (it announces again), and a second one ends the attempt. Offers from any other peer are only refused.
+- Fix: tests that send refused holder offers give the member its first key first.
+- Date: 2026-12-17; Status: resolved by design.
+- Refs: `crates/owncord-voice/src/e2ee/mod.rs` (`offer_failed`).
+
+### G-204 Room keys cannot be made deterministic in tests
+- Symptom: a test cannot script which room key or ephemeral key a machine makes.
+- Cause: `owncord_crypto::RoomKey` and `EphemeralKey` come only from the system random source (no constructor from bytes outside the crate, by design), and `RoomKey` is not `Clone`.
+- Fix: the machine takes its keys through the `KeySource` trait (used to inject a failing source); tests compare the frame key bytes the machines install instead of known keys.
+- Date: 2026-12-17; Status: resolved.
+- Refs: `crates/owncord-voice/src/e2ee/mod.rs` (`KeySource`), `crates/owncord-voice/src/e2ee/tests.rs`.
+
 ## Platform
 
 ### G-027 Keyring without a platform store silently uses memory
