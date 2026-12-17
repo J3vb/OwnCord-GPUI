@@ -317,6 +317,9 @@ fn open_main_window(
     // Close-to-tray (D-42) closes the window; Open builds it again over the
     // same view models.
     cx.set_global(ReopenMain(Rc::new(move |cx| {
+        if !crate::platform::running(cx) {
+            return;
+        }
         MainWindow::opening(cx);
         let opened = open_shell(&m, &r, size, cx);
         cx.spawn(async move |cx| {
@@ -324,7 +327,17 @@ fn open_main_window(
             if let Err(e) = &opened {
                 tracing::error!(error = %e, "the main window did not open again");
             }
-            cx.update(|cx| MainWindow::opened(opened.ok().map(|(w, _)| w), cx));
+            cx.update(|cx| {
+                let window = opened.ok().map(|(w, _)| w);
+                if !crate::platform::running(cx) {
+                    // Quit started meanwhile: this window goes too.
+                    if let Some(w) = window {
+                        let _ = w.update(cx, |_, window, _| window.remove_window());
+                    }
+                    return;
+                }
+                MainWindow::opened(window, cx);
+            });
         })
         .detach();
     })));

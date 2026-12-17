@@ -15,6 +15,9 @@ use super::{ClickHandler, NOTICE_QUEUE, NotifyOptions, OsNotice, REMEMBERED_NOTI
 /// `NotificationClosed` reasons that mean the notice is gone for good.
 const DISMISSED_BY_USER: u32 = 2;
 const CLOSED_BY_CALL: u32 = 3;
+/// Longest wait for the notification server, so a hung server cannot hold
+/// the worker (the queue then fills and new notices are dropped).
+const CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 /// The action a click on the notice body invokes.
 const DEFAULT_ACTION: &str = "default";
 
@@ -150,11 +153,11 @@ impl Worker {
     async fn run(mut self, mut commands: mpsc::Receiver<Command>) {
         loop {
             tokio::select! {
-                command = commands.recv() => match command {
-                    Some(Command::Show(notice)) => self.show(notice).await,
-                    Some(Command::Withdraw(tag)) => self.withdraw(&tag).await,
-                    None => return,
-                },
+                // A server sends ActionInvoked before the NotificationClosed
+                // that follows a click, and zbus fills the two streams in
+                // that order: handle clicks first so the close cannot
+                // forget the notice before its click is reported.
+                biased;
                 Some(signal) = self.invoked.next() => {
                     if let Ok(args) = signal.args()
                         && args.action_key == DEFAULT_ACTION
@@ -170,13 +173,21 @@ impl Worker {
                         self.shown.retain(|(_, id)| *id != args.id);
                     }
                 }
-                else => return,
+                command = commands.recv() => match command {
+                    Some(Command::Show(notice)) => self.show(notice).await,
+                    Some(Command::Withdraw(tag)) => self.withdraw(&tag).await,
+                    None => return,
+                },
             }
         }
     }
 
     async fn show(&mut self, notice: OsNotice) {
-        let replaces = self.forget(&notice.tag).unwrap_or(0);
+        let replaces = self
+            .shown
+            .iter()
+            .find(|(t, _)| *t == notice.tag)
+            .map_or(0, |(_, id)| *id);
         let body = if self.markup {
             super::escape_body_markup(&notice.body)
         } else {
@@ -189,35 +200,38 @@ impl Worker {
             &[]
         };
         let hints = HashMap::from([("desktop-entry", Value::from(self.options.app_id.as_str()))]);
-        let shown = self
-            .proxy
-            .notify(
-                &self.options.app_name,
-                replaces,
-                "",
-                &notice.title,
-                &body,
-                actions,
-                hints,
-                -1,
-            )
-            .await;
-        match shown {
-            Ok(id) => {
+        let call = self.proxy.notify(
+            &self.options.app_name,
+            replaces,
+            "",
+            &notice.title,
+            &body,
+            actions,
+            hints,
+            -1,
+        );
+        match tokio::time::timeout(CALL_TIMEOUT, call).await {
+            Ok(Ok(id)) => {
+                // Kept on failure: the old notice is still on screen.
+                self.forget(&notice.tag);
                 self.shown.push((notice.tag, id));
                 if self.shown.len() > REMEMBERED_NOTICES {
                     self.shown.remove(0);
                 }
             }
-            Err(e) => tracing::debug!(error = %e, "a notice was not shown"),
+            Ok(Err(e)) => tracing::debug!(error = %e, "a notice was not shown"),
+            Err(_) => tracing::debug!("the notification server did not answer in time"),
         }
     }
 
     async fn withdraw(&mut self, tag: &str) {
         if let Some(id) = self.forget(tag)
-            && let Err(e) = self.proxy.close_notification(id).await
+            && !matches!(
+                tokio::time::timeout(CALL_TIMEOUT, self.proxy.close_notification(id)).await,
+                Ok(Ok(()))
+            )
         {
-            tracing::debug!(error = %e, "a notice was not withdrawn");
+            tracing::debug!("a notice was not withdrawn");
         }
     }
 
@@ -309,6 +323,13 @@ mod tests {
             emitter: &SignalEmitter<'_>,
             id: u32,
             action_key: &str,
+        ) -> zbus::Result<()>;
+
+        #[zbus(signal)]
+        async fn notification_closed(
+            emitter: &SignalEmitter<'_>,
+            id: u32,
+            reason: u32,
         ) -> zbus::Result<()>;
     }
 
@@ -434,5 +455,33 @@ mod tests {
         until(|| !f.log.lock().unwrap().closed.is_empty()).await;
         assert_eq!(*f.clicks.lock().unwrap(), [Arc::<str>::from("s/2")]);
         assert_eq!(f.log.lock().unwrap().closed, [1]);
+    }
+
+    /// A click followed at once by its close (GNOME, dunst) still reports
+    /// the click; a dismissed notice is then forgotten, so the next notice
+    /// with its tag is a new one.
+    #[tokio::test]
+    async fn a_click_then_its_close_reports_the_click_and_forgets_the_notice() {
+        let f = fixture(&["actions"]).await;
+        assert!(f.notifier.show(notice("s/1", "one")));
+        until(|| f.log.lock().unwrap().shown.len() == 1).await;
+        let iface = f
+            .server
+            .object_server()
+            .interface::<_, Stub>(PATH)
+            .await
+            .unwrap();
+        for _ in 0..20 {
+            Stub::action_invoked(iface.signal_emitter(), 1, "default")
+                .await
+                .unwrap();
+        }
+        Stub::notification_closed(iface.signal_emitter(), 1, DISMISSED_BY_USER)
+            .await
+            .unwrap();
+        until(|| f.clicks.lock().unwrap().len() == 20).await;
+        assert!(f.notifier.show(notice("s/1", "two")));
+        until(|| f.log.lock().unwrap().shown.len() == 2).await;
+        assert_eq!(f.log.lock().unwrap().shown[1].replaces, 0);
     }
 }

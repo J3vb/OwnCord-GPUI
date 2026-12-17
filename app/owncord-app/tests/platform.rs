@@ -184,3 +184,25 @@ fn closing_the_window_to_a_live_tray_keeps_the_app(cx: &mut TestAppContext) {
     });
     assert_eq!(reopened.get(), 1);
 }
+
+/// A window closed before its opening finished is not kept as the main
+/// window, so Activate opens a new one instead of touching the dead one.
+#[gpui::test]
+fn a_window_closed_while_opening_is_not_kept(cx: &mut TestAppContext) {
+    let (models, _) = loaded(cx);
+    let reopened = count_reopens(cx);
+    let window = cx.add_window(|_, _| gpui::Empty);
+    cx.update(|cx| {
+        set_tray_present(cx);
+        MainWindow::opening(cx);
+    });
+    window
+        .update(cx, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| {
+        MainWindow::opened(Some(window.into()), cx);
+        apply(PlatformEvent::Activate, &models, cx);
+    });
+    assert_eq!(reopened.get(), 1);
+}

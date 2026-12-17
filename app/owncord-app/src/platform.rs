@@ -30,12 +30,18 @@ impl MainWindow {
         cx.global_mut::<Self>().opening = true;
     }
 
-    /// The main window opened as `handle`, or failed to (`None`).
+    /// The main window opened as `handle`, or failed to (`None`). A
+    /// window closed before this runs counts as not open. With no window
+    /// and no live tray left, the app quits.
     pub fn opened(handle: Option<AnyWindowHandle>, cx: &mut App) {
+        let handle = handle.filter(|h| cx.windows().iter().any(|w| w.window_id() == h.window_id()));
         cx.set_global(Self {
             handle,
             opening: false,
         });
+        if handle.is_none() && cx.windows().is_empty() && !(running(cx) && tray_live(cx)) {
+            quit(cx);
+        }
     }
 }
 
@@ -52,7 +58,8 @@ impl gpui::Global for ReopenMain {}
 pub struct Tray {
     _icon: Option<SystemTray>,
     present: bool,
-    shown: bool,
+    /// The newest tray-host report, which may come before the icon is kept.
+    shown: Option<bool>,
 }
 
 impl gpui::Global for Tray {}
@@ -60,31 +67,34 @@ impl gpui::Global for Tray {}
 /// Keeps `tray` for the app's lifetime.
 pub fn set_tray(tray: SystemTray, cx: &mut App) {
     if running(cx) {
+        let shown = cx.try_global::<Tray>().and_then(|t| t.shown);
         cx.set_global(Tray {
             _icon: Some(tray),
             present: true,
-            shown: true,
+            shown: Some(shown.unwrap_or(true)),
         });
     }
 }
 
 /// Acts as if a tray icon were shown, without one (tests of the window
 /// rules, D-42).
+#[doc(hidden)]
 pub fn set_tray_present(cx: &mut App) {
     cx.set_global(Tray {
         _icon: None,
         present: true,
-        shown: true,
+        shown: Some(true),
     });
 }
 
 /// Whether a tray icon is shown now (D-42).
 pub fn tray_live(cx: &App) -> bool {
     cx.try_global::<Tray>()
-        .is_some_and(|t| t.present && t.shown)
+        .is_some_and(|t| t.present && t.shown == Some(true))
 }
 
-fn running(cx: &App) -> bool {
+/// Whether no quit has started.
+pub fn running(cx: &App) -> bool {
     Quit::phase(cx).is_none_or(|p| p == QuitPhase::Running)
 }
 
@@ -180,8 +190,13 @@ pub fn apply(event: PlatformEvent, models: &Entity<ViewModels>, cx: &mut App) {
             }
         }
         PlatformEvent::TrayShown(shown) => {
-            if cx.try_global::<Tray>().is_some_and(|t| t.present) {
-                cx.global_mut::<Tray>().shown = shown;
+            if cx.has_global::<Tray>() {
+                cx.global_mut::<Tray>().shown = Some(shown);
+            } else {
+                cx.set_global(Tray {
+                    shown: Some(shown),
+                    ..Tray::default()
+                });
             }
             // Without a tray a closed window could never come back.
             if shown || main_window(cx).is_some() {
