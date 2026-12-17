@@ -3,8 +3,12 @@
 //! `owncord-voice` links libwebrtc).
 
 use crate::engine::{EngineBusy, OutputClosed, VoiceEngine, VoiceOutputSender};
-use crate::types::{DeviceInfo, VoiceDirective, VoiceOutput};
-use std::collections::VecDeque;
+use crate::types::{
+    CallSecurity, DeviceInfo, IdentitySecret, PinBook, PinRead, VoiceDirective, VoiceOutput,
+};
+use owncord_proto::UserId;
+use secrecy::SecretSlice;
+use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -112,6 +116,48 @@ impl VoiceEngine for FakeVoiceEngine {
     fn close(&self) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
         self.inner.closes.fetch_add(1, Ordering::SeqCst);
         Box::pin(async {})
+    }
+}
+
+/// An in-memory [`PinBook`] for tests.
+#[derive(Debug, Default)]
+pub struct MemoryPinBook {
+    pins: Mutex<HashMap<UserId, Arc<str>>>,
+    /// When set, every read is `Unavailable` and every write refused.
+    pub broken: AtomicBool,
+}
+
+impl PinBook for MemoryPinBook {
+    fn read(&self, user: UserId) -> PinRead {
+        if self.broken.load(Ordering::Relaxed) {
+            return PinRead::Unavailable;
+        }
+        self.pins
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&user)
+            .map_or(PinRead::Unpinned, |p| PinRead::Pinned(p.clone()))
+    }
+
+    fn write(&self, user: UserId, pins: Arc<str>) -> bool {
+        if self.broken.load(Ordering::Relaxed) {
+            return false;
+        }
+        self.pins
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(user, pins);
+        true
+    }
+}
+
+/// A [`CallSecurity`] for tests of code that never parses the key (the fake
+/// engine): the identity bytes are not a real key.
+pub fn test_security(me: UserId) -> CallSecurity {
+    CallSecurity {
+        me,
+        identity: IdentitySecret(Arc::new(SecretSlice::from(vec![0u8; 8]))),
+        pins: Arc::new(MemoryPinBook::default()),
     }
 }
 

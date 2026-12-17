@@ -36,6 +36,10 @@ pub enum ClientError {
     /// The client is shutting down.
     #[error("the client is shutting down")]
     ShuttingDown,
+    /// This session's voice identity key is not loaded (yet): no call can
+    /// be encrypted, so none is joined (E2E-5).
+    #[error("voice encryption is not ready")]
+    VoiceNotReady,
 }
 
 impl From<Busy> for ClientError {

@@ -1,7 +1,7 @@
 //! Value types of the voice interface (section 9.2).
 
 use owncord_proto::{ChannelId, RequestId, SessionId, UserId};
-use secrecy::SecretString;
+use secrecy::{SecretSlice, SecretString};
 use std::fmt;
 use std::sync::Arc;
 
@@ -68,6 +68,54 @@ impl fmt::Debug for VoiceToken {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("VoiceToken([redacted])")
     }
+}
+
+/// This device's voice identity key (PKCS#8 DER of an ECDSA P-256 key) for
+/// one `{host}:{userId}` (KEY-6): a secret, redacted in `Debug`. The engine
+/// parses it with `owncord-crypto`; this crate never looks inside.
+#[derive(Clone)]
+pub struct IdentitySecret(pub Arc<SecretSlice<u8>>);
+
+impl fmt::Debug for IdentitySecret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("IdentitySecret([redacted])")
+    }
+}
+
+/// A peer's stored identity pins as the pin file holds them: the text form
+/// of `owncord_crypto::PinSet`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PinRead {
+    /// Nothing stored for this peer.
+    Unpinned,
+    /// The stored text.
+    Pinned(Arc<str>),
+    /// The store cannot be read: the engine fails closed and shows the peer
+    /// as unverified (E2E-5).
+    Unavailable,
+}
+
+/// The identity pins of one server (`<data>/identity_pins.json`, scoped to
+/// the host by the client). Both calls are quick and never block on I/O:
+/// the client serves reads from memory and writes behind (E2E-2).
+pub trait PinBook: fmt::Debug + Send + Sync + 'static {
+    /// The pins of `user`.
+    fn read(&self, user: UserId) -> PinRead;
+    /// Replaces the pins of `user`; `false` when the write was refused, in
+    /// which case the engine marks the peer unverified rather than verified.
+    fn write(&self, user: UserId, pins: Arc<str>) -> bool;
+}
+
+/// What the engine needs to run E2EE for one call: who this client is, the
+/// key it signs announces with, and where peer pins live.
+#[derive(Debug, Clone)]
+pub struct CallSecurity {
+    /// The signed-in user (announce signatures and v3 offers bind it).
+    pub me: UserId,
+    /// This device's identity key.
+    pub identity: IdentitySecret,
+    /// This server's peer pins.
+    pub pins: Arc<dyn PinBook>,
 }
 
 /// An audio or video device id as the OS backend names it.
@@ -290,6 +338,8 @@ pub enum VoiceDirective {
         initial_role: KeyRole,
         /// Devices to open.
         devices: DeviceSelection,
+        /// E2EE identity and pins for this call.
+        security: CallSecurity,
     },
     /// Signalling for the current call.
     Signal {
@@ -416,6 +466,36 @@ pub struct VoiceStats {
     pub video_frames_dropped_late: u32,
 }
 
+/// How far a peer's announce is trusted (shown next to the peer; never
+/// "verified" without a pinned key and a good signature, E2E-5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum PeerTrust {
+    /// The signature verified against a key pinned before this call.
+    Verified,
+    /// The signature verified against a key seen for the first time for
+    /// this peer, now pinned (trust on first use).
+    FirstSight,
+    /// The signature verified against a new key of an already pinned peer:
+    /// another of their devices, pinned and waiting for the user to confirm.
+    NewDevice,
+    /// The announce did not verify, the peer is past the pin limit, or the
+    /// pin store failed: no key is exchanged with this peer.
+    Unverified,
+}
+
+/// A peer's E2EE standing, sent when it changes.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PeerSecurity {
+    /// The peer.
+    pub user: UserId,
+    /// Trust in the peer's current announce.
+    pub trust: PeerTrust,
+    /// The peer's safety number (`"AB12 CD34 ..."`), when its identity key
+    /// parsed.
+    pub safety_number: Option<Arc<str>>,
+}
+
 /// What kind of E2EE failure happened (mirrors `owncord-crypto`'s error
 /// kinds without depending on that crate, section 2.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -471,6 +551,10 @@ pub enum VoiceOutputKind {
     Stats(VoiceStats),
     /// An error.
     Error(VoiceError),
+    /// A peer's E2EE standing changed.
+    Peer(PeerSecurity),
+    /// This device's own safety number for the call (what peers see).
+    OwnSafetyNumber(Arc<str>),
 }
 
 /// One engine output, tagged with the call it belongs to.

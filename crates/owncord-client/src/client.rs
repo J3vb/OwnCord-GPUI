@@ -25,7 +25,7 @@ use owncord_core::{
 use owncord_platform::{AccountKind, Keychain, KeychainAccount};
 use owncord_proto::{ChannelId, RequestId, SessionId, UserId};
 use owncord_transport::Transport;
-use owncord_voice_api::{CallOwnership, VoiceEngine, VoiceOutputReceiver};
+use owncord_voice_api::{CallOwnership, CallSecurity, VoiceEngine, VoiceOutputReceiver};
 use secrecy::SecretString;
 use tokio::sync::{Notify, mpsc, watch};
 use tokio::task::JoinHandle;
@@ -543,6 +543,12 @@ impl ClientHandle {
         channel: ChannelId,
     ) -> Result<RequestId, ClientError> {
         self.inner.voice.join(session, channel, true)
+    }
+
+    /// Sets the voice identity and pins `session`'s calls use; joins are
+    /// refused with [`ClientError::VoiceNotReady`] until it is set.
+    pub fn set_voice_security(&self, session: SessionId, security: CallSecurity) {
+        self.inner.voice.set_security(session, security);
     }
 
     /// Leaves the call if it is held on `session`.

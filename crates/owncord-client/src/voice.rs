@@ -50,8 +50,9 @@ use owncord_core::{
 use owncord_proto::payloads::VoiceStateRow;
 use owncord_proto::{ChannelId, RequestId, SessionId, UserId};
 use owncord_voice_api::{
-    CallOwnership, DeviceSelection, DisconnectReason, JoinAttempt, KeyRole, VoiceDirective,
-    VoiceEngine, VoiceInboundEvent, VoiceOutput, VoiceOwner, VoiceParticipant, VoiceToken,
+    CallOwnership, CallSecurity, DeviceSelection, DisconnectReason, JoinAttempt, KeyRole,
+    VoiceDirective, VoiceEngine, VoiceInboundEvent, VoiceOutput, VoiceOwner, VoiceParticipant,
+    VoiceToken,
 };
 use tokio::sync::{oneshot, watch};
 
@@ -105,6 +106,9 @@ struct SessionVoice {
     /// A `voice_leave` found the command queue full and is still to be
     /// queued.
     leave_unsent: bool,
+    /// E2EE identity and pins for this session's calls; a join is refused
+    /// until it is set (E2E-5).
+    security: Option<CallSecurity>,
 }
 
 #[derive(Debug)]
@@ -251,10 +255,19 @@ impl VoiceOrchestrator {
                 leave_on_teardown: false,
                 server_left: None,
                 leave_unsent: false,
+                security: None,
             },
         );
         st.changed = true;
         self.release(st);
+    }
+
+    /// Sets the E2EE identity and pins of `session` (after `auth_ok`, once
+    /// the identity key is loaded). Calls joined from then on use it.
+    pub fn set_security(&self, session: SessionId, security: CallSecurity) {
+        if let Some(s) = self.lock().sessions.get_mut(&session) {
+            s.security = Some(security);
+        }
     }
 
     /// Joins `channel` on `session`. `user_initiated` only for a click. A
@@ -274,6 +287,9 @@ impl VoiceOrchestrator {
         let Some(s) = st.sessions.get(&session).filter(|s| s.gate_open) else {
             return Err(ClientError::NoSession);
         };
+        if s.security.is_none() {
+            return Err(ClientError::VoiceNotReady);
+        }
         let handle = s.handle.clone();
         let held = st.held;
         let held_here = held.is_some_and(|o| o.session_id == session);
@@ -776,7 +792,8 @@ impl VoiceOrchestrator {
         let matches = s.outstanding.is_some_and(|o| {
             o.attempt == attempt && t.request.map_or(o.channel == t.channel, |r| r == o.request)
         });
-        let Some(out) = s.outstanding.filter(|_| matches) else {
+        let security = s.security.clone().filter(|_| matches);
+        let Some((out, security)) = s.outstanding.filter(|_| matches).zip(security) else {
             self.counters.stray_tokens.fetch_add(1, Ordering::Relaxed);
             if s.outstanding.is_none() && !holds {
                 // The server joined for a join given up here: leave it. A
@@ -807,6 +824,7 @@ impl VoiceOrchestrator {
                 KeyRole::Member
             },
             devices,
+            security,
         });
         st.changed = true;
     }
