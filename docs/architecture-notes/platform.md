@@ -1,0 +1,226 @@
+# Platform integration: single instance, deep links, tray, notifications
+
+Design note for phase 1 lane D (architecture section 14). It fixes the
+interfaces the lane builds against: `PlatformEvent`, the deep-link grammar,
+the single-instance protocol, the tray model and the notification path.
+Requirements it meets: DL-1..DL-4, OPN-2, REN-8 (section 7), D-19, D-26.
+Decisions: D-40..D-43. Reuse (section 17): the current client's
+`notification_bus.rs` and `message_notification.rs` are the model for the
+two notification adapters. Update this file in the PR that changes any of
+it.
+
+## 1. Flow and layering
+
+```
+ OS / other process                  owncord-platform (adapters)          owncord-app (UI thread)
+ ───────────────────                 ───────────────────────────          ──────────────────────
+ second launch ── local socket ───►  InstanceServer (tokio task) ─┐
+ tray click / menu ── SNI / Win32 ─► Tray                         ├─► PlatformEvents ──► dispatch:
+ notification click (Linux) D-Bus ─► LinuxNotifier                ┘   (bounded, 32)      window, Navigator,
+ notification click (Windows) ─ protocol launch = a second launch ┘                      quit
+ owncord-client notify policy ─ Notice ─► Notifier::show (adapter worker, never blocks)
+```
+
+- Every adapter offers `PlatformEvent`s to one bounded queue
+  (`PlatformEvents`, capacity 32, `try_send`; a full queue drops and counts).
+  Nothing OS-side waits on the UI.
+- The app drains the queue on one foreground task held in `AppTasks` (D-36).
+  Only the app touches windows and the `Navigator`.
+- Events carry validated values only: a parsed `DeepLink`, a `TrayCommand`, a
+  `NoticeTarget`. Raw URLs and D-Bus strings stop at the adapter (B-1).
+- Layering (section 2.4): the app reaches the adapters only through
+  `owncord-client::platform`, a facade that re-exports the `owncord-desktop`
+  types and wraps the `owncord-platform` constructors. Types live in
+  `owncord-desktop` (`PlatformEvent`, `Notice`, `Notifier`, `TrayModel`) and
+  `owncord-text` (`DeepLink`).
+
+## 2. Single instance (DL-3, DL-4; D-41)
+
+Decided in `main` before logging, the runtime, the client or GPUI start, so a
+second launch touches no file of the primary and exits in milliseconds.
+
+| | Linux | Windows |
+| --- | --- | --- |
+| Lock | `flock(LOCK_EX \| LOCK_NB)` on `instance.lock` in the instance dir | named mutex `Local\com.owncord.native.<user SID>` |
+| Held | the lock fd lives until process exit (never dropped with the listener) | the mutex handle lives until process exit |
+| Instance dir | `$XDG_RUNTIME_DIR/com.owncord.native/` (0700); without `XDG_RUNTIME_DIR`, the owner-only data dir; refused unless a real directory owned by the user with mode 0700; the socket path must fit 108 bytes | none |
+| Channel | Unix socket `instance.sock`, a file-path name (never an abstract name), mode 0600; bound only by the lock holder after unlinking a stale file | pipe `\\.\pipe\com.owncord.native.<user SID>` with an explicit DACL for the user's SID only; remote clients rejected |
+| Peer check | both sides compare `SO_PEERCRED` uid with their own | the secondary resolves `GetNamedPipeServerProcessId`, compares that process token's user SID with its own, then calls `AllowSetForegroundWindow(pid)` |
+
+Library: `interprocess` (D-28) for the socket and the pipe (tokio listener);
+the locks are a few direct OS calls in `owncord-platform::instance`.
+
+Frame v1, one request per connection: `u32` little-endian length, then the
+payload, at most 4 KiB. Payload = version `1`, kind (`1` activate, `2` open
+link), `u16` LE length + activation token (0-256 bytes printable ASCII,
+`XDG_ACTIVATION_TOKEN` or `DESKTOP_STARTUP_ID` of the secondary; empty on
+Windows), then for kind 2 the link as UTF-8. Reply = one byte: `1` accepted
+(sent only after the event was queued), `2` shutting down, `3` busy (queue
+full). The primary serves at most 4 connections at once with a 2 s deadline
+each; malformed input is closed without a reply. The primary parses the link
+again: the secondary is not trusted.
+
+Secondary: take the lock without waiting; if it is held, connect (retry
+every 100 ms up to 2 s while the primary binds), send, read the reply.
+Reply `2`: poll the lock every 100 ms for up to 6 s, then become the primary
+with the same command line. Reply `1` or `3`, or no answer: exit 0 (no
+answer logs to stderr). It never runs beside a live primary.
+
+Command line: `owncord-native` (activate) or `owncord-native -- <url>`.
+Anything else is logged and treated as activate. Registered handlers pass
+the URL as the single argument after `--` (DL-3).
+
+## 3. Deep links (DL-1, DL-2)
+
+Grammar (`owncord-text::deep_link`), the current client's routes under this
+client's own scheme (D-26):
+
+```
+owncord-next://invite/<code>[?host=<host>]
+owncord-next://<code>[?host=<host>]                  bare code = invite
+owncord-next://message/<channel>/<message>[?host=<host>]
+owncord-next://channel/<channel>[?host=<host>]
+```
+
+- Whole link at most 2 KiB; ids positive `i64`, decimal, no sign, no leading
+  zero; `code` 1-64 bytes of `[A-Za-z0-9_-]`; `host` percent-decoded, 1-300
+  bytes of printable ASCII, checked again as a `ServerAddr` by the client.
+  Other query keys are ignored; a repeated `host` or a fragment is refused;
+  the scheme matches case-insensitively. `parse(format(x)) == x` is a
+  property test.
+
+What a link may do (DL-2): navigate or pre-fill, nothing else. A link
+without `host` targets the active session; with `host`, the session whose
+`ServerKey` equals the parsed address.
+
+| Link | Signed in to that server | Not signed in to it |
+| --- | --- | --- |
+| `message`, `channel` | open the channel only if it is in that session's `ChannelTree`; jump to the message once the message list offers it; bring the window forward | bring the window forward, log, no navigation |
+| `invite` | bring the window forward; joining from a signed-in state asks first (parity item, needs a design pick) | pre-fill the connect screen (needs a `Navigator`/connect pre-fill API, added in the deep-link PR) |
+
+Registration (`owncord-platform::scheme`), per user, at start when missing
+or pointing at another binary:
+
+- Windows: `HKCU\Software\Classes\owncord-next` with `URL Protocol` and
+  `shell\open\command` = `"<exe>" -- "%1"`.
+- Linux: `$XDG_DATA_HOME/applications/com.owncord.native.desktop` with
+  `MimeType=x-scheme-handler/owncord-next;`, `Exec=<exe> -- %u` (the AppImage
+  path when running from one), then `xdg-mime default` run directly (no
+  shell, OPN-2).
+- `owncord://` is never touched (D-26). The uninstaller (phase 5) removes
+  the scheme key, the `.desktop` file and the `AppUserModelId` key.
+
+## 4. Tray (D-19, D-42)
+
+- `owncord-desktop::tray::TrayModel`: items (Open, Quit; voice and status
+  join with their lanes), tooltip with the unread count, words from the app's
+  text table (`TrayText`).
+- Linux: `ksni` directly, spawned off the UI thread; its `watcher_online` /
+  `watcher_offline` callbacks report whether a tray is live. Windows:
+  `tray-icon` (`default-features = false`) created on the UI thread (GPUI's
+  loop dispatches every thread message; `tray-icon` re-adds the icon on
+  `TaskbarCreated`), with one process-wide event handler that forwards by
+  tray id.
+- Left click and Open send `TrayCommand::Open`; Quit sends `Quit`.
+
+Window and quit rules (D-42; parity with the current client's "minimize to
+tray", default on):
+
+- With a live tray, closing the main window closes the window and keeps the
+  process, its sessions and the tray. GPUI 0.3 cannot hide a window on Linux
+  or Windows (G-260), so the window is closed, not hidden; this also frees
+  its GPU surfaces. Without a live tray, closing the last window quits.
+- `Activate`, `Open`, a link and a notification click open a new main window
+  over the same view models when none exists, else bring it forward.
+- If the tray goes offline while no window is open, the app opens a window.
+- `Quit::request` first tells the instance listener to answer `2`, drops the
+  tray, and makes dispatch ignore every later event; then the shutdown of
+  section 3.6 runs.
+
+Raising the window: the primary cannot always take the foreground. Windows:
+the secondary grants it (`AllowSetForegroundWindow`). Linux: the activation
+token from the frame is used when GPUI can take it; on Wayland without one,
+activation only asks for attention (G-261).
+
+## 5. Notifications (REN-8, D-31, D-40)
+
+- **Policy** in `owncord-client::notify`: a live `chat_message` (never
+  history or replay) from someone else, in a channel of the session's tree,
+  not suppressed by `VisiblePanes` (the channel is the main pane or the open
+  DM and the window is focused), filtered by the server's
+  `notification_default` (all, or mentions only) until per-channel settings
+  exist; DMs always notify. Limits: one notice per channel per 2 s (later
+  messages in the window replace the text) and at most 5 notices per 10 s in
+  total, after which one summary notice stands for the rest of the window.
+  Throttle state is per session and dropped at teardown.
+- **Text** in `owncord-desktop::notify`: plain text through
+  `sanitize_plain`, title at most 64 characters (`#channel` or the DM
+  partner, with the server name when more than one server is signed in),
+  body at most 180 characters on one line; UI words from the app's text
+  table.
+- **Tag**: one per (server key, channel); a new notice replaces the
+  channel's previous one, so live notices are bounded by the channel count.
+- **Target**: `NoticeTarget { session, server, channel, message }`. A click
+  for a session that has ended is dropped (D-29).
+- **Delivery**: `trait Notifier` (`owncord-desktop`), one adapter per OS in
+  `owncord-platform`, each with one worker and a bounded queue (`try_send`).
+  GPUI's notification API is not used (D-40).
+  - Linux (`notify_linux`): `zbus` to `org.freedesktop.Notifications` over
+    one session-bus connection that both sends and listens (some servers
+    deliver `ActionInvoked` only to the sending connection); `replaces_id`
+    per tag; `ActionInvoked` and `NotificationClosed` on the same task;
+    clicks remembered for the newest 256 notices; `GetCapabilities` once per
+    connection, and `& < >` escaped when it lists `body-markup`;
+    `desktop-entry` hint `com.owncord.native`.
+  - Windows (`notify_windows`): one worker thread (WinRT calls pump
+    messages and must not run on GPUI's thread). Toast XML built through
+    `XmlDocument` (`SetInnerText`, `SetAttribute`), `activationType=
+    "protocol"`, `launch` = the target's `owncord-next://` link, Tag and
+    Group per notice tag so a new toast replaces the old one. A click opens
+    the link through the registered handler whether or not the app still
+    runs (section 2). The process sets
+    `SetCurrentProcessExplicitAppUserModelID("com.owncord.native")` and
+    registers `HKCU\Software\Classes\AppUserModelId\com.owncord.native` with
+    the display name.
+- **Click-through**: Linux maps the clicked id to its `NoticeTarget` and
+  offers `PlatformEvent::NotificationActivated`; Windows arrives as
+  `PlatformEvent::OpenLink`. Both end in the `message` link navigation of
+  section 3 plus window activation.
+
+## 6. Identity
+
+App id `com.owncord.native` everywhere (section 13): the window's
+`app_id` (Wayland), the `.desktop` file, the notification `desktop-entry`
+hint, the AUMID, the instance names.
+
+## 7. Ownership
+
+| Thing | Owner | Ends when |
+| --- | --- | --- |
+| Instance lock | a process-lifetime holder created in `main` | process exit |
+| Instance listener task + handlers (<= 4) | `InstanceServer` in an app global; handlers in its `JoinSet` | quit step 1 switches it to answering `2`; runtime shutdown ends it |
+| `PlatformEvents` receiver | the app's dispatch task in `AppTasks` | app exit |
+| Tray | an app global | dropped at quit step 1 |
+| Notifier worker | the adapter (aborts or joins on drop) | client shutdown |
+| Notice throttle | `owncord-client::notify`, per session | session teardown |
+
+## 8. Tests (automated, no hand steps)
+
+- Grammar: table tests from the current client's cases, `format`/`parse`
+  property test, no-panic property; fuzz target with lane E's harness.
+- Single instance (both OS in CI, spawned test binaries): the second launch
+  forwards the link and exits; a stale socket file after a killed primary;
+  oversize, truncated and wrong-version frames closed without a reply; reply
+  `2` during shutdown makes the second launch become the primary; a peer
+  check failure refuses (Linux via an injected credential check).
+- Tray: Linux under `dbus-run-session` with a stub `StatusNotifierWatcher`:
+  the item registers, `Activate` yields `Open`, the menu's Quit yields
+  `Quit`, watcher loss is reported. Windows: creation on a thread that pumps
+  messages, menu-event mapping.
+- Notifications: Linux against a stub `org.freedesktop.Notifications` on a
+  private bus: escaped body with `body-markup`, `replaces_id` reuse, an
+  `ActionInvoked` maps to the right `NoticeTarget`. Windows: XML, `launch`
+  and tag building, and the worker queue; no real toast on CI. Policy unit
+  tests: visible and focused, own message, mentions-only, both throttles.
+  App test: `NotificationActivated` and `OpenLink` open the channel; a
+  channel not in the tree does not navigate.

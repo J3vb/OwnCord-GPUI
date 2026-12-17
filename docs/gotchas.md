@@ -752,3 +752,40 @@ Neutral, factual wording only: this repository is public.
 - Fix: `MessageWindow` records an in-place row change as `ListChange::Changed { range }`, which the list maps to `remeasure_items`; `Splice` is used only when rows come or go. Prepends (`Splice { range: 0..0 }`) above the anchor shift its index and keep the offset.
 - Date: 2026-12-17; Status: resolved (2026-12-17).
 - Refs: gpui 0.3.0 `src/elements/list.rs` (`splice_focusable`, `remeasure_items_with_scroll_anchor`).
+
+## Platform integration (lane D)
+
+### G-260 GPUI 0.3 cannot hide a window on Linux or Windows
+- Symptom: closing the main window to the tray has no "hide" call to use; `App::hide` does nothing on Linux (it logs that it is not implemented) and on Windows.
+- Cause: `gpui_platform_linux` and `gpui_platform_windows` 0.3.0 implement `Platform::hide` as a no-op; there is no per-window hide either, only minimize.
+- Fix: with a live tray, closing the main window really closes it and keeps the process, its sessions and the tray; Open builds a new main window over the same view models (D-42). This also frees the window's GPU surfaces.
+- Date: 2026-12-17; Status: workaround (until GPUI offers window hiding).
+- Refs: gpui_platform_linux 0.3.0 `src/linux/platform.rs` (`fn hide`), gpui_platform_windows 0.3.0 `src/platform.rs` (`fn hide`), `docs/architecture-notes/platform.md` section 4.
+
+### G-261 A second process cannot always raise the main window
+- Symptom: a second launch or a notification click reaches the running app, but its window stays behind other windows; on Wayland it only flashes or asks for attention.
+- Cause: the foreground right belongs to the process the user just started, not to the running one. GPUI's Linux `Platform::activate` is a no-op, and a Wayland window can take focus only with an XDG activation token from a recent user input.
+- Fix: Windows: the second process calls `AllowSetForegroundWindow` with the primary's process id before it sends. Linux: the second process forwards its `XDG_ACTIVATION_TOKEN` or `DESKTOP_STARTUP_ID` in the instance frame, for use when GPUI can take one; until then Wayland shows an attention request.
+- Date: 2026-12-17; Status: workaround.
+- Refs: gpui_platform_linux 0.3.0 `src/linux/platform.rs` (`fn activate`), `src/linux/wayland/window.rs` (activation), `docs/architecture-notes/platform.md` sections 2 and 4.
+
+### G-262 GPUI's system notifications do not fit a chat client
+- Symptom: GPUI 0.3 has `show_system_notification`, but on Linux every notice holds one thread until the notice is closed and cannot be replaced or withdrawn; on Windows a click is handled only while the process runs, so a toast clicked later from the Action Center does nothing.
+- Cause: the Linux path calls `notify-rust`'s blocking `wait_for_action` per notice; the Windows path registers an in-process `Activated` handler and has no protocol activation.
+- Fix: own adapters in `owncord-platform` (D-40): one zbus connection on Linux, WinRT toasts with protocol activation on Windows, each on its own worker.
+- Date: 2026-12-17; Status: resolved (2026-12-17, by design).
+- Refs: gpui_platform_linux 0.3.0 `src/linux/system_notifications.rs`, gpui_platform_windows 0.3.0 `src/system_notifications.rs`.
+
+### G-263 tray-icon's Linux backend always assumes a tray host exists
+- Symptom: creating a `tray-icon` tray on Linux succeeds on a desktop with no StatusNotifierItem host, and nothing reports that the icon is not shown.
+- Cause: `tray-icon` 0.28 spawns `ksni` with `assume_sni_available(true)` and does not forward `ksni`'s `watcher_online` and `watcher_offline` callbacks; its spawn also blocks the calling thread on D-Bus.
+- Fix: use `ksni` directly on Linux, off the UI thread, and feed the watcher callbacks to the tray model; `tray-icon` is used on Windows only.
+- Date: 2026-12-17; Status: workaround.
+- Refs: tray-icon 0.28.0 `src/platform_impl/ksni/mod.rs`, ksni 0.3.9 `src/lib.rs`.
+
+### G-264 interprocess Unix sockets default to mode 0777 and can be abstract names
+- Symptom: a local socket listener made with default options is writable by every user, and a namespaced name on Linux is an abstract socket with no file permissions at all.
+- Cause: `interprocess` 2.4 applies 0777 minus the umask unless `mode` is set; `ToNsName` on Linux maps to the abstract namespace.
+- Fix: file-path names only (`GenericFilePath`), in a 0700 directory owned by the user, `mode(0o600)`, and both sides compare `SO_PEERCRED` uids.
+- Date: 2026-12-17; Status: resolved (2026-12-17, by design).
+- Refs: interprocess 2.4.11 `src/os/unix/local_socket.rs`.

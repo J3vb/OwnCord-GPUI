@@ -14,6 +14,7 @@
 pub mod client;
 pub mod error;
 pub mod flow;
+pub mod platform;
 pub mod settings;
 pub mod signin;
 #[cfg(feature = "test-support")]
@@ -37,5 +38,3 @@ pub use voice::{OwnershipMap, VoiceCounters, VoiceOrchestrator};
 // lanes replace these with real imports. `cargo xtask check-deps` keeps the
 // edges inside the table.
 use owncord_crypto as _;
-use owncord_desktop as _;
-use owncord_text as _;

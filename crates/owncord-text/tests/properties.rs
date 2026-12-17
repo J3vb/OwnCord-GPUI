@@ -9,11 +9,10 @@
 )]
 
 use owncord_text::{
-    Block, BlockKind, ELLIPSIS, PlainTextLimits, RichText, Run, RunKind, Style, TextRange,
-    is_bidi_control, is_zero_width, sanitize_plain,
+    Block, BlockKind, ELLIPSIS, PlainTextLimits, RichText, RichTextParts, Run, RunKind, Style,
+    TextRange, is_bidi_control, is_zero_width, sanitize_plain,
 };
 use proptest::prelude::*;
-use std::sync::Arc;
 use unicode_normalization::char::is_combining_mark;
 
 /// Text that leans on the characters the sanitiser cares about.
@@ -100,11 +99,7 @@ proptest! {
         prop_assert_eq!(r.runs().len(), 1);
         prop_assert_eq!(r.run_text(&r.runs()[0]), input.as_str());
         // Rebuilding from its own parts passes the checked constructor.
-        let rebuilt = RichText::new(
-            Arc::from(r.text()),
-            r.runs().to_vec(),
-            r.blocks().to_vec(),
-        );
+        let rebuilt = RichText::new(r.to_parts());
         prop_assert_eq!(rebuilt.as_ref(), Ok(&r));
     }
 
@@ -126,15 +121,23 @@ proptest! {
                 range: TextRange { start: w[0] as u32, end: w[1] as u32 },
                 style: Style::NONE,
                 kind: RunKind::Text,
+                link: None,
+                spoiler: None,
             })
             .collect();
         let blocks = vec![Block {
             kind: BlockKind::Paragraph,
+            quote_depth: 0,
             first_run: 0,
             end_run: runs.len() as u32,
         }];
         let valid = points.iter().all(|&p| input.is_char_boundary(p));
-        let built = RichText::new(Arc::from(input.as_str()), runs, blocks);
+        let built = RichText::new(RichTextParts {
+            text: input.clone(),
+            runs,
+            blocks,
+            ..RichTextParts::default()
+        });
         prop_assert_eq!(built.is_ok(), valid);
         if let Ok(r) = built {
             let joined: String = r.runs().iter().map(|run| r.run_text(run)).collect();
