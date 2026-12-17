@@ -7,34 +7,29 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use owncord_proto::ChannelId;
+use owncord_proto::{ChannelId, UserId};
 use owncord_text::deep_link::{DeepLink, LinkHost};
-use owncord_text::{PlainTextLimits, sanitize_plain};
+use owncord_text::{PlainTextLimits, RichText, RunKind, sanitize_plain};
 
 pub use owncord_platform::notify::NotifyOptions;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 use owncord_platform::notify::OsNotice;
 
 use crate::event::{NoticeTarget, PlatformEvent, PlatformEventSender};
 
-/// Longest title, in characters.
-pub const MAX_TITLE_CHARS: usize = 64;
-/// Longest body, in characters.
-pub const MAX_BODY_CHARS: usize = 180;
+/// Longest webhook name in a title, in characters: the title is cut at
+/// [`MAX_TITLE_CHARS`], so a shorter name keeps the BOT mark in view.
+pub const WEBHOOK_NAME_CHARS: usize = 32;
 
-const TITLE: PlainTextLimits = PlainTextLimits {
-    max_chars: MAX_TITLE_CHARS,
-    single_line: true,
-    max_combining_run: 2,
-};
-const BODY: PlainTextLimits = PlainTextLimits {
-    max_chars: MAX_BODY_CHARS,
-    single_line: true,
-    max_combining_run: 2,
-};
-/// An author name inside the body, cut short so the text still shows.
-const AUTHOR: PlainTextLimits = PlainTextLimits {
-    max_chars: 32,
+/// Longest title, in characters, before the `...` of a cut.
+pub const MAX_TITLE_CHARS: usize = 80;
+/// Longest body, in characters, before the `...` of a cut.
+pub const MAX_BODY_CHARS: usize = 100;
+
+/// A value inserted into a template: one line, bounded so the cut of the
+/// whole text is the only cut that shows.
+const VALUE: PlainTextLimits = PlainTextLimits {
+    max_chars: 32_000,
     single_line: true,
     max_combining_run: 2,
 };
@@ -62,53 +57,224 @@ pub struct Notice {
     pub body: String,
 }
 
-/// Where a chat message was posted, for the title.
+/// Where a notice's message was posted, for the title.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Place<'a> {
+pub enum NoticePlace<'a> {
     /// A server channel, by name (without `#`).
     Channel(&'a str),
-    /// A direct message conversation.
-    Direct,
+    /// A direct message conversation, by its name (no `#`).
+    Direct(&'a str),
+    /// A followed thread, named with its parent channel.
+    Thread {
+        /// The parent channel's name (without `#`).
+        channel: &'a str,
+        /// The thread's name.
+        thread: &'a str,
+    },
+    /// A channel the client has no name for.
+    Unknown(ChannelId),
 }
 
-/// The parts of a message notice, as the server sent them (untrusted).
+/// What a notice is about, as the server sent it (untrusted).
 #[derive(Debug, Clone, Copy)]
-pub struct MessageNotice<'a> {
+pub struct NoticeDraft<'a> {
     /// Where it was posted.
-    pub place: Place<'a>,
-    /// The author's display name.
-    pub author: &'a str,
-    /// The message text, already reduced to plain text by the caller.
-    pub text: &'a str,
+    pub place: NoticePlace<'a>,
+    /// The author's shown name; `None` when not known.
+    pub author: Option<&'a str>,
+    /// The reader is mentioned (directly, or by `@everyone`).
+    pub mentioned: bool,
+    /// The message's visible words (see [`plain_body`]); empty for none.
+    pub body: &'a str,
+    /// How many attachments the message has.
+    pub attachments: usize,
     /// The server's name, shown when more than one server is signed in.
-    pub server_name: Option<&'a str>,
-    /// The body for a message without text (attachments only), from the
-    /// app's UI text table.
-    pub no_text: &'a str,
+    pub server_label: Option<&'a str>,
+    /// Streamer mode: the notice names nothing.
+    pub streamer: bool,
 }
 
-impl MessageNotice<'_> {
-    /// Builds the notice for `target`. Every part is sanitised and cut
-    /// (REN-6, REN-8); empty text reads as `no_text`.
-    pub fn build(&self, target: NoticeTarget) -> Notice {
-        let author = sanitize_plain(self.author, AUTHOR);
-        let headline = match self.place {
-            Place::Channel(name) => format!("#{}", sanitize_plain(name, TITLE)),
-            Place::Direct => author.to_string(),
+/// The words of a notice, from the app's text table. Templates hold
+/// `{author}`, `{place}` (also `{channel}`), `{thread}`, `{id}` and
+/// `{count}`; each is filled in one pass, so a name that contains a
+/// placeholder is not expanded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoticeWords {
+    /// "{author} in {place}".
+    pub in_place: String,
+    /// "{author} mentioned you in {place}".
+    pub mentioned: String,
+    /// "New message in {place}".
+    pub new_in: String,
+    /// "You were mentioned in {place}".
+    pub mentioned_in: String,
+    /// "{channel} › {thread}", `{channel}` already carrying its `#`.
+    pub in_thread: String,
+    /// "Channel {id}", the name of a channel the client does not know.
+    pub channel_fallback: String,
+    /// The label that stands for a hidden spoiler.
+    pub spoiler: String,
+    /// "sent an attachment" (one).
+    pub attachment_one: String,
+    /// "sent {count} attachments" (any other count).
+    pub attachment_other: String,
+    /// The title in streamer mode.
+    pub streamer_title: String,
+    /// The body in streamer mode.
+    pub streamer_body: String,
+    /// "{name} (BOT)": a webhook's byline, marked as the message row marks it.
+    pub webhook_tagged: String,
+    /// "Webhook", the byline of a webhook whose name is empty.
+    pub webhook_unknown: String,
+}
+
+impl Default for NoticeWords {
+    /// The current client's English text.
+    fn default() -> Self {
+        Self {
+            in_place: "{author} in {place}".into(),
+            mentioned: "{author} mentioned you in {place}".into(),
+            new_in: "New message in {place}".into(),
+            mentioned_in: "You were mentioned in {place}".into(),
+            in_thread: "{channel} \u{203a} {thread}".into(),
+            channel_fallback: "Channel {id}".into(),
+            spoiler: "Spoiler".into(),
+            attachment_one: "sent an attachment".into(),
+            attachment_other: "sent {count} attachments".into(),
+            streamer_title: "OwnCord".into(),
+            streamer_body: "New message".into(),
+            webhook_tagged: "{name} (BOT)".into(),
+            webhook_unknown: "Webhook".into(),
+        }
+    }
+}
+
+/// Fills `{key}` placeholders of `template` in one pass: a value is never
+/// scanned again, and an unknown `{...}` stays as written.
+fn fill(template: &str, values: &[(&str, &str)]) -> String {
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(open) = rest.find('{') {
+        out.push_str(rest.get(..open).unwrap_or_default());
+        let tail = rest.get(open..).unwrap_or_default();
+        let hit = values.iter().find_map(|(key, value)| {
+            let after = tail
+                .strip_prefix('{')?
+                .strip_prefix(key)?
+                .strip_prefix('}')?;
+            Some((*value, after))
+        });
+        match hit {
+            Some((value, after)) => {
+                out.push_str(value);
+                rest = after;
+            }
+            None => {
+                out.push('{');
+                rest = tail.get(1..).unwrap_or_default();
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// One inserted value: control and bidi characters stripped, on one line.
+fn clean(value: &str) -> String {
+    sanitize_plain(value, VALUE).into_owned()
+}
+
+/// Cuts `text` to `max` characters and appends `...` when it was longer.
+fn cut(text: &str, max: usize) -> String {
+    match text.char_indices().nth(max) {
+        Some((end, _)) => format!("{}...", text.get(..end).unwrap_or_default()),
+        None => text.to_owned(),
+    }
+}
+
+impl NoticeWords {
+    /// The place as the title names it: `#channel`, `#parent › thread` or
+    /// the conversation's name.
+    fn place_label(&self, place: NoticePlace<'_>) -> String {
+        match place {
+            NoticePlace::Channel(name) => format!("#{}", clean(name)),
+            NoticePlace::Direct(name) => clean(name),
+            NoticePlace::Thread { channel, thread } => fill(
+                &self.in_thread,
+                &[
+                    ("channel", &format!("#{}", clean(channel))),
+                    ("thread", &clean(thread)),
+                ],
+            ),
+            NoticePlace::Unknown(id) => {
+                format!(
+                    "#{}",
+                    fill(&self.channel_fallback, &[("id", &id.to_string())])
+                )
+            }
+        }
+    }
+
+    /// A webhook's byline for the title: its name cleaned, cut to
+    /// [`WEBHOOK_NAME_CHARS`] with `…`, and marked BOT. The name is chosen by
+    /// whatever posted, so the mark is what tells it from a member.
+    pub fn webhook_author(&self, name: &str) -> String {
+        let cleaned = clean(name);
+        let name = match cleaned.trim() {
+            "" => self.webhook_unknown.as_str(),
+            n => n,
         };
-        let title = match self.server_name {
-            Some(server) => format!("{headline} \u{b7} {}", sanitize_plain(server, TITLE)),
-            None => headline,
-        };
-        let text = sanitize_plain(self.text, BODY);
-        let text = if text.trim().is_empty() {
-            sanitize_plain(self.no_text, BODY)
+        let shown = if name.chars().count() > WEBHOOK_NAME_CHARS {
+            let mut short: String = name.chars().take(WEBHOOK_NAME_CHARS - 1).collect();
+            short.push('\u{2026}');
+            short
         } else {
-            text
+            name.to_owned()
         };
-        let body = match self.place {
-            Place::Channel(_) => format!("{author}: {text}"),
-            Place::Direct => text.into_owned(),
+        fill(&self.webhook_tagged, &[("name", &shown)])
+    }
+
+    fn title(&self, draft: &NoticeDraft<'_>) -> String {
+        let place = self.place_label(draft.place);
+        let template = match (draft.author, draft.mentioned) {
+            (Some(_), true) => &self.mentioned,
+            (Some(_), false) => &self.in_place,
+            (None, true) => &self.mentioned_in,
+            (None, false) => &self.new_in,
+        };
+        let author = clean(draft.author.unwrap_or_default());
+        let title = fill(
+            template,
+            &[("author", &author), ("place", &place), ("channel", &place)],
+        );
+        match draft.server_label {
+            Some(server) => format!("{title} \u{b7} {}", clean(server)),
+            None => title,
+        }
+    }
+
+    fn body(&self, draft: &NoticeDraft<'_>) -> String {
+        let text = clean(draft.body);
+        let text = text.trim();
+        if !text.is_empty() || draft.attachments == 0 {
+            return text.to_owned();
+        }
+        let template = if draft.attachments == 1 {
+            &self.attachment_one
+        } else {
+            &self.attachment_other
+        };
+        fill(template, &[("count", &draft.attachments.to_string())])
+    }
+
+    /// Builds the notice for `target`: each inserted value is sanitised,
+    /// then title and body are cut to [`MAX_TITLE_CHARS`] and
+    /// [`MAX_BODY_CHARS`] with `...`. Streamer mode swaps in its own words.
+    pub fn notice(&self, draft: &NoticeDraft<'_>, target: NoticeTarget) -> Notice {
+        let (title, body) = if draft.streamer {
+            (self.streamer_title.clone(), self.streamer_body.clone())
+        } else {
+            (self.title(draft), self.body(draft))
         };
         Notice {
             tag: NoticeTag {
@@ -116,10 +282,42 @@ impl MessageNotice<'_> {
                 channel: target.channel,
             },
             target,
-            title: sanitize_plain(&title, TITLE).into_owned(),
-            body: sanitize_plain(&body, BODY).into_owned(),
+            title: cut(&title, MAX_TITLE_CHARS),
+            body: cut(&body, MAX_BODY_CHARS),
         }
     }
+}
+
+/// The visible words of a message for a notice: each spoiler is its label
+/// (once per spoiler), a user mention is `@name` (the run text when the
+/// name is unknown), blocks are joined by a space and whitespace is
+/// collapsed.
+pub fn plain_body(
+    rich: &RichText,
+    spoiler_label: &str,
+    user_name: &dyn Fn(UserId) -> Option<String>,
+) -> String {
+    let mut out = String::new();
+    for block in rich.blocks() {
+        let mut spoiler = None;
+        for run in rich.block_runs(block) {
+            if run.spoiler.is_some() {
+                if spoiler != run.spoiler {
+                    out.push_str(spoiler_label);
+                }
+            } else if let RunKind::UserMention(Some(id)) = &run.kind
+                && let Some(name) = user_name(*id)
+            {
+                out.push('@');
+                out.push_str(&name);
+            } else {
+                out.push_str(rich.run_text(run));
+            }
+            spoiler = run.spoiler;
+        }
+        out.push(' ');
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 impl NoticeTarget {
@@ -216,19 +414,25 @@ impl Targets {
     }
 }
 
-/// The OS notifier: shows [`Notice`]s through `owncord-platform` and turns
-/// a click into [`PlatformEvent::NotificationActivated`].
+#[cfg(target_os = "linux")]
+type OsAdapter = owncord_platform::notify::BusNotifier;
+#[cfg(windows)]
+type OsAdapter = owncord_platform::notify::ToastNotifier;
+
+/// The OS notifier: shows [`Notice`]s through `owncord-platform`. A click
+/// becomes [`PlatformEvent::NotificationActivated`] on Linux; on Windows
+/// the toast launches its `owncord-next://` link, which arrives as a later
+/// launch (design note section 5).
 #[derive(Debug)]
 pub struct SystemNotifier {
-    #[cfg(target_os = "linux")]
-    bus: owncord_platform::notify::BusNotifier,
+    #[cfg(any(target_os = "linux", windows))]
+    os: OsAdapter,
     targets: Arc<Targets>,
 }
 
 impl SystemNotifier {
-    /// Connects to the OS notification service. `None` where there is none
-    /// (no notification server, or an OS without an adapter yet); the app
-    /// then uses [`NoNotifier`].
+    /// Connects to the OS notification service. `None` where there is none;
+    /// the app then uses [`NoNotifier`].
     pub async fn start(options: NotifyOptions, events: PlatformEventSender) -> Option<Self> {
         let targets = Arc::new(Targets::default());
         let lookup = Arc::clone(&targets);
@@ -238,16 +442,21 @@ impl SystemNotifier {
             }
         });
         #[cfg(target_os = "linux")]
-        {
-            match owncord_platform::notify::BusNotifier::connect(options, on_click).await {
-                Ok(bus) => Some(Self { bus, targets }),
-                Err(e) => {
-                    tracing::info!(error = %e, "notifications are off");
-                    None
-                }
+        let os = OsAdapter::connect(options, on_click).await;
+        #[cfg(windows)]
+        let os = {
+            drop(on_click);
+            OsAdapter::start(options)
+        };
+        #[cfg(any(target_os = "linux", windows))]
+        match os {
+            Ok(os) => Some(Self { os, targets }),
+            Err(e) => {
+                tracing::info!(error = %e, "notifications are off");
+                None
             }
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", windows)))]
         {
             let _ = (options, on_click, targets);
             None
@@ -258,22 +467,26 @@ impl SystemNotifier {
 impl Notifier for SystemNotifier {
     fn show(&self, notice: Notice) {
         let key = tag_key(&notice.tag);
+        let launch = notice.target.link().map(|l| l.format());
         self.targets.remember(Arc::clone(&key), notice.target);
-        #[cfg(target_os = "linux")]
-        if !self.bus.show(OsNotice {
+        #[cfg(any(target_os = "linux", windows))]
+        if !self.os.show(OsNotice {
             tag: key,
             title: notice.title,
             body: notice.body,
+            launch,
         }) {
             tracing::debug!("a notice was dropped: the queue is full");
         }
+        #[cfg(not(any(target_os = "linux", windows)))]
+        let _ = (key, launch, notice.title, notice.body);
     }
 
     fn withdraw(&self, tag: &NoticeTag) {
         let key = tag_key(tag);
         self.targets.forget(&key);
-        #[cfg(target_os = "linux")]
-        if !self.bus.withdraw(key) {
+        #[cfg(any(target_os = "linux", windows))]
+        if !self.os.withdraw(key) {
             tracing::debug!("a withdrawal was dropped: the queue is full");
         }
     }
@@ -294,44 +507,129 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_channel_notice_names_the_channel_and_the_author() {
-        let n = MessageNotice {
-            place: Place::Channel("general"),
-            author: "Alice",
-            text: "hello\nthere",
-            server_name: None,
-            no_text: "(attachment)",
+    fn draft<'a>(
+        place: NoticePlace<'a>,
+        author: Option<&'a str>,
+        body: &'a str,
+    ) -> NoticeDraft<'a> {
+        NoticeDraft {
+            place,
+            author,
+            mentioned: false,
+            body,
+            attachments: 0,
+            server_label: None,
+            streamer: false,
         }
-        .build(target());
-        assert_eq!(n.title, "#general");
-        assert_eq!(n.body, "Alice: hello there");
-        assert_eq!(n.tag.channel, ChannelId::new(4).unwrap());
+    }
+
+    fn build(d: &NoticeDraft<'_>) -> Notice {
+        NoticeWords::default().notice(d, target())
     }
 
     #[test]
-    fn untrusted_parts_are_cut_and_stripped() {
+    fn titles_follow_the_current_clients_wording() {
+        let channel = NoticePlace::Channel("general");
+        let t = |d: NoticeDraft<'_>| build(&d).title;
+        assert_eq!(t(draft(channel, Some("Ana"), "")), "Ana in #general");
+        let mut d = draft(channel, Some("Ana"), "");
+        d.mentioned = true;
+        assert_eq!(t(d), "Ana mentioned you in #general");
+        assert_eq!(t(draft(channel, None, "")), "New message in #general");
+        d.author = None;
+        assert_eq!(t(d), "You were mentioned in #general");
+        let dm = draft(NoticePlace::Direct("Bob"), Some("Bob"), "hi");
+        assert_eq!(t(dm), "Bob in Bob");
+        let thread = NoticePlace::Thread {
+            channel: "dev",
+            thread: "plan",
+        };
+        assert_eq!(
+            t(draft(thread, Some("Ana"), "")),
+            "Ana in #dev \u{203a} plan"
+        );
+        let unknown = NoticePlace::Unknown(ChannelId::new(7).unwrap());
+        assert_eq!(t(draft(unknown, None, "")), "New message in #Channel 7");
+        let mut d = draft(channel, None, "");
+        d.server_label = Some("Home");
+        assert_eq!(t(d), "New message in #general \u{b7} Home");
+    }
+
+    #[test]
+    fn a_template_is_filled_in_one_pass() {
+        let evil = NoticeDraft {
+            mentioned: false,
+            ..draft(NoticePlace::Channel("{author}"), Some("{place}"), "")
+        };
+        assert_eq!(build(&evil).title, "{place} in #{author}");
+        assert_eq!(
+            fill("{x} {y} {z}", &[("x", "{y}"), ("y", "1")]),
+            "{y} 1 {z}"
+        );
+    }
+
+    #[test]
+    fn title_and_body_are_cut_with_dots_and_stripped() {
         let long = "x".repeat(1000);
-        let n = MessageNotice {
-            place: Place::Direct,
-            author: "Bob\u{202e}evil",
-            text: &long,
-            server_name: Some(&long),
-            no_text: "",
-        }
-        .build(target());
-        assert!(n.title.chars().count() <= MAX_TITLE_CHARS);
-        assert!(n.body.chars().count() <= MAX_BODY_CHARS);
-        assert!(!n.title.contains('\u{202e}'));
-        let empty = MessageNotice {
-            place: Place::Direct,
-            author: "Bob",
-            text: "  ",
-            server_name: None,
-            no_text: "(attachment)",
-        }
-        .build(target());
-        assert_eq!(empty.body, "(attachment)");
+        let d = draft(
+            NoticePlace::Direct("Bob\u{202e}evil\u{7}"),
+            Some("Bob"),
+            &long,
+        );
+        let n = build(&d);
+        assert_eq!(n.body, format!("{}...", "x".repeat(MAX_BODY_CHARS)));
+        assert_eq!(n.title, "Bob in Bobevil");
+        let d = draft(NoticePlace::Channel(&long), Some("A"), "");
+        let n = build(&d);
+        assert_eq!(n.title.chars().count(), MAX_TITLE_CHARS + 3);
+        assert!(n.title.ends_with("..."));
+        let exact = "y".repeat(MAX_BODY_CHARS);
+        assert_eq!(
+            build(&draft(NoticePlace::Direct("B"), None, &exact)).body,
+            exact
+        );
+    }
+
+    #[test]
+    fn an_attachment_only_body_counts_attachments() {
+        let mut d = draft(NoticePlace::Channel("g"), Some("Ana"), "  ");
+        d.attachments = 1;
+        assert_eq!(build(&d).body, "sent an attachment");
+        d.attachments = 3;
+        assert_eq!(build(&d).body, "sent 3 attachments");
+        d.attachments = 0;
+        assert_eq!(build(&d).body, "");
+    }
+
+    #[test]
+    fn streamer_mode_names_nothing() {
+        let mut d = draft(NoticePlace::Channel("secret"), Some("Ana"), "private words");
+        d.streamer = true;
+        let n = build(&d);
+        assert_eq!(
+            (n.title.as_str(), n.body.as_str()),
+            ("OwnCord", "New message")
+        );
+        assert_eq!(n.tag.channel, ChannelId::new(4).unwrap());
+    }
+
+    fn body_of(text: &str) -> String {
+        let names = |id: UserId| (id.get() == 5).then(|| "Ana".to_owned());
+        plain_body(&owncord_text::parse(text), "Spoiler", &names)
+    }
+
+    #[test]
+    fn a_body_is_the_visible_words() {
+        assert_eq!(body_of("hello\n\n  there"), "hello there");
+        assert_eq!(body_of("**bold** and `code`"), "bold and code");
+        assert_eq!(
+            body_of("see ||secret|| and ||more||"),
+            "see Spoiler and Spoiler"
+        );
+        assert_eq!(body_of("||a **b** c||"), "Spoiler");
+        assert_eq!(body_of("hi <@5> and <@6>"), "hi @Ana and <@6>");
+        assert_eq!(body_of("# Title\n> quote\n- item"), "Title quote item");
+        assert_eq!(body_of(""), "");
     }
 
     #[test]
@@ -355,6 +653,20 @@ mod tests {
         assert_eq!(
             channel_only.link().unwrap().format(),
             "owncord-next://channel/4?host=chat.example.org%3A8443"
+        );
+    }
+
+    #[test]
+    fn a_webhook_byline_is_cleaned_cut_and_marked() {
+        let words = NoticeWords::default();
+        assert_eq!(words.webhook_author("Deploy\u{202e}bot"), "Deploybot (BOT)");
+        assert_eq!(words.webhook_author(" \u{7} "), "Webhook (BOT)");
+        let long = "x".repeat(40);
+        let shown = words.webhook_author(&long);
+        assert_eq!(shown, format!("{}\u{2026} (BOT)", "x".repeat(31)));
+        assert_eq!(
+            words.webhook_author(&"y".repeat(32)),
+            format!("{} (BOT)", "y".repeat(32))
         );
     }
 

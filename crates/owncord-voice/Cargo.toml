@@ -12,6 +12,12 @@ owncord-crypto.workspace = true
 owncord-voice-api.workspace = true
 owncord-transport.workspace = true
 owncord-platform.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+owncord-voice-api = { workspace = true, features = ["test-support"] }
+proptest.workspace = true
+secrecy.workspace = true
 
 [lints]
 workspace = true

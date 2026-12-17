@@ -57,6 +57,7 @@ owncord-ui = { path = "app/owncord-ui" }
 feat-connect = { path = "app/features/feat-connect" }
 feat-chat = { path = "app/features/feat-chat" }
 owncord-testserver = { path = "crates/owncord-testserver" }
+owncord-bench = { path = "crates/owncord-bench" }
 
 # Exact pins for the pre-stable UI and media stacks are added here by the
 # first crate that uses them (Cargo warns about unused workspace
@@ -95,6 +96,11 @@ tokio = { version = "1.48.0", default-features = false }
 tokio-util = { version = "0.7.20", default-features = false }
 # Jitter for backoff and gap resumes; seedable in tests. Not for secrets.
 fastrand = "2.3.0"
+# The SDK's process-global signalling hook (G-012), the exact version
+# livekit =0.13.0 resolves, so both see the same registration. Its own
+# clients stay off (deny.toml).
+livekit-net = { version = "=0.2.0", default-features = false }
+async-trait = "0.1.92"
 futures-util = { version = "0.3.31", default-features = false, features = ["std", "sink"] }
 # TLS and HTTP stack (D-05, D-06): rustls with aws-lc-rs installed by us.
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12", "logging"] }

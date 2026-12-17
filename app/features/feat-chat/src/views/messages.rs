@@ -1,16 +1,29 @@
-//! The main pane: channel header, the plain-text message list on GPUI's
-//! `ListState`, and the composer. Rich text, attachments and the hover
-//! toolbar arrive with lanes B and C.
+//! The main pane: channel header, the message list (`MessageList`) and the
+//! composer. Rich text, attachments and the hover toolbar arrive with
+//! lanes B and C.
+
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, Styled as _, Window, div, list, prelude::FluentBuilder as _, px,
+    AnyElement, App, Context, ElementId, Entity, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, Styled as _, WeakEntity, Window, div,
+    prelude::FluentBuilder as _, px,
 };
-use owncord_client::types::RowState;
+use owncord_client::types::{ChannelId, MessageKey, RowState, UserId};
 use owncord_ui::components::{Delivery, MessageRowView};
-use owncord_ui::{Key, Text, Theme, UserText};
-use owncord_viewmodel::{TimeLabel, time_label};
+use owncord_ui::{
+    Key, LinkOpen, RenderRow, RichAction, RichText, RichTextView, Text, Theme, UserText,
+    link_to_open,
+};
+use owncord_viewmodel::{
+    Date, DayLabel, MemberList, TimeLabel, ViewModels, WindowRow, clock, day_label, full_date_time,
+    now_unix, time_label,
+};
 
+use super::rich::{ChatResolve, NameIndex};
 use super::shell::ServerShell;
 
 fn delivery(state: &RowState) -> Delivery {
@@ -29,29 +42,268 @@ fn time_text(label: TimeLabel) -> SharedString {
     }
 }
 
-fn row(shell: &ServerShell, ix: usize, cx: &gpui::App) -> AnyElement {
-    let Some(open) = &shell.open else {
-        return div().into_any_element();
-    };
-    let Some(r) = open.window.read(cx).rows().get(ix) else {
-        return div().into_any_element();
-    };
+/// Spoilers the reader opened, per message; one open window's worth.
+pub(crate) type Revealed = Rc<RefCell<HashMap<MessageKey, Rc<HashSet<u32>>>>>;
+
+/// The names rows resolve; the shell swaps in a new index when they change.
+pub(crate) type Names = Rc<RefCell<Rc<NameIndex>>>;
+
+/// What the main pane's rows need besides the row: `today` names "Today"
+/// and "Yesterday", `models` resolve mentions, `shell` acts on clicks.
+pub(crate) struct RowContext {
+    pub(crate) today: Rc<Cell<Date>>,
+    pub(crate) models: Entity<ViewModels>,
+    pub(crate) shell: WeakEntity<ServerShell>,
+    pub(crate) revealed: Revealed,
+    pub(crate) names: Names,
+}
+
+/// Draws the main pane's rows.
+pub(crate) fn row_renderer(ctx: RowContext) -> RenderRow {
+    let ctx = Rc::new(ctx);
+    Rc::new(move |r, ix, _, cx| row(r, ix, &ctx, cx))
+}
+
+fn day_text(label: DayLabel) -> SharedString {
+    match label {
+        DayLabel::Today => Text::new(Key::DayToday).resolve(),
+        DayLabel::Yesterday => Text::new(Key::DayYesterday).resolve(),
+        DayLabel::Other(s) => s.into(),
+    }
+}
+
+fn row(r: &WindowRow, ix: usize, ctx: &Rc<RowContext>, cx: &mut App) -> AnyElement {
+    let today = ctx.today.get();
     let time = match (r.starts_group, r.local_time) {
-        (true, Some(local)) => time_text(time_label(local, shell.today)),
-        _ => SharedString::default(),
+        (true, Some(local)) => time_text(time_label(local, today)),
+        (false, Some(local)) => clock(local).into(),
+        (_, None) => SharedString::default(),
     };
+    let day = r
+        .local_time
+        .filter(|_| r.starts_day)
+        .map(|local| day_text(day_label(local.date(), today)));
+    let key = r.row.key;
+    let revealed = ctx.revealed.borrow().get(&key).cloned().unwrap_or_default();
+    let color = delivery(&r.row.state).body_color(&Theme::of(cx).colors);
+    let body = {
+        let index = Rc::clone(&ctx.names.borrow());
+        let resolve = ChatResolve {
+            index: &index,
+            tz: ctx.models.read(cx).tz(),
+            now: now_unix(),
+        };
+        RichTextView::new(
+            ElementId::NamedInteger("message-body".into(), ix as u64),
+            &r.row.rich,
+            &r.row.mentions,
+            &resolve,
+        )
+    };
+    let on_ctx = Rc::clone(ctx);
+    let rich = Arc::clone(&r.row.rich);
+    let body = body
+        .revealed(revealed)
+        .text_color(color)
+        .on_action(move |action, window, cx| on_action(&on_ctx, key, &rich, action, window, cx));
     // No per-row spacing that depends on the row's place: the list caches
     // each row's height, so the list itself carries the bottom padding.
     div()
         .debug_selector(move || format!("message-row-{ix}"))
-        .child(MessageRowView::new(
-            UserText::new(r.row.author_name.to_string()),
-            UserText::new(r.row.content.to_string()),
-            time,
-            r.starts_group,
-            delivery(&r.row.state),
-        ))
+        .child(
+            MessageRowView::new(
+                UserText::new(r.row.author_name.to_string()),
+                body,
+                time,
+                r.starts_group,
+            )
+            .day(day)
+            .when_some(r.local_time, |v, local| {
+                v.time_detail(
+                    ElementId::NamedInteger("message-time".into(), ix as u64),
+                    full_date_time(local).into(),
+                )
+            }),
+        )
         .into_any_element()
+}
+
+fn on_action(
+    ctx: &RowContext,
+    key: MessageKey,
+    rich: &RichText,
+    action: RichAction,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    match action {
+        RichAction::Spoiler(id) => {
+            let mut map = ctx.revealed.borrow_mut();
+            let set = map.entry(key).or_default();
+            if !set.contains(&id) {
+                Rc::make_mut(set).insert(id);
+                window.refresh();
+            }
+        }
+        RichAction::Link(ix) => match link_to_open(rich, ix) {
+            LinkOpen::Open(url) => cx.open_url(&url),
+            // The ask before leaving for an untrusted host is a later
+            // screen; until then such a link stays shut.
+            LinkOpen::Confirm { .. } | LinkOpen::Refused => {}
+        },
+        RichAction::Channel(channel) | RichAction::Message { channel, .. } => {
+            // The jump to the message itself comes with history jumps.
+            drop(
+                ctx.shell
+                    .update(cx, |shell, cx| shell.select_channel(channel, cx)),
+            );
+        }
+        // Profiles and invites are screens of later lanes.
+        RichAction::User(_) | RichAction::Invite { .. } => {}
+    }
+}
+
+/// The typing line for `users`, names from `members`; `None` when nobody
+/// types. Wording as the current client's `typing.*` strings.
+pub(crate) fn typing_text(users: &[UserId], members: &MemberList) -> Option<SharedString> {
+    let name = |u: &UserId| -> SharedString {
+        members.members().iter().find(|m| m.user == *u).map_or_else(
+            || Text::new(Key::TypingSomeone).resolve(),
+            |m| m.name.to_string().into(),
+        )
+    };
+    let text = match users {
+        [] => return None,
+        [a] => Text::new(Key::TypingOne).arg("name", name(a)),
+        [a, b] => Text::new(Key::TypingTwo)
+            .arg("first", name(a))
+            .arg("second", name(b)),
+        [a, b, c] => Text::new(Key::TypingThree)
+            .arg("first", name(a))
+            .arg("second", name(b))
+            .arg("third", name(c)),
+        _ => Text::new(Key::TypingMany),
+    };
+    Some(text.resolve())
+}
+
+/// The line above the composer naming who types in the open channel. Its
+/// own view, so a typing change redraws only this line.
+pub struct TypingLine {
+    models: Entity<ViewModels>,
+    _subscriptions: Vec<gpui::Subscription>,
+}
+
+impl TypingLine {
+    /// The line over `models`.
+    pub fn new(models: Entity<ViewModels>, cx: &mut Context<Self>) -> Self {
+        let m = models.read(cx);
+        let (activity, members, navigator, tree) = (
+            m.activity.clone(),
+            m.members.clone(),
+            m.navigator.clone(),
+            m.tree.clone(),
+        );
+        let subs = vec![
+            cx.observe(&activity, |_, _, cx| cx.notify()),
+            cx.observe(&members, |_, _, cx| cx.notify()),
+            cx.observe(&navigator, |_, _, cx| cx.notify()),
+            cx.observe(&tree, |_, _, cx| cx.notify()),
+        ];
+        Self {
+            models,
+            _subscriptions: subs,
+        }
+    }
+
+    /// The text drawn now, `None` when nobody types.
+    pub fn text(&self, cx: &App) -> Option<SharedString> {
+        let m = self.models.read(cx);
+        let nav = m.navigator.read(cx);
+        let (session, channel) = (nav.session()?, nav.main_channel()?);
+        // The members are those of the tree's session; another session's
+        // typists would get the wrong names.
+        if m.tree.read(cx).session() != Some(session) {
+            return None;
+        }
+        typing_text(
+            m.activity.read(cx).typing(session, channel),
+            m.members.read(cx),
+        )
+    }
+}
+
+impl gpui::Render for TypingLine {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = *Theme::of(cx);
+        let text = self.text(cx);
+        div()
+            .debug_selector(|| "typing-line".into())
+            .flex_none()
+            .h(px(20.))
+            .px(t.space.s4)
+            .truncate()
+            .text_size(t.text.sm)
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(t.colors.text_muted)
+            .when_some(text, |d, text| d.child(text))
+    }
+}
+
+/// What an empty channel shows (UI-07): the channel icon in a circle,
+/// "Welcome to #name" and the start line.
+pub(crate) fn start_view(
+    models: Entity<ViewModels>,
+    channel: ChannelId,
+) -> impl Fn(&mut Window, &mut App) -> AnyElement + 'static {
+    move |_, cx| {
+        let t = *Theme::of(cx);
+        let c = t.colors;
+        let name = models
+            .read(cx)
+            .tree
+            .read(cx)
+            .channel(channel)
+            .map(|ch| ch.name.to_string())
+            .unwrap_or_default();
+        div()
+            .debug_selector(|| "channel-start".into())
+            .px(t.space.s4)
+            .flex()
+            .flex_col()
+            .gap(t.space.s2)
+            .child(
+                div()
+                    .size(px(64.))
+                    .rounded_full()
+                    .bg(c.bg_active)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(t.text.display)
+                    .text_color(c.header_primary)
+                    .child("#"),
+            )
+            .child(
+                div()
+                    .mt(t.space.s2)
+                    .font_weight(FontWeight::BOLD)
+                    .text_size(t.text.xxl)
+                    .text_color(c.header_primary)
+                    .child(
+                        Text::new(Key::ChannelWelcome)
+                            .arg("channel", name)
+                            .resolve(),
+                    ),
+            )
+            .child(
+                div()
+                    .text_size(t.text.md)
+                    .text_color(c.text_muted)
+                    .child(Text::new(Key::ChannelWelcomeHint).resolve()),
+            )
+            .into_any_element()
+    }
 }
 
 /// The main pane card.
@@ -77,13 +329,10 @@ pub fn main_pane(
             )
         },
     );
-    let messages = list(
-        shell.list.clone(),
-        cx.processor(|this, ix, _window, cx| row(this, ix, cx)),
-    )
-    .flex_1()
-    .min_h_0()
-    .pb(t.space.s4);
+    let messages = div()
+        .flex_1()
+        .min_h_0()
+        .when_some(shell.open.as_ref(), |d, open| d.child(open.list.clone()));
     div()
         .debug_selector(|| "main-pane".into())
         .flex_1()
@@ -130,12 +379,73 @@ pub fn main_pane(
                 }),
         )
         .child(messages)
+        .child(shell.typing.clone())
         .child(
             div()
                 .debug_selector(|| "composer".into())
                 .flex_none()
                 .px(t.space.s4)
-                .pb(t.space.s6)
+                .pb(t.space.s4)
                 .child(shell.composer.render("composer".into())),
         )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use owncord_client::types::{
+        Delta, DeltaKind, MemberRow, PresenceRow, Rev, SessionId, UserId, UserStatus,
+    };
+    use owncord_viewmodel::MemberList;
+
+    use super::typing_text;
+
+    fn u(n: i64) -> UserId {
+        UserId::new(n).unwrap()
+    }
+
+    fn list(names: &[&str]) -> MemberList {
+        let members: Vec<_> = names
+            .iter()
+            .zip(1..)
+            .map(|(name, n)| {
+                (
+                    Arc::new(MemberRow::new(u(n), name)),
+                    Arc::new(PresenceRow::new(UserStatus::Online)),
+                )
+            })
+            .collect();
+        let mut l = MemberList::new();
+        l.apply(&Delta {
+            session_id: SessionId::new(1).unwrap(),
+            rev: Rev(1),
+            kind: DeltaKind::MembersSnapshot {
+                members: members.into(),
+            },
+        });
+        l
+    }
+
+    #[test]
+    fn the_typing_line_names_up_to_three_people() {
+        let l = list(&["ada", "bo", "cy", "di"]);
+        let t = |users: &[UserId]| typing_text(users, &l).map(|s| s.to_string());
+        assert_eq!(t(&[]), None);
+        assert_eq!(t(&[u(1)]).as_deref(), Some("ada is typing..."));
+        assert_eq!(
+            t(&[u(1), u(2)]).as_deref(),
+            Some("ada and bo are typing...")
+        );
+        assert_eq!(
+            t(&[u(1), u(2), u(3)]).as_deref(),
+            Some("ada, bo, and cy are typing...")
+        );
+        assert_eq!(
+            t(&[u(1), u(2), u(3), u(4)]).as_deref(),
+            Some("Several people are typing...")
+        );
+        // A typist the member list does not hold yet.
+        assert_eq!(t(&[u(9)]).as_deref(), Some("Someone is typing..."));
+    }
 }

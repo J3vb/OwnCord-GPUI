@@ -12,6 +12,10 @@ use std::sync::Arc;
 mod linux;
 #[cfg(target_os = "linux")]
 pub use linux::{BusNotifier, NotifyError};
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::{NotifyError, ToastNotifier, set_process_app_id};
 
 /// Notices queued for the worker before new ones are dropped.
 pub const NOTICE_QUEUE: usize = 16;
@@ -29,6 +33,9 @@ pub struct OsNotice {
     /// The body, plain text; the adapter escapes it where the OS reads
     /// markup.
     pub body: String,
+    /// The `owncord-next://` link a click opens where the OS launches links
+    /// itself (Windows); Linux reports the click by tag instead.
+    pub launch: Option<String>,
 }
 
 /// Fixed parts of every notice.

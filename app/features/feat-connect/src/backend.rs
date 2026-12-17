@@ -4,7 +4,8 @@
 //! pending certificate, the signed-in token); the view never holds them.
 
 use gpui::{App, SharedString, Task};
-use owncord_client::types::{FailureKind, SecretString, SessionId};
+use owncord_client::types::{FailureKind, SecretString, SessionId, UserId};
+use owncord_client::{ProfileError, SavedServer, ServerHealth};
 
 /// What the form submits.
 #[derive(Debug)]
@@ -13,8 +14,15 @@ pub struct SignInRequest {
     pub address: String,
     /// Username.
     pub username: String,
-    /// Password.
+    /// Password; empty with `use_saved`.
     pub password: SecretString,
+    /// Sign in with the password the keychain remembers for this server's
+    /// account instead of `password`.
+    pub use_saved: bool,
+    /// Remember the password once the session starts (Remember password).
+    pub remember: bool,
+    /// Sign in at launch from now on (Auto connect); needs `remember`.
+    pub auto_login: bool,
 }
 
 /// A certificate waiting for the user's decision (TLS-2, TLS-5).
@@ -37,6 +45,8 @@ pub struct SignedInfo {
     pub server: SharedString,
     /// The user's name, when the server sent it.
     pub user_name: Option<SharedString>,
+    /// The user's id, when the server sent it.
+    pub user: Option<UserId>,
 }
 
 /// Where a step led.
@@ -57,6 +67,27 @@ pub enum BackendStep {
     NotConnected(FailureKind),
 }
 
+/// A saved file that did not load, shown on the sign-in screen
+/// (TLS-12, section 11.2). Each holds the file's path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SavedFileNotice {
+    /// The certificate pins could not be read: sign-in is off this run.
+    PinsUnreadable(SharedString),
+    /// The saved servers could not be read: the list starts empty and is
+    /// not saved.
+    ServersUnreadable(SharedString),
+    /// A file from a newer version: read, but not saved this run.
+    Newer(SharedString),
+}
+
+impl SavedFileNotice {
+    /// Whether sign-in must not run.
+    #[must_use]
+    pub fn blocks_sign_in(&self) -> bool {
+        matches!(self, Self::PinsUnreadable(_))
+    }
+}
+
 /// The result of a step.
 pub type StepTask = Task<Result<BackendStep, FailureKind>>;
 
@@ -73,4 +104,25 @@ pub trait ConnectBackend: 'static {
     fn retry_connect(&self, cx: &mut App) -> StepTask;
     /// Forgets every pending step (cancel, certificate refused).
     fn abandon(&self);
+    /// The saved servers, in list order (UI-01).
+    fn saved_servers(&self) -> Vec<SavedServer>;
+    /// Removes a saved server from the list and its accounts' keychain
+    /// entries (KEY-6); nothing on the server changes.
+    fn forget_server(&self, key: &str, cx: &mut App);
+    /// The saved files that did not load this run.
+    fn saved_file_notices(&self) -> Vec<SavedFileNotice>;
+    /// Asks the server at `address` how it is (the row's health line).
+    fn check_health(&self, address: &str, cx: &mut App) -> Task<ServerHealth>;
+    /// Adds a server by hand (the Add Server dialog); returns its key.
+    ///
+    /// # Errors
+    ///
+    /// Why the list refused it.
+    fn add_server(&self, name: &str, address: &str) -> Result<String, ProfileError>;
+    /// Turns Auto connect on or off for a saved server; returns whether it
+    /// is on now (it needs a remembered password).
+    fn set_auto_login(&self, key: &str, on: bool) -> bool;
+    /// The saved server to sign in to at launch: `Some` at most once per
+    /// app run, so a later sign-in screen does not sign in by itself.
+    fn take_auto_connect(&self) -> Option<String>;
 }

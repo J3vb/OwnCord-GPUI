@@ -15,12 +15,12 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| Connect page, saved server profiles | not started |
+| Connect page, saved server profiles | partial: saved server list with add, remove and pick (UI-01), online count and response time per server, Remember password and Auto connect |
 | Login form (password) | partial: server address, username and password; no saved-server panel or remember-me yet |
 | TOTP second step | partial: six-digit code step with Escape back to the form; look needs a mockup pick |
 | Register by invite | not started |
 | Account recovery | not started |
-| Auto-login / saved credentials | not started |
+| Auto-login / saved credentials | partial: Remember password (OS keychain) and Auto connect per saved server (UI-01); no notice yet when the OS has no keychain |
 | Certificate trust (TOFU) | partial: trust/refuse prompt for a new certificate at sign-in; pins kept in memory only, prompt look needs a mockup pick |
 | Logout / session end | in progress: "Signing out" wait while the previous sign-in tears down |
 | Session revalidation / ban / kick | not started |
@@ -36,8 +36,8 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| Channel list / sidebar | partial: categories, text and voice channels, voice participants, keyboard next/previous; no unread, collapse or context menu |
-| Message list | partial: plain text, grouped by author with time labels, follows the newest message; no rich content |
+| Channel list / sidebar | partial: categories, text and voice channels, voice participants, keyboard next/previous, unread channels bright with a pip and a red mention count (UI-13); no collapse or context menu |
+| Message list | partial: rich text, grouped by author, day dividers ("Today", "Yesterday", full date), follow-up times on hover, the full date and time on hovering a time, placeholder rows while loading, a welcome line in an empty channel, 10,000-row scroll measured (B5); dates and times are not region-aware yet; no attachments, reactions or hover toolbar |
 | History fetch, windows, gap fill | not started |
 | Composer | partial: single-line plain text send; no multiline, mentions, attachments or drafts |
 | Optimistic send + retry | not started |
@@ -47,8 +47,9 @@ Settings rows are the settings tabs of the current client.
 | Polls | not started |
 | Mentions | partial: parsed (`<@id>`, `<@&id>`, `@name`, `@everyone`, `@here`, `#channel`); resolution and chips not started |
 | Slash commands (plugins) | not started |
-| Typing indicator | not started |
-| Read state and unread | not started |
+| Typing indicator | partial: core tracks who types per channel (5 s expiry, ends on their message, ban or channel delete); drawn as the line above the composer (one, two, three names, then "Several people") |
+| Read state and unread | partial: core keeps unread and mention counters per channel from `ready`, `read_state`, `mention_count`, `channel_activity` and live messages, and marks the main channel read while the window is focused and at the bottom; DMs, threads, mark unread and the NEW line not yet; drawn in the sidebar and on the server tabs |
+| Webhook, imported and server rows | partial: rows carry who to name (webhook name with a bot mark and picture, imported name and colour) and the server row kind, a kind from a newer server included; not drawn yet |
 | Message context menu / action bar | not started |
 | Jump to message / permalinks | not started |
 | Media gallery | not started |
@@ -58,7 +59,7 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| Markdown parse + render | partial: parser at parity with the current client on the shared corpus (`owncord-text`, lane E); rendering in lane B. Differences by design: a `:shortcode:` running into a pasted `owncord://` link gives way to the link (the client keeps the emoji when the server has one by that name); unicode emoji are left to the font (O-09), no jumbo emoji-only size yet |
+| Markdown parse + render | partial: parser at parity with the current client on the shared corpus (`owncord-text`, lane E); rendering in lane B. Differences by design: a `:shortcode:` running into a pasted `owncord://` link gives way to the link (the client keeps the emoji when the server has one by that name); unicode emoji are left to the font (O-09), no jumbo emoji-only size yet; a spoiler nested in a spoiler is uncovered with its outer one (the client asks for a second click) |
 | Custom emoji and stickers | not started |
 | Image attachments, lightbox | not started |
 | Video / audio attachments | not started; video as poster plus open externally until phase 4 (O-05) |
@@ -96,7 +97,7 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| Member list | partial: one list in name order (presence kept in the view model, not drawn yet); no role groups or profile popup |
+| Member list | partial: core keeps profiles, roles, timeouts and presence; the view model groups members as UI-13 (hoisted roles, then Online, then Offline, role name colours); drawn with group counts, presence dots, the custom status or game line, a speaker for members in voice and offline rows dimmed; no profile popup or folding groups |
 | Profile popup / card | not started |
 | Own profile edit | not started |
 | Permissions (client-side) | not started |
@@ -111,19 +112,19 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| Own status | not started |
+| Own status | partial: the user bar's status menu (UI-14) sets Online, Idle, Do Not Disturb or Invisible and the custom status line, and copies the user ID; changes wait for the server's one-per-10-s budget and a rate-limited one goes again; status durations, "clear after", a message when the server refuses a change, Edit profile, Sign out and keeping the chosen status across launches not started |
 | Auto-idle | not started |
-| Game activity | not started |
-| Music / listening activity | not started |
-| Typing, latency | not started |
+| Game activity | partial: core keeps game activity from `ready` and `presence`; the member list shows "Playing {game}" |
+| Music / listening activity | partial: core keeps listening activity from `ready` and `presence`; not drawn yet |
+| Typing, latency | partial: typing tracked and drawn (see Typing indicator); latency not started |
 | Streamer mode | not started |
 
 ## Notifications and unread
 
 | Feature | Status |
 | --- | --- |
-| Desktop notifications | partial: Linux adapter (replace per channel, click opens the channel) built and tested; Windows toasts and the when-to-notify rules not started |
-| Unread badge | not started |
+| Desktop notifications | partial: Linux adapter (replace per channel, click opens the channel) built and tested; Windows toasts (replace per channel by tag, click opens the channel through the `owncord-next://` link) built; the when-to-notify rules (a port of the current client's, D-44) built, tested and wired: live messages, activity and mention rises become popups, a webhook named by its byline and marked BOT; channels of a server that is not the one shown, DMs and threads are not known by name yet; flash and chime planned only |
+| Unread badge | partial: sidebar channel rows and server tabs; the tray tooltip shows the unread mention count over all signed-in servers ("99+" past 99); the taskbar badge not started |
 | Taskbar flash / attention | not started |
 | Per-channel notification settings | not started |
 | Server default notification level | not started |
@@ -238,12 +239,12 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| System tray | partial: Linux (StatusNotifierItem): Show/Hide and Quit, close-to-tray with the window reopened on Show, a launch, a link or the tray host going away; Windows tray, unread tooltip, status and voice items not started |
+| System tray | partial: Linux (StatusNotifierItem): Show/Hide and Quit, close-to-tray with the window reopened on Show, a launch, a link or the tray host going away; Windows (tray-icon): the same Show/Hide and Quit, left click toggles the window; unread mention count in the tooltip; status and voice items not started |
 | Autostart | not started |
 | Global shortcuts | not started |
 | Deep links | partial: `owncord-next://` message and channel links open the channel (signed-in server, channel in the tree) and bring the window forward, also when the link started the app; jump to the message waits for the message list; invite links only bring the window forward until the registration screen exists; handler registered per user in release builds |
 | Single instance | done: a second launch hands its link to the running app and exits (Windows, Linux) |
-| Window state | partial: custom top bar with window buttons, minimum size 940x600; size and position not saved |
+| Window state | partial: custom top bar with window buttons, minimum size 640x480 (narrow windows fold panels, UI-10); size and position not saved |
 | Pop-out windows | not started |
 | Clipboard | not started |
 | External open | not started |

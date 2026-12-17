@@ -1,0 +1,379 @@
+//! `MessageList` (section 10.3): one conversation's rows on GPUI's
+//! variable-height `ListState`, instantiable per conversation (main pane,
+//! thread, DM popup, search results).
+//!
+//! What it adds to `ListState` (section 8, "Message list"):
+//! - The window's [`ListChange`]s become splices (rows came or went) and
+//!   remeasures (rows changed in place), so the reader never moves (G-220).
+//! - Its own scroll anchor, `(MessageKey, offset)`, kept across a
+//!   [`ListChange::Reset`] (a revalidation snapshot), which drops
+//!   `ListState`'s own anchor. At the live edge the list follows the tail.
+//! - History paging requests as [`MessageListEvent`]s when the reader nears
+//!   either end of what the window holds; the feature turns them into
+//!   client commands (this crate never calls the client).
+//! - Its empty states (UI-07): placeholder rows while the first rows load,
+//!   and the owner's start view once the window holds the whole, empty,
+//!   history.
+
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use gpui::{
+    AnyElement, App, Context, Entity, EventEmitter, IntoElement, ListAlignment, ListOffset,
+    ListState, ParentElement as _, Pixels, Render, Styled as _, Subscription, Window, div, list,
+    px,
+};
+use owncord_client::types::{HistoryEdge, MessageKey};
+use owncord_viewmodel::{ListChange, MessageWindow, WindowRow};
+
+/// Rows from an end of the held rows at which the next page is asked for.
+/// A page is 100 rows, so the reader never reaches the end of a loaded page
+/// on an ordinary fling while the next one loads.
+pub const PAGE_AHEAD_ROWS: usize = 30;
+
+/// A page that failed is asked for again no sooner than this, so a reader
+/// scrolling against an unreachable server does not send a request per
+/// scroll event.
+const RETRY_FAILED_AFTER: Duration = Duration::from_secs(2);
+
+/// How far beyond the viewport rows are laid out, so a fast fling does not
+/// show blank space.
+const OVERDRAW: Pixels = px(800.);
+
+/// What the list asks of its owner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MessageListEvent {
+    /// The reader nears the oldest held row and older history exists.
+    NeedOlder,
+    /// The reader nears the newest held row of a window detached from the
+    /// live tail.
+    NeedNewer,
+    /// The reader reached the live edge (following the tail of an attached
+    /// window): loaded history can be released.
+    AtLiveEdge,
+    /// Whether the reader is at the live edge changed (read state).
+    AtBottom(bool),
+}
+
+/// Renders one row: the window row and its index.
+pub type RenderRow = Rc<dyn Fn(&WindowRow, usize, &mut Window, &mut App) -> AnyElement>;
+
+/// Draws what an empty conversation shows ("Welcome to #name").
+pub type RenderStart = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+
+/// What an empty list shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmptyState {
+    /// Rows are on their way (or the first page failed and is retried):
+    /// placeholder rows.
+    Loading,
+    /// The conversation has no message at all: the start view.
+    Start,
+}
+
+/// The empty state of a window without rows; `None` when it holds rows.
+pub fn empty_state(w: &MessageWindow) -> Option<EmptyState> {
+    match (w.is_empty(), w.older()) {
+        (false, _) => None,
+        (true, HistoryEdge::End) => Some(EmptyState::Start),
+        (true, _) => Some(EmptyState::Loading),
+    }
+}
+
+/// Where the reader is, by message rather than by index or pixel.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Anchor {
+    /// The row at the top of the viewport.
+    pub key: MessageKey,
+    /// How far into that row the viewport starts.
+    pub offset: Pixels,
+}
+
+/// One conversation's message list.
+pub struct MessageList {
+    window: Entity<MessageWindow>,
+    list: ListState,
+    /// The keys of the list's items, as of the last applied batch: between
+    /// a window change and its batch the window's indices no longer match
+    /// the list's, so the anchor is read here.
+    keys: Vec<MessageKey>,
+    render_row: RenderRow,
+    at_bottom: bool,
+    /// Space below the last row, inside the scrolled content.
+    bottom_padding: Pixels,
+    /// When a `Failed` end was last asked for: (older, newer).
+    retried: (Option<Instant>, Option<Instant>),
+    render_start: Option<RenderStart>,
+    _changes: Subscription,
+}
+
+impl EventEmitter<MessageListEvent> for MessageList {}
+
+impl MessageList {
+    /// A list over `window`, opened at the live edge, drawing rows with
+    /// `render_row`.
+    pub fn new(
+        window: Entity<MessageWindow>,
+        render_row: RenderRow,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let keys = window.update(cx, |w, _| {
+            w.take_changes();
+            keys_of(w)
+        });
+        let count = keys.len();
+        let list = ListState::new(count, ListAlignment::Bottom, OVERDRAW);
+        list.set_follow_mode(gpui::FollowMode::Tail);
+        list.scroll_to_end();
+        // GPUI calls the handler with the list state borrowed (G-223): the
+        // handler reads the event, never the state.
+        let this = cx.entity().downgrade();
+        list.set_scroll_handler(move |ev, _, cx| {
+            let view = Viewport {
+                top: ev.visible_range.start,
+                near_end: ev.visible_range.end.saturating_add(PAGE_AHEAD_ROWS) >= ev.count,
+                following: ev.is_following_tail,
+            };
+            this.update(cx, |l, cx| l.check_edges(view, cx)).ok();
+        });
+        let changes = cx.observe(&window, |this, _, cx| this.apply_changes(cx));
+        Self {
+            window,
+            list,
+            keys,
+            render_row,
+            at_bottom: true,
+            bottom_padding: px(0.),
+            retried: (None, None),
+            render_start: None,
+            _changes: changes,
+        }
+    }
+
+    /// Sets the space below the last row. Rows carry no spacing that
+    /// depends on their place, since the list caches each row's height.
+    pub fn set_bottom_padding(&mut self, padding: Pixels, cx: &mut Context<Self>) {
+        self.bottom_padding = padding;
+        cx.notify();
+    }
+
+    /// Sets what an empty conversation shows.
+    pub fn set_start_view(&mut self, render: RenderStart, cx: &mut Context<Self>) {
+        self.render_start = Some(render);
+        cx.notify();
+    }
+
+    /// The window shown.
+    pub fn window(&self) -> &Entity<MessageWindow> {
+        &self.window
+    }
+
+    /// The list state (tests and measurements drive scrolling through it).
+    pub fn list_state(&self) -> &ListState {
+        &self.list
+    }
+
+    /// Where the reader is: `None` when following the tail.
+    pub fn anchor(&self) -> Option<Anchor> {
+        if self.list.is_following_tail() {
+            return None;
+        }
+        let top = self.list.logical_scroll_top();
+        self.keys.get(top.item_ix).map(|key| Anchor {
+            key: *key,
+            offset: top.offset_in_item,
+        })
+    }
+
+    /// Measures every row again where it stands (names, roles or channels
+    /// that rows resolve changed), keeping the reader in place.
+    pub fn remeasure_all(&mut self, cx: &mut Context<Self>) {
+        let count = self.list.item_count();
+        self.list.remeasure_items(0..count);
+        cx.notify();
+    }
+
+    /// Scrolls to the live edge and follows it.
+    pub fn scroll_to_end(&mut self, cx: &mut Context<Self>) {
+        self.list.set_follow_mode(gpui::FollowMode::Tail);
+        self.list.scroll_to_end();
+        cx.notify();
+    }
+
+    fn apply_changes(&mut self, cx: &mut Context<Self>) {
+        // The anchor as it was before this batch, by message: a reset loses
+        // ListState's own.
+        let before = self.anchor();
+        let changes = self.window.update(cx, |w, _| w.take_changes());
+        if !changes.is_empty() {
+            self.keys = keys_of(self.window.read(cx));
+        }
+        let mut reset = false;
+        for change in changes {
+            match change {
+                ListChange::Splice { range, count } => self.list.splice(range, count),
+                ListChange::Changed { range } => self.list.remeasure_items(range),
+                ListChange::Reset { count } => {
+                    self.list.reset(count);
+                    reset = true;
+                }
+            }
+        }
+        if reset {
+            self.restore(before);
+        }
+        let view = self.viewport();
+        self.check_edges(view, cx);
+        cx.notify();
+    }
+
+    /// After a reset: back to the anchored message, or the nearest newer
+    /// one when it is gone; to the live edge when there was no anchor or
+    /// nothing newer is held.
+    fn restore(&mut self, anchor: Option<Anchor>) {
+        let keys = &self.keys;
+        let target = anchor.and_then(|a| {
+            keys.iter()
+                .position(|k| *k == a.key)
+                .map(|ix| (ix, a.offset))
+                .or_else(|| keys.iter().position(|k| *k > a.key).map(|ix| (ix, px(0.))))
+        });
+        match target {
+            // `scroll_to` pauses following and keeps Tail mode, so reaching
+            // the bottom again resumes it.
+            Some((item_ix, offset_in_item)) => {
+                self.list.scroll_to(ListOffset {
+                    item_ix,
+                    offset_in_item,
+                });
+            }
+            None => {
+                self.list.set_follow_mode(gpui::FollowMode::Tail);
+                self.list.scroll_to_end();
+            }
+        }
+    }
+
+    /// The viewport as the list state has it (outside the scroll handler).
+    fn viewport(&self) -> Viewport {
+        let count = self.keys.len();
+        Viewport {
+            top: self.list.logical_scroll_top().item_ix,
+            near_end: self
+                .list
+                .item_is_below_viewport(count.saturating_sub(PAGE_AHEAD_ROWS))
+                == Some(false),
+            following: self.list.is_following_tail(),
+        }
+    }
+
+    /// Asks for pages near either end, and reports the live edge.
+    fn check_edges(&mut self, view: Viewport, cx: &mut Context<Self>) {
+        let (older, newer) = {
+            let w = self.window.read(cx);
+            (w.older(), w.newer())
+        };
+        let count = self.keys.len();
+        let at_bottom = view.following && newer == HistoryEdge::End;
+        if at_bottom != self.at_bottom {
+            self.at_bottom = at_bottom;
+            cx.emit(MessageListEvent::AtBottom(at_bottom));
+            if at_bottom {
+                cx.emit(MessageListEvent::AtLiveEdge);
+            }
+        }
+        if count == 0 {
+            return;
+        }
+        let now = Instant::now();
+        if view.top < PAGE_AHEAD_ROWS && may_ask(older, &mut self.retried.0, now) {
+            cx.emit(MessageListEvent::NeedOlder);
+        }
+        if view.near_end && may_ask(newer, &mut self.retried.1, now) {
+            cx.emit(MessageListEvent::NeedNewer);
+        }
+    }
+}
+
+/// What the edge checks need of the viewport.
+#[derive(Debug, Clone, Copy)]
+struct Viewport {
+    /// The first visible row.
+    top: usize,
+    /// The newest rows are within [`PAGE_AHEAD_ROWS`] of the viewport.
+    near_end: bool,
+    /// Following the tail.
+    following: bool,
+}
+
+fn keys_of(w: &MessageWindow) -> Vec<MessageKey> {
+    w.rows().iter().map(|r| r.row.key).collect()
+}
+
+/// Whether an end may be asked for now: `More` always (the client ignores
+/// repeats while a page loads), `Failed` once per [`RETRY_FAILED_AFTER`].
+fn may_ask(edge: HistoryEdge, last: &mut Option<Instant>, now: Instant) -> bool {
+    match edge {
+        HistoryEdge::More => {
+            *last = None;
+            true
+        }
+        HistoryEdge::Failed => {
+            let due = last.is_none_or(|t| now.saturating_duration_since(t) >= RETRY_FAILED_AFTER);
+            if due {
+                *last = Some(now);
+            }
+            due
+        }
+        HistoryEdge::Loading | HistoryEdge::End => false,
+    }
+}
+
+impl Render for MessageList {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The list's own item count is the one that matters: between a
+        // window change and its batch the window may already hold rows.
+        let state = if self.keys.is_empty() {
+            empty_state(self.window.read(cx))
+        } else {
+            None
+        };
+        match state {
+            Some(EmptyState::Loading) => {
+                return div()
+                    .size_full()
+                    .pb(self.bottom_padding)
+                    .child(crate::components::MessageSkeleton)
+                    .into_any_element();
+            }
+            Some(EmptyState::Start) => {
+                let start = self
+                    .render_start
+                    .as_ref()
+                    .map(|r| r(window, cx))
+                    .unwrap_or_else(|| div().into_any_element());
+                return div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .justify_end()
+                    .pb(self.bottom_padding)
+                    .child(start)
+                    .into_any_element();
+            }
+            None => {}
+        }
+        let render_row = Rc::clone(&self.render_row);
+        let source = self.window.clone();
+        list(self.list.clone(), move |ix, window, cx| {
+            let row = source.read(cx).rows().get(ix).cloned();
+            match row {
+                Some(r) => render_row(&r, ix, window, cx),
+                None => gpui::div().into_any_element(),
+            }
+        })
+        .size_full()
+        .pb(self.bottom_padding)
+        .into_any_element()
+    }
+}

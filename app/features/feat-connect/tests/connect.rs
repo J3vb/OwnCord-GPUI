@@ -14,13 +14,14 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use feat_connect::{
-    BackendStep, CertPrompt, ConnectBackend, ConnectView, SignInRequest, SignedInfo, Stage,
-    StepTask,
+    BackendStep, CertPrompt, ConnectBackend, ConnectView, SavedFileNotice, SignInRequest,
+    SignedInfo, Stage, StepTask,
 };
 use gpui::{
     App, AppContext as _, Entity, SharedString, Task, TestAppContext, VisualTestContext, px, size,
 };
 use owncord_client::types::{ExposeSecret, FailureKind, SecretString, SessionId};
+use owncord_client::{ProfileError, SavedServer, ServerHealth};
 use owncord_viewmodel::{Route, TimeZone, ViewModels};
 
 #[derive(Default)]
@@ -28,6 +29,13 @@ struct Fake {
     calls: RefCell<Vec<String>>,
     replies: RefCell<VecDeque<Result<BackendStep, FailureKind>>>,
     retry_delay: Duration,
+    totp_delay: Duration,
+    servers: RefCell<Vec<SavedServer>>,
+    notices: Vec<SavedFileNotice>,
+    health: RefCell<std::collections::HashMap<String, ServerHealth>>,
+    /// (use_saved, remember, auto_login) of each sign-in.
+    choices: RefCell<Vec<(bool, bool, bool)>>,
+    auto: RefCell<Option<String>>,
 }
 
 impl Fake {
@@ -61,14 +69,26 @@ impl ConnectBackend for Shared {
             req.username,
             req.password.expose_secret()
         ));
+        self.0
+            .choices
+            .borrow_mut()
+            .push((req.use_saved, req.remember, req.auto_login));
         Task::ready(self.0.next())
     }
-    fn verify_totp(&self, code: SecretString, _cx: &mut App) -> StepTask {
+    fn verify_totp(&self, code: SecretString, cx: &mut App) -> StepTask {
         self.0
             .calls
             .borrow_mut()
             .push(format!("totp {}", code.expose_secret()));
-        Task::ready(self.0.next())
+        let r = self.0.next();
+        if self.0.totp_delay.is_zero() {
+            return Task::ready(r);
+        }
+        let timer = cx.background_executor().timer(self.0.totp_delay);
+        cx.background_executor().spawn(async move {
+            timer.await;
+            r
+        })
     }
     fn trust_certificate(&self, fingerprint: SharedString, cx: &mut App) -> StepTask {
         self.0
@@ -85,6 +105,58 @@ impl ConnectBackend for Shared {
     fn abandon(&self) {
         self.0.calls.borrow_mut().push("abandon".into());
     }
+    fn saved_servers(&self) -> Vec<SavedServer> {
+        self.0.servers.borrow().clone()
+    }
+    fn forget_server(&self, key: &str, _cx: &mut App) {
+        self.0.calls.borrow_mut().push(format!("forget {key}"));
+        self.0.servers.borrow_mut().retain(|s| s.key != key);
+    }
+    fn saved_file_notices(&self) -> Vec<SavedFileNotice> {
+        self.0.notices.clone()
+    }
+    fn check_health(&self, address: &str, _cx: &mut App) -> Task<ServerHealth> {
+        Task::ready(
+            self.0
+                .health
+                .borrow()
+                .get(address)
+                .copied()
+                .unwrap_or(ServerHealth::Untrusted),
+        )
+    }
+    fn set_auto_login(&self, key: &str, on: bool) -> bool {
+        let mut servers = self.0.servers.borrow_mut();
+        let Some(s) = servers.iter_mut().find(|s| s.key == key) else {
+            return false;
+        };
+        s.auto_login = on && s.remembered.is_some();
+        s.auto_login
+    }
+    fn take_auto_connect(&self) -> Option<String> {
+        self.0.auto.borrow_mut().take()
+    }
+    fn add_server(&self, name: &str, address: &str) -> Result<String, ProfileError> {
+        let key = address.trim().to_lowercase();
+        if self.0.servers.borrow().iter().any(|s| s.key == key) {
+            return Err(ProfileError::Duplicate);
+        }
+        self.0.servers.borrow_mut().push(saved(&key, name, ""));
+        Ok(key)
+    }
+}
+
+fn saved(key: &str, name: &str, username: &str) -> SavedServer {
+    SavedServer {
+        key: key.into(),
+        address: format!("{key}:8443"),
+        name: name.into(),
+        username: username.into(),
+        last_connected: None,
+        accounts: Vec::new(),
+        remembered: None,
+        auto_login: false,
+    }
 }
 
 fn session() -> SessionId {
@@ -96,6 +168,7 @@ fn connected() -> BackendStep {
         session: session(),
         server: "chat.example:8443".into(),
         user_name: Some("alice".into()),
+        user: None,
     })
 }
 
@@ -272,4 +345,355 @@ fn a_sign_out_that_does_not_finish_stops_the_wait(cx: &mut TestAppContext) {
         vcx.read_entity(&view, |v, _| v.flow().error()),
         Some(owncord_ui::Key::ErrorSessionFailed)
     );
+}
+
+fn sign_in_by_keyboard(vcx: &mut VisualTestContext) {
+    vcx.simulate_input("h");
+    vcx.simulate_keystrokes("tab");
+    vcx.simulate_input("u");
+    vcx.simulate_keystrokes("tab");
+    vcx.simulate_input("p");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+}
+
+/// Enter as a key press and release: the kit's buttons activate on the
+/// release.
+fn press_enter(vcx: &mut VisualTestContext) {
+    let keystroke = gpui::Keystroke::parse("enter").unwrap();
+    vcx.simulate_event(gpui::KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    vcx.simulate_event(gpui::KeyUpEvent { keystroke });
+}
+
+fn totp_calls(fake: &Fake) -> usize {
+    fake.calls
+        .borrow()
+        .iter()
+        .filter(|c| c.starts_with("totp"))
+        .count()
+}
+
+/// UI-02: the sixth digit submits the code by itself, once; Enter while the
+/// code is checked does not send it again, and a recovery code waits for
+/// Enter.
+#[gpui::test]
+fn a_six_digit_code_submits_itself_once(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake {
+        totp_delay: Duration::from_secs(1),
+        ..Fake::default()
+    });
+    fake.replies.borrow_mut().extend([
+        Ok(BackendStep::NeedsTotp),
+        Err(FailureKind::InvalidCredentials),
+        Ok(connected()),
+    ]);
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    sign_in_by_keyboard(&mut vcx);
+    assert_eq!(stage(&view, &mut vcx), Stage::Totp);
+
+    vcx.simulate_input("12345");
+    vcx.run_until_parked();
+    assert_eq!(totp_calls(&fake), 0, "five digits wait");
+    vcx.simulate_input("6");
+    vcx.run_until_parked();
+    assert_eq!(stage(&view, &mut vcx), Stage::Verifying);
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(totp_calls(&fake), 1, "Enter while verifying sends nothing");
+    vcx.executor().advance_clock(Duration::from_secs(1));
+    vcx.run_until_parked();
+    assert_eq!(stage(&view, &mut vcx), Stage::Totp);
+
+    // A recovery code never passes through six digits; it waits for Enter.
+    vcx.update(|w, cx| {
+        view.update(cx, |v, cx| v.set_code_for_test("", w, cx));
+    });
+    vcx.simulate_input("abcde-12345");
+    vcx.run_until_parked();
+    assert_eq!(totp_calls(&fake), 1);
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    vcx.executor().advance_clock(Duration::from_secs(1));
+    vcx.run_until_parked();
+    assert_eq!(
+        fake.calls.borrow().last().map(String::as_str),
+        Some("totp abcde-12345")
+    );
+}
+
+/// UI-03 and TLS-5: a changed certificate opens with Disconnect focused, so
+/// Enter refuses it; Accept does nothing until the tick box is ticked.
+#[gpui::test]
+fn a_changed_certificate_needs_the_tick_box(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    let prompt = CertPrompt {
+        host: "chat.example:8443".into(),
+        fingerprint: "bb:bb".into(),
+        previous: Some("aa:aa".into()),
+    };
+    fake.replies.borrow_mut().extend([
+        Ok(BackendStep::Certificate(prompt.clone())),
+        Ok(BackendStep::Certificate(prompt)),
+        Ok(connected()),
+    ]);
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    sign_in_by_keyboard(&mut vcx);
+    let card = vcx
+        .read_entity(&view, |v, _| v.certificate_card())
+        .expect("prompt shown");
+    assert!(vcx.update(|w, cx| card.read(cx).safe_button_focused(w)));
+    press_enter(&mut vcx);
+    vcx.run_until_parked();
+    assert_eq!(stage(&view, &mut vcx), Stage::Form);
+    assert_eq!(
+        vcx.read_entity(&view, |v, _| v.flow().error()),
+        Some(owncord_ui::Key::CertNotAccepted)
+    );
+    assert!(
+        vcx.read_entity(&view, |v, _| v.certificate_card())
+            .is_none()
+    );
+
+    vcx.update(|w, cx| view.update(cx, |v, cx| v.submit(w, cx)));
+    vcx.run_until_parked();
+    let card = vcx
+        .read_entity(&view, |v, _| v.certificate_card())
+        .expect("prompt shown again");
+    vcx.update(|w, cx| card.update(cx, |c, cx| c.accept(w, cx)));
+    vcx.update(|w, cx| view.update(cx, |v, cx| v.trust_certificate(w, cx)));
+    vcx.run_until_parked();
+    assert!(
+        !fake.calls.borrow().iter().any(|c| c.starts_with("trust")),
+        "nothing is trusted before the tick box"
+    );
+    assert!(matches!(stage(&view, &mut vcx), Stage::Certificate(_)));
+
+    vcx.update(|_, cx| card.update(cx, |c, cx| c.set_checked(true, cx)));
+    vcx.update(|w, cx| card.update(cx, |c, cx| c.accept(w, cx)));
+    vcx.run_until_parked();
+    assert_eq!(
+        fake.calls.borrow().last().map(String::as_str),
+        Some("trust bb:bb")
+    );
+    assert_eq!(stage(&view, &mut vcx), Stage::Form);
+}
+
+/// UI-01: picking a saved server fills the form and focuses the password;
+/// removing one asks first, and Cancel keeps it.
+#[gpui::test]
+fn a_saved_server_fills_the_form_and_removal_asks_first(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    fake.servers
+        .borrow_mut()
+        .extend([saved("home", "Home", "alice"), saved("work", "Work", "")]);
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.update(|w, cx| view.update(cx, |v, cx| v.pick_server("home", w, cx)));
+    let (host, user) = vcx.read_entity(&view, |v, cx| v.form_values(cx));
+    assert_eq!((host.as_ref(), user.as_ref()), ("home:8443", "alice"));
+    vcx.simulate_input("pw");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(
+        fake.calls.borrow().first().map(String::as_str),
+        Some("sign_in home:8443 alice pw"),
+        "the password field had the focus"
+    );
+
+    vcx.update(|w, cx| view.update(cx, |v, cx| v.ask_remove_server("work", w, cx)));
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert_eq!(vcx.read_entity(&view, |v, _| v.saved_servers().len()), 2);
+    vcx.simulate_input("x");
+    let (host, _) = vcx.read_entity(&view, |v, cx| v.form_values(cx));
+    assert_eq!(
+        host.as_ref(),
+        "home:8443x",
+        "Escape gave the focus back to the form"
+    );
+    vcx.update(|w, cx| view.update(cx, |v, cx| v.remove_server("work", w, cx)));
+    vcx.run_until_parked();
+    let keys: Vec<String> = vcx.read_entity(&view, |v, _| {
+        v.saved_servers().iter().map(|s| s.key.clone()).collect()
+    });
+    assert_eq!(keys, vec!["home".to_owned()]);
+}
+
+/// UI-01: Add Server keeps the dialog open with the reason when the list
+/// refuses, and picks the new server when it is added.
+#[gpui::test]
+fn add_server_reports_a_duplicate_and_picks_a_new_one(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    fake.servers
+        .borrow_mut()
+        .push(saved("home", "Home", "alice"));
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.update(|w, cx| view.update(cx, |v, cx| v.open_add_server(w, cx)));
+    // The name field has the focus.
+    vcx.simulate_input("Again");
+    vcx.simulate_keystrokes("tab");
+    vcx.simulate_input("home");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(vcx.read_entity(&view, |v, _| v.saved_servers().len()), 1);
+
+    vcx.simulate_keystrokes("backspace backspace backspace backspace");
+    vcx.simulate_input("lab");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(vcx.read_entity(&view, |v, _| v.saved_servers().len()), 2);
+    assert_eq!(
+        vcx.read_entity(&view, |v, _| v.selected_server().map(str::to_owned)),
+        Some("lab".to_owned())
+    );
+    let (host, _) = vcx.read_entity(&view, |v, cx| v.form_values(cx));
+    assert_eq!(host.as_ref(), "lab:8443");
+}
+
+/// Pins that could not be read keep sign-in off, and the screen says why.
+#[gpui::test]
+fn unreadable_pins_keep_sign_in_off(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake {
+        notices: vec![SavedFileNotice::PinsUnreadable("/data/pins.json".into())],
+        ..Fake::default()
+    });
+    let (_view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.simulate_input("h");
+    vcx.simulate_keystrokes("tab");
+    vcx.simulate_input("u");
+    vcx.simulate_keystrokes("tab");
+    vcx.simulate_input("p");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert!(fake.calls.borrow().is_empty(), "nothing was sent");
+}
+
+/// UI-01: each saved server row shows its health once the check answers,
+/// and checks again on the slower schedule.
+#[gpui::test]
+fn saved_servers_show_their_health(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    fake.servers
+        .borrow_mut()
+        .extend([saved("home", "Home", "alice"), saved("work", "Work", "")]);
+    fake.health.borrow_mut().insert(
+        "home:8443".into(),
+        ServerHealth::Up {
+            online: Some(3),
+            latency: Duration::from_millis(42),
+        },
+    );
+    fake.health
+        .borrow_mut()
+        .insert("work:8443".into(), ServerHealth::Unreachable);
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.run_until_parked();
+    let line = |vcx: &mut VisualTestContext, key: &str| {
+        vcx.read_entity(&view, |v, _| v.health_line(key).map(|s| s.to_string()))
+    };
+    assert_eq!(line(&mut vcx, "home").as_deref(), Some("3 online · 42 ms"));
+    assert_eq!(line(&mut vcx, "work").as_deref(), Some("Unreachable"));
+    assert!(vcx.debug_bounds("health-home").is_some());
+
+    fake.health
+        .borrow_mut()
+        .insert("work:8443".into(), ServerHealth::Degraded);
+    vcx.executor().advance_clock(Duration::from_secs(16));
+    vcx.run_until_parked();
+    assert_eq!(line(&mut vcx, "work").as_deref(), Some("Having problems"));
+}
+
+fn remembered(key: &str, name: &str, username: &str, auto_login: bool) -> SavedServer {
+    SavedServer {
+        remembered: owncord_client::types::UserId::new(7),
+        auto_login,
+        ..saved(key, name, username)
+    }
+}
+
+/// UI-01: a server with a remembered password signs in with an empty
+/// password field, the tick boxes follow the server, and Auto connect
+/// ticks Remember password while clearing Remember clears Auto connect.
+#[gpui::test]
+fn a_remembered_server_signs_in_without_typing(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    fake.servers.borrow_mut().extend([
+        remembered("home", "Home", "alice", false),
+        saved("work", "Work", "bob"),
+    ]);
+    fake.replies.borrow_mut().push_back(Ok(connected()));
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.update(|w, cx| view.update(cx, |v, cx| v.pick_server("home", w, cx)));
+    assert_eq!(
+        vcx.read_entity(&view, |v, _| v.login_choices()),
+        (true, false)
+    );
+    assert!(vcx.read_entity(&view, |v, cx| v.uses_saved_password(cx)));
+    assert!(vcx.debug_bounds("password-saved").is_some());
+    vcx.update(|_, cx| view.update(cx, |v, cx| v.set_auto_login(true, cx)));
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(*fake.choices.borrow(), [(true, true, true)]);
+    assert_eq!(
+        fake.calls.borrow().first().map(String::as_str),
+        Some("sign_in home:8443 alice "),
+        "no password left the form"
+    );
+
+    vcx.update(|w, cx| view.update(cx, |v, cx| v.pick_server("work", w, cx)));
+    assert_eq!(
+        vcx.read_entity(&view, |v, _| v.login_choices()),
+        (false, false)
+    );
+    assert!(!vcx.read_entity(&view, |v, cx| v.uses_saved_password(cx)));
+    vcx.update(|_, cx| {
+        view.update(cx, |v, cx| {
+            v.set_auto_login(true, cx);
+            v.set_remember(false, cx);
+        })
+    });
+    assert_eq!(
+        vcx.read_entity(&view, |v, _| v.login_choices()),
+        (false, false)
+    );
+}
+
+/// UI-01: typing a different username, or a password, stops the saved
+/// password from being used; Auto connect signs in once at launch and the
+/// row menu can turn it off.
+#[gpui::test]
+fn auto_connect_signs_in_at_launch_and_the_menu_turns_it_off(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    fake.servers
+        .borrow_mut()
+        .push(remembered("home", "Home", "alice", true));
+    *fake.auto.borrow_mut() = Some("home".into());
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.run_until_parked();
+    assert_eq!(*fake.choices.borrow(), [(true, true, true)]);
+    assert!(vcx.debug_bounds("auto-login-home").is_some());
+    vcx.run_until_parked();
+    assert_eq!(
+        stage(&view, &mut vcx),
+        Stage::Form,
+        "the failed sign-in returns to the form"
+    );
+
+    vcx.update(|w, cx| view.update(cx, |v, cx| v.pick_server("home", w, cx)));
+    vcx.simulate_input("x");
+    assert!(
+        !vcx.read_entity(&view, |v, cx| v.uses_saved_password(cx)),
+        "a typed password wins"
+    );
+    vcx.update(|_, cx| view.update(cx, |v, cx| v.set_server_auto_login("home", false, cx)));
+    assert!(!fake.servers.borrow()[0].auto_login);
+    assert_eq!(
+        vcx.read_entity(&view, |v, _| v.login_choices()),
+        (true, false)
+    );
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("auto-login-home").is_none());
 }

@@ -15,13 +15,33 @@ use feat_chat::ChatActions;
 use gpui::{App, AppContext as _, TestAppContext, VisualTestContext, px, size};
 use owncord_app::metrics;
 use owncord_app::shell::AppShell;
-use owncord_client::types::{ChannelId, SessionId};
+use owncord_client::types::{ChannelId, SessionId, WindowKey};
 use owncord_ui::DestinationRegistry;
 use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
 
 struct NoChat;
 impl ChatActions for NoChat {
-    fn send_message(&self, _: SessionId, _: ChannelId, _: String, _: &mut App) {}
+    fn send_message(
+        &self,
+        _: SessionId,
+        _: ChannelId,
+        _: String,
+        _: &mut App,
+    ) -> Result<(), feat_chat::SendRejected> {
+        Ok(())
+    }
+    fn load_older(&self, _: SessionId, _: WindowKey, _: &mut App) {}
+    fn load_newer(&self, _: SessionId, _: WindowKey, _: &mut App) {}
+    fn release_history(&self, _: SessionId, _: WindowKey, _: &mut App) {}
+    fn set_presence(
+        &self,
+        _: SessionId,
+        _: Option<owncord_client::types::UserStatus>,
+        _: Option<String>,
+        _: owncord_client::types::UserStatus,
+        _: &mut App,
+    ) {
+    }
 }
 
 /// Advances the clock in 16 ms steps (a 60 Hz display) and returns the

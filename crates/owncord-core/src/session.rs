@@ -13,9 +13,11 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use owncord_proto::payloads::{
-    Auth, AuthError, AuthOk, ChannelCreate, ChannelDelete, ChannelFocus, ChannelUpdate,
-    ChatDeleted, ChatEdited, ChatMessage, ChatSendOk, ClientPayload, ErrorFrame, MessagePage, Ping,
-    Ready, ReplaySource, ServerPayload, ServerRestart, ThreadFocus, VoiceDisconnected,
+    ActivityEntry, Auth, AuthError, AuthOk, ChannelActivity, ChannelCreate, ChannelDelete,
+    ChannelFocus, ChannelUpdate, ChatDeleted, ChatEdited, ChatMessage, ChatSendOk, ClientPayload,
+    ErrorFrame, MarkRead, MemberBan, MemberJoin, MemberTimeouts, MemberUpdate, MemberUpdateBatch,
+    MentionCount, MessagePage, Ping, Presence, PresenceBatch, ReadState, Ready, ReplaySource,
+    RolesUpdate, ServerPayload, ServerRestart, ThreadFocus, Typing, UserUpdate, VoiceDisconnected,
     VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin,
     VoiceLeaveRequest, VoiceLeft, VoiceMoved, VoiceRosterFrame, VoiceSpeak, VoiceStateFrame,
     VoiceStateRow, VoiceTokenFrame, VoiceWatch,
@@ -34,6 +36,7 @@ use tokio::time::{Instant, Interval, MissedTickBehavior, sleep_until};
 use tokio_util::sync::CancellationToken;
 
 use crate::accumulator::DeltaSink;
+use crate::alerts::{AlertMemory, AlertSink, LiveAlert, ReplayGate};
 use crate::connection::{
     Backoff, Connector, CseqTracker, FrameReader, FrameWriter, READER_QUEUE, SeqState, SeqVerdict,
     SessionConfig, Socket, WRITER_QUEUE, WallClock, gap_delay, jitter,
@@ -41,9 +44,11 @@ use crate::connection::{
 use crate::delta::{DeltaGroup, DeltaKind, Rev, WindowKey};
 use crate::error::{Busy, TerminalReason};
 use crate::history::{HistoryQuery, HistorySource};
+use crate::members::ReadyMembers;
 use crate::outbox::{MAX_RETRY_WINDOW, OutboxError};
+use crate::read_state::ReadPanes;
 use crate::rows::MessageKey;
-use crate::state::{DomainState, FetchTicket, Me};
+use crate::state::{DomainState, FetchTicket, Me, PageDir, PageTicket};
 use crate::subscriptions::{SubAction, Subscriptions, VisiblePanes};
 
 /// Capacity of the session command queue (UI -> client commands, 256).
@@ -109,6 +114,11 @@ pub enum ConnectionState {
     Reconnecting {
         /// Failures counted so far.
         failures: u32,
+        /// When the next dial starts (the "Retrying in 4 s" countdown).
+        retry_at: std::time::Instant,
+        /// Whether [`SessionCommand::NetworkUp`] (Retry now) dials at once:
+        /// `false` while waiting out an announced server restart.
+        can_retry_now: bool,
     },
     /// `SERVER_BUSY`: waiting silently.
     ServerBusy,
@@ -197,7 +207,8 @@ pub enum VoiceSignal {
     },
     /// `voice_e2ee_announce` of a peer in this user's voice channel (live
     /// or from `voice_roster`). Core keeps the latest per peer for
-    /// [`VoiceSignal::Resync`].
+    /// [`VoiceSignal::Resync`]. An announce without its own identity key
+    /// carries the member's published one.
     Announce(Arc<VoiceE2eeAnnounceIn>),
     /// `voice_e2ee_offer` relayed to this user.
     Offer(VoiceE2eeOfferIn),
@@ -205,7 +216,8 @@ pub enum VoiceSignal {
     Resync {
         /// Everyone in voice.
         roster: Vec<VoiceStateRow>,
-        /// The latest announce of each peer still in this user's channel.
+        /// The latest announce of each peer still in this user's channel,
+        /// identity keys filled in as for [`VoiceSignal::Announce`].
         announces: Vec<Arc<VoiceE2eeAnnounceIn>>,
         /// Signals a roster cannot rebuild (more than the parked limit)
         /// were dropped too: the held call and an outstanding join are
@@ -348,13 +360,47 @@ pub enum SessionCommand {
         /// Whether it reached the socket.
         reply: oneshot::Sender<LeaveOutcome>,
     },
-    /// The orchestrator's call ownership changed: `Some` while held here.
-    SetCallHeld(Option<ChannelId>),
-    /// A frame of the call held here. Written only to an open socket while
-    /// a call is held; otherwise dropped and counted, never queued (the
-    /// engine announces again after a resume, section 9.4).
+    /// The orchestrator needs the call state again (the engine refused a
+    /// call signal): a [`VoiceSignal::Resync`] follows, after any signals
+    /// already waiting.
+    VoiceResync,
+    /// Read one page of older history into a window (section 4.8). Ignored
+    /// while a page or revalidation of the window runs, or when nothing is
+    /// older.
+    LoadOlder {
+        /// The window.
+        window: WindowKey,
+    },
+    /// Read one page of newer history into a window detached from the live
+    /// tail. Ignored otherwise.
+    LoadNewer {
+        /// The window.
+        window: WindowKey,
+    },
+    /// The reader is at the live edge: trim loaded history back to the live
+    /// size.
+    ReleaseHistory {
+        /// The window.
+        window: WindowKey,
+    },
+    /// Show the newest messages: a detached window is revalidated, which
+    /// replaces it with the newest page.
+    JumpToPresent {
+        /// The window.
+        window: WindowKey,
+    },
+    /// A frame of the call held here. The orchestrator queues one only for
+    /// the call it holds, under its state lock, so it is ahead of that
+    /// call's `voice_leave`. Written only to an open socket; otherwise
+    /// dropped and counted, never queued (the engine announces again after
+    /// a resume, section 9.4).
     VoiceFrame(VoiceFrame),
-    /// The OS reports the network came back: probe at once (section 4.5).
+    /// The viewer's own status and, when set, custom status line (`""`
+    /// clears it). Waits for the server's budget ([`crate::presence`]).
+    SetPresence(crate::presence::PresenceChange),
+    /// The OS reports the network came back, or the user pressed Retry
+    /// now: probe at once (section 4.5). A backoff wait ends at once; an
+    /// announced restart or `SERVER_BUSY` wait does not.
     NetworkUp,
     /// The user confirmed the pending certificate: dial again.
     ResumeAfterCert,
@@ -373,8 +419,13 @@ impl std::fmt::Debug for SessionCommand {
             Self::Discard { .. } => "Discard",
             Self::VoiceJoin { .. } => "VoiceJoin",
             Self::VoiceLeave { .. } => "VoiceLeave",
-            Self::SetCallHeld(_) => "SetCallHeld",
+            Self::VoiceResync => "VoiceResync",
+            Self::LoadOlder { .. } => "LoadOlder",
+            Self::LoadNewer { .. } => "LoadNewer",
+            Self::ReleaseHistory { .. } => "ReleaseHistory",
+            Self::JumpToPresent { .. } => "JumpToPresent",
             Self::VoiceFrame(_) => "VoiceFrame",
+            Self::SetPresence(_) => "SetPresence",
             Self::NetworkUp => "NetworkUp",
             Self::ResumeAfterCert => "ResumeAfterCert",
             Self::Close { .. } => "Close",
@@ -414,8 +465,7 @@ pub struct SessionCounters {
     pub voice_dropped: AtomicU64,
     /// Voice frames from the server outside its limits, dropped.
     pub voice_frames_refused: AtomicU64,
-    /// Call frames not written: no open socket, a full writer queue or no
-    /// call held.
+    /// Call frames not written: no open socket or a full writer queue.
     pub voice_frames_unsent: AtomicU64,
     /// Sequenced frames applied.
     pub applied: AtomicU64,
@@ -458,6 +508,8 @@ pub struct SessionParams {
     pub clock: Arc<dyn WallClock>,
     /// Receives delta groups; never blocks.
     pub sink: Arc<dyn DeltaSink>,
+    /// Receives alert inputs for notifications; never blocks.
+    pub alerts: Option<Arc<dyn AlertSink>>,
     /// Voice signals to the orchestrator (capacity [`VOICE_QUEUE`]).
     pub voice: mpsc::Sender<VoiceSignal>,
     /// The visible panes.
@@ -771,6 +823,9 @@ struct Fetched {
 /// What a history fetch task delivers.
 type FetchResult = (FetchTicket, Result<Fetched, crate::error::ApiError>);
 
+/// What a history page task delivers.
+type PageResult = (PageTicket, Result<MessagePage, crate::error::ApiError>);
+
 /// The live socket of the current attempt.
 struct Live {
     id: AttemptId,
@@ -810,6 +865,9 @@ struct Task {
     history: Arc<dyn HistorySource>,
     clock: Arc<dyn WallClock>,
     sink: Arc<dyn DeltaSink>,
+    alerts: Option<Arc<dyn AlertSink>>,
+    replay: ReplayGate,
+    alert_memory: AlertMemory,
     voice_tx: mpsc::Sender<VoiceSignal>,
     voice_resync_owed: bool,
     /// A signal a roster cannot rebuild was dropped: the owed resync says
@@ -849,21 +907,26 @@ struct Task {
     leave_owed: bool,
     /// `voice_leave` frames queued to a writer and not yet written.
     leaves_unwritten: Arc<AtomicUsize>,
-    call_held: Option<ChannelId>,
     restart: Option<RestartPlan>,
     restart_recovery: bool,
     first_auth: Option<(Instant, Instant)>,
     gap_streak: u32,
     last_gap: Option<Instant>,
     outstanding_join: Option<(RequestId, ChannelId)>,
+    presence: crate::presence::PresenceOut,
     terminal: Option<TerminalReason>,
     close_reply: Option<oneshot::Sender<()>>,
     history_tx: mpsc::Sender<FetchResult>,
     history_rx: mpsc::Receiver<FetchResult>,
+    page_tx: mpsc::Sender<PageResult>,
+    page_rx: mpsc::Receiver<PageResult>,
     aux: JoinSet<()>,
     /// The running fetch of each window (its generation): a newer fetch of
     /// the window aborts it.
     fetches: HashMap<WindowKey, (u64, AbortHandle)>,
+    /// The running history page of each window (its page generation): a
+    /// revalidation of the window aborts it, as its result would be dropped.
+    pages: HashMap<WindowKey, (u64, AbortHandle)>,
 }
 
 impl Task {
@@ -876,6 +939,7 @@ impl Task {
         counters: Arc<SessionCounters>,
     ) -> Self {
         let (history_tx, history_rx) = mpsc::channel(HISTORY_QUEUE);
+        let (page_tx, page_rx) = mpsc::channel(HISTORY_QUEUE);
         let now = Instant::now();
         Self {
             id: p.session_id,
@@ -891,6 +955,9 @@ impl Task {
             clock: p.clock,
             root: p.parent.clone(),
             sink: p.sink,
+            alerts: p.alerts,
+            replay: ReplayGate::default(),
+            alert_memory: AlertMemory::default(),
             voice_tx: p.voice,
             voice_resync_owed: false,
             voice_lost: false,
@@ -916,22 +983,31 @@ impl Task {
             wake_next_dial: false,
             leave_owed: p.leave_owed,
             leaves_unwritten: Arc::new(AtomicUsize::new(0)),
-            call_held: None,
             restart: None,
             restart_recovery: false,
             gap_streak: 0,
             last_gap: None,
             outstanding_join: None,
+            presence: crate::presence::PresenceOut::default(),
             terminal: None,
             close_reply: None,
             history_tx,
             history_rx,
+            page_tx,
+            page_rx,
             aux: JoinSet::new(),
             fetches: HashMap::new(),
+            pages: HashMap::new(),
         }
     }
 
     // ----- outputs ---------------------------------------------------------
+
+    fn alert(&self, alert: LiveAlert) {
+        if let Some(sink) = self.alerts.as_ref().filter(|_| !self.stop.is_cancelled()) {
+            sink.offer(self.id, alert);
+        }
+    }
 
     fn emit(&mut self, kinds: Vec<DeltaKind>) {
         if kinds.is_empty() || self.stop.is_cancelled() {
@@ -958,7 +1034,20 @@ impl Task {
         }
         let a = Arc::new(a);
         if self.domain.apply_voice_announce(Arc::clone(&a)) {
+            let a = self.domain.voice_announce_with_identity(&a);
             self.voice(VoiceSignal::Announce(a));
+        }
+    }
+
+    /// Signals again each stored announce whose identity key, filled from
+    /// its member, differs from `before` (the member's published key
+    /// changed), so the engine verifies it with the key published now.
+    fn resignal_refilled(&mut self, before: &[(UserId, Option<String>)]) {
+        for (user, fill) in self.domain.voice_identity_fills() {
+            let changed = before.iter().any(|(u, old)| *u == user && *old != fill);
+            if changed && let Some(a) = self.domain.voice_key_of(user) {
+                self.voice(VoiceSignal::Announce(a));
+            }
         }
     }
 
@@ -1052,6 +1141,20 @@ impl Task {
         }
     }
 
+    /// Owes a [`VoiceSignal::Resync`] (not lossy), after the parked signals
+    /// when there are any, and sends what has room.
+    fn owe_voice_resync(&mut self) {
+        if self.stop.is_cancelled() {
+            return;
+        }
+        if self.voice_parked.is_empty() {
+            self.voice_resync_owed = true;
+        } else {
+            self.voice_resync_after = true;
+        }
+        self.flush_voice();
+    }
+
     /// The `reserve` arm found room in the voice queue.
     fn on_voice_room<T>(&mut self, permit: T) {
         // The slot is released and taken again by the first waiting signal;
@@ -1112,6 +1215,10 @@ impl Task {
                 AttemptEnd::Stopped => return self.drain(Some(live)).await,
                 other => {
                     self.end_attempt(live).await;
+                    // No frames arrive until the next attempt, and typing
+                    // is not replayed: what is shown would never expire.
+                    let d = self.domain.clear_typing();
+                    self.emit(d);
                     wait = match other {
                         AttemptEnd::Terminal(r) => {
                             self.terminate(r);
@@ -1154,10 +1261,13 @@ impl Task {
         let (until, shortenable) = match wait {
             Wait::Now => return !self.stop.is_cancelled(),
             Wait::For(d) => {
+                let until = Instant::now() + d;
                 self.set_state(ConnectionState::Reconnecting {
                     failures: self.backoff.failures(),
+                    retry_at: until.into_std(),
+                    can_retry_now: true,
                 });
-                (Instant::now() + d, true)
+                (until, true)
             }
             Wait::Busy(d) => {
                 self.set_state(ConnectionState::ServerBusy);
@@ -1166,6 +1276,8 @@ impl Task {
             Wait::Restart(at) => {
                 self.set_state(ConnectionState::Reconnecting {
                     failures: self.backoff.failures(),
+                    retry_at: at.into_std(),
+                    can_retry_now: false,
                 });
                 (at, false)
             }
@@ -1191,6 +1303,7 @@ impl Task {
                 },
                 changed = self.panes.changed(), if self.panes_open => self.on_panes(changed, None),
                 Some((ticket, result)) = self.history_rx.recv() => self.finish_fetch(ticket, result),
+                Some((ticket, result)) = self.page_rx.recv() => self.finish_page(ticket, result),
                 permit = voice_room.reserve(), if backlog => self.on_voice_room(permit),
             }
         }
@@ -1198,6 +1311,12 @@ impl Task {
 
     async fn wait_for_cert(&mut self) -> bool {
         loop {
+            // A clone, so the `reserve` arm does not borrow `self`.
+            let voice_room = self.voice_tx.clone();
+            let backlog = self.voice_backlog();
+            // Cancel safety: every arm is cancel-safe (token, mpsc/watch
+            // receive, `Sender::reserve`, which only loses its place in the
+            // queue); sends happen in the arm bodies only.
             tokio::select! {
                 biased;
                 () = self.stop.cancelled() => return false,
@@ -1207,6 +1326,7 @@ impl Task {
                     None => return false,
                 },
                 changed = self.panes.changed(), if self.panes_open => self.on_panes(changed, None),
+                permit = voice_room.reserve(), if backlog => self.on_voice_room(permit),
             }
         }
     }
@@ -1299,6 +1419,9 @@ impl Task {
             // A clone, so the `reserve` arm does not borrow `self`.
             let voice_room = self.voice_tx.clone();
             let backlog = self.voice_backlog();
+            let typing_at = self.domain.next_typing_expiry();
+            let mark_at = self.domain.next_mark_at();
+            let presence_at = self.presence.due_at(Instant::now());
             // Cancel safety of every arm: CancellationToken::cancelled,
             // Notify::notified, mpsc and watch receives, Interval::tick,
             // sleep_until and Sender::reserve (which only loses its place in
@@ -1340,6 +1463,7 @@ impl Task {
                     self.on_panes(changed, connected.then_some(&live));
                 }
                 Some((ticket, result)) = self.history_rx.recv() => self.finish_fetch(ticket, result),
+                Some((ticket, result)) = self.page_rx.recv() => self.finish_page(ticket, result),
                 permit = voice_room.reserve(), if backlog => self.on_voice_room(permit),
                 _ = heartbeat.tick() => {
                     let now = Instant::now();
@@ -1368,6 +1492,20 @@ impl Task {
                 () = sleep_until(auth_at.unwrap_or(far)), if auth_at.is_some() => {
                     break AttemptEnd::Dropped { healthy: None };
                 }
+                // Queued `mark_read`s, at most one batch a second.
+                () = sleep_until(mark_at.unwrap_or(far)), if mark_at.is_some() => {
+                    self.send_marks(&live);
+                }
+                // The viewer's waiting status change, once the budget allows.
+                () = sleep_until(presence_at.unwrap_or(far)), if connected && presence_at.is_some() => {
+                    self.flush_presence(&live);
+                }
+                // Next typing expiry; `expire_typing` drops every typer due by now,
+                // so a past deadline fires once and moves on.
+                () = sleep_until(typing_at.unwrap_or(far)), if typing_at.is_some() => {
+                    let d = self.domain.expire_typing(Instant::now());
+                    self.emit(d);
+                }
                 () = sleep_until(ctx.gap_at.unwrap_or(far)), if ctx.gap_at.is_some() => {
                     // Apply what was already read before resuming.
                     if let Some(end) = self.drain_inbound(&mut in_rx, &live, &mut ctx) {
@@ -1382,8 +1520,10 @@ impl Task {
         if matches!(end, AttemptEnd::Dropped { .. })
             && let Some(e) = self.drain_inbound(&mut in_rx, &live, &mut ctx)
         {
+            self.presence.connection_lost();
             return (e, live);
         }
+        self.presence.connection_lost();
         (end, live)
     }
 
@@ -1654,6 +1794,7 @@ impl Task {
             name: Arc::from(name),
         });
         ctx.expect_ready = ok.replay_source == ReplaySource::None;
+        self.replay.auth_ok(!ctx.expect_ready, self.clock.now_ms());
         if ctx.expect_ready {
             // A new seq epoch: watermark 0, duplicate filter cleared. Only a
             // full resync settles an owed `full_state`; a replay leaves it
@@ -1731,10 +1872,22 @@ impl Task {
                         .ok()
                         .map(|now| t.saturating_sub(now))
                 });
-                let d =
-                    self.domain
-                        .apply_ready(&r.channels, r.capabilities, &r.voice_states, offset);
+                let fills = self.domain.voice_identity_fills();
+                let d = self.domain.apply_ready_with_members(
+                    &r.channels,
+                    r.capabilities,
+                    &r.voice_states,
+                    offset,
+                    Some(ReadyMembers {
+                        members: &r.members,
+                        roles: &r.roles,
+                        timeouts: r.member_timeouts.as_deref(),
+                        activities: r.activities.as_deref(),
+                        listening: r.listening.as_deref(),
+                    }),
+                );
                 self.emit(d);
+                self.send_marks(live);
                 // Windows of visible panes survive a ready; repaint them.
                 if let Some(me) = self.domain.me().map(|m| m.id) {
                     self.voice(VoiceSignal::Ready {
@@ -1743,6 +1896,7 @@ impl Task {
                         after_restart: self.restart_recovery,
                     });
                 }
+                self.resignal_refilled(&fills);
                 if ctx.expect_ready {
                     ctx.expect_ready = false;
                     self.signal_resumed();
@@ -1750,8 +1904,50 @@ impl Task {
                 }
             }),
             ServerMsgType::ChatMessage => decode(env).map(|m: ChatMessage| {
+                let replay = self.replay.is_replay(&m, self.clock.now_ms());
                 let d = self.domain.apply_chat_message(&m, next);
                 self.emit(d);
+                self.send_marks(live);
+                if !replay {
+                    self.alert(LiveAlert::Message(Arc::new(m)));
+                }
+            }),
+            ServerMsgType::ReadState => decode(env).map(|r: ReadState| {
+                let d = self.domain.apply_read_state(&r);
+                self.emit(d);
+            }),
+            ServerMsgType::MentionCount => decode(env).map(|m: MentionCount| {
+                let c = m.channel_id;
+                // The channel being read keeps no total; its frames are not
+                // rises.
+                let previous = match self.domain.unread(c) {
+                    _ if self.domain.reading() == Some(c) => None,
+                    Some(row) => Some(row.mentions),
+                    None => Some(self.alert_memory.untracked_mentions(c, m.count)),
+                };
+                let d = self.domain.apply_mention_count(c, m.count);
+                self.emit(d);
+                if let Some(previous) = previous.filter(|p| *p != m.count) {
+                    self.alert(LiveAlert::MentionCount {
+                        channel: m.channel_id,
+                        previous,
+                        count: m.count,
+                    });
+                }
+            }),
+            ServerMsgType::ChannelActivity => decode(env).map(|a: ChannelActivity| {
+                // Judged before the counters take the entries in: an entry
+                // at or below the channel's newest known message was seen.
+                let domain = &self.domain;
+                let fresh: Arc<[ActivityEntry]> = self
+                    .alert_memory
+                    .fresh_activity(&a.channels, |c| domain.unread(c).map(|r| r.last_message))
+                    .into();
+                let d = self.domain.apply_channel_activity(&a.channels);
+                self.emit(d);
+                if !fresh.is_empty() {
+                    self.alert(LiveAlert::Activity(fresh));
+                }
             }),
             ServerMsgType::ChatSendOk => decode(env).map(|ok: ChatSendOk| {
                 let d = self.domain.apply_chat_send_ok(&ok, env.id, next);
@@ -1836,6 +2032,58 @@ impl Task {
                     moved_to_other_device: d.is_moved_to_other_device(),
                 });
             }),
+            ServerMsgType::MemberJoin => decode(env).map(|j: MemberJoin| {
+                let fills = self.domain.voice_identity_fills();
+                let d = self.domain.members_mut().apply_join(&j);
+                self.emit(d);
+                self.resignal_refilled(&fills);
+            }),
+            ServerMsgType::MemberUpdate => decode(env).map(|u: MemberUpdate| {
+                let d = self
+                    .domain
+                    .members_mut()
+                    .apply_role_updates(std::slice::from_ref(&u));
+                self.emit(d);
+            }),
+            ServerMsgType::MemberUpdateBatch => decode(env).map(|b: MemberUpdateBatch| {
+                let d = self.domain.members_mut().apply_role_updates(&b.members);
+                self.emit(d);
+            }),
+            ServerMsgType::UserUpdate => decode(env).map(|u: UserUpdate| {
+                let fills = self.domain.voice_identity_fills();
+                let d = self.domain.apply_user_update(&u);
+                self.emit(d);
+                self.resignal_refilled(&fills);
+            }),
+            ServerMsgType::MemberBan => decode(env).map(|b: MemberBan| {
+                let d = self.domain.apply_ban(b.user_id);
+                self.emit(d);
+            }),
+            ServerMsgType::Presence => decode(env).map(|p: Presence| {
+                let d = self.domain.members_mut().apply_presence(&p);
+                self.emit(d);
+            }),
+            ServerMsgType::PresenceBatch => decode(env).map(|b: PresenceBatch| {
+                let d = self
+                    .domain
+                    .members_mut()
+                    .apply_presence_batch(&b.updates, b.full);
+                self.emit(d);
+            }),
+            ServerMsgType::Typing => decode(env).map(|t: Typing| {
+                let d = self
+                    .domain
+                    .apply_typing(t.channel_id, t.user_id, Instant::now());
+                self.emit(d);
+            }),
+            ServerMsgType::RolesUpdate => decode(env).map(|r: RolesUpdate| {
+                let d = self.domain.members_mut().set_roles(&r.roles);
+                self.emit(d);
+            }),
+            ServerMsgType::MemberTimeouts => decode(env).map(|t: MemberTimeouts| {
+                let d = self.domain.members_mut().set_timeouts(&t.timeouts);
+                self.emit(d);
+            }),
             ServerMsgType::ServerRestart => decode(env).map(|r: ServerRestart| {
                 if r.delay_seconds > 0 {
                     let spread = Duration::from_millis(u64::from(r.reconnect_spread_ms));
@@ -1881,6 +2129,9 @@ impl Task {
             _ => {}
         }
         if let Some(req) = request {
+            if self.presence.refused(req, code, Instant::now()) {
+                return None;
+            }
             if let Some((id, channel)) = self.domain.refuse_send(req, code) {
                 let d = self.domain.echo_changed(id, channel);
                 self.emit(d);
@@ -1907,8 +2158,27 @@ impl Task {
 
     // ----- commands --------------------------------------------------------
 
+    fn flush_presence(&mut self, live: &Live) {
+        let now = Instant::now();
+        let Some((change, frame)) = self.presence.take_due(now) else {
+            return;
+        };
+        let id = new_request_id();
+        if write(live, Some(id), &frame) {
+            self.presence.sent(id, change, now);
+        } else {
+            self.presence.unsent(change, now);
+        }
+    }
+
     fn handle_command(&mut self, cmd: SessionCommand, live: Option<&Live>) {
         match cmd {
+            SessionCommand::SetPresence(update) => {
+                self.presence.set(update);
+                if let Some(l) = live {
+                    self.flush_presence(l);
+                }
+            }
             SessionCommand::Send {
                 request,
                 channel,
@@ -1927,6 +2197,11 @@ impl Task {
                 if let Ok(id) = result {
                     let d = self.domain.echo_appended(id, channel);
                     self.emit(d);
+                    // Sending from deep in history shows the present. Offline,
+                    // the reconnect's revalidation does that.
+                    if live.is_some() && self.domain.is_detached(WindowKey(channel)) {
+                        self.start_fetch(WindowKey(channel));
+                    }
                     if let Some(l) = live {
                         self.write_outbox(id, request, l);
                     }
@@ -1976,17 +2251,33 @@ impl Task {
                 }
             }
             SessionCommand::VoiceLeave { reply } => self.queue_leave(live, Some(reply)),
-            SessionCommand::SetCallHeld(c) => self.call_held = c,
+            SessionCommand::VoiceResync => self.owe_voice_resync(),
+            // Offline, pages wait: the reconnect revalidates every window.
+            SessionCommand::LoadOlder { window } if live.is_some() => {
+                self.start_page(window, PageDir::Older);
+            }
+            SessionCommand::LoadNewer { window } if live.is_some() => {
+                self.start_page(window, PageDir::Newer);
+            }
+            SessionCommand::LoadOlder { .. } | SessionCommand::LoadNewer { .. } => {}
+            SessionCommand::ReleaseHistory { window } => {
+                let d = self.domain.release_history(window);
+                self.emit(d);
+            }
+            SessionCommand::JumpToPresent { window } => {
+                if live.is_some() && self.domain.is_detached(window) {
+                    self.start_fetch(window);
+                }
+            }
             SessionCommand::VoiceFrame(frame) => {
-                let sent = self.call_held.is_some()
-                    && live.is_some_and(|l| match &frame {
-                        // An id, so an error answering the frame is never
-                        // read as an id-less join refusal.
-                        VoiceFrame::Announce(a) => write(l, Some(new_request_id()), a),
-                        VoiceFrame::Offer(o) => write(l, Some(new_request_id()), o),
-                        VoiceFrame::Speak(s) => write(l, Some(new_request_id()), s),
-                        VoiceFrame::Watch(w) => write(l, Some(new_request_id()), w),
-                    });
+                let sent = live.is_some_and(|l| match &frame {
+                    // An id, so an error answering the frame is never
+                    // read as an id-less join refusal.
+                    VoiceFrame::Announce(a) => write(l, Some(new_request_id()), a),
+                    VoiceFrame::Offer(o) => write(l, Some(new_request_id()), o),
+                    VoiceFrame::Speak(s) => write(l, Some(new_request_id()), s),
+                    VoiceFrame::Watch(w) => write(l, Some(new_request_id()), w),
+                });
                 if !sent {
                     bump(&self.counters.voice_frames_unsent);
                 }
@@ -2048,6 +2339,34 @@ impl Task {
         for a in self.subs.update(panes, live.is_some()) {
             self.sub_action(a, live);
         }
+        let read = ReadPanes {
+            reading: panes
+                .main_channel
+                .filter(|_| panes.window_focused && panes.main_at_bottom),
+            live: [panes.main_channel, panes.thread, panes.open_dm],
+        };
+        let d = self.domain.set_read_panes(read);
+        self.emit(d);
+        if let Some(l) = live {
+            self.send_marks(l);
+        }
+    }
+
+    /// Sends the `mark_read`s that are due.
+    fn send_marks(&mut self, live: &Live) {
+        for (channel_id, id) in self.domain.take_marks(Instant::now()) {
+            let sent = write(
+                live,
+                None,
+                &MarkRead {
+                    channel_id,
+                    message_id: Some(id),
+                },
+            );
+            if !sent {
+                self.domain.requeue_mark(channel_id, id);
+            }
+        }
     }
 
     fn sub_action(&mut self, a: SubAction, live: Option<&Live>) {
@@ -2082,8 +2401,8 @@ impl Task {
             SubAction::Revalidate { window, dm } => {
                 self.domain.open_window(window, dm);
                 // Paint from cache with a stale marker, then revalidate.
-                let snap = self.domain.snapshot(window, self.rev.next());
-                self.emit(vec![snap]);
+                let snap = self.domain.snapshot_with_edges(window, self.rev.next());
+                self.emit(snap);
                 if live.is_some() {
                     self.start_fetch(window);
                 }
@@ -2092,9 +2411,16 @@ impl Task {
     }
 
     fn start_fetch(&mut self, w: WindowKey) {
+        let edges = self.domain.history_edges(w);
         let Some(ticket) = self.domain.begin_fetch(w) else {
             return;
         };
+        // A page in flight is dropped: its `Loading` edge went back.
+        if self.domain.history_edges(w) != edges
+            && let Some(d) = self.domain.edges_delta(w)
+        {
+            self.emit(vec![d]);
+        }
         let newest = self.domain.newest(w);
         let history = Arc::clone(&self.history);
         let tx = self.history_tx.clone();
@@ -2110,10 +2436,59 @@ impl Task {
             // A separate task may wait for room; the session never does.
             let _ = tx.send((ticket, result)).await;
         });
-        // The older fetch's result would be ignored: stop it.
+        // The older fetch's result would be ignored: stop it, and the page
+        // in flight, whose generation `begin_fetch` just moved on.
         if let Some((_, old)) = self.fetches.insert(w, (ticket.generation, task)) {
             old.abort();
         }
+        if let Some((_, page)) = self.pages.remove(&w) {
+            page.abort();
+        }
+    }
+
+    fn start_page(&mut self, w: WindowKey, dir: PageDir) {
+        let Some((ticket, edges)) = self.domain.begin_page(w, dir) else {
+            return;
+        };
+        self.emit(edges);
+        let history = Arc::clone(&self.history);
+        let tx = self.page_tx.clone();
+        let query = match dir {
+            PageDir::Older => HistoryQuery::Before(ticket.from),
+            PageDir::Newer => HistoryQuery::After(ticket.from),
+        };
+        // One request, no retries: a failed page leaves the edge `Failed`
+        // and the view asks again.
+        let task = self.aux.spawn(async move {
+            let result = history.fetch(w.0, query).await;
+            // A separate task may wait for room; the session never does.
+            let _ = tx.send((ticket, result)).await;
+        });
+        if let Some((_, old)) = self.pages.insert(w, (ticket.generation, task)) {
+            old.abort();
+        }
+    }
+
+    fn finish_page(
+        &mut self,
+        ticket: PageTicket,
+        result: Result<MessagePage, crate::error::ApiError>,
+    ) {
+        if self
+            .pages
+            .get(&ticket.window)
+            .is_some_and(|(generation, _)| *generation == ticket.generation)
+        {
+            self.pages.remove(&ticket.window);
+        }
+        let out = self
+            .domain
+            .finish_page(ticket, result.as_ref().map_err(|_| ()));
+        self.emit(out.deltas);
+        if out.revalidate {
+            self.start_fetch(ticket.window);
+        }
+        while self.aux.try_join_next().is_some() {}
     }
 
     fn finish_fetch(

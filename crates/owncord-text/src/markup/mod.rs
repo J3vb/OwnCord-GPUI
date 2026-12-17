@@ -301,6 +301,13 @@ impl Builder {
                     style: InlineStyle::Spoiler,
                     children,
                 } => {
+                    // A spoiler inside a spoiler is uncovered with its outer
+                    // one: an overlay holds one spoiler, and a nested id would
+                    // split the outer spoiler in two.
+                    if o.spoiler.is_some() {
+                        self.inline(children, o);
+                        continue;
+                    }
                     let mark = self.mark();
                     let spoiler = Some(self.spoilers);
                     self.spoilers = self.spoilers.saturating_add(1);
@@ -451,6 +458,14 @@ mod tests {
         let cut = parse(&emoji);
         assert_eq!(cut.text(), format!("a{}\u{2026}", "😀".repeat(15_999)));
         assert_eq!(parse("short").text(), "short");
+    }
+
+    #[test]
+    fn a_nested_spoiler_joins_its_outer_one() {
+        let r = try_parse("````````````||[)](`)||[||`||").expect("parses");
+        assert_eq!(r.text(), "[)](`)[`");
+        assert_eq!(r.spoiler_count(), 1);
+        assert!(r.runs().iter().all(|run| run.spoiler.is_some()));
     }
 
     #[test]

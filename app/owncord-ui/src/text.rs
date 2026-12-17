@@ -81,6 +81,10 @@ pub enum Key {
     ErrorServer,
     /// "Could not start your session. Try signing in again.".
     ErrorSessionFailed,
+    /// The remembered password is gone or was refused.
+    ErrorSavedPasswordGone,
+    /// The system keyring did not answer.
+    ErrorKeychain,
     /// "Too many requests. Try again later.".
     ErrorRateLimited,
     /// "Message #{channel}".
@@ -89,10 +93,24 @@ pub enum Key {
     DateToday,
     /// "Yesterday at {time}".
     DateYesterday,
+    /// "Welcome to #{channel}" (an empty channel).
+    ChannelWelcome,
+    /// "This is the start of the channel. Say hi!".
+    ChannelWelcomeHint,
+    /// "Today" (a day divider).
+    DayToday,
+    /// "Yesterday" (a day divider).
+    DayYesterday,
     /// "Voice" (voice channels without a category).
     VoiceCategory,
-    /// "Search messages...".
-    SearchPlaceholder,
+    /// The narrow layout's menu button for the channel list (UI-10).
+    ChannelsMenu,
+    /// The search field's placeholder (UI-09).
+    SearchJumpPlaceholder,
+    /// "Jump to" results heading.
+    SearchJumpTo,
+    /// No result matched.
+    SearchNoResults,
     /// "Member List".
     MemberListToggle,
     /// "Direct".
@@ -119,6 +137,68 @@ pub enum Key {
     TotpInvalidCode,
     /// The member list heading.
     MembersHeading,
+    /// A role group's header: "{role} — {count}" (UI-13).
+    MembersRoleGroup,
+    /// "ONLINE — {count}".
+    MembersOnlineGroup,
+    /// "OFFLINE — {count}".
+    MembersOfflineGroup,
+    /// A count past 99: "99+".
+    CountOver99,
+    /// A saved server's member count: "{count} online" (UI-01).
+    ServerOnline,
+    /// A saved server's answer time: "{ms} ms".
+    ServerLatency,
+    /// A saved server that did not answer.
+    ServerUnreachable,
+    /// A saved server that answered that something is failing.
+    ServerDegraded,
+    /// "Remember password" (UI-01 form).
+    RememberPassword,
+    /// "Auto connect" (UI-01 form).
+    AutoConnect,
+    /// Under an empty password field when the saved one will be used.
+    PasswordSaved,
+    /// The marker on a saved server that signs in at launch.
+    ServersAutoLogin,
+    /// Row menu: sign in to this server at launch.
+    ServersAutoLoginOn,
+    /// Row menu: stop signing in to this server at launch.
+    ServersAutoLoginOff,
+    /// "Idle" (UI-14 status menu).
+    StatusIdle,
+    /// "Do Not Disturb".
+    StatusDnd,
+    /// "Invisible".
+    StatusInvisible,
+    /// The note under Do Not Disturb.
+    StatusDndNote,
+    /// The note under Invisible.
+    StatusInvisibleNote,
+    /// The custom status field's placeholder.
+    StatusCustomPlaceholder,
+    /// Clears the custom status.
+    StatusClearCustom,
+    /// Opens the status menu (the user bar's tooltip).
+    StatusChange,
+    /// "Copy User ID".
+    CopyUserId,
+    /// The member list with nobody in it.
+    MembersEmpty,
+    /// A member's game line: "Playing {game}".
+    MemberPlaying,
+    /// "In a voice channel" (the speaker icon's tooltip).
+    MemberInVoice,
+    /// "{name} is typing...".
+    TypingOne,
+    /// "{first} and {second} are typing...".
+    TypingTwo,
+    /// "{first}, {second}, and {third} are typing...".
+    TypingThree,
+    /// "Several people are typing...".
+    TypingMany,
+    /// A typist whose name is not known yet.
+    TypingSomeone,
     /// "Mute".
     Mute,
     /// "Deafen".
@@ -137,6 +217,126 @@ pub enum Key {
     TrayTooltipUnreadOne,
     /// "OwnCord — {count} unread mentions"; `{count}` may end in `+`.
     TrayTooltipUnread,
+    /// "{author} in {place}" (notification title).
+    NoticeInPlace,
+    /// "{author} mentioned you in {place}" (notification title).
+    NoticeMentioned,
+    /// "New message in {place}" (notification title without an author).
+    NoticeNewIn,
+    /// "You were mentioned in {place}" (notification title without an author).
+    NoticeMentionedIn,
+    /// "{channel} › {thread}" (a followed thread's place).
+    NoticeInThread,
+    /// "Channel {id}": the name of a channel the client does not know.
+    NoticeChannelFallback,
+    /// "Spoiler": what a hidden spoiler shows in a notification body.
+    NoticeSpoiler,
+    /// "sent an attachment" (notification body).
+    NoticeAttachmentOne,
+    /// "sent {count} attachments" (notification body).
+    NoticeAttachmentOther,
+    /// "OwnCord" (notification title in streamer mode).
+    NoticeStreamerTitle,
+    /// "New message" (notification body in streamer mode).
+    NoticeStreamerBody,
+    /// "{name} (BOT)": a webhook's byline in a notification title.
+    NoticeWebhookTagged,
+    /// "Webhook": the byline of a webhook whose name is empty.
+    NoticeWebhookUnknown,
+    /// "Open" (the click action of a notification).
+    NoticeOpen,
+    /// "Back to sign in" (code step, UI-02).
+    TotpBack,
+    /// "Copy" (certificate fingerprint, UI-03).
+    CertCopy,
+    /// "@unknown-user": a user mention that resolves to no member.
+    MentionUnknownUser,
+    /// "@deleted-role": a role mention that resolves to no role.
+    MentionDeletedRole,
+    /// "Copy" on a code block.
+    CodeCopy,
+    /// "{channel} › Jump": a pasted message link.
+    MessageLinkJump,
+    /// "now" (`<t:..:R>`).
+    RelNow,
+    /// "in {amount}" (`<t:..:R>`).
+    RelIn,
+    /// "{amount} ago" (`<t:..:R>`).
+    RelAgo,
+    /// "1 second" (`<t:..:R>`).
+    RelSecond,
+    /// "{n} seconds" (`<t:..:R>`).
+    RelSeconds,
+    /// "1 minute" (`<t:..:R>`).
+    RelMinute,
+    /// "{n} minutes" (`<t:..:R>`).
+    RelMinutes,
+    /// "1 hour" (`<t:..:R>`).
+    RelHour,
+    /// "{n} hours" (`<t:..:R>`).
+    RelHours,
+    /// "1 day" (`<t:..:R>`).
+    RelDay,
+    /// "{n} days" (`<t:..:R>`).
+    RelDays,
+    /// "1 month" (`<t:..:R>`).
+    RelMonth,
+    /// "{n} months" (`<t:..:R>`).
+    RelMonths,
+    /// "1 year" (`<t:..:R>`).
+    RelYear,
+    /// "{n} years" (`<t:..:R>`).
+    RelYears,
+    /// "Copied".
+    CertCopied,
+    /// The optional compare field's label.
+    CertCompareLabel,
+    /// The compare field's placeholder.
+    CertComparePlaceholder,
+    /// The pasted fingerprint equals the shown one.
+    CertCompareMatch,
+    /// The pasted fingerprint differs.
+    CertCompareMismatch,
+    /// The tick box a changed certificate needs before Accept.
+    CertCheckedWithOwner,
+    /// "Servers" (saved-server list heading, UI-01).
+    ServersHeading,
+    /// The saved-server list is empty.
+    ServersEmpty,
+    /// "Add Server".
+    ServersAdd,
+    /// The row menu's tooltip.
+    ServersMenu,
+    /// "Remove server" (row menu).
+    ServersRemove,
+    /// The remove confirmation's title.
+    ServersRemoveTitle,
+    /// The remove confirmation; `{name}` is the server.
+    ServersRemoveBody,
+    /// "Remove".
+    ServersRemoveConfirm,
+    /// The pins file did not load; sign-in is off (`{path}`).
+    SavedPinsUnreadable,
+    /// The saved-server file did not load (`{path}`).
+    SavedServersUnreadable,
+    /// A saved file from a newer version (`{path}`).
+    SavedFileNewer,
+    /// "Server Name".
+    ServersAddNameLabel,
+    /// "My Server".
+    ServersAddNamePlaceholder,
+    /// "Host Address".
+    ServersAddHostLabel,
+    /// The typed address does not parse.
+    ServersAddInvalidHost,
+    /// The server is saved already.
+    ServersAddDuplicate,
+    /// The list holds the most servers it can.
+    ServersAddFull,
+    /// The tagline under the logo.
+    BrandTagline,
+    /// The server-tab overflow button, "+{count}" (UI-08).
+    TabsMore,
 }
 
 fn english(key: Key) -> &'static str {
@@ -182,12 +382,23 @@ fn english(key: Key) -> &'static str {
         Key::ErrorUnreachable => "Server unreachable",
         Key::ErrorServer => "Server error",
         Key::ErrorSessionFailed => "Could not start your session. Try signing in again.",
+        Key::ErrorSavedPasswordGone => "The saved password no longer works. Type your password.",
+        Key::ErrorKeychain => {
+            "The system keyring did not answer. Unlock it and try again, or type your password."
+        }
         Key::ErrorRateLimited => "Too many requests. Try again later.",
         Key::ComposerPlaceholder => "Message #{channel}",
         Key::DateToday => "Today at {time}",
         Key::DateYesterday => "Yesterday at {time}",
+        Key::ChannelWelcome => "Welcome to #{channel}",
+        Key::ChannelWelcomeHint => "This is the start of the channel. Say hi!",
+        Key::DayToday => "Today",
+        Key::DayYesterday => "Yesterday",
         Key::VoiceCategory => "Voice",
-        Key::SearchPlaceholder => "Search messages...",
+        Key::SearchJumpPlaceholder => "Jump to a channel or server (Ctrl+K)",
+        Key::SearchJumpTo => "Jump to",
+        Key::ChannelsMenu => "Channels",
+        Key::SearchNoResults => "No matches",
         Key::MemberListToggle => "Member List",
         Key::Direct => "Direct",
         Key::Connected => "Connected",
@@ -203,6 +414,37 @@ fn english(key: Key) -> &'static str {
         Key::PasswordRequired => "Password is required.",
         Key::TotpInvalidCode => "Enter a 6-digit code or an 11-character recovery code.",
         Key::MembersHeading => "MEMBERS",
+        Key::MembersRoleGroup => "{role} \u{2014} {count}",
+        Key::MembersOnlineGroup => "ONLINE \u{2014} {count}",
+        Key::MembersOfflineGroup => "OFFLINE \u{2014} {count}",
+        Key::CountOver99 => "99+",
+        Key::ServerOnline => "{count} online",
+        Key::ServerLatency => "{ms} ms",
+        Key::ServerUnreachable => "Unreachable",
+        Key::ServerDegraded => "Having problems",
+        Key::RememberPassword => "Remember password",
+        Key::AutoConnect => "Auto connect",
+        Key::PasswordSaved => "Leave empty to use the saved password",
+        Key::ServersAutoLogin => "Auto-login",
+        Key::ServersAutoLoginOn => "Sign in at launch",
+        Key::ServersAutoLoginOff => "Don't sign in at launch",
+        Key::StatusIdle => "Idle",
+        Key::StatusDnd => "Do Not Disturb",
+        Key::StatusInvisible => "Invisible",
+        Key::StatusDndNote => "You will not receive desktop notifications",
+        Key::StatusInvisibleNote => "You will appear offline",
+        Key::StatusCustomPlaceholder => "Set a custom status",
+        Key::StatusClearCustom => "Clear custom status",
+        Key::StatusChange => "Change status",
+        Key::CopyUserId => "Copy User ID",
+        Key::MembersEmpty => "No members online",
+        Key::MemberPlaying => "Playing {game}",
+        Key::MemberInVoice => "In a voice channel",
+        Key::TypingOne => "{name} is typing...",
+        Key::TypingTwo => "{first} and {second} are typing...",
+        Key::TypingThree => "{first}, {second}, and {third} are typing...",
+        Key::TypingMany => "Several people are typing...",
+        Key::TypingSomeone => "Someone",
         Key::Mute => "Mute",
         Key::Deafen => "Deafen",
         Key::Settings => "Settings",
@@ -212,6 +454,74 @@ fn english(key: Key) -> &'static str {
         Key::TrayTooltip => "OwnCord",
         Key::TrayTooltipUnreadOne => "OwnCord \u{2014} 1 unread mention",
         Key::TrayTooltipUnread => "OwnCord \u{2014} {count} unread mentions",
+        Key::NoticeInPlace => "{author} in {place}",
+        Key::NoticeMentioned => "{author} mentioned you in {place}",
+        Key::NoticeNewIn => "New message in {place}",
+        Key::NoticeMentionedIn => "You were mentioned in {place}",
+        Key::NoticeInThread => "{channel} \u{203a} {thread}",
+        Key::NoticeChannelFallback => "Channel {id}",
+        Key::NoticeSpoiler => "Spoiler",
+        Key::NoticeAttachmentOne => "sent an attachment",
+        Key::NoticeAttachmentOther => "sent {count} attachments",
+        Key::NoticeStreamerTitle => "OwnCord",
+        Key::NoticeStreamerBody => "New message",
+        Key::NoticeWebhookTagged => "{name} (BOT)",
+        Key::NoticeWebhookUnknown => "Webhook",
+        Key::NoticeOpen => "Open",
+        Key::TotpBack => "Back to sign in",
+        Key::CertCopy => "Copy",
+        Key::MentionUnknownUser => "@unknown-user",
+        Key::MentionDeletedRole => "@deleted-role",
+        Key::CodeCopy => "Copy",
+        Key::MessageLinkJump => "{channel} › Jump",
+        Key::RelNow => "now",
+        Key::RelIn => "in {amount}",
+        Key::RelAgo => "{amount} ago",
+        Key::RelSecond => "1 second",
+        Key::RelSeconds => "{n} seconds",
+        Key::RelMinute => "1 minute",
+        Key::RelMinutes => "{n} minutes",
+        Key::RelHour => "1 hour",
+        Key::RelHours => "{n} hours",
+        Key::RelDay => "1 day",
+        Key::RelDays => "{n} days",
+        Key::RelMonth => "1 month",
+        Key::RelMonths => "{n} months",
+        Key::RelYear => "1 year",
+        Key::RelYears => "{n} years",
+        Key::CertCopied => "Copied",
+        Key::CertCompareLabel => "Fingerprint from the server owner (optional)",
+        Key::CertComparePlaceholder => "Paste it here to compare",
+        Key::CertCompareMatch => "Matches, character for character",
+        Key::CertCompareMismatch => "Does not match",
+        Key::CertCheckedWithOwner => "I checked the new fingerprint with the server owner",
+        Key::ServersHeading => "Servers",
+        Key::ServersEmpty => "No saved servers yet — add one below.",
+        Key::ServersAdd => "Add Server",
+        Key::ServersMenu => "Server options",
+        Key::ServersRemove => "Remove server",
+        Key::ServersRemoveTitle => "Remove saved server?",
+        Key::ServersRemoveBody => {
+            "Remove {name} from this app? Your account on the server is not touched. You can add it again, but the saved sign-in is deleted."
+        }
+        Key::SavedPinsUnreadable => {
+            "Saved certificates could not be read from {path}. Sign-in is off, so a changed certificate cannot pass as a new server. Fix or remove that file, then restart OwnCord."
+        }
+        Key::SavedServersUnreadable => {
+            "Saved servers could not be read from {path}. The list starts empty and changes are not saved until the file is fixed or removed."
+        }
+        Key::SavedFileNewer => {
+            "{path} was saved by a newer version of OwnCord. Changes are not saved this run."
+        }
+        Key::ServersRemoveConfirm => "Remove",
+        Key::ServersAddNameLabel => "Server Name",
+        Key::ServersAddNamePlaceholder => "My Server",
+        Key::ServersAddHostLabel => "Host Address",
+        Key::ServersAddInvalidHost => "Invalid server address (expected host or host:port)",
+        Key::ServersAddDuplicate => "This server is already in your list.",
+        Key::ServersAddFull => "The saved-server list is full. Remove a server first.",
+        Key::TabsMore => "+{count}",
+        Key::BrandTagline => "Self-hosted chat \u{2014} Your server, your rules",
     }
 }
 

@@ -2,8 +2,9 @@
 //! (J3vb/OwnCord `Client/src/styles/login.css`: `.form-container`,
 //! `.form-logo`, `.form-label`, `.form-input`, `.btn-primary`,
 //! `.error-banner`, `.totp-*`) without the background animations, which
-//! would draw frames while idle (B7), and without the saved-server panel
-//! (a later lane).
+//! would draw frames while idle (B7). The saved-server list and the logo
+//! follow `docs/design.md` UI-01, the code step UI-02 and the certificate
+//! prompt UI-03.
 
 use std::rc::Rc;
 
@@ -14,13 +15,21 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::SecretString;
+use owncord_client::{ProfileError, SavedServer, ServerHealth};
 use owncord_ui::chrome::TopBar;
-use owncord_ui::{Button, ButtonKind, FieldEvent, Key, OverlayHost, Text, TextField, Theme};
+use owncord_ui::kit::IconName;
+use owncord_ui::theme::MONO_FONT;
+use owncord_ui::theme::{avatar_color, avatar_initial};
+use owncord_ui::{
+    Button, ButtonKind, CheckBox, FieldEvent, Key, MenuItem, OcLogo, OverlayHost, Text, TextField,
+    Theme, UserText,
+};
 use owncord_viewmodel::ViewModels;
 
-use crate::backend::{ConnectBackend, SignInRequest, SignedInfo, StepTask};
+use crate::backend::{ConnectBackend, SavedFileNotice, SignInRequest, SignedInfo, StepTask};
 use crate::cert::CertificateCard;
 use crate::flow::{ConnectFlow, Next, Stage};
+use crate::servers::{AddServerDialog, RemoveServerDialog};
 
 actions!(
     connect,
@@ -48,9 +57,27 @@ pub struct ConnectView {
     backend: Rc<dyn ConnectBackend>,
     models: Entity<ViewModels>,
     overlay: Entity<OverlayHost>,
+    cert: Option<Entity<CertificateCard>>,
+    servers: Vec<SavedServer>,
+    selected: Option<String>,
+    /// The Remember password and Auto connect tick boxes.
+    remember: bool,
+    auto_login: bool,
+    notices: Vec<SavedFileNotice>,
     step: Option<Task<()>>,
+    /// The last health answer per saved server key (UI-01).
+    health: std::collections::HashMap<String, ServerHealth>,
+    _health_checks: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
+
+/// Health checks every 15 s for the first minute, then every minute (as
+/// the current client's `healthSchedule.ts`).
+const HEALTH_FAST: std::time::Duration = std::time::Duration::from_secs(15);
+const HEALTH_FAST_FOR: std::time::Duration = std::time::Duration::from_secs(60);
+const HEALTH_SLOW: std::time::Duration = std::time::Duration::from_secs(60);
+/// An answer slower than this shows the slow colour.
+const SLOW_ANSWER: std::time::Duration = std::time::Duration::from_millis(500);
 
 impl ConnectView {
     /// The screen over `backend`, writing the new session into `models`.
@@ -73,13 +100,20 @@ impl ConnectView {
             host.subscribe(window, cx, on_form),
             username.subscribe(window, cx, on_form),
             password.subscribe(window, cx, on_form),
-            code.subscribe(window, cx, |this, ev, window, cx| {
-                if ev == FieldEvent::Submit {
-                    this.submit_code(window, cx);
-                }
+            code.subscribe(window, cx, |this, ev, window, cx| match ev {
+                FieldEvent::Submit => this.submit_code(window, cx),
+                FieldEvent::Changed => this.code_changed(window, cx),
             }),
         ];
         host.focus(window, cx);
+        let servers = backend.saved_servers();
+        let notices = backend.saved_file_notices();
+        if let Some(key) = backend.take_auto_connect() {
+            cx.defer_in(window, move |this: &mut Self, window, cx| {
+                this.pick_server(&key, window, cx);
+                this.submit(window, cx);
+            });
+        }
         Self {
             flow: ConnectFlow::new(),
             host,
@@ -89,8 +123,81 @@ impl ConnectView {
             backend,
             models,
             overlay: cx.new(OverlayHost::new),
+            cert: None,
+            servers,
+            selected: None,
+            remember: false,
+            auto_login: false,
+            notices,
             step: None,
+            health: std::collections::HashMap::new(),
+            _health_checks: Self::check_health_now_and_then(cx),
             _subscriptions: subs,
+        }
+    }
+
+    /// Asks every saved server how it is, now and then on the schedule,
+    /// one at a time, while the screen lives.
+    fn check_health_now_and_then(cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            let mut waited = std::time::Duration::ZERO;
+            loop {
+                let Ok(servers) = this.update(cx, |v, _| {
+                    v.servers
+                        .iter()
+                        .map(|s| (s.key.clone(), s.address.clone()))
+                        .collect::<Vec<_>>()
+                }) else {
+                    return;
+                };
+                for (key, address) in servers {
+                    let Ok(check) = this.update(cx, |v, cx| v.backend.check_health(&address, cx))
+                    else {
+                        return;
+                    };
+                    let health = check.await;
+                    if this
+                        .update(cx, |v, cx| {
+                            v.health.insert(key, health);
+                            cx.notify();
+                        })
+                        .is_err()
+                    {
+                        return;
+                    }
+                }
+                let pause = if waited < HEALTH_FAST_FOR {
+                    HEALTH_FAST
+                } else {
+                    HEALTH_SLOW
+                };
+                waited += pause;
+                cx.background_executor().timer(pause).await;
+            }
+        })
+    }
+
+    /// The health line and dot colour of a saved server.
+    pub fn health_line(&self, key: &str) -> Option<SharedString> {
+        match self.health.get(key)? {
+            ServerHealth::Up { online, latency } => {
+                let ms = Text::new(Key::ServerLatency)
+                    .arg("ms", latency.as_millis().to_string())
+                    .resolve();
+                Some(match online {
+                    Some(n) => format!(
+                        "{} \u{00B7} {ms}",
+                        Text::new(Key::ServerOnline)
+                            .arg("count", n.to_string())
+                            .resolve()
+                    )
+                    .into(),
+                    None => ms,
+                })
+            }
+            ServerHealth::Degraded => Some(Text::new(Key::ServerDegraded).resolve()),
+            ServerHealth::Unreachable => Some(Text::new(Key::ServerUnreachable).resolve()),
+            ServerHealth::Untrusted => None,
         }
     }
 
@@ -99,12 +206,205 @@ impl ConnectView {
         &self.flow
     }
 
+    /// The saved servers shown (tests).
+    pub fn saved_servers(&self) -> &[SavedServer] {
+        &self.servers
+    }
+
+    /// The server picked from the list, if any.
+    pub fn selected_server(&self) -> Option<&str> {
+        self.selected.as_deref()
+    }
+
+    /// The address and username fields (tests).
+    pub fn form_values(&self, cx: &App) -> (SharedString, SharedString) {
+        (self.host.value(cx), self.username.value(cx))
+    }
+
+    /// Picks a saved server: its address and username fill the form and
+    /// the password field takes the focus.
+    pub fn pick_server(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.flow.is_busy() {
+            return;
+        }
+        let Some(server) = self.servers.iter().find(|s| s.key == key).cloned() else {
+            return;
+        };
+        self.host.set_value(server.address.clone(), window, cx);
+        self.username.set_value(server.username.clone(), window, cx);
+        self.password.set_value("", window, cx);
+        self.remember = server.remembered.is_some();
+        self.auto_login = server.auto_login;
+        if server.username.is_empty() {
+            self.username.focus(window, cx);
+        } else {
+            self.password.focus(window, cx);
+        }
+        self.selected = Some(server.key);
+        cx.notify();
+    }
+
+    /// The Remember password and Auto connect tick boxes (tests).
+    pub fn login_choices(&self) -> (bool, bool) {
+        (self.remember, self.auto_login)
+    }
+
+    /// Ticks or clears Remember password; clearing it clears Auto connect.
+    pub fn set_remember(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.remember = on;
+        self.auto_login &= on;
+        cx.notify();
+    }
+
+    /// Ticks or clears Auto connect; ticking it ticks Remember password.
+    pub fn set_auto_login(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.auto_login = on;
+        self.remember |= on;
+        cx.notify();
+    }
+
+    /// Turns Auto connect on or off for a saved server (row menu).
+    pub fn set_server_auto_login(&mut self, key: &str, on: bool, cx: &mut Context<Self>) {
+        let now = self.backend.set_auto_login(key, on);
+        if let Some(s) = self.servers.iter_mut().find(|s| s.key == key) {
+            s.auto_login = now;
+        }
+        if self.selected.as_deref() == Some(key) {
+            self.auto_login = now;
+            self.remember |= now;
+        }
+        cx.notify();
+    }
+
+    /// Whether a sign-in now would use the saved password: the field is
+    /// empty and the form still names the picked server and its account.
+    pub fn uses_saved_password(&self, cx: &App) -> bool {
+        let Some(server) = self
+            .selected
+            .as_deref()
+            .and_then(|k| self.servers.iter().find(|s| s.key == k))
+        else {
+            return false;
+        };
+        server.remembered.is_some()
+            && self.password.value(cx).is_empty()
+            && self.host.value(cx).trim() == server.address.trim()
+            && self.username.value(cx).trim() == server.username
+    }
+
+    /// Opens the Add Server dialog.
+    pub fn open_add_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.flow.is_busy() {
+            return;
+        }
+        let me = cx.entity().downgrade();
+        let dialog = cx.new(|cx| AddServerDialog::new(me.clone(), window, cx));
+        let on_dismiss = self.refocus_on_dismiss(cx);
+        self.overlay.update(cx, |o, cx| {
+            o.push(dialog.clone().into(), Some(on_dismiss), window, cx);
+        });
+        // The overlay took the focus; the name field gets it.
+        let name = dialog.read(cx).name_field();
+        name.focus(window, cx);
+    }
+
+    /// The Add Server dialog's submit: adds, closes the dialog and picks
+    /// the new server.
+    ///
+    /// # Errors
+    ///
+    /// Why the list refused it; the dialog stays open.
+    pub fn add_server(
+        &mut self,
+        name: &str,
+        address: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), ProfileError> {
+        let key = self.backend.add_server(name, address)?;
+        self.close_dialog(window, cx);
+        self.servers = self.backend.saved_servers();
+        self.pick_server(&key, window, cx);
+        Ok(())
+    }
+
+    /// Asks before `key` leaves the list.
+    pub fn ask_remove_server(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.flow.is_busy() {
+            return;
+        }
+        let Some(server) = self.servers.iter().find(|s| s.key == key) else {
+            return;
+        };
+        let (me, key, name) = (
+            cx.entity().downgrade(),
+            server.key.clone(),
+            SharedString::from(shown_name(server).to_owned()),
+        );
+        let dialog = cx.new(|_| RemoveServerDialog::new(me, key, name));
+        let on_dismiss = self.refocus_on_dismiss(cx);
+        self.overlay.update(cx, |o, cx| {
+            o.push(dialog.into(), Some(on_dismiss), window, cx);
+        });
+    }
+
+    /// The remove confirmation: the server leaves the list; the form keeps
+    /// what it holds.
+    pub fn remove_server(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.backend.forget_server(key, cx);
+        self.servers = self.backend.saved_servers();
+        if self.selected.as_deref() == Some(key) {
+            self.selected = None;
+        }
+        self.close_dialog(window, cx);
+    }
+
+    /// An overlay dismiss (Escape, outside click) that gives the focus back
+    /// to the form, as [`Self::close_dialog`] does.
+    fn refocus_on_dismiss(&self, cx: &mut Context<Self>) -> owncord_ui::overlay::OnDismiss {
+        let me = cx.entity().downgrade();
+        Box::new(move |window: &mut Window, cx: &mut App| {
+            let me = me.clone();
+            window.defer(cx, move |window, cx| {
+                me.update(cx, |v, cx| v.host.focus(window, cx)).ok();
+            });
+        })
+    }
+
+    /// Whether a saved file that did not load keeps sign-in off.
+    fn sign_in_blocked(&self) -> bool {
+        self.notices.iter().any(SavedFileNotice::blocks_sign_in)
+    }
+
+    /// Closes the top dialog and gives the focus back to the form.
+    pub fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.overlay.update(cx, |o, cx| o.close_top(cx));
+        self.host.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Replaces the code field's text (tests).
+    pub fn set_code_for_test(&mut self, code: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.code.set_value(code.to_owned(), window, cx);
+    }
+
+    /// The certificate prompt shown, if any (tests).
+    pub fn certificate_card(&self) -> Option<Entity<CertificateCard>> {
+        self.cert.clone()
+    }
+
     /// Submits the sign-in form (Enter in a field, or the button).
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.sign_in_blocked() {
+            return;
+        }
         let host = self.host.value(cx);
         let username = self.username.value(cx);
         let password = self.password.value(cx);
-        if !self.flow.submit(&host, &username, &password) {
+        let use_saved = self.uses_saved_password(cx);
+        // The saved password counts as filled in for the form's check.
+        let checked: &str = if use_saved { "saved" } else { &password };
+        if !self.flow.submit(&host, &username, checked) {
             cx.notify();
             return;
         }
@@ -112,6 +412,9 @@ impl ConnectView {
             address: host.trim().to_owned(),
             username: username.trim().to_owned(),
             password: SecretString::from(password.to_string()),
+            use_saved,
+            remember: self.remember,
+            auto_login: self.remember && self.auto_login,
         };
         let task = self.backend.sign_in(request, cx);
         self.run(task, window, cx);
@@ -129,6 +432,14 @@ impl ConnectView {
         self.run(task, window, cx);
     }
 
+    /// UI-02: a 6-digit code submits by itself after the sixth digit; a
+    /// recovery code waits for Enter or Verify.
+    fn code_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.flow.stage() == &Stage::Totp && is_six_digits(&self.code.value(cx)) {
+            self.submit_code(window, cx);
+        }
+    }
+
     fn cancel_totp(&mut self, _: &CancelTotp, window: &mut Window, cx: &mut Context<Self>) {
         if self.flow.stage() == &Stage::Totp && self.flow.back_to_form() {
             self.backend.abandon();
@@ -140,7 +451,15 @@ impl ConnectView {
 
     /// The user trusts the prompted certificate.
     pub fn trust_certificate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A changed certificate needs its tick box first (TLS-5), whoever
+        // calls this.
+        let changed = matches!(self.flow.stage(), Stage::Certificate(p) if p.previous.is_some());
+        let ticked = self.cert.as_ref().map(|c| c.read(cx).can_accept());
+        if ticked == Some(false) || (changed && ticked.is_none()) {
+            return;
+        }
         if let Some(fingerprint) = self.flow.trust() {
+            self.cert = None;
             self.overlay.update(cx, |o, cx| o.clear(cx));
             let task = self.backend.trust_certificate(fingerprint, cx);
             self.run(task, window, cx);
@@ -150,6 +469,7 @@ impl ConnectView {
     /// The user refused the prompted certificate.
     pub fn reject_certificate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.flow.back_to_form() {
+            self.cert = None;
             self.backend.abandon();
             self.overlay.update(cx, |o, cx| o.clear(cx));
             self.host.focus(window, cx);
@@ -174,14 +494,25 @@ impl ConnectView {
         cx: &mut Context<Self>,
     ) {
         self.step = None;
-        match self.flow.finish(result) {
+        let next = self.flow.finish(result);
+        // A code is used once: back on the form, the field starts empty.
+        if !matches!(self.flow.stage(), Stage::Totp | Stage::Verifying) {
+            self.code.set_value("", window, cx);
+        }
+        match next {
             Next::RetryConnect => {
                 let task = self.backend.retry_connect(cx);
                 self.run(task, window, cx);
             }
             Next::Connected(info) => self.connected(info, window, cx),
             Next::GaveUp => self.backend.abandon(),
-            Next::Show => self.show_stage(window, cx),
+            Next::Show => {
+                if self.flow.stage() == &Stage::Form {
+                    // A failed sign-in may have forgotten a saved password.
+                    self.servers = self.backend.saved_servers();
+                }
+                self.show_stage(window, cx);
+            }
         }
         cx.notify();
     }
@@ -191,13 +522,16 @@ impl ConnectView {
             Stage::Totp => self.code.focus(window, cx),
             Stage::Certificate(prompt) => {
                 let me = cx.entity().downgrade();
-                let card = cx.new(|_| CertificateCard::new(prompt, me.clone()));
+                let card = cx.new(|cx| CertificateCard::new(prompt, me.clone(), window, cx));
                 let on_dismiss = Box::new(move |window: &mut Window, cx: &mut App| {
                     me.update(cx, |v, cx| v.reject_certificate(window, cx)).ok();
                 });
                 self.overlay.update(cx, |o, cx| {
-                    o.push(card.into(), Some(on_dismiss), window, cx)
+                    o.push(card.clone().into(), Some(on_dismiss), window, cx)
                 });
+                let safe = card.read(cx).safe_button();
+                window.focus(&safe, cx);
+                self.cert = Some(card);
             }
             _ => {}
         }
@@ -205,6 +539,8 @@ impl ConnectView {
 
     fn connected(&mut self, info: SignedInfo, window: &mut Window, cx: &mut Context<Self>) {
         self.password.set_value("", window, cx);
+        self.servers = self.backend.saved_servers();
+        self.selected = Some(info.server.to_string());
         self.code.set_value("", window, cx);
         let models = self.models.read(cx);
         let (servers, navigator) = (models.servers.clone(), models.navigator.clone());
@@ -212,6 +548,9 @@ impl ConnectView {
             let mut changed = s.signed_in(&info.server, &info.server, info.session);
             if let Some(name) = &info.user_name {
                 changed |= s.set_user_name(info.session, name);
+            }
+            if let Some(user) = info.user {
+                changed |= s.set_user(info.session, user);
             }
             if changed {
                 cx.notify();
@@ -245,6 +584,25 @@ impl ConnectView {
             .child(field.render(id.into()))
     }
 
+    fn code_field(&self, cx: &App) -> impl IntoElement + use<> {
+        let t = Theme::of(cx);
+        div()
+            .mb(t.space.s4)
+            .child(
+                div()
+                    .mb(px(6.))
+                    .text_size(t.text.xs)
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(t.colors.text_muted)
+                    .child(Text::new(Key::TotpLabel).resolve().to_uppercase()),
+            )
+            .child(
+                div()
+                    .font_family(MONO_FONT)
+                    .child(self.code.render("totp".into())),
+            )
+    }
+
     fn error_banner(&self, cx: &App) -> Option<AnyElement> {
         let key = self.flow.error()?;
         let t = Theme::of(cx);
@@ -263,6 +621,39 @@ impl ConnectView {
         )
     }
 
+    fn notice_banners(&self, cx: &App) -> Vec<AnyElement> {
+        let t = Theme::of(cx);
+        self.notices
+            .iter()
+            .enumerate()
+            .map(|(i, n)| {
+                let (key, path) = match n {
+                    SavedFileNotice::PinsUnreadable(p) => (Key::SavedPinsUnreadable, p),
+                    SavedFileNotice::ServersUnreadable(p) => (Key::SavedServersUnreadable, p),
+                    SavedFileNotice::Newer(p) => (Key::SavedFileNewer, p),
+                };
+                let colour = if n.blocks_sign_in() {
+                    t.colors.red
+                } else {
+                    t.colors.yellow
+                };
+                div()
+                    .id(("saved-file-notice", i))
+                    .mb(t.space.s4)
+                    .px(px(14.))
+                    .py(px(12.))
+                    .rounded(t.radius.sm)
+                    .bg(colour.opacity(0.12))
+                    .border_l_4()
+                    .border_color(colour)
+                    .text_size(t.text.sm)
+                    .text_color(t.colors.text_normal)
+                    .child(Text::new(key).arg("path", path.clone()).resolve())
+                    .into_any_element()
+            })
+            .collect()
+    }
+
     fn logo(&self, cx: &App) -> impl IntoElement + use<> {
         let t = Theme::of(cx);
         div()
@@ -270,13 +661,7 @@ impl ConnectView {
             .flex()
             .flex_col()
             .items_center()
-            .child(
-                div()
-                    .size(px(56.))
-                    .mb(t.space.s3)
-                    .rounded(t.radius.lg)
-                    .bg(t.colors.accent),
-            )
+            .child(div().mb(t.space.s3).child(OcLogo::new(px(56.))))
             .child(
                 div()
                     .text_size(t.text.display)
@@ -290,7 +675,229 @@ impl ConnectView {
                     .mt(t.space.s1)
                     .text_size(t.text.md)
                     .text_color(t.colors.text_muted)
-                    .child(Text::new(Key::SignInSubtitle).resolve()),
+                    .child(Text::new(Key::BrandTagline).resolve()),
+            )
+    }
+
+    fn server_row(&self, server: &SavedServer, cx: &mut Context<Self>) -> AnyElement {
+        let t = *Theme::of(cx);
+        let c = t.colors;
+        let active = self.selected.as_deref() == Some(server.key.as_str());
+        let name = shown_name(server).to_owned();
+        let (pick, ask) = (cx.entity().downgrade(), cx.entity().downgrade());
+        let auto = cx.entity().downgrade();
+        let (k1, k2, k3) = (server.key.clone(), server.key.clone(), server.key.clone());
+        let auto_on = server.auto_login;
+        let id = SharedString::from(format!("server-{}", server.key));
+        let line = self.health_line(&server.key);
+        let key = server.key.clone();
+        let (dot, line_color) = match self.health.get(&server.key) {
+            Some(ServerHealth::Up { latency, .. }) if *latency < SLOW_ANSWER => {
+                (Some(c.green), c.text_muted)
+            }
+            Some(ServerHealth::Up { .. } | ServerHealth::Degraded) => {
+                (Some(c.yellow), c.text_warning)
+            }
+            Some(ServerHealth::Unreachable) => (Some(c.red), c.text_danger),
+            Some(ServerHealth::Untrusted) | None => (None, c.text_muted),
+        };
+        div()
+            .id(gpui::ElementId::Name(id.clone()))
+            .mx(t.space.s2)
+            .px(t.space.s3)
+            .py(t.space.s2)
+            .rounded(t.radius.md)
+            .flex()
+            .items_center()
+            .gap(t.space.s3)
+            .cursor_pointer()
+            .map(|d| {
+                if active {
+                    d.bg(c.bg_active)
+                } else {
+                    d.hover(move |s| s.bg(c.bg_hover))
+                }
+            })
+            .on_click(move |_, window, cx| {
+                pick.update(cx, |v, cx| v.pick_server(&k1, window, cx)).ok();
+            })
+            .child(
+                div()
+                    .flex_none()
+                    .relative()
+                    .size(px(40.))
+                    .rounded(t.radius.md)
+                    .bg(avatar_color(&name))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(c.on_fill)
+                    .font_weight(FontWeight::BOLD)
+                    .text_size(t.text.lg)
+                    .child(avatar_initial(&name))
+                    .when_some(dot, |d, dot| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .right(px(-3.))
+                                .bottom(px(-3.))
+                                .size(px(12.))
+                                .rounded_full()
+                                .border_2()
+                                .border_color(c.bg_secondary)
+                                .bg(dot),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(t.space.s2)
+                            .child(
+                                div()
+                                    .truncate()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_size(t.text.md)
+                                    .text_color(c.header_primary)
+                                    .child(UserText::new(name).0),
+                            )
+                            .when(auto_on, |d| {
+                                d.child(
+                                    div()
+                                        .flex_none()
+                                        .debug_selector({
+                                            let key = server.key.clone();
+                                            move || format!("auto-login-{key}")
+                                        })
+                                        .px(t.space.s1)
+                                        .rounded(t.radius.sm)
+                                        .bg(c.bg_active)
+                                        .text_size(t.text.xs)
+                                        .text_color(c.text_muted)
+                                        .child(Text::new(Key::ServersAutoLogin).resolve()),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(t.text.sm)
+                            .text_color(c.text_muted)
+                            .child(UserText::new(server.address.clone()).0),
+                    )
+                    .when_some(line, |d, line| {
+                        d.child(
+                            div()
+                                .debug_selector(move || format!("health-{key}"))
+                                .truncate()
+                                .text_size(t.text.xs)
+                                .text_color(line_color)
+                                .child(line),
+                        )
+                    }),
+            )
+            .child(
+                Button::icon(
+                    gpui::ElementId::Name(SharedString::from(format!("{id}-menu"))),
+                    IconName::EllipsisVertical,
+                    Text::new(Key::ServersMenu),
+                )
+                .disabled(self.flow.is_busy())
+                .with_menu(
+                    server
+                        .remembered
+                        .is_some()
+                        .then(|| {
+                            let label = if auto_on {
+                                Key::ServersAutoLoginOff
+                            } else {
+                                Key::ServersAutoLoginOn
+                            };
+                            MenuItem::new(Text::new(label), move |_, cx| {
+                                auto.update(cx, |v, cx| v.set_server_auto_login(&k3, !auto_on, cx))
+                                    .ok();
+                            })
+                        })
+                        .into_iter()
+                        .chain([
+                            MenuItem::new(Text::new(Key::ServersRemove), move |window, cx| {
+                                ask.update(cx, |v, cx| v.ask_remove_server(&k2, window, cx))
+                                    .ok();
+                            })
+                            .danger(),
+                        ])
+                        .collect(),
+                ),
+            )
+            .into_any_element()
+    }
+
+    fn server_panel(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let t = *Theme::of(cx);
+        let rows: Vec<AnyElement> = self
+            .servers
+            .iter()
+            .map(|s| self.server_row(s, cx))
+            .collect();
+        let empty = rows.is_empty();
+        let add = cx.entity().downgrade();
+        div()
+            .id("server-panel")
+            .flex_none()
+            .w(px(400.))
+            .h_full()
+            .flex()
+            .flex_col()
+            .bg(t.colors.bg_secondary)
+            .border_r_1()
+            .border_color(t.colors.border)
+            .child(
+                div()
+                    .px(t.space.s5)
+                    .pt(t.space.s5)
+                    .pb(t.space.s2)
+                    .text_size(t.text.xs)
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(t.colors.text_faint)
+                    .child(Text::new(Key::ServersHeading).resolve().to_uppercase()),
+            )
+            .child(
+                div()
+                    .id("server-list")
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .children(rows)
+                    .when(empty, |d| {
+                        d.child(
+                            div()
+                                .px(t.space.s5)
+                                .py(t.space.s2)
+                                .text_size(t.text.sm)
+                                .text_color(t.colors.text_muted)
+                                .child(Text::new(Key::ServersEmpty).resolve()),
+                        )
+                    }),
+            )
+            .child(
+                div().p(t.space.s4).child(
+                    Button::new(
+                        "add-server",
+                        ButtonKind::Secondary,
+                        Text::new(Key::ServersAdd),
+                    )
+                    .full_width()
+                    .disabled(self.flow.is_busy())
+                    .on_click(move |window, cx| {
+                        add.update(cx, |v, cx| v.open_add_server(window, cx)).ok();
+                    }),
+                ),
             )
     }
 
@@ -304,15 +911,18 @@ impl ConnectView {
         div()
             .id("sign-in-form")
             .child(self.logo(cx))
+            .children(self.notice_banners(cx))
             .children(self.error_banner(cx))
             .child(self.field(Key::HostLabel, &self.host, "host", cx))
             .child(self.field(Key::UsernameLabel, &self.username, "username", cx))
             .child(self.field(Key::PasswordLabel, &self.password, "password", cx))
+            .child(self.login_choices_row(busy, cx))
             .child(
                 Button::new("sign-in", ButtonKind::Primary, Text::new(label))
                     .large()
                     .full_width()
                     .loading(busy)
+                    .disabled(self.sign_in_blocked())
                     .on_click({
                         let me = cx.entity().downgrade();
                         move |window, cx| {
@@ -321,6 +931,58 @@ impl ConnectView {
                     }),
             )
             .into_any_element()
+    }
+
+    fn login_choices_row(&self, busy: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let t = Theme::of(cx);
+        let (me1, me2) = (cx.entity().downgrade(), cx.entity().downgrade());
+        let saved = self.uses_saved_password(cx);
+        div()
+            .flex()
+            .flex_col()
+            .gap(t.space.s2)
+            .mb(t.space.s4)
+            .when(saved, |d| {
+                d.child(
+                    div()
+                        .debug_selector(|| "password-saved".into())
+                        .text_size(t.text.xs)
+                        .text_color(t.colors.text_muted)
+                        .child(Text::new(Key::PasswordSaved).resolve()),
+                )
+            })
+            .child(
+                div()
+                    .flex()
+                    .gap(t.space.s4)
+                    .when(busy, |d| d.opacity(0.5))
+                    .child(
+                        CheckBox::new("remember-password", Text::new(Key::RememberPassword))
+                            .checked(self.remember)
+                            .on_change(move |on, _, cx| {
+                                if let Some(v) = me1.upgrade() {
+                                    v.update(cx, |v, cx| {
+                                        if !v.flow.is_busy() {
+                                            v.set_remember(on, cx);
+                                        }
+                                    });
+                                }
+                            }),
+                    )
+                    .child(
+                        CheckBox::new("auto-connect", Text::new(Key::AutoConnect))
+                            .checked(self.auto_login)
+                            .on_change(move |on, _, cx| {
+                                if let Some(v) = me2.upgrade() {
+                                    v.update(cx, |v, cx| {
+                                        if !v.flow.is_busy() {
+                                            v.set_auto_login(on, cx);
+                                        }
+                                    });
+                                }
+                            }),
+                    ),
+            )
     }
 
     fn totp_form(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -362,7 +1024,7 @@ impl ConnectView {
                     .child(Text::new(Key::TotpDescription).resolve()),
             )
             .children(self.error_banner(cx))
-            .child(self.field(Key::TotpLabel, &self.code, "totp", cx))
+            .child(self.code_field(cx))
             .child(
                 Button::new("totp-verify", ButtonKind::Primary, Text::new(label))
                     .large()
@@ -374,7 +1036,7 @@ impl ConnectView {
             )
             .child(
                 div().mt(t.space.s2).child(
-                    Button::new("totp-cancel", ButtonKind::Ghost, Text::new(Key::Cancel))
+                    Button::new("totp-cancel", ButtonKind::Ghost, Text::new(Key::TotpBack))
                         .full_width()
                         .disabled(busy)
                         .on_click(move |window, cx| {
@@ -385,6 +1047,19 @@ impl ConnectView {
             )
             .into_any_element()
     }
+}
+
+/// The name a saved server shows: its name, or its key when it has none.
+fn shown_name(server: &SavedServer) -> &str {
+    if server.name.is_empty() {
+        &server.key
+    } else {
+        &server.name
+    }
+}
+
+fn is_six_digits(code: &str) -> bool {
+    code.len() == 6 && code.bytes().all(|b| b.is_ascii_digit())
 }
 
 impl Render for ConnectView {
@@ -414,14 +1089,22 @@ impl Render for ConnectView {
             .child(TopBar::new().h(bar_h).bg(bar_bg))
             .child(
                 div()
-                    .id("connect-panel")
                     .flex_1()
+                    .min_h_0()
                     .flex()
-                    .items_center()
-                    .justify_center()
-                    .p(px(40.))
-                    .overflow_y_scroll()
-                    .child(div().w_full().max_w(form_w).child(content)),
+                    .child(self.server_panel(cx))
+                    .child(
+                        div()
+                            .id("connect-panel")
+                            .flex_1()
+                            .h_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .p(px(40.))
+                            .overflow_y_scroll()
+                            .child(div().w_full().max_w(form_w).child(content)),
+                    ),
             )
             .when(self.overlay.read(cx).depth() > 0, |d| {
                 d.child(self.overlay.clone())

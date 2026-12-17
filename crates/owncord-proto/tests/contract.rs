@@ -14,8 +14,10 @@
 )]
 
 use owncord_proto::payloads::{
-    Auth, AuthError, AuthOk, ChannelCreate, ChannelDelete, ChannelUpdate, ChatDeleted, ChatEdited,
-    ChatMessage, ChatSend, ChatSendOk, ErrorFrame, Ping, Pong, Ready, ServerPayload, ServerRestart,
+    Auth, AuthError, AuthOk, ChannelActivity, ChannelCreate, ChannelDelete, ChannelUpdate,
+    ChatDeleted, ChatEdited, ChatMessage, ChatSend, ChatSendOk, ErrorFrame, MemberBan, MemberJoin,
+    MemberTimeouts, MemberUpdate, MemberUpdateBatch, MentionCount, Ping, Pong, Presence,
+    PresenceBatch, ReadState, Ready, RolesUpdate, ServerPayload, ServerRestart, Typing, UserUpdate,
     VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin,
     VoiceLeaveRequest, VoiceLeft, VoiceMoved, VoiceRosterFrame, VoiceSpeak, VoiceStateFrame,
     VoiceTokenFrame, VoiceWatch,
@@ -151,6 +153,19 @@ fn decoder(kind: &str) -> Option<Decoder> {
         // No fixture journey declares the voice_roster feature; its shape is
         // checked by the payload's unit test.
         "voice_roster" => d::<VoiceRosterFrame>,
+        "member_join" => d::<MemberJoin>,
+        "member_update" => d::<MemberUpdate>,
+        "member_update_batch" => d::<MemberUpdateBatch>,
+        "user_update" => d::<UserUpdate>,
+        "member_ban" => d::<MemberBan>,
+        "roles_update" => d::<RolesUpdate>,
+        "member_timeouts" => d::<MemberTimeouts>,
+        "read_state" => d::<ReadState>,
+        "mention_count" => d::<MentionCount>,
+        "channel_activity" => d::<ChannelActivity>,
+        "presence" => d::<Presence>,
+        "presence_batch" => d::<PresenceBatch>,
+        "typing" => d::<Typing>,
         _ => return None,
     })
 }
@@ -223,10 +238,34 @@ const BASELINE: &[&str] = &[
     "voice_disconnected",
     "voice_e2ee_announce",
     "voice_e2ee_offer",
+    "member_join",
+    "member_update",
+    "user_update",
+    "member_ban",
+    "roles_update",
+    "member_timeouts",
+    "read_state",
+    "mention_count",
+    "channel_activity",
+    "presence",
+    "presence_batch",
+    "typing",
 ];
+
+/// Modelled types no epoch-2 fixture journey carries: each has a doc-sample
+/// decode test next to its payload instead.
+const MODELLED_WITHOUT_FIXTURE: &[&str] = &["member_update_batch"];
 
 #[test]
 fn coverage_baseline_is_modelled() {
+    for kind in MODELLED_WITHOUT_FIXTURE {
+        assert!(decoder(kind).is_some(), "{kind} lost its decoder");
+        assert!(ServerMsgType::from_wire(kind).is_some());
+        assert!(
+            !fixtures().iter().any(|f| f.frame["type"] == *kind),
+            "{kind} has a fixture now: move it to BASELINE"
+        );
+    }
     for kind in BASELINE {
         assert!(decoder(kind).is_some(), "{kind} lost its decoder");
         assert!(ServerMsgType::from_wire(kind).is_some());
@@ -535,6 +574,160 @@ const FIELDS: &[(&str, &str, Keys)] = &[
             ("message", true),
             ("retry_after_ms", false),
             ("thread_id", false),
+        ],
+    ),
+    (
+        "ready",
+        "/members/0",
+        &[
+            ("id", true),
+            ("username", true),
+            ("avatar", false),
+            ("role", false),
+            ("role_ids", false),
+            ("status", false),
+            ("display_name", false),
+            ("about", false),
+            ("created_at", false),
+            ("custom_status", false),
+            ("mobile", false),
+            ("identity_public_key", false),
+            ("banner", false),
+            ("banner_color", false),
+        ],
+    ),
+    (
+        "ready",
+        "/roles/0",
+        &[
+            ("id", true),
+            ("name", false),
+            ("color", false),
+            ("permissions", false),
+            ("position", false),
+            ("is_default", false),
+            ("hoist", false),
+            ("mentionable", false),
+        ],
+    ),
+    (
+        "ready",
+        "",
+        &[
+            ("members", false),
+            ("roles", false),
+            ("member_timeouts", false),
+            ("activities", false),
+            ("listening", false),
+        ],
+    ),
+    ("member_join", "", &[("user", true), ("status", false)]),
+    (
+        "member_join",
+        "/user",
+        &[
+            ("id", true),
+            ("username", true),
+            ("avatar", false),
+            ("role", false),
+            ("role_ids", false),
+            ("display_name", false),
+            ("about", false),
+            ("created_at", false),
+            ("identity_public_key", false),
+        ],
+    ),
+    (
+        "member_update",
+        "",
+        &[("user_id", true), ("role", true), ("role_ids", true)],
+    ),
+    (
+        "user_update",
+        "",
+        &[
+            ("user_id", true),
+            ("username", true),
+            ("avatar", false),
+            ("display_name", false),
+            ("about", false),
+            ("banner", false),
+            ("banner_color", false),
+            ("identity_public_key", false),
+        ],
+    ),
+    ("member_ban", "", &[("user_id", true)]),
+    ("roles_update", "", &[("roles", true)]),
+    (
+        "roles_update",
+        "/roles/0",
+        &[
+            ("id", true),
+            ("name", false),
+            ("color", false),
+            ("permissions", false),
+            ("position", false),
+            ("is_default", false),
+            ("hoist", false),
+            ("mentionable", false),
+        ],
+    ),
+    ("member_timeouts", "", &[("timeouts", true)]),
+    (
+        "member_timeouts",
+        "/timeouts/0",
+        &[("user_id", true), ("expires_at", true)],
+    ),
+    (
+        "presence",
+        "",
+        &[
+            ("user_id", true),
+            ("status", true),
+            ("custom_status", false),
+            ("activity", false),
+            ("listening", false),
+            ("mobile", false),
+        ],
+    ),
+    ("presence_batch", "", &[("updates", true), ("full", false)]),
+    (
+        "presence_batch",
+        "/updates/0",
+        &[
+            ("user_id", true),
+            ("status", true),
+            ("custom_status", false),
+            ("activity", false),
+            ("listening", false),
+        ],
+    ),
+    ("typing", "", &[("channel_id", true), ("user_id", true)]),
+    (
+        "read_state",
+        "",
+        &[
+            ("channel_id", true),
+            ("last_read_message_id", true),
+            ("unread_count", true),
+            ("mention_count", true),
+        ],
+    ),
+    (
+        "mention_count",
+        "",
+        &[("channel_id", true), ("count", true)],
+    ),
+    ("channel_activity", "", &[("channels", true)]),
+    (
+        "channel_activity",
+        "/channels/0",
+        &[
+            ("channel_id", true),
+            ("message_id", true),
+            ("author_id", true),
+            ("mentions_you", true),
+            ("mentions_everyone", true),
         ],
     ),
     (

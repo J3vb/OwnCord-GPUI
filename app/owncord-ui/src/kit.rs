@@ -3,17 +3,21 @@
 //! breaking gpui-kit release changes one crate.
 
 use std::borrow::Cow;
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, AssetSource, Context, ElementId, Entity, IntoElement,
-    Render, SharedString, Styled as _, Subscription, Task, Window, WindowOptions,
+    AnyWindowHandle, App, AppContext as _, AssetSource, Context, ElementId, Entity, FocusHandle,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
+    Subscription, Task, Window, WindowOptions,
 };
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::checkbox::Checkbox as KitCheckbox;
+use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{Icon as KitIcon, Sizable as _};
 
-use crate::text::Text;
+use crate::text::{Text, UserText};
 use crate::theme::{Theme, ThemeTokens};
 
 pub use gpui_kit::assets::IconName;
@@ -21,7 +25,16 @@ pub use gpui_kit::base::Root;
 
 gpui_kit::assets::icon_assets!(
     ExtraIcons,
-    [Hash, Volume2, Headphones, Users, MessageSquare]
+    [
+        Hash,
+        Volume2,
+        Headphones,
+        Users,
+        MessageSquare,
+        ShieldCheck,
+        X,
+        Server
+    ]
 );
 
 /// The bundled icons: the kit's component icons plus the few the shell
@@ -211,6 +224,109 @@ impl TextField {
     pub fn render(&self, id: ElementId) -> impl IntoElement + use<> {
         Input::new(&self.state).id(id).large()
     }
+
+    /// The field without its own border and fill, for a box drawn around
+    /// it (the top bar's search).
+    pub fn render_plain(&self, id: ElementId) -> impl IntoElement + use<> {
+        Input::new(&self.state).id(id).appearance(false).small()
+    }
+}
+
+/// What a [`ComposerEditor`] reports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ComposerEvent {
+    /// The text changed (typing, paste, an IME commit).
+    Changed,
+    /// Enter (without Shift) asked to send. Never raised for the Enter that
+    /// an input method uses to commit a composition.
+    Submit,
+}
+
+/// Most rows the composer grows to before it scrolls.
+pub const COMPOSER_MAX_ROWS: usize = 10;
+
+/// The message composer (section 10.3): multi-line, grows from one row to
+/// [`COMPOSER_MAX_ROWS`], Enter sends, Shift+Enter inserts a newline, IME
+/// through the kit's input handler. Mentions, emoji tokens and caret-anchored
+/// popups build on this type in phase 2.
+#[derive(Debug, Clone)]
+pub struct ComposerEditor {
+    state: Entity<TextareaState>,
+}
+
+impl ComposerEditor {
+    /// An empty composer with `placeholder`.
+    pub fn new(placeholder: Text, window: &mut Window, cx: &mut App) -> Self {
+        let state = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(1, COMPOSER_MAX_ROWS)
+                .submit_on_enter(true)
+                .placeholder(placeholder.resolve())
+        });
+        Self { state }
+    }
+
+    /// The current text, including any text an IME is still composing.
+    pub fn value(&self, cx: &App) -> SharedString {
+        self.state.read(cx).value()
+    }
+
+    /// Whether an input method is composing (the marked text is not final).
+    pub fn is_composing(&self, cx: &App) -> bool {
+        self.state.read(cx).is_composing()
+    }
+
+    /// Replaces the text; the caret goes to the end.
+    pub fn set_value(&self, value: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
+        let value = value.into();
+        self.state
+            .update(cx, |s, cx| s.set_value(value, window, cx));
+    }
+
+    /// Replaces the placeholder.
+    pub fn set_placeholder(&self, placeholder: Text, window: &mut Window, cx: &mut App) {
+        self.state.update(cx, |s, cx| {
+            s.set_placeholder(placeholder.resolve(), window, cx)
+        });
+    }
+
+    /// Moves keyboard focus here.
+    pub fn focus(&self, window: &mut Window, cx: &mut App) {
+        self.state.update(cx, |s, cx| s.focus(window, cx));
+    }
+
+    /// Whether the composer has keyboard focus.
+    pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
+        gpui::Focusable::focus_handle(self.state.read(cx), cx).is_focused(window)
+    }
+
+    /// Calls `f` on every change and on Enter.
+    pub fn subscribe<T: 'static>(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<T>,
+        f: impl Fn(&mut T, ComposerEvent, &mut Window, &mut Context<T>) + 'static,
+    ) -> Subscription {
+        cx.subscribe_in(
+            &self.state,
+            window,
+            move |this, _, ev: &InputEvent, w, cx| match ev {
+                InputEvent::Change => f(this, ComposerEvent::Changed, w, cx),
+                InputEvent::PressEnter { shift: false, .. } => {
+                    f(this, ComposerEvent::Submit, w, cx)
+                }
+                _ => {}
+            },
+        )
+    }
+
+    /// The element, `id` for tests and focus order.
+    pub fn render(&self, id: ElementId) -> impl IntoElement + use<> {
+        gpui::div()
+            .id(id)
+            .w_full()
+            .child(Textarea::new(&self.state))
+    }
 }
 
 /// How a button looks.
@@ -285,6 +401,14 @@ impl Button {
         self
     }
 
+    /// Focuses through `handle`, so a dialog can give this button the
+    /// initial focus (Enter and Space then press it).
+    #[must_use]
+    pub fn track_focus(mut self, handle: &FocusHandle) -> Self {
+        self.inner = self.inner.track_focus(handle);
+        self
+    }
+
     /// The handler for a click or Enter/Space while focused.
     #[must_use]
     pub fn on_click(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
@@ -299,6 +423,105 @@ impl IntoElement for Button {
     fn into_element(self) -> Self::Element {
         self.inner.into_element()
     }
+}
+
+/// A menu entry's handler.
+type MenuHandler = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// One entry of a button's menu.
+#[derive(Clone)]
+pub struct MenuItem {
+    label: SharedString,
+    danger: bool,
+    on_click: MenuHandler,
+}
+
+impl MenuItem {
+    /// An entry labelled `label`.
+    pub fn new(label: Text, on_click: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        Self::labelled(label.resolve(), on_click)
+    }
+
+    /// An entry showing user content (a server or channel name).
+    pub fn user(label: UserText, on_click: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        Self::labelled(label.0, on_click)
+    }
+
+    fn labelled(label: SharedString, on_click: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        Self {
+            label,
+            danger: false,
+            on_click: Rc::new(on_click),
+        }
+    }
+
+    /// Draws the entry in the danger colour (remove, delete).
+    #[must_use]
+    pub fn danger(mut self) -> Self {
+        self.danger = true;
+        self
+    }
+}
+
+impl Button {
+    /// Opens a menu of `items` under the button on click.
+    pub fn with_menu(self, items: Vec<MenuItem>) -> impl IntoElement {
+        self.inner.dropdown_menu(move |mut menu, _, _| {
+            for item in &items {
+                let f = Rc::clone(&item.on_click);
+                let mut entry =
+                    PopupMenuItem::new(item.label.clone()).on_click(move |_, w, cx| f(w, cx));
+                if item.danger {
+                    entry = entry.danger();
+                }
+                menu = menu.item(entry);
+            }
+            menu
+        })
+    }
+}
+
+/// A tick box with a label.
+pub struct CheckBox {
+    inner: KitCheckbox,
+}
+
+impl CheckBox {
+    /// A tick box labelled `label`.
+    pub fn new(id: impl Into<ElementId>, label: Text) -> Self {
+        Self {
+            inner: KitCheckbox::new(id).label(label.resolve()),
+        }
+    }
+
+    /// Whether it is ticked.
+    #[must_use]
+    pub fn checked(mut self, checked: bool) -> Self {
+        self.inner = self.inner.checked(checked);
+        self
+    }
+
+    /// Called with the new state on a click or Space.
+    #[must_use]
+    pub fn on_change(mut self, f: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
+        self.inner = self
+            .inner
+            .on_change(move |checked, w, cx| f(*checked, w, cx));
+        self
+    }
+}
+
+impl IntoElement for CheckBox {
+    type Element = <KitCheckbox as IntoElement>::Element;
+
+    fn into_element(self) -> Self::Element {
+        self.inner.into_element()
+    }
+}
+
+/// A tooltip builder for `.tooltip(...)` on an element: shows `text`.
+pub fn tooltip(text: SharedString) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
+    move |window, cx| gpui_kit::component::tooltip::Tooltip::new(text.clone()).build(window, cx)
 }
 
 /// An icon element.

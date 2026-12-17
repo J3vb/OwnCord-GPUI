@@ -189,6 +189,27 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-16; Status: open (toolchain script to port).
 - Refs: webrtc-sys 0.4.0 `build.rs` compares the clang major with the floor of the archive's libc++ and stops with "requires clang 21 or later"; the link-probe workflow installs clang 21 from apt.llvm.org with the signing key pinned by fingerprint.
 
+### G-202 livekit-net's `has_ws_client()` is true for anyone's client
+- Symptom: a readiness check built on `has_ws_client() && has_http_client()` alone would pass after another crate in the process registered its own (unpinned) client first.
+- Cause: livekit-net 0.2.0 reports that some client is registered, not whose; and the first registration wins (G-012).
+- Fix: `register_livekit_clients` registers only when both slots are empty and keeps the clients it registered; `livekit_clients_ready` compares what `ws_client()` and `http_client()` resolve with those (pointer equality), so a registration that won a slot in between is caught. Tested in its own test binary per case, since the slots are per process.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: crates.io `livekit-net` 0.2.0 `src/lib.rs`, `crates/owncord-transport/src/livekit.rs`, `crates/owncord-transport/tests/livekit_foreign_registration.rs`.
+
+### G-203 A test's unopenable holder offers end a waiting member's join
+- Symptom: a scripted test of `owncord-voice::e2ee` ended the join with `Action::Failed(NoRoomKey)` before any timer ran.
+- Cause: while a member waits for its first room key, an offer from the peer it derives as holder that does not open ends the first wait at once (it announces again), and a second one ends the attempt. Offers from any other peer are only refused.
+- Fix: tests that send refused holder offers give the member its first key first.
+- Date: 2026-12-17; Status: resolved by design.
+- Refs: `crates/owncord-voice/src/e2ee/mod.rs` (`offer_failed`).
+
+### G-204 Room keys cannot be made deterministic in tests
+- Symptom: a test cannot script which room key or ephemeral key a machine makes.
+- Cause: `owncord_crypto::RoomKey` and `EphemeralKey` come only from the system random source (no constructor from bytes outside the crate, by design), and `RoomKey` is not `Clone`.
+- Fix: the machine takes its keys through the `KeySource` trait (used to inject a failing source); tests compare the frame key bytes the machines install instead of known keys.
+- Date: 2026-12-17; Status: resolved.
+- Refs: `crates/owncord-voice/src/e2ee/mod.rs` (`KeySource`), `crates/owncord-voice/src/e2ee/tests.rs`.
+
 ## Platform
 
 ### G-027 Keyring without a platform store silently uses memory
@@ -670,6 +691,34 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-16; Status: resolved (2026-12-16).
 - Refs: tokio 1.54 `JoinSet` drop, `crates/owncord-testserver/tests/session.rs`.
 
+### G-201 A queued persist write reports no disk failure, and dies with the writer
+- Symptom: in review, the peer pin flusher counted no failure on a full or read-only disk, and a pin stored just before exit could miss the file.
+- Cause: `WriterHandle::write` only queues; a disk error shows up only from `flush` or `stop`. A write-behind task that has not queued yet when the app stops the writer gets `Closed`, and its change is lost.
+- Fix: the flusher waits on `flush` after each write and counts its error; `PeerPinStore::flush` queues the newest pins and waits, and the app calls it before stopping the writer. Any other write-behind store must do the same.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `crates/owncord-persist/src/writer.rs`, `crates/owncord-client/src/voice_identity.rs` (`a_pin_written_just_before_exit_is_on_disk`, `a_failed_disk_write_is_counted`).
+
+### G-205 Asking core for a resync whenever the engine refuses one trades resyncs in a loop
+- Symptom: in the design of the recovery of call signals the voice engine refuses as busy, asking core for a resync on every refusal makes a refused resync ask for the next one: under paused tokio time a test never goes idle, and in the app the session task and the voice router stay busy for as long as the engine stays full.
+- Cause: the resync core sends in answer is itself a call signal. When the engine refuses it too, asking again at once closes a loop between core and the orchestrator that no outside event breaks.
+- Fix: a refused resync marks the owed resync as not asked and asks nothing; it is asked for again only on a later event that is not that resync (a core signal, an engine output, or a directive the engine took). Any signal other than a resync that is refused asks at once, once per owed resync. `call_signals_the_engine_refused_come_back_in_a_resync` checks that the counters stand still while the engine stays busy.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `crates/owncord-client/src/voice.rs` (`VoiceOrchestrator::submit`, `ask_resync`), `crates/owncord-client/tests/client.rs`.
+
+### G-207 A retry timer that restarts on every refusal retries at its shortest wait
+- Symptom: with the engine kept full, the orchestrator asked core for about twenty resyncs a second, although its retry timer backs off to one second.
+- Cause: the retry task ended its back-off loop as soon as a resync was asked for; the refusal of that resync woke it again, and it started over at 50 ms.
+- Fix: `retry_owed` counts a resync already asked for as still owed, so the task keeps backing off until the resync is taken. `call_signals_the_engine_refused_come_back_in_a_resync` bounds the asks while the engine stays full.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `crates/owncord-client/src/client.rs` (`retry_engine`), `crates/owncord-client/src/voice.rs` (`retry_owed`).
+
+### G-206 `FakeVoiceEngine::directives` keeps what it took before it was made busy
+- Symptom: a test that asserted the busy fake engine took nothing saw the `Connect` of the call made before.
+- Cause: `set_busy(true)` only makes later `submit` calls answer `EngineBusy`; refused directives are not recorded, but earlier accepted ones stay in the list.
+- Fix: call `take_directives()` before `set_busy(true)` when a test checks what the engine took while busy.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `crates/owncord-voice-api/src/fake.rs`, `crates/owncord-client/tests/client.rs`.
+
 ## Shell and app (step 1)
 
 ### G-125 A detached task that never wakes is dropped with what it holds
@@ -713,6 +762,27 @@ Neutral, factual wording only: this repository is public.
 - Fix: the app never starts a quit with `App::quit`. `owncord-bridge`'s `Quit::request` closes the windows, arms the watchdog, runs the shutdown steps on the runtime, shuts the runtime down and only then calls `App::quit`. The `on_app_quit` handler is a fallback for a quit the platform started: it runs (or joins) the same steps synchronously, since the handler's own body is not bounded, only its future. In GPUI tests, real runtime threads waking test tasks trip the test scheduler's determinism check unless the test calls `cx.executor().allow_parking()`.
 - Date: 2026-12-16; Status: workaround.
 - Refs: gpui 0.3.0 `src/app.rs` (`SHUTDOWN_TIMEOUT`, `App::shutdown`), `app/owncord-bridge/src/quit.rs`, `app/owncord-app/tests/quit.rs`.
+
+### G-340 A kit button with focus activates on key release, not on `simulate_keystrokes`
+- Symptom: a GPUI test focused the certificate prompt's Disconnect button and sent `simulate_keystrokes("enter")`; nothing happened, although Enter presses the button in the app.
+- Cause: gpui-kit 1.0.0 buttons treat Enter and Space as a keyboard click that completes on the key release. `simulate_keystrokes` dispatches the key press only.
+- Fix: the test sends a `KeyDownEvent` and then a `KeyUpEvent` for `enter` (`press_enter` in `app/features/feat-connect/tests/connect.rs`), as the kit's own button tests do.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: gpui-component 1.0.0 `src/button/button.rs` tests (`enabled_button_delegates_pointer_enter_and_space_once`).
+
+### G-341 An overlay card that calls back into the screen which reads it panics
+- Symptom: "cannot read CertificateCard while it is already being updated" when Accept was pressed on the certificate prompt.
+- Cause: the card's click handler runs inside an update of the card; it updated the sign-in screen, whose `trust_certificate` reads the card to check the tick box. GPUI entities cannot be read while they are being updated.
+- Fix: the card hands the call to `window.defer`, so the screen runs after the card's update ends. A screen method that may be reached from a child's handler and reads that child goes through `defer` the same way.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `app/features/feat-connect/src/cert.rs` (`CertificateCard::accept`).
+
+### G-342 GPUI fills text with one colour, so the gradient logo is a picture
+- Symptom: the current client's "OC" monogram is text filled with a four-stop gradient; GPUI 0.3.0 text takes one colour, and its `linear_gradient` takes two stops and fills boxes, not glyphs.
+- Cause: GPUI has no text fill paint or text clipping mask.
+- Fix: `app/owncord-ui/assets/make-oc-logo.py` draws the monogram once (Inter Black, OFL) at 4x with the four stops into `oc-logo.png`; `owncord_ui::OcLogo` shows it with `img`. Run the script again if the logo changes.
+- Date: 2026-12-17; Status: workaround.
+- Refs: gpui 0.3.0 `src/color.rs` (`linear_gradient`), J3vb/OwnCord `Client/src/features/connection/ocLogo.ts`.
 
 ## Real-server scenarios
 
@@ -770,7 +840,7 @@ Neutral, factual wording only: this repository is public.
 ### G-221 The merged/unmerged accumulator property test failed now and then on an empty window
 - Symptom: `merged_and_unmerged_application_agree` failed in a small share of runs: one view held `{window: []}`, the other no entry for the window.
 - Cause: `DeltaView` creates a window's entry on the first append. When an append and its remove merge away in the accumulator, the merged view never sees the append, so it never creates the entry; the unmerged view keeps an empty list. Both show nothing.
-- Fix: the harness drops empty window lists from both views before comparing.
+- Fix: the harness drops empty window lists from both views before comparing. The test also now checks that the view's rows equal the reducer's rows (as sets: a reconciled echo keeps its place in the view, 4.6).
 - Date: 2026-12-17; Status: resolved (2026-12-17).
 - Refs: `crates/owncord-core/src/accumulator/tests.rs`.
 
@@ -780,6 +850,55 @@ Neutral, factual wording only: this repository is public.
 - Fix: `finish_fetch` keeps the resident row's `client_message_id` when the fetched row has none; unit test `a_fetch_after_the_live_row_keeps_its_client_message_id`.
 - Date: 2026-12-17; Status: resolved (2026-12-17).
 - Refs: `crates/owncord-core/src/state.rs` (`finish_fetch`), `crates/owncord-realserver-tests/tests/realserver.rs`.
+
+### G-223 Reading a `ListState` inside its scroll handler panics
+- Symptom: the first wheel scroll over the message list panicked with "RefCell already mutably borrowed" in gpui's `list.rs`.
+- Cause: gpui 0.3.0 calls the `set_scroll_handler` callback from inside `ListState`'s scroll code while its state is mutably borrowed, so any `ListState` getter (`is_following_tail`, `logical_scroll_top`, `item_is_below_viewport`) called from the handler panics.
+- Fix: the handler reads only the `ListScrollEvent` (`visible_range`, `count`, `is_following_tail`); `MessageList` reads the state itself only outside the handler. Covered by `the_ends_ask_for_pages_and_report_the_live_edge` (owncord-ui `tests/message_list.rs`).
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: gpui 0.3.0 `src/elements/list.rs` (`scroll`, `set_scroll_handler`).
+
+### G-224 A list's index-based anchor read after its data changed names the wrong row
+- Symptom: after a revalidation snapshot that deleted the row at the top of the viewport, the list came back at the right row but with the old row's pixel offset.
+- Cause: the window had already changed when its observer ran, so reading "the row at the list's top index" from the window gave the row that moved into that index, not the one the list showed.
+- Fix: `MessageList` keeps the keys of its list items as of the last applied batch and reads the anchor from them.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `app/owncord-ui/src/message_list.rs`.
+
+### G-225 GPUI text runs have no padding or corner radius
+- Symptom: mention, channel and timestamp chips could not get the current client's 2 px side padding and rounded corners.
+- Cause: in gpui 0.3.0 a `TextRun` carries font, colour, background, underline and strikethrough only; a styled stretch inside wrapped text is not an element, so it has no box to pad or round.
+- Fix: chips are a tinted run (background and text colour as the current client), without padding or radius; a chip that must be a box would split the text into elements and lose wrapping inside it. `RichTextView` keeps every run's length exact, which GPUI checks.
+- Date: 2026-12-17; Status: accepted.
+- Refs: gpui 0.3.0 `src/text_system.rs` (`TextRun`); `app/owncord-ui/src/rich_text.rs`.
+
+### G-226 `ListState::remeasure` moves the reader
+- Symptom: remeasuring every row after a rename would scroll the list to the same fraction of the new total height, not keep the row on screen.
+- Cause: gpui 0.3.0 `ListState::remeasure` uses a proportional scroll anchor; only `remeasure_items` keeps the top row and its offset.
+- Fix: `MessageList::remeasure_all` calls `remeasure_items(0..count)`. Covered by `remeasuring_every_row_keeps_the_reader_in_place` (owncord-ui `tests/message_list.rs`).
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: gpui 0.3.0 `src/elements/list.rs` (`remeasure`, `remeasure_items`).
+
+### G-227 CI clippy skips an example behind `required-features`
+- Symptom: the B5 `scroll` example could break without the PR gate noticing.
+- Cause: `cargo clippy --workspace --all-targets` builds an example only when its `required-features` are on, and the gate turns on no features; `--all-features` is not an option there, because it would also turn on GPUI's profiler and other test-only features for every crate.
+- Fix: the `Perf` workflow runs `cargo clippy -p owncord-app --features bench --examples` before it builds and runs the example.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `.github/workflows/perf.yml`; `app/owncord-app/Cargo.toml` (`[[example]] scroll`).
+
+### G-228 A revalidation snapshot can stand in for `EchoReconciled`
+- Symptom: the real-server `fan_out_between_two_clients` failed now and then with "fan-out 1 from bob: echo reconciled", although the row was shown once with its `client_message_id`.
+- Cause: a window's first revalidation can land just after the user's first send. The accumulator folds a window's pending message deltas into a later `WindowSnapshot` of that window (by design, `accumulator.rs`), so the view gets the reconciled row inside the snapshot and never sees `EchoReconciled`.
+- Fix: the test accepts the swap either as `EchoReconciled` or as a `WindowSnapshot` after the send that holds the server row; it still requires one row with the echo's `client_message_id`.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `crates/owncord-realserver-tests/tests/realserver.rs`; `crates/owncord-core/src/accumulator.rs`.
+
+### G-229 Showing a row's time on hover must not change the row's height
+- Symptom: a follow-up line's time that appears on hover (UI-06) would make the list jump if it were added or removed on hover: `ListState` caches each row's height, and a hover does not remeasure it.
+- Cause: GPUI 0.3 has no `visibility: hidden`; `group_hover` can only restyle an element that is already laid out.
+- Fix: the time is always laid out, absolutely placed in the avatar gutter, drawn with a transparent text colour, and `group_hover("message-row", ..)` gives it the muted colour. The day divider is part of the row it sits above, so its height is cached with the row.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `app/owncord-ui/src/components.rs` (`MessageRowView`).
 
 ## Platform integration (lane D)
 
@@ -817,12 +936,34 @@ Neutral, factual wording only: this repository is public.
 - Fix: file-path names only (`GenericFilePath`), in a 0700 directory owned by the user, `mode(0o600)`, and both sides compare `SO_PEERCRED` uids.
 - Date: 2026-12-17; Status: resolved (2026-12-17, by design).
 - Refs: interprocess 2.4.11 `src/os/unix/local_socket.rs`.
+
 ### G-265 A Windows pipe listener that counts only its busy handlers stops for good
 - Symptom: with every handler slot busy, one more client connects to the waiting pipe instance; creating the next instance then fails with "all pipe instances are busy", and a listener that treats that as fatal never accepts again while the app keeps the instance lock.
 - Cause: `max_instances` counts every open instance, including the connection that is accepted only to be dropped for lack of a slot, so `slots + 1` is one short; on Unix one `EMFILE` from `accept` ends such a loop the same way.
 - Fix: `max_instances(MAX_CONNECTIONS + 2)`, and the accept loop backs off (100 ms, doubling to 1 s) and retries on any accept or create error instead of returning; test `idle_connections_past_every_slot_do_not_stop_the_listener` on both OS.
 - Date: 2026-12-17; Status: resolved (2026-12-17).
 - Refs: `crates/owncord-platform/src/instance/windows.rs` (`create`), `crates/owncord-platform/src/instance/mod.rs` (`accept_loop`), Win32 `CreateNamedPipeW` (`nMaxInstances`).
+
+### G-266 The app cannot be clippy-checked for Windows from Linux
+- Symptom: `cargo clippy --target x86_64-pc-windows-msvc -p owncord-app` on Linux fails in `aws-lc-sys`'s build script; the Windows-only code in the app and its dependencies is then unchecked until CI.
+- Cause: `aws-lc-sys` compiles C with the MSVC toolchain (`cl.exe`, Windows SDK headers), which a Linux container does not have; crates without C builds check fine because clippy only needs the target's std.
+- Fix: keep Windows-only code in `owncord-platform` and `owncord-desktop`, check those locally with `--target x86_64-pc-windows-msvc` (install it with `rustup target add`), and let the Windows CI job check the app.
+- Date: 2026-12-17; Status: workaround.
+- Refs: aws-lc-sys build script; `.github/workflows/ci.yml` Windows job.
+
+### G-267 An unpackaged app's toasts vanish without its AppUserModelId key
+- Symptom: `ToastNotifier::Show` returns success but no toast appears and nothing is logged.
+- Cause: an app without a package identity needs `HKCU\Software\Classes\AppUserModelId\<id>` (with `DisplayName`) before its first toast; Windows drops toasts for an unknown id silently. Writing the key only with the release-only, background link registration left debug builds and the first run's early toasts without it.
+- Fix: `notify::set_process_app_id(app_id, display_name)` writes the key and sets the process id synchronously in `main`, in every build, before any window or notifier.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `crates/owncord-platform/src/notify/windows.rs` (`set_process_app_id`), `app/owncord-app/src/main.rs`.
+
+### G-268 The Windows tray is not `Send`, so no async path may carry it
+- Symptom: the app fails to compile for Windows only: `Rc<RefCell<tray_icon::...::TrayIcon>>` cannot be sent between threads, at a `spawn_tokio` call that never runs on Windows.
+- Cause: `tray_icon::TrayIcon` holds an `Rc` (it belongs to the thread that made it). A `TrayStart::Later` variant whose future returns `SystemTray` must be `Send`, and the match arm type-checks on every OS even when the variant is never built there. Linux-hosted clippy did not see it (G-266).
+- Fix: the `Later` variant and its match arm exist only on Linux (`#[cfg(target_os = "linux")]`); Windows builds the tray on the UI thread and returns `Ready`.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: tray-icon 0.28.0 `src/lib.rs` (`TrayIcon`), `crates/owncord-desktop/src/tray.rs` (`TrayStart`), `app/owncord-app/src/app.rs` (`start_tray`).
 
 ## Markup and content
 
@@ -860,3 +1001,10 @@ Neutral, factual wording only: this repository is public.
 - Fix: `scripts/markup-corpus/hooks.mjs` registers a synchronous resolve hook that maps the aliases and adds `.ts`, and stubs `localStorage` for the preference helpers; modules that import the stores are not loaded (their patterns are read from the source text).
 - Date: 2026-12-17; Status: resolved (2026-12-17).
 - Refs: `scripts/markup-corpus/hooks.mjs`, Node `module.registerHooks`.
+
+### G-285 A spoiler nested in a spoiler broke the one-spoiler-per-run model
+- Symptom: a rare message (the minimal one is in the test `a_nested_spoiler_joins_its_outer_one`) fell back to plain text; a property test caught it on Windows CI, where its random seed happened to build one.
+- Cause: the client's parser can nest a spoiler node inside another. A run holds one spoiler id, so the inner spoiler split the outer one, and `RichText::new` rejects a spoiler that is not contiguous (`BadOverlay`).
+- Fix: an inner spoiler joins its outer one in the Rust lowering and in the corpus generator; a unit test and three corpus cases cover it.
+- Date: 2026-12-17; Status: resolved (2026-12-17).
+- Refs: `crates/owncord-text/src/markup/mod.rs` (`Builder::inline`), `scripts/markup-corpus/gen.mjs`.

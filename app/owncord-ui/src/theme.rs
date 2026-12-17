@@ -9,6 +9,10 @@
 
 use gpui::{App, Global, Hsla, Pixels, Rgba, px, rgb, rgba};
 
+/// The monospace family for codes and fingerprints (UI-05). Until the font
+/// is bundled, GPUI falls back to a system font when it is not installed.
+pub const MONO_FONT: &str = "JetBrains Mono";
+
 /// Semantic colours. Names follow the current client's CSS custom
 /// properties (`--bg-primary` is `bg_primary`).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -194,6 +198,22 @@ pub struct ThemeTokens {
 
 fn c(hex: u32) -> Hsla {
     rgb(hex).into()
+}
+
+/// A server colour (`#rgb`, `#rgba`, `#rrggbb` or `#rrggbbaa`, as the
+/// current client accepts for role pills); `None` for anything else.
+pub fn parse_hex(s: &str) -> Option<Hsla> {
+    let h = s.strip_prefix('#')?;
+    if !h.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let wide: String = match h.len() {
+        3 | 4 => h.chars().flat_map(|c| [c, c]).collect(),
+        6 | 8 => h.to_owned(),
+        _ => return None,
+    };
+    let v = u32::from_str_radix(&wide, 16).ok()?;
+    Some(if wide.len() == 6 { c(v) } else { ca(v) })
 }
 
 fn ca(hex_rgba: u32) -> Hsla {

@@ -388,6 +388,7 @@ mod tests {
             tag: tag.into(),
             title: "#general".into(),
             body: body.into(),
+            launch: None,
         }
     }
 

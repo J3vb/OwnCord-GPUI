@@ -1639,6 +1639,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
 
 [[package]]
+name = "dpi"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
+
+[[package]]
 name = "dunce"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2412,6 +2418,7 @@ dependencies = [
  "gpui_shared_string",
  "gpui_sum_tree",
  "gpui_util",
+ "hdrhistogram",
  "heapless",
  "icu_segmenter",
  "image",
@@ -3458,6 +3465,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "hdrhistogram"
+version = "7.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f49d1053f4708f0af3cf9fc5bffc7e68a914a3c45becb231c80068c9c3f78bea"
+dependencies = [
+ "byteorder",
+ "num-traits",
+]
+
+[[package]]
 name = "heapless"
 version = "0.9.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4158,6 +4175,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "keyboard-types"
+version = "0.8.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0fbe853b403ae61a04233030ae8a79d94975281ed9770a1f9e246732b534b28d"
+dependencies = [
+ "bitflags 2.13.2",
+ "serde",
+]
+
+[[package]]
 name = "keyring-core"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4323,6 +4350,19 @@ name = "litrs"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "02b614978e47ce529faee66579f2b2fe19c94aa96d910a6a9a8043b2b02d8175"
+
+[[package]]
+name = "livekit-net"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f0fb7676f2ea3384495fa6d1c56b77305874da9aaacca27e46be78c9410ac35a"
+dependencies = [
+ "async-trait",
+ "flate2",
+ "http",
+ "log",
+ "url",
+]
 
 [[package]]
 name = "lock_api"
@@ -4603,6 +4643,26 @@ checksum = "c43bc72de2af4ccf9054523f29f90a5d5358c7fa55b10cbed92de2208ba71191"
 dependencies = [
  "num-traits",
  "pxfm",
+]
+
+[[package]]
+name = "muda"
+version = "0.22.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a5073c48b89ec3e90a41614d8cce4872454709a1247ff1dd7e78796fd7ff6343"
+dependencies = [
+ "block2 0.6.2",
+ "crossbeam-channel",
+ "dpi",
+ "keyboard-types",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-foundation",
+ "objc2-foundation 0.3.2",
+ "objc2-ui-kit",
+ "png",
+ "thiserror 2.0.21",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5351,12 +5411,14 @@ dependencies = [
  "feat-connect",
  "gpui",
  "log",
+ "owncord-bench",
  "owncord-bridge",
  "owncord-client",
  "owncord-testserver",
  "owncord-ui",
  "owncord-viewmodel",
  "owncord-voice",
+ "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -5386,6 +5448,7 @@ dependencies = [
  "owncord-core",
  "owncord-crypto",
  "owncord-desktop",
+ "owncord-parse",
  "owncord-persist",
  "owncord-platform",
  "owncord-proto",
@@ -5407,6 +5470,7 @@ name = "owncord-core"
 version = "0.0.0"
 dependencies = [
  "fastrand",
+ "jiff 1.1.1",
  "owncord-crypto",
  "owncord-persist",
  "owncord-proto",
@@ -5482,6 +5546,8 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "tray-icon",
+ "windows 0.62.2",
  "windows-native-keyring-store",
  "windows-registry 0.6.1",
  "windows-sys 0.61.2",
@@ -5524,6 +5590,7 @@ dependencies = [
 name = "owncord-testserver"
 version = "0.0.0"
 dependencies = [
+ "jiff 1.1.1",
  "owncord-core",
  "owncord-proto",
  "owncord-transport",
@@ -5558,8 +5625,10 @@ dependencies = [
 name = "owncord-transport"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
  "aws-lc-rs",
  "futures-util",
+ "livekit-net",
  "owncord-parse",
  "owncord-proto",
  "rcgen",
@@ -5586,6 +5655,7 @@ dependencies = [
  "owncord-client",
  "owncord-text",
  "owncord-viewmodel",
+ "serde_json",
 ]
 
 [[package]]
@@ -5609,6 +5679,9 @@ dependencies = [
  "owncord-proto",
  "owncord-transport",
  "owncord-voice-api",
+ "proptest",
+ "secrecy",
+ "zeroize",
 ]
 
 [[package]]
@@ -8168,6 +8241,24 @@ dependencies = [
  "tracing",
  "tracing-core",
  "tracing-log",
+]
+
+[[package]]
+name = "tray-icon"
+version = "0.28.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0c4ea5f492c12baa44222dfec8412992f5f5ddec759282c5d270e52ab0211ebd"
+dependencies = [
+ "crossbeam-channel",
+ "muda",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-foundation 0.3.2",
+ "png",
+ "thiserror 2.0.21",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

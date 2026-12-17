@@ -12,11 +12,12 @@ use gpui::{
 use owncord_bridge::{Quit, QuitSteps, RuntimeSlot, ShutdownPlan, Tokio, Wake, spawn_tokio};
 use owncord_client::platform::{self as os, InstanceLock, InstanceRequest, PlatformEvent};
 use owncord_client::types::{ConnectionState, SessionId};
-use owncord_client::{Client, ClientHandle, ClientTimings};
+use owncord_client::{Client, ClientHandle, ClientTimings, PersistRoot, Persistence};
 use owncord_ui::DestinationRegistry;
 use owncord_viewmodel::{TimeZone, ViewModels, start_pump};
 use owncord_voice::UnavailableEngine;
 
+use crate::alerts;
 use crate::chat::ClientChat;
 use crate::connect_backend::ClientConnect;
 use crate::platform::{InstanceListener, MainWindow, ReopenMain};
@@ -36,6 +37,9 @@ pub struct RunConfig {
     /// 2); `None` runs without single-instance handling (tests,
     /// measurements).
     pub instance: Option<(Arc<InstanceLock>, InstanceRequest)>,
+    /// Where pins and saved servers are kept; `None` keeps them in memory
+    /// for this run (tests, measurements).
+    pub persist: Option<PersistRoot>,
 }
 
 impl Default for RunConfig {
@@ -44,6 +48,7 @@ impl Default for RunConfig {
             window_size: size(px(1280.), px(800.)),
             on_started: None,
             instance: None,
+            persist: None,
         }
     }
 }
@@ -88,10 +93,11 @@ fn keep_for_app_lifetime(
     });
 }
 
-/// The smallest window the shell lays out (option D at 940 x 600).
+/// The smallest window the shell lays out: below 900 px wide it folds the
+/// sidebar away (`docs/design.md` UI-10).
 pub const MIN_WINDOW: Size<gpui::Pixels> = Size {
-    width: px(940.),
-    height: px(600.),
+    width: px(640.),
+    height: px(480.),
 };
 
 /// Runs the app until the last window closes.
@@ -110,8 +116,14 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         let _enter = rt.enter();
         let (engine, outputs) = UnavailableEngine::start();
         let w = Arc::clone(&wake);
-        Client::start(engine, outputs, ClientTimings::default(), move || w.wake())?
+        let client = Client::start(engine, outputs, ClientTimings::default(), move || w.wake())?;
+        let persistence = match &config.persist {
+            Some(root) => Persistence::open(root),
+            None => Persistence::in_memory(),
+        };
+        (client, persistence)
     };
+    let (client, persistence) = client;
     let handle = client.handle();
     let (events_tx, events) = os::platform_events();
     let first_event = instance.as_ref().map(|(_, req)| os::event_for(&req.launch));
@@ -122,16 +134,34 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         owncord_ui::init(cx);
         Tokio::init(cx, slot);
         let models = build_models(&handle, cx);
-        let pump = start_pump(&models, handle.deltas(), wake, cx);
+        alerts::install_silent(cx);
+        let (queue, weak) = (handle.alerts(), models.downgrade());
+        // A queued alert wakes the pump too; draining after the turn finds
+        // the view models holding that turn's deltas.
+        let drain = move |cx: &mut App| {
+            if let Some(models) = weak.upgrade() {
+                alerts::drain(&queue, &models, cx);
+            }
+        };
+        let pump = start_pump(&models, handle.deltas(), wake, drain, cx);
         let mut watchers = publish_navigation(&models, &handle, cx);
-        let registry = Rc::new(destinations(&models, &handle, cx));
-        install_quit(handle.clone(), Box::new(exit_after_hang), cx);
+        let registry = Rc::new(destinations(&models, &handle, &persistence, cx));
+        install_quit(
+            handle.clone(),
+            Box::pin(persistence.stop()),
+            Box::new(exit_after_hang),
+            cx,
+        );
         if let Some((lock, rt)) = serving {
             let _enter = rt.enter();
             serve_later_launches(&lock, events_tx.clone(), cx);
         }
         let (dispatch, pending) = crate::platform::dispatch(events, models.clone(), cx);
         watchers.push(pending);
+        if with_tray {
+            // Before the tray starts: its icon shows the count this keeps.
+            watchers.push(crate::platform::watch_unread(&models, tray_text(), cx));
+        }
         keep_for_app_lifetime(vec![pump, dispatch], watchers, cx);
         if let Some(first) = first_event.filter(|e| *e != PlatformEvent::Activate) {
             events_tx.offer(first);
@@ -139,6 +169,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         open_main_window(config, models, registry, handle, cx);
         if with_tray {
             start_tray(events_tx.clone(), cx);
+            start_notifier(events_tx.clone(), cx);
         }
     });
     // Keep the client (and its output router) alive for the whole run.
@@ -155,13 +186,14 @@ fn build_models(client: &ClientHandle, cx: &mut App) -> Entity<ViewModels> {
 fn destinations(
     models: &Entity<ViewModels>,
     client: &ClientHandle,
+    persistence: &Persistence,
     cx: &mut App,
 ) -> DestinationRegistry {
     let mut registry = DestinationRegistry::new();
     feat_connect::register(
         &mut registry,
         models.clone(),
-        Rc::new(ClientConnect::new(client.clone())),
+        Rc::new(ClientConnect::new(client.clone(), persistence)),
         cx,
     );
     feat_chat::register(
@@ -281,11 +313,16 @@ fn exit_after_hang() {
 
 /// Wires the quit path (section 3.6): closing the last window without a
 /// live tray (D-42) quits through the bridge's shutdown sequence, which runs the client's shutdown
-/// (step 2), the persist stop (step 3, none yet) and the runtime's shutdown
+/// (step 2), the persist stop (step 3: `persist`) and the runtime's shutdown
 /// (step 5) before GPUI quits; `on_hang` is the watchdog's action (step 6).
 /// GPUI's own quit handlers get 200 ms (G-131), so the sequence runs before
 /// `App::quit`, not inside its handler.
-pub fn install_quit(client: ClientHandle, on_hang: Box<dyn FnOnce() + Send>, cx: &mut App) {
+pub fn install_quit(
+    client: ClientHandle,
+    persist: owncord_bridge::StepFuture,
+    on_hang: Box<dyn FnOnce() + Send>,
+    cx: &mut App,
+) {
     Quit::install(
         cx,
         ShutdownPlan::default(),
@@ -298,7 +335,7 @@ pub fn install_quit(client: ClientHandle, on_hang: Box<dyn FnOnce() + Send>, cx:
                     }
                 })
             }),
-            persist: Box::pin(std::future::ready(())),
+            persist,
             on_hang,
         },
     );
@@ -392,12 +429,34 @@ fn start_tray(events: os::PlatformEventSender, cx: &mut App) {
         height: 32,
         rgba: TRAY_ICON.to_vec(),
     };
-    let started = spawn_tokio(cx, async move {
-        os::SystemTray::start(os::APP_ID, os::DISPLAY_NAME, &icon, &menu, events).await
-    });
+    match os::SystemTray::start(os::APP_ID, os::DISPLAY_NAME, &icon, &menu, events) {
+        os::TrayStart::Ready(Some(tray)) => crate::platform::set_tray(tray, cx),
+        os::TrayStart::Ready(None) => {}
+        #[cfg(target_os = "linux")]
+        os::TrayStart::Later(start) => {
+            let started = spawn_tokio(cx, start);
+            cx.spawn(async move |cx| {
+                if let Ok(Some(tray)) = started.await {
+                    cx.update(|cx| crate::platform::set_tray(tray, cx));
+                }
+            })
+            .detach();
+        }
+    }
+}
+
+/// Connects to the OS notification service and swaps it in for the silent
+/// notifier. The app keeps running without one.
+fn start_notifier(events: os::PlatformEventSender, cx: &mut App) {
+    let options = os::NotifyOptions {
+        app_name: os::DISPLAY_NAME.to_owned(),
+        app_id: os::APP_ID.to_owned(),
+        open_label: alerts::open_label(),
+    };
+    let started = spawn_tokio(cx, os::SystemNotifier::start(options, events));
     cx.spawn(async move |cx| {
-        if let Ok(Some(tray)) = started.await {
-            cx.update(|cx| crate::platform::set_tray(tray, cx));
+        if let Ok(Some(notifier)) = started.await {
+            cx.update(|cx| alerts::set_notifier(Arc::new(notifier), cx));
         }
     })
     .detach();
@@ -438,7 +497,7 @@ mod tests {
         let deltas = Arc::new(SharedAccumulator::new(move || w.wake()));
         let models = cx.update(|cx| {
             let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
-            let pump = start_pump(&m, Arc::clone(&deltas), wake, cx);
+            let pump = start_pump(&m, Arc::clone(&deltas), wake, |_| {}, cx);
             keep_for_app_lifetime(vec![pump], Vec::new(), cx);
             m
         });

@@ -10,6 +10,9 @@
 mod channels;
 mod chat;
 mod connection;
+mod members;
+mod presence;
+mod read_state;
 mod ready;
 mod rest;
 mod voice;
@@ -17,16 +20,27 @@ mod voice;
 pub use channels::{ChannelCreate, ChannelDelete, ChannelUpdate};
 pub use chat::{
     Attachment, ChannelFocus, ChatDeleted, ChatEdited, ChatMessage, ChatSend, ChatSendOk,
-    MAX_MESSAGE_CHARS, MessageAuthor, ThreadFocus, Timestamp,
+    ImportedAuthor, MAX_MESSAGE_CHARS, MessageAuthor, MessageKind, ThreadFocus, Timestamp,
+    WebhookAuthor, message_too_long,
 };
 pub use connection::{
     Auth, AuthError, AuthOk, ErrorFrame, GameActivityPolicy, MAX_IDENTITY_KEY_LEN,
     NotificationDefault, NotificationLevel, Ping, Pong, ReplaySource, SelfUser, ServerRestart,
     ServerSettings, UploadPolicy, VideoBitrateCap, VoiceTextChat,
 };
+pub use members::{
+    MemberBan, MemberJoin, MemberTimeouts, MemberUpdate, MemberUpdateBatch, RolesUpdate,
+    UserUpdate, WireMember, WireRole, WireTimeout,
+};
+pub use presence::{
+    Presence, PresenceBatch, PresenceUpdate, ReadyActivity, ReadyListening, Typing, UserStatus,
+    WireActivity, WireListening,
+};
+pub use read_state::{ActivityEntry, ChannelActivity, MarkRead, MentionCount, ReadState};
 pub use ready::{Capabilities, ChannelKind, Ready, ReadyCategory, ReadyChannel, VoiceStateRow};
 pub use rest::{
-    LoginOutcome, LoginReply, LoginRequest, MessagePage, RestError, RestUser, VerifyTotpRequest,
+    HealthReply, LoginOutcome, LoginReply, LoginRequest, MessagePage, RestError, RestUser,
+    VerifyTotpRequest,
 };
 pub use voice::{
     VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn,

@@ -129,7 +129,9 @@ or pointing at another binary:
 
 - `owncord-desktop::tray::TrayModel`: items (Open, Quit; voice and status
   join with their lanes), tooltip with the unread count, words from the app's
-  text table (`TrayText`).
+  text table (`TrayText`). The app sums the unread mentions of signed-in
+  servers into the tooltip; Linux applies an update on the runtime
+  (`LinuxTray::update_later`, the newest state wins), Windows at once.
 - Linux: `ksni` directly, spawned off the UI thread; its `watcher_online` /
   `watcher_offline` callbacks report whether a tray is live. Windows:
   `tray-icon` (`default-features = false`) created on the UI thread (GPUI's
@@ -166,20 +168,100 @@ activation only asks for attention (G-261).
 
 ## 5. Notifications (REN-8, D-31, D-40)
 
-- **Policy** in `owncord-client::notify`: a live `chat_message` (never
-  history or replay) from someone else, in a channel of the session's tree,
-  not suppressed by `VisiblePanes` (the channel is the main pane or the open
-  DM and the window is focused), filtered by the server's
-  `notification_default` (all, or mentions only) until per-channel settings
-  exist; DMs always notify. Limits: one notice per channel per 2 s (later
-  messages in the window replace the text) and at most 5 notices per 10 s in
-  total, after which one summary notice stands for the rest of the window.
-  Throttle state is per session and dropped at teardown.
-- **Text** in `owncord-desktop::notify`: plain text through
-  `sanitize_plain`, title at most 64 characters (`#channel` or the DM
-  partner, with the server name when more than one server is signed in),
-  body at most 180 characters on one line; UI words from the app's text
-  table.
+- **Policy** in `owncord-client::notify` (D-44): a port of the current
+  client's rules (`features/notifications/notifications.ts`,
+  `features/channels/wsHandlers.ts`, `wsMentionAlerts.ts`,
+  `features/messaging/chatNotify.ts`), not a new design. Three live sources,
+  never history, a resume's replayed frames or `ready`:
+  1. **`chat_message`** (reaches only the focused channel, the thread slot
+     and every DM, G-038). Popup with author and body; a click opens the
+     message.
+  2. **`channel_activity`** entries (every other readable channel). Skipped:
+     the main pane's channel, unknown ids, DMs (their own `chat_message`
+     arrives), and a message id at or below the channel's unread watermark
+     or the newest loaded row. The frame has no text, so the popup is a title
+     only ("Ana in #general", or "New message in #general" when the author
+     is not known); a click opens the message.
+  3. **`mention_count` rises** on a channel that is not the main pane's and
+     not a DM. A rise waits 3 s for an activity entry that carries a mention;
+     each such entry answers one rise, before or after it. An unanswered rise
+     alerts "You were mentioned in #general" with no body and opens the
+     channel. A lowered total takes back pending rises. Off while "Suppress
+     @everyone" is on (the total does not say which kind raised it).
+  Core offers the three to an `AlertSink` (`SessionParams.alerts`, never
+  blocks) as `LiveAlert`s from the reducer: every live message; activity
+  entries newer than their channel's newest known message, judged entry by
+  entry before the counters take them in; and a mention total that changed,
+  with the total before it (none for the channel being read). Ids the
+  counters do not track (followed threads) get the same treatment from
+  `AlertMemory`, at most 1024 of them. A resume's replayed `chat_message` is told apart as the
+  current client does (`ReplayGate`, from `isReplayedFrame`): within 5 s of
+  a replaying `auth_ok`, a frame stamped before it in server-clock terms,
+  with the skew sampled from the last live frame.
+  A followed thread is judged and named by its parent ("#parent › thread")
+  and a click on an activity entry opens the parent.
+
+  Gates, in order:
+  1. Ignored sender: a server row (call log, group event), the reader, or a
+     blocked author.
+  2. Mention: a direct mention (user or one of the reader's roles) or
+     `@everyone`/`@here`. With "Suppress @everyone" on, an alert only
+     `@everyone`/`@here` caused is dropped; a direct mention still passes.
+  3. Viewing: the window is focused, the surface is open (the main pane's
+     channel, or the open thread) and the main pane is at the live tail
+     (a jump back in history does not count as viewing). Viewing means no
+     alert at all.
+  4. Level and mute: the channel's level (server `notification_default`
+     until per-channel levels exist) — "nothing" silences everything,
+     "mentions" needs a mention, a DM passes every level; then the mute,
+     which a mention passes.
+  5. Plan: Do Not Disturb silences popup, flash and chime, a mention
+     included. Focused on another surface: no popup and no flash, the chime
+     may play. Then each preference gates its own signal (desktop
+     notifications, flash taskbar, the sounds switch and the mention or
+     message sound). A plan with nothing to do ends here.
+  6. Coalescing: within 5 s of the last alert for the same channel, a new
+     one is folded away (a burst is one alert); a mention is never folded
+     and restarts the window.
+  State (coalescing times, pending mention rises) is per session and dropped
+  at teardown. The policy is pure: it takes the frame, a read-only view of
+  the session (names, blocks, levels, mutes, preferences, status, panes) and
+  the time, and returns an `Alert { popup, flash, chime }` (the popup is the built
+  notice, the chime a mention's or a message's);
+  pending rises come due through `poll(now)`, which the client calls from
+  one timer. Until settings, blocks, threads and status exist in this
+  client, the view answers with the current client's defaults (level from
+  the server, no mutes, no blocks, every preference on, "Suppress
+  @everyone" off, not Do Not Disturb). The flash and the chime are planned
+  here and delivered when the window and audio lanes offer them.
+  A message with any `kind`, an unknown one included, is a server row and
+  never alerts, as in the current client.
+- **App wiring** (`owncord-app::alerts`): the pump drains the shared
+  `AlertQueue` right after each turn, so the view models already hold that
+  turn's deltas. One policy per signed-in session is kept and dropped when
+  its session ends (its pending rises go with it); one timer waits for the
+  earliest due rise over all policies. The view answers only for the live
+  session's channel tree and member list: a message on another signed-in
+  server is titled with the channel fallback ("#Channel 7") and its activity
+  entries do not alert; each of tree, member list and message window counts
+  only while it holds that session. DMs and threads are not in the view
+  models yet, so they are unknown places too, and the watermark is the
+  newest loaded row until the unread pointer reaches the view models. Focus
+  is read from the window when the shell opens and cleared when it closes
+  (close-to-tray). Only the popup is delivered; flash and chime wait for
+  their lanes.
+- **Text** in `owncord-desktop::notify`, as the current client words it
+  (`lib/notificationDelivery.ts`, `i18n/connect.ts`): plain text through
+  `sanitize_plain`; title at most 80 characters and body at most 100, each
+  cut with "..."; titles "{author} in {place}", "{author} mentioned you in
+  {place}", "New message in {place}", "You were mentioned in {place}", where
+  the place is `#channel`, `#parent › thread` or the DM's name (with the
+  server name when more than one server is signed in); a webhook author is
+  its name (at most 32 characters) marked BOT. The body is the message's
+  visible words with a spoiler replaced by its label, or the attachment
+  count for an attachment-only message. Streamer mode, read when the notice
+  is shown, replaces title and body with "OwnCord" / "New message". UI
+  words from the app's text table.
 - **Tag**: one per (server key, channel); a new notice replaces the
   channel's previous one, so live notices are bounded by the channel count.
 - **Target**: `NoticeTarget { session, server, channel, message }`. A click
@@ -203,7 +285,8 @@ activation only asks for attention (G-261).
     runs (section 2). The process sets
     `SetCurrentProcessExplicitAppUserModelID("com.owncord.native")` and
     registers `HKCU\Software\Classes\AppUserModelId\com.owncord.native` with
-    the display name.
+    the display name, both in `main` before any window or toast and in every
+    build (an unpackaged app's toasts are dropped silently without the key).
 - **Click-through**: Linux maps the clicked id to its `NoticeTarget` and
   offers `PlatformEvent::NotificationActivated`; Windows arrives as
   `PlatformEvent::OpenLink`. Both end in the `message` link navigation of
@@ -224,7 +307,7 @@ hint, the AUMID, the instance names.
 | `PlatformEvents` receiver | the app's dispatch task in `AppTasks` | app exit |
 | Tray | an app global | dropped at quit step 1 |
 | Notifier worker | the adapter (aborts or joins on drop) | client shutdown |
-| Notice throttle | `owncord-client::notify`, per session | session teardown |
+| Alert state (coalescing times, pending mention rises) | `owncord-client::notify`, per session | session teardown |
 
 ## 8. Tests (automated, no hand steps)
 
@@ -243,6 +326,10 @@ hint, the AUMID, the instance names.
   private bus: escaped body with `body-markup`, `replaces_id` reuse, an
   `ActionInvoked` maps to the right `NoticeTarget`. Windows: XML, `launch`
   and tag building, and the worker queue; no real toast on CI. Policy unit
-  tests: visible and focused, own message, mentions-only, both throttles.
+  tests, one per gate and source: ignored senders, Suppress @everyone, viewing
+  versus focused elsewhere, level and mute (a mention passes the mute, not
+  "nothing"), Do Not Disturb, coalescing with the mention bypass, activity
+  watermarks, and mention rises matched before and after their entry,
+  withdrawn by a lowered total and alerted after 3 s.
   App test: `NotificationActivated` and `OpenLink` open the channel; a
   channel not in the tree does not navigate.

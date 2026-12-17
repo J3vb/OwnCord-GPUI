@@ -12,7 +12,9 @@ use jiff::tz::TimeZone;
 use owncord_bridge::{EventPump, PumpBudget, Wake};
 use owncord_client::types::{DeltaGroup, DeltaKind, SessionId, SharedAccumulator, WindowKey};
 
+use crate::activity::Activity;
 use crate::channel_tree::ChannelTree;
+use crate::composer_draft::ComposerDrafts;
 use crate::member_list::MemberList;
 use crate::message_window::MessageWindow;
 use crate::navigator::Navigator;
@@ -32,6 +34,8 @@ pub struct Applied {
     pub tree: bool,
     /// The member list changed.
     pub members: bool,
+    /// Unread counters or typing changed.
+    pub activity: bool,
     /// Message windows that changed.
     pub windows: usize,
     /// The group ended its session.
@@ -50,8 +54,12 @@ pub struct ViewModels {
     pub tree: Entity<ChannelTree>,
     /// The member list of the live session.
     pub members: Entity<MemberList>,
+    /// Unread counters and typing, by session.
+    pub activity: Entity<Activity>,
     /// Navigation.
     pub navigator: Entity<Navigator>,
+    /// Unsent composer text per conversation (no observers).
+    pub drafts: Entity<ComposerDrafts>,
     windows: HashMap<WindowKey, Entity<MessageWindow>>,
     tz: TimeZone,
     ended: Vec<SessionId>,
@@ -76,7 +84,9 @@ impl ViewModels {
             servers: cx.new(|_| ServerList::new()),
             tree: cx.new(|_| ChannelTree::new()),
             members: cx.new(|_| MemberList::new()),
+            activity: cx.new(|_| Activity::new()),
             navigator: cx.new(|_| Navigator::new()),
+            drafts: cx.new(|_| ComposerDrafts::new()),
             windows: HashMap::new(),
             tz,
             ended: Vec::new(),
@@ -88,6 +98,11 @@ impl ViewModels {
     /// The time zone message times are shown in.
     pub fn tz(&self) -> &TimeZone {
         &self.tz
+    }
+
+    /// The window entity for `key` if one exists; never creates one.
+    pub fn open_window(&self, key: WindowKey) -> Option<&Entity<MessageWindow>> {
+        self.windows.get(&key)
     }
 
     /// The window entity for `key`, created empty on first use.
@@ -136,6 +151,9 @@ impl ViewModels {
                         if let Some(w) = self.windows.remove(&WindowKey(*channel)) {
                             drop(w);
                         }
+                        self.drafts
+                            .update(cx, |d, _| d.channel_removed(session, *channel));
+                        out.activity |= self.activity.update(cx, |a, _| a.apply(delta));
                         // Leave the channel before observers of the tree
                         // look for it (the shell then opens the first one).
                         self.navigator.update(cx, |n, cx| {
@@ -149,16 +167,23 @@ impl ViewModels {
                     out.ended = true;
                     out.tree |= self.tree.update(cx, |t, _| t.apply(delta));
                     out.members |= self.members.update(cx, |m, _| m.apply(delta));
+                    out.activity |= self.activity.update(cx, |a, _| a.apply(delta));
                     for (key, w) in &self.windows {
                         if w.update(cx, |w, _| w.apply(delta)) && !touched.contains(key) {
                             touched.push(*key);
                         }
                     }
                 }
-                DeltaKind::MemberChanged { .. }
+                DeltaKind::MembersSnapshot { .. }
+                | DeltaKind::MemberChanged { .. }
                 | DeltaKind::MemberRemoved { .. }
-                | DeltaKind::PresenceChanged { .. } => {
+                | DeltaKind::PresenceChanged { .. }
+                | DeltaKind::RolesChanged { .. }
+                | DeltaKind::TimeoutsChanged { .. } => {
                     out.members |= self.members.update(cx, |m, _| m.apply(delta));
+                }
+                DeltaKind::UnreadChanged { .. } | DeltaKind::TypingChanged { .. } => {
+                    out.activity |= self.activity.update(cx, |a, _| a.apply(delta));
                 }
                 kind => {
                     if let Some(key) = kind.window() {
@@ -167,7 +192,6 @@ impl ViewModels {
                             touched.push(key);
                         }
                     }
-                    // Typing gets its entity with its lane (phase 1 lane F).
                 }
             }
         }
@@ -176,6 +200,15 @@ impl ViewModels {
         }
         if out.members {
             self.members.update(cx, |_, cx| cx.notify());
+        }
+        if out.activity {
+            let (unread, mentions) = self.activity.read(cx).totals(session);
+            self.activity.update(cx, |_, cx| cx.notify());
+            self.servers.update(cx, |s, cx| {
+                if s.set_unread(session, unread, mentions) {
+                    cx.notify();
+                }
+            });
         }
         for key in &touched {
             if let Some(w) = self.windows.get(key) {
@@ -186,6 +219,7 @@ impl ViewModels {
         if out.ended {
             self.remember_ended(session);
             self.windows.clear();
+            self.drafts.update(cx, |d, _| d.session_ended(session));
             self.servers.update(cx, |s, cx| {
                 if s.session_ended(session) {
                     cx.notify();
@@ -205,10 +239,16 @@ impl ViewModels {
 /// Starts the event pump: waits for wakes from the client's accumulator and
 /// applies whole groups to `models` in budgeted turns (section 3.2). The
 /// returned task owns the loop; dropping it stops the pump.
+///
+/// `after_turn` runs in the same `cx.update`, right after each turn's
+/// groups were applied, so what it reads from the view models already holds
+/// that turn's deltas. It also runs on a turn that applied nothing (a wake
+/// from another source sharing the same [`Wake`]).
 pub fn start_pump(
     models: &Entity<ViewModels>,
     deltas: Arc<SharedAccumulator>,
     wake: Arc<Wake>,
+    mut after_turn: impl FnMut(&mut App) + 'static,
     cx: &mut App,
 ) -> Task<()> {
     let weak: WeakEntity<ViewModels> = models.downgrade();
@@ -230,6 +270,7 @@ pub fn start_pump(
                             m.apply_group(g, cx);
                         });
                     });
+                    after_turn(cx);
                 });
                 true
             },

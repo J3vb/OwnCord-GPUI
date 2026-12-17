@@ -507,8 +507,11 @@ touch the UI thread. Rows are immutable `Arc<...>` values shared by both sides.
   `MessageReplaced { row }`,
   `MessageRemoved { id }`, `EchoReconciled { local, row }`,
   `WindowSnapshot { window, rev, rows, stale }`, `ChannelTreeChanged`,
-  `ChannelRemoved`, `UnreadChanged`, `MemberChanged`, `MemberRemoved`,
-  `PresenceChanged`, `TypingChanged`, `VoiceRosterChanged`, `SessionEnded`.
+  `ChannelRemoved`, `UnreadChanged`, `MembersSnapshot`, `MemberChanged`,
+  `MemberRemoved`, `PresenceChanged`, `RolesChanged`, `TimeoutsChanged`,
+  `TypingChanged`, `VoiceRosterChanged`, `SessionEnded`. Member profile and
+  presence are separate rows (`MemberRow`, `PresenceRow`), so a status flip
+  never touches the profile; an unknown status text reads as offline.
 - Deltas from one source event form a group; groups are applied in source
   order and never split.
 - Merge table for the accumulator (per key; everything else keeps order):
@@ -524,7 +527,10 @@ touch the UI thread. Rows are immutable `Arc<...>` values shared by both sides.
 | `MessagesUnloaded` | Replaced/Removed of its keys | no merge: the unload is a barrier |
 | any delta for a channel | `ChannelRemoved` | ChannelRemoved only |
 | Member/Presence change for a user | `MemberRemoved` | MemberRemoved only |
+| any member, presence or member snapshot delta | `MembersSnapshot` | MembersSnapshot only |
 | Presence/Typing | Presence/Typing | last write wins |
+| `UnreadChanged` for a channel | `UnreadChanged` (same channel) | last write wins |
+| `RolesChanged` / `TimeoutsChanged` | the same kind | last write wins |
 | anything for a session | `SessionEnded` | SessionEnded only |
 
 - A property test applies random event sequences merged and unmerged and
@@ -592,7 +598,11 @@ Rules:
   `wake`.
 - **Backoff**: 1 s to 30 s, exponential with full jitter. The failure count
   resets only after a connection stayed healthy for 60 s, so a server that
-  accepts and then closes is not redialled once a second.
+  accepts and then closes is not redialled once a second. While it waits,
+  `ConnectionState::Reconnecting` carries the next dial time (the offline
+  banner's countdown, UI-07) and whether Retry now may cut the wait short;
+  `Client::retry_now` sends the same signal as the network coming back, so
+  it never shortens a `server_restart` or `SERVER_BUSY` wait.
 - **`server_restart`**: with `delay_seconds > 0`, keep the session and show a
   countdown; first redial at `delay_seconds` plus a uniform offset in
   `[0, reconnect_spread_ms]` (a network-return signal does not shorten it);
@@ -672,7 +682,7 @@ at_bottom: per pane }` to the client over a `watch`. Core derives from
 | `VoicePanel` | app | call ownership, timer, ping, secured state |
 | `Speaking` | session | speaking set (mailbox-fed, <= 10 Hz) |
 | `VideoTile` | track subscription | mailbox dirty |
-| `ComposerDraft` | conversation | local edits only |
+| `ComposerDrafts` | app, one draft per `DraftKey` (sign-in, conversation) | nothing observes it: the composer parks and takes back its text; a session end drops that sign-in's drafts |
 | `Settings` | app | mirror of `SettingsStore`, per key group |
 | `Navigator` | app | navigation changes |
 
@@ -716,11 +726,37 @@ reach participants whatever they focus.
   hold), rows leaving the window as `MessagesUnloaded`. A window holds 500 rows at the live tail and up to
   2,000 once older pages are loaded; past that, an older page evicts the
   newest rows and the window detaches from the tail (`newer` is not `End`):
-  live messages for it are not inserted (no hole), and `after` pages bring
-  it back. At the live edge the list releases its history and the window
+  live messages for it are held (up to 500, in order) instead of inserted,
+  so there is no hole, and `after` pages bring it back: the page that
+  reaches the end reattaches the window and appends the held rows. A held
+  row that settles the user's own echo removes the echo (the row comes back
+  with the tail). If held rows newer than where the window reattaches were
+  dropped, the held rows are discarded and the window is revalidated from
+  there, so there is no hole. At the live edge the list
+  releases its history (`ClientHandle::release_history`) and the window
   trims back to 500 from the far end.
+- One page per window at a time (either end), never while the window is
+  revalidating; each page is one request (a failure sets the edge to
+  `Failed` and the view asks again). A revalidation moves the window's page
+  generation on (from a counter shared by all windows), so a page that
+  arrives afterwards is dropped (its `Loading` edge goes back to `More` and
+  is sent). Deleted ids are remembered per window (last 1,024) so a page
+  never brings a deleted message back, and recent edits (last 256) are
+  applied to the rows of a page or revalidation that started before them.
+  While an older page is in flight, live rows do not evict from the top
+  (the window runs over its cap until the page lands), so a busy channel
+  cannot starve paging. Offline, pages and jumps to the present wait for
+  the reconnect's revalidation.
+- A revalidation of a detached window, a send from it and
+  `ClientHandle::jump_to_present` replace it with the newest page; live rows
+  held meanwhile that are newer than that page follow it. Keeping
+  the reader's place across a reconnect while detached (`messages/around`
+  for the anchor) is phase 2.
 - Every row carries its markup parsed once on the tokio side
-  (`MessageRow::rich`, built only by `rich_of`); the UI never parses.
+  (`MessageRow::rich`, built only by `rich_of` over `owncord_text::parse`); the UI never parses. The client warms the parser on a
+  worker at start (G-282). `MessageRow::mentions` carries the server's
+  `mentions_everyone`, `mentions_here`, `mentions` and `mention_roles`
+  (an edit replaces the users): only those are drawn as pings.
 - History rows carry no `client_message_id` (the REST message shape omits
   it), so outbox echoes are reconciled by `chat_send_ok` and the
   `chat_message` broadcast.
@@ -1126,6 +1162,42 @@ markup, image, file-name, deep-link and broker vectors; fuzz corpus replay.
   edit_version)` into `Arc<RichText>`; highlighting lazy and capped. Resident
   window 500 rows per open conversation (2,000 while scrolling history); recent
   channel cache of 100 rows for 8 channels, stale-marked (4.8).
+  `owncord_ui::MessageList` maps the window's `ListChange`s onto the
+  `ListState` (rows in place become remeasures, G-220), keeps the anchor by
+  message key across a snapshot (to the next newer row when the anchored one
+  is gone) and asks its owner for pages through `MessageListEvent`
+  (`NeedOlder` within 30 rows of the oldest held row, `NeedNewer` likewise
+  while detached, `AtLiveEdge` to release history, `AtBottom` for read
+  state); a `Failed` end is asked again at most every 2 s. It never calls
+  the client: the feature does. With no rows it draws placeholder rows
+  until the window's older end is `End`, then the feature's start view
+  ("Welcome to #name", UI-07).
+  The reference epoch is a hash of every member name, handle and role
+  list, role name and colour, channel name and the reader's id; when it
+  moves, the feature rebuilds its name index and calls
+  `MessageList::remeasure_all`, which keeps the reader's row in place
+  (G-226). Presence and voice updates do not move it.
+- **Message bodies.** `owncord_ui::RichTextView` draws a row's `RichText` at
+  the current client's look on theme tokens: one GPUI text per block, with
+  styled runs for marks, chips (mentions, roles, channels, timestamps; no
+  padding or radius, G-225), links and spoilers; headings, subtext, lists,
+  quotes up to depth 2 and code blocks with a copy button. What runs refer
+  to resolves through a `Resolve` the feature supplies (`feat-chat`
+  `ChatResolve` over a `NameIndex` built once per reference epoch, so a
+  drawn row does no scans): names by id, `@name` by handle with the current
+  client's trailing `.`/`-` fallback, roles with colours, channels by name
+  and id, the signed-in user (from `ServerList::user`), and `<t:..>` times
+  in the reader's zone. The server decides what pings: `MessageRow::mentions`
+  carries its honoured `@everyone`/`@here` and its user and role lists, an
+  `@name` resolves only among the listed users, a role it did not list is
+  plain text, and `<@me>` highlights only when listed; an unknown user,
+  deleted role or a message link to a channel the reader cannot see is
+  plain text. Clicks come back as
+  `RichAction`s; links open only through `owncord_text::link::check_link`
+  (`owncord_ui::link_to_open`), and a link the policy says to confirm stays
+  shut until the confirm screen exists. A click inside a closed spoiler
+  opens it; once open, the link or chip under it acts. Spoilers the reader
+  opened are kept per message for the open window.
 - **Images.** `ImageStore`: request de-duplication, fetch limits (6 per server,
   16 global), visibility-epoch cancellation, decode to display size,
   byte-weighted `quick_cache` caches with pinning of visible entries
@@ -1143,6 +1215,14 @@ markup, image, file-name, deep-link and broker vectors; fuzz corpus replay.
   always-on counters (frames, queue depths, drops, cache bytes), and
   `--bench scroll|startup|idle|video-grid` against a local fixture server
   producing JSON.
+  B5 runs as `owncord-app`'s `scroll` example (feature `bench`, which turns on
+  GPUI's `profiler` feature): the real shell over a 10,000-message
+  `owncord-bench` channel, wheel events injected through
+  `Window::dispatch_event`, and GPUI's own `FrameTiming` (draw start and end,
+  per-phase time) read through `FrameTimingCollector`, so we keep no frame
+  recorder of our own. The `Perf` workflow runs it under Xvfb and lavapipe
+  nightly and on PRs that touch the list, and fails above a CPU-side draw
+  p99 of 6 ms.
 
 ---
 
@@ -1204,6 +1284,11 @@ core   ─► client: VoiceInbound { session_id, ... }  (ordered, lossless)
   - A `voice_leave` that finds the session's command queue full stays
     pending: it is queued before that session's next join, on its next
     signal, or at teardown, where one that cannot be queued is owed.
+  - A call signal for the held call that the engine refuses as busy is
+    rebuilt by a resync the orchestrator asks core for; a refused offer
+    makes it lossy, so the engine announces again (D-52). Any other
+    refused directive is kept in order and handed over first, retried on
+    the next directive, core signal or a backing-off timer.
   - Media reconnect and rejoin recovery apply only to `HeldHere`.
   - `voice_disconnected` from a session that does not own the call, and
     `voice_moved` from a session that neither owns the call, has a join
@@ -1226,6 +1311,20 @@ livekit-net 0.2.0 offers a process-global hook (`set_ws_client`,
 - LiveKit's own TLS features stay off, so the SDK cannot dial `wss` by itself
   (fail closed); `deny.toml` bans enabling them.
 - Media (DTLS-SRTP) is not pinned; confidentiality comes from E2EE.
+- `LiveKitClients` (D-54) checks each URL before it dials: `wss`/`https`
+  only to a host key with a pin; plain `ws`/`http` only to a loopback IP
+  under the developer setting (NET-2); no userinfo. The pin is read at each
+  connect, so a confirmed, changed or forgotten pin applies to the next
+  one. A first-use or changed certificate fails the handshake; the prompt
+  is the server connection's to raise, never the voice join's. Signalling
+  frames are capped at 4 MiB and HTTP replies at 1 MiB; every HTTP status
+  is returned to the SDK, a redirect is never followed; the SDK's
+  `Accept-Encoding` is dropped, so replies come back uncompressed. A send
+  that fails or times out closes the connection, and `close` ends a pending
+  receive. Errors never carry the URL (its query holds the access token),
+  and the network libraries' own logs stay capped at `warn` even when the
+  media cap is lifted (`NETWORK_TARGETS`), since their trace output prints
+  whole requests.
 
 ### 9.4 E2EE
 
@@ -1247,6 +1346,10 @@ livekit-net 0.2.0 offers a process-global hook (`set_ws_client`,
   diff on a full `ready` and replayed `voice_state`/`voice_leave` become
   explicit join and leave events, so rotation on leave and holder changes are
   never missed across a reconnect.
+- A peer's announce without its own `identity_public_key` reaches the engine
+  with the member's published key (the protocol's verify rule), and again
+  when that key changes; a key the announce carries is never replaced
+  (D-52).
 - The holder is re-derived from the roster (lowest user id) on every join and
   leave; `voice_token.is_key_holder` only sets the initial role.
 - After every `auth_ok` while the call is held here: re-announce, recompute the
@@ -1359,7 +1462,7 @@ Additional windows: video pop-outs, optionally a compact incoming-call window.
   is used with `default-features = false` plus the features we need.
 - Shared composite components in `owncord-ui`: `MessageList` (instantiable per
   conversation: main, thread, DM popup, search results, moderation evidence),
-  `RichTextElement`, `ComposerEditor` (multiline, IME, undo, inline mention
+  `RichTextView`, `ComposerEditor` (multiline, IME, undo, inline mention
   tokens, caret-anchored popups), `MemberRow`, `ChannelRow`,
   `VoiceParticipantRow`, `AttachmentView`, `VideoTileView`.
 - `ComposerEditor` builds on gpui-kit's input (IME through
@@ -1384,6 +1487,9 @@ Additional windows: video pop-outs, optionally a compact incoming-call window.
   arguments) for UI text and `UserText` for user content, so "no literal UI
   strings" is type-enforced; `xtask check-ui-strings` catches the rest.
 - Dates, times and numbers use the system region from `owncord-platform`.
+  Until that lands, the list (UI-06) shows 24-hour times, ISO dates in
+  group headers and English day names in day dividers
+  (`owncord-viewmodel::time`).
 
 ### 10.6 Settings
 
@@ -1650,7 +1756,7 @@ reviewed for architecture before lane work uses it.
 | --- | --- | --- | --- |
 | A Voice engine | `owncord-voice`, `owncord-crypto`, `tests/interop` | `owncord-voice-api`, transport's LiveKit clients, E2EE golden vectors | E2EE audio call with a current-client user on both OS; call move between the two clients |
 | B Message list | `MessageList`, `RichTextElement`, `feat-chat` list views, `owncord-bench` | `MessageWindow` API, `RichText` AST, `ImageStore` API | 10k scroll meets B5; anchoring and prepend tests |
-| C Composer and IME | `ComposerEditor`, `feat-chat` composer | `ComposerDraft`, `ClientHandle::send_message` | CJK IME composes and sends on Windows, X11 and Wayland |
+| C Composer and IME | `ComposerEditor`, `feat-chat` composer | `ComposerDrafts`, `ChatActions::send_message` (returns `SendRejected`), `message_too_long` | CJK IME composes and sends on Windows, X11 and Wayland |
 | D Platform integration | `owncord-platform`, `owncord-desktop`, `owncord-app` wiring | Adapter traits, `PlatformEvent`, `Navigator` | Single instance, deep links, tray, notifications with click-through |
 | E Markup and content | `owncord-text` parser, link policy | `RichText` AST, shared corpus | Parser parity on the corpus, fuzz target |
 | F Protocol and state breadth | payloads, reducers | `Delta` types, handling table (5.5) | Coverage meter rising; members, read state, typing, presence |
@@ -1743,10 +1849,16 @@ period with no open crash-class defects.
 | D-41 | Single instance: a process-lifetime lock taken in `main` before anything else (Linux `flock` in a 0700 runtime dir, Windows named mutex per user SID) and a separate channel (tokio Unix socket 0600 / named pipe with a per-user DACL; `interprocess` from D-28 not needed) with peer checks and a 4 KiB versioned frame | The lock outlives the listener and works before the runtime; the channel is local, per user and bounded (DL-4) |
 | D-42 | With a live tray, closing the main window closes it and keeps the process; Open, a link or a click builds a new main window; without a tray, closing the last window quits | GPUI cannot hide windows (G-260); matches the current client's default "minimize to tray" |
 | D-43 | The app reaches OS adapters only through `owncord-client::platform` (re-exported `owncord-desktop` types and `owncord-platform` constructors) | Keeps the section 2.4 table: the app depends on `owncord-client`, not on L1/L2 crates |
+| D-44 | The notification policy ports the current client's rules unchanged: three live sources (`chat_message`, `channel_activity`, `mention_count` rises with a 3 s match window), gates in its order (ignored sender, Suppress @everyone, viewing, level and mute, Do Not Disturb and focus plan, 5 s per-channel coalescing that a mention bypasses), and its notice text | Parity; an earlier draft's 2 s / 5-per-10 s throttles had no source in the current client and would have dropped alerts it shows |
 | D-50 | Offers are wrapped for and opened from an `owncord_crypto::VerifiedPeer`, which only `verify_announce` makes; `unwrap` takes a minimum layout per peer (v3 from a peer that announced `bound_offers`) | No offer can be opened with a key that did not verify as its claimed sender's; an unbound offer cannot be relayed back to its maker |
 | D-51 | Each `VoiceDirective::Connect` carries `CallSecurity` (user id, identity key as PKCS#8 secret, the server's `PinBook`); the client checks it against the session (key parses, matches the `auth` key, same user; else `VoiceIdentity`) and refuses joins (`VoiceNotReady`) until it is set. `PinBook` is a trait in `owncord-voice-api` the client implements over `identity_pins.json` (reads from memory, compare-and-swap writes, disk write behind; `PinsChanged` tells the engine of outside edits) | Engine stays free of keychain and persistence (layering); no call ever starts without its identity, so nothing is joined that cannot be encrypted (E2E-5) |
-| D-52 | Core keeps the latest `voice_e2ee_announce` per peer of this user's voice channel and hands them over on a resync; call frames (`VoiceFrame`) are written only while a call is held and the socket is open, never queued | A full voice queue loses no peer key; a frame never reaches a socket whose call state it does not match (keys are recomputed after a resume, section 9.4) |
+| D-52 | Core keeps the latest `voice_e2ee_announce` per peer of this user's voice channel and hands them over on a resync, each announce without its own identity key filled with the member's published one (and signalled again when that key changes); a call signal the engine refuses as busy is owed to the held call and rebuilt by a resync the orchestrator asks core for (`SessionCommand::VoiceResync`), and any other refused directive is kept in order and handed over first; call frames (`VoiceFrame`) are queued by the orchestrator only for the call it holds, under its lock, and written only to an open socket, never queued | Neither a full voice queue nor a busy engine loses a peer key; a frame needs no separate command to be written, and never reaches a socket after its call's `voice_leave` (keys are recomputed after a resume, section 9.4) |
+| D-53 | The identity key is created on first use and stored as base64 PKCS#8; a stored key that does not parse is never replaced (voice stays off for that account). Peer pins are a versioned `identity_pins.json` document (`peers` map of the current client's pin set text per `{host}:{userId}`), read from memory and written behind by one task; an unreadable file fails closed | A silent new key would show the device to every peer as new; a lost pin file would make every peer a first sight again. Same pin text keeps the O-03 import a copy |
+| D-54 | One pair of LiveKit signalling clients serves every server: registered once at start only if no other client was registered first (`register_livekit_clients`), checked before every join (`livekit_clients_ready`), the pin looked up per URL host key at each connect; hand-written in `owncord-transport` because livekit-net 0.2.0's own clients cannot take a per-host pin verifier | TLS-1 and TLS-7 hold for voice with no change to the SDK; a pin change needs no re-registration |
+| D-55 | The E2EE key-holder machine (`owncord-voice::e2ee::E2eeMachine`) is pure and synchronous: `handle(now, Input) -> Vec<Action>`, time passed in, timers read through `next_deadline`, keys through a `KeySource` trait. The holder is the lowest id of roster, verified announcers and self, re-derived on every roster change (promotion only after a full roster; a snapshot drops announcers not in it); offers are queued per peer and wrapped at send time under one paced budget (60 per 1.1 s); a peer whose announce does not verify, is blocked or whose pins cannot be read or written loses its key at once, which counts as a keyed peer leaving (retired, holder rotates) | Testable without LiveKit, a runtime or a clock; one place decides every key; a queued offer never carries a replaced key; fail closed (E2E-5) |
 | D-80 | `RichText` carries links and spoilers as per-run overlays (`Run::link` into a link table with parent links, `Run::spoiler` group id) and quotes as a per-block depth (0..=2); list items carry the displayed marker; mentions, `#channel` names, pasted message and invite links and `:shortcode:` emoji are run kinds the renderer resolves. The parser applies the link scheme allowlist: a link it refuses keeps its source as text, as the current client shows it. One `Arc` per message; `RichText::new` admits one form per message | The current client's markup puts styled text, code and mentions inside masked links and spoilers, and lists and headings inside quotes; a run kind or a block kind cannot hold both |
+| D-110 | `owncord-client::persistence` opens the data directories and one `PersistWriter` for the app, loads `pins.json` and `profiles.json` into `PinStore` and `ProfileStore`, and is the quit sequence's persist step. A store's sink encodes its document under the store's lock into a newest-bytes slot per file and wakes one forwarding task; a file that is corrupt or newer stays untouched, its store runs in memory for the run and the sign-in screen names the file; unreadable pins keep sign-in off (an empty pin store would show a changed certificate as a first use). A saved server keeps the user ids that signed in to it, so removing it ends its sessions and deletes those accounts' keychain entries (KEY-6 forget). Other saved files (voice identity pins, settings) take the same writer through `Persistence::disk` | Sinks never wait (bounded channels only, D-08) and a burst of changes writes each file once; TLS-12: a bad file is never replaced by an empty one |
+| D-111 | Remember password and Auto connect (UI-01): `profiles.json` keeps only which account's password is remembered (`remembered`) and `auto_login`; the password lives in the keychain (`password:` entry, KEY-2). It is saved after `connect` returned `Ok` (section 3.5) and read back; a failed save is followed by a delete, so a late write cannot leave an orphan. Signing in with the box cleared forgets that account's saved password, and a newly remembered account replaces the previous one of that server. The saved password is read by the backend, never put in the form, and only for the saved username. A refused saved password is forgotten and Auto connect turned off, so no later launch sends it again; a missing entry clears the flags; a keyring that does not answer changes nothing and says so. Auto connect runs once per app run, for one server at most | The current client's per-profile auto-login, without its password in app files (KEY-3); a changed password must not cost a failed login per launch |
 
 ### 15.2 Maintainer decisions (2026-12-16)
 

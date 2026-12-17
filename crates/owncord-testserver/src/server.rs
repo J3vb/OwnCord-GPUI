@@ -123,6 +123,8 @@ struct State {
     log: Vec<(Option<String>, Value)>,
     held_tokens: Vec<(u64, String)>,
     auths: u64,
+    /// The last accepted `presence_update` per user (one per 10 s).
+    presence_at: HashMap<i64, tokio::time::Instant>,
 }
 
 #[derive(Debug)]
@@ -168,9 +170,12 @@ impl FakeServer {
     /// A server with channels 1 `general`, 2 `random` (text) and 10 `Voice`.
     pub fn new() -> Self {
         let channels = vec![
-            json!({"id": 1, "name": "general", "type": "text", "position": 0, "category_id": 0}),
-            json!({"id": 2, "name": "random", "type": "text", "position": 1, "category_id": 0}),
-            json!({"id": 10, "name": "Voice", "type": "voice", "position": 2, "category_id": 0}),
+            json!({"id": 1, "name": "general", "type": "text", "position": 0, "category_id": 0,
+                "unread_count": 0, "mention_count": 0, "last_message_id": 0, "last_read_message_id": 0}),
+            json!({"id": 2, "name": "random", "type": "text", "position": 1, "category_id": 0,
+                "unread_count": 0, "mention_count": 0, "last_message_id": 0, "last_read_message_id": 0}),
+            json!({"id": 10, "name": "Voice", "type": "voice", "position": 2, "category_id": 0,
+                "unread_count": 0, "mention_count": 0, "last_message_id": 0, "last_read_message_id": 0}),
         ];
         Self {
             inner: Arc::new(Inner {
@@ -188,6 +193,7 @@ impl FakeServer {
                     log: Vec::new(),
                     held_tokens: Vec::new(),
                     auths: 0,
+                    presence_at: HashMap::new(),
                 }),
                 tasks: Mutex::new(JoinSet::new()),
                 changed: Notify::new(),
@@ -485,6 +491,14 @@ impl FakeServer {
         self.touched();
     }
 
+    /// Spends `user`'s `presence_update` budget, as another of their
+    /// clients would.
+    pub fn spend_presence_budget(&self, user: i64) {
+        self.lock()
+            .presence_at
+            .insert(user, tokio::time::Instant::now());
+    }
+
     /// Sends raw text to every authenticated connection.
     pub fn inject(&self, text: &str) {
         let mut st = self.lock();
@@ -636,8 +650,41 @@ impl State {
             "chat_send" => self.chat_send(conn, p, id),
             "voice_join" => self.voice_join(conn, p, id),
             "voice_leave" => self.voice_leave(conn),
+            "presence_update" => self.presence_update(conn, id),
             _ => {}
         }
+    }
+
+    /// As the server's limiter: one a user every 10 s, the rest refused
+    /// with `RATE_LIMITED`. Accepted ones are only logged (no echo).
+    fn presence_update(&mut self, conn: u64, id: Option<&str>) {
+        let Some(user) = self
+            .conns
+            .get(&conn)
+            .and_then(|c| c.account.as_ref())
+            .map(|a| a.id)
+        else {
+            return;
+        };
+        let now = tokio::time::Instant::now();
+        if self
+            .presence_at
+            .get(&user)
+            .is_some_and(|t| now.saturating_duration_since(*t) < Duration::from_secs(10))
+        {
+            self.push(
+                conn,
+                frame(
+                    "error",
+                    json!({"code": "RATE_LIMITED", "message": "too many presence updates"}),
+                    None,
+                    None,
+                    id,
+                ),
+            );
+            return;
+        }
+        self.presence_at.insert(user, now);
     }
 
     fn auth(&mut self, conn: u64, p: &Value) {

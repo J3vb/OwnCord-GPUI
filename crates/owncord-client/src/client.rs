@@ -17,12 +17,14 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use owncord_core::presence::PresenceChange;
 use owncord_core::{
     ConnectionState, Connector, DeltaGroup, DeltaKind, HistorySource, LeaveOutcome, RestHistory,
-    Rev, SendTicket, ServerSession, SessionConfig, SessionHandle, SessionParams, SharedAccumulator,
-    SystemClock, TransportConnector, VisiblePanes, WallClock,
+    Rev, SendTicket, ServerSession, SessionCommand, SessionConfig, SessionHandle, SessionParams,
+    SharedAccumulator, SystemClock, TransportConnector, VisiblePanes, WallClock, WindowKey,
 };
 use owncord_platform::{AccountKind, Keychain, KeychainAccount};
+use owncord_proto::payloads::UserStatus;
 use owncord_proto::{ChannelId, RequestId, SessionId, UserId};
 use owncord_transport::Transport;
 use owncord_voice_api::{
@@ -34,10 +36,12 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
+use crate::alert_queue::AlertQueue;
 use crate::error::ClientError;
 use crate::settings::SettingsStore;
 use crate::signin::SignOutApi;
 use crate::voice::{OwnershipMap, VoiceOrchestrator};
+use crate::voice_identity::{PeerPinStore, load_identity};
 
 /// Capacity of core -> orchestrator signals per session (section 3.3).
 pub const VOICE_SIGNAL_QUEUE: usize = 256;
@@ -228,6 +232,7 @@ impl Registry {
 
 struct Inner {
     deltas: Arc<SharedAccumulator>,
+    alerts: Arc<AlertQueue>,
     voice: Arc<VoiceOrchestrator>,
     engine: Arc<dyn VoiceEngine>,
     settings: Arc<SettingsStore>,
@@ -243,6 +248,8 @@ struct Inner {
     /// teardown.
     teardowns: AtomicUsize,
     teardown_done: Notify,
+    /// Peer pins for voice; until set, no call gets security.
+    peer_pins: Mutex<Option<Arc<PeerPinStore>>>,
     /// Tests: runs right after a teardown's registry section.
     #[cfg(test)]
     after_removal: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
@@ -276,6 +283,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct Client {
     handle: ClientHandle,
     output_router: JoinHandle<()>,
+    engine_retry: JoinHandle<()>,
 }
 
 impl std::fmt::Debug for Client {
@@ -287,6 +295,7 @@ impl std::fmt::Debug for Client {
 impl Drop for Client {
     fn drop(&mut self) {
         self.output_router.abort();
+        self.engine_retry.abort();
     }
 }
 
@@ -322,8 +331,11 @@ impl Client {
             settings.subscribe_voice(),
         ));
         let root = CancellationToken::new();
+        let wake = Arc::new(wake);
+        let alerts_wake = Arc::clone(&wake);
         let inner = Arc::new(Inner {
-            deltas: Arc::new(SharedAccumulator::new(wake)),
+            deltas: Arc::new(SharedAccumulator::new(move || wake())),
+            alerts: Arc::new(AlertQueue::new(move || alerts_wake())),
             voice: Arc::clone(&voice),
             engine,
             settings,
@@ -336,19 +348,57 @@ impl Client {
             shutting_down: AtomicBool::new(false),
             teardowns: AtomicUsize::new(0),
             teardown_done: Notify::new(),
+            peer_pins: Mutex::new(None),
             #[cfg(test)]
             after_removal: Mutex::new(None),
         });
+        let engine_retry = rt.spawn(retry_engine(Arc::clone(&voice), root.clone()));
         let output_router = rt.spawn(route_outputs(voice, outputs, root));
+        // The first parse compiles the markup patterns (G-282): not on the
+        // first message.
+        drop(rt.spawn_blocking(owncord_core::warm_markup));
         Ok(Self {
             handle: ClientHandle { inner },
             output_router,
+            engine_retry,
         })
     }
 
     /// A command handle.
     pub fn handle(&self) -> ClientHandle {
         self.handle.clone()
+    }
+}
+
+/// First wait of [`retry_engine`] after something the engine refused.
+const ENGINE_RETRY_FIRST: Duration = Duration::from_millis(50);
+/// Longest wait of [`retry_engine`] while the engine stays full.
+const ENGINE_RETRY_MAX: Duration = Duration::from_secs(1);
+
+/// Hands the engine what it refused while it was full: woken when
+/// something is owed, then tries again after 50 ms, doubling up to 1 s,
+/// until nothing is owed.
+async fn retry_engine(voice: Arc<VoiceOrchestrator>, stop: CancellationToken) {
+    loop {
+        // Cancel safety: `cancelled` and `Notify::notified` lose nothing.
+        tokio::select! {
+            biased;
+            () = stop.cancelled() => return,
+            () = voice.retry_wanted() => {}
+        }
+        let mut wait = ENGINE_RETRY_FIRST;
+        loop {
+            // Cancel safety: `cancelled` and `sleep` lose nothing.
+            tokio::select! {
+                biased;
+                () = stop.cancelled() => return,
+                () = tokio::time::sleep(wait) => {}
+            }
+            if !voice.retry_owed() {
+                break;
+            }
+            wait = (wait * 2).min(ENGINE_RETRY_MAX);
+        }
     }
 }
 
@@ -378,6 +428,31 @@ async fn route_outputs(
     }
 }
 
+/// Loads (or creates) the identity key of `user` on `host` and sets the
+/// session's call security. On failure joins stay refused.
+async fn set_identity(
+    voice: Arc<VoiceOrchestrator>,
+    session: SessionId,
+    keychain: Keychain,
+    user: UserId,
+    host: String,
+    pins: Arc<PeerPinStore>,
+) {
+    match load_identity(&keychain, user, &host).await {
+        Ok(identity) => {
+            let security = CallSecurity {
+                me: user,
+                identity: identity.secret,
+                pins: pins.book(&host),
+            };
+            if let Err(e) = voice.set_security(session, security) {
+                tracing::warn!(error = %e, "voice identity not accepted");
+            }
+        }
+        Err(e) => tracing::warn!(error = %e, "voice identity unavailable; voice stays off"),
+    }
+}
+
 /// Core -> orchestrator for one session, in order. Ends when the session
 /// task drops its sender.
 async fn route_signals(
@@ -394,6 +469,11 @@ impl ClientHandle {
     /// The delta accumulator the UI pump drains.
     pub fn deltas(&self) -> Arc<SharedAccumulator> {
         Arc::clone(&self.inner.deltas)
+    }
+
+    /// The alert inputs the UI drains after each pump turn.
+    pub fn alerts(&self) -> Arc<AlertQueue> {
+        Arc::clone(&self.inner.alerts)
     }
 
     /// The settings store.
@@ -491,6 +571,7 @@ impl ClientHandle {
                 history: params.history,
                 clock: params.clock,
                 sink: Arc::clone(&inner.deltas) as _,
+                alerts: Some(Arc::clone(&inner.alerts) as _),
                 voice: voice_tx,
                 panes: inner.panes.subscribe(),
                 first_sign_in: params.first_sign_in,
@@ -505,6 +586,10 @@ impl ClientHandle {
                 .voice
                 .register(id, session.handle(), params.identity_public_key);
             let router = tokio::spawn(route_signals(Arc::clone(&inner.voice), id, voice_rx));
+            let identity = params
+                .account
+                .as_ref()
+                .map(|a| (a.keychain.clone(), a.user, a.host.clone()));
             reg.sessions.insert(
                 id,
                 Entry {
@@ -515,9 +600,29 @@ impl ClientHandle {
                     account: params.account,
                 },
             );
+            if let (Some((keychain, user, host)), Some(pins)) =
+                (identity, lock(&inner.peer_pins).clone())
+            {
+                // Off the start path: the session connects meanwhile, and
+                // joins answer `VoiceNotReady` until this lands.
+                tokio::spawn(set_identity(
+                    Arc::clone(&inner.voice),
+                    id,
+                    keychain,
+                    user,
+                    host,
+                    pins,
+                ));
+            }
             id
         };
         Ok(id)
+    }
+
+    /// The peer pin store every session's calls use (the app opens it at
+    /// start). Sessions connected before it is set get no call security.
+    pub fn set_peer_pins(&self, pins: Arc<PeerPinStore>) {
+        *lock(&self.inner.peer_pins) = Some(pins);
     }
 
     /// Publishes what the user sees (section 4.7). Latest value wins.
@@ -539,6 +644,104 @@ impl ClientHandle {
         Ok(self
             .session_handle(session)?
             .send_message(channel, content)?)
+    }
+
+    /// Sets the viewer's own status in `session` (`None` keeps the one
+    /// last chosen, else `current`, the one the server last sent) and, when
+    /// `custom_status` is `Some`, its custom status line (`""` clears it).
+    /// Changes wait for the server's one-per-10-s budget; the member list
+    /// shows the new status once the server's `presence` comes back (UI-14).
+    /// [`UserStatus::Offline`] is not a choice and is ignored.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn set_presence(
+        &self,
+        session: SessionId,
+        status: Option<UserStatus>,
+        custom_status: Option<String>,
+        current: UserStatus,
+    ) -> Result<(), ClientError> {
+        let status = status.filter(|s| *s != UserStatus::Offline);
+        if status.is_none() && custom_status.is_none() {
+            return Ok(());
+        }
+        Ok(self
+            .session_handle(session)?
+            .command(SessionCommand::SetPresence(PresenceChange {
+                status,
+                custom_status,
+                current,
+            }))?)
+    }
+
+    /// Retry now: a session waiting to reconnect dials at once, a connected
+    /// one probes its socket (section 4.5). An announced restart or
+    /// `SERVER_BUSY` wait is kept.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn retry_now(&self, session: SessionId) -> Result<(), ClientError> {
+        Ok(self
+            .session_handle(session)?
+            .command(SessionCommand::NetworkUp)?)
+    }
+
+    /// Reads one page of older history into `window` (section 4.8).
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn load_older(&self, session: SessionId, window: WindowKey) -> Result<(), ClientError> {
+        Ok(self
+            .session_handle(session)?
+            .command(SessionCommand::LoadOlder { window })?)
+    }
+
+    /// Reads one page of newer history into a `window` that is detached
+    /// from the live tail.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn load_newer(&self, session: SessionId, window: WindowKey) -> Result<(), ClientError> {
+        Ok(self
+            .session_handle(session)?
+            .command(SessionCommand::LoadNewer { window })?)
+    }
+
+    /// The reader is at the live edge of `window`: loaded history is trimmed
+    /// back to the live size.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn release_history(
+        &self,
+        session: SessionId,
+        window: WindowKey,
+    ) -> Result<(), ClientError> {
+        Ok(self
+            .session_handle(session)?
+            .command(SessionCommand::ReleaseHistory { window })?)
+    }
+
+    /// Shows the newest messages of `window`: a detached window is replaced
+    /// by the newest page.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn jump_to_present(
+        &self,
+        session: SessionId,
+        window: WindowKey,
+    ) -> Result<(), ClientError> {
+        Ok(self
+            .session_handle(session)?
+            .command(SessionCommand::JumpToPresent { window })?)
     }
 
     /// Joins voice because the user clicked (`user_initiated: true`).
@@ -619,6 +822,7 @@ impl ClientHandle {
             }
         }
         inner.deltas.close_gate(session);
+        inner.alerts.close_gate(session);
         inner.voice.close_gate(session);
         entry.session.begin_teardown();
         let task = tokio::spawn(teardown_steps(
@@ -692,6 +896,8 @@ impl ClientHandle {
         {
             report.aborted = true;
         }
+        // Nothing is handed to the engine once its close has begun.
+        inner.voice.close_engine();
         if tokio::time::timeout_at(deadline.max(Instant::now()), inner.engine.close())
             .await
             .is_err()

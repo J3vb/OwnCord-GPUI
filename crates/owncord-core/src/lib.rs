@@ -11,19 +11,25 @@
 //! notes (tasks, queues, locks, ordering): `docs/architecture-notes/session.md`.
 
 pub mod accumulator;
+pub mod alerts;
 pub mod connection;
 pub mod delta;
 pub mod error;
 pub mod history;
+pub mod members;
 pub mod outbox;
+pub mod presence;
+pub mod read_state;
 pub mod rows;
 pub mod session;
 pub mod state;
 pub mod subscriptions;
+pub mod typing;
 
 pub use accumulator::{
     DeltaAccumulator, DeltaSink, DeltaView, PushOutcome, SharedAccumulator, WINDOW_OVERFLOW_ROWS,
 };
+pub use alerts::{AlertMemory, AlertSink, LiveAlert, ReplayGate};
 pub use connection::{
     Backoff, Connector, FrameReader, FrameWriter, SessionConfig, Socket, SystemClock,
     TransportConnector, WallClock,
@@ -32,7 +38,11 @@ pub use delta::{Delta, DeltaGroup, DeltaKind, HistoryEdge, Rev, WindowKey};
 pub use error::{ApiError, Busy, SessionError, TerminalReason};
 pub use history::{HistoryQuery, HistorySource, RestHistory};
 pub use outbox::{Outbox, OutboxError};
-pub use rows::{ChannelRow, FailReason, MemberRow, MessageKey, MessageRow, RowState, rich_of};
+pub use rows::{
+    Byline, ChannelRow, FailReason, GameActivity, ListeningActivity, MemberRow, MemberTimeout,
+    Mentions, MessageKey, MessageRow, PresenceRow, RoleRow, RowState, UnreadRow, rich_of,
+    warm_markup,
+};
 pub use session::{
     AttemptId, CommandRoom, ConnectionState, LeaveOutcome, SendTicket, ServerSession,
     SessionCommand, SessionCounters, SessionExit, SessionHandle, SessionParams, VoiceFrame,

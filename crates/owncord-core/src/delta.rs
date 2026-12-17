@@ -8,7 +8,9 @@ use std::sync::Arc;
 
 use owncord_proto::{ChannelId, ClientMessageId, SessionId, UserId};
 
-use crate::rows::{ChannelRow, MemberRow, MessageKey, MessageRow};
+use crate::rows::{
+    ChannelRow, MemberRow, MemberTimeout, MessageKey, MessageRow, PresenceRow, RoleRow, UnreadRow,
+};
 
 /// A per-session state revision. Strictly increasing within a session: one
 /// step per source event.
@@ -148,12 +150,35 @@ pub enum DeltaKind {
         /// The user.
         user: UserId,
     },
-    /// A user's presence status.
+    /// Every member with their presence, from `ready`: replaces the
+    /// session's member list. Unchanged rows keep their `Arc`.
+    MembersSnapshot {
+        /// Every member and their presence, by user id.
+        members: Arc<[(Arc<MemberRow>, Arc<PresenceRow>)]>,
+    },
+    /// A user's presence.
     PresenceChanged {
         /// The user.
         user: UserId,
-        /// Status text (`online`, `idle`, ...).
-        status: Arc<str>,
+        /// The whole presence (status, custom status, activity, ...).
+        presence: Arc<PresenceRow>,
+    },
+    /// The server's whole role list, highest position first.
+    RolesChanged {
+        /// Every role.
+        roles: Arc<[Arc<RoleRow>]>,
+    },
+    /// The active member timeouts this viewer may see (the whole list).
+    TimeoutsChanged {
+        /// Every active timeout, by user id.
+        timeouts: Arc<[MemberTimeout]>,
+    },
+    /// A channel's or DM's unread counters.
+    UnreadChanged {
+        /// The channel or DM.
+        channel: ChannelId,
+        /// The counters.
+        unread: UnreadRow,
     },
     /// The set of users typing in a channel.
     TypingChanged {
@@ -188,11 +213,23 @@ impl DeltaKind {
     /// channel).
     pub fn channel(&self) -> Option<ChannelId> {
         match self {
-            Self::ChannelRemoved { channel } | Self::TypingChanged { channel, .. } => {
-                Some(*channel)
-            }
+            Self::ChannelRemoved { channel }
+            | Self::TypingChanged { channel, .. }
+            | Self::UnreadChanged { channel, .. } => Some(*channel),
             other => other.window().map(|w| w.0),
         }
+    }
+
+    /// Whether this delta is about the member list (members, presence,
+    /// a member snapshot); a [`DeltaKind::MembersSnapshot`] replaces them.
+    pub fn is_member_list(&self) -> bool {
+        matches!(
+            self,
+            Self::MemberChanged { .. }
+                | Self::MemberRemoved { .. }
+                | Self::PresenceChanged { .. }
+                | Self::MembersSnapshot { .. }
+        )
     }
 
     /// The member this delta is about, if any.

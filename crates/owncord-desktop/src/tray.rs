@@ -127,56 +127,139 @@ fn event_for(event: TrayEvent) -> PlatformEvent {
 #[derive(Debug)]
 pub struct SystemTray {
     #[cfg(target_os = "linux")]
-    inner: owncord_platform::tray::LinuxTray,
+    _inner: owncord_platform::tray::LinuxTray,
+    #[cfg(windows)]
+    _inner: owncord_platform::tray::WindowsTray,
+}
+
+/// How a tray starts: at once on the calling thread (Windows: the icon
+/// belongs to the UI thread), or later on the runtime (Linux: D-Bus).
+/// `Later` exists only on Linux: the Windows tray is not `Send` (G-268).
+pub enum TrayStart {
+    /// Done; `None` where no tray is available.
+    Ready(Option<SystemTray>),
+    /// Run this on the tokio runtime.
+    #[cfg(target_os = "linux")]
+    Later(std::pin::Pin<Box<dyn Future<Output = Option<SystemTray>> + Send>>),
+}
+
+impl fmt::Debug for TrayStart {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Ready(tray) => f.debug_tuple("Ready").field(tray).finish(),
+            #[cfg(target_os = "linux")]
+            Self::Later(_) => f.write_str("Later"),
+        }
+    }
+}
+
+/// How a tray update runs: at once on the calling thread (Windows), or
+/// later on the runtime (Linux: D-Bus). `Later` exists only on Linux for
+/// the same reason as [`TrayStart::Later`] (G-268).
+pub enum TrayUpdate {
+    /// Done, or nothing to do on this OS.
+    Done,
+    /// Run this on the tokio runtime; it logs a failure and never panics.
+    #[cfg(target_os = "linux")]
+    Later(std::pin::Pin<Box<dyn Future<Output = ()> + Send>>),
+}
+
+impl fmt::Debug for TrayUpdate {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Done => f.write_str("Done"),
+            #[cfg(target_os = "linux")]
+            Self::Later(_) => f.write_str("Later"),
+        }
+    }
 }
 
 impl SystemTray {
+    /// Draws `menu` on the live icon. Call on the UI thread. A failure is
+    /// logged, not raised: the tray is a convenience.
+    pub fn update(&self, menu: &TrayMenu) -> TrayUpdate {
+        #[cfg(target_os = "linux")]
+        {
+            let update = self._inner.update_later(menu.state());
+            TrayUpdate::Later(Box::pin(async move {
+                if !update.await {
+                    tracing::debug!("the tray ended before an update");
+                }
+            }))
+        }
+        #[cfg(windows)]
+        {
+            if let Err(e) = self._inner.update(&menu.state()) {
+                tracing::debug!(error = %e, "the tray refused an update");
+            }
+            TrayUpdate::Done
+        }
+        #[cfg(not(any(target_os = "linux", windows)))]
+        {
+            let _ = menu;
+            TrayUpdate::Done
+        }
+    }
+
     /// Shows the icon with `menu`; clicks and tray-host changes arrive as
-    /// [`PlatformEvent`]s. `None` where no tray host is available (or no
-    /// adapter yet): the app then runs without a tray (D-42).
-    pub async fn start(
+    /// [`PlatformEvent`]s. Call on the UI thread. A tray that is not
+    /// available leaves the app without one (closing the window quits,
+    /// D-42).
+    pub fn start(
         app_id: &str,
         title: &str,
         icon: &TrayIcon,
         menu: &TrayMenu,
         events: PlatformEventSender,
-    ) -> Option<Self> {
+    ) -> TrayStart {
         let handler: TrayHandler = Arc::new(move |e| {
             events.offer(event_for(e));
         });
         #[cfg(target_os = "linux")]
         {
-            match owncord_platform::tray::LinuxTray::spawn(
-                app_id,
-                title,
-                icon,
+            let (app_id, title, icon, state) = (
+                app_id.to_owned(),
+                title.to_owned(),
+                icon.clone(),
                 menu.state(),
-                handler,
-            )
-            .await
-            {
-                Ok(inner) => Some(Self { inner }),
-                Err(e) => {
-                    tracing::info!(error = %e, "running without a tray");
-                    None
+            );
+            TrayStart::Later(Box::pin(async move {
+                match owncord_platform::tray::LinuxTray::spawn(
+                    &app_id, &title, &icon, state, handler,
+                )
+                .await
+                {
+                    Ok(inner) => Some(Self { _inner: inner }),
+                    Err(e) => {
+                        tracing::info!(error = %e, "running without a tray");
+                        None
+                    }
                 }
-            }
+            }))
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(windows)]
+        {
+            let _ = title;
+            TrayStart::Ready(
+                match owncord_platform::tray::WindowsTray::create(
+                    app_id,
+                    icon,
+                    &menu.state(),
+                    handler,
+                ) {
+                    Ok(inner) => Some(Self { _inner: inner }),
+                    Err(e) => {
+                        tracing::info!(error = %e, "running without a tray");
+                        None
+                    }
+                },
+            )
+        }
+        #[cfg(not(any(target_os = "linux", windows)))]
         {
             let _ = (app_id, title, icon, menu, handler);
-            None
+            TrayStart::Ready(None)
         }
-    }
-
-    /// Redraws the tooltip and menu.
-    pub async fn update(&self, menu: &TrayMenu) {
-        #[cfg(target_os = "linux")]
-        if !self.inner.update(menu.state()).await {
-            tracing::debug!("the tray has ended");
-        }
-        #[cfg(not(target_os = "linux"))]
-        let _ = menu;
     }
 }
 

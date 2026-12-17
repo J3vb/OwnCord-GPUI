@@ -12,9 +12,12 @@
 //! holds them as GPUI entities and routes delta groups to them, notifying
 //! only the ones that changed.
 
+pub mod activity;
 pub mod channel_tree;
+pub mod composer_draft;
 #[cfg(feature = "fixtures")]
 pub mod fixtures;
+pub mod member_groups;
 pub mod member_list;
 pub mod message_window;
 pub mod navigator;
@@ -23,7 +26,10 @@ pub mod server_list;
 pub mod source;
 pub mod time;
 
+pub use activity::Activity;
 pub use channel_tree::{ChannelGroup, ChannelTree, GroupKey, VoiceParticipant, group_channels};
+pub use composer_draft::{ComposerDrafts, DraftKey};
+pub use member_groups::{GroupEntry, GroupKind, MemberGroup};
 pub use member_list::{Member, MemberList};
 pub use message_window::{GROUP_THRESHOLD_MS, ListChange, MessageWindow, WindowRow};
 pub use navigator::{Navigator, Route, RouteKind, SidePanel};
@@ -31,7 +37,10 @@ pub use owncord_client::types::VisiblePanes;
 pub use router::{Applied, OnSessionEnded, ViewModels, start_pump};
 pub use server_list::{ConnectionBadge, ServerEntry, ServerList};
 pub use source::AccumulatorSource;
-pub use time::{TimeLabel, time_label, today, until_next_day, until_tomorrow};
+pub use time::{
+    DayLabel, RelUnit, TimeLabel, clock, day_label, full_date_time, local_time, now_unix, relative,
+    time_label, today, until_next_day, until_tomorrow,
+};
 
 /// Local date and time of a row, as the view models compute it.
 pub use jiff::civil::{Date, DateTime};

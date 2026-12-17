@@ -58,6 +58,9 @@ pub struct WindowRow {
     pub local_time: Option<DateTime>,
     /// The row starts an author group (shows name, avatar and time).
     pub starts_group: bool,
+    /// The row is the first of its local day in the window: a day divider
+    /// goes above it (it then also starts a group).
+    pub starts_day: bool,
     ms: Option<i64>,
 }
 
@@ -77,6 +80,14 @@ pub struct MessageWindow {
 
 fn parse_ms(ts: &str) -> Option<i64> {
     ts.parse::<Timestamp>().ok().map(Timestamp::as_millisecond)
+}
+
+/// `row` falls on another local day than `prev` (both times known).
+fn new_day(prev: &WindowRow, row: &WindowRow) -> bool {
+    match (prev.local_time, row.local_time) {
+        (Some(a), Some(b)) => a.date() != b.date(),
+        _ => false,
+    }
 }
 
 fn groups_with(prev: &WindowRow, row: &WindowRow) -> bool {
@@ -102,6 +113,11 @@ impl MessageWindow {
             rev: Rev::default(),
             changes: Vec::new(),
         }
+    }
+
+    /// The session whose rows the window holds.
+    pub fn session(&self) -> Option<SessionId> {
+        self.session
     }
 
     /// The window's key.
@@ -161,6 +177,7 @@ impl MessageWindow {
             row,
             local_time,
             starts_group: true,
+            starts_day: true,
             ms,
         }
     }
@@ -169,21 +186,26 @@ impl MessageWindow {
         self.rows.iter().rposition(|r| r.row.key == *key)
     }
 
-    /// Recomputes `starts_group` for row `i`; records a one-row change when
-    /// it flipped on a row that was not already part of a recorded change.
+    /// Recomputes `starts_group` and `starts_day` for row `i`; records a
+    /// one-row change when either flipped on a row that was not already part
+    /// of a recorded change.
     fn regroup(&mut self, i: usize, record: bool) {
-        let starts = match (
+        let (day, starts) = match (
             i.checked_sub(1).and_then(|p| self.rows.get(p)),
             self.rows.get(i),
         ) {
-            (Some(prev), Some(row)) => !groups_with(prev, row),
-            (None, Some(_)) => true,
+            (Some(prev), Some(row)) => {
+                let day = new_day(prev, row);
+                (day, day || !groups_with(prev, row))
+            }
+            (None, Some(row)) => (row.local_time.is_some(), true),
             _ => return,
         };
         if let Some(r) = self.rows.get_mut(i)
-            && r.starts_group != starts
+            && (r.starts_group != starts || r.starts_day != day)
         {
             r.starts_group = starts;
+            r.starts_day = day;
             if record {
                 self.changes.push(ListChange::Changed { range: i..i + 1 });
             }
@@ -272,11 +294,16 @@ impl MessageWindow {
         self.rev = self.rev.max(delta.rev);
         match &delta.kind {
             DeltaKind::MessagesAppended { rows, .. } => {
-                if rows.is_empty() {
+                // A row the window already shows is not shown twice.
+                let fresh: Vec<&Arc<MessageRow>> = rows
+                    .iter()
+                    .filter(|r| self.position(&r.key).is_none())
+                    .collect();
+                if fresh.is_empty() {
                     return false;
                 }
                 let at = self.rows.len();
-                for r in rows {
+                for r in &fresh {
                     let e = self.entry(Arc::clone(r));
                     self.rows.push(e);
                 }
@@ -285,7 +312,7 @@ impl MessageWindow {
                 }
                 self.changes.push(ListChange::Splice {
                     range: at..at,
-                    count: rows.len(),
+                    count: fresh.len(),
                 });
                 true
             }
@@ -377,7 +404,9 @@ pub fn index_by_key(rows: &[WindowRow]) -> HashMap<MessageKey, usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use owncord_client::types::{ChannelId, ClientMessageId, MessageId, RowState, UserId, rich_of};
+    use owncord_client::types::{
+        Byline, ChannelId, ClientMessageId, MessageId, RowState, UserId, rich_of,
+    };
     use proptest::prelude::*;
 
     const W: WindowKey = WindowKey(match ChannelId::new(1) {
@@ -395,12 +424,15 @@ mod tests {
             channel: W.0,
             author: UserId::new(author).unwrap(),
             author_name: Arc::from(format!("user{author}")),
+            byline: Byline::Member,
+            kind: None,
             content: Arc::from(format!("m{id}")),
             rich: rich_of(&format!("m{id}")),
             timestamp: Arc::from(format!("2026-12-16T18:{minute:02}:00Z")),
             edited_at: None,
             attachments: 0,
             client_message_id: None,
+            mentions: Default::default(),
             state: RowState::Delivered,
         })
     }
@@ -450,6 +482,85 @@ mod tests {
                 count: 4
             }]
         );
+    }
+
+    fn at(id: i64, author: i64, ts: &str) -> Arc<MessageRow> {
+        let mut r = (*msg(id, author, 0)).clone();
+        r.timestamp = Arc::from(ts);
+        Arc::new(r)
+    }
+
+    #[test]
+    fn a_new_local_day_gets_a_divider_and_a_new_group() {
+        let tz = TimeZone::fixed(jiff::tz::offset(1));
+        let mut w = MessageWindow::new(W, tz);
+        w.apply(&d(DeltaKind::MessagesAppended {
+            window: W,
+            rows: vec![
+                at(11, 7, "2026-12-16T22:55:00Z"),
+                at(12, 7, "2026-12-16T22:58:00Z"),
+                at(13, 7, "2026-12-16T23:01:00Z"),
+            ],
+        }));
+        let day: Vec<bool> = w.rows().iter().map(|r| r.starts_day).collect();
+        let starts: Vec<bool> = w.rows().iter().map(|r| r.starts_group).collect();
+        assert_eq!(day, [true, false, true], "00:01 local is the next day");
+        assert_eq!(starts, [true, false, true], "the divider breaks the group");
+        w.take_changes();
+        w.apply(&d(DeltaKind::MessagesPrepended {
+            window: W,
+            rows: vec![at(10, 7, "2026-12-16T22:52:00Z")],
+        }));
+        let day: Vec<bool> = w.rows().iter().map(|r| r.starts_day).collect();
+        assert_eq!(day, [true, false, false, true]);
+        assert_eq!(
+            w.take_changes(),
+            vec![
+                ListChange::Splice {
+                    range: 0..0,
+                    count: 1
+                },
+                ListChange::Changed { range: 1..2 },
+            ],
+            "the old first row loses its divider in place"
+        );
+    }
+
+    #[test]
+    fn a_row_without_a_time_gets_no_divider() {
+        let mut w = win();
+        w.apply(&d(DeltaKind::MessagesAppended {
+            window: W,
+            rows: vec![at(1, 7, "garbage"), at(2, 7, "2026-12-16T10:00:00Z")],
+        }));
+        let day: Vec<bool> = w.rows().iter().map(|r| r.starts_day).collect();
+        assert_eq!(day, [false, false]);
+    }
+
+    #[test]
+    fn an_append_of_a_shown_row_does_not_show_it_twice() {
+        let mut w = win();
+        w.apply(&d(DeltaKind::MessagesAppended {
+            window: W,
+            rows: vec![msg(1, 7, 0), msg(2, 7, 1)],
+        }));
+        w.take_changes();
+        assert!(w.apply(&d(DeltaKind::MessagesAppended {
+            window: W,
+            rows: vec![msg(2, 7, 1), msg(3, 7, 2)],
+        })));
+        assert_eq!(w.len(), 3);
+        assert_eq!(
+            w.take_changes(),
+            vec![ListChange::Splice {
+                range: 2..2,
+                count: 1
+            }]
+        );
+        assert!(!w.apply(&d(DeltaKind::MessagesAppended {
+            window: W,
+            rows: vec![msg(3, 7, 2)],
+        })));
     }
 
     #[test]
@@ -703,6 +814,9 @@ mod tests {
                 fresh.apply(&d(DeltaKind::WindowSnapshot { window: W, rev: Rev(1), rows: Arc::from(rows), stale: false }));
                 let a: Vec<bool> = w.rows().iter().map(|r| r.starts_group).collect();
                 let b: Vec<bool> = fresh.rows().iter().map(|r| r.starts_group).collect();
+                prop_assert_eq!(a, b);
+                let a: Vec<bool> = w.rows().iter().map(|r| r.starts_day).collect();
+                let b: Vec<bool> = fresh.rows().iter().map(|r| r.starts_day).collect();
                 prop_assert_eq!(a, b);
             }
         }

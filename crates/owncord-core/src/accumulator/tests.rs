@@ -5,12 +5,15 @@
 
 use super::*;
 use crate::delta::Rev;
-use crate::rows::{MemberRow, RowState};
+use crate::rows::{Byline, MemberRow, MemberTimeout, PresenceRow, RoleRow, RowState, UnreadRow};
 use crate::state::{DomainState, Me};
 use owncord_proto::payloads::{
     ChatDeleted, ChatEdited, ChatMessage, ChatSendOk, MessagePage, ReadyChannel, Timestamp,
+    UserStatus,
 };
-use owncord_proto::{ClientMessageId, MessageId, RequestId, UserId, WsErrorCode};
+use owncord_proto::{ClientMessageId, MessageId, RequestId, RoleId, UserId, WsErrorCode};
+
+const STATUSES: [UserStatus; 3] = [UserStatus::Online, UserStatus::Idle, UserStatus::Offline];
 use proptest::prelude::*;
 
 fn sid(n: u64) -> SessionId {
@@ -27,12 +30,15 @@ fn row(id: i64, text: &str) -> Arc<MessageRow> {
         channel: ch(1),
         author: UserId::new(1).unwrap(),
         author_name: Arc::from("a"),
+        byline: Byline::Member,
+        kind: None,
         content: Arc::from(text),
         rich: crate::rows::rich_of(text),
         timestamp: Arc::from("t"),
         edited_at: None,
         attachments: 0,
         client_message_id: None,
+        mentions: Default::default(),
         state: RowState::Delivered,
     })
 }
@@ -358,10 +364,7 @@ fn member_removed_supersedes_member_and_presence() {
         1,
         1,
         vec![DeltaKind::MemberChanged {
-            row: Arc::new(MemberRow {
-                id: u,
-                name: Arc::from("n"),
-            }),
+            row: Arc::new(MemberRow::new(u, "n")),
         }],
     ));
     a.push(group(
@@ -369,7 +372,7 @@ fn member_removed_supersedes_member_and_presence() {
         2,
         vec![DeltaKind::PresenceChanged {
             user: u,
-            status: Arc::from("online"),
+            presence: Arc::new(PresenceRow::new(UserStatus::Online)),
         }],
     ));
     a.push(group(1, 3, vec![DeltaKind::MemberRemoved { user: u }]));
@@ -379,6 +382,109 @@ fn member_removed_supersedes_member_and_presence() {
         all[0].deltas[0].kind,
         DeltaKind::MemberRemoved { .. }
     ));
+}
+
+#[test]
+fn members_snapshot_supersedes_member_and_presence_but_not_typing() {
+    let mut a = DeltaAccumulator::new();
+    let u = UserId::new(4).unwrap();
+    a.push(group(
+        1,
+        1,
+        vec![
+            DeltaKind::MemberChanged {
+                row: Arc::new(MemberRow::new(u, "old")),
+            },
+            DeltaKind::PresenceChanged {
+                user: u,
+                presence: Arc::new(PresenceRow::new(UserStatus::Online)),
+            },
+            DeltaKind::TypingChanged {
+                channel: W.0,
+                users: Arc::from([u]),
+            },
+        ],
+    ));
+    // Another session's member deltas stay.
+    a.push(group(2, 1, vec![DeltaKind::MemberRemoved { user: u }]));
+    a.push(group(
+        1,
+        2,
+        vec![DeltaKind::MembersSnapshot {
+            members: Arc::from([(
+                Arc::new(MemberRow::new(u, "new")),
+                Arc::new(PresenceRow::new(UserStatus::Idle)),
+            )]),
+        }],
+    ));
+    let all = a.take_all();
+    let kinds: Vec<&DeltaKind> = all
+        .iter()
+        .flat_map(|g| g.deltas.iter().map(|d| &d.kind))
+        .collect();
+    assert_eq!(kinds.len(), 3, "{kinds:?}");
+    assert!(matches!(kinds[0], DeltaKind::TypingChanged { .. }));
+    assert!(matches!(kinds[1], DeltaKind::MemberRemoved { .. }));
+    assert!(matches!(kinds[2], DeltaKind::MembersSnapshot { .. }));
+}
+
+#[test]
+fn unread_is_last_write_wins_per_channel_and_dropped_with_the_channel() {
+    let mut a = DeltaAccumulator::new();
+    let other = ChannelId::new(77).unwrap();
+    let unread = |channel, n| DeltaKind::UnreadChanged {
+        channel,
+        unread: UnreadRow {
+            unread: n,
+            ..UnreadRow::default()
+        },
+    };
+    a.push(group(1, 1, vec![unread(W.0, 1), unread(other, 1)]));
+    a.push(group(1, 2, vec![unread(W.0, 2)]));
+    let all = a.take_all();
+    let kinds: Vec<&DeltaKind> = all
+        .iter()
+        .flat_map(|g| g.deltas.iter().map(|d| &d.kind))
+        .collect();
+    assert_eq!(kinds, vec![&unread(other, 1), &unread(W.0, 2)]);
+
+    a.push(group(1, 3, vec![unread(W.0, 3), unread(other, 3)]));
+    a.push(group(
+        1,
+        4,
+        vec![DeltaKind::ChannelRemoved { channel: W.0 }],
+    ));
+    let all = a.take_all();
+    let kinds: Vec<&DeltaKind> = all
+        .iter()
+        .flat_map(|g| g.deltas.iter().map(|d| &d.kind))
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![
+            &unread(other, 3),
+            &DeltaKind::ChannelRemoved { channel: W.0 }
+        ]
+    );
+}
+
+#[test]
+fn roles_and_timeouts_are_last_write_wins() {
+    let mut a = DeltaAccumulator::new();
+    let role = |name: &str| DeltaKind::RolesChanged {
+        roles: Arc::from([Arc::new(RoleRow::new(RoleId::new(1).unwrap(), name, 0))]),
+    };
+    let none = DeltaKind::TimeoutsChanged {
+        timeouts: Arc::from([]),
+    };
+    a.push(group(1, 1, vec![role("a"), none.clone()]));
+    a.push(group(1, 2, vec![role("b"), none.clone()]));
+    let all = a.take_all();
+    let kinds: Vec<&DeltaKind> = all
+        .iter()
+        .flat_map(|g| g.deltas.iter().map(|d| &d.kind))
+        .collect();
+    assert_eq!(kinds, vec![&role("b"), &none]);
 }
 
 // ---- property test -------------------------------------------------------
@@ -440,6 +546,33 @@ enum Ev {
     MemberGone {
         user: i64,
     },
+    /// Starts an older or newer history page.
+    PageBegin {
+        channel: i64,
+        older: bool,
+    },
+    /// Finishes a started page with these ids (filtered by the reducer).
+    PageEnd {
+        page: usize,
+        ids: Vec<i64>,
+        more: bool,
+    },
+    Release {
+        channel: i64,
+    },
+    Members {
+        users: Vec<(i64, u8)>,
+    },
+    Roles {
+        names: Vec<u8>,
+    },
+    Timeouts {
+        users: Vec<i64>,
+    },
+    Unread {
+        channel: i64,
+        count: u32,
+    },
     Drain,
 }
 
@@ -459,6 +592,13 @@ fn ev() -> impl Strategy<Value = Ev> {
         2 => (1_i64..4, proptest::collection::vec(1_i64..5, 0..3)).prop_map(|(channel, users)| Ev::Typing { channel, users }),
         1 => (1_i64..5, any::<u8>()).prop_map(|(user, name)| Ev::Member { user, name }),
         1 => (1_i64..5).prop_map(|user| Ev::MemberGone { user }),
+        1 => (1_i64..4, any::<bool>()).prop_map(|(channel, older)| Ev::PageBegin { channel, older }),
+        2 => (0_usize..4, proptest::collection::vec(1_i64..40, 0..8), any::<bool>()).prop_map(|(page, ids, more)| Ev::PageEnd { page, ids, more }),
+        1 => (1_i64..4).prop_map(|channel| Ev::Release { channel }),
+        1 => proptest::collection::vec((1_i64..5, 0_u8..3), 0..4).prop_map(|users| Ev::Members { users }),
+        1 => proptest::collection::vec(any::<u8>(), 0..3).prop_map(|names| Ev::Roles { names }),
+        1 => proptest::collection::vec(1_i64..5, 0..3).prop_map(|users| Ev::Timeouts { users }),
+        2 => (1_i64..4, 0_u32..5).prop_map(|(channel, count)| Ev::Unread { channel, count }),
         2 => Just(Ev::Drain),
     ]
 }
@@ -494,6 +634,7 @@ struct Harness {
     merged: DeltaView,
     unmerged: DeltaView,
     sent: Vec<(ClientMessageId, RequestId)>,
+    pages: Vec<crate::state::PageTicket>,
 }
 
 impl Harness {
@@ -513,6 +654,7 @@ impl Harness {
             merged: DeltaView::default(),
             unmerged: DeltaView::default(),
             sent: Vec::new(),
+            pages: Vec::new(),
         }
     }
 
@@ -627,9 +769,41 @@ impl Harness {
                     None => Vec::new(),
                 }
             }
+            Ev::PageBegin { channel, older } => {
+                let dir = if *older {
+                    crate::state::PageDir::Older
+                } else {
+                    crate::state::PageDir::Newer
+                };
+                match self.state.begin_page(WindowKey(ch(*channel)), dir) {
+                    Some((t, d)) => {
+                        self.pages.push(t);
+                        d
+                    }
+                    None => Vec::new(),
+                }
+            }
+            Ev::PageEnd { page, ids, more } => {
+                if self.pages.is_empty() {
+                    Vec::new()
+                } else {
+                    let t = self.pages.remove(page % self.pages.len());
+                    let page = MessagePage {
+                        messages: ids
+                            .iter()
+                            .map(|i| wire_msg(*i, t.window.0.get(), 2, "h", None))
+                            .collect(),
+                        has_more: *more,
+                    };
+                    self.state.finish_page(t, Ok(&page)).deltas
+                }
+            }
+            Ev::Release { channel } => self.state.release_history(WindowKey(ch(*channel))),
             Ev::Presence { user, status } => vec![DeltaKind::PresenceChanged {
                 user: UserId::new(*user).unwrap(),
-                status: Arc::from(format!("s{status}")),
+                presence: Arc::new(PresenceRow::new(
+                    STATUSES[*status as usize % STATUSES.len()],
+                )),
             }],
             Ev::Typing { channel, users } => vec![DeltaKind::TypingChanged {
                 channel: ch(*channel),
@@ -640,13 +814,53 @@ impl Harness {
                     .into(),
             }],
             Ev::Member { user, name } => vec![DeltaKind::MemberChanged {
-                row: Arc::new(MemberRow {
-                    id: UserId::new(*user).unwrap(),
-                    name: Arc::from(format!("n{name}")),
-                }),
+                row: Arc::new(MemberRow::new(
+                    UserId::new(*user).unwrap(),
+                    &format!("n{name}"),
+                )),
             }],
             Ev::MemberGone { user } => vec![DeltaKind::MemberRemoved {
                 user: UserId::new(*user).unwrap(),
+            }],
+            Ev::Members { users } => vec![DeltaKind::MembersSnapshot {
+                members: users
+                    .iter()
+                    .map(|(u, st)| {
+                        (
+                            Arc::new(MemberRow::new(UserId::new(*u).unwrap(), "m")),
+                            Arc::new(PresenceRow::new(STATUSES[*st as usize % STATUSES.len()])),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .into(),
+            }],
+            Ev::Roles { names } => vec![DeltaKind::RolesChanged {
+                roles: names
+                    .iter()
+                    .enumerate()
+                    .map(|(i, n)| {
+                        Arc::new(RoleRow::new(
+                            RoleId::new(i64::try_from(i).unwrap() + 1).unwrap(),
+                            &format!("r{n}"),
+                            0,
+                        ))
+                    })
+                    .collect::<Vec<_>>()
+                    .into(),
+            }],
+            Ev::Timeouts { users } => vec![DeltaKind::TimeoutsChanged {
+                timeouts: users
+                    .iter()
+                    .map(|u| MemberTimeout::new(UserId::new(*u).unwrap(), 1_800_000_000_000))
+                    .collect::<Vec<_>>()
+                    .into(),
+            }],
+            Ev::Unread { channel, count } => vec![DeltaKind::UnreadChanged {
+                channel: ch(*channel),
+                unread: UnreadRow {
+                    unread: *count,
+                    ..UnreadRow::default()
+                },
             }],
             Ev::Drain => {
                 let groups = self.acc.take_all();
@@ -685,6 +899,20 @@ proptest! {
         }
         h.finish();
         prop_assert_eq!(&h.merged, &h.unmerged);
+        if !end {
+            // What the view shows is what the reducer holds. Compared as
+            // sets: a reconciled echo keeps its place in the view by design
+            // (4.6), which can differ from id order.
+            for c in 1..4 {
+                let w = WindowKey(ch(c));
+                if let Some(win) = h.state.window(w) {
+                    let held: Vec<i64> = win.rows().filter_map(|r| r.server_id()).map(owncord_proto::MessageId::get).collect();
+                    let mut shown = h.merged.server_ids(w);
+                    shown.sort_unstable();
+                    prop_assert_eq!(shown, held, "window {}", c);
+                }
+            }
+        }
     }
 
     /// The harness does exercise merging (guards against a vacuous pass).

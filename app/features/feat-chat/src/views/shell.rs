@@ -4,37 +4,89 @@
 //! tree, voice panel slot); main pane (channel header, message list,
 //! composer); right member list; bottom bar (user bar, DM tabs, Direct).
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, ListAlignment, ListState,
+    AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, Styled as _, Subscription, Task, Window, div,
-    prelude::FluentBuilder as _, px,
+    prelude::FluentBuilder as _,
 };
 use owncord_client::types::{ChannelId, SessionId, WindowKey};
-use owncord_ui::{FieldEvent, Key, Text, TextField, Theme};
-use owncord_viewmodel::{
-    Date, ListChange, MessageWindow, TimeZone, ViewModels, today, until_tomorrow,
-};
+use owncord_ui::{FieldEvent, Key, MessageList, MessageListEvent, Text, TextField, Theme};
+use owncord_viewmodel::{Date, TimeZone, ViewModels, today, until_tomorrow};
 
+use super::messages::{Names, Revealed};
+use super::rich::NameIndex;
 use crate::ChatActions;
-use crate::actions::{NextChannel, PreviousChannel, SHELL_CONTEXT, ToggleMembers};
+use crate::actions::{FocusSearch, NextChannel, PreviousChannel, SHELL_CONTEXT, ToggleMembers};
 
 /// The open conversation of the main pane.
 pub(crate) struct OpenWindow {
     pub(crate) channel: ChannelId,
-    pub(crate) window: Entity<MessageWindow>,
-    _changes: Subscription,
+    pub(crate) list: Entity<MessageList>,
+    _events: Subscription,
+}
+
+/// How much of the layout a window width keeps (`docs/design.md` UI-10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fold {
+    /// 1280 px and wider: every panel in the layout.
+    Wide,
+    /// Below 1280 px: the member list opens as an overlay.
+    Medium,
+    /// Below 900 px: the sidebar too, behind a menu button; search is an
+    /// icon until it has the focus.
+    Narrow,
+}
+
+impl Fold {
+    /// The fold for a window `width` px wide.
+    #[must_use]
+    pub fn for_width(width: f32) -> Self {
+        if width >= 1280. {
+            Self::Wide
+        } else if width >= 900. {
+            Self::Medium
+        } else {
+            Self::Narrow
+        }
+    }
 }
 
 /// The server shell.
 pub struct ServerShell {
     pub(crate) models: Entity<ViewModels>,
-    chat: Rc<dyn ChatActions>,
+    pub(crate) chat: Rc<dyn ChatActions>,
     pub(crate) composer: TextField,
-    pub(crate) list: ListState,
     pub(crate) open: Option<OpenWindow>,
     pub(crate) today: Date,
+    /// `today` for the row renderer, which outlives a borrow of the shell.
+    today_cell: Rc<Cell<Date>>,
+    /// The server-tab area's width at the last frame (UI-08 fitting).
+    pub(crate) tabs_width: Rc<Cell<f32>>,
+    /// The top bar's search field and its picked result (UI-09).
+    pub(crate) search: TextField,
+    pub(crate) search_pick: usize,
+    /// Names the rows resolve, shared with the row renderer; rebuilt when
+    /// its fingerprint moves.
+    names: Names,
+    /// The member list open over the chat (folded layouts).
+    pub(crate) members_overlay: bool,
+    /// The sidebar open over the chat (narrow layout).
+    pub(crate) sidebar_overlay: bool,
+    /// The user bar's status menu is open (UI-14).
+    pub(crate) status_menu: bool,
+    /// The status picked in each session, shown before the server's echo.
+    pub(crate) chosen_status:
+        std::collections::HashMap<SessionId, owncord_client::types::UserStatus>,
+    /// The status menu's custom status field.
+    pub(crate) custom_status: TextField,
+    /// The typing line, its own view: typing is the chattiest change.
+    pub(crate) typing: Entity<super::messages::TypingLine>,
+    /// The unread revision drawn last: only a counter change redraws the
+    /// shell, never a typing change.
+    unread_rev: u64,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
     _new_day: Task<()>,
@@ -54,12 +106,16 @@ impl ServerShell {
             window,
             cx,
         );
+        let search = TextField::new(Text::new(Key::SearchJumpPlaceholder), false, window, cx);
+        let custom_status =
+            TextField::new(Text::new(Key::StatusCustomPlaceholder), false, window, cx);
         let m = models.read(cx);
-        let (servers, tree, members, navigator) = (
+        let (servers, tree, members, navigator, activity) = (
             m.servers.clone(),
             m.tree.clone(),
             m.members.clone(),
             m.navigator.clone(),
+            m.activity.clone(),
         );
         let tz = m.tz().clone();
         let today = today(&tz);
@@ -69,10 +125,25 @@ impl ServerShell {
                     this.send(window, cx);
                 }
             }),
+            search.subscribe(window, cx, |this, ev, window, cx| match ev {
+                FieldEvent::Submit => this.open_jump(this.search_pick, window, cx),
+                FieldEvent::Changed => {
+                    this.search_pick = 0;
+                    cx.notify();
+                }
+            }),
+            custom_status.subscribe(window, cx, |this, ev, _, cx| {
+                if ev == FieldEvent::Submit {
+                    this.commit_custom_status(cx);
+                }
+            }),
             cx.observe_in(&navigator, window, |this, _, window, cx| {
                 this.sync(window, cx)
             }),
-            cx.observe_in(&tree, window, |this, _, window, cx| this.sync(window, cx)),
+            cx.observe_in(&tree, window, |this, _, window, cx| {
+                this.sync(window, cx);
+                this.remeasure_on_new_names(cx);
+            }),
         ];
         // The midnight timer runs on monotonic time, which stops while the
         // machine sleeps (G-035): a resume past midnight is caught when the
@@ -83,27 +154,41 @@ impl ServerShell {
             }
         }));
         subs.push(cx.observe(&servers, |_, _, cx| cx.notify()));
-        subs.push(cx.observe(&members, |_, _, cx| cx.notify()));
-
-        let list = ListState::new(0, ListAlignment::Bottom, px(400.));
-        list.set_follow_mode(gpui::FollowMode::Tail);
-        let nav = navigator.downgrade();
-        list.set_scroll_handler(move |ev, _, cx| {
-            nav.update(cx, |n, cx| {
-                if n.set_main_at_bottom(ev.is_following_tail) {
-                    cx.notify();
-                }
-            })
-            .ok();
-        });
+        subs.push(cx.observe(&activity, |this, activity, cx| {
+            let rev = activity.read(cx).unread_rev();
+            if rev != this.unread_rev {
+                this.unread_rev = rev;
+                cx.notify();
+            }
+        }));
+        let typing = {
+            let models = models.clone();
+            cx.new(|cx| super::messages::TypingLine::new(models, cx))
+        };
+        let unread_rev = activity.read(cx).unread_rev();
+        subs.push(cx.observe(&members, |this, _, cx| {
+            this.remeasure_on_new_names(cx);
+            cx.notify();
+        }));
 
         let mut shell = Self {
             models,
             chat,
             composer,
-            list,
             open: None,
             today,
+            today_cell: Rc::new(Cell::new(today)),
+            tabs_width: Rc::new(Cell::new(f32::INFINITY)),
+            search,
+            search_pick: 0,
+            names: Names::default(),
+            members_overlay: false,
+            sidebar_overlay: false,
+            status_menu: false,
+            chosen_status: std::collections::HashMap::new(),
+            custom_status,
+            typing,
+            unread_rev,
             focus: cx.focus_handle(),
             _subscriptions: subs,
             _new_day: Self::refresh_each_day(tz, cx),
@@ -126,12 +211,27 @@ impl ServerShell {
         })
     }
 
+    /// Measures the open list's rows again when a name they may show
+    /// changed (members, roles, channels): mentions resolve to names, so a
+    /// rename can rewrap a row. Presence and voice updates leave it alone.
+    fn remeasure_on_new_names(&mut self, cx: &mut Context<Self>) {
+        let m = self.models.read(cx);
+        if NameIndex::fingerprint(m, cx) == self.names.borrow().fingerprint {
+            return;
+        }
+        *self.names.borrow_mut() = Rc::new(NameIndex::build(m, cx));
+        if let Some(open) = &self.open {
+            open.list.update(cx, MessageList::remeasure_all);
+        }
+    }
+
     /// Recomputes `today` in the models' time zone; redraws when the day
     /// moved on.
     fn refresh_today(&mut self, cx: &mut Context<Self>) {
         let now = today(self.models.read(cx).tz());
         if self.today != now {
             self.today = now;
+            self.today_cell.set(now);
             cx.notify();
         }
     }
@@ -139,6 +239,11 @@ impl ServerShell {
     /// The open channel (tests).
     pub fn open_channel(&self) -> Option<ChannelId> {
         self.open.as_ref().map(|o| o.channel)
+    }
+
+    /// The typing line's text now (tests).
+    pub fn typing_text(&self, cx: &gpui::App) -> Option<gpui::SharedString> {
+        self.typing.read(cx).text(cx)
     }
 
     /// The composer (tests).
@@ -187,37 +292,68 @@ impl ServerShell {
     ) {
         self.open = None;
         let Some(channel) = channel else {
-            self.list.reset(0);
             return;
         };
         let entity = self
             .models
             .update(cx, |m, cx| m.window(WindowKey(channel), cx));
-        // Everything already in the window becomes one reset.
-        let count = entity.update(cx, |w, _| {
-            w.take_changes();
-            w.len()
-        });
-        self.list.reset(count);
-        self.list.set_follow_mode(gpui::FollowMode::Tail);
-        self.list.scroll_to_end();
         self.today = today(self.models.read(cx).tz());
-        let changes = cx.observe(&entity, |this, w, cx| {
-            for change in w.update(cx, |w, _| w.take_changes()) {
-                match change {
-                    ListChange::Splice { range, count } => this.list.splice(range, count),
-                    ListChange::Reset { count } => this.list.reset(count),
-                    ListChange::Changed { range } => this.list.remeasure_items(range),
-                }
-            }
-            cx.notify();
+        self.today_cell.set(self.today);
+        *self.names.borrow_mut() = Rc::new(NameIndex::build(self.models.read(cx), cx));
+        let render_row = super::messages::row_renderer(super::messages::RowContext {
+            today: Rc::clone(&self.today_cell),
+            models: self.models.clone(),
+            shell: cx.entity().downgrade(),
+            revealed: Revealed::default(),
+            names: Rc::clone(&self.names),
         });
+        let padding = Theme::of(cx).space.s4;
+        let models = self.models.clone();
+        let list = cx.new(|cx| {
+            let mut l = MessageList::new(entity.clone(), render_row, cx);
+            l.set_bottom_padding(padding, cx);
+            l.set_start_view(Rc::new(super::messages::start_view(models, channel)), cx);
+            l
+        });
+        let events = cx.subscribe(&list, move |this, _, ev: &MessageListEvent, cx| {
+            this.on_list(channel, *ev, cx);
+        });
+        // A new list opens at the live edge.
+        self.set_main_at_bottom(true, cx);
         self.open = Some(OpenWindow {
             channel,
-            window: entity,
-            _changes: changes,
+            list,
+            _events: events,
         });
         self.composer.focus(window, cx);
+    }
+
+    /// Turns the list's paging asks into client commands, and keeps the
+    /// navigator's read-state flag.
+    fn on_list(&mut self, channel: ChannelId, ev: MessageListEvent, cx: &mut Context<Self>) {
+        if let MessageListEvent::AtBottom(at) = ev {
+            self.set_main_at_bottom(at, cx);
+            return;
+        }
+        let Some(session) = self.session(cx) else {
+            return;
+        };
+        let w = WindowKey(channel);
+        match ev {
+            MessageListEvent::NeedOlder => self.chat.load_older(session, w, cx),
+            MessageListEvent::NeedNewer => self.chat.load_newer(session, w, cx),
+            MessageListEvent::AtLiveEdge => self.chat.release_history(session, w, cx),
+            MessageListEvent::AtBottom(_) => {}
+        }
+    }
+
+    fn set_main_at_bottom(&self, at: bool, cx: &mut Context<Self>) {
+        let navigator = self.models.read(cx).navigator.clone();
+        navigator.update(cx, |n, cx| {
+            if n.set_main_at_bottom(at) {
+                cx.notify();
+            }
+        });
     }
 
     fn update_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -247,9 +383,14 @@ impl ServerShell {
         if text.is_empty() {
             return;
         }
-        self.chat
-            .send_message(session, channel, text.to_owned(), cx);
-        self.composer.set_value("", window, cx);
+        // A message that was not queued stays in the composer.
+        if self
+            .chat
+            .send_message(session, channel, text.to_owned(), cx)
+            .is_ok()
+        {
+            self.composer.set_value("", window, cx);
+        }
     }
 
     fn step_channel(&mut self, step: isize, cx: &mut Context<Self>) {
@@ -270,6 +411,7 @@ impl ServerShell {
 
     /// Opens `channel` (a click in the tree).
     pub fn select_channel(&mut self, channel: ChannelId, cx: &mut Context<Self>) {
+        self.sidebar_overlay = false;
         let navigator = self.models.read(cx).navigator.clone();
         let Some(session) = navigator.read(cx).session() else {
             return;
@@ -284,15 +426,47 @@ impl ServerShell {
     pub(crate) fn toggle_members(
         &mut self,
         _: &ToggleMembers,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if Self::fold(window) != Fold::Wide {
+            self.members_overlay = !self.members_overlay;
+            self.sidebar_overlay = false;
+            cx.notify();
+            return;
+        }
         let navigator = self.models.read(cx).navigator.clone();
         navigator.update(cx, |n, cx| {
             n.toggle_side_panel();
             cx.notify();
         });
         cx.notify();
+    }
+
+    /// The menu button of the narrow layout.
+    pub(crate) fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.sidebar_overlay = !self.sidebar_overlay;
+        self.members_overlay = false;
+        cx.notify();
+    }
+
+    /// Escape closes an open overlay panel; other keys pass.
+    fn close_overlays(&mut self, ev: &gpui::KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if ev.keystroke.key == "escape"
+            && !ev.keystroke.modifiers.modified()
+            && (self.members_overlay || self.sidebar_overlay || self.status_menu)
+        {
+            self.members_overlay = false;
+            self.sidebar_overlay = false;
+            self.status_menu = false;
+            cx.stop_propagation();
+            cx.notify();
+        }
+    }
+
+    /// The fold for `window`'s width now.
+    pub fn fold(window: &Window) -> Fold {
+        Fold::for_width(f32::from(window.viewport_size().width))
     }
 
     pub(crate) fn toggle_direct(&mut self, cx: &mut Context<Self>) {
@@ -308,13 +482,40 @@ impl ServerShell {
 impl Render for ServerShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
-        let show_members = self
+        let fold = Self::fold(window);
+        if fold == Fold::Wide && self.members_overlay {
+            // Widened with the list open: it docks instead of vanishing.
+            self.members_overlay = false;
+            let navigator = self.models.read(cx).navigator.clone();
+            cx.defer(move |cx| {
+                navigator.update(cx, |n, cx| {
+                    if n.side_panel().is_none() {
+                        n.toggle_side_panel();
+                        cx.notify();
+                    }
+                });
+            });
+        }
+        if fold != Fold::Narrow {
+            self.sidebar_overlay = false;
+        }
+        let side_panel = self
             .models
             .read(cx)
             .navigator
             .read(cx)
             .side_panel()
             .is_some();
+        let members_in_layout = fold == Fold::Wide && side_panel;
+        let overlay = |d: gpui::Div| {
+            d.absolute()
+                .occlude()
+                .top_0()
+                .bottom_0()
+                .flex()
+                .shadow_lg()
+                .rounded(t.radius.lg)
+        };
         div()
             .id("server-shell")
             .key_context(SHELL_CONTEXT)
@@ -322,23 +523,46 @@ impl Render for ServerShell {
             .on_action(cx.listener(|this, _: &NextChannel, _, cx| this.step_channel(1, cx)))
             .on_action(cx.listener(|this, _: &PreviousChannel, _, cx| this.step_channel(-1, cx)))
             .on_action(cx.listener(Self::toggle_members))
+            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
+                this.focus_search(window, cx);
+            }))
+            .on_key_down(cx.listener(Self::close_overlays))
             .size_full()
             .flex()
             .flex_col()
             .bg(t.colors.bg_tertiary)
             .text_color(t.colors.text_normal)
-            .child(super::chrome::top_bar(self, cx))
+            .child(super::chrome::top_bar(self, window, cx))
             .child(
                 div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .flex()
                     .gap(t.space.s2)
                     .px(t.space.s2)
-                    .child(super::panels::sidebar(self, cx))
+                    .when(fold != Fold::Narrow, |d| {
+                        d.child(super::panels::sidebar(self, cx))
+                    })
                     .child(super::messages::main_pane(self, window, cx))
-                    .when(show_members, |d| {
+                    .when(members_in_layout, |d| {
                         d.child(super::panels::member_list(self, cx))
+                    })
+                    .when(self.members_overlay, |d| {
+                        d.child(
+                            overlay(div())
+                                .debug_selector(|| "member-overlay".into())
+                                .right(t.space.s2)
+                                .child(super::panels::member_list(self, cx)),
+                        )
+                    })
+                    .when(self.sidebar_overlay, |d| {
+                        d.child(
+                            overlay(div())
+                                .debug_selector(|| "sidebar-overlay".into())
+                                .left(t.space.s2)
+                                .child(super::panels::sidebar(self, cx)),
+                        )
                     }),
             )
             .child(super::chrome::bottom_bar(self, cx))
@@ -347,7 +571,7 @@ impl Render for ServerShell {
 
 #[cfg(test)]
 mod tests {
-    use gpui::{AppContext as _, TestAppContext, px, size};
+    use gpui::{TestAppContext, px, size};
     use owncord_viewmodel::fixtures;
 
     use super::*;
@@ -355,7 +579,27 @@ mod tests {
     struct NoChat;
 
     impl ChatActions for NoChat {
-        fn send_message(&self, _: SessionId, _: ChannelId, _: String, _: &mut gpui::App) {}
+        fn send_message(
+            &self,
+            _: SessionId,
+            _: ChannelId,
+            _: String,
+            _: &mut gpui::App,
+        ) -> Result<(), crate::SendRejected> {
+            Ok(())
+        }
+        fn load_older(&self, _: SessionId, _: WindowKey, _: &mut gpui::App) {}
+        fn load_newer(&self, _: SessionId, _: WindowKey, _: &mut gpui::App) {}
+        fn release_history(&self, _: SessionId, _: WindowKey, _: &mut gpui::App) {}
+        fn set_presence(
+            &self,
+            _: SessionId,
+            _: Option<owncord_client::types::UserStatus>,
+            _: Option<String>,
+            _: owncord_client::types::UserStatus,
+            _: &mut gpui::App,
+        ) {
+        }
     }
 
     /// A day that passed while the machine slept (the midnight timer did

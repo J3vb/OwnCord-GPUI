@@ -6,14 +6,27 @@
 //! `messages.css` `.message`, `.msg-avatar`, `.msg-author`, `.msg-time`).
 
 use gpui::{
-    AnyElement, App, ElementId, FontWeight, InteractiveElement as _, IntoElement,
+    AnyElement, App, ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _,
     Window, div, prelude::FluentBuilder as _, px, relative,
 };
 
+use owncord_client::types::UserStatus;
+
 use crate::kit::{IconName, icon};
-use crate::text::{Text, UserText};
-use crate::theme::{Theme, avatar_color, avatar_initial};
+use crate::text::{Key, Text, UserText};
+use crate::theme::{Colors, Theme, ThemeTokens, avatar_color, avatar_initial};
+
+/// The presence dot's colour: green online, yellow idle, red do not
+/// disturb, grey otherwise (design UI-13).
+pub fn status_color(status: UserStatus, c: &Colors) -> Hsla {
+    match status {
+        UserStatus::Online => c.green,
+        UserStatus::Idle => c.yellow,
+        UserStatus::Dnd => c.red,
+        UserStatus::Invisible | UserStatus::Offline => c.interactive_muted,
+    }
+}
 
 /// A letter avatar.
 #[derive(IntoElement)]
@@ -21,6 +34,7 @@ pub struct Avatar {
     name: SharedString,
     size: gpui::Pixels,
     ring: Option<gpui::Hsla>,
+    status: Option<(UserStatus, Hsla)>,
 }
 
 impl Avatar {
@@ -30,7 +44,15 @@ impl Avatar {
             name: name.into(),
             size,
             ring: None,
+            status: None,
         }
+    }
+
+    /// Draws the presence dot, cut out of `surface` (the colour behind it).
+    #[must_use]
+    pub fn status(mut self, status: UserStatus, surface: Hsla) -> Self {
+        self.status = Some((status, surface));
+        self
     }
 
     /// Draws a ring (speaking).
@@ -55,8 +77,23 @@ impl RenderOnce for Avatar {
             .text_color(t.colors.on_fill)
             .font_weight(FontWeight::BOLD)
             .text_size(self.size * 0.4)
+            .relative()
             .when_some(self.ring, |d, c| d.border_2().border_color(c))
             .child(avatar_initial(&self.name))
+            .when_some(self.status, |d, (status, surface)| {
+                let dot = (self.size * 0.3).max(px(10.));
+                d.child(
+                    div()
+                        .absolute()
+                        .right(px(-2.))
+                        .bottom(px(-2.))
+                        .size(dot)
+                        .rounded_full()
+                        .border_2()
+                        .border_color(surface)
+                        .bg(status_color(status, &t.colors)),
+                )
+            })
     }
 }
 
@@ -118,6 +155,8 @@ pub struct ChannelRowView {
     name: SharedString,
     glyph: ChannelGlyph,
     active: bool,
+    unread: bool,
+    mentions: u32,
     on_click: Option<ClickHandler>,
 }
 
@@ -129,8 +168,19 @@ impl ChannelRowView {
             name: name.0,
             glyph,
             active: false,
+            unread: false,
+            mentions: 0,
             on_click: None,
         }
+    }
+
+    /// Unread messages (bright name and a pip) and the mention count (a red
+    /// pill), as the current client's `.channel-item.unread`.
+    #[must_use]
+    pub fn unread(mut self, unread: bool, mentions: u32) -> Self {
+        self.unread = unread || mentions > 0;
+        self.mentions = mentions;
+        self
     }
 
     /// Marks the open channel.
@@ -157,8 +207,10 @@ impl RenderOnce for ChannelRowView {
             ChannelGlyph::Voice => icon(IconName::Volume2).size(px(16.)).into_any_element(),
         };
         let on_click = self.on_click;
+        let bright = self.unread && !self.active;
         div()
             .id(self.id)
+            .relative()
             .mx(t.space.s2)
             .my(px(1.))
             .px(t.space.s2)
@@ -173,10 +225,32 @@ impl RenderOnce for ChannelRowView {
             .map(|d| {
                 if self.active {
                     d.bg(c.bg_active).text_color(c.header_primary)
+                } else if bright {
+                    d.text_color(c.header_primary)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .hover(move |s| s.bg(c.bg_hover))
                 } else {
                     d.text_color(c.text_muted)
                         .hover(move |s| s.bg(c.bg_hover).text_color(c.text_normal))
                 }
+            })
+            .when(bright, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left(-t.space.s2)
+                        .top_0()
+                        .bottom_0()
+                        .flex()
+                        .items_center()
+                        .child(
+                            div()
+                                .w(px(4.))
+                                .h(px(8.))
+                                .rounded_r(px(4.))
+                                .bg(c.header_primary),
+                        ),
+                )
             })
             .child(
                 div()
@@ -187,8 +261,35 @@ impl RenderOnce for ChannelRowView {
                     .child(glyph),
             )
             .child(div().flex_1().truncate().child(self.name))
+            .when(self.mentions > 0, |d| {
+                d.child(mention_pill(self.mentions, cx))
+            })
             .when_some(on_click, |d, f| d.on_click(move |_, w, cx| f(w, cx)))
     }
+}
+
+/// A red mention count pill; past 99 it reads "99+".
+pub fn mention_pill(count: u32, cx: &App) -> impl IntoElement + use<> {
+    let t = Theme::of(cx);
+    let label: SharedString = if count > 99 {
+        Text::new(Key::CountOver99).resolve()
+    } else {
+        count.to_string().into()
+    };
+    div()
+        .flex_none()
+        .min_w(px(16.))
+        .h(px(16.))
+        .px(px(4.))
+        .rounded(t.radius.pill)
+        .bg(t.colors.red)
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(t.text.xs)
+        .font_weight(FontWeight::BOLD)
+        .text_color(t.colors.on_fill)
+        .child(label)
 }
 
 /// A voice participant under its channel (option D).
@@ -243,35 +344,84 @@ pub enum Delivery {
     Failed,
 }
 
-/// One message row: plain text, with author, avatar and time when it
-/// starts a group.
+impl Delivery {
+    /// The body text colour for this state.
+    pub fn body_color(self, c: &crate::theme::Colors) -> Hsla {
+        match self {
+            Self::Delivered => c.text_normal,
+            Self::Pending => c.text_muted,
+            Self::Failed => c.text_danger,
+        }
+    }
+}
+
+/// One message row: the body, with author, avatar and time when it starts
+/// a group.
 #[derive(IntoElement)]
 pub struct MessageRowView {
     author: SharedString,
-    content: SharedString,
+    body: AnyElement,
     time: SharedString,
     starts_group: bool,
-    delivery: Delivery,
+    day: Option<SharedString>,
+    detail: Option<(ElementId, SharedString)>,
 }
 
 impl MessageRowView {
-    /// A row. `time` is the formatted time (`Today at 18:02` for a group
-    /// head, `18:02` for the rest).
+    /// A row. `body` is the drawn content (a `RichTextView`); `time` is the
+    /// formatted time (`Today at 18:02` for a group head, `18:02` for the
+    /// rest, which show it on hover).
     pub fn new(
         author: UserText,
-        content: UserText,
+        body: impl IntoElement,
         time: SharedString,
         starts_group: bool,
-        delivery: Delivery,
     ) -> Self {
         Self {
             author: author.0,
-            content: content.0,
+            body: body.into_any_element(),
             time,
             starts_group,
-            delivery,
+            day: None,
+            detail: None,
         }
     }
+
+    /// A day divider labelled `label` above the row.
+    pub fn day(mut self, label: Option<SharedString>) -> Self {
+        self.day = label;
+        self
+    }
+
+    /// Hovering the time shows `full` (the full date and time); `id` must be
+    /// unique in the list.
+    pub fn time_detail(mut self, id: impl Into<ElementId>, full: SharedString) -> Self {
+        self.detail = Some((id.into(), full));
+        self
+    }
+}
+
+const ROW_GROUP: &str = "message-row";
+
+fn day_divider(label: SharedString, t: &ThemeTokens) -> impl IntoElement {
+    let c = t.colors;
+    let line = || div().flex_1().h(px(1.)).bg(c.border);
+    div()
+        .flex()
+        .items_center()
+        .gap(t.space.s2)
+        .mt(t.layout.message_group_spacing)
+        .ml(t.space.s4)
+        .mr(t.layout.message_content_right)
+        .child(line())
+        .child(
+            div()
+                .text_size(t.text.xs)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(c.text_muted)
+                .child(label),
+        )
+        .child(line())
 }
 
 impl RenderOnce for MessageRowView {
@@ -279,80 +429,211 @@ impl RenderOnce for MessageRowView {
         let t = Theme::of(cx);
         let c = t.colors;
         let l = t.layout;
-        let body_color = match self.delivery {
-            Delivery::Delivered => c.text_normal,
-            Delivery::Pending => c.text_muted,
-            Delivery::Failed => c.text_danger,
-        };
         let body = div()
             .text_size(t.text.lg)
             .line_height(relative(1.45))
-            .text_color(body_color)
-            .child(self.content);
+            .child(self.body);
+        let detail = self.detail.clone();
+        let time = move |d: gpui::Div| match detail.clone() {
+            Some((id, full)) => d
+                .id(id)
+                .tooltip(crate::kit::tooltip(full))
+                .into_any_element(),
+            None => d.into_any_element(),
+        };
         let row = div()
+            .group(ROW_GROUP)
             .relative()
             .w_full()
             .pl(l.message_content_left)
             .pr(l.message_content_right)
             .py(px(2.))
             .hover(move |s| s.bg(c.modifier_hover));
-        if self.starts_group {
-            row.mt(l.message_group_spacing)
-                .min_h(px(44.))
+        let row = if self.starts_group {
+            row.mt(if self.day.is_some() {
+                t.space.s2
+            } else {
+                l.message_group_spacing
+            })
+            .min_h(px(44.))
+            .child(
+                div()
+                    .absolute()
+                    .left(t.space.s4)
+                    .top(px(4.))
+                    .child(Avatar::new(self.author.clone(), l.avatar_size)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_baseline()
+                    .gap(t.space.s2)
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(t.text.lg)
+                            .text_color(c.text_normal)
+                            .truncate()
+                            .child(self.author),
+                    )
+                    .child(time(
+                        div()
+                            .text_size(t.text.xs)
+                            .text_color(c.text_muted)
+                            .child(self.time.clone()),
+                    )),
+            )
+            .child(body)
+            .into_any_element()
+        } else {
+            // The time sits in the avatar gutter and shows on hover only:
+            // drawn transparent so the row's height never depends on hover.
+            let muted = c.text_muted;
+            row.min_h(px(22.))
                 .child(
                     div()
                         .absolute()
-                        .left(t.space.s4)
-                        .top(px(4.))
-                        .child(Avatar::new(self.author.clone(), l.avatar_size)),
-                )
-                .child(
-                    div()
+                        .left_0()
+                        .w(l.message_content_left)
+                        .top(px(6.))
                         .flex()
-                        .items_baseline()
-                        .gap(t.space.s2)
-                        .child(
+                        .justify_center()
+                        .child(time(
                             div()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_size(t.text.lg)
-                                .text_color(c.text_normal)
-                                .truncate()
-                                .child(self.author),
-                        )
-                        .child(
-                            div()
-                                .text_size(t.text.xs)
-                                .text_color(c.text_muted)
-                                .child(self.time),
-                        ),
+                                .text_size(t.text.xxs)
+                                .text_color(gpui::transparent_black())
+                                .group_hover(ROW_GROUP, move |s| s.text_color(muted))
+                                .child(self.time.clone()),
+                        )),
                 )
                 .child(body)
-        } else {
-            row.min_h(px(22.)).child(body)
+                .into_any_element()
+        };
+        match self.day {
+            Some(label) => div()
+                .child(day_divider(label, t))
+                .child(row)
+                .into_any_element(),
+            None => row,
         }
     }
 }
 
-/// A member in the member list.
+/// Placeholder rows while a conversation's first rows load (UI-07): an
+/// avatar circle and two bars per row, at the bottom like the rows to come.
+/// No spinner.
+#[derive(IntoElement)]
+pub struct MessageSkeleton;
+
+/// (name bar, text bar) widths of the placeholder rows, top to bottom.
+const SKELETON_ROWS: [(f32, f32); 6] = [
+    (90., 210.),
+    (66., 164.),
+    (104., 238.),
+    (80., 190.),
+    (70., 150.),
+    (96., 226.),
+];
+
+impl RenderOnce for MessageSkeleton {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = Theme::of(cx);
+        let fill = t.colors.bg_active;
+        let l = t.layout;
+        div()
+            .debug_selector(|| "message-skeleton".into())
+            .size_full()
+            .overflow_hidden()
+            .flex()
+            .flex_col()
+            .justify_end()
+            .children(SKELETON_ROWS.iter().map(|&(name, text)| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(t.space.s4)
+                    .pl(t.space.s4)
+                    .mt(l.message_group_spacing)
+                    .child(
+                        div()
+                            .flex_none()
+                            .size(l.avatar_size)
+                            .rounded_full()
+                            .bg(fill),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(t.space.s2)
+                            .child(div().w(px(name)).h(px(10.)).rounded_full().bg(fill))
+                            .child(div().w(px(text)).h(px(10.)).rounded_full().bg(fill)),
+                    )
+            }))
+    }
+}
+
+/// A member in the member list (design UI-13): avatar with its presence
+/// dot, the name in its role colour, a custom status or game line under it,
+/// and a speaker for a member in a voice channel. Offline rows are dimmed.
 #[derive(IntoElement)]
 pub struct MemberRowView {
     id: ElementId,
     name: SharedString,
+    status: UserStatus,
+    color: Option<Hsla>,
+    line: Option<SharedString>,
+    in_voice: bool,
 }
 
 impl MemberRowView {
-    /// A row for `name`.
+    /// A row for `name`, offline until [`Self::status`] says otherwise.
     pub fn new(id: impl Into<ElementId>, name: UserText) -> Self {
         Self {
             id: id.into(),
             name: name.0,
+            status: UserStatus::Offline,
+            color: None,
+            line: None,
+            in_voice: false,
         }
+    }
+
+    /// The presence status.
+    #[must_use]
+    pub fn status(mut self, status: UserStatus) -> Self {
+        self.status = status;
+        self
+    }
+
+    /// The role colour of the name; `None` keeps the theme's.
+    #[must_use]
+    pub fn color(mut self, color: Option<Hsla>) -> Self {
+        self.color = color;
+        self
+    }
+
+    /// The line under the name (custom status, else the game).
+    #[must_use]
+    pub fn line(mut self, line: Option<SharedString>) -> Self {
+        self.line = line;
+        self
+    }
+
+    /// Shows the speaker icon.
+    #[must_use]
+    pub fn in_voice(mut self, in_voice: bool) -> Self {
+        self.in_voice = in_voice;
+        self
     }
 }
 
 impl RenderOnce for MemberRowView {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = Theme::of(cx);
+        let c = t.colors;
+        let away = matches!(self.status, UserStatus::Offline | UserStatus::Invisible);
+        let name_color = self.color.unwrap_or(c.text_muted);
         div()
             .id(self.id)
             .mx(t.space.s2)
@@ -363,9 +644,40 @@ impl RenderOnce for MemberRowView {
             .items_center()
             .gap(t.space.s3)
             .text_size(t.text.lg)
-            .text_color(t.colors.text_muted)
-            .child(Avatar::new(self.name.clone(), px(32.)))
-            .child(div().truncate().child(self.name))
+            .hover(move |s| s.bg(c.bg_hover))
+            .child(
+                div().flex_none().when(away, |d| d.opacity(0.4)).child(
+                    Avatar::new(self.name.clone(), px(32.)).status(self.status, c.bg_secondary),
+                ),
+            )
+            .child(
+                div()
+                    .when(away, |d| d.opacity(0.5))
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(div().truncate().text_color(name_color).child(self.name))
+                    .when_some(self.line, |d, line| {
+                        d.child(
+                            div()
+                                .truncate()
+                                .text_size(t.text.sm)
+                                .text_color(c.text_muted)
+                                .child(line),
+                        )
+                    }),
+            )
+            .when(self.in_voice, |d| {
+                d.child(
+                    div()
+                        .id("in-voice")
+                        .flex_none()
+                        .text_color(c.text_muted)
+                        .child(icon(IconName::Volume2).size(px(14.)))
+                        .tooltip(crate::kit::tooltip(Text::new(Key::MemberInVoice).resolve())),
+                )
+            })
     }
 }
 

@@ -7,10 +7,11 @@ use std::path::Path;
 use std::sync::Arc;
 
 pub use owncord_desktop::{
-    MAX_BODY_CHARS, MAX_COUNTED_UNREAD, MAX_TITLE_CHARS, MessageNotice, NoNotifier, Notice,
-    NoticeTag, NoticeTarget, Notifier, NotifyOptions, PLATFORM_EVENT_QUEUE, Place, PlatformEvent,
-    PlatformEventSender, PlatformEvents, SystemNotifier, SystemTray, TrayCommand, TrayIcon,
-    TrayItem, TrayMenu, TrayModel, TrayText, platform_events,
+    MAX_BODY_CHARS, MAX_COUNTED_UNREAD, MAX_TITLE_CHARS, NoNotifier, Notice, NoticeDraft,
+    NoticePlace, NoticeTag, NoticeTarget, NoticeWords, Notifier, NotifyOptions,
+    PLATFORM_EVENT_QUEUE, PlatformEvent, PlatformEventSender, PlatformEvents, SystemNotifier,
+    SystemTray, TrayCommand, TrayIcon, TrayItem, TrayMenu, TrayModel, TrayStart, TrayText,
+    TrayUpdate, plain_body, platform_events,
 };
 pub use owncord_platform::instance::{
     self, InstanceError, InstanceLock, InstanceOptions, InstanceRequest, InstanceServer, Launch,
@@ -25,6 +26,16 @@ pub const APP_ID: &str = "com.owncord.native";
 
 /// The name the OS shows during the transition (section 13).
 pub const DISPLAY_NAME: &str = "OwnCord (Native)";
+
+/// Gives the process its app id and registers its display name (Windows:
+/// toasts and the taskbar group under it). Call in `main` after logging
+/// starts and before the app runs; nothing to do elsewhere.
+pub fn set_process_app_id() {
+    #[cfg(windows)]
+    if let Err(e) = owncord_platform::notify::set_process_app_id(APP_ID, DISPLAY_NAME) {
+        tracing::warn!(error = %e, "the app id was not set");
+    }
+}
 
 /// This launch's request: the command line (DL-3) and the activation token
 /// the desktop gave it, if any (G-261).

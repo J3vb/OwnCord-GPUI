@@ -11,28 +11,38 @@
 //! Layer rules: `docs/architecture.md` section 2.3 and 2.4. Concurrency
 //! notes: `docs/architecture-notes/session.md`.
 
+pub mod alert_queue;
 pub mod client;
 pub mod error;
 pub mod flow;
+pub mod notify;
+pub mod persistence;
 pub mod platform;
+pub mod profiles;
 pub mod settings;
 pub mod signin;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 pub mod types;
 pub mod voice;
+pub mod voice_identity;
 
+pub use alert_queue::{ALERT_QUEUE, AlertQueue};
 pub use client::{
     AccountData, Client, ClientHandle, ClientTimings, ConnectParams, TeardownKind, TeardownReport,
     VOICE_SIGNAL_QUEUE,
 };
 pub use error::{ClientError, SignInError};
 pub use flow::{
-    Connected, FlowError, Retry, SignInFlow, Target, connect_then_remember, profile_key,
+    Connected, FlowError, Retry, SavedPassword, ServerHealth, SignInFlow, Target,
+    connect_then_remember, profile_key,
 };
+pub use persistence::{PersistRoot, Persistence};
+pub use profiles::{ProfileError, ProfileSink, ProfileStore, SavedServer};
 pub use settings::{NetworkSettings, SettingsStore};
 pub use signin::{SignInApi, SignInStep, SignOutApi, SignedIn, TotpChallenge, sign_in};
 pub use voice::{OwnershipMap, VoiceCounters, VoiceOrchestrator};
+pub use voice_identity::{IdentityError, LoadedIdentity, PeerPinStore, PinCounters, load_identity};
 
 // Layer edges from docs/architecture.md section 2.4 not used yet; their
 // lanes replace these with real imports. `cargo xtask check-deps` keeps the

@@ -26,10 +26,27 @@ any of it.
   user. Security set before `auth_ok` named the user is dropped if the user
   differs. A token that arrives with no security set is left at once
   (`voice_leave`), never held.
-- Peer pins live in `<data>/identity_pins.json`, one text entry per
-  `{host}:{userId}` in the current client's format (so they can be imported,
-  O-03). The client keeps them in memory and writes behind; the engine sees
-  them through `PinBook` (never blocking).
+- The key is stored as base64 PKCS#8. A stored key that does not parse is
+  left untouched and voice stays off for that account: replacing it would
+  show this device to every peer as a new device. Forget removes it;
+  sign-out keeps it.
+- `ClientHandle::connect` loads the key in its own task when the session
+  has an account and the app has set the peer pin store
+  (`set_peer_pins`); the session connects meanwhile. Loads run one at a
+  time, so two sessions racing on a first sign-in agree on one key.
+- Peer pins live in `<data>/identity_pins.json`, a versioned document whose
+  `peers` map holds one pin set text per `{host}:{userId}` (the host as its
+  server key, `owncord_parse::pins::identity_pin_key`), the same text the
+  current client stores, so its pins can be imported (O-03). The import must
+  merge the current client's legacy key spellings onto this key, and match
+  an IDN host by its punycode form, or those pins are lost. The client
+  keeps them in memory and one task writes them behind through the persist
+  writer, waiting for the disk so a failed write is counted (G-201). The
+  app calls `PeerPinStore::flush` before it stops the writer, so a pin made
+  just before exit is kept. The engine sees them through `PinBook` (never
+  blocking). A file
+  that cannot be read makes every read `Unavailable` and every write
+  refused; a file from a newer build is read but never written.
 - `PinBook::write` is compare-and-swap on the whole entry: it stores only if
   the entry is still what the engine read (`Conflict` otherwise, and the
   engine reads again). `Stored` means stored in memory; a failed disk write
@@ -66,15 +83,77 @@ the engine's, as it needs state.
   stored announces ride on `Resync`); a dropped `Offer` sets `lost`. A
   signal dropped behind parked ones (a `Token` waiting for room) owes its
   resync after them, so the call the token makes still gets every key.
+- An announce that carries no `identity_public_key` is handed on with the
+  member's published key (the protocol's verify rule), filled when the
+  signal or resync is built. When a member's published key changes
+  (`member_join`, `user_update`, `ready`), core signals that member's
+  stored keyless announce again with the new key. A key the announce
+  carries is never replaced.
 - The orchestrator hands announces and offers to the engine only for the
   call held by that session; with no call held they are counted and
   dropped. A resync becomes `VoiceInboundEvent::Resync` with the announces
   of the call's participants.
+- A call signal the engine refuses as busy is owed to the held call: the
+  orchestrator asks the owner's session for a resync
+  (`SessionCommand::VoiceResync`, never lossy on core's side), and the next
+  resync for that call settles it, lossy towards the engine when an offer or
+  a lossy resync was refused (the engine announces again); a `ready` or
+  roster update in between leaves it owed. A refused resync asks again only
+  on a later core signal, a directive the engine took, or the client's
+  retry task (50 ms, doubling to 1 s while anything is owed), so the two
+  never trade resyncs while the engine stays full (G-205, G-207). Engine
+  outputs ask nothing. An owed resync is dropped when the call ends.
+- Any other directive the engine refuses (`Connect`, `Disconnect`,
+  `Resumed`) is kept in order and handed over before anything else, on the
+  next directive, core signal or retry; while one is kept, call signals are
+  owed to the resync instead. Kept directives stay bounded: a `Resumed`
+  replaces a kept one of the same call, and a `Disconnect` drops the kept
+  `Resumed` of its call and, with a kept `Connect` of its call, is dropped
+  with it (the engine never joined). A kept `Connect` holds its token until
+  it is handed over (`EngineBusy` does not hand the directive back, so each
+  directive other than a call signal is cloned before `submit`). Shutdown
+  calls `VoiceOrchestrator::close_engine` before the engine's `close`: kept
+  directives are dropped and nothing more is handed over.
 - Outbound: an engine `Frame` is sent only when its owner holds the call
   now (else counted as stale), checked against the server's limits, and
-  queued as `SessionCommand::VoiceFrame`. The session writes it only while
-  a call is held and the socket is open; otherwise it is dropped and
-  counted, never queued: after a resume the engine announces again
-  (`VoiceDirective::Resumed`).
+  queued as `SessionCommand::VoiceFrame` under the orchestrator's lock, so
+  it is ahead of that call's `voice_leave`. The frame needs no other command
+  before it: the session writes it when the socket is open; otherwise it is
+  dropped and counted, never queued: after a resume the engine announces
+  again (`VoiceDirective::Resumed`).
 - Each call frame carries its own request id, so an error answering it is
   never read as an id-less refusal of a join.
+
+## Key-holder machine (D-55)
+
+- `owncord_voice::e2ee::E2eeMachine` is a port of the current client's key
+  exchange with no LiveKit, no async and no clock: the engine passes each
+  `Input` with the current instant, carries out the returned `Action`s in
+  order (`Send` a frame, `SetKey` / `SendWith` a slot, `ClearKeys`,
+  `Secured`, `Peer`, `Refused`, `Failed`) and sends `Input::Tick` at
+  `next_deadline()`.
+- `JoinStarted` makes a new ephemeral key and resets every per-call state;
+  nothing received before it or after `Ended` is kept. A holder makes the
+  room key and announces; a member announces and waits 10 s, announces once
+  more and waits 5 s, then fails closed.
+- The role is the lowest id of the roster, the verified announcers and this
+  user (an announce can arrive before its sender's state). A full roster
+  (`Roster`, `Resync`) is needed before the machine promotes itself; an
+  offer from a lower id also stands a holder down. A new holder, and a
+  holder whose keyed peer left, rotates. A snapshot drops every announcer
+  and keyed peer not in it.
+- Announces are checked with `owncord-crypto` and the `PinBook` (compare
+  and swap, three tries). Only `Verified`, `FirstSight` and `NewDevice`
+  peers keep a key; any other result drops the peer's key at once, which
+  counts as that peer leaving (its key retired, a holder rotates).
+  `PinsChanged` checks the peer's latest announce again. A key a peer
+  moved off, or that left with it, is retired against replay.
+- Offers: layout by the peer's capabilities, v3 required from a peer that
+  announced `bound_offers`, a per-peer epoch mark (equal allowed, reset by
+  a new ephemeral key). Outgoing offers queue one per peer and are wrapped
+  when the pacing budget allows, so a queued offer always carries the
+  current key or is dropped.
+- `Resumed` announces again; a holder offers every peer again, a member
+  announces once more if no offer confirms its key within 5 s.
+- Bounds: 200 peers (roster, announces, keys, queue), 1,024 retired keys,
+  60 offer timestamps.

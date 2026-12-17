@@ -86,6 +86,8 @@ fn failure_text(kind: FailureKind, in_totp: bool) -> Key {
         FailureKind::RateLimited => Key::ErrorRateLimited,
         FailureKind::Unreachable => Key::ErrorUnreachable,
         FailureKind::Session | FailureKind::SignOutPending => Key::ErrorSessionFailed,
+        FailureKind::SavedPasswordGone => Key::ErrorSavedPasswordGone,
+        FailureKind::Keychain => Key::ErrorKeychain,
         _ => Key::ErrorServer,
     }
 }
@@ -236,6 +238,7 @@ mod tests {
             session: SessionId::new(1).unwrap(),
             server: "chat.example:443".into(),
             user_name: None,
+            user: None,
         }
     }
 

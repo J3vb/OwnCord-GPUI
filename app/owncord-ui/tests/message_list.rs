@@ -1,0 +1,369 @@
+//! MessageList anchoring and paging asks: the reader's row stays where it
+//! is on screen across a prepend, an in-place change of that row and a
+//! revalidation snapshot; nearing an end asks for a page.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "G-071: integration-test helpers are not #[test] fns"
+)]
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui::{
+    AppContext as _, Bounds, Context, Entity, InteractiveElement as _, IntoElement, ListOffset,
+    ParentElement as _, Pixels, Render, ScrollDelta, ScrollEvent, Styled as _, TestAppContext,
+    VisualTestContext, Window, div, point, px, size,
+};
+use owncord_client::types::{
+    ChannelId, Delta, DeltaKind, HistoryEdge, MessageKey, MessageRow, Rev, SessionId, WindowKey,
+};
+use owncord_ui::{Anchor, MessageList, MessageListEvent, RenderRow};
+use owncord_viewmodel::{MessageWindow, TimeZone, fixtures};
+
+const CH: i64 = 1;
+
+fn w() -> WindowKey {
+    WindowKey(ChannelId::new(CH).unwrap())
+}
+
+fn delta(rev: u64, kind: DeltaKind) -> Delta {
+    Delta {
+        session_id: SessionId::new(3).unwrap(),
+        rev: Rev(rev),
+        kind,
+    }
+}
+
+fn id_of(key: MessageKey) -> i64 {
+    match key {
+        MessageKey::Server(id) => id.get(),
+        MessageKey::Local(_) => panic!("a local row"),
+    }
+}
+
+thread_local! {
+    /// Added to every row's height: a rename that rewraps the rows.
+    static GROWTH: std::cell::Cell<f32> = const { std::cell::Cell::new(0.) };
+}
+
+/// Rows of different heights, so a wrong anchor shows as a moved row.
+fn render_row() -> RenderRow {
+    Rc::new(|r, _, _, _| {
+        let id = id_of(r.row.key);
+        let extra = f32::from(u8::try_from(id % 4).unwrap()) * 7. + GROWTH.get();
+        div()
+            .debug_selector(move || format!("row-{id}"))
+            .h(px(20. + extra))
+            .child(r.row.content.to_string())
+            .into_any_element()
+    })
+}
+
+struct Host(Entity<MessageList>);
+
+impl Render for Host {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(self.0.clone())
+    }
+}
+
+struct Open {
+    list: Entity<MessageList>,
+    window: Entity<MessageWindow>,
+    vcx: VisualTestContext,
+    events: Rc<RefCell<Vec<MessageListEvent>>>,
+    rows: Arc<[Arc<MessageRow>]>,
+}
+
+/// A 400 x 300 window on rows 101..=300 of 300, older history left.
+fn open(cx: &mut TestAppContext) -> Open {
+    owncord_ui::testing::init(cx);
+    let rows = fixtures::messages(CH, 300);
+    let window = cx.new(|_| MessageWindow::new(w(), TimeZone::UTC));
+    window.update(cx, |win, _| {
+        win.apply(&delta(
+            1,
+            DeltaKind::WindowSnapshot {
+                window: w(),
+                rev: Rev(1),
+                rows: rows[100..].to_vec().into(),
+                stale: false,
+            },
+        ));
+        win.apply(&delta(
+            1,
+            DeltaKind::HistoryChanged {
+                window: w(),
+                older: HistoryEdge::More,
+                newer: HistoryEdge::End,
+            },
+        ));
+    });
+    let source = window.clone();
+    let mut list = None;
+    let (_, _, mut vcx) =
+        owncord_ui::testing::open_window(cx, size(px(400.), px(300.)), |_, cx| {
+            let l = cx.new(|cx| MessageList::new(source, render_row(), cx));
+            list = Some(l.clone());
+            cx.new(|_| Host(l))
+        });
+    let list = list.unwrap();
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let sink = Rc::clone(&events);
+    vcx.update(|_, cx| {
+        cx.subscribe(&list, move |_, ev: &MessageListEvent, _| {
+            sink.borrow_mut().push(*ev);
+        })
+        .detach();
+    });
+    vcx.run_until_parked();
+    Open {
+        list,
+        window,
+        vcx,
+        events,
+        rows,
+    }
+}
+
+impl Open {
+    fn apply(&mut self, rev: u64, kind: DeltaKind) {
+        self.vcx.update(|_, cx| {
+            self.window.update(cx, |win, cx| {
+                win.apply(&delta(rev, kind));
+                cx.notify();
+            });
+        });
+        self.vcx.run_until_parked();
+    }
+
+    /// Scrolls so `item_ix` starts `offset` above the top.
+    fn scroll_to(&mut self, item_ix: usize, offset: f32) {
+        self.vcx.update(|_, cx| {
+            self.list.update(cx, |l, cx| {
+                l.list_state().scroll_to(ListOffset {
+                    item_ix,
+                    offset_in_item: px(offset),
+                });
+                cx.notify();
+            });
+        });
+        self.vcx.run_until_parked();
+    }
+
+    fn wheel(&mut self, dy: f32) {
+        self.vcx.simulate_event(ScrollEvent {
+            position: point(px(200.), px(150.)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(dy))),
+            ..Default::default()
+        });
+        self.vcx.run_until_parked();
+    }
+
+    fn anchor(&mut self) -> Anchor {
+        self.vcx
+            .read_entity(&self.list, |l, _| l.anchor())
+            .expect("not following the tail")
+    }
+
+    fn bounds(&mut self, key: MessageKey) -> Bounds<Pixels> {
+        let name = format!("row-{}", id_of(key));
+        self.vcx
+            .debug_bounds(Box::leak(name.clone().into_boxed_str()))
+            .unwrap_or_else(|| panic!("{name} was not drawn"))
+    }
+}
+
+#[gpui::test]
+fn a_prepend_keeps_the_reader_in_place(cx: &mut TestAppContext) {
+    let mut o = open(cx);
+    o.scroll_to(60, 9.);
+    let anchor = o.anchor();
+    let y = o.bounds(anchor.key).origin.y;
+    let older = o.rows[..100].to_vec();
+    o.apply(
+        2,
+        DeltaKind::MessagesPrepended {
+            window: w(),
+            rows: older,
+        },
+    );
+    assert_eq!(o.anchor(), anchor);
+    assert_eq!(o.bounds(anchor.key).origin.y, y);
+}
+
+#[gpui::test]
+fn an_in_place_change_of_the_top_row_keeps_the_reader_in_place(cx: &mut TestAppContext) {
+    let mut o = open(cx);
+    o.scroll_to(60, 9.);
+    let anchor = o.anchor();
+    let y = o.bounds(anchor.key).origin.y;
+    let top = id_of(anchor.key);
+    let mut row = (*o.rows[usize::try_from(top - 1).unwrap()]).clone();
+    row.content = Arc::from("edited");
+    o.apply(
+        2,
+        DeltaKind::MessageReplaced {
+            window: w(),
+            row: Arc::new(row),
+        },
+    );
+    assert_eq!(o.anchor(), anchor);
+    assert_eq!(o.bounds(anchor.key).origin.y, y);
+}
+
+/// A name that every row shows changes (a mention resolves wider): every
+/// row is measured again and the reader's row stays where it was.
+#[gpui::test]
+fn remeasuring_every_row_keeps_the_reader_in_place(cx: &mut TestAppContext) {
+    GROWTH.set(0.);
+    let mut o = open(cx);
+    o.scroll_to(60, 9.);
+    let anchor = o.anchor();
+    let y = o.bounds(anchor.key).origin.y;
+    let below = o.rows[usize::try_from(id_of(anchor.key)).unwrap()].key;
+    let gap = o.bounds(below).origin.y - y;
+    GROWTH.set(11.);
+    o.vcx
+        .update(|_, cx| o.list.update(cx, MessageList::remeasure_all));
+    o.vcx.run_until_parked();
+    assert_eq!(o.anchor(), anchor);
+    assert_eq!(o.bounds(anchor.key).origin.y, y);
+    // The rows did grow: the next row moved down by the growth.
+    assert_eq!(o.bounds(below).origin.y - y, gap + px(11.));
+    GROWTH.set(0.);
+}
+
+/// A revalidation snapshot resets the list; the reader comes back to the
+/// same row at the same place, or to the next newer row when it is gone.
+#[gpui::test]
+fn a_snapshot_brings_the_reader_back(cx: &mut TestAppContext) {
+    let mut o = open(cx);
+    o.scroll_to(60, 9.);
+    let anchor = o.anchor();
+    let y = o.bounds(anchor.key).origin.y;
+    let snapshot = |rows: Vec<Arc<MessageRow>>, rev| DeltaKind::WindowSnapshot {
+        window: w(),
+        rev: Rev(rev),
+        rows: rows.into(),
+        stale: false,
+    };
+    // One newer row arrived meanwhile.
+    let mut rows = o.rows[100..].to_vec();
+    rows.push(fixtures::messages(CH, 301)[300].clone());
+    o.apply(2, snapshot(rows.clone(), 2));
+    assert_eq!(o.anchor(), anchor);
+    assert_eq!(o.bounds(anchor.key).origin.y, y);
+
+    // The anchored row was deleted.
+    rows.retain(|r| r.key != anchor.key);
+    o.apply(3, snapshot(rows, 3));
+    let next = o.anchor();
+    assert_eq!(id_of(next.key), id_of(anchor.key) + 1);
+    assert_eq!(next.offset, px(0.));
+}
+
+/// Nearing the oldest row asks for older history; the live edge reports
+/// itself and asks to release history.
+#[gpui::test]
+fn the_ends_ask_for_pages_and_report_the_live_edge(cx: &mut TestAppContext) {
+    let mut o = open(cx);
+    o.wheel(400.);
+    assert!(
+        o.events
+            .borrow()
+            .contains(&MessageListEvent::AtBottom(false)),
+        "{:?}",
+        o.events.borrow()
+    );
+    assert!(!o.events.borrow().contains(&MessageListEvent::NeedOlder));
+    o.scroll_to(10, 0.);
+    o.wheel(10.);
+    assert!(o.events.borrow().contains(&MessageListEvent::NeedOlder));
+    o.events.borrow_mut().clear();
+    o.vcx
+        .update(|_, cx| o.list.update(cx, |l, cx| l.scroll_to_end(cx)));
+    o.vcx.run_until_parked();
+    o.wheel(-1.);
+    let ev = o.events.borrow().clone();
+    assert!(ev.contains(&MessageListEvent::AtBottom(true)), "{ev:?}");
+    assert!(ev.contains(&MessageListEvent::AtLiveEdge), "{ev:?}");
+}
+
+#[gpui::test]
+fn an_empty_window_shows_placeholders_then_the_start_then_rows(cx: &mut TestAppContext) {
+    owncord_ui::testing::init(cx);
+    let window = cx.new(|_| MessageWindow::new(w(), TimeZone::UTC));
+    let source = window.clone();
+    let (_, _, mut vcx) =
+        owncord_ui::testing::open_window(cx, size(px(400.), px(300.)), |_, cx| {
+            let l = cx.new(|cx| {
+                let mut l = MessageList::new(source, render_row(), cx);
+                l.set_start_view(
+                    Rc::new(|_, _| {
+                        div()
+                            .debug_selector(|| "start".into())
+                            .h(px(40.))
+                            .into_any_element()
+                    }),
+                    cx,
+                );
+                l
+            });
+            cx.new(|_| Host(l))
+        });
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("message-skeleton").is_some(), "loading");
+    assert!(vcx.debug_bounds("start").is_none());
+
+    let apply = |vcx: &mut VisualTestContext, kind| {
+        vcx.update(|_, cx| {
+            window.update(cx, |win, cx| {
+                win.apply(&delta(1, kind));
+                cx.notify();
+            });
+        });
+        vcx.run_until_parked();
+    };
+    apply(
+        &mut vcx,
+        DeltaKind::WindowSnapshot {
+            window: w(),
+            rev: Rev(1),
+            rows: Arc::from(Vec::new()),
+            stale: false,
+        },
+    );
+    assert!(
+        vcx.debug_bounds("message-skeleton").is_some(),
+        "still loading until the history's start is known"
+    );
+    apply(
+        &mut vcx,
+        DeltaKind::HistoryChanged {
+            window: w(),
+            older: HistoryEdge::End,
+            newer: HistoryEdge::End,
+        },
+    );
+    assert!(vcx.debug_bounds("message-skeleton").is_none());
+    assert!(vcx.debug_bounds("start").is_some(), "an empty channel");
+
+    let first = fixtures::messages(CH, 1);
+    apply(
+        &mut vcx,
+        DeltaKind::MessagesAppended {
+            window: w(),
+            rows: first.to_vec(),
+        },
+    );
+    assert!(vcx.debug_bounds("start").is_none());
+    assert!(
+        vcx.debug_bounds("row-1").is_some(),
+        "the first message replaces the start view"
+    );
+}

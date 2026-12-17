@@ -15,13 +15,16 @@
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]
 
+use std::future::Future;
 use std::io::Write;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use owncord_client::{
-    AccountData, Client, ClientError, ClientHandle, ClientTimings, ConnectParams, SignInApi,
-    SignInStep, SignOutApi, TeardownKind, connect_then_remember, sign_in,
+    AccountData, Client, ClientError, ClientHandle, ClientTimings, ConnectParams, PeerPinStore,
+    SignInApi, SignInStep, SignOutApi, TeardownKind, connect_then_remember, load_identity, sign_in,
 };
 use owncord_core::{ConnectionState, DeltaKind, SessionConfig, VisiblePanes, VoiceSignal};
 use owncord_platform::{AccountKind, Keychain, KeychainAccount, KeyringBackend};
@@ -30,9 +33,10 @@ use owncord_proto::{ChannelId, SessionId, UserId};
 use owncord_testserver::{FakeServer, MOVED, ManualClock, MemConnector};
 use owncord_transport::TransportError;
 use owncord_voice_api::{
-    CallOwnership, CallSecurity, DisconnectReason, FakeVoiceEngine, IdentitySecret, JoinAttempt,
-    MemoryPinBook, OutboundSignal, TEST_IDENTITY_PUBLIC, VoiceDirective, VoiceInboundEvent,
-    VoiceOutput, VoiceOutputKind, VoiceOwner, output_channel, test_security,
+    CallOwnership, CallSecurity, DeviceInfo, DisconnectReason, EngineBusy, FakeVoiceEngine,
+    IdentitySecret, JoinAttempt, MemoryPinBook, OutboundSignal, TEST_IDENTITY_PUBLIC,
+    VoiceDirective, VoiceEngine, VoiceInboundEvent, VoiceOutput, VoiceOutputKind, VoiceOwner,
+    output_channel, test_security,
 };
 use secrecy::{ExposeSecret, SecretSlice, SecretString};
 use serde_json::json;
@@ -502,10 +506,7 @@ async fn a_leave_that_found_the_queue_full_is_sent_later() {
     .await;
     // Nothing awaits here, so the session task cannot drain the queue.
     let session = h.session(sid).unwrap();
-    while session
-        .command(owncord_core::SessionCommand::SetCallHeld(None))
-        .is_ok()
-    {}
+    while session.command(filler()).is_ok() {}
     h.leave_voice(sid);
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert!(server.client_frames_of(A, "voice_leave").is_empty());
@@ -517,13 +518,17 @@ async fn a_leave_that_found_the_queue_full_is_sent_later() {
     h.shutdown().await;
 }
 
+/// A command the session drops at once: trimming a window it has not got.
+fn filler() -> owncord_core::SessionCommand {
+    owncord_core::SessionCommand::ReleaseHistory {
+        window: owncord_core::WindowKey(ch(999)),
+    }
+}
+
 fn fill_commands(h: &ClientHandle, sid: SessionId) {
     // Nothing awaits after this, so the session task cannot drain the queue.
     let session = h.session(sid).unwrap();
-    while session
-        .command(owncord_core::SessionCommand::SetCallHeld(Some(ch(10))))
-        .is_ok()
-    {}
+    while session.command(filler()).is_ok() {}
 }
 
 /// A join that finds the session's command queue full answers `Busy` and
@@ -1489,5 +1494,572 @@ async fn e2ee_signalling_flows_both_ways_for_the_held_call_only() {
             .load(std::sync::atomic::Ordering::SeqCst),
         1
     );
+    h.shutdown().await;
+}
+
+fn speak(owner: VoiceOwner) -> VoiceOutput {
+    VoiceOutput {
+        owner,
+        kind: VoiceOutputKind::Frame(OutboundSignal::Speak(true)),
+    }
+}
+
+fn peer_state(user: i64) -> String {
+    json!({"type": "voice_state", "payload": {
+        "channel_id": 10, "user_id": user, "username": "b", "muted": false,
+        "deafened": false, "camera": false, "screenshare": false,
+        "server_muted": false, "server_deafened": false,
+    }})
+    .to_string()
+}
+
+fn lossy_resync_with_key(engine: &FakeVoiceEngine, owner: VoiceOwner) -> bool {
+    engine.directives().iter().any(|d| {
+        matches!(d, VoiceDirective::Signal {
+            owner: o,
+            event: VoiceInboundEvent::Resync { announces, lost: true, .. },
+        } if *o == owner
+            && announces.iter().any(|a| a.user == uid(2) && &*a.public_key == "a2V5"))
+    })
+}
+
+/// The engine refuses a peer's announce and offer as busy, and again the
+/// resync asked for at once. Engine outputs while it stays full ask for no
+/// resync; the retry timer asks at a falling rate. Once the engine has
+/// room, a lossy resync with the peer's latest announce reaches it for the
+/// held call.
+#[tokio::test(start_paused = true)]
+async fn call_signals_the_engine_refused_come_back_in_a_resync() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = held(&server, &h).await;
+    let CallOwnership::HeldHere(owner) = h.ownership(sid) else {
+        panic!("held")
+    };
+    let voice = h.voice();
+    let busy = || voice.counters().engine_busy.load(Ordering::SeqCst);
+    let asked = || voice.counters().resyncs_asked.load(Ordering::SeqCst);
+    let _ = engine.take_directives();
+    engine.set_busy(true);
+    server.inject_to(A, &peer_state(2));
+    server.inject_to(
+        A,
+        &json!({"type": "voice_e2ee_announce", "payload": {
+            "user_id": 2, "public_key": "a2V5", "signature": "c2ln",
+        }})
+        .to_string(),
+    );
+    server.inject_to(
+        A,
+        &json!({"type": "voice_e2ee_offer", "payload": {
+            "from_user_id": 2, "encrypted_key": "ZW5j", "iv": "aXY=",
+        }})
+        .to_string(),
+    );
+    until("the signals and a resync were refused", || {
+        busy() >= 4 && asked() >= 1
+    })
+    .await;
+    // The retry timer has backed off to its longest wait.
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    let before = asked();
+    for _ in 0..20 {
+        engine.emit(speak(owner)).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(
+        asked() <= before + 1,
+        "engine outputs ask for no resync: {} -> {}",
+        before,
+        asked()
+    );
+    let before = asked();
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert!(
+        asked() <= before + 6,
+        "at most one ask per second while full: {} -> {}",
+        before,
+        asked()
+    );
+    engine.set_busy(false);
+    assert!(
+        !lossy_resync_with_key(&engine, owner),
+        "the busy engine took nothing"
+    );
+    until("a resync with the peer's key", || {
+        lossy_resync_with_key(&engine, owner)
+    })
+    .await;
+    h.shutdown().await;
+}
+
+/// The engine refuses an offer, then a `ready` for the held call comes
+/// before the resync asked for: the resync still tells the engine signals
+/// were lost.
+#[tokio::test(start_paused = true)]
+async fn a_ready_before_the_asked_resync_keeps_it_lossy() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = held(&server, &h).await;
+    let CallOwnership::HeldHere(owner) = h.ownership(sid) else {
+        panic!("held")
+    };
+    server.inject_to(A, &peer_state(2));
+    server.inject_to(
+        A,
+        &json!({"type": "voice_e2ee_announce", "payload": {
+            "user_id": 2, "public_key": "a2V5", "signature": "c2ln",
+        }})
+        .to_string(),
+    );
+    until("the announce reached the engine", || {
+        engine.directives().iter().any(|d| {
+            matches!(
+                d,
+                VoiceDirective::Signal {
+                    event: VoiceInboundEvent::Announce(_),
+                    ..
+                }
+            )
+        })
+    })
+    .await;
+    let voice = h.voice();
+    engine.set_busy(true);
+    voice.on_signal(
+        sid,
+        VoiceSignal::Offer(
+            serde_json::from_value(json!({
+                "from_user_id": 2, "encrypted_key": "ZW5j", "iv": "aXY=",
+            }))
+            .unwrap(),
+        ),
+    );
+    engine.set_busy(false);
+    let roster: Vec<VoiceStateRow> = serde_json::from_value(json!([
+        {"channel_id": 10, "user_id": 7, "username": "me"},
+        {"channel_id": 10, "user_id": 2, "username": "b"},
+    ]))
+    .unwrap();
+    voice.on_signal(
+        sid,
+        VoiceSignal::Ready {
+            me: uid(7),
+            roster,
+            after_restart: false,
+        },
+    );
+    until("the asked resync is lossy", || {
+        lossy_resync_with_key(&engine, owner)
+    })
+    .await;
+    h.shutdown().await;
+}
+
+/// The user leaves while the engine is full: the `Disconnect` it refused
+/// reaches it once it has room, with nothing handed over before it.
+#[tokio::test(start_paused = true)]
+async fn a_refused_disconnect_reaches_the_engine_later() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = held(&server, &h).await;
+    let CallOwnership::HeldHere(owner) = h.ownership(sid) else {
+        panic!("held")
+    };
+    let _ = engine.take_directives();
+    engine.set_busy(true);
+    h.leave_voice(sid);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    engine.set_busy(false);
+    until("the disconnect", || {
+        engine.directives().iter().any(|d| {
+            matches!(d, VoiceDirective::Disconnect { owner: o, reason: DisconnectReason::UserLeft }
+                if *o == owner)
+        })
+    })
+    .await;
+    assert!(
+        matches!(
+            engine.directives().first(),
+            Some(VoiceDirective::Disconnect { .. })
+        ),
+        "the kept directive goes first"
+    );
+    h.shutdown().await;
+}
+
+fn position(engine: &FakeVoiceEngine, f: impl Fn(&VoiceDirective) -> bool) -> Option<usize> {
+    engine.directives().iter().position(f)
+}
+
+/// The engine is full across a leave, a join and its token, with signals
+/// for the new call: once it has room it gets the old call's
+/// `Disconnect`, the new call's `Connect`, then a resync of the new call,
+/// in that order.
+#[tokio::test(start_paused = true)]
+async fn kept_directives_reach_the_engine_in_order_before_the_resync() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = held(&server, &h).await;
+    let CallOwnership::HeldHere(o1) = h.ownership(sid) else {
+        panic!("held")
+    };
+    let _ = engine.take_directives();
+    engine.set_busy(true);
+    h.join_voice(sid, ch(11)).unwrap();
+    until(
+        "held in 11",
+        || matches!(h.ownership(sid), CallOwnership::HeldHere(o) if o.channel == ch(11)),
+    )
+    .await;
+    let CallOwnership::HeldHere(o2) = h.ownership(sid) else {
+        panic!("held")
+    };
+    let mut state = peer_state(2);
+    state = state.replace("\"channel_id\":10", "\"channel_id\":11");
+    server.inject_to(A, &state);
+    server.inject_to(
+        A,
+        &json!({"type": "voice_e2ee_announce", "payload": {
+            "user_id": 2, "public_key": "a2V5", "signature": "c2ln",
+        }})
+        .to_string(),
+    );
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(
+        engine.directives().is_empty(),
+        "the busy engine took nothing"
+    );
+    engine.set_busy(false);
+    until("a resync of the new call", || {
+        position(&engine, |d| {
+            matches!(d, VoiceDirective::Signal { owner, event: VoiceInboundEvent::Resync { .. } }
+                if *owner == o2)
+        })
+        .is_some()
+    })
+    .await;
+    let disconnect = position(
+        &engine,
+        |d| matches!(d, VoiceDirective::Disconnect { owner, .. } if *owner == o1),
+    );
+    let connect = position(
+        &engine,
+        |d| matches!(d, VoiceDirective::Connect { owner, .. } if *owner == o2),
+    );
+    let resync = position(&engine, |d| {
+        matches!(d, VoiceDirective::Signal { owner, event: VoiceInboundEvent::Resync { .. } }
+            if *owner == o2)
+    });
+    assert_eq!(disconnect, Some(0), "{:?}", engine.directives());
+    assert_eq!(connect, Some(1), "{:?}", engine.directives());
+    assert!(resync > connect);
+    h.shutdown().await;
+}
+
+/// Kept directives stay bounded: a second `Resumed` of the call replaces
+/// the kept one, and a `Disconnect` of a call whose `Connect` is still
+/// kept drops both.
+#[tokio::test(start_paused = true)]
+async fn kept_directives_collapse_per_call() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = held(&server, &h).await;
+    let voice = h.voice();
+    let _ = engine.take_directives();
+    engine.set_busy(true);
+    for _ in 0..3 {
+        voice.on_signal(
+            sid,
+            VoiceSignal::Resumed {
+                me: uid(7),
+                after_restart: false,
+            },
+        );
+    }
+    engine.set_busy(false);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let resumed = engine
+        .take_directives()
+        .iter()
+        .filter(|d| matches!(d, VoiceDirective::Resumed { .. }))
+        .count();
+    assert_eq!(resumed, 1);
+
+    server.script(|s| s.hold_voice_tokens = true);
+    h.join_voice(sid, ch(11)).unwrap();
+    until("joined on the server", || {
+        server.call_of_token(A) == Some(11)
+    })
+    .await;
+    let _ = engine.take_directives();
+    engine.set_busy(true);
+    server.release_voice_tokens();
+    until(
+        "held in 11",
+        || matches!(h.ownership(sid), CallOwnership::HeldHere(o) if o.channel == ch(11)),
+    )
+    .await;
+    h.leave_voice(sid);
+    engine.set_busy(false);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let d = engine.directives();
+    assert!(
+        !d.iter().any(|d| matches!(
+            d,
+            VoiceDirective::Connect { .. } | VoiceDirective::Disconnect { .. }
+        )),
+        "{d:?}"
+    );
+    h.shutdown().await;
+}
+
+/// An engine whose close takes a while and that has room again once it
+/// began: it counts directives handed to it after that.
+struct SlowClose {
+    fake: Arc<FakeVoiceEngine>,
+    closing: AtomicBool,
+    late: AtomicUsize,
+}
+
+impl VoiceEngine for SlowClose {
+    fn submit(&self, d: VoiceDirective) -> Result<(), EngineBusy> {
+        if self.closing.load(Ordering::SeqCst) {
+            self.late.fetch_add(1, Ordering::SeqCst);
+        }
+        self.fake.submit(d)
+    }
+
+    fn devices(&self) -> Vec<DeviceInfo> {
+        self.fake.devices()
+    }
+
+    fn close(&self) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {
+        self.closing.store(true, Ordering::SeqCst);
+        self.fake.set_busy(false);
+        Box::pin(tokio::time::sleep(Duration::from_millis(900)))
+    }
+}
+
+/// Shutdown while the engine is full and a directive is kept for it:
+/// nothing is handed to the engine once its close has begun.
+#[tokio::test(start_paused = true)]
+async fn nothing_reaches_the_engine_after_its_close_began() {
+    let server = server();
+    let (tx, rx) = output_channel();
+    let fake = Arc::new(FakeVoiceEngine::new(tx));
+    let engine = Arc::new(SlowClose {
+        fake: Arc::clone(&fake),
+        closing: AtomicBool::new(false),
+        late: AtomicUsize::new(0),
+    });
+    let client = Client::start(engine.clone(), rx, ClientTimings::default(), || {}).unwrap();
+    let h = client.handle();
+    let sid = held(&server, &h).await;
+    fake.set_busy(true);
+    // The old call's Disconnect and the new call's Connect are kept.
+    h.join_voice(sid, ch(11)).unwrap();
+    until(
+        "held in 11",
+        || matches!(h.ownership(sid), CallOwnership::HeldHere(o) if o.channel == ch(11)),
+    )
+    .await;
+    let _ = h.shutdown().await;
+    assert_eq!(engine.late.load(Ordering::SeqCst), 0);
+}
+
+/// The call is made while the session's command queue is full: the frames
+/// the engine sends for it still reach the server, as a call frame needs
+/// no other command before it.
+#[tokio::test(start_paused = true)]
+async fn a_call_made_on_a_full_command_queue_still_sends_its_frames() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = h.connect(params(&server, A)).await.unwrap();
+    connected(&h, sid).await;
+    server.script(|s| s.hold_voice_tokens = true);
+    h.set_voice_security(sid, test_security(uid(7))).unwrap();
+    let request = h.join_voice(sid, ch(10)).unwrap();
+    until("joined on the server", || {
+        server.call_of_token(A) == Some(10)
+    })
+    .await;
+    fill_commands(&h, sid);
+    h.voice().on_signal(
+        sid,
+        VoiceSignal::Token {
+            channel: ch(10),
+            request: Some(request),
+            url: "/livekit".to_owned(),
+            direct_url: None,
+            token: SecretString::from("t"),
+            key_holder: false,
+        },
+    );
+    let CallOwnership::HeldHere(owner) = h.ownership(sid) else {
+        panic!("held")
+    };
+    assert_eq!(connects(&engine), 1);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    engine.emit(speak(owner)).await.unwrap();
+    until("the frame is written", || {
+        !server.client_frames_of(A, "voice_speak").is_empty()
+    })
+    .await;
+    h.shutdown().await;
+}
+
+fn account(keychain: &Keychain) -> AccountData {
+    AccountData {
+        api: Arc::new(FakeLogout(Mutex::new(Vec::new()))),
+        keychain: keychain.clone(),
+        user: uid(7),
+        host: HOST.to_owned(),
+        dirs: Vec::new(),
+    }
+}
+
+/// Two first loads racing (a sign-out and back in before the first load
+/// landed) end with one key: the one the keychain keeps.
+#[tokio::test]
+async fn racing_first_loads_agree_on_one_identity_key() {
+    let keychain = Keychain::new(Arc::new(KeyringBackend::in_memory().unwrap()));
+    let (a, b) = tokio::join!(
+        load_identity(&keychain, uid(7), HOST),
+        load_identity(&keychain, uid(7), HOST)
+    );
+    let stored = keychain
+        .get(&entry(AccountKind::Identity))
+        .await
+        .unwrap()
+        .expect("an identity key in the keychain");
+    let stored = owncord_crypto::IdentityKey::from_pkcs8_text(stored.expose_secret())
+        .unwrap()
+        .public()
+        .to_base64();
+    assert_eq!(a.unwrap().public, stored);
+    assert_eq!(b.unwrap().public, stored);
+}
+
+/// With a pin store set, a session with an account gets its call security
+/// on its own: the identity key is created in the keychain on first use and
+/// reused by the next session, so peers see the same device.
+#[tokio::test(start_paused = true)]
+async fn the_identity_key_is_created_once_and_reused() {
+    let server = server();
+    let (client, engine) = start(ClientTimings::default());
+    let h = client.handle();
+    h.set_peer_pins(PeerPinStore::in_memory());
+    let keychain = Keychain::new(Arc::new(KeyringBackend::in_memory().unwrap()));
+    let mut p = params(&server, A);
+    p.account = Some(account(&keychain));
+    let sid = h.connect(p).await.unwrap();
+    connected(&h, sid).await;
+    until("security set", || h.join_voice(sid, ch(10)).is_ok()).await;
+    until("held", || {
+        matches!(h.ownership(sid), CallOwnership::HeldHere(_))
+    })
+    .await;
+    let stored_key = keychain
+        .get(&entry(AccountKind::Identity))
+        .await
+        .unwrap()
+        .expect("an identity key in the keychain");
+    let first = load_identity(&keychain, uid(7), HOST).await.unwrap().public;
+    assert_eq!(
+        owncord_crypto::IdentityKey::from_pkcs8_text(stored_key.expose_secret())
+            .unwrap()
+            .public()
+            .to_base64(),
+        first
+    );
+    let connect_key = engine.directives().into_iter().find_map(|d| match d {
+        VoiceDirective::Connect { security, .. } => Some(
+            owncord_crypto::IdentityKey::from_pkcs8(security.identity.expose_pkcs8())
+                .unwrap()
+                .public()
+                .to_base64(),
+        ),
+        _ => None,
+    });
+    assert_eq!(connect_key.as_deref(), Some(first.as_str()));
+    h.shutdown().await;
+}
+
+/// A keychain entry that does not parse is never replaced: voice stays off
+/// (joins refused) and the entry is unchanged.
+#[tokio::test(start_paused = true)]
+async fn an_unreadable_identity_key_keeps_voice_off_and_the_entry() {
+    let server = server();
+    let (client, _engine) = start(ClientTimings::default());
+    let h = client.handle();
+    h.set_peer_pins(PeerPinStore::in_memory());
+    let keychain = Keychain::new(Arc::new(KeyringBackend::in_memory().unwrap()));
+    keychain
+        .set(
+            &entry(AccountKind::Identity),
+            SecretString::from("not-a-key"),
+        )
+        .await
+        .unwrap();
+    let mut p = params(&server, A);
+    p.account = Some(account(&keychain));
+    let sid = h.connect(p).await.unwrap();
+    connected(&h, sid).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(matches!(
+        h.join_voice(sid, ch(10)),
+        Err(ClientError::VoiceNotReady)
+    ));
+    assert_eq!(
+        keychain
+            .get(&entry(AccountKind::Identity))
+            .await
+            .unwrap()
+            .unwrap()
+            .expose_secret(),
+        "not-a-key"
+    );
+    h.shutdown().await;
+}
+
+/// A live message reaches the alert queue tagged with its session; after
+/// teardown starts nothing more of that session is queued.
+#[tokio::test(start_paused = true)]
+async fn live_messages_reach_the_alert_queue_until_teardown() {
+    let server = server();
+    let (client, _engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = h.connect(params(&server, A)).await.unwrap();
+    connected(&h, sid).await;
+    let alerts = h.alerts();
+    let id = 900;
+    server.broadcast(
+        "chat_message",
+        json!({"id": id, "channel_id": 2, "user": {"id": 3, "username": "u3"},
+            "content": "hello", "timestamp": "2026-12-16T00:00:00Z"}),
+    );
+    let mut seen = Vec::new();
+    until("the alert", || {
+        seen.extend(alerts.take_all());
+        seen.iter().any(|(s, a)| {
+            *s == sid && matches!(a, owncord_core::LiveAlert::Message(m) if m.id.get() == id)
+        })
+    })
+    .await;
+    let _ = h.teardown(sid, TeardownKind::SignOut).await;
+    server.broadcast(
+        "chat_message",
+        json!({"id": 901, "channel_id": 2, "user": {"id": 3, "username": "u3"},
+            "content": "after", "timestamp": "2026-12-16T00:00:00Z"}),
+    );
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(alerts.take_all().is_empty(), "the gate closed at teardown");
     h.shutdown().await;
 }
