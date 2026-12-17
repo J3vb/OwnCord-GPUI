@@ -67,14 +67,18 @@ again: the secondary is not trusted.
 Secondary: take the lock without waiting; if it is held, connect, send,
 read the reply (2 s per exchange). After a failed exchange (no listener
 yet or any more, a dropped connection, no reply) or reply `2`, try the lock
-again, then retry every 100 ms: up to 2 s while nothing answers, up to 6 s
-from the first reply `2`. Taking the lock makes it the primary with the same
-command line; a reply from whichever process holds the lock by then ends the
+again, then retry every 100 ms: up to 6 s from the start when there is no
+listener or the reply is `2`, up to 2 s when a connected primary stays
+silent. Taking the lock makes it the primary with the same command line; a reply from whichever process holds the lock by then ends the
 wait, so two launches during one quit end in one primary. Reply `1` or `3`,
 or no answer: exit 0 (no answer logs to stderr). It never runs beside a
 live primary. The primary switches to reply `2` when the quit sequence
 starts, on every quit path (`Quit::on_start`), and keeps the lock until the
-log is flushed. Accept failures (no descriptors or pipe instances left) back
+log is flushed. On Windows the lock and channel are per logon session:
+the same user signed in to two sessions at once (only where Windows allows
+several sessions per user) gets one instance per session, sharing the data
+directory; a machine-wide name would let another user hold it first and
+stop this user's app from starting. Accept failures (no descriptors or pipe instances left) back
 off and retry; the listener never stops on its own.
 
 Command line: `owncord-native` (activate) or `owncord-native -- <url>`.
@@ -106,7 +110,7 @@ without `host` targets the active session; with `host`, the session whose
 
 | Link | Signed in to that server | Not signed in to it |
 | --- | --- | --- |
-| `message`, `channel` | open the channel only if it is in that session's `ChannelTree`; jump to the message once the message list offers it; bring the window forward | bring the window forward; the newest such link waits up to 60 s and opens when that server's channel tree loads (a link that started the app); a channel missing from the loaded tree is refused |
+| `message`, `channel` | open the channel only if it is in that session's `ChannelTree`; jump to the message once the message list offers it; bring the window forward | bring the window forward; the newest such link waits up to 60 s and opens when that server's channel tree loads (a link that started the app); a channel missing from the loaded tree, or a link to a signed-in server other than the one shown, is refused (links never switch servers) |
 | `invite` | bring the window forward; joining from a signed-in state asks first (parity item, needs a design pick) | pre-fill the connect screen (needs a `Navigator`/connect pre-fill API, added in the deep-link PR) |
 
 Registration (`owncord-platform::scheme`), per user, at start when missing

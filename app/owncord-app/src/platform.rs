@@ -113,9 +113,9 @@ pub fn apply(event: PlatformEvent, models: &Entity<ViewModels>, cx: &mut App) {
 enum Attempt {
     /// Opened, or nothing to open.
     Done,
-    /// The named server is not signed in, or its channels are not loaded.
+    /// The named server is not signed in yet, or no channel tree is loaded.
     NotYet,
-    /// The server's channels are loaded and the channel is not one of them.
+    /// Another server is shown, or the channel is not in the loaded tree.
     Refused,
 }
 
@@ -165,8 +165,15 @@ fn open_channel(
 ) -> Attempt {
     let m = models.read(cx);
     let tree = m.tree.read(cx);
-    if tree.session() != Some(session) {
-        return Attempt::NotYet;
+    match tree.session() {
+        // Still loading: wait for it.
+        None => return Attempt::NotYet,
+        // Another server is shown; links never switch servers.
+        Some(shown) if shown != session => {
+            tracing::info!("a link names a server that is not the one shown");
+            return Attempt::Refused;
+        }
+        Some(_) => {}
     }
     if tree.channel(channel).is_none() {
         tracing::info!("a link names a channel this session does not show");

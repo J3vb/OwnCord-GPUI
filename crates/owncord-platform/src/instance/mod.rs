@@ -57,12 +57,13 @@ pub struct InstanceOptions {
     /// Unix only: the directory for the lock and the socket. `None` picks
     /// the user's runtime directory.
     pub dir: Option<std::path::PathBuf>,
-    /// How long a second launch keeps trying while the lock is held and
-    /// nothing answers (the primary is still binding, or hangs).
+    /// How long a second launch keeps trying while the lock is held and a
+    /// connected primary does not answer.
     pub connect_wait: Duration,
     /// How long a second launch waits for the reply.
     pub reply_wait: Duration,
-    /// How long a second launch waits for a quitting primary's lock.
+    /// How long a second launch waits for the lock of a primary that
+    /// answers "shutting down" or is not listening.
     pub shutdown_wait: Duration,
 }
 
@@ -211,18 +212,22 @@ async fn second_launch(
     options: &InstanceOptions,
     payload: &[u8],
 ) -> Result<Outcome, InstanceError> {
-    let mut deadline = tokio::time::Instant::now() + options.connect_wait;
+    let start = tokio::time::Instant::now();
+    let mut deadline = start + options.connect_wait;
     let mut quitting = false;
     loop {
         match forward_once(paths, options, payload).await {
             Ok(Reply::ShuttingDown) => {
-                if !quitting {
-                    quitting = true;
-                    deadline = tokio::time::Instant::now() + options.shutdown_wait;
-                }
+                quitting = true;
+                deadline = deadline.max(start + options.shutdown_wait);
             }
             Ok(reply) => return Ok(Outcome::Forwarded(reply)),
-            Err(InstanceError::Io(_) | InstanceError::NoAnswer) => {}
+            // No listener while the lock is held (refused, or closed
+            // mid-exchange): the primary is still binding, or has stopped
+            // serving near the end of its quit and frees the lock soon.
+            Err(InstanceError::Io(_)) => deadline = deadline.max(start + options.shutdown_wait),
+            // Connected but silent: a hung primary gets only `connect_wait`.
+            Err(InstanceError::NoAnswer) => {}
             Err(e) => return Err(e),
         }
         if let Some(lock) = os::Lock::try_acquire(paths)? {
@@ -294,7 +299,11 @@ async fn accept_loop(mut listener: os::Listener, flag: Arc<AtomicBool>, handler:
             Err(e) => {
                 // Out of descriptors or pipe instances: wait for handlers
                 // to finish rather than stop serving for good.
-                tracing::debug!(error = %e, "single-instance accept failed; retrying");
+                if backoff == MAX_BACKOFF {
+                    tracing::debug!(error = %e, "single-instance accept still failing");
+                } else {
+                    tracing::warn!(error = %e, "single-instance accept failed; retrying");
+                }
                 tokio::time::sleep(backoff).await;
                 backoff = (backoff * 2).min(MAX_BACKOFF);
                 continue;
