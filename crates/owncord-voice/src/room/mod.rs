@@ -10,6 +10,7 @@ use std::pin::Pin;
 use owncord_crypto::KeySlot;
 use owncord_voice_api::VoiceToken;
 use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
 pub(crate) use self::livekit::LiveKitConnector;
@@ -69,8 +70,15 @@ pub(crate) trait RoomConnector: Send + Sync + 'static {
     /// join; a join is refused without them.
     fn clients_ready(&self) -> bool;
 
-    /// Joins a room with E2EE on. The future is bounded in time.
-    fn connect(&self, request: RoomRequest) -> BoxFuture<Result<Joined, JoinFailed>>;
+    /// Joins a room with E2EE on. The future is bounded in time and ends
+    /// soon after `cancel` fires; a room made by a join that ends without
+    /// returning it is closed before the future completes, so the next join
+    /// never overlaps it (G-213).
+    fn connect(
+        &self,
+        request: RoomRequest,
+        cancel: CancellationToken,
+    ) -> BoxFuture<Result<Joined, JoinFailed>>;
 }
 
 /// A joined room. Key calls are synchronous and quick.

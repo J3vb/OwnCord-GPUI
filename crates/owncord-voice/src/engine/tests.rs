@@ -16,10 +16,11 @@ use owncord_voice_api::{
 };
 use secrecy::{ExposeSecret, SecretString};
 use tokio::sync::{mpsc, oneshot};
+use tokio_util::sync::CancellationToken;
 
-use super::task::{MAX_JOIN_TRIES, retry_delay};
+use super::task::{MAX_JOIN_TRIES, STABLE_AFTER, retry_delay};
 use super::{LiveKitEngine, SessionServers};
-use crate::audio::NoAudio;
+use crate::audio::{AudioIo, NoAudio};
 use crate::e2ee::{Action, E2eeMachine, Input, KEY_SWITCH_DELAY, ROTATION_INTERVAL, SystemKeys};
 use crate::room::{
     BoxFuture, JoinFailed, Joined, MediaRoom, ROOM_EVENT_CAPACITY, RoomConnector, RoomRequest,
@@ -49,14 +50,20 @@ enum Log {
     Close {
         room: u64,
     },
+    Cancelled {
+        room: u64,
+    },
 }
 
 /// How the next join ends.
 enum Plan {
     Join,
     Fail,
-    /// Waits for the test: `true` joins, `false` fails.
+    /// Waits for the test: `true` joins, `false` fails; a cancel ends it.
     Hold(oneshot::Receiver<bool>),
+    /// Like `Hold`, but finishes even when cancelled (a join that completes
+    /// in the same instant it is given up).
+    Stubborn(oneshot::Receiver<bool>),
 }
 
 #[derive(Default)]
@@ -86,6 +93,12 @@ impl Script {
     fn hold(&self) -> oneshot::Sender<bool> {
         let (tx, rx) = oneshot::channel();
         self.plan(Plan::Hold(rx));
+        tx
+    }
+
+    fn stubborn(&self) -> oneshot::Sender<bool> {
+        let (tx, rx) = oneshot::channel();
+        self.plan(Plan::Stubborn(rx));
         tx
     }
 
@@ -119,7 +132,11 @@ impl RoomConnector for FakeConnector {
         !self.0.not_ready.load(Ordering::SeqCst)
     }
 
-    fn connect(&self, request: RoomRequest) -> BoxFuture<Result<Joined, JoinFailed>> {
+    fn connect(
+        &self,
+        request: RoomRequest,
+        cancel: CancellationToken,
+    ) -> BoxFuture<Result<Joined, JoinFailed>> {
         let script = self.0.clone();
         let room = script.rooms.fetch_add(1, Ordering::SeqCst) + 1;
         script.push(Log::Join {
@@ -143,7 +160,14 @@ impl RoomConnector for FakeConnector {
             let join = match plan {
                 Plan::Join => true,
                 Plan::Fail => false,
-                Plan::Hold(rx) => rx.await.unwrap_or(false),
+                Plan::Hold(rx) => tokio::select! {
+                    r = rx => r.unwrap_or(false),
+                    () = cancel.cancelled() => {
+                        script.push(Log::Cancelled { room });
+                        false
+                    }
+                },
+                Plan::Stubborn(rx) => rx.await.unwrap_or(false),
             };
             if !join {
                 return Err(JoinFailed);
@@ -259,12 +283,16 @@ struct Harness {
 
 impl Harness {
     fn new() -> Self {
+        Self::with_audio(Arc::new(NoAudio))
+    }
+
+    fn with_audio(audio: Arc<dyn AudioIo>) -> Self {
         let script = Arc::new(Script::default());
         let (engine, out) = LiveKitEngine::with_connector(
             &tokio::runtime::Handle::current(),
             Arc::new(FakeConnector(script.clone())),
             Arc::new(OneServer),
-            Arc::new(NoAudio),
+            audio,
         );
         Self {
             engine,
@@ -612,7 +640,7 @@ mod flows {
     async fn a_join_that_finishes_after_its_call_ended_is_closed_first() {
         let mut h = Harness::new();
         let (a, b) = (owner(1), owner(2));
-        let first = h.script.hold();
+        let first = h.script.stubborn();
         h.submit(connect(a, KeyRole::Holder));
         h.settle().await;
         h.submit(connect(b, KeyRole::Holder));
@@ -816,11 +844,11 @@ mod flows {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn close_leaves_the_room_and_joins_a_running_join() {
+    async fn close_leaves_the_room_and_joins_a_join_that_still_finishes() {
         let h = Harness::new();
         h.submit(connect(owner(1), KeyRole::Holder));
         h.settle().await;
-        let held = h.script.hold();
+        let held = h.script.stubborn();
         h.submit(connect(owner(2), KeyRole::Holder));
         h.settle().await;
         let close = h.engine.close();
@@ -831,6 +859,134 @@ mod flows {
         assert!(log.contains(&Log::Close { room: 2 }), "{log:?}");
         h.engine.close().await;
         assert_eq!(h.engine.submit(connect(owner(3), KeyRole::Holder)), Ok(()));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn close_cancels_a_hung_join_within_the_shutdown_budget() {
+        let h = Harness::new();
+        let _never = h.script.hold();
+        h.submit(connect(owner(1), KeyRole::Holder));
+        h.settle().await;
+        tokio::time::timeout(Duration::from_secs(3), h.engine.close())
+            .await
+            .expect("close within the app's 3 s budget");
+        assert!(h.script.log().contains(&Log::Cancelled { room: 1 }));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_new_call_does_not_wait_for_the_hung_join_of_the_old_one() {
+        let mut h = Harness::new();
+        let (a, b) = (owner(1), owner(2));
+        let _never = h.script.hold();
+        h.submit(connect(a, KeyRole::Holder));
+        h.settle().await;
+        h.submit(connect(b, KeyRole::Holder));
+        assert_eq!(
+            h.outputs(b).await,
+            ["connecting", "announce", "connected:true"]
+        );
+        let log = h.script.log();
+        let cancelled = log
+            .iter()
+            .position(|l| *l == Log::Cancelled { room: 1 })
+            .unwrap();
+        let joined = log
+            .iter()
+            .position(|l| matches!(l, Log::Join { room: 2, .. }))
+            .unwrap();
+        assert!(cancelled < joined, "{log:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn dropping_the_engine_closes_its_room() {
+        let Harness { engine, script, .. } = Harness::new();
+        engine.submit(connect(owner(1), KeyRole::Holder)).unwrap();
+        for _ in 0..64 {
+            tokio::task::yield_now().await;
+        }
+        drop(engine);
+        for _ in 0..64 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(script.log().last(), Some(&Log::Close { room: 1 }));
+    }
+
+    #[derive(Debug)]
+    struct PanicOnMute;
+
+    impl AudioIo for PanicOnMute {
+        fn devices(&self) -> Vec<owncord_voice_api::DeviceInfo> {
+            Vec::new()
+        }
+        fn select(&self, _: &DeviceSelection) {}
+        fn set_muted(&self, _: bool) {
+            panic!("audio device failure");
+        }
+        fn set_deafened(&self, _: bool) {}
+        fn set_volume(&self, _: UserId, _: owncord_voice_api::PeerVolume) {}
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_panic_in_the_engine_task_still_closes_the_room() {
+        let h = Harness::with_audio(Arc::new(PanicOnMute));
+        let a = owner(1);
+        h.submit(connect(a, KeyRole::Holder));
+        h.settle().await;
+        h.submit(VoiceDirective::SetMuted {
+            owner: a,
+            muted: true,
+        });
+        h.settle().await;
+        assert_eq!(h.script.log().last(), Some(&Log::Close { room: 1 }));
+        h.engine.close().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_room_that_drops_right_after_joining_uses_up_the_retry_budget() {
+        let mut h = Harness::new();
+        let a = owner(1);
+        h.submit(connect(a, KeyRole::Holder));
+        h.settle().await;
+        let _ = h.outputs(a).await;
+        let mut ended = false;
+        for room in 1..=u64::from(MAX_JOIN_TRIES) {
+            h.script.signal(room, RoomSignal::Lost).await;
+            h.settle().await;
+            tokio::time::advance(Duration::from_secs(8)).await;
+            h.settle().await;
+            if h.outputs(a)
+                .await
+                .iter()
+                .any(|o| o.starts_with("disconnected"))
+            {
+                ended = true;
+                break;
+            }
+        }
+        assert!(ended, "joins: {:?}", h.script.joins());
+        assert_eq!(h.script.joins().len(), MAX_JOIN_TRIES as usize);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_room_that_stayed_up_starts_a_fresh_retry_budget() {
+        let mut h = Harness::new();
+        let a = owner(1);
+        h.submit(connect(a, KeyRole::Holder));
+        h.settle().await;
+        let _ = h.outputs(a).await;
+        for room in 1..=u64::from(MAX_JOIN_TRIES) + 2 {
+            tokio::time::advance(STABLE_AFTER).await;
+            h.script.signal(room, RoomSignal::Lost).await;
+            h.settle().await;
+            tokio::time::advance(retry_delay(1)).await;
+            h.settle().await;
+        }
+        let seen = h.outputs(a).await;
+        assert!(
+            !seen.iter().any(|o| o.starts_with("disconnected")),
+            "{seen:?}"
+        );
+        assert_eq!(h.script.joins().len(), MAX_JOIN_TRIES as usize + 3);
     }
 }
 

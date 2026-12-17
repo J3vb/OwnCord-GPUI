@@ -167,13 +167,13 @@ Neutral, factual wording only: this repository is public.
 ### G-023 LiveKit on Windows needs a static CRT
 - Symptom: link failures for the `x86_64-pc-windows-msvc` target.
 - Cause: the prebuilt libwebrtc is built with the static CRT.
-- Fix: `.cargo/config.toml`: `[target.x86_64-pc-windows-msvc] rustflags = ["-C", "target-feature=+crt-static"]`, set for the whole workspace since `owncord-voice` links LiveKit. Verify GPUI links with it (link probe, Windows CI job).
+- Fix: `.cargo/config.toml`: `[target.x86_64-pc-windows-msvc] rustflags = ["-C", "target-feature=+crt-static"]`, set for the whole workspace since `owncord-voice` links LiveKit. Verify GPUI links with it (link probe, Windows CI job). Cargo ignores `rustflags` from `.cargo/config.toml` when the `RUSTFLAGS` environment variable is set (also an empty one): a job or shell that sets it must add `-C target-feature=+crt-static` itself.
 - Date: 2026-12-16; Status: open (applied 2026-12-17; Windows CI to confirm).
 
 ### G-024 webrtc-sys downloads libwebrtc at build time
 - Symptom: builds fail without network; CI caches can hold unverified archives.
 - Cause: `webrtc-sys-build` downloads a prebuilt archive from the SDK's GitHub releases (tag tied to the crate version).
-- Fix: pin the archive and its SHA-256, provide it through `LK_CUSTOM_WEBRTC` from a verified download or cache; release jobs never restore caches. Linux: `scripts/webrtc-toolchain.sh` (used by CI) fetches and checks it.
+- Fix: pin the archive and its SHA-256, provide it through `LK_CUSTOM_WEBRTC` from a verified download or cache; release jobs never restore caches. Linux: `scripts/webrtc-toolchain.sh` (used by CI) keeps the archive, checks its digest on every run and unpacks it afresh.
 - Date: 2026-12-16; Status: open (Linux pinned 2026-12-17; Windows digest open).
 
 ### G-025 The LiveKit Rust SDK has no stereo publish option
@@ -476,9 +476,16 @@ Neutral, factual wording only: this repository is public.
 ### G-213 Two rooms with one identity drop each other
 - Symptom (avoided): a rejoin or a new call whose room connects while an older room of the same client is still open or still joining is ended by the media server as a duplicate identity, or ends the older one.
 - Cause: LiveKit allows one participant per identity in a room; the token's identity is the user.
-- Fix: the engine counts rooms still closing, including joins that finish after their call ended (those rooms are closed at once), and starts a join only when that count is zero. Tested with a held close and a held join.
+- Fix: the engine counts rooms still closing, including joins that finish after their call ended (those rooms are closed at once) and joins it gave up (G-214), and starts a join only when that count is zero. Tested with a held close and held joins.
 - Date: 2026-12-17; Status: resolved by design.
 - Refs: `crates/owncord-voice/src/engine/task.rs` (`join_if_due`), `crates/owncord-voice/src/engine/tests.rs`.
+
+### G-214 A cancelled `Room::connect` is closed by the SDK in a task of its own
+- Symptom: a join given up (call ended, engine closed, join timed out) cannot be awaited until the room it may have made is gone.
+- Cause: livekit 0.13.0 wraps a half-made room in `CloseOnDrop`; dropping the connect future spawns `close(JoinFailure)` on the current runtime and returns no handle.
+- Fix: the room's connect wrapper races the SDK join against the join's cancellation token and the 20 s bound; when it gives up it waits the close bound (2 s) before it returns, and the engine counts the join as closing until then, so the next room never overlaps it (G-213) and `close` finishes within the shutdown budget.
+- Date: 2026-12-17; Status: workaround (re-check per LiveKit bump).
+- Refs: livekit 0.13.0 `src/room/mod.rs` (`CloseOnDrop`); `crates/owncord-voice/src/room/livekit.rs`.
 
 ## Week-1 voice interop probe
 

@@ -29,8 +29,12 @@ use crate::room::{
 const VIDEO_DECODE: &[&str] = &["vp8"];
 
 /// Joins of one call that may fail in a row before it ends. The first try
-/// and each rejoin after a lost connection count; a joined room resets it.
+/// and each rejoin after a lost connection count; a room that stayed up for
+/// [`STABLE_AFTER`] resets it.
 pub(crate) const MAX_JOIN_TRIES: u32 = 4;
+
+/// How long a room must stay up before a loss starts a fresh retry budget.
+pub(crate) const STABLE_AFTER: Duration = Duration::from_secs(30);
 
 /// Wait before the n-th retry (n from 1): 1 s, 2 s, 4 s.
 pub(crate) fn retry_delay(n: u32) -> Duration {
@@ -42,14 +46,46 @@ enum Media {
     Idle,
     /// A retry is due at this instant.
     Backoff(Instant),
-    /// Join `id` is running.
-    Joining(u64),
-    /// In room `id`.
+    /// Join `id` is running; `cancel` ends it.
+    Joining { id: u64, cancel: CancellationToken },
+    /// In room `id` since `since`.
     Live {
         id: u64,
-        room: Box<dyn MediaRoom>,
+        room: LiveRoom,
         events: mpsc::Receiver<RoomSignal>,
+        since: Instant,
     },
+}
+
+/// A joined room. One dropped with the room still inside (the task unwound
+/// without closing it) starts the room's close on the runtime, so the media
+/// server never keeps a session this client no longer drives.
+struct LiveRoom(Option<Box<dyn MediaRoom>>);
+
+impl LiveRoom {
+    fn set_key(&self, slot: KeySlot, material: &[u8]) -> bool {
+        self.0.as_ref().is_some_and(|r| r.set_key(slot, material))
+    }
+
+    fn send_with(&self, slot: KeySlot) {
+        if let Some(r) = &self.0 {
+            r.send_with(slot);
+        }
+    }
+
+    fn take(mut self) -> Option<Box<dyn MediaRoom>> {
+        self.0.take()
+    }
+}
+
+impl Drop for LiveRoom {
+    fn drop(&mut self) {
+        if let Some(room) = self.0.take()
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            drop(runtime.spawn(room.close()));
+        }
+    }
 }
 
 struct Call {
@@ -447,7 +483,11 @@ impl EngineTask {
         }
         self.next_room += 1;
         let id = self.next_room;
-        call.media = Media::Joining(id);
+        let cancel = self.stop.child_token();
+        call.media = Media::Joining {
+            id,
+            cancel: cancel.clone(),
+        };
         if !ready {
             // Signalling clients missing: the join fails like a refused one.
             self.work.spawn(async move {
@@ -458,12 +498,15 @@ impl EngineTask {
             });
             return;
         }
-        let join = self.connector.connect(RoomRequest {
-            url: call.url.clone(),
-            token: call.token.clone(),
-            keys,
-            send: call.send,
-        });
+        let join = self.connector.connect(
+            RoomRequest {
+                url: call.url.clone(),
+                token: call.token.clone(),
+                keys,
+                send: call.send,
+            },
+            cancel,
+        );
         self.work.spawn(async move {
             let result = AssertUnwindSafe(join)
                 .catch_unwind()
@@ -473,7 +516,10 @@ impl EngineTask {
         });
     }
 
-    fn close_room(&mut self, room: Box<dyn MediaRoom>) {
+    fn close_room(&mut self, room: LiveRoom) {
+        let Some(room) = room.take() else {
+            return;
+        };
         self.closing += 1;
         let close = room.close();
         self.work.spawn(async move {
@@ -490,7 +536,12 @@ impl EngineTask {
         call.keys = [None, None];
         match std::mem::replace(&mut call.media, Media::Idle) {
             Media::Live { room, .. } => self.close_room(room),
-            Media::Joining(_) => self.closing += 1,
+            Media::Joining { cancel, .. } => {
+                // Counted until the join returns; cancelled, it returns at
+                // once (after the room it may have made is closed).
+                cancel.cancel();
+                self.closing += 1;
+            }
             Media::Idle | Media::Backoff(_) => {}
         }
         Some(call.owner)
@@ -506,12 +557,12 @@ impl EngineTask {
                 let current = self
                     .call
                     .as_ref()
-                    .is_some_and(|c| matches!(c.media, Media::Joining(j) if j == id));
+                    .is_some_and(|c| matches!(c.media, Media::Joining { id: j, .. } if j == id));
                 if !current {
                     // A join of an ended call: close what it made.
                     self.closing = self.closing.saturating_sub(1);
                     match result {
-                        Ok(joined) => self.close_room(joined.room),
+                        Ok(joined) => self.close_room(LiveRoom(Some(joined.room))),
                         Err(JoinFailed) => self.join_if_due(),
                     }
                     return;
@@ -528,20 +579,21 @@ impl EngineTask {
         let Some(call) = self.call.as_mut() else {
             return;
         };
+        let room = LiveRoom(Some(joined.room));
         // Keys may have changed while the join ran: put the current ones in.
         let mut keyed = true;
         for (slot, key) in [KeySlot::Zero, KeySlot::One].into_iter().zip(&call.keys) {
             if let Some(key) = key {
-                keyed &= joined.room.set_key(slot, key.expose());
+                keyed &= room.set_key(slot, key.expose());
             }
         }
-        joined.room.send_with(call.send);
+        room.send_with(call.send);
         call.media = Media::Live {
             id,
-            room: joined.room,
+            room,
             events: joined.events,
+            since: Instant::now(),
         };
-        call.failures = 0;
         call.was_live = true;
         let owner = call.owner;
         let secured = call.secured;
@@ -598,7 +650,12 @@ impl EngineTask {
                 }
             }
             Some(RoomSignal::Lost) | None => {
-                if let Media::Live { room, .. } = std::mem::replace(&mut call.media, Media::Idle) {
+                if let Media::Live { room, since, .. } =
+                    std::mem::replace(&mut call.media, Media::Idle)
+                {
+                    if since.elapsed() >= STABLE_AFTER {
+                        call.failures = 0;
+                    }
                     self.close_room(room);
                 }
                 self.join_failed().await;
@@ -641,23 +698,18 @@ impl EngineTask {
 
     // ── Shutdown ────────────────────────────────────────────────────────────
 
-    /// Ends the call and joins every join and close still running; rooms
-    /// that finish joining now are closed at once. No outputs: nothing reads
+    /// Ends the call (a running join is cancelled, the room closed) and
+    /// joins every join and close still running, side by side; a room that
+    /// finishes joining now is closed at once. No outputs: nothing reads
     /// them any more.
     async fn shutdown(&mut self) {
-        if let Some(mut call) = self.call.take() {
-            drop(call.machine.handle(now(), Input::Ended));
-            call.keys = [None, None];
-            if let Media::Live { room, .. } = call.media {
-                room.close().await;
-            }
-        }
+        self.end();
         while let Some(done) = self.work.join_next().await {
             if let Ok(Done::Joined {
                 result: Ok(joined), ..
             }) = done
             {
-                joined.room.close().await;
+                self.close_room(LiveRoom(Some(joined.room)));
             }
         }
     }

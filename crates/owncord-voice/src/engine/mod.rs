@@ -127,15 +127,9 @@ impl VoiceEngine for LiveKitEngine {
 }
 
 impl Drop for LiveKitEngine {
+    /// Stops the task without waiting: it still ends the call and closes
+    /// the room on its own (never aborted, so no room is left joined).
     fn drop(&mut self) {
         self.stop.cancel();
-        if let Some(handle) = self
-            .task
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
-        {
-            handle.abort();
-        }
     }
 }

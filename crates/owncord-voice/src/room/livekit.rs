@@ -14,6 +14,7 @@ use owncord_crypto::KeySlot;
 use secrecy::ExposeSecret;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
 
 use super::{
     BoxFuture, JoinFailed, Joined, MediaRoom, ROOM_EVENT_CAPACITY, RoomConnector, RoomRequest,
@@ -35,11 +36,23 @@ impl RoomConnector for LiveKitConnector {
         owncord_transport::livekit_clients_ready()
     }
 
-    fn connect(&self, request: RoomRequest) -> BoxFuture<Result<Joined, JoinFailed>> {
+    fn connect(
+        &self,
+        request: RoomRequest,
+        cancel: CancellationToken,
+    ) -> BoxFuture<Result<Joined, JoinFailed>> {
         Box::pin(async move {
-            tokio::time::timeout(CONNECT_TIMEOUT, join(request))
-                .await
-                .unwrap_or(Err(JoinFailed))
+            tokio::select! {
+                joined = join(request) => return joined,
+                () = cancel.cancelled() => {}
+                () = tokio::time::sleep(CONNECT_TIMEOUT) => {}
+            }
+            // The join future is dropped: the SDK closes a room it made in a
+            // task of its own that cannot be joined from here (G-214). The
+            // close is bounded like ours, so this join stays counted until
+            // that bound has passed.
+            tokio::time::sleep(CLOSE_TIMEOUT).await;
+            Err(JoinFailed)
         })
     }
 }
