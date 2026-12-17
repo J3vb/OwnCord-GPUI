@@ -26,11 +26,12 @@ pub const APP_ID: &str = "com.owncord.native";
 /// The name the OS shows during the transition (section 13).
 pub const DISPLAY_NAME: &str = "OwnCord (Native)";
 
-/// Gives the process its app id (Windows: toasts and the taskbar group
-/// under it). Call first in `main`; nothing to do elsewhere.
+/// Gives the process its app id and registers its display name (Windows:
+/// toasts and the taskbar group under it). Call in `main` after logging
+/// starts and before the app runs; nothing to do elsewhere.
 pub fn set_process_app_id() {
     #[cfg(windows)]
-    if let Err(e) = owncord_platform::notify::set_process_app_id(APP_ID) {
+    if let Err(e) = owncord_platform::notify::set_process_app_id(APP_ID, DISPLAY_NAME) {
         tracing::warn!(error = %e, "the app id was not set");
     }
 }

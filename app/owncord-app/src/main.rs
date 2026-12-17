@@ -32,7 +32,6 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    os::set_process_app_id();
     let settings = LogSettings::from_env();
     let (guard, bad_directive) = match logging::init(&settings) {
         Ok(guard) => (Some(guard), None),
@@ -48,6 +47,7 @@ fn main() -> ExitCode {
         version = env!("CARGO_PKG_VERSION"),
         "owncord-native starting"
     );
+    os::set_process_app_id();
     let config = RunConfig {
         instance: Some((Arc::clone(&lock), request)),
         ..RunConfig::default()

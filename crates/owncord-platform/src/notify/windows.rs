@@ -13,17 +13,40 @@ use windows::core::{HSTRING, Result as WinResult};
 
 use super::{NOTICE_QUEUE, NotifyOptions, OsNotice};
 
-/// Gives this process the app id its toasts, taskbar button and jump list
-/// group under. Call once, first thing in `main`.
+/// Registers `app_id` with its display name for this user and gives this
+/// process that id, so its toasts, taskbar button and jump list group under
+/// it. An unpackaged app's toasts show only when the
+/// `HKCU\Software\Classes\AppUserModelId\<id>` key exists, so this writes it
+/// before any toast, in every build. Call once in `main`, before any window
+/// or notifier.
 ///
 /// # Errors
 ///
-/// When Windows refuses the id.
-pub fn set_process_app_id(app_id: &str) -> WinResult<()> {
+/// When the key cannot be written or Windows refuses the id; the process id
+/// is still set when only the key fails.
+pub fn set_process_app_id(app_id: &str, display_name: &str) -> std::io::Result<()> {
+    let registered = register_app_id(app_id, display_name);
     // SAFETY: the HSTRING outlives the call, which copies the id.
-    unsafe {
+    let set = unsafe {
         windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(&HSTRING::from(app_id))
+    };
+    registered?;
+    set.map_err(std::io::Error::from)
+}
+
+fn register_app_id(app_id: &str, display_name: &str) -> std::io::Result<()> {
+    use windows_registry::CURRENT_USER;
+    let path = format!(r"Software\Classes\AppUserModelId\{app_id}");
+    let named = CURRENT_USER
+        .open(&path)
+        .and_then(|k| k.get_string("DisplayName"));
+    if named.is_ok_and(|n| n == display_name) {
+        return Ok(());
     }
+    CURRENT_USER
+        .create(&path)
+        .and_then(|k| k.set_string("DisplayName", display_name))
+        .map_err(std::io::Error::from)
 }
 
 /// The toast group every notice belongs to.
