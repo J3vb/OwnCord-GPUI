@@ -421,6 +421,24 @@ async fn accepting_opens_the_dm_even_when_no_frame_follows() {
     assert_eq!(me.dm_ids(), vec![channel.get()]);
 }
 
+/// The accept went through but the DM list cannot be read after it: the
+/// request still leaves, and the answer is the read's failure, not a DM
+/// the list does not hold.
+#[tokio::test(start_paused = true)]
+async fn an_accept_whose_dm_list_read_fails_says_so() {
+    let server = FakeServer::new();
+    let r = server.stage_dm_request(ME, 21, "hi, stranger");
+    server.silence_decision_frames();
+    let mut me = User::join(&server, ME).await;
+    me.until_requests(&[r]).await;
+
+    server.fail_dm_list(100);
+    let answer = me.h.accept_dm_request(me.sid, rid(r)).await;
+    assert_eq!(answer, Err(DmError::Failed));
+    assert!(me.requests().is_empty(), "the request still left");
+    assert!(me.dm_ids().is_empty());
+}
+
 // ----- Edge case (b): a decision on a request the server already removed ----
 
 /// Another device decided and its frame was missed: the row is still here,

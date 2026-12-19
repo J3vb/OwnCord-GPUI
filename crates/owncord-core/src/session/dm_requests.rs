@@ -130,11 +130,19 @@ impl Task {
                 // that follows changes nothing. An accepted request's DM
                 // joins the list in the same group.
                 let mut d = self.domain.apply_request_decided(done.id);
-                if let Some(Ok(list)) = &done.dms {
-                    d.extend(self.domain.apply_dm_list(&list.dm_channels, done.closes));
-                }
+                let answer = match done.dms {
+                    Some(Ok(list)) => {
+                        d.extend(self.domain.apply_dm_list(&list.dm_channels, done.closes));
+                        Ok(done.channel)
+                    }
+                    // The accept went through but the DM list could not be
+                    // read: say so, as an opened DM does (G-400), rather
+                    // than answer a DM the list does not hold.
+                    Some(Err(e)) => Err(e),
+                    None => Ok(done.channel),
+                };
                 self.emit(d);
-                let _ = done.reply.send(Ok(done.channel));
+                let _ = done.reply.send(answer);
             }
             Err(e) => {
                 // Decided elsewhere, or gone: read the inbox instead of

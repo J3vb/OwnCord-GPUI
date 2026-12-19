@@ -1219,7 +1219,9 @@ impl ClientHandle {
     /// # Errors
     ///
     /// [`DmError::Stale`] when the request is no longer waiting (the list
-    /// is read again); otherwise as [`Client::open_dm`].
+    /// is read again); otherwise as [`Client::open_dm`], including when the
+    /// accept went through but the DM list could not be read after it (the
+    /// request has left; the DM arrives with its frame or the next `ready`).
     pub async fn accept_dm_request(
         &self,
         session: SessionId,
