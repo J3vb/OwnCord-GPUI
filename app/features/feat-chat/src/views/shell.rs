@@ -5,6 +5,7 @@
 //! composer); right member list; bottom bar (user bar, DM tabs, Direct).
 
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -96,8 +97,9 @@ pub struct ServerShell {
     pub(crate) typing: Entity<super::messages::TypingLine>,
     /// The offline banner, its own view: its countdown ticks each second.
     pub(crate) offline: Entity<super::offline::OfflineBanner>,
-    /// Counts jump flashes: only the newest one's timer ends a flash.
-    flash_seq: u64,
+    /// Counts jump flashes per channel: only the newest one's timer ends
+    /// a channel's flash.
+    flash_seq: HashMap<ChannelId, u64>,
     /// The voice panel, its own view: its timer ticks each second.
     pub(crate) voice_panel: Entity<super::voice::VoicePanelView>,
     /// The user bar's voice buttons as last drawn: a call status change
@@ -234,7 +236,7 @@ impl ServerShell {
             custom_status,
             typing,
             offline,
-            flash_seq: 0,
+            flash_seq: HashMap::new(),
             voice_panel,
             voice_buttons,
             clock: Rc::new(std::time::Instant::now),
@@ -442,8 +444,9 @@ impl ServerShell {
         delay: Duration,
         cx: &mut Context<Self>,
     ) {
-        self.flash_seq = self.flash_seq.wrapping_add(1);
-        let seq = self.flash_seq;
+        let seq = self.flash_seq.entry(channel).or_default();
+        *seq = seq.wrapping_add(1);
+        let seq = *seq;
         let models = self.models.clone();
         cx.spawn(async move |this, cx| {
             if !delay.is_zero() {
@@ -451,7 +454,7 @@ impl ServerShell {
             }
             cx.update(|cx| {
                 if this
-                    .read_with(cx, |s, _| s.flash_seq != seq)
+                    .read_with(cx, |s, _| s.flash_seq.get(&channel) != Some(&seq))
                     .unwrap_or(true)
                 {
                     return;

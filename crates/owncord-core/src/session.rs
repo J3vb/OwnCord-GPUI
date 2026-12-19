@@ -2715,8 +2715,8 @@ impl Task {
                     self.start_fetch(ticket.window);
                 }
             }
-            Err(e) if ticket.anchor.is_some() && (!online || lost_link(&e)) => {
-                // The server was not reached: the jump stays owed and the
+            Err(_) if ticket.anchor.is_some() && !online => {
+                // The connection is gone: the jump stays owed and the
                 // reconnect's revalidation reads around it again.
                 self.domain.park_around(ticket);
             }
@@ -2735,15 +2735,6 @@ impl Task {
         // Reap finished and aborted fetch tasks so the set stays small.
         while self.aux.try_join_next().is_some() {}
     }
-}
-
-/// The request never reached a server that answered (a 5xx answered).
-fn lost_link(e: &crate::error::ApiError) -> bool {
-    e.is_retryable()
-        && !matches!(
-            e,
-            crate::error::ApiError::Transport(owncord_transport::TransportError::Http { .. })
-        )
 }
 
 fn healthy(ctx: &AttemptCtx) -> Option<Duration> {

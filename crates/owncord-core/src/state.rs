@@ -1208,6 +1208,7 @@ impl DomainState {
                     // revalidation reads on from the page's last row.
                     win.newer = HistoryEdge::End;
                     win.anchor = None;
+                    win.jump_owed = false;
                     let last = win.rows.keys().next_back().copied();
                     let held = std::mem::take(&mut win.held_live);
                     let dropped = win.held_dropped.take();

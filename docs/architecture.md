@@ -760,8 +760,8 @@ reach participants whatever they focus.
   reads around the jumped-to message again (not around where the reader
   paged to since); the `after` page that reaches the tail, a send and
   `jump_to_present` clear it. A jump sent with the channel switch opens the
-  window around the message. A jump while offline, or whose read lost the
-  connection, is answered after the reconnect. A missing message (404, or
+  window around the message. A jump while offline, or whose read failed
+  because the connection dropped, is answered after the reconnect. A missing message (404, or
   another final refusal) answers `found: false`. Every change of the
   anchor moves the window's read and page generations on, even offline, so
   a reply to an older jump, a page in flight or a revalidation never lands
