@@ -157,6 +157,22 @@ fn a_group_route_reply_after_a_close_does_not_bring_the_group_back() {
     assert!(s.is_open_dm(c(40)));
 }
 
+/// A `ready` that arrived while the route was in flight holds the whole
+/// list: a reply begun before it must not bring back a group it left out.
+#[test]
+fn a_group_route_reply_from_before_a_ready_does_not_bring_the_group_back() {
+    let mut s = DomainState::new();
+    ready(&mut s, Some(&[named(40, "old")]));
+    let marks = s.dm_marks();
+    // Removed while disconnected: the next ready leaves the group out.
+    ready(&mut s, Some(&[]));
+    s.apply_dm_reply(&named(40, "old"), marks);
+    assert!(!s.is_open_dm(c(40)));
+    // A list read begun before that ready is as old.
+    s.apply_dm_list(&[named(40, "old")], marks.closes);
+    assert!(!s.is_open_dm(c(40)));
+}
+
 /// A `dm_channel_open` that arrived while the route was in flight is at
 /// least as new as the reply: a reply that lost the race must not undo it.
 #[test]

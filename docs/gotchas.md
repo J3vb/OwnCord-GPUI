@@ -366,6 +366,7 @@ Neutral, factual wording only: this repository is public.
 - Symptom: none seen in a shipped build; found while writing the group routes. A member's rename (or add, owner change, icon removal) was in flight when the owner removed them. The server's `dm_channel_close` reached the client first, then the reply, whose summary put the group back in the list with nothing to close it again.
 - Cause: the reply is applied to the DM list as soon as it arrives, and a plain upsert cannot tell that the group closed after the request began.
 - Fix: the session takes the DM close count before it calls the route and applies the reply through `DomainState::apply_dm_reply`, which merges it like a `GET /dms` read: a DM closed since stays closed (D-130). The test `a_member_removed_while_their_route_is_in_flight_never_sees_the_group_again` holds a reply on the fake server (`hold_group_replies`) and removes the member meanwhile; `a_group_route_reply_after_a_close_does_not_bring_the_group_back` covers the state.
+- Also: a `ready` holds the whole list, so it counts as a close of every DM; a reply or a `GET /dms` read begun before a reconnect's `ready` cannot bring back a group that `ready` left out (`a_group_route_reply_from_before_a_ready_does_not_bring_the_group_back`).
 - Date: 2026-12-19; Status: resolved (2026-12-19).
 - Refs: `crates/owncord-core/src/state.rs` (`apply_dm_reply`), `crates/owncord-core/src/session.rs` (`start_group_dm`).
 
