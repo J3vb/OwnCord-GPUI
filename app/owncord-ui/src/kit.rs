@@ -73,7 +73,9 @@ gpui_kit::assets::icon_assets!(
         Flag,
         Play,
         Pause,
-        VolumeX
+        VolumeX,
+        AtSign,
+        Megaphone
     ]
 );
 
@@ -355,11 +357,54 @@ impl ComposerEditor {
         });
     }
 
-    /// Replaces the text; the caret goes to the end.
+    /// Replaces the text. The caret is not moved to its end and no
+    /// change event is raised (G-466); [`Self::insert`] into an empty field
+    /// does both.
     pub fn set_value(&self, value: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
         let value = value.into();
         self.state
             .update(cx, |s, cx| s.set_value(value, window, cx));
+    }
+
+    /// The text before the caret; `None` while text is selected or an
+    /// input method is composing.
+    pub fn text_before_caret(&self, window: &mut Window, cx: &mut App) -> Option<String> {
+        self.state.update(cx, |s, cx| {
+            use gpui::EntityInputHandler as _;
+            if s.marked_text_range(window, cx).is_some() {
+                return None;
+            }
+            let sel = s.selected_text_range(false, window, cx)?;
+            if !sel.range.is_empty() {
+                return None;
+            }
+            let value = s.value();
+            Some(utf16_prefix(&value, sel.range.end).to_owned())
+        })
+    }
+
+    /// Replaces the text from byte `start` of the text before the caret up
+    /// to the caret with `with`; the caret then sits after it.
+    pub fn replace_before_caret(
+        &self,
+        start: usize,
+        with: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.state.update(cx, |s, cx| {
+            use gpui::EntityInputHandler as _;
+            let Some(sel) = s.selected_text_range(false, window, cx) else {
+                return;
+            };
+            let value = s.value();
+            let before = utf16_prefix(&value, sel.range.end);
+            let Some(head) = before.get(..start) else {
+                return;
+            };
+            let from = head.encode_utf16().count();
+            s.replace_text_in_range(Some(from..sel.range.end), with, window, cx);
+        });
     }
 
     /// Puts `value` at the caret, which then sits after it. A field made
@@ -711,6 +756,18 @@ impl IntoElement for CheckBox {
     fn into_element(self) -> Self::Element {
         self.inner.into_element()
     }
+}
+
+/// The start of `s` up to UTF-16 offset `end` (clamped, on a char edge).
+fn utf16_prefix(s: &str, end: usize) -> &str {
+    let mut units = 0;
+    for (at, c) in s.char_indices() {
+        if units >= end {
+            return &s[..at];
+        }
+        units += c.len_utf16();
+    }
+    s
 }
 
 /// A tooltip builder for `.tooltip(...)` on an element: shows `text`.

@@ -717,6 +717,36 @@ pub enum Key {
     ReactedYou,
     /// The who-reacted tooltip while the names load.
     ReactedLoading,
+    /// Autocomplete heading: "Members matching @{query}".
+    AcMembersMatching,
+    /// Autocomplete heading for a bare `@`: "Members".
+    AcMembers,
+    /// Autocomplete heading: "Roles".
+    AcRoles,
+    /// Autocomplete heading: "Channels matching #{query}".
+    AcChannelsMatching,
+    /// Autocomplete heading for a bare `#`: "Channels".
+    AcChannels,
+    /// Autocomplete heading: "Emoji matching :{query}".
+    AcEmojiMatching,
+    /// The `@everyone` row's note.
+    AcEveryone,
+    /// The `@here` row's note.
+    AcHere,
+    /// A role row's note: "1 member".
+    AcRoleMembersOne,
+    /// A role row's note: "{n} members".
+    AcRoleMembers,
+    /// The autocomplete footer.
+    AcHint,
+    /// A channel row's type: "Text".
+    KindText,
+    /// A channel row's type: "Voice".
+    KindVoice,
+    /// A channel row's type: "Announcement".
+    KindAnnouncement,
+    /// A channel row's type: "Forum".
+    KindForum,
     /// A pin row: "{author} pinned {message} to this channel. See all {pins}."
     PinRow,
     /// A pin row's "a message".
@@ -1375,6 +1405,21 @@ fn english(key: Key) -> &'static str {
         Key::ListAnd => "{rest} and {last}",
         Key::ReactedYou => "{name} (you)",
         Key::ReactedLoading => "Loading...",
+        Key::AcMembersMatching => "Members matching @{query}",
+        Key::AcMembers => "Members",
+        Key::AcRoles => "Roles",
+        Key::AcChannelsMatching => "Channels matching #{query}",
+        Key::AcChannels => "Channels",
+        Key::AcEmojiMatching => "Emoji matching :{query}",
+        Key::AcEveryone => "Notify everyone in this channel",
+        Key::AcHere => "Notify everyone online in this channel",
+        Key::AcRoleMembersOne => "1 member",
+        Key::AcRoleMembers => "{n} members",
+        Key::AcHint => "Tab or Enter to pick \u{b7} Up / Down to move \u{b7} Esc to close",
+        Key::KindText => "Text",
+        Key::KindVoice => "Voice",
+        Key::KindAnnouncement => "Announcement",
+        Key::KindForum => "Forum",
         Key::PinRow => "{author} pinned {message} to this channel. See all {pins}.",
         Key::PinRowMessage => "a message",
         Key::PinRowPins => "pinned messages",

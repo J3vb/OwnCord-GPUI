@@ -214,7 +214,7 @@ Settings rows are the settings tabs of the current client.
 | --- | --- |
 | Message search | partial: search request, filters, paging and results model (no results panel yet) |
 | Quick switcher | not started |
-| Emoji / member / channel autocomplete | in progress: view model finds the `@`, `#` and `:` token at the caret and ranks members (recent authors first), `@everyone`/`@here` and roles by permission, channels and server emoji as today; the Unicode emoji catalog is built (D-165); the list (UI-30) not built |
+| Emoji / member / channel autocomplete | in progress: view model finds the `@`, `#` and `:` token at the caret and ranks members (recent authors first), `@everyone`/`@here` and roles by permission, channels and server emoji as today; the Unicode emoji catalog is built (D-165); the list (UI-30) above the main composer: headed sections (members with avatar, presence and @handle; roles with their color and member count; `@everyone`/`@here` with a note; channels with their type; emoji with their name), Up/Down move, Tab or Enter picks, Escape closes until the token changes; a picked member or role is sent as its id token while its `@name` stays whole, and the picks are kept with the draft. Not yet: server emoji in the `:` list, the list in the DM popup and the edit field, the edit field turning id tokens back into names |
 
 ## Themes, i18n
 
