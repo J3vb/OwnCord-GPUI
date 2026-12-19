@@ -87,6 +87,7 @@ fn params_with(server: &FakeServer, token: &str, conn: MemConnector) -> ConnectP
         leave_owed: false,
         account: None,
         server: None,
+        media: None,
     }
 }
 

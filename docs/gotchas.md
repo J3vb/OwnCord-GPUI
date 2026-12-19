@@ -1293,3 +1293,19 @@ Neutral, factual wording only: this repository is public.
 - Fix: an inner spoiler joins its outer one in the Rust lowering and in the corpus generator; a unit test and three corpus cases cover it.
 - Date: 2026-12-17; Status: resolved (2026-12-17).
 - Refs: `crates/owncord-text/src/markup/mod.rs` (`Builder::inline`), `scripts/markup-corpus/gen.mjs`.
+
+## Settings and Log out (lane S)
+
+### G-420 Two checkouts sharing one `CARGO_TARGET_DIR` build against each other's crates
+- Symptom: after building a git worktree of this repo into the main checkout's `target/`, the main checkout fails with errors about fields and types that its own source has (`MessageRow has no field named link_cards`).
+- Cause: Cargo names the artefacts of a workspace member by package name and version, not by path, so both checkouts write the same `owncord-core` file; a fingerprint from the other checkout can count as fresh.
+- Fix: give each checkout its own target directory. To recover, touch the sources or `cargo clean -p` the stale crates.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: Cargo book, "Build cache".
+
+### G-421 A click on an element that takes no focus leaves the window with none
+- Symptom: after the Log out dialog closed, the composer no longer got typing and the shell's keys did nothing until the user clicked a field.
+- Cause: GPUI moves the focus on mouse down; a click on the user bar (no focus handle) blurs the composer, and the dialog's Cancel button, which had the focus last, is gone when the dialog closes.
+- Fix: `ConfirmDialog::ask` remembers what had the focus and gives it back on every way out; the status menu focuses the composer before asking, and the settings window gives the focus back to what had it before it opened.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/owncord-ui/src/confirm.rs`, `app/features/feat-chat/src/views/status_menu.rs`, `app/features/feat-settings/src/window.rs`.

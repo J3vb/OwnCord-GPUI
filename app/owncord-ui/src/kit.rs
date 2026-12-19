@@ -42,7 +42,12 @@ gpui_kit::assets::icon_assets!(
         Video,
         Monitor,
         Music,
-        PhoneOff
+        PhoneOff,
+        Shield,
+        Image,
+        Keyboard,
+        ScrollText,
+        LogOut
     ]
 );
 
@@ -417,6 +422,11 @@ impl Button {
     /// A labelled button.
     pub fn new(id: impl Into<ElementId>, kind: ButtonKind, label: Text) -> Self {
         Self::styled(KitButton::new(id).label(label.resolve()), kind)
+    }
+
+    /// A button labelled with user content (a device name).
+    pub fn user(id: impl Into<ElementId>, kind: ButtonKind, label: UserText) -> Self {
+        Self::styled(KitButton::new(id).label(label.0), kind)
     }
 
     /// An icon-only button; `label` names it for tooltips.

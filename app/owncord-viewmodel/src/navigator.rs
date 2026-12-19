@@ -38,6 +38,9 @@ pub enum RouteKind {
     Connect,
     /// The server shell (channel tree, main pane, member list).
     Server,
+    /// The settings window, drawn over the route's view while open
+    /// (UI-15); not a main route of its own.
+    Settings,
 }
 
 impl Route {
@@ -72,6 +75,7 @@ pub struct Navigator {
     main_at_bottom: bool,
     dm_at_bottom: bool,
     published: Option<VisiblePanes>,
+    settings: Option<crate::SettingsTab>,
 }
 
 impl Default for Navigator {
@@ -86,6 +90,7 @@ impl Default for Navigator {
             main_at_bottom: true,
             dm_at_bottom: true,
             published: None,
+            settings: None,
         }
     }
 }
@@ -198,11 +203,31 @@ impl Navigator {
         changed
     }
 
-    /// Back to the connect screen (sign-out, session ended).
+    /// The settings window's tab, `None` when it is closed.
+    pub fn settings(&self) -> Option<crate::SettingsTab> {
+        self.settings
+    }
+
+    /// Opens the settings window on `tab`, or moves it there. Returns
+    /// whether anything changed.
+    pub fn open_settings(&mut self, tab: crate::SettingsTab) -> bool {
+        let changed = self.settings != Some(tab);
+        self.settings = Some(tab);
+        changed
+    }
+
+    /// Closes the settings window. Returns whether it was open.
+    pub fn close_settings(&mut self) -> bool {
+        self.settings.take().is_some()
+    }
+
+    /// Back to the connect screen (sign-out, session ended); the settings
+    /// window closes with the session.
     pub fn show_connect(&mut self) -> bool {
         if self.main == Route::Connect {
             return false;
         }
+        self.settings = None;
         self.main = Route::Connect;
         self.close_dm_surfaces();
         true
@@ -381,8 +406,11 @@ impl Navigator {
             thread: None,
             open_dm: self.open_dm,
             window_focused: self.window_focused,
-            main_at_bottom: self.main_at_bottom && self.main_channel().is_some(),
-            dm_at_bottom: self.dm_at_bottom && self.open_dm.is_some(),
+            // The settings window covers the channel: nothing is being read.
+            main_at_bottom: self.main_at_bottom
+                && self.main_channel().is_some()
+                && self.settings.is_none(),
+            dm_at_bottom: self.dm_at_bottom && self.open_dm.is_some() && self.settings.is_none(),
         }
     }
 
@@ -545,5 +573,37 @@ mod tests {
         n.open_dm_popup(c(42));
         assert!(n.close_dm_tabs(&[c(42), c(41)]));
         assert_eq!((n.dm_tabs(), n.open_dm()), (&[c(40)][..], None));
+    }
+
+    #[test]
+    fn the_settings_window_opens_moves_and_closes_with_the_session() {
+        use crate::SettingsTab;
+        let mut n = Navigator::new();
+        assert!(n.open_server(SessionId::new(1).unwrap()));
+        assert!(n.open_settings(SettingsTab::VoiceVideo));
+        assert!(!n.open_settings(SettingsTab::VoiceVideo));
+        assert!(n.open_settings(SettingsTab::About));
+        assert_eq!(n.settings(), Some(SettingsTab::About));
+        assert!(n.close_settings());
+        assert!(!n.close_settings());
+        n.open_settings(SettingsTab::About);
+        assert!(n.show_connect());
+        assert_eq!(n.settings(), None);
+    }
+
+    /// Nothing behind the settings window counts as read; closing it
+    /// publishes the channel as read again.
+    #[test]
+    fn the_settings_window_stops_read_marks_until_it_closes() {
+        use crate::SettingsTab;
+        let mut n = Navigator::new();
+        n.open_channel(s(1), c(5));
+        n.set_window_focused(true);
+        n.set_main_at_bottom(true);
+        assert!(n.take_publish().unwrap().main_at_bottom);
+        n.open_settings(SettingsTab::About);
+        assert!(!n.take_publish().unwrap().main_at_bottom);
+        n.close_settings();
+        assert!(n.take_publish().unwrap().main_at_bottom);
     }
 }
