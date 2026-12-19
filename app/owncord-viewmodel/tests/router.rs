@@ -199,6 +199,81 @@ fn a_removed_open_channel_is_left(cx: &mut TestAppContext) {
     });
 }
 
+fn dm(id: i64) -> Arc<owncord_client::types::DmRow> {
+    Arc::new(owncord_client::types::DmRow {
+        id: ch(id),
+        name: Arc::from(""),
+        is_group: false,
+        peers: Arc::new([owncord_client::types::DmPeer {
+            id: UserId::new(id + 1000).unwrap(),
+            username: Arc::from("ann"),
+            display_name: Arc::from(""),
+            avatar: Arc::from(""),
+            status: owncord_client::types::UserStatus::Online,
+        }]),
+        owner: None,
+        icon: Arc::from(""),
+        last_message: None,
+        preview: Arc::from(""),
+        last_at: Arc::from(""),
+    })
+}
+
+fn unread(c: i64, n: u32) -> DeltaKind {
+    let mut row = owncord_client::types::UnreadRow::default();
+    row.unread = n;
+    DeltaKind::UnreadChanged {
+        channel: ch(c),
+        unread: row,
+    }
+}
+
+/// The DM list reaches the Direct entity; the counters of a sign-in open
+/// no tab, a later message does, and a closed DM loses its tab.
+#[gpui::test]
+fn dm_counters_bring_tabs_back_after_the_sign_in(cx: &mut TestAppContext) {
+    let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
+    let group = |rev: u64, deltas: Vec<DeltaKind>| DeltaGroup::new(sid(1), Rev(rev), deltas);
+    cx.update(|cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(tree(sid(1)), cx);
+            m.navigator.update(cx, |n, _| n.open_channel(sid(1), ch(1)));
+            m.apply_group(
+                group(
+                    2,
+                    vec![
+                        DeltaKind::DmsChanged {
+                            dms: Arc::new([dm(40), dm(41)]),
+                        },
+                        unread(40, 3),
+                    ],
+                ),
+                cx,
+            );
+        });
+        let m = models.read(cx);
+        assert_eq!(m.direct.read(cx).entries(sid(1)).len(), 2);
+        assert!(m.navigator.read(cx).dm_tabs().is_empty());
+        models.update(cx, |m, cx| m.apply_group(group(3, vec![unread(41, 1)]), cx));
+        assert_eq!(models.read(cx).navigator.read(cx).dm_tabs(), [ch(41)]);
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                group(
+                    4,
+                    vec![
+                        DeltaKind::ChannelRemoved { channel: ch(41) },
+                        DeltaKind::DmsChanged {
+                            dms: Arc::new([dm(40)]),
+                        },
+                    ],
+                ),
+                cx,
+            );
+        });
+        assert!(models.read(cx).navigator.read(cx).dm_tabs().is_empty());
+    });
+}
+
 /// `after_turn` runs once per turn, after the turn's groups were applied,
 /// and `open_window` never creates a window.
 #[gpui::test]

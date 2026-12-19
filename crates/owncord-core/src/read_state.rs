@@ -41,15 +41,20 @@ pub const UNREAD_CAP: u32 = 100;
 /// Which panes are on screen, as far as read state cares.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ReadPanes {
-    /// The channel being read: `main` while the window is focused and the
-    /// pane is at the bottom.
-    pub reading: Option<ChannelId>,
+    /// The conversations being read, while the window is focused: the main
+    /// pane's channel when it is at the bottom, and the DM popup's when it
+    /// is at the bottom.
+    pub reading: [Option<ChannelId>; 2],
     /// Channels with a live subscription (main, thread, DM popup): their own
     /// `chat_message`s count, so `channel_activity` for them is ignored.
     pub live: [Option<ChannelId>; 3],
 }
 
 impl ReadPanes {
+    fn is_reading(&self, c: ChannelId) -> bool {
+        self.reading.contains(&Some(c))
+    }
+
     fn is_live(&self, c: ChannelId) -> bool {
         self.live.contains(&Some(c))
     }
@@ -105,10 +110,12 @@ impl ReadTracker {
         *at = (*at).max(id);
     }
 
-    /// The channel being read shows rows up to `shown`: read it that far,
+    /// `channel`, being read, shows rows up to `shown`: read it that far,
     /// and clear its badge when that is its newest message.
-    pub fn sync(&mut self, shown: Option<MessageId>) -> Option<DeltaKind> {
-        let channel = self.panes.reading?;
+    pub fn sync(&mut self, channel: ChannelId, shown: Option<MessageId>) -> Option<DeltaKind> {
+        if !self.panes.is_reading(channel) {
+            return None;
+        }
         let shown = shown?;
         let row = self.rows.get(&channel).copied()?;
         if row.last_read < Some(shown) {
@@ -175,9 +182,14 @@ impl ReadTracker {
         self.panes = panes;
     }
 
-    /// The channel being read, if any.
-    pub fn reading(&self) -> Option<ChannelId> {
-        self.panes.reading
+    /// The conversations being read (main pane, DM popup).
+    pub fn reading(&self) -> impl Iterator<Item = ChannelId> + '_ {
+        self.panes.reading.iter().flatten().copied()
+    }
+
+    /// Whether `channel` is being read.
+    pub fn is_reading(&self, channel: ChannelId) -> bool {
+        self.panes.is_reading(channel)
     }
 
     /// A live `chat_message` (the window may or may not be on screen). A
@@ -198,7 +210,7 @@ impl ReadTracker {
             next.last_read = Some(m.id);
             next.unread = 0;
             next.mentions = 0;
-        } else if self.panes.reading != Some(c) {
+        } else if !self.panes.is_reading(c) {
             next.unread = next.unread.saturating_add(1).min(UNREAD_CAP);
         }
         self.set(c, next)
@@ -212,7 +224,7 @@ impl ReadTracker {
             return Vec::new();
         };
         let last_read = r.last_read();
-        let reading = self.panes.reading == Some(c);
+        let reading = self.panes.is_reading(c);
         let next = UnreadRow {
             unread: if reading {
                 0
@@ -232,7 +244,7 @@ impl ReadTracker {
         let Some(row) = self.rows.get(&channel).copied() else {
             return Vec::new();
         };
-        if self.panes.reading == Some(channel) {
+        if self.panes.is_reading(channel) {
             return Vec::new();
         }
         self.set(

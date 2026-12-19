@@ -430,16 +430,20 @@ impl DomainState {
         self.read_sync()
     }
 
-    /// Reads the channel being read up to the newest row its window shows,
-    /// once the window is live.
+    /// Reads each conversation being read up to the newest row its window
+    /// shows, once the window is live.
     fn read_sync(&mut self) -> Vec<DeltaKind> {
-        let shown = self.read.reading().and_then(|c| {
-            self.windows
+        let reading: Vec<ChannelId> = self.read.reading().collect();
+        let mut out = Vec::new();
+        for c in reading {
+            let shown = self
+                .windows
                 .get(&WindowKey(c))
                 .filter(|w| !w.stale && w.newer == HistoryEdge::End)
-                .and_then(|w| w.rows.keys().next_back().copied())
-        });
-        self.read.sync(shown).into_iter().collect()
+                .and_then(|w| w.rows.keys().next_back().copied());
+            out.extend(self.read.sync(c, shown));
+        }
+        out
     }
 
     /// A mark that could not be written goes back in the queue.
@@ -475,9 +479,9 @@ impl DomainState {
         self.read.take_marks(now)
     }
 
-    /// The channel whose counters the reader keeps at zero (it is read).
-    pub fn reading(&self) -> Option<ChannelId> {
-        self.read.reading()
+    /// Whether the reader keeps `channel`'s counters at zero (it is read).
+    pub fn is_reading(&self, channel: ChannelId) -> bool {
+        self.read.is_reading(channel)
     }
 
     /// A channel's unread counters.

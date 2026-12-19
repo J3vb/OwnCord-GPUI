@@ -2075,7 +2075,7 @@ impl Task {
                 // The channel being read keeps no total; its frames are not
                 // rises.
                 let previous = match self.domain.unread(c) {
-                    _ if self.domain.reading() == Some(c) => None,
+                    _ if self.domain.is_reading(c) => None,
                     Some(row) => Some(row.mentions),
                     None => Some(self.alert_memory.untracked_mentions(c, m.count)),
                 };
@@ -2570,9 +2570,11 @@ impl Task {
             self.sub_action(a, live);
         }
         let read = ReadPanes {
-            reading: panes
-                .main_channel
-                .filter(|_| panes.window_focused && panes.main_at_bottom),
+            reading: [
+                panes.main_channel.filter(|_| panes.main_at_bottom),
+                panes.open_dm.filter(|_| panes.dm_at_bottom),
+            ]
+            .map(|c| c.filter(|_| panes.window_focused)),
             live: [panes.main_channel, panes.thread, panes.open_dm],
         };
         let d = self.domain.set_read_panes(read);

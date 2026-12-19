@@ -76,7 +76,7 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| 1:1 DMs | partial: core keeps the DM list (from `ready`, `dm_channel_open`/`dm_channel_close`, live messages) with unread counters, and opens or closes a DM over REST; no DM screens yet |
+| 1:1 DMs | partial: core keeps the DM list (from `ready`, `dm_channel_open`/`dm_channel_close`, live messages) with unread counters, and opens or closes a DM over REST; the view model has the DM list, the tab rules (per server, at most 20, a new message brings a tab back) and the popup, which marks read at the bottom; no DM screens yet, tabs not saved across restarts |
 | Group DMs | not started |
 | Message requests | not started |
 | DM privacy | not started |
