@@ -97,6 +97,12 @@ pub fn relative(unix: i64, now: i64) -> Option<(bool, i64, RelUnit)> {
     Some((diff > 0, i64::try_from(n).unwrap_or(i64::MAX), unit))
 }
 
+/// An RFC 3339 time (a DM's last message time) as Unix seconds; `None`
+/// when empty or malformed.
+pub fn parse_rfc3339(text: &str) -> Option<i64> {
+    text.parse::<Timestamp>().ok().map(|t| t.as_second())
+}
+
 /// The current Unix time in seconds.
 pub fn now_unix() -> i64 {
     Timestamp::now().as_second()
@@ -158,6 +164,13 @@ pub fn clock(local: DateTime) -> String {
 mod tests {
     use super::*;
     use jiff::civil::date;
+
+    #[test]
+    fn a_dm_time_parses_or_is_none() {
+        assert_eq!(parse_rfc3339("2026-12-19T10:00:00Z"), Some(1_797_674_400));
+        assert_eq!(parse_rfc3339(""), None);
+        assert_eq!(parse_rfc3339("yesterday"), None);
+    }
 
     #[test]
     fn days_are_today_yesterday_or_written_out() {

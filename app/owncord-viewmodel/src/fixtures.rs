@@ -8,9 +8,9 @@ use gpui::{App, Entity};
 use jiff::Timestamp;
 use owncord_client::types::{
     AttemptId, Byline, CallMedia, CallStatus, CategoryId, ChannelId, ChannelKind, ChannelRow,
-    ConnectionState, DeltaGroup, DeltaKind, EngineState, JoinAttempt, MemberRow, MessageId,
-    MessageKey, MessageRow, PresenceRow, RequestId, Rev, RowState, SessionId, UserId, UserStatus,
-    VoiceOwner, VoiceStateRow, WindowKey,
+    ConnectionState, DeltaGroup, DeltaKind, DmPeer, DmRow, EngineState, JoinAttempt, MemberRow,
+    MessageId, MessageKey, MessageRow, PresenceRow, RequestId, Rev, RowState, SessionId, UnreadRow,
+    UserId, UserStatus, VoiceOwner, VoiceStateRow, WindowKey,
 };
 
 use crate::router::ViewModels;
@@ -237,5 +237,94 @@ pub fn call(
             cx,
         );
         m.set_call_status(CallStatus::Held { owner, media }, started, cx);
+    });
+}
+
+/// A 1:1 DM, channel `channel`, with the sample person `peer_name` (user
+/// `peer_id`) and `preview` as its last line (sent a minute ago).
+pub fn dm(channel: i64, peer_name: &str, peer_id: i64, preview: &str) -> Arc<DmRow> {
+    let at = Timestamp::now()
+        .checked_sub(jiff::SignedDuration::from_secs(60))
+        .unwrap_or_else(|_| Timestamp::now());
+    Arc::new(DmRow {
+        id: id(channel, ChannelId::new),
+        name: Arc::from(""),
+        is_group: false,
+        peers: vec![DmPeer {
+            id: user(peer_id),
+            username: Arc::from(peer_name),
+            display_name: Arc::from(""),
+            avatar: Arc::from(""),
+            status: UserStatus::Online,
+        }]
+        .into(),
+        owner: None,
+        icon: Arc::from(""),
+        last_message: None,
+        preview: Arc::from(preview),
+        last_at: Arc::from(at.to_string()),
+    })
+}
+
+/// Replaces `session`'s open DMs (most recent first) as core does.
+pub fn set_dms(
+    models: &Entity<ViewModels>,
+    session: SessionId,
+    dms: Vec<Arc<DmRow>>,
+    cx: &mut App,
+) {
+    let group = DeltaGroup::new(
+        session,
+        Rev(100),
+        vec![DeltaKind::DmsChanged { dms: dms.into() }],
+    );
+    models.update(cx, |m, cx| {
+        m.apply_group(group, cx);
+    });
+}
+
+/// Sets `channel`'s unread and mention counters in `session`.
+pub fn set_unread(
+    models: &Entity<ViewModels>,
+    session: SessionId,
+    channel: i64,
+    unread: u32,
+    mentions: u32,
+    cx: &mut App,
+) {
+    let mut row = UnreadRow::default();
+    row.unread = unread;
+    row.mentions = mentions;
+    let group = DeltaGroup::new(
+        session,
+        Rev(101),
+        vec![DeltaKind::UnreadChanged {
+            channel: id(channel, ChannelId::new),
+            unread: row,
+        }],
+    );
+    models.update(cx, |m, cx| {
+        m.apply_group(group, cx);
+    });
+}
+
+/// Sets who types in `channel` of `session` (`users` are user ids).
+pub fn set_typing(
+    models: &Entity<ViewModels>,
+    session: SessionId,
+    channel: i64,
+    users: &[i64],
+    cx: &mut App,
+) {
+    let group = DeltaGroup::new(
+        session,
+        Rev(102),
+        vec![DeltaKind::TypingChanged {
+            channel: id(channel, ChannelId::new),
+            users: users.iter().map(|u| user(*u)).collect(),
+        }],
+    );
+    models.update(cx, |m, cx| {
+        m.apply_group(group, cx);
     });
 }

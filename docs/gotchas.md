@@ -327,6 +327,27 @@ Neutral, factual wording only: this repository is public.
 - Fix: `cargo clean`, then build again (about 35 GB for clippy and tests of the workspace without the WebRTC crates).
 - Date: 2026-12-19; Status: workaround.
 
+### G-402 A press on the Direct button closed its panel and the click opened it again
+- Symptom: a second click on the Direct button, with its panel open, closed the panel and at once showed it again, so the button could not close it.
+- Cause: GPUI sends "mouse down outside" to the panel in the capture phase of the press, before the button's click handler runs. The press closed the panel as a click outside, and the button's click then toggled it back open.
+- Fix: the dock keeps the bounds the Direct and "+N" buttons were drawn at (an invisible canvas in each) and ignores a press that lands on the button that toggles the panel or menu. The test `the_direct_panel_lists_chats_and_opens_the_popup` presses the button twice.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/features/feat-chat/src/views/direct.rs` (`press_outside_panel`, `probe`).
+
+### G-403 A popup hidden by a narrow window kept being read
+- Symptom: none seen yet; found while building the popup. Shrinking the window under 800 px hides the tabs and the popup, but the navigator still held the open DM.
+- Cause: core marks the popup's DM read while `VisiblePanes::open_dm` is set and `dm_at_bottom` is true, whether or not the popup is drawn.
+- Fix: the dock minimises the popup in the frame a narrow window would hide it, so nothing is read unseen. The popup does not come back when the window widens again. The test `narrowing_the_window_folds_the_popup` covers it.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/features/feat-chat/src/views/direct.rs` (`render`).
+
+### G-404 A click on a tab's x also clicked the tab
+- Symptom: none in the shipped code; the x sits inside the tab, so without a guard a click on it would close the tab and then show or minimise its popup.
+- Cause: GPUI runs the click handlers of an element and of its parents; the x's handler runs first and the tab's after it.
+- Fix: the x's handler stops propagation, as the "+N" menu's row x does. The test `a_tabs_x_closes_it_without_touching_the_shown_popup` checks that the popup of another DM stays and that closing the shown tab closes its popup.
+- Date: 2026-12-19; Status: resolved by design.
+- Refs: `app/features/feat-chat/src/views/direct.rs` (`tab`, `more_menu`).
+
 ### G-076 Fixture placeholders reuse `<id:string>` for client message ids
 - Symptom: contract tests fail to decode `chat_send` and `chat_send_ok` fixtures after placeholder substitution.
 - Cause: the epoch-2 fixtures write `<id:string>` both for envelope ids (UUIDs) and for `client_message_id`, which has its own strict `<13-digit ms>:<uuid v4>` format.
