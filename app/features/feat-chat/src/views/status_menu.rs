@@ -8,10 +8,9 @@
 use std::sync::Arc;
 
 use gpui::{
-    Anchor, AnchoredPositionMode, AppContext as _, ClipboardItem, Context, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, anchored, deferred, div, point,
-    prelude::FluentBuilder as _, px,
+    Anchor, AnchoredPositionMode, ClipboardItem, Context, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, anchored, deferred, div, point, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{SessionId, UserId, UserStatus};
 use owncord_ui::components::status_color;
@@ -206,21 +205,21 @@ impl ServerShell {
                 .map(|e| Arc::clone(&e.name))
                 .unwrap_or_default()
         };
+        // The dialog hands the focus back on close. The menu that had it
+        // is closed now, so the composer takes it.
+        self.composer.focus(window, cx);
         let shell = cx.entity().downgrade();
-        let close = {
-            let shell = shell.clone();
-            move |cx: &mut gpui::App| {
-                shell
-                    .update(cx, |s, cx| {
-                        s.overlay.update(cx, |o, cx| o.close_top(cx));
-                    })
-                    .ok();
-            }
-        };
-        let on_confirm: owncord_ui::confirm::OnChoice = {
-            let (shell, close) = (shell.clone(), close.clone());
-            std::rc::Rc::new(move |_, cx| {
-                close(cx);
+        let dialog = ConfirmDialog::ask(
+            &self.overlay,
+            "log-out",
+            Text::new(Key::LogOut),
+            vec![
+                Text::new(Key::LogOutBody).arg("server", server.to_string()),
+                Text::new(Key::LogOutForgets),
+            ],
+            Text::new(Key::LogOut),
+            ButtonKind::Danger,
+            move |_, cx| {
                 shell
                     .update(cx, |s, cx| {
                         // The session may have ended while the dialog was open.
@@ -229,30 +228,23 @@ impl ServerShell {
                         }
                     })
                     .ok();
-            })
-        };
-        let on_cancel: owncord_ui::confirm::OnChoice = std::rc::Rc::new(move |_, cx| close(cx));
-        let dialog = cx.new(|cx| {
-            ConfirmDialog::new(
-                "log-out",
-                Text::new(Key::LogOut),
-                vec![
-                    Text::new(Key::LogOutBody).arg("server", server.to_string()),
-                    Text::new(Key::LogOutForgets),
-                ],
-                Text::new(Key::LogOut),
-                ButtonKind::Danger,
-                on_confirm,
-                on_cancel,
-                cx,
-            )
-        });
-        self.overlay.update(cx, |o, cx| {
-            o.push(dialog.clone().into(), Some(Box::new(|_, _| {})), window, cx);
-        });
-        let cancel = dialog.read(cx).cancel_handle();
-        window.focus(&cancel, cx);
+            },
+            window,
+            cx,
+        );
+        self.confirm_session = Some(session);
         self.confirm = Some(dialog.downgrade());
+    }
+
+    /// Closes a confirm dialog whose session is no longer the active one
+    /// (it ended, or another server's tab was picked).
+    pub(crate) fn drop_stale_confirm(&mut self, cx: &mut Context<Self>) {
+        let open = self.confirm.as_ref().is_some_and(|d| d.upgrade().is_some());
+        if open && self.own_presence(cx).session != self.confirm_session {
+            self.overlay.update(cx, |o, cx| o.clear(cx));
+            self.confirm = None;
+            self.confirm_session = None;
+        }
     }
 
     /// Whether an open confirm dialog has Cancel focused; `None` when no

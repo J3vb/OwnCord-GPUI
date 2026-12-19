@@ -6,8 +6,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, Context, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Styled as _, Window, div, px,
+    App, AppContext as _, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, Styled as _, Window, div, px,
 };
 
 use crate::kit::{Button, ButtonKind};
@@ -52,6 +52,54 @@ impl ConfirmDialog {
             on_confirm,
             on_cancel,
         }
+    }
+
+    /// Shows a dialog on `host` and focuses its Cancel. Cancel, Escape and
+    /// a click outside close it; the confirm button closes it and then
+    /// calls `on_confirm`. Each way out gives the focus back to what had it
+    /// before, so the screen's own keys work again.
+    #[allow(clippy::too_many_arguments, reason = "a plain constructor")]
+    pub fn ask(
+        host: &Entity<crate::OverlayHost>,
+        id: &'static str,
+        title: Text,
+        lines: Vec<Text>,
+        confirm: Text,
+        kind: ButtonKind,
+        on_confirm: impl Fn(&mut Window, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<Self> {
+        let back = window.focused(cx);
+        let refocus = {
+            let back = back.clone();
+            move |window: &mut Window, cx: &mut App| {
+                if let Some(f) = &back {
+                    window.focus(f, cx);
+                }
+            }
+        };
+        let close: OnChoice = {
+            let (host, refocus) = (host.downgrade(), refocus.clone());
+            Rc::new(move |window, cx| {
+                host.update(cx, |o, cx| o.close_top(cx)).ok();
+                refocus(window, cx);
+            })
+        };
+        let confirmed: OnChoice = {
+            let close = Rc::clone(&close);
+            Rc::new(move |window, cx| {
+                close(window, cx);
+                on_confirm(window, cx);
+            })
+        };
+        let dialog = cx.new(|cx| Self::new(id, title, lines, confirm, kind, confirmed, close, cx));
+        host.update(cx, |o, cx| {
+            o.push(dialog.clone().into(), Some(Box::new(refocus)), window, cx);
+        });
+        let cancel = dialog.read(cx).cancel_handle();
+        window.focus(&cancel, cx);
+        dialog
     }
 
     /// Cancel's focus handle: focus it after pushing the dialog.

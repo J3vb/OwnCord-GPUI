@@ -92,6 +92,8 @@ pub struct ServerShell {
     pub(crate) overlay: Entity<OverlayHost>,
     /// The confirm dialog last opened.
     pub(crate) confirm: Option<gpui::WeakEntity<owncord_ui::ConfirmDialog>>,
+    /// The session the open confirm dialog is about.
+    pub(crate) confirm_session: Option<SessionId>,
     /// The typing line, its own view: typing is the chattiest change.
     pub(crate) typing: Entity<super::messages::TypingLine>,
     /// The offline banner, its own view: its countdown ticks each second.
@@ -172,6 +174,7 @@ impl ServerShell {
             }
         }));
         subs.push(cx.observe_in(&servers, window, |this, _, window, cx| {
+            this.drop_stale_confirm(cx);
             this.update_placeholder(window, cx);
             cx.notify();
         }));
@@ -232,6 +235,7 @@ impl ServerShell {
             custom_status,
             overlay: cx.new(OverlayHost::new),
             confirm: None,
+            confirm_session: None,
             typing,
             offline,
             voice_panel,

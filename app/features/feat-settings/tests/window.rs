@@ -216,3 +216,35 @@ fn log_out_asks_first_and_cancel_keeps_the_session(cx: &mut TestAppContext) {
     click(&mut vcx, "settings-log-out-confirm");
     assert_eq!(fake.log_outs.borrow().as_slice(), &[session()]);
 }
+
+/// Leaving for the sign-in screen closes the window and its open dialog;
+/// the focus goes back to what had it before the window opened.
+#[gpui::test]
+fn closing_drops_the_dialog_and_gives_the_focus_back(cx: &mut TestAppContext) {
+    let (_, _, mut vcx, models) = open(cx);
+    let before = vcx.update(|w, cx| {
+        let h = cx.focus_handle();
+        w.focus(&h, cx);
+        h
+    });
+    open_tab(&mut vcx, &models, SettingsTab::About);
+    click(&mut vcx, "settings-log-out");
+    bounds(&mut vcx, "settings-log-out-confirm");
+
+    vcx.update(|_, cx| {
+        let navigator = models.read(cx).navigator.clone();
+        navigator.update(cx, |n, cx| {
+            n.show_connect();
+            cx.notify();
+        });
+    });
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("settings-window").is_none());
+    assert!(vcx.update(|w, _| before.is_focused(w)), "focus came back");
+
+    open_tab(&mut vcx, &models, SettingsTab::About);
+    assert!(
+        vcx.debug_bounds("settings-log-out-confirm").is_none(),
+        "the old dialog is gone"
+    );
+}

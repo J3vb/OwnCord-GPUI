@@ -48,6 +48,10 @@ pub struct SettingsWindow {
     focus: FocusHandle,
     overlay: Entity<OverlayHost>,
     devices: Vec<DeviceInfo>,
+    /// Whether the device list was read since the window opened.
+    devices_read: bool,
+    /// What had the focus before the window opened; it gets it back.
+    back: Option<FocusHandle>,
     /// Whether the window was open at the last navigator change.
     was_open: bool,
     _subscriptions: Vec<Subscription>,
@@ -69,6 +73,8 @@ impl SettingsWindow {
                 let open = navigator.read(cx).settings().is_some();
                 if open && !this.was_open {
                     this.opened(window, cx);
+                } else if !open && this.was_open {
+                    this.closed(window, cx);
                 }
                 this.was_open = open;
                 cx.notify();
@@ -81,6 +87,8 @@ impl SettingsWindow {
             focus: cx.focus_handle(),
             overlay: cx.new(OverlayHost::new),
             devices: Vec::new(),
+            devices_read: false,
+            back: None,
             was_open: false,
             _subscriptions: subs,
         };
@@ -94,17 +102,30 @@ impl SettingsWindow {
     /// Each time the window opens: keys go to it and the device list is
     /// read again (a headset may have been plugged in).
     fn opened(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.back = window.focused(cx);
+        self.overlay.update(cx, |o, cx| o.clear(cx));
         window.focus(&self.focus, cx);
         self.search.set_value("", window, cx);
         self.reload_devices(cx);
     }
 
+    /// However it closed (Escape, the X, leaving for the sign-in screen):
+    /// a dialog it showed goes too, and the focus goes back.
+    fn closed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.overlay.update(cx, |o, cx| o.clear(cx));
+        if let Some(back) = self.back.take() {
+            window.focus(&back, cx);
+        }
+    }
+
     fn reload_devices(&mut self, cx: &mut Context<Self>) {
+        self.devices_read = false;
         let task = self.actions.audio_devices(cx);
         cx.spawn(async move |this, cx| {
             let devices = task.await;
             this.update(cx, |this, cx| {
                 this.devices = devices;
+                this.devices_read = true;
                 cx.notify();
             })
             .ok();
@@ -130,7 +151,6 @@ impl SettingsWindow {
 
     /// Closes the window (Escape, the X).
     pub fn close(&mut self, cx: &mut Context<Self>) {
-        self.overlay.update(cx, |o, cx| o.clear(cx));
         let navigator = self.models.read(cx).navigator.clone();
         navigator.update(cx, |n, cx| {
             if n.close_settings() {
@@ -184,8 +204,14 @@ impl SettingsWindow {
         if id.is_empty() {
             return Text::new(Key::SettingsDeviceDefault).resolve();
         }
-        match self.devices.iter().find(|d| *d.id.0 == id) {
+        match self
+            .devices
+            .iter()
+            .find(|d| d.kind == kind && *d.id.0 == id)
+        {
             Some(d) => SharedString::from(d.name.to_string()),
+            // Until the list is read, the pick shows as it is saved.
+            None if !self.devices_read => SharedString::from(id),
             None => Text::new(Key::SettingsDeviceMissing)
                 .arg("name", id)
                 .resolve(),
@@ -205,46 +231,28 @@ impl SettingsWindow {
             return;
         };
         let me = cx.entity().downgrade();
-        let close = {
-            let me = me.clone();
-            move |cx: &mut gpui::App| {
-                me.update(cx, |s, cx| s.overlay.update(cx, |o, cx| o.close_top(cx)))
-                    .ok();
-            }
-        };
-        let on_confirm: owncord_ui::confirm::OnChoice = {
-            let close = close.clone();
-            Rc::new(move |_, cx| {
-                close(cx);
+        ConfirmDialog::ask(
+            &self.overlay,
+            "settings-log-out",
+            Text::new(Key::LogOut),
+            vec![
+                Text::new(Key::LogOutBody).arg("server", server),
+                Text::new(Key::LogOutForgets),
+            ],
+            Text::new(Key::LogOut),
+            ButtonKind::Danger,
+            move |_, cx| {
                 me.update(cx, |s, cx| {
+                    // The session may have ended while the dialog was open.
                     if s.active_session(cx).map(|(id, _)| id) == Some(session) {
                         s.actions.log_out(session, cx);
                     }
                 })
                 .ok();
-            })
-        };
-        let on_cancel: owncord_ui::confirm::OnChoice = Rc::new(move |_, cx| close(cx));
-        let dialog = cx.new(|cx| {
-            ConfirmDialog::new(
-                "settings-log-out",
-                Text::new(Key::LogOut),
-                vec![
-                    Text::new(Key::LogOutBody).arg("server", server),
-                    Text::new(Key::LogOutForgets),
-                ],
-                Text::new(Key::LogOut),
-                ButtonKind::Danger,
-                on_confirm,
-                on_cancel,
-                cx,
-            )
-        });
-        self.overlay.update(cx, |o, cx| {
-            o.push(dialog.clone().into(), Some(Box::new(|_, _| {})), window, cx);
-        });
-        let cancel = dialog.read(cx).cancel_handle();
-        window.focus(&cancel, cx);
+            },
+            window,
+            cx,
+        );
     }
 
     fn title_bar(&self, tab: SettingsTab, cx: &mut Context<Self>) -> impl IntoElement + use<> {
