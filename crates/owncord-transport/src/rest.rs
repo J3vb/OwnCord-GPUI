@@ -162,6 +162,22 @@ impl Transport {
         self.execute(request, bearer, cap).await
     }
 
+    /// `DELETE` a server-relative path; returns the reply body.
+    ///
+    /// # Errors
+    ///
+    /// Any [`TransportError`].
+    pub async fn delete(
+        &self,
+        path: &str,
+        bearer: Option<&SecretString>,
+        cap: Option<u64>,
+    ) -> Result<Vec<u8>, TransportError> {
+        let url = self.addr.resolve(path)?;
+        let request = self.http.delete(url);
+        self.execute(request, bearer, cap).await
+    }
+
     /// `POST /api/v1/auth/login`.
     ///
     /// # Errors

@@ -18,14 +18,16 @@ use owncord_core::connection::BoxFuture;
 use owncord_core::{
     ApiError, HistoryQuery, HistorySource, SearchRequest, SearchSort, SearchSource,
 };
-use owncord_proto::ChannelId;
 use owncord_proto::payloads::{MessagePage, SearchPage};
+use owncord_proto::{ChannelId, MessageId};
 use owncord_transport::test_support::ServerWs;
 use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinSet;
 
 use crate::mem::{MemFrame, MemServerEnd};
+
+mod actions;
 
 /// Events kept for replay (the server's in-memory ring).
 pub const RING: usize = 1_000;
@@ -93,6 +95,11 @@ pub struct Script {
     pub join_to_create: Vec<(i64, i64)>,
     /// Answer the next search with this HTTP status instead of results.
     pub search_status: Option<u16>,
+    /// Refuse every `reaction_add` with `REACTION_LIMIT`.
+    pub refuse_reactions: bool,
+    /// Accept this many more reaction frames, then refuse each with
+    /// `RATE_LIMITED` (`None`: no limit).
+    pub reaction_budget: Option<usize>,
 }
 
 #[derive(Debug, Clone)]
@@ -131,6 +138,8 @@ struct State {
     presence_at: HashMap<i64, tokio::time::Instant>,
     /// Every search request's path, in order.
     searches: Vec<String>,
+    /// Reactions per message: each emoji with the users who chose it.
+    reactions: BTreeMap<i64, Vec<(String, std::collections::BTreeSet<i64>)>>,
 }
 
 #[derive(Debug)]
@@ -201,6 +210,7 @@ impl FakeServer {
                     auths: 0,
                     presence_at: HashMap::new(),
                     searches: Vec::new(),
+                    reactions: BTreeMap::new(),
                 }),
                 tasks: Mutex::new(JoinSet::new()),
                 changed: Notify::new(),
@@ -540,10 +550,20 @@ impl FakeServer {
         self.touched();
     }
 
-    /// History for revalidation, served from the store.
+    /// History for revalidation, served from the store, as nobody in
+    /// particular sees it (no reaction is `me`).
     pub fn history(&self) -> Arc<dyn HistorySource> {
         Arc::new(FakeHistory {
             server: self.clone(),
+            viewer: None,
+        })
+    }
+
+    /// History as user `viewer` reads it (`me` on their reactions).
+    pub fn history_for(&self, viewer: i64) -> Arc<dyn HistorySource> {
+        Arc::new(FakeHistory {
+            server: self.clone(),
+            viewer: Some(viewer),
         })
     }
 
@@ -678,6 +698,10 @@ impl State {
                 }
             }
             "chat_send" => self.chat_send(conn, p, id),
+            "chat_edit" => self.chat_edit(conn, p, id),
+            "chat_delete" => self.chat_delete(conn, p, id),
+            "reaction_add" => self.reaction(conn, p, id, true),
+            "reaction_remove" => self.reaction(conn, p, id, false),
             "voice_join" => self.voice_join(conn, p, id),
             "voice_leave" => self.voice_leave(conn),
             "presence_update" => self.presence_update(conn, id),
@@ -1089,6 +1113,7 @@ impl VirtualDevice {
 
 struct FakeHistory {
     server: FakeServer,
+    viewer: Option<i64>,
 }
 
 impl HistorySource for FakeHistory {
@@ -1101,6 +1126,7 @@ impl HistorySource for FakeHistory {
         query: HistoryQuery,
     ) -> BoxFuture<'static, Result<MessagePage, ApiError>> {
         let server = self.server.clone();
+        let viewer = self.viewer;
         Box::pin(async move {
             let (msgs, has_more): (Vec<Value>, bool) = {
                 let st = server.lock();
@@ -1119,6 +1145,14 @@ impl HistorySource for FakeHistory {
                             count > HISTORY_PAGE,
                         )
                     }
+                    (Some(m), HistoryQuery::Message(id)) => (
+                        m.range(..=id.get())
+                            .next_back()
+                            .map(|(_, v)| v.clone())
+                            .into_iter()
+                            .collect(),
+                        false,
+                    ),
                     (Some(m), HistoryQuery::Before(before)) => {
                         let rest = m.range(..before.get());
                         let count = rest.clone().count();
@@ -1132,7 +1166,29 @@ impl HistorySource for FakeHistory {
                     }
                 }
             };
+            let msgs = server.with_reactions(msgs, viewer);
             let page = json!({"messages": msgs, "has_more": has_more});
+            serde_json::from_value(page).map_err(|_| ApiError::BadReply)
+        })
+    }
+
+    fn set_pinned(
+        &self,
+        channel: ChannelId,
+        message: MessageId,
+        pinned: bool,
+    ) -> BoxFuture<'static, Result<(), ApiError>> {
+        let server = self.server.clone();
+        Box::pin(async move { server.set_pinned(channel.get(), message.get(), pinned) })
+    }
+
+    fn pins(&self, channel: ChannelId) -> BoxFuture<'static, Result<MessagePage, ApiError>> {
+        let server = self.server.clone();
+        let viewer = self.viewer;
+        Box::pin(async move {
+            let msgs = server.pinned(channel.get());
+            let msgs = server.with_reactions(msgs, viewer);
+            let page = json!({"messages": msgs, "has_more": false});
             serde_json::from_value(page).map_err(|_| ApiError::BadReply)
         })
     }
