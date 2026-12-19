@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use owncord_proto::payloads::MessagePage;
+use owncord_proto::payloads::{MessagePage, ThreadInfo, ThreadPage};
 use owncord_proto::{ChannelId, MessageId};
 use owncord_transport::Transport;
 use secrecy::SecretString;
@@ -63,6 +63,57 @@ pub trait HistorySource: Send + Sync + 'static {
         let _ = channel;
         Box::pin(async { Err(ApiError::BadReply) })
     }
+
+    /// One page of `channel`'s threads, newest activity first
+    /// (`GET /api/v1/channels/{id}/threads`).
+    fn threads(
+        &self,
+        channel: ChannelId,
+        query: ThreadQuery,
+    ) -> BoxFuture<'static, Result<ThreadPage, ApiError>> {
+        let _ = (channel, query);
+        Box::pin(async { Err(ApiError::BadReply) })
+    }
+
+    /// One thread by id (`GET /api/v1/threads/{id}`).
+    fn thread(&self, id: ChannelId) -> BoxFuture<'static, Result<ThreadInfo, ApiError>> {
+        let _ = id;
+        Box::pin(async { Err(ApiError::BadReply) })
+    }
+}
+
+/// Which page of a channel's threads to read.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ThreadQuery {
+    /// Archived threads instead of open ones.
+    pub archived: bool,
+    /// The previous page's `next_before`; `None` for the first page.
+    pub before: Option<String>,
+}
+
+impl ThreadQuery {
+    /// The query string.
+    fn to_query(&self) -> String {
+        let mut q = format!("archived={}", u8::from(self.archived));
+        if let Some(b) = self.before.as_deref().filter(|b| !b.is_empty()) {
+            q.push_str("&before=");
+            q.push_str(&percent_encode(b));
+        }
+        q
+    }
+}
+
+/// Percent-encodes everything but the URL's unreserved characters.
+fn percent_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(char::from(b));
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }
 
 /// REST history over the pinned transport (`GET /api/v1/channels/{id}/messages`).
@@ -157,5 +208,54 @@ impl HistorySource for RestHistory {
             let text = std::str::from_utf8(&body).map_err(|_| ApiError::BadReply)?;
             owncord_proto::decode_json::<MessagePage>("pins", text).map_err(|_| ApiError::BadReply)
         })
+    }
+
+    fn threads(
+        &self,
+        channel: ChannelId,
+        query: ThreadQuery,
+    ) -> BoxFuture<'static, Result<ThreadPage, ApiError>> {
+        let transport = Arc::clone(&self.transport);
+        let token = self.token.clone();
+        let path = format!("/api/v1/channels/{channel}/threads?{}", query.to_query());
+        Box::pin(async move {
+            let body = transport
+                .get(&path, Some(&token), Some(HISTORY_BODY_CAP))
+                .await?;
+            let text = std::str::from_utf8(&body).map_err(|_| ApiError::BadReply)?;
+            owncord_proto::decode_json::<ThreadPage>("threads", text)
+                .map_err(|_| ApiError::BadReply)
+        })
+    }
+
+    fn thread(&self, id: ChannelId) -> BoxFuture<'static, Result<ThreadInfo, ApiError>> {
+        let transport = Arc::clone(&self.transport);
+        let token = self.token.clone();
+        let path = format!("/api/v1/threads/{id}");
+        Box::pin(async move {
+            let body = transport
+                .get(&path, Some(&token), Some(PIN_BODY_CAP))
+                .await?;
+            let text = std::str::from_utf8(&body).map_err(|_| ApiError::BadReply)?;
+            owncord_proto::decode_json::<ThreadInfo>("thread", text).map_err(|_| ApiError::BadReply)
+        })
+    }
+}
+
+#[cfg(test)]
+mod thread_query_tests {
+    use super::*;
+
+    #[test]
+    fn the_cursor_is_encoded() {
+        let q = ThreadQuery {
+            archived: true,
+            before: Some("2026-12-19T10:00:00Z|91".into()),
+        };
+        assert_eq!(
+            q.to_query(),
+            "archived=1&before=2026-12-19T10%3A00%3A00Z%7C91"
+        );
+        assert_eq!(ThreadQuery::default().to_query(), "archived=0");
     }
 }

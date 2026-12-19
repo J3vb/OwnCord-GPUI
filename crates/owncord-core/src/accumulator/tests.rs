@@ -43,6 +43,7 @@ fn row(id: i64, text: &str) -> Arc<MessageRow> {
         reply: None,
         reactions: Arc::default(),
         pinned: false,
+        thread: None,
         state: RowState::Delivered,
     })
 }
