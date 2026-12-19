@@ -15,6 +15,18 @@ pub const APP_DIR: &str = "OwnCordNative";
 #[cfg(not(windows))]
 pub const APP_DIR: &str = "owncord-native";
 
+/// The current (Tauri) client's bundle identifier: its app data folder is
+/// `<data>/com.owncord.client` on every desktop OS.
+pub const CURRENT_CLIENT_ID: &str = "com.owncord.client";
+
+/// The current client's app data folder (its `settings.json`, `certs.json`,
+/// `cert_web_pki.json` and `identity_pins.json`), for the one-time import
+/// (section 11.4). Read only; `None` when the OS reports no home directory.
+#[must_use]
+pub fn current_client_data_dir() -> Option<PathBuf> {
+    directories::BaseDirs::new().map(|base| base.data_dir().join(CURRENT_CLIENT_ID))
+}
+
 /// The client's directories.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppPaths {
@@ -151,6 +163,15 @@ mod tests {
         assert_eq!(cache, Path::new("/r/cache/accounts/ab12/7"));
         for bad in ["", "..", "AB12", "a/b", "ab 12"] {
             assert!(p.account_dirs(bad, 7).is_none(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_current_client_folder_is_never_ours() {
+        if let (Some(theirs), Ok(ours)) = (current_client_data_dir(), AppPaths::discover()) {
+            assert!(theirs.ends_with(CURRENT_CLIENT_ID));
+            assert_ne!(theirs, ours.data_dir());
+            assert_ne!(theirs, ours.config_dir());
         }
     }
 

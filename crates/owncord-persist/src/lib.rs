@@ -34,7 +34,7 @@ pub use identity_pins::{
     IdentityPinFile, MAX_IDENTITY_PIN_ENTRIES, MAX_IDENTITY_PIN_KEY_BYTES,
     MAX_IDENTITY_PIN_VALUE_BYTES,
 };
-pub use paths::AppPaths;
+pub use paths::{AppPaths, CURRENT_CLIENT_ID, current_client_data_dir};
 pub use pins::{MAX_PIN_ENTRIES, MAX_PIN_KEY_BYTES, MAX_PIN_VALUE_BYTES, PinFile};
 pub use profiles::{
     MAX_PROFILE_ACCOUNTS, MAX_PROFILE_FIELD_BYTES, MAX_PROFILES, ProfileEntry, ProfileFile,

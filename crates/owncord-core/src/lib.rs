@@ -21,6 +21,7 @@ pub mod outbox;
 pub mod presence;
 pub mod read_state;
 pub mod rows;
+pub mod server_state;
 pub mod session;
 pub mod state;
 pub mod subscriptions;
@@ -39,10 +40,11 @@ pub use error::{ApiError, Busy, SessionError, TerminalReason};
 pub use history::{HistoryQuery, HistorySource, RestHistory};
 pub use outbox::{Outbox, OutboxError};
 pub use rows::{
-    Byline, ChannelRow, FailReason, GameActivity, ListeningActivity, MemberRow, MemberTimeout,
-    Mentions, MessageKey, MessageRow, PresenceRow, RoleRow, RowState, UnreadRow, rich_of,
-    warm_markup,
+    Byline, CategoryRow, ChannelRow, EmojiRow, FailReason, GameActivity, ListeningActivity,
+    MemberRow, MemberTimeout, Mentions, MessageKey, MessageRow, PresenceRow, RoleRow, RowState,
+    ServerPolicies, StickerRow, UnreadRow, rich_of, warm_markup,
 };
+pub use server_state::{ServerState, emoji_by_shortcode};
 pub use session::{
     AttemptId, CommandRoom, ConnectionState, LeaveOutcome, SendTicket, ServerSession,
     SessionCommand, SessionCounters, SessionExit, SessionHandle, SessionParams, VoiceFrame,

@@ -22,6 +22,7 @@ owncord-platform.workspace = true
 owncord-desktop.workspace = true
 owncord-core.workspace = true
 owncord-parse.workspace = true
+jiff.workspace = true
 secrecy.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

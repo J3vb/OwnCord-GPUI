@@ -1798,6 +1798,8 @@ impl Task {
             id: ok.user.id,
             name: Arc::from(name),
         });
+        let d = self.domain.server_mut().apply_auth_ok(ok);
+        self.emit(d);
         ctx.expect_ready = ok.replay_source == ReplaySource::None;
         self.replay.auth_ok(!ctx.expect_ready, self.clock.now_ms());
         if ctx.expect_ready {
@@ -1891,6 +1893,10 @@ impl Task {
                         listening: r.listening.as_deref(),
                     }),
                 );
+                let mut d = d;
+                let server = self.domain.server_mut();
+                d.extend(server.apply_categories(r.categories.as_deref().unwrap_or_default()));
+                d.extend(server.apply_ready_pins(r.sidebar_pins.as_ref()));
                 self.emit(d);
                 self.send_marks(live);
                 // Windows of visible panes survive a ready; repaint them.
@@ -2104,6 +2110,7 @@ impl Task {
                 let d = self.domain.members_mut().set_timeouts(&t.timeouts);
                 self.emit(d);
             }),
+            k if server_frames::handles(k) => self.dispatch_server_frame(k, env),
             ServerMsgType::ServerRestart => decode(env).map(|r: ServerRestart| {
                 if r.delay_seconds > 0 {
                     let spread = Duration::from_millis(u64::from(r.reconnect_spread_ms));
@@ -2734,6 +2741,8 @@ fn auth_text(auth: &Auth) -> Option<Zeroizing<String>> {
         }
     }
 }
+
+mod server_frames;
 
 #[cfg(test)]
 mod tests {
