@@ -177,6 +177,19 @@ impl ServerShell {
         cx.notify();
     }
 
+    /// Opens the settings window (the user bar's gear). It opens on the
+    /// first tab of the nav; the window shows its first built page while
+    /// that one is not built yet.
+    pub fn open_settings(&mut self, cx: &mut Context<Self>) {
+        self.status_menu = false;
+        let navigator = self.models.read(cx).navigator.clone();
+        navigator.update(cx, |n, cx| {
+            if n.open_settings(owncord_viewmodel::SettingsTab::ALL[0]) {
+                cx.notify();
+            }
+        });
+    }
+
     /// Asks before logging out of the active session (UI-17): Cancel has
     /// the focus; Escape or a click outside cancels.
     pub fn confirm_log_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {

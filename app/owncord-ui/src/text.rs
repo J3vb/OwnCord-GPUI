@@ -223,6 +223,68 @@ pub enum Key {
     Deafen,
     /// "Settings".
     Settings,
+    /// "User" (settings breadcrumb).
+    SettingsCrumbUser,
+    /// "App" (settings breadcrumb).
+    SettingsCrumbApp,
+    /// "User settings" (nav heading).
+    SettingsUserHeading,
+    /// "App settings" (nav heading).
+    SettingsAppHeading,
+    /// "Search settings".
+    SettingsSearch,
+    /// No tab matches the search.
+    SettingsNoMatch,
+    /// "Close settings".
+    SettingsClose,
+    /// "Version {version}".
+    SettingsVersion,
+    /// Settings tab.
+    TabAccount,
+    /// Settings tab.
+    TabPrivacySafety,
+    /// Settings tab.
+    TabMyUploads,
+    /// Settings tab.
+    TabAppearance,
+    /// Settings tab.
+    TabAccessibility,
+    /// Settings tab.
+    TabVoiceVideo,
+    /// Settings tab.
+    TabTextImages,
+    /// Settings tab.
+    TabNotifications,
+    /// Settings tab.
+    TabKeybinds,
+    /// Settings tab.
+    TabStreamerMode,
+    /// Settings tab.
+    TabAdvanced,
+    /// Settings tab.
+    TabLogs,
+    /// Settings tab.
+    TabAbout,
+    /// Voice & video section.
+    SettingsDevices,
+    /// "Input device".
+    SettingsInputDevice,
+    /// "Output device".
+    SettingsOutputDevice,
+    /// The OS default device.
+    SettingsDeviceDefault,
+    /// A saved device that is not plugged in ({name}).
+    SettingsDeviceMissing,
+    /// When a device change takes effect.
+    SettingsDevicesNextCall,
+    /// About section.
+    SettingsAboutApp,
+    /// "Version".
+    SettingsAboutVersion,
+    /// "Licence".
+    SettingsAboutLicence,
+    /// The app's licence.
+    SettingsAboutLicenceValue,
     /// "Unmute" (the mic button while muted).
     Unmute,
     /// "Undeafen" (the deafen button while deafened).
@@ -523,6 +585,37 @@ fn english(key: Key) -> &'static str {
         Key::Mute => "Mute",
         Key::Deafen => "Deafen",
         Key::Settings => "Settings",
+        Key::SettingsCrumbUser => "User",
+        Key::SettingsCrumbApp => "App",
+        Key::SettingsUserHeading => "User settings",
+        Key::SettingsAppHeading => "App settings",
+        Key::SettingsSearch => "Search settings",
+        Key::SettingsNoMatch => "No settings match",
+        Key::SettingsClose => "Close settings",
+        Key::SettingsVersion => "Version {version}",
+        Key::TabAccount => "Account",
+        Key::TabPrivacySafety => "Privacy & safety",
+        Key::TabMyUploads => "My uploads",
+        Key::TabAppearance => "Appearance",
+        Key::TabAccessibility => "Accessibility",
+        Key::TabVoiceVideo => "Voice & video",
+        Key::TabTextImages => "Text & images",
+        Key::TabNotifications => "Notifications",
+        Key::TabKeybinds => "Keybinds",
+        Key::TabStreamerMode => "Streamer mode",
+        Key::TabAdvanced => "Advanced",
+        Key::TabLogs => "Diagnostics & logs",
+        Key::TabAbout => "About",
+        Key::SettingsDevices => "Devices",
+        Key::SettingsInputDevice => "Input device",
+        Key::SettingsOutputDevice => "Output device",
+        Key::SettingsDeviceDefault => "System default",
+        Key::SettingsDeviceMissing => "{name} (not connected)",
+        Key::SettingsDevicesNextCall => "A change applies from the next call you join.",
+        Key::SettingsAboutApp => "OwnCord desktop",
+        Key::SettingsAboutVersion => "Version",
+        Key::SettingsAboutLicence => "Licence",
+        Key::SettingsAboutLicenceValue => "AGPL-3.0",
         Key::Unmute => "Unmute",
         Key::Undeafen => "Undeafen",
         Key::MutedByModerator => "You were muted by a moderator",

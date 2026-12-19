@@ -1032,3 +1032,14 @@ fn log_out_asks_first_with_cancel_focused(cx: &mut TestAppContext) {
     assert_eq!(depth(&mut vcx), 0);
     assert_eq!(sent.6.borrow().as_slice(), &[session()]);
 }
+
+/// The user bar's gear opens the settings window.
+#[gpui::test]
+fn the_user_bar_gear_opens_settings(cx: &mut TestAppContext) {
+    let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let b = bounds(&mut vcx, "user-settings");
+    vcx.simulate_click(b.center(), gpui::Modifiers::none());
+    vcx.run_until_parked();
+    let open = vcx.update(|_, cx| models.read(cx).navigator.read(cx).settings());
+    assert!(open.is_some());
+}

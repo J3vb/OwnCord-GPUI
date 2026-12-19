@@ -23,6 +23,7 @@ pub mod message_window;
 pub mod navigator;
 pub mod router;
 pub mod server_list;
+pub mod settings_tab;
 pub mod source;
 pub mod time;
 pub mod voice;
@@ -37,6 +38,7 @@ pub use navigator::{Navigator, Route, RouteKind, SidePanel};
 pub use owncord_client::types::VisiblePanes;
 pub use router::{Applied, OnSessionEnded, ViewModels, start_pump};
 pub use server_list::{ConnectionBadge, Lost, ServerEntry, ServerList};
+pub use settings_tab::{SettingsGroup, SettingsTab};
 pub use source::AccumulatorSource;
 pub use time::{
     DayLabel, RelUnit, TimeLabel, clock, day_label, full_date_time, local_time, now_unix, relative,

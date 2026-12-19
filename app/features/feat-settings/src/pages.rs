@@ -1,0 +1,171 @@
+//! The tabs that are built, what each page shows, and the shared section
+//! and row look (UI-15: bordered panels with a caps heading strip; a row is
+//! a label and an optional description left, the control right).
+
+use gpui::{
+    AnyElement, App, FontWeight, IntoElement, ParentElement as _, SharedString, Styled as _, div,
+    prelude::FluentBuilder as _, px,
+};
+use owncord_client::settings::registry;
+use owncord_ui::{Key, Text, Theme};
+use owncord_viewmodel::SettingsTab;
+
+/// A tab's label.
+pub fn tab_label(tab: SettingsTab) -> Key {
+    match tab {
+        SettingsTab::Account => Key::TabAccount,
+        SettingsTab::PrivacySafety => Key::TabPrivacySafety,
+        SettingsTab::MyUploads => Key::TabMyUploads,
+        SettingsTab::Appearance => Key::TabAppearance,
+        SettingsTab::Accessibility => Key::TabAccessibility,
+        SettingsTab::VoiceVideo => Key::TabVoiceVideo,
+        SettingsTab::TextImages => Key::TabTextImages,
+        SettingsTab::Notifications => Key::TabNotifications,
+        SettingsTab::Keybinds => Key::TabKeybinds,
+        SettingsTab::StreamerMode => Key::TabStreamerMode,
+        SettingsTab::Advanced => Key::TabAdvanced,
+        SettingsTab::Logs => Key::TabLogs,
+        SettingsTab::About => Key::TabAbout,
+    }
+}
+
+/// The tabs whose page works, in nav order. A tab joins this list with
+/// its page (no dead UI).
+pub const BUILT: &[SettingsTab] = &[SettingsTab::VoiceVideo, SettingsTab::About];
+
+/// The tab the user bar's settings button opens.
+pub const FIRST: SettingsTab = SettingsTab::VoiceVideo;
+
+/// The settings a page shows, with their labels: the search matches them.
+pub fn page_settings(tab: SettingsTab) -> &'static [(&'static str, Key)] {
+    match tab {
+        SettingsTab::VoiceVideo => &[
+            (registry::INPUT_DEVICE, Key::SettingsInputDevice),
+            (registry::OUTPUT_DEVICE, Key::SettingsOutputDevice),
+        ],
+        _ => &[],
+    }
+}
+
+/// Whether `tab` matches the search `query` (its name, or the label or
+/// search words of a setting on its page). An empty query matches all.
+pub fn matches(tab: SettingsTab, query: &str) -> bool {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return true;
+    }
+    let hit = |s: &str| s.to_lowercase().contains(&q);
+    if hit(&Text::new(tab_label(tab)).resolve()) {
+        return true;
+    }
+    page_settings(tab).iter().any(|(key, label)| {
+        hit(&Text::new(*label).resolve())
+            || registry::find(key).is_some_and(|d| d.keywords.iter().any(|w| hit(w)))
+    })
+}
+
+/// A bordered section with a caps heading strip.
+pub fn section(title: Key, rows: impl IntoIterator<Item = AnyElement>, cx: &App) -> AnyElement {
+    let t = Theme::of(cx);
+    let c = t.colors;
+    let rows: Vec<AnyElement> = rows.into_iter().collect();
+    let count = rows.len();
+    div()
+        .mb(px(14.))
+        .border_1()
+        .border_color(c.border)
+        .rounded(t.radius.sm)
+        .bg(c.bg_secondary)
+        .child(
+            div()
+                .min_h(px(34.))
+                .px(px(12.))
+                .flex()
+                .items_center()
+                .border_b_1()
+                .border_color(c.border)
+                .text_size(t.text.xxs)
+                .font_weight(FontWeight::BOLD)
+                .text_color(c.text_muted)
+                .child(Text::new(title).resolve().to_uppercase()),
+        )
+        .child(
+            div()
+                .px(px(12.))
+                .py(px(4.))
+                .children(rows.into_iter().enumerate().map(move |(i, r)| {
+                    div()
+                        .when(i + 1 < count, |d| d.border_b_1().border_color(c.border))
+                        .child(r)
+                })),
+        )
+        .into_any_element()
+}
+
+/// A row: label and optional description left, `control` right.
+pub fn row(
+    label: Key,
+    description: Option<SharedString>,
+    control: impl IntoElement,
+    cx: &App,
+) -> AnyElement {
+    let t = Theme::of(cx);
+    let c = t.colors;
+    div()
+        .min_h(px(42.))
+        .py(px(8.))
+        .flex()
+        .items_center()
+        .gap(t.space.s4)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .text_size(t.text.sm)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(c.text_normal)
+                        .child(Text::new(label).resolve()),
+                )
+                .children(description.map(|d| {
+                    div()
+                        .mt(px(2.))
+                        .text_size(t.text.xs)
+                        .text_color(c.text_muted)
+                        .child(d)
+                })),
+        )
+        .child(div().flex_none().child(control))
+        .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_search_finds_tabs_by_name_and_by_setting() {
+        assert!(matches(SettingsTab::VoiceVideo, ""));
+        assert!(matches(SettingsTab::VoiceVideo, "voice"));
+        assert!(matches(SettingsTab::VoiceVideo, "Output DEVICE"));
+        assert!(
+            matches(SettingsTab::VoiceVideo, "headphones"),
+            "a search word"
+        );
+        assert!(!matches(SettingsTab::About, "headphones"));
+        assert!(matches(SettingsTab::About, "about"));
+    }
+
+    #[test]
+    fn built_tabs_keep_nav_order_and_the_first_is_built() {
+        let order: Vec<usize> = BUILT
+            .iter()
+            .map(|t| SettingsTab::ALL.iter().position(|x| x == t).unwrap())
+            .collect();
+        assert!(order.windows(2).all(|w| w[0] < w[1]));
+        assert!(BUILT.contains(&FIRST));
+    }
+}

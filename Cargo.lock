@@ -2288,6 +2288,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "feat-settings"
+version = "0.0.0"
+dependencies = [
+ "gpui",
+ "owncord-bridge",
+ "owncord-client",
+ "owncord-ui",
+ "owncord-viewmodel",
+]
+
+[[package]]
 name = "filedescriptor"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6196,6 +6207,7 @@ version = "0.0.0"
 dependencies = [
  "feat-chat",
  "feat-connect",
+ "feat-settings",
  "gpui",
  "log",
  "owncord-bench",
