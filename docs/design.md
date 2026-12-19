@@ -177,6 +177,12 @@ for the app run). No call button until DM calls exist; the Requests tab comes
 with its screen. Below 800 px wide there are no tabs or popup: a pick opens
 the DM in the main chat.
 
+Groups (D-133, also a port of the current client): a group's events are one-line
+rows (icon, sentence, time); with a group in the main pane the right panel lists
+its people (you first, a crown on the owner, Add People, the owner's "…" menu
+per member); a right click on a tab or a Chats row offers Rename Group and Leave
+Group, or Close DM for a 1:1 DM. The popup has no member panel.
+
 ## UI-13 Member list
 
 ![UI-13](design/13A-members-roles.png)

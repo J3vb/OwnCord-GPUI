@@ -69,7 +69,7 @@ impl DirectDock {
         let c = t.colors;
         let rows = lines.iter().enumerate().map(|(i, line)| {
             let id = line.id;
-            div()
+            let row = div()
                 .id(("direct-row", i))
                 .debug_selector(move || format!("direct-row-{i}"))
                 .flex_none()
@@ -123,7 +123,13 @@ impl DirectDock {
                 )
                 .when(line.count > 0, |d| {
                     d.child(count_pill(line.count, line.mentions > 0, cx))
-                })
+                });
+            // A right click on a row: its DM's menu (D-133).
+            let (models, shell) = (self.models.clone(), self.shell.clone());
+            owncord_ui::kit::context_menu(row, move |cx| {
+                super::group_dm::dm_menu_items(&models, &shell, id, cx)
+            })
+            .into_any_element()
         });
         let rows: Vec<_> = rows.collect();
         div()

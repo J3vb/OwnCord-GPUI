@@ -123,6 +123,7 @@ impl ChatActions for Chat {
     fn open_dm(&self, session: SessionId, user: owncord_client::types::UserId, _: &mut App) {
         self.0.8.borrow_mut().push((session, user));
     }
+    fn dm_action(&self, _: SessionId, _: feat_chat::DmAction, _: feat_chat::DmDone, _: &mut App) {}
 }
 
 fn session() -> SessionId {

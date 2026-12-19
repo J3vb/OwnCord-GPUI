@@ -93,6 +93,9 @@ pub struct ServerShell {
     pub(crate) custom_status: TextField,
     /// Dialogs over the shell (Log out).
     pub(crate) overlay: Entity<OverlayHost>,
+    /// The group DM screens' state: the dialog that is open, the refusal
+    /// line (D-133).
+    pub(crate) group: super::group_dm::GroupState,
     /// The reply being written (UI-26).
     pub(crate) replying: Option<super::message_actions::Replying>,
     /// The message being edited in place (UI-28).
@@ -110,7 +113,7 @@ pub struct ServerShell {
     pub(crate) offline: Entity<super::offline::OfflineBanner>,
     /// The DM tabs, the Direct button and the DM popup, their own view:
     /// typing in a DM redraws them and not the shell.
-    dock: Entity<super::direct::DirectDock>,
+    pub(crate) dock: Entity<super::direct::DirectDock>,
     /// The voice panel, its own view: its timer ticks each second.
     pub(crate) voice_panel: Entity<super::voice::VoicePanelView>,
     /// The user bar's voice buttons as last drawn: a call status change
@@ -217,6 +220,9 @@ impl ServerShell {
         // A DM moved to the main pane is titled by the DM list, which may
         // arrive after the pane opened.
         subs.push(cx.observe_in(&direct, window, |this, _, window, cx| {
+            // A group that closed, or whose owner changed, under an open
+            // dialog closes the dialog.
+            this.drop_stale_group_dialog(cx);
             if this.open_dm_title(cx).is_some() {
                 this.update_placeholder(window, cx);
                 cx.notify();
@@ -224,6 +230,7 @@ impl ServerShell {
         }));
         subs.push(cx.observe_in(&servers, window, |this, _, window, cx| {
             this.drop_stale_confirm(cx);
+            this.drop_stale_group_dialog(cx);
             this.update_placeholder(window, cx);
             cx.notify();
         }));
@@ -285,6 +292,7 @@ impl ServerShell {
             models,
             chat,
             replying: None,
+            group: super::group_dm::GroupState::default(),
             editing: None,
             escape_ends_composition: false,
             composer,
@@ -377,7 +385,7 @@ impl ServerShell {
         &self.composer
     }
 
-    fn session(&self, cx: &gpui::App) -> Option<SessionId> {
+    pub(crate) fn session(&self, cx: &gpui::App) -> Option<SessionId> {
         self.models.read(cx).navigator.read(cx).session()
     }
 
@@ -864,6 +872,7 @@ impl Render for ServerShell {
                     }),
             )
             .child(super::chrome::bottom_bar(self, cx))
+            .children(super::group_dm::notice(self, cx))
             .child(self.overlay.clone())
     }
 }
@@ -924,6 +933,8 @@ mod tests {
         fn set_voice_control(&self, _: owncord_viewmodel::VoiceControl, _: &mut gpui::App) {}
         fn log_out(&self, _: SessionId, _: &mut gpui::App) {}
         fn open_dm(&self, _: SessionId, _: owncord_client::types::UserId, _: &mut gpui::App) {}
+        fn dm_action(&self, _: SessionId, _: crate::DmAction, _: crate::DmDone, _: &mut gpui::App) {
+        }
     }
 
     /// A day that passed while the machine slept (the midnight timer did

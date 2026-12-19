@@ -751,6 +751,102 @@ pub enum Key {
     DmMessage,
     /// The tooltip of the popup's resize handles.
     DmResize,
+    /// The viewer's own name in a group row and the member panel: "You".
+    GroupYou,
+    /// A group row's person nobody knows: "Unknown user".
+    GroupUnknownUser,
+    /// "{author} added {target} to the group".
+    GroupAdd,
+    /// "{author} removed {target} from the group".
+    GroupRemove,
+    /// "{author} left the group".
+    GroupLeave,
+    /// "{author} changed the group name: {name}".
+    GroupRename,
+    /// "{author} removed the group name".
+    GroupRenameCleared,
+    /// "{author} changed the group icon".
+    GroupIcon,
+    /// "{author} removed the group icon".
+    GroupIconRemoved,
+    /// The member panel's accessible name: "Group members".
+    GroupPanelLabel,
+    /// The member panel's heading, "Members: {count}".
+    GroupMembersHeading,
+    /// The member panel's "Add People" button.
+    GroupAddPeople,
+    /// The viewer's row in the member panel, "{name} (you)".
+    GroupSelf,
+    /// The crown's tooltip, "Group owner".
+    GroupOwnerBadge,
+    /// The tooltip of a member's "…" button, "Actions for {name}".
+    GroupMoreActions,
+    /// The owner's menu entry that removes a member.
+    GroupRemoveMember,
+    /// The owner's menu entry that hands the group on.
+    GroupMakeOwner,
+    /// The remove dialog's title, "Remove {name} from the group?".
+    GroupRemoveTitle,
+    /// The remove dialog's text.
+    GroupRemoveBody,
+    /// The remove dialog's confirm button.
+    GroupRemoveConfirm,
+    /// The hand-on dialog's title, "Make {name} the group owner?".
+    GroupOwnerTitle,
+    /// The hand-on dialog's text.
+    GroupOwnerBody,
+    /// The hand-on dialog's confirm button.
+    GroupOwnerConfirm,
+    /// A full group refused an add.
+    GroupErrFull,
+    /// An add the server refused.
+    GroupErrCantAdd,
+    /// An add of someone the server does not know.
+    GroupErrCantAddMissing,
+    /// A remove or hand-on the server refused.
+    GroupErrNotOwner,
+    /// A remove or hand-on of someone no longer in the group.
+    GroupErrNotInGroup,
+    /// A change refused because the viewer is timed out.
+    GroupErrTimedOut,
+    /// Any other failed group change.
+    GroupErrGeneric,
+    /// The DM menu's "Rename Group" and the rename dialog's title.
+    DmRenameGroup,
+    /// The rename dialog's line under its title.
+    DmRenameHint,
+    /// The rename field's placeholder.
+    DmGroupNamePlaceholder,
+    /// The rename dialog's line when the server did not take the name.
+    DmRenameFailed,
+    /// The rename dialog's save button.
+    DmRenameSave,
+    /// The hint under a one-line field, "Up to {max} characters, on one line.".
+    LimitLineHint,
+    /// A group name over the limit.
+    LimitGroupNameTooLong,
+    /// The DM menu's entry that leaves a group.
+    DmLeaveGroup,
+    /// The DM menu's entry that closes a 1:1 DM.
+    DmCloseDm,
+    /// The leave dialog's title.
+    DmLeaveTitle,
+    /// The leave dialog's text for a group nobody owns.
+    DmLeaveBody,
+    /// The leave dialog's text for a group with an owner.
+    DmLeaveBodyRejoin,
+    /// The notice when leaving or closing was refused.
+    DmLeaveFailed,
+    /// The member picker's title when adding to a group.
+    PickerAddTitle,
+    /// The member picker's line, "Select up to {max} more people to add to this group".
+    PickerAddHint,
+    /// The member picker's add button.
+    PickerAdd,
+    /// The member picker's search box.
+    PickerSearch,
+    /// The member picker with nobody to list.
+    PickerNoMatches,
 }
 
 fn english(key: Key) -> &'static str {
@@ -1164,6 +1260,60 @@ fn english(key: Key) -> &'static str {
         Key::DmPeopleEmpty => "No one to show",
         Key::DmMessage => "Message",
         Key::DmResize => "Resize chat",
+        Key::GroupYou => "You",
+        Key::GroupUnknownUser => "Unknown user",
+        Key::GroupAdd => "{author} added {target} to the group",
+        Key::GroupRemove => "{author} removed {target} from the group",
+        Key::GroupLeave => "{author} left the group",
+        Key::GroupRename => "{author} changed the group name: {name}",
+        Key::GroupRenameCleared => "{author} removed the group name",
+        Key::GroupIcon => "{author} changed the group icon",
+        Key::GroupIconRemoved => "{author} removed the group icon",
+        Key::GroupPanelLabel => "Group members",
+        Key::GroupMembersHeading => "Members: {count}",
+        Key::GroupAddPeople => "Add People",
+        Key::GroupSelf => "{name} (you)",
+        Key::GroupOwnerBadge => "Group owner",
+        Key::GroupMoreActions => "Actions for {name}",
+        Key::GroupRemoveMember => "Remove From Group",
+        Key::GroupMakeOwner => "Make Group Owner",
+        Key::GroupRemoveTitle => "Remove {name} from the group?",
+        Key::GroupRemoveBody => {
+            "{name} will be removed from {group} and won't be able to rejoin unless someone adds them back."
+        }
+        Key::GroupRemoveConfirm => "Remove",
+        Key::GroupOwnerTitle => "Make {name} the group owner?",
+        Key::GroupOwnerBody => {
+            "{name} will be able to remove people and hand the group on. You will no longer be the owner."
+        }
+        Key::GroupOwnerConfirm => "Make Owner",
+        Key::GroupErrFull => "This group is full",
+        Key::GroupErrCantAdd => "You can't add that person",
+        Key::GroupErrCantAddMissing => "That person can't be added",
+        Key::GroupErrNotOwner => "Only the group owner can do that",
+        Key::GroupErrNotInGroup => "That person isn't in this group anymore",
+        Key::GroupErrTimedOut => "You're timed out and can't change this group right now",
+        Key::GroupErrGeneric => "Something went wrong. Try again.",
+        Key::DmRenameGroup => "Rename Group",
+        Key::DmRenameHint => "Leave it empty to go back to listing the members.",
+        Key::DmGroupNamePlaceholder => "Group name",
+        Key::DmRenameFailed => "Failed to rename group",
+        Key::DmRenameSave => "Save",
+        Key::LimitLineHint => "Up to {max} characters, on one line.",
+        Key::LimitGroupNameTooLong => "Group name must be at most {max} characters.",
+        Key::DmLeaveGroup => "Leave Group",
+        Key::DmCloseDm => "Close DM",
+        Key::DmLeaveTitle => "Leave this group?",
+        Key::DmLeaveBody => "You leave {name}. You won't be able to rejoin this group.",
+        Key::DmLeaveBodyRejoin => {
+            "You leave {name}. You won't be able to rejoin unless someone adds you back."
+        }
+        Key::DmLeaveFailed => "Could not leave that conversation",
+        Key::PickerAddTitle => "Add People",
+        Key::PickerAddHint => "Select up to {max} more people to add to this group",
+        Key::PickerAdd => "Add",
+        Key::PickerSearch => "Search for people",
+        Key::PickerNoMatches => "No one matches",
         Key::BrandTagline => "Self-hosted chat \u{2014} Your server, your rules",
     }
 }
