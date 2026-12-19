@@ -348,6 +348,20 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-19; Status: resolved by design.
 - Refs: `app/features/feat-chat/src/views/direct.rs` (`tab`, `more_menu`).
 
+### G-405 An absolutely placed probe started inside its parent's padding
+- Symptom: a press on the "+N" menu's top row counted as a click away from the popup, 1 px outside the bounds the menu had recorded.
+- Cause: the invisible canvas that records an element's bounds is `absolute().size_full()` with no offsets. GPUI places such a child at the parent's content origin, so a parent with a border or padding (the menu has both) records bounds shifted by them and smaller than itself.
+- Fix: the probes set `top_0()` and `left_0()`. The test `the_plus_n_button_and_menu_do_not_minimise_the_popup` presses the menu's first row.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/features/feat-chat/src/views/dm_bar.rs` (`probe`, `tab_probe`).
+
+### G-406 A simulated click is "outside" by where the pointer last moved
+- Symptom: a test press outside a popup did not reach its "mouse down outside" handler, although it ran for the same press in an earlier test.
+- Cause: GPUI judges "outside" with `Window::mouse_position()`, which only mouse-move events update. `simulate_click` sends a press and a release at the point without a move, so the position was still that of the previous click.
+- Fix: the DM tests move the pointer to the point first (`Rig::click_at`), as a person's pointer does.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/features/feat-chat/tests/direct.rs` (`click_at`).
+
 ### G-076 Fixture placeholders reuse `<id:string>` for client message ids
 - Symptom: contract tests fail to decode `chat_send` and `chat_send_ok` fixtures after placeholder substitution.
 - Cause: the epoch-2 fixtures write `<id:string>` both for envelope ids (UUIDs) and for `client_message_id`, which has its own strict `<13-digit ms>:<uuid v4>` format.

@@ -14,11 +14,15 @@ use feat_chat::{ChatActions, SendRejected, ServerShell};
 use gpui::{
     App, AppContext as _, Bounds, Entity, Pixels, Size, TestAppContext, VisualTestContext, px, size,
 };
-use owncord_client::types::{ChannelId, SessionId, UserStatus, WindowKey};
+use owncord_client::types::{ChannelId, SessionId, UserId, UserStatus, WindowKey};
 use owncord_viewmodel::{TimeZone, ViewModels, VoiceControl, fixtures};
 
 #[derive(Default)]
-struct Sent(RefCell<Vec<(SessionId, ChannelId, String)>>);
+struct Sent(
+    RefCell<Vec<(SessionId, ChannelId, String)>>,
+    /// "Message" asks: (session, user).
+    RefCell<Vec<(SessionId, UserId)>>,
+);
 
 struct Chat(Rc<Sent>);
 
@@ -50,6 +54,9 @@ impl ChatActions for Chat {
     fn leave_voice(&self, _: SessionId, _: &mut App) {}
     fn set_voice_control(&self, _: VoiceControl, _: &mut App) {}
     fn log_out(&self, _: SessionId, _: &mut App) {}
+    fn open_dm(&self, session: SessionId, user: UserId, _: &mut App) {
+        self.0.1.borrow_mut().push((session, user));
+    }
 }
 
 fn session() -> SessionId {
@@ -115,7 +122,15 @@ impl Rig {
 
     fn click(&mut self, name: &'static str) {
         let b = self.bounds(name);
-        self.vcx.simulate_click(b.center(), gpui::Modifiers::none());
+        self.click_at(b.center());
+    }
+
+    /// A click at `p`: the pointer arrives first, as it does for a person
+    /// (GPUI judges "outside" by where the pointer last was).
+    fn click_at(&mut self, p: gpui::Point<Pixels>) {
+        self.vcx
+            .simulate_mouse_move(p, None, gpui::Modifiers::none());
+        self.vcx.simulate_click(p, gpui::Modifiers::none());
         self.vcx.run_until_parked();
     }
 
@@ -406,6 +421,11 @@ fn a_narrow_window_opens_the_dm_in_the_main_chat(cx: &mut TestAppContext) {
     assert!(!r.drawn("dm-tab-0"), "no tabs in a narrow window");
     assert!(!r.drawn("dm-popup"), "no popup in a narrow window");
     assert_eq!(r.open_dm(), None, "a popup nobody sees is not left open");
+    let opened = r.nav(|n| n.main_channel());
+    assert!(
+        opened.is_some_and(|c| c.get() >= DM),
+        "a DM opened while narrow goes to the main chat: {opened:?}"
+    );
 
     r.click("direct-button");
     assert!(r.drawn("direct-panel"));
@@ -488,3 +508,8 @@ fn the_popup_reports_that_it_is_at_the_bottom(cx: &mut TestAppContext) {
     assert_eq!(panes.open_dm, Some(ch(DM)));
     assert!(panes.dm_at_bottom);
 }
+
+#[path = "direct/people.rs"]
+mod people;
+#[path = "direct/resize.rs"]
+mod resize;
