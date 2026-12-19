@@ -31,6 +31,7 @@ use owncord_core::{
     SessionConfig, SessionHandle, SessionParams, SharedAccumulator, SystemClock,
     TransportConnector, VisiblePanes, WallClock, Warm, WindowKey, new_request_id,
 };
+use owncord_persist::BlobCache;
 use owncord_platform::{AccountKind, Keychain, KeychainAccount};
 use owncord_proto::payloads::UserStatus;
 use owncord_proto::{ChannelId, MessageId, RequestId, SessionId, UserId};
@@ -116,6 +117,9 @@ pub struct AccountData {
     pub host: String,
     /// The account's directories (`AppPaths::account_dirs`).
     pub dirs: Vec<PathBuf>,
+    /// The account's blob cache directory (inside a cache directory of
+    /// `dirs`); `None` keeps no pictures on disk.
+    pub blobs: Option<PathBuf>,
     /// The account's warm-start file, closed before the directories go.
     pub warm: Option<crate::warm::WarmFile>,
 }
@@ -277,6 +281,7 @@ struct Entry {
     account: Option<AccountData>,
     media: Option<Arc<Transport>>,
     search: Arc<dyn SearchSource>,
+    blobs: Option<Arc<BlobCache>>,
 }
 
 #[derive(Default)]
@@ -716,6 +721,7 @@ impl ClientHandle {
             .await
             .map_err(|_| ClientError::BarrierPending)?;
         let identity = self.load_identity_for(&mut params).await;
+        let blob_dir = params.account.as_ref().and_then(|a| a.blobs.clone());
         let (voice_tx, voice_rx) = mpsc::channel(VOICE_SIGNAL_QUEUE);
         let id = {
             // Checked and inserted in one critical section: two connects of
@@ -773,6 +779,7 @@ impl ClientHandle {
                     account: params.account,
                     media: params.media,
                     search: params.search,
+                    blobs: None,
                 },
             );
             if let Some(identity) = identity {
@@ -781,6 +788,16 @@ impl ClientHandle {
             }
             id
         };
+        // Opened only once the session holds its profile, so a refused
+        // connect never touches a folder a sign-out may be removing. A
+        // session torn down meanwhile is gone from the registry and gets
+        // no cache.
+        if let Some(blobs) = open_blobs(blob_dir).await {
+            let mut reg = lock(&inner.registry);
+            if let Some(entry) = reg.sessions.get_mut(&id) {
+                entry.blobs = Some(blobs);
+            }
+        }
         Ok(id)
     }
 
@@ -1388,6 +1405,13 @@ async fn teardown_steps(
     // 4. Cache (sign-out and forget): the account's keychain entries and
     // directories first, then the logout call. The profile's barrier is
     // still set, so a new session of the profile waits for this step.
+    if let Some(blobs) = &entry.blobs {
+        // Closed on every teardown (closing keeps the files): before the
+        // directory goes, so no late write creates it again, and on a
+        // switch, so a later forget of this server finds no writer left.
+        let blobs = Arc::clone(blobs);
+        let _ = tokio::task::spawn_blocking(move || blobs.close()).await;
+    }
     if kind != TeardownKind::SwitchServer
         && let Some(account) = entry.account
     {
@@ -1434,12 +1458,8 @@ async fn remove_account(
         if let Some(w) = &warm {
             w.close();
         }
-        // Every folder is tried, even after one fails.
-        dirs.iter()
-            .map(|d| owncord_persist::remove_dir_if_present(d).is_ok())
-            .filter(|ok| !ok)
-            .count()
-            == 0
+        // Every folder is tried, even after one fails; emptied parents go too.
+        owncord_persist::remove_account_dirs(&dirs)
     })
     .await
     .unwrap_or(false);
@@ -1450,6 +1470,24 @@ async fn remove_account(
             tokio::time::timeout(timings.logout, logout).await,
             Ok(Ok(()))
         );
+    }
+}
+
+/// Opens the account's blob cache off the async threads; a cache that does
+/// not open keeps nothing on disk.
+async fn open_blobs(dir: Option<PathBuf>) -> Option<Arc<BlobCache>> {
+    let dir = dir?;
+    let opened = tokio::task::spawn_blocking(move || {
+        BlobCache::open(dir, owncord_persist::DEFAULT_BLOB_CACHE_BYTES)
+    })
+    .await;
+    match opened {
+        Ok(Ok(cache)) => Some(Arc::new(cache)),
+        Ok(Err(e)) => {
+            tracing::warn!(error = %e, "the picture cache did not open: pictures are not kept on disk");
+            None
+        }
+        Err(_) => None,
     }
 }
 
@@ -1478,6 +1516,12 @@ impl crate::images::MediaFetch for SessionMedia {
                 .get_media(&path, Some(&token), Some(MediaKind::Image), cap)
                 .await
         })
+    }
+
+    fn blobs(&self, session: SessionId) -> Option<Arc<BlobCache>> {
+        let inner = self.inner.upgrade()?;
+        let reg = lock(&inner.registry);
+        reg.sessions.get(&session)?.blobs.clone()
     }
 }
 
