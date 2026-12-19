@@ -1250,6 +1250,20 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-19; Status: resolved (2026-12-19).
 - Refs: gpui 0.3.0 `src/window.rs` (`Window::window_handle`, `impl HasWindowHandle for Window`), `app/owncord-app/src/platform.rs` (`native`).
 
+### G-523 Deltas a test reads late are already merged away
+- Symptom: a test that takes every delta group after the session connected finds the warm-start seed's tree but none of its unread counters in the first group.
+- Cause: the accumulator merges by its table (section 4.4) as groups arrive: a later `UnreadChanged` of a channel replaces the earlier one and `ChannelRemoved` drops every earlier delta of that channel, so by the time the test reads, the seed's counters are gone from their group.
+- Fix: read a state that must hold before `ready` from a session whose connector never answers (`tests/warm.rs`, `Unreachable`), and check the state after `ready` separately.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-core/src/accumulator.rs` (`add`), `crates/owncord-testserver/tests/warm.rs`.
+
+### G-524 A new struct field breaks code that only CI builds
+- Symptom: `missing field` errors in CI for `owncord-client` (lib) and `owncord-interop-tests` after a field was added to `AccountData`, although local clippy and tests passed.
+- Cause: `owncord-client`'s `test_support` module builds only with the `test-support` feature, and `tests/interop` needs the LiveKit WebRTC build, which does not build without clang 21; neither is in a plain local `cargo clippy -p ...` run.
+- Fix: run `cargo clippy --all-features -p owncord-client`, and `grep -rn "StructName {" --include=*.rs .` over the whole repository (not only `crates/` and `app/`) before adding a field.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-client/src/test_support/account.rs`, `tests/interop/src/bin/interop_peer.rs`.
+
 ## Markup and content
 
 ### G-280 A JavaScript `.` stops at `\r`, so a line ending in CR is not a block marker

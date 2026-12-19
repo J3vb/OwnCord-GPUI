@@ -589,6 +589,9 @@ pub struct SessionParams {
     pub dms: Arc<dyn DmSource>,
     /// The custom emoji and sticker lists, read at each `ready`.
     pub assets: Arc<dyn AssetSource>,
+    /// The warm start: shown first, saved while the session runs (D-194).
+    /// `None` keeps nothing on disk.
+    pub warm: Option<crate::warm::Warm>,
     /// Wall clock (wake detection, `client_message_id` time).
     pub clock: Arc<dyn WallClock>,
     /// Receives delta groups; never blocks.
@@ -1063,6 +1066,17 @@ struct Task {
     assets: Arc<dyn AssetSource>,
     lists_tx: mpsc::Sender<server_frames::ListsRead>,
     lists_rx: mpsc::Receiver<server_frames::ListsRead>,
+    /// The warm start: the seed until `run` shows it, then where it saves.
+    warm_seed: Option<crate::warm::WarmStart>,
+    warm_sink: Option<Arc<dyn crate::warm::WarmSink>>,
+    /// The last warm start shown or handed to the sink.
+    warm_saved: Option<crate::warm::WarmStart>,
+    /// When the next save may run; `None` until the first `ready`.
+    warm_next: Option<Instant>,
+    /// The channel the main pane of this session showed last.
+    last_main: Option<ChannelId>,
+    /// A save failed: the next one runs even without a change.
+    warm_failed: Arc<AtomicBool>,
     page_tx: mpsc::Sender<PageResult>,
     page_rx: mpsc::Receiver<PageResult>,
     /// Results of message-action REST calls and row rechecks.
@@ -1122,6 +1136,12 @@ impl Task {
             assets: p.assets,
             lists_tx,
             lists_rx,
+            warm_seed: p.warm.as_ref().and_then(|w| w.seed.clone()),
+            warm_sink: p.warm.map(|w| w.sink),
+            warm_saved: None,
+            warm_next: None,
+            last_main: None,
+            warm_failed: Arc::new(AtomicBool::new(false)),
             clock: p.clock,
             root: p.parent.clone(),
             sink: p.sink,
@@ -1347,6 +1367,7 @@ impl Task {
     // ----- main loop -------------------------------------------------------
 
     async fn run(mut self) -> SessionExit {
+        self.show_warm_seed();
         // Panes set before the session started.
         let panes = *self.panes.borrow_and_update();
         self.apply_panes(panes, None);
@@ -1603,6 +1624,7 @@ impl Task {
             let action_at = self.actions.next_deadline();
             let mark_at = self.domain.next_mark_at();
             let presence_at = self.presence.due_at(Instant::now());
+            let warm_at = self.warm_next.filter(|_| self.warm_sink.is_some());
             // Cancel safety of every arm: CancellationToken::cancelled,
             // Notify::notified, mpsc and watch receives, Interval::tick,
             // sleep_until and Sender::reserve (which only loses its place in
@@ -1652,6 +1674,7 @@ impl Task {
                     let late = self.actions.expire(Instant::now());
                     self.recheck_unanswered(late, true);
                 }
+                () = sleep_until(warm_at.unwrap_or(far)), if warm_at.is_some() => self.save_warm(),
                 permit = voice_room.reserve(), if backlog => self.on_voice_room(permit),
                 _ = heartbeat.tick() => {
                     let now = Instant::now();
@@ -1798,6 +1821,15 @@ impl Task {
                     let _ = reply.send(Err(crate::error::ApiError::Unavailable));
                 }
                 other => self.handle_command(other, None),
+            }
+        }
+        if let Some(save) = self.final_warm_save() {
+            // Cancel safety: dropping the save leaves the sink's write to
+            // finish on its own.
+            tokio::select! {
+                biased;
+                () = kill.cancelled() => {}
+                _ = tokio::time::timeout(crate::warm::WARM_FINAL_SAVE, save) => {}
             }
         }
         if let Some(mut l) = live.take() {
@@ -2093,6 +2125,8 @@ impl Task {
                 d.extend(server.apply_ready_pins(r.sidebar_pins.as_ref()));
                 d.extend(self.domain.apply_ready_threads(r.threads.as_deref()));
                 self.emit(d);
+                self.warm_next
+                    .get_or_insert_with(|| Instant::now() + crate::warm::WARM_SAVE_EVERY);
                 self.start_list_read();
                 self.send_marks(live);
                 // Windows of visible panes survive a ready; repaint them.
@@ -2682,6 +2716,9 @@ impl Task {
             self.emit(d);
             return;
         }
+        if panes.session_id == Some(self.id) && panes.main_channel.is_some() {
+            self.last_main = panes.main_channel;
+        }
         for a in self.subs.update(panes, live.is_some()) {
             self.sub_action(a, live);
         }
@@ -3123,6 +3160,7 @@ fn auth_text(auth: &Auth) -> Option<Zeroizing<String>> {
 }
 
 mod server_frames;
+mod warm_save;
 
 #[cfg(test)]
 mod tests {

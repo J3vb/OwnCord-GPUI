@@ -21,7 +21,7 @@ use owncord_client::import::{Found, ImportIssue, ImportPart, ImportSource, Impor
 use owncord_client::persistence::{LoadIssue, SavedDoc};
 use owncord_client::types::{FailureKind, PendingCert, PinStore, SecretString, SessionId, UserId};
 use owncord_client::{
-    ClientHandle, Connected, FlowError, Persistence, ProfileError, ProfileStore, Retry,
+    AppPaths, ClientHandle, Connected, FlowError, Persistence, ProfileError, ProfileStore, Retry,
     SavedPassword, SavedServer, ServerHealth, SignInFlow, SignInStep, SignedIn, Target,
     TeardownKind, TotpChallenge,
 };
@@ -206,6 +206,8 @@ pub struct ClientConnect {
     live: Arc<Mutex<Vec<Live>>>,
     /// The launch sign-in was handed out (once per run).
     auto_taken: Arc<AtomicBool>,
+    /// Where account folders live (warm start); `None` keeps none.
+    paths: Option<AppPaths>,
     /// Where an import goes; `None` turns the import off (tests).
     import: Option<ImportTarget>,
     /// What the last offer read from the current client.
@@ -227,6 +229,7 @@ impl ClientConnect {
             pending: Arc::new(Mutex::new(Pending::default())),
             live: Arc::default(),
             auto_taken: Arc::default(),
+            paths: persistence.disk().map(|(p, _)| p.clone()),
             import: Some(import),
             found: Arc::default(),
         }
@@ -248,6 +251,7 @@ impl ClientConnect {
             pending: Arc::new(Mutex::new(Pending::default())),
             live: Arc::default(),
             auto_taken: Arc::default(),
+            paths: None,
             import: None,
             found: Arc::default(),
         }
@@ -300,7 +304,11 @@ impl ClientConnect {
             self.flow
                 .get_or_init(|| async {
                     let pins = Arc::clone(&self.pins);
-                    Arc::new(SignInFlow::open_with_pins(pins).await) as Arc<dyn SignInSteps>
+                    let mut flow = SignInFlow::open_with_pins(pins).await;
+                    if let Some(paths) = &self.paths {
+                        flow = flow.with_paths(paths.clone());
+                    }
+                    Arc::new(flow) as Arc<dyn SignInSteps>
                 })
                 .await,
         )
@@ -491,6 +499,7 @@ impl ClientConnect {
                     server: done.server.into(),
                     user_name: done.user_name.map(Into::into),
                     user: done.user,
+                    last_channel: done.last_channel,
                 }))
             }
             Err(retry) => {
@@ -894,6 +903,7 @@ mod tests {
                         user: UserId::new(7),
                         user_name: None,
                         token_saved: false,
+                        last_channel: None,
                     }),
                     Some(Connect::Fail) | None => Err(Box::new(Retry {
                         state: signed,

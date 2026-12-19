@@ -12,7 +12,8 @@
 //! Step 1 ships [`paths`], [`atomic`] writes, versioned [`document`]s, the
 //! [`writer`] task, the [`pins`] file document (section 11, TLS-12), the
 //! voice [`identity_pins`] document, the saved-server [`profiles`]
-//! document (section 4.9) and the [`settings`] document (section 10.6).
+//! document (section 4.9), the [`settings`] document (section 10.6) and
+//! the warm-start [`snapshot`] (O-08).
 
 pub mod atomic;
 pub mod document;
@@ -23,6 +24,7 @@ pub mod paths;
 pub mod pins;
 pub mod profiles;
 pub mod settings;
+pub mod snapshot;
 pub mod web_storage;
 pub mod writer;
 
@@ -37,12 +39,15 @@ pub use identity_pins::{
     MAX_IDENTITY_PIN_VALUE_BYTES,
 };
 pub use import_state::ImportStateFile;
-pub use paths::{AppPaths, CURRENT_CLIENT_ID, current_client_data_dir};
+pub use paths::{AppPaths, CURRENT_CLIENT_ID, current_client_data_dir, server_key_hash};
 pub use pins::{MAX_PIN_ENTRIES, MAX_PIN_KEY_BYTES, MAX_PIN_VALUE_BYTES, PinFile};
 pub use profiles::{
     MAX_PROFILE_ACCOUNTS, MAX_PROFILE_FIELD_BYTES, MAX_PROFILES, ProfileEntry, ProfileFile,
 };
 pub use settings::{MAX_SETTINGS_ENTRIES, MAX_SETTINGS_KEY_BYTES, SettingsFile};
+pub use snapshot::{
+    MAX_SNAPSHOT_CHANNELS, MAX_SNAPSHOT_NAME_BYTES, SnapshotChannel, SnapshotFile, SnapshotUnread,
+};
 pub use web_storage::{
     MAX_WEB_STORAGE_COPY_BYTES, MAX_WEB_STORAGE_ENTRIES, MAX_WEB_STORAGE_VALUE_BYTES, WebStore,
     current_client_web_stores, read_web_store, web_stores_in,

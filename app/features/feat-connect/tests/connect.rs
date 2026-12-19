@@ -205,6 +205,7 @@ fn connected() -> BackendStep {
         server: "chat.example:8443".into(),
         user_name: Some("alice".into()),
         user: None,
+        last_channel: None,
     })
 }
 

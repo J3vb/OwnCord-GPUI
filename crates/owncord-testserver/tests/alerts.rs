@@ -121,6 +121,7 @@ impl Harness {
             history: server.history(),
             dms: server.dms(),
             assets: server.assets(),
+            warm: None,
             clock: Arc::new(clock.clone()),
             sink: Arc::new(SharedAccumulator::new(|| {})),
             alerts: Some(alerts.clone() as Arc<dyn AlertSink>),

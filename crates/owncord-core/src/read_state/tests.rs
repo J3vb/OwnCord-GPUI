@@ -226,6 +226,28 @@ fn a_removed_channel_drops_its_queued_mark() {
     assert!(t.take_marks(Instant::now()).is_empty());
 }
 
+/// A warm-start row for a channel that `ready` lists without counters is
+/// shown as read, not left at its old count.
+#[test]
+fn ready_zeroes_a_seeded_row_the_server_no_longer_counts() {
+    let mut t = ReadTracker::new();
+    let seeded = UnreadRow {
+        unread: 4,
+        ..UnreadRow::default()
+    };
+    assert!(t.seed(c(9), seeded).is_some());
+    let forum: ReadyChannel = serde_json::from_value(json!({
+        "id": 9, "name": "f", "type": "forum", "position": 9
+    }))
+    .unwrap();
+    let d = t.ready(&[forum, channel(1, 0, 0, 0, 0)]);
+    assert!(d.contains(&DeltaKind::UnreadChanged {
+        channel: c(9),
+        unread: UnreadRow::default(),
+    }));
+    assert_eq!(t.get(c(9)), None);
+}
+
 /// Syncs the first conversation being read.
 fn sync(t: &mut ReadTracker, shown: Option<MessageId>) -> Option<DeltaKind> {
     let c = t.reading().next()?;

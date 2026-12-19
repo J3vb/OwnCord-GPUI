@@ -6419,6 +6419,7 @@ dependencies = [
  "rusty-leveldb",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -6484,6 +6485,7 @@ version = "0.0.0"
 dependencies = [
  "jiff 1.1.1",
  "owncord-core",
+ "owncord-persist",
  "owncord-proto",
  "owncord-transport",
  "rcgen",

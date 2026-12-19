@@ -653,6 +653,13 @@ impl ConnectView {
         self.code.set_value("", window, cx);
         let models = self.models.read(cx);
         let (servers, navigator) = (models.servers.clone(), models.navigator.clone());
+        // The last channel is in the warm start the session showed first;
+        // once the tree holds this session and the channel is gone (a
+        // `ready` already removed it), the server opens instead.
+        let tree = models.tree.read(cx);
+        let last_channel = info
+            .last_channel
+            .filter(|c| tree.session() != Some(info.session) || tree.channel(*c).is_some());
         servers.update(cx, |s, cx| {
             let mut changed = s.signed_in(&info.server, &info.server, info.session);
             if let Some(name) = &info.user_name {
@@ -666,7 +673,11 @@ impl ConnectView {
             }
         });
         navigator.update(cx, |n, cx| {
-            if n.open_server(info.session) {
+            let opened = match last_channel {
+                Some(channel) => n.open_channel(info.session, channel),
+                None => n.open_server(info.session),
+            };
+            if opened {
                 cx.notify();
             }
         });
