@@ -158,7 +158,12 @@ impl ReadTracker {
             };
             out.extend(self.set(c.id, row));
         }
-        // A channel gone from the tree is dropped by its `ChannelRemoved`.
+        // A channel gone from the tree is dropped by its `ChannelRemoved`;
+        // one still there without counters (a warm-start row the server no
+        // longer counts) is shown as read.
+        for c in self.rows.keys().filter(|c| !keep.contains(c)) {
+            out.push(delta(*c, UnreadRow::default()));
+        }
         self.rows.retain(|c, _| keep.contains(c));
         self.queued.retain(|c, _| keep.contains(c));
         out

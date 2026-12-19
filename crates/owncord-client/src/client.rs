@@ -27,7 +27,7 @@ use owncord_core::{
     LeaveOutcome, NoAssets, NoDms, NoSearch, ReplyTo, RestAssets, RestDms, RestHistory, RestSearch,
     Rev, SearchFailure, SearchRequest, SearchSource, SendTicket, ServerSession, SessionCommand,
     SessionConfig, SessionHandle, SessionParams, SharedAccumulator, SystemClock,
-    TransportConnector, VisiblePanes, WallClock, WindowKey, new_request_id,
+    TransportConnector, VisiblePanes, WallClock, Warm, WindowKey, new_request_id,
 };
 use owncord_platform::{AccountKind, Keychain, KeychainAccount};
 use owncord_proto::payloads::UserStatus;
@@ -110,6 +110,8 @@ pub struct AccountData {
     pub host: String,
     /// The account's directories (`AppPaths::account_dirs`).
     pub dirs: Vec<PathBuf>,
+    /// The account's warm-start file, closed before the directories go.
+    pub warm: Option<crate::warm::WarmFile>,
 }
 
 impl std::fmt::Debug for AccountData {
@@ -135,6 +137,8 @@ pub struct ConnectParams {
     /// The custom emoji and sticker lists ([`NoAssets`] over a bare
     /// connector).
     pub assets: Arc<dyn AssetSource>,
+    /// The warm start (D-194); `None` keeps nothing on disk.
+    pub warm: Option<Warm>,
     /// Message search over REST.
     pub search: Arc<dyn SearchSource>,
     /// Session timings.
@@ -185,6 +189,7 @@ impl ConnectParams {
             history,
             dms: Arc::new(NoDms),
             assets: Arc::new(NoAssets),
+            warm: None,
             search: Arc::new(NoSearch),
             config: SessionConfig::default(),
             clock: Arc::new(SystemClock),
@@ -206,6 +211,7 @@ impl ConnectParams {
             history: Arc::new(RestHistory::new(Arc::clone(&transport), token.clone())),
             dms: Arc::new(RestDms::new(Arc::clone(&transport), token.clone())),
             assets: Arc::new(RestAssets::new(Arc::clone(&transport), token.clone())),
+            warm: None,
             search: Arc::new(RestSearch::new(Arc::clone(&transport), token.clone())),
             connector: Arc::new(TransportConnector::new(transport)),
             token,
@@ -729,6 +735,7 @@ impl ClientHandle {
                 history: params.history,
                 dms: params.dms,
                 assets: params.assets,
+                warm: params.warm,
                 clock: params.clock,
                 sink: Arc::clone(&inner.deltas) as _,
                 alerts: Some(Arc::clone(&inner.alerts) as _),
@@ -1371,7 +1378,11 @@ async fn remove_account(
         report.cleanup_failed |= !removed;
     }
     let dirs = account.dirs.clone();
+    let warm = account.warm.clone();
     let removed = tokio::task::spawn_blocking(move || {
+        if let Some(w) = &warm {
+            w.close();
+        }
         dirs.iter()
             .all(|d| owncord_persist::remove_dir_if_present(d).is_ok())
     })
@@ -1448,6 +1459,7 @@ mod tests {
                 history: server.history(),
                 dms: server.dms(),
                 assets: server.assets(),
+                warm: None,
                 search: server.search(),
                 config: SessionConfig::default(),
                 clock: Arc::new(ManualClock::new(1_800_000_000_000)),

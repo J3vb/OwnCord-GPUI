@@ -607,6 +607,48 @@ impl DomainState {
         sorted_tree(&self.channels)
     }
 
+    /// Shows a warm start before the first `ready` (D-194): its channels
+    /// and their counters. Ignored once the state holds channels.
+    pub fn seed_warm(&mut self, warm: &crate::warm::WarmStart) -> Vec<DeltaKind> {
+        if !self.channels.is_empty() || warm.channels.is_empty() {
+            return Vec::new();
+        }
+        for c in &warm.channels {
+            self.channels.insert(c.id, Arc::new(c.clone()));
+        }
+        let mut out = vec![DeltaKind::ChannelTreeChanged {
+            channels: self.channel_tree(),
+        }];
+        for (c, row) in &warm.unread {
+            if self.channels.contains_key(c) {
+                out.extend(self.read.seed(*c, *row));
+            }
+        }
+        out
+    }
+
+    /// The warm start to save: the tree (at most
+    /// [`owncord_persist::MAX_SNAPSHOT_CHANNELS`] rows), its counters, and
+    /// `last_channel` when it is still in the tree.
+    pub fn warm_start(&self, last_channel: Option<ChannelId>) -> crate::warm::WarmStart {
+        let channels: Vec<ChannelRow> = self
+            .channel_tree()
+            .iter()
+            .take(owncord_persist::MAX_SNAPSHOT_CHANNELS)
+            .map(|c| crate::warm::WarmStart::kept(c))
+            .collect();
+        let unread = channels
+            .iter()
+            .filter_map(|c| self.read.get(c.id).map(|u| (c.id, u)))
+            .collect();
+        let last_channel = last_channel.filter(|c| channels.iter().any(|r| r.id == *c));
+        crate::warm::WarmStart {
+            channels,
+            unread,
+            last_channel,
+        }
+    }
+
     // ----- channels -------------------------------------------------------
 
     /// `ready`: replaces channels by diff (unchanged rows keep their `Arc`),

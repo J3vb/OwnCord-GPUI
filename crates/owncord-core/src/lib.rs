@@ -31,6 +31,7 @@ pub mod session;
 pub mod state;
 pub mod subscriptions;
 pub mod typing;
+pub mod warm;
 
 pub use accumulator::{
     DeltaAccumulator, DeltaSink, DeltaView, PushOutcome, SharedAccumulator, WINDOW_OVERFLOW_ROWS,
@@ -62,10 +63,10 @@ pub use session::{
     VoiceSignal, new_request_id,
 };
 pub use subscriptions::{SubAction, Subscriptions, VisiblePanes};
+pub use warm::{WARM_FINAL_SAVE, WARM_SAVE_EVERY, Warm, WarmSink, WarmStart};
 
 // Layer edges from docs/architecture.md section 2.4 not used yet; their
 // lanes replace these with real imports. `cargo xtask check-deps` keeps the
 // edges inside the table.
 use owncord_crypto as _;
-use owncord_persist as _;
 use owncord_text as _;

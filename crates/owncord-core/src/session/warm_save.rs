@@ -1,0 +1,53 @@
+//! The session side of the warm start (D-194): the seed is shown before the
+//! first dial, a fresh warm start goes to the sink at most every
+//! [`WARM_SAVE_EVERY`] once a `ready` arrived, and once more at the end.
+
+use tokio::time::Instant;
+
+use super::Task;
+use crate::connection::BoxFuture;
+use crate::warm::{WARM_SAVE_EVERY, WarmStart};
+
+impl Task {
+    /// Shows the seed, once, before anything else of the session.
+    pub(super) fn show_warm_seed(&mut self) {
+        let Some(seed) = self.warm_seed.take() else {
+            return;
+        };
+        self.last_main = seed.last_channel;
+        let d = self.domain.seed_warm(&seed);
+        self.emit(d);
+        self.warm_saved = Some(seed);
+    }
+
+    /// The warm start of now, when it differs from the last one shown or
+    /// saved; it then counts as saved.
+    fn changed_warm(&mut self) -> Option<WarmStart> {
+        self.warm_sink.as_ref()?;
+        self.warm_next?;
+        let now = self.domain.warm_start(self.last_main);
+        if self.warm_saved.as_ref() == Some(&now) {
+            return None;
+        }
+        self.warm_saved = Some(now.clone());
+        Some(now)
+    }
+
+    /// The timer: hands a changed warm start to the sink without waiting.
+    pub(super) fn save_warm(&mut self) {
+        self.warm_next = Some(Instant::now() + WARM_SAVE_EVERY);
+        let Some(warm) = self.changed_warm() else {
+            return;
+        };
+        if let Some(sink) = &self.warm_sink {
+            self.aux.spawn(sink.save(warm));
+        }
+    }
+
+    /// The save at the end of the session, when there is a change since a
+    /// `ready`.
+    pub(super) fn final_warm_save(&mut self) -> Option<BoxFuture<'static, ()>> {
+        let warm = self.changed_warm()?;
+        self.warm_sink.as_ref().map(|sink| sink.save(warm))
+    }
+}

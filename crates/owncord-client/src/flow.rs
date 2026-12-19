@@ -11,10 +11,12 @@
 
 use std::sync::Arc;
 
+use owncord_core::Warm;
+use owncord_persist::AppPaths;
 use owncord_platform::{AccountKind, Keychain, KeychainAccount};
 use owncord_proto::decode_json;
 use owncord_proto::payloads::HealthReply;
-use owncord_proto::{SessionId, UserId};
+use owncord_proto::{ChannelId, SessionId, UserId};
 use owncord_transport::{
     AddrError, AddrPolicy, PendingCert, PinError, PinStore, ServerAddr, ServerKey, Transport,
     TransportError, TransportOptions,
@@ -24,6 +26,7 @@ use secrecy::SecretString;
 use crate::client::{AccountData, ClientHandle, ConnectParams};
 use crate::error::{ClientError, SignInError};
 use crate::signin::{SignInStep, SignedIn, TotpChallenge, sign_in};
+use crate::warm::WarmFile;
 
 /// Why a step of the flow failed.
 #[derive(Debug, thiserror::Error)]
@@ -185,6 +188,9 @@ pub struct Connected {
     pub user_name: Option<String>,
     /// The token reached the keychain (and was read back).
     pub token_saved: bool,
+    /// The channel the last session of this account showed, from its warm
+    /// start (D-194); already in the channel tree the session shows.
+    pub last_channel: Option<ChannelId>,
 }
 
 /// The flow's long-lived parts: the pin store the transports trust and the
@@ -195,6 +201,9 @@ pub struct SignInFlow {
     keychain: Option<Keychain>,
     policy: AddrPolicy,
     options: TransportOptions,
+    /// Where account folders live (warm start, D-194); `None` keeps
+    /// nothing on disk.
+    paths: Option<AppPaths>,
 }
 
 impl std::fmt::Debug for SignInFlow {
@@ -214,7 +223,16 @@ impl SignInFlow {
             keychain,
             policy,
             options: TransportOptions::default(),
+            paths: None,
         }
+    }
+
+    /// Keeps each account's warm start under `paths` (D-194), and removes
+    /// the account folders when an account is forgotten.
+    #[must_use]
+    pub fn with_paths(mut self, paths: AppPaths) -> Self {
+        self.paths = Some(paths);
+        self
     }
 
     /// A flow with an in-memory pin store (pins last for this run) and no
@@ -247,10 +265,10 @@ impl SignInFlow {
     /// Absent entries count as removed; without a keychain there is
     /// nothing to remove. Returns whether every entry went.
     pub async fn forget_accounts(&self, key: &str, users: &[UserId]) -> bool {
+        let mut all = self.remove_account_dirs(key, users).await;
         let Some(keychain) = &self.keychain else {
-            return true;
+            return all;
         };
-        let mut all = true;
         for &user in users {
             for kind in [
                 AccountKind::Token,
@@ -265,6 +283,26 @@ impl SignInFlow {
             }
         }
         all
+    }
+
+    /// Removes the folders of `users` at the server `key` (warm start,
+    /// caches). Returns whether every one went.
+    async fn remove_account_dirs(&self, key: &str, users: &[UserId]) -> bool {
+        let Some(paths) = &self.paths else {
+            return true;
+        };
+        let mut dirs = Vec::new();
+        for &user in users {
+            if let Some((_, mut d)) = WarmFile::for_account(paths, key, user) {
+                dirs.append(&mut d);
+            }
+        }
+        tokio::task::spawn_blocking(move || {
+            dirs.iter()
+                .all(|d| owncord_persist::remove_dir_if_present(d).is_ok())
+        })
+        .await
+        .unwrap_or(false)
     }
 
     /// The password remembered for `user` at the server `key`, if the
@@ -430,14 +468,36 @@ impl SignInFlow {
             signed.token.clone(),
         );
         params.first_sign_in = true;
+        let mut last_channel = None;
         let account = match (user, &self.keychain) {
             (Some(user), Some(keychain)) => {
+                let warm = match &self.paths {
+                    Some(paths) => WarmFile::for_account(paths, &key, user),
+                    None => None,
+                };
+                let (warm, dirs) = match warm {
+                    Some((file, dirs)) => {
+                        let reader = file.clone();
+                        let seed = tokio::task::spawn_blocking(move || reader.load())
+                            .await
+                            .ok()
+                            .flatten();
+                        last_channel = seed.as_ref().and_then(|w| w.last_channel);
+                        params.warm = Some(Warm {
+                            seed,
+                            sink: Arc::new(file.clone()),
+                        });
+                        (Some(file), dirs)
+                    }
+                    None => (None, Vec::new()),
+                };
                 params.account = Some(AccountData {
                     api: Arc::clone(&target.transport) as _,
                     keychain: keychain.clone(),
                     user,
                     host: key.clone(),
-                    dirs: Vec::new(),
+                    dirs,
+                    warm,
                 });
                 KeychainAccount::new(AccountKind::Token, user, &key).ok()
             }
@@ -451,6 +511,7 @@ impl SignInFlow {
                 user,
                 user_name,
                 token_saved,
+                last_channel,
             }),
             Err(e) => Err(Box::new(Retry {
                 state: signed,

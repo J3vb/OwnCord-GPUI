@@ -666,7 +666,11 @@ impl ConnectView {
             }
         });
         navigator.update(cx, |n, cx| {
-            if n.open_server(info.session) {
+            let opened = match info.last_channel {
+                Some(channel) => n.open_channel(info.session, channel),
+                None => n.open_server(info.session),
+            };
+            if opened {
                 cx.notify();
             }
         });

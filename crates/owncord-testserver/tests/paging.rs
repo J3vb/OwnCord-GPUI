@@ -64,6 +64,7 @@ impl Harness {
             history: server.history(),
             dms: server.dms(),
             assets: server.assets(),
+            warm: None,
             clock: Arc::new(ManualClock::new(1_800_000_000_000)),
             sink: acc.clone(),
             alerts: None,
