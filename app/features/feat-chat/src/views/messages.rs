@@ -290,7 +290,11 @@ fn row(
         .child(body)
         .when_some(pictures, ParentElement::child)
         .when_some(files, ParentElement::child)
-        .when_some(links, ParentElement::child);
+        .when_some(links, ParentElement::child)
+        .when_some(
+            super::thread_panel::thread_chip(&r.row, ix, ctx.session, &ctx.models, cx),
+            ParentElement::child,
+        );
     // No per-row spacing that depends on the row's place: the list caches
     // each row's height, so the list itself carries the bottom padding.
     let el = div()

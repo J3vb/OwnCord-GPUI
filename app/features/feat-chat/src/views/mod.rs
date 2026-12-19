@@ -29,6 +29,7 @@ pub mod search;
 pub mod shell;
 pub mod status_menu;
 pub mod tabs;
+pub mod thread_panel;
 pub mod voice;
 
 pub use dm_requests::RequestView;

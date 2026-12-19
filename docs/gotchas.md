@@ -1607,6 +1607,13 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-19; Status: resolved (2026-12-19).
 - Refs: `app/owncord-ui/src/kit.rs`, `app/features/feat-chat/src/views/shell.rs`.
 
+### G-467 A message list's start view shows only while the conversation is empty
+- Symptom: the thread panel's starter message, set as the list's start view, did not show.
+- Cause: `MessageList::set_start_view` is what an empty conversation shows (the "start of #channel" block); a thread whose replies are not loaded yet, or that has replies, never draws it.
+- Fix: the thread panel draws the starter and the reply count in a fixed block above its list (D-166). `a_thread_chip_opens_the_thread_which_follows_and_sends_to_it` covers it.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/owncord-ui/src/message_list.rs`, `app/features/feat-chat/src/views/thread_panel.rs`.
+
 ## Rich content (lane R)
 
 ### G-441 Feature crate tests do not link in a bare Linux container

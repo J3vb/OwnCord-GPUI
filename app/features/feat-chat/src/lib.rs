@@ -155,6 +155,15 @@ pub trait ChatActions: 'static {
         cx: &mut App,
     ) -> gpui::Task<Option<Vec<std::sync::Arc<owncord_client::types::MessageRow>>>>;
 
+    /// Creates, changes, deletes or follows a thread (UI-31). The thread
+    /// itself arrives through the deltas; `None` when it was not sent.
+    fn thread_action(
+        &self,
+        session: SessionId,
+        action: owncord_client::types::ThreadAction,
+        cx: &mut App,
+    ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>>;
+
     /// Reads who reacted to `message` with `emoji`, oldest first, at most
     /// 100 (the reaction tooltip, UI-27). `None` when the read failed.
     fn load_reaction_users(

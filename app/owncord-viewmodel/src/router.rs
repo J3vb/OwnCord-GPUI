@@ -27,6 +27,7 @@ use crate::pins::PinChanges;
 use crate::requests::DmRequests;
 use crate::server_list::ServerList;
 use crate::source::AccumulatorSource;
+use crate::threads::ThreadList;
 use crate::voice::{Moderation, VoiceCall, VoiceControl, VoiceRoster};
 
 /// Most ended sessions remembered (their late groups are dropped). Session
@@ -80,6 +81,8 @@ pub struct ViewModels {
     pub voice: Entity<VoiceCall>,
     /// Pin changes per channel (the pins list).
     pub pins: Entity<PinChanges>,
+    /// The threads each session knows (chips, the thread panel).
+    pub threads: Entity<ThreadList>,
     /// The emoji the viewer picked last (picker, quick reactions).
     pub recent_emoji: Entity<RecentEmoji>,
     /// Who is in which voice channel, per session.
@@ -117,6 +120,7 @@ impl ViewModels {
             drafts: cx.new(|_| ComposerDrafts::new()),
             voice: cx.new(|_| VoiceCall::new()),
             pins: cx.new(|_| PinChanges::new()),
+            threads: cx.new(|_| ThreadList::new()),
             recent_emoji: cx.new(|_| RecentEmoji::new()),
             rosters: HashMap::new(),
             policies: HashMap::new(),
@@ -221,6 +225,12 @@ impl ViewModels {
                         });
                     }
                 }
+                DeltaKind::ThreadsChanged { threads } => {
+                    self.threads.update(cx, |t, cx| {
+                        t.set(session, Arc::clone(threads));
+                        cx.notify();
+                    });
+                }
                 DeltaKind::PoliciesChanged { policies } => {
                     let cards = self.link_cards(session) != policies.link_cards;
                     self.policies.insert(session, Arc::clone(policies));
@@ -241,6 +251,10 @@ impl ViewModels {
                 DeltaKind::SessionEnded => {
                     out.ended = true;
                     self.pins.update(cx, |p, _| p.session_ended(session));
+                    self.threads.update(cx, |t, cx| {
+                        t.session_ended(session);
+                        cx.notify();
+                    });
                     self.policies.remove(&session);
                     voice |= self.rosters.remove(&session).is_some();
                     self.voice.update(cx, |v, _| v.session_ended(session));

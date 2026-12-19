@@ -679,6 +679,20 @@ pub enum Key {
     PinsClose,
     /// A pin card's Unpin.
     PinsUnpin,
+    /// The thread panel's Follow button (UI-31).
+    ThreadFollow,
+    /// The same button while the viewer follows the thread.
+    ThreadFollowing,
+    /// The thread panel's close button.
+    ThreadClose,
+    /// A thread with one reply.
+    ThreadReplyOne,
+    /// A thread's reply count: "{n} replies".
+    ThreadReplies,
+    /// The starter chip's last reply: "last {when}".
+    ThreadLast,
+    /// The thread composer's placeholder.
+    ThreadPlaceholder,
     /// The pins panel with no pins.
     PinsEmpty,
     /// The pins panel when the read failed.
@@ -1391,6 +1405,13 @@ fn english(key: Key) -> &'static str {
         Key::PinsToggle => "Pinned messages",
         Key::PinsTitle => "Pinned Messages",
         Key::PinsClose => "Close pinned messages",
+        Key::ThreadFollow => "Follow",
+        Key::ThreadFollowing => "Following",
+        Key::ThreadClose => "Close thread",
+        Key::ThreadReplyOne => "1 reply",
+        Key::ThreadReplies => "{n} replies",
+        Key::ThreadLast => "last {when}",
+        Key::ThreadPlaceholder => "Message {name}",
         Key::PinsUnpin => "Unpin message",
         Key::PinsEmpty => "This channel doesn't have any pinned messages\u{2026} yet!",
         Key::PinsLoadFailed => "Failed to load pinned messages",

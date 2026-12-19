@@ -90,7 +90,7 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| Threads | in progress: core knows threads from starter messages, `thread_changed`, the viewer's follows and the list route; creates, renames, archives, locks, deletes, follows and unfollows them, and links a starter message to its thread; the thread chip, side panel and create dialog (UI-31) not built |
+| Threads | in progress: core knows threads from starter messages, `thread_changed`, the viewer's follows and the list route; creates, renames, archives, locks, deletes, follows and unfollows them, and links a starter message to its thread. Drawn (UI-31): the starter's chip (name, reply count, last reply), which opens the thread in the right panel in place of the members (header with Follow or Following and close, the starter and its reply count above the replies, the thread's own composer with its own draft); leaving the channel, Escape or the thread's deletion closes it. Not yet: the Create Thread dialog and menu item, the thread list, archived and locked marks |
 | Forums | not started |
 | Voice-channel status line | not started |
 

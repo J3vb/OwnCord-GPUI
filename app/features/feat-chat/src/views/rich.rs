@@ -204,7 +204,7 @@ pub(crate) fn timestamp_text(
     t.strftime(pattern).to_string().into()
 }
 
-fn relative_text(unix: i64, now: i64) -> SharedString {
+pub(crate) fn relative_text(unix: i64, now: i64) -> SharedString {
     let Some((future, n, unit)) = relative(unix, now) else {
         return Text::new(Key::RelNow).resolve();
     };
