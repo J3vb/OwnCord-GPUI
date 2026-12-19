@@ -41,9 +41,9 @@ Settings rows are the settings tabs of the current client.
 | History fetch, windows, gap fill | not started |
 | Composer | partial: single-line plain text send; no multiline, mentions, attachments or drafts |
 | Optimistic send + retry | not started |
-| Edit / delete | not started |
-| Reactions | not started |
-| Replies, forward, pin | not started |
+| Edit / delete | in progress: core sends edits and deletes and reports the server's answer, with bulk deletes applied; inline edit and the delete dialog (UI-28) not built |
+| Reactions | in progress: core keeps per-message totals (exact while history pages load), shows the user's own reaction at once and undoes it if refused; chips and picker (UI-27) not built |
+| Replies, forward, pin | in progress: core pins and unpins and reads a channel's pins; replies, forward and the pins panel (UI-29) not built |
 | Polls | not started |
 | Mentions | partial: parsed (`<@id>`, `<@&id>`, `@name`, `@everyone`, `@here`, `#channel`); resolution and chips not started |
 | Slash commands (plugins) | not started |

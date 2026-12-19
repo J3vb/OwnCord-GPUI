@@ -11,6 +11,7 @@
 //! notes (tasks, queues, locks, ordering): `docs/architecture-notes/session.md`.
 
 pub mod accumulator;
+pub mod actions;
 pub mod alerts;
 pub mod connection;
 pub mod delta;
@@ -40,7 +41,7 @@ pub use history::{HistoryQuery, HistorySource, RestHistory};
 pub use outbox::{Outbox, OutboxError};
 pub use rows::{
     Byline, ChannelRow, FailReason, GameActivity, ListeningActivity, MemberRow, MemberTimeout,
-    Mentions, MessageKey, MessageRow, PresenceRow, RoleRow, RowState, UnreadRow, rich_of,
+    Mentions, MessageKey, MessageRow, PresenceRow, Reaction, RoleRow, RowState, UnreadRow, rich_of,
     warm_markup,
 };
 pub use session::{

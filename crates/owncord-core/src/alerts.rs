@@ -173,6 +173,7 @@ mod tests {
             edited_at: None,
             attachments: Vec::new(),
             pinned: false,
+            reactions: Vec::new(),
             mentions: Vec::new(),
             mention_roles: Vec::new(),
             mentions_everyone: false,

@@ -42,6 +42,9 @@ fn channel(id: i64, name: &str) -> Arc<ChannelRow> {
         position: id,
         topic: None,
         can_send: None,
+        can_delete_others: None,
+        can_pin: None,
+        can_react: None,
         nsfw: false,
         private: false,
     })
@@ -62,6 +65,8 @@ fn msg(id: i64, chan: i64) -> Arc<MessageRow> {
         attachments: 0,
         client_message_id: None,
         mentions: Default::default(),
+        reactions: Arc::default(),
+        pinned: false,
         state: RowState::Delivered,
     })
 }
