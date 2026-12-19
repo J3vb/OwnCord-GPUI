@@ -60,4 +60,3 @@ pub use warm::{WarmFile, WarmFiles};
 // Layer edges from docs/architecture.md section 2.4 not used yet; their
 // lanes replace these with real imports. `cargo xtask check-deps` keeps the
 // edges inside the table.
-use owncord_crypto as _;
