@@ -17,8 +17,8 @@ use owncord_proto::payloads::{
     Auth, AuthError, AuthOk, ChannelActivity, ChannelCategories, ChannelCreate, ChannelDelete,
     ChannelUpdate, ChatDeleted, ChatEdited, ChatMessage, ChatSend, ChatSendOk, EmojiUpdate,
     ErrorFrame, GameActivityPolicy, MemberBan, MemberJoin, MemberTimeouts, MemberUpdate,
-    MemberUpdateBatch, MentionCount, NotificationDefault, NsfwAck, Ping, Pong, Presence,
-    PresenceBatch, ReadState, Ready, RolesUpdate, ServerPayload, ServerRestart,
+    MemberUpdateBatch, MentionCount, MessageLinkPreviews, NotificationDefault, NsfwAck, Ping, Pong,
+    Presence, PresenceBatch, ReadState, Ready, RolesUpdate, ServerPayload, ServerRestart,
     ServerSettingsUpdate, SidebarPinOk, SidebarPinsUpdate, StickerUpdate, Typing,
     UploadPolicyUpdate, UserUpdate, VideoBitrateCap, VoiceDeafen, VoiceDisconnected,
     VoiceE2eeAnnounceIn, VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest,
@@ -143,6 +143,7 @@ fn decoder(kind: &str) -> Option<Decoder> {
         "server_restart" => d::<ServerRestart>,
         "chat_edited" => d::<ChatEdited>,
         "chat_deleted" => d::<ChatDeleted>,
+        "message_link_previews" => d::<MessageLinkPreviews>,
         "channel_create" => d::<ChannelCreate>,
         "channel_update" => d::<ChannelUpdate>,
         "channel_delete" => d::<ChannelDelete>,
@@ -274,6 +275,7 @@ const BASELINE: &[&str] = &[
 /// decode test next to its payload instead.
 const MODELLED_WITHOUT_FIXTURE: &[&str] = &[
     "member_update_batch",
+    "message_link_previews",
     "sidebar_pins_update",
     "sidebar_pin_ok",
     "channel_categories",
