@@ -456,6 +456,15 @@ pub enum SessionCommand {
         /// when the user's member row is not known yet.
         reply: oneshot::Sender<Result<(), crate::error::ApiError>>,
     },
+    /// One call of the privacy routes ([`crate::privacy_api`]); the reply
+    /// answers when the server has.
+    Privacy {
+        /// What to ask.
+        call: crate::privacy_api::PrivacyCall,
+        /// The server's answer; [`crate::error::ApiError::Unavailable`]
+        /// while the session ends.
+        reply: oneshot::Sender<Result<crate::privacy_api::PrivacyReply, crate::error::ApiError>>,
+    },
     /// Edit, delete, react to or pin `message` in `channel` (see
     /// [`crate::actions`]).
     Act {
@@ -524,6 +533,7 @@ impl std::fmt::Debug for SessionCommand {
             Self::CloseDm { .. } => "CloseDm",
             Self::GroupDm { .. } => "GroupDm",
             Self::UpdateProfile { .. } => "UpdateProfile",
+            Self::Privacy { .. } => "Privacy",
             Self::Act { .. } => "Act",
             Self::LoadPins { .. } => "LoadPins",
             Self::ThreadAct { .. } => "ThreadAct",
@@ -614,6 +624,8 @@ pub struct SessionParams {
     pub assets: Arc<dyn AssetSource>,
     /// The profile route.
     pub profile_source: Arc<dyn crate::profile_api::ProfileSource>,
+    /// The privacy routes.
+    pub privacy_source: Arc<dyn crate::privacy_api::PrivacySource>,
     /// The warm start: shown first, saved while the session runs (D-194).
     /// `None` keeps nothing on disk.
     pub warm: Option<crate::warm::Warm>,
@@ -811,6 +823,24 @@ impl SessionHandle {
     ) -> Result<oneshot::Receiver<Result<(), crate::error::ApiError>>, Busy> {
         let (reply, result) = oneshot::channel();
         self.command(SessionCommand::UpdateProfile { changes, reply })?;
+        Ok(result)
+    }
+
+    /// Makes one call of the privacy routes; the receiver answers when the
+    /// server has.
+    ///
+    /// # Errors
+    ///
+    /// [`Busy`] when the command queue is full.
+    pub fn privacy(
+        &self,
+        call: crate::privacy_api::PrivacyCall,
+    ) -> Result<
+        oneshot::Receiver<Result<crate::privacy_api::PrivacyReply, crate::error::ApiError>>,
+        Busy,
+    > {
+        let (reply, result) = oneshot::channel();
+        self.command(SessionCommand::Privacy { call, reply })?;
         Ok(result)
     }
 
@@ -1178,6 +1208,7 @@ struct Task {
     history_rx: mpsc::Receiver<FetchResult>,
     dms: Arc<dyn DmSource>,
     profile_source: Arc<dyn crate::profile_api::ProfileSource>,
+    privacy_source: Arc<dyn crate::privacy_api::PrivacySource>,
     dm_tx: mpsc::Sender<DmDone>,
     dm_rx: mpsc::Receiver<DmDone>,
     assets: Arc<dyn AssetSource>,
@@ -1249,6 +1280,7 @@ impl Task {
             history: p.history,
             dms: p.dms,
             profile_source: p.profile_source,
+            privacy_source: p.privacy_source,
             dm_tx,
             dm_rx,
             assets: p.assets,
@@ -1942,6 +1974,9 @@ impl Task {
                     let _ = reply.send(Err(crate::error::ApiError::Unavailable));
                 }
                 SessionCommand::UpdateProfile { reply, .. } => {
+                    let _ = reply.send(Err(crate::error::ApiError::Unavailable));
+                }
+                SessionCommand::Privacy { reply, .. } => {
                     let _ = reply.send(Err(crate::error::ApiError::Unavailable));
                 }
                 other => self.handle_command(other, None),
@@ -2645,6 +2680,12 @@ impl Task {
                 self.aux.spawn(async move {
                     let edit = crate::profile_api::ProfileEdit { username, changes };
                     let _ = reply.send(source.update_profile(edit).await);
+                });
+            }
+            SessionCommand::Privacy { call, reply } => {
+                let source = Arc::clone(&self.privacy_source);
+                self.aux.spawn(async move {
+                    let _ = reply.send(call.run(source.as_ref()).await);
                 });
             }
             SessionCommand::SetPresence(update) => {

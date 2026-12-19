@@ -1395,6 +1395,34 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-19; Status: resolved (2026-12-19).
 - Refs: `crates/owncord-transport/tests/tls_server.rs`.
 
+### G-424 `dm_privacy` is not a capability any more
+- Symptom: the plan was to show the DM switches only when `ready.capabilities.dm_privacy` is on, as the current client's older code did; `Capabilities` here has no such field and a real epoch 2 `ready` never carries it.
+- Cause: from epoch 2 the server stopped sending the flags of features every epoch 2 server has (`dm_privacy` among them); a client of this epoch assumes the feature is present (`docs/protocol.md`, `ready` capabilities).
+- Fix: no flag is read or invented. A server that lacks the routes answers 404 or 405, which `PrivacyError::Unavailable` reports, and the UI hides the switches then. A server of epoch 1 is refused at connect, so the flag is never needed.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-core/src/privacy_api.rs`, `crates/owncord-client/src/error.rs`.
+
+### G-425 Unblock answers 200 with a body, and for a user who is not blocked too
+- Symptom: the route notes say `DELETE /blocks/{userId}` has no body; the server answers `200 {"message":"user unblocked"}`, and the same for a user who was never blocked.
+- Cause: the handler always writes that JSON and the service treats a missing row as success.
+- Fix: `RestPrivacy::unblock` ignores the reply body and the client treats an unblock of a non-blocked user as success; the fake server does the same. Block and unblock share one rate budget on the server, so a 429 here is `PrivacyError::RateLimited`.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-core/src/privacy_api.rs`, `crates/owncord-client/tests/privacy.rs`.
+
+### G-426 A fake-server test hangs at "connected" without an account for its token
+- Symptom: a new client test waiting for `ConnectionState::Connected` timed out under paused time with no other error.
+- Cause: the fake server accepts only tokens it has an account for; `FakeServer::new()` has none, so the sign-in is refused and the state never reaches `Connected`.
+- Fix: call `server.add_account(token, id, name)` before connecting, as `tests/profile.rs` does.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-client/tests/privacy.rs`, `crates/owncord-testserver/src/server.rs`.
+
+
+### G-427 A voice capture test timed out once in a full local workspace run
+- Symptom: `audio::tests::capture_sends_whole_mono_frames_and_a_mute_stops_them_at_once` (owncord-voice) failed at its 10 s real-time wait during `cargo test --workspace --no-fail-fast` on a loaded container; it passed three runs out of three on its own.
+- Cause: not found yet; the test waits on the fake device thread in real time, and the full run starts many test binaries at once.
+- Fix: none yet; seen on a branch that does not touch owncord-voice. Re-run it alone before treating it as a regression.
+- Date: 2026-12-19; Status: open.
+- Refs: `crates/owncord-voice/src/audio/tests.rs`.
 ## Message actions (lane X)
 
 ### G-460 The local build folder fills the disk after a day of rebuilds

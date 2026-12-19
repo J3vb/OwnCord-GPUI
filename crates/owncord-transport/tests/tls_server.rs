@@ -477,3 +477,98 @@ async fn patch_json_errors_carry_status_and_code() {
         }
     ));
 }
+
+#[tokio::test]
+async fn put_json_sends_a_put_with_the_body_and_the_bearer() {
+    let (s, t) = pinned(http(
+        "200 OK",
+        "",
+        r#"{"allow_member_dms":false,"message_requests":true}"#,
+    ))
+    .await;
+    let token = SecretString::from("tok-abc");
+    let body = t
+        .put_json(
+            "/api/v1/users/me/privacy",
+            &serde_json::json!({"allow_member_dms": false, "message_requests": true}),
+            Some(&token),
+            Some(1024),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+        serde_json::json!({"allow_member_dms": false, "message_requests": true})
+    );
+    let seen = s.last_request.lock().unwrap().clone();
+    assert!(
+        seen.starts_with("PUT /api/v1/users/me/privacy HTTP/1.1"),
+        "{seen}"
+    );
+    assert!(
+        seen.to_ascii_lowercase()
+            .contains("authorization: bearer tok-abc")
+    );
+    assert!(
+        seen.to_ascii_lowercase()
+            .contains("content-type: application/json")
+    );
+    // Parsed, not compared as text (G-423).
+    let sent = seen.rsplit("\r\n\r\n").next().unwrap_or_default();
+    let sent: serde_json::Value = serde_json::from_str(sent).unwrap();
+    assert_eq!(
+        sent,
+        serde_json::json!({"allow_member_dms": false, "message_requests": true}),
+        "{seen}"
+    );
+}
+
+#[tokio::test]
+async fn put_json_errors_carry_status_and_code() {
+    let (_s, t) = pinned(http(
+        "429 Too Many Requests",
+        "",
+        r#"{"error":"RATE_LIMITED","message":"canary"}"#,
+    ))
+    .await;
+    let err = t
+        .put_json(
+            "/api/v1/users/me/privacy",
+            &serde_json::json!({}),
+            None,
+            Some(1024),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        err,
+        TransportError::Http {
+            status: 429,
+            api_code: Some(RestErrorCode::RateLimited)
+        }
+    ));
+}
+
+#[tokio::test]
+async fn delete_sends_a_delete_with_the_bearer_and_no_body() {
+    let (s, t) = pinned(http("200 OK", "", r#"{"message":"user unblocked"}"#)).await;
+    let token = SecretString::from("tok-abc");
+    t.delete("/api/v1/blocks/7", Some(&token), Some(1024))
+        .await
+        .unwrap();
+    let seen = s.last_request.lock().unwrap().clone();
+    assert!(
+        seen.starts_with("DELETE /api/v1/blocks/7 HTTP/1.1"),
+        "{seen}"
+    );
+    assert!(
+        seen.to_ascii_lowercase()
+            .contains("authorization: bearer tok-abc")
+    );
+    assert!(
+        seen.rsplit("\r\n\r\n")
+            .next()
+            .unwrap_or_default()
+            .is_empty()
+    );
+}

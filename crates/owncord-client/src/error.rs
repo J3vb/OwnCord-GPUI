@@ -108,6 +108,48 @@ impl From<owncord_core::ApiError> for DmError {
     }
 }
 
+/// A privacy call (direct message switches, blocked users) failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum PrivacyError {
+    /// The command could not be queued.
+    #[error("{0}")]
+    Client(#[from] ClientError),
+    /// The server does not have the route (404 or 405 on a server older
+    /// than the feature).
+    #[error("privacy settings are not available here")]
+    Unavailable,
+    /// The server refused the call (400 or 403).
+    #[error("the server refused the change")]
+    Rejected,
+    /// Too many changes in a minute (10 for the switches; blocks share a
+    /// budget with blocking).
+    #[error("too many attempts")]
+    RateLimited,
+    /// The connection failed or the reply was unusable.
+    #[error("the request failed")]
+    Failed,
+}
+
+impl From<owncord_core::ApiError> for PrivacyError {
+    fn from(e: owncord_core::ApiError) -> Self {
+        match e {
+            owncord_core::ApiError::Transport(TransportError::Http { status, .. }) => {
+                match status {
+                    404 | 405 => Self::Unavailable,
+                    400 | 403 => Self::Rejected,
+                    429 => Self::RateLimited,
+                    _ => Self::Failed,
+                }
+            }
+            // The session ending (or no route on a bare connector) is a
+            // failure to retry, not a server without the feature.
+            owncord_core::ApiError::Unavailable => Self::Failed,
+            _ => Self::Failed,
+        }
+    }
+}
+
 /// The field checks of a profile save, one per field; each is `None` when
 /// that field is fine (or not sent).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -259,6 +301,33 @@ mod tests {
         assert_eq!(
             ProfileEditError::from(owncord_core::ApiError::Unavailable),
             ProfileEditError::Unavailable
+        );
+    }
+
+    #[test]
+    fn privacy_refusals_map_to_what_the_ui_says() {
+        for (status, want) in [
+            (400, PrivacyError::Rejected),
+            (403, PrivacyError::Rejected),
+            (404, PrivacyError::Unavailable),
+            (405, PrivacyError::Unavailable),
+            (429, PrivacyError::RateLimited),
+            (500, PrivacyError::Failed),
+        ] {
+            assert_eq!(PrivacyError::from(http(status, None)), want, "{status}");
+        }
+        assert_eq!(
+            PrivacyError::from(http(429, Some(RestErrorCode::RateLimited))),
+            PrivacyError::RateLimited
+        );
+        // A session that is ending answers Unavailable: retry, don't hide.
+        assert_eq!(
+            PrivacyError::from(owncord_core::ApiError::Unavailable),
+            PrivacyError::Failed
+        );
+        assert_eq!(
+            PrivacyError::from(owncord_core::ApiError::BadReply),
+            PrivacyError::Failed
         );
     }
 

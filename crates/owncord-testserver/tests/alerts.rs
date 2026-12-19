@@ -122,6 +122,7 @@ impl Harness {
             dms: server.dms(),
             assets: server.assets(),
             profile_source: server.profile(),
+            privacy_source: server.privacy(),
             warm: None,
             clock: Arc::new(clock.clone()),
             sink: Arc::new(SharedAccumulator::new(|| {})),

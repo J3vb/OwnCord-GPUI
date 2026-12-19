@@ -6,6 +6,7 @@
 //! 1280 x 960, inset by `clamp(24, 9vw, 120)` and `clamp(24, 6.4vh, 60)`;
 //! below 900 px wide or 600 px tall it fills the app.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -30,6 +31,7 @@ use owncord_viewmodel::{SettingsGroup, SettingsTab, ViewModels};
 use crate::SettingsActions;
 use crate::actions::{CloseSettings, FocusNext, FocusPrev, SETTINGS_CONTEXT};
 use crate::pages::{self, BUILT, row, section, tab_label};
+use crate::privacy::{self, DmSwitch, Load, PrivacyState};
 use crate::profile::{self, ProfileEditor, ProfileValues, SaveState};
 
 /// The window's size inside an app area of `w` x `h`: the Deck rule.
@@ -42,6 +44,9 @@ pub fn window_size(w: f32, h: f32) -> (f32, f32) {
     let inset_y = (h * 0.064).clamp(24., 60.);
     ((w - 2. * inset_x).min(1280.), (h - 2. * inset_y).min(960.))
 }
+
+/// What an On | Off control does with the value picked.
+type SetSwitch = Rc<dyn Fn(&mut SettingsWindow, bool, &mut Context<SettingsWindow>)>;
 
 /// Where a guarded move goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,6 +73,14 @@ pub struct SettingsWindow {
     theme_focus: Vec<FocusHandle>,
     /// The On and Off segments of each Notifications switch.
     switch_focus: Vec<[FocusHandle; 2]>,
+    /// Privacy & safety, for one session.
+    privacy: PrivacyState,
+    /// Counts privacy loads, so a late reply from an earlier one is dropped.
+    privacy_gen: u64,
+    /// The On and Off segments of the two DM switches.
+    privacy_focus: [[FocusHandle; 2]; 2],
+    /// Each blocked user's Unblock button.
+    block_focus: HashMap<UserId, FocusHandle>,
     /// Account > Profile.
     profile: ProfileEditor,
     /// The banner swatches: "No colour", each swatch, then a current
@@ -113,6 +126,7 @@ impl SettingsWindow {
             }),
             cx.observe_in(&servers, window, |this, _, window, cx| {
                 this.sync_profile(window, cx);
+                this.load_privacy_if_shown(cx);
             }),
             search.subscribe(window, cx, |_, _: FieldEvent, _, cx| cx.notify()),
             cx.observe_in(&navigator, window, |this, navigator, window, cx| {
@@ -123,6 +137,7 @@ impl SettingsWindow {
                     this.closed(window, cx);
                 }
                 this.was_open = open;
+                this.load_privacy_if_shown(cx);
                 cx.notify();
             }),
         ];
@@ -138,6 +153,12 @@ impl SettingsWindow {
                 .iter()
                 .map(|_| cx.focus_handle().tab_stop(true))
                 .collect(),
+            privacy: PrivacyState::default(),
+            privacy_gen: 0,
+            privacy_focus: std::array::from_fn(|_| {
+                std::array::from_fn(|_| cx.focus_handle().tab_stop(true))
+            }),
+            block_focus: HashMap::new(),
             switch_focus: pages::NOTIFICATION_SWITCHES
                 .iter()
                 .map(|_| {
@@ -184,6 +205,9 @@ impl SettingsWindow {
         self.overlay.update(cx, |o, cx| o.clear(cx));
         // Closed from outside (sign-out): the edits go with the session.
         self.profile.discard(window, cx);
+        // Asked again on the next visit: another device may have changed it.
+        self.privacy_gen += 1;
+        self.privacy = PrivacyState::default();
         if let Some(back) = self.back.take() {
             window.focus(&back, cx);
         }
@@ -1260,8 +1284,6 @@ impl SettingsWindow {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let t = *Theme::of(cx);
-        let c = t.colors;
         let on = self
             .actions
             .store()
@@ -1269,49 +1291,76 @@ impl SettingsWindow {
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
         let name = key.rsplit('.').next().unwrap_or(key);
+        let set: SetSwitch = Rc::new(move |this, value, cx| this.set_switch(key, value, cx));
+        self.on_off(name, &self.switch_focus[i], on, true, set, window, cx)
+    }
+
+    /// The On | Off control drawn for `name` (`settings-<name>-on|off`):
+    /// `set` runs with the value picked; a disabled one shows its value
+    /// and takes no input.
+    #[allow(clippy::too_many_arguments, reason = "one drawing helper")]
+    fn on_off(
+        &self,
+        name: &str,
+        focus: &[FocusHandle; 2],
+        on: bool,
+        enabled: bool,
+        set: SetSwitch,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = *Theme::of(cx);
+        let c = t.colors;
         let segments = [(true, Key::SettingOn), (false, Key::SettingOff)]
             .into_iter()
             .enumerate()
             .map(|(j, (value, label))| {
                 let chosen = on == value;
-                let focus = self.switch_focus[i][j].clone();
+                let focus = focus[j].clone();
                 let id = SharedString::from(format!(
                     "settings-{name}-{}",
                     if value { "on" } else { "off" }
                 ));
                 let sel = id.to_string();
+                let (click, key_set) = (set.clone(), set.clone());
                 div()
                     .id(id)
                     .debug_selector(move || sel.clone())
-                    .track_focus(&focus)
                     .min_w(px(52.))
                     .h(px(28.))
                     .px(px(10.))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .cursor_pointer()
                     .text_size(t.text.sm)
                     .when(j == 1, |d| d.border_l_1().border_color(c.border))
                     .map(|d| {
                         if chosen {
                             d.bg(c.accent).text_color(c.on_accent)
                         } else {
-                            d.text_color(c.text_muted).hover(move |s| s.bg(c.bg_hover))
+                            d.text_color(c.text_muted)
                         }
                     })
-                    .when(focus.is_focused(window), |d| {
-                        d.border_1().border_color(c.focus_ring)
+                    .when(!enabled, |d| d.opacity(0.5))
+                    .when(enabled, |d| {
+                        d.track_focus(&focus)
+                            .cursor_pointer()
+                            .when(!chosen, |d| d.hover(move |s| s.bg(c.bg_hover)))
+                            .when(focus.is_focused(window), |d| {
+                                d.border_1().border_color(c.focus_ring)
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| click(this, value, cx)))
+                            .on_key_down(cx.listener(
+                                move |this, ev: &gpui::KeyDownEvent, _, cx| {
+                                    match ev.keystroke.key.as_str() {
+                                        "enter" | "space" => key_set(this, value, cx),
+                                        "left" | "right" => key_set(this, !on, cx),
+                                        _ => return,
+                                    }
+                                    cx.stop_propagation();
+                                },
+                            ))
                     })
-                    .on_click(cx.listener(move |this, _, _, cx| this.set_switch(key, value, cx)))
-                    .on_key_down(cx.listener(move |this, ev: &gpui::KeyDownEvent, _, cx| {
-                        match ev.keystroke.key.as_str() {
-                            "enter" | "space" => this.set_switch(key, value, cx),
-                            "left" | "right" => this.set_switch(key, !on, cx),
-                            _ => return,
-                        }
-                        cx.stop_propagation();
-                    }))
                     .child(Text::new(label).resolve())
             });
         div()
@@ -1323,8 +1372,347 @@ impl SettingsWindow {
             .into_any_element()
     }
 
+    /// Asks the server for the privacy page of the active session when it
+    /// shows and has nothing for that session yet.
+    fn load_privacy_if_shown(&mut self, cx: &mut Context<Self>) {
+        if self.shown_tab(cx) != Some(SettingsTab::PrivacySafety) {
+            return;
+        }
+        let Some(session) = self.active_session_id(cx) else {
+            return;
+        };
+        if self.privacy.session == Some(session) {
+            return;
+        }
+        self.privacy_gen += 1;
+        self.privacy = PrivacyState::loading(session, self.privacy_gen);
+        self.fetch_dm(session, cx);
+        self.fetch_blocks(session, cx);
+    }
+
+    fn active_session_id(&self, cx: &App) -> Option<SessionId> {
+        self.models.read(cx).servers.read(cx).active()?.session
+    }
+
+    fn fetch_dm(&mut self, session: SessionId, cx: &mut Context<Self>) {
+        self.privacy.dm = Load::Loading;
+        let task = self.actions.dm_privacy(session, cx);
+        let generation = self.privacy.generation;
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                if this.privacy.owns(session, generation) {
+                    this.privacy.dm = privacy::loaded(result);
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn fetch_blocks(&mut self, session: SessionId, cx: &mut Context<Self>) {
+        self.privacy.blocks = Load::Loading;
+        let task = self.actions.blocked_users(session, cx);
+        let generation = self.privacy.generation;
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                if this.privacy.owns(session, generation) {
+                    this.privacy.blocks = privacy::loaded(result);
+                    this.ensure_block_focus(cx);
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn ensure_block_focus(&mut self, cx: &mut Context<Self>) {
+        if let Load::Ready(users) = &self.privacy.blocks {
+            for user in users {
+                self.block_focus
+                    .entry(*user)
+                    .or_insert_with(|| cx.focus_handle().tab_stop(true));
+            }
+        }
+    }
+
+    /// Changes one DM switch: the server's answer becomes the shown value;
+    /// a refusal leaves the last confirmed one and says why.
+    pub fn set_dm_switch(&mut self, which: DmSwitch, on: bool, cx: &mut Context<Self>) {
+        let (Some(session), Load::Ready(current)) = (self.privacy.session, &self.privacy.dm) else {
+            return;
+        };
+        if self.privacy.saving {
+            return;
+        }
+        let next = PrivacyState::with_switch(*current, which, on);
+        if next == *current {
+            return;
+        }
+        self.privacy.saving = true;
+        self.privacy.dm_problem = None;
+        cx.notify();
+        let task = self.actions.set_dm_privacy(session, next, cx);
+        let generation = self.privacy.generation;
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                if !this.privacy.owns(session, generation) {
+                    return;
+                }
+                this.privacy.saving = false;
+                match result {
+                    Ok(stored) => this.privacy.dm = Load::Ready(stored),
+                    Err(e) => this.privacy.dm_problem = Some(privacy::change_problem(&e)),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Unblocks `user`; the row goes once the server agrees.
+    pub fn unblock(&mut self, user: UserId, cx: &mut Context<Self>) {
+        let Some(session) = self.privacy.session else {
+            return;
+        };
+        if self.privacy.unblocking.contains(&user) {
+            return;
+        }
+        self.privacy.unblocking.push(user);
+        self.privacy.blocks_problem = None;
+        cx.notify();
+        let task = self.actions.unblock(session, user, cx);
+        let generation = self.privacy.generation;
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                if !this.privacy.owns(session, generation) {
+                    return;
+                }
+                this.privacy.unblocking.retain(|u| *u != user);
+                match result {
+                    Ok(()) => {
+                        if let Load::Ready(users) = &mut this.privacy.blocks {
+                            users.retain(|u| *u != user);
+                        }
+                    }
+                    Err(e) => {
+                        this.privacy.blocks_problem = Some(privacy::change_problem(&e));
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The privacy page state (tests).
+    #[must_use]
+    pub fn privacy(&self) -> &PrivacyState {
+        &self.privacy
+    }
+
+    fn status_line(key: Key, color: gpui::Hsla, cx: &App) -> AnyElement {
+        div()
+            .py(px(6.))
+            .text_size(Theme::of(cx).text.sm)
+            .text_color(color)
+            .child(Text::new(key).resolve())
+            .into_any_element()
+    }
+
+    fn retry(
+        id: &'static str,
+        cx: &mut Context<Self>,
+        again: fn(&mut Self, SessionId, &mut Context<Self>),
+    ) -> AnyElement {
+        let me = cx.entity().downgrade();
+        div()
+            .debug_selector(move || id.into())
+            .child(
+                Button::new(id, ButtonKind::Secondary, Text::new(Key::PrivacyRetry)).on_click(
+                    move |_, cx| {
+                        me.update(cx, |this, cx| {
+                            if let Some(s) = this.privacy.session {
+                                again(this, s, cx);
+                                cx.notify();
+                            }
+                        })
+                        .ok();
+                    },
+                ),
+            )
+            .into_any_element()
+    }
+
+    fn dm_section(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let c = Theme::of(cx).colors;
+        let rows: Vec<AnyElement> = match &self.privacy.dm {
+            Load::Unavailable => return None,
+            Load::Idle | Load::Loading => {
+                vec![Self::status_line(Key::PrivacyDmLoading, c.text_muted, cx)]
+            }
+            Load::Failed => vec![
+                Self::status_line(Key::PrivacyDmLoadFailed, c.red, cx),
+                Self::retry("settings-dm-retry", cx, Self::fetch_dm),
+            ],
+            Load::Ready(v) => {
+                let v = *v;
+                let enabled = !self.privacy.saving;
+                let allow: SetSwitch =
+                    Rc::new(|this, on, cx| this.set_dm_switch(DmSwitch::AllowMemberDms, on, cx));
+                let requests: SetSwitch =
+                    Rc::new(|this, on, cx| this.set_dm_switch(DmSwitch::MessageRequests, on, cx));
+                let allow = self.on_off(
+                    "allow-member-dms",
+                    &self.privacy_focus[0],
+                    v.allow_member_dms,
+                    enabled,
+                    allow,
+                    window,
+                    cx,
+                );
+                let requests_desc = if v.allow_member_dms {
+                    Key::PrivacyRequestsDesc
+                } else {
+                    Key::PrivacyRequestsDisabled
+                };
+                let requests = self.on_off(
+                    "message-requests",
+                    &self.privacy_focus[1],
+                    v.message_requests,
+                    enabled && v.allow_member_dms,
+                    requests,
+                    window,
+                    cx,
+                );
+                let mut rows = vec![
+                    row(
+                        Key::PrivacyAllowDms,
+                        Some(Text::new(Key::PrivacyAllowDmsDesc).resolve()),
+                        allow,
+                        cx,
+                    ),
+                    row(
+                        Key::PrivacyRequests,
+                        Some(Text::new(requests_desc).resolve()),
+                        requests,
+                        cx,
+                    ),
+                ];
+                if let Some(k) = self.privacy.dm_problem {
+                    rows.push(Self::status_line(k, c.red, cx));
+                }
+                rows
+            }
+        };
+        Some(section(Key::PrivacyDmHeading, rows, cx))
+    }
+
+    fn blocked_name(&self, user: UserId, cx: &App) -> SharedString {
+        let m = self.models.read(cx);
+        let members = m.members.read(cx);
+        members
+            .members()
+            .iter()
+            .find(|x| x.user == user && members.session() == self.privacy.session)
+            .map(|x| SharedString::from(x.row.name.to_string()))
+            .unwrap_or_else(|| Text::new(Key::PrivacyUnknownUser).resolve())
+    }
+
+    fn blocks_section(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let t = *Theme::of(cx);
+        let c = t.colors;
+        let rows: Vec<AnyElement> = match &self.privacy.blocks {
+            Load::Unavailable => return None,
+            Load::Idle | Load::Loading => vec![Self::status_line(
+                Key::PrivacyBlockedLoading,
+                c.text_muted,
+                cx,
+            )],
+            Load::Failed => vec![
+                Self::status_line(Key::PrivacyBlockedLoadFailed, c.red, cx),
+                Self::retry("settings-blocked-retry", cx, Self::fetch_blocks),
+            ],
+            Load::Ready(users) if users.is_empty() => {
+                vec![Self::status_line(
+                    Key::PrivacyBlockedEmpty,
+                    c.text_muted,
+                    cx,
+                )]
+            }
+            Load::Ready(users) => {
+                let mut rows: Vec<AnyElement> = users
+                    .iter()
+                    .map(|&user| {
+                        let name = self.blocked_name(user, cx);
+                        let busy = self.privacy.unblocking.contains(&user);
+                        let me = cx.entity().downgrade();
+                        let id = SharedString::from(format!("settings-unblock-{}", user.get()));
+                        let sel = id.to_string();
+                        let mut button = Button::new(
+                            id.clone(),
+                            ButtonKind::Secondary,
+                            Text::new(Key::PrivacyUnblock),
+                        )
+                        .loading(busy)
+                        .disabled(busy)
+                        .on_click(move |_, cx| {
+                            me.update(cx, |this, cx| this.unblock(user, cx)).ok();
+                        });
+                        if let Some(h) = self.block_focus.get(&user) {
+                            button = button.track_focus(h);
+                        }
+                        div()
+                            .min_h(px(42.))
+                            .py(px(6.))
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .child(Avatar::new(name.clone(), px(28.)))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_color(c.text_normal)
+                                    .child(UserText::new(name).0),
+                            )
+                            .child(div().debug_selector(move || sel.clone()).child(button))
+                            .into_any_element()
+                    })
+                    .collect();
+                if let Some(k) = self.privacy.blocks_problem {
+                    rows.push(Self::status_line(k, c.red, cx));
+                }
+                rows
+            }
+        };
+        let mut all = vec![
+            div()
+                .py(px(6.))
+                .text_size(t.text.xs)
+                .text_color(c.text_muted)
+                .child(Text::new(Key::PrivacyBlockedDesc).resolve())
+                .into_any_element(),
+        ];
+        all.extend(rows);
+        Some(section(Key::PrivacyBlockedHeading, all, cx))
+    }
+
     fn page(&self, tab: SettingsTab, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         match tab {
+            SettingsTab::PrivacySafety => self
+                .dm_section(window, cx)
+                .into_iter()
+                .chain(self.blocks_section(cx))
+                .collect(),
             SettingsTab::Notifications => {
                 let descriptions = [
                     Key::SettingsDesktopNotificationsDesc,

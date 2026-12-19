@@ -36,12 +36,14 @@ pub use client::{
     AccountData, Client, ClientHandle, ClientTimings, ConnectParams, PinsReply, TeardownKind,
     TeardownReport, ThreadsReceiver, VOICE_SIGNAL_QUEUE,
 };
-pub use error::{ClientError, DmError, ProfileEditError, ProfileFieldErrors, SignInError};
+pub use error::{
+    ClientError, DmError, PrivacyError, ProfileEditError, ProfileFieldErrors, SignInError,
+};
 pub use flow::{
     Connected, FlowError, Retry, SavedPassword, ServerHealth, SignInFlow, Target,
     connect_then_remember, profile_key,
 };
-pub use owncord_core::ProfileChanges;
+pub use owncord_core::{DmPrivacy, ProfileChanges};
 pub use owncord_persist::AppPaths;
 /// The profile field checks (display name, about, banner colour).
 pub use owncord_text::profile_input;
