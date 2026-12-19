@@ -16,6 +16,7 @@ pub use owncord_core::{
     ReplySnippet, Rev, RoleRow, RowState, SEARCH_PAGE, SearchFailure, SearchRequest, SearchSort,
     SharedAccumulator, UnreadRow, VisiblePanes, WindowKey, rich_of,
 };
+pub use owncord_persist::AppPaths;
 pub use owncord_proto::RequestId;
 pub use owncord_proto::payloads::{
     ChannelKind, MAX_MESSAGE_CHARS, MessageKind, ReactionAction, SearchHit, SearchPage, UserStatus,

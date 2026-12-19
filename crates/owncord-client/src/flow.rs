@@ -264,10 +264,10 @@ impl SignInFlow {
         Self::new(pins, keychain, AddrPolicy::default())
     }
 
-    /// Removes the keychain entries of `users` at the server `key`: token,
-    /// remembered password, outbox key and identity key (KEY-6, forget).
-    /// Absent entries count as removed; without a keychain there is
-    /// nothing to remove. Returns whether every entry went.
+    /// Removes the folders and keychain entries of `users` at the server
+    /// `key`: token, remembered password, outbox key and identity key
+    /// (KEY-6, forget). Absent entries count as removed; without a keychain
+    /// there is nothing to remove. Returns whether everything went.
     pub async fn forget_accounts(&self, key: &str, users: &[UserId]) -> bool {
         let mut all = self.remove_account_dirs(key, users).await;
         let Some(keychain) = &self.keychain else {
@@ -303,12 +303,8 @@ impl SignInFlow {
                 .iter()
                 .flat_map(|&user| files.close(&paths, &key, user))
                 .collect();
-            // Every folder is tried, even after one fails.
-            dirs.iter()
-                .map(|d| owncord_persist::remove_dir_if_present(d).is_ok())
-                .filter(|ok| !ok)
-                .count()
-                == 0
+            // Every folder is tried, even after one fails; emptied parents go too.
+            owncord_persist::remove_account_dirs(&dirs)
         })
         .await
         .unwrap_or(false)
@@ -511,6 +507,7 @@ impl SignInFlow {
                     keychain: keychain.clone(),
                     user,
                     host: key.clone(),
+                    blobs: dirs.get(1).map(|cache| cache.join("blobs")),
                     dirs,
                     warm,
                 });
@@ -618,6 +615,42 @@ mod tests {
             ),
             "no keychain is not the same as no entry"
         );
+    }
+
+    /// Edge case: a server removed from the list with no live session (the
+    /// app was restarted since): its accounts' folders still go.
+    #[tokio::test]
+    async fn forgetting_a_server_removes_its_account_folders() {
+        let root = std::env::temp_dir().join(format!("oc-forget-{}", std::process::id()));
+        let paths = AppPaths::from_root(&root);
+        let flow = SignInFlow::in_memory().with_paths(paths.clone());
+        let (a, b) = (UserId::new(1).unwrap(), UserId::new(2).unwrap());
+        let hash = owncord_crypto::sha256_hex(b"s:443");
+        let other = owncord_crypto::sha256_hex(b"t:443");
+        for (h, u) in [(&hash, a), (&hash, b), (&other, a)] {
+            for d in paths.account_dirs(h, u.get()).unwrap() {
+                std::fs::create_dir_all(d.join("blobs")).unwrap();
+                std::fs::write(d.join("blobs").join("f-1"), b"x").unwrap();
+            }
+        }
+        assert!(flow.forget_accounts("s:443", &[a, b]).await);
+        for d in [a, b]
+            .iter()
+            .flat_map(|u| paths.account_dirs(&hash, u.get()).unwrap())
+        {
+            assert!(!d.exists());
+            assert!(
+                !d.parent().unwrap().exists(),
+                "the empty server folder goes too"
+            );
+        }
+        for d in paths.account_dirs(&other, a.get()).unwrap() {
+            assert!(
+                d.join("blobs").join("f-1").exists(),
+                "another server is kept"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
