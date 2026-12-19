@@ -18,13 +18,17 @@ use gpui::{
     VisualTestContext, px, size,
 };
 use owncord_client::settings::registry;
+use owncord_client::types::{DeltaGroup, DeltaKind, MemberRow, Rev};
 use owncord_client::types::{DeviceId, DeviceInfo, DeviceKind, SessionId, UserId};
-use owncord_client::{SettingValue, SettingsStore};
+use owncord_client::{ProfileChanges, ProfileEditError, SettingValue, SettingsStore};
 use owncord_viewmodel::{SettingsTab, TimeZone, ViewModels, fixtures};
 
 struct Fake {
     store: Arc<SettingsStore>,
     log_outs: RefCell<Vec<SessionId>>,
+    profile_saves: RefCell<Vec<ProfileChanges>>,
+    profile_fails: RefCell<Option<ProfileEditError>>,
+    profile_hold: std::cell::Cell<bool>,
 }
 
 struct Actions(Rc<Fake>);
@@ -47,6 +51,18 @@ impl SettingsActions for Actions {
     }
     fn log_out(&self, session: SessionId, _: &mut App) {
         self.0.log_outs.borrow_mut().push(session);
+    }
+    fn update_profile(
+        &self,
+        _: SessionId,
+        changes: ProfileChanges,
+        cx: &mut App,
+    ) -> Task<Result<(), ProfileEditError>> {
+        self.0.profile_saves.borrow_mut().push(changes);
+        if self.0.profile_hold.get() {
+            return cx.background_executor().spawn(std::future::pending());
+        }
+        Task::ready(self.0.profile_fails.borrow_mut().take().map_or(Ok(()), Err))
     }
     fn version(&self) -> SharedString {
         "9.9.9".into()
@@ -79,6 +95,9 @@ fn open(
     let fake = Rc::new(Fake {
         store: Arc::new(SettingsStore::new()),
         log_outs: RefCell::default(),
+        profile_saves: RefCell::default(),
+        profile_fails: RefCell::default(),
+        profile_hold: std::cell::Cell::new(false),
     });
     let (m, actions) = (models.clone(), Rc::clone(&fake));
     let (view, _, vcx) =
@@ -120,14 +139,16 @@ fn the_window_opens_on_a_built_page_and_escape_closes_it(cx: &mut TestAppContext
     let (_, _, mut vcx, models) = open(cx);
     assert!(vcx.debug_bounds("settings-window").is_none(), "closed");
 
-    // The user bar opens the nav's first tab; it is not built yet, so the
-    // first built page shows and is the one marked.
+    // The user bar opens the nav's first tab, Account; a tab that is not
+    // built yet shows the first built page and is not in the nav.
     open_tab(&mut vcx, &models, SettingsTab::ALL[0]);
     let w = bounds(&mut vcx, "settings-window");
     assert!((f32::from(w.size.width) - (1280. - 2. * 115.2)).abs() < 1.);
-    bounds(&mut vcx, "settings-theme-gunmetal");
+    bounds(&mut vcx, "settings-profile-name");
+    open_tab(&mut vcx, &models, SettingsTab::Logs);
+    bounds(&mut vcx, "settings-profile-name");
     assert!(
-        vcx.debug_bounds("settings-tab-account").is_none(),
+        vcx.debug_bounds("settings-tab-logs").is_none(),
         "no dead tab"
     );
 
@@ -293,4 +314,193 @@ fn the_theme_tiles_work_from_the_keyboard(cx: &mut TestAppContext) {
     );
     vcx.simulate_keystrokes("left left");
     assert_eq!(choice(&mut vcx), "system");
+}
+
+fn own_row_changes(vcx: &mut VisualTestContext, models: &Entity<ViewModels>, row: MemberRow) {
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(50),
+                    vec![DeltaKind::MemberChanged { row: Arc::new(row) }],
+                ),
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
+}
+
+fn owl() -> MemberRow {
+    let mut row = MemberRow::new(UserId::new(1).unwrap(), "owl").with_display_name(Some("Owl"));
+    row.about = Some(Arc::from("hoots at night"));
+    row.banner_color = Some(Arc::from("#C0506F"));
+    row
+}
+
+fn name_value(vcx: &mut VisualTestContext, view: &Entity<SettingsWindow>) -> String {
+    vcx.update(|_, cx| view.read(cx).profile().current(cx).display_name)
+}
+
+fn type_name(vcx: &mut VisualTestContext, text: &str) {
+    click(vcx, "settings-profile-name");
+    vcx.simulate_keystrokes("ctrl-a backspace");
+    vcx.simulate_input(text);
+    vcx.run_until_parked();
+}
+
+#[gpui::test]
+fn the_profile_starts_from_the_own_row_and_saves_only_what_changed(cx: &mut TestAppContext) {
+    let (view, fake, mut vcx, models) = open(cx);
+    own_row_changes(&mut vcx, &models, owl());
+    open_tab(&mut vcx, &models, SettingsTab::Account);
+    assert_eq!(name_value(&mut vcx, &view), "Owl");
+    let banner = vcx.update(|_, cx| view.read(cx).profile().current(cx).banner_color);
+    assert_eq!(
+        banner.as_deref(),
+        Some("#c0506f"),
+        "colours compare lower case"
+    );
+    bounds(&mut vcx, "settings-profile-preview");
+
+    type_name(&mut vcx, "Night Owl");
+    click(&mut vcx, "settings-banner-none");
+    click(&mut vcx, "settings-profile-save");
+    assert_eq!(
+        *fake.profile_saves.borrow(),
+        vec![ProfileChanges {
+            display_name: Some("Night Owl".into()),
+            about: None,
+            banner_color: Some(String::new()),
+        }]
+    );
+    bounds(&mut vcx, "settings-profile-status");
+    assert!(!vcx.update(|_, cx| view.read(cx).profile().dirty(cx)));
+
+    // The server's echo changes nothing; a later change elsewhere shows.
+    own_row_changes(
+        &mut vcx,
+        &models,
+        owl().with_display_name(Some("Night Owl")),
+    );
+    let mut echoed = owl().with_display_name(Some("Night Owl"));
+    echoed.banner_color = None;
+    own_row_changes(&mut vcx, &models, echoed);
+    assert!(!vcx.update(|_, cx| view.read(cx).profile().dirty(cx)));
+    own_row_changes(&mut vcx, &models, owl().with_display_name(Some("Barn Owl")));
+    assert_eq!(name_value(&mut vcx, &view), "Barn Owl");
+}
+
+#[gpui::test]
+fn a_bad_name_or_a_failed_save_keeps_the_edits_and_says_why(cx: &mut TestAppContext) {
+    let (view, fake, mut vcx, models) = open(cx);
+    own_row_changes(&mut vcx, &models, owl());
+    open_tab(&mut vcx, &models, SettingsTab::Account);
+
+    type_name(&mut vcx, &"x".repeat(33));
+    click(&mut vcx, "settings-profile-save");
+    assert!(fake.profile_saves.borrow().is_empty(), "no request");
+    let problem = vcx.update(|_, cx| view.read(cx).profile().field_problem(cx));
+    assert_eq!(problem, Some(owncord_ui::Key::ProfileNameTooLong));
+
+    type_name(&mut vcx, "Owlet");
+    *fake.profile_fails.borrow_mut() = Some(ProfileEditError::RateLimited);
+    click(&mut vcx, "settings-profile-save");
+    assert_eq!(fake.profile_saves.borrow().len(), 1);
+    let state = vcx.update(|_, cx| view.read(cx).profile().state);
+    assert_eq!(
+        state,
+        feat_settings::profile::SaveState::Failed(owncord_ui::Key::ProfileRateLimited)
+    );
+    assert_eq!(name_value(&mut vcx, &view), "Owlet");
+    assert!(vcx.update(|_, cx| view.read(cx).profile().dirty(cx)));
+    // A server change while editing does not wipe the edits.
+    own_row_changes(&mut vcx, &models, owl().with_display_name(Some("Barn Owl")));
+    assert_eq!(name_value(&mut vcx, &view), "Owlet");
+}
+
+#[gpui::test]
+fn leaving_with_unsaved_changes_asks_first(cx: &mut TestAppContext) {
+    let (view, _, mut vcx, models) = open(cx);
+    own_row_changes(&mut vcx, &models, owl());
+    open_tab(&mut vcx, &models, SettingsTab::Account);
+    type_name(&mut vcx, "Owlet");
+
+    click(&mut vcx, "settings-tab-about");
+    assert_eq!(open_now(&mut vcx, &models), Some(SettingsTab::Account));
+    click(&mut vcx, "settings-unsaved-cancel");
+    assert_eq!(name_value(&mut vcx, &view), "Owlet", "Keep editing keeps");
+
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert_eq!(open_now(&mut vcx, &models), Some(SettingsTab::Account));
+    click(&mut vcx, "settings-unsaved-confirm");
+    assert_eq!(open_now(&mut vcx, &models), None, "Discard closes");
+    assert_eq!(name_value(&mut vcx, &view), "Owl");
+
+    // Nothing changed: no question.
+    open_tab(&mut vcx, &models, SettingsTab::Account);
+    click(&mut vcx, "settings-tab-about");
+    assert_eq!(open_now(&mut vcx, &models), Some(SettingsTab::About));
+    click(&mut vcx, "settings-edit-profile");
+    assert_eq!(open_now(&mut vcx, &models), Some(SettingsTab::Account));
+}
+
+#[gpui::test]
+fn the_server_colour_stays_on_offer_and_spaces_alone_change_nothing(cx: &mut TestAppContext) {
+    let (view, fake, mut vcx, models) = open(cx);
+    let mut custom = owl();
+    custom.banner_color = Some(Arc::from("#123456"));
+    own_row_changes(&mut vcx, &models, custom);
+    open_tab(&mut vcx, &models, SettingsTab::Account);
+    click(&mut vcx, "settings-banner-none");
+    bounds(&mut vcx, "settings-banner-123456");
+    click(&mut vcx, "settings-banner-123456");
+    let dirty = |vcx: &mut VisualTestContext| vcx.update(|_, cx| view.read(cx).profile().dirty(cx));
+    assert!(!dirty(&mut vcx), "back to the server's colour");
+
+    type_name(&mut vcx, " Owl ");
+    assert!(!dirty(&mut vcx), "spaces the server trims are no change");
+    click(&mut vcx, "settings-profile-save");
+    assert!(fake.profile_saves.borrow().is_empty());
+
+    // An empty colour from the server is no colour.
+    let mut cleared = owl();
+    cleared.banner_color = Some(Arc::from(""));
+    own_row_changes(&mut vcx, &models, cleared);
+    let banner = vcx.update(|_, cx| view.read(cx).profile().current(cx).banner_color);
+    assert_eq!(banner, None);
+    assert!(vcx.debug_bounds("settings-banner-").is_none());
+    assert!(!dirty(&mut vcx));
+}
+
+#[gpui::test]
+fn a_change_elsewhere_fills_untouched_fields_and_one_save_runs_at_a_time(cx: &mut TestAppContext) {
+    let (view, fake, mut vcx, models) = open(cx);
+    own_row_changes(&mut vcx, &models, owl());
+    open_tab(&mut vcx, &models, SettingsTab::Account);
+    type_name(&mut vcx, "Owlet");
+
+    let mut elsewhere = owl();
+    elsewhere.about = Some(Arc::from("new about"));
+    own_row_changes(&mut vcx, &models, elsewhere);
+    let now = vcx.update(|_, cx| view.read(cx).profile().current(cx));
+    assert_eq!(now.display_name, "Owlet", "the edit stays");
+    assert_eq!(now.about, "new about", "the untouched field follows");
+
+    fake.profile_hold.set(true);
+    click(&mut vcx, "settings-profile-save");
+    type_name(&mut vcx, "Owlets");
+    click(&mut vcx, "settings-profile-save");
+    assert_eq!(
+        *fake.profile_saves.borrow(),
+        vec![ProfileChanges {
+            display_name: Some("Owlet".into()),
+            ..ProfileChanges::default()
+        }],
+        "one request; the about from elsewhere is not sent back"
+    );
+    let state = vcx.update(|_, cx| view.read(cx).profile().state);
+    assert_eq!(state, feat_settings::profile::SaveState::Saving);
 }

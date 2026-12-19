@@ -16,8 +16,8 @@ use std::time::Duration;
 
 use owncord_core::connection::BoxFuture;
 use owncord_core::{
-    ApiError, AssetSource, DmSource, HistoryQuery, HistorySource, SearchRequest, SearchSort,
-    SearchSource,
+    ApiError, AssetSource, DmSource, HistoryQuery, HistorySource, ProfileEdit, ProfileSource,
+    SearchRequest, SearchSort, SearchSource,
 };
 use owncord_proto::payloads::{
     DmList, MessagePage, OpenDmReply, SearchPage, WireEmoji, WireSticker,
@@ -149,6 +149,12 @@ struct State {
     dm_list_failures: u32,
     /// Every search request's path, in order.
     searches: Vec<String>,
+    /// Every accepted profile save's request body, in order.
+    profile_saves: Vec<Value>,
+    /// The next profile saves to refuse: HTTP status and error code.
+    profile_failures: VecDeque<(u16, Option<owncord_proto::RestErrorCode>)>,
+    /// Each user's stored profile text: display name, about, banner colour.
+    profiles: HashMap<i64, Value>,
     /// Reactions per message: each emoji with the users who chose it.
     reactions: BTreeMap<i64, Vec<(String, std::collections::BTreeSet<i64>)>>,
     /// Threads by id (`ThreadInfo` as the server writes it).
@@ -234,6 +240,9 @@ impl FakeServer {
                     next_dm: 1_000,
                     dm_list_failures: 0,
                     searches: Vec::new(),
+                    profile_saves: Vec::new(),
+                    profile_failures: VecDeque::new(),
+                    profiles: HashMap::new(),
                     reactions: BTreeMap::new(),
                     threads: BTreeMap::new(),
                     next_thread: 9_000,
@@ -684,6 +693,24 @@ impl FakeServer {
         Arc::new(FakeSearch {
             server: self.clone(),
         })
+    }
+
+    /// The profile route (`PATCH /api/v1/users/me`): checks the body as the
+    /// server does, stores it and broadcasts the user's full `user_update`.
+    pub fn profile(&self) -> Arc<dyn ProfileSource> {
+        Arc::new(FakeProfile {
+            server: self.clone(),
+        })
+    }
+
+    /// Refuses the next profile save with `status` and error `code`.
+    pub fn fail_next_profile(&self, status: u16, code: Option<owncord_proto::RestErrorCode>) {
+        self.lock().profile_failures.push_back((status, code));
+    }
+
+    /// The body of every accepted profile save so far.
+    pub fn profile_saves(&self) -> Vec<Value> {
+        self.lock().profile_saves.clone()
     }
 
     /// The path of every search request so far.
@@ -1348,6 +1375,102 @@ impl DmSource for FakeDms {
                 None,
                 None,
             ));
+            Ok(())
+        })
+    }
+}
+
+struct FakeProfile {
+    server: FakeServer,
+}
+
+/// The server's rules for the profile text (api.md `PATCH /users/me`).
+fn profile_text_ok(body: &Value) -> bool {
+    let collapsed = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let name_ok = match body.get("display_name") {
+        None => true,
+        Some(v) => v
+            .as_str()
+            .is_some_and(|s| collapsed(s).chars().count() <= 32),
+    };
+    let about_ok = match body.get("about") {
+        None => true,
+        Some(v) => v.as_str().is_some_and(|s| s.chars().count() <= 300),
+    };
+    let color_ok = match body.get("banner_color") {
+        None => true,
+        Some(v) => v.as_str().is_some_and(|s| {
+            s.is_empty()
+                || s.strip_prefix('#').is_some_and(|d| {
+                    matches!(d.len(), 3 | 6) && d.bytes().all(|b| b.is_ascii_hexdigit())
+                })
+        }),
+    };
+    name_ok && about_ok && color_ok
+}
+
+impl ProfileSource for FakeProfile {
+    fn update_profile(&self, edit: ProfileEdit) -> BoxFuture<'static, Result<(), ApiError>> {
+        let server = self.server.clone();
+        Box::pin(async move {
+            let http = |status, api_code| {
+                ApiError::Transport(owncord_transport::TransportError::Http { status, api_code })
+            };
+            let mut body = serde_json::Map::new();
+            body.insert("username".into(), json!(edit.username));
+            for (key, v) in [
+                ("display_name", &edit.changes.display_name),
+                ("about", &edit.changes.about),
+                ("banner_color", &edit.changes.banner_color),
+            ] {
+                if let Some(v) = v {
+                    body.insert(key.into(), json!(v));
+                }
+            }
+            let body = Value::Object(body);
+            let mut st = server.lock();
+            if let Some((status, code)) = st.profile_failures.pop_front() {
+                return Err(http(status, code));
+            }
+            let Some(user) = st
+                .accounts
+                .values()
+                .find(|a| a.name == edit.username)
+                .map(|a| a.id)
+            else {
+                // Another username is a rename, which needs a login session.
+                return Err(http(400, None));
+            };
+            if !profile_text_ok(&body) {
+                return Err(http(400, None));
+            }
+            let held = st.profiles.entry(user).or_insert_with(|| json!({}));
+            for key in ["display_name", "about", "banner_color"] {
+                if let Some(v) = body.get(key) {
+                    held[key] = if v == "" {
+                        Value::Null
+                    } else if key == "banner_color" {
+                        json!(v.as_str().unwrap_or_default().to_ascii_lowercase())
+                    } else {
+                        v.clone()
+                    };
+                }
+            }
+            let held = held.clone();
+            st.profile_saves.push(body);
+            st.broadcast(
+                "user_update",
+                json!({
+                    "user_id": user, "username": edit.username, "avatar": null,
+                    "display_name": held.get("display_name").cloned().unwrap_or(Value::Null),
+                    "about": held.get("about").cloned().unwrap_or(Value::Null),
+                    "banner": null,
+                    "banner_color": held.get("banner_color").cloned().unwrap_or(Value::Null),
+                }),
+                None,
+            );
+            drop(st);
+            server.touched();
             Ok(())
         })
     }

@@ -1359,6 +1359,20 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-19; Status: resolved (2026-12-19).
 - Refs: `app/owncord-ui/src/confirm.rs`, `app/features/feat-chat/src/views/status_menu.rs`, `app/features/feat-settings/src/window.rs`.
 
+### G-422 A kit control's element id is not a test selector
+- Symptom: a settings test failed with "settings-profile-name was not drawn" although the field was on screen.
+- Cause: `TextField::render(id)`, `ComposerEditor::render_area(id)` and `Button::new(id, ..)` use the id as the GPUI element id only; `VisualTestContext::debug_bounds` finds elements by `debug_selector`, which the kit does not set.
+- Fix: wrap the control in a `div().debug_selector(..)` with the same name where a test needs to find it.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/features/feat-settings/src/window.rs`, `app/features/feat-settings/tests/window.rs`.
+
+### G-423 A JSON body's key order changes with the build
+- Symptom: `patch_json_sends_a_patch_with_the_body_and_the_bearer` passed in `cargo test -p owncord-transport` but failed in `cargo test --workspace`: the body came out as `{"username":"me","about":""}` instead of sorted keys.
+- Cause: another workspace crate turns on serde_json's `preserve_order`; Cargo unifies features, so a workspace build keeps insertion order while a single-crate build sorts keys.
+- Fix: tests compare a sent JSON body as a parsed `serde_json::Value`, never as text.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-transport/tests/tls_server.rs`.
+
 ## Message actions (lane X)
 
 ### G-460 The local build folder fills the disk after a day of rebuilds

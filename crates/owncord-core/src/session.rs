@@ -435,6 +435,17 @@ pub enum SessionCommand {
         /// Whether the server took it.
         reply: oneshot::Sender<Result<(), crate::error::ApiError>>,
     },
+    /// Saves the signed-in user's profile over REST. The session adds the
+    /// user's own username (read from their member row) and answers when
+    /// the server has. The new values reach the member row through the
+    /// server's `user_update`.
+    UpdateProfile {
+        /// What to change.
+        changes: crate::profile_api::ProfileChanges,
+        /// Whether the server took it; [`crate::error::ApiError::Unavailable`]
+        /// when the user's member row is not known yet.
+        reply: oneshot::Sender<Result<(), crate::error::ApiError>>,
+    },
     /// Edit, delete, react to or pin `message` in `channel` (see
     /// [`crate::actions`]).
     Act {
@@ -501,6 +512,7 @@ impl std::fmt::Debug for SessionCommand {
             Self::ResumeAfterCert => "ResumeAfterCert",
             Self::OpenDm { .. } => "OpenDm",
             Self::CloseDm { .. } => "CloseDm",
+            Self::UpdateProfile { .. } => "UpdateProfile",
             Self::Act { .. } => "Act",
             Self::LoadPins { .. } => "LoadPins",
             Self::ThreadAct { .. } => "ThreadAct",
@@ -589,6 +601,8 @@ pub struct SessionParams {
     pub dms: Arc<dyn DmSource>,
     /// The custom emoji and sticker lists, read at each `ready`.
     pub assets: Arc<dyn AssetSource>,
+    /// The profile route.
+    pub profile_source: Arc<dyn crate::profile_api::ProfileSource>,
     /// The warm start: shown first, saved while the session runs (D-194).
     /// `None` keeps nothing on disk.
     pub warm: Option<crate::warm::Warm>,
@@ -771,6 +785,21 @@ impl SessionHandle {
     ) -> Result<oneshot::Receiver<Result<(), crate::error::ApiError>>, Busy> {
         let (reply, result) = oneshot::channel();
         self.command(SessionCommand::CloseDm { channel, reply })?;
+        Ok(result)
+    }
+
+    /// Saves the signed-in user's profile; the receiver answers when the
+    /// server has. The new values arrive as `user_update`.
+    ///
+    /// # Errors
+    ///
+    /// [`Busy`] when the command queue is full.
+    pub fn update_profile(
+        &self,
+        changes: crate::profile_api::ProfileChanges,
+    ) -> Result<oneshot::Receiver<Result<(), crate::error::ApiError>>, Busy> {
+        let (reply, result) = oneshot::channel();
+        self.command(SessionCommand::UpdateProfile { changes, reply })?;
         Ok(result)
     }
 }
@@ -1061,6 +1090,7 @@ struct Task {
     history_tx: mpsc::Sender<FetchResult>,
     history_rx: mpsc::Receiver<FetchResult>,
     dms: Arc<dyn DmSource>,
+    profile_source: Arc<dyn crate::profile_api::ProfileSource>,
     dm_tx: mpsc::Sender<DmOpened>,
     dm_rx: mpsc::Receiver<DmOpened>,
     assets: Arc<dyn AssetSource>,
@@ -1131,6 +1161,7 @@ impl Task {
             connector: p.connector,
             history: p.history,
             dms: p.dms,
+            profile_source: p.profile_source,
             dm_tx,
             dm_rx,
             assets: p.assets,
@@ -1820,6 +1851,9 @@ impl Task {
                 SessionCommand::CloseDm { reply, .. } => {
                     let _ = reply.send(Err(crate::error::ApiError::Unavailable));
                 }
+                SessionCommand::UpdateProfile { reply, .. } => {
+                    let _ = reply.send(Err(crate::error::ApiError::Unavailable));
+                }
                 other => self.handle_command(other, None),
             }
         }
@@ -2504,6 +2538,22 @@ impl Task {
                 let dms = Arc::clone(&self.dms);
                 self.aux.spawn(async move {
                     let _ = reply.send(dms.close(channel).await);
+                });
+            }
+            SessionCommand::UpdateProfile { changes, reply } => {
+                let username = self
+                    .domain
+                    .me()
+                    .and_then(|me| self.domain.members().get(me.id))
+                    .map(|row| row.username.to_string());
+                let Some(username) = username else {
+                    let _ = reply.send(Err(crate::error::ApiError::Unavailable));
+                    return;
+                };
+                let source = Arc::clone(&self.profile_source);
+                self.aux.spawn(async move {
+                    let edit = crate::profile_api::ProfileEdit { username, changes };
+                    let _ = reply.send(source.update_profile(edit).await);
                 });
             }
             SessionCommand::SetPresence(update) => {

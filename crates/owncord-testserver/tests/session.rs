@@ -116,6 +116,7 @@ impl Harness {
             history,
             dms: server.dms(),
             assets: server.assets(),
+            profile_source: server.profile(),
             warm: None,
             clock: Arc::new(clock.clone()),
             sink: acc.clone(),

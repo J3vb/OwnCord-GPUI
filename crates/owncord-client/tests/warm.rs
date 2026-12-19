@@ -80,6 +80,7 @@ async fn connect(
             sink: Arc::new(file.clone()),
         }),
         search: server.search(),
+        profile_source: server.profile(),
         config: SessionConfig::default(),
         clock: Arc::new(ManualClock::new(1_800_000_000_000)),
         identity_public_key: None,

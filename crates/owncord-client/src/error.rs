@@ -1,6 +1,7 @@
 //! Client errors (section 6.1).
 
 use owncord_core::Busy;
+use owncord_text::profile_input::{AboutError, BannerColorError, DisplayNameError};
 use owncord_transport::TransportError;
 
 /// A sign-in step failed.
@@ -95,6 +96,97 @@ impl From<owncord_core::ApiError> for DmError {
     }
 }
 
+/// The field checks of a profile save, one per field; each is `None` when
+/// that field is fine (or not sent).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ProfileFieldErrors {
+    /// The display name.
+    pub display_name: Option<DisplayNameError>,
+    /// The about text.
+    pub about: Option<AboutError>,
+    /// The banner colour.
+    pub banner_color: Option<BannerColorError>,
+}
+
+/// Saving the profile failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ProfileEditError {
+    /// The command could not be queued.
+    #[error("{0}")]
+    Client(#[from] ClientError),
+    /// A field is not valid; nothing was sent.
+    #[error("a profile field is not valid")]
+    Invalid(ProfileFieldErrors),
+    /// The session has no profile route, or does not know the user's own
+    /// member row yet (before `ready`).
+    #[error("the profile cannot be saved now")]
+    Unavailable,
+    /// The server refused a value (400), such as a display name that is
+    /// another account's username.
+    #[error("the server refused the profile")]
+    Rejected,
+    /// The user is timed out and may not change their name.
+    #[error("you are timed out")]
+    TimedOut,
+    /// Too many saves in a minute (10).
+    #[error("too many attempts")]
+    RateLimited,
+    /// The connection failed or the reply was unusable.
+    #[error("the request failed")]
+    Failed,
+}
+
+impl From<owncord_core::ApiError> for ProfileEditError {
+    fn from(e: owncord_core::ApiError) -> Self {
+        use owncord_proto::RestErrorCode as Code;
+        match e {
+            owncord_core::ApiError::Transport(TransportError::Http { status, api_code }) => {
+                match (status, api_code) {
+                    (403, Some(Code::TimedOut)) => Self::TimedOut,
+                    (400 | 403, _) => Self::Rejected,
+                    (429, _) => Self::RateLimited,
+                    _ => Self::Failed,
+                }
+            }
+            owncord_core::ApiError::Unavailable => Self::Unavailable,
+            _ => Self::Failed,
+        }
+    }
+}
+
+/// Checks and normalises every field of a save; the error holds the verdict
+/// of each field.
+///
+/// # Errors
+///
+/// [`ProfileEditError::Invalid`] when any field fails.
+pub(crate) fn check_profile(
+    changes: owncord_core::ProfileChanges,
+) -> Result<owncord_core::ProfileChanges, ProfileEditError> {
+    use owncord_text::profile_input::{check_about, check_banner_color, check_display_name};
+    let display_name = changes.display_name.as_deref().map(check_display_name);
+    let about = changes.about.as_deref().map(check_about);
+    let banner_color = changes.banner_color.as_deref().map(check_banner_color);
+    let errors = ProfileFieldErrors {
+        display_name: display_name
+            .as_ref()
+            .and_then(|r| r.as_ref().err().copied()),
+        about: about.as_ref().and_then(|r| r.as_ref().err().copied()),
+        banner_color: banner_color
+            .as_ref()
+            .and_then(|r| r.as_ref().err().copied()),
+    };
+    if errors != ProfileFieldErrors::default() {
+        return Err(ProfileEditError::Invalid(errors));
+    }
+    Ok(owncord_core::ProfileChanges {
+        display_name: display_name.and_then(Result::ok),
+        about: about.and_then(Result::ok),
+        banner_color: banner_color.and_then(Result::ok),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -120,6 +212,65 @@ mod tests {
         assert_eq!(
             DmError::from(owncord_core::ApiError::BadReply),
             DmError::Failed
+        );
+    }
+
+    #[test]
+    fn profile_refusals_map_to_what_the_ui_says() {
+        assert_eq!(
+            ProfileEditError::from(http(403, Some(RestErrorCode::TimedOut))),
+            ProfileEditError::TimedOut
+        );
+        assert_eq!(
+            ProfileEditError::from(http(403, Some(RestErrorCode::Forbidden))),
+            ProfileEditError::Rejected
+        );
+        assert_eq!(
+            ProfileEditError::from(http(400, None)),
+            ProfileEditError::Rejected
+        );
+        assert_eq!(
+            ProfileEditError::from(http(429, Some(RestErrorCode::RateLimited))),
+            ProfileEditError::RateLimited
+        );
+        assert_eq!(
+            ProfileEditError::from(http(502, None)),
+            ProfileEditError::Failed
+        );
+        assert_eq!(
+            ProfileEditError::from(owncord_core::ApiError::Unavailable),
+            ProfileEditError::Unavailable
+        );
+    }
+
+    #[test]
+    fn a_save_is_checked_per_field_and_normalised() {
+        use owncord_core::ProfileChanges;
+        let ok = check_profile(ProfileChanges {
+            display_name: Some("  Ann   Lee ".into()),
+            about: None,
+            banner_color: Some("#ABCDEF".into()),
+        });
+        assert_eq!(
+            ok,
+            Ok(ProfileChanges {
+                display_name: Some("Ann Lee".into()),
+                about: None,
+                banner_color: Some("#abcdef".into()),
+            })
+        );
+        let bad = check_profile(ProfileChanges {
+            display_name: Some("x".repeat(33)),
+            about: Some("fine".into()),
+            banner_color: Some("blue".into()),
+        });
+        assert_eq!(
+            bad,
+            Err(ProfileEditError::Invalid(ProfileFieldErrors {
+                display_name: Some(DisplayNameError::TooLong),
+                about: None,
+                banner_color: Some(BannerColorError::Malformed),
+            }))
         );
     }
 }
