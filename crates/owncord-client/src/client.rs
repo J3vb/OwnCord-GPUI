@@ -1812,6 +1812,20 @@ impl crate::downloads::FileSaver for SessionMedia {
             write_pieces(&mut body, &dest, &progress).await
         })
     }
+
+    fn open_dir(&self, session: SessionId) -> Option<PathBuf> {
+        let inner = self.inner.upgrade()?;
+        let reg = lock(&inner.registry);
+        let blobs = reg
+            .sessions
+            .get(&session)?
+            .account
+            .as_ref()?
+            .blobs
+            .clone()?;
+        // The blob cache sits in the account's cache folder (D-153).
+        Some(blobs.parent()?.join("opened"))
+    }
 }
 
 impl crate::clips::ClipFetch for SessionMedia {
