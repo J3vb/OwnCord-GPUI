@@ -540,19 +540,28 @@ fn capture_sends_whole_mono_frames_and_a_mute_stops_them_at_once() {
 #[test]
 fn samples_delivered_while_muted_are_not_sent_after_the_unmute() {
     let (events, _keep) = tokio::sync::mpsc::channel(8);
-    let shared = Arc::new(CaptureShared::new(
-        events,
-        Arc::new(|| Box::new(PassThrough) as Box<dyn CaptureStage>),
-    ));
+    // The sender builds its stage before its first drain: holding it there
+    // makes the sender drain only after the unmute, every run.
+    let hold = Arc::new(std::sync::Barrier::new(2));
+    let shared = Arc::new(CaptureShared::new(events, {
+        let hold = hold.clone();
+        Arc::new(move || {
+            hold.wait();
+            Box::new(PassThrough) as Box<dyn CaptureStage>
+        })
+    }));
     let frames = Arc::new(Frames::default());
     shared.set_sink(Some(frames.clone()));
     shared.set_muted(true);
     let (sender, mut front) = Sender::start(&shared, 48_000).unwrap();
     front.on_input(&vec![0.25; FRAME * 2 * 3], 2);
     shared.set_muted(false);
-    // Stopping drains whatever is still queued.
+    hold.wait();
+    // Unmuted audio still flows once the sender runs.
+    front.on_input(&vec![0.25; FRAME * 2], 2);
+    wait_until("the frame after the unmute", || frames.count() >= 1);
     drop(sender);
-    assert_eq!(frames.count(), 0);
+    assert_eq!(frames.count(), 1, "nothing from the mute was sent");
 }
 
 #[test]

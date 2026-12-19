@@ -221,7 +221,10 @@ fn send_loop(
             if verdict != told && shared.report(verdict) {
                 told = verdict;
             }
+            // A stopped sender's last drain sends nothing: the sink may
+            // already belong to the next stream or call.
             if !shared.muted()
+                && !stop.load(Ordering::Acquire)
                 && let Some(sink) = shared.sink()
             {
                 sink.capture(&work);
