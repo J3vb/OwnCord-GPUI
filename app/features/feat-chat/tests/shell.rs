@@ -199,7 +199,6 @@ fn check_layout(cx: &mut TestAppContext, w: f32, h: f32) {
     let top = bounds(&mut vcx, "top-bar");
     let main = bounds(&mut vcx, "main-pane");
     let user = bounds(&mut vcx, "user-bar");
-    let direct = bounds(&mut vcx, "direct");
     let composer = bounds(&mut vcx, "composer");
 
     // One top bar across the window, 40 px high.
@@ -241,12 +240,11 @@ fn check_layout(cx: &mut TestAppContext, w: f32, h: f32) {
     assert!(main.size.width > px(300.), "main pane keeps room: {main:?}");
     // The composer sits at the bottom of the main pane.
     assert!(main.contains(&composer.origin) && composer.bottom() <= main.bottom());
-    // Bottom bar: the user bar at the left, Direct at the far right.
+    // Bottom bar: the user bar at the left.
     assert_eq!((user.origin.x, user.size.width), (gap, px(240.)));
     assert_eq!(user.bottom(), h - gap);
     assert!(user.origin.y >= main.bottom());
-    assert_eq!(direct.right(), w - gap);
-    assert_eq!(direct.bottom(), h - gap);
+    assert!(vcx.debug_bounds("direct").is_none(), "no Direct before DMs");
 }
 
 #[gpui::test]
@@ -917,4 +915,69 @@ fn a_moderators_mute_and_deafen_lock_the_user_bar(cx: &mut TestAppContext) {
     click(&mut vcx, "user-mute");
     click(&mut vcx, "user-deafen");
     assert!(sent.5.borrow().is_empty(), "{:?}", sent.5.borrow());
+}
+
+/// A left press at `at`, as the platform delivers it; whether it propagated.
+fn press(vcx: &mut VisualTestContext, at: gpui::Point<Pixels>) -> bool {
+    let down = vcx.update(|w, cx| {
+        w.dispatch_event(
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                button: gpui::MouseButton::Left,
+                position: at,
+                modifiers: gpui::Modifiers::none(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+            cx,
+        )
+    });
+    vcx.update(|w, cx| {
+        w.dispatch_event(
+            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                button: gpui::MouseButton::Left,
+                position: at,
+                modifiers: gpui::Modifiers::none(),
+                click_count: 1,
+            }),
+            cx,
+        )
+    });
+    vcx.run_until_parked();
+    down.propagate
+}
+
+/// G-380: on Windows a press in the top bar comes through the caption hit
+/// test, and one that propagates moves the window and loses the click. Every
+/// control in the bar takes its press; empty bar still drags.
+#[gpui::test]
+fn top_bar_controls_take_the_press(cx: &mut TestAppContext) {
+    let (_shell, _, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    // The member toggle takes the press, and press plus release still click.
+    assert!(vcx.debug_bounds("member-list").is_some());
+    let at = bounds(&mut vcx, "toggle-members").center();
+    assert!(
+        !press(&mut vcx, at),
+        "toggle-members lets the press through"
+    );
+    assert!(
+        vcx.debug_bounds("member-list").is_none(),
+        "click hid the list"
+    );
+    for name in ["search", "server-tab-0"] {
+        let at = bounds(&mut vcx, name).center();
+        assert!(!press(&mut vcx, at), "{name} lets the press through");
+    }
+
+    // Empty bar between the tabs and the search field.
+    let tab = bounds(&mut vcx, "server-tab-0");
+    let search = bounds(&mut vcx, "search");
+    let gap = gpui::point((tab.right() + search.origin.x) / 2., tab.center().y);
+    assert!(press(&mut vcx, gap), "empty bar keeps the drag");
+
+    let (_, _, mut narrow) = open(cx, size(px(640.), px(480.)));
+    let at = bounds(&mut narrow, "sidebar-menu").center();
+    assert!(
+        !press(&mut narrow, at),
+        "sidebar-menu lets the press through"
+    );
 }

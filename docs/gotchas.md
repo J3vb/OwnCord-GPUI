@@ -1028,6 +1028,13 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-17; Status: workaround.
 - Refs: gpui 0.3.0 `src/style.rs` (`Style::border_color`).
 
+### G-380 Clicks in the top bar are lost on Windows
+- Symptom: on Windows, the search field, server tabs and member toggle in the top bar ignore clicks; Linux works.
+- Cause: the kit's title bar marks the whole bar as `WindowControlArea::Drag`, so Windows hit-tests every press there as `HTCAPTION`. gpui forwards the non-client press to the app and, unless a handler stops its propagation, lets the system start a window move, which swallows the release. A plain `on_click` never stops the press, so no click happens.
+- Fix: every clickable element in the bar is wrapped with `owncord_ui::chrome::TopBarControl::top_bar_control`, which stops left presses; empty bar still propagates and drags. `feat-chat` test `top_bar_controls_take_the_press` checks each control at the event dispatch level.
+- Date: 2026-12-19; Status: fixed.
+- Refs: gpui_platform_windows 0.3.0 `src/events.rs` (`handle_hit_test_msg`, `handle_nc_mouse_down_msg`), gpui-kit 1.0.0 `src/title_bar.rs`.
+
 ## Real-server scenarios
 
 ### G-130 CI cannot build the app crates without the GPUI Linux packages

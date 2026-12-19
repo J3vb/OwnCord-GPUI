@@ -8,6 +8,7 @@ use gpui::{
     anchored, deferred, div, point, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{ChannelId, ChannelKind, SessionId};
+use owncord_ui::chrome::TopBarControl as _;
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Key, Text, Theme, UserText};
 use owncord_viewmodel::{ChannelTree, ServerList};
@@ -295,6 +296,7 @@ pub fn search_field(
     div()
         .id("search")
         .debug_selector(|| "search".into())
+        .top_bar_control()
         .relative()
         .map(|d| {
             if folded {

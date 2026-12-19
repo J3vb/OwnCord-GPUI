@@ -12,9 +12,9 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::SessionId;
-use owncord_ui::chrome::TopBar;
+use owncord_ui::chrome::{TopBar, TopBarControl as _};
 use owncord_ui::components::Avatar;
-use owncord_ui::kit::{IconName, icon, tooltip};
+use owncord_ui::kit::{IconName, tooltip};
 use owncord_ui::theme::{avatar_color, avatar_initial};
 use owncord_ui::{Button, ButtonKind, Key, MenuItem, Text, Theme, UserText};
 use owncord_viewmodel::{ConnectionBadge, Moderation, SelfVoice};
@@ -160,6 +160,7 @@ fn server_tabs(
             div()
                 .id(("server-tab", i))
                 .debug_selector(move || format!("server-tab-{i}"))
+                .top_bar_control()
                 .relative()
                 .h_full()
                 .px(px(TAB_PAD))
@@ -245,6 +246,7 @@ fn server_tabs(
             .collect();
         div()
             .debug_selector(|| "server-tabs-more".into())
+            .top_bar_control()
             .relative()
             .flex_none()
             .child(
@@ -336,16 +338,19 @@ pub fn top_bar(
                 .gap(t.space.s4)
                 .when(narrow, |d| {
                     d.child(
-                        div().debug_selector(|| "sidebar-menu".into()).child(
-                            Button::icon(
-                                "sidebar-menu",
-                                IconName::Menu,
-                                Text::new(Key::ChannelsMenu),
-                            )
-                            .on_click(move |_, cx| {
-                                menu.update(cx, |s, cx| s.toggle_sidebar(cx)).ok();
-                            }),
-                        ),
+                        div()
+                            .debug_selector(|| "sidebar-menu".into())
+                            .top_bar_control()
+                            .child(
+                                Button::icon(
+                                    "sidebar-menu",
+                                    IconName::Menu,
+                                    Text::new(Key::ChannelsMenu),
+                                )
+                                .on_click(move |_, cx| {
+                                    menu.update(cx, |s, cx| s.toggle_sidebar(cx)).ok();
+                                }),
+                            ),
                     )
                 })
                 .child(
@@ -380,15 +385,20 @@ pub fn top_bar(
                         .child(Text::new(badge_text(badge)).resolve()),
                 )
                 .child(
-                    Button::icon(
-                        "toggle-members",
-                        IconName::Users,
-                        Text::new(Key::MemberListToggle),
-                    )
-                    .on_click(move |window, cx| {
-                        me.update(cx, |s, cx| s.toggle_members(&ToggleMembers, window, cx))
-                            .ok();
-                    }),
+                    div()
+                        .debug_selector(|| "toggle-members".into())
+                        .top_bar_control()
+                        .child(
+                            Button::icon(
+                                "toggle-members",
+                                IconName::Users,
+                                Text::new(Key::MemberListToggle),
+                            )
+                            .on_click(move |window, cx| {
+                                me.update(cx, |s, cx| s.toggle_members(&ToggleMembers, window, cx))
+                                    .ok();
+                            }),
+                        ),
                 ),
         );
     div()
@@ -397,8 +407,8 @@ pub fn top_bar(
         .child(bar)
 }
 
-/// The bottom bar: the user bar under the sidebar, then DM tabs and the
-/// Direct button at the far right.
+/// The bottom bar: the user bar under the sidebar (DM tabs and the Direct
+/// button join it at the far right with the DM screens).
 pub fn bottom_bar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoElement + use<> {
     let t = *Theme::of(cx);
     let c = t.colors;
@@ -409,7 +419,7 @@ pub fn bottom_bar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl In
         .map(|n| SharedString::from(n.to_string()))
         .unwrap_or_default();
     let me = cx.entity().downgrade();
-    let (mute, deafen) = (me.clone(), me.clone());
+    let (mute, deafen) = (me.clone(), me);
     let buttons = shell.voice_buttons(cx);
     let own = shell.own_presence(cx);
     let own_line: SharedString = own.custom.as_ref().map_or_else(
@@ -510,33 +520,8 @@ pub fn bottom_bar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl In
                             deafen.update(cx, |s, cx| s.toggle_deafen(cx)).ok();
                         }),
                     ),
-                )
-                // Settings arrive with the settings lane.
-                .child(Button::icon(
-                    "user-settings",
-                    IconName::Settings,
-                    Text::new(Key::Settings),
-                )),
-        )
-        .child(div().flex_1())
-        .child(
-            card(div())
-                .id("direct")
-                .debug_selector(|| "direct".into())
-                .flex_none()
-                .px(t.space.s4)
-                .flex()
-                .items_center()
-                .gap(t.space.s2)
-                .cursor_pointer()
-                .text_size(t.text.md)
-                .text_color(c.text_normal)
-                .hover(move |s| s.bg(c.bg_hover))
-                .on_click(move |_, _, cx| {
-                    me.update(cx, |s, cx| s.toggle_direct(cx)).ok();
-                })
-                .child(icon(IconName::MessageSquare).size(px(16.)))
-                .child(Text::new(Key::Direct).resolve()),
+                ), // Settings (UI-14) and Direct (UI-12) are drawn once their
+                   // screens exist, so no button shows that does nothing.
         )
 }
 
