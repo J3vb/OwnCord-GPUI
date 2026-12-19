@@ -44,6 +44,9 @@ struct Sent(
     /// The pins the server has, and how many times they were read.
     RefCell<Vec<std::sync::Arc<owncord_client::types::MessageRow>>>,
     Cell<usize>,
+    /// Who reacted, served for any emoji, and the reads: (message, emoji).
+    RefCell<Vec<owncord_client::types::ReactionUser>>,
+    RefCell<Vec<(MessageId, String)>>,
 );
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,6 +82,17 @@ impl ChatActions for Chat {
     ) -> Result<(), SendRejected> {
         self.0.9.borrow_mut().push((channel, text, to));
         Ok(())
+    }
+    fn load_reaction_users(
+        &self,
+        _: SessionId,
+        _: ChannelId,
+        message: MessageId,
+        emoji: &str,
+        _: &mut App,
+    ) -> gpui::Task<Option<Vec<owncord_client::types::ReactionUser>>> {
+        self.0.13.borrow_mut().push((message, emoji.to_owned()));
+        gpui::Task::ready(Some(self.0.12.borrow().clone()))
     }
     fn load_pins(
         &self,
@@ -681,6 +695,72 @@ fn the_picker_closes_on_escape_and_shift_keeps_it_open(cx: &mut TestAppContext) 
 /// The + chip after a message's reactions opens the picker; on a message
 /// at the server's 20-emoji cap a new emoji sends nothing, while one it
 /// already has still toggles.
+/// Hovering a chip names who reacted, the viewer first; the names are read
+/// once per count, and again when the count changes (UI-27).
+#[gpui::test]
+fn a_chip_tooltip_names_who_reacted(cx: &mut TestAppContext) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, Reaction, ReactionUser, Rev, UserId};
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let who = |id: i64, name: &str| ReactionUser {
+        id: UserId::new(id).unwrap(),
+        username: name.to_owned(),
+    };
+    *sent.12.borrow_mut() = vec![who(2, "fox-handle"), who(1, "owl-handle"), who(99, "gone")];
+    let set_count = |vcx: &mut VisualTestContext, count: u32, rev: u64| {
+        let mut row = (*fixtures::messages(fixtures::GENERAL, 12)[9]).clone();
+        row.reactions = Arc::from(vec![Reaction {
+            emoji: Arc::from("👍"),
+            count,
+            me: true,
+        }]);
+        vcx.update(|_, cx| {
+            models.update(cx, |m, cx| {
+                m.apply_group(
+                    DeltaGroup::new(
+                        session(),
+                        Rev(rev),
+                        vec![DeltaKind::MessageReplaced {
+                            window: WindowKey(ch(fixtures::GENERAL)),
+                            row: Arc::new(row),
+                        }],
+                    ),
+                    cx,
+                );
+            });
+        });
+        vcx.run_until_parked();
+    };
+    let show_tip = |vcx: &mut VisualTestContext| {
+        vcx.simulate_mouse_move(gpui::point(px(5.), px(5.)), None, gpui::Modifiers::none());
+        vcx.run_until_parked();
+        hover(vcx, "reaction-chip-0");
+        vcx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        vcx.run_until_parked();
+    };
+    set_count(&mut vcx, 3, 2);
+    show_tip(&mut vcx);
+    assert!(vcx.debug_bounds("reaction-tooltip").is_some());
+    assert_eq!(
+        vcx.read_entity(&shell, |s, cx| s.reaction_tooltip(cx))
+            .as_deref(),
+        Some("owl (you), fox and gone reacted with :+1:")
+    );
+    assert_eq!(*sent.13.borrow(), [(row_id(9), "👍".to_owned())]);
+
+    // The same count is not read again; a new one is.
+    show_tip(&mut vcx);
+    assert_eq!(sent.13.borrow().len(), 1);
+    set_count(&mut vcx, 4, 3);
+    show_tip(&mut vcx);
+    assert_eq!(sent.13.borrow().len(), 2);
+    assert_eq!(
+        vcx.read_entity(&shell, |s, cx| s.reaction_tooltip(cx))
+            .as_deref(),
+        Some("owl (you), fox, gone and 1 other reacted with :+1:")
+    );
+}
+
 #[gpui::test]
 fn the_plus_chip_opens_the_picker_and_the_cap_holds(cx: &mut TestAppContext) {
     use owncord_client::types::ReactionAction::Remove;

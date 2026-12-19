@@ -705,6 +705,18 @@ pub enum Key {
     EmojiSymbols,
     /// Picker category "Flags".
     EmojiFlags,
+    /// Who reacted: "{names} reacted with {emoji}".
+    Reacted,
+    /// Who reacted, past the names shown: "{names} and 1 other reacted with {emoji}".
+    ReactedOthersOne,
+    /// Who reacted, past the names shown: "{names} and {n} others reacted with {emoji}".
+    ReactedOthers,
+    /// The last two names of a list: "{rest} and {last}".
+    ListAnd,
+    /// The viewer among the names: "{name} (you)".
+    ReactedYou,
+    /// The who-reacted tooltip while the names load.
+    ReactedLoading,
     /// A pin row: "{author} pinned {message} to this channel. See all {pins}."
     PinRow,
     /// A pin row's "a message".
@@ -1357,6 +1369,12 @@ fn english(key: Key) -> &'static str {
         Key::EmojiObjects => "Objects",
         Key::EmojiSymbols => "Symbols",
         Key::EmojiFlags => "Flags",
+        Key::Reacted => "{names} reacted with {emoji}",
+        Key::ReactedOthersOne => "{names} and 1 other reacted with {emoji}",
+        Key::ReactedOthers => "{names} and {n} others reacted with {emoji}",
+        Key::ListAnd => "{rest} and {last}",
+        Key::ReactedYou => "{name} (you)",
+        Key::ReactedLoading => "Loading...",
         Key::PinRow => "{author} pinned {message} to this channel. See all {pins}.",
         Key::PinRowMessage => "a message",
         Key::PinRowPins => "pinned messages",

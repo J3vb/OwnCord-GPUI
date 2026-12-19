@@ -27,6 +27,7 @@ use owncord_viewmodel::{
     full_date_time, now_unix, time_label,
 };
 
+use super::reactors::{ChipTarget, WhoReacted};
 use super::rich::{ChatResolve, NameIndex};
 use super::shell::ServerShell;
 
@@ -126,7 +127,22 @@ fn reactions(row: &MessageRow, ix: usize, react: bool, ctx: &Rc<RowContext>) -> 
     let view = match row.server_id() {
         Some(message) if row.state == RowState::Delivered => {
             let (ctx, list, channel) = (Rc::clone(ctx), Arc::clone(&row.reactions), row.channel);
-            let add = Rc::clone(&ctx);
+            let (add, tip, tip_list) = (Rc::clone(&ctx), Rc::clone(&ctx), Arc::clone(&list));
+            let view = view.tooltip(Rc::new(move |chip, _, cx| {
+                let names = Rc::clone(&tip.names.borrow());
+                let target = tip_list.get(chip).map(|r| ChipTarget {
+                    session: tip.session,
+                    channel,
+                    message,
+                    emoji: Arc::clone(&r.emoji),
+                    count: r.count,
+                    mine: r.me,
+                });
+                match target {
+                    Some(target) => WhoReacted::build(&tip.shell, names, target, cx),
+                    None => WhoReacted::blank(cx),
+                }
+            }));
             let view = view.on_click(Rc::new(move |chip, _, cx| {
                 if let Some(r) = list.get(chip) {
                     let (emoji, mine) = (r.emoji.to_string(), r.me);

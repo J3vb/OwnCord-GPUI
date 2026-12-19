@@ -155,6 +155,17 @@ pub trait ChatActions: 'static {
         cx: &mut App,
     ) -> gpui::Task<Option<Vec<std::sync::Arc<owncord_client::types::MessageRow>>>>;
 
+    /// Reads who reacted to `message` with `emoji`, oldest first, at most
+    /// 100 (the reaction tooltip, UI-27). `None` when the read failed.
+    fn load_reaction_users(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        message: owncord_client::types::MessageId,
+        emoji: &str,
+        cx: &mut App,
+    ) -> gpui::Task<Option<Vec<owncord_client::types::ReactionUser>>>;
+
     /// Reads one page of older history into `window` (the reader nears its
     /// oldest row).
     fn load_older(&self, session: SessionId, window: WindowKey, cx: &mut App);
