@@ -58,6 +58,8 @@ pub struct DirectDock {
     /// The People tab's search box and chip (`true`: "All").
     pub(super) people_search: TextField,
     pub(super) people_all: bool,
+    /// The Requests tab's rows' busy state and refusals, and its confirm.
+    pub(super) requests_ui: super::dm_requests::RequestsUi,
     /// The popup's resize handles' focus, by [`Handle::index`].
     pub(super) resize_focus: [FocusHandle; 3],
     /// A drag of a handle, and the size it has reached so far.
@@ -89,9 +91,10 @@ impl DirectDock {
         );
         let people_search = TextField::new(Text::new(Key::DmPeopleSearch), false, window, cx);
         let m = models.read(cx);
-        let (navigator, direct, activity, members, tree) = (
+        let (navigator, direct, requests, activity, members, tree) = (
             m.navigator.clone(),
             m.direct.clone(),
+            m.requests.clone(),
             m.activity.clone(),
             m.members.clone(),
             m.tree.clone(),
@@ -104,8 +107,10 @@ impl DirectDock {
                 }
             }),
             cx.observe_in(&navigator, window, |this, _, window, cx| {
+                this.requests_moved(cx);
                 this.sync(window, cx);
             }),
+            cx.observe(&requests, |this, _, cx| this.requests_moved(cx)),
             cx.observe_in(&direct, window, |this, _, window, cx| {
                 this.update_placeholder(window, cx);
                 cx.notify();
@@ -142,6 +147,7 @@ impl DirectDock {
             menu_bounds: Rc::default(),
             people_search,
             people_all: false,
+            requests_ui: super::dm_requests::RequestsUi::default(),
             resize_focus: Handle::ALL.map(|_| cx.focus_handle().tab_stop(true)),
             drag: None,
             live_size: None,
@@ -339,6 +345,11 @@ impl DirectDock {
         if self.direct_bounds.get().contains(&ev.position) {
             return;
         }
+        // A Delete or Block confirm opened from the panel is over it: a press
+        // on that dialog is not a click away from the panel (G-560).
+        if self.request_confirm_open() {
+            return;
+        }
         let open = self.models.read(cx).navigator.read(cx).direct_open();
         if open {
             self.toggle_direct(cx);
@@ -435,6 +446,7 @@ impl Render for DirectDock {
         let (shown_ids, hidden_ids) = tab_ids.split_at(fit.min(tab_ids.len()));
         let (mut visible, mut hidden, mut all, mut unread) =
             (Vec::new(), Vec::new(), Vec::new(), (false, 0));
+        let waiting = self.waiting(cx);
         if let Some(session) = session {
             let m = self.models.read(cx);
             let entries = m.direct.read(cx).entries(session);
@@ -471,7 +483,8 @@ impl Render for DirectDock {
             .collect();
         let more_button = more.then(|| self.more(&hidden, cx));
         let more_menu = (more && self.more_open).then(|| self.more_menu(&hidden, bottom, cx));
-        let button = session.map(|_| self.direct_button(direct_open, unread.0, unread.1, cx));
+        let button =
+            session.map(|_| self.direct_button(direct_open, unread.0, unread.1, waiting, cx));
         let panel = session.filter(|_| direct_open).map(|session| {
             let tab = self.models.read(cx).navigator.read(cx).direct_tab();
             let people = if tab == DirectTab::People {
@@ -479,7 +492,12 @@ impl Render for DirectDock {
             } else {
                 Vec::new()
             };
-            self.panel(&all, &people, tab, bottom, cx)
+            let requests = if tab == DirectTab::Requests {
+                self.request_lines(session, now, cx)
+            } else {
+                Vec::new()
+            };
+            self.panel(&all, &people, &requests, waiting, tab, bottom, cx)
         });
         if let Some(right) = popup_right {
             self.popup_max = self.popup_room(right, window, cx);

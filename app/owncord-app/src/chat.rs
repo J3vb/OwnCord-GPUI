@@ -1,10 +1,13 @@
 //! `ChatActions` over `ClientHandle`.
 
-use feat_chat::{ChatActions, DmAction, DmDone, GroupCreated, SendRejected};
+use feat_chat::{
+    ChatActions, Dismissal, DmAction, DmDone, GroupCreated, RequestAccepted, SendRejected,
+};
 use gpui::{App, WeakEntity};
 use owncord_bridge::spawn_tokio;
 use owncord_client::types::{
-    ChannelId, MessageAction, MessageId, ReplyTo, SessionId, UserId, UserStatus, WindowKey,
+    ChannelId, DmRequestId, MessageAction, MessageId, ReplyTo, SessionId, UserId, UserStatus,
+    WindowKey,
 };
 use owncord_client::{ClientError, ClientHandle, DmError};
 use owncord_viewmodel::{ViewModels, VoiceControl};
@@ -275,6 +278,62 @@ impl ChatActions for ClientChat {
             let result = task.await.unwrap_or(Err(DmError::Failed));
             if let Err(e) = &result {
                 tracing::warn!(error = %e, "group direct message not created");
+            }
+            cx.update(|cx| done(result, cx));
+        })
+        .detach();
+    }
+
+    fn accept_request(
+        &self,
+        session: SessionId,
+        request: DmRequestId,
+        done: RequestAccepted,
+        cx: &mut App,
+    ) {
+        crate::idle::note_activity(&self.0, cx);
+        let client = self.0.clone();
+        cx.spawn(async move |cx| {
+            let task = cx.update(|cx| {
+                spawn_tokio(cx, async move {
+                    client.accept_dm_request(session, request).await
+                })
+            });
+            // A runtime that is gone cancelled the call: the row shows its
+            // generic failure. The DM is shown by the Direct panel, which
+            // knows whether the viewer is still on `session`.
+            let result = task.await.unwrap_or(Err(DmError::Failed));
+            if let Err(e) = &result {
+                tracing::warn!(error = %e, "message request not accepted");
+            }
+            cx.update(|cx| done(result, cx));
+        })
+        .detach();
+    }
+
+    fn dismiss_request(
+        &self,
+        session: SessionId,
+        request: DmRequestId,
+        how: Dismissal,
+        done: DmDone,
+        cx: &mut App,
+    ) {
+        crate::idle::note_activity(&self.0, cx);
+        let client = self.0.clone();
+        cx.spawn(async move |cx| {
+            let task = cx.update(|cx| {
+                spawn_tokio(cx, async move {
+                    match how {
+                        Dismissal::Ignore => client.ignore_dm_request(session, request).await,
+                        Dismissal::Delete => client.delete_dm_request(session, request).await,
+                        Dismissal::Block => client.block_dm_request(session, request).await,
+                    }
+                })
+            });
+            let result = task.await.unwrap_or(Err(DmError::Failed));
+            if let Err(e) = &result {
+                tracing::warn!(error = %e, "message request not decided");
             }
             cx.update(|cx| done(result, cx));
         })

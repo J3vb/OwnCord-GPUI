@@ -454,6 +454,27 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-19; Status: resolved (2026-12-19).
 - Refs: `crates/owncord-testserver/src/server/requests.rs`, `crates/owncord-client/tests/message_requests.rs`.
 
+### G-560 A press on a dialog opened from the Direct panel closed the panel
+- Symptom: Cancel (or Delete request, or Block) in a request's confirm also made the Direct panel disappear, so the Requests tab and the other rows were gone behind the dialog.
+- Cause: the panel closes on any press outside its bounds (G-402 keeps the Direct button out of that rule), and the confirm is drawn in the shell's overlay, outside the panel, so a press on it is "outside" the panel.
+- Fix: `DirectDock::press_outside_panel` ignores presses while a request confirm is open (`request_confirm_open`). The New DM picker avoids the same problem by closing the panel first (D-134); a confirm that must return to the tab cannot, so it is the dock that waits. The test `each_action_calls_its_decision` cancels a confirm and then uses the tab again; it fails without the check.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/features/feat-chat/src/views/direct.rs` (`press_outside_panel`), `app/features/feat-chat/src/views/dm_requests.rs`.
+
+### G-561 A request row below the panel's fold is "outside" the panel for a simulated click
+- Symptom: a test that listed four requests failed with "request-delete-2 was not drawn" after one click on it; the button had a debug bound but the click closed the panel.
+- Cause: the panel is 320 x 420 and a request row is about 110 px (sender, up to three lines of the held message, four buttons), so the third row is clipped by the list's scroll area. A clipped button still reports bounds, and a click at its centre lands outside the panel (G-406), which closes it.
+- Fix: the tests keep at most two rows on screen (`each_action_calls_its_decision` runs one decision per rig with two requests). In the app the list scrolls, so nothing is lost.
+- Date: 2026-12-19; Status: resolved by design (2026-12-19).
+- Refs: `app/features/feat-chat/tests/direct/requests.rs`.
+
+### G-562 The current client has no Requests tab in a Direct panel to copy
+- Symptom: the design asks for a Requests tab "as the current client", but J3vb/OwnCord's Direct button only moves focus to the Direct folder, and its message requests live in the Message Requests view (`features/message-requests/Inbox.ts`), with its words in `i18n/messageRequests.ts`.
+- Cause: the current client's Deck has no Direct panel with tabs; the Chats, People and Requests tabs are this client's own layout (UI-12).
+- Fix: the tab carries the inbox's rows, actions, confirms and words unchanged (D-136): sender, held message as plain text, when, Accept, Ignore, Delete…, Block…. Left to the tab's size and the panel's habits: the inbox's "decisions help" line, its "Retry" and "Reconnecting" lines (core has no load-failed state, D-135) and the spoken "Accepted X's request" status, since the row leaves the list and an accepted DM opens.
+- Date: 2026-12-19; Status: resolved by design (2026-12-19).
+- Refs: J3vb/OwnCord `Client/src/features/message-requests/`, `app/features/feat-chat/src/views/dm_requests.rs`.
+
 ### G-076 Fixture placeholders reuse `<id:string>` for client message ids
 - Symptom: contract tests fail to decode `chat_send` and `chat_send_ok` fixtures after placeholder substitution.
 - Cause: the epoch-2 fixtures write `<id:string>` both for envelope ids (UUIDs) and for `client_message_id`, which has its own strict `<13-digit ms>:<uuid v4>` format.

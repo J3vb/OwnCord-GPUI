@@ -30,6 +30,7 @@ pub mod member_list;
 pub mod message_window;
 pub mod navigator;
 pub mod pins;
+pub mod requests;
 pub mod router;
 pub mod search;
 pub mod server_list;
@@ -52,6 +53,7 @@ pub use message_window::{GROUP_THRESHOLD_MS, ListChange, MessageWindow, WindowRo
 pub use navigator::{Navigator, Route, RouteKind, SidePanel};
 pub use owncord_client::types::VisiblePanes;
 pub use pins::PinChanges;
+pub use requests::DmRequests;
 pub use router::{Applied, OnSessionEnded, ViewModels, start_pump};
 pub use search::{
     HitGroup, MIN_QUERY_CHARS, SEARCH_DEBOUNCE, SEARCH_MIN_INTERVAL, SearchResults, SearchStatus,

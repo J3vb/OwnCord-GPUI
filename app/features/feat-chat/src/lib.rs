@@ -17,7 +17,8 @@ use std::rc::Rc;
 use gpui::{App, AppContext as _, Entity};
 use owncord_client::DmError;
 use owncord_client::types::{
-    ChannelId, MessageAction, MessageId, ReplyTo, SessionId, UserId, UserStatus, WindowKey,
+    ChannelId, DmRequestId, MessageAction, MessageId, ReplyTo, SessionId, UserId, UserStatus,
+    WindowKey,
 };
 use owncord_ui::DestinationRegistry;
 use owncord_viewmodel::{RouteKind, ViewModels, VoiceControl};
@@ -82,6 +83,23 @@ pub type DmDone = Box<dyn FnOnce(Result<(), DmError>, &mut App)>;
 /// What a [`ChatActions::create_group_dm`] answers with, on the UI thread:
 /// the new group, or why it was not made.
 pub type GroupCreated = Box<dyn FnOnce(Result<ChannelId, DmError>, &mut App)>;
+
+/// What a [`ChatActions::accept_request`] answers with, on the UI thread: the
+/// DM the request opened (already in the client's DM list), or why not.
+pub type RequestAccepted = Box<dyn FnOnce(Result<ChannelId, DmError>, &mut App)>;
+
+/// How a waiting message request is turned away (UI-12, D-136); accepting it
+/// is [`ChatActions::accept_request`], which answers a DM.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Dismissal {
+    /// Drops the request; the sender cannot tell.
+    Ignore,
+    /// Deletes the request (the same for the server; the held message
+    /// stays).
+    Delete,
+    /// Blocks the sender and drops the request.
+    Block,
+}
 
 /// What the shell asks of the client. The app implements it over
 /// `ClientHandle`; tests over fakes.
@@ -221,6 +239,34 @@ pub trait ChatActions: 'static {
         recipients: Vec<UserId>,
         name: String,
         done: GroupCreated,
+        cx: &mut App,
+    );
+
+    /// Accepts the waiting message request `request` of `session` (the
+    /// Requests tab's Accept) and calls `done` on the UI thread (once, also
+    /// when the session is gone) with the DM it opened, which the client's
+    /// DM list already holds, or the refusal (`DmError::Stale` when the
+    /// request is no longer waiting). Like [`ChatActions::create_group_dm`]
+    /// it leaves showing the DM to the caller, which knows whether the
+    /// viewer is still on `session` and whether the window is narrow.
+    fn accept_request(
+        &self,
+        session: SessionId,
+        request: DmRequestId,
+        done: RequestAccepted,
+        cx: &mut App,
+    );
+
+    /// Ignores, deletes or blocks the waiting message request `request` of
+    /// `session` and calls `done` on the UI thread (once, also when the
+    /// session is gone) with the outcome. The request list follows through
+    /// the deltas, not through this answer.
+    fn dismiss_request(
+        &self,
+        session: SessionId,
+        request: DmRequestId,
+        how: Dismissal,
+        done: DmDone,
         cx: &mut App,
     );
 }

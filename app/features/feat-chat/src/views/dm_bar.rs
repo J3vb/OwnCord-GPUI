@@ -337,11 +337,17 @@ impl DirectDock {
         open: bool,
         any_unread: bool,
         mentions: u32,
+        requests: usize,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = *Theme::of(cx);
         let c = t.colors;
         let bounds = Rc::clone(&self.direct_bounds);
+        // The one number is the DM mentions plus the waiting message
+        // requests (the current client's `directButton.ts` adds the requests
+        // to the DM count); red while a mention is in it. Plain unread
+        // messages stay a dot, which a number replaces (D-136).
+        let number = mentions.saturating_add(u32::try_from(requests).unwrap_or(u32::MAX));
         div()
             .id("direct-button")
             .debug_selector(|| "direct-button".into())
@@ -366,17 +372,17 @@ impl DirectDock {
             .child(probe(bounds))
             .child(icon(IconName::MessageSquare).size(px(16.)))
             .child(Text::new(Key::Direct).resolve())
-            .when(mentions > 0, |d| {
+            .when(number > 0, |d| {
                 d.child(
                     div()
                         .debug_selector(|| "direct-badge".into())
                         .absolute()
                         .top(px(-6.))
                         .right(px(-6.))
-                        .child(count_pill(mentions, true, cx)),
+                        .child(count_pill(number, mentions > 0, cx)),
                 )
             })
-            .when(mentions == 0 && any_unread, |d| {
+            .when(number == 0 && any_unread, |d| {
                 d.child(
                     div()
                         .debug_selector(|| "direct-dot".into())

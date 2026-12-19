@@ -1,5 +1,6 @@
-//! The Direct panel (design UI-12): its Chats and People tabs and the
-//! Chats list. The People tab is in `super::dm_people`.
+//! The Direct panel (design UI-12): its Chats, People and Requests tabs and
+//! the Chats list. The People tab is in `super::dm_people`, the Requests tab
+//! in `super::dm_requests`.
 
 use std::rc::Rc;
 
@@ -16,6 +17,7 @@ use super::direct::DirectDock;
 use super::dm_bar::{count_pill, probe, sub_line};
 use super::dm_data::{ChatLine, PANEL_H, PANEL_W};
 use super::dm_people::Person;
+use super::dm_requests::RequestLine;
 
 impl DirectDock {
     /// One of the panel's two tabs, underlined while it is the one shown.
@@ -56,6 +58,35 @@ impl DirectDock {
             .into_any_element()
     }
 
+    /// The "Requests" tab: its label and the number of requests waiting.
+    fn requests_tab(&self, shown: DirectTab, waiting: usize, cx: &mut Context<Self>) -> AnyElement {
+        let tab = self.panel_tab(
+            "dm-tab-requests",
+            Key::DmRequestsTab,
+            DirectTab::Requests,
+            shown,
+            cx,
+        );
+        div()
+            .h_full()
+            .flex()
+            .items_center()
+            .child(tab)
+            .when(waiting > 0, |d| {
+                d.child(
+                    div()
+                        .debug_selector(|| "dm-tab-requests-count".into())
+                        .ml(px(-6.))
+                        .child(count_pill(
+                            u32::try_from(waiting).unwrap_or(u32::MAX),
+                            false,
+                            cx,
+                        )),
+                )
+            })
+            .into_any_element()
+    }
+
     /// The header's "+": the new message picker (UI-12, D-134).
     fn new_message_button(&self, cx: &mut Context<Self>) -> AnyElement {
         let (dock, shell) = (cx.entity().downgrade(), self.shell.clone());
@@ -79,10 +110,16 @@ impl DirectDock {
 
     /// The Direct panel: the session's chats, most recent first, or its
     /// people.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one call site: the dock's render"
+    )]
     pub(super) fn panel(
         &self,
         lines: &[ChatLine],
         people: &[Person],
+        requests: &[RequestLine],
+        waiting: usize,
         tab: DirectTab,
         bottom: Pixels,
         cx: &mut Context<Self>,
@@ -190,12 +227,15 @@ impl DirectDock {
                         tab,
                         cx,
                     ))
+                    .child(self.requests_tab(tab, waiting, cx))
                     .child(div().flex_1())
                     .child(self.new_message_button(cx)),
             )
             .map(|d| {
                 if tab == DirectTab::People {
                     d.child(self.people_body(people, cx))
+                } else if tab == DirectTab::Requests {
+                    d.child(self.requests_body(requests, cx))
                 } else if lines.is_empty() {
                     d.child(
                         div()
