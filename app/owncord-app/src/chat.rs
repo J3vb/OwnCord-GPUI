@@ -4,7 +4,7 @@ use feat_chat::{ChatActions, SendRejected};
 use gpui::{App, WeakEntity};
 use owncord_bridge::spawn_tokio;
 use owncord_client::types::{
-    ChannelId, MessageAction, MessageId, SessionId, UserId, UserStatus, WindowKey,
+    ChannelId, MessageAction, MessageId, ReplyTo, SessionId, UserId, UserStatus, WindowKey,
 };
 use owncord_client::{ClientError, ClientHandle};
 use owncord_viewmodel::{ViewModels, VoiceControl};
@@ -37,6 +37,27 @@ impl ChatActions for ClientChat {
             .map(drop)
             .map_err(|e| {
                 tracing::warn!(error = %e, "message not queued");
+                match e {
+                    ClientError::Busy => SendRejected::Busy,
+                    _ => SendRejected::NoSession,
+                }
+            })
+    }
+
+    fn send_reply(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        text: String,
+        to: ReplyTo,
+        cx: &mut App,
+    ) -> Result<(), SendRejected> {
+        crate::idle::note_activity(&self.0, cx);
+        self.0
+            .send_reply(session, channel, text, to)
+            .map(drop)
+            .map_err(|e| {
+                tracing::warn!(error = %e, "reply not queued");
                 match e {
                     ClientError::Busy => SendRejected::Busy,
                     _ => SendRejected::NoSession,
