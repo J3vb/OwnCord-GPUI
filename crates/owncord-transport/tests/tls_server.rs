@@ -15,8 +15,8 @@
 )]
 
 use std::net::SocketAddr;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use futures_util::{SinkExt, StreamExt};
 use owncord_proto::RestErrorCode;
@@ -51,6 +51,8 @@ struct Server {
     app_bytes: Arc<AtomicUsize>,
     /// Handshakes the client aborted.
     refused: Arc<AtomicUsize>,
+    /// The last HTTP request read, head and body.
+    last_request: Arc<Mutex<String>>,
 }
 
 fn http(status: &str, extra_headers: &str, body: &str) -> Reply {
@@ -73,13 +75,13 @@ fn certificate() -> (CertificateDer<'static>, PrivateKeyDer<'static>) {
     (ck.cert.der().clone(), key)
 }
 
-async fn read_request<S: AsyncRead + Unpin>(stream: &mut S) -> usize {
+async fn read_request<S: AsyncRead + Unpin>(stream: &mut S) -> Vec<u8> {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
     loop {
         let n = stream.read(&mut chunk).await.unwrap_or(0);
         if n == 0 {
-            return buf.len();
+            return buf;
         }
         buf.extend_from_slice(&chunk[..n]);
         if let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
@@ -90,7 +92,7 @@ async fn read_request<S: AsyncRead + Unpin>(stream: &mut S) -> usize {
                 .and_then(|v| v.trim().parse::<usize>().ok())
                 .unwrap_or(0);
             if buf.len() >= end + 4 + body_len {
-                return buf.len();
+                return buf;
             }
         }
     }
@@ -100,11 +102,13 @@ async fn serve_one<S: AsyncRead + AsyncWrite + Unpin>(
     mut stream: S,
     reply: Reply,
     app: &AtomicUsize,
+    last: &Mutex<String>,
 ) {
     match reply {
         Reply::Http(bytes) => {
-            let n = read_request(&mut stream).await;
-            app.fetch_add(n, Ordering::SeqCst);
+            let request = read_request(&mut stream).await;
+            app.fetch_add(request.len(), Ordering::SeqCst);
+            *last.lock().unwrap() = String::from_utf8_lossy(&request).into_owned();
             let _ = stream.write_all(&bytes).await;
             let _ = stream.shutdown().await;
         }
@@ -143,21 +147,27 @@ async fn start_tls(reply: Reply) -> Server {
     let addr = listener.local_addr().unwrap();
     let app_bytes = Arc::new(AtomicUsize::new(0));
     let refused = Arc::new(AtomicUsize::new(0));
-    let (app, bad) = (Arc::clone(&app_bytes), Arc::clone(&refused));
+    let last_request = Arc::new(Mutex::new(String::new()));
+    let (app, bad, last) = (
+        Arc::clone(&app_bytes),
+        Arc::clone(&refused),
+        Arc::clone(&last_request),
+    );
     tokio::spawn(async move {
         loop {
             let Ok((tcp, _)) = listener.accept().await else {
                 return;
             };
-            let (acceptor, reply, app, bad) = (
+            let (acceptor, reply, app, bad, last) = (
                 acceptor.clone(),
                 reply.clone(),
                 Arc::clone(&app),
                 Arc::clone(&bad),
+                Arc::clone(&last),
             );
             tokio::spawn(async move {
                 match acceptor.accept(tcp).await {
-                    Ok(tls) => serve_one(tls, reply, &app).await,
+                    Ok(tls) => serve_one(tls, reply, &app, &last).await,
                     Err(_) => {
                         bad.fetch_add(1, Ordering::SeqCst);
                     }
@@ -170,6 +180,7 @@ async fn start_tls(reply: Reply) -> Server {
         cert,
         app_bytes,
         refused,
+        last_request,
     }
 }
 
@@ -406,4 +417,55 @@ async fn stream_end_without_close_frame_is_closed_without_code() {
     let (mut reader, _writer) = t.connect_ws().await.unwrap();
     assert_eq!(reader.next().await.unwrap(), WsEvent::Closed { code: None });
     assert!(matches!(reader.next().await, Err(TransportError::Closed)));
+}
+
+#[tokio::test]
+async fn patch_json_sends_a_patch_with_the_body_and_the_bearer() {
+    let (s, t) = pinned(http("200 OK", "", r#"{"id":7}"#)).await;
+    let token = SecretString::from("tok-abc");
+    let body = t
+        .patch_json(
+            "/api/v1/users/me",
+            &serde_json::json!({"username": "me", "about": ""}),
+            Some(&token),
+            Some(1024),
+        )
+        .await
+        .unwrap();
+    assert_eq!(body, br#"{"id":7}"#);
+    let seen = s.last_request.lock().unwrap().clone();
+    assert!(
+        seen.starts_with("PATCH /api/v1/users/me HTTP/1.1"),
+        "{seen}"
+    );
+    assert!(
+        seen.to_ascii_lowercase()
+            .contains("authorization: bearer tok-abc")
+    );
+    assert!(
+        seen.to_ascii_lowercase()
+            .contains("content-type: application/json")
+    );
+    assert!(seen.ends_with(r#"{"about":"","username":"me"}"#), "{seen}");
+}
+
+#[tokio::test]
+async fn patch_json_errors_carry_status_and_code() {
+    let (_s, t) = pinned(http(
+        "403 Forbidden",
+        "",
+        r#"{"error":"TIMED_OUT","message":"canary"}"#,
+    ))
+    .await;
+    let err = t
+        .patch_json("/api/v1/users/me", &serde_json::json!({}), None, Some(1024))
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        err,
+        TransportError::Http {
+            status: 403,
+            api_code: Some(RestErrorCode::TimedOut)
+        }
+    ));
 }

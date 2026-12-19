@@ -23,6 +23,7 @@ pub mod history;
 pub mod members;
 pub mod outbox;
 pub mod presence;
+pub mod profile_api;
 pub mod read_state;
 pub mod rows;
 pub mod search;
@@ -46,6 +47,7 @@ pub use dm_api::{DmSource, NoDms, RestDms};
 pub use error::{ApiError, Busy, SessionError, TerminalReason};
 pub use history::{HistoryQuery, HistorySource, RestHistory};
 pub use outbox::{Outbox, OutboxError, ReplyTo};
+pub use profile_api::{NoProfile, ProfileChanges, ProfileEdit, ProfileSource, RestProfile};
 pub use rows::{
     Byline, CategoryRow, ChannelRow, DM_PREVIEW_CHARS, DmPeer, DmRow, EmojiRow, FailReason,
     GameActivity, ListeningActivity, MemberRow, MemberTimeout, Mentions, MessageKey, MessageRow,

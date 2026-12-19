@@ -35,7 +35,7 @@ pub use client::{
     AccountData, Client, ClientHandle, ClientTimings, ConnectParams, PinsReply, TeardownKind,
     TeardownReport, VOICE_SIGNAL_QUEUE,
 };
-pub use error::{ClientError, DmError, SignInError};
+pub use error::{ClientError, DmError, ProfileEditError, ProfileFieldErrors, SignInError};
 pub use flow::{
     Connected, FlowError, Retry, SavedPassword, ServerHealth, SignInFlow, Target,
     connect_then_remember, profile_key,
