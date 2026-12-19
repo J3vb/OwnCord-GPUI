@@ -53,6 +53,17 @@ pub(super) enum ActResult {
         ticket: RecheckTicket,
         result: Result<MessagePage, ApiError>,
     },
+    /// A thread read by id.
+    Thread {
+        info: Box<owncord_proto::payloads::ThreadInfo>,
+        since: u64,
+    },
+    /// A page of a channel's threads.
+    Threads {
+        result: Result<owncord_proto::payloads::ThreadPage, ApiError>,
+        reply: super::thread_actions::ThreadsReply,
+        since: u64,
+    },
 }
 
 /// How a failed REST call reads to the user: a status the server chose is
@@ -259,6 +270,12 @@ impl Task {
                     self.recheck(t);
                 }
             }
+            ActResult::Thread { info, since } => self.on_thread_read(&info, since),
+            ActResult::Threads {
+                result,
+                reply,
+                since,
+            } => self.on_threads_read(result, reply, since),
         }
         while self.aux.try_join_next().is_some() {}
     }

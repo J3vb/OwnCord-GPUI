@@ -1,4 +1,5 @@
-//! Theme tokens (section 10.4) and the Gunmetal theme.
+//! Theme tokens (section 10.4) and the built-in themes: Dark, Neon Glow,
+//! Midnight, Gunmetal and Light (the palettes are in `palettes.rs`).
 //!
 //! Values ported from J3vb/OwnCord (AGPL-3.0):
 //! `Client/src/styles/tokens.css` (spacing, radii, type scale, layout,
@@ -6,6 +7,8 @@
 //! `Client/src/lib/prefs/themes.ts` (`THEMES.gunmetal`, the surfaces and
 //! text colours) and `Client/src/styles/theme-gunmetal.css` (the accent
 //! block). Gunmetal is the default theme of new installs there and here.
+
+mod palettes;
 
 use gpui::{App, Global, Hsla, Pixels, Rgba, px, rgb, rgba};
 
@@ -224,53 +227,62 @@ fn ca(hex_rgba: u32) -> Hsla {
 impl ThemeTokens {
     /// The Gunmetal theme: blue-grey surfaces with an ember orange accent.
     pub fn gunmetal() -> Self {
+        Self::with_colors("gunmetal", palettes::gunmetal())
+    }
+
+    /// The Dark theme: the `tokens.css` defaults (Discord-like greys, blurple
+    /// accent).
+    pub fn dark() -> Self {
+        Self::with_colors("dark", palettes::dark())
+    }
+
+    /// The Neon Glow theme: near-black surfaces with the OwnCord cyan accent.
+    pub fn neon_glow() -> Self {
+        Self::with_colors("neon-glow", palettes::neon_glow())
+    }
+
+    /// The Midnight theme: navy surfaces on the dark theme's blurple accent.
+    pub fn midnight() -> Self {
+        Self::with_colors("midnight", palettes::midnight())
+    }
+
+    /// The Light theme: white surfaces, dark text, a darker blurple accent.
+    pub fn light() -> Self {
+        Self::with_colors("light", palettes::light())
+    }
+
+    /// The built-in theme stored under `name` (`dark`, `neon-glow`,
+    /// `midnight`, `gunmetal`, `light`); `None` for anything else, including
+    /// `system`, which is not a palette (see [`Self::for_setting`]).
+    pub fn by_name(name: &str) -> Option<Self> {
+        match name {
+            "dark" => Some(Self::dark()),
+            "neon-glow" => Some(Self::neon_glow()),
+            "midnight" => Some(Self::midnight()),
+            "gunmetal" => Some(Self::gunmetal()),
+            "light" => Some(Self::light()),
+            _ => None,
+        }
+    }
+
+    /// The tokens for a stored theme setting. `system` follows the OS colour
+    /// scheme, `dark` when `os_dark` and `light` otherwise (the client's
+    /// `SYSTEM_DARK_THEME` and `SYSTEM_LIGHT_THEME`); a known name selects
+    /// that theme; anything else falls back to Gunmetal, the default of new
+    /// installs.
+    pub fn for_setting(value: &str, os_dark: bool) -> Self {
+        if value == "system" {
+            return if os_dark { Self::dark() } else { Self::light() };
+        }
+        Self::by_name(value).unwrap_or_else(Self::gunmetal)
+    }
+
+    /// `colors` with the spacing, radii, type scale and layout every theme
+    /// shares (`tokens.css` `:root`).
+    fn with_colors(name: &'static str, colors: Colors) -> Self {
         Self {
-            name: "gunmetal",
-            colors: Colors {
-                bg_primary: c(0x181d24),
-                bg_secondary: c(0x12161b),
-                bg_tertiary: c(0x0c0f13),
-                bg_input: c(0x202731),
-                bg_hover: c(0x202731),
-                bg_active: c(0x29313c),
-                // rgba(0, 0, 0, 0.7)
-                bg_overlay: ca(0x0000_00b3),
-                // rgba(76, 89, 107, 0.16 / 0.24 / 0.32)
-                modifier_hover: ca(0x4c59_6b29),
-                modifier_active: ca(0x4c59_6b3d),
-                modifier_selected: ca(0x4c59_6b52),
-                border: c(0x29313c),
-                border_strong: c(0x343e4b),
-                border_control: c(0x6b7787),
-                text_normal: c(0xdbe1e8),
-                text_muted: c(0x96a2b1),
-                text_faint: c(0x7d8898),
-                text_micro: c(0x6f7a8a),
-                header_primary: c(0xf1f4f7),
-                header_secondary: c(0xb4bec9),
-                channel_icon: c(0x8b97a7),
-                text_link: c(0x6cc4ff),
-                interactive_normal: c(0xb4bec9),
-                interactive_hover: c(0xdbe1e8),
-                interactive_active: c(0xffffff),
-                interactive_muted: c(0x3e4a58),
-                accent: c(0xff7a45),
-                accent_hover: c(0xff8e61),
-                accent_active: c(0xffa27d),
-                on_accent: c(0x000000),
-                accent_text: c(0xff7a45),
-                focus_ring: c(0xff7a45),
-                on_fill: c(0xffffff),
-                green: c(0x23a55a),
-                yellow: c(0xf0b232),
-                red: c(0xf23f43),
-                danger_fill: c(0xd0302f),
-                danger_fill_hover: c(0xb3272a),
-                text_positive: c(0x62c28c),
-                text_warning: c(0xf2b84b),
-                text_danger: c(0xff9a9c),
-                scrollbar_thumb: c(0x626e7e),
-            },
+            name,
+            colors,
             space: Spacing {
                 s1: px(4.),
                 s2: px(8.),
@@ -399,5 +411,116 @@ mod tests {
         }
         assert_eq!(avatar_initial("mira"), "M");
         assert_eq!(avatar_initial(""), "?");
+    }
+
+    const NAMES: [&str; 5] = ["dark", "neon-glow", "midnight", "gunmetal", "light"];
+
+    fn rgb8(h: Hsla) -> [f64; 3] {
+        let r: Rgba = h.into();
+        [r.r.into(), r.g.into(), r.b.into()]
+    }
+
+    fn luminance(h: Hsla) -> f64 {
+        let [r, g, b] = rgb8(h).map(|v| {
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        });
+        0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+
+    fn contrast(a: Hsla, b: Hsla) -> f64 {
+        let (la, lb) = (luminance(a), luminance(b));
+        (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+    }
+
+    #[test]
+    fn every_name_round_trips_through_by_name() {
+        for name in NAMES {
+            let t = ThemeTokens::by_name(name).expect(name);
+            assert_eq!(t.name, name);
+        }
+        assert!(ThemeTokens::by_name("system").is_none());
+        assert!(ThemeTokens::by_name("Dark").is_none());
+        assert!(ThemeTokens::by_name("").is_none());
+    }
+
+    #[test]
+    fn themes_share_everything_but_colours() {
+        let g = ThemeTokens::gunmetal();
+        for name in NAMES {
+            let t = ThemeTokens::by_name(name).unwrap();
+            assert_eq!(
+                (t.space, t.radius, t.text, t.layout),
+                (g.space, g.radius, g.text, g.layout)
+            );
+        }
+    }
+
+    #[test]
+    fn spot_colours_match_the_current_client() {
+        let d = ThemeTokens::dark().colors;
+        assert_eq!(d.bg_primary, c(0x313338));
+        assert_eq!(d.accent, c(0x5865f2));
+        assert_eq!(d.accent_text, c(0xa3aaf8));
+        assert_eq!(d.scrollbar_thumb, c(0x1a1b1e));
+
+        let n = ThemeTokens::neon_glow().colors;
+        assert_eq!(n.bg_primary, c(0x17181b));
+        assert_eq!(n.accent, c(0x00c8ff));
+        assert_eq!(n.accent_hover, c(0x26d0ff));
+        assert_eq!(n.on_accent, c(0x000000));
+        assert_eq!(n.text_link, c(0x2fd0ff));
+        assert_eq!(n.border, ca(0x00c8_ff14));
+        // Inherited from tokens.css.
+        assert_eq!(n.text_faint, c(0x80848e));
+
+        let m = ThemeTokens::midnight().colors;
+        assert_eq!(m.bg_secondary, c(0x16213e));
+        assert_eq!(m.bg_input, c(0x232845));
+        assert_eq!(m.text_link, c(0x5cc8ff));
+        assert_eq!(m.accent, c(0x5865f2));
+        assert_eq!(m.bg_hover, c(0x35373c));
+
+        let g = ThemeTokens::gunmetal().colors;
+        assert_eq!(g.accent, c(0xff7a45));
+        assert_eq!(g.text_muted, c(0x96a2b1));
+
+        let l = ThemeTokens::light().colors;
+        assert_eq!(l.bg_primary, c(0xffffff));
+        assert_eq!(l.text_normal, c(0x2a2c31));
+        assert_eq!(l.accent, c(0x4f5bd5));
+        assert_eq!(l.on_accent, c(0xffffff));
+        assert_eq!(l.focus_ring, c(0x4752c4));
+        assert_eq!(l.danger_fill, c(0xc62828));
+        assert_eq!(l.modifier_selected, ca(0x0000_001a));
+    }
+
+    #[test]
+    fn for_setting_resolves_system_names_and_unknown_values() {
+        assert_eq!(ThemeTokens::for_setting("system", true).name, "dark");
+        assert_eq!(ThemeTokens::for_setting("system", false).name, "light");
+        for name in NAMES {
+            assert_eq!(ThemeTokens::for_setting(name, true).name, name);
+            assert_eq!(ThemeTokens::for_setting(name, false).name, name);
+        }
+        assert_eq!(ThemeTokens::for_setting("purple", false).name, "gunmetal");
+        assert_eq!(ThemeTokens::for_setting("", true).name, "gunmetal");
+    }
+
+    #[test]
+    fn body_text_reads_on_every_surface_of_every_theme() {
+        for name in NAMES {
+            let k = ThemeTokens::by_name(name).unwrap().colors;
+            for (what, bg) in [
+                ("bg_primary", k.bg_primary),
+                ("bg_secondary", k.bg_secondary),
+            ] {
+                let r = contrast(k.text_normal, bg);
+                assert!(r >= 4.5, "{name}: text_normal on {what} is {r:.2}:1");
+            }
+        }
     }
 }

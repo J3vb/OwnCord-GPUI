@@ -21,12 +21,12 @@ use owncord_ui::components::Avatar;
 use owncord_ui::kit::icon;
 use owncord_ui::{
     Button, ButtonKind, ConfirmDialog, FieldEvent, Key, MenuItem, OverlayHost, Text, TextField,
-    Theme, UserText,
+    Theme, ThemeTokens, UserText,
 };
 use owncord_viewmodel::{SettingsGroup, SettingsTab, ViewModels};
 
 use crate::SettingsActions;
-use crate::actions::{CloseSettings, SETTINGS_CONTEXT};
+use crate::actions::{CloseSettings, FocusNext, FocusPrev, SETTINGS_CONTEXT};
 use crate::pages::{self, BUILT, row, section, tab_label};
 
 /// The window's size inside an app area of `w` x `h`: the Deck rule.
@@ -52,6 +52,10 @@ pub struct SettingsWindow {
     devices_read: bool,
     /// What had the focus before the window opened; it gets it back.
     back: Option<FocusHandle>,
+    /// One focus stop per nav tab, in `SettingsTab::ALL` order.
+    tab_focus: Vec<FocusHandle>,
+    /// One focus stop per theme tile, in `pages::THEME_TILES` order.
+    theme_focus: Vec<FocusHandle>,
     /// Whether the window was open at the last navigator change.
     was_open: bool,
     _subscriptions: Vec<Subscription>,
@@ -88,6 +92,14 @@ impl SettingsWindow {
             overlay: cx.new(OverlayHost::new),
             devices: Vec::new(),
             devices_read: false,
+            tab_focus: SettingsTab::ALL
+                .iter()
+                .map(|_| cx.focus_handle().tab_stop(true))
+                .collect(),
+            theme_focus: pages::THEME_TILES
+                .iter()
+                .map(|_| cx.focus_handle().tab_stop(true))
+                .collect(),
             back: None,
             was_open: false,
             _subscriptions: subs,
@@ -347,7 +359,12 @@ impl SettingsWindow {
             )
     }
 
-    fn nav(&self, active: SettingsTab, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn nav(
+        &self,
+        active: SettingsTab,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let t = *Theme::of(cx);
         let c = t.colors;
         let tabs = self.visible_tabs(cx);
@@ -392,10 +409,24 @@ impl SettingsWindow {
                 let on = tab == active;
                 let id = SharedString::from(format!("settings-tab-{}", tab.id()));
                 let sel = id.to_string();
+                let focus = SettingsTab::ALL
+                    .iter()
+                    .position(|x| *x == tab)
+                    .and_then(|i| self.tab_focus.get(i).cloned());
                 items.push(
                     div()
                         .id(id)
                         .debug_selector(move || sel.clone())
+                        .when_some(focus, |d, f| {
+                            d.track_focus(&f)
+                                .when(f.is_focused(window), |d| d.bg(c.bg_hover))
+                        })
+                        .on_key_down(cx.listener(move |this, ev: &gpui::KeyDownEvent, _, cx| {
+                            if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
+                                this.show(tab, cx);
+                                cx.stop_propagation();
+                            }
+                        }))
                         .min_h(px(28.))
                         .px(px(8.))
                         .flex()
@@ -538,8 +569,162 @@ impl SettingsWindow {
             )
     }
 
-    fn page(&self, tab: SettingsTab, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// Picks the theme `value` (a registry theme name).
+    pub fn pick_theme(&mut self, value: &str, cx: &mut Context<Self>) {
+        self.actions
+            .store()
+            .set(registry::THEME, SettingValue::Text(Arc::from(value)))
+            .ok();
+        cx.notify();
+    }
+
+    /// Picks the tile `step` places from the chosen one (arrow keys, as in
+    /// a radio group) and moves the focus there.
+    fn step_theme(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let tiles = pages::THEME_TILES;
+        let chosen = self.theme_choice();
+        let at = tiles.iter().position(|(v, _)| *v == chosen).unwrap_or(0);
+        let next = (at as isize + step).rem_euclid(tiles.len() as isize) as usize;
+        self.pick_theme(tiles[next].0, cx);
+        if let Some(h) = self.theme_focus.get(next) {
+            window.focus(h, cx);
+        }
+    }
+
+    /// Which theme tile has the focus, by its place in `pages::THEME_TILES`.
+    #[must_use]
+    pub fn theme_tile_focused(&self, window: &Window) -> Option<usize> {
+        self.theme_focus.iter().position(|h| h.is_focused(window))
+    }
+
+    /// The theme the setting names now.
+    #[must_use]
+    pub fn theme_choice(&self) -> String {
+        self.actions
+            .store()
+            .get(registry::THEME)
+            .and_then(|v| v.as_text().map(str::to_owned))
+            .unwrap_or_default()
+    }
+
+    /// One tile per theme: a small picture of its surfaces and accent over
+    /// its name; the chosen one has an accent ring (the current client's
+    /// radio cards).
+    fn theme_tiles(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let t = *Theme::of(cx);
+        let c = t.colors;
+        let chosen = self.theme_choice();
+        let picture = |p: ThemeTokens| {
+            div()
+                .flex_1()
+                .h_full()
+                .flex()
+                .bg(p.colors.bg_tertiary)
+                .child(div().w(px(14.)).h_full().bg(p.colors.bg_secondary))
+                .child(
+                    div()
+                        .flex_1()
+                        .p(px(5.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.))
+                        .bg(p.colors.bg_primary)
+                        .child(
+                            div()
+                                .h(px(4.))
+                                .w(px(28.))
+                                .rounded_full()
+                                .bg(p.colors.text_normal),
+                        )
+                        .child(
+                            div()
+                                .h(px(4.))
+                                .w(px(20.))
+                                .rounded_full()
+                                .bg(p.colors.text_muted),
+                        )
+                        .child(
+                            div()
+                                .h(px(6.))
+                                .w(px(16.))
+                                .rounded_full()
+                                .bg(p.colors.accent),
+                        ),
+                )
+        };
+        let tiles = pages::THEME_TILES
+            .iter()
+            .enumerate()
+            .map(|(i, &(value, label))| {
+                let on = chosen == value;
+                let focus = self.theme_focus[i].clone();
+                let id = SharedString::from(format!("settings-theme-{value}"));
+                let sel = id.to_string();
+                let art = if value == "system" {
+                    div()
+                        .size_full()
+                        .flex()
+                        .child(picture(ThemeTokens::for_setting("dark", true)))
+                        .child(picture(ThemeTokens::for_setting("light", false)))
+                } else {
+                    div()
+                        .size_full()
+                        .flex()
+                        .child(picture(ThemeTokens::for_setting(value, true)))
+                };
+                div()
+                    .id(id)
+                    .debug_selector(move || sel.clone())
+                    .w(px(112.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .cursor_pointer()
+                    .track_focus(&focus)
+                    .on_click(cx.listener(move |this, _, _, cx| this.pick_theme(value, cx)))
+                    .on_key_down(
+                        cx.listener(move |this, ev: &gpui::KeyDownEvent, window, cx| {
+                            match ev.keystroke.key.as_str() {
+                                "enter" | "space" => this.pick_theme(value, cx),
+                                "left" | "up" => this.step_theme(-1, window, cx),
+                                "right" | "down" => this.step_theme(1, window, cx),
+                                _ => return,
+                            }
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .child(
+                        div()
+                            .h(px(64.))
+                            .overflow_hidden()
+                            .rounded(t.radius.sm)
+                            .border_2()
+                            .border_color(if on { c.accent } else { c.border })
+                            .when(focus.is_focused(window), |d| d.border_color(c.accent_text))
+                            .child(art),
+                    )
+                    .child(
+                        div()
+                            .text_size(t.text.sm)
+                            .text_color(if on { c.header_primary } else { c.text_normal })
+                            .when(on, |d| d.font_weight(FontWeight::SEMIBOLD))
+                            .child(Text::new(label).resolve()),
+                    )
+            });
+        div()
+            .py(px(10.))
+            .flex()
+            .flex_wrap()
+            .gap(px(12.))
+            .children(tiles)
+    }
+
+    fn page(&self, tab: SettingsTab, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         match tab {
+            SettingsTab::Appearance => {
+                let tiles = self.theme_tiles(window, cx).into_any_element();
+                vec![section(Key::SettingsTheme, [tiles], cx)]
+            }
             SettingsTab::VoiceVideo => {
                 let note = Some(Text::new(Key::SettingsDevicesNextCall).resolve());
                 let input = self.device_picker(DeviceKind::AudioInput, cx);
@@ -607,12 +792,14 @@ impl Render for SettingsWindow {
         let c = t.colors;
         let area = window.viewport_size();
         let (w, h) = window_size(f32::from(area.width), f32::from(area.height));
-        let page = self.page(tab, cx);
+        let page = self.page(tab, window, cx);
         div()
             .id("settings-backdrop")
             .key_context(SETTINGS_CONTEXT)
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &CloseSettings, _, cx| this.close(cx)))
+            .on_action(cx.listener(|_, _: &FocusNext, window, cx| window.focus_next(cx)))
+            .on_action(cx.listener(|_, _: &FocusPrev, window, cx| window.focus_prev(cx)))
             .absolute()
             .inset_0()
             .occlude()
@@ -639,7 +826,7 @@ impl Render for SettingsWindow {
                             .flex_1()
                             .min_h_0()
                             .flex()
-                            .child(self.nav(tab, cx))
+                            .child(self.nav(tab, window, cx))
                             .child(
                                 div()
                                     .id("settings-page")

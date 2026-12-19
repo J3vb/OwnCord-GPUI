@@ -137,6 +137,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
     let with_tray = serving.is_some();
     owncord_ui::kit::application().run(move |cx| {
         owncord_ui::init(cx);
+        crate::appearance::follow(handle.settings(), cx);
         Tokio::init(cx, slot);
         let models = build_models(&handle, cx);
         alerts::install_silent(cx);
@@ -166,7 +167,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         watchers.push(pending);
         if with_tray {
             // Before the tray starts: its icon shows the count this keeps.
-            watchers.push(crate::platform::watch_unread(&models, tray_text(), cx));
+            watchers.extend(crate::platform::watch_unread(&models, tray_text(), cx));
         }
         let (idle_poll, idle_keys) = crate::idle::start(handle.clone(), cx);
         watchers.push(idle_keys);
@@ -463,6 +464,7 @@ fn open_shell(
     let (m, registry) = (models.clone(), Rc::clone(registry));
     owncord_ui::kit::open_window(options, cx, move |window, cx| {
         owncord_ui::chrome::request_client_decorations(window);
+        crate::appearance::follow_os(window);
         cx.new(|cx| AppShell::new(m, registry, window, cx))
     })
 }

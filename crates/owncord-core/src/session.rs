@@ -18,8 +18,9 @@ use owncord_proto::payloads::{
     ChatSendOk, ClientPayload, DmChannelClose, DmChannelOpen, ErrorFrame, MarkRead, MemberBan,
     MemberJoin, MemberTimeouts, MemberUpdate, MemberUpdateBatch, MentionCount, MessageLinkPreviews,
     MessagePage, Ping, Presence, PresenceBatch, ReactionUpdate, ReadState, Ready, ReplaySource,
-    RolesUpdate, ServerPayload, ServerRestart, ThreadFocus, Typing, UserUpdate, VoiceDeafen,
-    VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn,
+    RolesUpdate, ServerPayload, ServerRestart, ThreadChanged, ThreadCreateOk, ThreadDeleted,
+    ThreadFocus, ThreadFollowOk, ThreadFollowUpdate, ThreadUpdateOk, Typing, UserUpdate,
+    VoiceDeafen, VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn,
     VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceMoved, VoiceMute,
     VoiceRosterFrame, VoiceSpeak, VoiceStateFrame, VoiceStateRow, VoiceTokenFrame, VoiceWatch,
 };
@@ -39,6 +40,7 @@ use tokio_util::sync::CancellationToken;
 use crate::accumulator::DeltaSink;
 use crate::actions::{ActionOutcome, MessageAction, PendingActions};
 use crate::alerts::{AlertMemory, AlertSink, LiveAlert, ReplayGate};
+use crate::asset_api::AssetSource;
 use crate::connection::{
     Backoff, Connector, CseqTracker, FrameReader, FrameWriter, READER_QUEUE, SeqState, SeqVerdict,
     SessionConfig, Socket, WRITER_QUEUE, WallClock, gap_delay, jitter,
@@ -55,6 +57,7 @@ use crate::state::{DomainState, FetchTicket, Me, PageDir, PageTicket};
 use crate::subscriptions::{SubAction, Subscriptions, VisiblePanes};
 
 mod msg_actions;
+mod thread_actions;
 
 /// Capacity of the session command queue (UI -> client commands, 256).
 pub const COMMAND_QUEUE: usize = 256;
@@ -446,6 +449,24 @@ pub enum SessionCommand {
         /// How it ended.
         reply: oneshot::Sender<ActionOutcome>,
     },
+    /// Creates, changes, deletes or follows a thread.
+    ThreadAct {
+        /// The envelope id of the frame.
+        request: RequestId,
+        /// What to do.
+        action: crate::threads::ThreadAction,
+        /// How it ended.
+        reply: oneshot::Sender<ActionOutcome>,
+    },
+    /// Read a page of `channel`'s threads (REST); they join the known set.
+    LoadThreads {
+        /// The parent channel.
+        channel: ChannelId,
+        /// Open or archived, and the cursor.
+        query: crate::history::ThreadQuery,
+        /// The page.
+        reply: thread_actions::ThreadsReply,
+    },
     /// Read the pins of `channel` (REST), most recently pinned first.
     LoadPins {
         /// The channel or DM.
@@ -482,6 +503,8 @@ impl std::fmt::Debug for SessionCommand {
             Self::CloseDm { .. } => "CloseDm",
             Self::Act { .. } => "Act",
             Self::LoadPins { .. } => "LoadPins",
+            Self::ThreadAct { .. } => "ThreadAct",
+            Self::LoadThreads { .. } => "LoadThreads",
             Self::Close { .. } => "Close",
         };
         f.write_str(name)
@@ -564,6 +587,8 @@ pub struct SessionParams {
     pub history: Arc<dyn HistorySource>,
     /// The DM routes.
     pub dms: Arc<dyn DmSource>,
+    /// The custom emoji and sticker lists, read at each `ready`.
+    pub assets: Arc<dyn AssetSource>,
     /// Wall clock (wake detection, `client_message_id` time).
     pub clock: Arc<dyn WallClock>,
     /// Receives delta groups; never blocks.
@@ -1035,6 +1060,9 @@ struct Task {
     dms: Arc<dyn DmSource>,
     dm_tx: mpsc::Sender<DmOpened>,
     dm_rx: mpsc::Receiver<DmOpened>,
+    assets: Arc<dyn AssetSource>,
+    lists_tx: mpsc::Sender<server_frames::ListsRead>,
+    lists_rx: mpsc::Receiver<server_frames::ListsRead>,
     page_tx: mpsc::Sender<PageResult>,
     page_rx: mpsc::Receiver<PageResult>,
     /// Results of message-action REST calls and row rechecks.
@@ -1073,6 +1101,7 @@ impl Task {
         let (history_tx, history_rx) = mpsc::channel(HISTORY_QUEUE);
         let (page_tx, page_rx) = mpsc::channel(HISTORY_QUEUE);
         let (dm_tx, dm_rx) = mpsc::channel(HISTORY_QUEUE);
+        let (lists_tx, lists_rx) = mpsc::channel(4);
         let (act_tx, act_rx) = mpsc::channel(HISTORY_QUEUE);
         let limits = msg_actions::call_limits();
         let now = Instant::now();
@@ -1090,6 +1119,9 @@ impl Task {
             dms: p.dms,
             dm_tx,
             dm_rx,
+            assets: p.assets,
+            lists_tx,
+            lists_rx,
             clock: p.clock,
             root: p.parent.clone(),
             sink: p.sink,
@@ -1450,6 +1482,7 @@ impl Task {
                 Some((ticket, result)) = self.history_rx.recv() => self.finish_fetch(ticket, result),
                 Some((ticket, result)) = self.page_rx.recv() => self.finish_page(ticket, result),
                 Some(opened) = self.dm_rx.recv() => self.finish_open_dm(opened),
+                Some(read) = self.lists_rx.recv() => self.finish_list_read(read),
                 Some(r) = self.act_rx.recv() => self.on_act_result(r),
                 permit = voice_room.reserve(), if backlog => self.on_voice_room(permit),
             }
@@ -1613,6 +1646,7 @@ impl Task {
                 Some((ticket, result)) = self.history_rx.recv() => self.finish_fetch(ticket, result),
                 Some((ticket, result)) = self.page_rx.recv() => self.finish_page(ticket, result),
                 Some(opened) = self.dm_rx.recv() => self.finish_open_dm(opened),
+                Some(read) = self.lists_rx.recv() => self.finish_list_read(read),
                 Some(r) = self.act_rx.recv() => self.on_act_result(r),
                 () = sleep_until(action_at.unwrap_or(far)), if action_at.is_some() => {
                     let late = self.actions.expire(Instant::now());
@@ -2057,7 +2091,9 @@ impl Task {
                 let server = self.domain.server_mut();
                 d.extend(server.apply_categories(r.categories.as_deref().unwrap_or_default()));
                 d.extend(server.apply_ready_pins(r.sidebar_pins.as_ref()));
+                d.extend(self.domain.apply_ready_threads(r.threads.as_deref()));
                 self.emit(d);
+                self.start_list_read();
                 self.send_marks(live);
                 // Windows of visible panes survive a ready; repaint them.
                 if let Some(me) = self.domain.me().map(|m| m.id) {
@@ -2092,7 +2128,7 @@ impl Task {
                 // The channel being read keeps no total; its frames are not
                 // rises.
                 let previous = match self.domain.unread(c) {
-                    _ if self.domain.reading() == Some(c) => None,
+                    _ if self.domain.is_reading(c) => None,
                     Some(row) => Some(row.mentions),
                     None => Some(self.alert_memory.untracked_mentions(c, m.count)),
                 };
@@ -2152,6 +2188,40 @@ impl Task {
             ServerMsgType::ReactionUpdate => {
                 decode(env).map(|r: ReactionUpdate| self.on_reaction_update(&r))
             }
+            ServerMsgType::ThreadChanged => decode(env).map(|t: ThreadChanged| {
+                let d = self.domain.apply_thread_changed(&t.thread);
+                self.emit(d);
+            }),
+            ServerMsgType::ThreadDeleted => decode(env).map(|t: ThreadDeleted| {
+                let d = self.domain.apply_thread_deleted(&t);
+                self.emit(d);
+                self.actions.thread_deleted(t.thread_id);
+            }),
+            ServerMsgType::ThreadCreateOk => decode(env).map(|ok: ThreadCreateOk| {
+                let d = self.domain.apply_thread_created(&ok.thread);
+                self.emit(d);
+                if let Some(r) = env.id {
+                    self.actions.answered(r);
+                }
+            }),
+            ServerMsgType::ThreadUpdateOk => decode(env).map(|_: ThreadUpdateOk| {
+                if let Some(r) = env.id {
+                    self.actions.answered(r);
+                }
+            }),
+            ServerMsgType::ThreadFollowOk => decode(env).map(|ok: ThreadFollowOk| {
+                let d = self
+                    .domain
+                    .apply_thread_following(ok.thread_id, ok.following);
+                self.emit(d);
+                if let Some(r) = env.id {
+                    self.actions.answered(r);
+                }
+            }),
+            ServerMsgType::ThreadFollowUpdate => decode(env).map(|u: ThreadFollowUpdate| {
+                let d = self.domain.apply_thread_follow(&u);
+                self.emit(d);
+            }),
             ServerMsgType::ChannelCreate => decode(env).map(|c: ChannelCreate| {
                 let d = self.domain.apply_channel_upsert(&c.0);
                 self.emit(d);
@@ -2350,6 +2420,12 @@ impl Task {
                 return None;
             }
             if let Some(waits) = self.actions.refused(req, code) {
+                if waits == crate::actions::Waits::ThreadCreate
+                    && code == Some(WsErrorCode::ThreadExists)
+                    && let Some(t) = e.thread_id
+                {
+                    self.thread_exists(t);
+                }
                 self.undo_refused(waits);
                 return None;
             }
@@ -2533,6 +2609,16 @@ impl Task {
                 reply,
             } => self.act(live, request, channel, message, action, reply),
             SessionCommand::LoadPins { channel, reply } => self.load_pins(channel, reply),
+            SessionCommand::ThreadAct {
+                request,
+                action,
+                reply,
+            } => self.thread_act(live, request, action, reply),
+            SessionCommand::LoadThreads {
+                channel,
+                query,
+                reply,
+            } => self.load_threads(channel, query, reply),
             SessionCommand::NetworkUp | SessionCommand::ResumeAfterCert => {}
             SessionCommand::Close { reply } => {
                 self.close_reply = Some(reply);
@@ -2585,15 +2671,26 @@ impl Task {
 
     fn apply_panes(&mut self, panes: VisiblePanes, live: Option<&Live>) {
         if panes.session_id.is_some_and(|s| s != self.id) {
+            // Another server is on screen: this one keeps its subscriptions
+            // but nothing of it is being read.
+            let p = self.subs.panes();
+            let read = ReadPanes {
+                reading: [None, None],
+                live: [p.main_channel, p.thread, p.open_dm],
+            };
+            let d = self.domain.set_read_panes(read);
+            self.emit(d);
             return;
         }
         for a in self.subs.update(panes, live.is_some()) {
             self.sub_action(a, live);
         }
         let read = ReadPanes {
-            reading: panes
-                .main_channel
-                .filter(|_| panes.window_focused && panes.main_at_bottom),
+            reading: [
+                panes.main_channel.filter(|_| panes.main_at_bottom),
+                panes.open_dm.filter(|_| panes.dm_at_bottom),
+            ]
+            .map(|c| c.filter(|_| panes.window_focused)),
             live: [panes.main_channel, panes.thread, panes.open_dm],
         };
         let d = self.domain.set_read_panes(read);
@@ -2785,6 +2882,9 @@ impl Task {
         {
             self.pages.remove(&ticket.window);
         }
+        if let Ok(page) = &result {
+            self.learn_page_threads(page, ticket.threads_from);
+        }
         let out = self
             .domain
             .finish_page(ticket, result.as_ref().map_err(|_| ()));
@@ -2810,6 +2910,9 @@ impl Task {
         }
         match result {
             Ok(fetched) => {
+                for page in &fetched.pages {
+                    self.learn_page_threads(page, ticket.threads_from);
+                }
                 let live = self.subs.is_live(ticket.window) || self.domain.is_dm(ticket.window);
                 let next = self.rev.next();
                 let d = self.domain.finish_fetch(

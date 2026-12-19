@@ -267,6 +267,20 @@ pub enum Key {
     TabAbout,
     /// Voice & video section.
     SettingsDevices,
+    /// "Theme".
+    SettingsTheme,
+    /// "Dark".
+    ThemeDark,
+    /// "Neon glow".
+    ThemeNeonGlow,
+    /// "Midnight".
+    ThemeMidnight,
+    /// "Gunmetal".
+    ThemeGunmetal,
+    /// "Light".
+    ThemeLight,
+    /// "Match my computer".
+    ThemeSystem,
     /// "Input device".
     SettingsInputDevice,
     /// "Output device".
@@ -647,6 +661,13 @@ fn english(key: Key) -> &'static str {
         Key::TabLogs => "Diagnostics & logs",
         Key::TabAbout => "About",
         Key::SettingsDevices => "Devices",
+        Key::SettingsTheme => "Theme",
+        Key::ThemeDark => "Dark",
+        Key::ThemeNeonGlow => "Neon glow",
+        Key::ThemeMidnight => "Midnight",
+        Key::ThemeGunmetal => "Gunmetal",
+        Key::ThemeLight => "Light",
+        Key::ThemeSystem => "Match my computer",
         Key::SettingsInputDevice => "Input device",
         Key::SettingsOutputDevice => "Output device",
         Key::SettingsDeviceDefault => "System default",

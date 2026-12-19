@@ -11,6 +11,7 @@
 
 pub mod alerts;
 pub mod app;
+pub mod appearance;
 pub mod chat;
 pub mod connect_backend;
 pub mod idle;

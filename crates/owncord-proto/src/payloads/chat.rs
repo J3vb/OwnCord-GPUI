@@ -287,6 +287,10 @@ pub struct ChatMessage {
     /// none and the cards follow in `message_link_previews`).
     #[serde(default, deserialize_with = "super::link_preview::cards")]
     pub link_previews: Vec<super::LinkPreview>,
+    /// The thread started on this message (the starter only; a live frame
+    /// for a new message never has one).
+    #[serde(default)]
+    pub thread: Option<super::ThreadInfo>,
 }
 
 impl ServerPayload for ChatMessage {

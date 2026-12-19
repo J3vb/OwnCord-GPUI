@@ -13,6 +13,7 @@
 pub mod accumulator;
 pub mod actions;
 pub mod alerts;
+pub mod asset_api;
 pub mod connection;
 pub mod delta;
 pub mod dm_api;
@@ -29,12 +30,14 @@ pub mod server_state;
 pub mod session;
 pub mod state;
 pub mod subscriptions;
+pub mod threads;
 pub mod typing;
 
 pub use accumulator::{
     DeltaAccumulator, DeltaSink, DeltaView, PushOutcome, SharedAccumulator, WINDOW_OVERFLOW_ROWS,
 };
 pub use alerts::{AlertMemory, AlertSink, LiveAlert, ReplayGate};
+pub use asset_api::{AssetSource, NoAssets, RestAssets};
 pub use connection::{
     Backoff, Connector, FrameReader, FrameWriter, SessionConfig, Socket, SystemClock,
     TransportConnector, WallClock,
@@ -42,18 +45,18 @@ pub use connection::{
 pub use delta::{Delta, DeltaGroup, DeltaKind, HistoryEdge, Rev, WindowKey};
 pub use dm_api::{DmSource, NoDms, RestDms};
 pub use error::{ApiError, Busy, SessionError, TerminalReason};
-pub use history::{HistoryQuery, HistorySource, RestHistory};
+pub use history::{HistoryQuery, HistorySource, RestHistory, ThreadQuery};
 pub use outbox::{Outbox, OutboxError, ReplyTo};
 pub use rows::{
-    Byline, CategoryRow, ChannelRow, DM_PREVIEW_CHARS, DmPeer, DmRow, EmojiRow, FailReason,
-    GameActivity, ListeningActivity, MemberRow, MemberTimeout, Mentions, MessageKey, MessageRow,
-    PresenceRow, Reaction, ReplyRef, ReplySnippet, RoleRow, RowState, ServerPolicies, StickerRow,
-    UnreadRow, rich_of, warm_markup,
+    Byline, CardOffer, CategoryRow, ChannelRow, DM_PREVIEW_CHARS, DmPeer, DmRow, EmojiRow,
+    FailReason, GameActivity, LinkCards, ListeningActivity, MemberRow, MemberTimeout, Mentions,
+    MessageKey, MessageRow, PresenceRow, Reaction, ReplyRef, ReplySnippet, RoleRow, RowState,
+    ServerPolicies, StickerRow, UnreadRow, rich_of, warm_markup,
 };
 pub use search::{
     NoSearch, RestSearch, SEARCH_PAGE, SearchFailure, SearchRequest, SearchSort, SearchSource,
 };
-pub use server_state::{ServerState, emoji_by_shortcode};
+pub use server_state::{ListRead, ServerState, emoji_by_shortcode};
 pub use session::{
     AttemptId, CommandRoom, ConnectionState, LeaveOutcome, SendTicket, ServerSession,
     SessionCommand, SessionCounters, SessionExit, SessionHandle, SessionParams, VoiceFrame,

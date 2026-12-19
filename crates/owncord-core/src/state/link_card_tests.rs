@@ -159,3 +159,20 @@ fn an_edit_keeps_the_cards_until_the_server_says_otherwise() {
     s.apply_message_link_previews(&frame(5, T2, None));
     assert!(cards(&s, 5).is_empty());
 }
+
+/// A frame that only moves the version on (same cards) is kept without a
+/// redraw, so a late frame for an older version cannot bring old cards back.
+#[test]
+fn a_newer_frame_with_the_same_cards_still_blocks_older_ones() {
+    let mut s = opened(10, 10);
+    assert!(
+        s.apply_message_link_previews(&frame(5, T2, None))
+            .is_empty(),
+        "nothing to redraw"
+    );
+    assert!(
+        s.apply_message_link_previews(&frame(5, T1, Some("stale")))
+            .is_empty()
+    );
+    assert!(cards(&s, 5).is_empty());
+}

@@ -18,6 +18,7 @@ use owncord_client::types::{
 use crate::activity::Activity;
 use crate::channel_tree::ChannelTree;
 use crate::composer_draft::ComposerDrafts;
+use crate::direct::DirectMessages;
 use crate::member_list::MemberList;
 use crate::message_window::MessageWindow;
 use crate::navigator::Navigator;
@@ -40,6 +41,8 @@ pub struct Applied {
     pub members: bool,
     /// Unread counters or typing changed.
     pub activity: bool,
+    /// The DM list changed.
+    pub dms: bool,
     /// Message windows that changed.
     pub windows: usize,
     /// The group ended its session.
@@ -60,6 +63,8 @@ pub struct ViewModels {
     pub members: Entity<MemberList>,
     /// Unread counters and typing, by session.
     pub activity: Entity<Activity>,
+    /// The open DMs, by session.
+    pub direct: Entity<DirectMessages>,
     /// Navigation.
     pub navigator: Entity<Navigator>,
     /// Unsent composer text per conversation (no observers).
@@ -93,6 +98,7 @@ impl ViewModels {
             tree: cx.new(|_| ChannelTree::new()),
             members: cx.new(|_| MemberList::new()),
             activity: cx.new(|_| Activity::new()),
+            direct: cx.new(|_| DirectMessages::new()),
             navigator: cx.new(|_| Navigator::new()),
             drafts: cx.new(|_| ComposerDrafts::new()),
             voice: cx.new(|_| VoiceCall::new()),
@@ -193,6 +199,7 @@ impl ViewModels {
                     out.tree |= self.tree.update(cx, |t, _| t.apply(delta));
                     out.members |= self.members.update(cx, |m, _| m.apply(delta));
                     out.activity |= self.activity.update(cx, |a, _| a.apply(delta));
+                    out.dms |= self.direct.update(cx, |d, _| d.apply(delta));
                     for (key, w) in &self.windows {
                         if w.update(cx, |w, _| w.apply(delta)) && !touched.contains(key) {
                             touched.push(*key);
@@ -209,10 +216,12 @@ impl ViewModels {
                     out.members |= changed;
                     voice |= changed;
                 }
-                DeltaKind::UnreadChanged { .. }
-                | DeltaKind::TypingChanged { .. }
-                | DeltaKind::DmsChanged { .. } => {
+                DeltaKind::UnreadChanged { .. } | DeltaKind::TypingChanged { .. } => {
                     out.activity |= self.activity.update(cx, |a, _| a.apply(delta));
+                }
+                DeltaKind::DmsChanged { .. } => {
+                    out.activity |= self.activity.update(cx, |a, _| a.apply(delta));
+                    out.dms |= self.direct.update(cx, |d, _| d.apply(delta));
                 }
                 kind => {
                     if let Some(key) = kind.window() {
@@ -236,6 +245,12 @@ impl ViewModels {
         }
         if out.members {
             self.members.update(cx, |_, cx| cx.notify());
+        }
+        if out.dms {
+            self.direct.update(cx, |_, cx| cx.notify());
+        }
+        if (out.dms || out.activity) && !out.ended {
+            self.observe_dms(session, cx);
         }
         if out.activity {
             let (unread, mentions) = self.activity.read(cx).totals(session);
@@ -262,7 +277,7 @@ impl ViewModels {
                 }
             });
             self.navigator.update(cx, |n, cx| {
-                if n.session() == Some(session) && n.show_connect() {
+                if n.session_ended(session) {
                     cx.notify();
                 }
             });
@@ -273,6 +288,27 @@ impl ViewModels {
 }
 
 impl ViewModels {
+    /// Checks `session`'s DM list against its tabs: a DM whose unread or
+    /// mentions rose gets its tab back, a DM that left loses it.
+    fn observe_dms(&mut self, session: SessionId, cx: &mut App) {
+        let activity = self.activity.read(cx);
+        let list: Vec<(ChannelId, u32)> = self
+            .direct
+            .read(cx)
+            .entries(session)
+            .iter()
+            .map(|e| {
+                let (unread, mentions) = activity.unread(session, e.id());
+                (e.id(), unread.saturating_add(mentions))
+            })
+            .collect();
+        self.navigator.update(cx, |n, cx| {
+            if n.observe_dms(session, &list) {
+                cx.notify();
+            }
+        });
+    }
+
     /// Rebuilds the tree's voice participants from its session's roster,
     /// the member names and the user's own speaking ring; a session with no
     /// roster has nobody in voice. Returns whether the tree changed (the
