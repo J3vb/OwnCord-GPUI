@@ -17,6 +17,7 @@ owncord-parse.workspace = true
 async-trait.workspace = true
 aws-lc-rs.workspace = true
 futures-util.workspace = true
+html5ever.workspace = true
 livekit-net.workspace = true
 reqwest.workspace = true
 rustls.workspace = true

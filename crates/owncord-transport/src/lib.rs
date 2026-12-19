@@ -3,9 +3,9 @@
 //! Owns: `ServerAddr`; the rustls `CryptoProvider` install; the TOFU
 //! `PinVerifier` and in-memory pin map; `PendingCert`; the connection factory
 //! (`Transport`): REST client with byte caps and the split WS reader/writer;
-//! the process-global LiveKit signalling clients (section 9.3). Later steps
-//! add file streams, image fetch, the
-//! external-content broker client and the update-manifest client.
+//! the process-global LiveKit signalling clients (section 9.3); the
+//! external-content [`Broker`] (EXT-2..EXT-4, D-159). Later steps add file
+//! streams, image fetch and the update-manifest client.
 //!
 //! Never: Domain logic, UI, disk writes (pin persistence goes through an
 //! injected [`PinSink`]).
@@ -14,6 +14,7 @@
 //! TLS-1..13 and NET-1..7 (section 7).
 
 mod addr;
+mod broker;
 mod error;
 mod livekit;
 mod media;
@@ -25,6 +26,7 @@ mod tls;
 mod ws;
 
 pub use addr::{AddrError, AddrPolicy, ServerAddr, ServerKey};
+pub use broker::{Broker, ExternalPreview, Failure, ImageHandle, ImageRef};
 pub use error::{Phase, TransportError};
 pub use livekit::{
     LIVEKIT_MAX_HTTP_BODY_BYTES, LIVEKIT_MAX_WS_MESSAGE_BYTES, LiveKitClients,

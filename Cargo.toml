@@ -89,6 +89,9 @@ zeroize = "1.9.2"
 base64 = "0.22.1"
 uuid = { version = "1.19.0", default-features = false, features = ["std"] }
 url = "2.5.7"
+# Open Graph tags of external pages (EXT-3, D-159), only in owncord-transport:
+# the spec tokenizer, linear on hostile input. The current client's line.
+html5ever = "0.40.1"
 # Markup (owncord-text): finite-automata regexes (REN-1), host display.
 regex = "1.13.2"
 idna = "1.1.0"
