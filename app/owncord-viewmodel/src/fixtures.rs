@@ -8,10 +8,10 @@ use gpui::{App, Entity};
 use jiff::Timestamp;
 use owncord_client::types::{
     AttemptId, Byline, CallMedia, CallStatus, CategoryId, ChannelId, ChannelKind, ChannelRow,
-    ChatMessageKind, ConnectionState, DeltaGroup, DeltaKind, DmPeer, DmRow, EngineState,
-    GroupEvent, JoinAttempt, MemberRow, MessageId, MessageKey, MessageKind, MessageRow,
-    PresenceRow, RequestId, Rev, RowState, SessionId, UnreadRow, UserId, UserStatus, VoiceOwner,
-    VoiceStateRow, WindowKey,
+    ChatMessageKind, ConnectionState, DeltaGroup, DeltaKind, DmPeer, DmRequestId, DmRow,
+    EngineState, GroupEvent, JoinAttempt, MemberRow, MessageId, MessageKey, MessageKind,
+    MessageRow, PresenceRow, RequestId, RequestPreview, RequestRow, RequestSender, Rev, RowState,
+    SessionId, UnreadRow, UserId, UserStatus, VoiceOwner, VoiceStateRow, WindowKey,
 };
 
 use crate::router::ViewModels;
@@ -358,6 +358,57 @@ pub fn set_dms(
         session,
         Rev(100),
         vec![DeltaKind::DmsChanged { dms: dms.into() }],
+    );
+    models.update(cx, |m, cx| {
+        m.apply_group(group, cx);
+    });
+}
+
+/// A waiting message request `request` from `sender` (user `sender_id`,
+/// no nickname) whose held DM is channel `channel`; `text` is the held
+/// message, `None` for a request with no text.
+pub fn request(
+    request: i64,
+    channel: i64,
+    sender_id: i64,
+    sender: &str,
+    text: Option<&str>,
+) -> Arc<RequestRow> {
+    let at = Timestamp::now()
+        .checked_sub(jiff::SignedDuration::from_secs(120))
+        .unwrap_or_else(|_| Timestamp::now())
+        .to_string();
+    Arc::new(RequestRow {
+        id: id(request, DmRequestId::new),
+        channel: id(channel, ChannelId::new),
+        sender: RequestSender {
+            id: user(sender_id),
+            username: Arc::from(sender),
+            display_name: Arc::from(""),
+        },
+        preview: text.map(|t| RequestPreview {
+            message: None,
+            content: Arc::from(t),
+            at: Arc::from(at.as_str()),
+        }),
+        created_at: Arc::from(at.as_str()),
+    })
+}
+
+/// Replaces `session`'s waiting message requests (newest first) as core
+/// does.
+pub fn set_requests(
+    models: &Entity<ViewModels>,
+    session: SessionId,
+    requests: Vec<Arc<RequestRow>>,
+    cx: &mut App,
+) {
+    let group = DeltaGroup::new(
+        session,
+        Rev(101),
+        vec![DeltaKind::DmRequestsChanged {
+            requests: requests.into(),
+        }],
     );
     models.update(cx, |m, cx| {
         m.apply_group(group, cx);

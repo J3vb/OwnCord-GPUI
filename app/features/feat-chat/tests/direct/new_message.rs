@@ -96,7 +96,7 @@ impl Rig {
         self.vcx.run_until_parked();
     }
 
-    fn main_channel(&mut self) -> Option<ChannelId> {
+    pub(super) fn main_channel(&mut self) -> Option<ChannelId> {
         self.vcx
             .read_entity(&self.models, |m, cx| m.navigator.read(cx).main_channel())
     }

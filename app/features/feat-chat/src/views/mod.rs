@@ -7,6 +7,7 @@ pub mod dm_data;
 pub mod dm_panel;
 pub mod dm_people;
 pub mod dm_popup;
+pub mod dm_requests;
 pub mod dm_resize;
 pub(crate) mod files;
 pub(crate) mod group_dialogs;
@@ -27,4 +28,5 @@ pub mod status_menu;
 pub mod tabs;
 pub mod voice;
 
+pub use dm_requests::RequestView;
 pub use new_message::NewMessageView;

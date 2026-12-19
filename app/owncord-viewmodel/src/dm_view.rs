@@ -14,6 +14,8 @@ pub enum DirectTab {
     Chats,
     /// The server's members, each with a "Message" button.
     People,
+    /// The waiting message requests, each with its decisions (D-136).
+    Requests,
 }
 
 /// The remembered DM view state.
