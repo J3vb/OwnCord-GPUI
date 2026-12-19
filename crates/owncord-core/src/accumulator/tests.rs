@@ -1015,3 +1015,31 @@ fn two_roster_changes_before_a_drain_leave_the_later() {
     };
     assert!(roster[0].muted, "the later");
 }
+
+#[test]
+fn a_jump_answer_is_last_write_wins_and_survives_a_snapshot() {
+    let mut a = DeltaAccumulator::new();
+    let jump = |n, found| DeltaKind::JumpTarget {
+        window: W,
+        message: owncord_proto::MessageId::new(n).unwrap(),
+        found,
+    };
+    let snap = |rev| DeltaKind::WindowSnapshot {
+        window: W,
+        rev: Rev(rev),
+        rows: Arc::from(vec![row(1, "a")]),
+        stale: false,
+    };
+    a.push(group(1, 1, vec![snap(1), jump(1, false)]));
+    a.push(group(1, 2, vec![snap(2), jump(1, true)]));
+    a.push(group(1, 3, vec![snap(3)]));
+    let kinds: Vec<DeltaKind> = a
+        .take_all()
+        .into_iter()
+        .flat_map(|g| g.deltas)
+        .map(|d| d.kind)
+        .collect();
+    assert_eq!(kinds.len(), 2, "{kinds:?}");
+    assert_eq!(kinds[0], jump(1, true));
+    assert_eq!(kinds[1], snap(3));
+}

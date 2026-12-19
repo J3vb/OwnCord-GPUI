@@ -17,6 +17,7 @@
 //! | Replaced | Removed | Removed |
 //! | any message delta for a window | WindowSnapshot (rev >= its rev) | snapshot only |
 //! | HistoryChanged | HistoryChanged (same window) | last write wins |
+//! | JumpTarget | JumpTarget (same window) | last write wins |
 //! | any delta for a channel | ChannelRemoved | ChannelRemoved only |
 //! | Member/Presence change for a user | MemberRemoved | MemberRemoved only |
 //! | any member, presence or member snapshot delta | MembersSnapshot | MembersSnapshot only |
@@ -28,7 +29,8 @@
 //! `MessagesUnloaded` never merges; it is a barrier for later replaces and
 //! removes of its keys.
 //!
-//! A `WindowSnapshot` does not drop a pending `HistoryChanged`: it carries
+//! A `WindowSnapshot` does not drop a pending `HistoryChanged` or
+//! `JumpTarget` (a jump is answered after its rows). For `HistoryChanged`: it carries
 //! no edges of its own. That includes the overflow snapshot the session
 //! builds for a window with too many pending rows, which does not re-send
 //! edges, so the pending ones must survive it.
@@ -231,7 +233,10 @@ impl DeltaAccumulator {
                     d.session_id == s
                         && d.kind.window() == Some(w)
                         && d.rev <= r
-                        && !matches!(d.kind, DeltaKind::HistoryChanged { .. })
+                        && !matches!(
+                            d.kind,
+                            DeltaKind::HistoryChanged { .. } | DeltaKind::JumpTarget { .. }
+                        )
                 });
                 self.pending_rows.remove(&(s, w));
             }
@@ -278,6 +283,13 @@ impl DeltaAccumulator {
                 self.remove_where(|d| {
                     d.session_id == s
                         && matches!(&d.kind, DeltaKind::HistoryChanged { window, .. } if *window == w)
+                });
+            }
+            DeltaKind::JumpTarget { window, .. } => {
+                let w = *window;
+                self.remove_where(|d| {
+                    d.session_id == s
+                        && matches!(&d.kind, DeltaKind::JumpTarget { window, .. } if *window == w)
                 });
             }
             DeltaKind::MessageReplaced { window, row } => {
@@ -440,6 +452,8 @@ pub struct DeltaView {
     pub stale: BTreeMap<WindowKey, bool>,
     /// History edges per window: (older, newer).
     pub history: BTreeMap<WindowKey, (HistoryEdge, HistoryEdge)>,
+    /// The last jump answered per window: (message, found).
+    pub jumps: BTreeMap<WindowKey, (owncord_proto::MessageId, bool)>,
     /// The channel tree.
     pub channels: Vec<Arc<ChannelRow>>,
     /// Members.
@@ -511,6 +525,13 @@ impl DeltaView {
                 newer,
             } => {
                 self.history.insert(*window, (*older, *newer));
+            }
+            DeltaKind::JumpTarget {
+                window,
+                message,
+                found,
+            } => {
+                self.jumps.insert(*window, (*message, *found));
             }
             DeltaKind::MessageReplaced { window, row } => {
                 if let Some(slot) = self

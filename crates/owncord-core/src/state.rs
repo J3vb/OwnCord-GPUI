@@ -104,6 +104,13 @@ pub struct Window {
     /// there, so a page of deleted rows is not read again forever.
     cursor_older: Option<MessageId>,
     cursor_newer: Option<MessageId>,
+    /// The message the reader jumped to while the window shows history
+    /// around it: a revalidation reads around it again instead of the
+    /// newest page, so a reconnect keeps the reader's place. Cleared when
+    /// the window reaches the live tail.
+    anchor: Option<MessageId>,
+    /// A jump the view has not been answered for yet.
+    jump_owed: bool,
 }
 
 /// Which end of a window a history page extends.
@@ -293,6 +300,9 @@ pub struct FetchTicket {
     pub window: WindowKey,
     /// Its generation when the fetch started.
     pub generation: u64,
+    /// Read the history around this message instead of the newest page
+    /// (a jump, `messages/around`).
+    pub anchor: Option<MessageId>,
 }
 
 /// The per-session domain state.
@@ -316,6 +326,8 @@ pub struct DomainState {
     page_seq: u64,
     /// Server clock minus device clock, ms.
     clock_offset_ms: i64,
+    /// A jump to a window that is not open yet: applied when it opens.
+    pending_jump: Option<(WindowKey, MessageId)>,
 }
 
 fn sorted_tree(channels: &BTreeMap<ChannelId, Arc<ChannelRow>>) -> Arc<[Arc<ChannelRow>]> {
@@ -791,6 +803,13 @@ impl DomainState {
         });
         win.dm = dm;
         win.last_visible = clock;
+        if let Some((pw, id)) = self.pending_jump
+            && pw == w
+        {
+            self.pending_jump = None;
+            win.anchor = Some(id);
+            win.jump_owed = true;
+        }
     }
 
     /// Marks a window stale (it lost its subscription) and trims the recent
@@ -857,6 +876,7 @@ impl DomainState {
         Some(FetchTicket {
             window: w,
             generation: win.fetch_gen,
+            anchor: win.anchor,
         })
     }
 
@@ -1182,6 +1202,7 @@ impl DomainState {
                     // leave a hole before the rest: all go, and a
                     // revalidation reads on from the page's last row.
                     win.newer = HistoryEdge::End;
+                    win.anchor = None;
                     let last = win.rows.keys().next_back().copied();
                     let held = std::mem::take(&mut win.held_live);
                     let dropped = win.held_dropped.take();
@@ -1584,6 +1605,10 @@ impl DomainState {
         self.outbox.echo_row(id, me.id, &me.name).map(|r| r.channel)
     }
 }
+
+mod jump;
+
+pub use jump::{AroundOutcome, JumpStart};
 
 #[cfg(test)]
 mod paging_tests;

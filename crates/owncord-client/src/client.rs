@@ -1007,6 +1007,25 @@ impl ClientHandle {
         })
     }
 
+    /// Shows `window` around `message` (search hits, replies, pins): the
+    /// answer is a `DeltaKind::JumpTarget` after the window's rows. Send it
+    /// after (or with) the [`navigate`](Self::navigate) that shows the
+    /// window; a window not open yet takes the jump when it opens.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn jump_to_message(
+        &self,
+        session: SessionId,
+        window: WindowKey,
+        message: owncord_proto::MessageId,
+    ) -> Result<(), ClientError> {
+        Ok(self
+            .session_handle(session)?
+            .command(SessionCommand::JumpToMessage { window, message })?)
+    }
+
     /// Joins voice because the user clicked (`user_initiated: true`).
     ///
     /// # Errors
