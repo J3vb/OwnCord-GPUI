@@ -35,17 +35,17 @@ struct Stamp {
 /// One read: what it answers and the names.
 type Read = (Stamp, Arc<[ReactionUser]>);
 
-/// The reads of who reacted, per message and emoji.
+/// The reads of who reacted, per server, message and emoji.
 #[derive(Default)]
 pub(crate) struct ReactorCache {
-    reads: HashMap<(MessageId, String), Read>,
+    reads: HashMap<(SessionId, MessageId, String), Read>,
     /// The tooltip built last (tests read its text).
     last: Option<WeakEntity<WhoReacted>>,
 }
 
 impl ReactorCache {
     fn get(&self, target: &ChipTarget) -> Option<Arc<[ReactionUser]>> {
-        let key = (target.message, target.emoji.to_string());
+        let key = (target.session, target.message, target.emoji.to_string());
         self.reads
             .get(&key)
             .filter(|(stamp, _)| *stamp == target.stamp())
@@ -56,7 +56,7 @@ impl ReactorCache {
         if self.reads.len() >= MAX_CACHED {
             self.reads.clear();
         }
-        let key = (target.message, target.emoji.to_string());
+        let key = (target.session, target.message, target.emoji.to_string());
         self.reads.insert(key, (target.stamp(), users));
     }
 }
@@ -327,5 +327,11 @@ mod tests {
         let mine = ChipTarget { mine: true, ..t };
         assert!(cache.get(&mine).is_none());
         assert!(cache.get(&target("🎉", 2)).is_none());
+        // Message ids are per server.
+        let other_server = ChipTarget {
+            session: SessionId::new(2).expect("session"),
+            ..target("👍", 2)
+        };
+        assert!(cache.get(&other_server).is_none());
     }
 }
