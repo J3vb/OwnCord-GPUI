@@ -981,3 +981,49 @@ fn top_bar_controls_take_the_press(cx: &mut TestAppContext) {
         "sidebar-menu lets the press through"
     );
 }
+
+/// A jump flashes the message without changing its height, and the flash
+/// ends on its own.
+#[gpui::test]
+fn a_jumped_to_message_flashes_then_fades(cx: &mut TestAppContext) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev, WindowKey};
+
+    let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let before = bounds(&mut vcx, "message-row-10");
+    let target = fixtures::messages(fixtures::GENERAL, 12)[10]
+        .server_id()
+        .unwrap();
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(2),
+                    vec![DeltaKind::JumpTarget {
+                        window: WindowKey(ch(fixtures::GENERAL)),
+                        message: target,
+                        found: true,
+                    }],
+                ),
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
+    let flash = bounds(&mut vcx, "jump-flash");
+    let row = bounds(&mut vcx, "message-row-10");
+    assert_eq!(
+        row.size.height, before.size.height,
+        "the flash keeps the height"
+    );
+    assert_eq!(flash.origin.y, row.origin.y);
+    assert_eq!(flash.size.height, row.size.height);
+
+    vcx.executor()
+        .advance_clock(std::time::Duration::from_millis(1500));
+    vcx.run_until_parked();
+    assert!(
+        vcx.debug_bounds("jump-flash").is_none(),
+        "the flash ends after 1.5 s"
+    );
+}

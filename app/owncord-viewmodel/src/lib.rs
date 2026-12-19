@@ -33,7 +33,7 @@ pub use channel_tree::{ChannelGroup, ChannelTree, GroupKey, VoiceParticipant, gr
 pub use composer_draft::{ComposerDrafts, DraftKey};
 pub use member_groups::{GroupEntry, GroupKind, MemberGroup};
 pub use member_list::{Member, MemberList};
-pub use message_window::{GROUP_THRESHOLD_MS, ListChange, MessageWindow, WindowRow};
+pub use message_window::{GROUP_THRESHOLD_MS, JumpTo, ListChange, MessageWindow, WindowRow};
 pub use navigator::{Navigator, Route, RouteKind, SidePanel};
 pub use owncord_client::types::VisiblePanes;
 pub use router::{Applied, OnSessionEnded, ViewModels, start_pump};

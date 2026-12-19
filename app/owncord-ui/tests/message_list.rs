@@ -367,3 +367,69 @@ fn an_empty_window_shows_placeholders_then_the_start_then_rows(cx: &mut TestAppC
         "the first message replaces the start view"
     );
 }
+
+/// A jump answered with a snapshot around the message scrolls to it, with a
+/// few rows above for context, off the live tail; a jump to a message the
+/// window does not hold is reported as not found and leaves the reader.
+#[gpui::test]
+fn a_jump_scrolls_to_the_message(cx: &mut TestAppContext) {
+    let mut o = open(cx);
+    let target = o.rows[20].key;
+    o.apply(
+        2,
+        DeltaKind::WindowSnapshot {
+            window: w(),
+            rev: Rev(2),
+            rows: o.rows[0..100].to_vec().into(),
+            stale: false,
+        },
+    );
+    o.apply(
+        2,
+        DeltaKind::HistoryChanged {
+            window: w(),
+            older: HistoryEdge::End,
+            newer: HistoryEdge::More,
+        },
+    );
+    let MessageKey::Server(message) = target else {
+        panic!("a server row");
+    };
+    o.apply(
+        2,
+        DeltaKind::JumpTarget {
+            window: w(),
+            message,
+            found: true,
+        },
+    );
+    let top = o.anchor();
+    assert_eq!(
+        id_of(top.key),
+        id_of(o.rows[20 - owncord_ui::message_list::JUMP_CONTEXT_ROWS].key)
+    );
+    let _ = o.bounds(target);
+    assert!(o.events.borrow().contains(&MessageListEvent::Jumped {
+        message,
+        found: true
+    }));
+    assert_eq!(
+        o.vcx.read_entity(&o.window, |w, _| w.highlight()),
+        Some(message)
+    );
+
+    let gone = owncord_client::types::MessageId::new(9_999).unwrap();
+    o.apply(
+        3,
+        DeltaKind::JumpTarget {
+            window: w(),
+            message: gone,
+            found: true,
+        },
+    );
+    assert_eq!(id_of(o.anchor().key), id_of(top.key), "the reader stays");
+    assert!(o.events.borrow().contains(&MessageListEvent::Jumped {
+        message: gone,
+        found: false
+    }));
+}

@@ -51,7 +51,7 @@ Settings rows are the settings tabs of the current client.
 | Read state and unread | partial: core keeps unread and mention counters per channel from `ready`, `read_state`, `mention_count`, `channel_activity` and live messages, and marks the main channel read while the window is focused and at the bottom; DMs, threads, mark unread and the NEW line not yet; drawn in the sidebar and on the server tabs |
 | Webhook, imported and server rows | partial: rows carry who to name (webhook name with a bot mark and picture, imported name and colour) and the server row kind, a kind from a newer server included; not drawn yet |
 | Message context menu / action bar | not started |
-| Jump to message / permalinks | not started |
+| Jump to message / permalinks | partial: `jump_to_message` opens a window around any message (`messages/around`), keeps the place across reconnects, scrolls to it and flashes it; the "message no longer exists" notice waits for in-app notices; reply quotes, pins and search results call it from their own screens |
 | Media gallery | not started |
 | NSFW / content consent gate | partial: the viewer's acknowledgement per channel is kept in core (`ready`, `nsfw_ack`); no gate UI yet |
 

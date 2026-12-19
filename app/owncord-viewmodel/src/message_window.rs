@@ -20,7 +20,7 @@ use jiff::Timestamp;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 use owncord_client::types::{
-    Delta, DeltaKind, HistoryEdge, MessageKey, MessageRow, Rev, SessionId, WindowKey,
+    Delta, DeltaKind, HistoryEdge, MessageId, MessageKey, MessageRow, Rev, SessionId, WindowKey,
 };
 
 /// Rows closer than this (and by the same author) form one group.
@@ -47,6 +47,15 @@ pub enum ListChange {
         /// Rows now.
         count: usize,
     },
+}
+
+/// A jump to a message, answered: the list scrolls to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JumpTo {
+    /// The message.
+    pub message: MessageId,
+    /// Whether the window holds it.
+    pub found: bool,
 }
 
 /// A row and its presentation data.
@@ -76,6 +85,10 @@ pub struct MessageWindow {
     newer: HistoryEdge,
     rev: Rev,
     changes: Vec<ListChange>,
+    /// An answered jump the list has not scrolled to yet.
+    jump: Option<JumpTo>,
+    /// The message a jump landed on, marked until the view clears it.
+    highlight: Option<MessageId>,
 }
 
 fn parse_ms(ts: &str) -> Option<i64> {
@@ -112,6 +125,8 @@ impl MessageWindow {
             newer: HistoryEdge::End,
             rev: Rev::default(),
             changes: Vec::new(),
+            jump: None,
+            highlight: None,
         }
     }
 
@@ -161,6 +176,26 @@ impl MessageWindow {
     /// The last revision applied.
     pub fn rev(&self) -> Rev {
         self.rev
+    }
+
+    /// Takes the jump answered since the last call.
+    pub fn take_jump(&mut self) -> Option<JumpTo> {
+        self.jump.take()
+    }
+
+    /// The message a jump landed on, while it is marked.
+    pub fn highlight(&self) -> Option<MessageId> {
+        self.highlight
+    }
+
+    /// Stops marking `message` (its mark timed out). Returns whether it was
+    /// the one marked.
+    pub fn clear_highlight(&mut self, message: MessageId) -> bool {
+        let was = self.highlight == Some(message);
+        if was {
+            self.highlight = None;
+        }
+        was
     }
 
     /// Takes the list changes recorded since the last call.
@@ -275,6 +310,8 @@ impl MessageWindow {
             }
             self.session = None;
             self.stale = false;
+            self.jump = None;
+            self.highlight = None;
             self.older = HistoryEdge::Loading;
             self.newer = HistoryEdge::End;
             self.reset(&[]);
@@ -285,6 +322,8 @@ impl MessageWindow {
         }
         if self.session != Some(delta.session_id) {
             self.session = Some(delta.session_id);
+            self.jump = None;
+            self.highlight = None;
             self.older = HistoryEdge::Loading;
             self.newer = HistoryEdge::End;
             if !self.rows.is_empty() {
@@ -387,6 +426,14 @@ impl MessageWindow {
                 let changed = self.stale != *stale;
                 self.stale = *stale;
                 changed
+            }
+            DeltaKind::JumpTarget { message, found, .. } => {
+                self.jump = Some(JumpTo {
+                    message: *message,
+                    found: *found,
+                });
+                self.highlight = found.then_some(*message);
+                true
             }
             _ => false,
         }

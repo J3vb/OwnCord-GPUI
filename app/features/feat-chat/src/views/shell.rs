@@ -6,13 +6,17 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, Styled as _, Subscription, Task, Window, div,
     prelude::FluentBuilder as _,
 };
-use owncord_client::types::{ChannelId, SessionId, WindowKey, message_too_long};
+use owncord_client::types::{ChannelId, MessageId, SessionId, WindowKey, message_too_long};
+
+/// How long a jumped-to message stays highlighted.
+const JUMP_FLASH: Duration = Duration::from_millis(1500);
 use owncord_ui::{
     ComposerEditor, ComposerEvent, FieldEvent, Key, MessageList, MessageListEvent, Text, TextField,
     Theme,
@@ -367,6 +371,7 @@ impl ServerShell {
             shell: cx.entity().downgrade(),
             revealed: Revealed::default(),
             names: Rc::clone(&self.names),
+            window: entity.clone(),
         });
         let padding = Theme::of(cx).space.s4;
         let models = self.models.clone();
@@ -398,9 +403,18 @@ impl ServerShell {
     /// Turns the list's paging asks into client commands, and keeps the
     /// navigator's read-state flag.
     fn on_list(&mut self, channel: ChannelId, ev: MessageListEvent, cx: &mut Context<Self>) {
-        if let MessageListEvent::AtBottom(at) = ev {
-            self.set_main_at_bottom(at, cx);
-            return;
+        match ev {
+            MessageListEvent::AtBottom(at) => {
+                self.set_main_at_bottom(at, cx);
+                return;
+            }
+            MessageListEvent::Jumped { message, found } => {
+                if found {
+                    self.end_flash(channel, message, cx);
+                }
+                return;
+            }
+            _ => {}
         }
         let Some(session) = self.session(cx) else {
             return;
@@ -410,8 +424,29 @@ impl ServerShell {
             MessageListEvent::NeedOlder => self.chat.load_older(session, w, cx),
             MessageListEvent::NeedNewer => self.chat.load_newer(session, w, cx),
             MessageListEvent::AtLiveEdge => self.chat.release_history(session, w, cx),
-            MessageListEvent::AtBottom(_) => {}
+            MessageListEvent::AtBottom(_) | MessageListEvent::Jumped { .. } => {}
         }
+    }
+
+    /// Ends the flash on a jumped-to message after [`JUMP_FLASH`], as the
+    /// current client does. A later jump moves the highlight, and clearing
+    /// an old one then does nothing.
+    fn end_flash(&self, channel: ChannelId, message: MessageId, cx: &mut Context<Self>) {
+        let models = self.models.clone();
+        cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(JUMP_FLASH).await;
+            cx.update(|cx| {
+                let Some(window) = models.read(cx).open_window(WindowKey(channel)).cloned() else {
+                    return;
+                };
+                window.update(cx, |w, cx| {
+                    if w.clear_highlight(message) {
+                        cx.notify();
+                    }
+                });
+            });
+        })
+        .detach();
     }
 
     fn set_main_at_bottom(&self, at: bool, cx: &mut Context<Self>) {
