@@ -121,6 +121,31 @@ impl ProfileEditor {
         self.state = SaveState::Idle;
     }
 
+    /// A field changed: a past result no longer applies. A save that is
+    /// out stays out, so Save stays off until it answers.
+    pub fn edited(&mut self) {
+        if self.state != SaveState::Saving {
+            self.state = SaveState::Idle;
+        }
+    }
+
+    /// The server's copy changed while edits are open: each field the
+    /// user has not touched takes the new value, edited ones keep theirs,
+    /// and `values` becomes the baseline.
+    pub fn rebase(&mut self, values: ProfileValues, window: &mut gpui::Window, cx: &mut gpui::App) {
+        let cur = self.current(cx).normalized();
+        if cur.display_name == self.saved.display_name {
+            self.name.set_value(values.display_name.clone(), window, cx);
+        }
+        if cur.about == self.saved.about {
+            self.about.set_value(values.about.clone(), window, cx);
+        }
+        if cur.banner_color == self.saved.banner_color {
+            self.banner_color = values.banner_color.clone();
+        }
+        self.saved = values;
+    }
+
     /// Puts the fields back to what the server has.
     pub fn discard(&mut self, window: &mut gpui::Window, cx: &mut gpui::App) {
         if let Some(who) = self.loaded_for {

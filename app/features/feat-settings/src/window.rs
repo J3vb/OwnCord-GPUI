@@ -97,13 +97,13 @@ impl SettingsWindow {
             profile
                 .name
                 .subscribe(window, cx, |this: &mut Self, _: FieldEvent, _, cx| {
-                    this.profile.state = SaveState::Idle;
+                    this.profile.edited();
                     cx.notify();
                 }),
             profile
                 .about
                 .subscribe(window, cx, |this: &mut Self, _, _, cx| {
-                    this.profile.state = SaveState::Idle;
+                    this.profile.edited();
                     cx.notify();
                 }),
             cx.observe_in(&members, window, |this, _, window, cx| {
@@ -271,9 +271,12 @@ impl SettingsWindow {
         let servers = m.servers.read(cx);
         let entry = servers.active()?;
         let (session, user) = (entry.session?, entry.user?);
-        let row = m
-            .members
-            .read(cx)
+        let members = m.members.read(cx);
+        // The list may still hold another server's members.
+        if members.session() != Some(session) {
+            return None;
+        }
+        let row = members
             .members()
             .iter()
             .find(|x| x.user == user)
@@ -299,16 +302,17 @@ impl SettingsWindow {
             self.profile.load(who, values, window, cx);
             cx.notify();
         } else if self.profile.saved != values {
-            // Saved elsewhere while edits are open: later edits compare
-            // against what the server has now.
-            self.profile.saved = values;
+            // Saved elsewhere while edits are open: untouched fields take
+            // the new values, edited ones stay.
+            self.profile.rebase(values, window, cx);
+            cx.notify();
         }
     }
 
     /// Picks the banner colour `color` (`None`: no colour).
     pub fn pick_banner(&mut self, color: Option<&str>, cx: &mut Context<Self>) {
         self.profile.banner_color = color.map(str::to_owned);
-        self.profile.state = SaveState::Idle;
+        self.profile.edited();
         cx.notify();
     }
 
@@ -320,9 +324,14 @@ impl SettingsWindow {
 
     /// Sends the changed profile fields.
     pub fn save_profile(&mut self, cx: &mut Context<Self>) {
-        let Some((session, _)) = self.profile.loaded_for else {
+        let Some((session, user)) = self.profile.loaded_for else {
             return;
         };
+        // Only for the account the fields were filled for, while its row
+        // is known.
+        if self.own_row(cx).map(|(s, u, _)| (s, u)) != Some((session, user)) {
+            return;
+        }
         if self.profile.state == SaveState::Saving || self.profile.field_problem(cx).is_some() {
             return;
         }

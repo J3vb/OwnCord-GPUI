@@ -28,6 +28,7 @@ struct Fake {
     log_outs: RefCell<Vec<SessionId>>,
     profile_saves: RefCell<Vec<ProfileChanges>>,
     profile_fails: RefCell<Option<ProfileEditError>>,
+    profile_hold: std::cell::Cell<bool>,
 }
 
 struct Actions(Rc<Fake>);
@@ -55,9 +56,12 @@ impl SettingsActions for Actions {
         &self,
         _: SessionId,
         changes: ProfileChanges,
-        _: &mut App,
+        cx: &mut App,
     ) -> Task<Result<(), ProfileEditError>> {
         self.0.profile_saves.borrow_mut().push(changes);
+        if self.0.profile_hold.get() {
+            return cx.background_executor().spawn(std::future::pending());
+        }
         Task::ready(self.0.profile_fails.borrow_mut().take().map_or(Ok(()), Err))
     }
     fn version(&self) -> SharedString {
@@ -93,6 +97,7 @@ fn open(
         log_outs: RefCell::default(),
         profile_saves: RefCell::default(),
         profile_fails: RefCell::default(),
+        profile_hold: std::cell::Cell::new(false),
     });
     let (m, actions) = (models.clone(), Rc::clone(&fake));
     let (view, _, vcx) =
@@ -468,4 +473,34 @@ fn the_server_colour_stays_on_offer_and_spaces_alone_change_nothing(cx: &mut Tes
     assert_eq!(banner, None);
     assert!(vcx.debug_bounds("settings-banner-").is_none());
     assert!(!dirty(&mut vcx));
+}
+
+#[gpui::test]
+fn a_change_elsewhere_fills_untouched_fields_and_one_save_runs_at_a_time(cx: &mut TestAppContext) {
+    let (view, fake, mut vcx, models) = open(cx);
+    own_row_changes(&mut vcx, &models, owl());
+    open_tab(&mut vcx, &models, SettingsTab::Account);
+    type_name(&mut vcx, "Owlet");
+
+    let mut elsewhere = owl();
+    elsewhere.about = Some(Arc::from("new about"));
+    own_row_changes(&mut vcx, &models, elsewhere);
+    let now = vcx.update(|_, cx| view.read(cx).profile().current(cx));
+    assert_eq!(now.display_name, "Owlet", "the edit stays");
+    assert_eq!(now.about, "new about", "the untouched field follows");
+
+    fake.profile_hold.set(true);
+    click(&mut vcx, "settings-profile-save");
+    type_name(&mut vcx, "Owlets");
+    click(&mut vcx, "settings-profile-save");
+    assert_eq!(
+        *fake.profile_saves.borrow(),
+        vec![ProfileChanges {
+            display_name: Some("Owlet".into()),
+            ..ProfileChanges::default()
+        }],
+        "one request; the about from elsewhere is not sent back"
+    );
+    let state = vcx.update(|_, cx| view.read(cx).profile().state);
+    assert_eq!(state, feat_settings::profile::SaveState::Saving);
 }
