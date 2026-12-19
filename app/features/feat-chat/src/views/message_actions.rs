@@ -128,6 +128,11 @@ impl ServerShell {
         self.editing.as_ref().and_then(Editing::message)
     }
 
+    /// The edit field, while a message is edited (tests).
+    pub fn edit_field(&self) -> Option<&ComposerEditor> {
+        self.editing.as_ref().map(|e| &e.field)
+    }
+
     /// Opens the edit field in place of `row`'s text, holding its text,
     /// with the focus (Edit, or Up in an empty composer).
     pub fn start_edit(

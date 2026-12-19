@@ -654,6 +654,27 @@ fn escape_cancels_an_edit_and_blank_text_asks_to_delete(cx: &mut TestAppContext)
     let focused = vcx.update(|window, cx| shell.read(cx).composer().is_focused(window, cx));
     assert!(focused, "the composer has the focus back");
 
+    // An Escape that ends an input method's composition keeps the edit,
+    // and in the composer it keeps a reply.
+    hover(&mut vcx, "message-row-11");
+    click(&mut vcx, "hover-edit-11");
+    let field = vcx.read_entity(&shell, |s, _| s.edit_field().cloned().unwrap());
+    vcx.update(|window, cx| field.simulate_preedit("ka", 2, window, cx));
+    vcx.simulate_keystrokes("escape");
+    assert_eq!(editing(&mut vcx), Some(row_id(11)), "the composition only");
+    click(&mut vcx, "edit-cancel");
+    hover(&mut vcx, "message-row-9");
+    click(&mut vcx, "hover-reply-9");
+    preedit(&shell, &mut vcx, "ka", 2);
+    vcx.simulate_keystrokes("escape");
+    assert!(vcx.debug_bounds("reply-bar").is_some(), "the reply stays");
+    vcx.simulate_keystrokes("escape");
+    assert!(vcx.debug_bounds("reply-bar").is_none());
+    vcx.update(|window, cx| {
+        let composer = shell.read(cx).composer().clone();
+        composer.set_value("", window, cx);
+    });
+
     hover(&mut vcx, "message-row-11");
     click(&mut vcx, "hover-edit-11");
     click(&mut vcx, "edit-cancel");

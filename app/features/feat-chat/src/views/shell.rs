@@ -97,6 +97,9 @@ pub struct ServerShell {
     pub(crate) replying: Option<super::message_actions::Replying>,
     /// The message being edited in place (UI-28).
     pub(crate) editing: Option<super::message_actions::Editing>,
+    /// The Escape being handled was an input method's (set before the
+    /// field ends the composition, read by the Escape listener).
+    pub(crate) escape_ends_composition: bool,
     /// The confirm dialog last opened.
     pub(crate) confirm: Option<gpui::WeakEntity<owncord_ui::ConfirmDialog>>,
     /// The session the open confirm dialog is about.
@@ -179,20 +182,31 @@ impl ServerShell {
         // The midnight timer runs on monotonic time, which stops while the
         // machine sleeps (G-035): a resume past midnight is caught when the
         // window becomes active again.
-        // Up in the empty composer edits the viewer's last message. The
-        // field binds Up to its own caret move, which runs before any key
-        // listener, so this looks at the key first.
+        // Fields bind Up and Escape to their own actions, which run before
+        // any key listener (G-463), so the shell looks at these keys first.
+        // Up in the empty composer edits the viewer's last message. An
+        // Escape that ends an input method's composition is noted here,
+        // because the field ends the composition before the listener runs.
         let me = cx.entity().downgrade();
         subs.push(cx.intercept_keystrokes(move |ev, window, cx| {
             let k = &ev.keystroke;
-            if k.key != "up" || k.modifiers.modified() {
+            if k.modifiers.modified() {
                 return;
             }
-            let began = me
-                .update(cx, |s, cx| s.edit_last(window, cx))
-                .unwrap_or(false);
-            if began {
-                cx.stop_propagation();
+            match k.key.as_str() {
+                "up" => {
+                    let began = me
+                        .update(cx, |s, cx| s.edit_last(window, cx))
+                        .unwrap_or(false);
+                    if began {
+                        cx.stop_propagation();
+                    }
+                }
+                "escape" => drop(me.update(cx, |s, cx| {
+                    s.escape_ends_composition = s.composer.is_composing(cx)
+                        || s.editing.as_ref().is_some_and(|e| e.composing(cx));
+                })),
+                _ => {}
             }
         }));
         subs.push(cx.observe_window_activation(window, |this, window, cx| {
@@ -272,6 +286,7 @@ impl ServerShell {
             chat,
             replying: None,
             editing: None,
+            escape_ends_composition: false,
             composer,
             open: None,
             today,
@@ -725,6 +740,10 @@ impl ServerShell {
         if ev.keystroke.key != "escape" || ev.keystroke.modifiers.modified() {
             return;
         }
+        if std::mem::take(&mut self.escape_ends_composition) {
+            // The input method's own Escape: it ended the composition only.
+            return;
+        }
         if self.members_overlay || self.sidebar_overlay || self.status_menu {
             self.members_overlay = false;
             self.sidebar_overlay = false;
@@ -734,12 +753,9 @@ impl ServerShell {
         } else if self.dock.update(cx, |d, cx| d.escape(window, cx)) {
             // The "+N" menu, the Direct panel, or the DM popup closed.
             cx.stop_propagation();
-        } else if let Some(e) = self.editing.as_ref() {
-            // An Escape that ends an input method's composition is its own.
-            if !e.composing(cx) {
-                self.cancel_edit(window, cx);
-                cx.stop_propagation();
-            }
+        } else if self.editing.is_some() {
+            self.cancel_edit(window, cx);
+            cx.stop_propagation();
         } else if self.replying.is_some() {
             self.cancel_reply(cx);
             cx.stop_propagation();
