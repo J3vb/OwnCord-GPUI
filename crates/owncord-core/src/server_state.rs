@@ -129,10 +129,20 @@ impl ServerState {
                 .map_or(NotificationLevel::Unset, |n| n.level),
             voice_text_chat: ok.voice_text_chat.is_none_or(|v| v.enabled),
             video_fec: false,
+            // Only `ready` says; a reconnect keeps the last answer until then.
+            link_cards: self.policies.link_cards,
         };
         if let Some(s) = &ok.server_settings {
             apply_settings(&mut p, s);
         }
+        self.set_policies(p)
+    }
+
+    /// `ready.capabilities.link_previews`: whether the server builds link
+    /// cards.
+    pub fn apply_link_cards(&mut self, on: bool) -> Vec<DeltaKind> {
+        let mut p = (*self.policies).clone();
+        p.link_cards = on;
         self.set_policies(p)
     }
 

@@ -193,6 +193,16 @@ impl MessageWindow {
         self.rev
     }
 
+    /// Every row may draw differently (a server setting they follow
+    /// changed): the list measures them all again, keeping its place.
+    pub fn redraw_all(&mut self) {
+        if !self.rows.is_empty() {
+            self.changes.push(ListChange::Changed {
+                range: 0..self.rows.len(),
+            });
+        }
+    }
+
     /// Takes the list changes recorded since the last call.
     pub fn take_changes(&mut self) -> Vec<ListChange> {
         std::mem::take(&mut self.changes)

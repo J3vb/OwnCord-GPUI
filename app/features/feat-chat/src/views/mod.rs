@@ -13,6 +13,7 @@ pub(crate) mod files;
 pub(crate) mod group_dialogs;
 pub(crate) mod group_dm;
 pub(crate) mod kind_row;
+pub(crate) mod links;
 pub mod message_actions;
 pub mod messages;
 pub(crate) mod new_message;

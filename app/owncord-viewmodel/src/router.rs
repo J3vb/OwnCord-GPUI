@@ -11,8 +11,8 @@ use gpui::{App, AppContext as _, Entity, Task, WeakEntity};
 use jiff::tz::TimeZone;
 use owncord_bridge::{EventPump, PumpBudget, Wake};
 use owncord_client::types::{
-    CallStatus, ChannelId, ChannelKind, DeltaGroup, DeltaKind, SessionId, SharedAccumulator,
-    UserId, WindowKey,
+    CallStatus, ChannelId, ChannelKind, DeltaGroup, DeltaKind, ServerPolicies, SessionId,
+    SharedAccumulator, UserId, WindowKey,
 };
 
 use crate::activity::Activity;
@@ -82,6 +82,8 @@ pub struct ViewModels {
     pub recent_emoji: Entity<RecentEmoji>,
     /// Who is in which voice channel, per session.
     rosters: HashMap<SessionId, VoiceRoster>,
+    /// Each session's server policies (link cards, upload limits).
+    policies: HashMap<SessionId, Arc<ServerPolicies>>,
     windows: HashMap<WindowKey, Entity<MessageWindow>>,
     tz: TimeZone,
     ended: Vec<SessionId>,
@@ -115,12 +117,24 @@ impl ViewModels {
             threads: cx.new(|_| ThreadList::new()),
             recent_emoji: cx.new(|_| RecentEmoji::new()),
             rosters: HashMap::new(),
+            policies: HashMap::new(),
             windows: HashMap::new(),
             tz,
             ended: Vec::new(),
             floor: 0,
             on_ended,
         }
+    }
+
+    /// `session`'s server policies; the defaults until its `auth_ok`.
+    pub fn policies(&self, session: SessionId) -> Arc<ServerPolicies> {
+        self.policies.get(&session).cloned().unwrap_or_default()
+    }
+
+    /// Whether `session`'s server builds link cards (read per drawn row,
+    /// so no allocation).
+    pub fn link_cards(&self, session: SessionId) -> bool {
+        self.policies.get(&session).is_some_and(|p| p.link_cards)
     }
 
     /// The time zone message times are shown in.
@@ -211,6 +225,19 @@ impl ViewModels {
                         cx.notify();
                     });
                 }
+                DeltaKind::PoliciesChanged { policies } => {
+                    let cards = self.link_cards(session) != policies.link_cards;
+                    self.policies.insert(session, Arc::clone(policies));
+                    // Embeds under messages follow the link-card switch.
+                    if cards {
+                        for (key, w) in &self.windows {
+                            w.update(cx, |w, _| w.redraw_all());
+                            if !touched.contains(key) {
+                                touched.push(*key);
+                            }
+                        }
+                    }
+                }
                 DeltaKind::PinsChanged { channel } => {
                     self.pins.update(cx, |p, _| p.changed(session, *channel));
                     pins = true;
@@ -222,6 +249,7 @@ impl ViewModels {
                         t.session_ended(session);
                         cx.notify();
                     });
+                    self.policies.remove(&session);
                     voice |= self.rosters.remove(&session).is_some();
                     self.voice.update(cx, |v, _| v.session_ended(session));
                     out.tree |= self.tree.update(cx, |t, _| t.apply(delta));
