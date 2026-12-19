@@ -940,6 +940,13 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-19; Status: resolved (2026-12-19).
 - Refs: `crates/owncord-persist/src/part_file.rs`.
 
+### G-445 symphonia does not decode Opus, the voice message codec
+- Symptom: symphonia 0.6.1 reads Ogg and WebM files whose track is Opus (it names the codec and reports the encoder delay) but has no Opus decoder, so voice messages, which are Ogg or WebM Opus, would not play.
+- Cause: symphonia ships no Opus codec; its registry has none to make.
+- Fix: the clip decoder keeps symphonia for the container and decodes Opus packets with opus-pure, reading the channel count and output gain from the stream's `OpusHead` and trimming the encoder delay and padding the container marks on each packet (D-156). Surround Opus (mapping family 1 and up) is not played.
+- Date: 2026-12-19; Status: worked around.
+- Refs: `crates/owncord-client/src/clips/decode.rs`.
+
 ### G-246 A submit-on-Enter textarea types a newline after the submit
 - Symptom: the composer sent "text\n" and kept a newline after sending.
 - Cause: gpui-base 1.0.0's Enter handler raises `PressEnter` and lets the action propagate; a key that nothing handles is then typed as text, so the Enter becomes "\n".

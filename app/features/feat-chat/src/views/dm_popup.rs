@@ -108,8 +108,8 @@ impl DirectDock {
         let events = cx.subscribe(&list, move |this, _, ev: &MessageListEvent, cx| {
             this.on_list(session, channel, *ev, cx);
         });
-        // A picture that finished loading, or a download's progress,
-        // redraws the rows on screen.
+        // A picture that finished loading, a download's progress or a
+        // playing clip redraws the rows on screen.
         let redraw = list.downgrade();
         let mut media = Vec::new();
         if let Some(tick) = crate::Pictures::tick(cx) {
@@ -119,7 +119,13 @@ impl DirectDock {
             }));
         }
         if let Some(jobs) = crate::Downloads::jobs(cx) {
+            let redraw = redraw.clone();
             media.push(cx.observe(&jobs, move |_, _, cx| {
+                drop(redraw.update(cx, |_, cx| cx.notify()));
+            }));
+        }
+        if let Some(player) = crate::Clips::player(cx) {
+            media.push(cx.observe(&player, move |_, _, cx| {
                 drop(redraw.update(cx, |_, cx| cx.notify()));
             }));
         }

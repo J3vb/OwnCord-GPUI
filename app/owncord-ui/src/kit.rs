@@ -60,7 +60,10 @@ gpui_kit::assets::icon_assets!(
         Trash,
         Ellipsis,
         Copy,
-        Pencil
+        Pencil,
+        Play,
+        Pause,
+        VolumeX
     ]
 );
 

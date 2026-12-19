@@ -1,0 +1,180 @@
+//! Audio clips (D-156): decoding and the output callback.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use opus_pure::{Application, OggOpusWriter, OpusEncoder, OpusHead};
+use owncord_client::clips::{Clip, ClipError, OUT_RATE, Playhead, decode_clip, extension, fill};
+
+fn sine(rate: u32, channels: u16, frames: usize) -> Vec<i16> {
+    (0..frames)
+        .flat_map(|i| {
+            let v = ((i as f64 * 440. * std::f64::consts::TAU / f64::from(rate)).sin() * 12_000.)
+                as i16;
+            std::iter::repeat_n(v, usize::from(channels))
+        })
+        .collect()
+}
+
+fn wav(rate: u32, channels: u16, samples: &[i16]) -> Vec<u8> {
+    let data = (samples.len() * 2) as u32;
+    let mut b = Vec::new();
+    b.extend_from_slice(b"RIFF");
+    b.extend_from_slice(&(36 + data).to_le_bytes());
+    b.extend_from_slice(b"WAVEfmt ");
+    b.extend_from_slice(&16u32.to_le_bytes());
+    b.extend_from_slice(&1u16.to_le_bytes());
+    b.extend_from_slice(&channels.to_le_bytes());
+    b.extend_from_slice(&rate.to_le_bytes());
+    b.extend_from_slice(&(rate * u32::from(channels) * 2).to_le_bytes());
+    b.extend_from_slice(&(channels * 2).to_le_bytes());
+    b.extend_from_slice(&16u16.to_le_bytes());
+    b.extend_from_slice(b"data");
+    b.extend_from_slice(&data.to_le_bytes());
+    for s in samples {
+        b.extend_from_slice(&s.to_le_bytes());
+    }
+    b
+}
+
+fn ogg_opus(channels: usize, frames: usize) -> opus_pure::Result<Vec<u8>> {
+    let mut enc = OpusEncoder::new(48_000, channels, Application::Audio)?;
+    let head = OpusHead::for_encoder(&enc, 48_000);
+    let mut w = OggOpusWriter::new(Vec::new(), head)?;
+    let pcm = sine(48_000, channels as u16, frames);
+    let mut packet = vec![0u8; 4_000];
+    for chunk in pcm.chunks(960 * channels) {
+        let mut frame = chunk.to_vec();
+        frame.resize(960 * channels, 0);
+        let n = enc.encode_s16(&frame, 960, &mut packet)?;
+        w.write_packet(&packet[..n])?;
+    }
+    w.finish()
+}
+
+#[test]
+fn a_wav_decodes_to_its_samples() {
+    let samples = sine(22_050, 2, 2_205);
+    let clip = decode_clip(wav(22_050, 2, &samples), Some("wav")).unwrap();
+    assert_eq!((clip.rate(), clip.channels()), (22_050, 2));
+    assert_eq!(clip.samples(), samples.as_slice());
+    assert_eq!(clip.duration(), Duration::from_millis(100));
+}
+
+/// A voice message: Ogg Opus, which symphonia does not decode, comes back
+/// at 48 kHz with the encoder delay trimmed off.
+#[test]
+fn an_ogg_opus_voice_message_decodes_at_48_khz() {
+    let clip = decode_clip(ogg_opus(1, 48_000).unwrap(), Some("ogg")).unwrap();
+    assert_eq!((clip.rate(), clip.channels()), (48_000, 1));
+    let frames = clip.frames();
+    assert!((47_000..=48_000).contains(&frames), "{frames} frames");
+    let loud = clip.samples().iter().any(|s| s.unsigned_abs() > 4_000);
+    assert!(loud, "the tone came through");
+}
+
+#[test]
+fn what_is_not_a_clip_is_refused() {
+    assert_eq!(
+        decode_clip(b"not a sound file at all".to_vec(), Some("mp3")),
+        Err(ClipError::Unsupported)
+    );
+    assert_eq!(decode_clip(Vec::new(), None), Err(ClipError::Unsupported));
+    let header_only = wav(8_000, 1, &[]);
+    assert!(decode_clip(header_only, Some("wav")).is_err());
+}
+
+#[test]
+fn the_extension_is_a_short_lowercase_hint() {
+    assert_eq!(extension("Take 3.OGG").as_deref(), Some("ogg"));
+    assert_eq!(extension("noext"), None);
+    assert_eq!(extension("a.longextension"), None);
+}
+
+fn run(clip: &Arc<Clip>, head: &Arc<Playhead>, frames: usize, channels: usize) -> Vec<f32> {
+    let mut f = fill(Arc::clone(clip), Arc::clone(head));
+    let mut out = vec![1.; frames * channels];
+    f(&mut out, channels);
+    out
+}
+
+#[test]
+fn a_paused_clip_is_silent_and_holds_its_place() {
+    let clip = Arc::new(Clip::new(48_000, 1, vec![1_000; 480]));
+    let head = Arc::new(Playhead::new(&clip));
+    let out = run(&clip, &head, 100, 2);
+    assert!(out.iter().all(|s| *s == 0.));
+    assert_eq!(head.position(), Duration::ZERO);
+}
+
+#[test]
+fn half_rate_audio_is_stretched_to_the_output_rate() {
+    // 24 kHz: each source frame lasts two output frames, midway values
+    // interpolated.
+    let clip = Arc::new(Clip::new(24_000, 1, vec![0, 3_276, 6_552, 9_828]));
+    let head = Arc::new(Playhead::new(&clip));
+    head.play();
+    let out = run(&clip, &head, 6, 1);
+    let want = [0., 0.05, 0.1, 0.15, 0.2, 0.25];
+    for (got, want) in out.iter().zip(want) {
+        assert!((got - want).abs() < 0.001, "{out:?}");
+    }
+    assert_eq!(head.position(), Duration::from_micros(125));
+    assert_eq!(OUT_RATE, 48_000);
+}
+
+#[test]
+fn mono_fills_both_sides_and_stereo_folds_for_a_mono_device() {
+    let mono = Arc::new(Clip::new(48_000, 1, vec![16_384; 4]));
+    let head = Arc::new(Playhead::new(&mono));
+    head.play();
+    assert_eq!(run(&mono, &head, 2, 2), vec![0.5; 4]);
+
+    let stereo = Arc::new(Clip::new(48_000, 2, vec![16_384, 0, 16_384, 0]));
+    let head = Arc::new(Playhead::new(&stereo));
+    head.play();
+    assert_eq!(run(&stereo, &head, 2, 1), vec![0.25; 2]);
+}
+
+#[test]
+fn the_end_pauses_and_play_starts_over() {
+    let clip = Arc::new(Clip::new(48_000, 1, vec![8_192; 10]));
+    let head = Arc::new(Playhead::new(&clip));
+    head.play();
+    let mut f = fill(Arc::clone(&clip), Arc::clone(&head));
+    let mut out = vec![1.; 16];
+    f(&mut out, 1);
+    assert!(out[..10].iter().all(|s| *s == 0.25));
+    assert!(out[10..].iter().all(|s| *s == 0.));
+    assert!(!head.is_playing());
+    assert!((head.fraction() - 1.).abs() < f32::EPSILON);
+
+    head.play();
+    let mut out = vec![0.; 4];
+    f(&mut out, 1);
+    assert_eq!(out, vec![0.25; 4]);
+    assert!(head.position() < Duration::from_millis(1));
+}
+
+#[test]
+fn a_seek_lands_on_the_next_fill_and_mute_silences() {
+    let samples: Vec<i16> = (0..100).map(|i| i * 100).collect();
+    let clip = Arc::new(Clip::new(48_000, 1, samples));
+    let head = Arc::new(Playhead::new(&clip));
+    head.play();
+    let mut f = fill(Arc::clone(&clip), Arc::clone(&head));
+    head.seek_to(0.5);
+    assert!(
+        (head.fraction() - 0.5).abs() < f32::EPSILON,
+        "shown at once"
+    );
+    let mut out = vec![0.; 1];
+    f(&mut out, 1);
+    assert!((out[0] - 5_000. / 32_768.).abs() < 1e-6);
+
+    head.set_muted(true);
+    let mut out = vec![1.; 4];
+    f(&mut out, 1);
+    assert!(out.iter().all(|s| *s == 0.));
+    assert!(head.is_playing(), "muted still plays on");
+}

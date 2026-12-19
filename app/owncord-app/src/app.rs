@@ -142,6 +142,11 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         Tokio::init(cx, slot);
         feat_chat::init_pictures(handle.media_fetch(), cx);
         feat_chat::init_downloads(handle.file_saver(), cx);
+        feat_chat::init_clips(
+            handle.clip_fetch(),
+            std::sync::Arc::new(crate::voice::ClipDevice),
+            cx,
+        );
         let models = build_models(&handle, cx);
         feat_chat::follow_reconnects(&models, cx);
         alerts::install_silent(cx);

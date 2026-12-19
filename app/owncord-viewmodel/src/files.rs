@@ -78,6 +78,42 @@ pub fn kind(a: &Attachment) -> FileKind {
     }
 }
 
+/// The audio types that get a player row, as in the current client: MP3,
+/// Ogg (Vorbis or Opus), WAV and WebM.
+const INLINE_AUDIO: [&str; 8] = [
+    "audio/mpeg",
+    "audio/mp3",
+    "audio/ogg",
+    "audio/opus",
+    "audio/wav",
+    "audio/wave",
+    "audio/x-wav",
+    "audio/webm",
+];
+
+/// Whether `a` gets a player row (by its MIME type only).
+pub fn plays_inline(a: &Attachment) -> bool {
+    let mime = a
+        .mime_type
+        .as_deref()
+        .and_then(|m| m.split(';').next())
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    INLINE_AUDIO.contains(&mime.as_str())
+}
+
+/// A clip time as the player shows it: `0:42`, `3:15`, `1:02:03`.
+pub fn clip_time(d: std::time::Duration) -> String {
+    let s = d.as_secs();
+    let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
+    }
+}
+
 /// A size as the current client shows it: `512 B`, `1.1 KB`, `212.4 MB`
 /// (powers of 1024, one decimal).
 pub fn size_text(bytes: u64) -> String {
@@ -137,6 +173,27 @@ mod tests {
             kind(&file("clip.mp4", Some("application/octet-stream"))),
             FileKind::Video
         );
+    }
+
+    #[test]
+    fn only_the_current_clients_audio_types_play_inline() {
+        assert!(plays_inline(&file("v.ogg", Some("audio/ogg; codecs=opus"))));
+        assert!(plays_inline(&file("v.webm", Some("Audio/WebM"))));
+        assert!(plays_inline(&file("s.mp3", Some("audio/mpeg"))));
+        assert!(!plays_inline(&file("s.flac", Some("audio/flac"))));
+        assert!(!plays_inline(&file("s.mp3", None)));
+        assert!(!plays_inline(&file(
+            "s.mp3",
+            Some("application/octet-stream")
+        )));
+    }
+
+    #[test]
+    fn clip_times_read_as_minutes_and_seconds() {
+        use std::time::Duration;
+        assert_eq!(clip_time(Duration::from_millis(42_900)), "0:42");
+        assert_eq!(clip_time(Duration::from_secs(195)), "3:15");
+        assert_eq!(clip_time(Duration::from_secs(3_723)), "1:02:03");
     }
 
     #[test]

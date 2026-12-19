@@ -848,6 +848,14 @@ impl ClientHandle {
         })
     }
 
+    /// The fetch seam for audio clips in messages: the whole file with the
+    /// session's transport and token, as an automatic audio load.
+    pub fn clip_fetch(&self) -> Arc<dyn crate::clips::ClipFetch> {
+        Arc::new(SessionMedia {
+            inner: Arc::downgrade(&self.inner),
+        })
+    }
+
     /// Loads the voice identity key of `params`' account when the peer pin
     /// store is set, waiting at most [`ClientTimings::identity`] so the
     /// session's `auth` carries the public key (E2E-3); a load still
@@ -1802,6 +1810,28 @@ impl crate::downloads::FileSaver for SessionMedia {
                 .download_media(&path, Some(&token), MAX_DOWNLOAD_BYTES)
                 .await?;
             write_pieces(&mut body, &dest, &progress).await
+        })
+    }
+}
+
+impl crate::clips::ClipFetch for SessionMedia {
+    fn fetch_clip(
+        &self,
+        session: SessionId,
+        id: String,
+        cap: u64,
+    ) -> crate::images::store::BoxFuture<'static, Result<MediaReply, TransportError>> {
+        let found = self.inner.upgrade().and_then(|inner| {
+            let reg = lock(&inner.registry);
+            let entry = reg.sessions.get(&session)?;
+            Some((Arc::clone(entry.media.as_ref()?), entry.token.clone()))
+        });
+        Box::pin(async move {
+            let path = crate::downloads::file_path(&id).map_err(|_| TransportError::Closed)?;
+            let (transport, token) = found.ok_or(TransportError::Closed)?;
+            transport
+                .get_media(&path, Some(&token), Some(MediaKind::Audio), cap)
+                .await
         })
     }
 }
