@@ -23,7 +23,7 @@ use gpui::{
     ListState, ParentElement as _, Pixels, Render, Styled as _, Subscription, Window, div, list,
     px,
 };
-use owncord_client::types::{HistoryEdge, MessageKey};
+use owncord_client::types::{HistoryEdge, MessageId, MessageKey};
 use owncord_viewmodel::{ListChange, MessageWindow, WindowRow};
 
 /// Rows from an end of the held rows at which the next page is asked for.
@@ -40,6 +40,9 @@ const RETRY_FAILED_AFTER: Duration = Duration::from_secs(2);
 /// show blank space.
 const OVERDRAW: Pixels = px(800.);
 
+/// Rows kept above a message the reader jumped to, for context.
+pub const JUMP_CONTEXT_ROWS: usize = 3;
+
 /// What the list asks of its owner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MessageListEvent {
@@ -53,6 +56,14 @@ pub enum MessageListEvent {
     AtLiveEdge,
     /// Whether the reader is at the live edge changed (read state).
     AtBottom(bool),
+    /// A jump was answered: the list scrolled to the message (`found`), or
+    /// the message could not be shown.
+    Jumped {
+        /// The message.
+        message: MessageId,
+        /// Whether the list shows it.
+        found: bool,
+    },
 }
 
 /// Renders one row: the window row and its index.
@@ -221,6 +232,20 @@ impl MessageList {
         }
         if reset {
             self.restore(before);
+        }
+        if let Some(jump) = self.window.update(cx, |w, _| w.take_jump()) {
+            let key = MessageKey::Server(jump.message);
+            let at = self.keys.iter().position(|k| *k == key);
+            if let (true, Some(ix)) = (jump.found, at) {
+                self.list.scroll_to(ListOffset {
+                    item_ix: ix.saturating_sub(JUMP_CONTEXT_ROWS),
+                    offset_in_item: px(0.),
+                });
+            }
+            cx.emit(MessageListEvent::Jumped {
+                message: jump.message,
+                found: jump.found && at.is_some(),
+            });
         }
         let view = self.viewport();
         self.check_edges(view, cx);
