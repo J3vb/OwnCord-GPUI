@@ -103,6 +103,26 @@ fn press(
     }
 }
 
+/// The layout size of a decoded picture, in the same units the layout
+/// gives an attachment's source size. Decoding never enlarges, so a picture
+/// that reaches neither side of its `box_px` is the source itself, laid out
+/// at its own size like an attachment, on any display; one that reaches a
+/// side was shrunk to the box and is that box's share in logical pixels.
+fn logical_size((pw, ph): (i32, i32), (bw, bh): (u32, u32), scale: f32) -> (u32, u32) {
+    let pw = u32::try_from(pw).unwrap_or(1).max(1);
+    let ph = u32::try_from(ph).unwrap_or(1).max(1);
+    if pw < bw && ph < bh {
+        return (pw, ph);
+    }
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss
+    )]
+    let logical = |v: u32| (v as f32 / scale.max(0.01)).round().max(1.0) as u32;
+    (logical(pw), logical(ph))
+}
+
 /// The picture of an admitted image link. Its size is known only once it
 /// is decoded, so it is decoded to fit the single-picture box (420 x 320)
 /// and, until then, reserves the box of a picture of unknown size
@@ -121,9 +141,7 @@ fn picture(
     let shown = match &state {
         ImageState::Ready(image) => {
             let size = image.size(0);
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            let logical = |v: i32| (v as f32 / scale.max(0.01)).round().max(1.0) as u32;
-            Some((logical(size.width.0), logical(size.height.0)))
+            Some(logical_size((size.width.0, size.height.0), (w, h), scale))
         }
         _ => None,
     };
@@ -278,5 +296,22 @@ impl ServerShell {
     pub fn consent_cancel_focused(&self, window: &Window, cx: &App) -> Option<bool> {
         let dialog = self.consent.as_ref()?.upgrade()?;
         Some(dialog.read(cx).cancel.is_focused(window))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::logical_size;
+
+    #[test]
+    fn a_small_picture_keeps_its_own_size_on_any_display() {
+        assert_eq!(logical_size((400, 200), (840, 640), 2.0), (400, 200));
+        assert_eq!(logical_size((400, 200), (420, 320), 1.0), (400, 200));
+    }
+
+    #[test]
+    fn a_shrunk_picture_takes_its_share_of_the_box() {
+        assert_eq!(logical_size((840, 420), (840, 640), 2.0), (420, 210));
+        assert_eq!(logical_size((420, 210), (420, 320), 1.0), (420, 210));
     }
 }
