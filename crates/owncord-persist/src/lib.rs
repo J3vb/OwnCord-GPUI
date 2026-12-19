@@ -26,6 +26,7 @@ pub mod pins;
 pub mod profiles;
 pub mod settings;
 pub mod snapshot;
+pub mod web_storage;
 pub mod writer;
 
 pub use atomic::{
@@ -48,5 +49,9 @@ pub use profiles::{
 pub use settings::{MAX_SETTINGS_ENTRIES, MAX_SETTINGS_KEY_BYTES, SettingsFile};
 pub use snapshot::{
     MAX_SNAPSHOT_CHANNELS, MAX_SNAPSHOT_NAME_BYTES, SnapshotChannel, SnapshotFile, SnapshotUnread,
+};
+pub use web_storage::{
+    MAX_WEB_STORAGE_COPY_BYTES, MAX_WEB_STORAGE_ENTRIES, MAX_WEB_STORAGE_VALUE_BYTES, WebStore,
+    current_client_web_stores, read_web_store, web_stores_in,
 };
 pub use writer::{PersistWriter, WRITER_QUEUE_CAPACITY, WriterError, WriterHandle};

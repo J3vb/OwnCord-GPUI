@@ -125,6 +125,8 @@ pub struct ImportDone {
     pub rows: Vec<(ImportServer, ImportRowState)>,
     /// Some trusted certificates or voice keys could not be read or kept.
     pub pins_missed: bool,
+    /// How many settings came over from the current client.
+    pub settings: usize,
 }
 
 impl ImportDone {
