@@ -399,6 +399,10 @@ pub enum SessionCommand {
     /// The viewer's own status and, when set, custom status line (`""`
     /// clears it). Waits for the server's budget ([`crate::presence`]).
     SetPresence(crate::presence::PresenceChange),
+    /// The user is away (no input for the auto-idle delay) or back: an
+    /// Online becomes an automatic Idle, and only that Idle becomes Online
+    /// again ([`crate::presence::PresenceOut::away`]).
+    Away(bool),
     /// The OS reports the network came back, or the user pressed Retry
     /// now: probe at once (section 4.5). A backoff wait ends at once; an
     /// announced restart or `SERVER_BUSY` wait does not.
@@ -427,6 +431,7 @@ impl std::fmt::Debug for SessionCommand {
             Self::JumpToPresent { .. } => "JumpToPresent",
             Self::VoiceFrame(_) => "VoiceFrame",
             Self::SetPresence(_) => "SetPresence",
+            Self::Away(_) => "Away",
             Self::NetworkUp => "NetworkUp",
             Self::ResumeAfterCert => "ResumeAfterCert",
             Self::Close { .. } => "Close",
@@ -2203,6 +2208,20 @@ impl Task {
             SessionCommand::SetPresence(update) => {
                 self.presence.set(update);
                 if let Some(l) = live {
+                    self.flush_presence(l);
+                }
+            }
+            SessionCommand::Away(away) => {
+                // Before `ready` the own status is unknown: nothing moves.
+                let echoed = self
+                    .domain
+                    .me()
+                    .and_then(|me| self.domain.members().presence(me.id))
+                    .map(|p| p.status);
+                if let Some(echoed) = echoed
+                    && self.presence.away(away, echoed)
+                    && let Some(l) = live
+                {
                     self.flush_presence(l);
                 }
             }

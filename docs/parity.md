@@ -113,7 +113,7 @@ Settings rows are the settings tabs of the current client.
 | Feature | Status |
 | --- | --- |
 | Own status | partial: the user bar's status menu (UI-14) sets Online, Idle, Do Not Disturb or Invisible and the custom status line, and copies the user ID; changes wait for the server's one-per-10-s budget and a rate-limited one goes again; status durations, "clear after", a message when the server refuses a change, Edit profile, Sign out and keeping the chosen status across launches not started |
-| Auto-idle | not started |
+| Auto-idle | done: after ten minutes without input (system-wide on Windows, GNOME and KDE on X11; our own windows elsewhere) an Online becomes an automatic Idle, and the first keystroke, sent message or OS-seen input brings it back; Do Not Disturb, Invisible, a chosen Idle and a status another device set are never touched. Not yet: Wayland `ext-idle-notify-v1`, own speaking in a call as activity |
 | Game activity | partial: core keeps game activity from `ready` and `presence`; the member list shows "Playing {game}" |
 | Music / listening activity | partial: core keeps listening activity from `ready` and `presence`; not drawn yet |
 | Typing, latency | partial: typing tracked and drawn (see Typing indicator); latency not started |

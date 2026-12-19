@@ -9,6 +9,12 @@
 //! per session, a second of slack past the server's window, a status change
 //! keeps a waiting custom status, and a custom status change keeps the last
 //! status the user chose.
+//!
+//! Auto-idle (as the current client's `lib/presence/autoIdle.ts`): the app
+//! reports when the user is away ([`PresenceOut::away`]); only an Online
+//! becomes an automatic Idle, and only that automatic Idle becomes Online
+//! again. Do Not Disturb, Invisible and a chosen Idle are never touched, nor
+//! a status another device set meanwhile.
 
 use std::time::Duration;
 
@@ -46,6 +52,8 @@ pub struct PresenceOut {
     retry_at: Option<Instant>,
     /// Sent and not refused yet; it goes again after a lost connection.
     in_flight: Option<(RequestId, PresenceChange)>,
+    /// The current Idle is the auto-idle's own, not a choice.
+    auto_idle: bool,
 }
 
 fn merge(older: PresenceChange, newer: PresenceChange) -> PresenceChange {
@@ -60,10 +68,58 @@ impl PresenceOut {
     /// Queues `next`, merged into anything waiting: the newer status and the
     /// newer custom status win, each on its own.
     pub fn set(&mut self, next: PresenceChange) {
+        if next.status.is_some() {
+            self.auto_idle = false;
+        }
+        self.queue(next);
+    }
+
+    fn queue(&mut self, next: PresenceChange) {
         self.pending = Some(match self.pending.take() {
             Some(older) => merge(older, next),
             None => next,
         });
+    }
+
+    /// The status this device last chose or is about to send, else `echoed`.
+    fn effective(&self, echoed: UserStatus) -> UserStatus {
+        self.pending
+            .as_ref()
+            .and_then(|p| p.status)
+            .or(self.chosen)
+            .unwrap_or(echoed)
+    }
+
+    /// The user is `away` (no input for the auto-idle delay) or back.
+    /// `echoed` is the viewer's own status as the server last sent it.
+    /// Going away turns an Online into an automatic Idle; coming back turns
+    /// only that Idle into Online. A repeat is a no-op, so the app may
+    /// report on every poll. Returns whether a change was queued.
+    pub fn away(&mut self, away: bool, echoed: UserStatus) -> bool {
+        let next = if away {
+            let online = |s| s == UserStatus::Online;
+            (!self.auto_idle && online(self.effective(echoed)) && online(echoed))
+                .then_some(UserStatus::Idle)
+        } else {
+            // Another device's choice (an echo other than our Idle or the
+            // Online it may still be catching up from) ends the claim.
+            let ours = matches!(echoed, UserStatus::Idle | UserStatus::Online);
+            (self.auto_idle && ours && self.effective(echoed) == UserStatus::Idle)
+                .then_some(UserStatus::Online)
+        };
+        if !away {
+            self.auto_idle = false;
+        }
+        let Some(status) = next else {
+            return false;
+        };
+        self.auto_idle = away;
+        self.queue(PresenceChange {
+            status: Some(status),
+            custom_status: None,
+            current: echoed,
+        });
+        true
     }
 
     /// When the waiting change may go, `None` when nothing waits. A time in
@@ -242,6 +298,44 @@ mod tests {
         // Any other refusal is final.
         assert!(p.refused(id(3), Some(WsErrorCode::BadRequest), later));
         assert_eq!(p.due_at(later), None);
+    }
+
+    /// Edge case 1 of F7: only an Online goes idle, and coming back undoes
+    /// only the auto-idle's own Idle; a manual choice in between wins.
+    #[test]
+    fn auto_idle_moves_only_its_own_status() {
+        let t0 = Instant::now();
+        let mut p = PresenceOut::default();
+        assert!(p.away(true, UserStatus::Online));
+        assert!(!p.away(true, UserStatus::Online), "repeat is a no-op");
+        assert_eq!(send(&mut p, 1, t0), Some(frame(UserStatus::Idle, None)));
+        assert!(p.away(false, UserStatus::Idle));
+        assert_eq!(
+            send(&mut p, 2, t0 + PRESENCE_GAP),
+            Some(frame(UserStatus::Online, None))
+        );
+        // Do Not Disturb is never made idle.
+        p.set(change(Some(UserStatus::Dnd), None));
+        assert!(!p.away(true, UserStatus::Dnd));
+        // A manual pick while auto-idle ends the claim: coming back leaves it.
+        let mut p = PresenceOut::default();
+        assert!(p.away(true, UserStatus::Online));
+        p.set(change(Some(UserStatus::Idle), None));
+        assert!(!p.away(false, UserStatus::Idle));
+    }
+
+    /// Edge case 2 of F7: another device set Do Not Disturb while this one
+    /// was auto-idle; coming back does not undo it, and the next away does
+    /// not touch it either.
+    #[test]
+    fn coming_back_leaves_a_status_another_device_chose() {
+        let t0 = Instant::now();
+        let mut p = PresenceOut::default();
+        assert!(p.away(true, UserStatus::Online));
+        send(&mut p, 1, t0);
+        assert!(!p.away(false, UserStatus::Dnd));
+        assert!(!p.away(true, UserStatus::Dnd));
+        assert_eq!(p.due_at(t0 + PRESENCE_GAP), None);
     }
 
     #[test]

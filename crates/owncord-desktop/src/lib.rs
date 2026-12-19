@@ -11,6 +11,7 @@
 //! integration design: `docs/architecture-notes/platform.md`.
 
 pub mod event;
+pub mod idle;
 pub mod notify;
 pub mod tray;
 
@@ -18,6 +19,7 @@ pub use event::{
     NoticeTarget, PLATFORM_EVENT_QUEUE, PlatformEvent, PlatformEventSender, PlatformEvents,
     TrayCommand, platform_events,
 };
+pub use idle::{AUTO_IDLE_AFTER, AwayWatch, IDLE_POLL, INPUT_THROTTLE};
 pub use notify::{
     MAX_BODY_CHARS, MAX_TITLE_CHARS, NoNotifier, Notice, NoticeDraft, NoticePlace, NoticeTag,
     NoticeWords, Notifier, NotifyOptions, SystemNotifier, plain_body,
