@@ -20,7 +20,7 @@ use crate::delta::{DeltaKind, HistoryEdge, Rev, WindowKey};
 use crate::members::{Members, ReadyMembers};
 use crate::outbox::{Ack, Outbox};
 use crate::read_state::{ReadPanes, ReadTracker};
-use crate::rows::{Byline, ChannelRow, MessageKey, MessageRow, RowState};
+use crate::rows::{Byline, ChannelRow, MessageKey, MessageRow, ReplyRef, RowState};
 use crate::server_state::ServerState;
 use crate::typing::TypingState;
 
@@ -1409,6 +1409,7 @@ impl DomainState {
             channel,
             content,
             rich,
+            reply,
         } = self
             .outbox
             .acknowledge(ok.client_message_id, request, ok.message_id)
@@ -1445,7 +1446,7 @@ impl DomainState {
             link_cards: Default::default(),
             client_message_id: Some(local),
             mentions: Default::default(),
-            reply: None,
+            reply: reply.map(|id| ReplyRef::to(id, win.rows.get(&id).map(|r| &**r))),
             reactions: Arc::default(),
             pinned: false,
             state: RowState::Delivered,
@@ -1679,6 +1680,42 @@ mod tests {
         );
         assert!(s.apply_chat_send_ok(&ok, Some(req), Rev(3)).is_empty());
         assert_eq!(s.window(WindowKey(ch)).unwrap().rows().count(), 1);
+    }
+
+    #[test]
+    fn a_reply_acked_before_its_broadcast_keeps_its_parent() {
+        let mut s = state();
+        let ch = ChannelId::new(5).unwrap();
+        s.apply_chat_message(&msg(10, 5, 2, "the parent", None), Rev(1));
+        let parent = MessageId::new(10).unwrap();
+        let to = crate::outbox::ReplyTo {
+            id: parent,
+            ping: false,
+        };
+        let id = s
+            .outbox_mut()
+            .enqueue_reply(ch, "yes", Some(to), 1_800_000_000_000, [7; 16])
+            .unwrap();
+        let req = RequestId::from_random_bytes([1; 16]);
+        s.outbox_mut()
+            .frame_for(id, req, tokio::time::Instant::now());
+        let ok = ChatSendOk {
+            message_id: MessageId::new(20).unwrap(),
+            timestamp: Timestamp("t".into()),
+            client_message_id: Some(id),
+            deduplicated: true,
+            skipped_attachment_ids: Vec::new(),
+        };
+        let d = s.apply_chat_send_ok(&ok, Some(req), Rev(2));
+        let [DeltaKind::EchoReconciled { row, .. }] = d.as_slice() else {
+            panic!("{d:?}");
+        };
+        let reply = row.reply.as_ref().expect("reply kept");
+        assert_eq!(reply.id, parent);
+        assert!(matches!(
+            &reply.snippet,
+            Some(crate::rows::ReplySnippet::Live { text, .. }) if &**text == "the parent"
+        ));
     }
 
     #[test]

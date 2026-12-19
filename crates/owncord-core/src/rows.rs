@@ -277,6 +277,24 @@ impl fmt::Debug for ReplyRef {
 }
 
 impl ReplyRef {
+    /// A reference to `id`, with a snippet of `parent` when it is loaded.
+    pub(crate) fn to(id: MessageId, parent: Option<&MessageRow>) -> Arc<Self> {
+        Arc::new(Self {
+            id,
+            snippet: parent.map(|p| ReplySnippet::Live {
+                author: Some(p.author),
+                author_name: Arc::clone(&p.author_name),
+                text: Arc::from(
+                    p.content
+                        .chars()
+                        .take(REPLY_SNIPPET_CHARS)
+                        .collect::<String>(),
+                ),
+                has_attachments: !p.attachments.is_empty(),
+            }),
+        })
+    }
+
     fn from_wire(m: &ChatMessage) -> Option<Arc<Self>> {
         let id = m
             .reply_to

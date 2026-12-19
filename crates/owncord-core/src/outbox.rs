@@ -112,6 +112,8 @@ pub enum Ack {
         content: Arc<str>,
         /// The text parsed.
         rich: Arc<RichText>,
+        /// The message it replies to, if any.
+        reply: Option<MessageId>,
     },
     /// Already acknowledged (a duplicate ack); nothing to do.
     AlreadyAcked,
@@ -284,6 +286,7 @@ impl Outbox {
             channel: e.channel,
             content: e.content,
             rich: e.rich,
+            reply: e.reply.map(|r| r.id),
         }
     }
 

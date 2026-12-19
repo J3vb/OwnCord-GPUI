@@ -1259,3 +1259,10 @@ Neutral, factual wording only: this repository is public.
 - Fix: an inner spoiler joins its outer one in the Rust lowering and in the corpus generator; a unit test and three corpus cases cover it.
 - Date: 2026-12-17; Status: resolved (2026-12-17).
 - Refs: `crates/owncord-text/src/markup/mod.rs` (`Builder::inline`), `scripts/markup-corpus/gen.mjs`.
+
+### G-460 The local build folder fills the disk after a day of rebuilds
+- Symptom: a local `cargo clippy` or `cargo test` stops with `No space left on device`; `target/debug/build` holds about 50 GB.
+- Cause: each change of features or dependencies leaves another hashed folder per package under `target/debug/build` (test binaries and build script output of about 1 GB each for the UI crates); cargo never removes the old ones.
+- Fix: delete all but the newest two hashed folders per package (`for d in target/debug/build/*/; do ls -dt "$d"*/ | tail -n +3 | xargs -r rm -rf; done`) and `target/debug/incremental`, or `cargo clean`; build with `CARGO_INCREMENTAL=0`.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: cargo build directory layout.
