@@ -1076,3 +1076,17 @@ fn the_user_bar_gear_opens_settings(cx: &mut TestAppContext) {
     let open = vcx.update(|_, cx| models.read(cx).navigator.read(cx).settings());
     assert!(open.is_some());
 }
+
+/// The status menu's Edit profile opens Settings on Account (UI-16).
+#[gpui::test]
+fn edit_profile_in_the_status_menu_opens_account(cx: &mut TestAppContext) {
+    let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    for name in ["user-identity", "edit-profile"] {
+        let b = bounds(&mut vcx, name);
+        vcx.simulate_click(b.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+    }
+    assert!(vcx.debug_bounds("status-menu").is_none());
+    let open = vcx.update(|_, cx| models.read(cx).navigator.read(cx).settings());
+    assert_eq!(open, Some(owncord_viewmodel::SettingsTab::Account));
+}

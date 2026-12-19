@@ -40,6 +40,9 @@ pub use flow::{
     Connected, FlowError, Retry, SavedPassword, ServerHealth, SignInFlow, Target,
     connect_then_remember, profile_key,
 };
+pub use owncord_core::ProfileChanges;
+/// The profile field checks (display name, about, banner colour).
+pub use owncord_text::profile_input;
 pub use persistence::{PersistRoot, Persistence};
 pub use profiles::{ProfileError, ProfileImport, ProfileSink, ProfileStore, SavedServer};
 pub use servers::{ServerMap, register_voice_signalling};

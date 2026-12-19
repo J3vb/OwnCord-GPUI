@@ -10,15 +10,17 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use owncord_client::SettingValue;
 use owncord_client::settings::registry;
-use owncord_client::types::{DeviceInfo, DeviceKind, SessionId};
+use owncord_client::types::{DeviceInfo, DeviceKind, SessionId, UserId};
 use owncord_ui::components::Avatar;
 use owncord_ui::kit::icon;
+use owncord_ui::theme::parse_hex;
 use owncord_ui::{
     Button, ButtonKind, ConfirmDialog, FieldEvent, Key, MenuItem, OverlayHost, Text, TextField,
     Theme, ThemeTokens, UserText,
@@ -28,6 +30,7 @@ use owncord_viewmodel::{SettingsGroup, SettingsTab, ViewModels};
 use crate::SettingsActions;
 use crate::actions::{CloseSettings, FocusNext, FocusPrev, SETTINGS_CONTEXT};
 use crate::pages::{self, BUILT, row, section, tab_label};
+use crate::profile::{self, ProfileEditor, ProfileValues, SaveState};
 
 /// The window's size inside an app area of `w` x `h`: the Deck rule.
 #[must_use]
@@ -38,6 +41,13 @@ pub fn window_size(w: f32, h: f32) -> (f32, f32) {
     let inset_x = (w * 0.09).clamp(24., 120.);
     let inset_y = (h * 0.064).clamp(24., 60.);
     ((w - 2. * inset_x).min(1280.), (h - 2. * inset_y).min(960.))
+}
+
+/// Where a guarded move goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Leave {
+    To(SettingsTab),
+    Close,
 }
 
 /// The settings window.
@@ -56,6 +66,13 @@ pub struct SettingsWindow {
     tab_focus: Vec<FocusHandle>,
     /// One focus stop per theme tile, in `pages::THEME_TILES` order.
     theme_focus: Vec<FocusHandle>,
+    /// Account > Profile.
+    profile: ProfileEditor,
+    /// The banner swatches: "No colour", each swatch, then a current
+    /// colour that is not a swatch.
+    banner_focus: Vec<FocusHandle>,
+    /// The nav's Edit profile link.
+    edit_profile_focus: FocusHandle,
     /// Whether the window was open at the last navigator change.
     was_open: bool,
     _subscriptions: Vec<Subscription>,
@@ -71,7 +88,30 @@ impl SettingsWindow {
     ) -> Self {
         let search = TextField::new(Text::new(Key::SettingsSearch), false, window, cx);
         let navigator = models.read(cx).navigator.clone();
+        let (members, servers) = {
+            let m = models.read(cx);
+            (m.members.clone(), m.servers.clone())
+        };
+        let profile = ProfileEditor::new(window, cx);
         let subs = vec![
+            profile
+                .name
+                .subscribe(window, cx, |this: &mut Self, _: FieldEvent, _, cx| {
+                    this.profile.state = SaveState::Idle;
+                    cx.notify();
+                }),
+            profile
+                .about
+                .subscribe(window, cx, |this: &mut Self, _, _, cx| {
+                    this.profile.state = SaveState::Idle;
+                    cx.notify();
+                }),
+            cx.observe_in(&members, window, |this, _, window, cx| {
+                this.sync_profile(window, cx);
+            }),
+            cx.observe_in(&servers, window, |this, _, window, cx| {
+                this.sync_profile(window, cx);
+            }),
             search.subscribe(window, cx, |_, _: FieldEvent, _, cx| cx.notify()),
             cx.observe_in(&navigator, window, |this, navigator, window, cx| {
                 let open = navigator.read(cx).settings().is_some();
@@ -100,7 +140,12 @@ impl SettingsWindow {
                 .iter()
                 .map(|_| cx.focus_handle().tab_stop(true))
                 .collect(),
+            banner_focus: (0..=profile::BANNER_SWATCHES.len() + 1)
+                .map(|_| cx.focus_handle().tab_stop(true))
+                .collect(),
+            edit_profile_focus: cx.focus_handle().tab_stop(true),
             back: None,
+            profile,
             was_open: false,
             _subscriptions: subs,
         };
@@ -119,12 +164,15 @@ impl SettingsWindow {
         window.focus(&self.focus, cx);
         self.search.set_value("", window, cx);
         self.reload_devices(cx);
+        self.sync_profile(window, cx);
     }
 
     /// However it closed (Escape, the X, leaving for the sign-in screen):
     /// a dialog it showed goes too, and the focus goes back.
     fn closed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.overlay.update(cx, |o, cx| o.clear(cx));
+        // Closed from outside (sign-out): the edits go with the session.
+        self.profile.discard(window, cx);
         if let Some(back) = self.back.take() {
             window.focus(&back, cx);
         }
@@ -151,24 +199,158 @@ impl SettingsWindow {
         self.models.read(cx).navigator.read(cx).settings()
     }
 
-    /// Shows `tab`.
-    pub fn show(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
+    /// Shows `tab`; leaving unsaved profile edits asks first (UI-16).
+    pub fn show(&mut self, tab: SettingsTab, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab(cx) == Some(tab) {
+            return;
+        }
+        self.leave(Leave::To(tab), window, cx);
+    }
+
+    /// Closes the window (Escape, the X); unsaved profile edits ask first.
+    pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave(Leave::Close, window, cx);
+    }
+
+    fn leave(&mut self, to: Leave, window: &mut Window, cx: &mut Context<Self>) {
+        let on_profile = self.shown_tab(cx) == Some(SettingsTab::Account);
+        if !on_profile || !self.profile.dirty(cx) {
+            self.go(to, cx);
+            return;
+        }
+        let me = cx.entity().downgrade();
+        let dialog = ConfirmDialog::ask(
+            &self.overlay,
+            "settings-unsaved",
+            Text::new(Key::UnsavedTitle),
+            vec![Text::new(Key::UnsavedBody)],
+            Text::new(Key::Discard),
+            ButtonKind::Danger,
+            move |window, cx| {
+                me.update(cx, |s, cx| {
+                    s.profile.discard(window, cx);
+                    s.go(to, cx);
+                })
+                .ok();
+            },
+            window,
+            cx,
+        );
+        dialog.update(cx, |d, cx| {
+            d.set_cancel_label(Text::new(Key::KeepEditing), cx);
+        });
+    }
+
+    fn go(&mut self, to: Leave, cx: &mut Context<Self>) {
         let navigator = self.models.read(cx).navigator.clone();
         navigator.update(cx, |n, cx| {
-            if n.open_settings(tab) {
+            let changed = match to {
+                Leave::To(tab) => n.open_settings(tab),
+                Leave::Close => n.close_settings(),
+            };
+            if changed {
                 cx.notify();
             }
         });
     }
 
-    /// Closes the window (Escape, the X).
-    pub fn close(&mut self, cx: &mut Context<Self>) {
-        let navigator = self.models.read(cx).navigator.clone();
-        navigator.update(cx, |n, cx| {
-            if n.close_settings() {
+    /// The tab drawn: the open one, or the first built one while the open
+    /// one is not built.
+    fn shown_tab(&self, cx: &gpui::App) -> Option<SettingsTab> {
+        self.tab(cx)
+            .map(|t| if BUILT.contains(&t) { t } else { pages::FIRST })
+    }
+
+    /// The signed-in user of the active server: session, user and member
+    /// row.
+    fn own_row(
+        &self,
+        cx: &gpui::App,
+    ) -> Option<(SessionId, UserId, Arc<owncord_client::types::MemberRow>)> {
+        let m = self.models.read(cx);
+        let servers = m.servers.read(cx);
+        let entry = servers.active()?;
+        let (session, user) = (entry.session?, entry.user?);
+        let row = m
+            .members
+            .read(cx)
+            .members()
+            .iter()
+            .find(|x| x.user == user)
+            .map(|x| Arc::clone(&x.row))?;
+        Some((session, user, row))
+    }
+
+    /// Fills the profile fields from the user's row: for a new user, or
+    /// when the server's copy changed and nothing is being edited.
+    fn sync_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((session, user, row)) = self.own_row(cx) else {
+            return;
+        };
+        let values = ProfileValues {
+            display_name: row.display_name.as_deref().unwrap_or("").to_owned(),
+            about: row.about.as_deref().unwrap_or("").to_owned(),
+            banner_color: row.banner_color.as_deref().map(str::to_lowercase),
+        };
+        let who = (session, user);
+        let fresh = self.profile.loaded_for != Some(who);
+        if fresh || (!self.profile.dirty(cx) && self.profile.saved != values) {
+            self.profile.load(who, values, window, cx);
+            cx.notify();
+        } else if self.profile.saved != values {
+            // Saved elsewhere while edits are open: later edits compare
+            // against what the server has now.
+            self.profile.saved = values;
+        }
+    }
+
+    /// Picks the banner colour `color` (`None`: no colour).
+    pub fn pick_banner(&mut self, color: Option<&str>, cx: &mut Context<Self>) {
+        self.profile.banner_color = color.map(str::to_owned);
+        self.profile.state = SaveState::Idle;
+        cx.notify();
+    }
+
+    /// The profile editor (tests).
+    #[must_use]
+    pub fn profile(&self) -> &ProfileEditor {
+        &self.profile
+    }
+
+    /// Sends the changed profile fields.
+    pub fn save_profile(&mut self, cx: &mut Context<Self>) {
+        let Some((session, _)) = self.profile.loaded_for else {
+            return;
+        };
+        if self.profile.state == SaveState::Saving || self.profile.field_problem(cx).is_some() {
+            return;
+        }
+        let changes = self.profile.changes(cx);
+        if changes.is_empty() {
+            return;
+        }
+        let sent = self.profile.current(cx);
+        self.profile.state = SaveState::Saving;
+        cx.notify();
+        let task = self.actions.update_profile(session, changes, cx);
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                if this.profile.loaded_for.map(|(s, _)| s) != Some(session) {
+                    return;
+                }
+                this.profile.state = match result {
+                    Ok(()) => {
+                        this.profile.saved = sent;
+                        SaveState::Saved
+                    }
+                    Err(e) => SaveState::Failed(profile::save_problem(&e)),
+                };
                 cx.notify();
-            }
-        });
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// The built tabs the search keeps, in nav order.
@@ -351,8 +533,8 @@ impl SettingsWindow {
                     )
                     .on_click({
                         let me = cx.entity().downgrade();
-                        move |_, cx| {
-                            me.update(cx, |s, cx| s.close(cx)).ok();
+                        move |window, cx| {
+                            me.update(cx, |s, cx| s.close(window, cx)).ok();
                         }
                     }),
                 ),
@@ -421,12 +603,14 @@ impl SettingsWindow {
                             d.track_focus(&f)
                                 .when(f.is_focused(window), |d| d.bg(c.bg_hover))
                         })
-                        .on_key_down(cx.listener(move |this, ev: &gpui::KeyDownEvent, _, cx| {
-                            if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
-                                this.show(tab, cx);
-                                cx.stop_propagation();
-                            }
-                        }))
+                        .on_key_down(cx.listener(
+                            move |this, ev: &gpui::KeyDownEvent, window, cx| {
+                                if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
+                                    this.show(tab, window, cx);
+                                    cx.stop_propagation();
+                                }
+                            },
+                        ))
                         .min_h(px(28.))
                         .px(px(8.))
                         .flex()
@@ -442,7 +626,9 @@ impl SettingsWindow {
                                 .border_color(c.accent_text)
                         })
                         .hover(move |s| s.bg(c.bg_hover))
-                        .on_click(cx.listener(move |this, _, _, cx| this.show(tab, cx)))
+                        .on_click(
+                            cx.listener(move |this, _, window, cx| this.show(tab, window, cx)),
+                        )
                         .child(Text::new(tab_label(tab)).resolve())
                         .into_any_element(),
                 );
@@ -483,10 +669,42 @@ impl SettingsWindow {
                     .child(
                         div()
                             .min_w_0()
-                            .truncate()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(c.header_primary)
-                            .child(UserText::new(name).0),
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(c.header_primary)
+                                    .child(UserText::new(name).0),
+                            )
+                            .when(signed_in, |d| {
+                                d.child(
+                                    div()
+                                        .id("settings-edit-profile")
+                                        .debug_selector(|| "settings-edit-profile".into())
+                                        .track_focus(&self.edit_profile_focus)
+                                        .cursor_pointer()
+                                        .text_size(t.text.xs)
+                                        .text_color(c.accent_text)
+                                        .hover(|s| s.underline())
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.show(SettingsTab::Account, window, cx);
+                                        }))
+                                        .on_key_down(cx.listener(
+                                            |this, ev: &gpui::KeyDownEvent, window, cx| {
+                                                if matches!(
+                                                    ev.keystroke.key.as_str(),
+                                                    "enter" | "space"
+                                                ) {
+                                                    this.show(SettingsTab::Account, window, cx);
+                                                    cx.stop_propagation();
+                                                }
+                                            },
+                                        ))
+                                        .child(Text::new(Key::EditProfile).resolve()),
+                                )
+                            }),
                     ),
             )
             .child(
@@ -719,8 +937,296 @@ impl SettingsWindow {
             .children(tiles)
     }
 
+    /// The banner choices: `None` (no colour), the swatches, and the
+    /// current colour when it is none of them.
+    fn banner_choices(&self) -> Vec<Option<String>> {
+        let mut out: Vec<Option<String>> = vec![None];
+        out.extend(
+            profile::BANNER_SWATCHES
+                .iter()
+                .map(|s| Some((*s).to_owned())),
+        );
+        if let Some(c) = &self.profile.banner_color
+            && !profile::BANNER_SWATCHES.contains(&c.as_str())
+        {
+            out.push(Some(c.clone()));
+        }
+        out
+    }
+
+    fn banner_swatches(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let t = *Theme::of(cx);
+        let c = t.colors;
+        let chosen = self.profile.banner_color.clone();
+        let swatches = self
+            .banner_choices()
+            .into_iter()
+            .enumerate()
+            .map(|(i, color)| {
+                let on = color == chosen;
+                let focus = self.banner_focus[i].clone();
+                let name = color.clone().unwrap_or_else(|| "none".to_owned());
+                let id =
+                    SharedString::from(format!("settings-banner-{}", name.trim_start_matches('#')));
+                let sel = id.to_string();
+                let fill = color.as_deref().and_then(parse_hex);
+                let (pick, key_pick) = (color.clone(), color.clone());
+                div()
+                    .id(id)
+                    .debug_selector(move || sel.clone())
+                    .size(px(32.))
+                    .rounded_full()
+                    .cursor_pointer()
+                    .track_focus(&focus)
+                    .border_2()
+                    .border_color(if on { c.header_primary } else { c.border })
+                    .when(focus.is_focused(window), |d| d.border_color(c.accent_text))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .map(|d| match fill {
+                        Some(f) => d.bg(f),
+                        None => d
+                            .bg(c.bg_tertiary)
+                            .text_color(c.text_muted)
+                            .child(icon(owncord_ui::kit::IconName::X).size(px(14.))),
+                    })
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.pick_banner(pick.as_deref(), cx)),
+                    )
+                    .on_key_down(cx.listener(move |this, ev: &gpui::KeyDownEvent, _, cx| {
+                        if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
+                            this.pick_banner(key_pick.as_deref(), cx);
+                            cx.stop_propagation();
+                        }
+                    }))
+            });
+        let none_label = Text::new(Key::ProfileBannerNone).resolve();
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .children(swatches)
+            .child(
+                div()
+                    .ml(px(4.))
+                    .text_size(t.text.xs)
+                    .text_color(c.text_muted)
+                    .when(chosen.is_none(), |d| d.child(none_label)),
+            )
+    }
+
+    fn field_label(label: Key, counter: Text, cx: &App) -> impl IntoElement + use<> {
+        let t = Theme::of(cx);
+        div()
+            .flex()
+            .justify_between()
+            .text_size(t.text.sm)
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(t.colors.text_normal)
+                    .child(Text::new(label).resolve()),
+            )
+            .child(
+                div()
+                    .text_size(t.text.xs)
+                    .text_color(t.colors.text_muted)
+                    .child(counter.resolve()),
+            )
+    }
+
+    /// The preview card: banner strip, avatar, name, handle, about me.
+    fn profile_preview(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let t = *Theme::of(cx);
+        let c = t.colors;
+        let v = self.profile.current(cx);
+        let username = self
+            .own_row(cx)
+            .map(|(_, _, row)| row.username.to_string())
+            .unwrap_or_default();
+        let shown = if v.display_name.trim().is_empty() {
+            username.clone()
+        } else {
+            v.display_name.clone()
+        };
+        let strip = v
+            .banner_color
+            .as_deref()
+            .and_then(parse_hex)
+            .unwrap_or(c.bg_tertiary);
+        div()
+            .debug_selector(|| "settings-profile-preview".into())
+            .w(px(280.))
+            .flex_none()
+            .overflow_hidden()
+            .rounded(t.radius.sm)
+            .border_1()
+            .border_color(c.border)
+            .bg(c.bg_secondary)
+            .child(div().h(px(56.)).bg(strip))
+            .child(
+                div()
+                    .px(px(14.))
+                    .pb(px(14.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .mt(px(-24.))
+                            .child(Avatar::new(shown.clone(), px(56.))),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(c.header_primary)
+                            .child(UserText::new(shown).0),
+                    )
+                    .child(
+                        div().text_size(t.text.sm).text_color(c.text_muted).child(
+                            Text::new(Key::ProfileHandle)
+                                .arg("username", username)
+                                .resolve(),
+                        ),
+                    )
+                    .when(!v.about.trim().is_empty(), |d| {
+                        d.child(
+                            div()
+                                .mt(px(8.))
+                                .text_size(t.text.xs)
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(c.text_muted)
+                                .child(Text::new(Key::ProfileAbout).resolve().to_uppercase()),
+                        )
+                        .child(
+                            div()
+                                .text_size(t.text.sm)
+                                .text_color(c.text_normal)
+                                .child(UserText::new(v.about.clone()).0),
+                        )
+                    }),
+            )
+    }
+
+    fn profile_page(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let t = *Theme::of(cx);
+        let c = t.colors;
+        let v = self.profile.current(cx);
+        let problem = self.profile.field_problem(cx);
+        let dirty = self.profile.dirty(cx);
+        let saving = self.profile.state == SaveState::Saving;
+        let status = match self.profile.state {
+            SaveState::Saving => Some((Key::ProfileSaving, c.text_muted)),
+            SaveState::Saved => Some((Key::ProfileSaved, c.green)),
+            SaveState::Failed(k) => Some((k, c.red)),
+            SaveState::Idle => problem.map(|k| (k, c.red)),
+        };
+        let me = cx.entity().downgrade();
+        let save = Button::new(
+            "settings-profile-save",
+            ButtonKind::Primary,
+            Text::new(Key::ProfileSave),
+        )
+        .loading(saving)
+        .disabled(!dirty || problem.is_some() || saving)
+        .on_click(move |_, cx| {
+            me.update(cx, |s, cx| s.save_profile(cx)).ok();
+        });
+        let fields = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(Self::field_label(
+                        Key::ProfileDisplayName,
+                        profile::name_counter(&v.display_name),
+                        cx,
+                    ))
+                    .child(
+                        div()
+                            .debug_selector(|| "settings-profile-name".into())
+                            .child(self.profile.name.render("settings-profile-name".into())),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(Self::field_label(
+                        Key::ProfileAbout,
+                        profile::about_counter(&v.about),
+                        cx,
+                    ))
+                    .child(
+                        div()
+                            .debug_selector(|| "settings-profile-about".into())
+                            .child(
+                                self.profile
+                                    .about
+                                    .render_area("settings-profile-about".into()),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .text_size(t.text.sm)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(c.text_normal)
+                            .child(Text::new(Key::ProfileBannerColour).resolve()),
+                    )
+                    .child(self.banner_swatches(window, cx)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .debug_selector(|| "settings-profile-save".into())
+                            .child(save),
+                    )
+                    .children(status.map(|(k, color)| {
+                        div()
+                            .debug_selector(|| "settings-profile-status".into())
+                            .text_size(t.text.sm)
+                            .text_color(color)
+                            .child(Text::new(k).resolve())
+                    })),
+            )
+            .child(
+                div()
+                    .text_size(t.text.xs)
+                    .text_color(c.text_muted)
+                    .child(Text::new(Key::ProfileLeaveHint).resolve()),
+            );
+        let body = div()
+            .py(px(10.))
+            .flex()
+            .gap(px(20.))
+            .child(fields)
+            .child(self.profile_preview(cx))
+            .into_any_element();
+        section(Key::ProfileHeading, [body], cx)
+    }
+
     fn page(&self, tab: SettingsTab, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         match tab {
+            SettingsTab::Account => vec![self.profile_page(window, cx)],
             SettingsTab::Appearance => {
                 let tiles = self.theme_tiles(window, cx).into_any_element();
                 vec![section(Key::SettingsTheme, [tiles], cx)]
@@ -797,7 +1303,7 @@ impl Render for SettingsWindow {
             .id("settings-backdrop")
             .key_context(SETTINGS_CONTEXT)
             .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &CloseSettings, _, cx| this.close(cx)))
+            .on_action(cx.listener(|this, _: &CloseSettings, window, cx| this.close(window, cx)))
             .on_action(cx.listener(|_, _: &FocusNext, window, cx| window.focus_next(cx)))
             .on_action(cx.listener(|_, _: &FocusPrev, window, cx| window.focus_prev(cx)))
             .absolute()

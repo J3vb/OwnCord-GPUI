@@ -201,6 +201,58 @@ pub enum Key {
     LogOutBody,
     /// What a log out forgets on this PC.
     LogOutForgets,
+    /// "Edit profile".
+    EditProfile,
+    /// "Profile".
+    ProfileHeading,
+    /// "Display name".
+    ProfileDisplayName,
+    /// "Shown instead of your username".
+    ProfileDisplayNamePlaceholder,
+    /// "About me".
+    ProfileAbout,
+    /// "A little about you".
+    ProfileAboutPlaceholder,
+    /// "Banner colour".
+    ProfileBannerColour,
+    /// "No colour".
+    ProfileBannerNone,
+    /// "Save profile".
+    ProfileSave,
+    /// "Saving...".
+    ProfileSaving,
+    /// "Profile saved.".
+    ProfileSaved,
+    /// "Failed to save profile.".
+    ProfileSaveFailed,
+    /// "You can't change your display name while you are timed out.".
+    ProfileTimedOut,
+    /// "Too many changes. Try again in a minute.".
+    ProfileRateLimited,
+    /// "The server did not accept this profile. Check the fields and try again.".
+    ProfileRejected,
+    /// "Your profile can't be saved until the connection is back.".
+    ProfileUnavailable,
+    /// "A display name can be at most 32 characters.".
+    ProfileNameTooLong,
+    /// "This display name has characters that aren't allowed.".
+    ProfileNameBadChars,
+    /// "About me can be at most 300 characters.".
+    ProfileAboutTooLong,
+    /// "{count} / {max}".
+    ProfileCounter,
+    /// "@{username}".
+    ProfileHandle,
+    /// "Leaving with unsaved changes asks first".
+    ProfileLeaveHint,
+    /// "Unsaved changes".
+    UnsavedTitle,
+    /// "Your profile has changes that are not saved yet.".
+    UnsavedBody,
+    /// "Keep editing".
+    KeepEditing,
+    /// "Discard".
+    Discard,
     /// The member list with nobody in it.
     MembersEmpty,
     /// A member's game line: "Playing {game}".
@@ -537,6 +589,34 @@ fn english(key: Key) -> &'static str {
         Key::TotpVerifying => "Verifying…",
         Key::TotpFailed => "Verification failed.",
         Key::Cancel => "Cancel",
+        Key::EditProfile => "Edit profile",
+        Key::ProfileHeading => "Profile",
+        Key::ProfileDisplayName => "Display name",
+        Key::ProfileDisplayNamePlaceholder => "Shown instead of your username",
+        Key::ProfileAbout => "About me",
+        Key::ProfileAboutPlaceholder => "A little about you",
+        Key::ProfileBannerColour => "Banner colour",
+        Key::ProfileBannerNone => "No colour",
+        Key::ProfileSave => "Save profile",
+        Key::ProfileSaving => "Saving...",
+        Key::ProfileSaved => "Profile saved.",
+        Key::ProfileSaveFailed => "Failed to save profile.",
+        Key::ProfileTimedOut => "You can't change your display name while you are timed out.",
+        Key::ProfileRateLimited => "Too many changes. Try again in a minute.",
+        Key::ProfileRejected => {
+            "The server did not accept this profile. Check the fields and try again."
+        }
+        Key::ProfileUnavailable => "Your profile can't be saved until the connection is back.",
+        Key::ProfileNameTooLong => "A display name can be at most 32 characters.",
+        Key::ProfileNameBadChars => "This display name has characters that aren't allowed.",
+        Key::ProfileAboutTooLong => "About me can be at most 300 characters.",
+        Key::ProfileCounter => "{count} / {max}",
+        Key::ProfileHandle => "@{username}",
+        Key::ProfileLeaveHint => "Leaving with unsaved changes asks first",
+        Key::UnsavedTitle => "Unsaved changes",
+        Key::UnsavedBody => "Your profile has changes that are not saved yet.",
+        Key::KeepEditing => "Keep editing",
+        Key::Discard => "Discard",
         Key::CertFirstUseTitle => "New Server Certificate",
         Key::CertFirstUseHeading => "Confirm the certificate fingerprint",
         Key::CertFirstUseDescription => {

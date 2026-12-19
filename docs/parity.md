@@ -99,7 +99,7 @@ Settings rows are the settings tabs of the current client.
 | --- | --- |
 | Member list | partial: core keeps profiles, roles, timeouts and presence; the view model groups members as UI-13 (hoisted roles, then Online, then Offline, role name colours); drawn with group counts, presence dots, the custom status or game line, a speaker for members in voice and offline rows dimmed; no profile popup or folding groups |
 | Profile popup / card | not started |
-| Own profile edit | not started |
+| Own profile edit | partial: Settings > Account (UI-16) edits display name (32, counter), about me (300, counter) and banner colour (five swatches or none) with a live preview card and one Save profile; checks as you type, sends only what changed, says why a save failed, and asks before leaving with unsaved changes; opened from the status menu and the settings nav's Edit profile link; avatar and banner image upload not started |
 | Permissions (client-side) | not started |
 | Moderation menus | not started |
 | Moderation queue (reports, appeals) | not started |
@@ -112,7 +112,7 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| Own status | partial: the user bar's status menu (UI-14) sets Online, Idle, Do Not Disturb or Invisible and the custom status line, copies the user ID and logs out (UI-17: asks first, then forgets this account's saved password and Auto connect on this PC); changes wait for the server's one-per-10-s budget and a rate-limited one goes again; status durations, "clear after", a message when the server refuses a change, Edit profile and keeping the chosen status across launches not started |
+| Own status | partial: the user bar's status menu (UI-14) sets Online, Idle, Do Not Disturb or Invisible and the custom status line, copies the user ID and opens Edit profile, logs out (UI-17: asks first, then forgets this account's saved password and Auto connect on this PC); changes wait for the server's one-per-10-s budget and a rate-limited one goes again; status durations, "clear after", a message when the server refuses a change and keeping the chosen status across launches not started |
 | Auto-idle | done: after ten minutes without input (system-wide on Windows, GNOME and KDE on X11; our own windows elsewhere) an Online becomes an automatic Idle, and the first keystroke, sent message or OS-seen input brings it back; Do Not Disturb, Invisible, a chosen Idle and a status another device set are never touched. Not yet: Wayland `ext-idle-notify-v1`, own speaking in a call as activity |
 | Game activity | partial: core keeps game activity from `ready` and `presence`; the member list shows "Playing {game}" |
 | Music / listening activity | partial: core keeps listening activity from `ready` and `presence`; not drawn yet |
@@ -175,7 +175,7 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| Settings tab: Account | not started |
+| Settings tab: Account | partial: Profile section (UI-16, see Own profile edit); password, two-step sign-in, sessions and account deletion not started |
 | Settings tab: Safety | not started |
 | Settings tab: My uploads | not started |
 | Settings tab: Appearance | partial: theme tiles (Dark, Neon glow, Midnight, Gunmetal, Light, Match my computer) that apply at once and follow the OS mode; font size, zoom, density, time format, custom themes and the rest not started |
@@ -188,7 +188,7 @@ Settings rows are the settings tabs of the current client.
 | Settings tab: Advanced | not started |
 | Settings tab: Logs | not started |
 | Settings tab: About | partial: app version and licence; update check and links not started |
-| Settings overlay chrome | partial: window over the app (UI-15) from the user bar's gear, breadcrumb, search over tab names and settings, Escape and X close, nav with the signed-in user, Log out and version; only built tabs are listed; Edit profile link not started |
+| Settings overlay chrome | partial: window over the app (UI-15) from the user bar's gear, breadcrumb, search over tab names and settings, Escape and X close, nav with the signed-in user, Edit profile link, Log out and version; only built tabs are listed |
 
 ## Admin panel
 
@@ -219,7 +219,7 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| Themes | partial: Gunmetal tokens, mapped onto the kit theme; no other themes or switching |
+| Themes | partial: the five built-in palettes and Match my computer, picked in Settings > Appearance (D-142); custom themes not started |
 | i18n | partial: typed English text table (D-35); Fluent catalogs not started |
 | Fonts and emoji assets | not started |
 

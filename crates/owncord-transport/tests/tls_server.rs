@@ -446,7 +446,15 @@ async fn patch_json_sends_a_patch_with_the_body_and_the_bearer() {
         seen.to_ascii_lowercase()
             .contains("content-type: application/json")
     );
-    assert!(seen.ends_with(r#"{"about":"","username":"me"}"#), "{seen}");
+    // Key order depends on whether a workspace build turns on
+    // serde_json's `preserve_order` (G-423): compare the parsed body.
+    let sent = seen.rsplit("\r\n\r\n").next().unwrap_or_default();
+    let sent: serde_json::Value = serde_json::from_str(sent).unwrap();
+    assert_eq!(
+        sent,
+        serde_json::json!({"username": "me", "about": ""}),
+        "{seen}"
+    );
 }
 
 #[tokio::test]
