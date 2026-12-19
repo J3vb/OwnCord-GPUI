@@ -425,6 +425,10 @@ pub enum Key {
     NoticeAttachmentOther,
     /// "OwnCord" (notification title in streamer mode).
     NoticeStreamerTitle,
+    /// "Image unavailable": a picture that did not load.
+    ImageUnavailable,
+    /// "Retry image": loads a failed picture again.
+    RetryImage,
     /// "New message" (notification body in streamer mode).
     NoticeStreamerBody,
     /// "{name} (BOT)": a webhook's byline in a notification title.
@@ -848,6 +852,8 @@ fn english(key: Key) -> &'static str {
         Key::NoticeAttachmentOne => "sent an attachment",
         Key::NoticeAttachmentOther => "sent {count} attachments",
         Key::NoticeStreamerTitle => "OwnCord",
+        Key::ImageUnavailable => "Image unavailable",
+        Key::RetryImage => "Retry image",
         Key::NoticeStreamerBody => "New message",
         Key::NoticeWebhookTagged => "{name} (BOT)",
         Key::NoticeWebhookUnknown => "Webhook",

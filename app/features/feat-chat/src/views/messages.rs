@@ -1,6 +1,6 @@
 //! The main pane: channel header, the message list (`MessageList`) and the
-//! composer. Rich text, attachments and the hover toolbar arrive with
-//! lanes B and C.
+//! composer. Pictures are drawn by `pictures`; file cards and the hover
+//! toolbar arrive with their lanes.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -9,10 +9,12 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Context, ElementId, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, Styled as _, WeakEntity, Window, div,
-    prelude::FluentBuilder as _, px,
+    ParentElement, SharedString, Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _,
+    px,
 };
-use owncord_client::types::{ChannelId, MessageKey, MessageRow, ReplySnippet, RowState, UserId};
+use owncord_client::types::{
+    ChannelId, MessageKey, MessageRow, ReplySnippet, RowState, SessionId, UserId,
+};
 use owncord_ui::components::{
     Chip, Delivery, MessageRowView, ReactionChips, ReplyLine, ReplyQuote, first_line,
 };
@@ -60,12 +62,13 @@ pub(crate) struct RowContext {
     pub(crate) shell: WeakEntity<ServerShell>,
     pub(crate) revealed: Revealed,
     pub(crate) names: Names,
+    pub(crate) session: SessionId,
 }
 
 /// Draws the main pane's rows.
 pub(crate) fn row_renderer(ctx: RowContext) -> RenderRow {
     let ctx = Rc::new(ctx);
-    Rc::new(move |r, ix, _, cx| row(r, ix, &ctx, cx))
+    Rc::new(move |r, ix, window, cx| row(r, ix, &ctx, window, cx))
 }
 
 fn day_text(label: DayLabel) -> SharedString {
@@ -136,7 +139,13 @@ fn reactions(row: &MessageRow, ix: usize, ctx: &Rc<RowContext>) -> Option<AnyEle
     Some(view.into_any_element())
 }
 
-fn row(r: &WindowRow, ix: usize, ctx: &Rc<RowContext>, cx: &mut App) -> AnyElement {
+fn row(
+    r: &WindowRow,
+    ix: usize,
+    ctx: &Rc<RowContext>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let today = ctx.today.get();
     let time = match (r.starts_group, r.local_time) {
         (true, Some(local)) => time_text(time_label(local, today)),
@@ -170,6 +179,12 @@ fn row(r: &WindowRow, ix: usize, ctx: &Rc<RowContext>, cx: &mut App) -> AnyEleme
         .revealed(revealed)
         .text_color(color)
         .on_action(move |action, window, cx| on_action(&on_ctx, key, &rich, action, window, cx));
+    let pictures = super::pictures::blocks(ctx.session, ix, &r.row.attachments, window, cx);
+    let body = div()
+        .flex()
+        .flex_col()
+        .child(body)
+        .when_some(pictures, ParentElement::child);
     // No per-row spacing that depends on the row's place: the list caches
     // each row's height, so the list itself carries the bottom padding.
     div()

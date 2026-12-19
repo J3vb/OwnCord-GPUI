@@ -5,6 +5,8 @@ pub mod decode;
 pub mod store;
 
 pub use decode::{DecodeFailure, DecodedImage, Fit, ImageFormat, decode, fit_size, sniff};
+pub use owncord_transport::{MediaReply, TransportError};
 pub use store::{
-    ImageFailure, ImageKey, ImageSource, ImageState, ImageStore, ImageStoreConfig, MediaFetch,
+    BoxFuture, ImageFailure, ImageKey, ImageSource, ImageState, ImageStore, ImageStoreConfig,
+    MediaFetch,
 };
