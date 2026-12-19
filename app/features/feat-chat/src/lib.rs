@@ -7,6 +7,7 @@
 //! `owncord-core` and `owncord-client`).
 
 pub mod actions;
+pub mod pictures;
 pub mod views;
 
 use std::rc::Rc;
@@ -18,6 +19,7 @@ use owncord_client::types::{
 use owncord_ui::DestinationRegistry;
 use owncord_viewmodel::{RouteKind, ViewModels, VoiceControl};
 
+pub use pictures::{Pictures, follow_reconnects, init_pictures};
 pub use views::shell::ServerShell;
 
 /// Why a message was not taken for sending. The composer keeps its text

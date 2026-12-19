@@ -19,8 +19,8 @@ pub use owncord_core::{
 pub use owncord_persist::AppPaths;
 pub use owncord_proto::RequestId;
 pub use owncord_proto::payloads::{
-    ChannelKind, MAX_MESSAGE_CHARS, MessageKind, ReactionAction, SearchHit, SearchPage, UserStatus,
-    VoiceStateRow, message_too_long,
+    Attachment, ChannelKind, MAX_MESSAGE_CHARS, MessageKind, ReactionAction, SearchHit, SearchPage,
+    UserStatus, VoiceStateRow, message_too_long,
 };
 pub use owncord_proto::{
     CategoryId, ChannelId, ClientMessageId, MessageId, RoleId, SessionId, UserId,

@@ -189,6 +189,18 @@ impl ServerShell {
         });
     }
 
+    /// Opens Settings on Account > Profile (the status menu's Edit
+    /// profile, UI-16).
+    pub fn edit_profile(&mut self, cx: &mut Context<Self>) {
+        self.status_menu = false;
+        let navigator = self.models.read(cx).navigator.clone();
+        navigator.update(cx, |n, cx| {
+            if n.open_settings(owncord_viewmodel::SettingsTab::Account) {
+                cx.notify();
+            }
+        });
+    }
+
     /// Asks before logging out of the active session (UI-17): Cancel has
     /// the focus; Escape or a click outside cancels.
     pub fn confirm_log_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -381,6 +393,10 @@ pub fn status_menu(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl I
                         )
                     })
                     .child(divider())
+                    .child(
+                        action("edit-profile", Key::EditProfile)
+                            .on_click(cx.listener(|this, _, _, cx| this.edit_profile(cx))),
+                    )
                     .child(
                         action("copy-user-id", Key::CopyUserId)
                             .on_click(cx.listener(|this, _, _, cx| this.copy_user_id(cx))),

@@ -21,6 +21,7 @@
 pub mod deep_link;
 pub mod link;
 mod markup;
+pub mod profile_input;
 mod rich;
 mod sanitize;
 pub mod search;

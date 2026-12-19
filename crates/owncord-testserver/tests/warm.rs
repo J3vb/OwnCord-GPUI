@@ -138,6 +138,7 @@ impl Harness {
             history: server.history(),
             dms: server.dms(),
             assets: server.assets(),
+            profile_source: server.profile(),
             warm: Some(Warm {
                 seed,
                 sink: saves.clone(),

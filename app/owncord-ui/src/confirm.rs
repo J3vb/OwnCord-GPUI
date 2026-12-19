@@ -25,6 +25,7 @@ pub struct ConfirmDialog {
     confirm: Text,
     kind: ButtonKind,
     cancel_focus: FocusHandle,
+    cancel_label: Text,
     on_confirm: OnChoice,
     on_cancel: OnChoice,
 }
@@ -49,6 +50,7 @@ impl ConfirmDialog {
             confirm,
             kind,
             cancel_focus: cx.focus_handle(),
+            cancel_label: Text::new(Key::Cancel),
             on_confirm,
             on_cancel,
         }
@@ -100,6 +102,12 @@ impl ConfirmDialog {
         let cancel = dialog.read(cx).cancel_handle();
         window.focus(&cancel, cx);
         dialog
+    }
+
+    /// Names the Cancel button `label` ("Keep editing").
+    pub fn set_cancel_label(&mut self, label: Text, cx: &mut Context<Self>) {
+        self.cancel_label = label;
+        cx.notify();
     }
 
     /// Cancel's focus handle: focus it after pushing the dialog.
@@ -155,7 +163,7 @@ impl Render for ConfirmDialog {
                             Button::new(
                                 gpui::SharedString::from(cancel_id),
                                 ButtonKind::Secondary,
-                                Text::new(Key::Cancel),
+                                self.cancel_label.clone(),
                             )
                             .track_focus(&self.cancel_focus)
                             .on_click(move |window, cx| on_cancel(window, cx)),

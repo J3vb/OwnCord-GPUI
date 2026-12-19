@@ -7,14 +7,15 @@
 
 pub mod actions;
 pub mod pages;
+pub mod profile;
 pub mod window;
 
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{App, AppContext as _, Entity, SharedString, Task};
-use owncord_client::SettingsStore;
 use owncord_client::types::{DeviceInfo, SessionId};
+use owncord_client::{ProfileChanges, ProfileEditError, SettingsStore};
 use owncord_ui::DestinationRegistry;
 use owncord_viewmodel::{RouteKind, ViewModels};
 
@@ -30,6 +31,15 @@ pub trait SettingsActions: 'static {
 
     /// Logs out of `session` after the user confirmed (UI-17).
     fn log_out(&self, session: SessionId, cx: &mut App);
+
+    /// Saves the changed profile fields of the user signed in on
+    /// `session`.
+    fn update_profile(
+        &self,
+        session: SessionId,
+        changes: ProfileChanges,
+        cx: &mut App,
+    ) -> Task<Result<(), ProfileEditError>>;
 
     /// The app version shown in the nav and on About.
     fn version(&self) -> SharedString;
