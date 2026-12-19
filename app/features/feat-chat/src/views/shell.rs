@@ -95,6 +95,8 @@ pub struct ServerShell {
     pub(crate) overlay: Entity<OverlayHost>,
     /// The reply being written (UI-26).
     pub(crate) replying: Option<super::message_actions::Replying>,
+    /// The message being edited in place (UI-28).
+    pub(crate) editing: Option<super::message_actions::Editing>,
     /// The confirm dialog last opened.
     pub(crate) confirm: Option<gpui::WeakEntity<owncord_ui::ConfirmDialog>>,
     /// The session the open confirm dialog is about.
@@ -177,6 +179,22 @@ impl ServerShell {
         // The midnight timer runs on monotonic time, which stops while the
         // machine sleeps (G-035): a resume past midnight is caught when the
         // window becomes active again.
+        // Up in the empty composer edits the viewer's last message. The
+        // field binds Up to its own caret move, which runs before any key
+        // listener, so this looks at the key first.
+        let me = cx.entity().downgrade();
+        subs.push(cx.intercept_keystrokes(move |ev, window, cx| {
+            let k = &ev.keystroke;
+            if k.key != "up" || k.modifiers.modified() {
+                return;
+            }
+            let began = me
+                .update(cx, |s, cx| s.edit_last(window, cx))
+                .unwrap_or(false);
+            if began {
+                cx.stop_propagation();
+            }
+        }));
         subs.push(cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 this.refresh_today(cx);
@@ -253,6 +271,7 @@ impl ServerShell {
             models,
             chat,
             replying: None,
+            editing: None,
             composer,
             open: None,
             today,
@@ -401,8 +420,9 @@ impl ServerShell {
         cx: &mut Context<Self>,
     ) {
         self.park_draft(window, cx);
-        // A reply belongs to the channel it was started in.
+        // A reply or an edit belongs to the channel it was started in.
         self.replying = None;
+        self.editing = None;
         let Some((session, channel)) = target else {
             return;
         };
@@ -714,6 +734,12 @@ impl ServerShell {
         } else if self.dock.update(cx, |d, cx| d.escape(window, cx)) {
             // The "+N" menu, the Direct panel, or the DM popup closed.
             cx.stop_propagation();
+        } else if let Some(e) = self.editing.as_ref() {
+            // An Escape that ends an input method's composition is its own.
+            if !e.composing(cx) {
+                self.cancel_edit(window, cx);
+                cx.stop_propagation();
+            }
         } else if self.replying.is_some() {
             self.cancel_reply(cx);
             cx.stop_propagation();

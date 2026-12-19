@@ -1389,6 +1389,20 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-19; Status: resolved (2026-12-19).
 - Refs: `app/owncord-bridge/src/pump.rs`.
 
+### G-462 A new edit field put its text before the caret
+- Symptom: typing in a freshly opened edit field (UI-28) put the text at the start of the message, not after it.
+- Cause: the kit's `set_value` on a textarea that has not been drawn yet leaves the caret at offset 0, though it moves it to the end once laid out.
+- Fix: `ComposerEditor::insert` puts the text at the caret through the input handler, so the caret ends after it; the edit field uses it after `focus`. `up_in_the_empty_composer_edits_the_last_own_message` types after the text.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/owncord-ui/src/kit.rs`, `app/features/feat-chat/src/views/message_actions.rs`.
+
+### G-463 A key listener never saw Up in the composer
+- Symptom: Up in the empty composer should edit the last own message, but a `on_key_down` or `capture_key_down` listener on the shell never got the key.
+- Cause: GPUI matches key bindings before it calls key listeners; the textarea binds Up to its caret move, which takes the key.
+- Fix: the shell registers `cx.intercept_keystrokes`, which runs before bindings, and stops the key only when it starts an edit (composer focused, empty, not composing).
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `gpui` `App::intercept_keystrokes`; `app/features/feat-chat/src/views/shell.rs`.
+
 ## Rich content (lane R)
 
 ### G-441 Feature crate tests do not link in a bare Linux container
