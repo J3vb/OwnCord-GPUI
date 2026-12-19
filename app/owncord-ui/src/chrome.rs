@@ -5,8 +5,8 @@
 //! per platform are design item 10.9-2.
 
 use gpui::{
-    AnyElement, IntoElement, ParentElement, RenderOnce, StyleRefinement, Styled, Window,
-    WindowDecorations, WindowOptions,
+    AnyElement, InteractiveElement, IntoElement, MouseButton, ParentElement, RenderOnce,
+    StyleRefinement, Styled, Window, WindowDecorations, WindowOptions,
 };
 use gpui_kit::component::{TitleBar, WindowBorder};
 
@@ -62,6 +62,20 @@ impl RenderOnce for TopBar {
         self.inner
     }
 }
+
+/// A clickable element inside the [`TopBar`]. The bar is the window's drag
+/// area, so on Windows a press inside it arrives through the caption hit
+/// test: unless an element handles the press, the system starts a window
+/// move and swallows the release, and the click never happens (G-380).
+pub trait TopBarControl: InteractiveElement + Sized {
+    /// Takes left presses so they reach the element instead of moving the
+    /// window.
+    fn top_bar_control(self) -> Self {
+        self.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+    }
+}
+
+impl<E: InteractiveElement> TopBarControl for E {}
 
 /// The window frame: resize edges and, on Linux, the shadow around a
 /// client-decorated window.

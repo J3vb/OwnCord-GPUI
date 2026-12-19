@@ -167,6 +167,9 @@ Direct button; a tab or a pick in the Direct panel opens the conversation in a
 380 x 470 popup above the bottom bar with call, open in the main chat,
 minimise and close. One popup expanded at a time.
 
+Status: picked, not drawn yet. The Direct button appears with the DM screens
+(phase 2).
+
 ## UI-13 Member list
 
 ![UI-13](design/13A-members-roles.png)
@@ -185,3 +188,5 @@ Avatar with presence, name and status, then mic, deafen and settings. A click
 on the avatar or name opens the status menu: Online, Idle, Do Not Disturb,
 Invisible (with their one-line notes), Set a custom status, Edit profile, Copy
 user ID, Sign out.
+
+Status: the settings button appears with the settings screens (phase 2).

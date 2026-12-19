@@ -592,15 +592,6 @@ impl ServerShell {
     pub fn fold(window: &Window) -> Fold {
         Fold::for_width(f32::from(window.viewport_size().width))
     }
-
-    pub(crate) fn toggle_direct(&mut self, cx: &mut Context<Self>) {
-        let navigator = self.models.read(cx).navigator.clone();
-        navigator.update(cx, |n, cx| {
-            n.toggle_direct();
-            cx.notify();
-        });
-        cx.notify();
-    }
 }
 
 impl Render for ServerShell {
