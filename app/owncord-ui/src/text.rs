@@ -509,6 +509,12 @@ pub enum Key {
     ClipUnmute,
     /// "Can't play this file".
     ClipFailed,
+    /// "Open in your video player".
+    VideoOpen,
+    /// "Opening {percent}%".
+    VideoOpening,
+    /// "Can't open this video".
+    VideoFailed,
     /// "New message" (notification body in streamer mode).
     NoticeStreamerBody,
     /// "{name} (BOT)": a webhook's byline in a notification title.
@@ -1170,6 +1176,9 @@ fn english(key: Key) -> &'static str {
         Key::ClipMute => "Mute clips",
         Key::ClipUnmute => "Unmute clips",
         Key::ClipFailed => "Can't play this file",
+        Key::VideoOpen => "Open in your video player",
+        Key::VideoOpening => "Opening {percent}%",
+        Key::VideoFailed => "Can't open this video",
         Key::NoticeStreamerBody => "New message",
         Key::NoticeWebhookTagged => "{name} (BOT)",
         Key::NoticeWebhookUnknown => "Webhook",

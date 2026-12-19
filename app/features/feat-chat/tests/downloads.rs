@@ -20,7 +20,7 @@ use gpui::TestAppContext;
 use owncord_bridge::{RuntimeSlot, Tokio};
 use owncord_client::downloads::{FileSaver, SaveError};
 use owncord_client::images::BoxFuture;
-use owncord_client::types::SessionId;
+use owncord_client::types::{Attachment, SessionId};
 
 /// A saver whose downloads wait until the test lets them end.
 #[derive(Default)]
@@ -141,5 +141,91 @@ fn a_failed_download_shows_and_can_be_tried_again(cx: &mut TestAppContext) {
     assert!(save(cx), "a failed download can be tried again");
     assert!(settled(cx).is_none());
     assert_eq!(saver.saves.load(Ordering::SeqCst), 2);
+    stop(cx);
+}
+
+/// A saver that keeps opened files in a folder of its own.
+struct Opening(Arc<Saver>, PathBuf);
+
+impl FileSaver for Opening {
+    fn save(
+        &self,
+        session: SessionId,
+        id: String,
+        dest: PathBuf,
+        progress: Arc<AtomicU64>,
+    ) -> BoxFuture<'static, Result<u64, SaveError>> {
+        Shared(Arc::clone(&self.0)).save(session, id, dest, progress)
+    }
+
+    fn open_dir(&self, _: SessionId) -> Option<PathBuf> {
+        Some(self.1.clone())
+    }
+}
+
+fn video(size: u64) -> Attachment {
+    Attachment {
+        id: "v1".into(),
+        filename: "clip.mp4".into(),
+        size,
+        mime_type: Some("video/mp4".into()),
+        url: None,
+        width: None,
+        height: None,
+    }
+}
+
+/// Edge case: a video already in the cache whole opens without a second
+/// download, and one that is not downloads once however often it is
+/// clicked.
+#[gpui::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the test sets up and checks the open folder on disk"
+)]
+fn a_video_opens_from_the_cache_or_downloads_once(cx: &mut TestAppContext) {
+    let dir = std::env::temp_dir().join(format!("oc-open-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let saver = Arc::new(Saver::default());
+    cx.executor().allow_parking();
+    let opening = Arc::new(Opening(Arc::clone(&saver), dir.clone()));
+    cx.update(|cx| {
+        Tokio::init(cx, RuntimeSlot::build().unwrap());
+        feat_chat::init_downloads(opening, cx);
+    });
+    let open = |cx: &mut TestAppContext, size| {
+        cx.update(|cx| Downloads::open(session(), &video(size), cx))
+    };
+    assert!(open(cx, 5));
+    assert!(!open(cx, 5), "already downloading");
+    saver.release();
+    let state = |cx: &mut TestAppContext| cx.update(|cx| Downloads::state(session(), "v1", cx));
+    for _ in 0..500 {
+        cx.run_until_parked();
+        if state(cx).is_none() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(state(cx).is_none());
+    assert_eq!(saver.saves.load(Ordering::SeqCst), 1);
+    assert!(dir.is_dir(), "the open folder is made");
+
+    // The fake saver writes nothing: put the whole file there by hand.
+    std::fs::write(dir.join("v1-clip.mp4"), b"12345").unwrap();
+    assert!(open(cx, 5));
+    for _ in 0..500 {
+        cx.run_until_parked();
+        if state(cx).is_none() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        saver.saves.load(Ordering::SeqCst),
+        1,
+        "opened from the cache"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
     stop(cx);
 }

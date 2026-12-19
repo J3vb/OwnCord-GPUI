@@ -1210,6 +1210,13 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-19; Status: fixed.
 - Refs: `app/owncord-app/examples/scroll.rs` (`SCROLL_GATE_P99_MS`).
 
+### G-382 The mute and unmute capture test timed out on Windows
+- Symptom: `capture_sends_whole_mono_frames_and_a_mute_stops_them_at_once` timed out on a Windows runner waiting for the frame count after the unmute.
+- Cause: the device callback queued samples on the ring while muted, and the count after the unmute depended on when the sender thread drained them.
+- Fix: `CaptureFront::on_input` does not queue samples while muted (`crates/owncord-voice/src/audio/capture.rs`); test `samples_delivered_while_muted_are_not_sent_after_the_unmute`.
+- Date: 2026-12-19; Status: fixed.
+- Refs: `crates/owncord-voice/src/audio/tests.rs`.
+
 ## Real-server scenarios
 
 ### G-130 CI cannot build the app crates without the GPUI Linux packages
