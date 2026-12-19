@@ -13,8 +13,8 @@ pub use owncord_core::{
     AlertSink, AttemptId, Byline, ChannelRow, ConnectionState, Delta, DeltaGroup, DeltaKind,
     DeltaSink, DmPeer, DmRow, FailReason, GameActivity, HistoryEdge, ListeningActivity, LiveAlert,
     MemberRow, MemberTimeout, Mentions, MessageKey, MessageRow, PresenceRow, Reaction, ReplyRef,
-    ReplySnippet, Rev, RoleRow, RowState, SEARCH_PAGE, SearchFailure, SearchRequest, SearchSort,
-    SharedAccumulator, UnreadRow, VisiblePanes, WindowKey, rich_of,
+    ReplySnippet, ReplyTo, Rev, RoleRow, RowState, SEARCH_PAGE, SearchFailure, SearchRequest,
+    SearchSort, SharedAccumulator, UnreadRow, VisiblePanes, WindowKey, rich_of,
 };
 pub use owncord_persist::AppPaths;
 pub use owncord_proto::RequestId;

@@ -35,11 +35,22 @@ pub const BUILT: &[SettingsTab] = &[
     SettingsTab::Account,
     SettingsTab::Appearance,
     SettingsTab::VoiceVideo,
+    SettingsTab::Notifications,
     SettingsTab::About,
 ];
 
 /// The tab the user bar's settings button opens.
 pub const FIRST: SettingsTab = SettingsTab::Account;
+
+/// The Notifications page's switches: key and label. Sounds and taskbar
+/// flash join once this client plays sounds and flashes (no dead UI).
+pub const NOTIFICATION_SWITCHES: &[(&str, Key)] = &[
+    (
+        registry::DESKTOP_NOTIFICATIONS,
+        Key::SettingsDesktopNotifications,
+    ),
+    (registry::UNREAD_BADGE, Key::SettingsUnreadBadge),
+];
 
 /// The settings a page shows, with their labels: the search matches them.
 pub fn page_settings(tab: SettingsTab) -> &'static [(&'static str, Key)] {
@@ -51,6 +62,7 @@ pub fn page_settings(tab: SettingsTab) -> &'static [(&'static str, Key)] {
             ("", Key::ProfileAbout),
             ("", Key::ProfileBannerColour),
         ],
+        SettingsTab::Notifications => NOTIFICATION_SWITCHES,
         SettingsTab::VoiceVideo => &[
             (registry::INPUT_DEVICE, Key::SettingsInputDevice),
             (registry::OUTPUT_DEVICE, Key::SettingsOutputDevice),

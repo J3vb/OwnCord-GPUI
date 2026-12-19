@@ -15,7 +15,7 @@ use gpui::{
     App, AppContext as _, Bounds, Entity, Pixels, Size, TestAppContext, VisualTestContext, px, size,
 };
 use owncord_client::types::{
-    ChannelId, MessageAction, MessageId, SessionId, UserId, UserStatus, WindowKey,
+    ChannelId, MessageAction, MessageId, ReplyTo, SessionId, UserId, UserStatus, WindowKey,
 };
 use owncord_viewmodel::{TimeZone, ViewModels, VoiceControl, fixtures};
 
@@ -57,6 +57,17 @@ impl ChatActions for Chat {
     fn leave_voice(&self, _: SessionId, _: &mut App) {}
     fn set_voice_control(&self, _: VoiceControl, _: &mut App) {}
     fn log_out(&self, _: SessionId, _: &mut App) {}
+    fn send_reply(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        text: String,
+        _: ReplyTo,
+        _: &mut App,
+    ) -> Result<(), SendRejected> {
+        self.0.0.borrow_mut().push((session, channel, text));
+        Ok(())
+    }
     fn message_action(
         &self,
         _: SessionId,
@@ -243,10 +254,10 @@ fn the_popup_is_anchored_to_its_tab_and_sends_to_the_dm(cx: &mut TestAppContext)
     );
 }
 
-/// A reaction chip in the popup reacts in the DM, not in the channel the
-/// main pane shows.
+/// A reaction chip and the hover bar in the popup act in the DM, not in
+/// the channel the main pane shows.
 #[gpui::test]
-fn a_reaction_chip_in_the_popup_reacts_in_the_dm(cx: &mut TestAppContext) {
+fn the_popup_rows_act_in_the_dm(cx: &mut TestAppContext) {
     use std::sync::Arc;
 
     use owncord_client::types::{DeltaGroup, DeltaKind, Reaction, ReactionAction, Rev};
@@ -278,17 +289,38 @@ fn a_reaction_chip_in_the_popup_reacts_in_the_dm(cx: &mut TestAppContext) {
         });
     });
     r.vcx.run_until_parked();
+    // The hover bar acts in the DM too, and offers no Reply: replies are
+    // written in the main composer.
+    let chip = r.bounds("reaction-chip-0");
+    r.vcx
+        .simulate_mouse_move(chip.center(), None, gpui::Modifiers::none());
+    r.vcx.run_until_parked();
+    let (dm_row, general_row) = (
+        fixtures::messages(DM, 1)[0].clone(),
+        fixtures::messages(fixtures::GENERAL, 1)[0].clone(),
+    );
+    let (in_dm, in_main) = r.shell.read_with(&r.vcx, |s, cx| {
+        (
+            s.affordances_for(&dm_row, cx).reply,
+            s.affordances_for(&general_row, cx).reply,
+        )
+    });
+    assert!(!in_dm && in_main, "Reply only in the main pane's channel");
+    r.click("hover-pin-0");
     r.click("reaction-chip-0");
     assert_eq!(
         r.sent.1.borrow().as_slice(),
-        [(
-            ch(DM),
-            message,
-            MessageAction::React {
-                emoji: "\u{1F44D}".into(),
-                action: ReactionAction::Remove,
-            },
-        )]
+        [
+            (ch(DM), message, MessageAction::Pin { pinned: true }),
+            (
+                ch(DM),
+                message,
+                MessageAction::React {
+                    emoji: "\u{1F44D}".into(),
+                    action: ReactionAction::Remove,
+                },
+            ),
+        ]
     );
 }
 

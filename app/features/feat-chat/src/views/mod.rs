@@ -9,6 +9,7 @@ pub mod dm_people;
 pub mod dm_popup;
 pub mod dm_resize;
 pub(crate) mod files;
+pub mod message_actions;
 pub mod messages;
 pub mod offline;
 pub mod panels;

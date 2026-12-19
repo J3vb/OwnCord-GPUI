@@ -14,7 +14,7 @@ use gpui::{
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox as KitCheckbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{Icon as KitIcon, Sizable as _};
 
 use crate::text::{Text, UserText};
@@ -53,7 +53,13 @@ gpui_kit::assets::icon_assets!(
         FileVideoCamera,
         Keyboard,
         ScrollText,
-        LogOut
+        LogOut,
+        Reply,
+        Pin,
+        PinOff,
+        Trash,
+        Ellipsis,
+        Copy
     ]
 );
 
@@ -494,6 +500,13 @@ impl Button {
         self
     }
 
+    /// The small size (a message's hover bar).
+    #[must_use]
+    pub fn small(mut self) -> Self {
+        self.inner = self.inner.small();
+        self
+    }
+
     /// Fills the parent's width.
     #[must_use]
     pub fn full_width(mut self) -> Self {
@@ -540,6 +553,7 @@ type MenuHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 pub struct MenuItem {
     label: SharedString,
     danger: bool,
+    separator: bool,
     on_click: MenuHandler,
 }
 
@@ -558,7 +572,16 @@ impl MenuItem {
         Self {
             label,
             danger: false,
+            separator: false,
             on_click: Rc::new(on_click),
+        }
+    }
+
+    /// A line between groups of entries.
+    pub fn separator() -> Self {
+        Self {
+            separator: true,
+            ..Self::labelled(SharedString::default(), |_, _| {})
         }
     }
 
@@ -570,22 +593,47 @@ impl MenuItem {
     }
 }
 
+fn fill_menu(mut menu: PopupMenu, items: &[MenuItem]) -> PopupMenu {
+    for item in items {
+        if item.separator {
+            menu = menu.separator();
+            continue;
+        }
+        let f = Rc::clone(&item.on_click);
+        let mut entry = PopupMenuItem::new(item.label.clone()).on_click(move |_, w, cx| f(w, cx));
+        if item.danger {
+            entry = entry.danger();
+        }
+        menu = menu.item(entry);
+    }
+    menu
+}
+
 impl Button {
     /// Opens a menu of `items` under the button on click.
     pub fn with_menu(self, items: Vec<MenuItem>) -> impl IntoElement {
-        self.inner.dropdown_menu(move |mut menu, _, _| {
-            for item in &items {
-                let f = Rc::clone(&item.on_click);
-                let mut entry =
-                    PopupMenuItem::new(item.label.clone()).on_click(move |_, w, cx| f(w, cx));
-                if item.danger {
-                    entry = entry.danger();
-                }
-                menu = menu.item(entry);
-            }
-            menu
-        })
+        self.inner
+            .dropdown_menu(move |menu, _, _| fill_menu(menu, &items))
     }
+
+    /// Opens the menu `items` builds when clicked (built at each opening,
+    /// so it shows the state of that moment).
+    pub fn with_menu_from(
+        self,
+        items: impl Fn(&App) -> Vec<MenuItem> + 'static,
+    ) -> impl IntoElement {
+        self.inner
+            .dropdown_menu(move |menu, _, cx| fill_menu(menu, &items(cx)))
+    }
+}
+
+/// Opens the menu `items` builds on a right click (or Shift+F10) on `el`.
+pub fn context_menu(
+    el: gpui::Stateful<gpui::Div>,
+    items: impl Fn(&App) -> Vec<MenuItem> + 'static,
+) -> impl IntoElement {
+    use gpui_kit::component::menu::ContextMenuExt as _;
+    el.context_menu(move |menu, _, cx| fill_menu(menu, &items(cx)))
 }
 
 /// A tick box with a label.

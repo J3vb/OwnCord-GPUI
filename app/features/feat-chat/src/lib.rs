@@ -15,7 +15,7 @@ use std::rc::Rc;
 
 use gpui::{App, AppContext as _, Entity};
 use owncord_client::types::{
-    ChannelId, MessageAction, MessageId, SessionId, UserId, UserStatus, WindowKey,
+    ChannelId, MessageAction, MessageId, ReplyTo, SessionId, UserId, UserStatus, WindowKey,
 };
 use owncord_ui::DestinationRegistry;
 use owncord_viewmodel::{RouteKind, ViewModels, VoiceControl};
@@ -49,6 +49,21 @@ pub trait ChatActions: 'static {
         session: SessionId,
         channel: ChannelId,
         text: String,
+        cx: &mut App,
+    ) -> Result<(), SendRejected>;
+
+    /// Sends `text` to `channel` as a reply to `to` (the reply bar); as
+    /// [`ChatActions::send_message`] otherwise.
+    ///
+    /// # Errors
+    ///
+    /// [`SendRejected`] when the message was not queued.
+    fn send_reply(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        text: String,
+        to: ReplyTo,
         cx: &mut App,
     ) -> Result<(), SendRejected>;
 

@@ -179,6 +179,16 @@ fn row(
         .revealed(revealed)
         .text_color(color)
         .on_action(move |action, window, cx| on_action(&on_ctx, key, &rich, action, window, cx));
+    let gates = ctx
+        .shell
+        .upgrade()
+        .map(|s| s.read(cx).affordances_for(&r.row, cx))
+        .unwrap_or_default();
+    let toolbar = super::message_actions::hover_bar(&r.row, ix, gates, &ctx.shell);
+    let menu = {
+        let (row, shell) = (Arc::clone(&r.row), ctx.shell.clone());
+        move |_: &App| super::message_actions::menu_items(&row, gates, &shell)
+    };
     let pictures = super::pictures::blocks(ctx.session, ix, &r.row.attachments, window, cx);
     let files = super::files::cards(ctx.session, ix, &r.row.attachments, cx);
     let body = div()
@@ -189,7 +199,8 @@ fn row(
         .when_some(files, ParentElement::child);
     // No per-row spacing that depends on the row's place: the list caches
     // each row's height, so the list itself carries the bottom padding.
-    div()
+    let el = div()
+        .id(ElementId::NamedInteger("message-row".into(), ix as u64))
         .debug_selector(move || format!("message-row-{ix}"))
         .child(
             MessageRowView::new(
@@ -203,6 +214,7 @@ fn row(
                 reply_quote(&r.row, ctx.window.read(cx))
                     .map(|q| ReplyLine::new(q).into_any_element()),
             )
+            .toolbar(toolbar)
             .footer(reactions(&r.row, ix, ctx))
             .when_some(r.local_time, |v, local| {
                 v.time_detail(
@@ -210,8 +222,8 @@ fn row(
                     full_date_time(local).into(),
                 )
             }),
-        )
-        .into_any_element()
+        );
+    owncord_ui::kit::context_menu(el, menu).into_any_element()
 }
 
 fn on_action(
@@ -510,6 +522,7 @@ pub fn main_pane(
                 .flex_none()
                 .px(t.space.s4)
                 .pb(t.space.s4)
+                .children(super::message_actions::reply_bar(shell, cx))
                 .child(shell.composer.render("composer".into())),
         )
 }

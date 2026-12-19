@@ -38,7 +38,7 @@ Settings rows are the settings tabs of the current client.
 | Feature | Status |
 | --- | --- |
 | Channel list / sidebar | partial: categories, text and voice channels, voice participants, keyboard next/previous, unread channels bright with a pip and a red mention count (UI-13); no collapse or context menu |
-| Message list | partial: rich text, grouped by author, day dividers ("Today", "Yesterday", full date), follow-up times on hover, the full date and time on hovering a time, placeholder rows while loading, a welcome line in an empty channel, 10,000-row scroll measured (B5); dates and times are not region-aware yet; no attachments or hover toolbar |
+| Message list | partial: rich text, grouped by author, day dividers ("Today", "Yesterday", full date), follow-up times on hover, the full date and time on hovering a time, placeholder rows while loading, a welcome line in an empty channel, 10,000-row scroll measured (B5); dates and times are not region-aware yet; no attachments |
 | History fetch, windows, gap fill | not started |
 | Composer | partial: single-line plain text send; no multiline, mentions, attachments or drafts |
 | Optimistic send + retry | not started |
@@ -51,7 +51,7 @@ Settings rows are the settings tabs of the current client.
 | Typing indicator | partial: core tracks who types per channel (5 s expiry, ends on their message, ban or channel delete); drawn as the line above the composer (one, two, three names, then "Several people") |
 | Read state and unread | partial: core keeps unread and mention counters per channel from `ready`, `read_state`, `mention_count`, `channel_activity` and live messages, and marks the main channel read while the window is focused and at the bottom; DMs, threads, mark unread and the NEW line not yet; drawn in the sidebar and on the server tabs |
 | Webhook, imported and server rows | partial: rows carry who to name (webhook name with a bot mark and picture, imported name and colour) and the server row kind, a kind from a newer server included; not drawn yet |
-| Message context menu / action bar | not started |
+| Message context menu / action bar | partial (UI-25): the hover bar (three quick reactions, Reply on others' messages, Pin or Unpin, Delete, More) and the right-click menu (Reply, Copy Text, Pin or Unpin Message, Delete Message), each shown only where the viewer may use it; Delete asks first with the message shown (Shift skips the ask, UI-28); the reply bar above the composer with the @ ON / OFF mention toggle, Escape or the close button drops it (UI-26). Not yet: Add Reaction and the picker, Edit, Forward, Create Thread, Mark Unread, Report, Copy Message ID; quick reactions are the fixed picks until recent emoji are kept |
 | Jump to message / permalinks | not started |
 | Media gallery | not started |
 | NSFW / content consent gate | partial: the viewer's acknowledgement per channel is kept in core (`ready`, `nsfw_ack`); no gate UI yet |
@@ -124,8 +124,8 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| Desktop notifications | partial: Linux adapter (replace per channel, click opens the channel) built and tested; Windows toasts (replace per channel by tag, click opens the channel through the `owncord-next://` link) built; the when-to-notify rules (a port of the current client's, D-44) built, tested and wired: live messages, activity and mention rises become popups, a webhook named by its byline and marked BOT; channels of a server that is not the one shown, DMs and threads are not known by name yet; flash and chime planned only |
-| Unread badge | partial: sidebar channel rows and server tabs; the count (unread mentions plus every unread direct message, over all signed-in servers) shows on the taskbar (Windows: an overlay with 1 to 9, then "9+"; Linux: the dock's launcher count on KDE Plasma and Ubuntu's dock) and on the tray (a red dot on the icon, the "9+" label beside it on GNOME, the count in the tooltip). Not yet: a muted DM counting its mentions only, the Settings switch that turns the badge off, a channel set to "nothing" dropping its mentions, followed threads |
+| Desktop notifications | partial: Linux adapter (replace per channel, click opens the channel) built and tested; Windows toasts (replace per channel by tag, click opens the channel through the `owncord-next://` link) built; the when-to-notify rules (a port of the current client's, D-44) built, tested and wired: live messages, activity and mention rises become popups, a webhook named by its byline and marked BOT; channels of a server that is not the one shown, DMs and threads are not known by name yet; flash and chime planned only; the Settings > Notifications switch turns popups off |
+| Unread badge | partial: sidebar channel rows and server tabs; the count (unread mentions plus every unread direct message, over all signed-in servers) shows on the taskbar (Windows: an overlay with 1 to 9, then "9+"; Linux: the dock's launcher count on KDE Plasma and Ubuntu's dock) and on the tray (a red dot on the icon, the "9+" label beside it on GNOME, the count in the tooltip). The Settings > Notifications switch turns the taskbar badge off (the tray keeps its count). Not yet: a muted DM counting its mentions only, a channel set to "nothing" dropping its mentions, followed threads |
 | Taskbar flash / attention | not started |
 | Per-channel notification settings | not started |
 | Server default notification level | not started |
@@ -183,7 +183,7 @@ Settings rows are the settings tabs of the current client.
 | Settings tab: Accessibility | not started |
 | Settings tab: Voice & Video | partial: input and output device pickers (a change applies from the next call); volumes, camera, noise suppression and the rest not started |
 | Settings tab: Text & Images | not started |
-| Settings tab: Notifications | not started |
+| Settings tab: Notifications | partial: Desktop notifications and Unread badge switches (On / Off) that apply at once; sounds, taskbar flash and per-channel levels not started |
 | Settings tab: Keybinds | not started |
 | Settings tab: Streamer mode | not started |
 | Settings tab: Advanced | not started |

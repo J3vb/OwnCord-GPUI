@@ -321,6 +321,20 @@ pub enum Key {
     SettingsDevices,
     /// "Theme".
     SettingsTheme,
+    /// Notifications section heading.
+    SettingsNotificationsHeading,
+    /// Desktop notifications switch.
+    SettingsDesktopNotifications,
+    /// Its description.
+    SettingsDesktopNotificationsDesc,
+    /// Unread badge switch.
+    SettingsUnreadBadge,
+    /// Its description.
+    SettingsUnreadBadgeDesc,
+    /// A switch's on segment.
+    SettingOn,
+    /// A switch's off segment.
+    SettingOff,
     /// "Dark".
     ThemeDark,
     /// "Neon glow".
@@ -583,6 +597,44 @@ pub enum Key {
     ReplyDeleted,
     /// A reply to a message with attachments and no text, "Attachment" (UI-26).
     ReplyAttachment,
+    /// The hover bar's Reply.
+    ActionReply,
+    /// The hover bar's Pin.
+    ActionPin,
+    /// The hover bar's Unpin.
+    ActionUnpin,
+    /// The hover bar's Delete.
+    ActionDelete,
+    /// The hover bar's More (opens the message menu).
+    ActionMore,
+    /// A quick reaction's tooltip.
+    ActionReactWith,
+    /// The message menu's Copy Text.
+    MenuCopyText,
+    /// The message menu's Pin Message.
+    MenuPin,
+    /// The message menu's Unpin Message.
+    MenuUnpin,
+    /// The message menu's Delete Message.
+    MenuDelete,
+    /// The delete dialog's title (UI-28).
+    DeleteTitle,
+    /// The delete dialog's text.
+    DeleteBody,
+    /// The delete dialog's tip.
+    DeleteShiftTip,
+    /// The reply bar above the composer (UI-26).
+    ReplyingTo,
+    /// The reply bar's ping toggle, on.
+    ReplyPingOn,
+    /// The reply bar's ping toggle, off.
+    ReplyPingOff,
+    /// The ping toggle's tooltip.
+    ReplyPingLabel,
+    /// The reply bar's close button.
+    ReplyCancel,
+    /// The message the delete dialog asks about: "{author}: {text}".
+    DeletePreview,
     /// The composer's placeholder in a DM, "Message @{name}" (UI-12).
     ComposerPlaceholderDm,
     /// The second line of a DM tab while someone types.
@@ -804,6 +856,15 @@ fn english(key: Key) -> &'static str {
         Key::TabAbout => "About",
         Key::SettingsDevices => "Devices",
         Key::SettingsTheme => "Theme",
+        Key::SettingsNotificationsHeading => "Alerts",
+        Key::SettingsDesktopNotifications => "Desktop notifications",
+        Key::SettingsDesktopNotificationsDesc => {
+            "A popup for messages and mentions while the app is not in front"
+        }
+        Key::SettingsUnreadBadge => "Unread badge",
+        Key::SettingsUnreadBadgeDesc => "The unread count on the taskbar button",
+        Key::SettingOn => "On",
+        Key::SettingOff => "Off",
         Key::ThemeDark => "Dark",
         Key::ThemeNeonGlow => "Neon glow",
         Key::ThemeMidnight => "Midnight",
@@ -950,6 +1011,25 @@ fn english(key: Key) -> &'static str {
         Key::TabsMore => "+{count}",
         Key::ReplyDeleted => "Original message was deleted",
         Key::ReplyAttachment => "Attachment",
+        Key::ActionReply => "Reply",
+        Key::ActionPin => "Pin",
+        Key::ActionUnpin => "Unpin",
+        Key::ActionDelete => "Delete",
+        Key::ActionMore => "More",
+        Key::ActionReactWith => "React with {name}",
+        Key::MenuCopyText => "Copy Text",
+        Key::MenuPin => "Pin Message",
+        Key::MenuUnpin => "Unpin Message",
+        Key::MenuDelete => "Delete Message",
+        Key::DeleteTitle => "Delete message?",
+        Key::DeleteBody => "This message will be permanently deleted for everyone.",
+        Key::DeleteShiftTip => "Tip: hold Shift when you click Delete to skip this.",
+        Key::ReplyingTo => "Replying to {username}",
+        Key::ReplyPingOn => "@ ON",
+        Key::ReplyPingOff => "@ OFF",
+        Key::ReplyPingLabel => "Mention the author of the message you reply to",
+        Key::ReplyCancel => "Cancel reply",
+        Key::DeletePreview => "{author}: {text}",
         Key::ComposerPlaceholderDm => "Message @{name}",
         Key::DmTyping => "typing…",
         Key::DmEmpty => "No direct messages yet",
