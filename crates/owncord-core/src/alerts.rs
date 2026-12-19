@@ -122,6 +122,14 @@ impl ReplayGate {
         self.resumed_at = replayed.then_some(now_ms);
     }
 
+    /// Whether frames arriving at `now_ms` may still be replayed ones (a
+    /// resume began less than [`REPLAY_WINDOW_MS`] ago). For frames that
+    /// carry no time of their own.
+    pub fn resuming(&self, now_ms: u64) -> bool {
+        self.resumed_at
+            .is_some_and(|at| now_ms.saturating_sub(at) < REPLAY_WINDOW_MS)
+    }
+
     /// Whether `m`, arriving at `now_ms`, is a replayed frame. A frame taken
     /// as live refreshes the skew.
     pub fn is_replay(&mut self, m: &ChatMessage, now_ms: u64) -> bool {
@@ -173,6 +181,7 @@ mod tests {
             edited_at: None,
             attachments: Vec::new(),
             pinned: false,
+            reactions: Vec::new(),
             mentions: Vec::new(),
             mention_roles: Vec::new(),
             mentions_everyone: false,

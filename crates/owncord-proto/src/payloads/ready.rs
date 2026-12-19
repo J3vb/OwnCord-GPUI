@@ -101,6 +101,17 @@ pub struct ReadyChannel {
     /// The caller may attach files.
     #[serde(default)]
     pub can_attach: Option<bool>,
+    /// The caller may delete other members' messages. Absent on DMs and
+    /// older servers: never read as `false`.
+    #[serde(default)]
+    pub can_delete_others: Option<bool>,
+    /// The caller may pin and unpin messages. Absent as above.
+    #[serde(default)]
+    pub can_pin: Option<bool>,
+    /// The caller may add reactions (false while timed out). Absent as
+    /// above.
+    #[serde(default)]
+    pub can_react: Option<bool>,
     /// Unread messages, capped at 100 (text, announcement, voice).
     #[serde(default)]
     pub unread_count: Option<u32>,

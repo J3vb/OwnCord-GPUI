@@ -11,6 +11,7 @@
 //! notes (tasks, queues, locks, ordering): `docs/architecture-notes/session.md`.
 
 pub mod accumulator;
+pub mod actions;
 pub mod alerts;
 pub mod connection;
 pub mod delta;
@@ -45,7 +46,8 @@ pub use outbox::{Outbox, OutboxError};
 pub use rows::{
     Byline, CategoryRow, ChannelRow, DM_PREVIEW_CHARS, DmPeer, DmRow, EmojiRow, FailReason,
     GameActivity, ListeningActivity, MemberRow, MemberTimeout, Mentions, MessageKey, MessageRow,
-    PresenceRow, RoleRow, RowState, ServerPolicies, StickerRow, UnreadRow, rich_of, warm_markup,
+    PresenceRow, Reaction, RoleRow, RowState, ServerPolicies, StickerRow, UnreadRow, rich_of,
+    warm_markup,
 };
 pub use server_state::{ServerState, emoji_by_shortcode};
 pub use session::{

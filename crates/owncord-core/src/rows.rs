@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use owncord_proto::payloads::{
     Attachment, ChannelKind, ChatMessage, LinkPreview, MessageKind, NotificationLevel,
-    ReadyChannel, UploadPolicy, UserStatus, WireCategory, WireEmoji, WireSticker,
+    ReactionAction, ReadyChannel, UploadPolicy, UserStatus, WireCategory, WireEmoji, WireSticker,
 };
 use owncord_proto::{
     CategoryId, ChannelId, ClientMessageId, MessageId, RoleId, UserId, WsErrorCode,
@@ -36,6 +36,13 @@ pub struct ChannelRow {
     pub topic: Option<Arc<str>>,
     /// The viewer may post; `None` when the server did not say.
     pub can_send: Option<bool>,
+    /// The viewer may delete other members' messages; `None` when the
+    /// server did not say (DMs, older servers).
+    pub can_delete_others: Option<bool>,
+    /// The viewer may pin; `None` when the server did not say.
+    pub can_pin: Option<bool>,
+    /// The viewer may react; `None` when the server did not say.
+    pub can_react: Option<bool>,
     /// NSFW label.
     pub nsfw: bool,
     /// Lock flag.
@@ -61,6 +68,9 @@ impl ChannelRow {
             position: c.position,
             topic: c.topic.as_deref().map(Arc::from),
             can_send: c.can_send,
+            can_delete_others: c.can_delete_others,
+            can_pin: c.can_pin,
+            can_react: c.can_react,
             nsfw: c.nsfw,
             private: c.private,
             nsfw_acknowledged: c.nsfw_acknowledged,
@@ -73,9 +83,10 @@ impl ChannelRow {
     #[must_use]
     pub fn updated_by(&self, c: &ReadyChannel) -> Self {
         let mut next = Self::from_wire(c);
-        if next.can_send.is_none() {
-            next.can_send = self.can_send;
-        }
+        next.can_send = next.can_send.or(self.can_send);
+        next.can_delete_others = next.can_delete_others.or(self.can_delete_others);
+        next.can_pin = next.can_pin.or(self.can_pin);
+        next.can_react = next.can_react.or(self.can_react);
         // Per viewer: only `ready` and `nsfw_ack` carry it.
         next.nsfw_acknowledged = self.nsfw_acknowledged;
         next
@@ -187,8 +198,24 @@ pub struct MessageRow {
     pub client_message_id: Option<ClientMessageId>,
     /// The mentions the server honoured: only those are drawn as pings.
     pub mentions: Mentions,
+    /// Reaction totals, in the server's order (a new emoji goes last).
+    pub reactions: Arc<[Reaction]>,
+    /// Pinned in its channel.
+    pub pinned: bool,
     /// Delivery state.
     pub state: RowState,
+}
+
+/// One emoji's total on a message.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Reaction {
+    /// A Unicode emoji or a custom `:shortcode:` (drawn as text when no
+    /// custom emoji has that name).
+    pub emoji: Arc<str>,
+    /// Users who reacted with it; never 0 in a row.
+    pub count: u32,
+    /// The viewer is one of them.
+    pub me: bool,
 }
 
 /// A message's link cards and the message version they stand for
@@ -278,6 +305,17 @@ impl MessageRow {
                 users: m.mentions.as_slice().into(),
                 roles: m.mention_roles.as_slice().into(),
             },
+            reactions: m
+                .reactions
+                .iter()
+                .filter(|r| r.count > 0)
+                .map(|r| Reaction {
+                    emoji: Arc::from(r.emoji.as_str()),
+                    count: r.count,
+                    me: r.me,
+                })
+                .collect(),
+            pinned: m.pinned,
             state: RowState::Delivered,
         }
     }
@@ -291,6 +329,49 @@ impl MessageRow {
     pub fn set_content(&mut self, content: &str) {
         self.content = Arc::from(content);
         self.rich = rich_of(content);
+    }
+
+    /// Applies one user's reaction change. The viewer's own change is
+    /// idempotent through `me` (an echo of an optimistic change, or the
+    /// same change from another device, applies once); another user's is a
+    /// count change. `false` when nothing changed.
+    pub fn apply_reaction(&mut self, emoji: &str, action: ReactionAction, mine: bool) -> bool {
+        let at = self.reactions.iter().position(|r| &*r.emoji == emoji);
+        let mut list = self.reactions.to_vec();
+        match (action, at) {
+            (ReactionAction::Add, Some(i)) => {
+                if mine && list[i].me {
+                    return false;
+                }
+                list[i].count = list[i].count.saturating_add(1);
+                list[i].me |= mine;
+            }
+            (ReactionAction::Add, None) => list.push(Reaction {
+                emoji: Arc::from(emoji),
+                count: 1,
+                me: mine,
+            }),
+            (ReactionAction::Remove, Some(i)) => {
+                if mine && !list[i].me {
+                    return false;
+                }
+                // The viewer's own reaction is counted: another user's
+                // removal never takes the last count while `me` holds it.
+                if !mine && list[i].me && list[i].count <= 1 {
+                    return false;
+                }
+                list[i].count = list[i].count.saturating_sub(1);
+                if mine {
+                    list[i].me = false;
+                }
+                if list[i].count == 0 {
+                    list.remove(i);
+                }
+            }
+            (ReactionAction::Remove, None) => return false,
+        }
+        self.reactions = list.into();
+        true
     }
 
     /// The server id, for a delivered row.

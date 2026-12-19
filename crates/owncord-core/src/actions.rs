@@ -1,0 +1,448 @@
+//! Message actions the user starts on a message (edit, delete, reactions,
+//! pins) and their outcomes.
+//!
+//! The server answers `chat_edit`, `chat_delete` and the reaction frames
+//! only with the broadcast that applies them, or with an `error` carrying
+//! the request id. [`PendingActions`] matches either to the request so the
+//! caller learns the outcome; a broadcast that never comes (the channel is
+//! not subscribed, or the socket dropped) ends as
+//! [`ActionOutcome::Unconfirmed`] and changes nothing.
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use owncord_proto::payloads::ReactionAction;
+use owncord_proto::{ChannelId, MessageId, RequestId, UserId, WsErrorCode};
+use tokio::sync::oneshot;
+use tokio::time::Instant;
+
+use crate::rows::{Byline, ChannelRow, MessageRow, RowState};
+
+/// How long an action waits for its broadcast or refusal.
+pub const ACTION_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Most actions waiting at once; past this a new one is refused as
+/// [`ActionOutcome::NotSent`] (the server allows 5 reactions a second).
+pub const MAX_PENDING_ACTIONS: usize = 64;
+
+/// What the user asked to do to one message.
+#[derive(Clone, PartialEq, Eq)]
+pub enum MessageAction {
+    /// Replace the text of the viewer's own message.
+    Edit {
+        /// The new text (checked by the caller: not over the limit, not
+        /// empty unless the message has attachments).
+        content: String,
+    },
+    /// Delete it.
+    Delete,
+    /// Add (`Add`) or remove the viewer's reaction.
+    React {
+        /// A Unicode emoji or a custom `:shortcode:`.
+        emoji: String,
+        /// Add or remove.
+        action: ReactionAction,
+    },
+    /// Pin or unpin it (REST).
+    Pin {
+        /// The new state.
+        pinned: bool,
+    },
+}
+
+impl std::fmt::Debug for MessageAction {
+    /// Never the edited text (LOG-1).
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Edit { content } => f
+                .debug_struct("Edit")
+                .field("content_len", &content.len())
+                .finish(),
+            Self::Delete => f.write_str("Delete"),
+            Self::React { emoji, action } => f
+                .debug_struct("React")
+                .field("emoji_len", &emoji.len())
+                .field("action", action)
+                .finish(),
+            Self::Pin { pinned } => f.debug_struct("Pin").field("pinned", pinned).finish(),
+        }
+    }
+}
+
+/// How an action ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActionOutcome {
+    /// The server applied it.
+    Done,
+    /// The server refused it with this code (`None`: a code this build
+    /// does not know, or a REST refusal without one).
+    Refused(Option<WsErrorCode>),
+    /// It was sent but no answer came in time; the message shows the
+    /// server's state once one arrives.
+    Unconfirmed,
+    /// It was never sent: offline, the send queue was full, or too many
+    /// actions are waiting.
+    NotSent,
+}
+
+/// Which actions a message offers the viewer. Built from the channel's
+/// verdicts (`can_send`, `can_react`, `can_delete_others`, `can_pin`), the
+/// same predicates the server enforces; a verdict the server did not send
+/// (an older server) never hides an action, the server still decides.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Affordances {
+    /// Reply to it.
+    pub reply: bool,
+    /// Add a reaction.
+    pub react: bool,
+    /// Edit it (the viewer's own messages only).
+    pub edit: bool,
+    /// Delete it.
+    pub delete: bool,
+    /// Pin or unpin it.
+    pub pin: bool,
+}
+
+/// The actions `row` offers `me`. `channel` is `None` for a DM, which
+/// carries no verdicts: a participant may react and pin, and deletes only
+/// their own messages.
+pub fn affordances(row: &MessageRow, channel: Option<&ChannelRow>, me: UserId) -> Affordances {
+    if row.state != RowState::Delivered || row.server_id().is_none() {
+        return Affordances::default();
+    }
+    let allowed = |v: Option<bool>| v != Some(false);
+    let user_row = !row.is_server_row();
+    let own = user_row && row.author == me && row.byline == Byline::Member;
+    match channel {
+        Some(c) => Affordances {
+            reply: user_row && allowed(c.can_send),
+            react: allowed(c.can_react),
+            edit: own,
+            delete: own || allowed(c.can_delete_others),
+            pin: user_row && allowed(c.can_pin),
+        },
+        None => Affordances {
+            reply: user_row,
+            react: true,
+            edit: own,
+            delete: own,
+            pin: user_row,
+        },
+    }
+}
+
+/// What a pending action waits for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Waits {
+    Edit(MessageId),
+    Delete(MessageId),
+    React {
+        channel: ChannelId,
+        message: MessageId,
+        emoji: String,
+        action: ReactionAction,
+        /// The window's number for the optimistic change.
+        mark: Option<u64>,
+    },
+}
+
+#[derive(Debug)]
+struct Pending {
+    /// Order of sending: one broadcast answers the oldest match.
+    seq: u64,
+    waits: Waits,
+    deadline: Instant,
+    reply: oneshot::Sender<ActionOutcome>,
+}
+
+/// Actions written to the socket and waiting for their answer.
+#[derive(Debug, Default)]
+pub(crate) struct PendingActions {
+    by_request: HashMap<RequestId, Pending>,
+    next_seq: u64,
+}
+
+impl PendingActions {
+    /// Room for one more.
+    pub(crate) fn has_room(&self) -> bool {
+        self.by_request.len() < MAX_PENDING_ACTIONS
+    }
+
+    pub(crate) fn add(
+        &mut self,
+        request: RequestId,
+        waits: Waits,
+        now: Instant,
+        reply: oneshot::Sender<ActionOutcome>,
+    ) {
+        let seq = self.next_seq;
+        self.next_seq = self.next_seq.wrapping_add(1);
+        self.by_request.insert(
+            request,
+            Pending {
+                seq,
+                waits,
+                deadline: now + ACTION_TIMEOUT,
+                reply,
+            },
+        );
+    }
+
+    /// Ends every waiting action `hit` matches.
+    fn finish_all(&mut self, outcome: ActionOutcome, hit: impl Fn(&Waits) -> bool) {
+        let done: Vec<RequestId> = self
+            .by_request
+            .iter()
+            .filter(|(_, p)| hit(&p.waits))
+            .map(|(r, _)| *r)
+            .collect();
+        for r in done {
+            if let Some(p) = self.by_request.remove(&r) {
+                let _ = p.reply.send(outcome);
+            }
+        }
+    }
+
+    /// Ends the oldest waiting action `hit` matches: one broadcast answers
+    /// one request (the server applies a socket's frames in order).
+    fn finish_oldest(&mut self, outcome: ActionOutcome, hit: impl Fn(&Waits) -> bool) {
+        let oldest = self
+            .by_request
+            .iter()
+            .filter(|(_, p)| hit(&p.waits))
+            .min_by_key(|(_, p)| p.seq)
+            .map(|(r, _)| *r);
+        if let Some(p) = oldest.and_then(|r| self.by_request.remove(&r)) {
+            let _ = p.reply.send(outcome);
+        }
+    }
+
+    /// A `chat_edited` of `message` arrived. The server cleans the text,
+    /// so it is not matched; the oldest edit waiting is the one applied.
+    pub(crate) fn edited(&mut self, message: MessageId) {
+        self.finish_oldest(ActionOutcome::Done, |w| *w == Waits::Edit(message));
+    }
+
+    /// `message` was deleted: its delete is done, and an edit of it will
+    /// never be confirmed.
+    pub(crate) fn deleted(&mut self, message: MessageId) {
+        self.finish_all(ActionOutcome::Done, |w| *w == Waits::Delete(message));
+        self.finish_all(ActionOutcome::Unconfirmed, |w| *w == Waits::Edit(message));
+    }
+
+    /// The viewer's own `reaction_update` arrived.
+    pub(crate) fn reacted(&mut self, message: MessageId, emoji: &str, action: ReactionAction) {
+        self.finish_oldest(ActionOutcome::Done, |w| {
+            matches!(w, Waits::React { message: m, emoji: e, action: a, .. }
+                if *m == message && e == emoji && *a == action)
+        });
+    }
+
+    /// The newest reaction change of `message` with `emoji` still waiting.
+    pub(crate) fn latest_react(&self, message: MessageId, emoji: &str) -> Option<ReactionAction> {
+        self.by_request
+            .values()
+            .filter_map(|p| match &p.waits {
+                Waits::React {
+                    message: m,
+                    emoji: e,
+                    action,
+                    ..
+                } if *m == message && e == emoji => Some((p.seq, *action)),
+                _ => None,
+            })
+            .max_by_key(|(seq, _)| *seq)
+            .map(|(_, a)| a)
+    }
+
+    /// A reaction change of `message` with `emoji` is still waiting.
+    pub(crate) fn reacting(&self, message: MessageId, emoji: &str) -> bool {
+        self.by_request.values().any(|p| {
+            matches!(&p.waits, Waits::React { message: m, emoji: e, .. }
+                if *m == message && e == emoji)
+        })
+    }
+
+    /// An `error` answered `request`: what it waited for, if it was ours.
+    pub(crate) fn refused(
+        &mut self,
+        request: RequestId,
+        code: Option<WsErrorCode>,
+    ) -> Option<Waits> {
+        let p = self.by_request.remove(&request)?;
+        let _ = p.reply.send(ActionOutcome::Refused(code));
+        Some(p.waits)
+    }
+
+    /// Ends the actions past their deadline as unconfirmed. Returns what
+    /// they waited for.
+    pub(crate) fn expire(&mut self, now: Instant) -> Vec<Waits> {
+        let late: Vec<RequestId> = self
+            .by_request
+            .iter()
+            .filter(|(_, p)| p.deadline <= now)
+            .map(|(r, _)| *r)
+            .collect();
+        let mut out = Vec::new();
+        for r in late {
+            if let Some(p) = self.by_request.remove(&r) {
+                let _ = p.reply.send(ActionOutcome::Unconfirmed);
+                out.push(p.waits);
+            }
+        }
+        out
+    }
+
+    /// The socket closed: no answer can come for anything written to it.
+    /// Returns what the actions waited for.
+    pub(crate) fn connection_lost(&mut self) -> Vec<Waits> {
+        self.by_request
+            .drain()
+            .map(|(_, p)| {
+                let _ = p.reply.send(ActionOutcome::Unconfirmed);
+                p.waits
+            })
+            .collect()
+    }
+
+    /// The earliest deadline.
+    pub(crate) fn next_deadline(&self) -> Option<Instant> {
+        self.by_request.values().map(|p| p.deadline).min()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rid(n: u8) -> RequestId {
+        RequestId::from_random_bytes([n; 16])
+    }
+
+    fn mid(n: i64) -> MessageId {
+        MessageId::new(n).unwrap()
+    }
+
+    #[test]
+    fn a_broadcast_a_refusal_and_the_deadline_each_end_their_action() {
+        let mut p = PendingActions::default();
+        let now = Instant::now();
+        let (tx1, mut rx1) = oneshot::channel();
+        let (tx2, mut rx2) = oneshot::channel();
+        let (tx3, mut rx3) = oneshot::channel();
+        p.add(rid(1), Waits::Edit(mid(5)), now, tx1);
+        p.add(rid(2), Waits::Delete(mid(6)), now, tx2);
+        p.add(rid(3), Waits::Edit(mid(7)), now, tx3);
+        p.edited(mid(5));
+        assert_eq!(rx1.try_recv(), Ok(ActionOutcome::Done));
+        assert_eq!(
+            p.refused(rid(2), Some(WsErrorCode::Forbidden)),
+            Some(Waits::Delete(mid(6)))
+        );
+        assert_eq!(
+            rx2.try_recv(),
+            Ok(ActionOutcome::Refused(Some(WsErrorCode::Forbidden)))
+        );
+        assert_eq!(p.next_deadline(), Some(now + ACTION_TIMEOUT));
+        assert_eq!(p.expire(now + ACTION_TIMEOUT), vec![Waits::Edit(mid(7))]);
+        assert_eq!(rx3.try_recv(), Ok(ActionOutcome::Unconfirmed));
+        assert!(p.refused(rid(3), None).is_none());
+    }
+
+    #[test]
+    fn one_broadcast_answers_only_the_oldest_matching_request() {
+        let mut p = PendingActions::default();
+        let now = Instant::now();
+        let react = |action| Waits::React {
+            channel: ChannelId::new(1).unwrap(),
+            message: mid(5),
+            emoji: "👍".into(),
+            action,
+            mark: None,
+        };
+        let (tx1, mut rx1) = oneshot::channel();
+        let (tx2, mut rx2) = oneshot::channel();
+        let (tx3, mut rx3) = oneshot::channel();
+        p.add(rid(1), react(ReactionAction::Add), now, tx1);
+        p.add(rid(2), react(ReactionAction::Remove), now, tx2);
+        p.add(rid(3), react(ReactionAction::Add), now, tx3);
+        assert_eq!(p.latest_react(mid(5), "👍"), Some(ReactionAction::Add));
+        p.reacted(mid(5), "👍", ReactionAction::Add);
+        assert_eq!(rx1.try_recv(), Ok(ActionOutcome::Done));
+        assert_eq!(p.latest_react(mid(5), "👍"), Some(ReactionAction::Add));
+        assert!(rx3.try_recv().is_err(), "the second add still waits");
+        assert!(p.reacting(mid(5), "👍"));
+        assert_eq!(p.refused(rid(3), None), Some(react(ReactionAction::Add)));
+        assert_eq!(rx3.try_recv(), Ok(ActionOutcome::Refused(None)));
+        // Only the remove waits now: it is the latest intent, whatever an
+        // older echo did to the row.
+        assert_eq!(p.latest_react(mid(5), "👍"), Some(ReactionAction::Remove));
+        assert_eq!(p.connection_lost(), vec![react(ReactionAction::Remove)]);
+        assert_eq!(p.latest_react(mid(5), "👍"), None);
+        assert_eq!(rx2.try_recv(), Ok(ActionOutcome::Unconfirmed));
+
+        // Two edits in flight: the first broadcast answers the first edit
+        // only, so a refusal of the second still reaches its caller.
+        let (tx4, mut rx4) = oneshot::channel();
+        let (tx5, mut rx5) = oneshot::channel();
+        p.add(rid(4), Waits::Edit(mid(5)), now, tx4);
+        p.add(rid(5), Waits::Edit(mid(5)), now, tx5);
+        p.edited(mid(5));
+        assert_eq!(rx4.try_recv(), Ok(ActionOutcome::Done));
+        assert!(rx5.try_recv().is_err());
+        assert_eq!(p.refused(rid(5), None), Some(Waits::Edit(mid(5))));
+    }
+
+    fn row(author: i64, kind: &str) -> MessageRow {
+        let m: owncord_proto::payloads::ChatMessage = serde_json::from_str(&format!(
+            r#"{{"id":9,"channel_id":1,"user":{{"id":{author},"username":"a"}},
+                "content":"x","timestamp":"t"{kind}}}"#
+        ))
+        .unwrap();
+        MessageRow::from_wire(&m)
+    }
+
+    fn channel(verdict: Option<bool>) -> ChannelRow {
+        let c: owncord_proto::payloads::ReadyChannel = serde_json::from_value(
+            serde_json::json!({"id": 1, "name": "c", "type": "text", "position": 0}),
+        )
+        .unwrap();
+        let mut c = ChannelRow::from_wire(&c);
+        c.can_send = verdict;
+        c.can_react = verdict;
+        c.can_delete_others = verdict;
+        c.can_pin = verdict;
+        c
+    }
+
+    #[test]
+    fn verdicts_gate_actions_and_an_absent_verdict_hides_nothing() {
+        let me = UserId::new(1).unwrap();
+        let theirs = row(2, "");
+        let none = affordances(&theirs, Some(&channel(Some(false))), me);
+        assert_eq!(none, Affordances::default());
+        let all = affordances(&theirs, Some(&channel(None)), me);
+        assert!(all.reply && all.react && all.delete && all.pin && !all.edit);
+        let own = affordances(&row(1, ""), Some(&channel(Some(false))), me);
+        assert!(own.edit && own.delete && !own.react && !own.pin);
+        let dm = affordances(&theirs, None, me);
+        assert!(dm.react && dm.pin && !dm.delete && !dm.edit);
+        let server_row = affordances(&row(1, r#","kind":"pin_add""#), None, me);
+        assert!(!server_row.edit && !server_row.reply && !server_row.delete);
+        let mut echo = row(1, "");
+        echo.state = RowState::Pending;
+        assert_eq!(affordances(&echo, None, me), Affordances::default());
+    }
+
+    #[test]
+    fn a_delete_leaves_an_edit_of_the_same_message_unconfirmed() {
+        let mut p = PendingActions::default();
+        let (tx1, mut rx1) = oneshot::channel();
+        let (tx2, mut rx2) = oneshot::channel();
+        p.add(rid(1), Waits::Edit(mid(5)), Instant::now(), tx1);
+        p.add(rid(2), Waits::Delete(mid(5)), Instant::now(), tx2);
+        p.deleted(mid(5));
+        assert_eq!(rx1.try_recv(), Ok(ActionOutcome::Unconfirmed));
+        assert_eq!(rx2.try_recv(), Ok(ActionOutcome::Done));
+    }
+}

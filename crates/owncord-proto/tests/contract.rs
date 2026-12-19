@@ -15,10 +15,11 @@
 
 use owncord_proto::payloads::{
     Auth, AuthError, AuthOk, ChannelActivity, ChannelCategories, ChannelCreate, ChannelDelete,
-    ChannelUpdate, ChatDeleted, ChatEdited, ChatMessage, ChatSend, ChatSendOk, DmChannelClose,
-    DmChannelOpen, EmojiUpdate, ErrorFrame, GameActivityPolicy, MemberBan, MemberJoin,
-    MemberTimeouts, MemberUpdate, MemberUpdateBatch, MentionCount, MessageLinkPreviews,
-    NotificationDefault, NsfwAck, Ping, Pong, Presence, PresenceBatch, ReadState, Ready,
+    ChannelUpdate, ChatBulkDeleted, ChatDelete, ChatDeleted, ChatEdit, ChatEdited, ChatMessage,
+    ChatPinned, ChatSend, ChatSendOk, DmChannelClose, DmChannelOpen, EmojiUpdate, ErrorFrame,
+    GameActivityPolicy, MemberBan, MemberJoin, MemberTimeouts, MemberUpdate, MemberUpdateBatch,
+    MentionCount, MessageLinkPreviews, NotificationDefault, NsfwAck, Ping, Pong, Presence,
+    PresenceBatch, ReactionAdd, ReactionRemove, ReactionTarget, ReactionUpdate, ReadState, Ready,
     RolesUpdate, ServerPayload, ServerRestart, ServerSettingsUpdate, SidebarPinOk,
     SidebarPinsUpdate, StickerUpdate, Typing, UploadPolicyUpdate, UserUpdate, VideoBitrateCap,
     VoiceDeafen, VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeOfferIn, VoiceE2eeOfferOut,
@@ -143,6 +144,9 @@ fn decoder(kind: &str) -> Option<Decoder> {
         "server_restart" => d::<ServerRestart>,
         "chat_edited" => d::<ChatEdited>,
         "chat_deleted" => d::<ChatDeleted>,
+        "chat_bulk_deleted" => d::<ChatBulkDeleted>,
+        "chat_pinned" => d::<ChatPinned>,
+        "reaction_update" => d::<ReactionUpdate>,
         "message_link_previews" => d::<MessageLinkPreviews>,
         "channel_create" => d::<ChannelCreate>,
         "channel_update" => d::<ChannelUpdate>,
@@ -246,6 +250,9 @@ const BASELINE: &[&str] = &[
     "server_restart",
     "chat_edited",
     "chat_deleted",
+    "chat_bulk_deleted",
+    "chat_pinned",
+    "reaction_update",
     "channel_create",
     "channel_update",
     "channel_delete",
@@ -381,6 +388,34 @@ fn ours(kind: &str, fixture: &Value) -> Option<String> {
             ClientFrame::new(id, &send).to_json().unwrap()
         }
         "ping" => ClientFrame::new(id, &Ping {}).to_json().unwrap(),
+        "chat_edit" => {
+            let edit = ChatEdit {
+                message_id: MessageId::new(p["message_id"].as_i64().unwrap()).unwrap(),
+                content: p["content"].as_str().unwrap().to_string(),
+            };
+            ClientFrame::new(id, &edit).to_json().unwrap()
+        }
+        "chat_delete" => {
+            let delete = ChatDelete {
+                message_id: MessageId::new(p["message_id"].as_i64().unwrap()).unwrap(),
+            };
+            ClientFrame::new(id, &delete).to_json().unwrap()
+        }
+        "reaction_add" | "reaction_remove" => {
+            let target = ReactionTarget {
+                message_id: MessageId::new(p["message_id"].as_i64().unwrap()).unwrap(),
+                emoji: p["emoji"].as_str().unwrap().to_string(),
+            };
+            if kind == "reaction_add" {
+                ClientFrame::new(id, &ReactionAdd(target))
+                    .to_json()
+                    .unwrap()
+            } else {
+                ClientFrame::new(id, &ReactionRemove(target))
+                    .to_json()
+                    .unwrap()
+            }
+        }
         "voice_join" => {
             let join = VoiceJoin {
                 channel_id: ChannelId::new(p["channel_id"].as_i64().unwrap()).unwrap(),
@@ -471,6 +506,10 @@ fn c2s_frames_we_build_match_fixture_key_sets() {
     for kind in [
         "auth",
         "chat_send",
+        "chat_edit",
+        "chat_delete",
+        "reaction_add",
+        "reaction_remove",
         "ping",
         "voice_join",
         "voice_leave",
@@ -606,6 +645,9 @@ const FIELDS: &[(&str, &str, Keys)] = &[
             ("topic", false),
             ("can_send", false),
             ("can_attach", false),
+            ("can_delete_others", false),
+            ("can_pin", false),
+            ("can_react", false),
             ("unread_count", false),
             ("mention_count", false),
             ("last_message_id", false),
@@ -650,7 +692,13 @@ const FIELDS: &[(&str, &str, Keys)] = &[
             ("mentions_here", false),
             ("client_message_id", false),
             ("kind", false),
+            ("reactions", false),
         ],
+    ),
+    (
+        "chat_message",
+        "/reactions/0",
+        &[("emoji", true), ("count", true), ("me", false)],
     ),
     (
         "chat_message",
@@ -836,6 +884,27 @@ const FIELDS: &[(&str, &str, Keys)] = &[
             ("author_id", true),
             ("mentions_you", true),
             ("mentions_everyone", true),
+        ],
+    ),
+    (
+        "chat_pinned",
+        "",
+        &[("message_id", true), ("channel_id", true), ("pinned", true)],
+    ),
+    (
+        "chat_bulk_deleted",
+        "",
+        &[("channel_id", true), ("ids", true)],
+    ),
+    (
+        "reaction_update",
+        "",
+        &[
+            ("message_id", true),
+            ("channel_id", true),
+            ("emoji", true),
+            ("user_id", true),
+            ("action", true),
         ],
     ),
     (
