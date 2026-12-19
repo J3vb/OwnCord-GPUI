@@ -32,6 +32,7 @@ pub(crate) struct OpenWindow {
     pub(crate) channel: ChannelId,
     pub(crate) list: Entity<MessageList>,
     _events: Subscription,
+    _pictures: Option<Subscription>,
 }
 
 /// How much of the layout a window width keeps (`docs/design.md` UI-10).
@@ -410,6 +411,7 @@ impl ServerShell {
             shell: cx.entity().downgrade(),
             revealed: Revealed::default(),
             names: Rc::clone(&self.names),
+            session,
         });
         let padding = Theme::of(cx).space.s4;
         let models = self.models.clone();
@@ -422,6 +424,13 @@ impl ServerShell {
         let events = cx.subscribe(&list, move |this, _, ev: &MessageListEvent, cx| {
             this.on_list(channel, *ev, cx);
         });
+        // A picture that finished loading redraws the rows on screen.
+        let redraw = list.downgrade();
+        let pictures = crate::Pictures::tick(cx).map(|tick| {
+            cx.observe(&tick, move |_, _, cx| {
+                drop(redraw.update(cx, |_, cx| cx.notify()));
+            })
+        });
         // A new list opens at the live edge.
         self.set_main_at_bottom(true, cx);
         self.open = Some(OpenWindow {
@@ -429,6 +438,7 @@ impl ServerShell {
             channel,
             list,
             _events: events,
+            _pictures: pictures,
         });
         let drafts = self.models.read(cx).drafts.clone();
         let draft = drafts.update(cx, |d, _| d.take(DraftKey { session, channel }));

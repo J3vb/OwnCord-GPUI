@@ -62,7 +62,7 @@ Settings rows are the settings tabs of the current client.
 | --- | --- |
 | Markdown parse + render | partial: parser at parity with the current client on the shared corpus (`owncord-text`, lane E); rendering in lane B. Differences by design: a `:shortcode:` running into a pasted `owncord://` link gives way to the link (the client keeps the emoji when the server has one by that name); unicode emoji are left to the font (O-09), no jumbo emoji-only size yet; a spoiler nested in a spoiler is uncovered with its outer one (the client asks for a second click) |
 | Custom emoji and stickers | partial: core reads both lists at each `ready` and keeps them from `emoji_update` / `sticker_update`, with a shortcode lookup; rendering not yet |
-| Image attachments, lightbox | not started |
+| Image attachments, lightbox | partial: pictures in messages as the UI-18 mosaic (one fits 420 x 320 keeping its shape, 2 to 10 in a grid, ten per block) in the main chat and the DM popup, a placeholder while loading, "Image unavailable" with Retry when one fails, a retry by itself after a reconnect; bytes kept on disk per account. Not yet: small previews from the server, the viewer, GIF play rules, pictures from links |
 | Video / audio attachments | not started; video as poster plus open externally until phase 4 (O-05) |
 | Voice message playback | not started |
 | Generic file chips / download | not started |

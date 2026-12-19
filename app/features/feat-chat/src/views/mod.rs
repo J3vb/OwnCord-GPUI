@@ -8,6 +8,7 @@ pub mod dm_popup;
 pub mod messages;
 pub mod offline;
 pub mod panels;
+pub(crate) mod pictures;
 pub(crate) mod rich;
 pub mod search;
 pub mod shell;
