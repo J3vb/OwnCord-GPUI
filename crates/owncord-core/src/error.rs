@@ -69,6 +69,14 @@ pub enum ApiError {
 }
 
 impl ApiError {
+    /// The HTTP status the server answered with, when it answered.
+    pub fn status(&self) -> Option<u16> {
+        match self {
+            Self::Transport(TransportError::Http { status, .. }) => Some(*status),
+            _ => None,
+        }
+    }
+
     /// Whether the same request may succeed when tried again: the
     /// connection failed, or the server answered 5xx. A 4xx (a deleted
     /// channel, a refusal), a reply that did not decode, or a certificate

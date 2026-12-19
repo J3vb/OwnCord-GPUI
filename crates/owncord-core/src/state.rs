@@ -9,14 +9,17 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
 use owncord_proto::payloads::{
-    Capabilities, ChatDeleted, ChatEdited, ChatMessage, ChatSendOk, DmSummary, MessageLinkPreviews,
-    MessagePage, ReadyChannel, VoiceE2eeAnnounceIn, VoiceStateRow,
+    Capabilities, ChatDeleted, ChatEdited, ChatMessage, ChatSendOk, DmRequest, DmRequestList,
+    DmSummary, MessageLinkPreviews, MessagePage, ReadyChannel, VoiceE2eeAnnounceIn, VoiceStateRow,
 };
-use owncord_proto::{ChannelId, ClientMessageId, MessageId, RequestId, UserId, WsErrorCode};
+use owncord_proto::{
+    ChannelId, ClientMessageId, DmRequestId, MessageId, RequestId, UserId, WsErrorCode,
+};
 
 use tokio::time::Instant;
 
 use crate::delta::{DeltaKind, HistoryEdge, Rev, WindowKey};
+use crate::dm_requests::{RequestRead, RequestRow, RequestState};
 use crate::dms::DmState;
 use crate::members::{Members, ReadyMembers};
 use crate::outbox::{Ack, Outbox};
@@ -339,6 +342,7 @@ pub struct DomainState {
     typing: TypingState,
     read: ReadTracker,
     dms: DmState,
+    requests: RequestState,
     outbox: Outbox,
     visible_clock: u64,
     /// Source of page generations (see `Window::page_gen`).
@@ -905,6 +909,57 @@ impl DomainState {
             dms: self.dms.list(),
         });
         out
+    }
+
+    // ----- DM message requests ---------------------------------------------
+
+    /// The waiting message requests, newest first.
+    pub fn request_list(&self) -> Arc<[Arc<RequestRow>]> {
+        self.requests.list()
+    }
+
+    /// One waiting request.
+    pub fn request(&self, id: DmRequestId) -> Option<Arc<RequestRow>> {
+        self.requests.get(id).cloned()
+    }
+
+    /// Starts a `GET /dm-requests` read (every connection: the frame is
+    /// not replayed). It supersedes every read begun before it.
+    pub fn begin_request_read(&mut self) -> RequestRead {
+        self.requests.begin_read()
+    }
+
+    /// The inbox read finished: see [`RequestState::apply_list`].
+    pub fn apply_request_list(
+        &mut self,
+        read: RequestRead,
+        list: &DmRequestList,
+    ) -> Vec<DeltaKind> {
+        let changed = self.requests.apply_list(read, &list.requests);
+        self.requests_delta(changed)
+    }
+
+    /// A `dm_request` frame.
+    pub fn apply_dm_request(&mut self, f: &DmRequest) -> Vec<DeltaKind> {
+        let changed = self.requests.apply_frame(f);
+        self.requests_delta(changed)
+    }
+
+    /// The server took a decision on `id` (its 200): the request no longer
+    /// waits, whatever frame follows.
+    pub fn apply_request_decided(&mut self, id: DmRequestId) -> Vec<DeltaKind> {
+        let changed = self.requests.apply_decided(id);
+        self.requests_delta(changed)
+    }
+
+    fn requests_delta(&self, changed: bool) -> Vec<DeltaKind> {
+        if changed {
+            vec![DeltaKind::DmRequestsChanged {
+                requests: self.requests.list(),
+            }]
+        } else {
+            Vec::new()
+        }
     }
 
     /// `channel_create` or `channel_update`.

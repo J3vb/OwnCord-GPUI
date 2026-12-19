@@ -27,16 +27,16 @@ use owncord_core::threads::ThreadAction;
 use owncord_core::{
     AssetSource, ConnectionState, Connector, DeltaGroup, DeltaKind, DmPrivacy, DmSource, GroupDmOp,
     HistorySource, LeaveOutcome, NoAssets, NoDms, NoPrivacy, NoProfile, NoSearch, PrivacyCall,
-    PrivacyReply, PrivacySource, ProfileChanges, ProfileSource, ReplyTo, RestAssets, RestDms,
-    RestHistory, RestPrivacy, RestProfile, RestSearch, Rev, SearchFailure, SearchRequest,
-    SearchSource, SendTicket, ServerSession, SessionCommand, SessionConfig, SessionHandle,
-    SessionParams, SharedAccumulator, SystemClock, TransportConnector, VisiblePanes, WallClock,
-    Warm, WindowKey, new_request_id,
+    PrivacyReply, PrivacySource, ProfileChanges, ProfileSource, ReplyTo, RequestDecision,
+    RestAssets, RestDms, RestHistory, RestPrivacy, RestProfile, RestSearch, Rev, SearchFailure,
+    SearchRequest, SearchSource, SendTicket, ServerSession, SessionCommand, SessionConfig,
+    SessionHandle, SessionParams, SharedAccumulator, SystemClock, TransportConnector, VisiblePanes,
+    WallClock, Warm, WindowKey, new_request_id,
 };
 use owncord_persist::BlobCache;
 use owncord_platform::{AccountKind, Keychain, KeychainAccount};
 use owncord_proto::payloads::UserStatus;
-use owncord_proto::{ChannelId, MessageId, RequestId, SessionId, UserId};
+use owncord_proto::{ChannelId, DmRequestId, MessageId, RequestId, SessionId, UserId};
 use owncord_transport::{MediaKind, MediaReply, ServerAddr, Transport, TransportError};
 use owncord_voice_api::{
     CallOwnership, CallSecurity, PeerVolume, VoiceEngine, VoiceOutputKind, VoiceOutputReceiver,
@@ -58,6 +58,10 @@ use crate::voice_identity::{IdentityError, LoadedIdentity, PeerPinStore, load_id
 /// The answer of [`ClientHandle::load_pins`]: the pinned messages as rows.
 pub type PinsReply =
     oneshot::Receiver<Result<Vec<Arc<owncord_core::MessageRow>>, owncord_core::ApiError>>;
+
+/// The answer of [`ClientHandle::load_reaction_users`]: who reacted.
+pub type ReactionUsersReply =
+    oneshot::Receiver<Result<Vec<owncord_proto::payloads::ReactionUser>, owncord_core::ApiError>>;
 
 /// The answer of [`ClientHandle::load_threads`]: one page of threads.
 pub type ThreadsReceiver =
@@ -1019,6 +1023,30 @@ impl ClientHandle {
         Ok(rx)
     }
 
+    /// Reads who reacted to `message` with `emoji`, oldest first, at most
+    /// 100 (the reaction tooltip, UI-27).
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn load_reaction_users(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        message: MessageId,
+        emoji: &str,
+    ) -> Result<ReactionUsersReply, ClientError> {
+        let (reply, rx) = oneshot::channel();
+        self.session_handle(session)?
+            .command(SessionCommand::LoadReactionUsers {
+                channel,
+                message,
+                emoji: emoji.to_owned(),
+                reply,
+            })?;
+        Ok(rx)
+    }
+
     /// Sets the viewer's own status in `session` (`None` keeps the one
     /// last chosen, else `current`, the one the server last sent) and, when
     /// `custom_status` is `Some`, its custom status line (`""` clears it).
@@ -1209,6 +1237,93 @@ impl ClientHandle {
         self.group_dm(session, GroupDmOp::RemoveIcon { channel })
             .await
             .map(drop)
+    }
+
+    /// Accepts a waiting message request in `session`: the sender is
+    /// trusted and the conversation opens. Answers the DM once the
+    /// session's DM list holds it (the request left the list first, in the
+    /// same group of deltas).
+    ///
+    /// # Errors
+    ///
+    /// [`DmError::Stale`] when the request is no longer waiting (the list
+    /// is read again); otherwise as [`Client::open_dm`], including when the
+    /// accept went through but the DM list could not be read after it (the
+    /// request has left; the DM arrives with its frame or the next `ready`).
+    pub async fn accept_dm_request(
+        &self,
+        session: SessionId,
+        request: DmRequestId,
+    ) -> Result<ChannelId, DmError> {
+        self.decide_dm_request(session, request, RequestDecision::Accept)
+            .await?
+            .ok_or(DmError::Failed)
+    }
+
+    /// Ignores a waiting message request: it leaves the inbox and nothing
+    /// else changes. The sender cannot tell.
+    ///
+    /// # Errors
+    ///
+    /// As [`Client::accept_dm_request`].
+    pub async fn ignore_dm_request(
+        &self,
+        session: SessionId,
+        request: DmRequestId,
+    ) -> Result<(), DmError> {
+        self.decide_dm_request(session, request, RequestDecision::Ignore)
+            .await
+            .map(drop)
+    }
+
+    /// Deletes a waiting message request (the same as ignore for the
+    /// server; the held message stays in the channel).
+    ///
+    /// # Errors
+    ///
+    /// As [`Client::accept_dm_request`].
+    pub async fn delete_dm_request(
+        &self,
+        session: SessionId,
+        request: DmRequestId,
+    ) -> Result<(), DmError> {
+        self.decide_dm_request(session, request, RequestDecision::Delete)
+            .await
+            .map(drop)
+    }
+
+    /// Blocks the sender of a waiting message request and drops the
+    /// request. The block list is read on demand
+    /// ([`Client::blocked_users`]), so a block that failed half way is seen
+    /// there, not guessed here.
+    ///
+    /// # Errors
+    ///
+    /// As [`Client::accept_dm_request`].
+    pub async fn block_dm_request(
+        &self,
+        session: SessionId,
+        request: DmRequestId,
+    ) -> Result<(), DmError> {
+        self.decide_dm_request(session, request, RequestDecision::Block)
+            .await
+            .map(drop)
+    }
+
+    async fn decide_dm_request(
+        &self,
+        session: SessionId,
+        request: DmRequestId,
+        decision: RequestDecision,
+    ) -> Result<Option<ChannelId>, DmError> {
+        let rx = self
+            .session_handle(session)?
+            .decide_request(request, decision)
+            .map_err(ClientError::from)?;
+        match rx.await {
+            Ok(result) => result.map_err(DmError::from_request),
+            Err(_) => Err(DmError::Client(ClientError::NoSession)),
+        }
     }
 
     async fn group_dm(&self, session: SessionId, op: GroupDmOp) -> Result<ChannelId, DmError> {

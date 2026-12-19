@@ -226,4 +226,19 @@ impl FakeServer {
             })
             .unwrap_or_default()
     }
+
+    /// Who reacted to `mid` with `emoji`, in user id order.
+    pub(super) fn reaction_users(&self, mid: i64, emoji: &str) -> Vec<Value> {
+        let st = self.lock();
+        st.reactions
+            .get(&mid)
+            .and_then(|l| l.iter().find(|(e, _)| e == emoji))
+            .map(|(_, users)| {
+                users
+                    .iter()
+                    .map(|u| json!({"id": u, "username": format!("user{u}"), "avatar": ""}))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
 }

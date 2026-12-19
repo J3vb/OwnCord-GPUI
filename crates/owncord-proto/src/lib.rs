@@ -37,8 +37,8 @@ pub use generated::{
     ServerMsgType, ServerRestartReason, WsErrorCode,
 };
 pub use ids::{
-    CategoryId, ChannelId, ClientMessageId, InvalidClientMessageId, InvalidId, MessageId,
-    RequestId, RoleId, SessionId, UserId, zero_as_none,
+    CategoryId, ChannelId, ClientMessageId, DmRequestId, InvalidClientMessageId, InvalidId,
+    MessageId, RequestId, RoleId, SessionId, UserId, zero_as_none,
 };
 
 #[cfg(test)]

@@ -83,9 +83,26 @@ pub enum DmError {
     /// The group already has its 10 members (`GROUP_DM_FULL`).
     #[error("the group is full")]
     Full,
+    /// A message request is no longer waiting: it was decided on another
+    /// device, or is gone (409 or 404). The request list is read again, so
+    /// the row leaves by itself (D-135).
+    #[error("the request is no longer waiting")]
+    Stale,
     /// The connection failed or the reply was unusable.
     #[error("the request failed")]
     Failed,
+}
+
+impl DmError {
+    /// A decision on a message request failed: a 409 or 404 is
+    /// [`DmError::Stale`] (the request already left), anything else as for
+    /// a DM route.
+    pub fn from_request(e: owncord_core::ApiError) -> Self {
+        match e.status() {
+            Some(404 | 409) => Self::Stale,
+            _ => Self::from(e),
+        }
+    }
 }
 
 impl From<owncord_core::ApiError> for DmError {
@@ -272,6 +289,22 @@ mod tests {
         assert_eq!(DmError::from(http(409, None)), DmError::Failed);
         assert_eq!(
             DmError::from(owncord_core::ApiError::BadReply),
+            DmError::Failed
+        );
+    }
+
+    #[test]
+    fn a_decision_on_a_request_that_left_is_stale_and_other_refusals_are_not() {
+        assert_eq!(DmError::from_request(http(409, None)), DmError::Stale);
+        assert_eq!(
+            DmError::from_request(http(409, Some(RestErrorCode::Conflict))),
+            DmError::Stale
+        );
+        assert_eq!(DmError::from_request(http(404, None)), DmError::Stale);
+        assert_eq!(DmError::from_request(http(429, None)), DmError::RateLimited);
+        assert_eq!(DmError::from_request(http(500, None)), DmError::Failed);
+        assert_eq!(
+            DmError::from_request(owncord_core::ApiError::Unavailable),
             DmError::Failed
         );
     }

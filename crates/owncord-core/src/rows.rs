@@ -944,7 +944,7 @@ pub struct DmRow {
 /// The most characters of a DM's last line kept for its preview.
 pub const DM_PREVIEW_CHARS: usize = 200;
 
-fn preview_of(text: &str) -> Arc<str> {
+pub(crate) fn preview_of(text: &str) -> Arc<str> {
     match text.char_indices().nth(DM_PREVIEW_CHARS) {
         Some((at, _)) => Arc::from(&text[..at]),
         None => Arc::from(text),

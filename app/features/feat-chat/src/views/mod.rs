@@ -21,6 +21,7 @@ pub mod panels;
 pub(crate) mod pictures;
 pub mod pins;
 pub mod reaction_picker;
+pub(crate) mod reactors;
 pub(crate) mod rich;
 pub mod search;
 pub mod shell;

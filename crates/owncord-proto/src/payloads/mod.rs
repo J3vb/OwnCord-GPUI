@@ -11,6 +11,7 @@ mod actions;
 mod channels;
 mod chat;
 mod connection;
+mod dm_requests;
 mod dms;
 mod link_preview;
 mod members;
@@ -40,6 +41,9 @@ pub use connection::{
     NotificationDefault, NotificationLevel, Ping, Pong, ReplaySource, SelfUser, ServerRestart,
     ServerSettings, UploadPolicy, VideoBitrateCap, VoiceTextChat,
 };
+pub use dm_requests::{
+    DmRequest, DmRequestItem, DmRequestList, DmRequestPreview, DmRequestSender, DmRequestState,
+};
 pub use dms::{
     AddGroupMembersRequest, CreateGroupDmRequest, DmChannelClose, DmChannelOpen, DmList, DmSummary,
     DmUser, OpenDmReply, OpenDmRequest, RenameGroupDmRequest, TransferGroupOwnerRequest,
@@ -64,8 +68,8 @@ pub use presence::{
 pub use read_state::{ActivityEntry, ChannelActivity, MarkRead, MentionCount, ReadState};
 pub use ready::{Capabilities, ChannelKind, Ready, ReadyCategory, ReadyChannel, VoiceStateRow};
 pub use rest::{
-    HealthReply, LoginOutcome, LoginReply, LoginRequest, MessagePage, RestError, RestUser,
-    VerifyTotpRequest,
+    HealthReply, LoginOutcome, LoginReply, LoginRequest, MessagePage, ReactionUser, ReactionUsers,
+    RestError, RestUser, VerifyTotpRequest,
 };
 pub use search::{SearchHit, SearchPage, SearchSticker, SearchUser};
 pub use server::{

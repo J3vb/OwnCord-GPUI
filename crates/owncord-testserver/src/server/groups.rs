@@ -77,7 +77,7 @@ impl State {
     }
 
     /// Sends `text` to every connection of any of `users`.
-    fn send_to(&mut self, users: &[i64], text: &str) {
+    pub(super) fn send_to(&mut self, users: &[i64], text: &str) {
         let conns: Vec<u64> = self
             .conns
             .iter()
@@ -630,6 +630,20 @@ impl DmSource for super::FakeDms {
             let s = this.run(|st, v| st.transfer_group_owner(v, channel.get(), user.get()))?;
             this.server.settle(s).await
         })
+    }
+
+    fn list_requests(
+        &self,
+    ) -> BoxFuture<'static, Result<owncord_proto::payloads::DmRequestList, ApiError>> {
+        self.list_requests_impl()
+    }
+
+    fn decide_request(
+        &self,
+        id: owncord_proto::DmRequestId,
+        decision: owncord_core::RequestDecision,
+    ) -> BoxFuture<'static, Result<(), ApiError>> {
+        self.decide_request_impl(id, decision)
     }
 
     fn remove_icon(
