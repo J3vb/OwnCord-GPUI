@@ -840,6 +840,7 @@ mod tests {
         fn leave_voice(&self, _: SessionId, _: &mut gpui::App) {}
         fn set_voice_control(&self, _: owncord_viewmodel::VoiceControl, _: &mut gpui::App) {}
         fn log_out(&self, _: SessionId, _: &mut gpui::App) {}
+        fn open_dm(&self, _: SessionId, _: owncord_client::types::UserId, _: &mut gpui::App) {}
     }
 
     /// A day that passed while the machine slept (the midnight timer did

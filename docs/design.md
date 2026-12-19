@@ -167,10 +167,15 @@ Direct button; a tab or a pick in the Direct panel opens the conversation in a
 380 x 470 popup above the bottom bar with call, open in the main chat,
 minimise and close. One popup expanded at a time.
 
-Status: built as drawn for the Chats list (tabs, "+N" menu, Direct button and
-panel, popup). No call button until DM calls exist; the People and Requests
-tabs of the panel come with their screens. Below 800 px wide there are no tabs
-or popup: a pick opens the DM in the main chat.
+Status: built as drawn: tabs, "+N" menu, Direct button, the panel with its
+Chats and People tabs (People: the server's members but you, "Online" and
+"All" chips with counts, a name search, a "Message" button that opens or
+creates the DM), the popup, a click away or Esc minimises it, and it can be
+resized (380 x 470 by default, from its top edge, left edge or top-left
+corner, or with the arrow keys on a focused edge; Home resets; kept per server
+for the app run). No call button until DM calls exist; the Requests tab comes
+with its screen. Below 800 px wide there are no tabs or popup: a pick opens
+the DM in the main chat.
 
 ## UI-13 Member list
 

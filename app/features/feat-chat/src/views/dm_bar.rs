@@ -1,5 +1,5 @@
-//! The DM dock's elements: a tab, the "+N" button and its menu, the Direct
-//! button and the Direct panel (UI-12). Layout and data are in `super::dm_data`;
+//! The DM dock's elements: a tab, the "+N" button and its menu and the Direct
+//! button (UI-12); the Direct panel is in `super::dm_panel`. Layout and data are in `super::dm_data`;
 //! the dock's state and actions in `super::direct`.
 
 use std::cell::Cell;
@@ -16,9 +16,7 @@ use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Key, Text, Theme};
 
 use super::direct::DirectDock;
-use super::dm_data::{
-    ChatLine, DIRECT_W, MORE_MENU_W, MORE_W, PANEL_H, PANEL_W, TAB_W, more_right,
-};
+use super::dm_data::{ChatLine, DIRECT_W, MORE_MENU_W, MORE_W, TAB_W, more_right};
 
 /// The pill of an unread count; "99+" over 99. Red for mentions.
 pub(super) fn count_pill(count: u32, mention: bool, cx: &App) -> gpui::Div {
@@ -82,6 +80,7 @@ impl DirectDock {
             .cursor_pointer()
             .hover(move |s| s.bg(c.bg_hover))
             .on_click(cx.listener(move |this, _, _, cx| this.click_tab(id, cx)))
+            .child(tab_probe(Rc::clone(&self.tab_bounds)))
             .child(
                 Avatar::new(line.avatar_name.clone(), px(28.)).status(line.status, c.bg_secondary),
             )
@@ -298,6 +297,7 @@ impl DirectDock {
             .border_color(c.border)
             .shadow_lg()
             .on_mouse_down_out(cx.listener(|this, ev, _, cx| this.press_outside_more(ev, cx)))
+            .child(probe(Rc::clone(&self.menu_bounds)))
             .child(
                 div()
                     .id("dm-more-list")
@@ -387,134 +387,6 @@ impl DirectDock {
             })
             .into_any_element()
     }
-
-    /// The Direct panel: the session's chats, most recent first.
-    pub(super) fn panel(
-        &self,
-        lines: &[ChatLine],
-        bottom: Pixels,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let t = *Theme::of(cx);
-        let c = t.colors;
-        let rows = lines.iter().enumerate().map(|(i, line)| {
-            let id = line.id;
-            div()
-                .id(("direct-row", i))
-                .debug_selector(move || format!("direct-row-{i}"))
-                .flex_none()
-                .h(px(56.))
-                .px(t.space.s2)
-                .flex()
-                .items_center()
-                .gap(t.space.s3)
-                .rounded(t.radius.sm)
-                .cursor_pointer()
-                .hover(move |s| s.bg(c.bg_hover))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.pick_chat(id, Self::narrow(window), cx);
-                }))
-                .child(
-                    Avatar::new(line.avatar_name.clone(), px(36.))
-                        .status(line.status, c.bg_secondary),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(t.space.s2)
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_size(t.text.md)
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(c.header_primary)
-                                        .child(line.title.clone()),
-                                )
-                                .when_some(line.time.clone(), |d, time| {
-                                    d.child(
-                                        div()
-                                            .flex_none()
-                                            .text_size(t.text.xs)
-                                            .text_color(c.text_muted)
-                                            .child(time),
-                                    )
-                                }),
-                        )
-                        .child(sub_line(line, cx)),
-                )
-                .when(line.count > 0, |d| {
-                    d.child(count_pill(line.count, line.mentions > 0, cx))
-                })
-        });
-        div()
-            .id("direct-panel")
-            .debug_selector(|| "direct-panel".into())
-            .occlude()
-            .absolute()
-            .bottom(bottom)
-            .right_0()
-            .w(px(PANEL_W))
-            .h(px(PANEL_H))
-            .flex()
-            .flex_col()
-            .rounded(t.radius.lg)
-            .bg(c.bg_secondary)
-            .border_1()
-            .border_color(c.border)
-            .shadow_lg()
-            .on_mouse_down_out(cx.listener(|this, ev, _, cx| this.press_outside_panel(ev, cx)))
-            .child(
-                div()
-                    .flex_none()
-                    .h(px(44.))
-                    .px(t.space.s4)
-                    .flex()
-                    .items_center()
-                    .border_b_1()
-                    .border_color(c.border)
-                    .text_size(t.text.md)
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(c.header_primary)
-                    .child(Text::new(Key::DmChats).resolve()),
-            )
-            .map(|d| {
-                if lines.is_empty() {
-                    d.child(
-                        div()
-                            .debug_selector(|| "direct-empty".into())
-                            .flex_1()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(t.text.md)
-                            .text_color(c.text_muted)
-                            .child(Text::new(Key::DmEmpty).resolve()),
-                    )
-                } else {
-                    d.child(
-                        div()
-                            .id("direct-list")
-                            .flex_1()
-                            .min_h_0()
-                            .p(t.space.s2)
-                            .overflow_y_scroll()
-                            .flex()
-                            .flex_col()
-                            .children(rows),
-                    )
-                }
-            })
-            .into_any_element()
-    }
 }
 
 /// The second line of a tab, a row or a menu entry: "typing…" while
@@ -539,7 +411,29 @@ pub(super) fn sub_line(line: &ChatLine, cx: &App) -> gpui::Div {
 
 /// An invisible element that records its bounds in `cell` each frame.
 pub(super) fn probe(cell: Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement {
+    // `top_0` and `left_0`: without them an absolute child starts inside
+    // its parent's border and padding, short of the parent's own bounds.
     canvas(move |bounds, _, _| cell.set(bounds), |_, (), _, _| {})
         .absolute()
+        .top_0()
+        .left_0()
         .size_full()
+}
+
+/// An invisible element that adds the tab's bounds, and the 6 px its x
+/// sticks out by, to the strip `cell` holds each frame.
+fn tab_probe(cell: Rc<Cell<Option<Bounds<Pixels>>>>) -> impl IntoElement {
+    canvas(
+        move |bounds, _, _| {
+            let mut b = bounds;
+            b.origin -= gpui::point(px(6.), px(6.));
+            b.size = b.size + gpui::size(px(12.), px(12.));
+            cell.set(Some(cell.get().map_or(b, |c| c.union(&b))));
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
 }

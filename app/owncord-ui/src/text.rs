@@ -553,6 +553,20 @@ pub enum Key {
     DmAgoMonths,
     /// A DM's last line is years old.
     DmAgoYears,
+    /// The Direct panel's "People" tab.
+    DmPeople,
+    /// The "Online" chip of the People tab, "Online {count}".
+    DmPeopleOnline,
+    /// The "All" chip of the People tab, "All {count}".
+    DmPeopleAll,
+    /// The People tab's search box.
+    DmPeopleSearch,
+    /// The People tab with nobody to list.
+    DmPeopleEmpty,
+    /// A person's "Message" button.
+    DmMessage,
+    /// The tooltip of the popup's resize handles.
+    DmResize,
 }
 
 fn english(key: Key) -> &'static str {
@@ -855,6 +869,13 @@ fn english(key: Key) -> &'static str {
         Key::DmAgoDays => "{n}d",
         Key::DmAgoMonths => "{n}mo",
         Key::DmAgoYears => "{n}y",
+        Key::DmPeople => "People",
+        Key::DmPeopleOnline => "Online {count}",
+        Key::DmPeopleAll => "All {count}",
+        Key::DmPeopleSearch => "Search people",
+        Key::DmPeopleEmpty => "No one to show",
+        Key::DmMessage => "Message",
+        Key::DmResize => "Resize chat",
         Key::BrandTagline => "Self-hosted chat \u{2014} Your server, your rules",
     }
 }
