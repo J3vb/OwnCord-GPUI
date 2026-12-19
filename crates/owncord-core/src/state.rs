@@ -1725,6 +1725,7 @@ impl DomainState {
         let Some(win) = self.windows.get_mut(&w) else {
             return Vec::new();
         };
+        let pins_stale = win.maybe_pinned(e.message_id);
         win.remember(RecentChange::Edit(Arc::new(e.clone())));
         if let Some(held) = win.held_live.get_mut(&e.message_id) {
             let mut row = (**held).clone();
@@ -1743,6 +1744,11 @@ impl DomainState {
         }
         // Replies to it show the new text.
         out.extend(win.refresh_replies_to(w, e.message_id, &e.content));
+        if pins_stale {
+            out.push(DeltaKind::PinsChanged {
+                channel: e.channel_id,
+            });
+        }
         out
     }
 
@@ -1793,6 +1799,7 @@ impl DomainState {
         if win.fetching && win.deleted_during_fetch.len() < MAX_DELETES_DURING_FETCH {
             win.deleted_during_fetch.push_back(d.message_id);
         }
+        let pins_stale = win.maybe_pinned(d.message_id);
         win.remember_delete(d.message_id);
         win.held_live.remove(&d.message_id);
         let mut out = Vec::new();
@@ -1804,6 +1811,11 @@ impl DomainState {
         }
         // Replies to it now say the original was deleted.
         out.extend(win.redact_replies_to(w, d.message_id));
+        if pins_stale {
+            out.push(DeltaKind::PinsChanged {
+                channel: d.channel_id,
+            });
+        }
         out
     }
 

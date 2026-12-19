@@ -40,6 +40,14 @@ impl ChatActions for NoChat {
     ) -> Result<(), feat_chat::SendRejected> {
         Ok(())
     }
+    fn load_pins(
+        &self,
+        _: SessionId,
+        _: ChannelId,
+        _: &mut gpui::App,
+    ) -> gpui::Task<Option<Vec<std::sync::Arc<owncord_client::types::MessageRow>>>> {
+        gpui::Task::ready(None)
+    }
     fn message_action(
         &self,
         _: SessionId,
@@ -67,6 +75,7 @@ impl ChatActions for NoChat {
     fn set_voice_control(&self, _: owncord_viewmodel::VoiceControl, _: &mut App) {}
     fn log_out(&self, _: SessionId, _: &mut App) {}
     fn open_dm(&self, _: SessionId, _: owncord_client::types::UserId, _: &mut App) {}
+    fn dm_action(&self, _: SessionId, _: feat_chat::DmAction, _: feat_chat::DmDone, _: &mut App) {}
 }
 
 /// Advances the clock in 16 ms steps (a 60 Hz display) and returns the

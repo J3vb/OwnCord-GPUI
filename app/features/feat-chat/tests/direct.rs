@@ -10,7 +10,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use feat_chat::{ChatActions, SendRejected, ServerShell};
+use feat_chat::{ChatActions, DmAction, DmDone, SendRejected, ServerShell};
 use gpui::{
     App, AppContext as _, Bounds, Entity, Pixels, Size, TestAppContext, VisualTestContext, px, size,
 };
@@ -25,6 +25,11 @@ struct Sent(
     RefCell<Vec<(ChannelId, MessageId, MessageAction)>>,
     /// "Message" asks: (session, user).
     RefCell<Vec<(SessionId, UserId)>>,
+    /// The DM changes asked for, in order.
+    RefCell<Vec<(SessionId, DmAction)>>,
+    /// Their answers, still to be given (oldest first): a change is in
+    /// flight until a test answers it.
+    RefCell<Vec<DmDone>>,
 );
 
 struct Chat(Rc<Sent>);
@@ -68,6 +73,14 @@ impl ChatActions for Chat {
         self.0.0.borrow_mut().push((session, channel, text));
         Ok(())
     }
+    fn load_pins(
+        &self,
+        _: SessionId,
+        _: ChannelId,
+        _: &mut gpui::App,
+    ) -> gpui::Task<Option<Vec<std::sync::Arc<owncord_client::types::MessageRow>>>> {
+        gpui::Task::ready(None)
+    }
     fn message_action(
         &self,
         _: SessionId,
@@ -80,6 +93,10 @@ impl ChatActions for Chat {
     }
     fn open_dm(&self, session: SessionId, user: UserId, _: &mut App) {
         self.0.2.borrow_mut().push((session, user));
+    }
+    fn dm_action(&self, session: SessionId, action: DmAction, done: DmDone, _: &mut App) {
+        self.0.3.borrow_mut().push((session, action));
+        self.0.4.borrow_mut().push(done);
     }
 }
 
@@ -104,6 +121,19 @@ struct Rig {
 /// A shell of `window` size with `dms` open DMs ("ann0", "ann1", ...; the
 /// last one is the most recent, so it is listed first).
 fn open(cx: &mut TestAppContext, window: Size<Pixels>, dms: i64) -> Rig {
+    let rows = (0..dms)
+        .rev()
+        .map(|n| fixtures::dm(DM + n, &format!("ann{n}"), 2, &format!("hello {n}")))
+        .collect();
+    open_rows(cx, window, rows)
+}
+
+/// A shell of `window` size whose DM list is `rows` (most recent first).
+fn open_rows(
+    cx: &mut TestAppContext,
+    window: Size<Pixels>,
+    rows: Vec<std::sync::Arc<owncord_client::types::DmRow>>,
+) -> Rig {
     owncord_ui::testing::init(cx);
     cx.update(feat_chat::actions::bind_keys);
     let models = cx.update(|cx| {
@@ -111,10 +141,6 @@ fn open(cx: &mut TestAppContext, window: Size<Pixels>, dms: i64) -> Rig {
         fixtures::load(&m, session(), 12, cx);
         // The DM list a ready brings: its first list only sets the tabs'
         // baseline, so nothing opens by itself.
-        let rows = (0..dms)
-            .rev()
-            .map(|n| fixtures::dm(DM + n, &format!("ann{n}"), 2, &format!("hello {n}")))
-            .collect();
         fixtures::set_dms(&m, session(), rows, cx);
         m
     });
@@ -256,6 +282,38 @@ fn the_popup_is_anchored_to_its_tab_and_sends_to_the_dm(cx: &mut TestAppContext)
 
 /// A reaction chip and the hover bar in the popup act in the DM, not in
 /// the channel the main pane shows.
+/// A "pinned a message" row in the DM popup is drawn as a pin line, but
+/// its "pinned messages" is plain text: the pins panel is the main
+/// channel's, not the DM's.
+#[gpui::test]
+fn a_popup_pin_row_has_no_pins_link(cx: &mut TestAppContext) {
+    use owncord_client::types::{ChatMessageKind, DeltaGroup, DeltaKind, GroupEvent, Rev};
+
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    r.open_tab(0);
+    let row = fixtures::group_row(DM, 900, 2, ChatMessageKind::PinAdd, GroupEvent::default());
+    let models = r.models.clone();
+    r.vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(2),
+                    vec![DeltaKind::MessagesAppended {
+                        window: WindowKey(ch(DM)),
+                        rows: vec![row],
+                    }],
+                ),
+                cx,
+            );
+        });
+    });
+    r.vcx.run_until_parked();
+    let line = r.bounds("kind-row-0");
+    assert!(r.bounds("dm-popup").contains(&line.center()));
+    assert!(!r.drawn("kind-row-pins-0"));
+}
+
 #[gpui::test]
 fn the_popup_rows_act_in_the_dm(cx: &mut TestAppContext) {
     use std::sync::Arc;
@@ -603,6 +661,8 @@ fn the_popup_reports_that_it_is_at_the_bottom(cx: &mut TestAppContext) {
     assert!(panes.dm_at_bottom);
 }
 
+#[path = "direct/groups.rs"]
+mod groups;
 #[path = "direct/people.rs"]
 mod people;
 #[path = "direct/resize.rs"]

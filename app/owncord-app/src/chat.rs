@@ -1,12 +1,12 @@
 //! `ChatActions` over `ClientHandle`.
 
-use feat_chat::{ChatActions, SendRejected};
+use feat_chat::{ChatActions, DmAction, DmDone, SendRejected};
 use gpui::{App, WeakEntity};
 use owncord_bridge::spawn_tokio;
 use owncord_client::types::{
     ChannelId, MessageAction, MessageId, ReplyTo, SessionId, UserId, UserStatus, WindowKey,
 };
-use owncord_client::{ClientError, ClientHandle};
+use owncord_client::{ClientError, ClientHandle, DmError};
 use owncord_viewmodel::{ViewModels, VoiceControl};
 
 use crate::connect_backend::ClientConnect;
@@ -78,6 +78,31 @@ impl ChatActions for ClientChat {
         if let Err(e) = self.0.message_action(session, channel, message, action) {
             tracing::warn!(error = %e, "message action not sent");
         }
+    }
+
+    fn load_pins(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        cx: &mut App,
+    ) -> gpui::Task<Option<Vec<std::sync::Arc<owncord_client::types::MessageRow>>>> {
+        let rx = match self.0.load_pins(session, channel) {
+            Ok(rx) => rx,
+            Err(e) => {
+                tracing::warn!(error = %e, "pins not read");
+                return gpui::Task::ready(None);
+            }
+        };
+        cx.background_executor().spawn(async move {
+            match rx.await {
+                Ok(Ok(rows)) => Some(rows),
+                Ok(Err(e)) => {
+                    tracing::warn!(error = %e, "pins not read");
+                    None
+                }
+                Err(_) => None,
+            }
+        })
     }
 
     fn load_older(&self, session: SessionId, window: WindowKey, _cx: &mut App) {
@@ -163,6 +188,40 @@ impl ChatActions for ClientChat {
                     });
                 })
                 .ok();
+        })
+        .detach();
+    }
+
+    fn dm_action(&self, session: SessionId, action: DmAction, done: DmDone, cx: &mut App) {
+        crate::idle::note_activity(&self.0, cx);
+        let client = self.0.clone();
+        cx.spawn(async move |cx| {
+            let task = cx.update(|cx| {
+                spawn_tokio(cx, async move {
+                    match action {
+                        DmAction::Rename { channel, name } => {
+                            client.rename_group_dm(session, channel, name).await
+                        }
+                        DmAction::AddMembers { channel, users } => {
+                            client.add_group_members(session, channel, users).await
+                        }
+                        DmAction::RemoveMember { channel, user } => {
+                            client.remove_group_member(session, channel, user).await
+                        }
+                        DmAction::TransferOwner { channel, user } => {
+                            client.transfer_group_owner(session, channel, user).await
+                        }
+                        DmAction::Close { channel } => client.close_dm(session, channel).await,
+                    }
+                })
+            });
+            // A runtime that is gone cancelled the call: the dialog that
+            // asked shows its generic failure.
+            let result = task.await.unwrap_or(Err(DmError::Failed));
+            if let Err(e) = &result {
+                tracing::warn!(error = %e, "direct message change refused");
+            }
+            cx.update(|cx| done(result, cx));
         })
         .detach();
     }

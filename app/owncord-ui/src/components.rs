@@ -429,7 +429,8 @@ impl MessageRowView {
 
 const ROW_GROUP: &str = "message-row";
 
-fn day_divider(label: SharedString, t: &ThemeTokens) -> impl IntoElement {
+/// The line with a day's name that opens a day in a message list.
+pub fn day_divider(label: SharedString, t: &ThemeTokens) -> impl IntoElement {
     let c = t.colors;
     let line = || div().flex_1().h(px(1.)).bg(c.border);
     div()

@@ -637,3 +637,21 @@ fn a_reply_from_an_earlier_visit_is_dropped(cx: &mut TestAppContext) {
     );
     assert!(state.owns(session(), state.generation));
 }
+
+#[gpui::test]
+fn the_keybinds_page_lists_bound_keys_and_drops_rows_without_one(cx: &mut TestAppContext) {
+    let (_, _, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::Keybinds);
+    click(&mut vcx, "settings-tab-keybinds");
+    assert_eq!(open_now(&mut vcx, &models), Some(SettingsTab::Keybinds));
+    // Only the settings keys are bound here: Escape closes settings, and
+    // the fixed edit key needs no binding. The chat's keys are not bound,
+    // so their rows stay out.
+    bounds(&mut vcx, "keybind-KeybindsCloseOverlay");
+    bounds(&mut vcx, "keybind-KeybindsEditLast");
+    assert!(
+        vcx.debug_bounds("keybind-KeybindsQuickSwitcher").is_none(),
+        "no key, no row"
+    );
+    assert!(vcx.debug_bounds("keybind-KeybindsNextChannel").is_none());
+}

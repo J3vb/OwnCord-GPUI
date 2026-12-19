@@ -139,6 +139,45 @@ fn reactions(row: &MessageRow, ix: usize, ctx: &Rc<RowContext>) -> Option<AnyEle
     Some(view.into_any_element())
 }
 
+/// The line of a row the server wrote from its kind (D-133), `None` for a
+/// message. People are named from the DM's own members, then the server's.
+pub(crate) fn kind_line(
+    row: &MessageRow,
+    models: &Entity<ViewModels>,
+    session: SessionId,
+    cx: &App,
+) -> Option<super::kind_row::KindLine> {
+    row.kind?;
+    let m = models.read(cx);
+    let me = m.servers.read(cx).user(session);
+    let name_of = |user: UserId| -> Option<SharedString> {
+        let peer = m
+            .direct
+            .read(cx)
+            .entry(session, row.channel)
+            .and_then(|e| e.row.peers.iter().find(|p| p.id == user).cloned());
+        if let Some(p) = peer {
+            let name = if p.display_name.is_empty() {
+                &p.username
+            } else {
+                &p.display_name
+            };
+            return Some(SharedString::from(name.to_string()));
+        }
+        let members = m.members.read(cx);
+        (members.session() == Some(session))
+            .then(|| members.members().iter().find(|x| x.user == user))
+            .flatten()
+            .map(|x| SharedString::from(x.name.to_string()))
+    };
+    let who = super::kind_row::Who {
+        me,
+        author: &row.author_name,
+        name_of: &name_of,
+    };
+    super::kind_row::group_line(row, &who).or_else(|| super::kind_row::pin_line(row, &who))
+}
+
 fn row(
     r: &WindowRow,
     ix: usize,
@@ -156,6 +195,17 @@ fn row(
         .local_time
         .filter(|_| r.starts_day)
         .map(|local| day_text(day_label(local.date(), today)));
+    if let Some(line) = kind_line(&r.row, &ctx.models, ctx.session, cx) {
+        // The pins panel is the main channel's; a DM popup's row has no link.
+        let main = ctx.models.read(cx).navigator.read(cx).main_channel() == Some(r.row.channel);
+        let shell = ctx.shell.clone();
+        let open_pins = main.then(|| -> super::kind_row::OpenPins {
+            Rc::new(move |_, cx| {
+                shell.update(cx, |s, cx| s.open_pins(cx)).ok();
+            })
+        });
+        return super::kind_row::kind_row(ix, line, time, day, open_pins, cx);
+    }
     let key = r.row.key;
     let revealed = ctx.revealed.borrow().get(&key).cloned().unwrap_or_default();
     let color = delivery(&r.row.state).body_color(&Theme::of(cx).colors);

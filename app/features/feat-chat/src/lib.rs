@@ -15,6 +15,7 @@ pub mod views;
 use std::rc::Rc;
 
 use gpui::{App, AppContext as _, Entity};
+use owncord_client::DmError;
 use owncord_client::types::{
     ChannelId, MessageAction, MessageId, ReplyTo, SessionId, UserId, UserStatus, WindowKey,
 };
@@ -35,6 +36,48 @@ pub enum SendRejected {
     /// The session is gone (signed out, or switching servers).
     NoSession,
 }
+
+/// A change to a DM that the group screens ask for (UI-12, D-133). Every one
+/// is checked by the server again; a refusal comes back as a [`DmError`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DmAction {
+    /// Sets (or, with `""`, clears) a group's name. Any member may.
+    Rename {
+        /// The group.
+        channel: ChannelId,
+        /// The new name, trimmed and at most 100 characters.
+        name: String,
+    },
+    /// Adds people to a group (it keeps at most 10 members).
+    AddMembers {
+        /// The group.
+        channel: ChannelId,
+        /// The people to add.
+        users: Vec<UserId>,
+    },
+    /// Removes a member from a group. Owner only.
+    RemoveMember {
+        /// The group.
+        channel: ChannelId,
+        /// The member.
+        user: UserId,
+    },
+    /// Hands a group to another member. Owner only.
+    TransferOwner {
+        /// The group.
+        channel: ChannelId,
+        /// The new owner.
+        user: UserId,
+    },
+    /// Closes a 1:1 DM, or leaves a group.
+    Close {
+        /// The DM.
+        channel: ChannelId,
+    },
+}
+
+/// What a [`ChatActions::dm_action`] answers with, on the UI thread.
+pub type DmDone = Box<dyn FnOnce(Result<(), DmError>, &mut App)>;
 
 /// What the shell asks of the client. The app implements it over
 /// `ClientHandle`; tests over fakes.
@@ -80,6 +123,15 @@ pub trait ChatActions: 'static {
         action: MessageAction,
         cx: &mut App,
     );
+
+    /// Reads the pinned messages of `channel`, most recently pinned first
+    /// (the pins panel, UI-29). `None` when the read failed.
+    fn load_pins(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        cx: &mut App,
+    ) -> gpui::Task<Option<Vec<std::sync::Arc<owncord_client::types::MessageRow>>>>;
 
     /// Reads one page of older history into `window` (the reader nears its
     /// oldest row).
@@ -133,6 +185,12 @@ pub trait ChatActions: 'static {
     /// popup (`Navigator::open_dm_popup`) on the UI thread. A refusal is
     /// logged and shows nothing.
     fn open_dm(&self, session: SessionId, user: UserId, cx: &mut App);
+
+    /// Does `action` to a DM of `session` and calls `done` on the UI thread
+    /// with the outcome (once, also when the session is gone). The DM list
+    /// follows through the deltas, not through this answer: `done` is for
+    /// the dialog that asked, which shows a refusal in place.
+    fn dm_action(&self, session: SessionId, action: DmAction, done: DmDone, cx: &mut App);
 }
 
 /// Registers the server shell as the `Server` destination.

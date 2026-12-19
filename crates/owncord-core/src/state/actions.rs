@@ -126,6 +126,16 @@ impl Window {
             .any(|(n, m, mark)| *n >= from && *m == id && matches!(mark, Mark::Pin(_)))
     }
 
+    /// Whether message `id` may be pinned: its loaded or held row says so,
+    /// or neither is here to ask and it is not known deleted (a pins list
+    /// may still show it).
+    pub(super) fn maybe_pinned(&self, id: MessageId) -> bool {
+        match self.rows.get(&id).or_else(|| self.held_live.get(&id)) {
+            Some(row) => row.pinned,
+            None => !self.recent_deletes.contains(&id),
+        }
+    }
+
     /// Applies `f` to the row `id`, loaded or held; the replaced loaded row
     /// when it changed.
     pub(super) fn change_row(
@@ -328,26 +338,42 @@ impl DomainState {
     /// `chat_pinned`, or a pin the viewer's own REST call made.
     pub fn apply_chat_pinned(&mut self, p: &ChatPinned) -> Vec<DeltaKind> {
         let w = WindowKey(p.channel_id);
-        let Some(win) = self.windows.get_mut(&w) else {
-            return Vec::new();
-        };
-        win.remember_mark(p.message_id, Mark::Pin(p.pinned));
-        let row = win.change_row(p.message_id, |row| {
-            let changed = row.pinned != p.pinned;
-            row.pinned = p.pinned;
-            changed
+        let mut out = Vec::new();
+        if let Some(win) = self.windows.get_mut(&w) {
+            win.remember_mark(p.message_id, Mark::Pin(p.pinned));
+            let row = win.change_row(p.message_id, |row| {
+                let changed = row.pinned != p.pinned;
+                row.pinned = p.pinned;
+                changed
+            });
+            out = replaced(w, row);
+        }
+        out.push(DeltaKind::PinsChanged {
+            channel: p.channel_id,
         });
-        replaced(w, row)
+        out
     }
 
-    /// `chat_bulk_deleted`: each id as a `chat_deleted`.
+    /// `chat_bulk_deleted`: each id as a `chat_deleted`, saying once that
+    /// the pins changed.
     pub fn apply_chat_bulk_deleted(&mut self, b: &ChatBulkDeleted) -> Vec<DeltaKind> {
         let mut out = Vec::new();
+        let mut pins = false;
         for id in &b.ids {
-            out.extend(self.apply_chat_deleted(&ChatDeleted {
+            for d in self.apply_chat_deleted(&ChatDeleted {
                 message_id: *id,
                 channel_id: b.channel_id,
-            }));
+            }) {
+                match d {
+                    DeltaKind::PinsChanged { .. } => pins = true,
+                    d => out.push(d),
+                }
+            }
+        }
+        if pins {
+            out.push(DeltaKind::PinsChanged {
+                channel: b.channel_id,
+            });
         }
         out
     }
@@ -564,7 +590,14 @@ mod tests {
             channel_id: ChannelId::new(CH).unwrap(),
             ids: vec![mid(200), mid(150), mid(7)],
         });
-        assert_eq!(d.len(), 2);
+        assert_eq!(d.len(), 3);
+        assert_eq!(
+            d[2],
+            DeltaKind::PinsChanged {
+                channel: ChannelId::new(CH).unwrap()
+            },
+            "once, for the two not loaded"
+        );
         assert!(!s.window(w()).unwrap().rows.contains_key(&mid(150)));
     }
 
@@ -668,8 +701,78 @@ mod tests {
         assert!(!row(&s, 150).pinned);
         // Nothing seen since: the result applies.
         let since = s.change_number(w());
-        assert_eq!(s.apply_own_pin(&pin(true), since).len(), 1);
+        let d = s.apply_own_pin(&pin(true), since);
+        assert!(matches!(d[0], DeltaKind::MessageReplaced { .. }));
+        assert_eq!(
+            d[1],
+            DeltaKind::PinsChanged {
+                channel: ChannelId::new(CH).unwrap()
+            }
+        );
+        assert_eq!(d.len(), 2);
         assert!(row(&s, 150).pinned);
+    }
+
+    #[test]
+    fn a_pin_outside_the_loaded_rows_still_says_the_pins_changed() {
+        let mut s = opened();
+        let pinned = ChatPinned {
+            message_id: mid(9_999),
+            channel_id: ChannelId::new(CH).unwrap(),
+            pinned: true,
+        };
+        assert_eq!(
+            s.apply_chat_pinned(&pinned),
+            [DeltaKind::PinsChanged {
+                channel: ChannelId::new(CH).unwrap()
+            }]
+        );
+        let elsewhere = ChatPinned {
+            channel_id: ChannelId::new(CH + 1).unwrap(),
+            ..pinned
+        };
+        assert_eq!(
+            s.apply_chat_pinned(&elsewhere),
+            [DeltaKind::PinsChanged {
+                channel: ChannelId::new(CH + 1).unwrap()
+            }],
+            "no window for the channel"
+        );
+    }
+
+    #[test]
+    fn an_edit_or_delete_says_the_pins_changed_when_the_message_may_be_pinned() {
+        let mut s = opened();
+        let changed = DeltaKind::PinsChanged {
+            channel: ChannelId::new(CH).unwrap(),
+        };
+        let edit = |id| ChatEdited {
+            message_id: mid(id),
+            channel_id: ChannelId::new(CH).unwrap(),
+            content: "new".into(),
+            edited_at: None,
+            attachments: None,
+            mentions: Vec::new(),
+        };
+        let delete = |id| ChatDeleted {
+            message_id: mid(id),
+            channel_id: ChannelId::new(CH).unwrap(),
+        };
+        // A loaded row that is not pinned: the pins list cannot show it.
+        assert!(!s.apply_chat_edited(&edit(150)).contains(&changed));
+        assert!(!s.apply_chat_deleted(&delete(149)).contains(&changed));
+        // A pinned one, and one not loaded.
+        s.apply_chat_pinned(&ChatPinned {
+            message_id: mid(150),
+            channel_id: ChannelId::new(CH).unwrap(),
+            pinned: true,
+        });
+        assert!(s.apply_chat_edited(&edit(150)).contains(&changed));
+        assert!(s.apply_chat_edited(&edit(9_999)).contains(&changed));
+        assert!(s.apply_chat_deleted(&delete(150)).contains(&changed));
+        assert!(s.apply_chat_deleted(&delete(9_998)).contains(&changed));
+        // Gone already: nothing to say again.
+        assert!(s.apply_chat_deleted(&delete(150)).is_empty());
     }
 
     #[test]

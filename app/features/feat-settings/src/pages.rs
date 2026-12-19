@@ -37,6 +37,7 @@ pub const BUILT: &[SettingsTab] = &[
     SettingsTab::Appearance,
     SettingsTab::VoiceVideo,
     SettingsTab::Notifications,
+    SettingsTab::Keybinds,
     SettingsTab::About,
 ];
 
@@ -74,6 +75,7 @@ pub fn page_settings(tab: SettingsTab) -> &'static [(&'static str, Key)] {
             (registry::INPUT_DEVICE, Key::SettingsInputDevice),
             (registry::OUTPUT_DEVICE, Key::SettingsOutputDevice),
         ],
+        SettingsTab::Keybinds => crate::keybinds::SEARCH_LABELS,
         _ => &[],
     }
 }
@@ -144,6 +146,24 @@ pub fn section(title: Key, rows: impl IntoIterator<Item = AnyElement>, cx: &App)
         .into_any_element()
 }
 
+/// A key chip, as the title bar's Esc chip.
+pub fn key_chip(text: impl Into<SharedString>, cx: &App) -> AnyElement {
+    let t = Theme::of(cx);
+    let c = t.colors;
+    div()
+        .flex_none()
+        .px(px(6.))
+        .py(px(1.))
+        .rounded(t.radius.sm)
+        .border_1()
+        .border_color(c.border)
+        .bg(c.bg_tertiary)
+        .text_size(t.text.xxs)
+        .text_color(c.text_muted)
+        .child(text.into())
+        .into_any_element()
+}
+
 /// A row: label and optional description left, `control` right.
 pub fn row(
     label: Key,
@@ -200,6 +220,7 @@ mod tests {
         assert!(!matches(SettingsTab::About, "headphones"));
         assert!(matches(SettingsTab::About, "about"));
         assert!(matches(SettingsTab::Appearance, "theme"));
+        assert!(matches(SettingsTab::Keybinds, "channel"));
     }
 
     #[test]

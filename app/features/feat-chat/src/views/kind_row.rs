@@ -1,0 +1,371 @@
+//! Rows the server writes from a kind alone (D-133): a one-line record with
+//! an icon, a sentence and a time, drawn instead of a message. The group DM
+//! events and the "pinned a message" rows use it. The sentence is built from the row's `kind` and its data, never from
+//! its `content` (the server's English fallback), and it is set as plain
+//! text, so a group's name is never read as markup or mentions.
+
+use std::ops::Range;
+use std::rc::Rc;
+
+use gpui::{
+    AnyElement, App, ElementId, HighlightStyle, InteractiveElement as _, InteractiveText,
+    IntoElement, ParentElement as _, SharedString, Styled as _, StyledText, UnderlineStyle, Window,
+    div, px,
+};
+use owncord_client::types::{ChatMessageKind, GroupEvent, MessageKind, MessageRow, UserId};
+use owncord_ui::components::day_divider;
+use owncord_ui::kit::{IconName, icon};
+use owncord_ui::{Key, Text, Theme};
+
+/// What a kind row says: its icon and its sentence, and the part of the
+/// sentence that opens the pins panel (a pin row's "pinned messages").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct KindLine {
+    pub(crate) icon: IconName,
+    pub(crate) text: SharedString,
+    pub(crate) pins_link: Option<Range<usize>>,
+}
+
+/// Stands in for a link while the sentence is worded, so a translation
+/// keeps its own word order.
+const LINK_MARK: char = '\u{E000}';
+
+/// The names a kind row's sentence needs.
+pub(crate) struct Who<'a> {
+    /// The viewer, whom a sentence calls "You".
+    pub(crate) me: Option<UserId>,
+    /// The row's author as the list names them.
+    pub(crate) author: &'a str,
+    /// A user's name from the DM's own people, then the member list;
+    /// `None` when nobody knows them.
+    pub(crate) name_of: &'a dyn Fn(UserId) -> Option<SharedString>,
+}
+
+/// The line of a kind row of a group DM, `None` for any other row (which is
+/// then drawn as a message). Words as the current client's `groupRows.ts`.
+pub(crate) fn group_line(row: &MessageRow, who: &Who<'_>) -> Option<KindLine> {
+    let Some(MessageKind::Known(kind)) = row.kind else {
+        return None;
+    };
+    let event = row.group_event.as_ref();
+    let author: SharedString = if Some(row.author) == who.me {
+        Text::new(Key::GroupYou).resolve()
+    } else {
+        SharedString::from(who.author.to_owned())
+    };
+    let target = |event: Option<&GroupEvent>| -> SharedString {
+        match event.and_then(|e| e.target_user_id) {
+            None => Text::new(Key::GroupUnknownUser).resolve(),
+            Some(user) if Some(user) == who.me => Text::new(Key::GroupYou).resolve(),
+            Some(user) => {
+                (who.name_of)(user).unwrap_or_else(|| Text::new(Key::GroupUnknownUser).resolve())
+            }
+        }
+    };
+    let (icon, text) = match kind {
+        ChatMessageKind::GroupAdd => (
+            IconName::UserPlus,
+            Text::new(Key::GroupAdd)
+                .arg("author", author)
+                .arg("target", target(event)),
+        ),
+        ChatMessageKind::GroupRemove => (
+            IconName::X,
+            Text::new(Key::GroupRemove)
+                .arg("author", author)
+                .arg("target", target(event)),
+        ),
+        ChatMessageKind::GroupLeave => (
+            IconName::LogOut,
+            Text::new(Key::GroupLeave).arg("author", author),
+        ),
+        ChatMessageKind::GroupRename => {
+            let name = event.and_then(|e| e.name.as_deref()).unwrap_or_default();
+            let text = if name.is_empty() {
+                Text::new(Key::GroupRenameCleared).arg("author", author)
+            } else {
+                Text::new(Key::GroupRename)
+                    .arg("author", author)
+                    .arg("name", name.to_owned())
+            };
+            (IconName::Pencil, text)
+        }
+        ChatMessageKind::GroupIcon => {
+            let removed = event.and_then(|e| e.icon_removed) == Some(true);
+            (
+                IconName::Image,
+                Text::new(if removed {
+                    Key::GroupIconRemoved
+                } else {
+                    Key::GroupIcon
+                })
+                .arg("author", author),
+            )
+        }
+        _ => return None,
+    };
+    Some(KindLine {
+        icon,
+        text: text.resolve(),
+        pins_link: None,
+    })
+}
+
+/// The line of a "pinned a message" row, `None` for any other row. Words
+/// as the current client's `pinRows.ts`; the author's name loses any link
+/// marker so the link cannot move into it.
+pub(crate) fn pin_line(row: &MessageRow, who: &Who<'_>) -> Option<KindLine> {
+    if row.kind != Some(MessageKind::Known(ChatMessageKind::PinAdd)) {
+        return None;
+    }
+    let author: String = if Some(row.author) == who.me {
+        Text::new(Key::GroupYou).resolve().to_string()
+    } else {
+        who.author.replace(LINK_MARK, "")
+    };
+    let sentence = Text::new(Key::PinRow)
+        .arg("author", author)
+        .arg("message", Text::new(Key::PinRowMessage).resolve())
+        .arg("pins", LINK_MARK.to_string())
+        .resolve();
+    let label = Text::new(Key::PinRowPins).resolve();
+    let at = sentence.find(LINK_MARK);
+    let text = sentence.replacen(LINK_MARK, &label, 1);
+    Some(KindLine {
+        icon: IconName::Pin,
+        text: text.into(),
+        pins_link: at.map(|at| at..at + label.len()),
+    })
+}
+
+/// Opens the pins panel from a kind row's link.
+pub(crate) type OpenPins = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// A kind row's sentence; its pins link is a link only when `open_pins`
+/// is given (the main chat), else plain text.
+fn sentence(ix: usize, line: KindLine, open_pins: Option<OpenPins>, cx: &App) -> AnyElement {
+    let (Some(range), Some(open)) = (line.pins_link.clone(), open_pins) else {
+        return line.text.into_any_element();
+    };
+    let link = Theme::of(cx).colors.text_link;
+    let text = StyledText::new(line.text).with_highlights([(
+        range.clone(),
+        HighlightStyle {
+            color: Some(link),
+            underline: Some(UnderlineStyle {
+                thickness: px(1.),
+                color: Some(link),
+                wavy: false,
+            }),
+            ..HighlightStyle::default()
+        },
+    )]);
+    // Sized to its text, so the link sits at its end.
+    div()
+        .flex()
+        .min_w_0()
+        .debug_selector(move || format!("kind-row-pins-{ix}"))
+        .child(
+            InteractiveText::new(ElementId::NamedInteger("kind-text".into(), ix as u64), text)
+                .on_click(vec![range], move |_, window, cx| open(window, cx)),
+        )
+        .into_any_element()
+}
+
+/// Draws one kind row `ix` of a list: an optional day divider, then the
+/// icon, the sentence and the time.
+pub(crate) fn kind_row(
+    ix: usize,
+    line: KindLine,
+    time: SharedString,
+    day: Option<SharedString>,
+    open_pins: Option<OpenPins>,
+    cx: &App,
+) -> AnyElement {
+    let t = Theme::of(cx);
+    let c = t.colors;
+    let row = div()
+        .id(ElementId::NamedInteger("kind-row".into(), ix as u64))
+        .debug_selector(move || format!("kind-row-{ix}"))
+        .w_full()
+        .pl(t.space.s4)
+        .pr(t.layout.message_content_right)
+        .py(px(4.))
+        .mt(t.layout.message_group_spacing)
+        .flex()
+        .items_center()
+        .gap(t.space.s3)
+        .text_color(c.text_muted)
+        .child(div().flex_none().child(icon(line.icon).size(px(16.))))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .text_size(t.text.md)
+                .child(sentence(ix, line, open_pins, cx)),
+        )
+        .child(div().flex_none().text_size(t.text.xs).child(time));
+    match day {
+        Some(label) => div()
+            .child(day_divider(label, t))
+            .child(row)
+            .into_any_element(),
+        None => row.into_any_element(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use owncord_viewmodel::fixtures;
+
+    use super::*;
+
+    fn u(n: i64) -> UserId {
+        UserId::new(n).unwrap()
+    }
+
+    fn row(kind: ChatMessageKind, author: i64, event: GroupEvent) -> MessageRow {
+        (*fixtures::group_row(7, 1, author, kind, event)).clone()
+    }
+
+    fn say(row: &MessageRow, me: i64) -> Option<String> {
+        let names = |user: UserId| match user.get() {
+            3 => Some(SharedString::from("heron")),
+            _ => None,
+        };
+        let author = &*row.author_name;
+        group_line(
+            row,
+            &Who {
+                me: Some(u(me)),
+                author,
+                name_of: &names,
+            },
+        )
+        .map(|l| l.text.to_string())
+    }
+
+    fn target(n: i64) -> GroupEvent {
+        GroupEvent {
+            target_user_id: Some(u(n)),
+            ..GroupEvent::default()
+        }
+    }
+
+    #[test]
+    fn each_group_kind_has_the_current_clients_words() {
+        let add = row(ChatMessageKind::GroupAdd, 2, target(3));
+        assert_eq!(
+            say(&add, 1).as_deref(),
+            Some("fox added heron to the group")
+        );
+        // The viewer is "You", as the author and as the target.
+        assert_eq!(
+            say(&add, 2).as_deref(),
+            Some("You added heron to the group")
+        );
+        let me = row(ChatMessageKind::GroupAdd, 2, target(1));
+        assert_eq!(say(&me, 1).as_deref(), Some("fox added You to the group"));
+        // Someone nobody knows, and a row without its event data.
+        let stranger = row(ChatMessageKind::GroupRemove, 2, target(9));
+        assert_eq!(
+            say(&stranger, 1).as_deref(),
+            Some("fox removed Unknown user from the group")
+        );
+        let bare = row(ChatMessageKind::GroupRemove, 2, GroupEvent::default());
+        assert_eq!(
+            say(&bare, 1).as_deref(),
+            Some("fox removed Unknown user from the group")
+        );
+        let leave = row(ChatMessageKind::GroupLeave, 3, GroupEvent::default());
+        assert_eq!(say(&leave, 1).as_deref(), Some("heron left the group"));
+        let icon = |removed: Option<bool>| {
+            row(
+                ChatMessageKind::GroupIcon,
+                2,
+                GroupEvent {
+                    icon_removed: removed,
+                    ..GroupEvent::default()
+                },
+            )
+        };
+        assert_eq!(
+            say(&icon(Some(true)), 1).as_deref(),
+            Some("fox removed the group icon")
+        );
+        assert_eq!(
+            say(&icon(Some(false)), 1).as_deref(),
+            Some("fox changed the group icon")
+        );
+        assert_eq!(
+            say(&icon(None), 1).as_deref(),
+            Some("fox changed the group icon")
+        );
+    }
+
+    #[test]
+    fn a_rename_says_the_name_or_that_it_was_removed_and_never_parses_it() {
+        let rename = |name: Option<&str>| {
+            row(
+                ChatMessageKind::GroupRename,
+                2,
+                GroupEvent {
+                    name: name.map(str::to_owned),
+                    ..GroupEvent::default()
+                },
+            )
+        };
+        assert_eq!(
+            say(&rename(Some("Trip *2026* <@3> @everyone")), 1).as_deref(),
+            Some("fox changed the group name: Trip *2026* <@3> @everyone")
+        );
+        assert_eq!(
+            say(&rename(Some("")), 1).as_deref(),
+            Some("fox removed the group name"),
+            "a cleared name"
+        );
+        assert_eq!(
+            say(&rename(None), 1).as_deref(),
+            Some("fox removed the group name")
+        );
+    }
+
+    #[test]
+    fn a_pin_row_has_the_current_clients_words_and_its_pins_link() {
+        let pin = row(ChatMessageKind::PinAdd, 2, GroupEvent::default());
+        let who = |me: i64| Who {
+            me: Some(u(me)),
+            author: "fox",
+            name_of: &|_| None,
+        };
+        let line = pin_line(&pin, &who(1)).unwrap();
+        assert_eq!(line.icon, IconName::Pin);
+        assert_eq!(
+            &*line.text,
+            "fox pinned a message to this channel. See all pinned messages."
+        );
+        assert_eq!(&line.text[line.pins_link.unwrap()], "pinned messages");
+        let mine = pin_line(&pin, &who(2)).unwrap();
+        assert!(mine.text.starts_with("You pinned"));
+        // A name holding the link's stand-in cannot move the link into it.
+        let odd = Who {
+            author: "f\u{E000}ox",
+            ..who(1)
+        };
+        let line = pin_line(&pin, &odd).unwrap();
+        assert!(line.text.starts_with("fox pinned"));
+        assert_eq!(&line.text[line.pins_link.unwrap()], "pinned messages");
+        // Not a group row, and a group row is not a pin row.
+        assert_eq!(say(&pin, 1), None);
+        let leave = row(ChatMessageKind::GroupLeave, 2, GroupEvent::default());
+        assert_eq!(pin_line(&leave, &who(1)), None);
+    }
+
+    #[test]
+    fn other_rows_are_not_kind_rows() {
+        let mut plain = row(ChatMessageKind::GroupLeave, 2, GroupEvent::default());
+        plain.kind = None;
+        assert_eq!(say(&plain, 1), None);
+    }
+}

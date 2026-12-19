@@ -384,6 +384,34 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-19; Status: resolved by design (2026-12-19).
 - Refs: `crates/owncord-core/src/dm_api.rs` (`summary_or_none`).
 
+### G-410 A kit menu's entries cannot be clicked by a test
+- Symptom: a test could draw a group member's "…" menu but not choose its entries: they have no element id or selector to click.
+- Cause: the menu is a popup built by the kit at the moment it opens (`PopupMenu`), outside the tree the test reads bounds from.
+- Fix: the tests build the same entries through the function the menu is built from (`group_member_menu`, `DirectDock::dm_menu`) and run one with `MenuItem::activate`, which calls the handler a click calls; the dialogs they open are ordinary overlays with selectors. Only the open-and-click path of the popup itself stays unchecked.
+- Date: 2026-12-19; Status: workaround.
+- Refs: `app/owncord-ui/src/kit.rs` (`MenuItem::label`, `activate`), `app/features/feat-chat/tests/direct/groups.rs`.
+
+### G-411 A dialog stayed open for a group that was gone, and its confirm could still send
+- Symptom: none seen in a shipped build; found while designing the group screens. The owner opened Remove From Group, then the group closed (they were removed) or someone else was made owner; the confirm stayed on screen and its button would have sent the change.
+- Cause: a dialog is an overlay of the shell and knows nothing of the DM list. The current client re-checks when the button is pressed; this client also closes the dialog as soon as the list says it no longer applies.
+- Fix: the shell keeps a `Guard` (session, group, the member an owner's action is about) while a group dialog is open and re-reads it on every DM list change and server switch: a group that is gone, an owner role that moved, or a member who left closes the overlay. Each confirm and each owner menu entry also checks again before it asks or sends. The tests `a_group_that_closes_takes_its_panel_and_dialogs_with_it` and `a_confirm_does_not_send_for_a_viewer_who_stopped_owning_the_group` fail without the guard.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/features/feat-chat/src/views/group_dm.rs` (`Guard`, `drop_stale_group_dialog`, `owner_view`).
+
+### G-412 A group event row joined the author group of the message before it
+- Symptom: none seen; found while placing the kind rows. A member's rename a minute after their own message grouped with it, and their next message lost its name and avatar.
+- Cause: grouping looks at author and time only, and a server-written row has an author like any message.
+- Fix: a row with a `kind` never groups with the row before it, and the row after it never groups with it. The test `a_row_written_from_a_kind_is_a_line_of_its_own` covers it.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/owncord-viewmodel/src/message_window.rs` (`groups_with`).
+
+### G-413 The answer of a request has no window to close a dialog with
+- Symptom: none seen; found while writing the Rename dialog. A dialog that closes when the server accepts the change needs a `Window` (to put the focus back), but the answer comes from a task, and in a test from inside a window update, where a nested window update fails.
+- Cause: `done` is called with an `App` only, from anywhere.
+- Fix: the dialog keeps its window handle and the focus it took the overlay from, and closes in a deferred step (`close_later`), which runs after the current update. A dialog that was closed meanwhile is gone, so its late answer finds no entity and does nothing; it cannot close a dialog opened after it.
+- Date: 2026-12-19; Status: resolved by design (2026-12-19).
+- Refs: `app/features/feat-chat/src/views/group_dialogs.rs` (`close_later`).
+
 ### G-076 Fixture placeholders reuse `<id:string>` for client message ids
 - Symptom: contract tests fail to decode `chat_send` and `chat_send_ok` fixtures after placeholder substitution.
 - Cause: the epoch-2 fixtures write `<id:string>` both for envelope ids (UUIDs) and for `client_message_id`, which has its own strict `<13-digit ms>:<uuid v4>` format.
@@ -1487,6 +1515,13 @@ Neutral, factual wording only: this repository is public.
 - Fix: `MessageList::reveal_key` calls `pause_following_tail` first; following comes back when the reader scrolls to the bottom. `up_reveals_a_last_own_message_above_the_fold` failed without it.
 - Date: 2026-12-19; Status: resolved (2026-12-19).
 - Refs: `gpui` `elements/list.rs`; `app/owncord-ui/src/message_list.rs`.
+
+### G-465 A pin card's Unpin was drawn outside the panel
+- Symptom: in the 240 px pins panel the Unpin button sat to the right of the panel and clicks missed it.
+- Cause: a flex row sizes its children to their content: the author name and the full date pushed the row wider than the panel, and nothing clipped it.
+- Fix: the name and date share a `flex_1().min_w_0()` column with `truncate()`, and the card is `w_full().min_w_0()`. `the_pin_button_opens_the_pins_in_place_of_the_members` checks the button lies inside the panel.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/features/feat-chat/src/views/pins.rs`.
 
 ## Rich content (lane R)
 

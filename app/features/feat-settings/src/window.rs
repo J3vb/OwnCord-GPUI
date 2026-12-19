@@ -30,6 +30,7 @@ use owncord_viewmodel::{SettingsGroup, SettingsTab, ViewModels};
 
 use crate::SettingsActions;
 use crate::actions::{CloseSettings, FocusNext, FocusPrev, SETTINGS_CONTEXT};
+use crate::keybinds;
 use crate::pages::{self, BUILT, row, section, tab_label};
 use crate::privacy::{self, DmSwitch, Load, PrivacyState};
 use crate::profile::{self, ProfileEditor, ProfileValues, SaveState};
@@ -557,18 +558,7 @@ impl SettingsWindow {
                             .child(self.search.render_plain("settings-search-field".into())),
                     ),
             )
-            .child(
-                div()
-                    .px(px(6.))
-                    .py(px(1.))
-                    .rounded(t.radius.sm)
-                    .border_1()
-                    .border_color(c.border)
-                    .bg(c.bg_tertiary)
-                    .text_size(t.text.xxs)
-                    .text_color(c.text_muted)
-                    .child("ESC"),
-            )
+            .child(pages::key_chip("ESC", cx))
             .child(
                 div().debug_selector(|| "settings-close".into()).child(
                     Button::icon(
@@ -1729,6 +1719,7 @@ impl SettingsWindow {
                     .collect();
                 vec![section(Key::SettingsNotificationsHeading, rows, cx)]
             }
+            SettingsTab::Keybinds => keybinds_page(cx),
             SettingsTab::Account => vec![self.profile_page(window, cx)],
             SettingsTab::Appearance => {
                 let tiles = self.theme_tiles(window, cx).into_any_element();
@@ -1783,6 +1774,34 @@ impl SettingsWindow {
             _ => Vec::new(),
         }
     }
+}
+
+/// The Keybinds page: each group with a key, each row with its key chips.
+fn keybinds_page(cx: &App) -> Vec<AnyElement> {
+    keybinds::GROUPS
+        .iter()
+        .filter_map(|group| {
+            let rows: Vec<AnyElement> = group
+                .rows
+                .iter()
+                .filter_map(|r| {
+                    let chips = keybinds::chips(r.keys, cx);
+                    if chips.is_empty() {
+                        return None;
+                    }
+                    let control = div()
+                        .debug_selector(move || format!("keybind-{:?}", r.label))
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .children(chips.into_iter().map(|k| pages::key_chip(k, cx)));
+                    let note = r.note.map(|n| Text::new(n).resolve());
+                    Some(row(r.label, note, control, cx))
+                })
+                .collect();
+            (!rows.is_empty()).then(|| section(group.title, rows, cx))
+        })
+        .collect()
 }
 
 impl Render for SettingsWindow {

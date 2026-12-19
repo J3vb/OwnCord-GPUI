@@ -61,7 +61,7 @@ impl DirectDock {
         let c = t.colors;
         let id = line.id;
         let group = SharedString::from(format!("dm-tab-{ix}"));
-        div()
+        let tab = div()
             .id(("dm-tab", ix))
             .group(group.clone())
             .debug_selector(move || format!("dm-tab-{ix}"))
@@ -142,8 +142,13 @@ impl DirectDock {
                         this.close_tab(id, cx);
                     }))
                     .child(icon(IconName::X).size(px(10.))),
-            )
-            .into_any_element()
+            );
+        // A right click on a tab: its DM's menu (D-133).
+        let (models, shell) = (self.models.clone(), self.shell.clone());
+        owncord_ui::kit::context_menu(tab, move |cx| {
+            super::group_dm::dm_menu_items(&models, &shell, id, cx)
+        })
+        .into_any_element()
     }
 
     /// The "+N" button and, when open, its menu.

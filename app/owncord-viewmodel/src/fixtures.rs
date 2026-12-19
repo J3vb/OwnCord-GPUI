@@ -8,9 +8,10 @@ use gpui::{App, Entity};
 use jiff::Timestamp;
 use owncord_client::types::{
     AttemptId, Byline, CallMedia, CallStatus, CategoryId, ChannelId, ChannelKind, ChannelRow,
-    ConnectionState, DeltaGroup, DeltaKind, DmPeer, DmRow, EngineState, JoinAttempt, MemberRow,
-    MessageId, MessageKey, MessageRow, PresenceRow, RequestId, Rev, RowState, SessionId, UnreadRow,
-    UserId, UserStatus, VoiceOwner, VoiceStateRow, WindowKey,
+    ChatMessageKind, ConnectionState, DeltaGroup, DeltaKind, DmPeer, DmRow, EngineState,
+    GroupEvent, JoinAttempt, MemberRow, MessageId, MessageKey, MessageKind, MessageRow,
+    PresenceRow, RequestId, Rev, RowState, SessionId, UnreadRow, UserId, UserStatus, VoiceOwner,
+    VoiceStateRow, WindowKey,
 };
 
 use crate::router::ViewModels;
@@ -264,6 +265,85 @@ pub fn dm(channel: i64, peer_name: &str, peer_id: i64, preview: &str) -> Arc<DmR
         last_message: None,
         preview: Arc::from(preview),
         last_at: Arc::from(at.to_string()),
+    })
+}
+
+fn person_name(n: i64) -> String {
+    usize::try_from(n - 1)
+        .ok()
+        .and_then(|i| PEOPLE.get(i))
+        .map_or_else(|| format!("user{n}"), |p| (*p).to_owned())
+}
+
+/// A group DM, channel `channel`, named `name` ("" for none), owned by
+/// `owner`, with the sample people `peers` besides the viewer (owl, user 1).
+pub fn group(
+    channel: i64,
+    name: &str,
+    owner: Option<i64>,
+    peers: &[i64],
+    preview: &str,
+) -> Arc<DmRow> {
+    let at = Timestamp::now()
+        .checked_sub(jiff::SignedDuration::from_secs(60))
+        .unwrap_or_else(|_| Timestamp::now());
+    Arc::new(DmRow {
+        id: id(channel, ChannelId::new),
+        name: Arc::from(name),
+        is_group: true,
+        peers: peers
+            .iter()
+            .map(|p| DmPeer {
+                id: user(*p),
+                username: Arc::from(person_name(*p)),
+                display_name: Arc::from(""),
+                avatar: Arc::from(""),
+                status: UserStatus::Online,
+            })
+            .collect(),
+        owner: owner.map(user),
+        icon: Arc::from(""),
+        last_message: None,
+        preview: Arc::from(preview),
+        last_at: Arc::from(at.to_string()),
+    })
+}
+
+/// A group DM's server-written row of `kind` by sample person `author`,
+/// `event` as its `group_event` block, message id `message`, a minute ago.
+pub fn group_row(
+    channel: i64,
+    message: i64,
+    author: i64,
+    kind: ChatMessageKind,
+    event: GroupEvent,
+) -> Arc<MessageRow> {
+    let at = Timestamp::now()
+        .checked_sub(jiff::SignedDuration::from_secs(60))
+        .unwrap_or_else(|_| Timestamp::now());
+    // The server's English fallback sentence, which the views never use.
+    let content = "fallback sentence from the server";
+    Arc::new(MessageRow {
+        key: MessageKey::Server(id(message, MessageId::new)),
+        channel: id(channel, ChannelId::new),
+        author: user(author),
+        author_name: Arc::from(person_name(author)),
+        byline: Byline::Member,
+        kind: Some(MessageKind::Known(kind)),
+        content: Arc::from(content),
+        rich: owncord_client::types::rich_of(content),
+        timestamp: Arc::from(at.to_string()),
+        edited_at: None,
+        attachments: Default::default(),
+        link_cards: Default::default(),
+        client_message_id: None,
+        mentions: Default::default(),
+        reply: None,
+        reactions: Arc::default(),
+        pinned: false,
+        thread: None,
+        group_event: Some(event),
+        state: RowState::Delivered,
     })
 }
 
