@@ -421,6 +421,11 @@ fn a_narrow_window_opens_the_dm_in_the_main_chat(cx: &mut TestAppContext) {
     assert!(!r.drawn("dm-tab-0"), "no tabs in a narrow window");
     assert!(!r.drawn("dm-popup"), "no popup in a narrow window");
     assert_eq!(r.open_dm(), None, "a popup nobody sees is not left open");
+    let opened = r.nav(|n| n.main_channel());
+    assert!(
+        opened.is_some_and(|c| c.get() >= DM),
+        "a DM opened while narrow goes to the main chat: {opened:?}"
+    );
 
     r.click("direct-button");
     assert!(r.drawn("direct-panel"));

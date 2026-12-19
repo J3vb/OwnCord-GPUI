@@ -379,13 +379,21 @@ impl Render for DirectDock {
         let session = nav.session();
         let (open_dm, direct_open) = (nav.open_dm(), nav.direct_open());
         let tab_ids: Vec<ChannelId> = nav.dm_tabs().to_vec();
-        if narrow && open_dm.is_some() {
-            // A window too narrow for the popup: it folds to its tab, so
-            // nothing is read in a popup nobody can see.
+        if narrow && let Some(dm) = open_dm {
+            // A window too narrow for the popup: a popup on screen folds to
+            // its tab, so nothing is read in a popup nobody can see; a DM
+            // opened while narrow (People's Message) goes to the main chat,
+            // as a pick in the Direct panel does.
+            let shown = self.popup.is_some();
             let navigator = self.models.read(cx).navigator.clone();
             cx.defer(move |cx| {
                 navigator.update(cx, |n, cx| {
-                    if n.minimise_dm() {
+                    let changed = if shown {
+                        n.minimise_dm()
+                    } else {
+                        n.move_dm_to_main(dm)
+                    };
+                    if changed {
                         cx.notify();
                     }
                 });
