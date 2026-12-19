@@ -66,9 +66,9 @@ Settings rows are the settings tabs of the current client.
 | Video / audio attachments | partial: audio clips the current client plays inline (MP3, Ogg, Opus, WAV, WebM) get a player row on their file card (UI-19, D-156): play or pause, time, seek bar and a mute toggle; one clip plays at a time on the default output. Videos show as a 16:9 poster with a round play button that opens them in the system's player after a download into the account's cache, a name and size label and a save button (D-157); no frame or length on the poster until phase 4 (O-05) |
 | Voice message playback | not started |
 | Generic file chips / download | partial: a 420 px card per file (UI-19): type icon, name, size and a download button; the name or the button opens a save dialog in Downloads with a cleaned name, the file streams to a part file and replaces the chosen path only when complete, the card shows the percent while it runs and "Download failed" after a failure; one download per file at a time |
-| Link previews (server-built cards) | not started |
+| Link previews (server-built cards) | partial: page cards and YouTube cards from the cards the server built (UI-20, D-158), in the main chat and the DM popup, at most five per message; not yet: the Text & images switches that hide them |
 | Link previews (legacy broker path) | not started |
-| YouTube embed | not started; thumbnail card that opens the browser (O-06) |
+| YouTube embed | partial: from the server's card, a title and 16:9 still whose play button opens the browser (O-06, D-158); links on a server without cards wait for the broker path |
 | GIF picker | not started |
 | Link-chip / trusted domains | not started |
 | Syntax of timestamps, durations | not started |

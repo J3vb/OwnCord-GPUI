@@ -19,6 +19,7 @@ pub mod composer_draft;
 pub mod direct;
 pub mod dm_tabs;
 pub mod dm_view;
+pub mod embeds;
 pub mod files;
 #[cfg(feature = "fixtures")]
 pub mod fixtures;

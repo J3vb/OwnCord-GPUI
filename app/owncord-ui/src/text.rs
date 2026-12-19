@@ -515,6 +515,12 @@ pub enum Key {
     VideoOpening,
     /// "Can't open this video".
     VideoFailed,
+    /// "Play on YouTube".
+    YouTubePlay,
+    /// "Play on YouTube opens your browser".
+    YouTubeNote,
+    /// "YouTube Video" (a video card without a title).
+    YouTubeFallbackTitle,
     /// "New message" (notification body in streamer mode).
     NoticeStreamerBody,
     /// "{name} (BOT)": a webhook's byline in a notification title.
@@ -1179,6 +1185,9 @@ fn english(key: Key) -> &'static str {
         Key::VideoOpen => "Open in your video player",
         Key::VideoOpening => "Opening {percent}%",
         Key::VideoFailed => "Can't open this video",
+        Key::YouTubePlay => "Play on YouTube",
+        Key::YouTubeNote => "Play on YouTube opens your browser",
+        Key::YouTubeFallbackTitle => "YouTube Video",
         Key::NoticeStreamerBody => "New message",
         Key::NoticeWebhookTagged => "{name} (BOT)",
         Key::NoticeWebhookUnknown => "Webhook",
