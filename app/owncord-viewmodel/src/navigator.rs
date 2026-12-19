@@ -266,7 +266,10 @@ impl Navigator {
             thread: None,
             open_dm: self.open_dm,
             window_focused: self.window_focused,
-            main_at_bottom: self.main_at_bottom && self.main_channel().is_some(),
+            // The settings window covers the channel: nothing is being read.
+            main_at_bottom: self.main_at_bottom
+                && self.main_channel().is_some()
+                && self.settings.is_none(),
         }
     }
 
@@ -384,5 +387,21 @@ mod tests {
         n.open_settings(SettingsTab::About);
         assert!(n.show_connect());
         assert_eq!(n.settings(), None);
+    }
+
+    /// Nothing behind the settings window counts as read; closing it
+    /// publishes the channel as read again.
+    #[test]
+    fn the_settings_window_stops_read_marks_until_it_closes() {
+        use crate::SettingsTab;
+        let mut n = Navigator::new();
+        n.open_channel(s(1), c(5));
+        n.set_window_focused(true);
+        n.set_main_at_bottom(true);
+        assert!(n.take_publish().unwrap().main_at_bottom);
+        n.open_settings(SettingsTab::About);
+        assert!(!n.take_publish().unwrap().main_at_bottom);
+        n.close_settings();
+        assert!(n.take_publish().unwrap().main_at_bottom);
     }
 }
