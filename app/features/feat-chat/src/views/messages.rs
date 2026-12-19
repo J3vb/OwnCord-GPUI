@@ -234,6 +234,7 @@ fn row(
         move |_: &App| super::message_actions::menu_items(&row, gates, &shell)
     };
     let pictures = super::pictures::blocks(ctx.session, ix, &r.row.attachments, window, cx);
+    let files = super::files::cards(ctx.session, ix, &r.row.attachments, cx);
     let editing = ctx
         .shell
         .upgrade()
@@ -246,7 +247,8 @@ fn row(
         .flex()
         .flex_col()
         .child(body)
-        .when_some(pictures, ParentElement::child);
+        .when_some(pictures, ParentElement::child)
+        .when_some(files, ParentElement::child);
     // No per-row spacing that depends on the row's place: the list caches
     // each row's height, so the list itself carries the bottom padding.
     let el = div()

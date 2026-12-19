@@ -25,12 +25,13 @@ use owncord_core::actions::{ActionOutcome, MessageAction};
 use owncord_core::presence::PresenceChange;
 use owncord_core::threads::ThreadAction;
 use owncord_core::{
-    AssetSource, ConnectionState, Connector, DeltaGroup, DeltaKind, DmSource, GroupDmOp,
-    HistorySource, LeaveOutcome, NoAssets, NoDms, NoProfile, NoSearch, ProfileChanges,
-    ProfileSource, ReplyTo, RestAssets, RestDms, RestHistory, RestProfile, RestSearch, Rev,
-    SearchFailure, SearchRequest, SearchSource, SendTicket, ServerSession, SessionCommand,
-    SessionConfig, SessionHandle, SessionParams, SharedAccumulator, SystemClock,
-    TransportConnector, VisiblePanes, WallClock, Warm, WindowKey, new_request_id,
+    AssetSource, ConnectionState, Connector, DeltaGroup, DeltaKind, DmPrivacy, DmSource, GroupDmOp,
+    HistorySource, LeaveOutcome, NoAssets, NoDms, NoPrivacy, NoProfile, NoSearch, PrivacyCall,
+    PrivacyReply, PrivacySource, ProfileChanges, ProfileSource, ReplyTo, RestAssets, RestDms,
+    RestHistory, RestPrivacy, RestProfile, RestSearch, Rev, SearchFailure, SearchRequest,
+    SearchSource, SendTicket, ServerSession, SessionCommand, SessionConfig, SessionHandle,
+    SessionParams, SharedAccumulator, SystemClock, TransportConnector, VisiblePanes, WallClock,
+    Warm, WindowKey, new_request_id,
 };
 use owncord_persist::BlobCache;
 use owncord_platform::{AccountKind, Keychain, KeychainAccount};
@@ -47,7 +48,7 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::alert_queue::AlertQueue;
-use crate::error::{ClientError, DmError, ProfileEditError, check_profile};
+use crate::error::{ClientError, DmError, PrivacyError, ProfileEditError, check_profile};
 use crate::servers::ServerMap;
 use crate::settings::SettingsStore;
 use crate::signin::SignOutApi;
@@ -154,6 +155,8 @@ pub struct ConnectParams {
     pub search: Arc<dyn SearchSource>,
     /// The profile route ([`NoProfile`] over a bare connector).
     pub profile_source: Arc<dyn ProfileSource>,
+    /// The privacy routes ([`NoPrivacy`] over a bare connector).
+    pub privacy_source: Arc<dyn PrivacySource>,
     /// Session timings.
     pub config: SessionConfig,
     /// The wall clock.
@@ -205,6 +208,7 @@ impl ConnectParams {
             warm: None,
             search: Arc::new(NoSearch),
             profile_source: Arc::new(NoProfile),
+            privacy_source: Arc::new(NoPrivacy),
             config: SessionConfig::default(),
             clock: Arc::new(SystemClock),
             identity_public_key: None,
@@ -228,6 +232,7 @@ impl ConnectParams {
             warm: None,
             search: Arc::new(RestSearch::new(Arc::clone(&transport), token.clone())),
             profile_source: Arc::new(RestProfile::new(Arc::clone(&transport), token.clone())),
+            privacy_source: Arc::new(RestPrivacy::new(Arc::clone(&transport), token.clone())),
             connector: Arc::new(TransportConnector::new(transport)),
             token,
             config: SessionConfig::default(),
@@ -252,6 +257,14 @@ impl ConnectParams {
     #[must_use]
     pub fn with_profile_source(mut self, profile_source: Arc<dyn ProfileSource>) -> Self {
         self.profile_source = profile_source;
+        self
+    }
+
+    /// The same parameters with the privacy routes served by
+    /// `privacy_source`.
+    #[must_use]
+    pub fn with_privacy_source(mut self, privacy_source: Arc<dyn PrivacySource>) -> Self {
+        self.privacy_source = privacy_source;
         self
     }
 }
@@ -760,6 +773,7 @@ impl ClientHandle {
                 dms: params.dms,
                 assets: params.assets,
                 profile_source: params.profile_source,
+                privacy_source: params.privacy_source,
                 warm: params.warm,
                 clock: params.clock,
                 sink: Arc::clone(&inner.deltas) as _,
@@ -819,6 +833,16 @@ impl ClientHandle {
     /// automatic image loads. A session that ended or has no transport
     /// answers [`TransportError::Closed`](owncord_transport::TransportError).
     pub fn media_fetch(&self) -> Arc<dyn crate::images::MediaFetch> {
+        Arc::new(SessionMedia {
+            inner: Arc::downgrade(&self.inner),
+        })
+    }
+
+    /// The save seam for downloads the user asks for: the file streams with
+    /// the session's transport and token to the chosen path. A session that
+    /// ended or has no transport fails with
+    /// [`SaveError::NoSession`](crate::downloads::SaveError).
+    pub fn file_saver(&self) -> Arc<dyn crate::downloads::FileSaver> {
         Arc::new(SessionMedia {
             inner: Arc::downgrade(&self.inner),
         })
@@ -1219,6 +1243,84 @@ impl ClientHandle {
             Ok(result) => Ok(result?),
             Err(_) => Err(ProfileEditError::Client(ClientError::NoSession)),
         }
+    }
+
+    /// One privacy call on `session`'s server.
+    async fn privacy_call(
+        &self,
+        session: SessionId,
+        call: PrivacyCall,
+    ) -> Result<PrivacyReply, PrivacyError> {
+        let rx = self
+            .session_handle(session)?
+            .privacy(call)
+            .map_err(ClientError::from)?;
+        match rx.await {
+            Ok(result) => Ok(result?),
+            Err(_) => Err(PrivacyError::Client(ClientError::NoSession)),
+        }
+    }
+
+    /// Reads the signed-in user's direct message switches from the server
+    /// of `session` (`GET /users/me/privacy`). The server owns the values;
+    /// nothing is cached here.
+    ///
+    /// # Errors
+    ///
+    /// [`PrivacyError`].
+    pub async fn dm_privacy(&self, session: SessionId) -> Result<DmPrivacy, PrivacyError> {
+        match self
+            .privacy_call(session, PrivacyCall::GetDmPrivacy)
+            .await?
+        {
+            PrivacyReply::DmPrivacy(v) => Ok(v),
+            _ => Err(PrivacyError::Failed),
+        }
+    }
+
+    /// Replaces both direct message switches (`PUT /users/me/privacy`) and
+    /// returns the values the server stored. Ten saves a minute.
+    ///
+    /// # Errors
+    ///
+    /// [`PrivacyError`].
+    pub async fn set_dm_privacy(
+        &self,
+        session: SessionId,
+        value: DmPrivacy,
+    ) -> Result<DmPrivacy, PrivacyError> {
+        match self
+            .privacy_call(session, PrivacyCall::SetDmPrivacy(value))
+            .await?
+        {
+            PrivacyReply::DmPrivacy(v) => Ok(v),
+            _ => Err(PrivacyError::Failed),
+        }
+    }
+
+    /// The users the signed-in user has blocked (`GET /blocks`), in the
+    /// server's order. Names come from the member list.
+    ///
+    /// # Errors
+    ///
+    /// [`PrivacyError`].
+    pub async fn blocked_users(&self, session: SessionId) -> Result<Vec<UserId>, PrivacyError> {
+        match self.privacy_call(session, PrivacyCall::ListBlocks).await? {
+            PrivacyReply::Blocks(v) => Ok(v),
+            _ => Err(PrivacyError::Failed),
+        }
+    }
+
+    /// Unblocks `user` (`DELETE /blocks/{id}`). Unblocking someone who is
+    /// not blocked succeeds.
+    ///
+    /// # Errors
+    ///
+    /// [`PrivacyError`].
+    pub async fn unblock(&self, session: SessionId, user: UserId) -> Result<(), PrivacyError> {
+        self.privacy_call(session, PrivacyCall::Unblock(user))
+            .await
+            .map(|_| ())
     }
 
     /// Reads one page of older history into `window` (section 4.8).
@@ -1679,6 +1781,31 @@ impl crate::images::MediaFetch for SessionMedia {
     }
 }
 
+impl crate::downloads::FileSaver for SessionMedia {
+    fn save(
+        &self,
+        session: SessionId,
+        id: String,
+        dest: PathBuf,
+        progress: Arc<std::sync::atomic::AtomicU64>,
+    ) -> crate::images::store::BoxFuture<'static, Result<u64, crate::downloads::SaveError>> {
+        use crate::downloads::{MAX_DOWNLOAD_BYTES, SaveError, file_path, write_pieces};
+        let found = self.inner.upgrade().and_then(|inner| {
+            let reg = lock(&inner.registry);
+            let entry = reg.sessions.get(&session)?;
+            Some((Arc::clone(entry.media.as_ref()?), entry.token.clone()))
+        });
+        Box::pin(async move {
+            let path = file_path(&id)?;
+            let (transport, token) = found.ok_or(SaveError::NoSession)?;
+            let mut body = transport
+                .download_media(&path, Some(&token), MAX_DOWNLOAD_BYTES)
+                .await?;
+            write_pieces(&mut body, &dest, &progress).await
+        })
+    }
+}
+
 #[cfg(test)]
 #[allow(
     clippy::disallowed_methods,
@@ -1715,6 +1842,7 @@ mod tests {
                 warm: None,
                 search: server.search(),
                 profile_source: server.profile(),
+                privacy_source: server.privacy(),
                 config: SessionConfig::default(),
                 clock: Arc::new(ManualClock::new(1_800_000_000_000)),
                 identity_public_key: None,

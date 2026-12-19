@@ -961,6 +961,13 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-17; Status: worked around.
 - Refs: `app/owncord-ui/src/kit.rs`.
 
+### G-444 A long file name fails on Windows where Linux takes it
+- Symptom: a test that saves a file with a 255-byte name passed on Linux and failed on the Windows runner at the rename.
+- Cause: without the long-path opt-in, Windows limits a whole path to 260 characters (`MAX_PATH`), and the runner's temp folder is already deep; Linux limits only each name to 255 bytes.
+- Fix: the test sizes its name to the folder on Windows. A real save goes where the save dialog allowed it, which applies the same limit.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-persist/src/part_file.rs`.
+
 ### G-246 A submit-on-Enter textarea types a newline after the submit
 - Symptom: the composer sent "text\n" and kept a newline after sending.
 - Cause: gpui-base 1.0.0's Enter handler raises `PressEnter` and lets the action propagate; a key that nothing handles is then typed as text, so the Enter becomes "\n".
@@ -1423,6 +1430,34 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-19; Status: resolved (2026-12-19).
 - Refs: `crates/owncord-transport/tests/tls_server.rs`.
 
+### G-424 `dm_privacy` is not a capability any more
+- Symptom: the plan was to show the DM switches only when `ready.capabilities.dm_privacy` is on, as the current client's older code did; `Capabilities` here has no such field and a real epoch 2 `ready` never carries it.
+- Cause: from epoch 2 the server stopped sending the flags of features every epoch 2 server has (`dm_privacy` among them); a client of this epoch assumes the feature is present (`docs/protocol.md`, `ready` capabilities).
+- Fix: no flag is read or invented. A server that lacks the routes answers 404 or 405, which `PrivacyError::Unavailable` reports, and the UI hides the switches then. A server of epoch 1 is refused at connect, so the flag is never needed.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-core/src/privacy_api.rs`, `crates/owncord-client/src/error.rs`.
+
+### G-425 Unblock answers 200 with a body, and for a user who is not blocked too
+- Symptom: the route notes say `DELETE /blocks/{userId}` has no body; the server answers `200 {"message":"user unblocked"}`, and the same for a user who was never blocked.
+- Cause: the handler always writes that JSON and the service treats a missing row as success.
+- Fix: `RestPrivacy::unblock` ignores the reply body and the client treats an unblock of a non-blocked user as success; the fake server does the same. Block and unblock share one rate budget on the server, so a 429 here is `PrivacyError::RateLimited`.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-core/src/privacy_api.rs`, `crates/owncord-client/tests/privacy.rs`.
+
+### G-426 A fake-server test hangs at "connected" without an account for its token
+- Symptom: a new client test waiting for `ConnectionState::Connected` timed out under paused time with no other error.
+- Cause: the fake server accepts only tokens it has an account for; `FakeServer::new()` has none, so the sign-in is refused and the state never reaches `Connected`.
+- Fix: call `server.add_account(token, id, name)` before connecting, as `tests/profile.rs` does.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-client/tests/privacy.rs`, `crates/owncord-testserver/src/server.rs`.
+
+
+### G-427 A voice capture test timed out once in a full local workspace run
+- Symptom: `audio::tests::capture_sends_whole_mono_frames_and_a_mute_stops_them_at_once` (owncord-voice) failed at its 10 s real-time wait during `cargo test --workspace --no-fail-fast` on a loaded container; it passed three runs out of three on its own.
+- Cause: not found yet; the test waits on the fake device thread in real time, and the full run starts many test binaries at once.
+- Fix: none yet; seen on a branch that does not touch owncord-voice. Re-run it alone before treating it as a regression.
+- Date: 2026-12-19; Status: open.
+- Refs: `crates/owncord-voice/src/audio/tests.rs`.
 ## Message actions (lane X)
 
 ### G-460 The local build folder fills the disk after a day of rebuilds
@@ -1475,6 +1510,13 @@ Neutral, factual wording only: this repository is public.
 - Fix: such tests call `cx.executor().allow_parking()` and wait for the store in real time (as the quit tests do, G-131).
 - Date: 2026-12-19; Status: resolved (2026-12-19).
 - Refs: `app/features/feat-chat/tests/pictures.rs`, `gpui_scheduler` `TestScheduler`.
+
+### G-443 An icon outside the bundled set draws nothing
+- Symptom: the failed-picture box showed its text but no image-off icon; no warning anywhere.
+- Cause: gpui-kit embeds only its 101 component icons; any other `IconName` must be listed in `ExtraIcons` (`owncord-ui/src/kit.rs`), or its SVG is never found and the icon renders empty.
+- Fix: list every icon the app uses outside the default set in `ExtraIcons` (`ImageOff`, `Download` and the file-type icons were added). The default set is `default-icons.txt` in the gpui-kit-assets crate.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/owncord-ui/src/kit.rs`.
 
 ## Import from the current client (lane I)
 

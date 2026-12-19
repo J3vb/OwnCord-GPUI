@@ -333,6 +333,42 @@ pub enum Key {
     SettingsUnreadBadgeDesc,
     /// A switch's on segment.
     SettingOn,
+    /// Privacy & safety text.
+    PrivacyDmHeading,
+    /// Privacy & safety text.
+    PrivacyDmLoading,
+    /// Privacy & safety text.
+    PrivacyDmLoadFailed,
+    /// Privacy & safety text.
+    PrivacyRetry,
+    /// Privacy & safety text.
+    PrivacySaveFailed,
+    /// Privacy & safety text.
+    PrivacyRateLimited,
+    /// Privacy & safety text.
+    PrivacyAllowDms,
+    /// Privacy & safety text.
+    PrivacyAllowDmsDesc,
+    /// Privacy & safety text.
+    PrivacyRequests,
+    /// Privacy & safety text.
+    PrivacyRequestsDesc,
+    /// Privacy & safety text.
+    PrivacyRequestsDisabled,
+    /// Privacy & safety text.
+    PrivacyBlockedHeading,
+    /// Privacy & safety text.
+    PrivacyBlockedDesc,
+    /// Privacy & safety text.
+    PrivacyBlockedLoading,
+    /// Privacy & safety text.
+    PrivacyBlockedLoadFailed,
+    /// Privacy & safety text.
+    PrivacyBlockedEmpty,
+    /// Privacy & safety text.
+    PrivacyUnblock,
+    /// Privacy & safety text.
+    PrivacyUnknownUser,
     /// A switch's off segment.
     SettingOff,
     /// "Dark".
@@ -443,6 +479,12 @@ pub enum Key {
     ImageUnavailable,
     /// "Retry image": loads a failed picture again.
     RetryImage,
+    /// "Download" (a file card's button and name, UI-19).
+    Download,
+    /// "Downloading {percent}%".
+    Downloading,
+    /// "Download failed".
+    DownloadFailed,
     /// "New message" (notification body in streamer mode).
     NoticeStreamerBody,
     /// "{name} (BOT)": a webhook's byline in a notification title.
@@ -972,6 +1014,32 @@ fn english(key: Key) -> &'static str {
         Key::SettingsUnreadBadge => "Unread badge",
         Key::SettingsUnreadBadgeDesc => "The unread count on the taskbar button",
         Key::SettingOn => "On",
+        Key::PrivacyDmHeading => "Direct messages",
+        Key::PrivacyDmLoading => "Loading your direct message settings...",
+        Key::PrivacyDmLoadFailed => "Couldn't load your direct message settings.",
+        Key::PrivacyRetry => "Retry",
+        Key::PrivacySaveFailed => "Couldn't save that change. Your settings are unchanged.",
+        Key::PrivacyRateLimited => "Too many changes in a minute. Try again shortly.",
+        Key::PrivacyAllowDms => "Allow direct messages from server members",
+        Key::PrivacyAllowDmsDesc => {
+            "When this is off, members you haven't accepted or messaged first can't start a direct message with you."
+        }
+        Key::PrivacyRequests => "Message requests",
+        Key::PrivacyRequestsDesc => {
+            "When this is off, a first message from someone you haven't accepted goes straight to your direct messages instead of Requests."
+        }
+        Key::PrivacyRequestsDisabled => {
+            "Turn on direct messages from server members to change this."
+        }
+        Key::PrivacyBlockedHeading => "Blocked users",
+        Key::PrivacyBlockedDesc => {
+            "People you've blocked can't message you and their messages are hidden. Unblock someone to hear from them again."
+        }
+        Key::PrivacyBlockedLoading => "Loading blocked users...",
+        Key::PrivacyBlockedLoadFailed => "Couldn't load your blocked users.",
+        Key::PrivacyBlockedEmpty => "You haven't blocked anyone.",
+        Key::PrivacyUnblock => "Unblock",
+        Key::PrivacyUnknownUser => "Unknown user",
         Key::SettingOff => "Off",
         Key::ThemeDark => "Dark",
         Key::ThemeNeonGlow => "Neon glow",
@@ -1029,6 +1097,9 @@ fn english(key: Key) -> &'static str {
         Key::NoticeStreamerTitle => "OwnCord",
         Key::ImageUnavailable => "Image unavailable",
         Key::RetryImage => "Retry image",
+        Key::Download => "Download",
+        Key::Downloading => "Downloading {percent}%",
+        Key::DownloadFailed => "Download failed",
         Key::NoticeStreamerBody => "New message",
         Key::NoticeWebhookTagged => "{name} (BOT)",
         Key::NoticeWebhookUnknown => "Webhook",

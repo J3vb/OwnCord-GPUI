@@ -56,6 +56,59 @@ impl std::fmt::Debug for MediaReply {
     }
 }
 
+/// The longest a download may take in all; a stalled body fails much
+/// sooner (the request timeout between pieces).
+const DOWNLOAD_LIMIT: std::time::Duration = std::time::Duration::from_secs(6 * 60 * 60);
+
+/// A download under way ([`Transport::download_media`]).
+pub struct MediaDownload {
+    response: reqwest::Response,
+    stall: std::time::Duration,
+    cap: u64,
+    read: u64,
+}
+
+impl std::fmt::Debug for MediaDownload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MediaDownload")
+            .field("read", &self.read)
+            .field("cap", &self.cap)
+            .finish_non_exhaustive()
+    }
+}
+
+impl MediaDownload {
+    /// The body's length when the server announced it.
+    #[must_use]
+    pub fn length(&self) -> Option<u64> {
+        self.response.content_length()
+    }
+
+    /// The next piece of the body, or `None` at its end.
+    ///
+    /// # Errors
+    ///
+    /// [`TransportError::Timeout`] when no piece arrives within the request
+    /// timeout, [`TransportError::BodyTooLarge`] past the cap, or any other
+    /// [`TransportError`].
+    pub async fn chunk(&mut self) -> Result<Option<Vec<u8>>, TransportError> {
+        let piece = tokio::time::timeout(self.stall, self.response.chunk())
+            .await
+            .map_err(|_| TransportError::Timeout(Phase::Body))?
+            .map_err(|e| TransportError::from_reqwest(&e, Phase::Body))?;
+        let Some(piece) = piece else {
+            return Ok(None);
+        };
+        self.read = self
+            .read
+            .saturating_add(u64::try_from(piece.len()).unwrap_or(u64::MAX));
+        if self.read > self.cap {
+            return Err(TransportError::BodyTooLarge { cap: self.cap });
+        }
+        Ok(Some(piece.to_vec()))
+    }
+}
+
 /// A failed request and whether its reply carried `Vary: *` (the server's
 /// mark on replies to extension paths).
 struct Failed {
@@ -110,14 +163,7 @@ impl Transport {
         let (canonical, query) = path
             .split_once('?')
             .map_or((path, None), |(p, q)| (p, Some(q)));
-        // Checked on the resolved path too, so `..` or an encoded dot can
-        // never carry the bearer to another route.
-        let routed = MEDIA_ROUTES.iter().any(|r| canonical.starts_with(r))
-            && !canonical.contains('%')
-            && self.addr().resolve(canonical)?.path() == canonical;
-        if !routed {
-            return Err(TransportError::ForeignOrigin);
-        }
+        self.check_media_route(canonical)?;
         let with_query = |p: &str| match query {
             Some(q) => format!("{p}?{q}"),
             None => p.to_owned(),
@@ -153,6 +199,89 @@ impl Transport {
         Ok(reply)
     }
 
+    /// Refuses a path outside the media routes. Checked on the resolved
+    /// path too, so `..` or an encoded dot can never carry the bearer to
+    /// another route.
+    fn check_media_route(&self, canonical: &str) -> Result<(), TransportError> {
+        let routed = MEDIA_ROUTES.iter().any(|r| canonical.starts_with(r))
+            && !canonical.contains('%')
+            && self.addr().resolve(canonical)?.path() == canonical;
+        if routed {
+            Ok(())
+        } else {
+            Err(TransportError::ForeignOrigin)
+        }
+    }
+
+    fn media_request(
+        &self,
+        path: &str,
+        bearer: Option<&SecretString>,
+    ) -> Result<reqwest::RequestBuilder, TransportError> {
+        let url = self.addr().resolve(path)?;
+        let mut request = self
+            .http()
+            .get(url)
+            .header(ACCEPT, HeaderValue::from_static("*/*"));
+        if let Some(token) = bearer {
+            let mut value = HeaderValue::from_str(&format!("Bearer {}", token.expose_secret()))
+                .map_err(|_| TransportError::Io(std::io::ErrorKind::InvalidInput))?;
+            value.set_sensitive(true);
+            request = request.header(AUTHORIZATION, value);
+        }
+        Ok(request)
+    }
+
+    /// Starts a download the user asked for: `GET` of a media route
+    /// (`path`, no label extension) whose body is read in pieces with
+    /// [`MediaDownload::chunk`], at most `cap` bytes in all. The whole
+    /// download may take as long as it needs; a body that stalls for the
+    /// request timeout fails.
+    ///
+    /// # Errors
+    ///
+    /// [`TransportError::ForeignOrigin`] for a path outside the media
+    /// routes, [`TransportError::BodyTooLarge`] when the announced length
+    /// is over `cap`, or any other [`TransportError`].
+    pub async fn download_media(
+        &self,
+        path: &str,
+        bearer: Option<&SecretString>,
+        cap: u64,
+    ) -> Result<MediaDownload, TransportError> {
+        let canonical = path.split_once('?').map_or(path, |(p, _)| p);
+        self.check_media_route(canonical)?;
+        let stall = self.options().request_timeout;
+        let response = tokio::time::timeout(
+            stall,
+            self.media_request(path, bearer)?
+                .timeout(DOWNLOAD_LIMIT)
+                .send(),
+        )
+        .await
+        .map_err(|_| TransportError::Timeout(Phase::Request))?
+        .map_err(|e| TransportError::from_reqwest(&e, Phase::Request))?;
+        let status = response.status();
+        if status.is_redirection() {
+            return Err(TransportError::Redirect);
+        }
+        if !status.is_success() {
+            return Err(TransportError::Http {
+                status: status.as_u16(),
+                api_code: None,
+            });
+        }
+        if response.content_length().is_some_and(|n| n > cap) {
+            return Err(TransportError::BodyTooLarge { cap });
+        }
+        Ok(MediaDownload {
+            response,
+            stall,
+            cap,
+            read: 0,
+        })
+    }
+
     async fn media_once(
         &self,
         path: &str,
@@ -163,18 +292,9 @@ impl Transport {
             error,
             vary_star: false,
         };
-        let url = self.addr().resolve(path).map_err(fail)?;
-        let mut request = self
-            .http()
-            .get(url)
-            .header(ACCEPT, HeaderValue::from_static("*/*"));
-        if let Some(token) = bearer {
-            let mut value = HeaderValue::from_str(&format!("Bearer {}", token.expose_secret()))
-                .map_err(|_| fail(TransportError::Io(std::io::ErrorKind::InvalidInput)))?;
-            value.set_sensitive(true);
-            request = request.header(AUTHORIZATION, value);
-        }
-        let mut response = request
+        let mut response = self
+            .media_request(path, bearer)
+            .map_err(fail)?
             .send()
             .await
             .map_err(|e| fail(TransportError::from_reqwest(&e, Phase::Request)))?;

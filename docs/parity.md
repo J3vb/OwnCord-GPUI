@@ -63,9 +63,9 @@ Settings rows are the settings tabs of the current client.
 | Markdown parse + render | partial: parser at parity with the current client on the shared corpus (`owncord-text`, lane E); rendering in lane B. Differences by design: a `:shortcode:` running into a pasted `owncord://` link gives way to the link (the client keeps the emoji when the server has one by that name); unicode emoji are left to the font (O-09), no jumbo emoji-only size yet; a spoiler nested in a spoiler is uncovered with its outer one (the client asks for a second click) |
 | Custom emoji and stickers | partial: core reads both lists at each `ready` and keeps them from `emoji_update` / `sticker_update`, with a shortcode lookup; rendering not yet |
 | Image attachments, lightbox | partial: pictures in messages as the UI-18 mosaic (one fits 420 x 320 keeping its shape, 2 to 10 in a grid, ten per block) in the main chat and the DM popup, a placeholder while loading, "Image unavailable" with Retry when one fails, a retry by itself after a reconnect; bytes kept on disk per account. Not yet: small previews from the server, the viewer, GIF play rules, pictures from links |
-| Video / audio attachments | not started; video as poster plus open externally until phase 4 (O-05) |
+| Video / audio attachments | partial: shown as file cards with a download button; the audio player row and the video poster (UI-19) are not built yet; video as poster plus open externally until phase 4 (O-05) |
 | Voice message playback | not started |
-| Generic file chips / download | not started |
+| Generic file chips / download | partial: a 420 px card per file (UI-19): type icon, name, size and a download button; the name or the button opens a save dialog in Downloads with a cleaned name, the file streams to a part file and replaces the chosen path only when complete, the card shows the percent while it runs and "Download failed" after a failure; one download per file at a time. Audio and video show the same card until their player row and poster land |
 | Link previews (server-built cards) | not started |
 | Link previews (legacy broker path) | not started |
 | YouTube embed | not started; thumbnail card that opens the browser (O-06) |
@@ -80,8 +80,8 @@ Settings rows are the settings tabs of the current client.
 | 1:1 DMs | partial: core keeps the DM list (from `ready`, `dm_channel_open`/`dm_channel_close`, live messages) with unread counters, and opens or closes a DM over REST. Screens (UI-12): DM tabs left of a labelled Direct button in the bottom bar (avatar with presence, title, "typing…" or the last line, unread count, accent underline on the shown one, x on hover, "+N" menu for the tabs that do not fit with "Close these tabs"); the Direct panel (Chats list, newest first, time, unread, "No direct messages yet"); the popup (380 x 470 by default; open in the main chat, minimise, close, message list and composer, typing line; Esc or a click away minimises; resizable from its top edge, left edge or top-left corner or with the arrow keys, Home resets, the size is kept per server for the app run) that marks read at the bottom; the panel's People tab (members but you, Online and All chips with counts, name search, "Message" opens or creates the DM); below 800 px no tabs or popup and a pick or "Message" opens the DM in the main chat; a DM in the main pane is titled and placeholdered as a DM. Not yet: the Requests tab, a call button, avatar pictures (letters only), a group's own avatar, an error toast when "Message" is refused, tabs and the popup size saved across restarts |
 | Group DMs | partial: core has the routes (create, rename, add, remove, hand on, remove icon, leave) and the group rows' data. Screens (UI-12): the five group event rows as one line each with the current client's words; the member panel instead of the member list while the main pane shows a group (you first, a crown on the owner, presence, Add People, the owner's Remove From Group and Make Group Owner with their confirms); Rename Group and Leave Group (a confirm) and Close DM on a right click of a DM tab or Chats row; Add People picker (search, several picks, the group stays at 10); a refusal shows in its dialog or as a notice. Not yet: creating a group, uploading or removing a group's icon in the UI, a member panel in the popup, a member's profile popup, mute, pin, call and block in the DM menu |
 | Message requests | not started |
-| DM privacy | not started |
-| Blocking | not started |
+| DM privacy | partial: Settings > Privacy & safety sets "Allow direct messages from server members" and "Message requests" on the server |
+| Blocking | partial: the blocked users list in Settings > Privacy & safety, with Unblock; blocking from a profile and hiding a blocked user's messages not started |
 | DM calls (ring) | not started |
 | People home | not started |
 | User notes | not started |
@@ -177,7 +177,7 @@ Settings rows are the settings tabs of the current client.
 | Feature | Status |
 | --- | --- |
 | Settings tab: Account | partial: Profile section (UI-16, see Own profile edit); password, two-step sign-in, sessions and account deletion not started |
-| Settings tab: Safety | not started |
+| Settings tab: Safety | partial: Privacy & safety with the two direct message switches (shown when the server has them; a refused change keeps the server's value) and the blocked users list with Unblock; reports, appeals and other safety panes not started |
 | Settings tab: My uploads | not started |
 | Settings tab: Appearance | partial: theme tiles (Dark, Neon glow, Midnight, Gunmetal, Light, Match my computer) that apply at once and follow the OS mode; font size, zoom, density, time format, custom themes and the rest not started |
 | Settings tab: Accessibility | not started |
