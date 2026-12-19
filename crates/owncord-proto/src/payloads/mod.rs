@@ -13,6 +13,8 @@ mod chat;
 mod connection;
 mod link_preview;
 mod members;
+mod moderation;
+mod polls;
 mod presence;
 mod read_state;
 mod ready;
@@ -43,6 +45,11 @@ pub use members::{
     MemberBan, MemberJoin, MemberTimeouts, MemberUpdate, MemberUpdateBatch, RolesUpdate,
     UserUpdate, WireMember, WireRole, WireTimeout,
 };
+pub use moderation::{
+    AppealStatus, CommandReply, JoinAlarm, ModAction, ModActionKind, ModQueue, PluginBroadcast,
+    QueueState,
+};
+pub use polls::{PollCount, PollCreateOk, PollEndOk, PollUpdate, PollVoteOk};
 pub use presence::{
     Presence, PresenceBatch, PresenceUpdate, ReadyActivity, ReadyListening, Typing, UserStatus,
     WireActivity, WireListening,

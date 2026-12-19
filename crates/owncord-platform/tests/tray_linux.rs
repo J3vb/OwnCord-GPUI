@@ -114,6 +114,30 @@ async fn menu_id(conn: &zbus::Connection, item: &str, label: &str) -> i32 {
     panic!("no menu entry {label}");
 }
 
+async fn get(conn: &zbus::Connection, item: &str, name: &str) -> OwnedValue {
+    let reply = conn
+        .call_method(
+            Some(item),
+            "/StatusNotifierItem",
+            Some("org.freedesktop.DBus.Properties"),
+            "Get",
+            &("org.kde.StatusNotifierItem", name),
+        )
+        .await
+        .unwrap();
+    reply.body().deserialize().unwrap()
+}
+
+async fn property(conn: &zbus::Connection, item: &str, name: &str) -> String {
+    String::try_from(get(conn, item, name).await).unwrap()
+}
+
+/// The first icon's ARGB bytes.
+async fn pixels(conn: &zbus::Connection, item: &str) -> Vec<u8> {
+    let icons: Vec<(i32, i32, Vec<u8>)> = get(conn, item, "IconPixmap").await.try_into().unwrap();
+    icons.into_iter().next().unwrap().2
+}
+
 #[test]
 fn the_tray_registers_reports_clicks_and_follows_the_tray_host() {
     let _bus = private_bus();
@@ -152,6 +176,7 @@ fn the_tray_registers_reports_clicks_and_follows_the_tray_host() {
                     label: "Quit".into(),
                 },
             ],
+            ..TrayState::default()
         };
         let icon = TrayIcon {
             width: 1,
@@ -162,7 +187,7 @@ fn the_tray_registers_reports_clicks_and_follows_the_tray_host() {
             "com.owncord.native",
             "OwnCord",
             &icon,
-            state,
+            state.clone(),
             Arc::new(move |e| {
                 let _ = tx.try_send(e);
             }),
@@ -195,6 +220,25 @@ fn the_tray_registers_reports_clicks_and_follows_the_tray_host() {
             .await
             .unwrap();
         assert_eq!(next(&events), TrayEvent::Action(TrayAction::Quit));
+
+        // The unread dot and count replace the icon and set the label;
+        // without them the starting icon shows again.
+        assert_eq!(property(&watcher, &item, "XAyatanaLabel").await, "");
+        let dotted = TrayState {
+            icon: Some(TrayIcon {
+                width: 1,
+                height: 1,
+                rgba: vec![208, 48, 47, 255],
+            }),
+            label: Some("3".into()),
+            ..state.clone()
+        };
+        assert!(tray.update_later(dotted).await);
+        assert_eq!(property(&watcher, &item, "XAyatanaLabel").await, "3");
+        assert_eq!(pixels(&watcher, &item).await, [255, 208, 48, 47]);
+        assert!(tray.update_later(state).await);
+        assert_eq!(property(&watcher, &item, "XAyatanaLabel").await, "");
+        assert_eq!(pixels(&watcher, &item).await, [255, 0, 0, 0]);
 
         watcher.release_name(WATCHER).await.unwrap();
         assert_eq!(next(&events), TrayEvent::Shown(false));

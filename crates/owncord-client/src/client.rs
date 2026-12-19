@@ -862,6 +862,22 @@ impl ClientHandle {
             }))?)
     }
 
+    /// Reports whether the user is away (no input for the auto-idle delay)
+    /// to every session: there an Online becomes an automatic Idle, and only
+    /// that Idle becomes Online again. Idempotent, so the app reports on
+    /// every idle poll; a session not ready yet or with a full command
+    /// queue takes the next report.
+    pub fn set_away(&self, away: bool) {
+        let handles: Vec<SessionHandle> = lock(&self.inner.registry)
+            .sessions
+            .values()
+            .map(|e| e.session.handle())
+            .collect();
+        for h in handles {
+            let _ = h.command(SessionCommand::Away(away));
+        }
+    }
+
     /// Retry now: a session waiting to reconnect dials at once, a connected
     /// one probes its socket (section 4.5). An announced restart or
     /// `SERVER_BUSY` wait is kept.
