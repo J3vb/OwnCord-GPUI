@@ -38,7 +38,7 @@ Settings rows are the settings tabs of the current client.
 | Feature | Status |
 | --- | --- |
 | Channel list / sidebar | partial: categories, text and voice channels, voice participants, keyboard next/previous, unread channels bright with a pip and a red mention count (UI-13); no collapse or context menu |
-| Message list | partial: rich text, grouped by author, day dividers ("Today", "Yesterday", full date), follow-up times on hover, the full date and time on hovering a time, placeholder rows while loading, a welcome line in an empty channel, 10,000-row scroll measured (B5); dates and times are not region-aware yet; no attachments or hover toolbar |
+| Message list | partial: rich text, grouped by author, day dividers ("Today", "Yesterday", full date), follow-up times on hover, the full date and time on hovering a time, placeholder rows while loading, a welcome line in an empty channel, 10,000-row scroll measured (B5); dates and times are not region-aware yet; no attachments |
 | History fetch, windows, gap fill | not started |
 | Composer | partial: single-line plain text send; no multiline, mentions, attachments or drafts |
 | Optimistic send + retry | not started |
@@ -51,7 +51,7 @@ Settings rows are the settings tabs of the current client.
 | Typing indicator | partial: core tracks who types per channel (5 s expiry, ends on their message, ban or channel delete); drawn as the line above the composer (one, two, three names, then "Several people") |
 | Read state and unread | partial: core keeps unread and mention counters per channel from `ready`, `read_state`, `mention_count`, `channel_activity` and live messages, and marks the main channel read while the window is focused and at the bottom; DMs, threads, mark unread and the NEW line not yet; drawn in the sidebar and on the server tabs |
 | Webhook, imported and server rows | partial: rows carry who to name (webhook name with a bot mark and picture, imported name and colour) and the server row kind, a kind from a newer server included; not drawn yet |
-| Message context menu / action bar | not started |
+| Message context menu / action bar | partial (UI-25): the hover bar (three quick reactions, Reply on others' messages, Pin or Unpin, Delete, More) and the right-click menu (Reply, Copy Text, Pin or Unpin Message, Delete Message), each shown only where the viewer may use it; Delete asks first with the message shown (Shift skips the ask, UI-28); the reply bar above the composer with the @ ON / OFF mention toggle, Escape or the close button drops it (UI-26). Not yet: Add Reaction and the picker, Edit, Forward, Create Thread, Mark Unread, Report, Copy Message ID; quick reactions are the fixed picks until recent emoji are kept |
 | Jump to message / permalinks | not started |
 | Media gallery | not started |
 | NSFW / content consent gate | partial: the viewer's acknowledgement per channel is kept in core (`ready`, `nsfw_ack`); no gate UI yet |

@@ -16,7 +16,7 @@ use gpui::{
     App, AppContext as _, Bounds, Entity, Pixels, Size, TestAppContext, VisualTestContext, px, size,
 };
 use owncord_client::types::{
-    ChannelId, MessageAction, MessageId, SessionId, UserStatus, WindowKey,
+    ChannelId, MessageAction, MessageId, ReplyTo, SessionId, UserStatus, WindowKey,
 };
 use owncord_viewmodel::{TimeZone, ViewModels, VoiceControl, fixtures};
 
@@ -38,6 +38,8 @@ struct Sent(
     RefCell<Vec<(ChannelId, MessageId, MessageAction)>>,
     /// "Message" asks: (session, user).
     RefCell<Vec<(SessionId, owncord_client::types::UserId)>>,
+    /// Replies sent, in order.
+    RefCell<Vec<(ChannelId, String, ReplyTo)>>,
 );
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,6 +63,17 @@ impl ChatActions for Chat {
             return Err(rejected);
         }
         self.0.0.borrow_mut().push((session, channel, text));
+        Ok(())
+    }
+    fn send_reply(
+        &self,
+        _: SessionId,
+        channel: ChannelId,
+        text: String,
+        to: ReplyTo,
+        _: &mut App,
+    ) -> Result<(), SendRejected> {
+        self.0.9.borrow_mut().push((channel, text, to));
         Ok(())
     }
     fn message_action(
@@ -452,6 +465,81 @@ fn a_reply_quotes_its_original_and_a_chip_reacts(cx: &mut TestAppContext) {
                 action: ReactionAction::Add,
             },
         )]
+    );
+}
+
+fn hover(vcx: &mut VisualTestContext, name: &'static str) {
+    let b = bounds(vcx, name);
+    vcx.simulate_mouse_move(b.center(), None, gpui::Modifiers::none());
+    vcx.run_until_parked();
+}
+
+fn row_id(n: usize) -> MessageId {
+    fixtures::messages(fixtures::GENERAL, 12)[n]
+        .server_id()
+        .unwrap()
+}
+
+/// The hover bar's quick reaction reacts; Reply on someone else's message
+/// opens the reply bar, and Enter sends the reply with its target and
+/// closes the bar (UI-25, UI-26).
+#[gpui::test]
+fn the_hover_bar_reacts_and_replies(cx: &mut TestAppContext) {
+    let (_, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    hover(&mut vcx, "message-row-9");
+    click(&mut vcx, "hover-quick-0-9");
+    assert_eq!(
+        *sent.7.borrow(),
+        [(
+            ch(fixtures::GENERAL),
+            row_id(9),
+            MessageAction::React {
+                emoji: "\u{1F44D}".into(),
+                action: owncord_client::types::ReactionAction::Add,
+            },
+        )]
+    );
+    assert!(vcx.debug_bounds("reply-bar").is_none());
+    hover(&mut vcx, "message-row-9");
+    click(&mut vcx, "hover-reply-9");
+    assert!(vcx.debug_bounds("reply-bar").is_some());
+    // The ping toggle turns the mention off.
+    click(&mut vcx, "reply-ping");
+    vcx.simulate_input("sure");
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(
+        *sent.9.borrow(),
+        [(
+            ch(fixtures::GENERAL),
+            "sure".to_owned(),
+            ReplyTo {
+                id: row_id(9),
+                ping: false,
+            },
+        )]
+    );
+    assert!(sent.0.borrow().is_empty(), "sent as a reply only");
+    assert!(vcx.debug_bounds("reply-bar").is_none());
+}
+
+/// Escape drops the reply; the viewer's own message offers no Reply in
+/// the bar, and its Delete asks first, then deletes (UI-28).
+#[gpui::test]
+fn escape_drops_a_reply_and_delete_asks_first(cx: &mut TestAppContext) {
+    let (_, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    hover(&mut vcx, "message-row-9");
+    click(&mut vcx, "hover-reply-9");
+    vcx.simulate_keystrokes("escape");
+    assert!(vcx.debug_bounds("reply-bar").is_none());
+
+    hover(&mut vcx, "message-row-11");
+    assert!(vcx.debug_bounds("hover-reply-11").is_none(), "own message");
+    click(&mut vcx, "hover-delete-11");
+    assert!(sent.7.borrow().is_empty(), "nothing before the confirm");
+    click(&mut vcx, "delete-message-confirm");
+    assert_eq!(
+        *sent.7.borrow(),
+        [(ch(fixtures::GENERAL), row_id(11), MessageAction::Delete)]
     );
 }
 
