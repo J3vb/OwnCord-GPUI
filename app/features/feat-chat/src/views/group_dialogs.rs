@@ -526,6 +526,12 @@ impl Render for AddPeopleDialog {
         let c = t.colors;
         let m = self.models.read(cx);
         let view = group_view(m, self.session, self.channel, cx);
+        // Someone picked who joined meanwhile has no row to unpick: drop
+        // them, so they hold no slot.
+        if let Some(v) = &view {
+            self.picked
+                .retain(|u| !v.members.iter().any(|g| g.user == *u));
+        }
         let slots = view.as_ref().map_or(0, |v| v.slots_left);
         let list = view
             .as_ref()

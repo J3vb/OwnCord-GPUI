@@ -586,6 +586,29 @@ fn add_people_stops_at_the_groups_room(cx: &mut TestAppContext) {
     );
 }
 
+/// Someone picked who joins the group while the picker is open stops
+/// holding a slot: another person can still be picked.
+#[gpui::test]
+fn a_pick_who_joins_meanwhile_frees_their_slot(cx: &mut TestAppContext) {
+    let mut r = open_group(
+        cx,
+        size(px(1280.), px(720.)),
+        group(Some(1), "", &[2, 6, 7, 8, 9, 10, 11]),
+    );
+    r.click("group-add-people");
+    r.click("group-pick-0");
+    assert_eq!(r.add_dialog().map(|d| d.1), Some(vec![u(3)]));
+    // Heron joins through someone else: one slot is left.
+    set_dms(
+        &mut r,
+        vec![group(Some(1), "", &[2, 3, 6, 7, 8, 9, 10, 11])],
+    );
+    r.click("group-pick-0");
+    let picked = r.add_dialog().map(|d| d.1).unwrap_or_default();
+    assert_eq!(picked.len(), 1, "one more fits: {picked:?}");
+    assert!(!picked.contains(&u(3)), "heron is a member now: {picked:?}");
+}
+
 // ---- the two races ---------------------------------------------------------
 
 /// The group closes (the viewer was removed) while a dialog about it is
