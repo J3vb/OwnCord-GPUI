@@ -6,7 +6,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use owncord_proto::payloads::{
-    Attachment, ChannelKind, ChatMessage, LinkPreview, MessageKind, NotificationLevel,
+    Attachment, ChannelKind, ChatMessage, GroupEvent, LinkPreview, MessageKind, NotificationLevel,
     ReactionAction, ReadyChannel, UploadPolicy, UserStatus, WireCategory, WireEmoji, WireSticker,
 };
 use owncord_proto::{
@@ -206,6 +206,9 @@ pub struct MessageRow {
     pub pinned: bool,
     /// The thread started on it (the starter message only).
     pub thread: Option<ChannelId>,
+    /// What a group DM row records (who was added, the new name, ...);
+    /// `Some` only on the `group_*` kinds. Data, not text: the views word it.
+    pub group_event: Option<GroupEvent>,
     /// Delivery state.
     pub state: RowState,
 }
@@ -467,6 +470,7 @@ impl MessageRow {
                 .collect(),
             pinned: m.pinned,
             thread: m.thread.as_ref().map(|t| t.id),
+            group_event: m.group_event.clone(),
             state: RowState::Delivered,
         }
     }

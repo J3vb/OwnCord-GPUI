@@ -164,41 +164,12 @@ impl Transport {
         bearer: Option<&SecretString>,
         cap: Option<u64>,
     ) -> Result<Vec<u8>, TransportError> {
-        let url: Url = self.addr.resolve(path)?;
-        let bytes = serde_json::to_vec(body)
-            .map_err(|_| DecodeError::new(path, DecodeErrorKind::Encode, ""))?;
-        let request = self
-            .http
-            .post(url)
-            .header(CONTENT_TYPE, HeaderValue::from_static("application/json"))
-            .body(bytes);
-        self.execute(request, bearer, cap).await
+        self.send_json(reqwest::Method::POST, path, body, bearer, cap)
+            .await
     }
 
-    /// `PUT` a JSON body to a server-relative path; returns the reply body.
-    ///
-    /// # Errors
-    ///
-    /// Any [`TransportError`].
-    pub async fn put_json<B: Serialize + ?Sized>(
-        &self,
-        path: &str,
-        body: &B,
-        bearer: Option<&SecretString>,
-        cap: Option<u64>,
-    ) -> Result<Vec<u8>, TransportError> {
-        let url: Url = self.addr.resolve(path)?;
-        let bytes = serde_json::to_vec(body)
-            .map_err(|_| DecodeError::new(path, DecodeErrorKind::Encode, ""))?;
-        let request = self
-            .http
-            .put(url)
-            .header(CONTENT_TYPE, HeaderValue::from_static("application/json"))
-            .body(bytes);
-        self.execute(request, bearer, cap).await
-    }
-
-    /// `PATCH` a JSON body to a server-relative path; returns the reply body.
+    /// `PATCH` a JSON body to a server-relative path; returns the reply body
+    /// (empty for a `204`).
     ///
     /// # Errors
     ///
@@ -210,12 +181,41 @@ impl Transport {
         bearer: Option<&SecretString>,
         cap: Option<u64>,
     ) -> Result<Vec<u8>, TransportError> {
+        self.send_json(reqwest::Method::PATCH, path, body, bearer, cap)
+            .await
+    }
+
+    /// `PUT` a JSON body to a server-relative path; returns the reply body
+    /// (empty for a `204`).
+    ///
+    /// # Errors
+    ///
+    /// Any [`TransportError`].
+    pub async fn put_json<B: Serialize + ?Sized>(
+        &self,
+        path: &str,
+        body: &B,
+        bearer: Option<&SecretString>,
+        cap: Option<u64>,
+    ) -> Result<Vec<u8>, TransportError> {
+        self.send_json(reqwest::Method::PUT, path, body, bearer, cap)
+            .await
+    }
+
+    async fn send_json<B: Serialize + ?Sized>(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: &B,
+        bearer: Option<&SecretString>,
+        cap: Option<u64>,
+    ) -> Result<Vec<u8>, TransportError> {
         let url: Url = self.addr.resolve(path)?;
         let bytes = serde_json::to_vec(body)
             .map_err(|_| DecodeError::new(path, DecodeErrorKind::Encode, ""))?;
         let request = self
             .http
-            .patch(url)
+            .request(method, url)
             .header(CONTENT_TYPE, HeaderValue::from_static("application/json"))
             .body(bytes);
         self.execute(request, bearer, cap).await

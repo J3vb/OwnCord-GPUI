@@ -367,6 +367,7 @@ pub struct MessageRowView {
     detail: Option<(ElementId, SharedString)>,
     reply: Option<AnyElement>,
     footer: Option<AnyElement>,
+    toolbar: Option<AnyElement>,
 }
 
 impl MessageRowView {
@@ -388,7 +389,15 @@ impl MessageRowView {
             detail: None,
             reply: None,
             footer: None,
+            toolbar: None,
         }
+    }
+
+    /// The hover bar (a [`HoverBar`]) at the row's top right, shown while
+    /// the pointer is over the row.
+    pub fn toolbar(mut self, bar: Option<AnyElement>) -> Self {
+        self.toolbar = bar;
+        self
     }
 
     /// The quote of the message this row replies to, above its head (a
@@ -466,7 +475,18 @@ impl RenderOnce for MessageRowView {
             .pl(l.message_content_left)
             .pr(l.message_content_right)
             .py(px(2.))
-            .hover(move |s| s.bg(c.modifier_hover));
+            .hover(move |s| s.bg(c.modifier_hover))
+            .when_some(self.toolbar, |row, bar| {
+                row.child(
+                    div()
+                        .absolute()
+                        .top(px(-16.))
+                        .right(t.space.s4)
+                        .invisible()
+                        .group_hover(ROW_GROUP, |s| s.visible())
+                        .child(bar),
+                )
+            });
         let row = if self.starts_group {
             row.mt(if self.day.is_some() {
                 t.space.s2
@@ -896,5 +916,138 @@ impl RenderOnce for ReactionChips {
                     None => chip_el,
                 }
             }))
+    }
+}
+
+/// A hover bar button's handler.
+type OnPress = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// One button of a [`HoverBar`].
+pub struct HoverButton {
+    id: ElementId,
+    look: HoverLook,
+    on_click: OnPress,
+}
+
+enum HoverLook {
+    Emoji(SharedString, Text),
+    Icon(IconName, Text),
+}
+
+impl HoverButton {
+    /// A quick reaction with `emoji`, named `label` in its tooltip.
+    pub fn emoji(
+        id: impl Into<ElementId>,
+        emoji: SharedString,
+        label: Text,
+        on_click: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            look: HoverLook::Emoji(emoji, label),
+            on_click: std::rc::Rc::new(on_click),
+        }
+    }
+
+    /// An icon button named `label`.
+    pub fn icon(
+        id: impl Into<ElementId>,
+        icon: IconName,
+        label: Text,
+        on_click: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            look: HoverLook::Icon(icon, label),
+            on_click: std::rc::Rc::new(on_click),
+        }
+    }
+}
+
+/// The floating bar over a hovered message (UI-25): quick reactions and
+/// action icons, then More, which opens the message menu.
+#[derive(IntoElement)]
+pub struct HoverBar {
+    buttons: Vec<HoverButton>,
+    more: Option<(ElementId, MenuSource)>,
+}
+
+/// Builds the message menu when it opens.
+pub type MenuSource = std::rc::Rc<dyn Fn(&App) -> Vec<crate::kit::MenuItem>>;
+
+impl HoverBar {
+    /// A bar of `buttons`.
+    pub fn new(buttons: Vec<HoverButton>) -> Self {
+        Self {
+            buttons,
+            more: None,
+        }
+    }
+
+    /// Ends the bar with More, opening the menu `items` builds.
+    #[must_use]
+    pub fn more(mut self, id: impl Into<ElementId>, items: MenuSource) -> Self {
+        self.more = Some((id.into(), items));
+        self
+    }
+}
+
+impl RenderOnce for HoverBar {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = Theme::of(cx);
+        let c = t.colors;
+        div()
+            .debug_selector(|| "hover-bar".into())
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .p(px(2.))
+            .rounded(t.radius.md)
+            .bg(c.bg_secondary)
+            .border_1()
+            .border_color(c.border)
+            .shadow_md()
+            .children(self.buttons.into_iter().map(|b| {
+                let f = b.on_click;
+                let selector = format!("hover-{}", b.id);
+                match b.look {
+                    HoverLook::Emoji(emoji, label) => div()
+                        .debug_selector(move || selector.clone())
+                        .id(b.id)
+                        .size(px(28.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(t.radius.sm)
+                        .cursor_pointer()
+                        .text_size(t.text.lg)
+                        .hover(move |s| s.bg(c.modifier_hover))
+                        .tooltip(crate::kit::tooltip(label.resolve()))
+                        .on_click(move |_, window, cx| f(window, cx))
+                        .child(emoji)
+                        .into_any_element(),
+                    HoverLook::Icon(icon, label) => div()
+                        .debug_selector(move || selector.clone())
+                        .child(
+                            crate::kit::Button::icon(b.id, icon, label)
+                                .small()
+                                .on_click(move |window, cx| f(window, cx)),
+                        )
+                        .into_any_element(),
+                }
+            }))
+            .when_some(self.more, |d, (id, items)| {
+                d.child(
+                    div().debug_selector(|| "hover-more".into()).child(
+                        crate::kit::Button::icon(
+                            id,
+                            IconName::Ellipsis,
+                            Text::new(Key::ActionMore),
+                        )
+                        .small()
+                        .with_menu_from(move |cx| items(cx)),
+                    ),
+                )
+            })
     }
 }

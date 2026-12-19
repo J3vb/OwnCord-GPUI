@@ -362,6 +362,28 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-19; Status: resolved (2026-12-19).
 - Refs: `app/features/feat-chat/tests/direct.rs` (`click_at`).
 
+### G-407 A group route's reply could bring back a group the viewer had been removed from
+- Symptom: none seen in a shipped build; found while writing the group routes. A member's rename (or add, owner change, icon removal) was in flight when the owner removed them. The server's `dm_channel_close` reached the client first, then the reply, whose summary put the group back in the list with nothing to close it again.
+- Cause: the reply is applied to the DM list as soon as it arrives, and a plain upsert cannot tell that the group closed after the request began.
+- Fix: the session takes the DM close count before it calls the route and applies the reply through `DomainState::apply_dm_reply`, which merges it like a `GET /dms` read: a DM closed since stays closed (D-130). The test `a_member_removed_while_their_route_is_in_flight_never_sees_the_group_again` holds a reply on the fake server (`hold_group_replies`) and removes the member meanwhile; `a_group_route_reply_after_a_close_does_not_bring_the_group_back` covers the state.
+- Also: a `ready` holds the whole list, so it counts as a close of every DM; a reply or a `GET /dms` read begun before a reconnect's `ready` cannot bring back a group that `ready` left out (`a_group_route_reply_from_before_a_ready_does_not_bring_the_group_back`).
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-core/src/state.rs` (`apply_dm_reply`), `crates/owncord-core/src/session.rs` (`start_group_dm`).
+
+### G-408 A route's reply could undo a newer `dm_channel_open`
+- Symptom: none seen in a shipped build; found while writing the group routes. Two members renamed a group one after the other; the first one's reply arrived after the second one's `dm_channel_open`, so the list showed the older name until the next frame.
+- Cause: the reply is a snapshot taken when the server handled the request, and the frames after it are newer. The close count of G-407 does not see a frame that changes a group instead of closing it.
+- Fix: the DM state counts `dm_channel_open` frames the way it counts closes, and a reply is skipped when a frame for its group arrived since the request began: the frame is at least as new, and the caller's own change reaches it through that frame. A reply that finds no frame (a quiet route, a `204`) is applied. The test `a_group_route_reply_does_not_undo_a_newer_open_frame` covers it.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-core/src/dms.rs` (`note_frame`, `opened_since`).
+
+### G-409 The 200 group routes may answer 204 No Content
+- Symptom: none seen; the server's documentation says a rename, add, owner change or icon removal answers `204` when the change committed but the summary could not be read back.
+- Cause: a client that decodes every 200 body would call such a change a failure and show an error for a change that happened, and its events (`dm_channel_open`, the row) still arrive.
+- Fix: `DmSource` answers `Option<DmSummary>` for those routes (`None` for an empty body) and the session counts `None` as success, leaving the list to the frame. A body that is present but is not a summary is still a bad reply. Create answers its 201 body only: without it the new group could not be named. The test `a_204_answer_still_succeeds_and_the_list_catches_up_from_the_frame` has the fake server answer one call without a body; `an_empty_reply_is_no_summary_not_an_error` covers the REST decode.
+- Date: 2026-12-19; Status: resolved by design (2026-12-19).
+- Refs: `crates/owncord-core/src/dm_api.rs` (`summary_or_none`).
+
 ### G-076 Fixture placeholders reuse `<id:string>` for client message ids
 - Symptom: contract tests fail to decode `chat_send` and `chat_send_ok` fixtures after placeholder substitution.
 - Cause: the epoch-2 fixtures write `<id:string>` both for envelope ids (UUIDs) and for `client_message_id`, which has its own strict `<13-digit ms>:<uuid v4>` format.

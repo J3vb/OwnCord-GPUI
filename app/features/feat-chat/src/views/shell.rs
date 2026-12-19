@@ -93,6 +93,8 @@ pub struct ServerShell {
     pub(crate) custom_status: TextField,
     /// Dialogs over the shell (Log out).
     pub(crate) overlay: Entity<OverlayHost>,
+    /// The reply being written (UI-26).
+    pub(crate) replying: Option<super::message_actions::Replying>,
     /// The confirm dialog last opened.
     pub(crate) confirm: Option<gpui::WeakEntity<owncord_ui::ConfirmDialog>>,
     /// The session the open confirm dialog is about.
@@ -250,6 +252,7 @@ impl ServerShell {
         let mut shell = Self {
             models,
             chat,
+            replying: None,
             composer,
             open: None,
             today,
@@ -398,6 +401,8 @@ impl ServerShell {
         cx: &mut Context<Self>,
     ) {
         self.park_draft(window, cx);
+        // A reply belongs to the channel it was started in.
+        self.replying = None;
         let Some((session, channel)) = target else {
             return;
         };
@@ -532,8 +537,13 @@ impl ServerShell {
             return;
         }
         // A message that was not queued stays in the composer.
-        if self.chat.send_message(session, channel, text, cx).is_ok() {
+        let sent = match self.reply_target() {
+            Some(to) => self.chat.send_reply(session, channel, text, to, cx),
+            None => self.chat.send_message(session, channel, text, cx),
+        };
+        if sent.is_ok() {
             self.composer.set_value("", window, cx);
+            self.cancel_reply(cx);
         }
     }
 
@@ -704,6 +714,9 @@ impl ServerShell {
         } else if self.dock.update(cx, |d, cx| d.escape(window, cx)) {
             // The "+N" menu, the Direct panel, or the DM popup closed.
             cx.stop_propagation();
+        } else if self.replying.is_some() {
+            self.cancel_reply(cx);
+            cx.stop_propagation();
         }
     }
 
@@ -820,6 +833,16 @@ mod tests {
             _: SessionId,
             _: ChannelId,
             _: String,
+            _: &mut gpui::App,
+        ) -> Result<(), crate::SendRejected> {
+            Ok(())
+        }
+        fn send_reply(
+            &self,
+            _: SessionId,
+            _: ChannelId,
+            _: String,
+            _: owncord_client::types::ReplyTo,
             _: &mut gpui::App,
         ) -> Result<(), crate::SendRejected> {
             Ok(())

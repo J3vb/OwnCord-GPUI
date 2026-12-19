@@ -30,6 +30,16 @@ impl ChatActions for NoChat {
     ) -> Result<(), feat_chat::SendRejected> {
         Ok(())
     }
+    fn send_reply(
+        &self,
+        _: SessionId,
+        _: ChannelId,
+        _: String,
+        _: owncord_client::types::ReplyTo,
+        _: &mut App,
+    ) -> Result<(), feat_chat::SendRejected> {
+        Ok(())
+    }
     fn message_action(
         &self,
         _: SessionId,
