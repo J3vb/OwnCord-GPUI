@@ -24,6 +24,9 @@ use crate::rows::{Byline, ChannelRow, MessageKey, MessageRow, RowState};
 use crate::server_state::ServerState;
 use crate::typing::TypingState;
 
+mod actions;
+pub use actions::RecheckTicket;
+
 /// Rows kept per open window (section 8: 500 per open conversation).
 pub const RESIDENT_ROWS: usize = 500;
 /// Rows kept per open window once older history was loaded (section 8:
@@ -84,7 +87,13 @@ pub struct Window {
     /// read before one arrived would bring the old state back, so those
     /// that arrived while it ran are applied to what it brings.
     recent_edits: VecDeque<(u64, RecentChange)>,
-    /// The number of the next edit.
+    /// Recent pin and reaction changes, numbered with the edits (see
+    /// `actions`).
+    recent_marks: VecDeque<(u64, MessageId, actions::Mark)>,
+    /// Rows a page brought while another user's reaction to them arrived:
+    /// read again (`actions`).
+    rechecks: std::collections::BTreeSet<MessageId>,
+    /// The number of the next edit or mark.
     edit_seq: u64,
     /// `edit_seq` when the running page started.
     page_edits_from: u64,
@@ -199,7 +208,7 @@ impl Window {
         {
             c.apply(&mut row);
         }
-        row
+        self.with_marks_since(from, row)
     }
 }
 
@@ -938,6 +947,8 @@ impl DomainState {
             win.rows.clear();
         }
         let newest_fetched = fetched.iter().map(|m| m.id).max();
+        let from = win.fetch_edits_from;
+        win.note_rechecks(from, fetched.iter().map(|m| m.id));
         for m in fetched {
             if win.deleted_during_fetch.contains(&m.id) {
                 continue;
@@ -1116,6 +1127,8 @@ impl DomainState {
                     .or(win.cursor_newer);
             }
         }
+        let from = win.page_edits_from;
+        win.note_rechecks(from, fresh.iter().filter_map(|r| r.server_id()));
         for r in &fresh {
             if let Some(id) = r.server_id() {
                 win.rows.insert(id, Arc::clone(r));
@@ -1423,6 +1436,8 @@ impl DomainState {
             link_cards: Default::default(),
             client_message_id: Some(local),
             mentions: Default::default(),
+            reactions: Arc::default(),
+            pinned: false,
             state: RowState::Delivered,
         });
         let unloaded = match Self::insert_row(win, w, Arc::clone(&row), ok.message_id) {

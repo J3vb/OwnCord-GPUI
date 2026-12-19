@@ -49,6 +49,9 @@ fn channel(
         position: n,
         topic: topic.map(Arc::from),
         can_send: None,
+        can_delete_others: None,
+        can_pin: None,
+        can_react: None,
         nsfw: false,
         private: false,
         nsfw_acknowledged: false,
@@ -122,6 +125,8 @@ pub fn messages_with(channel: i64, texts: &[impl AsRef<str>]) -> Arc<[Arc<Messag
                 link_cards: Default::default(),
                 client_message_id: None,
                 mentions: Default::default(),
+                reactions: Arc::default(),
+                pinned: false,
                 state: RowState::Delivered,
             })
         })

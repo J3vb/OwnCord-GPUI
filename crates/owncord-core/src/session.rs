@@ -14,14 +14,14 @@ use std::time::Duration;
 
 use owncord_proto::payloads::{
     ActivityEntry, Auth, AuthError, AuthOk, ChannelActivity, ChannelCreate, ChannelDelete,
-    ChannelFocus, ChannelUpdate, ChatDeleted, ChatEdited, ChatMessage, ChatSendOk, ClientPayload,
-    ErrorFrame, MarkRead, MemberBan, MemberJoin, MemberTimeouts, MemberUpdate, MemberUpdateBatch,
-    MentionCount, MessageLinkPreviews, MessagePage, Ping, Presence, PresenceBatch, ReadState,
-    Ready, ReplaySource, RolesUpdate, ServerPayload, ServerRestart, ThreadFocus, Typing,
-    UserUpdate, VoiceDeafen, VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut,
-    VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceMoved,
-    VoiceMute, VoiceRosterFrame, VoiceSpeak, VoiceStateFrame, VoiceStateRow, VoiceTokenFrame,
-    VoiceWatch,
+    ChannelFocus, ChannelUpdate, ChatBulkDeleted, ChatDeleted, ChatEdited, ChatMessage, ChatPinned,
+    ChatSendOk, ClientPayload, ErrorFrame, MarkRead, MemberBan, MemberJoin, MemberTimeouts,
+    MemberUpdate, MemberUpdateBatch, MentionCount, MessageLinkPreviews, MessagePage, Ping,
+    Presence, PresenceBatch, ReactionUpdate, ReadState, Ready, ReplaySource, RolesUpdate,
+    ServerPayload, ServerRestart, ThreadFocus, Typing, UserUpdate, VoiceDeafen, VoiceDisconnected,
+    VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin,
+    VoiceLeaveRequest, VoiceLeft, VoiceMoved, VoiceMute, VoiceRosterFrame, VoiceSpeak,
+    VoiceStateFrame, VoiceStateRow, VoiceTokenFrame, VoiceWatch,
 };
 use owncord_proto::{
     ChannelId, ClientFrame, ClientMessageId, Envelope, PROTOCOL_EPOCH, RequestId, ServerMsgType,
@@ -37,6 +37,7 @@ use tokio::time::{Instant, Interval, MissedTickBehavior, sleep_until};
 use tokio_util::sync::CancellationToken;
 
 use crate::accumulator::DeltaSink;
+use crate::actions::{ActionOutcome, MessageAction, PendingActions};
 use crate::alerts::{AlertMemory, AlertSink, LiveAlert, ReplayGate};
 use crate::connection::{
     Backoff, Connector, CseqTracker, FrameReader, FrameWriter, READER_QUEUE, SeqState, SeqVerdict,
@@ -48,9 +49,11 @@ use crate::history::{HistoryQuery, HistorySource};
 use crate::members::ReadyMembers;
 use crate::outbox::{MAX_RETRY_WINDOW, OutboxError};
 use crate::read_state::ReadPanes;
-use crate::rows::MessageKey;
+use crate::rows::{MessageKey, MessageRow};
 use crate::state::{DomainState, FetchTicket, Me, PageDir, PageTicket};
 use crate::subscriptions::{SubAction, Subscriptions, VisiblePanes};
+
+mod msg_actions;
 
 /// Capacity of the session command queue (UI -> client commands, 256).
 pub const COMMAND_QUEUE: usize = 256;
@@ -409,6 +412,27 @@ pub enum SessionCommand {
     NetworkUp,
     /// The user confirmed the pending certificate: dial again.
     ResumeAfterCert,
+    /// Edit, delete, react to or pin `message` in `channel` (see
+    /// [`crate::actions`]).
+    Act {
+        /// The envelope id of the frame (unused for a pin, which is REST).
+        request: RequestId,
+        /// The message's channel or DM.
+        channel: ChannelId,
+        /// The message.
+        message: owncord_proto::MessageId,
+        /// What to do.
+        action: MessageAction,
+        /// How it ended.
+        reply: oneshot::Sender<ActionOutcome>,
+    },
+    /// Read the pins of `channel` (REST), most recently pinned first.
+    LoadPins {
+        /// The channel or DM.
+        channel: ChannelId,
+        /// The pinned messages as rows.
+        reply: oneshot::Sender<Result<Vec<Arc<MessageRow>>, crate::error::ApiError>>,
+    },
     /// Graceful close (teardown step 3).
     Close {
         /// Answered when the socket is closed.
@@ -434,6 +458,8 @@ impl std::fmt::Debug for SessionCommand {
             Self::Away(_) => "Away",
             Self::NetworkUp => "NetworkUp",
             Self::ResumeAfterCert => "ResumeAfterCert",
+            Self::Act { .. } => "Act",
+            Self::LoadPins { .. } => "LoadPins",
             Self::Close { .. } => "Close",
         };
         f.write_str(name)
@@ -930,7 +956,22 @@ struct Task {
     history_rx: mpsc::Receiver<FetchResult>,
     page_tx: mpsc::Sender<PageResult>,
     page_rx: mpsc::Receiver<PageResult>,
+    /// Results of message-action REST calls and row rechecks.
+    act_tx: mpsc::Sender<msg_actions::ActResult>,
+    act_rx: mpsc::Receiver<msg_actions::ActResult>,
+    /// Edits, deletes and reactions waiting for their answer.
+    actions: PendingActions,
     aux: JoinSet<()>,
+    /// Limit on pin calls and pin list reads.
+    action_calls: Arc<tokio::sync::Semaphore>,
+    /// Limit on recheck reads.
+    recheck_calls: Arc<tokio::sync::Semaphore>,
+    /// Rows with a recheck read waiting or running: a second request for
+    /// one is dropped, as the running read reads again when a change
+    /// arrives while it runs.
+    rechecking: std::collections::HashSet<(WindowKey, owncord_proto::MessageId)>,
+    /// Messages with a pin call running.
+    pinning: std::collections::HashSet<owncord_proto::MessageId>,
     /// The running fetch of each window (its generation): a newer fetch of
     /// the window aborts it.
     fetches: HashMap<WindowKey, (u64, AbortHandle)>,
@@ -950,6 +991,8 @@ impl Task {
     ) -> Self {
         let (history_tx, history_rx) = mpsc::channel(HISTORY_QUEUE);
         let (page_tx, page_rx) = mpsc::channel(HISTORY_QUEUE);
+        let (act_tx, act_rx) = mpsc::channel(HISTORY_QUEUE);
+        let limits = msg_actions::call_limits();
         let now = Instant::now();
         Self {
             id: p.session_id,
@@ -1005,7 +1048,14 @@ impl Task {
             history_rx,
             page_tx,
             page_rx,
+            act_tx,
+            act_rx,
+            actions: PendingActions::default(),
             aux: JoinSet::new(),
+            action_calls: limits.0,
+            recheck_calls: limits.1,
+            pinning: std::collections::HashSet::new(),
+            rechecking: std::collections::HashSet::new(),
             fetches: HashMap::new(),
             pages: HashMap::new(),
         }
@@ -1314,6 +1364,7 @@ impl Task {
                 changed = self.panes.changed(), if self.panes_open => self.on_panes(changed, None),
                 Some((ticket, result)) = self.history_rx.recv() => self.finish_fetch(ticket, result),
                 Some((ticket, result)) = self.page_rx.recv() => self.finish_page(ticket, result),
+                Some(r) = self.act_rx.recv() => self.on_act_result(r),
                 permit = voice_room.reserve(), if backlog => self.on_voice_room(permit),
             }
         }
@@ -1430,6 +1481,7 @@ impl Task {
             let voice_room = self.voice_tx.clone();
             let backlog = self.voice_backlog();
             let typing_at = self.domain.next_typing_expiry();
+            let action_at = self.actions.next_deadline();
             let mark_at = self.domain.next_mark_at();
             let presence_at = self.presence.due_at(Instant::now());
             // Cancel safety of every arm: CancellationToken::cancelled,
@@ -1474,6 +1526,11 @@ impl Task {
                 }
                 Some((ticket, result)) = self.history_rx.recv() => self.finish_fetch(ticket, result),
                 Some((ticket, result)) = self.page_rx.recv() => self.finish_page(ticket, result),
+                Some(r) = self.act_rx.recv() => self.on_act_result(r),
+                () = sleep_until(action_at.unwrap_or(far)), if action_at.is_some() => {
+                    let late = self.actions.expire(Instant::now());
+                    self.recheck_unanswered(late, true);
+                }
                 permit = voice_room.reserve(), if backlog => self.on_voice_room(permit),
                 _ = heartbeat.tick() => {
                     let now = Instant::now();
@@ -1579,6 +1636,9 @@ impl Task {
         live.cancel.cancel();
         drop(live.out);
         while live.tasks.join_next().await.is_some() {}
+        // Read again after the reconnect's revalidation.
+        let lost = self.actions.connection_lost();
+        self.recheck_unanswered(lost, false);
         if let Some((request, _)) = self.outstanding_join.take() {
             self.voice(VoiceSignal::JoinFailed {
                 request,
@@ -1972,6 +2032,7 @@ impl Task {
             ServerMsgType::ChatEdited => decode(env).map(|e: ChatEdited| {
                 let d = self.domain.apply_chat_edited(&e);
                 self.emit(d);
+                self.actions.edited(e.message_id);
             }),
             ServerMsgType::MessageLinkPreviews => decode(env).map(|f: MessageLinkPreviews| {
                 let d = self.domain.apply_message_link_previews(&f);
@@ -1980,7 +2041,22 @@ impl Task {
             ServerMsgType::ChatDeleted => decode(env).map(|e: ChatDeleted| {
                 let d = self.domain.apply_chat_deleted(&e);
                 self.emit(d);
+                self.actions.deleted(e.message_id);
             }),
+            ServerMsgType::ChatBulkDeleted => decode(env).map(|b: ChatBulkDeleted| {
+                let d = self.domain.apply_chat_bulk_deleted(&b);
+                self.emit(d);
+                for id in &b.ids {
+                    self.actions.deleted(*id);
+                }
+            }),
+            ServerMsgType::ChatPinned => decode(env).map(|p: ChatPinned| {
+                let d = self.domain.apply_chat_pinned(&p);
+                self.emit(d);
+            }),
+            ServerMsgType::ReactionUpdate => {
+                decode(env).map(|r: ReactionUpdate| self.on_reaction_update(&r))
+            }
             ServerMsgType::ChannelCreate => decode(env).map(|c: ChannelCreate| {
                 let d = self.domain.apply_channel_upsert(&c.0);
                 self.emit(d);
@@ -2169,6 +2245,10 @@ impl Task {
                 self.emit(d);
                 return None;
             }
+            if let Some(waits) = self.actions.refused(req, code) {
+                self.undo_refused(waits);
+                return None;
+            }
             if self.outstanding_join.is_some_and(|(r, _)| r == req) {
                 self.outstanding_join = None;
                 self.voice(VoiceSignal::JoinFailed { request: req, code });
@@ -2330,6 +2410,14 @@ impl Task {
                     bump(&self.counters.voice_frames_unsent);
                 }
             }
+            SessionCommand::Act {
+                request,
+                channel,
+                message,
+                action,
+                reply,
+            } => self.act(live, request, channel, message, action, reply),
+            SessionCommand::LoadPins { channel, reply } => self.load_pins(channel, reply),
             SessionCommand::NetworkUp | SessionCommand::ResumeAfterCert => {}
             SessionCommand::Close { reply } => {
                 self.close_reply = Some(reply);
@@ -2536,6 +2624,7 @@ impl Task {
         if out.revalidate {
             self.start_fetch(ticket.window);
         }
+        self.start_rechecks();
         while self.aux.try_join_next().is_some() {}
     }
 
@@ -2563,6 +2652,7 @@ impl Task {
                     next,
                 );
                 self.emit(d);
+                self.start_rechecks();
             }
             Err(_) => self.domain.fail_fetch(ticket),
         }
