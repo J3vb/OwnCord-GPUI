@@ -19,11 +19,11 @@ pub use owncord_core::{
 pub use owncord_persist::AppPaths;
 pub use owncord_proto::RequestId;
 pub use owncord_proto::payloads::{
-    Attachment, ChannelKind, MAX_MESSAGE_CHARS, MessageKind, ReactionAction, SearchHit, SearchPage,
-    UserStatus, VoiceStateRow, message_too_long,
+    Attachment, ChannelKind, GroupEvent, MAX_MESSAGE_CHARS, MessageKind, ReactionAction, SearchHit,
+    SearchPage, UserStatus, VoiceStateRow, message_too_long,
 };
 pub use owncord_proto::{
-    CategoryId, ChannelId, ClientMessageId, MessageId, RoleId, SessionId, UserId,
+    CategoryId, ChannelId, ChatMessageKind, ClientMessageId, MessageId, RoleId, SessionId, UserId,
 };
 pub use owncord_transport::{AddrError, PendingCert, PinStore, ServerAddr, ServerKey};
 pub use owncord_voice_api::{

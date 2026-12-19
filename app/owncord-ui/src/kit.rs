@@ -585,6 +585,22 @@ impl MenuItem {
         self.danger = true;
         self
     }
+
+    /// The entry's label ("" for a separator).
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+
+    /// Whether the entry is a separator line.
+    pub fn is_separator(&self) -> bool {
+        self.separator
+    }
+
+    /// Runs the entry as a click on it does: for callers that drive a menu
+    /// without a pointer (tests, keyboard shortcuts).
+    pub fn activate(&self, window: &mut Window, cx: &mut App) {
+        (self.on_click)(window, cx);
+    }
 }
 
 fn fill_menu(mut menu: PopupMenu, items: &[MenuItem]) -> PopupMenu {

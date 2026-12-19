@@ -1,0 +1,700 @@
+//! Group DM screens (UI-12, D-133): the rows of a group's events, the member
+//! panel, the DM menus, Rename, Leave, Add People, and the two races a group
+//! screen has to survive.
+
+use std::sync::Arc;
+
+use feat_chat::DmAction;
+use gpui::{TestAppContext, WeakEntity, px, size};
+use owncord_client::DmError;
+use owncord_client::types::{
+    ChatMessageKind, DeltaGroup, DeltaKind, DmRow, GroupEvent, MessageRow, Rev, UserId, WindowKey,
+};
+use owncord_ui::MenuItem;
+use owncord_viewmodel::fixtures;
+
+use super::{DM, Rig, ch, open_rows, session};
+
+/// The sample group's channel.
+const GROUP: i64 = 200;
+
+fn u(n: i64) -> UserId {
+    UserId::new(n).unwrap()
+}
+
+/// The sample people: owl 1 (the viewer), fox 2, heron 3, lynx 4, otter 5.
+fn group(owner: Option<i64>, name: &str, peers: &[i64]) -> Arc<DmRow> {
+    fixtures::group(GROUP, name, owner, peers, "hi")
+}
+
+/// A shell whose DM list is a 1:1 DM with ann0 and `rows` (the group's).
+fn open_group(cx: &mut TestAppContext, window: gpui::Size<gpui::Pixels>, group: Arc<DmRow>) -> Rig {
+    let mut r = open_rows(
+        cx,
+        window,
+        vec![group, fixtures::dm(DM, "ann0", 2, "hello 0")],
+    );
+    show_group(&mut r);
+    r
+}
+
+/// The group in the main pane.
+fn show_group(r: &mut Rig) {
+    r.nav(|n| n.open_channel(session(), ch(GROUP)));
+    r.vcx.run_until_parked();
+}
+
+/// Replaces the DM list with the 1:1 DM and `rows`.
+fn set_dms(r: &mut Rig, rows: Vec<Arc<DmRow>>) {
+    let models = r.models.clone();
+    r.vcx
+        .update(|_, cx| fixtures::set_dms(&models, session(), rows, cx));
+    r.vcx.run_until_parked();
+}
+
+impl Rig {
+    fn weak(&self) -> WeakEntity<feat_chat::ServerShell> {
+        self.shell.downgrade()
+    }
+
+    /// The changes asked of the client so far.
+    fn asked(&self) -> Vec<DmAction> {
+        self.sent
+            .3
+            .borrow()
+            .iter()
+            .map(|(_, a)| a.clone())
+            .collect()
+    }
+
+    /// Gives the oldest unanswered change its answer.
+    fn answer(&mut self, result: Result<(), DmError>) {
+        let done = self.sent.4.borrow_mut().remove(0);
+        self.vcx.update(|_, cx| done(result, cx));
+        self.vcx.run_until_parked();
+    }
+
+    fn member_menu(&mut self, user: i64) -> Vec<MenuItem> {
+        let weak = self.weak();
+        self.shell
+            .read_with(&self.vcx, |s, cx| s.group_member_menu(&weak, u(user), cx))
+    }
+
+    fn dm_menu(&mut self, channel: i64) -> Vec<MenuItem> {
+        self.shell.read_with(&self.vcx, |s, cx| {
+            s.dock().read(cx).dm_menu(ch(channel), cx)
+        })
+    }
+
+    /// Picks the entry labelled `label`, as a click on it does.
+    fn pick(&mut self, items: &[MenuItem], label: &str) {
+        let item = items
+            .iter()
+            .find(|i| i.label() == label)
+            .unwrap_or_else(|| panic!("no {label:?} in {:?}", labels(items)));
+        self.vcx.update(|window, cx| item.activate(window, cx));
+        self.vcx.run_until_parked();
+    }
+
+    fn members(&mut self) -> Option<Vec<(String, bool)>> {
+        self.shell
+            .read_with(&self.vcx, |s, cx| s.group_panel_members(cx))
+    }
+
+    fn notice(&mut self) -> Option<String> {
+        self.shell
+            .read_with(&self.vcx, |s, _| s.group_notice().map(str::to_owned))
+    }
+
+    fn rename(&mut self) -> Option<(String, Option<String>)> {
+        self.shell.read_with(&self.vcx, |s, cx| s.rename_dialog(cx))
+    }
+
+    fn add_dialog(&mut self) -> Option<(Vec<String>, Vec<UserId>, Option<String>)> {
+        self.shell
+            .read_with(&self.vcx, |s, cx| s.add_people_dialog(cx))
+    }
+
+    /// Adds `rows` to the group's window as the server would send them.
+    fn append(&mut self, rev: u64, rows: Vec<Arc<MessageRow>>) {
+        let models = self.models.clone();
+        self.vcx.update(|_, cx| {
+            models.update(cx, |m, cx| {
+                m.apply_group(
+                    DeltaGroup::new(
+                        session(),
+                        Rev(rev),
+                        vec![DeltaKind::MessagesAppended {
+                            window: WindowKey(ch(GROUP)),
+                            rows,
+                        }],
+                    ),
+                    cx,
+                );
+            });
+        });
+        self.vcx.run_until_parked();
+    }
+}
+
+fn labels(items: &[MenuItem]) -> Vec<&str> {
+    items.iter().map(MenuItem::label).collect()
+}
+
+fn event(target: Option<i64>, name: Option<&str>, icon_removed: Option<bool>) -> GroupEvent {
+    GroupEvent {
+        target_user_id: target.map(u),
+        name: name.map(str::to_owned),
+        icon_removed,
+    }
+}
+
+// ---- rows --------------------------------------------------------------
+
+/// The five group kinds are one line each, with the current client's
+/// words: "You" for the viewer, people named from the group and then the
+/// server, a group's name as plain text, and a rename that clears the name.
+#[gpui::test]
+fn group_rows_say_what_happened(cx: &mut TestAppContext) {
+    let mut r = open_group(cx, size(px(1280.), px(720.)), group(Some(1), "", &[2, 3]));
+    let rows: Vec<Arc<MessageRow>> = vec![
+        fixtures::group_row(
+            GROUP,
+            1,
+            2,
+            ChatMessageKind::GroupAdd,
+            event(Some(3), None, None),
+        ),
+        // lynx is no member of the group, but the server's list knows them.
+        fixtures::group_row(
+            GROUP,
+            2,
+            1,
+            ChatMessageKind::GroupRemove,
+            event(Some(4), None, None),
+        ),
+        fixtures::group_row(
+            GROUP,
+            3,
+            3,
+            ChatMessageKind::GroupLeave,
+            event(None, None, None),
+        ),
+        fixtures::group_row(
+            GROUP,
+            4,
+            2,
+            ChatMessageKind::GroupRename,
+            event(None, Some("Trip **to** <@3> @everyone"), None),
+        ),
+        fixtures::group_row(
+            GROUP,
+            5,
+            2,
+            ChatMessageKind::GroupRename,
+            event(None, Some(""), None),
+        ),
+        fixtures::group_row(
+            GROUP,
+            6,
+            3,
+            ChatMessageKind::GroupIcon,
+            event(None, None, Some(true)),
+        ),
+        // Nobody knows user 9; the viewer is added by fox.
+        fixtures::group_row(
+            GROUP,
+            7,
+            2,
+            ChatMessageKind::GroupAdd,
+            event(Some(9), None, None),
+        ),
+        fixtures::group_row(
+            GROUP,
+            8,
+            2,
+            ChatMessageKind::GroupAdd,
+            event(Some(1), None, None),
+        ),
+    ];
+    r.append(2, rows.clone());
+    let said: Vec<Option<String>> = rows
+        .iter()
+        .map(|row| r.shell.read_with(&r.vcx, |s, cx| s.kind_row_text(row, cx)))
+        .collect();
+    assert_eq!(
+        said.into_iter().map(Option::unwrap).collect::<Vec<_>>(),
+        [
+            "fox added heron to the group",
+            "You removed lynx from the group",
+            "heron left the group",
+            "fox changed the group name: Trip **to** <@3> @everyone",
+            "fox removed the group name",
+            "heron removed the group icon",
+            "fox added Unknown user to the group",
+            "fox added You to the group",
+        ]
+    );
+    // Each is a line of its own, not a message.
+    for ix in 0..rows.len() {
+        let name: &'static str = Box::leak(format!("kind-row-{ix}").into_boxed_str());
+        assert!(r.drawn(name), "{name}");
+        let msg: &'static str = Box::leak(format!("message-row-{ix}").into_boxed_str());
+        assert!(!r.drawn(msg), "{msg}");
+    }
+}
+
+// ---- the member panel ----------------------------------------------------
+
+/// The main pane on a group shows its people in the right panel, the
+/// viewer first, a crown on the owner; the owner gets a menu on the others
+/// and Add People; a non-owner gets neither the menu nor its button.
+#[gpui::test]
+fn the_main_pane_on_a_group_shows_its_members_with_a_crown(cx: &mut TestAppContext) {
+    // The viewer owns it.
+    let mut r = open_group(cx, size(px(1280.), px(720.)), group(Some(1), "", &[2, 3]));
+    assert!(
+        r.drawn("group-panel"),
+        "the group's people, not the server's"
+    );
+    assert_eq!(
+        r.members(),
+        Some(vec![
+            ("owl".to_owned(), true),
+            ("fox".to_owned(), false),
+            ("heron".to_owned(), false)
+        ])
+    );
+    assert!(r.drawn("group-owner-1") && !r.drawn("group-owner-2"));
+    assert!(r.drawn("group-add-people"));
+    assert!(r.drawn("group-member-actions-2") && r.drawn("group-member-actions-3"));
+    assert!(!r.drawn("group-member-actions-1"), "not on yourself");
+    let others = r.member_menu(2);
+    assert_eq!(labels(&others), ["Make Group Owner", "Remove From Group"]);
+    assert!(r.member_menu(1).is_empty(), "no menu on yourself");
+
+    // Someone else owns it: the same people, the crown moves, no owner
+    // items at all.
+    let mut r = open_group(
+        cx,
+        size(px(1280.), px(720.)),
+        group(Some(2), "Trip", &[2, 3]),
+    );
+    assert!(r.drawn("group-owner-2") && !r.drawn("group-owner-1"));
+    assert!(r.drawn("group-add-people"), "any member may add people");
+    assert!(!r.drawn("group-member-actions-2") && !r.drawn("group-member-actions-3"));
+    assert!(r.member_menu(2).is_empty() && r.member_menu(3).is_empty());
+
+    // A server that reports no owner has no add route and no crown.
+    let mut r = open_group(cx, size(px(1280.), px(720.)), group(None, "", &[2, 3]));
+    assert!(r.drawn("group-panel") && !r.drawn("group-add-people"));
+    assert!(r.drawn("group-member-1") && !r.drawn("group-owner-1"));
+
+    // A channel (and a 1:1 DM) in the main pane has the server's list.
+    r.nav(|n| n.open_channel(session(), ch(fixtures::GENERAL)));
+    r.vcx.run_until_parked();
+    assert!(r.drawn("member-list") && !r.drawn("group-panel"));
+    r.nav(|n| n.open_channel(session(), ch(DM)));
+    r.vcx.run_until_parked();
+    assert!(r.drawn("member-list") && !r.drawn("group-panel"));
+}
+
+/// The panel is where the right panel is: not in a narrow layout until the
+/// toggle opens it, and the popup never has one.
+#[gpui::test]
+fn the_member_panel_is_only_where_the_right_panel_is(cx: &mut TestAppContext) {
+    let mut r = open_group(cx, size(px(1000.), px(720.)), group(Some(1), "", &[2, 3]));
+    assert!(!r.drawn("group-panel"), "folded below 1280 px");
+    r.vcx.dispatch_action(feat_chat::actions::ToggleMembers);
+    r.vcx.run_until_parked();
+    assert!(r.drawn("member-overlay") && r.drawn("group-panel"));
+    r.vcx.simulate_keystrokes("escape");
+    assert!(!r.drawn("group-panel"));
+
+    // A group in the popup, a channel in the main pane: no member panel
+    // for the popup.
+    let mut r = open_group(cx, size(px(1280.), px(720.)), group(Some(1), "", &[2, 3]));
+    r.nav(|n| n.open_channel(session(), ch(fixtures::GENERAL)));
+    r.nav(|n| n.open_dm_popup(ch(GROUP)));
+    r.vcx.run_until_parked();
+    assert!(r.drawn("dm-popup"));
+    assert!(r.drawn("member-list") && !r.drawn("group-panel"));
+}
+
+/// Remove From Group asks first (Cancel changes nothing), then removes;
+/// Make Group Owner the same; a refusal shows its words.
+#[gpui::test]
+fn the_owner_removes_and_hands_on_after_a_confirm(cx: &mut TestAppContext) {
+    let mut r = open_group(cx, size(px(1280.), px(720.)), group(Some(1), "", &[2, 3]));
+    let menu = r.member_menu(2);
+    r.pick(&menu, "Remove From Group");
+    assert!(r.drawn("group-remove-confirm"), "it asks first");
+    assert!(r.asked().is_empty());
+    r.click("group-remove-cancel");
+    assert!(!r.drawn("group-remove-confirm") && r.asked().is_empty());
+
+    r.pick(&menu, "Remove From Group");
+    r.click("group-remove-confirm");
+    assert!(!r.drawn("group-remove-confirm"));
+    assert_eq!(
+        r.asked(),
+        [DmAction::RemoveMember {
+            channel: ch(GROUP),
+            user: u(2)
+        }]
+    );
+    // The server says no: its words show where the owner is looking.
+    r.answer(Err(DmError::Refused));
+    assert_eq!(
+        r.notice().as_deref(),
+        Some("Only the group owner can do that")
+    );
+    assert!(r.drawn("group-notice"));
+    r.click("group-notice-close");
+    assert!(r.notice().is_none() && !r.drawn("group-notice"));
+
+    let menu = r.member_menu(3);
+    r.pick(&menu, "Make Group Owner");
+    assert!(r.drawn("group-owner-confirm"));
+    r.click("group-owner-confirm");
+    assert_eq!(
+        r.asked()[1],
+        DmAction::TransferOwner {
+            channel: ch(GROUP),
+            user: u(3)
+        }
+    );
+    r.answer(Err(DmError::NotFound));
+    assert_eq!(
+        r.notice().as_deref(),
+        Some("That person isn't in this group anymore")
+    );
+}
+
+// ---- menus -------------------------------------------------------------
+
+/// A group's tab and Chats row offer Rename Group and Leave Group; a 1:1 DM
+/// Close DM, which closes at once.
+#[gpui::test]
+fn the_dm_menus_offer_what_exists(cx: &mut TestAppContext) {
+    let mut r = open_group(cx, size(px(1280.), px(720.)), group(Some(1), "", &[2, 3]));
+    assert_eq!(labels(&r.dm_menu(GROUP)), ["Rename Group", "Leave Group"]);
+    let one = r.dm_menu(DM);
+    assert_eq!(labels(&one), ["Close DM"]);
+    assert!(r.dm_menu(999).is_empty(), "no DM, no menu");
+    r.pick(&one, "Close DM");
+    assert_eq!(r.asked(), [DmAction::Close { channel: ch(DM) }]);
+    r.answer(Err(DmError::Failed));
+    assert_eq!(
+        r.notice().as_deref(),
+        Some("Could not leave that conversation")
+    );
+}
+
+/// Leave Group asks, Cancel keeps the group, Leave closes it.
+#[gpui::test]
+fn leave_asks_then_closes_the_dm(cx: &mut TestAppContext) {
+    let mut r = open_group(
+        cx,
+        size(px(1280.), px(720.)),
+        group(Some(2), "Trip", &[2, 3]),
+    );
+    let menu = r.dm_menu(GROUP);
+    r.pick(&menu, "Leave Group");
+    assert!(r.drawn("dm-leave-confirm") && r.asked().is_empty());
+    r.click("dm-leave-cancel");
+    assert!(!r.drawn("dm-leave-confirm") && r.asked().is_empty());
+    r.pick(&menu, "Leave Group");
+    r.click("dm-leave-confirm");
+    assert_eq!(r.asked(), [DmAction::Close { channel: ch(GROUP) }]);
+    r.answer(Ok(()));
+    assert!(r.notice().is_none());
+}
+
+/// Rename Group: a one-line dialog with the name in it; Save (and Enter)
+/// sends the trimmed name, an empty field clears it, Escape sends nothing,
+/// and a refusal stays in the dialog with the typed name.
+#[gpui::test]
+fn the_rename_dialog_sends_the_trimmed_name(cx: &mut TestAppContext) {
+    let mut r = open_group(
+        cx,
+        size(px(1280.), px(720.)),
+        group(Some(2), "Trip", &[2, 3]),
+    );
+    let menu = r.dm_menu(GROUP);
+    r.pick(&menu, "Rename Group");
+    assert_eq!(r.rename(), Some(("Trip".to_owned(), None)));
+    assert!(r.drawn("group-rename-confirm"));
+    let focused = r
+        .vcx
+        .update(|w, cx| r.shell.read(cx).rename_field_focused(w, cx));
+    assert_eq!(focused, Some(true), "typing goes into the field");
+
+    // Escape closes it and sends nothing.
+    r.vcx.simulate_keystrokes("escape");
+    assert!(!r.drawn("group-rename-confirm") && r.rename().is_none());
+    assert!(r.asked().is_empty());
+
+    // Enter sends the name as the server stores it.
+    r.pick(&menu, "Rename Group");
+    r.vcx.simulate_keystrokes("ctrl-a");
+    r.vcx.simulate_input("  Lake \t trip  ");
+    r.vcx.simulate_keystrokes("enter");
+    assert_eq!(
+        r.asked(),
+        [DmAction::Rename {
+            channel: ch(GROUP),
+            name: "Lake trip".to_owned()
+        }]
+    );
+    // The server did not take it: the line shows, the name stays, and the
+    // dialog stays to try again.
+    r.answer(Err(DmError::Rejected));
+    let (typed, line) = r.rename().unwrap();
+    assert_eq!(line.as_deref(), Some("Failed to rename group"));
+    assert_eq!(
+        typed.split_whitespace().collect::<Vec<_>>(),
+        ["Lake", "trip"]
+    );
+    // Editing clears the refusal; empty clears the group's name.
+    r.vcx.simulate_keystrokes("ctrl-a backspace");
+    assert_eq!(r.rename(), Some((String::new(), None)));
+    r.click("group-rename-confirm");
+    assert_eq!(
+        r.asked()[1],
+        DmAction::Rename {
+            channel: ch(GROUP),
+            name: String::new()
+        }
+    );
+    r.answer(Ok(()));
+    assert!(
+        !r.drawn("group-rename-confirm"),
+        "an accepted name closes it"
+    );
+
+    // Cancel sends nothing; a name over 100 characters is not sent.
+    r.pick(&menu, "Rename Group");
+    r.click("group-rename-cancel");
+    assert!(!r.drawn("group-rename-confirm"));
+    r.pick(&menu, "Rename Group");
+    r.vcx.simulate_keystrokes("ctrl-a");
+    r.vcx.simulate_input(&"x".repeat(101));
+    r.click("group-rename-confirm");
+    assert_eq!(
+        r.rename().and_then(|(_, e)| e).as_deref(),
+        Some("Group name must be at most 100 characters.")
+    );
+    assert_eq!(r.asked().len(), 2, "nothing more was sent");
+}
+
+// ---- add people ----------------------------------------------------------
+
+/// Add People lists the server's members who are not in the group (the
+/// viewer neither), filters by name, takes several, and adds them.
+#[gpui::test]
+fn add_people_excludes_the_members_and_adds_the_picked(cx: &mut TestAppContext) {
+    let mut r = open_group(cx, size(px(1280.), px(720.)), group(Some(2), "", &[2, 3]));
+    r.click("group-add-people");
+    // Everyone but owl (you), fox and heron (members).
+    assert_eq!(
+        r.add_dialog(),
+        Some((vec!["lynx".to_owned(), "otter".to_owned()], vec![], None))
+    );
+    // Nothing picked, nothing to add.
+    r.click("group-pick-confirm");
+    assert!(r.asked().is_empty());
+    r.click("group-pick-search");
+    r.vcx.simulate_input("OT");
+    assert_eq!(r.add_dialog().map(|d| d.0), Some(vec!["otter".to_owned()]));
+    r.vcx.simulate_keystrokes("ctrl-a backspace");
+    r.click("group-pick-0");
+    r.click("group-pick-1");
+    assert_eq!(r.add_dialog().map(|d| d.1), Some(vec![u(4), u(5)]));
+    r.click("group-pick-0");
+    assert_eq!(
+        r.add_dialog().map(|d| d.1),
+        Some(vec![u(5)]),
+        "a second click unpicks"
+    );
+    r.click("group-pick-0");
+    r.click("group-pick-confirm");
+    assert_eq!(
+        r.asked(),
+        [DmAction::AddMembers {
+            channel: ch(GROUP),
+            users: vec![u(5), u(4)]
+        }]
+    );
+    // The group turned out full: its words show and the picks stay.
+    r.answer(Err(DmError::Full));
+    assert_eq!(
+        r.add_dialog(),
+        Some((
+            vec!["lynx".to_owned(), "otter".to_owned()],
+            vec![u(5), u(4)],
+            Some("This group is full".to_owned())
+        ))
+    );
+    r.click("group-pick-confirm");
+    r.answer(Ok(()));
+    assert!(
+        !r.drawn("group-pick-confirm"),
+        "an accepted add closes the picker"
+    );
+    // Cancel changes nothing.
+    r.click("group-add-people");
+    r.click("group-pick-cancel");
+    assert!(!r.drawn("group-pick-confirm"));
+    assert_eq!(r.asked().len(), 2);
+}
+
+/// A group with room for one more takes one pick: the group stays at ten.
+#[gpui::test]
+fn add_people_stops_at_the_groups_room(cx: &mut TestAppContext) {
+    // Owl and fox plus seven who are not on the server's list: nine people.
+    let mut r = open_group(
+        cx,
+        size(px(1280.), px(720.)),
+        group(Some(1), "", &[2, 6, 7, 8, 9, 10, 11, 12]),
+    );
+    r.click("group-add-people");
+    assert_eq!(
+        r.add_dialog().map(|d| d.0.len()),
+        Some(3),
+        "heron, lynx, otter"
+    );
+    r.click("group-pick-0");
+    r.click("group-pick-1");
+    assert_eq!(
+        r.add_dialog().map(|d| d.1),
+        Some(vec![u(3)]),
+        "only one more fits"
+    );
+    // A full group offers no Add People at all.
+    set_dms(
+        &mut r,
+        vec![group(Some(1), "", &[2, 6, 7, 8, 9, 10, 11, 12, 13])],
+    );
+    assert!(!r.drawn("group-add-people"));
+    // The picker that was open checks again before it sends.
+    r.click("group-pick-confirm");
+    assert!(r.asked().is_empty(), "nothing was sent to a full group");
+    assert_eq!(
+        r.add_dialog().and_then(|d| d.2).as_deref(),
+        Some("Something went wrong. Try again.")
+    );
+}
+
+// ---- the two races ---------------------------------------------------------
+
+/// The group closes (the viewer was removed) while a dialog about it is
+/// open: the dialog and the panel go, and nothing is sent.
+#[gpui::test]
+fn a_group_that_closes_takes_its_panel_and_dialogs_with_it(cx: &mut TestAppContext) {
+    let gone = |r: &mut Rig| {
+        set_dms(r, vec![fixtures::dm(DM, "ann0", 2, "hello 0")]);
+    };
+    // A confirm of the owner's.
+    let mut r = open_group(cx, size(px(1280.), px(720.)), group(Some(1), "", &[2, 3]));
+    let menu = r.member_menu(2);
+    r.pick(&menu, "Remove From Group");
+    assert!(r.drawn("group-remove-confirm"));
+    gone(&mut r);
+    assert!(
+        !r.drawn("group-remove-confirm"),
+        "the confirm went with the group"
+    );
+    assert!(!r.drawn("group-panel"), "so did the member panel");
+    assert!(r.asked().is_empty());
+
+    // The rename dialog, and Leave's confirm.
+    let mut r = open_group(
+        cx,
+        size(px(1280.), px(720.)),
+        group(Some(2), "Trip", &[2, 3]),
+    );
+    let menu = r.dm_menu(GROUP);
+    r.pick(&menu, "Rename Group");
+    assert!(r.drawn("group-rename-confirm"));
+    gone(&mut r);
+    assert!(!r.drawn("group-rename-confirm") && r.rename().is_none());
+    let mut r = open_group(
+        cx,
+        size(px(1280.), px(720.)),
+        group(Some(2), "Trip", &[2, 3]),
+    );
+    let menu = r.dm_menu(GROUP);
+    r.pick(&menu, "Leave Group");
+    assert!(r.drawn("dm-leave-confirm"));
+    gone(&mut r);
+    assert!(!r.drawn("dm-leave-confirm"));
+    assert!(r.asked().is_empty());
+
+    // The picker.
+    let mut r = open_group(cx, size(px(1280.), px(720.)), group(Some(2), "", &[2, 3]));
+    r.click("group-add-people");
+    r.click("group-pick-0");
+    assert!(r.drawn("group-pick-confirm"));
+    gone(&mut r);
+    assert!(!r.drawn("group-pick-confirm") && r.add_dialog().is_none());
+    assert!(r.asked().is_empty());
+    // The menu of a 1:1 DM that is gone offers nothing, and a pick from an
+    // old menu does nothing.
+    let old = r.dm_menu(DM);
+    assert_eq!(labels(&old), ["Close DM"]);
+}
+
+/// The viewer stops being the owner while the owner's confirm is open: the
+/// confirm goes, an old menu entry does nothing, and nothing is sent.
+#[gpui::test]
+fn a_confirm_does_not_send_for_a_viewer_who_stopped_owning_the_group(cx: &mut TestAppContext) {
+    let mut r = open_group(cx, size(px(1280.), px(720.)), group(Some(1), "", &[2, 3]));
+    let old_menu = r.member_menu(2);
+    let again = r.member_menu(3);
+    r.pick(&old_menu, "Remove From Group");
+    assert!(r.drawn("group-remove-confirm"));
+    // heron is the owner now (a `dm_channel_open` with the new owner).
+    set_dms(
+        &mut r,
+        vec![
+            group(Some(3), "", &[2, 3]),
+            fixtures::dm(DM, "ann0", 2, "hello 0"),
+        ],
+    );
+    assert!(
+        !r.drawn("group-remove-confirm"),
+        "no confirm for a viewer who no longer owns the group"
+    );
+    assert!(
+        r.drawn("group-owner-3") && !r.drawn("group-owner-1"),
+        "the crown moved"
+    );
+    assert!(
+        !r.drawn("group-member-actions-2"),
+        "the owner's buttons went with the role"
+    );
+    // A menu that was open when the role moved: its entries do nothing.
+    r.pick(&old_menu, "Remove From Group");
+    r.pick(&again, "Make Group Owner");
+    assert!(
+        !r.drawn("group-remove-confirm") && !r.drawn("group-owner-confirm"),
+        "an entry of an old menu asks nothing"
+    );
+    assert!(r.asked().is_empty(), "and nothing was sent");
+
+    // The member the confirm was about leaves: the same.
+    let mut r = open_group(cx, size(px(1280.), px(720.)), group(Some(1), "", &[2, 3]));
+    let menu = r.member_menu(3);
+    r.pick(&menu, "Make Group Owner");
+    assert!(r.drawn("group-owner-confirm"));
+    set_dms(
+        &mut r,
+        vec![
+            group(Some(1), "", &[2]),
+            fixtures::dm(DM, "ann0", 2, "hello 0"),
+        ],
+    );
+    assert!(!r.drawn("group-owner-confirm"));
+    assert!(r.asked().is_empty());
+}

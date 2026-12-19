@@ -95,6 +95,12 @@ fn groups_with(prev: &WindowRow, row: &WindowRow) -> bool {
     if row.row.reply.is_some() {
         return false;
     }
+    // A row the server wrote from a kind (a group DM event, a pin) is a
+    // line of its own: it never joins a group, and the next message does
+    // not join it.
+    if row.row.kind.is_some() || prev.row.kind.is_some() {
+        return false;
+    }
     match (prev.ms, row.ms) {
         (Some(a), Some(b)) => {
             prev.row.author == row.row.author && b.saturating_sub(a) < GROUP_THRESHOLD_MS
@@ -511,6 +517,24 @@ mod tests {
                 range: 0..0,
                 count: 4
             }]
+        );
+    }
+
+    #[test]
+    fn a_row_written_from_a_kind_is_a_line_of_its_own() {
+        use owncord_client::types::{ChatMessageKind, MessageKind};
+        let mut w = win();
+        let mut event = (*msg(2, 7, 1)).clone();
+        event.kind = Some(MessageKind::Known(ChatMessageKind::GroupRename));
+        w.apply(&d(DeltaKind::MessagesAppended {
+            window: W,
+            rows: vec![msg(1, 7, 0), Arc::new(event), msg(3, 7, 2)],
+        }));
+        let starts: Vec<bool> = w.rows().iter().map(|r| r.starts_group).collect();
+        assert_eq!(
+            starts,
+            [true, true, true],
+            "same author, a minute apart, and still three groups"
         );
     }
 

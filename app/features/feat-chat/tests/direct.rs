@@ -10,7 +10,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use feat_chat::{ChatActions, SendRejected, ServerShell};
+use feat_chat::{ChatActions, DmAction, DmDone, SendRejected, ServerShell};
 use gpui::{
     App, AppContext as _, Bounds, Entity, Pixels, Size, TestAppContext, VisualTestContext, px, size,
 };
@@ -25,6 +25,11 @@ struct Sent(
     RefCell<Vec<(ChannelId, MessageId, MessageAction)>>,
     /// "Message" asks: (session, user).
     RefCell<Vec<(SessionId, UserId)>>,
+    /// The DM changes asked for, in order.
+    RefCell<Vec<(SessionId, DmAction)>>,
+    /// Their answers, still to be given (oldest first): a change is in
+    /// flight until a test answers it.
+    RefCell<Vec<DmDone>>,
 );
 
 struct Chat(Rc<Sent>);
@@ -81,6 +86,10 @@ impl ChatActions for Chat {
     fn open_dm(&self, session: SessionId, user: UserId, _: &mut App) {
         self.0.2.borrow_mut().push((session, user));
     }
+    fn dm_action(&self, session: SessionId, action: DmAction, done: DmDone, _: &mut App) {
+        self.0.3.borrow_mut().push((session, action));
+        self.0.4.borrow_mut().push(done);
+    }
 }
 
 fn session() -> SessionId {
@@ -104,6 +113,19 @@ struct Rig {
 /// A shell of `window` size with `dms` open DMs ("ann0", "ann1", ...; the
 /// last one is the most recent, so it is listed first).
 fn open(cx: &mut TestAppContext, window: Size<Pixels>, dms: i64) -> Rig {
+    let rows = (0..dms)
+        .rev()
+        .map(|n| fixtures::dm(DM + n, &format!("ann{n}"), 2, &format!("hello {n}")))
+        .collect();
+    open_rows(cx, window, rows)
+}
+
+/// A shell of `window` size whose DM list is `rows` (most recent first).
+fn open_rows(
+    cx: &mut TestAppContext,
+    window: Size<Pixels>,
+    rows: Vec<std::sync::Arc<owncord_client::types::DmRow>>,
+) -> Rig {
     owncord_ui::testing::init(cx);
     cx.update(feat_chat::actions::bind_keys);
     let models = cx.update(|cx| {
@@ -111,10 +133,6 @@ fn open(cx: &mut TestAppContext, window: Size<Pixels>, dms: i64) -> Rig {
         fixtures::load(&m, session(), 12, cx);
         // The DM list a ready brings: its first list only sets the tabs'
         // baseline, so nothing opens by itself.
-        let rows = (0..dms)
-            .rev()
-            .map(|n| fixtures::dm(DM + n, &format!("ann{n}"), 2, &format!("hello {n}")))
-            .collect();
         fixtures::set_dms(&m, session(), rows, cx);
         m
     });
@@ -603,6 +621,8 @@ fn the_popup_reports_that_it_is_at_the_bottom(cx: &mut TestAppContext) {
     assert!(panes.dm_at_bottom);
 }
 
+#[path = "direct/groups.rs"]
+mod groups;
 #[path = "direct/people.rs"]
 mod people;
 #[path = "direct/resize.rs"]
