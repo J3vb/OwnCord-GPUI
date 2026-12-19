@@ -43,6 +43,7 @@ fn params(server: &FakeServer) -> ConnectParams {
         warm: None,
         search: server.search(),
         profile_source: server.profile(),
+        privacy_source: server.privacy(),
         config: SessionConfig::default(),
         clock: Arc::new(ManualClock::new(1_800_000_000_000)),
         identity_public_key: None,

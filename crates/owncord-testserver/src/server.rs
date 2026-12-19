@@ -16,8 +16,8 @@ use std::time::Duration;
 
 use owncord_core::connection::BoxFuture;
 use owncord_core::{
-    ApiError, AssetSource, DmSource, HistoryQuery, HistorySource, ProfileEdit, ProfileSource,
-    SearchRequest, SearchSort, SearchSource,
+    ApiError, AssetSource, DmPrivacy, DmSource, HistoryQuery, HistorySource, PrivacySource,
+    ProfileEdit, ProfileSource, SearchRequest, SearchSort, SearchSource,
 };
 use owncord_proto::payloads::{
     DmList, MessagePage, OpenDmReply, SearchPage, WireEmoji, WireSticker,
@@ -155,6 +155,16 @@ struct State {
     profile_failures: VecDeque<(u16, Option<owncord_proto::RestErrorCode>)>,
     /// Each user's stored profile text: display name, about, banner colour.
     profiles: HashMap<i64, Value>,
+    /// The signed-in user's stored DM switches (one viewer's seat, like
+    /// `dms`); both on until set.
+    dm_privacy: DmPrivacy,
+    /// The blocked user ids, in the order the server lists them.
+    blocked: Vec<i64>,
+    /// The next privacy calls (any of the four) to refuse: HTTP status and
+    /// error code.
+    privacy_failures: VecDeque<(u16, Option<owncord_proto::RestErrorCode>)>,
+    /// Every privacy call that reached the store, as `METHOD path`.
+    privacy_calls: Vec<String>,
     /// Reactions per message: each emoji with the users who chose it.
     reactions: BTreeMap<i64, Vec<(String, std::collections::BTreeSet<i64>)>>,
     /// Threads by id (`ThreadInfo` as the server writes it).
@@ -243,6 +253,13 @@ impl FakeServer {
                     profile_saves: Vec::new(),
                     profile_failures: VecDeque::new(),
                     profiles: HashMap::new(),
+                    dm_privacy: DmPrivacy {
+                        allow_member_dms: true,
+                        message_requests: true,
+                    },
+                    blocked: Vec::new(),
+                    privacy_failures: VecDeque::new(),
+                    privacy_calls: Vec::new(),
                     reactions: BTreeMap::new(),
                     threads: BTreeMap::new(),
                     next_thread: 9_000,
@@ -706,6 +723,45 @@ impl FakeServer {
     /// Refuses the next profile save with `status` and error `code`.
     pub fn fail_next_profile(&self, status: u16, code: Option<owncord_proto::RestErrorCode>) {
         self.lock().profile_failures.push_back((status, code));
+    }
+
+    /// The privacy routes (`/users/me/privacy`, `/blocks`) over the
+    /// server's one-seat store.
+    pub fn privacy(&self) -> Arc<dyn PrivacySource> {
+        Arc::new(FakePrivacy {
+            server: self.clone(),
+        })
+    }
+
+    /// Refuses the next privacy call (any of the four) with `status` and
+    /// error `code`.
+    pub fn fail_next_privacy(&self, status: u16, code: Option<owncord_proto::RestErrorCode>) {
+        self.lock().privacy_failures.push_back((status, code));
+    }
+
+    /// The stored DM switches.
+    pub fn stored_dm_privacy(&self) -> DmPrivacy {
+        self.lock().dm_privacy
+    }
+
+    /// Replaces the blocked users.
+    pub fn set_blocked(&self, users: &[UserId]) {
+        self.lock().blocked = users.iter().map(|u| u.get()).collect();
+    }
+
+    /// The blocked users, in list order.
+    pub fn blocked(&self) -> Vec<UserId> {
+        self.lock()
+            .blocked
+            .iter()
+            .filter_map(|&u| UserId::new(u))
+            .collect()
+    }
+
+    /// Every privacy call the store answered (not the refused ones), as
+    /// `METHOD path`.
+    pub fn privacy_calls(&self) -> Vec<String> {
+        self.lock().privacy_calls.clone()
     }
 
     /// The body of every accepted profile save so far.
@@ -1472,6 +1528,56 @@ impl ProfileSource for FakeProfile {
             drop(st);
             server.touched();
             Ok(())
+        })
+    }
+}
+
+struct FakePrivacy {
+    server: FakeServer,
+}
+
+impl FakePrivacy {
+    /// Runs `f` on the state unless a refusal is queued.
+    fn call<T: Send + 'static>(
+        &self,
+        what: String,
+        f: impl FnOnce(&mut State) -> T + Send + 'static,
+    ) -> BoxFuture<'static, Result<T, ApiError>> {
+        let server = self.server.clone();
+        Box::pin(async move {
+            let mut st = server.lock();
+            if let Some((status, api_code)) = st.privacy_failures.pop_front() {
+                return Err(ApiError::Transport(
+                    owncord_transport::TransportError::Http { status, api_code },
+                ));
+            }
+            st.privacy_calls.push(what);
+            Ok(f(&mut st))
+        })
+    }
+}
+
+impl PrivacySource for FakePrivacy {
+    fn get_dm_privacy(&self) -> BoxFuture<'static, Result<DmPrivacy, ApiError>> {
+        self.call("GET /api/v1/users/me/privacy".into(), |st| st.dm_privacy)
+    }
+
+    fn set_dm_privacy(&self, value: DmPrivacy) -> BoxFuture<'static, Result<DmPrivacy, ApiError>> {
+        self.call("PUT /api/v1/users/me/privacy".into(), move |st| {
+            st.dm_privacy = value;
+            st.dm_privacy
+        })
+    }
+
+    fn list_blocks(&self) -> BoxFuture<'static, Result<Vec<UserId>, ApiError>> {
+        self.call("GET /api/v1/blocks".into(), |st| {
+            st.blocked.iter().filter_map(|&u| UserId::new(u)).collect()
+        })
+    }
+
+    fn unblock(&self, user: UserId) -> BoxFuture<'static, Result<(), ApiError>> {
+        self.call(format!("DELETE /api/v1/blocks/{user}"), move |st| {
+            st.blocked.retain(|&u| u != user.get());
         })
     }
 }
