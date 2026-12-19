@@ -342,16 +342,18 @@ impl ProfileStore {
 
     /// Adds servers copied from the current client (section 11.4) at the
     /// end of the list, in their order. A server already in the list keeps
-    /// its entry; entries past [`MAX_PROFILES`] or with an empty key or an
-    /// over-long field are skipped. Nothing is remembered or set to sign in
-    /// at launch: passwords are never copied. One change for the sink, if
+    /// its entry; entries past [`MAX_PROFILES`], whose key is not their
+    /// address's, or with an over-long field are skipped. Nothing is
+    /// remembered or set to sign in at launch: passwords are never copied.
+    /// One change for the sink, if
     /// anything was added.
     pub fn import(&self, found: &[SavedServer]) -> ProfileImport {
         let mut out = ProfileImport::default();
         let _ = self.update(|list| {
             for s in found {
-                let fields_ok = !s.key.is_empty()
-                    && !s.address.is_empty()
+                let key_matches = ServerAddr::parse(&s.address, AddrPolicy::default())
+                    .is_ok_and(|a| a.key().as_str() == s.key);
+                let fields_ok = key_matches
                     && [&s.key, &s.address, &s.name, &s.username]
                         .iter()
                         .all(|f| field_ok(f));

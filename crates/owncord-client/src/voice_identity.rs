@@ -12,8 +12,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use owncord_crypto::IdentityKey;
 use owncord_persist::{
-    Access, DocFile, IdentityPinFile, MAX_IDENTITY_PIN_ENTRIES, MAX_IDENTITY_PIN_VALUE_BYTES,
-    WriterError, WriterHandle,
+    Access, DocFile, IdentityPinFile, MAX_IDENTITY_PIN_ENTRIES, MAX_IDENTITY_PIN_KEY_BYTES,
+    MAX_IDENTITY_PIN_VALUE_BYTES, WriterError, WriterHandle,
 };
 use owncord_platform::{AccountKind, Keychain, KeychainAccount};
 use owncord_proto::UserId;
@@ -299,7 +299,11 @@ impl PeerPinStore {
             return Err(PinImportRefused);
         }
         for (key, value) in found {
-            if key.is_empty() || value.is_empty() || value.len() > MAX_IDENTITY_PIN_VALUE_BYTES {
+            if key.is_empty()
+                || key.len() > MAX_IDENTITY_PIN_KEY_BYTES
+                || value.is_empty()
+                || value.len() > MAX_IDENTITY_PIN_VALUE_BYTES
+            {
                 out.skipped += 1;
             } else if pins.peers.contains_key(key) {
                 out.kept += 1;
@@ -508,18 +512,26 @@ mod tests {
         found.insert("chat.example.com:2".to_owned(), "VEhFSVJT".to_owned());
         found.insert("chat.example.com:3".to_owned(), "TkVX_-T0xE".to_owned());
         found.insert("chat.example.com:4".to_owned(), "A".repeat(513));
+        found.insert(format!("{}:5", "h".repeat(330)), "QUJD".to_owned());
         let done = store.import(&found).unwrap();
         assert_eq!(
             done,
             PeerPinImport {
                 added: 1,
                 kept: 1,
-                skipped: 1
+                skipped: 2
             }
         );
         assert!(matches!(book.read(uid(2)), PinRead::Pinned(p) if &*p == "TUlORQ=="));
         assert!(matches!(book.read(uid(3)), PinRead::Pinned(p) if &*p == "TkVX_-T0xE"));
         assert!(matches!(book.read(uid(4)), PinRead::Unpinned));
+        // A write that expected no pin for an imported peer conflicts and
+        // the imported pin stays.
+        assert!(matches!(
+            book.write(uid(3), None, Arc::from("T1RIRVI=")),
+            PinWrite::Conflict
+        ));
+        assert!(matches!(book.read(uid(3)), PinRead::Pinned(p) if &*p == "TkVX_-T0xE"));
     }
 
     #[tokio::test]

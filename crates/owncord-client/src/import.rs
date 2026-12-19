@@ -14,7 +14,9 @@ use std::path::{Path, PathBuf};
 use owncord_parse::pins::{
     cert_store_key, identity_pin_key, is_valid_cert_fingerprint, merge_identity_pin_slots,
 };
-use owncord_persist::{MAX_DOCUMENT_BYTES, read_capped};
+use owncord_persist::{
+    MAX_DOCUMENT_BYTES, MAX_IDENTITY_PIN_KEY_BYTES, MAX_PIN_KEY_BYTES, read_capped,
+};
 use owncord_transport::{AddrPolicy, PinImport, PinSnapshot, ServerAddr};
 use serde_json::{Map, Value};
 
@@ -283,10 +285,10 @@ fn server_entry(entry: &Value) -> Option<SavedServer> {
     let last_connected = text("lastConnected")
         .and_then(|t| t.parse::<jiff::Timestamp>().ok())
         .map(jiff::Timestamp::as_second);
-    let key = server_key(host)?;
+    let (key, address) = server_key(host)?;
     Some(SavedServer {
         key,
-        address: host.to_owned(),
+        address,
         name: name.to_owned(),
         username: username.to_owned(),
         last_connected,
@@ -296,61 +298,55 @@ fn server_entry(entry: &Value) -> Option<SavedServer> {
     })
 }
 
-/// Our server key for an address the current client saved. A bare IPv6
-/// literal, which that client accepts, is read bracketed.
-fn server_key(host: &str) -> Option<String> {
-    let parse = |a: &str| {
-        ServerAddr::parse(a, AddrPolicy::default())
+/// Our server key for an address the current client saved, and the
+/// address in the form that parsed. A bare IPv6 literal, which that client
+/// accepts, is saved bracketed so the connect form parses it too.
+fn server_key(host: &str) -> Option<(String, String)> {
+    let parse = |a: String| {
+        ServerAddr::parse(&a, AddrPolicy::default())
             .ok()
-            .map(|addr| addr.key().as_str().to_owned())
+            .map(|addr| (addr.key().as_str().to_owned(), a))
     };
-    parse(host).or_else(|| {
+    let key = parse(host.to_owned()).or_else(|| {
         let bare_v6 = host.matches(':').count() >= 2 && !host.contains(['[', '/']);
-        bare_v6.then(|| parse(&format!("[{host}]"))).flatten()
-    })
+        bare_v6.then(|| parse(format!("[{host}]"))).flatten()
+    })?;
+    (key.0.len() <= MAX_PIN_KEY_BYTES).then_some(key)
 }
 
-/// Pins under our keys. The current client may hold one server under
-/// several spellings (case, a default `:443`, brackets); they fold into one
-/// key, and spellings that disagree leave the server unpinned, so it asks
-/// on first use rather than trusting either.
+/// Pins under our keys. The current client trusts only the entry stored
+/// under its canonical key (`cert_store_key`); entries under other
+/// spellings are leftovers it no longer reads, and stay behind.
 fn cert_map(map: &Map<String, Value>) -> (BTreeMap<String, String>, usize) {
-    let mut out: BTreeMap<String, Option<String>> = BTreeMap::new();
+    let mut pins = BTreeMap::new();
     let mut dropped = 0;
     for (host, value) in map {
-        let Some(fp) = value.as_str().map(str::to_ascii_lowercase) else {
-            dropped += 1;
-            continue;
-        };
-        let key = cert_store_key(host);
-        if key.is_empty() || !is_valid_cert_fingerprint(&fp) {
-            dropped += 1;
-            continue;
-        }
-        let slot = out.entry(key).or_insert_with(|| Some(fp.clone()));
-        if slot.as_deref() != Some(fp.as_str()) {
-            *slot = None;
+        let fp = value.as_str().map(str::to_ascii_lowercase);
+        match fp {
+            _ if cert_store_key(host) != *host => {}
+            Some(fp)
+                if !host.is_empty()
+                    && host.len() <= MAX_PIN_KEY_BYTES
+                    && is_valid_cert_fingerprint(&fp) =>
+            {
+                pins.insert(host.clone(), fp);
+            }
+            _ => dropped += 1,
         }
     }
-    let pins = out
-        .into_iter()
-        .filter_map(|(k, v)| match v {
-            Some(v) => Some((k, v)),
-            None => {
-                dropped += 1;
-                None
-            }
-        })
-        .collect();
     (pins, dropped)
 }
+
+/// One peer's pin text under its canonical key, then under each other
+/// spelling (stored key, text).
+type PeerSlots<'a> = (Option<&'a str>, Vec<(&'a str, &'a str)>);
 
 /// Peer pins under our keys, `{server key}:{user id}`. The current client
 /// may hold one peer under several host spellings; it reads them as one
 /// union (canonical spelling first, then the others in key order), and so
 /// does this.
 fn peer_map(map: &Map<String, Value>) -> (BTreeMap<String, String>, usize) {
-    let mut slots: BTreeMap<String, (Option<&str>, Vec<&str>)> = BTreeMap::new();
+    let mut slots: BTreeMap<String, PeerSlots<'_>> = BTreeMap::new();
     let mut dropped = 0;
     for (stored, value) in map {
         let parts = stored.rsplit_once(':').filter(|(host, user)| {
@@ -361,16 +357,24 @@ fn peer_map(map: &Map<String, Value>) -> (BTreeMap<String, String>, usize) {
             continue;
         };
         let key = identity_pin_key(host, user);
+        if key.len() > MAX_IDENTITY_PIN_KEY_BYTES {
+            dropped += 1;
+            continue;
+        }
         let entry = slots.entry(key.clone()).or_default();
         if *stored == key {
             entry.0 = Some(text);
         } else {
-            entry.1.push(text);
+            entry.1.push((stored.as_str(), text));
         }
     }
     let pins = slots
         .into_iter()
-        .filter_map(|(key, (canonical, others))| {
+        .filter_map(|(key, (canonical, mut others))| {
+            // Map order depends on serde_json features; the current client
+            // reads the other spellings in key order.
+            others.sort_unstable_by(|a, b| a.0.cmp(b.0));
+            let others = others.into_iter().map(|(_, text)| text);
             let merged = merge_identity_pin_slots(canonical.into_iter().chain(others));
             match merged {
                 Some(text) if !text.is_empty() => Some((key, text)),
@@ -465,6 +469,8 @@ mod tests {
             "chat.example.org:42": "KA==",
             "Chat.Example.org:443:42": "KB==",
             "chat.example.org:7": "KC==",
+            "CHAT.example.org:7": "KE==",
+            "Chat.example.org:7": "KF==",
             "chat.example.org:nope": "KD==",
         });
         dir.write(IDENTITY_PINS_FILE, &peers.to_string());
@@ -487,10 +493,20 @@ mod tests {
         assert_eq!(home.last_connected, Some(1_796_119_200));
         assert!(home.remembered.is_none() && !home.auto_login);
         assert_eq!(found.servers[1].name, "Lan");
+        assert_eq!(found.servers[1].address, "[fd00::7]");
+        for s in &found.servers {
+            let addr = ServerAddr::parse(&s.address, AddrPolicy::default()).unwrap();
+            assert_eq!(addr.key().as_str(), s.key);
+        }
 
+        // Only canonical keys: other spellings are leftovers the current
+        // client no longer reads.
         assert_eq!(
             found.cert_pins.certs,
-            BTreeMap::from([("chat.example.org".to_owned(), fp("chat"))])
+            BTreeMap::from([
+                ("chat.example.org".to_owned(), fp("chat")),
+                ("split.example.org".to_owned(), fp("one")),
+            ])
         );
         assert_eq!(
             found.cert_pins.web_pki,
@@ -509,12 +525,12 @@ mod tests {
                 .peer_pins
                 .get("chat.example.org:7")
                 .map(String::as_str),
-            Some("KC==")
+            Some("KC==_KE==_KF==")
         );
         assert_eq!(found.peer_pins.len(), 2);
-        // Nameless and repeated servers, the split pin, the bad pin and the
-        // non-numeric peer.
-        assert_eq!(found.dropped, 5);
+        // Nameless and repeated servers, the bad pin and the non-numeric
+        // peer.
+        assert_eq!(found.dropped, 4);
     }
 
     #[test]
@@ -584,7 +600,7 @@ mod tests {
 
         assert_eq!(report.servers.added, 21, "Lan plus 20");
         assert_eq!(report.servers.kept, 1, "Home is already here as Mine");
-        assert_eq!(report.cert_pins.added, 1);
+        assert_eq!(report.cert_pins.added, 2);
         assert_eq!(report.peer_pins.added, 2);
         assert!(report.issues.is_empty());
         let list = p.profiles.list();
@@ -631,5 +647,24 @@ mod tests {
         assert_eq!(report.servers.added, 2);
         p.stop().await;
         assert_eq!(std::fs::read(data.join("pins.json")).unwrap(), b"{torn");
+    }
+    /// A pin file from a newer build is read but never saved this run, so
+    /// it takes no pins either.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn a_newer_own_pin_file_takes_no_pins() {
+        let old = old_client("newer-old");
+        let ours = Scratch::new("newer-ours");
+        let data = ours.path().join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let body = br#"{"version":99,"certs":{},"web_pki":{}}"#;
+        std::fs::write(data.join("pins.json"), body).unwrap();
+        let p = Persistence::open(&PersistRoot::At(ours.path().to_owned()));
+        let report = apply(&ImportSource::at(old.path().to_owned()).read(), &p);
+        assert_eq!(
+            report.issues,
+            vec![(ImportPart::CertPins, ImportIssue::NotSaved)]
+        );
+        p.stop().await;
+        assert_eq!(std::fs::read(data.join("pins.json")).unwrap(), body);
     }
 }

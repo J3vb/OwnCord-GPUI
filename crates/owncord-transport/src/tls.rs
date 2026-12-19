@@ -26,6 +26,9 @@ use crate::provider::crypto_provider;
 
 /// Most entries per pin map, matching the persisted file's cap.
 const MAX_PIN_ENTRIES: usize = 4096;
+/// Longest key, as `owncord-persist` loads `pins.json`: a longer one would
+/// make the next load of the file fail.
+const MAX_PIN_KEY_BYTES: usize = 300;
 
 /// Lowercase colon-hex SHA-256 of a DER certificate (TLS-3).
 #[must_use]
@@ -266,7 +269,8 @@ impl PinStore {
         let mut out = PinImport::default();
         let _ = self.update(|pins| {
             for (key, fp) in &found.certs {
-                if key.is_empty() || !is_valid_cert_fingerprint(fp) {
+                if key.is_empty() || key.len() > MAX_PIN_KEY_BYTES || !is_valid_cert_fingerprint(fp)
+                {
                     out.skipped += 1;
                 } else if pins.certs.contains_key(key) {
                     out.kept += 1;
@@ -579,6 +583,9 @@ mod tests {
             .web_pki
             .insert(here.as_str().into(), fingerprint_hex(b"theirs"));
         found.certs.insert("bad.example.org".into(), "zz".into());
+        found
+            .certs
+            .insert("k".repeat(301), fingerprint_hex(b"long"));
 
         let done = store.import(&found);
         assert_eq!(
@@ -586,7 +593,7 @@ mod tests {
             PinImport {
                 added: 2,
                 kept: 1,
-                skipped: 1
+                skipped: 2
             }
         );
         assert_eq!(store.pin(&here), Some(fingerprint_hex(b"mine")));
@@ -605,6 +612,18 @@ mod tests {
         let again = store.import(&found);
         assert_eq!(again.added, 0);
         assert_eq!(sink.0.lock().unwrap().len(), writes_before + 1);
+
+        // A first-use prompt observed before the import is out of date now.
+        let new_key = key("late.example.org");
+        let pending = store
+            .evaluate(&new_key, &observed(b"late", false))
+            .unwrap_err();
+        let mut late = PinSnapshot::default();
+        late.certs
+            .insert(new_key.as_str().into(), fingerprint_hex(b"imported"));
+        assert_eq!(store.import(&late).added, 1);
+        assert_eq!(store.confirm(&pending), Err(PinError::Stale));
+        assert_eq!(store.pin(&new_key), Some(fingerprint_hex(b"imported")));
     }
 
     #[test]
