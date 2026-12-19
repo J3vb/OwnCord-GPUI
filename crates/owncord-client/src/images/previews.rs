@@ -4,7 +4,8 @@
 //!
 //! - One fetch per key; its answer, an empty one included, or its failure
 //!   stays until the session ends, so a page without metadata is never
-//!   fetched again on the next frame. A network failure is tried again
+//!   fetched again on the next frame. A failure is tried again by
+//!   [`SitePreviews::retry`] (the card's Retry), and a network failure also
 //!   after a reconnect ([`SitePreviews::retry_unavailable`]).
 //! - Ending a session drops its entries and cancels its fetches; a fetch
 //!   that finishes after that is thrown away.
@@ -148,6 +149,19 @@ impl SitePreviews {
         PreviewState::Loading
     }
 
+    /// Forgets the failure of `url` for `session`, so the next
+    /// [`get`](Self::get) fetches it once more; an answer or a fetch in
+    /// flight stays.
+    pub fn retry(&self, session: SessionId, url: &str) {
+        let key = (session, Arc::from(url));
+        let mut st = self.inner.lock();
+        if matches!(st.entries.get(&key), Some(PreviewState::Failed(_))) {
+            st.entries.remove(&key);
+        }
+        drop(st);
+        self.inner.tick();
+    }
+
     /// Forgets `session`'s network failures, so their previews are fetched
     /// again: call when the session reconnects.
     pub fn retry_unavailable(&self, session: SessionId) {
@@ -278,9 +292,11 @@ mod tests {
             ..SitePreview::default()
         };
         let fake = Fake::new(Ok(page.clone()));
+        *fake.held.lock().unwrap() = true;
         let s = previews(&fake);
         assert_eq!(s.get(session(1), URL), PreviewState::Loading);
         assert_eq!(s.get(session(1), URL), PreviewState::Loading);
+        fake.release();
         assert_eq!(
             settled(&s, session(1), URL).await,
             PreviewState::Ready(Arc::new(page))
@@ -373,5 +389,29 @@ mod tests {
             PreviewState::Failed(Failure::BlockedDestination)
         );
         assert_eq!(fake.fetches.load(Ordering::SeqCst), 3);
+    }
+
+    /// Retry fetches a failed preview exactly once more, and changes
+    /// nothing for an answer.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn retry_fetches_a_failed_preview_once_more() {
+        let fake = Fake::new(Err(Failure::BlockedDestination));
+        let s = previews(&fake);
+        assert!(matches!(
+            settled(&s, session(1), URL).await,
+            PreviewState::Failed(_)
+        ));
+        *fake.answer.lock().unwrap() = Ok(SitePreview::default());
+        s.retry(session(1), URL);
+        assert!(matches!(
+            settled(&s, session(1), URL).await,
+            PreviewState::Ready(_)
+        ));
+        for _ in 0..10 {
+            s.get(session(1), URL);
+        }
+        s.retry(session(1), URL);
+        assert!(matches!(s.get(session(1), URL), PreviewState::Ready(_)));
+        assert_eq!(fake.fetches.load(Ordering::SeqCst), 2);
     }
 }

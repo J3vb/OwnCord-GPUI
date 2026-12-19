@@ -2094,11 +2094,21 @@ fn choosing_auto_loads_every_concealed_item_on_the_server(cx: &mut TestAppContex
 }
 
 /// A fake broker for links on a server without cards: a page with a
-/// title, a page with no usable metadata, and a YouTube oEmbed answer.
+/// title, a page with no usable metadata, a YouTube oEmbed answer, a site
+/// that is unreachable while `down`, and one the broker refuses.
 #[derive(Default)]
 struct Sites {
     /// Preview fetches, by URL.
     previews: std::sync::Mutex<Vec<String>>,
+    down: std::sync::atomic::AtomicBool,
+}
+
+impl Sites {
+    fn fetched(&self, host: &str) -> usize {
+        (self.previews.lock().unwrap().iter())
+            .filter(|u| u.contains(host))
+            .count()
+    }
 }
 
 impl owncord_client::images::MediaFetch for Sites {
@@ -2122,9 +2132,16 @@ impl owncord_client::images::MediaFetch for Sites {
         '_,
         Result<owncord_client::images::SitePreview, owncord_client::images::ExternalFailure>,
     > {
-        use owncord_client::images::SitePreview;
+        use owncord_client::images::{ExternalFailure, SitePreview};
         self.previews.lock().unwrap().push(url.to_string());
-        let title = if url.contains("blog.example.org") {
+        let down = self.down.load(std::sync::atomic::Ordering::SeqCst);
+        if url.contains("blocked.example.org") {
+            return Box::pin(async { Err(ExternalFailure::BlockedDestination) });
+        }
+        if down && url.contains("down.example.org") {
+            return Box::pin(async { Err(ExternalFailure::Unavailable) });
+        }
+        let title = if url.contains("blog.example.org") || url.contains("down.example.org") {
             Some("A post".to_owned())
         } else if url.contains("/oembed?") {
             Some("A video".to_owned())
@@ -2157,15 +2174,18 @@ fn drawn_soon(vcx: &mut VisualTestContext, name: &'static str) -> bool {
     false
 }
 
-/// On a server that builds no link cards (UI-20, UI-21, D-211), a page
-/// link, a page without metadata and a YouTube link each show only their
-/// Load button. Once admitted, the page shows its card from the site, the
-/// video its card with the oEmbed title; the empty page draws nothing,
-/// leaves no button, and is fetched once however often its row redraws.
-#[gpui::test]
-fn links_on_a_server_without_cards_wait_for_consent_then_show_their_cards(cx: &mut TestAppContext) {
+/// Opens the shell on a server without link cards, saved with no choice
+/// for content from other sites, with `texts` as rows 12 onwards and the
+/// [`Sites`] fake behind the broker.
+fn with_site_links(
+    cx: &mut TestAppContext,
+    texts: &[&str],
+) -> (
+    Arc<Sites>,
+    VisualTestContext,
+    Arc<owncord_client::ProfileStore>,
+) {
     use owncord_bridge::{RuntimeSlot, Tokio};
-    use owncord_client::ExternalChoice;
     use owncord_client::types::{DeltaGroup, DeltaKind, Rev};
 
     let sites = Arc::new(Sites::default());
@@ -2182,11 +2202,9 @@ fn links_on_a_server_without_cards_wait_for_consent_then_show_their_cards(cx: &m
         .unwrap();
     let p = Arc::clone(&profiles);
     vcx.update(|_, cx| feat_chat::init_external_content(p, cx));
-    let mut texts = vec!["hello"; 12];
-    texts.push("read https://blog.example.org/a");
-    texts.push("and https://empty.example.org/");
-    texts.push("watch https://youtu.be/abc123");
-    let rows = fixtures::messages_with(fixtures::GENERAL, &texts);
+    let mut all = vec!["hello"; 12];
+    all.extend_from_slice(texts);
+    let rows = fixtures::messages_with(fixtures::GENERAL, &all);
     vcx.update(|_, cx| {
         models.update(cx, |m, cx| {
             m.apply_group(
@@ -2203,6 +2221,25 @@ fn links_on_a_server_without_cards_wait_for_consent_then_show_their_cards(cx: &m
         });
     });
     vcx.run_until_parked();
+    (sites, vcx, profiles)
+}
+
+/// On a server that builds no link cards (UI-20, UI-21, D-211), a page
+/// link, a page without metadata and a YouTube link each show only their
+/// Load button. Once admitted, the page shows its card from the site, the
+/// video its card with the oEmbed title; the empty page draws nothing,
+/// leaves no button, and is fetched once however often its row redraws.
+#[gpui::test]
+fn links_on_a_server_without_cards_wait_for_consent_then_show_their_cards(cx: &mut TestAppContext) {
+    use owncord_bridge::Tokio;
+    use owncord_client::ExternalChoice;
+
+    let texts = [
+        "read https://blog.example.org/a",
+        "and https://empty.example.org/",
+        "watch https://youtu.be/abc123",
+    ];
+    let (sites, mut vcx, profiles) = with_site_links(cx, &texts);
     for row in 12..15 {
         let name: &'static str = format!("external-load-{row}-0").leak();
         assert!(vcx.debug_bounds(name).is_some(), "{name}");
@@ -2229,12 +2266,11 @@ fn links_on_a_server_without_cards_wait_for_consent_then_show_their_cards(cx: &m
         vcx.debug_bounds("external-load-13-0").is_none(),
         "no button"
     );
-    let empty = |sites: &Sites| {
-        (sites.previews.lock().unwrap().iter())
-            .filter(|u| u.contains("empty.example.org"))
-            .count()
-    };
-    assert_eq!(empty(&sites), 1, "fetched once, not on every frame");
+    assert_eq!(
+        sites.fetched("empty.example.org"),
+        1,
+        "fetched once, not on every frame"
+    );
 
     click(&mut vcx, "external-load-14-0");
     assert!(drawn_soon(&mut vcx, "video-link-14-0"));
@@ -2244,7 +2280,52 @@ fn links_on_a_server_without_cards_wait_for_consent_then_show_their_cards(cx: &m
             == "https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=abc123&format=json"),
         "the title comes from YouTube's oEmbed answer"
     );
-    assert_eq!(empty(&sites), 1);
+    assert_eq!(sites.fetched("empty.example.org"), 1);
+    vcx.update(|_, cx| {
+        Tokio::shutdown(cx, std::time::Duration::from_secs(1));
+    });
+}
+
+/// A page preview that failed shows as in the current client: the host,
+/// "Preview unavailable", and Retry only when the site could not be reached.
+/// The failure is not fetched again on redraws; Retry fetches it exactly
+/// once more, and the card shows.
+#[gpui::test]
+fn a_failed_site_preview_shows_its_host_and_retries_once(cx: &mut TestAppContext) {
+    use owncord_bridge::Tokio;
+    use std::sync::atomic::Ordering;
+
+    let texts = [
+        "see https://down.example.org/",
+        "and https://blocked.example.org/",
+    ];
+    let (sites, mut vcx, _) = with_site_links(cx, &texts);
+    sites.down.store(true, Ordering::SeqCst);
+    click(&mut vcx, "external-load-12-0");
+    click(&mut vcx, "external-consent-auto");
+    assert!(drawn_soon(&mut vcx, "link-failed-12-0"));
+    assert!(vcx.debug_bounds("link-retry-12-0").is_some());
+    assert!(drawn_soon(&mut vcx, "link-failed-13-0"));
+    assert!(
+        vcx.debug_bounds("link-retry-13-0").is_none(),
+        "a refusal is final"
+    );
+    for _ in 0..5 {
+        vcx.update(|w, _| w.refresh());
+        vcx.run_until_parked();
+    }
+    assert_eq!(sites.fetched("down.example.org"), 1, "no refetch loop");
+
+    sites.down.store(false, Ordering::SeqCst);
+    click(&mut vcx, "link-retry-12-0");
+    assert!(drawn_soon(&mut vcx, "link-card-12-0"));
+    assert!(vcx.debug_bounds("link-failed-12-0").is_none());
+    for _ in 0..5 {
+        vcx.update(|w, _| w.refresh());
+        vcx.run_until_parked();
+    }
+    assert_eq!(sites.fetched("down.example.org"), 2, "one more fetch");
+    assert_eq!(sites.fetched("blocked.example.org"), 1);
     vcx.update(|_, cx| {
         Tokio::shutdown(cx, std::time::Duration::from_secs(1));
     });

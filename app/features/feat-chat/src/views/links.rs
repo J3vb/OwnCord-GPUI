@@ -16,10 +16,10 @@ use gpui::{
     ParentElement as _, StatefulInteractiveElement as _, Styled as _, StyledImage as _, WeakEntity,
     Window, div, img, px,
 };
-use owncord_client::images::{ImageState, PreviewState};
+use owncord_client::images::{ExternalFailure, ImageState, PreviewState};
 use owncord_client::types::{ImageHash, LinkPreviewImage, MessageRow, SessionId};
 use owncord_ui::kit::{IconName, icon};
-use owncord_ui::{Key, Text, Theme, UserText};
+use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
 use owncord_viewmodel::embeds::{
     CardImage, Embed, SitePicture, YOUTUBE_STILL, embeds as plan, site_card, site_video_title,
 };
@@ -134,8 +134,9 @@ pub(crate) fn embeds(
 }
 
 /// The card of a page previewed through the broker (D-211), once its
-/// preview arrived; nothing while it loads, when it failed, or when the page
-/// gave nothing to show. A picture that failed is left out.
+/// preview arrived; nothing while it loads or when the page gave nothing to
+/// show, and the failed card when the fetch failed. A picture that failed is
+/// left out.
 fn site_page(
     session: SessionId,
     at: (usize, usize),
@@ -144,8 +145,10 @@ fn site_page(
     scale: f32,
     cx: &mut App,
 ) -> Option<AnyElement> {
-    let PreviewState::Ready(preview) = Pictures::preview(session, url, cx) else {
-        return None;
+    let preview = match Pictures::preview(session, url, cx) {
+        PreviewState::Ready(p) => p,
+        PreviewState::Loading => return None,
+        PreviewState::Failed(f) => return Some(failed(session, at, url, host, f, cx)),
     };
     let found = site_card(&preview)?;
     let pic = |p: SitePicture| Pic {
@@ -170,6 +173,60 @@ fn site_page(
     }
     let text = (found.title.as_deref(), found.description.as_deref());
     Some(card(session, at, url, host, text, &image, scale, cx))
+}
+
+/// A page preview that failed, as the current client shows it: the host as
+/// the title link, "Preview unavailable", and "Retry preview" when the site
+/// could not be reached (a refusal is final).
+fn failed(
+    session: SessionId,
+    (row, ix): (usize, usize),
+    url: &Arc<str>,
+    host: &str,
+    failure: ExternalFailure,
+    cx: &App,
+) -> AnyElement {
+    let t = *Theme::of(cx);
+    let id = |part: &str| ElementId::NamedInteger(format!("link-{part}-{ix}").into(), row as u64);
+    let retry = matches!(
+        failure,
+        ExternalFailure::Unavailable | ExternalFailure::ExpiredHandle
+    )
+    .then(|| {
+        let url = Arc::clone(url);
+        div()
+            .debug_selector(move || format!("link-retry-{row}-{ix}"))
+            .self_start()
+            .flex()
+            .child(
+                Button::new(
+                    id("retry"),
+                    ButtonKind::Secondary,
+                    Text::new(Key::PreviewRetry),
+                )
+                .small()
+                .on_click(move |_, cx| Pictures::retry_preview(session, &url, cx)),
+            )
+    });
+    shell(cx)
+        .debug_selector(move || format!("link-failed-{row}-{ix}"))
+        .px(px(PAD))
+        .py(px(10.))
+        .gap(px(4.))
+        .child(title_link(
+            url,
+            UserText::new(host.to_owned()),
+            id("title"),
+            cx,
+        ))
+        .child(
+            div()
+                .text_size(t.text.sm)
+                .text_color(t.colors.text_muted)
+                .child(Text::new(Key::PreviewFailed).resolve()),
+        )
+        .children(retry)
+        .into_any_element()
 }
 
 /// Where a card's picture comes from.

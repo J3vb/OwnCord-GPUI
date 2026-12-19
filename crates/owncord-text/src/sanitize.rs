@@ -77,6 +77,13 @@ pub fn is_zero_width(c: char) -> bool {
     )
 }
 
+/// Whether `s` shows nothing: only whitespace and zero-width characters.
+/// [`sanitize_plain`] keeps one zero-width character in a row (emoji ZWJ
+/// sequences need U+200D), so text made of them alone is checked here.
+pub fn is_blank(s: &str) -> bool {
+    s.chars().all(|c| c.is_whitespace() || is_zero_width(c))
+}
+
 /// What happens to one character.
 enum Action {
     Keep,
@@ -188,6 +195,23 @@ mod tests {
         for s in ["hello", "héllo wörld", "日本語", "a\nb", "👩\u{200D}💻"] {
             assert!(matches!(sanitize_plain(s, LONG), Cow::Borrowed(_)), "{s}");
         }
+    }
+
+    #[test]
+    fn text_of_only_zero_width_characters_is_blank_and_joiners_stay() {
+        for s in [
+            "",
+            "  ",
+            "\u{200B}",
+            " \u{200C}\u{200D} ",
+            "\u{2060}\u{FEFF}\t",
+        ] {
+            assert!(is_blank(&sanitize_plain(s, LONG)), "{s:?}");
+        }
+        for s in ["a", "\u{200B}a", "👩\u{200D}💻"] {
+            assert!(!is_blank(&sanitize_plain(s, LONG)), "{s:?}");
+        }
+        assert_eq!(sanitize_plain("👩\u{200D}💻", LONG), "👩\u{200D}💻");
     }
 
     #[test]

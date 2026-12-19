@@ -521,6 +521,10 @@ pub enum Key {
     YouTubeNote,
     /// "YouTube Video" (a video card without a title).
     YouTubeFallbackTitle,
+    /// "Preview unavailable" (a page preview from another site failed).
+    PreviewFailed,
+    /// "Retry preview".
+    PreviewRetry,
     /// "Load external content from {host}" (an item from another site that
     /// has not loaded, UI-21).
     ExternalLoad,
@@ -1353,6 +1357,8 @@ fn english(key: Key) -> &'static str {
         Key::YouTubePlay => "Play on YouTube",
         Key::YouTubeNote => "Play on YouTube opens your browser",
         Key::YouTubeFallbackTitle => "YouTube Video",
+        Key::PreviewFailed => "Preview unavailable",
+        Key::PreviewRetry => "Retry preview",
         Key::ExternalLoad => "Load external content from {host}",
         Key::ExternalConsentTitle => "Load external content on this server?",
         Key::ExternalConsentBody => {

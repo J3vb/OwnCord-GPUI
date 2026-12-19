@@ -8,8 +8,8 @@ use std::sync::Arc;
 use gpui::{App, AppContext as _, Entity, Global, RenderImage};
 use owncord_bridge::Tokio;
 use owncord_client::images::{
-    DecodedImage, ExternalFailure, Fit, ImageKey, ImageSource, ImageState, ImageStore,
-    ImageStoreConfig, MediaFetch, PreviewState, SitePreviews,
+    DecodedImage, Fit, ImageKey, ImageSource, ImageState, ImageStore, ImageStoreConfig, MediaFetch,
+    PreviewState, SitePreviews,
 };
 use owncord_client::types::{ImageHash, SessionId};
 use owncord_viewmodel::{ConnectionBadge, ViewModels};
@@ -125,12 +125,20 @@ impl Pictures {
     }
 
     /// The preview of the page at `url` on another site, fetched through
-    /// the broker in `session`'s partition; starts the fetch if needed. The
-    /// caller has the user's consent (UI-21).
+    /// the broker in `session`'s partition; starts the fetch if needed, and
+    /// stays `Loading` when no store runs. The caller has the user's consent
+    /// (UI-21).
     pub fn preview(session: SessionId, url: &str, cx: &App) -> PreviewState {
         match cx.try_global::<Self>() {
             Some(p) => p.previews.get(session, url),
-            None => PreviewState::Failed(ExternalFailure::Unavailable),
+            None => PreviewState::Loading,
+        }
+    }
+
+    /// Fetches a failed preview once more (the card's Retry).
+    pub fn retry_preview(session: SessionId, url: &str, cx: &App) {
+        if let Some(p) = cx.try_global::<Self>() {
+            p.previews.retry(session, url);
         }
     }
 

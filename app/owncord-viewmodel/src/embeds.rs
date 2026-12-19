@@ -20,7 +20,7 @@ use owncord_text::embed_link::{
     MAX_EMBEDS, card_matches, embed_links, is_direct_image_url, youtube_id,
 };
 use owncord_text::link::check_link;
-use owncord_text::{LinkForm, PlainTextLimits, RichText, sanitize_plain};
+use owncord_text::{LinkForm, PlainTextLimits, RichText, is_blank, sanitize_plain};
 
 /// Where a card shows its thumbnail: a server-stored picture, or
 /// [`SitePicture`] for a card previewed through the broker.
@@ -206,11 +206,12 @@ pub fn site_video_title(p: &SitePreview) -> Option<Arc<str>> {
     shown(p.title.as_deref(), TITLE)
 }
 
-/// Card text: no bidi or zero-width tricks, trimmed, `None` when blank.
+/// Card text: no bidi or zero-width tricks, trimmed, `None` when it shows
+/// nothing (zero-width characters alone count as blank).
 fn shown(text: Option<&str>, limits: PlainTextLimits) -> Option<Arc<str>> {
     let clean = sanitize_plain(text?, limits);
     let t = clean.trim();
-    (!t.is_empty()).then(|| Arc::from(t))
+    (!is_blank(t)).then(|| Arc::from(t))
 }
 
 const DESCRIPTION: PlainTextLimits = PlainTextLimits {
@@ -415,7 +416,7 @@ mod tests {
     fn site_cards_show_what_the_page_gave() {
         assert_eq!(site_card(&SitePreview::default()), None);
         let blank = SitePreview {
-            title: Some("   ".into()),
+            title: Some(" \u{200b}\u{200d}\u{feff} ".into()),
             site_name: Some("Example".into()),
             image_size: Some((640, 336)),
             ..SitePreview::default()
