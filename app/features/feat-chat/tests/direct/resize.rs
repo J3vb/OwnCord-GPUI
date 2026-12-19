@@ -230,3 +230,31 @@ fn the_handles_take_arrow_keys_and_home(cx: &mut TestAppContext) {
     );
     assert!(r.drawn("dm-popup"), "the keys did not minimise it");
 }
+
+/// Escape during a drag minimises the popup and drops the drag: the size
+/// it reached is not kept, and the popup comes back at its own size.
+#[gpui::test]
+fn escape_during_a_drag_drops_the_drag(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    r.open_tab(0);
+    let corner = r.bounds("dm-resize-corner").center();
+    let none = gpui::Modifiers::none();
+    let to = corner + gpui::point(px(-100.), px(-60.));
+    r.vcx.simulate_mouse_move(corner, None, none);
+    r.vcx
+        .simulate_mouse_down(corner, gpui::MouseButton::Left, none);
+    r.vcx
+        .simulate_mouse_move(to, Some(gpui::MouseButton::Left), none);
+    r.vcx.run_until_parked();
+    assert_eq!(size_of(&mut r, "dm-popup"), (480., 530.));
+
+    r.vcx.simulate_keystrokes("escape");
+    assert!(!r.drawn("dm-popup"));
+    r.vcx.simulate_mouse_up(to, gpui::MouseButton::Left, none);
+    r.vcx.run_until_parked();
+    assert_eq!(r.nav(|n| n.dm_popup_size()), None);
+
+    r.open_tab(0);
+    assert_eq!(size_of(&mut r, "dm-popup"), (380., 470.));
+    assert_eq!(r.nav(|n| n.dm_popup_size()), None);
+}

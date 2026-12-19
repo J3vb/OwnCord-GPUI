@@ -46,6 +46,10 @@ impl DirectDock {
     /// Parks the composer's text as the draft of the conversation it was
     /// typed in.
     pub(super) fn park_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A drag of a handle ends with its popup: the button may come up
+        // where no listener sees it any more.
+        self.drag = None;
+        self.live_size = None;
         let Some(open) = self.popup.take() else {
             return;
         };
