@@ -426,14 +426,34 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         serde_json::from_str(prefs.get(&format!("{PREF}{name}"))?).ok()
     };
     let flag = |name: &str| pref(name).and_then(|v| v.as_bool()).map(SettingValue::Bool);
-    let number = |name: &str| pref(name).and_then(|v| v.as_i64()).map(SettingValue::Int);
+    // A finite number, clamped like the current client clamps it.
+    let number = |name: &str, low: f64, high: f64| {
+        pref(name)
+            .and_then(|v| v.as_f64())
+            .filter(|n| n.is_finite())
+            .map(|n| n.clamp(low, high).round())
+    };
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "clamped to a small range and rounded"
+    )]
+    let int = |n: f64| SettingValue::Int(n as i64);
+    // The size it showed: Large font raises the floor to 18.
+    let font = (pref("fontSize").is_some() || pref("largeFont").is_some()).then(|| {
+        let large = pref("largeFont").and_then(|v| v.as_bool()) == Some(true);
+        let low = if large { 18.0 } else { 12.0 };
+        number("fontSize", low, 20.0).unwrap_or(low.max(16.0))
+    });
     let text = |v: &str| SettingValue::Text(Arc::from(v));
     let theme = prefs
         .get(THEME_KEY)
         .cloned()
         .or_else(|| pref("theme").and_then(|v| v.as_str().map(str::to_owned)));
+    // Log density has no match here; a Log user keeps our default.
+    let log = pref("chatDensity").and_then(|v| v.as_str().map(|d| d == "log")) == Some(true);
     let density = pref("compactMode")
         .and_then(|v| v.as_bool())
+        .filter(|_| !log)
         .map(|compact| text(if compact { "compact" } else { "cosy" }));
     let time = pref("timeFormat")
         .and_then(|v| v.as_str().map(str::to_owned))
@@ -450,13 +470,19 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
     });
     let candidates = [
         ("appearance.theme", theme.as_deref().map(text)),
-        ("appearance.font_size", number("fontSize")),
+        ("appearance.font_size", font.map(int)),
         ("appearance.density", density),
         ("appearance.time_format", time.as_deref().map(text)),
         ("appearance.date_order", date),
         ("appearance.reduced_motion", flag("reducedMotion")),
-        ("voice.input_volume", number("inputVolume")),
-        ("voice.output_volume", number("outputVolume")),
+        (
+            "voice.input_volume",
+            number("inputVolume", 0.0, 200.0).map(int),
+        ),
+        (
+            "voice.output_volume",
+            number("outputVolume", 0.0, 200.0).map(int),
+        ),
         ("notifications.desktop", flag("desktopNotifications")),
         ("notifications.sounds", flag("notificationSounds")),
         ("notifications.flash_taskbar", flag("flashTaskbar")),
@@ -987,7 +1013,7 @@ mod tests {
         let report = ImportTarget::new(&p)
             .with_settings(Arc::clone(&settings))
             .apply(&found);
-        assert_eq!(report.settings, 6);
+        assert_eq!(report.settings, 7);
         let text = |k: &str| settings.get(k).and_then(|v| v.as_text().map(str::to_owned));
         assert_eq!(text("appearance.theme").as_deref(), Some("midnight"));
         assert_eq!(text("appearance.density").as_deref(), Some("compact"));
@@ -1027,14 +1053,17 @@ mod tests {
         assert!(!found.cert_pins.certs.is_empty());
     }
 
-    /// Values our registry refuses, and unknown names, are left out.
+    /// Values are clamped like the current client clamps them; values our
+    /// registry refuses, Log density and device ids are left out.
     #[test]
     fn preferences_out_of_range_are_left_out() {
         let prefs: BTreeMap<String, String> = [
-            ("owncord:settings:fontSize", "99"),
+            ("owncord:settings:fontSize", "16.6"),
+            ("owncord:settings:largeFont", "true"),
+            ("owncord:settings:outputVolume", "1e999"),
             ("owncord:settings:theme", "\"bogus\""),
             ("owncord:settings:timeFormat", "\"auto\""),
-            ("owncord:settings:inputVolume", "80"),
+            ("owncord:settings:inputVolume", "250"),
             ("owncord:settings:compactMode", "false"),
             ("owncord:settings:unreadBadge", "\"yes\""),
             ("owncord:settings:audioInputDevice", "\"abc123\""),
@@ -1045,9 +1074,18 @@ mod tests {
         assert_eq!(
             map_settings(&prefs),
             vec![
+                ("appearance.font_size", SettingValue::Int(18)),
                 ("appearance.density", SettingValue::Text(Arc::from("cosy"))),
-                ("voice.input_volume", SettingValue::Int(80)),
+                ("voice.input_volume", SettingValue::Int(200)),
             ]
         );
+        let log: BTreeMap<String, String> = [
+            ("owncord:settings:compactMode", "false"),
+            ("owncord:settings:chatDensity", "\"log\""),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect();
+        assert!(map_settings(&log).is_empty());
     }
 }

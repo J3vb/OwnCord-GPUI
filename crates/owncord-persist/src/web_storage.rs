@@ -4,9 +4,14 @@
 //! The current client keeps its preferences in the webview's `localStorage`:
 //! WebView2 (Windows) stores it as a Chromium LevelDB under
 //! `<local data>/com.owncord.client/EBWebView/Default/Local Storage/leveldb`,
-//! WebKitGTK (Linux) as SQLite files under `<data>/com.owncord.client`
-//! (`localstorage/*.localstorage`, or `storage/**/LocalStorage/
-//! localstorage.sqlite3` on newer WebKitGTK).
+//! WebKitGTK (Linux) as SQLite files (`localstorage/*.localstorage`, or
+//! `storage/**/LocalStorage/localstorage.sqlite3` on newer WebKitGTK). Tauri
+//! sets the webview's data folder only on Windows; on Linux WebKitGTK uses
+//! its default, `<data>/<program name>` (`owncord-client`), so that folder
+//! is searched next to `<data>/com.owncord.client`.
+//!
+//! Only the app's own origin is read: `tauri.localhost` in Chromium and
+//! `tauri_localhost` WebKit files, so a development origin never mixes in.
 //!
 //! Each store is copied into a private temporary folder and read from
 //! there, so the current client's files are never opened for writing or
@@ -27,6 +32,13 @@ pub const MAX_WEB_STORAGE_ENTRIES: usize = 512;
 pub const MAX_WEB_STORAGE_VALUE_BYTES: usize = 64 * 1024;
 /// Most bytes copied out of one store; a larger store is not read.
 pub const MAX_WEB_STORAGE_COPY_BYTES: u64 = 64 * 1024 * 1024;
+/// The current client's program name, which names WebKitGTK's default data
+/// folder on Linux.
+const CURRENT_CLIENT_PROGRAM: &str = "owncord-client";
+/// The app's own origin as Chromium spells it (`http://` or `https://`).
+const CHROMIUM_ORIGIN_HOST: &str = "tauri.localhost";
+/// The start of the app's own legacy WebKit file name (`tauri://localhost`).
+const WEBKIT_ORIGIN_FILE: &str = "tauri_localhost";
 /// How deep the WebKitGTK `storage` folder is searched.
 const WEBKIT_STORAGE_DEPTH: usize = 6;
 
@@ -54,10 +66,14 @@ pub fn current_client_web_stores() -> Vec<WebStore> {
     let Some(base) = directories::BaseDirs::new() else {
         return Vec::new();
     };
-    let mut roots = vec![base.data_local_dir().join(CURRENT_CLIENT_ID)];
-    let data = base.data_dir().join(CURRENT_CLIENT_ID);
-    if !roots.contains(&data) {
-        roots.push(data);
+    let mut roots: Vec<PathBuf> = Vec::new();
+    for dir in [base.data_local_dir(), base.data_dir()] {
+        for name in [CURRENT_CLIENT_ID, CURRENT_CLIENT_PROGRAM] {
+            let root = dir.join(name);
+            if !roots.contains(&root) {
+                roots.push(root);
+            }
+        }
     }
     web_stores_in(&roots)
 }
@@ -79,7 +95,11 @@ pub fn web_stores_in(roots: &[PathBuf]) -> Vec<WebStore> {
         if let Ok(dir) = fs::read_dir(root.join("localstorage")) {
             for entry in dir.flatten() {
                 let path = entry.path();
-                if path.extension().is_some_and(|e| e == "localstorage") && path.is_file() {
+                let ours = entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|n| n.starts_with(WEBKIT_ORIGIN_FILE));
+                if ours && path.extension().is_some_and(|e| e == "localstorage") && path.is_file() {
                     found.push(WebStore::WebKit(path));
                 }
             }
@@ -136,8 +156,19 @@ pub fn read_web_store(
     let mut out = Entries::new(prefix);
     match store {
         WebStore::Chromium(dir) => {
-            copy_folder(dir, scratch.path())?;
-            read_chromium(scratch.path(), &mut out)?;
+            // A running WebView2 can compact between listing and copying,
+            // which leaves a copy that does not open; one more try takes a
+            // fresh one.
+            let first = scratch.path().join("a");
+            let again = scratch.path().join("b");
+            if copy_folder(dir, &first)
+                .and_then(|()| read_chromium(&first, &mut out))
+                .is_err()
+            {
+                out.map.clear();
+                copy_folder(dir, &again)?;
+                read_chromium(&again, &mut out)?;
+            }
         }
         WebStore::WebKit(file) => {
             let copy = copy_sqlite(file, scratch.path())?;
@@ -191,6 +222,7 @@ const WEBKIT_NAME: &str = "localstorage";
 
 /// Copies the regular files of `from` (not its lock file) into `to`.
 fn copy_folder(from: &Path, to: &Path) -> Result<(), PersistError> {
+    fs::create_dir_all(to).map_err(io(CHROMIUM_NAME))?;
     let mut total = 0u64;
     for entry in fs::read_dir(from).map_err(io(CHROMIUM_NAME))? {
         let entry = entry.map_err(io(CHROMIUM_NAME))?;
@@ -202,7 +234,12 @@ fn copy_folder(from: &Path, to: &Path) -> Result<(), PersistError> {
         if total > MAX_WEB_STORAGE_COPY_BYTES {
             return Err(corrupt(CHROMIUM_NAME));
         }
-        fs::copy(entry.path(), to.join(entry.file_name())).map_err(io(CHROMIUM_NAME))?;
+        match fs::copy(entry.path(), to.join(entry.file_name())) {
+            Ok(_) => {}
+            // Compacted away since the listing.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(io(CHROMIUM_NAME)(e)),
+        }
     }
     Ok(())
 }
@@ -231,6 +268,13 @@ fn copy_sqlite(file: &Path, to: &Path) -> Result<PathBuf, PersistError> {
 /// Chromium keys are `_<origin>\0<kind><key>` and values `<kind><text>`,
 /// where kind 1 is Latin-1 and kind 0 is UTF-16LE.
 fn read_chromium(dir: &Path, out: &mut Entries<'_>) -> Result<(), PersistError> {
+    // The reader asserts on some damaged tables; a damaged store must read
+    // as corrupt, not stop the app.
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read_chromium_db(dir, out)))
+        .unwrap_or_else(|_| Err(corrupt(CHROMIUM_NAME)))
+}
+
+fn read_chromium_db(dir: &Path, out: &mut Entries<'_>) -> Result<(), PersistError> {
     use rusty_leveldb::{DB, LdbIterator, Options};
     let options = Options {
         create_if_missing: false,
@@ -245,6 +289,13 @@ fn read_chromium(dir: &Path, out: &mut Entries<'_>) -> Result<(), PersistError> 
         let Some(split) = rest.iter().position(|b| *b == 0) else {
             continue;
         };
+        let origin = String::from_utf8_lossy(&rest[..split]);
+        let host = origin
+            .strip_prefix("http://")
+            .or_else(|| origin.strip_prefix("https://"));
+        if host != Some(CHROMIUM_ORIGIN_HOST) {
+            continue;
+        }
         if let (Some(k), Some(v)) = (chromium_text(&rest[split + 1..]), chromium_text(&value)) {
             out.offer(k, v);
         }
@@ -326,6 +377,11 @@ mod tests {
             !got.contains_key("other:key"),
             "other prefixes are left out"
         );
+        assert!(
+            !got.contains_key("owncord:settings:devOnly"),
+            "another origin is left out"
+        );
+        assert_eq!(got.get("owncord:settings:reducedMotion").unwrap(), "true");
         assert_eq!(fs::read(dir.join("000003.log")).unwrap(), before);
         assert!(!dir.join("LOCK").exists(), "the original is never locked");
     }
@@ -396,5 +452,51 @@ mod tests {
             read_web_store(&WebStore::Chromium(dir), "owncord:"),
             Err(PersistError::Corrupt { .. })
         ));
+    }
+
+    /// A compacted store keeps its entries in Snappy-compressed tables.
+    #[test]
+    fn a_compacted_chromium_store_reads_its_tables() {
+        let copy = tempfile::tempdir().unwrap();
+        let from = fixture("chromium-local-storage");
+        for entry in fs::read_dir(&from).unwrap() {
+            let entry = entry.unwrap();
+            fs::copy(entry.path(), copy.path().join(entry.file_name())).unwrap();
+        }
+        {
+            let options = rusty_leveldb::Options {
+                compressor: 1,
+                ..rusty_leveldb::Options::default()
+            };
+            let mut db = rusty_leveldb::DB::open(copy.path(), options).unwrap();
+            db.flush().unwrap();
+            db.compact_range(b"\x00", b"\xff").unwrap();
+        }
+        let tables = fs::read_dir(copy.path())
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "ldb"))
+            .count();
+        assert!(tables > 0, "the store was compacted into tables");
+        let got = read_web_store(&WebStore::Chromium(copy.path().to_owned()), "owncord:").unwrap();
+        assert_eq!(got.get("owncord:theme:active").unwrap(), "midnight");
+        assert_eq!(got.get("owncord:settings:outputVolume").unwrap(), "150");
+    }
+
+    /// Another program's WebKit store in a shared folder is not ours.
+    #[test]
+    fn only_the_apps_own_webkit_file_is_found() {
+        let root = tempfile::tempdir().unwrap();
+        let legacy = root.path().join("localstorage");
+        fs::create_dir_all(&legacy).unwrap();
+        webkit_store(&legacy.join("http_localhost_1420.localstorage"), &[]);
+        webkit_store(&legacy.join("tauri_localhost_0.localstorage"), &[]);
+        let stores = web_stores_in(&[root.path().to_owned()]);
+        assert_eq!(
+            stores,
+            vec![WebStore::WebKit(
+                legacy.join("tauri_localhost_0.localstorage")
+            )]
+        );
     }
 }
