@@ -254,6 +254,7 @@ impl Task {
                     .domain
                     .finish_recheck(ticket, result.as_ref().map_err(|_| ()));
                 self.emit(d);
+                self.rechecking.remove(&(ticket.window, ticket.message));
                 if let Some(t) = next {
                     self.recheck(t);
                 }
@@ -332,6 +333,9 @@ impl Task {
     /// Reads a row again, at most [`MAX_RECHECK_CALLS`] reads at once; a
     /// retry waits longer each time.
     fn recheck(&mut self, ticket: RecheckTicket) {
+        if !self.rechecking.insert((ticket.window, ticket.message)) {
+            return;
+        }
         let history = Arc::clone(&self.history);
         let calls = Arc::clone(&self.recheck_calls);
         let tx = self.act_tx.clone();
