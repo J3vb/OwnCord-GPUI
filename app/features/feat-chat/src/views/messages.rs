@@ -610,11 +610,13 @@ pub fn main_pane(
         .child(
             div()
                 .debug_selector(|| "composer".into())
+                .relative()
                 .flex_none()
                 .px(t.space.s4)
                 .pb(t.space.s4)
                 .children(super::message_actions::reply_bar(shell, cx))
-                .child(shell.composer.render("composer".into())),
+                .child(shell.composer.render("composer".into()))
+                .children(super::autocomplete::autocomplete_list(shell, cx)),
         )
 }
 
