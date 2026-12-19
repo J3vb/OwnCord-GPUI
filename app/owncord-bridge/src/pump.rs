@@ -150,8 +150,22 @@ impl<S: PumpSource> EventPump<S> {
     /// The foreground loop: wait for a wake (unless work is left over),
     /// keep the rate floor, run a turn. `sleep` is the executor's timer
     /// (a GPUI timer in the app). Ends when `apply_turn` returns `false`.
-    pub async fn run<F, Fut>(mut self, mut apply_turn: impl FnMut(&mut Self) -> bool, sleep: F)
+    pub async fn run<F, Fut>(self, apply_turn: impl FnMut(&mut Self) -> bool, sleep: F)
     where
+        F: Fn(Duration) -> Fut,
+        Fut: Future<Output = ()>,
+    {
+        self.run_timed(apply_turn, sleep, Instant::now).await;
+    }
+
+    /// [`EventPump::run`] with the clock that times a turn; it must be the
+    /// clock `sleep` runs on, or the floor is measured on another time line.
+    async fn run_timed<F, Fut>(
+        mut self,
+        mut apply_turn: impl FnMut(&mut Self) -> bool,
+        sleep: F,
+        now: impl Fn() -> Instant,
+    ) where
         F: Fn(Duration) -> Fut,
         Fut: Future<Output = ()>,
     {
@@ -159,11 +173,11 @@ impl<S: PumpSource> EventPump<S> {
             if self.pending.is_empty() {
                 self.wake.wait().await;
             }
-            let started = Instant::now();
+            let started = now();
             if !apply_turn(&mut self) {
                 return;
             }
-            let spent = started.elapsed();
+            let spent = now().saturating_duration_since(started);
             if let Some(rest) = self.budget.floor.checked_sub(spent)
                 && !rest.is_zero()
             {
@@ -250,7 +264,7 @@ mod tests {
         let t = Arc::clone(&turns);
         let src2 = Arc::clone(&src);
         let runner = tokio::spawn(async move {
-            p.run(
+            p.run_timed(
                 move |p| {
                     let out = p.turn(|_| {});
                     let mut t = t.lock().unwrap();
@@ -258,6 +272,7 @@ mod tests {
                     t.iter().map(|x| x.1).sum::<usize>() < 3
                 },
                 tokio::time::sleep,
+                || tokio::time::Instant::now().into_std(),
             )
             .await;
         });

@@ -125,6 +125,7 @@ pub fn messages_with(channel: i64, texts: &[impl AsRef<str>]) -> Arc<[Arc<Messag
                 link_cards: Default::default(),
                 client_message_id: None,
                 mentions: Default::default(),
+                reply: None,
                 reactions: Arc::default(),
                 pinned: false,
                 state: RowState::Delivered,

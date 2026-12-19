@@ -18,8 +18,9 @@ use std::time::Duration;
 
 use owncord_core::actions::{ActionOutcome, MessageAction};
 use owncord_core::{
-    ConnectionState, DeltaView, MessageRow, ServerSession, SessionCommand, SessionConfig,
-    SessionHandle, SessionParams, SharedAccumulator, VisiblePanes, WindowKey, new_request_id,
+    ConnectionState, DeltaView, MessageRow, ReplySnippet, ReplyTo, ServerSession, SessionCommand,
+    SessionConfig, SessionHandle, SessionParams, SharedAccumulator, VisiblePanes, WindowKey,
+    new_request_id,
 };
 use owncord_proto::payloads::ReactionAction;
 use owncord_proto::{ChannelId, MessageId, SessionId, WsErrorCode};
@@ -288,5 +289,64 @@ async fn a_pin_shows_on_the_row_and_in_the_pins_list() {
     let pins = rx.await.unwrap().unwrap();
     assert_eq!(pins.len(), 1);
     assert_eq!(pins[0].server_id().map(MessageId::get), Some(id));
+    h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reply_carries_its_parent_and_loses_the_snippet_when_it_is_deleted() {
+    let server = FakeServer::new();
+    server.add_account(TOKEN, ME, "me");
+    let parent = server.post(1, ME, "the plan");
+    let mut h = Harness::connected(&server).await;
+    h.until("history", |h| h.row(parent).is_some()).await;
+
+    let ticket = h
+        .handle
+        .send_reply(
+            ch(),
+            "agreed".to_owned(),
+            Some(ReplyTo {
+                id: MessageId::new(parent).unwrap(),
+                ping: true,
+            }),
+        )
+        .unwrap();
+    ticket.result.await.unwrap().unwrap();
+    let frame = server.client_frames("chat_send").pop().unwrap();
+    assert_eq!(frame["payload"]["reply_to"].as_i64(), Some(parent));
+    assert_eq!(frame["payload"]["reply_ping"].as_bool(), Some(true));
+
+    let live = |h: &mut Harness| {
+        let groups = h.acc.take_all();
+        h.view.apply_all(groups.iter());
+        h.view.windows.get(&w()).and_then(|rows| {
+            rows.iter()
+                .find(|r| r.server_id().is_some_and(|id| id.get() != parent))
+                .cloned()
+        })
+    };
+    let mut reply = None;
+    h.until("delivered reply", |h| {
+        reply = live(h).filter(|r| {
+            matches!(
+                r.reply.as_ref().and_then(|x| x.snippet.as_ref()),
+                Some(ReplySnippet::Live { .. })
+            )
+        });
+        reply.is_some()
+    })
+    .await;
+    let reply_id = reply.unwrap().server_id().unwrap().get();
+
+    assert_eq!(
+        h.act(parent, MessageAction::Delete).await,
+        Ok(ActionOutcome::Done)
+    );
+    h.until("redacted snippet", |h| {
+        h.row(reply_id).is_some_and(|r| {
+            r.reply.as_ref().and_then(|x| x.snippet.clone()) == Some(ReplySnippet::Deleted)
+        })
+    })
+    .await;
     h.finish().await;
 }

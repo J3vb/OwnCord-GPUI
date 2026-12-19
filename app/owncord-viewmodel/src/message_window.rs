@@ -20,7 +20,8 @@ use jiff::Timestamp;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 use owncord_client::types::{
-    Delta, DeltaKind, HistoryEdge, MessageId, MessageKey, MessageRow, Rev, SessionId, WindowKey,
+    Delta, DeltaKind, HistoryEdge, MessageId, MessageKey, MessageRow, Rev, SessionId, UserId,
+    WindowKey,
 };
 
 /// Rows closer than this (and by the same author) form one group.
@@ -148,6 +149,18 @@ impl MessageWindow {
     /// Number of rows.
     pub fn len(&self) -> usize {
         self.rows.len()
+    }
+
+    /// The authors of the loaded user messages, newest first, each once:
+    /// the mention list puts them first.
+    pub fn recent_authors(&self) -> Vec<UserId> {
+        let mut out: Vec<UserId> = Vec::new();
+        for r in self.rows.iter().rev() {
+            if !r.row.is_server_row() && !out.contains(&r.row.author) {
+                out.push(r.row.author);
+            }
+        }
+        out
     }
 
     /// Whether the window holds no row.
@@ -481,6 +494,7 @@ mod tests {
             link_cards: Default::default(),
             client_message_id: None,
             mentions: Default::default(),
+            reply: None,
             reactions: Arc::default(),
             pinned: false,
             state: RowState::Delivered,
