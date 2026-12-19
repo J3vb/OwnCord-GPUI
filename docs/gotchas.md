@@ -1304,6 +1304,22 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-19; Status: resolved (2026-12-19).
 - Refs: `app/owncord-ui/src/confirm.rs`, `app/features/feat-chat/src/views/status_menu.rs`, `app/features/feat-settings/src/window.rs`.
 
+## Message actions (lane X)
+
+### G-460 The local build folder fills the disk after a day of rebuilds
+- Symptom: a local `cargo clippy` or `cargo test` stops with `No space left on device`; `target/debug/build` holds about 50 GB.
+- Cause: each change of features or dependencies leaves another hashed folder per package under `target/debug/build` (test binaries and build script output of about 1 GB each for the UI crates); cargo never removes the old ones.
+- Fix: delete all but the newest two hashed folders per package (`for d in target/debug/build/*/; do ls -dt "$d"*/ | tail -n +3 | xargs -r rm -rf; done`) and `target/debug/incremental`, or `cargo clean`; build with `CARGO_INCREMENTAL=0`.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: cargo build directory layout.
+
+### G-461 The pump floor test failed when a turn was slow on the runner
+- Symptom: `pump::tests::run_waits_for_wakes_and_keeps_the_floor` failed on Windows CI with `w[1].0 - w[0].0 >= 8 ms`.
+- Cause: `EventPump::run` timed a turn with the real clock while the test sleeps on tokio's paused clock. A turn that took 8 ms or more of real time (a busy runner) skipped the floor sleep, so two turns landed at the same paused instant.
+- Fix: the turn is timed by a clock passed with `sleep` (`run_timed`); the app keeps the real clock, the test passes the paused one. A 10 ms real sleep inside the turn reproduced the failure before the fix and passes after it.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/owncord-bridge/src/pump.rs`.
+
 ## Import from the current client (lane I)
 
 ### G-500 The current client's preferences live only in its webview storage

@@ -1,0 +1,458 @@
+//! `ImageStore`: fetches pictures from a session's server, decodes them off
+//! the async threads and keeps them in a byte-weighted memory cache (D-18,
+//! section 8 "Images").
+//!
+//! - One load per key at a time; a failed key stays failed until
+//!   [`ImageStore::retry`].
+//! - At most 6 fetches per session and 16 in all; decodes run on blocking
+//!   threads, a few at a time, with a time budget (IMG-4).
+//! - Ending a session drops its entries and cancels its loads; a load that
+//!   finishes after that is thrown away.
+//! - The store never sees GPUI: the app passes `prepare`, which turns a
+//!   decoded image into what it draws (`Arc<RenderImage>`), so the cache
+//!   holds one copy of the pixels.
+
+use std::collections::{HashMap, HashSet};
+use std::fmt;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use owncord_proto::SessionId;
+use owncord_proto::payloads::ImageHash;
+use owncord_transport::{MediaReply, TransportError};
+use tokio::sync::{Semaphore, watch};
+use tokio_util::sync::CancellationToken;
+
+use super::decode::{DecodeFailure, DecodedImage, Fit, MAX_INPUT_BYTES, decode};
+
+/// A boxed future, for the fetch seam.
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// Where a picture comes from. Paths are built here from validated parts,
+/// never taken from the server (TLS-8).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum ImageSource {
+    /// An attachment: the server's bounded preview when `thumb`, else the
+    /// file itself.
+    Attachment {
+        /// The file id.
+        id: Arc<str>,
+        /// Ask for `/thumb`.
+        thumb: bool,
+    },
+    /// A link card's thumbnail.
+    LinkCard(ImageHash),
+}
+
+impl ImageSource {
+    /// An attachment source; `None` unless `id` is 1 to 64 of
+    /// `[A-Za-z0-9_-]` (the server's ids are UUIDs).
+    pub fn attachment(id: &str, thumb: bool) -> Option<Self> {
+        let ok = !id.is_empty()
+            && id.len() <= 64
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+        ok.then(|| Self::Attachment {
+            id: Arc::from(id),
+            thumb,
+        })
+    }
+
+    /// The server-relative path.
+    pub fn path(&self) -> String {
+        match self {
+            Self::Attachment { id, thumb: true } => format!("/api/v1/files/{id}/thumb"),
+            Self::Attachment { id, thumb: false } => format!("/api/v1/files/{id}"),
+            Self::LinkCard(hash) => format!("/api/v1/link-previews/images/{}", hash.as_str()),
+        }
+    }
+}
+
+/// One cached picture: a session's source decoded for a box size.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ImageKey {
+    /// The sign-in it is fetched with.
+    pub session: SessionId,
+    /// What it shows.
+    pub source: ImageSource,
+    /// The box it is decoded for.
+    pub fit: Fit,
+}
+
+/// Why a picture is not shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageFailure {
+    /// The server did not deliver it (gone, refused, network).
+    Unavailable,
+    /// It arrived but did not decode.
+    Decode(DecodeFailure),
+    /// Decoding ran over its time budget.
+    TimedOut,
+}
+
+/// A picture's state for a view.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImageState<P> {
+    /// Being fetched or decoded; reserve its box.
+    Loading,
+    /// Ready to draw.
+    Ready(P),
+    /// Show the failed placeholder (with Retry).
+    Failed(ImageFailure),
+}
+
+/// The fetch seam: the client fetches with the session's transport and
+/// bearer, as an automatic image load (label extension, section TLS-8).
+pub trait MediaFetch: Send + Sync + 'static {
+    /// `GET` `path` from `session`'s server, at most `cap` bytes.
+    fn fetch(
+        &self,
+        session: SessionId,
+        path: String,
+        cap: u64,
+    ) -> BoxFuture<'_, Result<MediaReply, TransportError>>;
+}
+
+/// Limits and budgets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ImageStoreConfig {
+    /// Fetches at once for one session.
+    pub per_session: usize,
+    /// Fetches at once in all; a fetched body keeps its slot until it is
+    /// decoded.
+    pub global: usize,
+    /// Decodes at once.
+    pub decoders: usize,
+    /// Memory cache size in bytes.
+    pub cache_bytes: u64,
+    /// Time one decode may take before its result is dropped.
+    pub decode_budget: Duration,
+}
+
+impl Default for ImageStoreConfig {
+    fn default() -> Self {
+        Self {
+            per_session: 6,
+            global: 16,
+            decoders: std::thread::available_parallelism().map_or(2, |n| n.get().clamp(1, 4)),
+            cache_bytes: 96 * 1024 * 1024,
+            decode_budget: Duration::from_secs(5),
+        }
+    }
+}
+
+type Prepare<P> = dyn Fn(DecodedImage) -> P + Send + Sync;
+
+#[derive(Clone)]
+struct ByteWeight;
+
+impl<P> quick_cache::Weighter<ImageKey, (P, u64)> for ByteWeight {
+    fn weight(&self, _key: &ImageKey, val: &(P, u64)) -> u64 {
+        val.1.max(1)
+    }
+}
+
+type Cache<P> = quick_cache::sync::Cache<ImageKey, (P, u64), ByteWeight>;
+
+#[derive(Default)]
+struct State {
+    loading: HashSet<ImageKey>,
+    failed: HashMap<ImageKey, ImageFailure>,
+    sessions: HashMap<SessionId, Live>,
+    ended: HashSet<SessionId>,
+}
+
+struct Live {
+    permits: Arc<Semaphore>,
+    cancel: CancellationToken,
+}
+
+struct Inner<P> {
+    fetch: Arc<dyn MediaFetch>,
+    prepare: Box<Prepare<P>>,
+    config: ImageStoreConfig,
+    cache: Cache<P>,
+    state: Mutex<State>,
+    global: Arc<Semaphore>,
+    decoders: Arc<Semaphore>,
+    ready: watch::Sender<u64>,
+    runtime: tokio::runtime::Handle,
+}
+
+/// The image store. Cheap to clone.
+pub struct ImageStore<P> {
+    inner: Arc<Inner<P>>,
+}
+
+impl<P> Clone for ImageStore<P> {
+    fn clone(&self) -> Self {
+        Self {
+            inner: Arc::clone(&self.inner),
+        }
+    }
+}
+
+impl<P: Clone> fmt::Debug for ImageStore<P> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ImageStore")
+            .field("cached", &self.inner.cache.len())
+            .field("bytes", &self.inner.cache.weight())
+            .finish_non_exhaustive()
+    }
+}
+
+impl<P: Clone + Send + Sync + 'static> ImageStore<P> {
+    /// A store that fetches through `fetch` and spawns on `runtime`.
+    pub fn new(
+        fetch: Arc<dyn MediaFetch>,
+        prepare: impl Fn(DecodedImage) -> P + Send + Sync + 'static,
+        config: ImageStoreConfig,
+        runtime: tokio::runtime::Handle,
+    ) -> Self {
+        let items = usize::try_from(config.cache_bytes / (64 * 1024))
+            .unwrap_or(usize::MAX)
+            .max(16);
+        // One shard: quick_cache refuses an entry heavier than its shard,
+        // and sharding would split the budget into pieces smaller than one
+        // full-size picture. The store's mutex serialises writes anyway.
+        let options = quick_cache::OptionsBuilder::new()
+            .shards(1)
+            .estimated_items_capacity(items)
+            .weight_capacity(config.cache_bytes.max(1))
+            .build();
+        let cache = match options {
+            Ok(o) => Cache::with_options(
+                o,
+                ByteWeight,
+                quick_cache::DefaultHashBuilder::default(),
+                quick_cache::sync::DefaultLifecycle::default(),
+            ),
+            Err(_) => Cache::with_weighter(items, config.cache_bytes.max(1), ByteWeight),
+        };
+        Self {
+            inner: Arc::new(Inner {
+                fetch,
+                prepare: Box::new(prepare),
+                cache,
+                state: Mutex::new(State::default()),
+                global: Arc::new(Semaphore::new(config.global.max(1))),
+                decoders: Arc::new(Semaphore::new(config.decoders.max(1))),
+                ready: watch::channel(0).0,
+                runtime,
+                config,
+            }),
+        }
+    }
+
+    /// Counts up each time a picture became ready or failed: views that
+    /// show `Loading` redraw on a change.
+    pub fn subscribe(&self) -> watch::Receiver<u64> {
+        self.inner.ready.subscribe()
+    }
+
+    /// The picture's state; starts a load when it has none.
+    pub fn get(&self, key: &ImageKey) -> ImageState<P> {
+        if let Some((p, _)) = self.inner.cache.get(key) {
+            return ImageState::Ready(p);
+        }
+        if key.fit.width == 0 || key.fit.height == 0 {
+            return ImageState::Failed(ImageFailure::Decode(DecodeFailure::TooLarge));
+        }
+        let mut st = self.inner.lock();
+        if let Some(f) = st.failed.get(key) {
+            return ImageState::Failed(*f);
+        }
+        // A load may have finished since the first look.
+        if let Some((p, _)) = self.inner.cache.get(key) {
+            return ImageState::Ready(p);
+        }
+        if st.ended.contains(&key.session) {
+            return ImageState::Failed(ImageFailure::Unavailable);
+        }
+        if !st.loading.insert(key.clone()) {
+            return ImageState::Loading;
+        }
+        let per_session = self.inner.config.per_session.max(1);
+        let live = st.sessions.entry(key.session).or_insert_with(|| Live {
+            permits: Arc::new(Semaphore::new(per_session)),
+            cancel: CancellationToken::new(),
+        });
+        let (permits, cancel) = (Arc::clone(&live.permits), live.cancel.clone());
+        drop(st);
+        let inner = Arc::clone(&self.inner);
+        let key = key.clone();
+        self.inner.runtime.spawn(async move {
+            // Clears the key from `loading` even if the task panics.
+            let mut guard = Pending {
+                inner: Arc::clone(&inner),
+                key: Some(key.clone()),
+            };
+            let outcome = tokio::select! {
+                () = cancel.cancelled() => None,
+                o = inner.load(&key, permits) => Some(o),
+            };
+            if let Some(key) = guard.key.take() {
+                inner.finish(key, outcome);
+            }
+        });
+        ImageState::Loading
+    }
+
+    /// Forgets a failure so the next [`get`](Self::get) tries again.
+    pub fn retry(&self, key: &ImageKey) {
+        self.inner.lock().failed.remove(key);
+        self.inner.tick();
+    }
+
+    /// Forgets `session`'s fetch failures (not decode failures), so its
+    /// pictures load again: call when the session reconnects.
+    pub fn retry_unavailable(&self, session: SessionId) {
+        self.inner
+            .lock()
+            .failed
+            .retain(|k, f| k.session != session || *f != ImageFailure::Unavailable);
+        self.inner.tick();
+    }
+
+    /// Drops everything of `session` and cancels its loads (sign-out,
+    /// forget, session replaced). Its keys never load again.
+    pub fn end_session(&self, session: SessionId) {
+        let mut st = self.inner.lock();
+        st.ended.insert(session);
+        if let Some(live) = st.sessions.remove(&session) {
+            live.cancel.cancel();
+        }
+        st.failed.retain(|k, _| k.session != session);
+        drop(st);
+        self.inner.cache.retain(|k, _| k.session != session);
+    }
+
+    /// Sets the memory budget (halved under memory pressure or when
+    /// minimised, restored after).
+    pub fn set_cache_bytes(&self, bytes: u64) {
+        self.inner.cache.set_capacity(bytes.max(1));
+    }
+
+    /// Bytes held by the memory cache.
+    pub fn cached_bytes(&self) -> u64 {
+        self.inner.cache.weight()
+    }
+}
+
+impl<P: Clone + Send + Sync + 'static> Inner<P> {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    async fn load(
+        &self,
+        key: &ImageKey,
+        permits: Arc<Semaphore>,
+    ) -> Result<(P, u64), ImageFailure> {
+        // A fetched body keeps its global slot until its decode ends, so the
+        // bodies held at once stay within the global limit however slow the
+        // decoders are; the session's own slot frees once the fetch is done.
+        // The session slot comes first, so a load waiting on it holds no
+        // global slot.
+        let mine = permits
+            .acquire_owned()
+            .await
+            .map_err(|_| ImageFailure::Unavailable)?;
+        let all = Arc::clone(&self.global)
+            .acquire_owned()
+            .await
+            .map_err(|_| ImageFailure::Unavailable)?;
+        let bytes = {
+            let _mine = mine;
+            let cap = u64::try_from(MAX_INPUT_BYTES).unwrap_or(u64::MAX);
+            self.fetch
+                .fetch(key.session, key.source.path(), cap)
+                .await
+                .map_err(|_| ImageFailure::Unavailable)?
+                .bytes
+        };
+        let decoder = Arc::clone(&self.decoders)
+            .acquire_owned()
+            .await
+            .map_err(|_| ImageFailure::Unavailable)?;
+        let fit = key.fit;
+        // Both permits live as long as the decode itself: a decode that ran
+        // over its budget keeps its slots until it really ends.
+        let job = tokio::task::spawn_blocking(move || {
+            let decoded = decode(&bytes, Some(fit));
+            drop((decoder, all));
+            decoded
+        });
+        let decoded = tokio::time::timeout(self.config.decode_budget, job)
+            .await
+            .map_err(|_| ImageFailure::TimedOut)?
+            .map_err(|_| ImageFailure::Decode(DecodeFailure::Corrupt))?
+            .map_err(ImageFailure::Decode)?;
+        let weight = u64::try_from(decoded.byte_size()).unwrap_or(u64::MAX);
+        let prepared =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (self.prepare)(decoded)))
+                .map_err(|_| ImageFailure::Decode(DecodeFailure::Corrupt))?;
+        Ok((prepared, weight))
+    }
+
+    fn tick(&self) {
+        self.ready.send_modify(|n| *n = n.wrapping_add(1));
+    }
+
+    /// Records a load's result unless its session ended meanwhile; `None`
+    /// is a cancelled load.
+    fn finish(&self, key: ImageKey, outcome: Option<Result<(P, u64), ImageFailure>>) {
+        let mut st = self.lock();
+        st.loading.remove(&key);
+        if !st.ended.contains(&key.session) {
+            let failure = match outcome {
+                None => None,
+                Some(Ok(entry)) => {
+                    self.cache.insert(key.clone(), entry);
+                    // Larger than the whole budget: refused by the cache.
+                    // Failing it stops a redraw from loading it again.
+                    (!self.cache.contains_key(&key))
+                        .then_some(ImageFailure::Decode(DecodeFailure::TooLarge))
+                }
+                Some(Err(f)) => Some(f),
+            };
+            if let Some(f) = failure {
+                if st.failed.len() >= MAX_FAILURES {
+                    st.failed.clear();
+                }
+                st.failed.insert(key, f);
+            }
+        }
+        drop(st);
+        self.tick();
+    }
+}
+
+/// Most failures remembered; past it they are forgotten (and retried).
+const MAX_FAILURES: usize = 4096;
+
+/// A load in flight: dropped without finishing (a panic), it clears the
+/// key from `loading` so it can load again.
+struct Pending<P: Clone + Send + Sync + 'static> {
+    inner: Arc<Inner<P>>,
+    key: Option<ImageKey>,
+}
+
+impl<P: Clone + Send + Sync + 'static> Drop for Pending<P> {
+    fn drop(&mut self) {
+        if let Some(key) = self.key.take() {
+            self.inner.lock().loading.remove(&key);
+            self.inner.tick();
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
+)]
+mod tests;
