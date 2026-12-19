@@ -13,8 +13,9 @@ pub use owncord_core::{
     AlertSink, AttemptId, Byline, ChannelRow, ConnectionState, Delta, DeltaGroup, DeltaKind,
     DeltaSink, DmPeer, DmRow, FailReason, GameActivity, HistoryEdge, ListeningActivity, LiveAlert,
     MemberRow, MemberTimeout, Mentions, MessageKey, MessageRow, PresenceRow, Reaction, ReplyRef,
-    ReplySnippet, ReplyTo, Rev, RoleRow, RowState, SEARCH_PAGE, SearchFailure, SearchRequest,
-    SearchSort, SharedAccumulator, UnreadRow, VisiblePanes, WindowKey, rich_of,
+    ReplySnippet, ReplyTo, RequestPreview, RequestRow, RequestSender, Rev, RoleRow, RowState,
+    SEARCH_PAGE, SearchFailure, SearchRequest, SearchSort, SharedAccumulator, UnreadRow,
+    VisiblePanes, WindowKey, rich_of,
 };
 pub use owncord_persist::AppPaths;
 pub use owncord_proto::RequestId;
@@ -23,7 +24,8 @@ pub use owncord_proto::payloads::{
     SearchPage, UserStatus, VoiceStateRow, message_too_long,
 };
 pub use owncord_proto::{
-    CategoryId, ChannelId, ChatMessageKind, ClientMessageId, MessageId, RoleId, SessionId, UserId,
+    CategoryId, ChannelId, ChatMessageKind, ClientMessageId, DmRequestId, MessageId, RoleId,
+    SessionId, UserId,
 };
 pub use owncord_transport::{AddrError, PendingCert, PinStore, ServerAddr, ServerKey};
 pub use owncord_voice_api::{
