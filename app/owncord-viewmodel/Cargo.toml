@@ -12,6 +12,7 @@ owncord-client.workspace = true
 owncord-bridge.workspace = true
 gpui.workspace = true
 jiff.workspace = true
+emojis.workspace = true
 
 [features]
 # A sample session for tests, screenshots and measurements.

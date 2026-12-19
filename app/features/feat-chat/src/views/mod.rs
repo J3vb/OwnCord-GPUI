@@ -19,6 +19,7 @@ pub mod offline;
 pub mod panels;
 pub(crate) mod pictures;
 pub mod pins;
+pub mod reaction_picker;
 pub(crate) mod rich;
 pub mod search;
 pub mod shell;

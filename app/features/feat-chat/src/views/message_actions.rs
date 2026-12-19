@@ -18,11 +18,12 @@ use owncord_ui::components::{HoverBar, HoverButton, first_line};
 use owncord_ui::kit::{ButtonKind, IconName, MenuItem};
 use owncord_ui::{ComposerEditor, ComposerEvent, ConfirmDialog, Key, MessageList, Text, Theme};
 
+use super::reaction_picker::MAX_DISTINCT_REACTIONS;
 use super::shell::ServerShell;
 
-/// The quick reactions: the current client's fixed picks, used until the
-/// picker keeps recent ones.
-pub(crate) const QUICK_REACTIONS: [&str; 3] = ["\u{1F44D}", "\u{2764}\u{FE0F}", "\u{1F602}"];
+/// How many quick reactions the hover bar shows (the newest picks, padded
+/// with the current client's fixed ones).
+pub(crate) const QUICK_REACTIONS: usize = 3;
 
 /// The reply being written (the bar above the composer).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -343,6 +344,18 @@ pub(crate) fn menu_items(
     shell: &WeakEntity<ServerShell>,
 ) -> Vec<MenuItem> {
     let mut items = Vec::new();
+    if let Some(message) = row.server_id().filter(|_| gates.react) {
+        let (shell, channel) = (shell.clone(), row.channel);
+        items.push(MenuItem::new(
+            Text::new(Key::MenuAddReaction),
+            move |window, cx| {
+                drop(shell.update(cx, |s, cx| {
+                    s.open_reaction_picker(channel, message, window, cx);
+                }));
+            },
+        ));
+        items.push(MenuItem::separator());
+    }
     if gates.reply {
         let (shell, row) = (shell.clone(), Arc::clone(row));
         items.push(MenuItem::new(
@@ -403,26 +416,44 @@ pub(crate) fn hover_bar(
     ix: usize,
     gates: Affordances,
     shell: &WeakEntity<ServerShell>,
+    quick: &[Arc<str>],
 ) -> Option<AnyElement> {
     let message = row.server_id()?;
     let channel = row.channel;
     let id = |name: &str| ElementId::NamedInteger(name.to_string().into(), ix as u64);
     let mut buttons = Vec::new();
     if gates.react {
-        for (n, emoji) in QUICK_REACTIONS.iter().enumerate() {
-            let mine = row.reactions.iter().any(|r| r.me && &*r.emoji == *emoji);
-            let shell = shell.clone();
+        let full = row.reactions.len() >= MAX_DISTINCT_REACTIONS;
+        for (n, emoji) in quick.iter().enumerate() {
+            let on = row.reactions.iter().find(|r| r.emoji == *emoji);
+            // A new emoji on a message at the cap is left out.
+            if full && on.is_none() {
+                continue;
+            }
+            let mine = on.is_some_and(|r| r.me);
+            let (shell, emoji) = (shell.clone(), Arc::clone(emoji));
             buttons.push(HoverButton::emoji(
                 id(&format!("quick-{n}")),
-                (*emoji).into(),
-                Text::new(Key::ActionReactWith).arg("name", (*emoji).to_string()),
+                SharedString::from(Arc::clone(&emoji)),
+                Text::new(Key::ActionReactWith).arg("name", emoji.to_string()),
                 move |_, cx| {
                     drop(shell.update(cx, |s, cx| {
-                        s.toggle_reaction(channel, message, (*emoji).to_string(), mine, cx);
+                        s.toggle_reaction(channel, message, emoji.to_string(), mine, cx);
                     }));
                 },
             ));
         }
+        let shell = shell.clone();
+        buttons.push(HoverButton::icon(
+            id("react"),
+            IconName::FaceSlightlySmilingPlus,
+            Text::new(Key::ActionReact),
+            move |window, cx| {
+                drop(shell.update(cx, |s, cx| {
+                    s.open_reaction_picker(channel, message, window, cx);
+                }));
+            },
+        ));
     }
     if gates.edit {
         let (shell, row) = (shell.clone(), Arc::clone(row));

@@ -19,6 +19,7 @@ use crate::activity::Activity;
 use crate::channel_tree::ChannelTree;
 use crate::composer_draft::ComposerDrafts;
 use crate::direct::DirectMessages;
+use crate::emoji_catalog::RecentEmoji;
 use crate::member_list::MemberList;
 use crate::message_window::MessageWindow;
 use crate::navigator::Navigator;
@@ -74,6 +75,8 @@ pub struct ViewModels {
     pub voice: Entity<VoiceCall>,
     /// Pin changes per channel (the pins list).
     pub pins: Entity<PinChanges>,
+    /// The emoji the viewer picked last (picker, quick reactions).
+    pub recent_emoji: Entity<RecentEmoji>,
     /// Who is in which voice channel, per session.
     rosters: HashMap<SessionId, VoiceRoster>,
     windows: HashMap<WindowKey, Entity<MessageWindow>>,
@@ -106,6 +109,7 @@ impl ViewModels {
             drafts: cx.new(|_| ComposerDrafts::new()),
             voice: cx.new(|_| VoiceCall::new()),
             pins: cx.new(|_| PinChanges::new()),
+            recent_emoji: cx.new(|_| RecentEmoji::new()),
             rosters: HashMap::new(),
             windows: HashMap::new(),
             tz,
