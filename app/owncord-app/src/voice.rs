@@ -52,3 +52,25 @@ pub fn start_client(
     );
     Client::start_with_servers(engine, outputs, ClientTimings::default(), servers, wake)
 }
+
+/// Audio clips in messages (D-156) play on the default output through the
+/// voice crate's clip stream, apart from any call.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct ClipDevice;
+
+struct ClipStream(owncord_voice::audio::ClipOutput);
+
+impl owncord_client::clips::AudioStream for ClipStream {
+    fn failed(&self) -> bool {
+        self.0.failed()
+    }
+}
+
+impl owncord_client::clips::AudioOut for ClipDevice {
+    fn start(
+        &self,
+        fill: owncord_client::clips::Fill,
+    ) -> Box<dyn owncord_client::clips::AudioStream> {
+        Box::new(ClipStream(owncord_voice::audio::ClipOutput::start(fill)))
+    }
+}

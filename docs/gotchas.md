@@ -968,6 +968,27 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-19; Status: resolved (2026-12-19).
 - Refs: `crates/owncord-persist/src/part_file.rs`.
 
+### G-445 symphonia does not decode Opus, the voice message codec
+- Symptom: symphonia 0.6.1 reads Ogg and WebM files whose track is Opus (it names the codec and reports the encoder delay) but has no Opus decoder, so voice messages, which are Ogg or WebM Opus, would not play.
+- Cause: symphonia ships no Opus codec; its registry has none to make.
+- Fix: the clip decoder keeps symphonia for the container and decodes Opus packets with opus-pure, reading the channel count and output gain from the stream's `OpusHead` and trimming the encoder delay and padding the container marks on each packet (D-156). symphonia's Ogg reader marks them; its WebM reader does not, so a WebM clip keeps its few milliseconds of encoder delay, which nobody hears. Surround Opus (mapping family 1 and up) is not played.
+- Date: 2026-12-19; Status: worked around.
+- Refs: `crates/owncord-client/src/clips/decode.rs`.
+
+### G-446 symphonia's WAV reader can panic on a malformed header
+- Symptom: a WAV whose header names an impossible channel count (65,535) panicked with "attempt to multiply with overflow" inside symphonia-format-riff 0.6.1 (`wave/chunks.rs`). The release profile keeps overflow checks on, so it panics there too.
+- Cause: the reader multiplies header fields without checking them.
+- Fix: `decode_clip` runs the decode inside `catch_unwind` and reports a panic as a corrupt clip; `a_malformed_header_is_a_corrupt_clip_not_a_crash` covers it. Any other library that parses files from other users should be wrapped the same way.
+- Date: 2026-12-19; Status: worked around.
+- Refs: `crates/owncord-client/src/clips/decode.rs`.
+
+### G-447 A test that cancels a tokio task saw no cancelled fetch
+- Symptom: a feature test that started a clip load and then cancelled it expected the fake fetch to be dropped unfinished, and most runs saw nothing dropped.
+- Cause: the load's `async` block calls `fetch_clip` only when tokio first polls it. Cancelled before that, the fetch was never made, so there was nothing to drop. The code was right; the test raced the runtime.
+- Fix: the test waits until the fake fetch has started before it cancels.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/features/feat-chat/tests/clips.rs`.
+
 ### G-246 A submit-on-Enter textarea types a newline after the submit
 - Symptom: the composer sent "text\n" and kept a newline after sending.
 - Cause: gpui-base 1.0.0's Enter handler raises `PressEnter` and lets the action propagate; a key that nothing handles is then typed as text, so the Enter becomes "\n".
