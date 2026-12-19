@@ -181,7 +181,11 @@ Groups (D-133, also a port of the current client): a group's events are one-line
 rows (icon, sentence, time); with a group in the main pane the right panel lists
 its people (you first, a crown on the owner, Add People, the owner's "…" menu
 per member); a right click on a tab or a Chats row offers Rename Group and Leave
-Group, or Close DM for a 1:1 DM. The popup has no member panel.
+Group, or Close DM for a 1:1 DM. The popup has no member panel. A "+" in the
+Direct panel's header opens the new message picker (D-134): search, the
+server's members but you, one pick opens the DM, two to nine create a group
+(the name field and "Create Group DM (n)" appear with the second pick); a
+refusal shows in the dialog.
 
 ## UI-13 Member list
 

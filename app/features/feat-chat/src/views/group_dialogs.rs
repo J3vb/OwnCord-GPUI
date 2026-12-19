@@ -26,7 +26,7 @@ use crate::{ChatActions, DmAction};
 /// Shows `view` on `host` as a dialog: Escape and a click on the scrim
 /// close it, and the focus goes back to what had it. Returns where the
 /// focus came from, for the dialog's own way out.
-fn present<V: Render>(
+pub(super) fn present<V: Render>(
     host: &Entity<OverlayHost>,
     view: &Entity<V>,
     window: &mut Window,
@@ -50,7 +50,7 @@ fn present<V: Render>(
 /// Closes the dialog on top of `host` the way the dialog's own button does,
 /// once the current update is over (the answer of a request comes from
 /// anywhere).
-fn close_later(
+pub(super) fn close_later(
     host: &WeakEntity<OverlayHost>,
     window: AnyWindowHandle,
     back: Option<FocusHandle>,
@@ -68,7 +68,7 @@ fn close_later(
 }
 
 /// The dialog's box: a title and the rows under it.
-fn frame(t: &ThemeTokens, title: Text) -> gpui::Div {
+pub(super) fn frame(t: &ThemeTokens, title: Text) -> gpui::Div {
     div()
         .w(px(440.))
         .p(t.space.s6)
@@ -87,7 +87,7 @@ fn frame(t: &ThemeTokens, title: Text) -> gpui::Div {
 }
 
 /// A muted line of help.
-fn help(t: &ThemeTokens, text: Text) -> gpui::Div {
+pub(super) fn help(t: &ThemeTokens, text: Text) -> gpui::Div {
     div()
         .mb(t.space.s2)
         .text_size(t.text.sm)
@@ -96,7 +96,7 @@ fn help(t: &ThemeTokens, text: Text) -> gpui::Div {
 }
 
 /// The refusal line, under the field.
-fn error_line(t: &ThemeTokens, id: &'static str, text: Text) -> gpui::Div {
+pub(super) fn error_line(t: &ThemeTokens, id: &'static str, text: Text) -> gpui::Div {
     div()
         .debug_selector(move || id.into())
         .mt(t.space.s2)
@@ -106,7 +106,7 @@ fn error_line(t: &ThemeTokens, id: &'static str, text: Text) -> gpui::Div {
 }
 
 /// Cancel and the main button, right-aligned.
-fn buttons(
+pub(super) fn buttons(
     t: &ThemeTokens,
     id: &'static str,
     confirm: Text,
@@ -338,15 +338,36 @@ pub(crate) fn candidates(
     query: &str,
     cx: &App,
 ) -> Vec<Candidate> {
+    candidates_in(
+        m,
+        view.session,
+        |user| view.members.iter().any(|g| g.user == user),
+        query,
+        cx,
+    )
+}
+
+/// The members of `session` that `skip` does not name, reachable people
+/// first, then by name, whose name holds `query` (case ignored). Nobody
+/// while the member list belongs to another session. The one source of the
+/// pickers' rows: Add People skips the group's members, the new message
+/// picker skips the viewer.
+pub(crate) fn candidates_in(
+    m: &ViewModels,
+    session: SessionId,
+    skip: impl Fn(UserId) -> bool,
+    query: &str,
+    cx: &App,
+) -> Vec<Candidate> {
     let members = m.members.read(cx);
-    if members.session() != Some(view.session) {
+    if members.session() != Some(session) {
         return Vec::new();
     }
     let query = query.trim().to_lowercase();
     let mut out: Vec<Candidate> = members
         .members()
         .iter()
-        .filter(|x| !view.members.iter().any(|g| g.user == x.user))
+        .filter(|x| !skip(x.user))
         .filter(|x| query.is_empty() || x.name.to_lowercase().contains(&query))
         .map(|x| Candidate {
             user: x.user,

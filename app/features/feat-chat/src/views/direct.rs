@@ -224,6 +224,28 @@ impl DirectDock {
         cx.notify();
     }
 
+    /// Closes the Direct panel when it is open.
+    pub(crate) fn close_panel(&mut self, cx: &mut Context<Self>) {
+        if self.models.read(cx).navigator.read(cx).direct_open() {
+            self.toggle_direct(cx);
+        }
+    }
+
+    /// A group the picker created in `session`: shown as a pick in the
+    /// Direct panel is, unless the viewer is no longer on `session` (the
+    /// answer of a request may come after a server switch, D-134).
+    pub(crate) fn show_created(
+        &mut self,
+        session: SessionId,
+        channel: ChannelId,
+        narrow: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.models.read(cx).navigator.read(cx).session() == Some(session) {
+            self.pick_chat(channel, narrow, cx);
+        }
+    }
+
     /// A click on a tab: shows its popup, or minimises it when shown.
     pub(crate) fn click_tab(&mut self, channel: ChannelId, cx: &mut Context<Self>) {
         self.more_open = false;

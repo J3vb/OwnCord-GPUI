@@ -935,6 +935,15 @@ mod tests {
         fn open_dm(&self, _: SessionId, _: owncord_client::types::UserId, _: &mut gpui::App) {}
         fn dm_action(&self, _: SessionId, _: crate::DmAction, _: crate::DmDone, _: &mut gpui::App) {
         }
+        fn create_group_dm(
+            &self,
+            _: SessionId,
+            _: Vec<owncord_client::types::UserId>,
+            _: String,
+            _: crate::GroupCreated,
+            _: &mut gpui::App,
+        ) {
+        }
     }
 
     /// A day that passed while the machine slept (the midnight timer did

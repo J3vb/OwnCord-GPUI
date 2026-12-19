@@ -77,6 +77,10 @@ pub enum DmAction {
 /// What a [`ChatActions::dm_action`] answers with, on the UI thread.
 pub type DmDone = Box<dyn FnOnce(Result<(), DmError>, &mut App)>;
 
+/// What a [`ChatActions::create_group_dm`] answers with, on the UI thread:
+/// the new group, or why it was not made.
+pub type GroupCreated = Box<dyn FnOnce(Result<ChannelId, DmError>, &mut App)>;
+
 /// What the shell asks of the client. The app implements it over
 /// `ClientHandle`; tests over fakes.
 pub trait ChatActions: 'static {
@@ -180,6 +184,23 @@ pub trait ChatActions: 'static {
     /// follows through the deltas, not through this answer: `done` is for
     /// the dialog that asked, which shows a refusal in place.
     fn dm_action(&self, session: SessionId, action: DmAction, done: DmDone, cx: &mut App);
+
+    /// Creates a group DM of the viewer and `recipients` (2 to 9 others) in
+    /// `session`, `name` being `""` or a trimmed, space-collapsed line of at
+    /// most 100 characters, and calls `done` on the UI thread (once, also
+    /// when the session is gone) with the new group once the client's DM
+    /// list holds it, or the refusal. Unlike [`ChatActions::dm_action`] it
+    /// answers a channel, and unlike [`ChatActions::open_dm`] it leaves
+    /// showing the group to the caller: the picker that asked is the one that
+    /// knows whether the viewer is still on `session`.
+    fn create_group_dm(
+        &self,
+        session: SessionId,
+        recipients: Vec<UserId>,
+        name: String,
+        done: GroupCreated,
+        cx: &mut App,
+    );
 }
 
 /// Registers the server shell as the `Server` destination.

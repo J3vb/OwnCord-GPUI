@@ -68,6 +68,15 @@ impl ChatActions for NoChat {
     fn log_out(&self, _: SessionId, _: &mut App) {}
     fn open_dm(&self, _: SessionId, _: owncord_client::types::UserId, _: &mut App) {}
     fn dm_action(&self, _: SessionId, _: feat_chat::DmAction, _: feat_chat::DmDone, _: &mut App) {}
+    fn create_group_dm(
+        &self,
+        _: SessionId,
+        _: Vec<owncord_client::types::UserId>,
+        _: String,
+        _: feat_chat::GroupCreated,
+        _: &mut App,
+    ) {
+    }
 }
 
 /// Advances the clock in 16 ms steps (a 60 Hz display) and returns the

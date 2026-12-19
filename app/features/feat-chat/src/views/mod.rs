@@ -14,6 +14,7 @@ pub(crate) mod group_dm;
 pub(crate) mod kind_row;
 pub mod message_actions;
 pub mod messages;
+pub(crate) mod new_message;
 pub mod offline;
 pub mod panels;
 pub(crate) mod pictures;
@@ -23,3 +24,5 @@ pub mod shell;
 pub mod status_menu;
 pub mod tabs;
 pub mod voice;
+
+pub use new_message::NewMessageView;

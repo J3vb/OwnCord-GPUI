@@ -152,6 +152,8 @@ pub(crate) enum Op {
     Rename,
     /// Leave Group or Close DM.
     Leave,
+    /// The new message picker creating a group.
+    Create,
 }
 
 /// The words of a refusal, as the current client's `groupActionErrorText`.
@@ -160,6 +162,8 @@ pub(crate) fn group_error(err: DmError, op: Op) -> Key {
         (_, Op::Leave) => Key::DmLeaveFailed,
         (DmError::RateLimited, _) => Key::ErrorRateLimited,
         (_, Op::Rename) => Key::DmRenameFailed,
+        (DmError::Refused, Op::Create) => Key::DmGroupRefused,
+        (_, Op::Create) => Key::DmCreateGroupFailed,
         (DmError::Full, _) => Key::GroupErrFull,
         (DmError::TimedOut, _) => Key::GroupErrTimedOut,
         (DmError::Refused, Op::Add) => Key::GroupErrCantAdd,
@@ -190,6 +194,8 @@ pub(crate) struct GroupState {
     notice: Option<SharedString>,
     rename: Option<WeakEntity<RenameDialog>>,
     add: Option<WeakEntity<AddPeopleDialog>>,
+    /// The new message picker (D-134).
+    pub(super) picker: Option<WeakEntity<super::new_message::NewMessageDialog>>,
 }
 
 impl ServerShell {
