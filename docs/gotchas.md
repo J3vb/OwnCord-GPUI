@@ -419,6 +419,41 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-19; Status: resolved (2026-12-19).
 - Refs: `app/features/feat-chat/src/views/new_message.rs`, `app/features/feat-chat/src/views/direct.rs` (`show_created`).
 
+### G-415 A message request's frame is never replayed and a resume has no `ready`
+- Symptom: none seen in a shipped build; found while designing the inbox. Reading `GET /dm-requests` only at `ready` would leave a request missed while offline out of the list until the next full resync, because a resumed reconnect (buffer replay) sends no `ready` and `dm_request` is not in the replay.
+- Cause: `dm_request` is unsequenced and its state is not in `ready` (protocol.md), so the inbox route is the only way to recover it, and a replay-resume skips `ready`.
+- Fix: the session reads the inbox at every `ready` and at every `auth_ok` that is a resume. A full resync reads once (at its `ready`), not twice. The tests `a_resumed_reconnect_reads_the_inbox_again` and `a_full_resync_reads_the_inbox_again` cover both; the first fails without the read in `on_auth_ok`.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-core/src/session.rs` (`on_auth_ok`, the `Ready` arm), `crates/owncord-core/src/session/dm_requests.rs`.
+
+### G-416 An older inbox read could undo a newer state
+- Symptom: none seen in a shipped build; found while writing the inbox state. A read taken before a reconnect and answered after the reconnect's own read, a frame that removed a request, or a decision's answer would bring a decided request back (or drop a new one).
+- Cause: the list is a snapshot taken when the server handled the read; everything after it is newer, and a plain replace cannot tell.
+- Fix: every read takes a sequence number and the frame revision when it starts. Only the newest read lands, and a request a frame or a decision touched since keeps that word (the snapshot's copy of it is skipped, and a row only the frame knew stays). Marks the landed read has seen are dropped. The tests `a_read_begun_before_a_reconnect_does_not_undo_the_newer_list`, `a_read_begun_before_a_frame_does_not_undo_it` and `a_read_begun_before_a_decision_does_not_bring_the_request_back` each fail without their part (the sequence check, the frame mark, the decision mark).
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-core/src/dm_requests.rs` (`begin_read`, `apply_list`, `apply_decided`).
+
+### G-417 A decision on a request that already left
+- Symptom: none seen in a shipped build; found while writing the decisions. Another device decided the request and this device's frame was missed (or arrived first, and a stale button was pressed): the server answers 409 (not pending) or 404, and a client that only shows an error keeps a row that can never be decided.
+- Cause: the server's answer says the request is gone, not that it was accepted; a request disappearing proves nothing, and an accept needs the row (the 200 does not name the DM).
+- Fix: a 409 or 404 reads the inbox again and answers `DmError::Stale` (new: "no longer waiting"); an accept of a request the session no longer holds is answered the same way with no call. The row is only ever removed by a frame, a 200 or a read. The tests `a_decision_on_a_request_decided_elsewhere_answers_stale_and_the_row_leaves` (fails without the re-read) and `a_decision_after_the_frame_removed_the_request_answers_cleanly` (fails without the no-call answer) cover them.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-core/src/session/dm_requests.rs` (`is_gone`, `start_decide_request`), `crates/owncord-client/src/error.rs` (`DmError::from_request`).
+
+### G-418 A reconnect test only resumes when the client already has a `last_seq`
+- Symptom: a test of the resume path passed even with the resume's read removed.
+- Cause: the fake server answers a full `ready` when the client's `last_seq` is 0, and `FakeServer::post` reaches only a connection that has the channel focused, so no sequenced frame had reached the client.
+- Fix: the test focuses a channel (`navigate`), posts one message, waits, and asserts the second `auth` carries a `last_seq` above 0 before it trusts the result. Mutation check: without the `auth_ok` read the test fails.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-client/tests/message_requests.rs` (`a_resumed_reconnect_reads_the_inbox_again`).
+
+### G-419 A decision's own frame hid a missing decision mark from the test
+- Symptom: the test that holds an inbox read, then decides the request, passed with the decision's mark removed.
+- Cause: the fake sent the `dm_request` frame to the deciding device too, and the frame's mark alone kept the stale snapshot out. The real server sends it to the recipient's other connections, so the deciding device may get none.
+- Fix: `FakeServer::silence_decision_frames` makes REST decisions send no frame; the test turns it on, so only the answer says the request left. The same switch backs `accepting_opens_the_dm_even_when_no_frame_follows`.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-testserver/src/server/requests.rs`, `crates/owncord-client/tests/message_requests.rs`.
+
 ### G-076 Fixture placeholders reuse `<id:string>` for client message ids
 - Symptom: contract tests fail to decode `chat_send` and `chat_send_ok` fixtures after placeholder substitution.
 - Cause: the epoch-2 fixtures write `<id:string>` both for envelope ids (UUIDs) and for `client_message_id`, which has its own strict `<13-digit ms>:<uuid v4>` format.

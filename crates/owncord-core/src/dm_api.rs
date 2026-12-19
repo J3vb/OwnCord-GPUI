@@ -5,10 +5,10 @@
 use std::sync::Arc;
 
 use owncord_proto::payloads::{
-    AddGroupMembersRequest, CreateGroupDmRequest, DmList, DmSummary, OpenDmReply, OpenDmRequest,
-    RenameGroupDmRequest, TransferGroupOwnerRequest,
+    AddGroupMembersRequest, CreateGroupDmRequest, DmList, DmRequestList, DmSummary, OpenDmReply,
+    OpenDmRequest, RenameGroupDmRequest, TransferGroupOwnerRequest,
 };
-use owncord_proto::{ChannelId, UserId};
+use owncord_proto::{ChannelId, DmRequestId, UserId};
 use owncord_transport::Transport;
 use secrecy::SecretString;
 
@@ -20,6 +20,32 @@ const DM_LIST_BODY_CAP: u64 = 2 * 1024 * 1024;
 
 /// Cap for the small open/close replies.
 const DM_SMALL_BODY_CAP: u64 = 64 * 1024;
+
+/// A recipient's decision on a waiting message request (api.md "Message
+/// Requests"). Only the recipient may decide, and only from `pending`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RequestDecision {
+    /// Trust the sender and open the conversation.
+    Accept,
+    /// Drop the request out of the inbox; nothing else changes.
+    Ignore,
+    /// The same as ignore for the server; the held message stays.
+    Delete,
+    /// Block the sender, then drop the request.
+    Block,
+}
+
+impl RequestDecision {
+    /// The last path part of `POST /api/v1/dm-requests/{id}/{action}`.
+    pub fn action(self) -> &'static str {
+        match self {
+            Self::Accept => "accept",
+            Self::Ignore => "ignore",
+            Self::Delete => "delete",
+            Self::Block => "block",
+        }
+    }
+}
 
 /// The DM routes.
 pub trait DmSource: Send + Sync + 'static {
@@ -83,6 +109,21 @@ pub trait DmSource: Send + Sync + 'static {
         &self,
         channel: ChannelId,
     ) -> BoxFuture<'static, Result<Option<DmSummary>, ApiError>>;
+
+    /// `GET /api/v1/dm-requests`: the viewer's waiting message requests,
+    /// newest first. The only way to recover a `dm_request` frame missed
+    /// while offline (D-135).
+    fn list_requests(&self) -> BoxFuture<'static, Result<DmRequestList, ApiError>>;
+
+    /// `POST /api/v1/dm-requests/{id}/{accept|ignore|delete|block}`. A
+    /// request that is no longer waiting answers 409 (or 404 when it is
+    /// not the viewer's or is gone); the body of a 200 (`id`, `state`,
+    /// `decided_at`) says nothing the status does not, so it is not read.
+    fn decide_request(
+        &self,
+        id: DmRequestId,
+        decision: RequestDecision,
+    ) -> BoxFuture<'static, Result<(), ApiError>>;
 }
 
 /// A session without DM routes: every call is [`ApiError::Unavailable`].
@@ -146,6 +187,18 @@ impl DmSource for NoDms {
         &self,
         _channel: ChannelId,
     ) -> BoxFuture<'static, Result<Option<DmSummary>, ApiError>> {
+        Box::pin(async { Err(ApiError::Unavailable) })
+    }
+
+    fn list_requests(&self) -> BoxFuture<'static, Result<DmRequestList, ApiError>> {
+        Box::pin(async { Err(ApiError::Unavailable) })
+    }
+
+    fn decide_request(
+        &self,
+        _id: DmRequestId,
+        _decision: RequestDecision,
+    ) -> BoxFuture<'static, Result<(), ApiError>> {
         Box::pin(async { Err(ApiError::Unavailable) })
     }
 }
@@ -349,6 +402,41 @@ impl DmSource for RestDms {
             summary_or_none("group dm icon", &body)
         })
     }
+
+    fn list_requests(&self) -> BoxFuture<'static, Result<DmRequestList, ApiError>> {
+        let this = self.clone();
+        Box::pin(async move {
+            let body = this
+                .transport
+                .get(
+                    "/api/v1/dm-requests",
+                    Some(&this.token),
+                    Some(DM_LIST_BODY_CAP),
+                )
+                .await?;
+            owncord_proto::decode_json::<DmRequestList>("dm request list", text(&body)?)
+                .map_err(|_| ApiError::BadReply)
+        })
+    }
+
+    fn decide_request(
+        &self,
+        id: DmRequestId,
+        decision: RequestDecision,
+    ) -> BoxFuture<'static, Result<(), ApiError>> {
+        let this = self.clone();
+        Box::pin(async move {
+            this.transport
+                .post_json(
+                    &format!("/api/v1/dm-requests/{id}/{}", decision.action()),
+                    &serde_json::Map::new(),
+                    Some(&this.token),
+                    Some(DM_SMALL_BODY_CAP),
+                )
+                .await?;
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]
@@ -368,6 +456,14 @@ mod tests {
         let s = summary_or_none("x", SUMMARY.as_bytes()).unwrap().unwrap();
         assert_eq!(s.channel_id.get(), 100);
         assert!(s.is_group);
+    }
+
+    #[test]
+    fn a_decision_names_its_route() {
+        assert_eq!(RequestDecision::Accept.action(), "accept");
+        assert_eq!(RequestDecision::Ignore.action(), "ignore");
+        assert_eq!(RequestDecision::Delete.action(), "delete");
+        assert_eq!(RequestDecision::Block.action(), "block");
     }
 
     #[test]
