@@ -167,8 +167,10 @@ Direct button; a tab or a pick in the Direct panel opens the conversation in a
 380 x 470 popup above the bottom bar with call, open in the main chat,
 minimise and close. One popup expanded at a time.
 
-Status: picked, not drawn yet. The Direct button appears with the DM screens
-(phase 2).
+Status: built as drawn for the Chats list (tabs, "+N" menu, Direct button and
+panel, popup). No call button until DM calls exist; the People and Requests
+tabs of the panel come with their screens. Below 800 px wide there are no tabs
+or popup: a pick opens the DM in the main chat.
 
 ## UI-13 Member list
 

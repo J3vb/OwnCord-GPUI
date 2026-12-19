@@ -515,6 +515,40 @@ pub enum Key {
     BrandTagline,
     /// The server-tab overflow button, "+{count}" (UI-08).
     TabsMore,
+    /// The composer's placeholder in a DM, "Message @{name}" (UI-12).
+    ComposerPlaceholderDm,
+    /// The second line of a DM tab while someone types.
+    DmTyping,
+    /// The Direct panel with no conversation.
+    DmEmpty,
+    /// The Direct panel's list heading.
+    DmChats,
+    /// The preview of a DM nobody wrote in.
+    DmNoMessages,
+    /// The tooltip of a DM tab's x.
+    DmCloseTab,
+    /// The popup button that moves a DM to the main pane.
+    DmOpenMain,
+    /// The popup button that folds it to its tab.
+    DmMinimise,
+    /// The "+N" menu entry that closes every hidden tab.
+    DmCloseThese,
+    /// The tooltip of the "+N" button.
+    DmHiddenTabs,
+    /// What an empty DM shows.
+    DmStart,
+    /// A DM's last line is under a minute old.
+    DmAgoNow,
+    /// A DM's last line is minutes old.
+    DmAgoMinutes,
+    /// A DM's last line is hours old.
+    DmAgoHours,
+    /// A DM's last line is days old.
+    DmAgoDays,
+    /// A DM's last line is months old.
+    DmAgoMonths,
+    /// A DM's last line is years old.
+    DmAgoYears,
 }
 
 fn english(key: Key) -> &'static str {
@@ -798,6 +832,23 @@ fn english(key: Key) -> &'static str {
         Key::ServersAddDuplicate => "This server is already in your list.",
         Key::ServersAddFull => "The saved-server list is full. Remove a server first.",
         Key::TabsMore => "+{count}",
+        Key::ComposerPlaceholderDm => "Message @{name}",
+        Key::DmTyping => "typing…",
+        Key::DmEmpty => "No direct messages yet",
+        Key::DmChats => "Chats",
+        Key::DmNoMessages => "No messages yet",
+        Key::DmCloseTab => "Close chat",
+        Key::DmOpenMain => "Open in the main chat",
+        Key::DmMinimise => "Minimise",
+        Key::DmCloseThese => "Close these tabs",
+        Key::DmHiddenTabs => "More chats",
+        Key::DmStart => "This is the start of your conversation with {name}.",
+        Key::DmAgoNow => "now",
+        Key::DmAgoMinutes => "{n}m",
+        Key::DmAgoHours => "{n}h",
+        Key::DmAgoDays => "{n}d",
+        Key::DmAgoMonths => "{n}mo",
+        Key::DmAgoYears => "{n}y",
         Key::BrandTagline => "Self-hosted chat \u{2014} Your server, your rules",
     }
 }
