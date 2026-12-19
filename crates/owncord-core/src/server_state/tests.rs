@@ -137,6 +137,17 @@ fn link_cards_come_from_ready_and_survive_the_next_auth_ok() {
 }
 
 #[test]
+fn threads_come_from_ready_and_survive_the_next_auth_ok() {
+    let mut s = ServerState::new();
+    s.apply_auth_ok(&auth_ok(json!({})));
+    assert!(!s.policies().threads);
+    assert_eq!(s.apply_threads(true).len(), 1);
+    assert!(s.apply_threads(true).is_empty(), "unchanged: no delta");
+    assert!(s.apply_auth_ok(&auth_ok(json!({}))).is_empty());
+    assert!(s.policies().threads);
+}
+
+#[test]
 fn categories_sort_and_keep_unchanged_rows() {
     let mut s = ServerState::new();
     let cat = |id: i64, name: &str, position: i64| WireCategory {

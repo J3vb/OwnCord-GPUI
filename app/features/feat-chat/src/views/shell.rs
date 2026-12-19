@@ -124,6 +124,8 @@ pub struct ServerShell {
     /// The DM tabs, the Direct button and the DM popup, their own view:
     /// typing in a DM redraws them and not the shell.
     pub(crate) dock: Entity<super::direct::DirectDock>,
+    /// A created thread to open once it arrives: (session, channel, starter).
+    pub(crate) pending_thread: Option<(SessionId, ChannelId, owncord_client::types::MessageId)>,
     /// The thread panel (UI-31), its own view like the DM popup.
     pub(crate) thread_panel: Entity<super::thread_panel::ThreadPanel>,
     /// The voice panel, its own view: its timer ticks each second.
@@ -195,7 +197,10 @@ impl ServerShell {
                 this.remeasure_on_new_names(cx);
             }),
             cx.observe(&pins, |this, _, cx| this.sync_pins(cx)),
-            cx.observe(&threads, |this, _, cx| this.remeasure_thread_starters(cx)),
+            cx.observe(&threads, |this, _, cx| {
+                this.remeasure_thread_starters(cx);
+                this.open_pending_thread(cx);
+            }),
         ];
         // Fields bind Up and Escape to their own actions, which run before
         // any key listener (G-463), so the shell looks at these keys first.
@@ -377,6 +382,7 @@ impl ServerShell {
             offline,
             dock,
             thread_panel,
+            pending_thread: None,
             voice_panel,
             voice_buttons,
             clock: Rc::new(std::time::Instant::now),
@@ -484,6 +490,7 @@ impl ServerShell {
             self.show_window(target, window, cx);
         }
         self.update_placeholder(window, cx);
+        self.open_pending_thread(cx);
         self.sync_pins(cx);
         cx.notify();
     }

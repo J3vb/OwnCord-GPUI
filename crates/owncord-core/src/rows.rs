@@ -1120,6 +1120,9 @@ pub struct ServerPolicies {
     /// a link without a card has none yet, and nothing is fetched from the
     /// linked site.
     pub link_cards: bool,
+    /// The server has threads (`ready.capabilities.threads`): only then
+    /// may a message start one.
+    pub threads: bool,
 }
 
 impl Default for ServerPolicies {
@@ -1138,6 +1141,7 @@ impl Default for ServerPolicies {
             voice_text_chat: true,
             video_fec: false,
             link_cards: false,
+            threads: false,
         }
     }
 }

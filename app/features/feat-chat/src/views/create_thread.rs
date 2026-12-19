@@ -1,0 +1,270 @@
+//! The Create Thread dialog (UI-31): a name, prefilled from the message's
+//! first line, then the thread opens in the right panel. A refusal shows in
+//! place and keeps the typed name; a thread someone else started on the
+//! same message first opens instead. As the current client's
+//! (J3vb/OwnCord `Client/src/features/threads/CreateThreadDialog.ts`),
+//! without its idle-period choice: the server's default (a day) applies.
+
+use std::rc::Rc;
+
+use gpui::{
+    AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
+    WeakEntity, Window, div, prelude::FluentBuilder as _,
+};
+use owncord_client::types::{
+    ActionOutcome, ChannelId, MAX_THREAD_NAME_CHARS, MessageId, MessageRow, SessionId,
+    ThreadAction, WsErrorCode, thread_name_is_valid,
+};
+use owncord_ui::{FieldEvent, Key, OverlayHost, Text, TextField, Theme};
+
+use super::group_dialogs::{buttons, close_later, error_line, frame, help, present};
+use super::shell::ServerShell;
+use crate::ChatActions;
+
+/// The default name for a thread started on `content`: its first line that
+/// is not blank, cut to fit.
+pub(crate) fn suggest_name(content: &str) -> String {
+    let line = content
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or_default();
+    line.trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_THREAD_NAME_CHARS)
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+/// The dialog's line for how a create ended; `None` when it ended with a
+/// thread to open (made, or someone else's on the same message).
+pub(crate) fn outcome_error(outcome: Option<ActionOutcome>) -> Option<Key> {
+    match outcome {
+        Some(ActionOutcome::Done | ActionOutcome::Refused(Some(WsErrorCode::ThreadExists))) => None,
+        Some(ActionOutcome::Refused(Some(code))) => Some(match code {
+            WsErrorCode::Forbidden => Key::ThreadCreateForbidden,
+            WsErrorCode::NotFound => Key::ThreadCreateGone,
+            WsErrorCode::RateLimited | WsErrorCode::SlowMode => Key::ThreadCreateRateLimited,
+            WsErrorCode::BadRequest => Key::ThreadCreateBadRequest,
+            WsErrorCode::TimedOut => Key::ThreadCreateTimedOut,
+            _ => Key::ThreadCreateFailed,
+        }),
+        Some(ActionOutcome::Unconfirmed) => Some(Key::ThreadCreateUnconfirmed),
+        Some(ActionOutcome::NotSent) => Some(Key::ThreadCreateOffline),
+        Some(ActionOutcome::Refused(None)) | None => Some(Key::ThreadCreateFailed),
+    }
+}
+
+/// "Create thread" over the shell.
+pub(crate) struct CreateThreadDialog {
+    shell: WeakEntity<ServerShell>,
+    chat: Rc<dyn ChatActions>,
+    host: WeakEntity<OverlayHost>,
+    window: AnyWindowHandle,
+    back: Option<FocusHandle>,
+    session: SessionId,
+    channel: ChannelId,
+    message: MessageId,
+    author: SharedString,
+    field: TextField,
+    error: Option<Text>,
+    busy: bool,
+    _field_events: gpui::Subscription,
+}
+
+impl CreateThreadDialog {
+    /// Opens the dialog over `shell`'s overlay for a thread on `row`.
+    pub(crate) fn open(
+        shell: &ServerShell,
+        shell_weak: WeakEntity<ServerShell>,
+        session: SessionId,
+        row: &MessageRow,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Entity<Self>> {
+        let message = row.server_id()?;
+        let (chat, host) = (Rc::clone(&shell.chat), shell.overlay.clone());
+        let field = TextField::new(Text::new(Key::ThreadNameLabel), false, window, cx);
+        field.set_value(suggest_name(&row.content), window, cx);
+        let handle = window.window_handle();
+        let (channel, author) = (row.channel, SharedString::from(row.author_name.to_string()));
+        let dialog = cx.new(|cx| {
+            let sub = field.subscribe(window, cx, |this: &mut Self, ev, window, cx| match ev {
+                FieldEvent::Submit => this.submit(window, cx),
+                FieldEvent::Changed => {
+                    if this.error.take().is_some() {
+                        cx.notify();
+                    }
+                }
+            });
+            Self {
+                shell: shell_weak,
+                chat,
+                host: host.downgrade(),
+                window: handle,
+                back: None,
+                session,
+                channel,
+                message,
+                author,
+                field,
+                error: None,
+                busy: false,
+                _field_events: sub,
+            }
+        });
+        let back = present(&host, &dialog, window, cx);
+        dialog.update(cx, |d, cx| {
+            d.back = back;
+            d.field.focus(window, cx);
+        });
+        Some(dialog)
+    }
+
+    /// Enter or Create thread: checks the name, then asks the client.
+    fn submit(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let name = self.field.value(cx).trim().to_owned();
+        if !thread_name_is_valid(&name) {
+            self.error = Some(
+                Text::new(Key::ThreadNameRequired).arg("max", MAX_THREAD_NAME_CHARS.to_string()),
+            );
+            cx.notify();
+            return;
+        }
+        // The channel may have been left under the dialog: send nothing.
+        let (session, channel, message) = (self.session, self.channel, self.message);
+        let there = self
+            .shell
+            .read_with(cx, |s, _| {
+                s.open.as_ref().map(|o| (o.session, o.channel)) == Some((session, channel))
+            })
+            .unwrap_or(false);
+        if !there {
+            close_later(&self.host, self.window, self.back.clone(), cx);
+            return;
+        }
+        self.busy = true;
+        self.error = None;
+        cx.notify();
+        let task = self.chat.thread_action(
+            session,
+            ThreadAction::Create {
+                channel,
+                message,
+                name,
+                auto_archive_minutes: None,
+            },
+            cx,
+        );
+        cx.spawn(async move |me, cx| {
+            let outcome = task.await;
+            drop(me.update(cx, |d, cx| d.answered(outcome, cx)));
+        })
+        .detach();
+    }
+
+    /// The client's answer: open the thread, or show the refusal in place
+    /// and keep the typed name.
+    fn answered(&mut self, outcome: Option<ActionOutcome>, cx: &mut Context<Self>) {
+        self.busy = false;
+        match outcome_error(outcome) {
+            None => {
+                let (session, channel, message) = (self.session, self.channel, self.message);
+                drop(self.shell.update(cx, |s, cx| {
+                    s.open_started_thread(session, channel, message, cx);
+                }));
+                close_later(&self.host, self.window, self.back.clone(), cx);
+            }
+            Some(key) => {
+                self.error = Some(Text::new(key));
+                cx.notify();
+            }
+        }
+    }
+}
+
+impl Render for CreateThreadDialog {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = *Theme::of(cx);
+        let (cancel, create) = (cx.entity().downgrade(), cx.entity().downgrade());
+        let host = self.host.clone();
+        let (window, back) = (self.window, self.back.clone());
+        frame(&t, Text::new(Key::ThreadCreateTitle))
+            .debug_selector(|| "create-thread".into())
+            .child(
+                div()
+                    .mb(t.space.s2)
+                    .text_size(t.text.xs)
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(t.colors.text_muted)
+                    .child(Text::new(Key::ThreadNameLabel).resolve().to_uppercase()),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "create-thread-field".into())
+                    .child(self.field.render("create-thread-input".into())),
+            )
+            .child(
+                div().mt(t.space.s2).child(help(
+                    &t,
+                    Text::new(Key::ThreadCreateHint)
+                        .arg("name", self.author.clone())
+                        .arg("max", MAX_THREAD_NAME_CHARS.to_string()),
+                )),
+            )
+            .when_some(self.error.clone(), |d, e| {
+                d.child(error_line(&t, "create-thread-error", e))
+            })
+            .child(buttons(
+                &t,
+                "create-thread",
+                Text::new(Key::ThreadCreateSubmit),
+                true,
+                self.busy,
+                move |_, cx| {
+                    drop(cancel.update(cx, |_, cx| close_later(&host, window, back.clone(), cx)));
+                },
+                move |window, cx| {
+                    drop(create.update(cx, |d, cx| d.submit(window, cx)));
+                },
+            ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_suggested_name_is_the_first_line_cut_to_fit() {
+        assert_eq!(suggest_name("\n  map vote  \nmore"), "map vote");
+        assert_eq!(suggest_name(""), "");
+        let long = "x".repeat(150);
+        assert_eq!(suggest_name(&long).chars().count(), MAX_THREAD_NAME_CHARS);
+    }
+
+    #[test]
+    fn a_thread_that_won_the_race_opens_and_refusals_say_why() {
+        assert_eq!(outcome_error(Some(ActionOutcome::Done)), None);
+        assert_eq!(
+            outcome_error(Some(ActionOutcome::Refused(Some(
+                WsErrorCode::ThreadExists
+            )))),
+            None
+        );
+        assert_eq!(
+            outcome_error(Some(ActionOutcome::Refused(Some(WsErrorCode::Forbidden)))),
+            Some(Key::ThreadCreateForbidden)
+        );
+        assert_eq!(
+            outcome_error(Some(ActionOutcome::NotSent)),
+            Some(Key::ThreadCreateOffline)
+        );
+        assert_eq!(outcome_error(None), Some(Key::ThreadCreateFailed));
+    }
+}
