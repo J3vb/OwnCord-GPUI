@@ -15,7 +15,9 @@ use feat_chat::{ChatActions, SendRejected, ServerShell};
 use gpui::{
     App, AppContext as _, Bounds, Entity, Pixels, Size, TestAppContext, VisualTestContext, px, size,
 };
-use owncord_client::types::{ChannelId, SessionId, UserStatus, WindowKey};
+use owncord_client::types::{
+    ChannelId, MessageAction, MessageId, SessionId, UserStatus, WindowKey,
+};
 use owncord_viewmodel::{TimeZone, ViewModels, VoiceControl, fixtures};
 
 #[derive(Default)]
@@ -32,6 +34,8 @@ struct Sent(
     RefCell<Vec<VoiceAsk>>,
     /// Log outs, by session.
     RefCell<Vec<SessionId>>,
+    /// Message actions, in order.
+    RefCell<Vec<(ChannelId, MessageId, MessageAction)>>,
     /// "Message" asks: (session, user).
     RefCell<Vec<(SessionId, owncord_client::types::UserId)>>,
 );
@@ -58,6 +62,16 @@ impl ChatActions for Chat {
         }
         self.0.0.borrow_mut().push((session, channel, text));
         Ok(())
+    }
+    fn message_action(
+        &self,
+        _: SessionId,
+        channel: ChannelId,
+        message: MessageId,
+        action: MessageAction,
+        _: &mut App,
+    ) {
+        self.0.7.borrow_mut().push((channel, message, action));
     }
     fn load_older(&self, _: SessionId, w: WindowKey, _: &mut App) {
         self.0.2.borrow_mut().push(("older", w.0));
@@ -94,7 +108,7 @@ impl ChatActions for Chat {
         self.0.6.borrow_mut().push(session);
     }
     fn open_dm(&self, session: SessionId, user: owncord_client::types::UserId, _: &mut App) {
-        self.0.7.borrow_mut().push((session, user));
+        self.0.8.borrow_mut().push((session, user));
     }
 }
 
@@ -378,6 +392,67 @@ fn an_appended_message_leaves_no_gap_above_it(cx: &mut TestAppContext) {
     assert_eq!(before.bottom(), newest.origin.y, "no gap between the rows");
     assert_eq!(before.size.height, last.size.height);
     assert_eq!(newest.bottom() + px(16.), typing.origin.y);
+}
+
+/// A reply shows the quote of its original above its head, and a click on
+/// a reaction chip adds the viewer's reaction (UI-26, UI-27).
+#[gpui::test]
+fn a_reply_quotes_its_original_and_a_chip_reacts(cx: &mut TestAppContext) {
+    use std::sync::Arc;
+
+    use owncord_client::types::{
+        DeltaGroup, DeltaKind, Reaction, ReactionAction, ReplyRef, ReplySnippet, Rev,
+    };
+
+    let (_, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    assert!(vcx.debug_bounds("reply-line").is_none());
+    let rows = fixtures::messages(fixtures::GENERAL, 13);
+    let parent = rows[11].server_id().unwrap();
+    let mut reply = (*rows[12]).clone();
+    reply.reply = Some(Arc::new(ReplyRef {
+        id: parent,
+        snippet: Some(ReplySnippet::Live {
+            author: Some(rows[11].author),
+            author_name: Arc::clone(&rows[11].author_name),
+            text: Arc::clone(&rows[11].content),
+            has_attachments: false,
+        }),
+    }));
+    reply.reactions = Arc::new([Reaction {
+        emoji: Arc::from("\u{1F44D}"),
+        count: 2,
+        me: false,
+    }]);
+    let message = reply.server_id().unwrap();
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(2),
+                    vec![DeltaKind::MessagesAppended {
+                        window: WindowKey(ch(fixtures::GENERAL)),
+                        rows: vec![Arc::new(reply)],
+                    }],
+                ),
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("reply-line").is_some());
+    click(&mut vcx, "reaction-chip-0");
+    assert_eq!(
+        *sent.7.borrow(),
+        [(
+            ch(fixtures::GENERAL),
+            message,
+            MessageAction::React {
+                emoji: "\u{1F44D}".into(),
+                action: ReactionAction::Add,
+            },
+        )]
+    );
 }
 
 /// The open channel is removed: the shell opens the first text channel.

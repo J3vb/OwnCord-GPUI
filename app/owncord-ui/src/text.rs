@@ -475,6 +475,8 @@ pub enum Key {
     ImportDoneNote,
     /// The done state's warning when pins did not come along.
     ImportDonePinsMissed,
+    /// The done state's line when settings came along.
+    ImportDoneSettings,
     /// "Done" on the import card.
     ImportDone,
     /// The link under Add Server that brings the card back.
@@ -515,6 +517,10 @@ pub enum Key {
     BrandTagline,
     /// The server-tab overflow button, "+{count}" (UI-08).
     TabsMore,
+    /// A reply whose original is gone or not loaded (UI-26).
+    ReplyDeleted,
+    /// A reply to a message with attachments and no text, "Attachment" (UI-26).
+    ReplyAttachment,
     /// The composer's placeholder in a DM, "Message @{name}" (UI-12).
     ComposerPlaceholderDm,
     /// The second line of a DM tab while someone types.
@@ -815,6 +821,7 @@ fn english(key: Key) -> &'static str {
         Key::ImportDonePinsMissed => {
             "Some trusted certificates or voice keys could not be copied. You will be asked to confirm those servers again."
         }
+        Key::ImportDoneSettings => "Your theme and other settings came along too.",
         Key::ImportDone => "Done",
         Key::ImportLink => "Import from the OwnCord app",
         Key::ServersMenu => "Server options",
@@ -846,6 +853,8 @@ fn english(key: Key) -> &'static str {
         Key::ServersAddDuplicate => "This server is already in your list.",
         Key::ServersAddFull => "The saved-server list is full. Remove a server first.",
         Key::TabsMore => "+{count}",
+        Key::ReplyDeleted => "Original message was deleted",
+        Key::ReplyAttachment => "Attachment",
         Key::ComposerPlaceholderDm => "Message @{name}",
         Key::DmTyping => "typing…",
         Key::DmEmpty => "No direct messages yet",

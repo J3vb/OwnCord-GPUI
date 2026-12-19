@@ -12,7 +12,9 @@ pub mod views;
 use std::rc::Rc;
 
 use gpui::{App, AppContext as _, Entity};
-use owncord_client::types::{ChannelId, SessionId, UserId, UserStatus, WindowKey};
+use owncord_client::types::{
+    ChannelId, MessageAction, MessageId, SessionId, UserId, UserStatus, WindowKey,
+};
 use owncord_ui::DestinationRegistry;
 use owncord_viewmodel::{RouteKind, ViewModels, VoiceControl};
 
@@ -45,6 +47,18 @@ pub trait ChatActions: 'static {
         text: String,
         cx: &mut App,
     ) -> Result<(), SendRejected>;
+
+    /// Edits, deletes, reacts to or pins `message` in `channel`. A reaction
+    /// shows at once; the rest follows the server's broadcast. A refusal
+    /// leaves the row as the server has it.
+    fn message_action(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        message: MessageId,
+        action: MessageAction,
+        cx: &mut App,
+    );
 
     /// Reads one page of older history into `window` (the reader nears its
     /// oldest row).

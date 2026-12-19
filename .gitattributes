@@ -1,1 +1,3 @@
 patches/*/** linguist-vendored
+# Byte-exact test stores (a LevelDB CURRENT file must keep its LF on Windows).
+crates/owncord-persist/tests/fixtures/** -text

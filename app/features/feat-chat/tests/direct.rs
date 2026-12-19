@@ -14,12 +14,15 @@ use feat_chat::{ChatActions, SendRejected, ServerShell};
 use gpui::{
     App, AppContext as _, Bounds, Entity, Pixels, Size, TestAppContext, VisualTestContext, px, size,
 };
-use owncord_client::types::{ChannelId, SessionId, UserId, UserStatus, WindowKey};
+use owncord_client::types::{
+    ChannelId, MessageAction, MessageId, SessionId, UserId, UserStatus, WindowKey,
+};
 use owncord_viewmodel::{TimeZone, ViewModels, VoiceControl, fixtures};
 
 #[derive(Default)]
 struct Sent(
     RefCell<Vec<(SessionId, ChannelId, String)>>,
+    RefCell<Vec<(ChannelId, MessageId, MessageAction)>>,
     /// "Message" asks: (session, user).
     RefCell<Vec<(SessionId, UserId)>>,
 );
@@ -54,8 +57,18 @@ impl ChatActions for Chat {
     fn leave_voice(&self, _: SessionId, _: &mut App) {}
     fn set_voice_control(&self, _: VoiceControl, _: &mut App) {}
     fn log_out(&self, _: SessionId, _: &mut App) {}
+    fn message_action(
+        &self,
+        _: SessionId,
+        channel: ChannelId,
+        message: MessageId,
+        action: MessageAction,
+        _: &mut App,
+    ) {
+        self.0.1.borrow_mut().push((channel, message, action));
+    }
     fn open_dm(&self, session: SessionId, user: UserId, _: &mut App) {
-        self.0.1.borrow_mut().push((session, user));
+        self.0.2.borrow_mut().push((session, user));
     }
 }
 
@@ -227,6 +240,55 @@ fn the_popup_is_anchored_to_its_tab_and_sends_to_the_dm(cx: &mut TestAppContext)
     assert_eq!(
         r.sent.0.borrow().as_slice(),
         [(session(), ch(DM), "hi there".to_owned())]
+    );
+}
+
+/// A reaction chip in the popup reacts in the DM, not in the channel the
+/// main pane shows.
+#[gpui::test]
+fn a_reaction_chip_in_the_popup_reacts_in_the_dm(cx: &mut TestAppContext) {
+    use std::sync::Arc;
+
+    use owncord_client::types::{DeltaGroup, DeltaKind, Reaction, ReactionAction, Rev};
+
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    r.open_tab(0);
+    assert!(r.drawn("dm-popup"));
+    let mut row = (*fixtures::messages(DM, 1)[0]).clone();
+    row.reactions = Arc::new([Reaction {
+        emoji: Arc::from("\u{1F44D}"),
+        count: 1,
+        me: true,
+    }]);
+    let message = row.server_id().unwrap();
+    let models = r.models.clone();
+    r.vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(2),
+                    vec![DeltaKind::MessagesAppended {
+                        window: WindowKey(ch(DM)),
+                        rows: vec![Arc::new(row)],
+                    }],
+                ),
+                cx,
+            );
+        });
+    });
+    r.vcx.run_until_parked();
+    r.click("reaction-chip-0");
+    assert_eq!(
+        r.sent.1.borrow().as_slice(),
+        [(
+            ch(DM),
+            message,
+            MessageAction::React {
+                emoji: "\u{1F44D}".into(),
+                action: ReactionAction::Remove,
+            },
+        )]
     );
 }
 

@@ -72,7 +72,7 @@ fn the_people_tab_lists_filters_and_messages(cx: &mut TestAppContext) {
     // does not close it.
     r.click("dm-person-message-0");
     assert_eq!(
-        r.sent.1.borrow().as_slice(),
+        r.sent.2.borrow().as_slice(),
         [(session(), UserId::new(5).unwrap())]
     );
     assert!(r.drawn("direct-panel"));
