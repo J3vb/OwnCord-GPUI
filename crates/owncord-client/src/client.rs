@@ -23,11 +23,11 @@ use std::time::Duration;
 use owncord_core::actions::{ActionOutcome, MessageAction};
 use owncord_core::presence::PresenceChange;
 use owncord_core::{
-    ConnectionState, Connector, DeltaGroup, DeltaKind, DmSource, HistorySource, LeaveOutcome,
-    NoDms, NoSearch, RestDms, RestHistory, RestSearch, Rev, SearchFailure, SearchRequest,
-    SearchSource, SendTicket, ServerSession, SessionCommand, SessionConfig, SessionHandle,
-    SessionParams, SharedAccumulator, SystemClock, TransportConnector, VisiblePanes, WallClock,
-    WindowKey, new_request_id,
+    AssetSource, ConnectionState, Connector, DeltaGroup, DeltaKind, DmSource, HistorySource,
+    LeaveOutcome, NoAssets, NoDms, NoSearch, RestAssets, RestDms, RestHistory, RestSearch, Rev,
+    SearchFailure, SearchRequest, SearchSource, SendTicket, ServerSession, SessionCommand,
+    SessionConfig, SessionHandle, SessionParams, SharedAccumulator, SystemClock,
+    TransportConnector, VisiblePanes, WallClock, WindowKey, new_request_id,
 };
 use owncord_platform::{AccountKind, Keychain, KeychainAccount};
 use owncord_proto::payloads::UserStatus;
@@ -132,6 +132,9 @@ pub struct ConnectParams {
     pub history: Arc<dyn HistorySource>,
     /// The DM routes ([`NoDms`] over a bare connector).
     pub dms: Arc<dyn DmSource>,
+    /// The custom emoji and sticker lists ([`NoAssets`] over a bare
+    /// connector).
+    pub assets: Arc<dyn AssetSource>,
     /// Message search over REST.
     pub search: Arc<dyn SearchSource>,
     /// Session timings.
@@ -178,6 +181,7 @@ impl ConnectParams {
             connector,
             history,
             dms: Arc::new(NoDms),
+            assets: Arc::new(NoAssets),
             search: Arc::new(NoSearch),
             config: SessionConfig::default(),
             clock: Arc::new(SystemClock),
@@ -196,6 +200,7 @@ impl ConnectParams {
             server: Some(transport.addr().clone()),
             history: Arc::new(RestHistory::new(Arc::clone(&transport), token.clone())),
             dms: Arc::new(RestDms::new(Arc::clone(&transport), token.clone())),
+            assets: Arc::new(RestAssets::new(Arc::clone(&transport), token.clone())),
             search: Arc::new(RestSearch::new(Arc::clone(&transport), token.clone())),
             connector: Arc::new(TransportConnector::new(transport)),
             token,
@@ -711,6 +716,7 @@ impl ClientHandle {
                 connector: params.connector,
                 history: params.history,
                 dms: params.dms,
+                assets: params.assets,
                 clock: params.clock,
                 sink: Arc::clone(&inner.deltas) as _,
                 alerts: Some(Arc::clone(&inner.alerts) as _),
@@ -1373,6 +1379,7 @@ mod tests {
                 connector: Arc::new(MemConnector::new(server.clone())),
                 history: server.history(),
                 dms: server.dms(),
+                assets: server.assets(),
                 search: server.search(),
                 config: SessionConfig::default(),
                 clock: Arc::new(ManualClock::new(1_800_000_000_000)),
