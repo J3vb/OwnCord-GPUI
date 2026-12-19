@@ -18,6 +18,7 @@ pub mod atomic;
 pub mod document;
 mod error;
 pub mod identity_pins;
+pub mod import_state;
 pub mod paths;
 pub mod pins;
 pub mod profiles;
@@ -34,6 +35,7 @@ pub use identity_pins::{
     IdentityPinFile, MAX_IDENTITY_PIN_ENTRIES, MAX_IDENTITY_PIN_KEY_BYTES,
     MAX_IDENTITY_PIN_VALUE_BYTES,
 };
+pub use import_state::ImportStateFile;
 pub use paths::{AppPaths, CURRENT_CLIENT_ID, current_client_data_dir};
 pub use pins::{MAX_PIN_ENTRIES, MAX_PIN_KEY_BYTES, MAX_PIN_VALUE_BYTES, PinFile};
 pub use profiles::{
