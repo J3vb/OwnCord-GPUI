@@ -7,11 +7,14 @@
 //! [`secrecy::SecretString`] and content-bearing types have a hand-written
 //! `Debug` that prints ids and sizes only (LOG-3, KEY-5).
 
+mod actions;
 mod channels;
 mod chat;
 mod connection;
 mod link_preview;
 mod members;
+mod moderation;
+mod polls;
 mod presence;
 mod read_state;
 mod ready;
@@ -19,6 +22,10 @@ mod rest;
 mod server;
 mod voice;
 
+pub use actions::{
+    ChatBulkDeleted, ChatDelete, ChatEdit, ChatPinned, MAX_REACTION_CHARS, ReactionAction,
+    ReactionAdd, ReactionCount, ReactionRemove, ReactionTarget, ReactionUpdate, reaction_is_valid,
+};
 pub use channels::{ChannelCreate, ChannelDelete, ChannelUpdate};
 pub use chat::{
     Attachment, ChannelFocus, ChatDeleted, ChatEdited, ChatMessage, ChatSend, ChatSendOk,
@@ -38,6 +45,11 @@ pub use members::{
     MemberBan, MemberJoin, MemberTimeouts, MemberUpdate, MemberUpdateBatch, RolesUpdate,
     UserUpdate, WireMember, WireRole, WireTimeout,
 };
+pub use moderation::{
+    AppealStatus, CommandReply, JoinAlarm, ModAction, ModActionKind, ModQueue, PluginBroadcast,
+    QueueState,
+};
+pub use polls::{PollCount, PollCreateOk, PollEndOk, PollUpdate, PollVoteOk};
 pub use presence::{
     Presence, PresenceBatch, PresenceUpdate, ReadyActivity, ReadyListening, Typing, UserStatus,
     WireActivity, WireListening,

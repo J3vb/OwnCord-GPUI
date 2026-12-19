@@ -31,8 +31,8 @@ pub mod voice_identity;
 
 pub use alert_queue::{ALERT_QUEUE, AlertQueue};
 pub use client::{
-    AccountData, Client, ClientHandle, ClientTimings, ConnectParams, TeardownKind, TeardownReport,
-    VOICE_SIGNAL_QUEUE,
+    AccountData, Client, ClientHandle, ClientTimings, ConnectParams, PinsReply, TeardownKind,
+    TeardownReport, VOICE_SIGNAL_QUEUE,
 };
 pub use error::{ClientError, SignInError};
 pub use flow::{
@@ -42,7 +42,10 @@ pub use flow::{
 pub use persistence::{PersistRoot, Persistence};
 pub use profiles::{ProfileError, ProfileImport, ProfileSink, ProfileStore, SavedServer};
 pub use servers::{ServerMap, register_voice_signalling};
-pub use settings::{NetworkSettings, SettingsStore};
+pub use settings::{
+    GroupValues, NetworkSettings, SettingError, SettingGroup, SettingValue, SettingsSink,
+    SettingsStore,
+};
 pub use signin::{SignInApi, SignInStep, SignOutApi, SignedIn, TotpChallenge, sign_in};
 pub use voice::{CallMedia, CallStatus, OwnershipMap, VoiceCounters, VoiceOrchestrator};
 pub use voice_identity::{

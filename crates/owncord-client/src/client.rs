@@ -20,26 +20,32 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use owncord_core::actions::{ActionOutcome, MessageAction};
 use owncord_core::presence::PresenceChange;
 use owncord_core::{
     ConnectionState, Connector, DeltaGroup, DeltaKind, HistorySource, LeaveOutcome, RestHistory,
     Rev, SendTicket, ServerSession, SessionCommand, SessionConfig, SessionHandle, SessionParams,
     SharedAccumulator, SystemClock, TransportConnector, VisiblePanes, WallClock, WindowKey,
+    new_request_id,
 };
 use owncord_platform::{AccountKind, Keychain, KeychainAccount};
 use owncord_proto::payloads::UserStatus;
-use owncord_proto::{ChannelId, RequestId, SessionId, UserId};
+use owncord_proto::{ChannelId, MessageId, RequestId, SessionId, UserId};
 use owncord_transport::{ServerAddr, Transport};
 use owncord_voice_api::{
     CallOwnership, CallSecurity, PeerVolume, VoiceEngine, VoiceOutputKind, VoiceOutputReceiver,
 };
 use secrecy::SecretString;
-use tokio::sync::{Notify, mpsc, watch};
+use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::alert_queue::AlertQueue;
+
+/// The answer of [`ClientHandle::load_pins`]: the pinned messages as rows.
+pub type PinsReply =
+    oneshot::Receiver<Result<Vec<Arc<owncord_core::MessageRow>>, owncord_core::ApiError>>;
 use crate::error::ClientError;
 use crate::servers::ServerMap;
 use crate::settings::SettingsStore;
@@ -785,6 +791,47 @@ impl ClientHandle {
             .send_message(channel, content)?)
     }
 
+    /// Edits, deletes, reacts to or pins `message` in `channel`. The
+    /// receiver answers once the server applied or refused it (see
+    /// [`owncord_core::actions`]); a reaction shows at once.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn message_action(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        message: MessageId,
+        action: MessageAction,
+    ) -> Result<oneshot::Receiver<ActionOutcome>, ClientError> {
+        let (reply, rx) = oneshot::channel();
+        self.session_handle(session)?.command(SessionCommand::Act {
+            request: new_request_id(),
+            channel,
+            message,
+            action,
+            reply,
+        })?;
+        Ok(rx)
+    }
+
+    /// Reads the pins of `channel`, most recently pinned first.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn load_pins(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+    ) -> Result<PinsReply, ClientError> {
+        let (reply, rx) = oneshot::channel();
+        self.session_handle(session)?
+            .command(SessionCommand::LoadPins { channel, reply })?;
+        Ok(rx)
+    }
+
     /// Sets the viewer's own status in `session` (`None` keeps the one
     /// last chosen, else `current`, the one the server last sent) and, when
     /// `custom_status` is `Some`, its custom status line (`""` clears it).
@@ -813,6 +860,22 @@ impl ClientHandle {
                 custom_status,
                 current,
             }))?)
+    }
+
+    /// Reports whether the user is away (no input for the auto-idle delay)
+    /// to every session: there an Online becomes an automatic Idle, and only
+    /// that Idle becomes Online again. Idempotent, so the app reports on
+    /// every idle poll; a session not ready yet or with a full command
+    /// queue takes the next report.
+    pub fn set_away(&self, away: bool) {
+        let handles: Vec<SessionHandle> = lock(&self.inner.registry)
+            .sessions
+            .values()
+            .map(|e| e.session.handle())
+            .collect();
+        for h in handles {
+            let _ = h.command(SessionCommand::Away(away));
+        }
     }
 
     /// Retry now: a session waiting to reconnect dials at once, a connected

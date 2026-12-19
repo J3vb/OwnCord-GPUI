@@ -434,6 +434,8 @@ mod tests {
             link_cards: Default::default(),
             client_message_id: None,
             mentions: Default::default(),
+            reactions: Arc::default(),
+            pinned: false,
             state: RowState::Delivered,
         })
     }

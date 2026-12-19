@@ -6205,6 +6205,7 @@ dependencies = [
  "owncord-ui",
  "owncord-viewmodel",
  "owncord-voice",
+ "raw-window-handle",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",

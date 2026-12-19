@@ -28,6 +28,8 @@ pub enum TrayError {
 /// it stays on the thread that made it.
 pub struct WindowsTray {
     icon: OsIcon,
+    /// The starting icon, shown again when a state has none.
+    base: TrayIcon,
 }
 
 impl std::fmt::Debug for WindowsTray {
@@ -51,6 +53,7 @@ impl WindowsTray {
     ) -> Result<Self, TrayError> {
         let image = Icon::from_rgba(icon.rgba.clone(), icon.width, icon.height)
             .map_err(|_| TrayError::BadIcon)?;
+        let icon_copy = icon.clone();
         let on_click = handler.clone();
         TrayIconEvent::set_event_handler(Some(move |event| {
             if let Some(action) = click_action(&event) {
@@ -70,15 +73,24 @@ impl WindowsTray {
             .with_menu_on_left_click(false)
             .build()
             .map_err(|e| TrayError::Unavailable(e.to_string()))?;
-        Ok(Self { icon })
+        Ok(Self {
+            icon,
+            base: icon_copy,
+        })
     }
 
-    /// Replaces the tooltip and menu.
+    /// Replaces the tooltip, menu and icon (`state.icon`, else the starting one).
     ///
     /// # Errors
     ///
     /// When Windows refuses the change.
     pub fn update(&self, state: &TrayState) -> Result<(), TrayError> {
+        let shown = state.icon.as_ref().unwrap_or(&self.base);
+        let image = Icon::from_rgba(shown.rgba.clone(), shown.width, shown.height)
+            .map_err(|_| TrayError::BadIcon)?;
+        self.icon
+            .set_icon(Some(image))
+            .map_err(|e| TrayError::Unavailable(e.to_string()))?;
         self.icon
             .set_tooltip(Some(&state.tooltip))
             .map_err(|e| TrayError::Unavailable(e.to_string()))?;

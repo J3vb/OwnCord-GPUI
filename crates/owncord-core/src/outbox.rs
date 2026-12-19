@@ -405,6 +405,8 @@ fn echo(e: &Entry, me: UserId, my_name: &Arc<str>) -> MessageRow {
         link_cards: Default::default(),
         client_message_id: Some(e.id),
         mentions: Default::default(),
+        reactions: Arc::default(),
+        pinned: false,
         state: match e.state {
             EntryState::Pending => RowState::Pending,
             EntryState::Failed(r) => RowState::Failed(r),

@@ -413,6 +413,8 @@ pub enum Key {
     SavedServersUnreadable,
     /// The voice peer pin file did not load; voice is off (`{path}`).
     SavedVoicePinsUnreadable,
+    /// The settings file did not load; defaults this run (`{path}`).
+    SavedSettingsUnreadable,
     /// A saved file from a newer version (`{path}`).
     SavedFileNewer,
     /// "Server Name".
@@ -656,6 +658,9 @@ fn english(key: Key) -> &'static str {
         }
         Key::SavedVoicePinsUnreadable => {
             "Saved voice security keys could not be read from {path}. Voice calls are off this run. Fix that file, then restart OwnCord."
+        }
+        Key::SavedSettingsUnreadable => {
+            "Settings could not be read from {path}. OwnCord uses its defaults this run and changes are not saved until the file is fixed or removed."
         }
         Key::SavedFileNewer => {
             "{path} was saved by a newer version of OwnCord. Changes are not saved this run."
