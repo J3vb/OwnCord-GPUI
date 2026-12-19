@@ -21,7 +21,7 @@ use owncord_ui::components::Avatar;
 use owncord_ui::kit::icon;
 use owncord_ui::{
     Button, ButtonKind, ConfirmDialog, FieldEvent, Key, MenuItem, OverlayHost, Text, TextField,
-    Theme, UserText,
+    Theme, ThemeTokens, UserText,
 };
 use owncord_viewmodel::{SettingsGroup, SettingsTab, ViewModels};
 
@@ -538,8 +538,126 @@ impl SettingsWindow {
             )
     }
 
+    /// Picks the theme `value` (a registry theme name).
+    pub fn pick_theme(&mut self, value: &str, cx: &mut Context<Self>) {
+        self.actions
+            .store()
+            .set(registry::THEME, SettingValue::Text(Arc::from(value)))
+            .ok();
+        cx.notify();
+    }
+
+    /// The theme the setting names now.
+    #[must_use]
+    pub fn theme_choice(&self) -> String {
+        self.actions
+            .store()
+            .get(registry::THEME)
+            .and_then(|v| v.as_text().map(str::to_owned))
+            .unwrap_or_default()
+    }
+
+    /// One tile per theme: a small picture of its surfaces and accent over
+    /// its name; the chosen one has an accent ring (the current client's
+    /// radio cards).
+    fn theme_tiles(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let t = *Theme::of(cx);
+        let c = t.colors;
+        let chosen = self.theme_choice();
+        let picture = |p: ThemeTokens| {
+            div()
+                .flex_1()
+                .h_full()
+                .flex()
+                .bg(p.colors.bg_tertiary)
+                .child(div().w(px(14.)).h_full().bg(p.colors.bg_secondary))
+                .child(
+                    div()
+                        .flex_1()
+                        .p(px(5.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.))
+                        .bg(p.colors.bg_primary)
+                        .child(
+                            div()
+                                .h(px(4.))
+                                .w(px(28.))
+                                .rounded_full()
+                                .bg(p.colors.text_normal),
+                        )
+                        .child(
+                            div()
+                                .h(px(4.))
+                                .w(px(20.))
+                                .rounded_full()
+                                .bg(p.colors.text_muted),
+                        )
+                        .child(
+                            div()
+                                .h(px(6.))
+                                .w(px(16.))
+                                .rounded_full()
+                                .bg(p.colors.accent),
+                        ),
+                )
+        };
+        let tiles = pages::THEME_TILES.iter().map(|&(value, label)| {
+            let on = chosen == value;
+            let id = SharedString::from(format!("settings-theme-{value}"));
+            let sel = id.to_string();
+            let art = if value == "system" {
+                div()
+                    .size_full()
+                    .flex()
+                    .child(picture(ThemeTokens::for_setting("dark", true)))
+                    .child(picture(ThemeTokens::for_setting("light", false)))
+            } else {
+                div()
+                    .size_full()
+                    .flex()
+                    .child(picture(ThemeTokens::for_setting(value, true)))
+            };
+            div()
+                .id(id)
+                .debug_selector(move || sel.clone())
+                .w(px(112.))
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| this.pick_theme(value, cx)))
+                .child(
+                    div()
+                        .h(px(64.))
+                        .overflow_hidden()
+                        .rounded(t.radius.sm)
+                        .border_2()
+                        .border_color(if on { c.accent } else { c.border })
+                        .child(art),
+                )
+                .child(
+                    div()
+                        .text_size(t.text.sm)
+                        .text_color(if on { c.header_primary } else { c.text_normal })
+                        .when(on, |d| d.font_weight(FontWeight::SEMIBOLD))
+                        .child(Text::new(label).resolve()),
+                )
+        });
+        div()
+            .py(px(10.))
+            .flex()
+            .flex_wrap()
+            .gap(px(12.))
+            .children(tiles)
+    }
+
     fn page(&self, tab: SettingsTab, cx: &mut Context<Self>) -> Vec<AnyElement> {
         match tab {
+            SettingsTab::Appearance => {
+                let tiles = self.theme_tiles(cx).into_any_element();
+                vec![section(Key::SettingsTheme, [tiles], cx)]
+            }
             SettingsTab::VoiceVideo => {
                 let note = Some(Text::new(Key::SettingsDevicesNextCall).resolve());
                 let input = self.device_picker(DeviceKind::AudioInput, cx);

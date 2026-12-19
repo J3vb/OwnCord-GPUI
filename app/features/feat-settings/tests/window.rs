@@ -125,7 +125,7 @@ fn the_window_opens_on_a_built_page_and_escape_closes_it(cx: &mut TestAppContext
     open_tab(&mut vcx, &models, SettingsTab::ALL[0]);
     let w = bounds(&mut vcx, "settings-window");
     assert!((f32::from(w.size.width) - (1280. - 2. * 115.2)).abs() < 1.);
-    bounds(&mut vcx, "settings-input-device");
+    bounds(&mut vcx, "settings-theme-gunmetal");
     assert!(
         vcx.debug_bounds("settings-tab-account").is_none(),
         "no dead tab"
@@ -133,7 +133,7 @@ fn the_window_opens_on_a_built_page_and_escape_closes_it(cx: &mut TestAppContext
 
     click(&mut vcx, "settings-tab-about");
     assert_eq!(open_now(&mut vcx, &models), Some(SettingsTab::About));
-    assert!(vcx.debug_bounds("settings-input-device").is_none());
+    assert!(vcx.debug_bounds("settings-theme-gunmetal").is_none());
 
     vcx.simulate_keystrokes("escape");
     vcx.run_until_parked();
@@ -247,4 +247,18 @@ fn closing_drops_the_dialog_and_gives_the_focus_back(cx: &mut TestAppContext) {
         vcx.debug_bounds("settings-log-out-confirm").is_none(),
         "the old dialog is gone"
     );
+}
+
+#[gpui::test]
+fn a_theme_tile_saves_the_theme(cx: &mut TestAppContext) {
+    let (view, fake, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::Appearance);
+    assert_eq!(vcx.update(|_, cx| view.read(cx).theme_choice()), "gunmetal");
+    click(&mut vcx, "settings-theme-light");
+    assert_eq!(
+        fake.store.get(registry::THEME),
+        Some(SettingValue::Text(Arc::from("light")))
+    );
+    click(&mut vcx, "settings-theme-system");
+    assert_eq!(vcx.update(|_, cx| view.read(cx).theme_choice()), "system");
 }

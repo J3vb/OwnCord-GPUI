@@ -178,7 +178,7 @@ Settings rows are the settings tabs of the current client.
 | Settings tab: Account | not started |
 | Settings tab: Safety | not started |
 | Settings tab: My uploads | not started |
-| Settings tab: Appearance | not started |
+| Settings tab: Appearance | partial: theme tiles (Dark, Neon glow, Midnight, Gunmetal, Light, Match my computer) that apply at once and follow the OS mode; font size, zoom, density, time format, custom themes and the rest not started |
 | Settings tab: Accessibility | not started |
 | Settings tab: Voice & Video | partial: input and output device pickers (a change applies from the next call); volumes, camera, noise suppression and the rest not started |
 | Settings tab: Text & Images | not started |
