@@ -229,6 +229,10 @@ pub struct ChatMessage {
     /// block reads as absent.
     #[serde(default, deserialize_with = "lenient")]
     pub imported_author: Option<ImportedAuthor>,
+    /// Link cards the server built (history reads only; live frames carry
+    /// none and the cards follow in `message_link_previews`).
+    #[serde(default, deserialize_with = "super::link_preview::cards")]
+    pub link_previews: Vec<super::LinkPreview>,
 }
 
 impl ServerPayload for ChatMessage {
@@ -247,6 +251,7 @@ impl fmt::Debug for ChatMessage {
             .field("kind", &self.kind)
             .field("webhook", &self.webhook_author.is_some())
             .field("imported", &self.imported_author.is_some())
+            .field("link_previews", &self.link_previews.len())
             .finish_non_exhaustive()
     }
 }
