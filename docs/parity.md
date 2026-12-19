@@ -211,7 +211,7 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| Message search | not started |
+| Message search | partial: search request, filters, paging and results model (no results panel yet) |
 | Quick switcher | not started |
 | Emoji / member / channel autocomplete | not started |
 

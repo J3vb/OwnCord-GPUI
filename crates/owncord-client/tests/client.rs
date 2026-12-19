@@ -79,6 +79,7 @@ fn params_with(server: &FakeServer, token: &str, conn: MemConnector) -> ConnectP
         connector: Arc::new(conn),
         history: server.history(),
         dms: server.dms(),
+        search: server.search(),
         config: SessionConfig::default(),
         clock: Arc::new(ManualClock::new(1_800_000_000_000)),
         identity_public_key: None,

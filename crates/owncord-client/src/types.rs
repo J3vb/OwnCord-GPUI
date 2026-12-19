@@ -8,11 +8,13 @@ pub use owncord_core::{
     AlertSink, AttemptId, Byline, ChannelRow, ConnectionState, Delta, DeltaGroup, DeltaKind,
     DeltaSink, DmPeer, DmRow, FailReason, GameActivity, HistoryEdge, ListeningActivity, LiveAlert,
     MemberRow, MemberTimeout, Mentions, MessageKey, MessageRow, PresenceRow, Rev, RoleRow,
-    RowState, SharedAccumulator, UnreadRow, VisiblePanes, WindowKey, rich_of,
+    RowState, SEARCH_PAGE, SearchFailure, SearchRequest, SearchSort, SharedAccumulator, UnreadRow,
+    VisiblePanes, WindowKey, rich_of,
 };
 pub use owncord_proto::RequestId;
 pub use owncord_proto::payloads::{
-    ChannelKind, MAX_MESSAGE_CHARS, MessageKind, UserStatus, VoiceStateRow, message_too_long,
+    ChannelKind, MAX_MESSAGE_CHARS, MessageKind, SearchHit, SearchPage, UserStatus, VoiceStateRow,
+    message_too_long,
 };
 pub use owncord_proto::{
     CategoryId, ChannelId, ClientMessageId, MessageId, RoleId, SessionId, UserId,

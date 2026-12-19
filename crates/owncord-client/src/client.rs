@@ -24,9 +24,10 @@ use owncord_core::actions::{ActionOutcome, MessageAction};
 use owncord_core::presence::PresenceChange;
 use owncord_core::{
     ConnectionState, Connector, DeltaGroup, DeltaKind, DmSource, HistorySource, LeaveOutcome,
-    NoDms, RestDms, RestHistory, Rev, SendTicket, ServerSession, SessionCommand, SessionConfig,
-    SessionHandle, SessionParams, SharedAccumulator, SystemClock, TransportConnector, VisiblePanes,
-    WallClock, WindowKey, new_request_id,
+    NoDms, NoSearch, RestDms, RestHistory, RestSearch, Rev, SearchFailure, SearchRequest,
+    SearchSource, SendTicket, ServerSession, SessionCommand, SessionConfig, SessionHandle,
+    SessionParams, SharedAccumulator, SystemClock, TransportConnector, VisiblePanes, WallClock,
+    WindowKey, new_request_id,
 };
 use owncord_platform::{AccountKind, Keychain, KeychainAccount};
 use owncord_proto::payloads::UserStatus;
@@ -131,6 +132,8 @@ pub struct ConnectParams {
     pub history: Arc<dyn HistorySource>,
     /// The DM routes ([`NoDms`] over a bare connector).
     pub dms: Arc<dyn DmSource>,
+    /// Message search over REST.
+    pub search: Arc<dyn SearchSource>,
     /// Session timings.
     pub config: SessionConfig,
     /// The wall clock.
@@ -175,6 +178,7 @@ impl ConnectParams {
             connector,
             history,
             dms: Arc::new(NoDms),
+            search: Arc::new(NoSearch),
             config: SessionConfig::default(),
             clock: Arc::new(SystemClock),
             identity_public_key: None,
@@ -192,6 +196,7 @@ impl ConnectParams {
             server: Some(transport.addr().clone()),
             history: Arc::new(RestHistory::new(Arc::clone(&transport), token.clone())),
             dms: Arc::new(RestDms::new(Arc::clone(&transport), token.clone())),
+            search: Arc::new(RestSearch::new(Arc::clone(&transport), token.clone())),
             connector: Arc::new(TransportConnector::new(transport)),
             token,
             config: SessionConfig::default(),
@@ -201,6 +206,15 @@ impl ConnectParams {
             leave_owed: false,
             account: None,
         }
+    }
+}
+
+impl ConnectParams {
+    /// The same parameters with message search served by `search`.
+    #[must_use]
+    pub fn with_search(mut self, search: Arc<dyn SearchSource>) -> Self {
+        self.search = search;
+        self
     }
 }
 
@@ -239,6 +253,7 @@ struct Entry {
     router: JoinHandle<()>,
     token: SecretString,
     account: Option<AccountData>,
+    search: Arc<dyn SearchSource>,
 }
 
 #[derive(Default)]
@@ -725,6 +740,7 @@ impl ClientHandle {
                     router,
                     token: params.token,
                     account: params.account,
+                    search: params.search,
                 },
             );
             if let Some(identity) = identity {
@@ -983,6 +999,52 @@ impl ClientHandle {
         Ok(self
             .session_handle(session)?
             .command(SessionCommand::JumpToPresent { window })?)
+    }
+
+    /// Searches `session`'s server for messages: one page of hits. The
+    /// request runs outside the session (no deltas); a session that ends
+    /// meanwhile still answers.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] at once; the future fails with a
+    /// [`SearchFailure`]. A request refused as a bad query while it named
+    /// a time zone is sent once more without the zone.
+    pub fn search(
+        &self,
+        session: SessionId,
+        request: SearchRequest,
+    ) -> Result<
+        impl Future<Output = Result<owncord_proto::payloads::SearchPage, SearchFailure>>
+        + Send
+        + 'static,
+        ClientError,
+    > {
+        let source = lock(&self.inner.registry)
+            .sessions
+            .get(&session)
+            .map(|e| Arc::clone(&e.search))
+            .ok_or(ClientError::NoSession)?;
+        Ok(async move {
+            let first = source.search(request.clone()).await;
+            // A system time zone the server does not know is a 400 for
+            // every search: ask once more without it (UTC day bounds).
+            let reply = match first {
+                Err(e)
+                    if SearchFailure::from(&e) == SearchFailure::BadQuery
+                        && request.tz.is_some() =>
+                {
+                    source
+                        .search(SearchRequest {
+                            tz: None,
+                            ..request
+                        })
+                        .await
+                }
+                other => other,
+            };
+            reply.map_err(|e| SearchFailure::from(&e))
+        })
     }
 
     /// Joins voice because the user clicked (`user_initiated: true`).
@@ -1311,6 +1373,7 @@ mod tests {
                 connector: Arc::new(MemConnector::new(server.clone())),
                 history: server.history(),
                 dms: server.dms(),
+                search: server.search(),
                 config: SessionConfig::default(),
                 clock: Arc::new(ManualClock::new(1_800_000_000_000)),
                 identity_public_key: None,

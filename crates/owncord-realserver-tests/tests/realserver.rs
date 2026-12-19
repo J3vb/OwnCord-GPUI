@@ -459,3 +459,58 @@ async fn teardown_with_an_in_flight_voice_token() {
     one.client.handle().shutdown().await;
     two.shutdown().await;
 }
+
+/// Message search against the real server: words and a `from:` filter find
+/// the sent messages (the reply shape decodes), and a filter-only search
+/// pages newest first with the server's cursor.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs the pinned OwnCord server: scripts/realserver.sh test"]
+async fn message_search() {
+    use owncord_client::types::{SearchRequest, SearchSort};
+
+    let server = Server::start().await;
+    let seeded = server.seed().await;
+    let general = seeded.general;
+    let ta = server.transport(server.port).await;
+    let mut alice = Device::new("alice");
+    alice
+        .connect(ta.clone(), password_sign_in(&ta, "alice").await, general)
+        .await;
+    for i in 0..3 {
+        let text = format!("searchable kiwifruit {i}");
+        alice.send(general, &text).await;
+        alice.wait_delivered(general, &text).await;
+    }
+    let req = |q: &str| SearchRequest {
+        tz: Some("Europe/Brussels".to_owned()),
+        ..SearchRequest::new(q)
+    };
+    let (h, sid) = (alice.h(), alice.sid());
+
+    let page = h
+        .search(sid, req("kiwifru from:alice"))
+        .unwrap()
+        .await
+        .unwrap();
+    assert_eq!(page.results.len(), 3);
+    assert!(page.next_before.is_none(), "relevance with words: one page");
+    assert!(
+        page.results
+            .iter()
+            .all(|r| r.channel_id == general && r.user.username == "alice")
+    );
+
+    let mut filters = req("from:alice");
+    filters.limit = 2;
+    let first = h.search(sid, filters.clone()).unwrap().await.unwrap();
+    assert_eq!(first.results.len(), 2);
+    let cursor = first.next_before.expect("a filter-only search pages");
+    let next = filters.next_page(cursor);
+    assert_eq!(next.sort, SearchSort::Recent);
+    let second = h.search(sid, next).unwrap().await.unwrap();
+    assert!(!second.results.is_empty());
+    assert!(second.results.iter().all(|r| r.message_id < cursor));
+
+    alice.assert_protocol_clean();
+    alice.shutdown().await;
+}
