@@ -174,8 +174,9 @@ fn push_badge_on(window: Option<NativeWindow>, cx: &mut App) {
 fn native(window: &gpui::Window) -> Option<NativeWindow> {
     #[cfg(windows)]
     {
-        use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
-        match window.window_handle().ok()?.as_raw() {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        // The trait's method: `Window` has an inherent `window_handle` too.
+        match HasWindowHandle::window_handle(window).ok()?.as_raw() {
             RawWindowHandle::Win32(h) => Some(NativeWindow::Win32(h.hwnd.get())),
             _ => None,
         }
