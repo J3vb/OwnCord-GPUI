@@ -3,15 +3,16 @@
 //! 420 px: the host, the title as a link, the description, and an 80 px
 //! thumbnail at the right or, for a wide picture, a large one under the
 //! text. A YouTube card shows the title and a 16:9 still with a play
-//! button; playing opens the browser.
+//! button; playing opens the browser. A link to an image on another site
+//! is drawn by `external` (UI-21).
 
 use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement as _, ObjectFit,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window,
-    div, img, px,
+    ParentElement as _, StatefulInteractiveElement as _, Styled as _, StyledImage as _, WeakEntity,
+    Window, div, img, px,
 };
 use owncord_client::images::ImageState;
 use owncord_client::types::{LinkPreviewImage, MessageRow, SessionId};
@@ -20,6 +21,8 @@ use owncord_ui::{Key, Text, Theme, UserText};
 use owncord_viewmodel::embeds::{CardImage, Embed, embeds as plan};
 use owncord_viewmodel::media_layout::MAX_WIDTH;
 
+use super::external::external_image;
+use super::shell::ServerShell;
 use crate::pictures::Pictures;
 
 /// Side thumbnail, square, in logical pixels.
@@ -30,12 +33,16 @@ const BAR: f32 = 4.;
 const PAD: f32 = 12.;
 
 /// The embeds under a row, or `None` when it has none. `server_builds` is
-/// the session's link-card policy.
+/// the session's link-card policy; `server` its saved server's key, which
+/// items from other sites need (consent is per server).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn embeds(
     session: SessionId,
+    server: Option<&Arc<str>>,
     row: usize,
     message: &MessageRow,
     server_builds: bool,
+    shell: &WeakEntity<ServerShell>,
     window: &Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
@@ -47,14 +54,14 @@ pub(crate) fn embeds(
     let items: Vec<AnyElement> = list
         .into_iter()
         .enumerate()
-        .map(|(ix, e)| match e {
+        .filter_map(|(ix, e)| match e {
             Embed::Card {
                 open,
                 host,
                 title,
                 description,
                 image,
-            } => card(
+            } => Some(card(
                 session,
                 (row, ix),
                 &open,
@@ -64,12 +71,31 @@ pub(crate) fn embeds(
                 &image,
                 scale,
                 cx,
-            ),
-            Embed::Video { open, title, still } => {
-                video(session, (row, ix), &open, title, still.as_ref(), scale, cx)
-            }
+            )),
+            Embed::Video { open, title, still } => Some(video(
+                session,
+                (row, ix),
+                &open,
+                title,
+                still.as_ref(),
+                scale,
+                cx,
+            )),
+            Embed::ExternalImage { url, host } => Some(external_image(
+                session,
+                server?,
+                (row, ix),
+                &url,
+                &host,
+                shell,
+                scale,
+                cx,
+            )),
         })
         .collect();
+    if items.is_empty() {
+        return None;
+    }
     Some(
         div()
             .flex()

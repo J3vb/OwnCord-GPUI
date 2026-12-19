@@ -275,7 +275,23 @@ fn row(
     let pictures = super::pictures::blocks(ctx.session, ix, &r.row.attachments, window, cx);
     let files = super::files::cards(ctx.session, ix, &r.row.attachments, cx);
     let link_cards = ctx.models.read(cx).link_cards(ctx.session);
-    let links = super::links::embeds(ctx.session, ix, &r.row, link_cards, window, cx);
+    let server = ctx
+        .models
+        .read(cx)
+        .servers
+        .read(cx)
+        .entry(ctx.session)
+        .map(|e| Arc::clone(&e.key));
+    let links = super::links::embeds(
+        ctx.session,
+        server.as_ref(),
+        ix,
+        &r.row,
+        link_cards,
+        &ctx.shell,
+        window,
+        cx,
+    );
     let editing = ctx
         .shell
         .upgrade()

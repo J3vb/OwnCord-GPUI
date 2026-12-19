@@ -179,7 +179,7 @@ impl Pieces for MediaDownload {
 /// [`SaveError::NotAFile`] for an id that cannot name a file.
 pub fn file_path(id: &str) -> Result<String, SaveError> {
     ImageSource::attachment(id, false)
-        .map(|s| s.path())
+        .and_then(|s| s.path())
         .ok_or(SaveError::NotAFile)
 }
 

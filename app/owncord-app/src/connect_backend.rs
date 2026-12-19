@@ -1444,6 +1444,7 @@ mod tests {
             accounts: Vec::new(),
             remembered: None,
             auto_login: false,
+            external_content: None,
         };
         let offered = [server("a"), server("b"), server("c")];
         let done = import_rows(&offered, &["a".into()], &["b".into()]);

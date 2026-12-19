@@ -44,6 +44,10 @@ pub struct ProfileEntry {
     /// Sign in with the remembered password at launch (Auto connect).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub auto_login: bool,
+    /// Content from other sites on this server (UI-21): `"auto"`, `"ask"`,
+    /// or absent when the user has not chosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_content: Option<String>,
 }
 
 /// The saved servers, in list order.
@@ -78,6 +82,9 @@ impl ProfileFile {
                 && [&e.key, &e.address, &e.name, &e.username]
                     .iter()
                     .all(|f| f.len() <= MAX_PROFILE_FIELD_BYTES)
+                && e.external_content
+                    .as_ref()
+                    .is_none_or(|v| v.len() <= MAX_PROFILE_FIELD_BYTES)
                 && keys.insert(e.key.as_str())
         })
     }
@@ -115,6 +122,7 @@ mod tests {
             accounts: vec![7],
             remembered: Some(7),
             auto_login: true,
+            external_content: Some("ask".into()),
         }
     }
 

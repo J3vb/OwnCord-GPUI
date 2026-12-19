@@ -1959,6 +1959,178 @@ fn server_link_cards_show_under_their_message(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("link-card-12-0").is_none());
 }
 
+/// Opens the shell with two messages that link images on another site
+/// (rows 12 and 13), and the server saved with no choice for such content.
+fn with_image_links(
+    cx: &mut TestAppContext,
+) -> (
+    Entity<ServerShell>,
+    VisualTestContext,
+    Arc<owncord_client::ProfileStore>,
+) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev};
+
+    let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let profiles = Arc::new(owncord_client::ProfileStore::new(None));
+    profiles
+        .remember("chat.example:8443", "chat.example:8443", "me", None, 0)
+        .unwrap();
+    let p = Arc::clone(&profiles);
+    vcx.update(|_, cx| feat_chat::init_external_content(p, cx));
+    let mut texts = vec!["hello"; 12];
+    texts.push("look https://i.example.net/cat.png");
+    texts.push("and https://i.example.net/dog.png");
+    let rows = fixtures::messages_with(fixtures::GENERAL, &texts);
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(2),
+                    vec![DeltaKind::MessagesAppended {
+                        window: WindowKey(ch(fixtures::GENERAL)),
+                        rows: vec![Arc::clone(&rows[12]), Arc::clone(&rows[13])],
+                    }],
+                ),
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
+    (shell, vcx, profiles)
+}
+
+/// A link to an image on another site shows only its Load button (UI-21).
+/// The first press asks how this server treats such content, with Cancel
+/// focused; Cancel loads nothing and asks again next time; "Ask each time"
+/// lets only that item load, and from then on each press loads its own item
+/// without asking.
+#[gpui::test]
+fn image_links_from_other_sites_wait_for_consent(cx: &mut TestAppContext) {
+    use owncord_client::ExternalChoice;
+
+    let (shell, mut vcx, profiles) = with_image_links(cx);
+    let key = "chat.example:8443";
+    assert!(vcx.debug_bounds("external-load-12-0").is_some());
+    assert!(vcx.debug_bounds("external-load-13-0").is_some());
+    assert!(vcx.debug_bounds("external-image-12-0").is_none());
+    assert!(vcx.debug_bounds("external-consent-dialog").is_none());
+
+    click(&mut vcx, "external-load-12-0");
+    assert!(vcx.debug_bounds("external-consent-dialog").is_some());
+    let focused = vcx.update(|w, cx| shell.read(cx).consent_cancel_focused(w, cx));
+    assert_eq!(focused, Some(true), "Cancel has the focus");
+    click(&mut vcx, "external-consent-cancel");
+    assert!(vcx.debug_bounds("external-consent-dialog").is_none());
+    assert!(vcx.debug_bounds("external-image-12-0").is_none());
+    assert_eq!(
+        profiles.external_content(key),
+        None,
+        "Cancel changes nothing"
+    );
+
+    click(&mut vcx, "external-load-12-0");
+    vcx.simulate_keystrokes("escape");
+    assert!(vcx.debug_bounds("external-consent-dialog").is_none());
+    assert!(vcx.debug_bounds("external-image-12-0").is_none());
+    assert_eq!(profiles.external_content(key), None, "Escape is Cancel");
+
+    click(&mut vcx, "external-load-12-0");
+    click(&mut vcx, "external-consent-ask");
+    assert!(vcx.debug_bounds("external-consent-dialog").is_none());
+    assert_eq!(profiles.external_content(key), Some(ExternalChoice::Ask));
+    assert!(vcx.debug_bounds("external-image-12-0").is_some());
+    assert!(vcx.debug_bounds("external-load-12-0").is_none());
+    assert!(
+        vcx.debug_bounds("external-load-13-0").is_some(),
+        "only the pressed item loads"
+    );
+
+    click(&mut vcx, "external-load-13-0");
+    assert!(
+        vcx.debug_bounds("external-consent-dialog").is_none(),
+        "the server's choice is made: no second question"
+    );
+    assert!(vcx.debug_bounds("external-image-13-0").is_some());
+}
+
+/// Edge case 2 for content from other sites (D-210): choosing "Load
+/// automatically" while several items are concealed redraws every row, so
+/// all of them load, not only the one whose button was pressed.
+#[gpui::test]
+fn choosing_auto_loads_every_concealed_item_on_the_server(cx: &mut TestAppContext) {
+    use owncord_client::ExternalChoice;
+
+    let (_, mut vcx, profiles) = with_image_links(cx);
+    click(&mut vcx, "external-load-12-0");
+    click(&mut vcx, "external-consent-auto");
+    assert_eq!(
+        profiles.external_content("chat.example:8443"),
+        Some(ExternalChoice::Auto)
+    );
+    assert!(vcx.debug_bounds("external-consent-dialog").is_none());
+    for (load, image) in [
+        ("external-load-12-0", "external-image-12-0"),
+        ("external-load-13-0", "external-image-13-0"),
+    ] {
+        assert!(vcx.debug_bounds(load).is_none(), "{load}");
+        assert!(vcx.debug_bounds(image).is_some(), "{image}");
+    }
+    let picture = bounds(&mut vcx, "external-image-13-0");
+    assert_eq!(
+        (picture.size.width, picture.size.height),
+        (px(320.), px(240.)),
+        "a picture of unknown size reserves 320 x 240 until it decodes"
+    );
+    let row = bounds(&mut vcx, "message-row-13");
+    assert!(
+        row.size.height < picture.size.height + px(80.),
+        "the row is as tall as its picture (G-454): {row:?}"
+    );
+}
+
+/// A single picture's row is measured as tall as the picture's box, not as
+/// a picture as wide as the column (G-454).
+#[gpui::test]
+fn a_single_picture_row_is_as_tall_as_its_picture(cx: &mut TestAppContext) {
+    use owncord_client::types::{Attachment, DeltaGroup, DeltaKind, Rev};
+
+    let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let mut texts = vec!["hello"; 12];
+    texts.push("a picture");
+    let rows = fixtures::messages_with(fixtures::GENERAL, &texts);
+    let mut row = (*rows[12]).clone();
+    row.attachments = Arc::from(vec![Attachment {
+        id: "a1".into(),
+        filename: "a.png".into(),
+        size: 5,
+        mime_type: Some("image/png".into()),
+        url: None,
+        width: Some(800),
+        height: Some(600),
+    }]);
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(2),
+                    vec![DeltaKind::MessagesAppended {
+                        window: WindowKey(ch(fixtures::GENERAL)),
+                        rows: vec![Arc::new(row)],
+                    }],
+                ),
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
+    let row = bounds(&mut vcx, "message-row-12");
+    // 800 x 600 fits 420 x 315; the text line and padding add under 80 px.
+    assert!(row.size.height < px(315. + 80.), "{row:?}");
+    assert!(row.size.height > px(315.), "{row:?}");
+}
+
 fn rows(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> Option<Vec<String>> {
     vcx.read_entity(shell, |s, _| s.autocomplete_rows())
 }

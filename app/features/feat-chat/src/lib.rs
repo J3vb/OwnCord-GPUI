@@ -9,6 +9,7 @@
 pub mod actions;
 pub mod clips;
 pub mod downloads;
+pub mod external;
 pub mod pictures;
 pub mod views;
 
@@ -25,6 +26,7 @@ use owncord_viewmodel::{RouteKind, ViewModels, VoiceControl};
 
 pub use clips::{Clips, init_clips};
 pub use downloads::{Downloads, init_downloads};
+pub use external::{ExternalContent, init_external_content};
 pub use pictures::{Pictures, follow_reconnects, init_pictures};
 pub use views::shell::ServerShell;
 

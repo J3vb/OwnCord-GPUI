@@ -5,8 +5,8 @@
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, ElementId, IntoElement as _, ObjectFit, ParentElement as _, Styled as _,
-    StyledImage as _, Window, div, img, px, relative,
+    AnyElement, App, Div, ElementId, IntoElement as _, ObjectFit, ParentElement as _, RenderImage,
+    Styled as _, StyledImage as _, Window, div, img, px, relative,
 };
 use owncord_client::images::ImageState;
 use owncord_client::types::{Attachment, SessionId};
@@ -45,10 +45,11 @@ pub(crate) fn blocks(
     {
         // The block shrinks with a narrow column (the DM popup, a narrow
         // window) and keeps its shape; tiles are placed in fractions of it.
+        // Its width is set, not the column's (G-454).
         let mut block = div()
             .relative()
-            .w_full()
-            .max_w(px(mosaic.width))
+            .w(px(mosaic.width))
+            .max_w(relative(1.))
             .aspect_ratio(mosaic.width / mosaic.height.max(1.0))
             .rounded(Theme::of(cx).radius.md)
             .overflow_hidden();
@@ -95,7 +96,6 @@ fn picture(
     (row, block, ix): (usize, usize, usize),
     cx: &mut App,
 ) -> AnyElement {
-    let colors = Theme::of(cx).colors;
     let (w, h) = decode_box(size, tile, mosaic.cover, scale);
     let [left, top, width, height] = fractions(tile, mosaic);
     let place = div()
@@ -104,13 +104,37 @@ fn picture(
         .top(relative(top))
         .w(relative(width))
         .h(relative(height));
-    match Pictures::attachment(session, &a.id, w, h, cx) {
+    let id = a.id.clone();
+    let fit = if mosaic.cover {
+        ObjectFit::Cover
+    } else {
+        ObjectFit::Contain
+    };
+    picture_box(
+        place,
+        Pictures::attachment(session, &a.id, w, h, cx),
+        fit,
+        ElementId::NamedInteger(format!("retry-image-{block}-{ix}").into(), row as u64),
+        move |cx| Pictures::retry(session, &id, w, h, cx),
+        cx,
+    )
+}
+
+/// What a picture's box shows for `state`: the picture, a box with an image
+/// icon while it loads, or a dashed "Image unavailable" box whose Retry
+/// image (`retry`) calls `on_retry`.
+pub(super) fn picture_box(
+    place: Div,
+    state: ImageState<Arc<RenderImage>>,
+    fit: ObjectFit,
+    retry: ElementId,
+    on_retry: impl Fn(&mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    let colors = Theme::of(cx).colors;
+    match state {
         ImageState::Ready(image) => place
-            .child(img(image).size_full().object_fit(if mosaic.cover {
-                ObjectFit::Cover
-            } else {
-                ObjectFit::Contain
-            }))
+            .child(img(image).size_full().object_fit(fit))
             .into_any_element(),
         ImageState::Loading => place
             .bg(colors.bg_tertiary)
@@ -123,33 +147,23 @@ fn picture(
                     .text_color(colors.text_micro),
             )
             .into_any_element(),
-        ImageState::Failed(_) => {
-            let id = a.id.clone();
-            place
-                .border_1()
-                .border_dashed()
-                .border_color(colors.border_strong)
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .items_center()
-                .justify_center()
-                .text_color(colors.text_muted)
-                .child(icon(IconName::ImageOff).size(px(20.)))
-                .child(Text::new(Key::ImageUnavailable).resolve())
-                .child(
-                    Button::new(
-                        ElementId::NamedInteger(
-                            format!("retry-image-{block}-{ix}").into(),
-                            row as u64,
-                        ),
-                        ButtonKind::Secondary,
-                        Text::new(Key::RetryImage),
-                    )
-                    .on_click(move |_, cx| Pictures::retry(session, &id, w, h, cx)),
-                )
-                .into_any_element()
-        }
+        ImageState::Failed(_) => place
+            .border_1()
+            .border_dashed()
+            .border_color(colors.border_strong)
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .items_center()
+            .justify_center()
+            .text_color(colors.text_muted)
+            .child(icon(IconName::ImageOff).size(px(20.)))
+            .child(Text::new(Key::ImageUnavailable).resolve())
+            .child(
+                Button::new(retry, ButtonKind::Secondary, Text::new(Key::RetryImage))
+                    .on_click(move |_, cx| on_retry(cx)),
+            )
+            .into_any_element(),
     }
 }
 

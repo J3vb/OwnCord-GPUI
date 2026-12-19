@@ -50,7 +50,9 @@ pub use owncord_persist::AppPaths;
 /// The profile field checks (display name, about, banner colour).
 pub use owncord_text::profile_input;
 pub use persistence::{PersistRoot, Persistence};
-pub use profiles::{ProfileError, ProfileImport, ProfileSink, ProfileStore, SavedServer};
+pub use profiles::{
+    ExternalChoice, ProfileError, ProfileImport, ProfileSink, ProfileStore, SavedServer,
+};
 pub use servers::{ServerMap, register_voice_signalling};
 pub use settings::{
     GroupValues, NetworkSettings, SettingError, SettingGroup, SettingValue, SettingsSink,

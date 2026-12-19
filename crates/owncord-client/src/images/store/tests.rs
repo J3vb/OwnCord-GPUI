@@ -30,6 +30,8 @@ struct Fake {
     gate: Notify,
     paths: Mutex<Vec<String>>,
     disk: Mutex<Option<Arc<BlobCache>>>,
+    /// What the broker answers for an image from another site.
+    refuse: Mutex<Option<Failure>>,
 }
 
 impl Fake {
@@ -44,6 +46,7 @@ impl Fake {
             gate: Notify::new(),
             paths: Mutex::default(),
             disk: Mutex::default(),
+            refuse: Mutex::default(),
         })
     }
 
@@ -55,6 +58,21 @@ impl Fake {
         *self.held.lock().unwrap() = false;
         self.gate.notify_waiters();
     }
+
+    async fn serve(&self, path: String) {
+        self.paths.lock().unwrap().push(path);
+        self.fetches.fetch_add(1, Ordering::SeqCst);
+        let now = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+        self.most_in_flight.fetch_max(now, Ordering::SeqCst);
+        loop {
+            let wait = self.gate.notified();
+            if !*self.held.lock().unwrap() {
+                break;
+            }
+            wait.await;
+        }
+        self.in_flight.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl MediaFetch for Fake {
@@ -65,18 +83,7 @@ impl MediaFetch for Fake {
         _cap: u64,
     ) -> BoxFuture<'_, Result<MediaReply, TransportError>> {
         Box::pin(async move {
-            self.paths.lock().unwrap().push(path);
-            self.fetches.fetch_add(1, Ordering::SeqCst);
-            let now = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
-            self.most_in_flight.fetch_max(now, Ordering::SeqCst);
-            loop {
-                let wait = self.gate.notified();
-                if !*self.held.lock().unwrap() {
-                    break;
-                }
-                wait.await;
-            }
-            self.in_flight.fetch_sub(1, Ordering::SeqCst);
+            self.serve(path).await;
             if *self.fail.lock().unwrap() {
                 return Err(TransportError::Http {
                     status: 404,
@@ -92,6 +99,20 @@ impl MediaFetch for Fake {
 
     fn blobs(&self, _session: SessionId) -> Option<Arc<BlobCache>> {
         self.disk.lock().unwrap().clone()
+    }
+
+    fn external(
+        &self,
+        _session: SessionId,
+        url: Arc<str>,
+    ) -> BoxFuture<'_, Result<Arc<Vec<u8>>, Failure>> {
+        Box::pin(async move {
+            self.serve(format!("external {url}")).await;
+            match *self.refuse.lock().unwrap() {
+                Some(f) => Err(f),
+                None => Ok(Arc::new(self.body.lock().unwrap().clone())),
+            }
+        })
     }
 }
 
@@ -161,20 +182,39 @@ async fn settled<P: Clone + Send + Sync + 'static>(
     }
 }
 
+fn external(s: u64, url: &str) -> ImageKey {
+    ImageKey {
+        source: ImageSource::external(url).unwrap(),
+        ..key(s, "unused")
+    }
+}
+
 #[test]
 fn sources_build_their_paths_from_checked_parts() {
-    assert_eq!(key(1, "ab-12").source.path(), "/api/v1/files/ab-12/thumb");
     assert_eq!(
-        ImageSource::attachment("ab", false).unwrap().path(),
-        "/api/v1/files/ab"
+        key(1, "ab-12").source.path().as_deref(),
+        Some("/api/v1/files/ab-12/thumb")
     );
+    assert_eq!(
+        ImageSource::attachment("ab", false)
+            .unwrap()
+            .path()
+            .as_deref(),
+        Some("/api/v1/files/ab")
+    );
+    let site = ImageSource::external("https://i.example.net/cat.png").unwrap();
+    assert_eq!((site.path(), site.blob_key()), (None, None));
+    let long = format!("https://i.example.net/{}.png", "a".repeat(2048));
+    for bad in ["http://i.example.net/cat.png", "file:///cat.png", &long] {
+        assert!(ImageSource::external(bad).is_none(), "{bad}");
+    }
     for bad in ["", "../x", "a/b", "a.png", "a?b", &"a".repeat(65)] {
         assert!(ImageSource::attachment(bad, true).is_none(), "{bad}");
     }
     let hash = ImageHash::parse(&"0f".repeat(32)).unwrap();
     assert_eq!(
         ImageSource::LinkCard(hash).path(),
-        format!("/api/v1/link-previews/images/{}", "0f".repeat(32))
+        Some(format!("/api/v1/link-previews/images/{}", "0f".repeat(32)))
     );
 }
 
@@ -304,6 +344,72 @@ async fn a_session_ending_mid_load_keeps_nothing() {
         "only the other session's picture"
     );
     assert!(matches!(s.get(&other), ImageState::Ready(_)));
+    assert_eq!(fake.fetches.load(Ordering::SeqCst), 2);
+}
+
+/// An image from another site comes through the broker, is decoded and
+/// cached like the server's, and never touches the disk; a refusal stays
+/// failed through a reconnect, a network failure does not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn external_images_load_through_the_broker_and_stay_off_the_disk() {
+    let fake = Fake::new(png(200, 100));
+    let disk = Disk::new("external");
+    *fake.disk.lock().unwrap() = Some(Arc::clone(&disk.cache));
+    let s = store(&fake, ImageStoreConfig::default());
+    let k = external(1, "https://i.example.net/cat.png");
+    assert_eq!(settled(&s, &k).await, ImageState::Ready((64, 32)));
+    assert_eq!(
+        fake.paths.lock().unwrap().as_slice(),
+        ["external https://i.example.net/cat.png"]
+    );
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(disk.cache.used(), 0, "nothing from another site is kept");
+
+    *fake.refuse.lock().unwrap() = Some(Failure::WrongType);
+    let refused = external(1, "https://i.example.net/page.png");
+    assert_eq!(
+        settled(&s, &refused).await,
+        ImageState::Failed(ImageFailure::Refused)
+    );
+    *fake.refuse.lock().unwrap() = Some(Failure::Unavailable);
+    let down = external(1, "https://down.example.net/a.png");
+    assert_eq!(
+        settled(&s, &down).await,
+        ImageState::Failed(ImageFailure::Unavailable)
+    );
+    *fake.refuse.lock().unwrap() = None;
+    s.retry_unavailable(session(1));
+    assert!(matches!(settled(&s, &down).await, ImageState::Ready(_)));
+    assert_eq!(
+        s.get(&refused),
+        ImageState::Failed(ImageFailure::Refused),
+        "a refusal waits for Retry"
+    );
+    s.retry(&refused);
+    assert!(matches!(settled(&s, &refused).await, ImageState::Ready(_)));
+}
+
+/// Edge case 1 for content from other sites (D-210): the session ends while
+/// its external image is still being fetched. The late bytes are thrown
+/// away, nothing is cached under the ended session, and the next session's
+/// own load of the same URL is a fresh fetch of its own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_ending_mid_external_load_leaves_nothing_for_the_next() {
+    let fake = Fake::new(png(2, 2));
+    let s = store(&fake, ImageStoreConfig::default());
+    fake.hold();
+    let url = "https://i.example.net/cat.png";
+    let k = external(1, url);
+    s.get(&k);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(fake.in_flight.load(Ordering::SeqCst), 1);
+    s.end_session(session(1));
+    fake.release();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(s.get(&k), ImageState::Failed(ImageFailure::Unavailable));
+    assert_eq!(s.cached_bytes(), 0, "the late result was dropped");
+    let next = external(2, url);
+    assert!(matches!(settled(&s, &next).await, ImageState::Ready(_)));
     assert_eq!(fake.fetches.load(Ordering::SeqCst), 2);
 }
 
@@ -454,7 +560,7 @@ async fn fetched_bodies_waiting_for_a_decoder_stay_within_the_global_limit() {
 /// The disk write runs after the picture is shown: waits for it.
 async fn on_disk(disk: &Disk, k: &ImageKey) -> bool {
     for _ in 0..200 {
-        if disk.cache.get(&k.source.blob_key()).is_some() {
+        if disk.cache.get(&k.source.blob_key().unwrap()).is_some() {
             return true;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -487,11 +593,11 @@ async fn bad_bytes_never_reach_the_disk_and_a_damaged_copy_is_fetched_again() {
     let k = key(1, "a1");
     let s = store(&fake, ImageStoreConfig::default());
     assert!(matches!(settled(&s, &k).await, ImageState::Failed(_)));
-    assert!(disk.cache.get(&k.source.blob_key()).is_none());
+    assert!(disk.cache.get(&k.source.blob_key().unwrap()).is_none());
 
     // A damaged disk copy: dropped, and the retry fetches a good one.
     disk.cache
-        .put(&k.source.blob_key(), b"\x89PNG broken")
+        .put(&k.source.blob_key().unwrap(), b"\x89PNG broken")
         .unwrap();
     *fake.body.lock().unwrap() = png(8, 8);
     let fresh = store(&fake, ImageStoreConfig::default());

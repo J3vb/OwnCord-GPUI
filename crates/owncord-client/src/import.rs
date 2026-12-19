@@ -565,6 +565,7 @@ fn server_entry(entry: &Value) -> Option<SavedServer> {
         accounts: Vec::new(),
         remembered: None,
         auto_login: false,
+        external_content: None,
     })
 }
 

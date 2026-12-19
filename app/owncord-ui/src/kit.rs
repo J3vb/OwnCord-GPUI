@@ -554,6 +554,13 @@ impl Button {
         Self { inner }
     }
 
+    /// Puts `icon` before the label.
+    #[must_use]
+    pub fn leading_icon(mut self, icon: IconName) -> Self {
+        self.inner = self.inner.icon(KitIcon::new(icon));
+        self
+    }
+
     /// Shows a busy spinner and ignores clicks.
     #[must_use]
     pub fn loading(mut self, loading: bool) -> Self {

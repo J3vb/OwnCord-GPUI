@@ -11,6 +11,36 @@ use owncord_persist::{
 use owncord_proto::UserId;
 use owncord_transport::{AddrPolicy, ServerAddr};
 
+/// Whether content from other sites loads on a server (UI-21, D-210).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ExternalChoice {
+    /// Load it without asking.
+    Auto,
+    /// Ask for each item.
+    Ask,
+}
+
+impl ExternalChoice {
+    /// The value the profile file stores.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Ask => "ask",
+        }
+    }
+
+    /// The choice a stored value names; anything else is unset.
+    #[must_use]
+    pub fn parse(stored: &str) -> Option<Self> {
+        match stored {
+            "auto" => Some(Self::Auto),
+            "ask" => Some(Self::Ask),
+            _ => None,
+        }
+    }
+}
+
 /// One saved server.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SavedServer {
@@ -31,6 +61,9 @@ pub struct SavedServer {
     pub remembered: Option<UserId>,
     /// Sign in with the remembered password at launch.
     pub auto_login: bool,
+    /// Content from other sites on this server; `None` until the user
+    /// chooses.
+    pub external_content: Option<ExternalChoice>,
 }
 
 impl From<ProfileEntry> for SavedServer {
@@ -44,6 +77,10 @@ impl From<ProfileEntry> for SavedServer {
             accounts: e.accounts.into_iter().filter_map(UserId::new).collect(),
             remembered: e.remembered.and_then(UserId::new),
             auto_login: e.auto_login && e.remembered.and_then(UserId::new).is_some(),
+            external_content: e
+                .external_content
+                .as_deref()
+                .and_then(ExternalChoice::parse),
         }
     }
 }
@@ -59,6 +96,7 @@ impl From<&SavedServer> for ProfileEntry {
             accounts: s.accounts.iter().map(|u| u.get()).collect(),
             remembered: s.remembered.map(UserId::get),
             auto_login: s.auto_login,
+            external_content: s.external_content.map(|c| c.as_str().to_owned()),
         }
     }
 }
@@ -200,6 +238,7 @@ impl ProfileStore {
                 accounts: Vec::new(),
                 remembered: None,
                 auto_login: false,
+                external_content: None,
             });
             Ok(())
         })?;
@@ -257,6 +296,7 @@ impl ProfileStore {
                 accounts,
                 remembered: None,
                 auto_login: false,
+                external_content: None,
             });
             Ok(())
         })
@@ -314,6 +354,36 @@ impl ProfileStore {
             Ok(())
         })?;
         Ok(now)
+    }
+
+    /// The server `key`'s choice for content from other sites; `None` when
+    /// unset or the server is not saved.
+    #[must_use]
+    pub fn external_content(&self, key: &str) -> Option<ExternalChoice> {
+        self.read()
+            .iter()
+            .find(|s| s.key == key)
+            .and_then(|s| s.external_content)
+    }
+
+    /// Sets the server `key`'s choice for content from other sites.
+    ///
+    /// # Errors
+    ///
+    /// [`ProfileError::Invalid`] when the server is not in the list.
+    pub fn set_external_content(
+        &self,
+        key: &str,
+        choice: Option<ExternalChoice>,
+    ) -> Result<(), ProfileError> {
+        self.update(|list| {
+            let entry = list
+                .iter_mut()
+                .find(|e| e.key == key)
+                .ok_or(ProfileError::Invalid)?;
+            entry.external_content = choice;
+            Ok(())
+        })
     }
 
     /// The first server set to sign in at launch, if any.
@@ -378,6 +448,7 @@ impl ProfileStore {
                         accounts: Vec::new(),
                         remembered: None,
                         auto_login: false,
+                        external_content: None,
                     });
                     out.added += 1;
                     out.added_keys.push(s.key.clone());
@@ -436,6 +507,7 @@ mod tests {
             accounts: vec![UserId::new(9).unwrap()],
             remembered: UserId::new(9),
             auto_login: true,
+            external_content: Some(ExternalChoice::Auto),
         }
     }
 
@@ -593,5 +665,39 @@ mod tests {
         assert_eq!(file.servers[0].remembered, Some(2));
         let back = ProfileStore::from_file(file, None).list();
         assert_eq!(back[0].remembered, Some(b));
+    }
+
+    #[test]
+    fn the_external_content_choice_round_trips_and_old_entries_are_unset() {
+        let sink = Arc::new(Recorder::default());
+        let store = ProfileStore::new(Some(sink.clone()));
+        store.remember("s", "s", "alice", None, 0).unwrap();
+        store.remember("t", "t", "tom", None, 0).unwrap();
+        assert_eq!(store.external_content("s"), None);
+        let writes = sink.0.lock().unwrap().len();
+        store
+            .set_external_content("s", Some(ExternalChoice::Auto))
+            .unwrap();
+        store
+            .set_external_content("t", Some(ExternalChoice::Ask))
+            .unwrap();
+        assert_eq!(sink.0.lock().unwrap().len(), writes + 2, "each is written");
+        assert_eq!(
+            store.set_external_content("gone", None),
+            Err(ProfileError::Invalid)
+        );
+        let file = ProfileStore::to_file(&store.list());
+        assert_eq!(file.servers[0].external_content.as_deref(), Some("auto"));
+        let back = ProfileStore::from_file(file, None);
+        assert_eq!(back.external_content("s"), Some(ExternalChoice::Auto));
+        assert_eq!(back.external_content("t"), Some(ExternalChoice::Ask));
+
+        let old: ProfileFile = serde_json::from_str(
+            r#"{"servers":[{"key":"o","address":"o"},{"key":"x","address":"x","external_content":"later"}]}"#,
+        )
+        .unwrap();
+        let old = ProfileStore::from_file(old, None);
+        assert_eq!(old.external_content("o"), None, "a file from before");
+        assert_eq!(old.external_content("x"), None, "an unknown value");
     }
 }

@@ -148,6 +148,18 @@ impl ViewModels {
         &self.tz
     }
 
+    /// Every open window measures its rows again: something every row
+    /// draws by changed outside the deltas (the choice for content from
+    /// other sites, UI-21).
+    pub fn redraw_windows(&self, cx: &mut App) {
+        for w in self.windows.values() {
+            w.update(cx, |w, cx| {
+                w.redraw_all();
+                cx.notify();
+            });
+        }
+    }
+
     /// The window entity for `key` if one exists; never creates one.
     pub fn open_window(&self, key: WindowKey) -> Option<&Entity<MessageWindow>> {
         self.windows.get(&key)

@@ -521,6 +521,17 @@ pub enum Key {
     YouTubeNote,
     /// "YouTube Video" (a video card without a title).
     YouTubeFallbackTitle,
+    /// "Load external content from {host}" (an item from another site that
+    /// has not loaded, UI-21).
+    ExternalLoad,
+    /// "Load external content on this server?"
+    ExternalConsentTitle,
+    /// The consent dialog's line about the IP address.
+    ExternalConsentBody,
+    /// "Load automatically on this server".
+    ExternalConsentAuto,
+    /// "Ask each time".
+    ExternalConsentAsk,
     /// "New message" (notification body in streamer mode).
     NoticeStreamerBody,
     /// "{name} (BOT)": a webhook's byline in a notification title.
@@ -1314,6 +1325,13 @@ fn english(key: Key) -> &'static str {
         Key::YouTubePlay => "Play on YouTube",
         Key::YouTubeNote => "Play on YouTube opens your browser",
         Key::YouTubeFallbackTitle => "YouTube Video",
+        Key::ExternalLoad => "Load external content from {host}",
+        Key::ExternalConsentTitle => "Load external content on this server?",
+        Key::ExternalConsentBody => {
+            "This content is fetched from your computer, so the site it comes from can see your IP address. Link previews built by your server never need this."
+        }
+        Key::ExternalConsentAuto => "Load automatically on this server",
+        Key::ExternalConsentAsk => "Ask each time",
         Key::NoticeStreamerBody => "New message",
         Key::NoticeWebhookTagged => "{name} (BOT)",
         Key::NoticeWebhookUnknown => "Webhook",
