@@ -184,7 +184,7 @@ Settings rows are the settings tabs of the current client.
 | Settings tab: Voice & Video | partial: input and output device pickers (a change applies from the next call); volumes, camera, noise suppression and the rest not started |
 | Settings tab: Text & Images | not started |
 | Settings tab: Notifications | partial: Desktop notifications and Unread badge switches (On / Off) that apply at once; sounds, taskbar flash and per-channel levels not started |
-| Settings tab: Keybinds | not started |
+| Settings tab: Keybinds | partial: read-only list of the working shortcuts (Quick switcher, previous / next channel, close overlay, edit last message) read from the keymap; rebinding, push to talk and global mute and deafen keys not started |
 | Settings tab: Streamer mode | not started |
 | Settings tab: Advanced | not started |
 | Settings tab: Logs | not started |
