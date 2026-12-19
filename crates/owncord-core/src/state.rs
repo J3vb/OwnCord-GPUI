@@ -21,7 +21,9 @@ use crate::dms::DmState;
 use crate::members::{Members, ReadyMembers};
 use crate::outbox::{Ack, Outbox};
 use crate::read_state::{ReadPanes, ReadTracker};
-use crate::rows::{Byline, ChannelRow, DmRow, MessageKey, MessageRow, RowState, UnreadRow};
+use crate::rows::{
+    Byline, CardOffer, ChannelRow, DmRow, MessageKey, MessageRow, RowState, UnreadRow,
+};
 use crate::server_state::ServerState;
 use crate::typing::TypingState;
 
@@ -1646,7 +1648,11 @@ impl DomainState {
         win.remember(RecentChange::Cards(Arc::new(f.clone())));
         if let Some(held) = win.held_live.get_mut(&f.message_id) {
             let mut row = (**held).clone();
-            if row.link_cards.offer(&f.content_version, &f.link_previews) {
+            if row
+                .link_cards
+                .offer(&f.content_version, &f.link_previews)
+                .stored()
+            {
                 *held = Arc::new(row);
             }
         }
@@ -1654,12 +1660,19 @@ impl DomainState {
             return Vec::new();
         };
         let mut row = (**old).clone();
-        if !row.link_cards.offer(&f.content_version, &f.link_previews) {
+        // A version-only change is stored without a redraw, so a late frame
+        // built for an older version cannot bring old cards back.
+        let offer = row.link_cards.offer(&f.content_version, &f.link_previews);
+        if !offer.stored() {
             return Vec::new();
         }
         let row = Arc::new(row);
         win.rows.insert(f.message_id, Arc::clone(&row));
-        vec![DeltaKind::MessageReplaced { window: w, row }]
+        if offer == CardOffer::Changed {
+            vec![DeltaKind::MessageReplaced { window: w, row }]
+        } else {
+            Vec::new()
+        }
     }
 
     /// `chat_deleted`.
