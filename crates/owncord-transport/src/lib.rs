@@ -30,7 +30,7 @@ pub use livekit::{
     LIVEKIT_MAX_HTTP_BODY_BYTES, LIVEKIT_MAX_WS_MESSAGE_BYTES, LiveKitClients,
     livekit_clients_ready, register_livekit_clients,
 };
-pub use media::{MediaKind, MediaReply};
+pub use media::{MediaDownload, MediaKind, MediaReply};
 pub use provider::{crypto_provider, install_crypto_provider};
 pub use rest::{DEFAULT_MAX_BODY_BYTES, Transport, TransportOptions};
 pub use tls::{

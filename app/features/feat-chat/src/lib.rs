@@ -7,6 +7,7 @@
 //! `owncord-core` and `owncord-client`).
 
 pub mod actions;
+pub mod downloads;
 pub mod pictures;
 pub mod views;
 
@@ -19,6 +20,7 @@ use owncord_client::types::{
 use owncord_ui::DestinationRegistry;
 use owncord_viewmodel::{RouteKind, ViewModels, VoiceControl};
 
+pub use downloads::{Downloads, init_downloads};
 pub use pictures::{Pictures, follow_reconnects, init_pictures};
 pub use views::shell::ServerShell;
 

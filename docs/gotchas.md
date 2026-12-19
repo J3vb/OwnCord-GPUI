@@ -1405,6 +1405,13 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-19; Status: resolved (2026-12-19).
 - Refs: `app/features/feat-chat/tests/pictures.rs`, `gpui_scheduler` `TestScheduler`.
 
+### G-443 An icon outside the bundled set draws nothing
+- Symptom: the failed-picture box showed its text but no image-off icon; no warning anywhere.
+- Cause: gpui-kit embeds only its 101 component icons; any other `IconName` must be listed in `ExtraIcons` (`owncord-ui/src/kit.rs`), or its SVG is never found and the icon renders empty.
+- Fix: list every icon the app uses outside the default set in `ExtraIcons` (`ImageOff`, `Download` and the file-type icons were added). The default set is `default-icons.txt` in the gpui-kit-assets crate.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/owncord-ui/src/kit.rs`.
+
 ## Import from the current client (lane I)
 
 ### G-500 The current client's preferences live only in its webview storage

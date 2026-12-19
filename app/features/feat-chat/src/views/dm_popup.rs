@@ -25,7 +25,7 @@ pub(crate) struct PopupWindow {
     pub(crate) channel: ChannelId,
     pub(crate) list: Entity<MessageList>,
     _events: Subscription,
-    _pictures: Option<Subscription>,
+    _media: Vec<Subscription>,
 }
 
 impl DirectDock {
@@ -108,13 +108,21 @@ impl DirectDock {
         let events = cx.subscribe(&list, move |this, _, ev: &MessageListEvent, cx| {
             this.on_list(session, channel, *ev, cx);
         });
-        // A picture that finished loading redraws the rows on screen.
+        // A picture that finished loading, or a download's progress,
+        // redraws the rows on screen.
         let redraw = list.downgrade();
-        let pictures = crate::Pictures::tick(cx).map(|tick| {
-            cx.observe(&tick, move |_, _, cx| {
+        let mut media = Vec::new();
+        if let Some(tick) = crate::Pictures::tick(cx) {
+            let redraw = redraw.clone();
+            media.push(cx.observe(&tick, move |_, _, cx| {
                 drop(redraw.update(cx, |_, cx| cx.notify()));
-            })
-        });
+            }));
+        }
+        if let Some(jobs) = crate::Downloads::jobs(cx) {
+            media.push(cx.observe(&jobs, move |_, _, cx| {
+                drop(redraw.update(cx, |_, cx| cx.notify()));
+            }));
+        }
         // A new list opens at the live edge.
         self.set_dm_at_bottom(true, cx);
         self.popup = Some(PopupWindow {
@@ -122,7 +130,7 @@ impl DirectDock {
             channel,
             list,
             _events: events,
-            _pictures: pictures,
+            _media: media,
         });
         let drafts = self.models.read(cx).drafts.clone();
         let draft = drafts.update(cx, |d, _| d.take(DraftKey { session, channel }));

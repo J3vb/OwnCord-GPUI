@@ -824,6 +824,16 @@ impl ClientHandle {
         })
     }
 
+    /// The save seam for downloads the user asks for: the file streams with
+    /// the session's transport and token to the chosen path. A session that
+    /// ended or has no transport fails with
+    /// [`SaveError::NoSession`](crate::downloads::SaveError).
+    pub fn file_saver(&self) -> Arc<dyn crate::downloads::FileSaver> {
+        Arc::new(SessionMedia {
+            inner: Arc::downgrade(&self.inner),
+        })
+    }
+
     /// Loads the voice identity key of `params`' account when the peer pin
     /// store is set, waiting at most [`ClientTimings::identity`] so the
     /// session's `auth` carries the public key (E2E-3); a load still
@@ -1566,6 +1576,31 @@ impl crate::images::MediaFetch for SessionMedia {
         let inner = self.inner.upgrade()?;
         let reg = lock(&inner.registry);
         reg.sessions.get(&session)?.blobs.clone()
+    }
+}
+
+impl crate::downloads::FileSaver for SessionMedia {
+    fn save(
+        &self,
+        session: SessionId,
+        id: String,
+        dest: PathBuf,
+        progress: Arc<std::sync::atomic::AtomicU64>,
+    ) -> crate::images::store::BoxFuture<'static, Result<u64, crate::downloads::SaveError>> {
+        use crate::downloads::{MAX_DOWNLOAD_BYTES, SaveError, file_path, write_pieces};
+        let found = self.inner.upgrade().and_then(|inner| {
+            let reg = lock(&inner.registry);
+            let entry = reg.sessions.get(&session)?;
+            Some((Arc::clone(entry.media.as_ref()?), entry.token.clone()))
+        });
+        Box::pin(async move {
+            let path = file_path(&id)?;
+            let (transport, token) = found.ok_or(SaveError::NoSession)?;
+            let mut body = transport
+                .download_media(&path, Some(&token), MAX_DOWNLOAD_BYTES)
+                .await?;
+            write_pieces(&mut body, &dest, &progress).await
+        })
     }
 }
 

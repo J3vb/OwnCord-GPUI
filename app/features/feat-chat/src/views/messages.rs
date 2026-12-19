@@ -180,11 +180,13 @@ fn row(
         .text_color(color)
         .on_action(move |action, window, cx| on_action(&on_ctx, key, &rich, action, window, cx));
     let pictures = super::pictures::blocks(ctx.session, ix, &r.row.attachments, window, cx);
+    let files = super::files::cards(ctx.session, ix, &r.row.attachments, cx);
     let body = div()
         .flex()
         .flex_col()
         .child(body)
-        .when_some(pictures, ParentElement::child);
+        .when_some(pictures, ParentElement::child)
+        .when_some(files, ParentElement::child);
     // No per-row spacing that depends on the row's place: the list caches
     // each row's height, so the list itself carries the bottom padding.
     div()

@@ -429,6 +429,12 @@ pub enum Key {
     ImageUnavailable,
     /// "Retry image": loads a failed picture again.
     RetryImage,
+    /// "Download" (a file card's button and name, UI-19).
+    Download,
+    /// "Downloading {percent}%".
+    Downloading,
+    /// "Download failed".
+    DownloadFailed,
     /// "New message" (notification body in streamer mode).
     NoticeStreamerBody,
     /// "{name} (BOT)": a webhook's byline in a notification title.
@@ -854,6 +860,9 @@ fn english(key: Key) -> &'static str {
         Key::NoticeStreamerTitle => "OwnCord",
         Key::ImageUnavailable => "Image unavailable",
         Key::RetryImage => "Retry image",
+        Key::Download => "Download",
+        Key::Downloading => "Downloading {percent}%",
+        Key::DownloadFailed => "Download failed",
         Key::NoticeStreamerBody => "New message",
         Key::NoticeWebhookTagged => "{name} (BOT)",
         Key::NoticeWebhookUnknown => "Webhook",
