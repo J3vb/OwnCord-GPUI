@@ -118,6 +118,11 @@ impl CaptureFront {
     /// mono and queued at the device's rate; no allocation, no lock. What
     /// does not fit (the sender fell behind) is dropped and counted.
     pub(crate) fn on_input(&mut self, data: &[f32], channels: usize) {
+        // Muted samples are never queued: a sender still draining after
+        // the unmute would send them (G-382).
+        if self.shared.muted() {
+            return;
+        }
         let width = channels.max(1);
         #[expect(
             clippy::cast_precision_loss,
