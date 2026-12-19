@@ -345,8 +345,7 @@ impl ProfileStore {
     /// its entry; entries past [`MAX_PROFILES`], whose key is not their
     /// address's, or with an over-long field are skipped. Nothing is
     /// remembered or set to sign in at launch: passwords are never copied.
-    /// One change for the sink, if
-    /// anything was added.
+    /// One change for the sink, if anything was added.
     pub fn import(&self, found: &[SavedServer]) -> ProfileImport {
         let mut out = ProfileImport::default();
         let _ = self.update(|list| {
