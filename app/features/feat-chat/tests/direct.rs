@@ -14,7 +14,9 @@ use feat_chat::{ChatActions, SendRejected, ServerShell};
 use gpui::{
     App, AppContext as _, Bounds, Entity, Pixels, Size, TestAppContext, VisualTestContext, px, size,
 };
-use owncord_client::types::{ChannelId, SessionId, UserStatus, WindowKey};
+use owncord_client::types::{
+    ChannelId, MessageAction, MessageId, SessionId, UserStatus, WindowKey,
+};
 use owncord_viewmodel::{TimeZone, ViewModels, VoiceControl, fixtures};
 
 #[derive(Default)]
@@ -50,6 +52,15 @@ impl ChatActions for Chat {
     fn leave_voice(&self, _: SessionId, _: &mut App) {}
     fn set_voice_control(&self, _: VoiceControl, _: &mut App) {}
     fn log_out(&self, _: SessionId, _: &mut App) {}
+    fn message_action(
+        &self,
+        _: SessionId,
+        _: ChannelId,
+        _: MessageId,
+        _: MessageAction,
+        _: &mut App,
+    ) {
+    }
 }
 
 fn session() -> SessionId {
