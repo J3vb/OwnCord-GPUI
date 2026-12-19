@@ -10,7 +10,7 @@ use owncord_bridge::Tokio;
 use owncord_client::images::{
     DecodedImage, Fit, ImageKey, ImageSource, ImageState, ImageStore, ImageStoreConfig, MediaFetch,
 };
-use owncord_client::types::SessionId;
+use owncord_client::types::{ImageHash, SessionId};
 use owncord_viewmodel::{ConnectionBadge, ViewModels};
 
 /// Bumped whenever a picture finished loading or failed.
@@ -64,7 +64,36 @@ impl Pictures {
         height: u32,
         cx: &App,
     ) -> ImageState<Arc<RenderImage>> {
-        match (cx.try_global::<Self>(), key(session, id, width, height)) {
+        Self::get(key(session, id, width, height), cx)
+    }
+
+    /// The thumbnail of a server-built link card, decoded for a box of
+    /// `width` x `height` physical pixels; starts loading it if needed.
+    pub fn link_card(
+        session: SessionId,
+        hash: &ImageHash,
+        width: u32,
+        height: u32,
+        cx: &App,
+    ) -> ImageState<Arc<RenderImage>> {
+        Self::get(Some(card_key(session, hash, width, height)), cx)
+    }
+
+    /// Tries a failed link-card thumbnail again.
+    pub fn retry_link_card(
+        session: SessionId,
+        hash: &ImageHash,
+        width: u32,
+        height: u32,
+        cx: &App,
+    ) {
+        if let Some(p) = cx.try_global::<Self>() {
+            p.store.retry(&card_key(session, hash, width, height));
+        }
+    }
+
+    fn get(key: Option<ImageKey>, cx: &App) -> ImageState<Arc<RenderImage>> {
+        match (cx.try_global::<Self>(), key) {
             (Some(p), Some(k)) => p.store.get(&k),
             _ => ImageState::Failed(owncord_client::images::ImageFailure::Unavailable),
         }
@@ -112,6 +141,14 @@ pub fn follow_reconnects(models: &Entity<ViewModels>, cx: &mut App) {
         connected = now;
     })
     .detach();
+}
+
+fn card_key(session: SessionId, hash: &ImageHash, width: u32, height: u32) -> ImageKey {
+    ImageKey {
+        session,
+        source: ImageSource::LinkCard(hash.clone()),
+        fit: Fit { width, height },
+    }
 }
 
 fn key(session: SessionId, id: &str, width: u32, height: u32) -> Option<ImageKey> {

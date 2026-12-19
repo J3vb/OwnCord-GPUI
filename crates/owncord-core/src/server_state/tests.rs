@@ -123,6 +123,20 @@ fn auth_ok_replaces_every_policy_and_settings_win() {
 }
 
 #[test]
+fn link_cards_come_from_ready_and_survive_the_next_auth_ok() {
+    let mut s = ServerState::new();
+    s.apply_auth_ok(&auth_ok(json!({})));
+    assert!(!s.policies().link_cards);
+    assert_eq!(s.apply_link_cards(true).len(), 1);
+    assert!(s.apply_link_cards(true).is_empty(), "unchanged: no delta");
+    // A reconnect's auth_ok keeps the answer until its ready says again.
+    assert!(s.apply_auth_ok(&auth_ok(json!({}))).is_empty());
+    assert!(s.policies().link_cards);
+    assert_eq!(s.apply_link_cards(false).len(), 1);
+    assert!(!s.policies().link_cards);
+}
+
+#[test]
 fn categories_sort_and_keep_unchanged_rows() {
     let mut s = ServerState::new();
     let cat = |id: i64, name: &str, position: i64| WireCategory {
