@@ -237,7 +237,8 @@ impl SettingsStore {
         self.groups[group.index()].borrow().clone()
     }
 
-    /// Follows a group.
+    /// Follows a group. Clone values out of `borrow()` and drop the guard
+    /// before changing a setting: the store sends while it holds its lock.
     #[must_use]
     pub fn subscribe(&self, group: SettingGroup) -> watch::Receiver<GroupValues> {
         self.groups[group.index()].subscribe()
@@ -313,7 +314,8 @@ impl SettingsStore {
         self.voice.borrow().clone()
     }
 
-    /// Follows the voice device selection.
+    /// Follows the voice device selection (same rule as
+    /// [`Self::subscribe`] for `borrow()`).
     #[must_use]
     pub fn subscribe_voice(&self) -> watch::Receiver<DeviceSelection> {
         self.voice.subscribe()

@@ -18,6 +18,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -110,6 +111,9 @@ struct SettingsSaver {
     pending: Mutex<Option<Map<String, Value>>>,
     wake: Notify,
     outbox: Arc<Outbox>,
+    /// The quit step ran: later changes stay in memory and the debounce
+    /// task ends.
+    stopped: AtomicBool,
 }
 
 impl SettingsSaver {
@@ -133,10 +137,20 @@ impl SettingsSaver {
             Err(e) => tracing::warn!(error = %e, "settings could not be encoded"),
         }
     }
+
+    /// The quit step: writes what is waiting, then takes no more changes.
+    fn finish(&self) {
+        self.stopped.store(true, Ordering::Release);
+        self.flush();
+        self.wake.notify_one();
+    }
 }
 
 impl SettingsSink for SettingsSaver {
     fn settings_changed(&self, saved: &Map<String, Value>) {
+        if self.stopped.load(Ordering::Acquire) {
+            return;
+        }
         *self.pending.lock().unwrap_or_else(PoisonError::into_inner) = Some(saved.clone());
         self.wake.notify_one();
     }
@@ -145,6 +159,9 @@ impl SettingsSink for SettingsSaver {
 async fn debounce_settings(saver: Arc<SettingsSaver>) {
     loop {
         saver.wake.notified().await;
+        if saver.stopped.load(Ordering::Acquire) {
+            return;
+        }
         tokio::time::sleep(SETTINGS_DEBOUNCE).await;
         saver.flush();
     }
@@ -303,6 +320,8 @@ impl Persistence {
 
     /// Loads the saved settings into `store` and saves its later changes
     /// (unless the file could not be read or is from a newer version).
+    /// Replaces whatever the store held: call it before anything changes a
+    /// setting.
     pub fn attach_settings(&self, store: &SettingsStore) {
         let sink = self
             .settings_saver
@@ -340,7 +359,7 @@ impl Persistence {
             let Some(stop) = stop else { return };
             // Settings still inside their debounce wait go out now.
             if let Some(settings) = settings {
-                settings.flush();
+                settings.finish();
             }
             // A failure is counted and logged by the store; the pins stay
             // in memory and the stop goes on.
@@ -455,6 +474,7 @@ fn load_settings(
         pending: Mutex::new(None),
         wake: Notify::new(),
         outbox: Arc::clone(outbox),
+        stopped: AtomicBool::new(false),
     });
     (global, Some(saver))
 }
@@ -817,5 +837,42 @@ mod tests {
         store.set(THEME, theme("light")).unwrap();
         p.stop().await;
         assert_eq!(std::fs::read(paths.settings_file()).unwrap(), b"{not json");
+    }
+
+    /// A `settings.json` from a newer version is read but never written,
+    /// and one whose `global` has the wrong shape is unreadable and left
+    /// as it is.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn a_newer_or_misshapen_settings_file_is_never_written() {
+        use crate::settings::registry::THEME;
+        for (name, body, issue, theme_seen) in [
+            (
+                "settings-newer",
+                &br#"{"version":99,"global":{"appearance.theme":"light"}}"#[..],
+                LoadIssue::Newer,
+                "light",
+            ),
+            (
+                "settings-shape",
+                &br#"{"version":1,"global":[1]}"#[..],
+                LoadIssue::Unreadable,
+                "gunmetal",
+            ),
+        ] {
+            let dir = Scratch::new(name);
+            let root = PersistRoot::At(dir.path().to_owned());
+            let paths = AppPaths::from_root(dir.path());
+            paths.ensure_dirs().unwrap();
+            std::fs::write(paths.settings_file(), body).unwrap();
+            let p = Persistence::open(&root);
+            let docs: Vec<_> = p.problems().iter().map(|x| (x.doc, x.issue)).collect();
+            assert_eq!(docs, [(SavedDoc::Settings, issue)]);
+            let store = SettingsStore::new();
+            p.attach_settings(&store);
+            assert_eq!(store.get(THEME), Some(theme(theme_seen)));
+            store.set(THEME, theme("midnight")).unwrap();
+            p.stop().await;
+            assert_eq!(std::fs::read(paths.settings_file()).unwrap(), body);
+        }
     }
 }
