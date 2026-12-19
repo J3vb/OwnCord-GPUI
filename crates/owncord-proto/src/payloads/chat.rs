@@ -265,7 +265,7 @@ fn message_kind<'de, D: Deserializer<'de>>(d: D) -> Result<Option<MessageKind>, 
         .map(|k| ChatMessageKind::from_wire(&k).map_or(MessageKind::Unknown, MessageKind::Known)))
 }
 
-fn lenient<'de, D: Deserializer<'de>, T: serde::de::DeserializeOwned>(
+pub(super) fn lenient<'de, D: Deserializer<'de>, T: serde::de::DeserializeOwned>(
     d: D,
 ) -> Result<Option<T>, D::Error> {
     let raw = Option::<serde_json::Value>::deserialize(d)?;

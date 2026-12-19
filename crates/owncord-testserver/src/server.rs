@@ -15,9 +15,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use owncord_core::connection::BoxFuture;
-use owncord_core::{ApiError, HistoryQuery, HistorySource};
+use owncord_core::{
+    ApiError, HistoryQuery, HistorySource, SearchRequest, SearchSort, SearchSource,
+};
 use owncord_proto::ChannelId;
-use owncord_proto::payloads::MessagePage;
+use owncord_proto::payloads::{MessagePage, SearchPage};
 use owncord_transport::test_support::ServerWs;
 use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc};
@@ -89,6 +91,8 @@ pub struct Script {
     /// Join-to-create hubs: a `voice_join` of the hub seats nobody and is
     /// answered with `voice_moved` (reason `temp_room`) naming the room.
     pub join_to_create: Vec<(i64, i64)>,
+    /// Answer the next search with this HTTP status instead of results.
+    pub search_status: Option<u16>,
 }
 
 #[derive(Debug, Clone)]
@@ -125,6 +129,8 @@ struct State {
     auths: u64,
     /// The last accepted `presence_update` per user (one per 10 s).
     presence_at: HashMap<i64, tokio::time::Instant>,
+    /// Every search request's path, in order.
+    searches: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -194,6 +200,7 @@ impl FakeServer {
                     held_tokens: Vec::new(),
                     auths: 0,
                     presence_at: HashMap::new(),
+                    searches: Vec::new(),
                 }),
                 tasks: Mutex::new(JoinSet::new()),
                 changed: Notify::new(),
@@ -538,6 +545,18 @@ impl FakeServer {
         Arc::new(FakeHistory {
             server: self.clone(),
         })
+    }
+
+    /// Message search over the store (see [`FakeSearch`]).
+    pub fn search(&self) -> Arc<dyn SearchSource> {
+        Arc::new(FakeSearch {
+            server: self.clone(),
+        })
+    }
+
+    /// The path of every search request so far.
+    pub fn searches(&self) -> Vec<String> {
+        self.lock().searches.clone()
     }
 
     // ----- client frames ----------------------------------------------------
@@ -1117,4 +1136,104 @@ impl HistorySource for FakeHistory {
             serde_json::from_value(page).map_err(|_| ApiError::BadReply)
         })
     }
+}
+
+/// Search over the fake's store, simpler than the server's: every word (any
+/// case) must be in the text, `from:` names the author's username and
+/// `in:` the channel's name; other filters are ignored. Hits are newest
+/// first in either order; `next_before` follows the server (none for
+/// relevance with words).
+#[derive(Debug)]
+pub struct FakeSearch {
+    server: FakeServer,
+}
+
+impl SearchSource for FakeSearch {
+    fn search(&self, request: SearchRequest) -> BoxFuture<'static, Result<SearchPage, ApiError>> {
+        let server = self.server.clone();
+        Box::pin(async move {
+            let reply = {
+                let mut st = server.lock();
+                st.searches.push(request.path());
+                if let Some(status) = st.script.search_status.take() {
+                    return Err(ApiError::Transport(
+                        owncord_transport::TransportError::Http {
+                            status,
+                            api_code: None,
+                        },
+                    ));
+                }
+                st.search(&request)
+            };
+            serde_json::from_value(reply).map_err(|_| ApiError::BadReply)
+        })
+    }
+}
+
+impl State {
+    fn search(&self, request: &SearchRequest) -> Value {
+        let (mut words, mut from, mut inside) = (Vec::new(), Vec::new(), Vec::new());
+        for token in request.query.split_whitespace() {
+            match token.split_once(':') {
+                Some((k, v)) if k.eq_ignore_ascii_case("from") => {
+                    from.push(v.trim_start_matches('@').to_lowercase());
+                }
+                Some((k, v)) if k.eq_ignore_ascii_case("in") => {
+                    inside.push(v.trim_start_matches('#').to_lowercase());
+                }
+                Some((k, _)) if ignored_filter(k) => {}
+                _ => words.push(token.to_lowercase()),
+            }
+        }
+        let name_of = |channel: i64| {
+            self.channels
+                .iter()
+                .find(|c| c["id"] == channel)
+                .and_then(|c| c["name"].as_str())
+                .unwrap_or("")
+                .to_owned()
+        };
+        let mut hits: Vec<(i64, &Value)> = self
+            .messages
+            .iter()
+            .filter(|(ch, _)| request.channel.is_none_or(|c| c.get() == **ch))
+            .filter(|(ch, _)| inside.is_empty() || inside.contains(&name_of(**ch).to_lowercase()))
+            .flat_map(|(_, m)| m.iter().map(|(id, v)| (*id, v)))
+            .filter(|(id, _)| request.before.is_none_or(|b| *id < b.get()))
+            .filter(|(_, v)| {
+                let text = v["content"].as_str().unwrap_or("").to_lowercase();
+                let user = v["user"]["username"].as_str().unwrap_or("").to_lowercase();
+                words.iter().all(|w| text.contains(w.as_str()))
+                    && (from.is_empty() || from.contains(&user))
+            })
+            .collect();
+        hits.sort_by_key(|(id, _)| std::cmp::Reverse(*id));
+        let limit = usize::try_from(request.limit.clamp(1, 100)).unwrap_or(100);
+        let more = hits.len() > limit;
+        hits.truncate(limit);
+        let paged = request.sort == SearchSort::Recent || words.is_empty();
+        let next_before = (paged && more)
+            .then(|| hits.last().map(|(id, _)| *id))
+            .flatten();
+        let results: Vec<Value> = hits
+            .iter()
+            .map(|(id, v)| {
+                let channel = v["channel_id"].as_i64().unwrap_or(0);
+                json!({
+                    "message_id": id, "channel_id": channel, "channel_name": name_of(channel),
+                    "user": v["user"], "content": v["content"], "timestamp": v["timestamp"],
+                    "mentions": [], "mentions_everyone": false,
+                })
+            })
+            .collect();
+        json!({"results": results, "next_before": next_before})
+    }
+}
+
+/// Filter keys the fake ignores (everything the server knows but `from:`
+/// and `in:`).
+fn ignored_filter(key: &str) -> bool {
+    ["before", "after", "during", "has", "mentions", "pinned"]
+        .iter()
+        .any(|k| k.eq_ignore_ascii_case(key))
 }

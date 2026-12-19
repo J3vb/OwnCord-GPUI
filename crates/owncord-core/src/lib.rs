@@ -21,6 +21,7 @@ pub mod outbox;
 pub mod presence;
 pub mod read_state;
 pub mod rows;
+pub mod search;
 pub mod session;
 pub mod state;
 pub mod subscriptions;
@@ -42,6 +43,9 @@ pub use rows::{
     Byline, ChannelRow, FailReason, GameActivity, ListeningActivity, MemberRow, MemberTimeout,
     Mentions, MessageKey, MessageRow, PresenceRow, RoleRow, RowState, UnreadRow, rich_of,
     warm_markup,
+};
+pub use search::{
+    NoSearch, RestSearch, SEARCH_PAGE, SearchFailure, SearchRequest, SearchSort, SearchSource,
 };
 pub use session::{
     AttemptId, CommandRoom, ConnectionState, LeaveOutcome, SendTicket, ServerSession,
