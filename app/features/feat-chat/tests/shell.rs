@@ -47,8 +47,9 @@ struct Sent(
     /// Who reacted, served for any emoji, and the reads: (message, emoji).
     RefCell<Vec<owncord_client::types::ReactionUser>>,
     RefCell<Vec<(MessageId, String)>>,
-    /// Thread actions, in order.
+    /// Thread actions, in order, and the answer to give (`None`: done).
     RefCell<Vec<owncord_client::types::ThreadAction>>,
+    Cell<Option<owncord_client::types::ActionOutcome>>,
 );
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,7 +93,10 @@ impl ChatActions for Chat {
         _: &mut App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
         self.0.14.borrow_mut().push(action);
-        gpui::Task::ready(Some(owncord_client::types::ActionOutcome::Done))
+        let outcome = self.0.15.get();
+        gpui::Task::ready(Some(
+            outcome.unwrap_or(owncord_client::types::ActionOutcome::Done),
+        ))
     }
     fn load_reaction_users(
         &self,
@@ -2208,4 +2212,136 @@ fn a_thread_closes_with_its_channel_keeps_its_draft_and_goes_when_deleted(cx: &m
     assert_eq!(thread_shown(&shell, &mut vcx), None, "deleted");
     assert!(vcx.debug_bounds("thread-chip-3").is_none());
     assert!(vcx.debug_bounds("member-list").is_some());
+}
+
+fn threads_on(models: &Entity<ViewModels>, vcx: &mut VisualTestContext, rev: u64) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev, ServerPolicies};
+    let mut policies = ServerPolicies::default();
+    policies.threads = true;
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(rev),
+                    vec![DeltaKind::PoliciesChanged {
+                        policies: Arc::new(policies),
+                    }],
+                ),
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
+}
+
+fn message_menu(
+    shell: &Entity<ServerShell>,
+    vcx: &mut VisualTestContext,
+    n: usize,
+) -> Vec<owncord_ui::kit::MenuItem> {
+    let row = fixtures::messages(fixtures::GENERAL, 12)[n].clone();
+    let weak = shell.downgrade();
+    vcx.read_entity(shell, |s, cx| s.message_menu(&weak, &row, cx))
+}
+
+fn pick(vcx: &mut VisualTestContext, items: &[owncord_ui::kit::MenuItem], label: &str) {
+    let item = items
+        .iter()
+        .find(|i| i.label() == label)
+        .unwrap_or_else(|| panic!("no {label:?}"));
+    vcx.update(|window, cx| item.activate(window, cx));
+    vcx.run_until_parked();
+}
+
+fn has(items: &[owncord_ui::kit::MenuItem], label: &str) -> bool {
+    items.iter().any(|i| i.label() == label)
+}
+
+/// Create Thread is offered only where the server has threads; its dialog
+/// starts with the message's first line as the name, sends the create on
+/// Enter and opens the thread once it arrives, even when the answer comes
+/// first (UI-31).
+#[gpui::test]
+fn create_thread_names_it_from_the_message_and_opens_it(cx: &mut TestAppContext) {
+    use owncord_client::types::ThreadAction;
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    assert!(
+        !has(&message_menu(&shell, &mut vcx, 3), "Create Thread"),
+        "the server has no threads"
+    );
+    threads_on(&models, &mut vcx, 2);
+    let menu = message_menu(&shell, &mut vcx, 3);
+    pick(&mut vcx, &menu, "Create Thread");
+    assert!(vcx.debug_bounds("create-thread").is_some());
+
+    vcx.simulate_keystrokes("enter");
+    let first = fixtures::messages(fixtures::GENERAL, 12)[3]
+        .content
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap()
+        .trim()
+        .to_owned();
+    assert!(matches!(
+        sent.14.borrow().as_slice(),
+        [ThreadAction::Create { channel, message, name, auto_archive_minutes: None }]
+            if *channel == ch(fixtures::GENERAL) && *message == row_id(3) && *name == first
+    ));
+    assert!(
+        vcx.debug_bounds("create-thread").is_none(),
+        "closed on success"
+    );
+    assert_eq!(thread_shown(&shell, &mut vcx), None, "not here yet");
+
+    thread_delta(&models, &mut vcx, 3, vec![map_vote(false)]);
+    assert_eq!(
+        thread_shown(&shell, &mut vcx),
+        Some(ch(50)),
+        "opened on arrival"
+    );
+    let mut started = (*fixtures::messages(fixtures::GENERAL, 12)[3]).clone();
+    started.thread = Some(ch(50));
+    let (weak, started) = (shell.downgrade(), Arc::new(started));
+    let menu = vcx.read_entity(&shell, |s, cx| s.message_menu(&weak, &started, cx));
+    assert!(!has(&menu, "Create Thread"), "one thread per message");
+}
+
+/// A refused create keeps the dialog, the name and says why; an empty name
+/// is never sent; a thread someone else started first opens instead.
+#[gpui::test]
+fn a_refused_create_says_why_and_a_lost_race_opens_the_winner(cx: &mut TestAppContext) {
+    use owncord_client::types::{ActionOutcome, WsErrorCode};
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    threads_on(&models, &mut vcx, 2);
+    let menu = message_menu(&shell, &mut vcx, 3);
+    pick(&mut vcx, &menu, "Create Thread");
+    vcx.simulate_keystrokes("ctrl-a backspace");
+    click(&mut vcx, "create-thread-confirm");
+    assert!(vcx.debug_bounds("create-thread-error").is_some(), "no name");
+    assert!(sent.14.borrow().is_empty(), "nothing sent");
+
+    vcx.simulate_input("plans");
+    assert!(
+        vcx.debug_bounds("create-thread-error").is_none(),
+        "typing clears it"
+    );
+    sent.15
+        .set(Some(ActionOutcome::Refused(Some(WsErrorCode::Forbidden))));
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(sent.14.borrow().len(), 1);
+    assert!(vcx.debug_bounds("create-thread").is_some(), "kept open");
+    assert!(vcx.debug_bounds("create-thread-error").is_some());
+
+    sent.15.set(Some(ActionOutcome::Refused(Some(
+        WsErrorCode::ThreadExists,
+    ))));
+    vcx.simulate_keystrokes("enter");
+    assert!(vcx.debug_bounds("create-thread").is_none());
+    thread_delta(&models, &mut vcx, 3, vec![map_vote(false)]);
+    assert_eq!(
+        thread_shown(&shell, &mut vcx),
+        Some(ch(50)),
+        "the winner opens"
+    );
 }

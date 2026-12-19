@@ -693,6 +693,34 @@ pub enum Key {
     ThreadLast,
     /// The thread composer's placeholder.
     ThreadPlaceholder,
+    /// The message menu's Create Thread (UI-31).
+    MenuCreateThread,
+    /// The Create Thread dialog's title.
+    ThreadCreateTitle,
+    /// The dialog's name field label.
+    ThreadNameLabel,
+    /// The dialog's help line: whose message the thread starts from.
+    ThreadCreateHint,
+    /// The dialog's main button.
+    ThreadCreateSubmit,
+    /// The dialog with no usable name.
+    ThreadNameRequired,
+    /// Create refused: no right to start one here.
+    ThreadCreateForbidden,
+    /// Create refused: the message is gone.
+    ThreadCreateGone,
+    /// Create refused: too many.
+    ThreadCreateRateLimited,
+    /// Create refused: the name.
+    ThreadCreateBadRequest,
+    /// Create refused: the server timed out.
+    ThreadCreateTimedOut,
+    /// No answer came.
+    ThreadCreateUnconfirmed,
+    /// Not sent: offline.
+    ThreadCreateOffline,
+    /// Any other refusal.
+    ThreadCreateFailed,
     /// The pins panel with no pins.
     PinsEmpty,
     /// The pins panel when the read failed.
@@ -1412,6 +1440,24 @@ fn english(key: Key) -> &'static str {
         Key::ThreadReplies => "{n} replies",
         Key::ThreadLast => "last {when}",
         Key::ThreadPlaceholder => "Message {name}",
+        Key::MenuCreateThread => "Create Thread",
+        Key::ThreadCreateTitle => "Create thread",
+        Key::ThreadNameLabel => "Thread name",
+        Key::ThreadCreateHint => "Starts from {name}'s message. {max} characters max.",
+        Key::ThreadCreateSubmit => "Create thread",
+        Key::ThreadNameRequired => "Give the thread a name (up to {max} characters)",
+        Key::ThreadCreateForbidden => "You can't start a thread here",
+        Key::ThreadCreateGone => "That message is no longer available",
+        Key::ThreadCreateRateLimited => {
+            "You're creating threads too fast. Try again in a few minutes"
+        }
+        Key::ThreadCreateBadRequest => "Check the thread name, then try again",
+        Key::ThreadCreateTimedOut => "The server took too long. Try again in a moment",
+        Key::ThreadCreateUnconfirmed => {
+            "No answer from the server. Check your connection and try again"
+        }
+        Key::ThreadCreateOffline => "Not connected",
+        Key::ThreadCreateFailed => "Couldn't create the thread",
         Key::PinsUnpin => "Unpin message",
         Key::PinsEmpty => "This channel doesn't have any pinned messages\u{2026} yet!",
         Key::PinsLoadFailed => "Failed to load pinned messages",

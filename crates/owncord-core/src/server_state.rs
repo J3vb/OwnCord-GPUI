@@ -131,6 +131,7 @@ impl ServerState {
             video_fec: false,
             // Only `ready` says; a reconnect keeps the last answer until then.
             link_cards: self.policies.link_cards,
+            threads: self.policies.threads,
         };
         if let Some(s) = &ok.server_settings {
             apply_settings(&mut p, s);
@@ -143,6 +144,13 @@ impl ServerState {
     pub fn apply_link_cards(&mut self, on: bool) -> Vec<DeltaKind> {
         let mut p = (*self.policies).clone();
         p.link_cards = on;
+        self.set_policies(p)
+    }
+
+    /// `ready.capabilities.threads`: whether the server has threads.
+    pub fn apply_threads(&mut self, on: bool) -> Vec<DeltaKind> {
+        let mut p = (*self.policies).clone();
+        p.threads = on;
         self.set_policies(p)
     }
 

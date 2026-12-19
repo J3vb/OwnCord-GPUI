@@ -12,7 +12,7 @@ use gpui::{
 };
 use owncord_client::types::{
     Affordances, ChannelId, MAX_MESSAGE_CHARS, MessageAction, MessageId, MessageRow, ReplyTo,
-    WindowKey, affordances, message_too_long,
+    SessionId, WindowKey, affordances, message_too_long,
 };
 use owncord_ui::components::{HoverBar, HoverButton, first_line};
 use owncord_ui::kit::{ButtonKind, IconName, MenuItem};
@@ -76,6 +76,7 @@ impl ServerShell {
         let main = row.channel == open.channel;
         gates.reply &= main;
         gates.edit &= main;
+        gates.create_thread &= main && m.threads_enabled(open.session);
         gates
     }
 
@@ -279,6 +280,73 @@ impl ServerShell {
         });
     }
 
+    /// The right-click menu of the main pane's `row` (UI-25).
+    pub fn message_menu(
+        &self,
+        shell: &WeakEntity<Self>,
+        row: &Arc<MessageRow>,
+        cx: &App,
+    ) -> Vec<MenuItem> {
+        menu_items(row, self.affordances_for(row, cx), shell)
+    }
+
+    /// Opens the Create Thread dialog for `row` (UI-31).
+    pub fn open_create_thread(
+        &mut self,
+        row: &MessageRow,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self.open.as_ref().map(|o| o.session) else {
+            return;
+        };
+        let me = cx.entity().downgrade();
+        drop(super::create_thread::CreateThreadDialog::open(
+            self, me, session, row, window, cx,
+        ));
+    }
+
+    /// Opens the thread started on `message` once the thread set has it:
+    /// the answer to a create can come before the thread itself.
+    pub(crate) fn open_started_thread(
+        &mut self,
+        session: SessionId,
+        channel: ChannelId,
+        message: MessageId,
+        cx: &mut Context<Self>,
+    ) {
+        self.pending_thread = Some((session, channel, message));
+        self.open_pending_thread(cx);
+    }
+
+    /// Opens the thread waited for, if it has arrived; drops the wait when
+    /// its channel is no longer shown.
+    pub(crate) fn open_pending_thread(&mut self, cx: &mut Context<Self>) {
+        let Some((session, channel, message)) = self.pending_thread else {
+            return;
+        };
+        if self.open.as_ref().map(|o| (o.session, o.channel)) != Some((session, channel)) {
+            self.pending_thread = None;
+            return;
+        }
+        let m = self.models.read(cx);
+        let Some(thread) = m
+            .threads
+            .read(cx)
+            .of_starter(session, message)
+            .map(|t| t.id)
+        else {
+            return;
+        };
+        self.pending_thread = None;
+        let navigator = m.navigator.clone();
+        navigator.update(cx, |n, cx| {
+            if n.open_thread(thread) {
+                cx.notify();
+            }
+        });
+    }
+
     fn remeasure_edited(&mut self, cx: &mut Context<Self>) {
         if let Some(key) = self.editing.as_ref().map(|e| e.row.key) {
             self.remeasure_row(key, cx);
@@ -398,6 +466,15 @@ pub(crate) fn menu_items(
             Text::new(Key::MenuEdit),
             move |window, cx| {
                 drop(shell.update(cx, |s, cx| s.start_edit(&row, window, cx)));
+            },
+        ));
+    }
+    if gates.create_thread {
+        let (shell, row) = (shell.clone(), Arc::clone(row));
+        items.push(MenuItem::new(
+            Text::new(Key::MenuCreateThread),
+            move |window, cx| {
+                drop(shell.update(cx, |s, cx| s.open_create_thread(&row, window, cx)));
             },
         ));
     }

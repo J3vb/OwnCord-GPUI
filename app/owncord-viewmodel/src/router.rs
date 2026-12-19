@@ -137,6 +137,11 @@ impl ViewModels {
         self.policies.get(&session).cloned().unwrap_or_default()
     }
 
+    /// Whether `session`'s server has threads (a message may start one).
+    pub fn threads_enabled(&self, session: SessionId) -> bool {
+        self.policies.get(&session).is_some_and(|p| p.threads)
+    }
+
     /// Whether `session`'s server builds link cards (read per drawn row,
     /// so no allocation).
     pub fn link_cards(&self, session: SessionId) -> bool {
