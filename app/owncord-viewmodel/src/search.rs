@@ -6,6 +6,7 @@
 //! shows them.
 
 use std::collections::HashSet;
+use std::fmt;
 use std::ops::Range;
 use std::time::Duration;
 
@@ -65,8 +66,9 @@ pub struct HitGroup {
     pub hits: Range<usize>,
 }
 
-/// The current search and its hits.
-#[derive(Debug, Clone)]
+/// The current search and its hits. `Debug` shows counts, never the
+/// search words (LOG-1).
+#[derive(Clone)]
 pub struct SearchResults {
     generation: u64,
     request: Option<SearchRequest>,
@@ -75,6 +77,19 @@ pub struct SearchResults {
     seen: HashSet<MessageId>,
     next_before: Option<MessageId>,
     status: SearchStatus,
+}
+
+impl fmt::Debug for SearchResults {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SearchResults")
+            .field("generation", &self.generation)
+            .field("request", &self.request)
+            .field("terms", &self.terms.len())
+            .field("hits", &self.hits.len())
+            .field("next_before", &self.next_before)
+            .field("status", &self.status)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for SearchResults {
@@ -267,6 +282,17 @@ mod tests {
 
     fn ids(r: &SearchResults) -> Vec<i64> {
         r.hits().iter().map(|h| h.message_id.get()).collect()
+    }
+
+    #[test]
+    fn debug_never_shows_the_search_words() {
+        let mut r = SearchResults::new();
+        drop(r.start(req("secret plans")));
+        let text = format!("{r:?}");
+        assert!(
+            !text.contains("secret") && !text.contains("plans"),
+            "{text}"
+        );
     }
 
     #[test]
