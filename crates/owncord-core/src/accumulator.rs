@@ -22,8 +22,7 @@
 //! | any member, presence or member snapshot delta | MembersSnapshot | MembersSnapshot only |
 //! | Presence/Typing | Presence/Typing | last write wins |
 //! | UnreadChanged | UnreadChanged (same channel) | last write wins |
-//! | RolesChanged / TimeoutsChanged | the same kind | last write wins |
-//! | VoiceRosterChanged | VoiceRosterChanged | last write wins |
+//! | a whole-value kind (roles, timeouts, voice roster, policies, sidebar pins, categories, emoji, stickers) | the same kind | last write wins |
 //! | anything for a session | SessionEnded | SessionEnded only |
 //!
 //! `MessagesUnloaded` never merges; it is a barrier for later replaces and
@@ -44,7 +43,8 @@ use owncord_proto::{ChannelId, SessionId};
 
 use crate::delta::{Delta, DeltaGroup, DeltaKind, HistoryEdge, WindowKey};
 use crate::rows::{
-    ChannelRow, MemberRow, MemberTimeout, MessageKey, MessageRow, PresenceRow, RoleRow, UnreadRow,
+    CategoryRow, ChannelRow, EmojiRow, MemberRow, MemberTimeout, MessageKey, MessageRow,
+    PresenceRow, RoleRow, ServerPolicies, StickerRow, UnreadRow,
 };
 
 /// Pending rows for one window above which the reducer replaces them with
@@ -248,20 +248,9 @@ impl DeltaAccumulator {
             DeltaKind::MembersSnapshot { .. } => {
                 self.remove_where(|d| d.session_id == s && d.kind.is_member_list());
             }
-            DeltaKind::RolesChanged { .. } => {
-                self.remove_where(|d| {
-                    d.session_id == s && matches!(d.kind, DeltaKind::RolesChanged { .. })
-                });
-            }
-            DeltaKind::TimeoutsChanged { .. } => {
-                self.remove_where(|d| {
-                    d.session_id == s && matches!(d.kind, DeltaKind::TimeoutsChanged { .. })
-                });
-            }
-            DeltaKind::VoiceRosterChanged { .. } => {
-                self.remove_where(|d| {
-                    d.session_id == s && matches!(d.kind, DeltaKind::VoiceRosterChanged { .. })
-                });
+            k if k.is_whole_value() => {
+                let d = std::mem::discriminant(k);
+                self.remove_where(|x| x.session_id == s && std::mem::discriminant(&x.kind) == d);
             }
             DeltaKind::UnreadChanged { channel, .. } => {
                 let c = *channel;
@@ -467,6 +456,16 @@ pub struct DeltaView {
     pub typing: BTreeMap<ChannelId, Arc<[owncord_proto::UserId]>>,
     /// The voice roster.
     pub voice: Vec<owncord_proto::payloads::VoiceStateRow>,
+    /// The server's policies.
+    pub policies: Option<Arc<ServerPolicies>>,
+    /// Sidebar pins.
+    pub sidebar_pins: Vec<ChannelId>,
+    /// The category list.
+    pub categories: Vec<Arc<CategoryRow>>,
+    /// Custom emoji.
+    pub emoji: Vec<Arc<EmojiRow>>,
+    /// Custom stickers.
+    pub stickers: Vec<Arc<StickerRow>>,
     /// Ended sessions.
     pub ended: Vec<SessionId>,
 }
@@ -593,6 +592,21 @@ impl DeltaView {
             }
             DeltaKind::VoiceRosterChanged { roster } => {
                 self.voice = roster.to_vec();
+            }
+            DeltaKind::PoliciesChanged { policies } => {
+                self.policies = Some(Arc::clone(policies));
+            }
+            DeltaKind::SidebarPinsChanged { channels } => {
+                self.sidebar_pins = channels.to_vec();
+            }
+            DeltaKind::CategoriesChanged { categories } => {
+                self.categories = categories.to_vec();
+            }
+            DeltaKind::EmojiChanged { emoji } => {
+                self.emoji = emoji.to_vec();
+            }
+            DeltaKind::StickersChanged { stickers } => {
+                self.stickers = stickers.to_vec();
             }
             DeltaKind::SessionEnded => {
                 // Step 1 views hold one session; ending it clears them.

@@ -17,6 +17,7 @@ mod read_state;
 mod ready;
 mod rest;
 mod search;
+mod server;
 mod voice;
 
 pub use channels::{ChannelCreate, ChannelDelete, ChannelUpdate};
@@ -49,6 +50,10 @@ pub use rest::{
     VerifyTotpRequest,
 };
 pub use search::{SearchHit, SearchPage, SearchSticker, SearchUser};
+pub use server::{
+    ChannelCategories, EmojiUpdate, NsfwAck, ServerSettingsUpdate, SidebarPinOk, SidebarPins,
+    SidebarPinsUpdate, StickerUpdate, UploadPolicyUpdate, WireCategory, WireEmoji, WireSticker,
+};
 pub use voice::{
     VoiceDeafen, VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn,
     VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceMoved, VoiceMute,

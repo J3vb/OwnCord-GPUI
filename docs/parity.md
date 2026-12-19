@@ -53,14 +53,14 @@ Settings rows are the settings tabs of the current client.
 | Message context menu / action bar | not started |
 | Jump to message / permalinks | not started |
 | Media gallery | not started |
-| NSFW / content consent gate | not started |
+| NSFW / content consent gate | partial: the viewer's acknowledgement per channel is kept in core (`ready`, `nsfw_ack`); no gate UI yet |
 
 ## Rich content and rendering
 
 | Feature | Status |
 | --- | --- |
 | Markdown parse + render | partial: parser at parity with the current client on the shared corpus (`owncord-text`, lane E); rendering in lane B. Differences by design: a `:shortcode:` running into a pasted `owncord://` link gives way to the link (the client keeps the emoji when the server has one by that name); unicode emoji are left to the font (O-09), no jumbo emoji-only size yet; a spoiler nested in a spoiler is uncovered with its outer one (the client asks for a second click) |
-| Custom emoji and stickers | not started |
+| Custom emoji and stickers | partial: core keeps both sets from `emoji_update` / `sticker_update` with a shortcode lookup; first load over REST and rendering not yet |
 | Image attachments, lightbox | not started |
 | Video / audio attachments | not started; video as poster plus open externally until phase 4 (O-05) |
 | Voice message playback | not started |
