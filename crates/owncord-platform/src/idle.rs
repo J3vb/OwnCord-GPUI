@@ -48,10 +48,12 @@ async fn platform_idle() -> Option<Duration> {
 }
 
 /// Milliseconds between two `GetTickCount` readings, which wrap every 49.7
-/// days: the difference is taken modulo 2^32.
+/// days: the difference is taken modulo 2^32. An input stamped a moment
+/// after `now` was read (a difference past half the range) is 0.
 #[cfg(any(windows, test))]
 fn ticks_since(now: u32, last_input: u32) -> u64 {
-    u64::from(now.wrapping_sub(last_input))
+    let d = now.wrapping_sub(last_input);
+    if d > u32::MAX / 2 { 0 } else { u64::from(d) }
 }
 
 #[cfg(target_os = "linux")]
@@ -115,5 +117,6 @@ mod tests {
     fn tick_differences_survive_the_wrap() {
         assert_eq!(ticks_since(10, 4), 6);
         assert_eq!(ticks_since(5, u32::MAX - 4), 10);
+        assert_eq!(ticks_since(10, 12), 0, "input stamped after the read");
     }
 }

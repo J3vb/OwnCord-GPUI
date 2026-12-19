@@ -78,14 +78,13 @@ impl AwayWatch {
         let since_activity = self
             .last_activity
             .map_or(Duration::MAX, |t| now.saturating_duration_since(t));
-        let idle = match system_idle {
-            // A user talking in a call with hands off the keyboard has an
-            // old OS idle time but is not away.
-            Some(os) => os.min(since_activity),
-            None => now
-                .saturating_duration_since(self.last_input)
-                .min(since_activity),
-        };
+        // A keystroke here while the OS read was out is newer than that
+        // read, and a user talking in a call with hands off the keyboard
+        // has an old OS idle time but is not away.
+        let since_input = now.saturating_duration_since(self.last_input);
+        let idle = system_idle
+            .map_or(since_input, |os| os.min(since_input))
+            .min(since_activity);
         self.away = idle >= self.delay;
         self.away
     }
@@ -108,6 +107,8 @@ mod tests {
         assert_eq!(w.input(t0 + 21 * MIN), Some(false));
         assert!(!w.is_away());
         assert_eq!(w.input(t0 + 21 * MIN), None, "already back");
+        // A keystroke here while an OS read was out beats that read.
+        assert!(!w.poll(t0 + 21 * MIN, Some(12 * MIN)));
     }
 
     #[test]

@@ -2219,7 +2219,7 @@ impl Task {
                     .and_then(|me| self.domain.members().presence(me.id))
                     .map(|p| p.status);
                 if let Some(echoed) = echoed
-                    && self.presence.away(away, echoed)
+                    && self.presence.away(away, echoed, Instant::now())
                     && let Some(l) = live
                 {
                     self.flush_presence(l);

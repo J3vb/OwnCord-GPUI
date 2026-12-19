@@ -44,14 +44,9 @@ pub fn start(client: ClientHandle, cx: &mut App) -> (Task<()>, Subscription) {
     let poll = cx.spawn(async move |cx| {
         loop {
             cx.background_executor().timer(IDLE_POLL).await;
-            let Ok(read) = cx.update(|cx| spawn_tokio(cx, system_idle())) else {
-                return;
-            };
+            let read = cx.update(|cx| spawn_tokio(cx, system_idle()));
             let idle = read.await.ok().flatten();
-            let Ok(away) = cx.update(|cx| cx.global_mut::<Away>().0.poll(Instant::now(), idle))
-            else {
-                return;
-            };
+            let away = cx.update(|cx| cx.global_mut::<Away>().0.poll(Instant::now(), idle));
             client.set_away(away);
         }
     });
