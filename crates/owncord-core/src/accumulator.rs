@@ -24,6 +24,7 @@
 //! | Presence/Typing | Presence/Typing | last write wins |
 //! | UnreadChanged | UnreadChanged (same channel) | last write wins |
 //! | a whole-value kind (roles, timeouts, voice roster, policies, sidebar pins, categories, emoji, stickers) | the same kind | last write wins |
+//! | DmsChanged | DmsChanged | last write wins |
 //! | anything for a session | SessionEnded | SessionEnded only |
 //!
 //! `MessagesUnloaded` never merges; it is a barrier for later replaces and
@@ -271,6 +272,11 @@ impl DeltaAccumulator {
                 let d = std::mem::discriminant(k);
                 self.remove_where(|x| x.session_id == s && std::mem::discriminant(&x.kind) == d);
             }
+            DeltaKind::DmsChanged { .. } => {
+                self.remove_where(|d| {
+                    d.session_id == s && matches!(d.kind, DeltaKind::DmsChanged { .. })
+                });
+            }
             DeltaKind::UnreadChanged { channel, .. } => {
                 let c = *channel;
                 self.remove_where(|d| {
@@ -499,6 +505,8 @@ pub struct DeltaView {
     pub typing: BTreeMap<ChannelId, Arc<[owncord_proto::UserId]>>,
     /// The voice roster.
     pub voice: Vec<owncord_proto::payloads::VoiceStateRow>,
+    /// The open DMs, most recent first.
+    pub dms: Vec<Arc<crate::rows::DmRow>>,
     /// The server's policies.
     pub policies: Option<Arc<ServerPolicies>>,
     /// Sidebar pins.
@@ -642,6 +650,9 @@ impl DeltaView {
             }
             DeltaKind::VoiceRosterChanged { roster } => {
                 self.voice = roster.to_vec();
+            }
+            DeltaKind::DmsChanged { dms } => {
+                self.dms = dms.to_vec();
             }
             DeltaKind::PoliciesChanged { policies } => {
                 self.policies = Some(Arc::clone(policies));

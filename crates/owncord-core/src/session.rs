@@ -15,13 +15,13 @@ use std::time::Duration;
 use owncord_proto::payloads::{
     ActivityEntry, Auth, AuthError, AuthOk, ChannelActivity, ChannelCreate, ChannelDelete,
     ChannelFocus, ChannelUpdate, ChatBulkDeleted, ChatDeleted, ChatEdited, ChatMessage, ChatPinned,
-    ChatSendOk, ClientPayload, ErrorFrame, MarkRead, MemberBan, MemberJoin, MemberTimeouts,
-    MemberUpdate, MemberUpdateBatch, MentionCount, MessageLinkPreviews, MessagePage, Ping,
-    Presence, PresenceBatch, ReactionUpdate, ReadState, Ready, ReplaySource, RolesUpdate,
-    ServerPayload, ServerRestart, ThreadFocus, Typing, UserUpdate, VoiceDeafen, VoiceDisconnected,
-    VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin,
-    VoiceLeaveRequest, VoiceLeft, VoiceMoved, VoiceMute, VoiceRosterFrame, VoiceSpeak,
-    VoiceStateFrame, VoiceStateRow, VoiceTokenFrame, VoiceWatch,
+    ChatSendOk, ClientPayload, DmChannelClose, DmChannelOpen, ErrorFrame, MarkRead, MemberBan,
+    MemberJoin, MemberTimeouts, MemberUpdate, MemberUpdateBatch, MentionCount, MessageLinkPreviews,
+    MessagePage, Ping, Presence, PresenceBatch, ReactionUpdate, ReadState, Ready, ReplaySource,
+    RolesUpdate, ServerPayload, ServerRestart, ThreadFocus, Typing, UserUpdate, VoiceDeafen,
+    VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn,
+    VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceMoved, VoiceMute,
+    VoiceRosterFrame, VoiceSpeak, VoiceStateFrame, VoiceStateRow, VoiceTokenFrame, VoiceWatch,
 };
 use owncord_proto::{
     ChannelId, ClientFrame, ClientMessageId, Envelope, PROTOCOL_EPOCH, RequestId, ServerMsgType,
@@ -44,6 +44,7 @@ use crate::connection::{
     SessionConfig, Socket, WRITER_QUEUE, WallClock, gap_delay, jitter,
 };
 use crate::delta::{DeltaGroup, DeltaKind, Rev, WindowKey};
+use crate::dm_api::DmSource;
 use crate::error::{Busy, TerminalReason};
 use crate::history::{HistoryQuery, HistorySource};
 use crate::members::ReadyMembers;
@@ -423,6 +424,23 @@ pub enum SessionCommand {
     NetworkUp,
     /// The user confirmed the pending certificate: dial again.
     ResumeAfterCert,
+    /// Opens (or creates) the 1:1 DM with a user over REST, then reads the
+    /// fresh DM list (a reopen sends the caller no frame). Answered with
+    /// the DM once the list holds it.
+    OpenDm {
+        /// The other user.
+        user: UserId,
+        /// The DM, or why it could not be opened.
+        reply: oneshot::Sender<Result<ChannelId, crate::error::ApiError>>,
+    },
+    /// Closes a 1:1 DM or leaves a group over REST; the server confirms
+    /// with `dm_channel_close`.
+    CloseDm {
+        /// The DM.
+        channel: ChannelId,
+        /// Whether the server took it.
+        reply: oneshot::Sender<Result<(), crate::error::ApiError>>,
+    },
     /// Edit, delete, react to or pin `message` in `channel` (see
     /// [`crate::actions`]).
     Act {
@@ -470,6 +488,8 @@ impl std::fmt::Debug for SessionCommand {
             Self::Away(_) => "Away",
             Self::NetworkUp => "NetworkUp",
             Self::ResumeAfterCert => "ResumeAfterCert",
+            Self::OpenDm { .. } => "OpenDm",
+            Self::CloseDm { .. } => "CloseDm",
             Self::Act { .. } => "Act",
             Self::LoadPins { .. } => "LoadPins",
             Self::Close { .. } => "Close",
@@ -552,6 +572,8 @@ pub struct SessionParams {
     pub connector: Arc<dyn Connector>,
     /// Reads history for revalidation.
     pub history: Arc<dyn HistorySource>,
+    /// The DM routes.
+    pub dms: Arc<dyn DmSource>,
     /// Wall clock (wake detection, `client_message_id` time).
     pub clock: Arc<dyn WallClock>,
     /// Receives delta groups; never blocks.
@@ -687,6 +709,36 @@ impl SessionHandle {
             reply,
         })?;
         Ok(SendTicket { request, result })
+    }
+
+    /// Opens (or creates) the 1:1 DM with `user`; the receiver answers with
+    /// the DM once the session's DM list holds it.
+    ///
+    /// # Errors
+    ///
+    /// [`Busy`] when the command queue is full.
+    pub fn open_dm(
+        &self,
+        user: UserId,
+    ) -> Result<oneshot::Receiver<Result<ChannelId, crate::error::ApiError>>, Busy> {
+        let (reply, result) = oneshot::channel();
+        self.command(SessionCommand::OpenDm { user, reply })?;
+        Ok(result)
+    }
+
+    /// Closes a 1:1 DM or leaves a group; the DM leaves the list when the
+    /// server's `dm_channel_close` arrives.
+    ///
+    /// # Errors
+    ///
+    /// [`Busy`] when the command queue is full.
+    pub fn close_dm(
+        &self,
+        channel: ChannelId,
+    ) -> Result<oneshot::Receiver<Result<(), crate::error::ApiError>>, Busy> {
+        let (reply, result) = oneshot::channel();
+        self.command(SessionCommand::CloseDm { channel, reply })?;
+        Ok(result)
     }
 }
 
@@ -880,6 +932,15 @@ enum FetchReply {
 type FetchResult = (FetchTicket, Result<FetchReply, crate::error::ApiError>);
 
 /// What a history page task delivers.
+/// A DM opened over REST and the list read after it.
+struct DmOpened {
+    channel: ChannelId,
+    /// The DM close count when the list was asked for.
+    closes: u64,
+    list: Result<owncord_proto::payloads::DmList, crate::error::ApiError>,
+    reply: oneshot::Sender<Result<ChannelId, crate::error::ApiError>>,
+}
+
 type PageResult = (PageTicket, Result<MessagePage, crate::error::ApiError>);
 
 /// The live socket of the current attempt.
@@ -974,6 +1035,9 @@ struct Task {
     close_reply: Option<oneshot::Sender<()>>,
     history_tx: mpsc::Sender<FetchResult>,
     history_rx: mpsc::Receiver<FetchResult>,
+    dms: Arc<dyn DmSource>,
+    dm_tx: mpsc::Sender<DmOpened>,
+    dm_rx: mpsc::Receiver<DmOpened>,
     page_tx: mpsc::Sender<PageResult>,
     page_rx: mpsc::Receiver<PageResult>,
     /// Results of message-action REST calls and row rechecks.
@@ -1011,6 +1075,7 @@ impl Task {
     ) -> Self {
         let (history_tx, history_rx) = mpsc::channel(HISTORY_QUEUE);
         let (page_tx, page_rx) = mpsc::channel(HISTORY_QUEUE);
+        let (dm_tx, dm_rx) = mpsc::channel(HISTORY_QUEUE);
         let (act_tx, act_rx) = mpsc::channel(HISTORY_QUEUE);
         let limits = msg_actions::call_limits();
         let now = Instant::now();
@@ -1025,6 +1090,9 @@ impl Task {
             cfg: p.config,
             connector: p.connector,
             history: p.history,
+            dms: p.dms,
+            dm_tx,
+            dm_rx,
             clock: p.clock,
             root: p.parent.clone(),
             sink: p.sink,
@@ -1384,6 +1452,7 @@ impl Task {
                 changed = self.panes.changed(), if self.panes_open => self.on_panes(changed, None),
                 Some((ticket, result)) = self.history_rx.recv() => self.finish_fetch(ticket, result, false),
                 Some((ticket, result)) = self.page_rx.recv() => self.finish_page(ticket, result),
+                Some(opened) = self.dm_rx.recv() => self.finish_open_dm(opened),
                 Some(r) = self.act_rx.recv() => self.on_act_result(r),
                 permit = voice_room.reserve(), if backlog => self.on_voice_room(permit),
             }
@@ -1546,6 +1615,7 @@ impl Task {
                 }
                 Some((ticket, result)) = self.history_rx.recv() => self.finish_fetch(ticket, result, connected),
                 Some((ticket, result)) = self.page_rx.recv() => self.finish_page(ticket, result),
+                Some(opened) = self.dm_rx.recv() => self.finish_open_dm(opened),
                 Some(r) = self.act_rx.recv() => self.on_act_result(r),
                 () = sleep_until(action_at.unwrap_or(far)), if action_at.is_some() => {
                     let late = self.actions.expire(Instant::now());
@@ -1689,6 +1759,13 @@ impl Task {
                     self.queue_leave(live.as_ref(), Some(reply))
                 }
                 SessionCommand::Close { reply } => self.close_reply = Some(reply),
+                // Ending: nothing reads DM results any more.
+                SessionCommand::OpenDm { reply, .. } => {
+                    let _ = reply.send(Err(crate::error::ApiError::Unavailable));
+                }
+                SessionCommand::CloseDm { reply, .. } => {
+                    let _ = reply.send(Err(crate::error::ApiError::Unavailable));
+                }
                 other => self.handle_command(other, None),
             }
         }
@@ -1969,7 +2046,7 @@ impl Task {
                         .map(|now| t.saturating_sub(now))
                 });
                 let fills = self.domain.voice_identity_fills();
-                let d = self.domain.apply_ready_with_members(
+                let d = self.domain.apply_ready_all(
                     &r.channels,
                     r.capabilities,
                     &r.voice_states,
@@ -1981,6 +2058,7 @@ impl Task {
                         activities: r.activities.as_deref(),
                         listening: r.listening.as_deref(),
                     }),
+                    Some(&r.dm_channels),
                 );
                 let mut d = d;
                 let server = self.domain.server_mut();
@@ -2087,6 +2165,15 @@ impl Task {
             }),
             ServerMsgType::ChannelUpdate => decode(env).map(|c: ChannelUpdate| {
                 let d = self.domain.apply_channel_upsert(&c.0);
+                self.emit(d);
+            }),
+            ServerMsgType::DmChannelOpen => decode(env).map(|o: DmChannelOpen| {
+                let d = self.domain.apply_dm_open(&o.0);
+                self.emit(d);
+                self.send_marks(live);
+            }),
+            ServerMsgType::DmChannelClose => decode(env).map(|c: DmChannelClose| {
+                let d = self.domain.apply_dm_close(c.channel_id);
                 self.emit(d);
             }),
             ServerMsgType::ChannelDelete => decode(env).map(|c: ChannelDelete| {
@@ -2309,6 +2396,13 @@ impl Task {
 
     fn handle_command(&mut self, cmd: SessionCommand, live: Option<&Live>) {
         match cmd {
+            SessionCommand::OpenDm { user, reply } => self.start_open_dm(user, reply),
+            SessionCommand::CloseDm { channel, reply } => {
+                let dms = Arc::clone(&self.dms);
+                self.aux.spawn(async move {
+                    let _ = reply.send(dms.close(channel).await);
+                });
+            }
             SessionCommand::SetPresence(update) => {
                 self.presence.set(update);
                 if let Some(l) = live {
@@ -2585,6 +2679,59 @@ impl Task {
                 if live.is_some() {
                     self.start_fetch(window);
                 }
+            }
+        }
+    }
+
+    fn start_open_dm(
+        &mut self,
+        user: UserId,
+        reply: oneshot::Sender<Result<ChannelId, crate::error::ApiError>>,
+    ) {
+        let dms = Arc::clone(&self.dms);
+        let tx = self.dm_tx.clone();
+        let closes = self.domain.dm_closes();
+        self.aux.spawn(async move {
+            let channel = match dms.open(user).await {
+                Ok(r) => r.channel_id,
+                Err(e) => {
+                    let _ = reply.send(Err(e));
+                    return;
+                }
+            };
+            // The list is read after the open, so it holds the DM. The open
+            // sends the caller no frame (G-400), so a read that still fails
+            // after the retries answers with its error: the DM would
+            // otherwise stay missing until the next `ready`.
+            let mut list = dms.list().await;
+            for delay in FETCH_RETRY_DELAYS {
+                if !list.as_ref().is_err_and(|e| e.is_retryable()) {
+                    break;
+                }
+                tokio::time::sleep(delay).await;
+                list = dms.list().await;
+            }
+            // A separate task may wait for room; the session never does.
+            let _ = tx
+                .send(DmOpened {
+                    channel,
+                    list,
+                    closes,
+                    reply,
+                })
+                .await;
+        });
+    }
+
+    fn finish_open_dm(&mut self, opened: DmOpened) {
+        match opened.list {
+            Ok(list) => {
+                let d = self.domain.apply_dm_list(&list.dm_channels, opened.closes);
+                self.emit(d);
+                let _ = opened.reply.send(Ok(opened.channel));
+            }
+            Err(e) => {
+                let _ = opened.reply.send(Err(e));
             }
         }
     }

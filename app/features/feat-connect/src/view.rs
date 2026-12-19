@@ -26,9 +26,13 @@ use owncord_ui::{
 };
 use owncord_viewmodel::ViewModels;
 
-use crate::backend::{ConnectBackend, SavedFileNotice, SignInRequest, SignedInfo, StepTask};
+use crate::backend::{
+    ConnectBackend, ImportRowState, ImportServer, SavedFileNotice, SignInRequest, SignedInfo,
+    StepTask,
+};
 use crate::cert::CertificateCard;
 use crate::flow::{ConnectFlow, Next, Stage};
+use crate::import_card::{self, ImportCard};
 use crate::servers::{AddServerDialog, RemoveServerDialog};
 
 actions!(
@@ -68,6 +72,10 @@ pub struct ConnectView {
     /// The last health answer per saved server key (UI-01).
     health: std::collections::HashMap<String, ServerHealth>,
     _health_checks: Task<()>,
+    /// The current client's saved servers, once read (UI-34).
+    import_offer: Vec<ImportServer>,
+    import_card: ImportCard,
+    _import_read: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -132,6 +140,9 @@ impl ConnectView {
             step: None,
             health: std::collections::HashMap::new(),
             _health_checks: Self::check_health_now_and_then(cx),
+            import_offer: Vec::new(),
+            import_card: ImportCard::Hidden,
+            _import_read: Self::read_import_offer(cx),
             _subscriptions: subs,
         }
     }
@@ -175,6 +186,104 @@ impl ConnectView {
                 cx.background_executor().timer(pause).await;
             }
         })
+    }
+
+    /// Reads the current client's servers once; the card opens by itself
+    /// on a first start with no saved servers (UI-34).
+    fn read_import_offer(cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            let Ok(read) = this.update(cx, |v, cx| v.backend.import_offer(cx)) else {
+                return;
+            };
+            let offer = read.await;
+            this.update(cx, |v, cx| {
+                let first_start = v.servers.is_empty() && !v.backend.import_answered();
+                if first_start && !offer.is_empty() {
+                    v.import_card = ImportCard::Offer;
+                }
+                v.import_offer = offer;
+                cx.notify();
+            })
+            .ok();
+        })
+    }
+
+    /// What the import card shows.
+    pub fn import_card(&self) -> &ImportCard {
+        &self.import_card
+    }
+
+    /// The servers the import offers.
+    pub fn import_offer(&self) -> &[ImportServer] {
+        &self.import_offer
+    }
+
+    /// The link under Add Server: the offer again.
+    pub fn open_import(&mut self, cx: &mut Context<Self>) {
+        if !self.import_offer.is_empty() {
+            self.import_card = ImportCard::Offer;
+            cx.notify();
+        }
+    }
+
+    /// Not now: the card closes and does not open by itself again.
+    pub fn decline_import(&mut self, cx: &mut Context<Self>) {
+        self.backend.decline_import();
+        self.import_card = ImportCard::Hidden;
+        cx.notify();
+    }
+
+    /// Import: the servers join the list and the card shows the result.
+    pub fn import_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.flow.is_busy() {
+            return;
+        }
+        let Some(done) = self.backend.import_now() else {
+            self.import_card = ImportCard::Hidden;
+            cx.notify();
+            return;
+        };
+        self.servers = self.backend.saved_servers();
+        let first = done
+            .rows
+            .iter()
+            .find(|(_, s)| *s == ImportRowState::Imported)
+            .map(|(s, _)| s.key.to_string());
+        // Only an untouched form takes the first imported server.
+        let untouched = self.host.value(cx).is_empty() && self.username.value(cx).is_empty();
+        if self.selected.is_none()
+            && untouched
+            && let Some(key) = first
+        {
+            self.pick_server(&key, window, cx);
+        }
+        // The new rows get their health line now, not at the next round.
+        for (server, state) in &done.rows {
+            if *state == ImportRowState::Imported {
+                self.check_one(server.key.to_string(), server.address.to_string(), cx);
+            }
+        }
+        self.import_card = ImportCard::Done(done);
+        cx.notify();
+    }
+
+    fn check_one(&mut self, key: String, address: String, cx: &mut Context<Self>) {
+        let check = self.backend.check_health(&address, cx);
+        cx.spawn(async move |this, cx| {
+            let health = check.await;
+            this.update(cx, |v, cx| {
+                v.health.insert(key, health);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Done: the result card closes.
+    pub fn close_import(&mut self, cx: &mut Context<Self>) {
+        self.import_card = ImportCard::Hidden;
+        cx.notify();
     }
 
     /// The health line and dot colour of a saved server.
@@ -848,7 +957,19 @@ impl ConnectView {
             .iter()
             .map(|s| self.server_row(s, cx))
             .collect();
-        let empty = rows.is_empty();
+        let me = cx.entity().downgrade();
+        let card = match &self.import_card {
+            ImportCard::Hidden => None,
+            ImportCard::Offer => Some(import_card::offer(
+                &self.import_offer,
+                &me,
+                self.flow.is_busy(),
+                cx,
+            )),
+            ImportCard::Done(done) => Some(import_card::done(done, &me, cx)),
+        };
+        let show_link = self.import_card == ImportCard::Hidden && !self.import_offer.is_empty();
+        let empty = rows.is_empty() && card.is_none();
         let add = cx.entity().downgrade();
         div()
             .id("server-panel")
@@ -875,6 +996,7 @@ impl ConnectView {
                     .id("server-list")
                     .flex_1()
                     .overflow_y_scroll()
+                    .children(card)
                     .children(rows)
                     .when(empty, |d| {
                         d.child(
@@ -888,18 +1010,23 @@ impl ConnectView {
                     }),
             )
             .child(
-                div().p(t.space.s4).child(
-                    Button::new(
-                        "add-server",
-                        ButtonKind::Secondary,
-                        Text::new(Key::ServersAdd),
+                div()
+                    .p(t.space.s4)
+                    .child(
+                        Button::new(
+                            "add-server",
+                            ButtonKind::Secondary,
+                            Text::new(Key::ServersAdd),
+                        )
+                        .full_width()
+                        .disabled(self.flow.is_busy())
+                        .on_click(move |window, cx| {
+                            add.update(cx, |v, cx| v.open_add_server(window, cx)).ok();
+                        }),
                     )
-                    .full_width()
-                    .disabled(self.flow.is_busy())
-                    .on_click(move |window, cx| {
-                        add.update(cx, |v, cx| v.open_add_server(window, cx)).ok();
+                    .when(show_link && !self.flow.is_busy(), |d| {
+                        d.child(import_card::link(&me, cx))
                     }),
-                ),
             )
     }
 

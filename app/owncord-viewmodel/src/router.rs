@@ -209,7 +209,9 @@ impl ViewModels {
                     out.members |= changed;
                     voice |= changed;
                 }
-                DeltaKind::UnreadChanged { .. } | DeltaKind::TypingChanged { .. } => {
+                DeltaKind::UnreadChanged { .. }
+                | DeltaKind::TypingChanged { .. }
+                | DeltaKind::DmsChanged { .. } => {
                     out.activity |= self.activity.update(cx, |a, _| a.apply(delta));
                 }
                 kind => {

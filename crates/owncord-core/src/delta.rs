@@ -10,7 +10,7 @@ use owncord_proto::payloads::VoiceStateRow;
 use owncord_proto::{ChannelId, ClientMessageId, MessageId, SessionId, UserId};
 
 use crate::rows::{
-    CategoryRow, ChannelRow, EmojiRow, MemberRow, MemberTimeout, MessageKey, MessageRow,
+    CategoryRow, ChannelRow, DmRow, EmojiRow, MemberRow, MemberTimeout, MessageKey, MessageRow,
     PresenceRow, RoleRow, ServerPolicies, StickerRow, UnreadRow,
 };
 
@@ -209,6 +209,12 @@ pub enum DeltaKind {
         channel: ChannelId,
         /// Who is typing.
         users: Arc<[UserId]>,
+    },
+    /// The viewer's open DMs, most recent first (the whole list; last
+    /// write wins). A DM that left the list also gets a `ChannelRemoved`.
+    DmsChanged {
+        /// Every open DM.
+        dms: Arc<[Arc<DmRow>]>,
     },
     /// The server's policies (upload limits, member activity, video cap,
     /// notification default, voice text chat). Last write wins.
