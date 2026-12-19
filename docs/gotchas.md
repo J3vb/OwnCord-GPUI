@@ -1710,3 +1710,10 @@ Neutral, factual wording only: this repository is public.
 - Fix: call every `env_remove` before the `env` calls that set the variables.
 - Date: 2026-12-19; Status: resolved (2026-12-19).
 - Refs: `crates/owncord-transport/src/broker/tests.rs`.
+
+### G-480 A search hit cannot be built in a test outside the proto crate
+- Symptom: a `feat-chat` test that needs a `SearchPage` with hits has no way to make a `SearchHit`; its `user` and `timestamp` fields have types the app crates cannot name.
+- Cause: `owncord_client::types` re-exported `SearchHit` and `SearchPage` but not `SearchUser` or `Timestamp`, and the app crates must not depend on `owncord-proto`.
+- Fix: `types` re-exports both, and `owncord_viewmodel::fixtures::search_hit` and `search_page` build the sample hits tests use.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-client/src/types.rs`, `app/owncord-viewmodel/src/fixtures.rs`.

@@ -6,8 +6,8 @@ use feat_chat::{
 use gpui::{App, WeakEntity};
 use owncord_bridge::spawn_tokio;
 use owncord_client::types::{
-    ChannelId, DmRequestId, MessageAction, MessageId, ReplyTo, SessionId, UserId, UserStatus,
-    WindowKey,
+    ChannelId, DmRequestId, MessageAction, MessageId, ReplyTo, SearchFailure, SearchPage,
+    SearchRequest, SessionId, UserId, UserStatus, WindowKey,
 };
 use owncord_client::{ClientError, ClientHandle, DmError};
 use owncord_viewmodel::{ViewModels, VoiceControl};
@@ -190,6 +190,38 @@ impl ChatActions for ClientChat {
         match control {
             VoiceControl::Mute(muted) => self.0.set_voice_muted(muted),
             VoiceControl::Deafen(deafened) => self.0.set_voice_deafened(deafened),
+        }
+    }
+
+    fn search(
+        &self,
+        session: SessionId,
+        request: SearchRequest,
+        cx: &mut App,
+    ) -> gpui::Task<Result<SearchPage, SearchFailure>> {
+        // The request reads over the transport, which needs tokio's reactor.
+        match self.0.search(session, request) {
+            Ok(reply) => {
+                let task = spawn_tokio(cx, reply);
+                cx.background_executor()
+                    .spawn(async move { task.await.unwrap_or(Err(SearchFailure::Network)) })
+            }
+            Err(e) => {
+                tracing::debug!(error = %e, "search not started");
+                gpui::Task::ready(Err(SearchFailure::Network))
+            }
+        }
+    }
+
+    fn jump_to_message(
+        &self,
+        session: SessionId,
+        window: WindowKey,
+        message: MessageId,
+        _cx: &mut App,
+    ) {
+        if let Err(e) = self.0.jump_to_message(session, window, message) {
+            tracing::debug!(error = %e, "jump not asked for");
         }
     }
 
