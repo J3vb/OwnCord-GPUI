@@ -14,6 +14,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use owncord_persist::MAX_SETTINGS_ENTRIES;
 use owncord_voice_api::{DeviceId, DeviceSelection};
 use serde_json::{Map, Value};
 use tokio::sync::watch;
@@ -281,6 +282,14 @@ impl SettingsStore {
             changed |= state.kept.remove(key).is_some();
             changed |= state.saved.insert(key, value.clone()).as_ref() != Some(&value);
         }
+        // A file at the entry cap stays loadable: an entry this build cannot
+        // read makes room for the one the user just changed.
+        while state.saved.len() + state.kept.len() > MAX_SETTINGS_ENTRIES {
+            let Some(extra) = state.kept.keys().next().cloned() else {
+                break;
+            };
+            state.kept.remove(&extra);
+        }
         if changed {
             self.publish_all(&state);
             if let Some(sink) = &state.sink {
@@ -366,6 +375,7 @@ impl SettingsStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use owncord_persist::SettingsFile;
 
     #[derive(Default)]
     struct Recorder(Mutex<Vec<Map<String, Value>>>);
@@ -478,6 +488,24 @@ mod tests {
         s.set(registry::FONT_SIZE, SettingValue::Int(18)).unwrap();
         let saved = sink.0.lock().unwrap().last().cloned().unwrap();
         assert_eq!(saved.get("appearance.font_size"), Some(&Value::from(18)));
+    }
+
+    /// A file at the entry cap with entries this build cannot read: a
+    /// change drops one of those, so the file written loads again.
+    #[test]
+    fn a_change_never_pushes_the_file_past_the_entry_cap() {
+        let s = SettingsStore::new();
+        let sink = Arc::new(Recorder::default());
+        let file: Map<String, Value> = (0..MAX_SETTINGS_ENTRIES)
+            .map(|i| (format!("later.k{i:04}"), Value::from(1)))
+            .collect();
+        assert_eq!(s.load(&file, Some(sink.clone())), MAX_SETTINGS_ENTRIES);
+        s.set(registry::THEME, SettingValue::Text(Arc::from("light")))
+            .unwrap();
+        let saved = sink.0.lock().unwrap().last().cloned().unwrap();
+        assert_eq!(saved.len(), MAX_SETTINGS_ENTRIES);
+        assert_eq!(saved.get(registry::THEME), Some(&Value::from("light")));
+        assert!(SettingsFile { global: saved }.within_bounds());
     }
 
     #[test]
