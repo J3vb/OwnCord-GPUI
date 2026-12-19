@@ -28,6 +28,7 @@ use crate::server_state::ServerState;
 use crate::typing::TypingState;
 
 mod actions;
+mod thread_state;
 pub use actions::RecheckTicket;
 
 /// Rows kept per open window (section 8: 500 per open conversation).
@@ -320,6 +321,7 @@ pub struct DomainState {
     voice_keys: BTreeMap<UserId, (ChannelId, Arc<VoiceE2eeAnnounceIn>)>,
     members: Members,
     server: ServerState,
+    threads: crate::threads::Threads,
     typing: TypingState,
     read: ReadTracker,
     dms: DmState,
@@ -1591,6 +1593,7 @@ impl DomainState {
             reply: reply.map(|id| ReplyRef::to(id, win.rows.get(&id).map(|r| &**r))),
             reactions: Arc::default(),
             pinned: false,
+            thread: None,
             state: RowState::Delivered,
         });
         let unloaded = match Self::insert_row(win, w, Arc::clone(&row), ok.message_id) {

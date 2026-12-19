@@ -128,7 +128,7 @@ impl Window {
 
     /// Applies `f` to the row `id`, loaded or held; the replaced loaded row
     /// when it changed.
-    fn change_row(
+    pub(super) fn change_row(
         &mut self,
         id: MessageId,
         f: impl Fn(&mut MessageRow) -> bool,

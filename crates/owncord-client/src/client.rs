@@ -20,8 +20,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use owncord_core::ThreadQuery;
 use owncord_core::actions::{ActionOutcome, MessageAction};
 use owncord_core::presence::PresenceChange;
+use owncord_core::threads::ThreadAction;
 use owncord_core::{
     ConnectionState, Connector, DeltaGroup, DeltaKind, DmSource, HistorySource, LeaveOutcome,
     NoDms, NoSearch, ReplyTo, RestDms, RestHistory, RestSearch, Rev, SearchFailure, SearchRequest,
@@ -43,16 +45,20 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::alert_queue::AlertQueue;
-
-/// The answer of [`ClientHandle::load_pins`]: the pinned messages as rows.
-pub type PinsReply =
-    oneshot::Receiver<Result<Vec<Arc<owncord_core::MessageRow>>, owncord_core::ApiError>>;
 use crate::error::{ClientError, DmError};
 use crate::servers::ServerMap;
 use crate::settings::SettingsStore;
 use crate::signin::SignOutApi;
 use crate::voice::{OwnershipMap, VoiceOrchestrator};
 use crate::voice_identity::{IdentityError, LoadedIdentity, PeerPinStore, load_identity};
+
+/// The answer of [`ClientHandle::load_pins`]: the pinned messages as rows.
+pub type PinsReply =
+    oneshot::Receiver<Result<Vec<Arc<owncord_core::MessageRow>>, owncord_core::ApiError>>;
+
+/// The answer of [`ClientHandle::load_threads`]: one page of threads.
+pub type ThreadsReceiver =
+    oneshot::Receiver<Result<owncord_proto::payloads::ThreadPage, owncord_core::ApiError>>;
 
 /// Capacity of core -> orchestrator signals per session (section 3.3).
 pub const VOICE_SIGNAL_QUEUE: usize = 256;
@@ -874,6 +880,51 @@ impl ClientHandle {
             action,
             reply,
         })?;
+        Ok(rx)
+    }
+
+    /// Creates, changes, deletes or follows a thread. The receiver answers
+    /// once the server applied or refused it; the thread itself arrives as
+    /// `DeltaKind::ThreadsChanged` (on a refused create because the
+    /// message already has a thread, that thread is read and arrives too).
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn thread_action(
+        &self,
+        session: SessionId,
+        action: ThreadAction,
+    ) -> Result<oneshot::Receiver<ActionOutcome>, ClientError> {
+        let (reply, rx) = oneshot::channel();
+        self.session_handle(session)?
+            .command(SessionCommand::ThreadAct {
+                request: new_request_id(),
+                action,
+                reply,
+            })?;
+        Ok(rx)
+    }
+
+    /// Reads a page of `channel`'s threads (open or archived, newest
+    /// activity first); they also join the known set.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn load_threads(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        query: ThreadQuery,
+    ) -> Result<ThreadsReceiver, ClientError> {
+        let (reply, rx) = oneshot::channel();
+        self.session_handle(session)?
+            .command(SessionCommand::LoadThreads {
+                channel,
+                query,
+                reply,
+            })?;
         Ok(rx)
     }
 

@@ -16,14 +16,14 @@ impl State {
             .find_map(|(ch, m)| m.get(&id).map(|v| (*ch, v)))
     }
 
-    fn author(&self, conn: u64) -> Option<i64> {
+    pub(super) fn author(&self, conn: u64) -> Option<i64> {
         self.conns
             .get(&conn)
             .and_then(|c| c.account.as_ref())
             .map(|a| a.id)
     }
 
-    fn refuse(&mut self, conn: u64, id: Option<&str>, code: &str) {
+    pub(super) fn refuse(&mut self, conn: u64, id: Option<&str>, code: &str) {
         self.push(
             conn,
             frame(

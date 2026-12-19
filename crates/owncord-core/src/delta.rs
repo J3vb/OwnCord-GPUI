@@ -229,6 +229,11 @@ pub enum DeltaKind {
         /// Every custom sticker.
         stickers: Arc<[Arc<StickerRow>]>,
     },
+    /// The threads the session knows, by id. Last write wins.
+    ThreadsChanged {
+        /// Every known thread.
+        threads: Arc<[Arc<crate::threads::ThreadRow>]>,
+    },
     /// Barrier: the session ended (section 3.5 step 5). Nothing for this
     /// session follows it.
     SessionEnded,
@@ -285,6 +290,7 @@ impl DeltaKind {
                 | Self::CategoriesChanged { .. }
                 | Self::EmojiChanged { .. }
                 | Self::StickersChanged { .. }
+                | Self::ThreadsChanged { .. }
                 | Self::RolesChanged { .. }
                 | Self::TimeoutsChanged { .. }
                 | Self::VoiceRosterChanged { .. }

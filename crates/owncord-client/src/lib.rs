@@ -33,7 +33,7 @@ pub mod voice_identity;
 pub use alert_queue::{ALERT_QUEUE, AlertQueue};
 pub use client::{
     AccountData, Client, ClientHandle, ClientTimings, ConnectParams, PinsReply, TeardownKind,
-    TeardownReport, VOICE_SIGNAL_QUEUE,
+    TeardownReport, ThreadsReceiver, VOICE_SIGNAL_QUEUE,
 };
 pub use error::{ClientError, DmError, SignInError};
 pub use flow::{

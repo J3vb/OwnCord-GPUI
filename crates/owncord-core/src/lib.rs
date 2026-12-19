@@ -29,6 +29,7 @@ pub mod server_state;
 pub mod session;
 pub mod state;
 pub mod subscriptions;
+pub mod threads;
 pub mod typing;
 
 pub use accumulator::{
@@ -42,7 +43,7 @@ pub use connection::{
 pub use delta::{Delta, DeltaGroup, DeltaKind, HistoryEdge, Rev, WindowKey};
 pub use dm_api::{DmSource, NoDms, RestDms};
 pub use error::{ApiError, Busy, SessionError, TerminalReason};
-pub use history::{HistoryQuery, HistorySource, RestHistory};
+pub use history::{HistoryQuery, HistorySource, RestHistory, ThreadQuery};
 pub use outbox::{Outbox, OutboxError, ReplyTo};
 pub use rows::{
     Byline, CategoryRow, ChannelRow, DM_PREVIEW_CHARS, DmPeer, DmRow, EmojiRow, FailReason,
