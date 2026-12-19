@@ -39,6 +39,7 @@ use tokio_util::sync::CancellationToken;
 use crate::accumulator::DeltaSink;
 use crate::actions::{ActionOutcome, MessageAction, PendingActions};
 use crate::alerts::{AlertMemory, AlertSink, LiveAlert, ReplayGate};
+use crate::asset_api::AssetSource;
 use crate::connection::{
     Backoff, Connector, CseqTracker, FrameReader, FrameWriter, READER_QUEUE, SeqState, SeqVerdict,
     SessionConfig, Socket, WRITER_QUEUE, WallClock, gap_delay, jitter,
@@ -564,6 +565,8 @@ pub struct SessionParams {
     pub history: Arc<dyn HistorySource>,
     /// The DM routes.
     pub dms: Arc<dyn DmSource>,
+    /// The custom emoji and sticker lists, read at each `ready`.
+    pub assets: Arc<dyn AssetSource>,
     /// Wall clock (wake detection, `client_message_id` time).
     pub clock: Arc<dyn WallClock>,
     /// Receives delta groups; never blocks.
@@ -1035,6 +1038,9 @@ struct Task {
     dms: Arc<dyn DmSource>,
     dm_tx: mpsc::Sender<DmOpened>,
     dm_rx: mpsc::Receiver<DmOpened>,
+    assets: Arc<dyn AssetSource>,
+    lists_tx: mpsc::Sender<server_frames::ListsRead>,
+    lists_rx: mpsc::Receiver<server_frames::ListsRead>,
     page_tx: mpsc::Sender<PageResult>,
     page_rx: mpsc::Receiver<PageResult>,
     /// Results of message-action REST calls and row rechecks.
@@ -1073,6 +1079,7 @@ impl Task {
         let (history_tx, history_rx) = mpsc::channel(HISTORY_QUEUE);
         let (page_tx, page_rx) = mpsc::channel(HISTORY_QUEUE);
         let (dm_tx, dm_rx) = mpsc::channel(HISTORY_QUEUE);
+        let (lists_tx, lists_rx) = mpsc::channel(4);
         let (act_tx, act_rx) = mpsc::channel(HISTORY_QUEUE);
         let limits = msg_actions::call_limits();
         let now = Instant::now();
@@ -1090,6 +1097,9 @@ impl Task {
             dms: p.dms,
             dm_tx,
             dm_rx,
+            assets: p.assets,
+            lists_tx,
+            lists_rx,
             clock: p.clock,
             root: p.parent.clone(),
             sink: p.sink,
@@ -1450,6 +1460,7 @@ impl Task {
                 Some((ticket, result)) = self.history_rx.recv() => self.finish_fetch(ticket, result),
                 Some((ticket, result)) = self.page_rx.recv() => self.finish_page(ticket, result),
                 Some(opened) = self.dm_rx.recv() => self.finish_open_dm(opened),
+                Some(read) = self.lists_rx.recv() => self.finish_list_read(read),
                 Some(r) = self.act_rx.recv() => self.on_act_result(r),
                 permit = voice_room.reserve(), if backlog => self.on_voice_room(permit),
             }
@@ -1613,6 +1624,7 @@ impl Task {
                 Some((ticket, result)) = self.history_rx.recv() => self.finish_fetch(ticket, result),
                 Some((ticket, result)) = self.page_rx.recv() => self.finish_page(ticket, result),
                 Some(opened) = self.dm_rx.recv() => self.finish_open_dm(opened),
+                Some(read) = self.lists_rx.recv() => self.finish_list_read(read),
                 Some(r) = self.act_rx.recv() => self.on_act_result(r),
                 () = sleep_until(action_at.unwrap_or(far)), if action_at.is_some() => {
                     let late = self.actions.expire(Instant::now());
@@ -2058,6 +2070,7 @@ impl Task {
                 d.extend(server.apply_categories(r.categories.as_deref().unwrap_or_default()));
                 d.extend(server.apply_ready_pins(r.sidebar_pins.as_ref()));
                 self.emit(d);
+                self.start_list_read();
                 self.send_marks(live);
                 // Windows of visible panes survive a ready; repaint them.
                 if let Some(me) = self.domain.me().map(|m| m.id) {

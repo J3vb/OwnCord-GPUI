@@ -57,6 +57,17 @@ impl Activity {
         self.sum(session, true)
     }
 
+    /// Unread messages in the open DMs of `session`, summed (the taskbar
+    /// badge counts a DM's every message, a channel's mentions only).
+    pub fn dm_unread(&self, session: SessionId) -> u32 {
+        self.sessions.get(&session).map_or(0, |s| {
+            s.unread
+                .iter()
+                .filter(|(c, _)| s.dms.contains(c))
+                .fold(0u32, |sum, (_, r)| sum.saturating_add(r.unread))
+        })
+    }
+
     fn sum(&self, session: SessionId, dms: bool) -> (bool, u32) {
         let Some(s) = self.sessions.get(&session) else {
             return (false, 0);
@@ -309,6 +320,7 @@ mod tests {
         assert_ne!(a.unread_rev(), rev);
         assert_eq!(a.totals(s1), (false, 0));
         assert_eq!(a.dm_totals(s1), (true, 1));
+        assert_eq!(a.dm_unread(s1), 2);
         // The same list again changes nothing.
         assert!(!a.apply(&delta(
             1,
@@ -319,5 +331,6 @@ mod tests {
         // A closed DM leaves both totals.
         a.apply(&delta(1, DeltaKind::ChannelRemoved { channel: dm }));
         assert_eq!(a.dm_totals(s1), (false, 0));
+        assert_eq!(a.dm_unread(s1), 0);
     }
 }

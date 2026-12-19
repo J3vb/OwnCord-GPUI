@@ -16,9 +16,12 @@ use std::time::Duration;
 
 use owncord_core::connection::BoxFuture;
 use owncord_core::{
-    ApiError, DmSource, HistoryQuery, HistorySource, SearchRequest, SearchSort, SearchSource,
+    ApiError, AssetSource, DmSource, HistoryQuery, HistorySource, SearchRequest, SearchSort,
+    SearchSource,
 };
-use owncord_proto::payloads::{DmList, MessagePage, OpenDmReply, SearchPage};
+use owncord_proto::payloads::{
+    DmList, MessagePage, OpenDmReply, SearchPage, WireEmoji, WireSticker,
+};
 use owncord_proto::{ChannelId, MessageId, UserId};
 use owncord_transport::test_support::ServerWs;
 use serde_json::{Value, json};
@@ -147,6 +150,12 @@ struct State {
     searches: Vec<String>,
     /// Reactions per message: each emoji with the users who chose it.
     reactions: BTreeMap<i64, Vec<(String, std::collections::BTreeSet<i64>)>>,
+    /// The custom emoji `GET /emoji` answers with.
+    emoji: Vec<Value>,
+    /// The stickers `GET /stickers` answers with.
+    stickers: Vec<Value>,
+    /// Emoji list reads so far.
+    emoji_reads: u32,
 }
 
 #[derive(Debug)]
@@ -221,6 +230,9 @@ impl FakeServer {
                     dm_list_failures: 0,
                     searches: Vec::new(),
                     reactions: BTreeMap::new(),
+                    emoji: Vec::new(),
+                    stickers: Vec::new(),
+                    emoji_reads: 0,
                 }),
                 tasks: Mutex::new(JoinSet::new()),
                 changed: Notify::new(),
@@ -568,6 +580,26 @@ impl FakeServer {
         st.next_dm += 1;
         st.dms.insert(id, dm_summary(id, user, unread));
         id
+    }
+
+    /// The custom emoji and stickers the list routes answer with (not
+    /// announced: broadcast an `emoji_update` for that).
+    pub fn set_assets(&self, emoji: Vec<Value>, stickers: Vec<Value>) {
+        let mut st = self.lock();
+        st.emoji = emoji;
+        st.stickers = stickers;
+    }
+
+    /// How many times the emoji list was read.
+    pub fn emoji_reads(&self) -> u32 {
+        self.lock().emoji_reads
+    }
+
+    /// The emoji and sticker list routes over the held lists.
+    pub fn assets(&self) -> Arc<dyn AssetSource> {
+        Arc::new(FakeAssets {
+            server: self.clone(),
+        })
     }
 
     /// Answers the next `times` DM list reads with a 503.
@@ -1208,6 +1240,32 @@ fn dm_summary(channel: i64, user: i64, unread: u32) -> Value {
         "last_message_id": null, "last_message": "", "last_message_at": "",
         "unread_count": unread, "mention_count": 0, "last_read_message_id": 0
     })
+}
+
+struct FakeAssets {
+    server: FakeServer,
+}
+
+impl AssetSource for FakeAssets {
+    fn emoji(&self) -> BoxFuture<'static, Result<Vec<WireEmoji>, ApiError>> {
+        let server = self.server.clone();
+        Box::pin(async move {
+            let list = {
+                let mut st = server.lock();
+                st.emoji_reads += 1;
+                st.emoji.clone()
+            };
+            serde_json::from_value(Value::Array(list)).map_err(|_| ApiError::BadReply)
+        })
+    }
+
+    fn stickers(&self) -> BoxFuture<'static, Result<Vec<WireSticker>, ApiError>> {
+        let server = self.server.clone();
+        Box::pin(async move {
+            let list = server.lock().stickers.clone();
+            serde_json::from_value(Value::Array(list)).map_err(|_| ApiError::BadReply)
+        })
+    }
 }
 
 struct FakeDms {

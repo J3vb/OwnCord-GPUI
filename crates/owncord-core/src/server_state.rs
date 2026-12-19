@@ -33,6 +33,18 @@ pub struct ServerState {
     categories: Arc<[Arc<CategoryRow>]>,
     emoji: Arc<[Arc<EmojiRow>]>,
     stickers: Arc<[Arc<StickerRow>]>,
+    /// Bumped by every emoji frame and every list read started, so a list
+    /// read only lands when nothing newer came meanwhile.
+    emoji_epoch: u64,
+    /// The same for stickers.
+    sticker_epoch: u64,
+}
+
+/// Which emoji and sticker list read this is ([`ServerState::begin_list_read`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ListRead {
+    emoji: u64,
+    stickers: u64,
 }
 
 fn apply_settings(p: &mut ServerPolicies, s: &ServerSettings) {
@@ -231,9 +243,38 @@ impl ServerState {
         }]
     }
 
-    /// `emoji_update` or the `GET /api/v1/emoji` list: the whole set, sorted
-    /// by shortcode.
+    /// A read of the emoji and sticker lists starts (at each `ready`): an
+    /// older read still out no longer lands.
+    pub fn begin_list_read(&mut self) -> ListRead {
+        self.emoji_epoch += 1;
+        self.sticker_epoch += 1;
+        ListRead {
+            emoji: self.emoji_epoch,
+            stickers: self.sticker_epoch,
+        }
+    }
+
+    /// The `GET /api/v1/emoji` list of `read`: taken only when no
+    /// `emoji_update` and no newer read came since it started.
+    pub fn apply_emoji_list(&mut self, read: ListRead, list: &[WireEmoji]) -> Vec<DeltaKind> {
+        if read.emoji != self.emoji_epoch {
+            return Vec::new();
+        }
+        self.apply_emoji(list)
+    }
+
+    /// The `GET /api/v1/stickers` list of `read`, as
+    /// [`Self::apply_emoji_list`].
+    pub fn apply_sticker_list(&mut self, read: ListRead, list: &[WireSticker]) -> Vec<DeltaKind> {
+        if read.stickers != self.sticker_epoch {
+            return Vec::new();
+        }
+        self.apply_stickers(list)
+    }
+
+    /// `emoji_update` or a list read: the whole set, sorted by shortcode.
     pub fn apply_emoji(&mut self, list: &[WireEmoji]) -> Vec<DeltaKind> {
+        self.emoji_epoch += 1;
         let mut rows: Vec<EmojiRow> = list.iter().map(EmojiRow::from_wire).collect();
         rows.sort_by(|a, b| a.shortcode.cmp(&b.shortcode).then(a.id.cmp(&b.id)));
         rows.dedup_by(|a, b| a.shortcode == b.shortcode);
@@ -246,9 +287,10 @@ impl ServerState {
         }]
     }
 
-    /// `sticker_update` or the `GET /api/v1/stickers` list: the whole set,
-    /// sorted by name ignoring case.
+    /// `sticker_update` or a list read: the whole set, sorted by name
+    /// ignoring case.
     pub fn apply_stickers(&mut self, list: &[WireSticker]) -> Vec<DeltaKind> {
+        self.sticker_epoch += 1;
         let mut rows: Vec<StickerRow> = list.iter().map(StickerRow::from_wire).collect();
         rows.sort_by(|a, b| {
             a.name
