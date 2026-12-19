@@ -1287,3 +1287,10 @@ Neutral, factual wording only: this repository is public.
 - Fix: delete all but the newest two hashed folders per package (`for d in target/debug/build/*/; do ls -dt "$d"*/ | tail -n +3 | xargs -r rm -rf; done`) and `target/debug/incremental`, or `cargo clean`; build with `CARGO_INCREMENTAL=0`.
 - Date: 2026-12-19; Status: resolved (2026-12-19).
 - Refs: cargo build directory layout.
+
+### G-461 The pump floor test failed when a turn was slow on the runner
+- Symptom: `pump::tests::run_waits_for_wakes_and_keeps_the_floor` failed on Windows CI with `w[1].0 - w[0].0 >= 8 ms`.
+- Cause: `EventPump::run` timed a turn with the real clock while the test sleeps on tokio's paused clock. A turn that took 8 ms or more of real time (a busy runner) skipped the floor sleep, so two turns landed at the same paused instant.
+- Fix: the turn is timed by a clock passed with `sleep` (`run_timed`); the app keeps the real clock, the test passes the paused one. A 10 ms real sleep inside the turn reproduced the failure before the fix and passes after it.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/owncord-bridge/src/pump.rs`.
