@@ -13,7 +13,7 @@ pub mod views;
 use std::rc::Rc;
 
 use gpui::{App, AppContext as _, Entity};
-use owncord_client::types::{ChannelId, SessionId, UserStatus, WindowKey};
+use owncord_client::types::{ChannelId, SessionId, UserId, UserStatus, WindowKey};
 use owncord_ui::DestinationRegistry;
 use owncord_viewmodel::{RouteKind, ViewModels, VoiceControl};
 
@@ -93,6 +93,13 @@ pub trait ChatActions: 'static {
     /// PC are forgotten. The shell returns to sign-in when the session's
     /// end arrives.
     fn log_out(&self, session: SessionId, cx: &mut App);
+
+    /// Opens (or creates) the 1:1 DM with `user` in `session` (a person's
+    /// "Message" button in the Direct panel, UI-12). The answer is not
+    /// returned: when the client has the DM, the implementation shows its
+    /// popup (`Navigator::open_dm_popup`) on the UI thread. A refusal is
+    /// logged and shows nothing.
+    fn open_dm(&self, session: SessionId, user: UserId, cx: &mut App);
 }
 
 /// Registers the server shell as the `Server` destination.

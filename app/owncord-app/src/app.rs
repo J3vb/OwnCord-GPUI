@@ -216,7 +216,11 @@ fn destinations(
     feat_chat::register(
         &mut registry,
         models.clone(),
-        Rc::new(ClientChat(client.clone(), connect.clone())),
+        Rc::new(ClientChat(
+            client.clone(),
+            connect.clone(),
+            models.downgrade(),
+        )),
         cx,
     );
     feat_settings::register(

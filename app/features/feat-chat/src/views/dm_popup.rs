@@ -1,5 +1,5 @@
-//! The DM popup (design UI-12, D-131): a 380 x 470 panel above the bottom
-//! bar with the conversation's header, the same message list and composer
+//! The DM popup (design UI-12, D-131): a panel (380 x 470 by default, the
+//! user can resize it, `super::dm_resize`) above the bottom bar with the conversation's header, the same message list and composer
 //! the main pane uses, and the typing line. One popup at a time.
 
 use std::rc::Rc;
@@ -18,10 +18,6 @@ use super::direct::DirectDock;
 use super::dm_data::{chat_line, dm_title};
 use super::messages::{Revealed, RowContext, row_renderer, start_view};
 use super::rich::NameIndex;
-
-/// The popup's width and height.
-const POPUP_W: f32 = 380.;
-const POPUP_H: f32 = 470.;
 
 /// The open conversation of the popup.
 pub(crate) struct PopupWindow {
@@ -51,6 +47,10 @@ impl DirectDock {
     /// Parks the composer's text as the draft of the conversation it was
     /// typed in.
     pub(super) fn park_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A drag of a handle ends with its popup: the button may come up
+        // where no listener sees it any more.
+        self.drag = None;
+        self.live_size = None;
         let Some(open) = self.popup.take() else {
             return;
         };
@@ -203,10 +203,11 @@ impl DirectDock {
         &self,
         right: f32,
         bottom: Pixels,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let open = self.popup.as_ref()?;
+        let size = self.popup_size_now(cx);
         let t = *Theme::of(cx);
         let c = t.colors;
         let m = self.models.read(cx);
@@ -239,8 +240,8 @@ impl DirectDock {
                 .absolute()
                 .bottom(bottom)
                 .right(px(right))
-                .w(px(POPUP_W))
-                .h(px(POPUP_H))
+                .w(px(size.w))
+                .h(px(size.h))
                 .flex()
                 .flex_col()
                 .rounded(t.radius.lg)
@@ -249,6 +250,7 @@ impl DirectDock {
                 .border_color(c.border)
                 .shadow_lg()
                 .overflow_hidden()
+                .on_mouse_down_out(cx.listener(|this, ev, _, cx| this.press_outside_popup(ev, cx)))
                 .child(
                     div()
                         .debug_selector(|| "dm-popup-header".into())
@@ -321,6 +323,7 @@ impl DirectDock {
                         .pb(t.space.s3)
                         .child(self.composer.render("dm-composer".into())),
                 )
+                .children(self.resize_handles(window, cx))
                 .into_any_element(),
         )
     }

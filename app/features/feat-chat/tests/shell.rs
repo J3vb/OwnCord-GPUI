@@ -32,6 +32,8 @@ struct Sent(
     RefCell<Vec<VoiceAsk>>,
     /// Log outs, by session.
     RefCell<Vec<SessionId>>,
+    /// "Message" asks: (session, user).
+    RefCell<Vec<(SessionId, owncord_client::types::UserId)>>,
 );
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,6 +92,9 @@ impl ChatActions for Chat {
     }
     fn log_out(&self, session: SessionId, _: &mut App) {
         self.0.6.borrow_mut().push(session);
+    }
+    fn open_dm(&self, session: SessionId, user: owncord_client::types::UserId, _: &mut App) {
+        self.0.7.borrow_mut().push((session, user));
     }
 }
 

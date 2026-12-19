@@ -18,6 +18,7 @@ pub mod channel_tree;
 pub mod composer_draft;
 pub mod direct;
 pub mod dm_tabs;
+pub mod dm_view;
 #[cfg(feature = "fixtures")]
 pub mod fixtures;
 pub mod media_layout;
@@ -38,6 +39,7 @@ pub use channel_tree::{ChannelGroup, ChannelTree, GroupKey, VoiceParticipant, gr
 pub use composer_draft::{ComposerDrafts, DraftKey};
 pub use direct::{DirectMessages, DmEntry, title_of};
 pub use dm_tabs::{DmTabs, MAX_OPEN_TABS};
+pub use dm_view::{DirectTab, DmView};
 pub use media_layout::{Mosaic, Tile, is_picture};
 pub use member_groups::{GroupEntry, GroupKind, MemberGroup};
 pub use member_list::{Member, MemberList};
