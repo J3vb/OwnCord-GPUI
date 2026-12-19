@@ -15,11 +15,12 @@ use gpui::{
     Styled as _, Subscription, WeakEntity, Window, canvas, div, px,
 };
 use owncord_client::types::{ChannelId, SessionId, WindowKey};
-use owncord_ui::{Key, MessageList, Text, Theme};
-use owncord_viewmodel::{Date, Navigator, ViewModels, now_unix};
+use owncord_ui::{FieldEvent, Key, MessageList, Text, TextField, Theme};
+use owncord_viewmodel::{Date, DirectTab, Navigator, ViewModels, now_unix};
 
 use super::dm_data::{ChatLine, GAP, NARROW_BELOW, chat_line, tab_right, tabs_fit};
 use super::dm_popup::PopupWindow;
+use super::dm_resize::{Drag, Handle, PopupSize};
 use super::messages::{Names, TypingLine, TypingPane};
 use super::rich::NameIndex;
 use super::shell::ServerShell;
@@ -48,6 +49,22 @@ pub struct DirectDock {
     /// is not also "a click outside" of the panel it opens.
     pub(super) direct_bounds: Rc<Cell<Bounds<Pixels>>>,
     pub(super) more_bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// Where the tabs (with their x), the Direct panel and the "+N" menu
+    /// were drawn: a press on them is not a click away from the popup. Reset
+    /// each frame.
+    pub(super) tab_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub(super) panel_bounds: Rc<Cell<Bounds<Pixels>>>,
+    pub(super) menu_bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// The People tab's search box and chip (`true`: "All").
+    pub(super) people_search: TextField,
+    pub(super) people_all: bool,
+    /// The popup's resize handles' focus, by [`Handle::index`].
+    pub(super) resize_focus: [FocusHandle; 3],
+    /// A drag of a handle, and the size it has reached so far.
+    pub(super) drag: Option<Drag>,
+    pub(super) live_size: Option<PopupSize>,
+    /// The most room the popup had in the last frame.
+    pub(super) popup_max: PopupSize,
     /// The "+N" menu is open.
     pub(super) more_open: bool,
     _subscriptions: Vec<Subscription>,
@@ -70,6 +87,7 @@ impl DirectDock {
             window,
             cx,
         );
+        let people_search = TextField::new(Text::new(Key::DmPeopleSearch), false, window, cx);
         let m = models.read(cx);
         let (navigator, direct, activity, members, tree) = (
             m.navigator.clone(),
@@ -95,6 +113,11 @@ impl DirectDock {
             cx.observe(&activity, |_, _, cx| cx.notify()),
             cx.observe(&members, |this, _, cx| this.names_moved(cx)),
             cx.observe(&tree, |this, _, cx| this.names_moved(cx)),
+            people_search.subscribe(window, cx, |_, ev, _, cx| {
+                if ev == FieldEvent::Changed {
+                    cx.notify();
+                }
+            }),
         ];
         let typing = {
             let models = models.clone();
@@ -114,6 +137,18 @@ impl DirectDock {
             width: Rc::new(Cell::new(f32::INFINITY)),
             direct_bounds: Rc::default(),
             more_bounds: Rc::default(),
+            tab_bounds: Rc::default(),
+            panel_bounds: Rc::default(),
+            menu_bounds: Rc::default(),
+            people_search,
+            people_all: false,
+            resize_focus: Handle::ALL.map(|_| cx.focus_handle().tab_stop(true)),
+            drag: None,
+            live_size: None,
+            popup_max: PopupSize {
+                w: f32::INFINITY,
+                h: f32::INFINITY,
+            },
             more_open: false,
             _subscriptions: subs,
         };
@@ -288,6 +323,28 @@ impl DirectDock {
         }
     }
 
+    /// A press outside the popup minimises it (a click away, as Esc and the
+    /// "-" button do), unless it landed on what shows or toggles it: its
+    /// own tab, the Direct and "+N" buttons (whose clicks act on their own,
+    /// G-402) and the panel and menu they open. A press on another tab
+    /// minimises too, and that tab's click then shows its popup.
+    pub(super) fn press_outside_popup(&mut self, ev: &MouseDownEvent, cx: &mut Context<Self>) {
+        let on = |b: &Rc<Cell<Bounds<Pixels>>>| b.get().contains(&ev.position);
+        if self.drag.is_some()
+            || self
+                .tab_bounds
+                .get()
+                .is_some_and(|b| b.contains(&ev.position))
+            || on(&self.direct_bounds)
+            || on(&self.more_bounds)
+            || on(&self.panel_bounds)
+            || on(&self.menu_bounds)
+        {
+            return;
+        }
+        self.minimise(cx);
+    }
+
     /// A press outside the "+N" menu closes it, unless it landed on its
     /// button.
     pub(super) fn press_outside_more(&mut self, ev: &MouseDownEvent, cx: &mut Context<Self>) {
@@ -334,6 +391,11 @@ impl Render for DirectDock {
                 });
             });
         }
+        // Drawn again below when shown: stale bounds must not swallow a press.
+        let empty = Bounds::default();
+        self.tab_bounds.set(None);
+        self.panel_bounds.set(empty);
+        self.menu_bounds.set(empty);
         let now = now_unix();
         let fit = if narrow {
             0
@@ -380,7 +442,18 @@ impl Render for DirectDock {
         let more_button = more.then(|| self.more(&hidden, cx));
         let more_menu = (more && self.more_open).then(|| self.more_menu(&hidden, bottom, cx));
         let button = session.map(|_| self.direct_button(direct_open, unread.0, unread.1, cx));
-        let panel = (direct_open && session.is_some()).then(|| self.panel(&all, bottom, cx));
+        let panel = session.filter(|_| direct_open).map(|session| {
+            let tab = self.models.read(cx).navigator.read(cx).direct_tab();
+            let people = if tab == DirectTab::People {
+                super::dm_people::people(self.models.read(cx), session, cx)
+            } else {
+                Vec::new()
+            };
+            self.panel(&all, &people, tab, bottom, cx)
+        });
+        if let Some(right) = popup_right {
+            self.popup_max = self.popup_room(right, window, cx);
+        }
         let popup = popup_right
             .filter(|_| !narrow)
             .and_then(|right| self.popup(right, bottom, window, cx));

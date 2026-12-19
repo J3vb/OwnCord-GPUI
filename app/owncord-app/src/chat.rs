@@ -1,17 +1,23 @@
 //! `ChatActions` over `ClientHandle`.
 
 use feat_chat::{ChatActions, SendRejected};
-use gpui::App;
-use owncord_client::types::{ChannelId, SessionId, UserStatus, WindowKey};
+use gpui::{App, WeakEntity};
+use owncord_bridge::spawn_tokio;
+use owncord_client::types::{ChannelId, SessionId, UserId, UserStatus, WindowKey};
 use owncord_client::{ClientError, ClientHandle};
-use owncord_viewmodel::VoiceControl;
+use owncord_viewmodel::{ViewModels, VoiceControl};
 
 use crate::connect_backend::ClientConnect;
 
 /// The production chat actions: commands go to the client; Log out goes
-/// through the sign-in backend, which owns the saved sign-ins.
+/// through the sign-in backend, which owns the saved sign-ins. The view
+/// models are where a DM that was opened shows its popup.
 #[derive(Clone)]
-pub struct ClientChat(pub ClientHandle, pub ClientConnect);
+pub struct ClientChat(
+    pub ClientHandle,
+    pub ClientConnect,
+    pub WeakEntity<ViewModels>,
+);
 
 impl ChatActions for ClientChat {
     fn send_message(
@@ -92,5 +98,34 @@ impl ChatActions for ClientChat {
 
     fn log_out(&self, session: SessionId, cx: &mut App) {
         self.1.log_out(session, cx);
+    }
+
+    fn open_dm(&self, session: SessionId, user: UserId, cx: &mut App) {
+        let client = self.0.clone();
+        let models = self.2.clone();
+        cx.spawn(async move |cx| {
+            let task =
+                cx.update(|cx| spawn_tokio(cx, async move { client.open_dm(session, user).await }));
+            let channel = match task.await {
+                Ok(Ok(channel)) => channel,
+                Ok(Err(e)) => {
+                    tracing::warn!(error = %e, "direct message not opened");
+                    return;
+                }
+                Err(_) => return,
+            };
+            // The session's DM list holds the DM by now (G-400): show it,
+            // unless the user moved to another server meanwhile.
+            models
+                .update(cx, |m, cx| {
+                    m.navigator.update(cx, |n, cx| {
+                        if n.session() == Some(session) && n.open_dm_popup(channel) {
+                            cx.notify();
+                        }
+                    });
+                })
+                .ok();
+        })
+        .detach();
     }
 }
