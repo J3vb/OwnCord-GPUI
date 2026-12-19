@@ -12,6 +12,9 @@ use owncord_client::types::{ChannelId, Delta, DeltaKind, SessionId, UnreadRow, U
 struct SessionActivity {
     unread: HashMap<ChannelId, UnreadRow>,
     typing: HashMap<ChannelId, Arc<[UserId]>>,
+    /// The open DMs: their counters count toward the Direct button, not
+    /// the server tab.
+    dms: HashSet<ChannelId>,
 }
 
 /// Unread counters and typing, by session.
@@ -43,16 +46,29 @@ impl Activity {
     }
 
     /// Whether any channel of `session` has unread messages, and its
-    /// mentions summed (the server tab).
+    /// mentions summed (the server tab). DMs are not counted.
     pub fn totals(&self, session: SessionId) -> (bool, u32) {
+        self.sum(session, false)
+    }
+
+    /// Whether any open DM of `session` has unread messages, and their
+    /// mentions summed (the Direct button).
+    pub fn dm_totals(&self, session: SessionId) -> (bool, u32) {
+        self.sum(session, true)
+    }
+
+    fn sum(&self, session: SessionId, dms: bool) -> (bool, u32) {
         let Some(s) = self.sessions.get(&session) else {
             return (false, 0);
         };
-        let any = s.unread.values().any(|r| r.unread > 0);
-        let mentions = s
-            .unread
-            .values()
-            .fold(0u32, |sum, r| sum.saturating_add(r.mentions));
+        let rows = || {
+            s.unread
+                .iter()
+                .filter(move |(c, _)| s.dms.contains(c) == dms)
+                .map(|(_, r)| r)
+        };
+        let any = rows().any(|r| r.unread > 0);
+        let mentions = rows().fold(0u32, |sum, r| sum.saturating_add(r.mentions));
         (any, mentions)
     }
 
@@ -95,10 +111,21 @@ impl Activity {
                 s.typing.insert(*channel, Arc::clone(users));
                 true
             }
+            DeltaKind::DmsChanged { dms } => {
+                let s = self.sessions.entry(session).or_default();
+                let next: HashSet<ChannelId> = dms.iter().map(|d| d.id).collect();
+                if next == s.dms {
+                    return false;
+                }
+                s.dms = next;
+                self.unread_rev += 1;
+                true
+            }
             DeltaKind::ChannelRemoved { channel } => {
                 let Some(s) = self.sessions.get_mut(&session) else {
                     return false;
                 };
+                s.dms.remove(channel);
                 let a = s.unread.remove(channel).is_some();
                 let b = s.typing.remove(channel).is_some();
                 if a {
@@ -242,5 +269,55 @@ mod tests {
         assert!(a.apply(&delta(1, DeltaKind::SessionEnded)));
         assert_eq!(a.totals(s1), (false, 0));
         assert_eq!(a.totals(s2), (false, 0));
+    }
+
+    #[test]
+    fn dm_counters_count_toward_the_direct_button_not_the_server_tab() {
+        let s1 = SessionId::new(1).unwrap();
+        let channel = ChannelId::new(1).unwrap();
+        let dm = ChannelId::new(40).unwrap();
+        let mut a = Activity::new();
+        for (c, r) in [(channel, row(0, 0)), (dm, row(2, 1))] {
+            a.apply(&delta(
+                1,
+                DeltaKind::UnreadChanged {
+                    channel: c,
+                    unread: r,
+                },
+            ));
+        }
+        // Before the DM list arrives the DM still looks like a channel.
+        assert_eq!(a.totals(s1), (true, 1));
+        let dm_row = owncord_client::types::DmRow {
+            id: dm,
+            name: "".into(),
+            is_group: false,
+            peers: Arc::from([]),
+            owner: None,
+            icon: "".into(),
+            last_message: None,
+            preview: "".into(),
+            last_at: "".into(),
+        };
+        let rev = a.unread_rev();
+        assert!(a.apply(&delta(
+            1,
+            DeltaKind::DmsChanged {
+                dms: vec![Arc::new(dm_row.clone())].into()
+            }
+        )));
+        assert_ne!(a.unread_rev(), rev);
+        assert_eq!(a.totals(s1), (false, 0));
+        assert_eq!(a.dm_totals(s1), (true, 1));
+        // The same list again changes nothing.
+        assert!(!a.apply(&delta(
+            1,
+            DeltaKind::DmsChanged {
+                dms: vec![Arc::new(dm_row)].into()
+            }
+        )));
+        // A closed DM leaves both totals.
+        a.apply(&delta(1, DeltaKind::ChannelRemoved { channel: dm }));
+        assert_eq!(a.dm_totals(s1), (false, 0));
     }
 }

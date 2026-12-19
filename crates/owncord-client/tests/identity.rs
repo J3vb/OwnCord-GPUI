@@ -56,6 +56,7 @@ fn params(server: &FakeServer, keychain: &Keychain) -> ConnectParams {
         token: SecretString::from(A),
         connector: Arc::new(MemConnector::new(server.clone())),
         history: server.history(),
+        dms: server.dms(),
         search: server.search(),
         config: SessionConfig::default(),
         clock: Arc::new(ManualClock::new(1_800_000_000_000)),

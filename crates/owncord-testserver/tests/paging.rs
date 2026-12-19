@@ -62,6 +62,7 @@ impl Harness {
             config: SessionConfig::default(),
             connector: Arc::new(MemConnector::new(server.clone())),
             history: server.history(),
+            dms: server.dms(),
             clock: Arc::new(ManualClock::new(1_800_000_000_000)),
             sink: acc.clone(),
             alerts: None,
