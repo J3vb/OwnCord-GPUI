@@ -1,6 +1,6 @@
 //! Pictures in messages (UI-18, D-154): the app's one `ImageStore`, holding
-//! GPUI images, and a tick entity that views observe to redraw when a
-//! picture finishes loading.
+//! GPUI images, the previews of pages on other sites (D-211), and a tick
+//! entity that views observe to redraw when a picture or a preview arrives.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -8,18 +8,20 @@ use std::sync::Arc;
 use gpui::{App, AppContext as _, Entity, Global, RenderImage};
 use owncord_bridge::Tokio;
 use owncord_client::images::{
-    DecodedImage, Fit, ImageKey, ImageSource, ImageState, ImageStore, ImageStoreConfig, MediaFetch,
+    DecodedImage, ExternalFailure, Fit, ImageKey, ImageSource, ImageState, ImageStore,
+    ImageStoreConfig, MediaFetch, PreviewState, SitePreviews,
 };
 use owncord_client::types::{ImageHash, SessionId};
 use owncord_viewmodel::{ConnectionBadge, ViewModels};
 
-/// Bumped whenever a picture finished loading or failed.
+/// Bumped whenever a picture or a preview finished loading or failed.
 pub struct PictureTick;
 
 /// The app's pictures.
 #[derive(Clone)]
 pub struct Pictures {
     store: ImageStore<Arc<RenderImage>>,
+    previews: SitePreviews,
     tick: Entity<PictureTick>,
 }
 
@@ -34,19 +36,25 @@ pub fn init_pictures(fetch: Arc<dyn MediaFetch>, cx: &mut App) {
     let Some(handle) = cx.try_global::<Tokio>().and_then(|t| t.0.handle()) else {
         return;
     };
+    let previews = SitePreviews::new(Arc::clone(&fetch), handle.clone());
     let store = ImageStore::new(fetch, prepare, ImageStoreConfig::default(), handle);
     let tick = cx.new(|_| PictureTick);
-    let mut ready = store.subscribe();
-    let weak = tick.downgrade();
-    cx.spawn(async move |cx| {
-        while ready.changed().await.is_ok() {
-            if weak.update(cx, |_, cx| cx.notify()).is_err() {
-                break;
+    for mut ready in [store.subscribe(), previews.subscribe()] {
+        let weak = tick.downgrade();
+        cx.spawn(async move |cx| {
+            while ready.changed().await.is_ok() {
+                if weak.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
             }
-        }
-    })
-    .detach();
-    cx.set_global(Pictures { store, tick });
+        })
+        .detach();
+    }
+    cx.set_global(Pictures {
+        store,
+        previews,
+        tick,
+    });
 }
 
 impl Pictures {
@@ -116,6 +124,38 @@ impl Pictures {
         }
     }
 
+    /// The preview of the page at `url` on another site, fetched through
+    /// the broker in `session`'s partition; starts the fetch if needed. The
+    /// caller has the user's consent (UI-21).
+    pub fn preview(session: SessionId, url: &str, cx: &App) -> PreviewState {
+        match cx.try_global::<Self>() {
+            Some(p) => p.previews.get(session, url),
+            None => PreviewState::Failed(ExternalFailure::Unavailable),
+        }
+    }
+
+    /// The picture of the preview of the page at `url`, decoded for a box
+    /// of `width` x `height` physical pixels; starts loading it if needed.
+    pub fn preview_image(
+        session: SessionId,
+        url: &str,
+        width: u32,
+        height: u32,
+        cx: &App,
+    ) -> ImageState<Arc<RenderImage>> {
+        Self::get(preview_key(session, url, width, height), cx)
+    }
+
+    /// Tries a failed preview picture again.
+    pub fn retry_preview_image(session: SessionId, url: &str, width: u32, height: u32, cx: &App) {
+        if let (Some(p), Some(k)) = (
+            cx.try_global::<Self>(),
+            preview_key(session, url, width, height),
+        ) {
+            p.store.retry(&k);
+        }
+    }
+
     fn get(key: Option<ImageKey>, cx: &App) -> ImageState<Arc<RenderImage>> {
         match (cx.try_global::<Self>(), key) {
             (Some(p), Some(k)) => p.store.get(&k),
@@ -130,13 +170,16 @@ impl Pictures {
         }
     }
 
-    /// What to call when a session ends: drops its pictures and stops its
-    /// loads.
+    /// What to call when a session ends: drops its pictures and previews
+    /// and stops their loads.
     pub fn session_ender(cx: &App) -> impl Fn(SessionId) + use<> {
-        let store = cx.try_global::<Self>().map(|p| p.store.clone());
+        let stores = cx
+            .try_global::<Self>()
+            .map(|p| (p.store.clone(), p.previews.clone()));
         move |session| {
-            if let Some(store) = &store {
+            if let Some((store, previews)) = &stores {
                 store.end_session(session);
+                previews.end_session(session);
             }
         }
     }
@@ -161,6 +204,7 @@ pub fn follow_reconnects(models: &Entity<ViewModels>, cx: &mut App) {
             .collect();
         for &session in now.difference(&connected) {
             p.store.retry_unavailable(session);
+            p.previews.retry_unavailable(session);
         }
         connected = now;
     })
@@ -179,6 +223,14 @@ fn external_key(session: SessionId, url: &str, width: u32, height: u32) -> Optio
     Some(ImageKey {
         session,
         source: ImageSource::external(url)?,
+        fit: Fit { width, height },
+    })
+}
+
+fn preview_key(session: SessionId, url: &str, width: u32, height: u32) -> Option<ImageKey> {
+    Some(ImageKey {
+        session,
+        source: ImageSource::preview_image(url)?,
         fit: Fit { width, height },
     })
 }

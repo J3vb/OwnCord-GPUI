@@ -1928,6 +1928,49 @@ impl crate::images::MediaFetch for SessionMedia {
             broker.image(&partition(session), ImageRef::Url(&url)).await
         })
     }
+
+    fn preview(
+        &self,
+        session: SessionId,
+        url: Arc<str>,
+    ) -> crate::images::store::BoxFuture<'_, Result<crate::images::SitePreview, Failure>> {
+        let broker = self.inner.upgrade().map(|inner| Arc::clone(&inner.broker));
+        Box::pin(async move {
+            let broker = broker.ok_or(Failure::Unavailable)?;
+            let p = broker.preview(&partition(session), &url).await?;
+            let image_size = p
+                .image_width
+                .zip(p.image_height)
+                .filter(|&(w, h)| w > 0 && h > 0);
+            Ok(crate::images::SitePreview {
+                title: p.title,
+                description: p.description,
+                site_name: p.site_name,
+                has_image: p.image.is_some(),
+                image_size,
+            })
+        })
+    }
+
+    /// The page's preview again (from the broker's cache, as a rule), for a
+    /// handle that is current in the partition, then its picture (D-211).
+    fn preview_image(
+        &self,
+        session: SessionId,
+        url: Arc<str>,
+    ) -> crate::images::store::BoxFuture<'_, Result<Arc<Vec<u8>>, Failure>> {
+        let broker = self.inner.upgrade().map(|inner| Arc::clone(&inner.broker));
+        Box::pin(async move {
+            let broker = broker.ok_or(Failure::Unavailable)?;
+            let part = partition(session);
+            let handle = broker
+                .preview(&part, &url)
+                .await?
+                .image
+                .ok_or(Failure::WrongType)?;
+            broker.image(&part, ImageRef::Handle(&handle)).await
+        })
+    }
 }
 
 impl crate::downloads::FileSaver for SessionMedia {
@@ -2144,11 +2187,24 @@ mod tests {
             fetch.external(sid, Arc::clone(&url)).await,
             Err(Failure::BlockedDestination)
         );
+        assert_eq!(
+            fetch.preview(sid, Arc::clone(&url)).await,
+            Err(Failure::BlockedDestination),
+            "previews go through the same partition"
+        );
         h.teardown(sid, TeardownKind::SwitchServer).await;
         assert_eq!(
-            fetch.external(sid, url).await,
+            fetch.external(sid, Arc::clone(&url)).await,
             Err(Failure::Unavailable),
             "an ended session's partition is gone"
+        );
+        assert_eq!(
+            fetch.preview(sid, Arc::clone(&url)).await,
+            Err(Failure::Unavailable)
+        );
+        assert_eq!(
+            fetch.preview_image(sid, url).await,
+            Err(Failure::Unavailable)
         );
     }
 }

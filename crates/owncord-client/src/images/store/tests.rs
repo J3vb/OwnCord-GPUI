@@ -130,6 +130,17 @@ impl MediaFetch for Fake {
             }
         })
     }
+
+    fn preview_image(
+        &self,
+        session: SessionId,
+        url: Arc<str>,
+    ) -> BoxFuture<'_, Result<Arc<Vec<u8>>, Failure>> {
+        Box::pin(async move {
+            self.external(session, Arc::from(format!("preview {url}")))
+                .await
+        })
+    }
 }
 
 /// A blob cache in a fresh temp folder, removed on drop.
@@ -403,6 +414,33 @@ async fn external_images_load_through_the_broker_and_stay_off_the_disk() {
     );
     s.retry(&refused);
     assert!(matches!(settled(&s, &refused).await, ImageState::Ready(_)));
+}
+
+/// A page preview's picture is fetched by the page's URL through the
+/// broker, kept apart from the page's own image link, and never on disk.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn preview_pictures_load_by_their_page() {
+    let fake = Fake::new(png(200, 100));
+    let disk = Disk::new("preview");
+    *fake.disk.lock().unwrap() = Some(Arc::clone(&disk.cache));
+    let s = store(&fake, ImageStoreConfig::default());
+    let page = "https://blog.example.org/a";
+    let source = ImageSource::preview_image(page).unwrap();
+    assert_eq!((source.path(), source.blob_key()), (None, None));
+    assert!(source.is_external());
+    assert_ne!(Some(source.clone()), ImageSource::external(page));
+    assert!(ImageSource::preview_image("http://blog.example.org/a").is_none());
+    let k = ImageKey {
+        source,
+        ..key(1, "unused")
+    };
+    assert_eq!(settled(&s, &k).await, ImageState::Ready((64, 32)));
+    assert_eq!(
+        fake.paths.lock().unwrap().as_slice(),
+        ["external preview https://blog.example.org/a"]
+    );
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(disk.cache.used(), 0);
 }
 
 /// Sites that never answer hold only the slots for other sites: the

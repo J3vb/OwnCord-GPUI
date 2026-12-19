@@ -44,7 +44,9 @@ pub(super) fn external_image(
     }
 }
 
-fn load_button(
+/// The "Load external content from {host}" button of the concealed item
+/// `url` (UI-21).
+pub(super) fn load_button(
     key: &Arc<str>,
     (row, ix): (usize, usize),
     url: &Arc<str>,

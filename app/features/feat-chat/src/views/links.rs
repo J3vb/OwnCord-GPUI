@@ -4,7 +4,9 @@
 //! thumbnail at the right or, for a wide picture, a large one under the
 //! text. A YouTube card shows the title and a 16:9 still with a play
 //! button; playing opens the browser. A link to an image on another site
-//! is drawn by `external` (UI-21).
+//! is drawn by `external` (UI-21). On a server without cards the same page
+//! and video cards are filled from the site itself through the broker
+//! (D-211), behind the same Load button.
 
 use std::sync::Arc;
 
@@ -14,15 +16,18 @@ use gpui::{
     ParentElement as _, StatefulInteractiveElement as _, Styled as _, StyledImage as _, WeakEntity,
     Window, div, img, px,
 };
-use owncord_client::images::ImageState;
-use owncord_client::types::{LinkPreviewImage, MessageRow, SessionId};
+use owncord_client::images::{ImageState, PreviewState};
+use owncord_client::types::{ImageHash, LinkPreviewImage, MessageRow, SessionId};
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Key, Text, Theme, UserText};
-use owncord_viewmodel::embeds::{CardImage, Embed, embeds as plan};
+use owncord_viewmodel::embeds::{
+    CardImage, Embed, SitePicture, YOUTUBE_STILL, embeds as plan, site_card, site_video_title,
+};
 use owncord_viewmodel::media_layout::MAX_WIDTH;
 
-use super::external::external_image;
+use super::external::{external_image, load_button};
 use super::shell::ServerShell;
+use crate::ExternalContent;
 use crate::pictures::Pictures;
 
 /// Side thumbnail, square, in logical pixels.
@@ -33,12 +38,13 @@ const BAR: f32 = 4.;
 const PAD: f32 = 12.;
 
 /// The embeds under a row, or `None` when it has none. `server_builds` is
-/// the session's link-card policy; `server` its saved server's key, which
-/// items from other sites need (consent is per server).
+/// the session's link-card policy; `server` gives its saved server's key,
+/// which items from other sites need (consent is per server), and is asked
+/// only when such an item is drawn.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn embeds(
     session: SessionId,
-    server: Option<&Arc<str>>,
+    server: impl Fn(&App) -> Option<Arc<str>>,
     row: usize,
     message: &MessageRow,
     server_builds: bool,
@@ -51,48 +57,68 @@ pub(crate) fn embeds(
         return None;
     }
     let scale = window.scale_factor();
-    let items: Vec<AnyElement> = list
-        .into_iter()
-        .enumerate()
-        .filter_map(|(ix, e)| match e {
+    let mut key: Option<Option<Arc<str>>> = None;
+    let mut items: Vec<AnyElement> = Vec::new();
+    for (ix, e) in list.into_iter().enumerate() {
+        let at = (row, ix);
+        let item = match e {
             Embed::Card {
                 open,
                 host,
                 title,
                 description,
                 image,
-            } => Some(card(
-                session,
-                (row, ix),
-                &open,
-                &host,
-                title.as_deref(),
-                description.as_deref(),
-                &image,
-                scale,
-                cx,
-            )),
-            Embed::Video { open, title, still } => Some(video(
-                session,
-                (row, ix),
-                &open,
-                title,
-                still.as_ref(),
-                scale,
-                cx,
-            )),
-            Embed::ExternalImage { url, host } => Some(external_image(
-                session,
-                server?,
-                (row, ix),
-                &url,
-                &host,
-                shell,
-                scale,
-                cx,
-            )),
-        })
-        .collect();
+            } => {
+                let image = match image {
+                    CardImage::None => CardImage::None,
+                    CardImage::Side(i) => CardImage::Side(Pic::server(&i)),
+                    CardImage::Wide(i) => CardImage::Wide(Pic::server(&i)),
+                };
+                let text = (title.as_deref(), description.as_deref());
+                Some(card(session, at, &open, &host, text, &image, scale, cx))
+            }
+            Embed::Video { open, title, still } => {
+                let still = still.as_ref().map(Pic::server);
+                Some(video(session, at, &open, title, still.as_ref(), scale, cx))
+            }
+            Embed::ExternalImage { url, host } => {
+                let k = key.get_or_insert_with(|| server(cx)).clone()?;
+                Some(external_image(
+                    session, &k, at, &url, &host, shell, scale, cx,
+                ))
+            }
+            Embed::SitePage { url, host } => {
+                let k = key.get_or_insert_with(|| server(cx)).clone()?;
+                if ExternalContent::concealed(&k, &url, cx) {
+                    Some(load_button(&k, at, &url, &host, shell))
+                } else {
+                    site_page(session, at, &url, &host, scale, cx)
+                }
+            }
+            Embed::SiteVideo {
+                url,
+                host,
+                still,
+                oembed,
+            } => {
+                let k = key.get_or_insert_with(|| server(cx)).clone()?;
+                if ExternalContent::concealed(&k, &url, cx) {
+                    Some(load_button(&k, at, &url, &host, shell))
+                } else {
+                    let title = match Pictures::preview(session, &oembed, cx) {
+                        PreviewState::Ready(p) => site_video_title(&p),
+                        _ => None,
+                    };
+                    let still = Pic {
+                        source: Source::Url(still),
+                        size: Some(YOUTUBE_STILL),
+                    };
+                    Some(video(session, at, &url, title, Some(&still), scale, cx))
+                }
+            }
+        };
+        items.extend(item);
+    }
     if items.is_empty() {
         return None;
     }
@@ -107,33 +133,128 @@ pub(crate) fn embeds(
     )
 }
 
-/// The physical-pixel box to decode `i` at so it covers `w` x `h` logical
-/// pixels.
-fn cover_box(i: &LinkPreviewImage, w: f32, h: f32, scale: f32) -> (u32, u32) {
-    let (iw, ih) = (i.width.max(1) as f32, i.height.max(1) as f32);
+/// The card of a page previewed through the broker (D-211), once its
+/// preview arrived; nothing while it loads, when it failed, or when the page
+/// gave nothing to show. A picture that failed is left out.
+fn site_page(
+    session: SessionId,
+    at: (usize, usize),
+    url: &Arc<str>,
+    host: &str,
+    scale: f32,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    let PreviewState::Ready(preview) = Pictures::preview(session, url, cx) else {
+        return None;
+    };
+    let found = site_card(&preview)?;
+    let pic = |p: SitePicture| Pic {
+        source: Source::Page(Arc::clone(url)),
+        size: p.size,
+    };
+    let mut image = match found.image {
+        CardImage::None => CardImage::None,
+        CardImage::Side(p) => CardImage::Side(pic(p)),
+        CardImage::Wide(p) => CardImage::Wide(pic(p)),
+    };
+    if let Some((w, h)) = decode_box(&image, scale)
+        && matches!(
+            Pictures::preview_image(session, url, w, h, cx),
+            ImageState::Failed(_)
+        )
+    {
+        image = CardImage::None;
+    }
+    if found.title.is_none() && found.description.is_none() && image == CardImage::None {
+        return None;
+    }
+    let text = (found.title.as_deref(), found.description.as_deref());
+    Some(card(session, at, url, host, text, &image, scale, cx))
+}
+
+/// Where a card's picture comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Source {
+    /// Stored by the user's server.
+    Server(ImageHash),
+    /// The picture of the preview of the page at this URL (D-211).
+    Page(Arc<str>),
+    /// An image on another site at this URL.
+    Url(Arc<str>),
+}
+
+/// A card's picture and its size, when known.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Pic {
+    source: Source,
+    size: Option<(u32, u32)>,
+}
+
+impl Pic {
+    fn server(i: &LinkPreviewImage) -> Self {
+        Self {
+            source: Source::Server(i.hash.clone()),
+            size: Some((i.width, i.height)),
+        }
+    }
+}
+
+/// The physical-pixel box to decode a picture of `size` at so it covers
+/// `w` x `h` logical pixels. A picture of unknown size is decoded to fit a
+/// square three times the larger side, which covers the box for any shape
+/// up to 3:1.
+fn cover_box(size: Option<(u32, u32)>, w: f32, h: f32, scale: f32) -> (u32, u32) {
+    let Some((iw, ih)) = size else {
+        let side = (w.max(h) * 3. * scale).ceil().clamp(1., 4096.) as u32;
+        return (side, side);
+    };
+    let (iw, ih) = (iw.max(1) as f32, ih.max(1) as f32);
     let factor = (w / iw).max(h / ih) * scale;
     let side = |v: f32| (v * factor).ceil().clamp(1., 4096.) as u32;
     (side(iw), side(ih))
 }
 
-/// A thumbnail from the server, filling its parent; a placeholder while it
-/// loads, a retry when it failed.
+/// The width of a wide card picture.
+const WIDE_WIDTH: f32 = MAX_WIDTH - BAR - 2. * PAD;
+
+/// The height of a wide card picture of `size`.
+fn wide_height(size: Option<(u32, u32)>) -> f32 {
+    let (iw, ih) = size.unwrap_or((16, 9));
+    WIDE_WIDTH * ih.max(1) as f32 / iw.max(1) as f32
+}
+
+/// The box a card's picture is decoded for.
+fn decode_box(image: &CardImage<Pic>, scale: f32) -> Option<(u32, u32)> {
+    match image {
+        CardImage::None => None,
+        CardImage::Side(p) => Some(cover_box(p.size, SIDE, SIDE, scale)),
+        CardImage::Wide(p) => Some(cover_box(p.size, WIDE_WIDTH, wide_height(p.size), scale)),
+    }
+}
+
+/// A card picture, filling its parent; a placeholder while it loads, a
+/// retry when it failed.
 fn thumbnail(
     session: SessionId,
-    image: &LinkPreviewImage,
+    pic: &Pic,
     (w, h): (u32, u32),
     id: ElementId,
     cx: &mut App,
 ) -> AnyElement {
     let c = Theme::of(cx).colors;
-    match Pictures::link_card(session, &image.hash, w, h, cx) {
+    let state = match &pic.source {
+        Source::Server(hash) => Pictures::link_card(session, hash, w, h, cx),
+        Source::Page(url) => Pictures::preview_image(session, url, w, h, cx),
+        Source::Url(url) => Pictures::external(session, url, w, h, cx),
+    };
+    match state {
         ImageState::Ready(pic) => img(pic)
             .size_full()
             .object_fit(ObjectFit::Cover)
             .into_any_element(),
         ImageState::Loading => div().size_full().bg(c.bg_tertiary).into_any_element(),
         ImageState::Failed(_) => {
-            let hash = image.hash.clone();
+            let source = pic.source.clone();
             div()
                 .id(id)
                 .size_full()
@@ -146,7 +267,11 @@ fn thumbnail(
                 .tooltip(owncord_ui::kit::tooltip(
                     Text::new(Key::RetryImage).resolve(),
                 ))
-                .on_click(move |_, _, cx| Pictures::retry_link_card(session, &hash, w, h, cx))
+                .on_click(move |_, _, cx| match &source {
+                    Source::Server(hash) => Pictures::retry_link_card(session, hash, w, h, cx),
+                    Source::Page(url) => Pictures::retry_preview_image(session, url, w, h, cx),
+                    Source::Url(url) => Pictures::retry_external(session, url, w, h, cx),
+                })
                 .child(icon(IconName::ImageOff).size(px(20.)))
                 .into_any_element()
         }
@@ -191,9 +316,8 @@ fn card(
     (row, ix): (usize, usize),
     open: &Arc<str>,
     host: &str,
-    title: Option<&str>,
-    description: Option<&str>,
-    image: &CardImage,
+    (title, description): (Option<&str>, Option<&str>),
+    image: &CardImage<Pic>,
     scale: f32,
     cx: &mut App,
 ) -> AnyElement {
@@ -229,44 +353,29 @@ fn card(
                     .child(UserText::new(desc.to_owned()).0),
             )
         });
+    let fit = decode_box(image, scale).unwrap_or((1, 1));
     let side = match image {
-        CardImage::Side(i) => Some(
+        CardImage::Side(p) => Some(
             div()
                 .flex_none()
                 .size(px(SIDE))
                 .rounded(t.radius.sm)
                 .overflow_hidden()
-                .child(thumbnail(
-                    session,
-                    i,
-                    cover_box(i, SIDE, SIDE, scale),
-                    id("thumb"),
-                    cx,
-                ))
+                .child(thumbnail(session, p, fit, id("thumb"), cx))
                 .into_any_element(),
         ),
         _ => None,
     };
     let wide = match image {
-        CardImage::Wide(i) => {
-            let w = MAX_WIDTH - BAR - 2. * PAD;
-            let h = w * i.height as f32 / i.width.max(1) as f32;
-            Some(
-                div()
-                    .w_full()
-                    .aspect_ratio(i.width.max(1) as f32 / i.height.max(1) as f32)
-                    .rounded(t.radius.sm)
-                    .overflow_hidden()
-                    .child(thumbnail(
-                        session,
-                        i,
-                        cover_box(i, w, h, scale),
-                        id("wide"),
-                        cx,
-                    ))
-                    .into_any_element(),
-            )
-        }
+        CardImage::Wide(p) => Some(
+            div()
+                .w_full()
+                .aspect_ratio(WIDE_WIDTH / wide_height(p.size).max(1.))
+                .rounded(t.radius.sm)
+                .overflow_hidden()
+                .child(thumbnail(session, p, fit, id("wide"), cx))
+                .into_any_element(),
+        ),
         _ => None,
     };
     shell(cx)
@@ -291,7 +400,7 @@ fn video(
     (row, ix): (usize, usize),
     open: &Arc<str>,
     title: Option<Arc<str>>,
-    still: Option<&LinkPreviewImage>,
+    still: Option<&Pic>,
     scale: f32,
     cx: &mut App,
 ) -> AnyElement {
@@ -305,10 +414,10 @@ fn video(
     };
     let w = MAX_WIDTH - BAR;
     let picture = match still {
-        Some(i) => thumbnail(
+        Some(p) => thumbnail(
             session,
-            i,
-            cover_box(i, w, w * 9. / 16., scale),
+            p,
+            cover_box(p.size, w, w * 9. / 16., scale),
             id("still"),
             cx,
         ),
@@ -383,17 +492,17 @@ fn video(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use owncord_client::types::ImageHash;
 
     #[test]
     fn thumbnails_decode_big_enough_to_cover_their_box() {
-        let i = LinkPreviewImage {
-            hash: ImageHash::parse(&"b".repeat(64)).expect("hash"),
-            width: 640,
-            height: 320,
-        };
+        let i = Some((640, 320));
         // A wide picture in an 80 px square: the height decides.
-        assert_eq!(cover_box(&i, 80., 80., 2.), (320, 160));
-        assert_eq!(cover_box(&i, 400., 200., 1.), (400, 200));
+        assert_eq!(cover_box(i, 80., 80., 2.), (320, 160));
+        assert_eq!(cover_box(i, 400., 200., 1.), (400, 200));
+        assert_eq!(
+            cover_box(None, 80., 80., 2.),
+            (480, 480),
+            "unknown size: a square three times the side"
+        );
     }
 }
