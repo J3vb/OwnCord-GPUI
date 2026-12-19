@@ -781,6 +781,56 @@ fn the_pin_button_opens_the_pins_in_place_of_the_members(cx: &mut TestAppContext
     assert_eq!(vcx.read_entity(&shell, |s, _| s.pins()), None);
 }
 
+/// A "pinned a message" row is one line with the pin icon, never the
+/// server's fallback text; its "pinned messages" opens the pins panel.
+#[gpui::test]
+fn a_pin_row_says_who_pinned_and_opens_the_pins(cx: &mut TestAppContext) {
+    use owncord_client::types::{
+        ChatMessageKind, DeltaGroup, DeltaKind, GroupEvent, Rev, WindowKey,
+    };
+    let (_shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    *sent.10.borrow_mut() = vec![pinned(3)];
+    let row = fixtures::group_row(
+        fixtures::GENERAL,
+        500,
+        2,
+        ChatMessageKind::PinAdd,
+        GroupEvent::default(),
+    );
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(2),
+                    vec![DeltaKind::MessagesAppended {
+                        window: WindowKey(ch(fixtures::GENERAL)),
+                        rows: vec![row],
+                    }],
+                ),
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
+    let link = bounds(&mut vcx, "kind-row-pins-12");
+    assert!(vcx.debug_bounds("pins-panel").is_none());
+    vcx.simulate_click(
+        gpui::point(link.right() - px(20.), link.center().y),
+        gpui::Modifiers::none(),
+    );
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("pins-panel").is_some());
+    assert_eq!(sent.11.get(), 1, "read once");
+    // A second click leaves it open.
+    vcx.simulate_click(
+        gpui::point(link.right() - px(20.), link.center().y),
+        gpui::Modifiers::none(),
+    );
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("pins-panel").is_some());
+}
+
 /// In a folded window the pins and the member overlay take turns: opening
 /// one closes the other.
 #[gpui::test]

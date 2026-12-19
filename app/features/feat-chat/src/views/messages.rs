@@ -170,14 +170,12 @@ pub(crate) fn kind_line(
             .flatten()
             .map(|x| SharedString::from(x.name.to_string()))
     };
-    super::kind_row::group_line(
-        row,
-        &super::kind_row::Who {
-            me,
-            author: &row.author_name,
-            name_of: &name_of,
-        },
-    )
+    let who = super::kind_row::Who {
+        me,
+        author: &row.author_name,
+        name_of: &name_of,
+    };
+    super::kind_row::group_line(row, &who).or_else(|| super::kind_row::pin_line(row, &who))
 }
 
 fn row(
@@ -198,7 +196,15 @@ fn row(
         .filter(|_| r.starts_day)
         .map(|local| day_text(day_label(local.date(), today)));
     if let Some(line) = kind_line(&r.row, &ctx.models, ctx.session, cx) {
-        return super::kind_row::kind_row(ix, line, time, day, cx);
+        // The pins panel is the main channel's; a DM popup's row has no link.
+        let main = ctx.models.read(cx).navigator.read(cx).main_channel() == Some(r.row.channel);
+        let shell = ctx.shell.clone();
+        let open_pins = main.then(|| -> super::kind_row::OpenPins {
+            Rc::new(move |_, cx| {
+                shell.update(cx, |s, cx| s.open_pins(cx)).ok();
+            })
+        });
+        return super::kind_row::kind_row(ix, line, time, day, open_pins, cx);
     }
     let key = r.row.key;
     let revealed = ctx.revealed.borrow().get(&key).cloned().unwrap_or_default();

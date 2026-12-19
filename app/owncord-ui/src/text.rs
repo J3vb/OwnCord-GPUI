@@ -661,6 +661,12 @@ pub enum Key {
     PinsEmpty,
     /// The pins panel when the read failed.
     PinsLoadFailed,
+    /// A pin row: "{author} pinned {message} to this channel. See all {pins}."
+    PinRow,
+    /// A pin row's "a message".
+    PinRowMessage,
+    /// A pin row's "pinned messages", which opens the pins panel.
+    PinRowPins,
     /// The hover bar's Edit (own messages).
     ActionEdit,
     /// The message menu's Edit Message.
@@ -1227,6 +1233,9 @@ fn english(key: Key) -> &'static str {
         Key::PinsUnpin => "Unpin message",
         Key::PinsEmpty => "This channel doesn't have any pinned messages\u{2026} yet!",
         Key::PinsLoadFailed => "Failed to load pinned messages",
+        Key::PinRow => "{author} pinned {message} to this channel. See all {pins}.",
+        Key::PinRowMessage => "a message",
+        Key::PinRowPins => "pinned messages",
         Key::ActionEdit => "Edit",
         Key::MenuEdit => "Edit Message",
         Key::EditLabel => "Edit message",
