@@ -13,6 +13,7 @@
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -37,8 +38,9 @@ fn ch(id: i64) -> ChannelId {
     ChannelId::new(id).unwrap()
 }
 
+/// Records saves; the first `fail` of them report a failed write.
 #[derive(Default)]
-struct Saves(Mutex<Vec<WarmStart>>);
+struct Saves(Mutex<Vec<WarmStart>>, AtomicU32);
 
 impl Saves {
     fn all(&self) -> Vec<WarmStart> {
@@ -47,9 +49,13 @@ impl Saves {
 }
 
 impl WarmSink for Saves {
-    fn save(&self, warm: WarmStart) -> BoxFuture<'static, ()> {
+    fn save(&self, warm: WarmStart) -> BoxFuture<'static, bool> {
         self.0.lock().unwrap().push(warm);
-        Box::pin(async {})
+        let ok = self
+            .1
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .is_err();
+        Box::pin(async move { ok })
     }
 }
 
@@ -261,4 +267,20 @@ async fn a_session_that_never_connected_saves_nothing() {
     let mut h = Harness::new(Some(seed()));
     h.finish().await;
     assert!(h.saves.all().is_empty());
+}
+
+/// A save that failed is tried again at the next tick even though nothing
+/// changed, and only once it went through do unchanged ticks stop.
+#[tokio::test(start_paused = true)]
+async fn a_failed_save_is_tried_again() {
+    let mut h = Harness::new(None);
+    h.saves.1.store(1, Ordering::SeqCst);
+    h.connected().await;
+    tokio::time::sleep(WARM_SAVE_EVERY + Duration::from_secs(1)).await;
+    assert_eq!(h.saves.all().len(), 1);
+    tokio::time::sleep(WARM_SAVE_EVERY).await;
+    assert_eq!(h.saves.all().len(), 2, "tried again after the failure");
+    tokio::time::sleep(WARM_SAVE_EVERY * 2).await;
+    assert_eq!(h.saves.all().len(), 2);
+    h.finish().await;
 }

@@ -2,6 +2,9 @@
 //! first dial, a fresh warm start goes to the sink at most every
 //! [`WARM_SAVE_EVERY`] once a `ready` arrived, and once more at the end.
 
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
 use tokio::time::Instant;
 
 use super::Task;
@@ -26,7 +29,8 @@ impl Task {
         self.warm_sink.as_ref()?;
         self.warm_next?;
         let now = self.domain.warm_start(self.last_main);
-        if self.warm_saved.as_ref() == Some(&now) {
+        let failed = self.warm_failed.swap(false, Ordering::AcqRel);
+        if !failed && self.warm_saved.as_ref() == Some(&now) {
             return None;
         }
         self.warm_saved = Some(now.clone());
@@ -40,13 +44,19 @@ impl Task {
             return;
         };
         if let Some(sink) = &self.warm_sink {
-            self.aux.spawn(sink.save(warm));
+            let save = sink.save(warm);
+            let failed = Arc::clone(&self.warm_failed);
+            self.aux.spawn(async move {
+                if !save.await {
+                    failed.store(true, Ordering::Release);
+                }
+            });
         }
     }
 
     /// The save at the end of the session, when there is a change since a
     /// `ready`.
-    pub(super) fn final_warm_save(&mut self) -> Option<BoxFuture<'static, ()>> {
+    pub(super) fn final_warm_save(&mut self) -> Option<BoxFuture<'static, bool>> {
         let warm = self.changed_warm()?;
         self.warm_sink.as_ref().map(|sink| sink.save(warm))
     }

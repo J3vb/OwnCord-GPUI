@@ -4,8 +4,12 @@
 //! The session hands it a [`WarmStart`] at most every 30 s and when it ends;
 //! each save runs on the blocking pool and a later save wins over an older
 //! one still waiting. Sign-out and forget [`WarmFile::close`] it before the
-//! account folders go, so no save can bring the file back.
+//! account folders go, so no save can bring the file back. [`WarmFiles`]
+//! hands every sign-in of one account the same open file, so a sign-in
+//! reads only after the last session's save, and forget closes the file of
+//! a sign-in still starting.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -81,6 +85,12 @@ impl WarmFile {
         self.gate().closed = true;
     }
 
+    /// Whether [`Self::close`] ran. Blocking (waits for a running save).
+    #[must_use]
+    pub fn is_closed(&self) -> bool {
+        self.gate().closed
+    }
+
     fn gate(&self) -> std::sync::MutexGuard<'_, Gate> {
         self.inner
             .gate
@@ -90,11 +100,11 @@ impl WarmFile {
 
     /// Writes save number `seq` unless a newer one is on disk or the file
     /// is closed. The gate is held throughout, so [`Self::close`] waits
-    /// for it. Blocking.
-    fn write(&self, seq: u64, warm: &WarmStart) {
+    /// for it. `false` only when the write failed. Blocking.
+    fn write(&self, seq: u64, warm: &WarmStart) -> bool {
         let mut gate = self.gate();
         if gate.closed || seq <= gate.written {
-            return;
+            return true;
         }
         let dir = &self.inner.dir;
         let written = std::fs::create_dir_all(dir)
@@ -105,18 +115,74 @@ impl WarmFile {
                 write_atomic(&SnapshotFile::path_in(dir), &bytes).map_err(|e| e.to_string())
             });
         match written {
-            Ok(()) => gate.written = seq,
-            Err(error) => tracing::debug!(%error, "the warm-start snapshot was not saved"),
+            Ok(()) => {
+                gate.written = seq;
+                true
+            }
+            Err(error) => {
+                tracing::debug!(%error, "the warm-start snapshot was not saved");
+                false
+            }
         }
     }
 }
 
+/// The open warm-start files, one per account folder.
+#[derive(Debug, Clone, Default)]
+pub struct WarmFiles {
+    open: Arc<Mutex<BTreeMap<PathBuf, WarmFile>>>,
+}
+
+impl WarmFiles {
+    /// The open file of an account (a closed one is replaced) and its
+    /// folders. Blocking (a closed check waits for a running save).
+    #[must_use]
+    pub fn open(
+        &self,
+        paths: &AppPaths,
+        server_key: &str,
+        user: UserId,
+    ) -> Option<(WarmFile, Vec<PathBuf>)> {
+        let (fresh, dirs) = WarmFile::for_account(paths, server_key, user)?;
+        let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        let key = fresh.inner.dir.clone();
+        let file = match open.get(&key) {
+            Some(f) if !f.is_closed() => f.clone(),
+            _ => {
+                open.insert(key, fresh.clone());
+                fresh
+            }
+        };
+        Some((file, dirs))
+    }
+
+    /// Closes the account's open file, if any, and returns its folders for
+    /// removal. Blocking.
+    #[must_use]
+    pub fn close(&self, paths: &AppPaths, server_key: &str, user: UserId) -> Vec<PathBuf> {
+        let Some((fresh, dirs)) = WarmFile::for_account(paths, server_key, user) else {
+            return Vec::new();
+        };
+        let open = self
+            .open
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&fresh.inner.dir);
+        if let Some(f) = open {
+            f.close();
+        }
+        dirs
+    }
+}
+
 impl WarmSink for WarmFile {
-    fn save(&self, warm: WarmStart) -> BoxFuture<'static, ()> {
+    fn save(&self, warm: WarmStart) -> BoxFuture<'static, bool> {
         let seq = self.inner.issued.fetch_add(1, Ordering::SeqCst) + 1;
         let this = self.clone();
         Box::pin(async move {
-            let _ = tokio::task::spawn_blocking(move || this.write(seq, &warm)).await;
+            tokio::task::spawn_blocking(move || this.write(seq, &warm))
+                .await
+                .unwrap_or(false)
         })
     }
 }
@@ -206,6 +272,43 @@ mod tests {
         new.await;
         old.await;
         assert_eq!(f.load(), Some(warm("new")));
+    }
+
+    /// Edge case: sign-out closes the file while a save holds it; the
+    /// close waits for that save, and nothing is written after it.
+    #[tokio::test]
+    async fn close_waits_for_a_running_save_and_refuses_later_ones() {
+        let scratch = Scratch::new("race");
+        let (f, dirs) = file(&scratch);
+        let held = f.gate();
+        let closer = {
+            let f = f.clone();
+            std::thread::spawn(move || f.close())
+        };
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(!closer.is_finished(), "close waits for the running save");
+        drop(held);
+        closer.join().unwrap();
+        assert!(f.save(warm("late")).await);
+        assert!(!dirs[0].exists());
+    }
+
+    /// Two sign-ins of one account share one file; forget closes it, and
+    /// the next sign-in gets a fresh one.
+    #[tokio::test]
+    async fn sign_ins_share_the_file_until_forget_closes_it() {
+        let scratch = Scratch::new("shared");
+        let paths = AppPaths::from_root(&scratch.0);
+        let files = WarmFiles::default();
+        let user = UserId::new(7).unwrap();
+        let (a, _) = files.open(&paths, "chat.example.org", user).unwrap();
+        let (b, _) = files.open(&paths, "chat.example.org", user).unwrap();
+        assert!(Arc::ptr_eq(&a.inner, &b.inner));
+        let dirs = files.close(&paths, "chat.example.org", user);
+        assert_eq!(dirs.len(), 2);
+        assert!(a.is_closed());
+        let (c, _) = files.open(&paths, "chat.example.org", user).unwrap();
+        assert!(!c.is_closed());
     }
 
     #[tokio::test]

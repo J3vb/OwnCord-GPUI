@@ -9,6 +9,7 @@
 //! gets its [`SignedIn`] back and may try again (the UI shows "Signing
 //! out").
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use owncord_core::Warm;
@@ -26,7 +27,7 @@ use secrecy::SecretString;
 use crate::client::{AccountData, ClientHandle, ConnectParams};
 use crate::error::{ClientError, SignInError};
 use crate::signin::{SignInStep, SignedIn, TotpChallenge, sign_in};
-use crate::warm::WarmFile;
+use crate::warm::WarmFiles;
 
 /// Why a step of the flow failed.
 #[derive(Debug, thiserror::Error)]
@@ -204,6 +205,8 @@ pub struct SignInFlow {
     /// Where account folders live (warm start, D-194); `None` keeps
     /// nothing on disk.
     paths: Option<AppPaths>,
+    /// The open warm-start files.
+    warm_files: WarmFiles,
 }
 
 impl std::fmt::Debug for SignInFlow {
@@ -224,6 +227,7 @@ impl SignInFlow {
             policy,
             options: TransportOptions::default(),
             paths: None,
+            warm_files: WarmFiles::default(),
         }
     }
 
@@ -288,16 +292,17 @@ impl SignInFlow {
     /// Removes the folders of `users` at the server `key` (warm start,
     /// caches). Returns whether every one went.
     async fn remove_account_dirs(&self, key: &str, users: &[UserId]) -> bool {
-        let Some(paths) = &self.paths else {
+        let Some(paths) = self.paths.clone() else {
             return true;
         };
-        let mut dirs = Vec::new();
-        for &user in users {
-            if let Some((_, mut d)) = WarmFile::for_account(paths, key, user) {
-                dirs.append(&mut d);
-            }
-        }
+        let (files, key, users) = (self.warm_files.clone(), key.to_owned(), users.to_vec());
         tokio::task::spawn_blocking(move || {
+            // Closed first: a sign-in of the account still starting can
+            // then not write its snapshot back.
+            let dirs: Vec<PathBuf> = users
+                .iter()
+                .flat_map(|&user| files.close(&paths, &key, user))
+                .collect();
             dirs.iter()
                 .all(|d| owncord_persist::remove_dir_if_present(d).is_ok())
         })
@@ -471,8 +476,14 @@ impl SignInFlow {
         let mut last_channel = None;
         let account = match (user, &self.keychain) {
             (Some(user), Some(keychain)) => {
-                let warm = match &self.paths {
-                    Some(paths) => WarmFile::for_account(paths, &key, user),
+                let warm = match self.paths.clone() {
+                    Some(paths) => {
+                        let (files, key) = (self.warm_files.clone(), key.clone());
+                        tokio::task::spawn_blocking(move || files.open(&paths, &key, user))
+                            .await
+                            .ok()
+                            .flatten()
+                    }
                     None => None,
                 };
                 let (warm, dirs) = match warm {

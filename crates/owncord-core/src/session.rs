@@ -1053,6 +1053,8 @@ struct Task {
     warm_next: Option<Instant>,
     /// The channel the main pane of this session showed last.
     last_main: Option<ChannelId>,
+    /// A save failed: the next one runs even without a change.
+    warm_failed: Arc<AtomicBool>,
     page_tx: mpsc::Sender<PageResult>,
     page_rx: mpsc::Receiver<PageResult>,
     /// Results of message-action REST calls and row rechecks.
@@ -1117,6 +1119,7 @@ impl Task {
             warm_saved: None,
             warm_next: None,
             last_main: None,
+            warm_failed: Arc::new(AtomicBool::new(false)),
             clock: p.clock,
             root: p.parent.clone(),
             sink: p.sink,

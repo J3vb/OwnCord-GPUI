@@ -41,8 +41,9 @@ pub struct WarmStart {
 /// Saves a session's [`WarmStart`].
 pub trait WarmSink: Send + Sync + 'static {
     /// Writes `warm`; the future ends when it is written or refused. Calls
-    /// come in order and a later one wins.
-    fn save(&self, warm: WarmStart) -> BoxFuture<'static, ()>;
+    /// come in order and a later one wins. `false` when the write failed
+    /// (the session tries again at its next save even without a change).
+    fn save(&self, warm: WarmStart) -> BoxFuture<'static, bool>;
 }
 
 /// A session's warm start: what it shows first and where it saves.
