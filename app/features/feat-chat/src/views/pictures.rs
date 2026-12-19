@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, ElementId, IntoElement as _, ObjectFit, ParentElement as _, Styled as _,
-    StyledImage as _, Window, div, img, px,
+    StyledImage as _, Window, div, img, px, relative,
 };
 use owncord_client::images::ImageState;
 use owncord_client::types::{Attachment, SessionId};
@@ -43,10 +43,13 @@ pub(crate) fn blocks(
         .into_iter()
         .enumerate()
     {
+        // The block shrinks with a narrow column (the DM popup, a narrow
+        // window) and keeps its shape; tiles are placed in fractions of it.
         let mut block = div()
             .relative()
-            .w(px(mosaic.width))
-            .h(px(mosaic.height))
+            .w_full()
+            .max_w(px(mosaic.width))
+            .aspect_ratio(mosaic.width / mosaic.height.max(1.0))
             .rounded(Theme::of(cx).radius.md)
             .overflow_hidden();
         for (t, tile) in mosaic.tiles.iter().enumerate() {
@@ -74,6 +77,13 @@ fn decode_box(size: Option<(u32, u32)>, tile: &Tile, cover: bool, scale: f32) ->
     (px(w), px(h))
 }
 
+/// A tile's place in its block as fractions of the block: left, top,
+/// width, height.
+fn fractions(tile: &Tile, mosaic: &Mosaic) -> [f32; 4] {
+    let (w, h) = (mosaic.width.max(1.0), mosaic.height.max(1.0));
+    [tile.x / w, tile.y / h, tile.width / w, tile.height / h]
+}
+
 #[allow(clippy::too_many_arguments)]
 fn picture(
     session: SessionId,
@@ -87,12 +97,13 @@ fn picture(
 ) -> AnyElement {
     let colors = Theme::of(cx).colors;
     let (w, h) = decode_box(size, tile, mosaic.cover, scale);
+    let [left, top, width, height] = fractions(tile, mosaic);
     let place = div()
         .absolute()
-        .left(px(tile.x))
-        .top(px(tile.y))
-        .w(px(tile.width))
-        .h(px(tile.height));
+        .left(relative(left))
+        .top(relative(top))
+        .w(relative(width))
+        .h(relative(height));
     match Pictures::attachment(session, &a.id, w, h, cx) {
         ImageState::Ready(image) => place
             .child(img(image).size_full().object_fit(if mosaic.cover {
@@ -145,6 +156,19 @@ fn picture(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tiles_are_placed_in_fractions_of_their_block() {
+        let mosaic = &media_layout::layout(&[Some((800, 600)), Some((800, 600))], MAX_WIDTH)[0];
+        let [a, b] = [&mosaic.tiles[0], &mosaic.tiles[1]].map(|t| fractions(t, mosaic));
+        assert_eq!(a[0], 0.0);
+        assert!(
+            (b[0] + b[2] - 1.0).abs() < 1e-5,
+            "the last tile ends at the right edge"
+        );
+        assert!((a[3] - 1.0).abs() < 1e-5, "one row fills the height");
+        assert!(a[2] < 0.5 && b[0] > 0.5, "the gap stays between them");
+    }
 
     #[test]
     fn cropped_tiles_decode_big_enough_to_cover() {
