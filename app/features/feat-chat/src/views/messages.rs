@@ -243,12 +243,17 @@ fn row(
             tz: ctx.models.read(cx).tz(),
             now: now_unix(),
         };
-        RichTextView::new(
+        let view = RichTextView::new(
             ElementId::NamedInteger("message-body".into(), ix as u64),
             &r.row.rich,
             &r.row.mentions,
             &resolve,
-        )
+        );
+        if r.row.edited_at.is_some() {
+            view.edited(Text::new(Key::MessageEdited).resolve())
+        } else {
+            view
+        }
     };
     let on_ctx = Rc::clone(ctx);
     let rich = Arc::clone(&r.row.rich);

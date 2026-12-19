@@ -168,6 +168,8 @@ pub enum Chip {
     MessageLink,
     /// `<t:...>`.
     Timestamp,
+    /// The muted "(edited)" after an edited message's text.
+    Edited,
 }
 
 /// One styled stretch of a laid-out block.
@@ -362,6 +364,14 @@ impl RichTextView {
             color: None,
             on_action: None,
         }
+    }
+
+    /// Ends the body with a muted `label` ("(edited)"): after the last
+    /// line when that is plain text outside a quote, else on a line of its
+    /// own, as the current client places it.
+    pub fn edited(mut self, label: impl Into<SharedString>) -> Self {
+        self.blocks = with_edited(&self.blocks, &label.into()).into();
+        self
     }
 
     /// The spoilers revealed so far.
@@ -600,7 +610,7 @@ fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App
             let mut font = style.font();
             if s.style.contains(Style::STRONG) {
                 font.weight = FontWeight::BOLD;
-            } else if s.chip.is_some() {
+            } else if s.chip.is_some_and(|c| c != Chip::Edited) {
                 font.weight = FontWeight::MEDIUM;
             }
             if s.style.contains(Style::EM) {
@@ -627,6 +637,7 @@ fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App
                     (mix(role, c.text_normal, 0.65), Some(bg))
                 }
                 Some(Chip::Timestamp) => (normal, Some(c.modifier_hover)),
+                Some(Chip::Edited) => (c.text_muted, None),
                 None if s.link => (c.text_link, None),
                 None if s.style.contains(Style::CODE) => (normal, Some(c.bg_tertiary)),
                 None => (normal, None),
@@ -679,6 +690,41 @@ fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App
         }
     })
     .into_any_element()
+}
+
+/// `blocks` with `label` appended as an [`Chip::Edited`] span.
+pub fn with_edited(blocks: &[LaidBlock], label: &str) -> Vec<LaidBlock> {
+    let mut out = blocks.to_vec();
+    let span = |range: Range<usize>| Span {
+        range,
+        style: Style::NONE,
+        chip: Some(Chip::Edited),
+        link: false,
+        spoiler: None,
+        action: None,
+    };
+    let inline = out.last_mut().filter(|b| {
+        b.quote_depth == 0
+            && !b.text.is_empty()
+            && matches!(
+                b.kind,
+                BlockKind::Paragraph | BlockKind::ListItem { .. } | BlockKind::Subtext
+            )
+    });
+    if let Some(b) = inline {
+        let start = b.text.len();
+        b.text.push(' ');
+        b.text.push_str(label);
+        b.spans.push(span(start..b.text.len()));
+    } else {
+        out.push(LaidBlock {
+            kind: BlockKind::Paragraph,
+            quote_depth: 0,
+            text: label.to_owned(),
+            spans: vec![span(0..label.len())],
+        });
+    }
+    out
 }
 
 /// `color-mix(in srgb, a p, b)`.
@@ -755,6 +801,26 @@ mod tests {
     /// Resolved runs change length (`<@1>` becomes `@Owl`, a timestamp its
     /// text); the spans still cover the block exactly, and clicks map to the
     /// right targets. A name nobody can resolve is plain text.
+    /// "(edited)" follows the last plain line, and gets a line of its own
+    /// after a quote, a code block or an empty body; spans stay exact.
+    #[test]
+    fn the_edited_mark_follows_the_last_plain_line() {
+        let lay =
+            |text: &str| lay_out(&owncord_text::parse(text), &Mentions::default(), &NoResolve);
+        let after = with_edited(&lay("- one\n- two"), "(edited)");
+        let last = after.last().unwrap();
+        assert_eq!(last.text, "two (edited)", "the last list item");
+        assert!(spans_cover(last));
+        assert_eq!(last.spans.last().unwrap().chip, Some(Chip::Edited));
+        for text in ["> quoted", "```\ncode\n```", ""] {
+            let before = lay(text);
+            let after = with_edited(&before, "(edited)");
+            assert_eq!(after.len(), before.len() + 1, "{text:?}");
+            assert_eq!(after.last().unwrap().text, "(edited)");
+            assert_eq!(after.last().unwrap().quote_depth, 0);
+        }
+    }
+
     #[test]
     fn resolved_runs_keep_the_spans_exact() {
         let rich =
