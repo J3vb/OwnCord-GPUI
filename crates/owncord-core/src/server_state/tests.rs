@@ -1,0 +1,176 @@
+use std::sync::Arc;
+
+use owncord_proto::payloads::{
+    AuthOk, NotificationLevel, ServerSettings, SidebarPins, UploadPolicyUpdate, WireCategory,
+    WireEmoji, WireSticker,
+};
+use owncord_proto::{CategoryId, ChannelId};
+use serde_json::json;
+
+use super::{DEFAULT_MAX_UPLOAD_BYTES, ServerState, emoji_by_shortcode};
+use crate::delta::DeltaKind;
+
+fn ch(id: i64) -> ChannelId {
+    ChannelId::new(id).unwrap()
+}
+
+fn pins(ids: &[i64], rev: u64) -> SidebarPins {
+    SidebarPins {
+        channel_ids: ids.iter().map(|i| ch(*i)).collect(),
+        rev,
+    }
+}
+
+fn held(s: &ServerState) -> Vec<i64> {
+    s.sidebar_pins().iter().map(|c| c.get()).collect()
+}
+
+fn auth_ok(extra: serde_json::Value) -> AuthOk {
+    let mut v = json!({
+        "user": {"id": 1, "username": "me"},
+        "server_name": "s",
+        "replay_source": "none"
+    });
+    if let (Some(o), Some(e)) = (v.as_object_mut(), extra.as_object()) {
+        o.extend(e.clone());
+    }
+    serde_json::from_value(v).unwrap()
+}
+
+/// Edge case 1: two pin frames arrive out of order (a resend raced a
+/// change). The older rev never undoes the newer list; an equal rev with a
+/// different list (an access resend) is taken.
+#[test]
+fn an_older_pin_list_never_undoes_a_newer_one() {
+    let mut s = ServerState::new();
+    assert_eq!(
+        s.apply_pins(&pins(&[12, 40], 7)),
+        vec![DeltaKind::SidebarPinsChanged {
+            channels: Arc::from([ch(12), ch(40)])
+        }]
+    );
+    assert!(s.apply_pins(&pins(&[12], 6)).is_empty());
+    assert_eq!(held(&s), [12, 40]);
+    assert!(
+        s.apply_pins(&pins(&[12, 40], 7)).is_empty(),
+        "repeat is a no-op"
+    );
+    assert_eq!(
+        s.apply_pins(&pins(&[40], 7)).len(),
+        1,
+        "equal rev, new verdict"
+    );
+    assert_eq!(held(&s), [40]);
+    // A full reconnect's ready is authoritative whatever its rev; an absent
+    // list keeps the one held.
+    assert!(s.apply_ready_pins(None).is_empty());
+    assert_eq!(held(&s), [40]);
+    assert_eq!(s.apply_ready_pins(Some(&pins(&[5], 1))).len(), 1);
+    assert_eq!(held(&s), [5]);
+    assert_eq!(s.apply_pins(&pins(&[5, 6], 2)).len(), 1);
+}
+
+/// Edge case 2: a resume's `auth_ok` replaces every policy, so a value from
+/// a frame the client got before the drop never outlives a reconnect, and
+/// `server_settings` wins over the older field it duplicates.
+#[test]
+fn auth_ok_replaces_every_policy_and_settings_win() {
+    let mut s = ServerState::new();
+    assert_eq!(
+        s.apply_auth_ok(&auth_ok(json!({}))).len(),
+        1,
+        "first one publishes"
+    );
+    s.apply_auth_ok(&auth_ok(json!({
+        "upload_policy": {"max_upload_bytes": 10, "blocked_extensions": ["exe"]},
+        "video_bitrate_cap": {"max_video_bitrate": 6_000_000},
+        "notification_default": {"level": "all"},
+        "server_settings": {"default_notification_level": "mentions", "voice_max_video_kbps": 2000}
+    })));
+    let p = s.policies();
+    assert_eq!(p.upload.max_upload_bytes, 10);
+    assert_eq!(p.notification_default, NotificationLevel::Mentions);
+    assert_eq!(p.max_video_bitrate, 2_000_000);
+    s.apply_upload_policy(&UploadPolicyUpdate {
+        blocked_extensions: vec!["bat".into()],
+        allowed_extensions: vec![],
+    });
+    s.apply_voice_text_chat(false);
+    assert_eq!(
+        s.policies().upload.max_upload_bytes,
+        10,
+        "size keeps auth_ok's"
+    );
+    assert_eq!(s.policies().upload.blocked_extensions, ["bat"]);
+    // Reconnect to a server that sends no policies: the defaults return.
+    let d = s.apply_auth_ok(&auth_ok(json!({})));
+    assert_eq!(d.len(), 1);
+    let p = s.policies();
+    assert_eq!(p.upload.max_upload_bytes, DEFAULT_MAX_UPLOAD_BYTES);
+    assert!(p.voice_text_chat);
+    assert_eq!(p.game_activity, None);
+    assert!(
+        s.apply_auth_ok(&auth_ok(json!({}))).is_empty(),
+        "unchanged: no delta"
+    );
+    s.apply_server_settings(&ServerSettings {
+        game_activity_enabled: Some(false),
+        voice_video_fec_enabled: Some(true),
+        ..ServerSettings::default()
+    });
+    assert_eq!(s.policies().game_activity, Some(false));
+    assert!(s.policies().video_fec);
+}
+
+#[test]
+fn categories_sort_and_keep_unchanged_rows() {
+    let mut s = ServerState::new();
+    let cat = |id: i64, name: &str, position: i64| WireCategory {
+        id: CategoryId::new(id).unwrap(),
+        name: name.into(),
+        position,
+    };
+    s.apply_categories(&[cat(5, "Voice", 1), cat(2, "Hangout", 0)]);
+    let first = s.categories();
+    assert_eq!(&*first[0].name, "Hangout");
+    assert!(
+        s.apply_categories(&[cat(2, "Hangout", 0), cat(5, "Voice", 1)])
+            .is_empty()
+    );
+    s.apply_categories(&[cat(2, "Hangout", 0), cat(5, "Calls", 1)]);
+    assert!(Arc::ptr_eq(&first[0], &s.categories()[0]));
+    assert_eq!(s.apply_categories(&[]).len(), 1);
+    assert!(s.categories().is_empty());
+}
+
+#[test]
+fn emoji_and_stickers_replace_wholesale_and_look_up_by_shortcode() {
+    let mut s = ServerState::new();
+    let e = |id: i64, code: &str| WireEmoji {
+        id,
+        shortcode: code.into(),
+        url: format!("/api/v1/emoji/{id}/image"),
+    };
+    s.apply_emoji(&[e(7, "party_blob"), e(3, "wave")]);
+    s.apply_emoji(&[e(3, "wave"), e(7, "party_blob"), e(9, "blob")]);
+    let set = s.emoji();
+    assert_eq!(
+        set.iter().map(|r| &*r.shortcode).collect::<Vec<_>>(),
+        ["blob", "party_blob", "wave"]
+    );
+    assert_eq!(emoji_by_shortcode(&set, "wave").map(|r| r.id), Some(3));
+    assert!(emoji_by_shortcode(&set, "nope").is_none());
+    assert_eq!(s.apply_emoji(&[]).len(), 1);
+    assert!(s.emoji().is_empty());
+
+    let st = |id: i64, name: &str| WireSticker {
+        id,
+        name: name.into(),
+        emoji: Some(String::new()),
+        url: format!("/api/v1/stickers/{id}/image"),
+    };
+    s.apply_stickers(&[st(1, "wave"), st(2, "Party")]);
+    let set = s.stickers();
+    assert_eq!(&*set[0].name, "Party");
+    assert_eq!(set[0].emoji, None, "an empty related emoji is none");
+}

@@ -1754,3 +1754,55 @@ async fn voice_frames_reach_the_accumulator_as_roster_deltas() {
     assert_eq!(seen, [Vec::<i64>::new()]);
     h.finish().await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn server_wide_frames_reach_the_view_and_an_older_pin_list_is_ignored() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    h.until(
+        "default policies from auth_ok",
+        Duration::from_secs(10),
+        |h| {
+            h.pump();
+            h.view.policies.is_some()
+        },
+    )
+    .await;
+    let pins = |ids: &[i64], rev: u64| {
+        json!({"type": "sidebar_pins_update", "payload": {"channel_ids": ids, "rev": rev}})
+            .to_string()
+    };
+    h.server.inject(&pins(&[2, 1], 5));
+    h.server.inject(&pins(&[2], 4));
+    h.server.inject(
+        &json!({"type": "nsfw_ack", "payload": {"channel_id": 2, "acknowledged": true}})
+            .to_string(),
+    );
+    h.server.inject(
+        &json!({"type": "upload_policy", "payload": {"blocked_extensions": ["exe"], "allowed_extensions": []}})
+            .to_string(),
+    );
+    h.server.broadcast(
+        "emoji_update",
+        json!({"emoji": [{"id": 3, "shortcode": "wave", "url": "/api/v1/emoji/3/image"}]}),
+    );
+    h.until("frames applied", Duration::from_secs(10), |h| {
+        h.pump();
+        h.view.emoji.len() == 1
+    })
+    .await;
+    assert_eq!(h.view.sidebar_pins, [ch(2), ch(1)]);
+    assert!(
+        h.view
+            .channels
+            .iter()
+            .any(|c| c.id == ch(2) && c.nsfw_acknowledged)
+    );
+    let policies = h.view.policies.clone().unwrap();
+    assert_eq!(policies.upload.blocked_extensions, ["exe"]);
+    assert_eq!(
+        h.handle.counters().decode_failures.load(Ordering::SeqCst),
+        0
+    );
+    h.finish().await;
+}

@@ -14,14 +14,16 @@
 )]
 
 use owncord_proto::payloads::{
-    Auth, AuthError, AuthOk, ChannelActivity, ChannelCreate, ChannelDelete, ChannelUpdate,
-    ChatBulkDeleted, ChatDelete, ChatDeleted, ChatEdit, ChatEdited, ChatMessage, ChatPinned,
-    ChatSend, ChatSendOk, ErrorFrame, MemberBan, MemberJoin, MemberTimeouts, MemberUpdate,
-    MemberUpdateBatch, MentionCount, MessageLinkPreviews, Ping, Pong, Presence, PresenceBatch,
-    ReactionAdd, ReactionRemove, ReactionTarget, ReactionUpdate, ReadState, Ready, RolesUpdate,
-    ServerPayload, ServerRestart, Typing, UserUpdate, VoiceDeafen, VoiceDisconnected,
+    Auth, AuthError, AuthOk, ChannelActivity, ChannelCategories, ChannelCreate, ChannelDelete,
+    ChannelUpdate, ChatBulkDeleted, ChatDelete, ChatDeleted, ChatEdit, ChatEdited, ChatMessage,
+    ChatPinned, ChatSend, ChatSendOk, EmojiUpdate, ErrorFrame, GameActivityPolicy, MemberBan,
+    MemberJoin, MemberTimeouts, MemberUpdate, MemberUpdateBatch, MentionCount, MessageLinkPreviews,
+    NotificationDefault, NsfwAck, Ping, Pong, Presence, PresenceBatch, ReactionAdd, ReactionRemove,
+    ReactionTarget, ReactionUpdate, ReadState, Ready, RolesUpdate, ServerPayload, ServerRestart,
+    ServerSettingsUpdate, SidebarPinOk, SidebarPinsUpdate, StickerUpdate, Typing,
+    UploadPolicyUpdate, UserUpdate, VideoBitrateCap, VoiceDeafen, VoiceDisconnected,
     VoiceE2eeAnnounceIn, VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest,
-    VoiceLeft, VoiceMoved, VoiceMute, VoiceRosterFrame, VoiceSpeak, VoiceStateFrame,
+    VoiceLeft, VoiceMoved, VoiceMute, VoiceRosterFrame, VoiceSpeak, VoiceStateFrame, VoiceTextChat,
     VoiceTokenFrame, VoiceWatch,
 };
 use owncord_proto::{
@@ -172,6 +174,18 @@ fn decoder(kind: &str) -> Option<Decoder> {
         "presence" => d::<Presence>,
         "presence_batch" => d::<PresenceBatch>,
         "typing" => d::<Typing>,
+        "sidebar_pins_update" => d::<SidebarPinsUpdate>,
+        "sidebar_pin_ok" => d::<SidebarPinOk>,
+        "channel_categories" => d::<ChannelCategories>,
+        "nsfw_ack" => d::<NsfwAck>,
+        "emoji_update" => d::<EmojiUpdate>,
+        "sticker_update" => d::<StickerUpdate>,
+        "upload_policy" => d::<UploadPolicyUpdate>,
+        "server_settings" => d::<ServerSettingsUpdate>,
+        "game_activity_policy" => d::<GameActivityPolicy>,
+        "video_bitrate_cap" => d::<VideoBitrateCap>,
+        "notification_default" => d::<NotificationDefault>,
+        "voice_text_chat" => d::<VoiceTextChat>,
         _ => return None,
     })
 }
@@ -259,11 +273,26 @@ const BASELINE: &[&str] = &[
     "presence",
     "presence_batch",
     "typing",
+    "nsfw_ack",
+    "emoji_update",
+    "upload_policy",
 ];
 
 /// Modelled types no epoch-2 fixture journey carries: each has a doc-sample
 /// decode test next to its payload instead.
-const MODELLED_WITHOUT_FIXTURE: &[&str] = &["member_update_batch", "message_link_previews"];
+const MODELLED_WITHOUT_FIXTURE: &[&str] = &[
+    "member_update_batch",
+    "message_link_previews",
+    "sidebar_pins_update",
+    "sidebar_pin_ok",
+    "channel_categories",
+    "sticker_update",
+    "server_settings",
+    "game_activity_policy",
+    "video_bitrate_cap",
+    "notification_default",
+    "voice_text_chat",
+];
 
 #[test]
 fn coverage_baseline_is_modelled() {
@@ -558,7 +587,13 @@ const FIELDS: &[(&str, &str, Keys)] = &[
             ("server_time_ms", false),
             ("server_name", false),
             ("motd", false),
+            ("sidebar_pins", false),
         ],
+    ),
+    (
+        "ready",
+        "/sidebar_pins",
+        &[("channel_ids", true), ("rev", true)],
     ),
     (
         "ready",
@@ -583,7 +618,24 @@ const FIELDS: &[(&str, &str, Keys)] = &[
             ("last_read_message_id", false),
             ("nsfw", false),
             ("private", false),
+            ("nsfw_acknowledged", false),
         ],
+    ),
+    (
+        "nsfw_ack",
+        "",
+        &[("channel_id", true), ("acknowledged", true)],
+    ),
+    (
+        "upload_policy",
+        "",
+        &[("blocked_extensions", true), ("allowed_extensions", true)],
+    ),
+    ("emoji_update", "", &[("emoji", true)]),
+    (
+        "emoji_update",
+        "/emoji/0",
+        &[("id", true), ("shortcode", true), ("url", true)],
     ),
     (
         "chat_message",

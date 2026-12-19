@@ -322,6 +322,7 @@ mod tests {
             can_react: None,
             nsfw: false,
             private: false,
+            nsfw_acknowledged: false,
         })
     }
 
