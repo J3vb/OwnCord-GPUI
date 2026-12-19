@@ -19,7 +19,9 @@ use gpui::{App, SharedString};
 use owncord_bridge::spawn_tokio;
 use owncord_client::import::{Found, ImportIssue, ImportPart, ImportSource, ImportTarget};
 use owncord_client::persistence::{LoadIssue, SavedDoc};
-use owncord_client::types::{FailureKind, PendingCert, PinStore, SecretString, SessionId, UserId};
+use owncord_client::types::{
+    AppPaths, FailureKind, PendingCert, PinStore, SecretString, SessionId, UserId,
+};
 use owncord_client::{
     ClientHandle, Connected, FlowError, Persistence, ProfileError, ProfileStore, Retry,
     SavedPassword, SavedServer, ServerHealth, SignInFlow, SignInStep, SignedIn, Target,
@@ -197,6 +199,8 @@ struct Live {
 pub struct ClientConnect {
     flow: Arc<OnceCell<Arc<dyn SignInSteps>>>,
     pins: Arc<PinStore>,
+    /// Where account files and picture caches live; `None` keeps none.
+    paths: Option<AppPaths>,
     profiles: Arc<ProfileStore>,
     notices: Arc<[SavedFileNotice]>,
     client: ClientHandle,
@@ -220,6 +224,7 @@ impl ClientConnect {
         Self {
             flow: Arc::new(OnceCell::new()),
             pins: Arc::clone(&persistence.pins),
+            paths: persistence.disk().map(|(paths, _)| paths.clone()),
             profiles: Arc::clone(&persistence.profiles),
             notices,
             client,
@@ -241,6 +246,7 @@ impl ClientConnect {
         Self {
             flow: Arc::new(OnceCell::new_with(Some(steps))),
             pins: Arc::new(PinStore::new(None)),
+            paths: None,
             profiles,
             notices: Arc::from([]),
             client,
@@ -299,7 +305,10 @@ impl ClientConnect {
             self.flow
                 .get_or_init(|| async {
                     let pins = Arc::clone(&self.pins);
-                    Arc::new(SignInFlow::open_with_pins(pins).await) as Arc<dyn SignInSteps>
+                    let flow = SignInFlow::open_with_pins(pins)
+                        .await
+                        .with_paths(self.paths.clone());
+                    Arc::new(flow) as Arc<dyn SignInSteps>
                 })
                 .await,
         )

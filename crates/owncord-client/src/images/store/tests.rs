@@ -29,6 +29,7 @@ struct Fake {
     held: Mutex<bool>,
     gate: Notify,
     paths: Mutex<Vec<String>>,
+    disk: Mutex<Option<Arc<BlobCache>>>,
 }
 
 impl Fake {
@@ -42,6 +43,7 @@ impl Fake {
             held: Mutex::new(false),
             gate: Notify::new(),
             paths: Mutex::default(),
+            disk: Mutex::default(),
         })
     }
 
@@ -86,6 +88,32 @@ impl MediaFetch for Fake {
                 content_type: None,
             })
         })
+    }
+
+    fn blobs(&self, _session: SessionId) -> Option<Arc<BlobCache>> {
+        self.disk.lock().unwrap().clone()
+    }
+}
+
+/// A blob cache in a fresh temp folder, removed on drop.
+struct Disk {
+    dir: std::path::PathBuf,
+    cache: Arc<BlobCache>,
+}
+
+impl Disk {
+    fn new(name: &str) -> Self {
+        let dir =
+            std::env::temp_dir().join(format!("owncord-image-store-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache = Arc::new(BlobCache::open(dir.clone(), 64 * 1024 * 1024).unwrap());
+        Self { dir, cache }
+    }
+}
+
+impl Drop for Disk {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -421,4 +449,68 @@ async fn fetched_bodies_waiting_for_a_decoder_stay_within_the_global_limit() {
         assert!(matches!(settled(&s, k).await, ImageState::Ready(_)));
     }
     assert_eq!(fake.fetches.load(Ordering::SeqCst), 5);
+}
+
+/// The disk write runs after the picture is shown: waits for it.
+async fn on_disk(disk: &Disk, k: &ImageKey) -> bool {
+    for _ in 0..200 {
+        if disk.cache.get(&k.source.blob_key()).is_some() {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    false
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pictures_are_kept_on_disk_and_read_back_without_a_fetch() {
+    let disk = Disk::new("read-back");
+    let fake = Fake::new(png(8, 8));
+    *fake.disk.lock().unwrap() = Some(Arc::clone(&disk.cache));
+    let k = key(1, "a1");
+    let first = store(&fake, ImageStoreConfig::default());
+    assert!(matches!(settled(&first, &k).await, ImageState::Ready(_)));
+    assert_eq!(fake.fetches.load(Ordering::SeqCst), 1);
+    assert!(on_disk(&disk, &k).await);
+
+    // A new store (a restart) finds the bytes on disk.
+    let second = store(&fake, ImageStoreConfig::default());
+    assert!(matches!(settled(&second, &k).await, ImageState::Ready(_)));
+    assert_eq!(fake.fetches.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bad_bytes_never_reach_the_disk_and_a_damaged_copy_is_fetched_again() {
+    let disk = Disk::new("damaged");
+    let fake = Fake::new(b"not a picture".to_vec());
+    *fake.disk.lock().unwrap() = Some(Arc::clone(&disk.cache));
+    let k = key(1, "a1");
+    let s = store(&fake, ImageStoreConfig::default());
+    assert!(matches!(settled(&s, &k).await, ImageState::Failed(_)));
+    assert!(disk.cache.get(&k.source.blob_key()).is_none());
+
+    // A damaged disk copy: dropped, and the retry fetches a good one.
+    disk.cache
+        .put(&k.source.blob_key(), b"\x89PNG broken")
+        .unwrap();
+    *fake.body.lock().unwrap() = png(8, 8);
+    let fresh = store(&fake, ImageStoreConfig::default());
+    assert!(matches!(
+        settled(&fresh, &k).await,
+        ImageState::Failed(ImageFailure::Unavailable)
+    ));
+    let mut gone = false;
+    for _ in 0..200 {
+        if disk.cache.used() == 0 {
+            gone = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(gone, "the damaged copy is dropped");
+    let before = fake.fetches.load(Ordering::SeqCst);
+    fresh.retry(&k);
+    assert!(matches!(settled(&fresh, &k).await, ImageState::Ready(_)));
+    assert_eq!(fake.fetches.load(Ordering::SeqCst), before + 1);
+    assert!(on_disk(&disk, &k).await);
 }

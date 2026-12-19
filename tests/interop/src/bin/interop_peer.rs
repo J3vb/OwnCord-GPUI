@@ -322,6 +322,7 @@ async fn run() -> Result<(), String> {
         user: me,
         host: addr.key().to_string(),
         dirs: Vec::new(),
+        blobs: None,
     });
     let session = handle
         .connect(params)

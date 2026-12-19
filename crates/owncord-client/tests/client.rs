@@ -870,7 +870,8 @@ async fn stored(keychain: &Keychain) -> Vec<AccountKind> {
 
 /// Sign-out asks the server to end the sign-in with the session's token,
 /// then removes the account's token, password and outbox key from the
-/// keychain and its directories; the identity key stays. Forget removes
+/// keychain and its directories, picture cache included; the identity key
+/// stays. Forget removes
 /// the identity key too and makes no logout call. A server switch removes
 /// nothing.
 #[tokio::test]
@@ -909,10 +910,19 @@ async fn sign_out_and_forget_remove_the_account_data() {
             user: UserId::new(7).unwrap(),
             host: HOST.to_owned(),
             dirs: vec![dir.clone()],
+            blobs: Some(dir.join("blobs")),
         });
         let sid = h.connect(p).await.unwrap();
         connected(&h, sid).await;
+        let blobs = h
+            .media_fetch()
+            .blobs(sid)
+            .expect("the picture cache opened");
+        blobs.put("f-1", b"picture").unwrap();
+        assert!(dir.join("blobs").join("f-1").exists());
         let report = h.teardown(sid, kind).await;
+        // A write that comes after a sign-out creates nothing.
+        blobs.put("f-2", b"late").unwrap();
         assert!(
             !report.logout_failed && !report.cleanup_failed,
             "{report:?}"
@@ -927,6 +937,10 @@ async fn sign_out_and_forget_remove_the_account_data() {
     }
     let [switch, sign_out, forget] = ids.try_into().unwrap();
     assert!(switch.1.exists());
+    assert!(
+        switch.1.join("blobs").join("f-2").exists(),
+        "a switch keeps the cache"
+    );
     assert_eq!(switch.2, KINDS.to_vec());
     assert_eq!(switch.3, 0, "no logout on a server switch");
 
@@ -1015,6 +1029,7 @@ async fn a_sign_in_waits_for_a_sign_out_in_progress() {
         user: UserId::new(7).unwrap(),
         host: HOST.to_owned(),
         dirs: vec![dir.clone()],
+        blobs: None,
     });
     let sid = h.connect(p).await.unwrap();
     connected(&h, sid).await;
@@ -1079,6 +1094,7 @@ async fn the_token_is_saved_only_after_connect_succeeds() {
         user: UserId::new(7).unwrap(),
         host: HOST.to_owned(),
         dirs: Vec::new(),
+        blobs: None,
     });
     let sid = h.connect(p).await.unwrap();
     connected(&h, sid).await;
@@ -1933,6 +1949,7 @@ fn account(keychain: &Keychain) -> AccountData {
         user: uid(7),
         host: HOST.to_owned(),
         dirs: Vec::new(),
+        blobs: None,
     }
 }
 

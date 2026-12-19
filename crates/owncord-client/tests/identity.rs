@@ -70,6 +70,7 @@ fn params(server: &FakeServer, keychain: &Keychain) -> ConnectParams {
             user: UserId::new(7).unwrap(),
             host: HOST.to_owned(),
             dirs: Vec::new(),
+            blobs: None,
         }),
         server: None,
         media: None,
