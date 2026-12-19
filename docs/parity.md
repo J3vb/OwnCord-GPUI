@@ -38,13 +38,13 @@ Settings rows are the settings tabs of the current client.
 | Feature | Status |
 | --- | --- |
 | Channel list / sidebar | partial: categories, text and voice channels, voice participants, keyboard next/previous, unread channels bright with a pip and a red mention count (UI-13); no collapse or context menu |
-| Message list | partial: rich text, grouped by author, day dividers ("Today", "Yesterday", full date), follow-up times on hover, the full date and time on hovering a time, placeholder rows while loading, a welcome line in an empty channel, 10,000-row scroll measured (B5); dates and times are not region-aware yet; no attachments, reactions or hover toolbar |
+| Message list | partial: rich text, grouped by author, day dividers ("Today", "Yesterday", full date), follow-up times on hover, the full date and time on hovering a time, placeholder rows while loading, a welcome line in an empty channel, 10,000-row scroll measured (B5); dates and times are not region-aware yet; no attachments or hover toolbar |
 | History fetch, windows, gap fill | not started |
 | Composer | partial: single-line plain text send; no multiline, mentions, attachments or drafts |
 | Optimistic send + retry | not started |
 | Edit / delete | in progress: core sends edits and deletes and reports the server's answer, with bulk deletes applied; inline edit and the delete dialog (UI-28) not built |
-| Reactions | in progress: core keeps per-message totals (exact while history pages load), shows the user's own reaction at once and undoes it if refused; chips and picker (UI-27) not built |
-| Replies, forward, pin | in progress: core pins and unpins and reads a channel's pins; core sends replies (with or without a ping), keeps the replied-to snippet, redacts it when the parent is deleted and refreshes it when the parent is edited; the reply line, reply bar, forward and the pins panel (UI-26, UI-29) not built |
+| Reactions | in progress: core keeps per-message totals (exact while history pages load), shows the user's own reaction at once and undoes it if refused; chips under the message (count, the user's own outlined in the accent; a click adds or takes off the user's reaction) built; picker, + chip and the who-reacted tooltip (UI-27) not built |
+| Replies, forward, pin | in progress: core pins and unpins and reads a channel's pins; core sends replies (with or without a ping), keeps the replied-to snippet, redacts it when the parent is deleted and refreshes it when the parent is edited; the reply line above a reply (connector, author, first line, "Original message was deleted"; a reply starts its own group) built, its jump to the original not yet; the reply bar, forward and the pins panel (UI-26, UI-29) not built |
 | Polls | not started |
 | Mentions | partial: parsed (`<@id>`, `<@&id>`, `@name`, `@everyone`, `@here`, `#channel`); resolution and chips not started |
 | Slash commands (plugins) | not started |

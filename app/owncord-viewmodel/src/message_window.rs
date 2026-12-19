@@ -91,6 +91,10 @@ fn new_day(prev: &WindowRow, row: &WindowRow) -> bool {
 }
 
 fn groups_with(prev: &WindowRow, row: &WindowRow) -> bool {
+    // A reply carries its quote above the head, so it starts a group.
+    if row.row.reply.is_some() {
+        return false;
+    }
     match (prev.ms, row.ms) {
         (Some(a), Some(b)) => {
             prev.row.author == row.row.author && b.saturating_sub(a) < GROUP_THRESHOLD_MS
@@ -123,6 +127,14 @@ impl MessageWindow {
     /// The window's key.
     pub fn key(&self) -> WindowKey {
         self.key
+    }
+
+    /// The loaded row of server message `id`, if any.
+    pub fn row_by_id(&self, id: owncord_client::types::MessageId) -> Option<&WindowRow> {
+        self.rows
+            .iter()
+            .rev()
+            .find(|r| r.row.server_id() == Some(id))
     }
 
     /// The rows, oldest first.
@@ -672,6 +684,22 @@ mod tests {
             (w.older(), w.newer()),
             (HistoryEdge::Loading, HistoryEdge::End)
         );
+    }
+
+    #[test]
+    fn a_reply_starts_its_own_group() {
+        let mut w = win();
+        let mut reply = (*msg(2, 7, 1)).clone();
+        reply.reply = Some(Arc::new(owncord_client::types::ReplyRef {
+            id: MessageId::new(1).unwrap(),
+            snippet: None,
+        }));
+        w.apply(&d(DeltaKind::MessagesAppended {
+            window: W,
+            rows: vec![msg(1, 7, 0), Arc::new(reply), msg(3, 7, 2)],
+        }));
+        let starts: Vec<bool> = w.rows().iter().map(|r| r.starts_group).collect();
+        assert_eq!(starts, [true, true, false]);
     }
 
     #[test]

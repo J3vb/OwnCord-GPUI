@@ -12,7 +12,9 @@ use gpui::{
     ParentElement as _, Render, Styled as _, Subscription, Task, Window, div,
     prelude::FluentBuilder as _,
 };
-use owncord_client::types::{ChannelId, SessionId, WindowKey, message_too_long};
+use owncord_client::types::{
+    ChannelId, MessageAction, MessageId, ReactionAction, SessionId, WindowKey, message_too_long,
+};
 use owncord_ui::{
     ComposerEditor, ComposerEvent, FieldEvent, Key, MessageList, MessageListEvent, OverlayHost,
     Text, TextField, Theme,
@@ -406,6 +408,7 @@ impl ServerShell {
         *self.names.borrow_mut() = Rc::new(NameIndex::build(self.models.read(cx), cx));
         let render_row = super::messages::row_renderer(super::messages::RowContext {
             today: Rc::clone(&self.today_cell),
+            window: entity.clone(),
             models: self.models.clone(),
             shell: cx.entity().downgrade(),
             revealed: Revealed::default(),
@@ -522,6 +525,46 @@ impl ServerShell {
         if self.chat.send_message(session, channel, text, cx).is_ok() {
             self.composer.set_value("", window, cx);
         }
+    }
+
+    /// Adds the viewer's reaction `emoji` to `message` in `channel` (the
+    /// message's own, which a DM popup's rows do not share with the main
+    /// pane), or takes it off when `mine` (a click on a reaction chip,
+    /// UI-27). Nothing happens where the channel refuses reactions.
+    pub fn toggle_reaction(
+        &mut self,
+        channel: ChannelId,
+        message: MessageId,
+        emoji: String,
+        mine: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let session = open.session;
+        let can_react = self
+            .models
+            .read(cx)
+            .tree
+            .read(cx)
+            .channel(channel)
+            .is_none_or(|c| c.can_react != Some(false));
+        if !can_react {
+            return;
+        }
+        let action = if mine {
+            ReactionAction::Remove
+        } else {
+            ReactionAction::Add
+        };
+        self.chat.message_action(
+            session,
+            channel,
+            message,
+            MessageAction::React { emoji, action },
+            cx,
+        );
     }
 
     fn step_channel(&mut self, step: isize, cx: &mut Context<Self>) {
@@ -770,6 +813,15 @@ mod tests {
             _: &mut gpui::App,
         ) -> Result<(), crate::SendRejected> {
             Ok(())
+        }
+        fn message_action(
+            &self,
+            _: SessionId,
+            _: ChannelId,
+            _: owncord_client::types::MessageId,
+            _: owncord_client::types::MessageAction,
+            _: &mut gpui::App,
+        ) {
         }
         fn load_older(&self, _: SessionId, _: WindowKey, _: &mut gpui::App) {}
         fn load_newer(&self, _: SessionId, _: WindowKey, _: &mut gpui::App) {}

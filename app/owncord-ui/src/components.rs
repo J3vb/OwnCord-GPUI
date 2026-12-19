@@ -365,6 +365,8 @@ pub struct MessageRowView {
     starts_group: bool,
     day: Option<SharedString>,
     detail: Option<(ElementId, SharedString)>,
+    reply: Option<AnyElement>,
+    footer: Option<AnyElement>,
 }
 
 impl MessageRowView {
@@ -384,7 +386,22 @@ impl MessageRowView {
             starts_group,
             day: None,
             detail: None,
+            reply: None,
+            footer: None,
         }
+    }
+
+    /// The quote of the message this row replies to, above its head (a
+    /// [`ReplyLine`]); a reply always starts a group.
+    pub fn reply(mut self, quote: Option<AnyElement>) -> Self {
+        self.reply = quote;
+        self
+    }
+
+    /// Content under the body (the [`ReactionChips`]).
+    pub fn footer(mut self, footer: Option<AnyElement>) -> Self {
+        self.footer = footer;
+        self
     }
 
     /// A day divider labelled `label` above the row.
@@ -432,7 +449,8 @@ impl RenderOnce for MessageRowView {
         let body = div()
             .text_size(t.text.lg)
             .line_height(relative(1.45))
-            .child(self.body);
+            .child(self.body)
+            .children(self.footer);
         let detail = self.detail.clone();
         let time = move |d: gpui::Div| match detail.clone() {
             Some((id, full)) => d
@@ -456,32 +474,37 @@ impl RenderOnce for MessageRowView {
                 l.message_group_spacing
             })
             .min_h(px(44.))
+            .children(self.reply)
             .child(
                 div()
-                    .absolute()
-                    .left(t.space.s4)
-                    .top(px(4.))
-                    .child(Avatar::new(self.author.clone(), l.avatar_size)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_baseline()
-                    .gap(t.space.s2)
+                    .relative()
                     .child(
                         div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(t.text.lg)
-                            .text_color(c.text_normal)
-                            .truncate()
-                            .child(self.author),
+                            .absolute()
+                            .left(t.space.s4 - l.message_content_left)
+                            .top(px(2.))
+                            .child(Avatar::new(self.author.clone(), l.avatar_size)),
                     )
-                    .child(time(
+                    .child(
                         div()
-                            .text_size(t.text.xs)
-                            .text_color(c.text_muted)
-                            .child(self.time.clone()),
-                    )),
+                            .flex()
+                            .items_baseline()
+                            .gap(t.space.s2)
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_size(t.text.lg)
+                                    .text_color(c.text_normal)
+                                    .truncate()
+                                    .child(self.author),
+                            )
+                            .child(time(
+                                div()
+                                    .text_size(t.text.xs)
+                                    .text_color(c.text_muted)
+                                    .child(self.time.clone()),
+                            )),
+                    ),
             )
             .child(body)
             .into_any_element()
@@ -692,4 +715,186 @@ pub fn section_label(text: SharedString, cx: &App) -> impl IntoElement + use<> {
         .font_weight(FontWeight::BOLD)
         .text_color(t.colors.text_faint)
         .child(text)
+}
+
+/// What a reply quotes (UI-26).
+pub enum ReplyQuote {
+    /// The original: its author and first line, or `None` text when it has
+    /// only attachments.
+    Live {
+        /// The original's author.
+        author: UserText,
+        /// Its first line.
+        text: Option<UserText>,
+    },
+    /// The original is deleted or not loaded.
+    Deleted,
+}
+
+/// The quote above a reply (UI-26): a curved connector from the avatar
+/// gutter, a 16 px avatar, the author and the original's first line.
+#[derive(IntoElement)]
+pub struct ReplyLine {
+    quote: ReplyQuote,
+}
+
+impl ReplyLine {
+    /// The quote of `quote`.
+    pub fn new(quote: ReplyQuote) -> Self {
+        Self { quote }
+    }
+}
+
+/// The reply line's first line: up to the first line break.
+pub fn first_line(text: &str) -> &str {
+    text.lines().next().unwrap_or_default()
+}
+
+impl RenderOnce for ReplyLine {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = Theme::of(cx);
+        let c = t.colors;
+        let l = t.layout;
+        // From the middle of the avatar column up and right to the quote.
+        let gutter = l.message_content_left - t.space.s4;
+        let connector = div()
+            .absolute()
+            .left(t.space.s4 + l.avatar_size / 2. - l.message_content_left)
+            .top(px(9.))
+            .w(gutter - l.avatar_size / 2. - px(4.))
+            .h(px(10.))
+            .border_l_2()
+            .border_t_2()
+            .rounded_tl(px(6.))
+            .border_color(c.border_strong);
+        let line = div()
+            .debug_selector(|| "reply-line".into())
+            .relative()
+            .h(px(18.))
+            .flex()
+            .items_center()
+            .gap(t.space.s1)
+            .text_size(t.text.sm)
+            .text_color(c.text_muted)
+            .child(connector);
+        match self.quote {
+            ReplyQuote::Live { author, text } => {
+                let text = match text {
+                    Some(text) => div().truncate().child(text.0),
+                    None => div()
+                        .italic()
+                        .child(Text::new(Key::ReplyAttachment).resolve()),
+                };
+                line.child(Avatar::new(author.0.clone(), px(16.)))
+                    .child(
+                        div()
+                            .flex_none()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(c.text_normal)
+                            .child(author.0),
+                    )
+                    .child(text.min_w_0())
+            }
+            ReplyQuote::Deleted => {
+                line.child(div().italic().child(Text::new(Key::ReplyDeleted).resolve()))
+            }
+        }
+    }
+}
+
+/// One reaction under a message.
+#[derive(Clone)]
+pub struct Chip {
+    /// The emoji (a Unicode emoji or a custom `:shortcode:`).
+    pub emoji: SharedString,
+    /// How many reacted.
+    pub count: u32,
+    /// The viewer is one of them.
+    pub mine: bool,
+}
+
+/// Called with the index of the chip clicked.
+pub type OnChip = std::rc::Rc<dyn Fn(usize, &mut Window, &mut App)>;
+
+/// The reaction chips under a message (UI-27): emoji and count, the
+/// viewer's own outlined in the accent with a tinted fill. A click toggles
+/// the viewer's reaction.
+#[derive(IntoElement)]
+pub struct ReactionChips {
+    id: ElementId,
+    chips: Vec<Chip>,
+    on_click: Option<OnChip>,
+}
+
+impl ReactionChips {
+    /// The chips of one message; `id` must be unique in the list.
+    pub fn new(id: impl Into<ElementId>, chips: Vec<Chip>) -> Self {
+        Self {
+            id: id.into(),
+            chips,
+            on_click: None,
+        }
+    }
+
+    /// Clicks toggle the viewer's reaction; without it the chips only show.
+    #[must_use]
+    pub fn on_click(mut self, f: OnChip) -> Self {
+        self.on_click = Some(f);
+        self
+    }
+}
+
+impl RenderOnce for ReactionChips {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = Theme::of(cx);
+        let c = t.colors;
+        let mut tint = c.accent;
+        tint.a = 0.15;
+        div()
+            .flex()
+            .flex_wrap()
+            .gap(t.space.s1)
+            .mt(t.space.s1)
+            .children(self.chips.into_iter().enumerate().map(|(ix, chip)| {
+                let chip_el = div()
+                    .debug_selector(move || format!("reaction-chip-{ix}"))
+                    .id(ElementId::NamedChild(
+                        std::sync::Arc::new(self.id.clone()),
+                        ix.to_string().into(),
+                    ))
+                    .h(px(24.))
+                    .px(t.space.s2)
+                    .flex()
+                    .items_center()
+                    .gap(t.space.s1)
+                    .rounded(t.radius.md)
+                    .border_1()
+                    .text_size(t.text.sm)
+                    .map(|d| {
+                        if chip.mine {
+                            d.border_color(c.accent).bg(tint).text_color(c.accent_text)
+                        } else {
+                            d.border_color(gpui::transparent_black())
+                                .bg(c.bg_secondary)
+                                .text_color(c.text_muted)
+                        }
+                    })
+                    .child(chip.emoji)
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(chip.count.to_string()),
+                    );
+                match &self.on_click {
+                    Some(f) => {
+                        let f = std::rc::Rc::clone(f);
+                        chip_el
+                            .cursor_pointer()
+                            .hover(move |s| s.border_color(c.border_strong))
+                            .on_click(move |_, window, cx| f(ix, window, cx))
+                    }
+                    None => chip_el,
+                }
+            }))
+    }
 }
