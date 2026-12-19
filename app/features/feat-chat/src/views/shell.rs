@@ -70,7 +70,7 @@ pub struct ServerShell {
     pub(crate) open: Option<OpenWindow>,
     pub(crate) today: Date,
     /// `today` for the row renderer, which outlives a borrow of the shell.
-    today_cell: Rc<Cell<Date>>,
+    pub(crate) today_cell: Rc<Cell<Date>>,
     /// The server-tab area's width at the last frame (UI-08 fitting).
     pub(crate) tabs_width: Rc<Cell<f32>>,
     /// The top bar's search field and its picked result (UI-09).
@@ -78,7 +78,7 @@ pub struct ServerShell {
     pub(crate) search_pick: usize,
     /// Names the rows resolve, shared with the row renderer; rebuilt when
     /// its fingerprint moves.
-    names: Names,
+    pub(crate) names: Names,
     /// The member list open over the chat (folded layouts).
     pub(crate) members_overlay: bool,
     /// The sidebar open over the chat (narrow layout).
@@ -100,6 +100,9 @@ pub struct ServerShell {
     pub(crate) typing: Entity<super::messages::TypingLine>,
     /// The offline banner, its own view: its countdown ticks each second.
     pub(crate) offline: Entity<super::offline::OfflineBanner>,
+    /// The DM tabs, the Direct button and the DM popup, their own view:
+    /// typing in a DM redraws them and not the shell.
+    dock: Entity<super::direct::DirectDock>,
     /// The voice panel, its own view: its timer ticks each second.
     pub(crate) voice_panel: Entity<super::voice::VoicePanelView>,
     /// The user bar's voice buttons as last drawn: a call status change
@@ -132,12 +135,13 @@ impl ServerShell {
         let custom_status =
             TextField::new(Text::new(Key::StatusCustomPlaceholder), false, window, cx);
         let m = models.read(cx);
-        let (servers, tree, members, navigator, activity) = (
+        let (servers, tree, members, navigator, activity, direct) = (
             m.servers.clone(),
             m.tree.clone(),
             m.members.clone(),
             m.navigator.clone(),
             m.activity.clone(),
+            m.direct.clone(),
         );
         let tz = m.tz().clone();
         let today = today(&tz);
@@ -175,6 +179,14 @@ impl ServerShell {
                 this.refresh_today(cx);
             }
         }));
+        // A DM moved to the main pane is titled by the DM list, which may
+        // arrive after the pane opened.
+        subs.push(cx.observe_in(&direct, window, |this, _, window, cx| {
+            if this.open_dm_title(cx).is_some() {
+                this.update_placeholder(window, cx);
+                cx.notify();
+            }
+        }));
         subs.push(cx.observe_in(&servers, window, |this, _, window, cx| {
             this.drop_stale_confirm(cx);
             this.update_placeholder(window, cx);
@@ -193,7 +205,22 @@ impl ServerShell {
         };
         let typing = {
             let models = models.clone();
-            cx.new(|cx| super::messages::TypingLine::new(models, cx))
+            cx.new(|cx| {
+                super::messages::TypingLine::new(models, super::messages::TypingPane::Main, cx)
+            })
+        };
+        let today_cell = Rc::new(Cell::new(today));
+        let names = Names::default();
+        let dock = {
+            let (models, chat) = (models.clone(), Rc::clone(&chat));
+            let (shell, today_cell, names) = (
+                cx.entity().downgrade(),
+                Rc::clone(&today_cell),
+                Rc::clone(&names),
+            );
+            cx.new(|cx| {
+                super::direct::DirectDock::new(models, chat, shell, today_cell, names, window, cx)
+            })
         };
         let voice_panel = {
             let (models, chat) = (models.clone(), Rc::clone(&chat));
@@ -225,11 +252,11 @@ impl ServerShell {
             composer,
             open: None,
             today,
-            today_cell: Rc::new(Cell::new(today)),
+            today_cell,
             tabs_width: Rc::new(Cell::new(f32::INFINITY)),
             search,
             search_pick: 0,
-            names: Names::default(),
+            names,
             members_overlay: false,
             sidebar_overlay: false,
             status_menu: false,
@@ -240,6 +267,7 @@ impl ServerShell {
             confirm_session: None,
             typing,
             offline,
+            dock,
             voice_panel,
             voice_buttons,
             clock: Rc::new(std::time::Instant::now),
@@ -299,6 +327,11 @@ impl ServerShell {
     /// The typing line's text now (tests).
     pub fn typing_text(&self, cx: &gpui::App) -> Option<gpui::SharedString> {
         self.typing.read(cx).text(cx)
+    }
+
+    /// The DM dock (tests).
+    pub fn dock(&self) -> &Entity<super::direct::DirectDock> {
+        &self.dock
     }
 
     /// The composer (tests).
@@ -436,11 +469,24 @@ impl ServerShell {
         });
     }
 
+    /// The title of the open conversation when it is a DM, which the
+    /// channel tree does not hold.
+    pub fn open_dm_title(&self, cx: &App) -> Option<gpui::SharedString> {
+        let open = self.open.as_ref()?;
+        super::dm_data::dm_title(self.models.read(cx), open.session, open.channel, cx)
+    }
+
+    /// Gives the main composer the keyboard focus (the DM popup folded).
+    pub(crate) fn focus_composer(&self, window: &mut Window, cx: &mut App) {
+        self.composer.focus(window, cx);
+    }
+
     fn update_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(channel) = self.open_channel() else {
             return;
         };
         let tree = self.models.read(cx).tree.clone();
+        let dm = self.open_dm_title(cx);
         let name = tree
             .read(cx)
             .channel(channel)
@@ -448,6 +494,8 @@ impl ServerShell {
             .unwrap_or_default();
         let text = if super::offline::shown_lost(&self.models, cx).is_some() {
             Text::new(Key::ComposerOffline)
+        } else if let Some(title) = dm {
+            Text::new(Key::ComposerPlaceholderDm).arg("name", title)
         } else {
             Text::new(Key::ComposerPlaceholder).arg("channel", name)
         };
@@ -626,16 +674,24 @@ impl ServerShell {
     }
 
     /// Escape closes an open overlay panel; other keys pass.
-    fn close_overlays(&mut self, ev: &gpui::KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if ev.keystroke.key == "escape"
-            && !ev.keystroke.modifiers.modified()
-            && (self.members_overlay || self.sidebar_overlay || self.status_menu)
-        {
+    fn close_overlays(
+        &mut self,
+        ev: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if ev.keystroke.key != "escape" || ev.keystroke.modifiers.modified() {
+            return;
+        }
+        if self.members_overlay || self.sidebar_overlay || self.status_menu {
             self.members_overlay = false;
             self.sidebar_overlay = false;
             self.status_menu = false;
             cx.stop_propagation();
             cx.notify();
+        } else if self.dock.update(cx, |d, cx| d.escape(window, cx)) {
+            // The "+N" menu, the Direct panel, or the DM popup closed.
+            cx.stop_propagation();
         }
     }
 

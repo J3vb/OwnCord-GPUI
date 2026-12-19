@@ -256,16 +256,26 @@ pub(crate) fn typing_text(users: &[UserId], members: &MemberList) -> Option<Shar
     Some(text.resolve())
 }
 
+/// Which conversation a typing line follows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TypingPane {
+    /// The main pane's channel.
+    Main,
+    /// The DM popup's conversation.
+    Dm,
+}
+
 /// The line above the composer naming who types in the open channel. Its
 /// own view, so a typing change redraws only this line.
 pub struct TypingLine {
     models: Entity<ViewModels>,
+    pane: TypingPane,
     _subscriptions: Vec<gpui::Subscription>,
 }
 
 impl TypingLine {
-    /// The line over `models`.
-    pub fn new(models: Entity<ViewModels>, cx: &mut Context<Self>) -> Self {
+    /// The line over `models`, following `pane`'s conversation.
+    pub fn new(models: Entity<ViewModels>, pane: TypingPane, cx: &mut Context<Self>) -> Self {
         let m = models.read(cx);
         let (activity, members, navigator, tree) = (
             m.activity.clone(),
@@ -281,6 +291,7 @@ impl TypingLine {
         ];
         Self {
             models,
+            pane,
             _subscriptions: subs,
         }
     }
@@ -289,7 +300,11 @@ impl TypingLine {
     pub fn text(&self, cx: &App) -> Option<SharedString> {
         let m = self.models.read(cx);
         let nav = m.navigator.read(cx);
-        let (session, channel) = (nav.session()?, nav.main_channel()?);
+        let channel = match self.pane {
+            TypingPane::Main => nav.main_channel(),
+            TypingPane::Dm => nav.open_dm(),
+        };
+        let (session, channel) = (nav.session()?, channel?);
         // The members are those of the tree's session; another session's
         // typists would get the wrong names.
         if m.tree.read(cx).session() != Some(session) {
@@ -328,13 +343,23 @@ pub(crate) fn start_view(
     move |_, cx| {
         let t = *Theme::of(cx);
         let c = t.colors;
-        let name = models
+        let m = models.read(cx);
+        let dm = m
+            .navigator
             .read(cx)
-            .tree
-            .read(cx)
-            .channel(channel)
-            .map(|ch| ch.name.to_string())
-            .unwrap_or_default();
+            .session()
+            .and_then(|session| super::dm_data::dm_title(m, session, channel, cx));
+        let is_dm = dm.is_some();
+        let name = dm.map_or_else(
+            || {
+                m.tree
+                    .read(cx)
+                    .channel(channel)
+                    .map(|ch| ch.name.to_string())
+                    .unwrap_or_default()
+            },
+            |title| title.to_string(),
+        );
         div()
             .debug_selector(|| "channel-start".into())
             .px(t.space.s4)
@@ -351,7 +376,7 @@ pub(crate) fn start_view(
                     .justify_center()
                     .text_size(t.text.display)
                     .text_color(c.header_primary)
-                    .child("#"),
+                    .child(if is_dm { "@" } else { "#" }),
             )
             .child(
                 div()
@@ -359,17 +384,23 @@ pub(crate) fn start_view(
                     .font_weight(FontWeight::BOLD)
                     .text_size(t.text.xxl)
                     .text_color(c.header_primary)
-                    .child(
+                    .child(if is_dm {
+                        SharedString::from(name.clone())
+                    } else {
                         Text::new(Key::ChannelWelcome)
-                            .arg("channel", name)
-                            .resolve(),
-                    ),
+                            .arg("channel", name.clone())
+                            .resolve()
+                    }),
             )
             .child(
                 div()
                     .text_size(t.text.md)
                     .text_color(c.text_muted)
-                    .child(Text::new(Key::ChannelWelcomeHint).resolve()),
+                    .child(if is_dm {
+                        Text::new(Key::DmStart).arg("name", name).resolve()
+                    } else {
+                        Text::new(Key::ChannelWelcomeHint).resolve()
+                    }),
             )
             .into_any_element()
     }
@@ -386,18 +417,20 @@ pub fn main_pane(
     let channel = shell
         .open_channel()
         .and_then(|id| shell.models.read(cx).tree.read(cx).channel(id).cloned());
-    let (name, topic): (SharedString, Option<SharedString>) = channel.map_or_else(
-        || (SharedString::default(), None),
-        |ch| {
-            (
-                ch.name.to_string().into(),
-                ch.topic
-                    .as_ref()
-                    .filter(|t| !t.is_empty())
-                    .map(|t| t.to_string().into()),
-            )
-        },
-    );
+    // A DM moved to the main pane is no channel of the tree: it shows the
+    // conversation's title with an "@".
+    let dm = shell.open_dm_title(cx);
+    let (name, topic): (SharedString, Option<SharedString>) = match (&dm, channel) {
+        (Some(title), _) => (title.clone(), None),
+        (None, Some(ch)) => (
+            ch.name.to_string().into(),
+            ch.topic
+                .as_ref()
+                .filter(|t| !t.is_empty())
+                .map(|t| t.to_string().into()),
+        ),
+        (None, None) => (SharedString::default(), None),
+    };
     // Offline, what is shown stays readable but dimmed (UI-07).
     let offline = super::offline::shown_lost(&shell.models, cx).is_some();
     let messages = div()
@@ -431,10 +464,11 @@ pub fn main_pane(
                     div()
                         .text_color(c.channel_icon)
                         .text_size(t.text.xl)
-                        .child("#"),
+                        .child(if dm.is_some() { "@" } else { "#" }),
                 )
                 .child(
                     div()
+                        .debug_selector(|| "main-title".into())
                         .font_weight(FontWeight::BOLD)
                         .text_size(t.text.lg)
                         .text_color(c.header_primary)

@@ -263,7 +263,9 @@ fn check_layout(cx: &mut TestAppContext, w: f32, h: f32) {
     assert_eq!((user.origin.x, user.size.width), (gap, px(240.)));
     assert_eq!(user.bottom(), h - gap);
     assert!(user.origin.y >= main.bottom());
-    assert!(vcx.debug_bounds("direct").is_none(), "no Direct before DMs");
+    // The Direct button sits to the right of the user bar (UI-12).
+    let direct = bounds(&mut vcx, "direct-button");
+    assert!(direct.origin.x >= user.right() && direct.bottom() <= h - gap + px(1.));
 }
 
 #[gpui::test]

@@ -1,0 +1,419 @@
+//! The Direct dock (design UI-12, D-131): the DM tabs, the "+N" menu for the
+//! tabs that do not fit and the labelled Direct button with its panel, at
+//! the right of the bottom bar, in the current client's order (J3vb/OwnCord
+//! `Client/src/features/dmTabs/`). The popup is in `super::dm_popup`.
+//!
+//! The dock is a view of its own: a typing change redraws a tab's second
+//! line and nothing else of the shell.
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use gpui::{
+    AnyElement, App, AppContext as _, Bounds, Context, Entity, FocusHandle,
+    InteractiveElement as _, IntoElement, MouseDownEvent, ParentElement as _, Pixels, Render,
+    Styled as _, Subscription, WeakEntity, Window, canvas, div, px,
+};
+use owncord_client::types::{ChannelId, SessionId, WindowKey};
+use owncord_ui::{Key, MessageList, Text, Theme};
+use owncord_viewmodel::{Date, Navigator, ViewModels, now_unix};
+
+use super::dm_data::{ChatLine, GAP, NARROW_BELOW, chat_line, tab_right, tabs_fit};
+use super::dm_popup::PopupWindow;
+use super::messages::{Names, TypingLine, TypingPane};
+use super::rich::NameIndex;
+use super::shell::ServerShell;
+use crate::ChatActions;
+
+/// The DM tabs, the Direct button and what opens from them.
+pub struct DirectDock {
+    pub(super) models: Entity<ViewModels>,
+    pub(super) chat: Rc<dyn ChatActions>,
+    pub(super) shell: WeakEntity<ServerShell>,
+    /// The popup's composer.
+    pub(super) composer: owncord_ui::ComposerEditor,
+    /// The line above it naming who types.
+    pub(super) typing: Entity<TypingLine>,
+    pub(super) popup: Option<PopupWindow>,
+    /// The popup's focus scope: Esc minimises while focus is inside it.
+    pub(super) popup_focus: FocusHandle,
+    /// The shell's `today` and names, shared with the popup's rows.
+    pub(super) today: Rc<Cell<Date>>,
+    pub(super) names: Names,
+    /// The names fingerprint the popup's rows were measured with.
+    pub(super) names_fp: u64,
+    /// The dock's width at the last frame.
+    width: Rc<Cell<f32>>,
+    /// Where the Direct and "+N" buttons were drawn, so a click on one
+    /// is not also "a click outside" of the panel it opens.
+    pub(super) direct_bounds: Rc<Cell<Bounds<Pixels>>>,
+    pub(super) more_bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// The "+N" menu is open.
+    pub(super) more_open: bool,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl DirectDock {
+    /// The dock over `models`, sending through `chat`; `today` and `names`
+    /// are the shell's, so the popup's rows read as the main pane's.
+    pub(crate) fn new(
+        models: Entity<ViewModels>,
+        chat: Rc<dyn ChatActions>,
+        shell: WeakEntity<ServerShell>,
+        today: Rc<Cell<Date>>,
+        names: Names,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let composer = owncord_ui::ComposerEditor::new(
+            Text::new(Key::ComposerPlaceholderDm).arg("name", ""),
+            window,
+            cx,
+        );
+        let m = models.read(cx);
+        let (navigator, direct, activity, members, tree) = (
+            m.navigator.clone(),
+            m.direct.clone(),
+            m.activity.clone(),
+            m.members.clone(),
+            m.tree.clone(),
+        );
+        let names_fp = NameIndex::fingerprint(m, cx);
+        let subs = vec![
+            composer.subscribe(window, cx, |this, ev, window, cx| {
+                if ev == owncord_ui::ComposerEvent::Submit {
+                    this.send(window, cx);
+                }
+            }),
+            cx.observe_in(&navigator, window, |this, _, window, cx| {
+                this.sync(window, cx);
+            }),
+            cx.observe_in(&direct, window, |this, _, window, cx| {
+                this.update_placeholder(window, cx);
+                cx.notify();
+            }),
+            cx.observe(&activity, |_, _, cx| cx.notify()),
+            cx.observe(&members, |this, _, cx| this.names_moved(cx)),
+            cx.observe(&tree, |this, _, cx| this.names_moved(cx)),
+        ];
+        let typing = {
+            let models = models.clone();
+            cx.new(|cx| TypingLine::new(models, TypingPane::Dm, cx))
+        };
+        let mut dock = Self {
+            models,
+            chat,
+            shell,
+            composer,
+            typing,
+            popup: None,
+            popup_focus: cx.focus_handle(),
+            today,
+            names,
+            names_fp,
+            width: Rc::new(Cell::new(f32::INFINITY)),
+            direct_bounds: Rc::default(),
+            more_bounds: Rc::default(),
+            more_open: false,
+            _subscriptions: subs,
+        };
+        dock.sync(window, cx);
+        dock
+    }
+
+    /// Whether `window` is too narrow for tabs and the popup.
+    pub(crate) fn narrow(window: &Window) -> bool {
+        f32::from(window.viewport_size().width) < NARROW_BELOW
+    }
+
+    /// The popup's conversation (tests).
+    pub fn popup_channel(&self) -> Option<ChannelId> {
+        self.popup.as_ref().map(|p| p.channel)
+    }
+
+    /// The popup's composer (tests).
+    pub fn composer(&self) -> &owncord_ui::ComposerEditor {
+        &self.composer
+    }
+
+    /// Whether the "+N" menu is open (tests).
+    pub fn more_open(&self) -> bool {
+        self.more_open
+    }
+
+    /// The popup list (tests).
+    pub fn popup_list(&self) -> Option<&Entity<MessageList>> {
+        self.popup.as_ref().map(|p| &p.list)
+    }
+
+    /// The window of the popup's conversation (tests).
+    pub fn popup_window_key(&self) -> Option<WindowKey> {
+        self.popup.as_ref().map(|p| WindowKey(p.channel))
+    }
+
+    /// What `channel`'s tab shows besides its title: the second line
+    /// ("typing…" or the last line) and the badge count (tests).
+    pub fn tab_text(&self, channel: ChannelId, cx: &App) -> Option<(String, u32)> {
+        let session = self.models.read(cx).navigator.read(cx).session()?;
+        let line = self.line(session, channel, now_unix(), cx)?;
+        let sub = if line.typing {
+            Text::new(Key::DmTyping).resolve()
+        } else {
+            line.preview
+        };
+        Some((sub.to_string(), line.count))
+    }
+
+    pub(super) fn nav_update(
+        &self,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut Navigator) -> bool,
+    ) {
+        let navigator = self.models.read(cx).navigator.clone();
+        navigator.update(cx, |n, cx| {
+            if f(n) {
+                cx.notify();
+            }
+        });
+    }
+
+    // ---- actions -------------------------------------------------------
+
+    /// A click on the Direct button.
+    pub(crate) fn toggle_direct(&mut self, cx: &mut Context<Self>) {
+        self.more_open = false;
+        self.nav_update(cx, |n| {
+            n.toggle_direct();
+            true
+        });
+        cx.notify();
+    }
+
+    /// A click on a tab: shows its popup, or minimises it when shown.
+    pub(crate) fn click_tab(&mut self, channel: ChannelId, cx: &mut Context<Self>) {
+        self.more_open = false;
+        self.nav_update(cx, |n| n.click_dm_tab(channel));
+        cx.notify();
+    }
+
+    /// A tab's x.
+    pub(crate) fn close_tab(&mut self, channel: ChannelId, cx: &mut Context<Self>) {
+        self.nav_update(cx, |n| n.close_dm_tabs(&[channel]));
+        cx.notify();
+    }
+
+    /// A pick in the "+N" menu.
+    pub(super) fn pick_hidden(&mut self, channel: ChannelId, cx: &mut Context<Self>) {
+        self.more_open = false;
+        self.nav_update(cx, |n| n.pick_hidden_dm_tab(channel));
+        cx.notify();
+    }
+
+    /// "Close these tabs" in the "+N" menu.
+    pub(super) fn close_hidden(&mut self, channels: &[ChannelId], cx: &mut Context<Self>) {
+        self.more_open = false;
+        self.nav_update(cx, |n| n.close_dm_tabs(channels));
+        cx.notify();
+    }
+
+    /// A pick in the Direct panel: the popup, or the main chat in a window
+    /// too narrow for one.
+    pub(crate) fn pick_chat(&mut self, channel: ChannelId, narrow: bool, cx: &mut Context<Self>) {
+        self.nav_update(cx, |n| {
+            if narrow {
+                let was_open = n.direct_open();
+                if was_open {
+                    n.toggle_direct();
+                }
+                n.move_dm_to_main(channel) | was_open
+            } else {
+                n.open_dm_popup(channel)
+            }
+        });
+        cx.notify();
+    }
+
+    /// The popup's "Open in the main chat": the popup's text is parked
+    /// first, so the main composer opens with it.
+    pub(crate) fn move_to_main(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(channel) = self.popup.as_ref().map(|p| p.channel) else {
+            return;
+        };
+        self.park_draft(window, cx);
+        self.nav_update(cx, |n| n.move_dm_to_main(channel));
+    }
+
+    /// The popup's "-".
+    pub(crate) fn minimise(&mut self, cx: &mut Context<Self>) {
+        self.nav_update(cx, Navigator::minimise_dm);
+    }
+
+    /// The popup's x.
+    pub(crate) fn close_popup(&mut self, cx: &mut Context<Self>) {
+        let Some(channel) = self.popup.as_ref().map(|p| p.channel) else {
+            return;
+        };
+        self.close_tab(channel, cx);
+    }
+
+    /// Escape: closes the "+N" menu, else the Direct panel, else minimises
+    /// the popup when focus is in it. Returns whether it took the key.
+    pub(crate) fn escape(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+        if self.more_open {
+            self.more_open = false;
+            cx.notify();
+            return true;
+        }
+        let nav = self.models.read(cx).navigator.read(cx);
+        if nav.direct_open() {
+            self.toggle_direct(cx);
+            return true;
+        }
+        if self.popup.is_some() && self.popup_focus.contains_focused(window, cx) {
+            self.minimise(cx);
+            return true;
+        }
+        false
+    }
+
+    /// A press outside the Direct panel closes it, unless it landed on the
+    /// Direct button (whose click toggles it).
+    pub(super) fn press_outside_panel(&mut self, ev: &MouseDownEvent, cx: &mut Context<Self>) {
+        if self.direct_bounds.get().contains(&ev.position) {
+            return;
+        }
+        let open = self.models.read(cx).navigator.read(cx).direct_open();
+        if open {
+            self.toggle_direct(cx);
+        }
+    }
+
+    /// A press outside the "+N" menu closes it, unless it landed on its
+    /// button.
+    pub(super) fn press_outside_more(&mut self, ev: &MouseDownEvent, cx: &mut Context<Self>) {
+        if self.more_bounds.get().contains(&ev.position) {
+            return;
+        }
+        self.more_open = false;
+        cx.notify();
+    }
+
+    // ---- data ----------------------------------------------------------
+
+    /// `channel`'s line, `None` when it is no open DM of `session`.
+    pub(super) fn line(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        now: i64,
+        cx: &App,
+    ) -> Option<ChatLine> {
+        let m = self.models.read(cx);
+        let entry = m.direct.read(cx).entry(session, channel)?;
+        Some(chat_line(m, session, entry, now, cx))
+    }
+}
+
+impl Render for DirectDock {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = *Theme::of(cx);
+        let narrow = Self::narrow(window);
+        let nav = self.models.read(cx).navigator.read(cx);
+        let session = nav.session();
+        let (open_dm, direct_open) = (nav.open_dm(), nav.direct_open());
+        let tab_ids: Vec<ChannelId> = nav.dm_tabs().to_vec();
+        if narrow && open_dm.is_some() {
+            // A window too narrow for the popup: it folds to its tab, so
+            // nothing is read in a popup nobody can see.
+            let navigator = self.models.read(cx).navigator.clone();
+            cx.defer(move |cx| {
+                navigator.update(cx, |n, cx| {
+                    if n.minimise_dm() {
+                        cx.notify();
+                    }
+                });
+            });
+        }
+        let now = now_unix();
+        let fit = if narrow {
+            0
+        } else {
+            tabs_fit(self.width.get(), tab_ids.len())
+        };
+        let (shown_ids, hidden_ids) = tab_ids.split_at(fit.min(tab_ids.len()));
+        let (mut visible, mut hidden, mut all, mut unread) =
+            (Vec::new(), Vec::new(), Vec::new(), (false, 0));
+        if let Some(session) = session {
+            let m = self.models.read(cx);
+            let entries = m.direct.read(cx).entries(session);
+            all = entries
+                .iter()
+                .map(|e| chat_line(m, session, e, now, cx))
+                .collect();
+            unread = m.activity.read(cx).dm_totals(session);
+            visible = shown_ids
+                .iter()
+                .filter_map(|id| self.line(session, *id, now, cx))
+                .collect();
+            hidden = hidden_ids
+                .iter()
+                .filter_map(|id| self.line(session, *id, now, cx))
+                .collect();
+        }
+        if self.more_open && (hidden.is_empty() || narrow) {
+            self.more_open = false;
+        }
+        let bottom = t.layout.bottom_bar_height - t.space.s2 + t.space.s1;
+        let more = !narrow && !hidden.is_empty();
+        let popup_right = open_dm.map(|open| {
+            visible
+                .iter()
+                .position(|l| l.id == open)
+                .map_or(0., |k| tab_right(visible.len(), more, k))
+        });
+        let width = Rc::clone(&self.width);
+        let tabs: Vec<AnyElement> = visible
+            .iter()
+            .enumerate()
+            .map(|(i, line)| self.tab(i, line, open_dm == Some(line.id), cx))
+            .collect();
+        let more_button = more.then(|| self.more(&hidden, cx));
+        let more_menu = (more && self.more_open).then(|| self.more_menu(&hidden, bottom, cx));
+        let button = session.map(|_| self.direct_button(direct_open, unread.0, unread.1, cx));
+        let panel = (direct_open && session.is_some()).then(|| self.panel(&all, bottom, cx));
+        let popup = popup_right
+            .filter(|_| !narrow)
+            .and_then(|right| self.popup(right, bottom, window, cx));
+        div()
+            .id("direct-dock")
+            .debug_selector(|| "direct-dock".into())
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap(px(GAP))
+            .child(
+                canvas(
+                    move |bounds, window, _| {
+                        let w = f32::from(bounds.size.width);
+                        if (width.get() - w).abs() > 0.5 {
+                            width.set(w);
+                            window.refresh();
+                        }
+                    },
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+            .children(tabs)
+            .children(more_button)
+            .children(button)
+            .children(more_menu)
+            .children(panel)
+            .children(popup)
+    }
+}
