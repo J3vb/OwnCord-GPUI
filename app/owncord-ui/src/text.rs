@@ -393,6 +393,20 @@ pub enum Key {
     SettingsDeviceMissing,
     /// When a device change takes effect.
     SettingsDevicesNextCall,
+    /// Keybinds group heading.
+    KeybindsNavigation,
+    /// Keybinds group heading.
+    KeybindsMessages,
+    /// Keybinds row.
+    KeybindsQuickSwitcher,
+    /// Keybinds row.
+    KeybindsNextChannel,
+    /// Keybinds row.
+    KeybindsCloseOverlay,
+    /// Keybinds row.
+    KeybindsEditLast,
+    /// When the edit-last key works.
+    KeybindsEditLastNote,
     /// About section.
     SettingsAboutApp,
     /// "Version".
@@ -950,6 +964,13 @@ fn english(key: Key) -> &'static str {
         Key::SettingsDeviceDefault => "System default",
         Key::SettingsDeviceMissing => "{name} (not connected)",
         Key::SettingsDevicesNextCall => "A change applies from the next call you join.",
+        Key::KeybindsNavigation => "Navigation",
+        Key::KeybindsMessages => "Messages",
+        Key::KeybindsQuickSwitcher => "Quick switcher",
+        Key::KeybindsNextChannel => "Previous / next channel",
+        Key::KeybindsCloseOverlay => "Close overlay / cancel",
+        Key::KeybindsEditLast => "Edit last message",
+        Key::KeybindsEditLastNote => "In an empty message box.",
         Key::SettingsAboutApp => "OwnCord desktop",
         Key::SettingsAboutVersion => "Version",
         Key::SettingsAboutLicence => "Licence",
