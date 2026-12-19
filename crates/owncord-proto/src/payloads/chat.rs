@@ -200,6 +200,9 @@ pub struct ChatMessage {
     /// Pinned flag.
     #[serde(default)]
     pub pinned: bool,
+    /// Reaction totals, in the server's order.
+    #[serde(default)]
+    pub reactions: Vec<super::ReactionCount>,
     /// Mentioned users.
     #[serde(default)]
     pub mentions: Vec<UserId>,

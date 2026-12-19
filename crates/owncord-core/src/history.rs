@@ -4,8 +4,8 @@
 
 use std::sync::Arc;
 
-use owncord_proto::ChannelId;
 use owncord_proto::payloads::MessagePage;
+use owncord_proto::{ChannelId, MessageId};
 use owncord_transport::Transport;
 use secrecy::SecretString;
 
@@ -18,6 +18,9 @@ pub const PAGE_LIMIT: u32 = 100;
 /// Cap for one history reply body (per-route cap, NET-3).
 const HISTORY_BODY_CAP: u64 = 4 * 1024 * 1024;
 
+/// Cap for a pin or unpin reply body.
+const PIN_BODY_CAP: u64 = 64 * 1024;
+
 /// Which page to fetch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HistoryQuery {
@@ -27,9 +30,12 @@ pub enum HistoryQuery {
     After(owncord_proto::MessageId),
     /// Messages before this id, newest first (older history).
     Before(owncord_proto::MessageId),
+    /// One message, read again (its reactions changed while a page that
+    /// brought it was in flight). The page holds it unless it was deleted.
+    Message(owncord_proto::MessageId),
 }
 
-/// Reads history pages.
+/// Reads history pages, and the channel pins kept over REST.
 pub trait HistorySource: Send + Sync + 'static {
     /// One page of `channel`.
     fn fetch(
@@ -37,6 +43,26 @@ pub trait HistorySource: Send + Sync + 'static {
         channel: ChannelId,
         query: HistoryQuery,
     ) -> BoxFuture<'static, Result<MessagePage, ApiError>>;
+
+    /// Pins (`true`) or unpins `message` in `channel`
+    /// (`POST`/`DELETE /api/v1/channels/{id}/pins/{messageId}`). The new
+    /// state also reaches every reader as `chat_pinned`.
+    fn set_pinned(
+        &self,
+        channel: ChannelId,
+        message: MessageId,
+        pinned: bool,
+    ) -> BoxFuture<'static, Result<(), ApiError>> {
+        let _ = (channel, message, pinned);
+        Box::pin(async { Err(ApiError::BadReply) })
+    }
+
+    /// The pins of `channel`, most recently pinned first
+    /// (`GET /api/v1/channels/{id}/pins`).
+    fn pins(&self, channel: ChannelId) -> BoxFuture<'static, Result<MessagePage, ApiError>> {
+        let _ = channel;
+        Box::pin(async { Err(ApiError::BadReply) })
+    }
 }
 
 /// REST history over the pinned transport (`GET /api/v1/channels/{id}/messages`).
@@ -77,6 +103,10 @@ impl HistorySource for RestHistory {
             HistoryQuery::Before(id) => {
                 format!("/api/v1/channels/{channel}/messages?before={id}&limit={PAGE_LIMIT}")
             }
+            HistoryQuery::Message(id) => {
+                let after = id.get().saturating_add(1);
+                format!("/api/v1/channels/{channel}/messages?before={after}&limit=1")
+            }
         };
         Box::pin(async move {
             let body = transport
@@ -85,6 +115,47 @@ impl HistorySource for RestHistory {
             let text = std::str::from_utf8(&body).map_err(|_| ApiError::BadReply)?;
             owncord_proto::decode_json::<MessagePage>("message page", text)
                 .map_err(|_| ApiError::BadReply)
+        })
+    }
+
+    fn set_pinned(
+        &self,
+        channel: ChannelId,
+        message: MessageId,
+        pinned: bool,
+    ) -> BoxFuture<'static, Result<(), ApiError>> {
+        let transport = Arc::clone(&self.transport);
+        let token = self.token.clone();
+        let path = format!("/api/v1/channels/{channel}/pins/{message}");
+        Box::pin(async move {
+            if pinned {
+                transport
+                    .post_json(
+                        &path,
+                        &serde_json::Map::new(),
+                        Some(&token),
+                        Some(PIN_BODY_CAP),
+                    )
+                    .await?;
+            } else {
+                transport
+                    .delete(&path, Some(&token), Some(PIN_BODY_CAP))
+                    .await?;
+            }
+            Ok(())
+        })
+    }
+
+    fn pins(&self, channel: ChannelId) -> BoxFuture<'static, Result<MessagePage, ApiError>> {
+        let transport = Arc::clone(&self.transport);
+        let token = self.token.clone();
+        let path = format!("/api/v1/channels/{channel}/pins");
+        Box::pin(async move {
+            let body = transport
+                .get(&path, Some(&token), Some(HISTORY_BODY_CAP))
+                .await?;
+            let text = std::str::from_utf8(&body).map_err(|_| ApiError::BadReply)?;
+            owncord_proto::decode_json::<MessagePage>("pins", text).map_err(|_| ApiError::BadReply)
         })
     }
 }
