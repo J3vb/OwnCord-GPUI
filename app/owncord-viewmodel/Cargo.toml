@@ -20,6 +20,7 @@ fixtures = []
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 proptest.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

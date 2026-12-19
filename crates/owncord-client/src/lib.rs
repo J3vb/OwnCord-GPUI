@@ -43,7 +43,10 @@ pub use flow::{
 pub use persistence::{PersistRoot, Persistence};
 pub use profiles::{ProfileError, ProfileImport, ProfileSink, ProfileStore, SavedServer};
 pub use servers::{ServerMap, register_voice_signalling};
-pub use settings::{NetworkSettings, SettingsStore};
+pub use settings::{
+    GroupValues, NetworkSettings, SettingError, SettingGroup, SettingValue, SettingsSink,
+    SettingsStore,
+};
 pub use signin::{SignInApi, SignInStep, SignOutApi, SignedIn, TotpChallenge, sign_in};
 pub use voice::{CallMedia, CallStatus, OwnershipMap, VoiceCounters, VoiceOrchestrator};
 pub use voice_identity::{

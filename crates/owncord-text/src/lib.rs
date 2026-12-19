@@ -23,6 +23,7 @@ pub mod link;
 mod markup;
 mod rich;
 mod sanitize;
+pub mod search;
 
 pub use markup::{MAX_INBOUND_UNITS, parse, try_parse};
 pub use rich::{

@@ -1,7 +1,9 @@
 //! The app's saved state on disk (section 11): certificate pins
-//! (`pins.json`), saved servers (`profiles.json`) and voice peer pins
-//! (`identity_pins.json`, [`PeerPinStore`]), loaded at start and written
-//! through one [`PersistWriter`].
+//! (`pins.json`), saved servers (`profiles.json`), voice peer pins
+//! (`identity_pins.json`, [`PeerPinStore`]) and settings (`settings.json`,
+//! [`Persistence::attach_settings`]), loaded at start and written through
+//! one [`PersistWriter`]. Settings changes wait [`SETTINGS_DEBOUNCE`] so a
+//! slider drag writes the file once.
 //!
 //! The stores call their sinks with their write lock held; a sink encodes
 //! the document and leaves the bytes in a slot per file (a newer change
@@ -16,13 +18,19 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
-use owncord_persist::{AppPaths, DocFile, PersistWriter, PinFile, ProfileFile, WriterHandle};
+use owncord_persist::{
+    AppPaths, DocFile, PersistWriter, PinFile, ProfileFile, SettingsFile, WriterHandle,
+};
 use owncord_transport::{PinSink, PinSnapshot, PinStore};
+use serde_json::{Map, Value};
 use tokio::sync::{Notify, mpsc, oneshot};
 
 use crate::profiles::{ProfileSink, ProfileStore, SavedServer};
+use crate::settings::{SettingsSink, SettingsStore};
 use crate::voice_identity::PeerPinStore;
 
 /// Where the files live.
@@ -91,6 +99,74 @@ impl ProfileSink for DocSink<ProfileFile> {
     }
 }
 
+/// How long a settings change waits before it is written; later changes in
+/// that time join the same write (section 11.2).
+pub const SETTINGS_DEBOUNCE: Duration = Duration::from_millis(500);
+
+/// Saves `settings.json`: the store's sink keeps the newest values and wakes
+/// a task that writes them [`SETTINGS_DEBOUNCE`] later; the quit step writes
+/// what is still waiting.
+struct SettingsSaver {
+    doc: Mutex<DocFile<SettingsFile>>,
+    pending: Mutex<Option<Map<String, Value>>>,
+    wake: Notify,
+    outbox: Arc<Outbox>,
+    /// The quit step ran: later changes stay in memory and the debounce
+    /// task ends.
+    stopped: AtomicBool,
+}
+
+impl SettingsSaver {
+    /// Encodes the waiting values, if any, and leaves the bytes for the
+    /// writer. The document lock is held throughout, so a flush that runs
+    /// at quit waits for one already encoding and its bytes are in the
+    /// outbox before the writer is told to stop.
+    fn flush(&self) {
+        let mut doc = self.doc.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(global) = self
+            .pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        else {
+            return;
+        };
+        doc.value.global = global;
+        match doc.encode() {
+            Ok(bytes) => self.outbox.put(doc.path().to_owned(), bytes),
+            Err(e) => tracing::warn!(error = %e, "settings could not be encoded"),
+        }
+    }
+
+    /// The quit step: writes what is waiting, then takes no more changes.
+    fn finish(&self) {
+        self.stopped.store(true, Ordering::Release);
+        self.flush();
+        self.wake.notify_one();
+    }
+}
+
+impl SettingsSink for SettingsSaver {
+    fn settings_changed(&self, saved: &Map<String, Value>) {
+        if self.stopped.load(Ordering::Acquire) {
+            return;
+        }
+        *self.pending.lock().unwrap_or_else(PoisonError::into_inner) = Some(saved.clone());
+        self.wake.notify_one();
+    }
+}
+
+async fn debounce_settings(saver: Arc<SettingsSaver>) {
+    loop {
+        saver.wake.notified().await;
+        if saver.stopped.load(Ordering::Acquire) {
+            return;
+        }
+        tokio::time::sleep(SETTINGS_DEBOUNCE).await;
+        saver.flush();
+    }
+}
+
 /// A saved file that did not load.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SavedDoc {
@@ -101,6 +177,8 @@ pub enum SavedDoc {
     /// `identity_pins.json` (voice peer pins). Unreadable: every call
     /// fails closed this run.
     IdentityPins,
+    /// `settings.json`. Unreadable: defaults this run, nothing saved.
+    Settings,
 }
 
 /// Why a saved file did not load.
@@ -132,6 +210,10 @@ pub struct Persistence {
     /// Voice peer pins, for `ClientHandle::set_peer_pins`. Written behind
     /// through the same writer; [`Self::stop`] flushes them first.
     pub peer_pins: Arc<PeerPinStore>,
+    /// The loaded `settings.json` values, for [`Self::attach_settings`].
+    settings: Map<String, Value>,
+    /// `None` when settings are not saved this run.
+    settings_saver: Option<Arc<SettingsSaver>>,
     stop: Option<mpsc::Sender<oneshot::Sender<()>>>,
     disk: Option<(AppPaths, WriterHandle)>,
     problems: Vec<LoadProblem>,
@@ -153,6 +235,8 @@ impl Persistence {
             pins: Arc::new(PinStore::new(None)),
             profiles: Arc::new(ProfileStore::new(None)),
             peer_pins: PeerPinStore::in_memory(),
+            settings: Map::new(),
+            settings_saver: None,
             stop: None,
             disk: None,
             problems: Vec::new(),
@@ -202,10 +286,17 @@ impl Persistence {
         } else if peer_pins.read_only() {
             problems.push(problem(SavedDoc::IdentityPins, LoadIssue::Newer, pins_path));
         }
+        let (settings, settings_saver) =
+            load_settings(paths.settings_file(), &outbox, &mut problems);
+        if let Some(saver) = &settings_saver {
+            tokio::spawn(debounce_settings(Arc::clone(saver)));
+        }
         Self {
             pins: Arc::new(pins),
             profiles: Arc::new(profiles),
             peer_pins,
+            settings,
+            settings_saver,
             stop: Some(stop),
             disk: Some((paths, writer)),
             problems,
@@ -227,6 +318,24 @@ impl Persistence {
             .any(|p| p.doc == SavedDoc::Pins && p.issue == LoadIssue::Unreadable)
     }
 
+    /// Loads the saved settings into `store` and saves its later changes
+    /// (unless the file could not be read or is from a newer version).
+    /// Replaces whatever the store held: call it before anything changes a
+    /// setting.
+    pub fn attach_settings(&self, store: &SettingsStore) {
+        let sink = self
+            .settings_saver
+            .as_ref()
+            .map(|s| Arc::clone(s) as Arc<dyn SettingsSink>);
+        let kept = store.load(&self.settings, sink);
+        if kept > 0 {
+            tracing::warn!(
+                kept,
+                "some saved settings were not read; they are kept as they are"
+            );
+        }
+    }
+
     /// The directories and the writer, for the other saved files
     /// (settings); `None` when nothing is saved this run. Their stores
     /// flush before [`Self::stop`] runs.
@@ -245,8 +354,13 @@ impl Persistence {
     pub fn stop(&self) -> impl Future<Output = ()> + Send + 'static {
         let stop = self.stop.clone();
         let peer_pins = Arc::clone(&self.peer_pins);
+        let settings = self.settings_saver.clone();
         async move {
             let Some(stop) = stop else { return };
+            // Settings still inside their debounce wait go out now.
+            if let Some(settings) = settings {
+                settings.finish();
+            }
             // A failure is counted and logged by the store; the pins stay
             // in memory and the stop goes on.
             let _ = peer_pins.flush().await;
@@ -330,6 +444,39 @@ fn load_profiles(
         }) as Arc<dyn ProfileSink>
     });
     ProfileStore::from_file(value, sink)
+}
+
+fn load_settings(
+    path: PathBuf,
+    outbox: &Arc<Outbox>,
+    problems: &mut Vec<LoadProblem>,
+) -> (Map<String, Value>, Option<Arc<SettingsSaver>>) {
+    let doc = match SettingsFile::load(&path) {
+        Ok(doc) => doc,
+        Err(e) => {
+            tracing::error!(error = %e, "settings not loaded; defaults this run, the file is left as it is");
+            let issue = match e {
+                owncord_persist::PersistError::NewerVersion { .. } => LoadIssue::Newer,
+                _ => LoadIssue::Unreadable,
+            };
+            problems.push(problem(SavedDoc::Settings, issue, path));
+            return (Map::new(), None);
+        }
+    };
+    let global = doc.value.global.clone();
+    if doc.access() != owncord_persist::Access::ReadWrite {
+        tracing::warn!("settings are from a newer version; not saved this run");
+        problems.push(problem(SavedDoc::Settings, LoadIssue::Newer, path));
+        return (global, None);
+    }
+    let saver = Arc::new(SettingsSaver {
+        doc: Mutex::new(doc),
+        pending: Mutex::new(None),
+        wake: Notify::new(),
+        outbox: Arc::clone(outbox),
+        stopped: AtomicBool::new(false),
+    });
+    (global, Some(saver))
 }
 
 async fn forward(
@@ -602,5 +749,130 @@ mod tests {
             p.stop().await;
         }
         assert_eq!(std::fs::read(paths.profiles_file()).unwrap(), body);
+    }
+
+    fn saved_settings(dir: &std::path::Path) -> Option<serde_json::Value> {
+        let raw = std::fs::read(AppPaths::from_root(dir).settings_file()).ok()?;
+        let doc: serde_json::Value = serde_json::from_slice(&raw).ok()?;
+        doc.get("global").cloned()
+    }
+
+    fn theme(name: &str) -> crate::SettingValue {
+        crate::SettingValue::Text(Arc::from(name))
+    }
+
+    /// Edge case: a change made inside the debounce wait, right before
+    /// quit, is on disk after the stop step; a change after it is not.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn a_settings_change_just_before_quit_is_saved() {
+        use crate::settings::registry::{FONT_SIZE, THEME};
+        let dir = Scratch::new("settings-quit");
+        let root = PersistRoot::At(dir.path().to_owned());
+        {
+            let p = Persistence::open(&root);
+            let store = SettingsStore::new();
+            p.attach_settings(&store);
+            store.set(THEME, theme("midnight")).unwrap();
+            store.set(FONT_SIZE, crate::SettingValue::Int(18)).unwrap();
+            // Still inside the debounce wait: nothing written yet.
+            assert_eq!(saved_settings(dir.path()), None);
+            p.stop().await;
+            store.set(THEME, theme("light")).unwrap();
+        }
+        assert_eq!(
+            saved_settings(dir.path()),
+            Some(serde_json::json!({ "appearance.theme": "midnight", "appearance.font_size": 18 }))
+        );
+        let again = Persistence::open(&root);
+        let store = SettingsStore::new();
+        again.attach_settings(&store);
+        assert_eq!(store.get(THEME), Some(theme("midnight")));
+        again.stop().await;
+    }
+
+    /// A burst of changes is written once the wait is over, with the newest
+    /// values.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn settings_are_written_after_the_debounce_wait() {
+        use crate::settings::registry::FONT_SIZE;
+        let dir = Scratch::new("settings-debounce");
+        let root = PersistRoot::At(dir.path().to_owned());
+        let p = Persistence::open(&root);
+        let store = SettingsStore::new();
+        p.attach_settings(&store);
+        for size in 12..=20 {
+            store
+                .set(FONT_SIZE, crate::SettingValue::Int(size))
+                .unwrap();
+        }
+        let deadline = tokio::time::Instant::now() + SETTINGS_DEBOUNCE * 10;
+        while saved_settings(dir.path()).is_none() && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(
+            saved_settings(dir.path()),
+            Some(serde_json::json!({ "appearance.font_size": 20 }))
+        );
+        p.stop().await;
+    }
+
+    /// Edge case: an unreadable `settings.json` is named as a problem, the
+    /// store runs on defaults and the file is never overwritten, even after
+    /// a change and the quit step.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn an_unreadable_settings_file_is_left_as_it_is() {
+        use crate::settings::registry::THEME;
+        let dir = Scratch::new("settings-bad");
+        let root = PersistRoot::At(dir.path().to_owned());
+        let paths = AppPaths::from_root(dir.path());
+        paths.ensure_dirs().unwrap();
+        std::fs::write(paths.settings_file(), b"{not json").unwrap();
+        let p = Persistence::open(&root);
+        let docs: Vec<_> = p.problems().iter().map(|x| (x.doc, x.issue)).collect();
+        assert_eq!(docs, [(SavedDoc::Settings, LoadIssue::Unreadable)]);
+        assert!(!p.pins_blocked());
+        let store = SettingsStore::new();
+        p.attach_settings(&store);
+        assert_eq!(store.get(THEME), Some(theme("gunmetal")));
+        store.set(THEME, theme("light")).unwrap();
+        p.stop().await;
+        assert_eq!(std::fs::read(paths.settings_file()).unwrap(), b"{not json");
+    }
+
+    /// A `settings.json` from a newer version is read but never written,
+    /// and one whose `global` has the wrong shape is unreadable and left
+    /// as it is.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn a_newer_or_misshapen_settings_file_is_never_written() {
+        use crate::settings::registry::THEME;
+        for (name, body, issue, theme_seen) in [
+            (
+                "settings-newer",
+                &br#"{"version":99,"global":{"appearance.theme":"light"}}"#[..],
+                LoadIssue::Newer,
+                "light",
+            ),
+            (
+                "settings-shape",
+                &br#"{"version":1,"global":[1]}"#[..],
+                LoadIssue::Unreadable,
+                "gunmetal",
+            ),
+        ] {
+            let dir = Scratch::new(name);
+            let root = PersistRoot::At(dir.path().to_owned());
+            let paths = AppPaths::from_root(dir.path());
+            paths.ensure_dirs().unwrap();
+            std::fs::write(paths.settings_file(), body).unwrap();
+            let p = Persistence::open(&root);
+            let docs: Vec<_> = p.problems().iter().map(|x| (x.doc, x.issue)).collect();
+            assert_eq!(docs, [(SavedDoc::Settings, issue)]);
+            let store = SettingsStore::new();
+            p.attach_settings(&store);
+            assert_eq!(store.get(THEME), Some(theme(theme_seen)));
+            store.set(THEME, theme("midnight")).unwrap();
+            p.stop().await;
+            assert_eq!(std::fs::read(paths.settings_file()).unwrap(), body);
+        }
     }
 }

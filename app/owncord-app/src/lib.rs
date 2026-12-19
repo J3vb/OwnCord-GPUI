@@ -13,6 +13,7 @@ pub mod alerts;
 pub mod app;
 pub mod chat;
 pub mod connect_backend;
+pub mod idle;
 pub mod logging;
 pub mod metrics;
 pub mod platform;
