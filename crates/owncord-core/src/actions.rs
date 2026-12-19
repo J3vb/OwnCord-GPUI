@@ -238,6 +238,23 @@ impl PendingActions {
         });
     }
 
+    /// The newest reaction change of `message` with `emoji` still waiting.
+    pub(crate) fn latest_react(&self, message: MessageId, emoji: &str) -> Option<ReactionAction> {
+        self.by_request
+            .values()
+            .filter_map(|p| match &p.waits {
+                Waits::React {
+                    message: m,
+                    emoji: e,
+                    action,
+                    ..
+                } if *m == message && e == emoji => Some((p.seq, *action)),
+                _ => None,
+            })
+            .max_by_key(|(seq, _)| *seq)
+            .map(|(_, a)| a)
+    }
+
     /// A reaction change of `message` with `emoji` is still waiting.
     pub(crate) fn reacting(&self, message: MessageId, emoji: &str) -> bool {
         self.by_request.values().any(|p| {
@@ -349,13 +366,19 @@ mod tests {
         p.add(rid(1), react(ReactionAction::Add), now, tx1);
         p.add(rid(2), react(ReactionAction::Remove), now, tx2);
         p.add(rid(3), react(ReactionAction::Add), now, tx3);
+        assert_eq!(p.latest_react(mid(5), "👍"), Some(ReactionAction::Add));
         p.reacted(mid(5), "👍", ReactionAction::Add);
         assert_eq!(rx1.try_recv(), Ok(ActionOutcome::Done));
+        assert_eq!(p.latest_react(mid(5), "👍"), Some(ReactionAction::Add));
         assert!(rx3.try_recv().is_err(), "the second add still waits");
         assert!(p.reacting(mid(5), "👍"));
         assert_eq!(p.refused(rid(3), None), Some(react(ReactionAction::Add)));
         assert_eq!(rx3.try_recv(), Ok(ActionOutcome::Refused(None)));
+        // Only the remove waits now: it is the latest intent, whatever an
+        // older echo did to the row.
+        assert_eq!(p.latest_react(mid(5), "👍"), Some(ReactionAction::Remove));
         assert_eq!(p.connection_lost(), vec![react(ReactionAction::Remove)]);
+        assert_eq!(p.latest_react(mid(5), "👍"), None);
         assert_eq!(rx2.try_recv(), Ok(ActionOutcome::Unconfirmed));
 
         // Two edits in flight: the first broadcast answers the first edit

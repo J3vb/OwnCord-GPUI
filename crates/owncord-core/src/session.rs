@@ -961,6 +961,8 @@ struct Task {
     action_calls: Arc<tokio::sync::Semaphore>,
     /// Limit on recheck reads.
     recheck_calls: Arc<tokio::sync::Semaphore>,
+    /// Messages with a pin call running.
+    pinning: std::collections::HashSet<owncord_proto::MessageId>,
     /// The running fetch of each window (its generation): a newer fetch of
     /// the window aborts it.
     fetches: HashMap<WindowKey, (u64, AbortHandle)>,
@@ -1043,6 +1045,7 @@ impl Task {
             aux: JoinSet::new(),
             action_calls: limits.0,
             recheck_calls: limits.1,
+            pinning: std::collections::HashSet::new(),
             fetches: HashMap::new(),
             pages: HashMap::new(),
         }

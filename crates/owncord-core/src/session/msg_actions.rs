@@ -108,18 +108,18 @@ impl Task {
                     return;
                 }
                 // Already as asked (a double click): nothing to send. While
-                // an earlier change of it waits, that one decides.
-                let want = action == ReactionAction::Add;
-                if self
-                    .domain
-                    .own_reaction(WindowKey(channel), message, &emoji)
-                    == Some(want)
-                {
-                    let outcome = if self.actions.reacting(message, &emoji) {
-                        ActionOutcome::Unconfirmed
-                    } else {
-                        ActionOutcome::Done
-                    };
+                // a change of it waits, the latest one sent is what was
+                // asked (an older echo may have moved the row's flag back),
+                // and its answer decides.
+                let duplicate = match self.actions.latest_react(message, &emoji) {
+                    Some(last) => (last == action).then_some(ActionOutcome::Unconfirmed),
+                    None => (self
+                        .domain
+                        .own_reaction(WindowKey(channel), message, &emoji)
+                        == Some(action == ReactionAction::Add))
+                    .then_some(ActionOutcome::Done),
+                };
+                if let Some(outcome) = duplicate {
                     let _ = reply.send(outcome);
                     return;
                 }
@@ -169,10 +169,17 @@ impl Task {
         pinned: bool,
         reply: oneshot::Sender<ActionOutcome>,
     ) {
+        // One pin call per message at a time: two overlapping calls would
+        // leave no order to settle their results by.
+        if self.pinning.contains(&message) {
+            let _ = reply.send(ActionOutcome::NotSent);
+            return;
+        }
         let Ok(permit) = Arc::clone(&self.action_calls).try_acquire_owned() else {
             let _ = reply.send(ActionOutcome::NotSent);
             return;
         };
+        self.pinning.insert(message);
         let since = self.domain.change_number(WindowKey(channel));
         let history = Arc::clone(&self.history);
         let tx = self.act_tx.clone();
@@ -228,6 +235,7 @@ impl Task {
                 result,
                 reply,
             } => {
+                self.pinning.remove(&pin.message_id);
                 let outcome = match &result {
                     // The caller's own pin applies at once, whether or not
                     // its `chat_pinned` reaches this socket, unless a pin
