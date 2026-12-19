@@ -1641,6 +1641,18 @@ impl HistorySource for FakeHistory {
         })
     }
 
+    fn reaction_users(
+        &self,
+        _channel: ChannelId,
+        message: MessageId,
+        emoji: &str,
+    ) -> BoxFuture<'static, Result<owncord_proto::payloads::ReactionUsers, ApiError>> {
+        let users = self.server.reaction_users(message.get(), emoji);
+        Box::pin(async move {
+            serde_json::from_value(json!({"users": users})).map_err(|_| ApiError::BadReply)
+        })
+    }
+
     fn threads(
         &self,
         channel: ChannelId,

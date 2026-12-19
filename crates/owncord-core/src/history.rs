@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use owncord_proto::payloads::{MessagePage, ThreadInfo, ThreadPage};
+use owncord_proto::payloads::{MessagePage, ReactionUsers, ThreadInfo, ThreadPage};
 use owncord_proto::{ChannelId, MessageId};
 use owncord_transport::Transport;
 use secrecy::SecretString;
@@ -64,6 +64,18 @@ pub trait HistorySource: Send + Sync + 'static {
         Box::pin(async { Err(ApiError::BadReply) })
     }
 
+    /// Who reacted to `message` with `emoji`, oldest first, at most 100
+    /// (`GET /api/v1/channels/{id}/messages/{messageId}/reactions/{emoji}/users`).
+    fn reaction_users(
+        &self,
+        channel: ChannelId,
+        message: MessageId,
+        emoji: &str,
+    ) -> BoxFuture<'static, Result<ReactionUsers, ApiError>> {
+        let _ = (channel, message, emoji);
+        Box::pin(async { Err(ApiError::BadReply) })
+    }
+
     /// One page of `channel`'s threads, newest activity first
     /// (`GET /api/v1/channels/{id}/threads`).
     fn threads(
@@ -114,6 +126,15 @@ fn percent_encode(s: &str) -> String {
         }
     }
     out
+}
+
+/// The path of [`HistorySource::reaction_users`]; the emoji is one path
+/// segment.
+fn reaction_users_path(channel: ChannelId, message: MessageId, emoji: &str) -> String {
+    format!(
+        "/api/v1/channels/{channel}/messages/{message}/reactions/{}/users",
+        percent_encode(emoji)
+    )
 }
 
 /// REST history over the pinned transport (`GET /api/v1/channels/{id}/messages`).
@@ -210,6 +231,25 @@ impl HistorySource for RestHistory {
         })
     }
 
+    fn reaction_users(
+        &self,
+        channel: ChannelId,
+        message: MessageId,
+        emoji: &str,
+    ) -> BoxFuture<'static, Result<ReactionUsers, ApiError>> {
+        let transport = Arc::clone(&self.transport);
+        let token = self.token.clone();
+        let path = reaction_users_path(channel, message, emoji);
+        Box::pin(async move {
+            let body = transport
+                .get(&path, Some(&token), Some(PIN_BODY_CAP))
+                .await?;
+            let text = std::str::from_utf8(&body).map_err(|_| ApiError::BadReply)?;
+            owncord_proto::decode_json::<ReactionUsers>("reaction_users", text)
+                .map_err(|_| ApiError::BadReply)
+        })
+    }
+
     fn threads(
         &self,
         channel: ChannelId,
@@ -257,5 +297,18 @@ mod thread_query_tests {
             "archived=1&before=2026-12-19T10%3A00%3A00Z%7C91"
         );
         assert_eq!(ThreadQuery::default().to_query(), "archived=0");
+    }
+
+    #[test]
+    fn the_reaction_emoji_is_one_path_segment() {
+        let (c, m) = (ChannelId::new(3).unwrap(), MessageId::new(9).unwrap());
+        assert_eq!(
+            reaction_users_path(c, m, "👍"),
+            "/api/v1/channels/3/messages/9/reactions/%F0%9F%91%8D/users"
+        );
+        assert_eq!(
+            reaction_users_path(c, m, "a/b?c"),
+            "/api/v1/channels/3/messages/9/reactions/a%2Fb%3Fc/users"
+        );
     }
 }

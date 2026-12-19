@@ -105,6 +105,33 @@ impl ChatActions for ClientChat {
         })
     }
 
+    fn load_reaction_users(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        message: owncord_client::types::MessageId,
+        emoji: &str,
+        cx: &mut App,
+    ) -> gpui::Task<Option<Vec<owncord_client::types::ReactionUser>>> {
+        let rx = match self.0.load_reaction_users(session, channel, message, emoji) {
+            Ok(rx) => rx,
+            Err(e) => {
+                tracing::debug!(error = %e, "reaction users not read");
+                return gpui::Task::ready(None);
+            }
+        };
+        cx.background_executor().spawn(async move {
+            match rx.await {
+                Ok(Ok(users)) => Some(users),
+                Ok(Err(e)) => {
+                    tracing::debug!(error = %e, "reaction users not read");
+                    None
+                }
+                Err(_) => None,
+            }
+        })
+    }
+
     fn load_older(&self, session: SessionId, window: WindowKey, _cx: &mut App) {
         if let Err(e) = self.0.load_older(session, window) {
             tracing::debug!(error = %e, "older page not asked for");
