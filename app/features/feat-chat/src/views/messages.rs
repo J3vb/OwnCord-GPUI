@@ -234,6 +234,14 @@ fn row(
         move |_: &App| super::message_actions::menu_items(&row, gates, &shell)
     };
     let pictures = super::pictures::blocks(ctx.session, ix, &r.row.attachments, window, cx);
+    let editing = ctx
+        .shell
+        .upgrade()
+        .and_then(|s| super::message_actions::edit_view(s.read(cx), &r.row, &ctx.shell, cx));
+    let body = match editing {
+        Some(field) => field,
+        None => body.into_any_element(),
+    };
     let body = div()
         .flex()
         .flex_col()

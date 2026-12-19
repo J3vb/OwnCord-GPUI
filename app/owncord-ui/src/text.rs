@@ -593,6 +593,24 @@ pub enum Key {
     ReplyAttachment,
     /// The hover bar's Reply.
     ActionReply,
+    /// The hover bar's Edit (own messages).
+    ActionEdit,
+    /// The message menu's Edit Message.
+    MenuEdit,
+    /// The edit field's label (UI-28).
+    EditLabel,
+    /// The edit hint: "escape to" before the cancel link.
+    EditEscapeTo,
+    /// The edit hint's cancel link.
+    EditCancel,
+    /// The edit hint's separator.
+    EditSeparator,
+    /// The edit hint: "enter to" before the save link.
+    EditEnterTo,
+    /// The edit hint's save link.
+    EditSave,
+    /// An edit over the length limit: "{max}".
+    EditTooLong,
     /// The hover bar's Pin.
     ActionPin,
     /// The hover bar's Unpin.
@@ -1099,6 +1117,15 @@ fn english(key: Key) -> &'static str {
         Key::ReplyDeleted => "Original message was deleted",
         Key::ReplyAttachment => "Attachment",
         Key::ActionReply => "Reply",
+        Key::ActionEdit => "Edit",
+        Key::MenuEdit => "Edit Message",
+        Key::EditLabel => "Edit message",
+        Key::EditEscapeTo => "escape to",
+        Key::EditCancel => "cancel",
+        Key::EditSeparator => "\u{2022}",
+        Key::EditEnterTo => "enter to",
+        Key::EditSave => "save",
+        Key::EditTooLong => "Messages are limited to {max} characters",
         Key::ActionPin => "Pin",
         Key::ActionUnpin => "Unpin",
         Key::ActionDelete => "Delete",
