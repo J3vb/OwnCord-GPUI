@@ -53,6 +53,9 @@ impl AppShell {
             }),
             cx.observe_window_activation(window, |this, window, cx| {
                 let active = window.is_window_active();
+                if active {
+                    crate::platform::push_badge_from(window, cx);
+                }
                 let navigator = this.models.read(cx).navigator.clone();
                 navigator.update(cx, |n, cx| {
                     if n.set_window_focused(active) {

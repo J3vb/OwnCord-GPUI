@@ -10,8 +10,8 @@ use std::rc::Rc;
 use gpui::{AnyWindowHandle, App, Entity, Subscription, Task, WindowId};
 use owncord_bridge::{Quit, QuitPhase};
 use owncord_client::platform::{
-    DeepLink, InstanceServer, PlatformEvent, PlatformEvents, SystemTray, TrayCommand, TrayModel,
-    TrayText, TrayUpdate, server_key_for,
+    APP_ID, BadgeUpdate, DeepLink, InstanceServer, NativeWindow, PlatformEvent, PlatformEvents,
+    SystemTray, TaskbarBadge, TrayCommand, TrayModel, TrayText, TrayUpdate, server_key_for,
 };
 use owncord_client::types::{ChannelId, SessionId};
 use owncord_viewmodel::{ServerList, ViewModels};
@@ -39,6 +39,9 @@ impl MainWindow {
             handle,
             opening: false,
         });
+        if handle.is_some() {
+            push_badge(cx);
+        }
         if handle.is_none() && cx.windows().is_empty() && !(running(cx) && tray_live(cx)) {
             quit(cx);
         }
@@ -98,21 +101,90 @@ pub fn unread_mentions(servers: &ServerList) -> u32 {
         .fold(0, |sum, e| sum.saturating_add(e.mentions))
 }
 
-/// Keeps the tray tooltip's unread count in step with the server list for
-/// as long as the returned subscription lives. Call when the tray is
-/// started.
+/// Keeps the tray's and the taskbar's unread count in step with the
+/// server list for as long as the returned subscription lives. Call when
+/// the tray is started.
 pub fn watch_unread(models: &Entity<ViewModels>, text: TrayText, cx: &mut App) -> Subscription {
     cx.set_global(TrayUnread {
         model: TrayModel::default(),
         text,
     });
+    cx.set_global(Taskbar(TaskbarBadge::new(APP_ID)));
     let servers = models.read(cx).servers.clone();
     cx.observe(&servers, |servers, cx| {
         let unread = unread_mentions(servers.read(cx));
         if cx.global_mut::<TrayUnread>().model.set_unread(unread) {
             push_menu(cx);
+            push_badge(cx);
         }
     })
+}
+
+/// The taskbar badge, beside the tray's count.
+struct Taskbar(TaskbarBadge);
+
+impl gpui::Global for Taskbar {}
+
+/// Shows the current unread count on the taskbar. Runs when the count
+/// changes and when the main window opens. The OS call never blocks the
+/// UI thread.
+pub fn push_badge(cx: &mut App) {
+    let window =
+        main_window(cx).and_then(|w| w.update(cx, |_, window, _| native(window)).ok().flatten());
+    push_badge_on(window, cx);
+}
+
+/// [`push_badge`] from inside a callback of the main window, which cannot
+/// be reached through its handle there: when it is activated (Windows drops
+/// the overlay when the taskbar button is made again).
+pub fn push_badge_from(window: &gpui::Window, cx: &mut App) {
+    push_badge_on(native(window), cx);
+}
+
+fn push_badge_on(window: Option<NativeWindow>, cx: &mut App) {
+    if !running(cx) {
+        return;
+    }
+    let Some((count, description)) = cx
+        .try_global::<TrayUnread>()
+        .map(|t| (t.model.unread(), t.model.menu(&t.text).tooltip))
+    else {
+        return;
+    };
+    let Some(update) = cx
+        .try_global::<Taskbar>()
+        .map(|t| t.0.show(count, window, &description))
+    else {
+        return;
+    };
+    match update {
+        BadgeUpdate::Done => {}
+        #[cfg(target_os = "linux")]
+        BadgeUpdate::Later(work) => {
+            let task = owncord_bridge::spawn_tokio(cx, work);
+            cx.spawn(async move |_| {
+                let _ = task.await;
+            })
+            .detach();
+        }
+    }
+}
+
+/// The window as the OS knows it, where the badge needs it (Windows).
+fn native(window: &gpui::Window) -> Option<NativeWindow> {
+    #[cfg(windows)]
+    {
+        use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+        match window.window_handle().ok()?.as_raw() {
+            RawWindowHandle::Win32(h) => Some(NativeWindow::Win32(h.hwnd.get())),
+            _ => None,
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window;
+        None
+    }
 }
 
 /// The tooltip the tray would show now (tests of the unread count).

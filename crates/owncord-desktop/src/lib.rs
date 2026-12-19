@@ -10,11 +10,13 @@
 //! Layer rules: `docs/architecture.md` section 2.3 and 2.4. Platform
 //! integration design: `docs/architecture-notes/platform.md`.
 
+pub mod badge;
 pub mod event;
 pub mod idle;
 pub mod notify;
 pub mod tray;
 
+pub use badge::{BadgeUpdate, OVERLAY_SIZE, TaskbarBadge, badge_label, overlay_icon, with_red_dot};
 pub use event::{
     NoticeTarget, PLATFORM_EVENT_QUEUE, PlatformEvent, PlatformEventSender, PlatformEvents,
     TrayCommand, platform_events,

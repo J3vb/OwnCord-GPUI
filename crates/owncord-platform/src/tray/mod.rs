@@ -39,6 +39,12 @@ pub struct TrayState {
     pub tooltip: String,
     /// Menu entries, top to bottom.
     pub entries: Vec<TrayEntry>,
+    /// The icon to show instead of the one the tray started with (the
+    /// unread dot); `None` shows the starting icon.
+    pub icon: Option<TrayIcon>,
+    /// Short text beside the icon where the tray host shows one (the
+    /// AppIndicator label on Linux; Windows has none).
+    pub label: Option<String>,
 }
 
 /// An icon image, RGBA8, row-major.
