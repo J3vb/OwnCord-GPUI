@@ -80,8 +80,8 @@ Settings rows are the settings tabs of the current client.
 | 1:1 DMs | partial: core keeps the DM list (from `ready`, `dm_channel_open`/`dm_channel_close`, live messages) with unread counters, and opens or closes a DM over REST. Screens (UI-12): DM tabs left of a labelled Direct button in the bottom bar (avatar with presence, title, "typing…" or the last line, unread count, accent underline on the shown one, x on hover, "+N" menu for the tabs that do not fit with "Close these tabs"); the Direct panel (Chats list, newest first, time, unread, "No direct messages yet"); the popup (380 x 470 by default; open in the main chat, minimise, close, message list and composer, typing line; Esc or a click away minimises; resizable from its top edge, left edge or top-left corner or with the arrow keys, Home resets, the size is kept per server for the app run) that marks read at the bottom; the panel's People tab (members but you, Online and All chips with counts, name search, "Message" opens or creates the DM); below 800 px no tabs or popup and a pick or "Message" opens the DM in the main chat; a DM in the main pane is titled and placeholdered as a DM. Not yet: the Requests tab, a call button, avatar pictures (letters only), a group's own avatar, an error toast when "Message" is refused, tabs and the popup size saved across restarts |
 | Group DMs | not started |
 | Message requests | not started |
-| DM privacy | not started |
-| Blocking | not started |
+| DM privacy | partial: Settings > Privacy & safety sets "Allow direct messages from server members" and "Message requests" on the server |
+| Blocking | partial: the blocked users list in Settings > Privacy & safety, with Unblock; blocking from a profile and hiding a blocked user's messages not started |
 | DM calls (ring) | not started |
 | People home | not started |
 | User notes | not started |
@@ -177,7 +177,7 @@ Settings rows are the settings tabs of the current client.
 | Feature | Status |
 | --- | --- |
 | Settings tab: Account | partial: Profile section (UI-16, see Own profile edit); password, two-step sign-in, sessions and account deletion not started |
-| Settings tab: Safety | not started |
+| Settings tab: Safety | partial: Privacy & safety with the two direct message switches (shown when the server has them; a refused change keeps the server's value) and the blocked users list with Unblock; reports, appeals and other safety panes not started |
 | Settings tab: My uploads | not started |
 | Settings tab: Appearance | partial: theme tiles (Dark, Neon glow, Midnight, Gunmetal, Light, Match my computer) that apply at once and follow the OS mode; font size, zoom, density, time format, custom themes and the rest not started |
 | Settings tab: Accessibility | not started |

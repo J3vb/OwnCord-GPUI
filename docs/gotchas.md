@@ -1394,6 +1394,13 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-19; Status: resolved (2026-12-19).
 - Refs: `crates/owncord-client/tests/privacy.rs`, `crates/owncord-testserver/src/server.rs`.
 
+
+### G-427 A voice capture test timed out once in a full local workspace run
+- Symptom: `audio::tests::capture_sends_whole_mono_frames_and_a_mute_stops_them_at_once` (owncord-voice) failed at its 10 s real-time wait during `cargo test --workspace --no-fail-fast` on a loaded container; it passed three runs out of three on its own.
+- Cause: not found yet; the test waits on the fake device thread in real time, and the full run starts many test binaries at once.
+- Fix: none yet; seen on a branch that does not touch owncord-voice. Re-run it alone before treating it as a regression.
+- Date: 2026-12-19; Status: open.
+- Refs: `crates/owncord-voice/src/audio/tests.rs`.
 ## Message actions (lane X)
 
 ### G-460 The local build folder fills the disk after a day of rebuilds

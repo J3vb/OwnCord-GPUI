@@ -20,7 +20,9 @@ use gpui::{
 use owncord_client::settings::registry;
 use owncord_client::types::{DeltaGroup, DeltaKind, MemberRow, Rev};
 use owncord_client::types::{DeviceId, DeviceInfo, DeviceKind, SessionId, UserId};
-use owncord_client::{ProfileChanges, ProfileEditError, SettingValue, SettingsStore};
+use owncord_client::{
+    DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError, SettingValue, SettingsStore,
+};
 use owncord_viewmodel::{SettingsTab, TimeZone, ViewModels, fixtures};
 
 struct Fake {
@@ -29,6 +31,10 @@ struct Fake {
     profile_saves: RefCell<Vec<ProfileChanges>>,
     profile_fails: RefCell<Option<ProfileEditError>>,
     profile_hold: std::cell::Cell<bool>,
+    dm: std::cell::Cell<DmPrivacy>,
+    dm_unavailable: std::cell::Cell<bool>,
+    blocked: RefCell<Vec<UserId>>,
+    privacy_fails: RefCell<Option<PrivacyError>>,
 }
 
 struct Actions(Rc<Fake>);
@@ -64,6 +70,34 @@ impl SettingsActions for Actions {
         }
         Task::ready(self.0.profile_fails.borrow_mut().take().map_or(Ok(()), Err))
     }
+    fn dm_privacy(&self, _: SessionId, _: &mut App) -> Task<Result<DmPrivacy, PrivacyError>> {
+        if self.0.dm_unavailable.get() {
+            return Task::ready(Err(PrivacyError::Unavailable));
+        }
+        Task::ready(Ok(self.0.dm.get()))
+    }
+    fn set_dm_privacy(
+        &self,
+        _: SessionId,
+        value: DmPrivacy,
+        _: &mut App,
+    ) -> Task<Result<DmPrivacy, PrivacyError>> {
+        if let Some(e) = self.0.privacy_fails.borrow_mut().take() {
+            return Task::ready(Err(e));
+        }
+        self.0.dm.set(value);
+        Task::ready(Ok(value))
+    }
+    fn blocked_users(&self, _: SessionId, _: &mut App) -> Task<Result<Vec<UserId>, PrivacyError>> {
+        Task::ready(Ok(self.0.blocked.borrow().clone()))
+    }
+    fn unblock(&self, _: SessionId, user: UserId, _: &mut App) -> Task<Result<(), PrivacyError>> {
+        if let Some(e) = self.0.privacy_fails.borrow_mut().take() {
+            return Task::ready(Err(e));
+        }
+        self.0.blocked.borrow_mut().retain(|u| *u != user);
+        Task::ready(Ok(()))
+    }
     fn version(&self) -> SharedString {
         "9.9.9".into()
     }
@@ -98,6 +132,13 @@ fn open(
         profile_saves: RefCell::default(),
         profile_fails: RefCell::default(),
         profile_hold: std::cell::Cell::new(false),
+        dm: std::cell::Cell::new(DmPrivacy {
+            allow_member_dms: true,
+            message_requests: true,
+        }),
+        dm_unavailable: std::cell::Cell::new(false),
+        blocked: RefCell::new(vec![UserId::new(2).unwrap(), UserId::new(77).unwrap()]),
+        privacy_fails: RefCell::default(),
     });
     let (m, actions) = (models.clone(), Rc::clone(&fake));
     let (view, _, vcx) =
@@ -530,4 +571,52 @@ fn a_notification_switch_saves_at_once_and_works_from_the_keyboard(cx: &mut Test
         vcx.debug_bounds("settings-sounds-on").is_none(),
         "no switch for what this client does not do yet"
     );
+}
+
+#[gpui::test]
+fn the_dm_switches_save_through_the_server_and_a_refusal_keeps_its_value(cx: &mut TestAppContext) {
+    let (view, fake, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::PrivacySafety);
+    click(&mut vcx, "settings-message-requests-off");
+    assert!(!fake.dm.get().message_requests);
+
+    click(&mut vcx, "settings-allow-member-dms-off");
+    assert!(!fake.dm.get().allow_member_dms);
+    // Requests cannot change while member DMs are off.
+    click(&mut vcx, "settings-message-requests-on");
+    assert!(!fake.dm.get().message_requests);
+
+    *fake.privacy_fails.borrow_mut() = Some(PrivacyError::RateLimited);
+    click(&mut vcx, "settings-allow-member-dms-on");
+    let state = vcx.update(|_, cx| view.read(cx).privacy().clone());
+    assert_eq!(
+        state.dm,
+        feat_settings::privacy::Load::Ready(DmPrivacy {
+            allow_member_dms: false,
+            message_requests: false,
+        })
+    );
+    assert_eq!(state.dm_problem, Some(owncord_ui::Key::PrivacyRateLimited));
+}
+
+#[gpui::test]
+fn unblock_removes_the_row_once_the_server_agrees(cx: &mut TestAppContext) {
+    let (view, fake, mut vcx, models) = open(cx);
+    fake.dm_unavailable.set(true);
+    open_tab(&mut vcx, &models, SettingsTab::PrivacySafety);
+    assert!(
+        vcx.debug_bounds("settings-allow-member-dms-on").is_none(),
+        "a server without the route shows no switches"
+    );
+    bounds(&mut vcx, "settings-unblock-77");
+
+    *fake.privacy_fails.borrow_mut() = Some(PrivacyError::Failed);
+    click(&mut vcx, "settings-unblock-2");
+    bounds(&mut vcx, "settings-unblock-2");
+    let problem = vcx.update(|_, cx| view.read(cx).privacy().blocks_problem);
+    assert_eq!(problem, Some(owncord_ui::Key::PrivacySaveFailed));
+
+    click(&mut vcx, "settings-unblock-2");
+    assert!(vcx.debug_bounds("settings-unblock-2").is_none());
+    assert_eq!(*fake.blocked.borrow(), vec![UserId::new(77).unwrap()]);
 }

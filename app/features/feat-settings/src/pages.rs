@@ -33,6 +33,7 @@ pub fn tab_label(tab: SettingsTab) -> Key {
 /// its page (no dead UI).
 pub const BUILT: &[SettingsTab] = &[
     SettingsTab::Account,
+    SettingsTab::PrivacySafety,
     SettingsTab::Appearance,
     SettingsTab::VoiceVideo,
     SettingsTab::Notifications,
@@ -63,6 +64,12 @@ pub fn page_settings(tab: SettingsTab) -> &'static [(&'static str, Key)] {
             ("", Key::ProfileBannerColour),
         ],
         SettingsTab::Notifications => NOTIFICATION_SWITCHES,
+        SettingsTab::PrivacySafety => &[
+            ("", Key::PrivacyDmHeading),
+            ("", Key::PrivacyAllowDms),
+            ("", Key::PrivacyRequests),
+            ("", Key::PrivacyBlockedHeading),
+        ],
         SettingsTab::VoiceVideo => &[
             (registry::INPUT_DEVICE, Key::SettingsInputDevice),
             (registry::OUTPUT_DEVICE, Key::SettingsOutputDevice),

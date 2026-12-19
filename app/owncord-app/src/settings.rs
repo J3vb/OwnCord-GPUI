@@ -5,8 +5,11 @@ use std::sync::Arc;
 use feat_settings::SettingsActions;
 use gpui::{App, SharedString, Task};
 use owncord_bridge::spawn_tokio;
-use owncord_client::types::{DeviceInfo, SessionId};
-use owncord_client::{ClientError, ClientHandle, ProfileChanges, ProfileEditError, SettingsStore};
+use owncord_client::types::{DeviceInfo, SessionId, UserId};
+use owncord_client::{
+    ClientError, ClientHandle, DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError,
+    SettingsStore,
+};
 
 use crate::connect_backend::ClientConnect;
 
@@ -46,7 +49,61 @@ impl SettingsActions for ClientSettings {
         })
     }
 
+    fn dm_privacy(
+        &self,
+        session: SessionId,
+        cx: &mut App,
+    ) -> Task<Result<DmPrivacy, PrivacyError>> {
+        let client = self.0.clone();
+        privacy_task(cx, async move { client.dm_privacy(session).await })
+    }
+
+    fn set_dm_privacy(
+        &self,
+        session: SessionId,
+        value: DmPrivacy,
+        cx: &mut App,
+    ) -> Task<Result<DmPrivacy, PrivacyError>> {
+        let client = self.0.clone();
+        privacy_task(
+            cx,
+            async move { client.set_dm_privacy(session, value).await },
+        )
+    }
+
+    fn blocked_users(
+        &self,
+        session: SessionId,
+        cx: &mut App,
+    ) -> Task<Result<Vec<UserId>, PrivacyError>> {
+        let client = self.0.clone();
+        privacy_task(cx, async move { client.blocked_users(session).await })
+    }
+
+    fn unblock(
+        &self,
+        session: SessionId,
+        user: UserId,
+        cx: &mut App,
+    ) -> Task<Result<(), PrivacyError>> {
+        let client = self.0.clone();
+        privacy_task(cx, async move { client.unblock(session, user).await })
+    }
+
     fn version(&self) -> SharedString {
         SharedString::new_static(env!("CARGO_PKG_VERSION"))
     }
+}
+
+/// Runs a privacy call on the client's runtime; a runtime that is gone
+/// answers as a lost session.
+fn privacy_task<T: Send + 'static>(
+    cx: &App,
+    call: impl std::future::Future<Output = Result<T, PrivacyError>> + Send + 'static,
+) -> Task<Result<T, PrivacyError>> {
+    let task = spawn_tokio(cx, call);
+    cx.background_executor().spawn(async move {
+        task.await
+            .unwrap_or(Err(PrivacyError::Client(ClientError::NoSession)))
+    })
 }
