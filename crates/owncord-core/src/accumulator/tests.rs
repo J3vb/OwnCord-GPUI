@@ -1039,7 +1039,23 @@ fn a_jump_answer_is_last_write_wins_and_survives_a_snapshot() {
         .flat_map(|g| g.deltas)
         .map(|d| d.kind)
         .collect();
-    assert_eq!(kinds.len(), 2, "{kinds:?}");
-    assert_eq!(kinds[0], jump(1, true));
-    assert_eq!(kinds[1], snap(3));
+    assert_eq!(kinds, [snap(3), jump(1, true)], "answered after its rows");
+
+    // A snapshot without the found message (the reader went to the
+    // present) drops the answer.
+    let gone = DeltaKind::WindowSnapshot {
+        window: W,
+        rev: Rev(5),
+        rows: Arc::from(vec![row(9, "z")]),
+        stale: false,
+    };
+    a.push(group(1, 4, vec![snap(4), jump(1, true)]));
+    a.push(group(1, 5, vec![gone.clone()]));
+    let kinds: Vec<DeltaKind> = a
+        .take_all()
+        .into_iter()
+        .flat_map(|g| g.deltas)
+        .map(|d| d.kind)
+        .collect();
+    assert_eq!(kinds, [gone]);
 }

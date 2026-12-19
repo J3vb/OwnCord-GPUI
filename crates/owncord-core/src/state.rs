@@ -324,6 +324,8 @@ pub struct DomainState {
     visible_clock: u64,
     /// Source of page generations (see `Window::page_gen`).
     page_seq: u64,
+    /// Source of revalidation generations (see `Window::fetch_gen`).
+    fetch_seq: u64,
     /// Server clock minus device clock, ms.
     clock_offset_ms: i64,
     /// A jump to a window that is not open yet: applied when it opens.
@@ -858,7 +860,10 @@ impl DomainState {
     /// window is not open.
     pub fn begin_fetch(&mut self, w: WindowKey) -> Option<FetchTicket> {
         let win = self.windows.get_mut(&w)?;
-        win.fetch_gen = win.fetch_gen.wrapping_add(1);
+        // From a counter shared by all windows: a reply for a window that
+        // was closed and opened again never matches the new one.
+        self.fetch_seq = self.fetch_seq.wrapping_add(1);
+        win.fetch_gen = self.fetch_seq;
         win.fetching = true;
         win.deleted_during_fetch.clear();
         win.fetch_edits_from = win.edit_seq;

@@ -1027,3 +1027,36 @@ fn a_jumped_to_message_flashes_then_fades(cx: &mut TestAppContext) {
         "the flash ends after 1.5 s"
     );
 }
+
+/// A jump the list cannot show leaves no mark behind for later.
+#[gpui::test]
+fn a_jump_the_list_cannot_show_leaves_no_mark(cx: &mut TestAppContext) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, MessageId, Rev, WindowKey};
+
+    let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let w = WindowKey(ch(fixtures::GENERAL));
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(2),
+                    vec![DeltaKind::JumpTarget {
+                        window: w,
+                        message: MessageId::new(999).unwrap(),
+                        found: true,
+                    }],
+                ),
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
+    let mark = vcx.update(|_, cx| {
+        models
+            .read(cx)
+            .open_window(w)
+            .and_then(|win| win.read(cx).highlight())
+    });
+    assert_eq!(mark, None);
+}

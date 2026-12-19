@@ -207,3 +207,30 @@ async fn held_and_missing_messages() {
     assert_eq!(server.arounds(), vec![(1, posted[5])]);
     assert_eq!(view.history[&w(1)].1, HistoryEdge::End);
 }
+
+/// Sending from a jumped-to place shows the present with the sent message.
+#[tokio::test(start_paused = true)]
+async fn a_send_from_a_jumped_window_shows_the_present() {
+    let server = FakeServer::new();
+    server.add_account(A, 7, "me");
+    let posted: Vec<i64> = (0..400)
+        .map(|i| server.post(1, 9, &format!("m{i}")))
+        .collect();
+    let (_client, h, sid) = connect(&server).await;
+    let mut view = DeltaView::default();
+    show(&h, sid, 1);
+    h.jump_to_message(sid, w(1), mid(posted[100])).unwrap();
+    view_until(&h, &mut view, "the jump", |v| v.jumps.contains_key(&w(1))).await;
+    assert_eq!(view.history[&w(1)].1, HistoryEdge::More, "detached");
+    let _sent = h
+        .send_message(sid, ChannelId::new(1).unwrap(), "mine".to_owned())
+        .unwrap();
+    view_until(&h, &mut view, "the present with the sent message", |v| {
+        v.history[&w(1)].1 == HistoryEdge::End
+            && v.windows[&w(1)]
+                .last()
+                .is_some_and(|r| r.content.as_ref() == "mine")
+    })
+    .await;
+    assert_eq!(server.arounds(), vec![(1, posted[100])], "read around once");
+}

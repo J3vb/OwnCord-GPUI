@@ -96,6 +96,8 @@ pub struct ServerShell {
     pub(crate) typing: Entity<super::messages::TypingLine>,
     /// The offline banner, its own view: its countdown ticks each second.
     pub(crate) offline: Entity<super::offline::OfflineBanner>,
+    /// Counts jump flashes: only the newest one's timer ends a flash.
+    flash_seq: u64,
     /// The voice panel, its own view: its timer ticks each second.
     pub(crate) voice_panel: Entity<super::voice::VoicePanelView>,
     /// The user bar's voice buttons as last drawn: a call status change
@@ -232,6 +234,7 @@ impl ServerShell {
             custom_status,
             typing,
             offline,
+            flash_seq: 0,
             voice_panel,
             voice_buttons,
             clock: Rc::new(std::time::Instant::now),
@@ -409,9 +412,10 @@ impl ServerShell {
                 return;
             }
             MessageListEvent::Jumped { message, found } => {
-                if found {
-                    self.end_flash(channel, message, cx);
-                }
+                // A message the list does not show is not marked, so it
+                // is not marked later when it loads.
+                let delay = if found { JUMP_FLASH } else { Duration::ZERO };
+                self.end_flash(channel, message, delay, cx);
                 return;
             }
             _ => {}
@@ -428,14 +432,30 @@ impl ServerShell {
         }
     }
 
-    /// Ends the flash on a jumped-to message after [`JUMP_FLASH`], as the
-    /// current client does. A later jump moves the highlight, and clearing
-    /// an old one then does nothing.
-    fn end_flash(&self, channel: ChannelId, message: MessageId, cx: &mut Context<Self>) {
+    /// Ends the flash on a jumped-to message after `delay` ([`JUMP_FLASH`],
+    /// as the current client does). Only the newest jump's timer clears it,
+    /// so a second jump to the same message flashes for the full time.
+    fn end_flash(
+        &mut self,
+        channel: ChannelId,
+        message: MessageId,
+        delay: Duration,
+        cx: &mut Context<Self>,
+    ) {
+        self.flash_seq = self.flash_seq.wrapping_add(1);
+        let seq = self.flash_seq;
         let models = self.models.clone();
-        cx.spawn(async move |_, cx| {
-            cx.background_executor().timer(JUMP_FLASH).await;
+        cx.spawn(async move |this, cx| {
+            if !delay.is_zero() {
+                cx.background_executor().timer(delay).await;
+            }
             cx.update(|cx| {
+                if this
+                    .read_with(cx, |s, _| s.flash_seq != seq)
+                    .unwrap_or(true)
+                {
+                    return;
+                }
                 let Some(window) = models.read(cx).open_window(WindowKey(channel)).cloned() else {
                     return;
                 };

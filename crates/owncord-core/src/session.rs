@@ -2349,8 +2349,10 @@ impl Task {
                     self.emit(d);
                     // Sending from deep in history shows the present. Offline,
                     // the reconnect's revalidation does that.
-                    if live.is_some() && self.domain.is_detached(WindowKey(channel)) {
-                        self.start_fetch(WindowKey(channel));
+                    let w = WindowKey(channel);
+                    let jumping = self.domain.clear_anchor(w).map(|d| self.emit(d)).is_some();
+                    if live.is_some() && (jumping || self.domain.is_detached(w)) {
+                        self.start_fetch(w);
                     }
                     if let Some(l) = live {
                         self.write_outbox(id, request, l);
@@ -2415,7 +2417,11 @@ impl Task {
                 self.emit(d);
             }
             SessionCommand::JumpToPresent { window } => {
-                let jumping = self.domain.clear_anchor(window);
+                let jumping = self
+                    .domain
+                    .clear_anchor(window)
+                    .map(|d| self.emit(d))
+                    .is_some();
                 if live.is_some() && (jumping || self.domain.is_detached(window)) {
                     self.start_fetch(window);
                 }
@@ -2423,8 +2429,13 @@ impl Task {
             SessionCommand::JumpToMessage { window, message } => {
                 match self.domain.jump_to(window, message) {
                     JumpStart::Answered(d) => self.emit(d),
-                    JumpStart::Fetch if live.is_some() => self.start_fetch(window),
-                    JumpStart::Fetch | JumpStart::Pending => {}
+                    JumpStart::Fetch(d) => {
+                        self.emit(d);
+                        if live.is_some() {
+                            self.start_fetch(window);
+                        }
+                    }
+                    JumpStart::Pending => {}
                 }
             }
             SessionCommand::VoiceFrame(frame) => {
@@ -2704,6 +2715,11 @@ impl Task {
                     self.start_fetch(ticket.window);
                 }
             }
+            Err(e) if ticket.anchor.is_some() && (!online || lost_link(&e)) => {
+                // The server was not reached: the jump stays owed and the
+                // reconnect's revalidation reads around it again.
+                self.domain.park_around(ticket);
+            }
             Err(_) if ticket.anchor.is_some() => {
                 // The jump is answered as not found; the window reads its
                 // newest page instead, so it is not left stale.
@@ -2719,6 +2735,15 @@ impl Task {
         // Reap finished and aborted fetch tasks so the set stays small.
         while self.aux.try_join_next().is_some() {}
     }
+}
+
+/// The request never reached a server that answered (a 5xx answered).
+fn lost_link(e: &crate::error::ApiError) -> bool {
+    e.is_retryable()
+        && !matches!(
+            e,
+            crate::error::ApiError::Transport(owncord_transport::TransportError::Http { .. })
+        )
 }
 
 fn healthy(ctx: &AttemptCtx) -> Option<Duration> {

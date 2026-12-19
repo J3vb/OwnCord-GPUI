@@ -757,12 +757,16 @@ reach participants whatever they focus.
   before the message); the page replaces the rows and sets both edges, and
   live rows held for the window stay when the page reaches the tail. The
   anchor stays while `newer` is not `End`, so a reconnect or revalidation
-  reads around the anchor again and the reader keeps their place; the
-  `after` page that reaches the tail, and `jump_to_present`, clear it. A
-  jump sent with the channel switch opens the window around the message. A
-  jump while offline is answered after the reconnect. A missing message
-  (404) answers `found: false`; a newer jump or revalidation drops an older
-  around page by the page generation. The list scrolls to the message with
+  reads around the jumped-to message again (not around where the reader
+  paged to since); the `after` page that reaches the tail, a send and
+  `jump_to_present` clear it. A jump sent with the channel switch opens the
+  window around the message. A jump while offline, or whose read lost the
+  connection, is answered after the reconnect. A missing message (404, or
+  another final refusal) answers `found: false`. Every change of the
+  anchor moves the window's read and page generations on, even offline, so
+  a reply to an older jump, a page in flight or a revalidation never lands
+  on the new one. The accumulator keeps a jump answer behind its window's
+  last snapshot. The list scrolls to the message with
   three rows of context above it and flashes it for 1.5 s (as the current
   client), drawn over the row so its height does not change.
 - Every row carries its markup parsed once on the tokio side

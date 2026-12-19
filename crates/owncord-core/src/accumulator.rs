@@ -29,8 +29,10 @@
 //! `MessagesUnloaded` never merges; it is a barrier for later replaces and
 //! removes of its keys.
 //!
-//! A `WindowSnapshot` does not drop a pending `HistoryChanged` or
-//! `JumpTarget` (a jump is answered after its rows). For `HistoryChanged`: it carries
+//! A `WindowSnapshot` moves a pending `JumpTarget` of its window behind
+//! itself (a jump is answered after its rows), or drops it when the
+//! snapshot no longer holds the message it found. It does not drop a
+//! pending `HistoryChanged`: it carries
 //! no edges of its own. That includes the overflow snapshot the session
 //! builds for a window with too many pending rows, which does not re-send
 //! edges, so the pending ones must survive it.
@@ -221,24 +223,36 @@ impl DeltaAccumulator {
     fn add(&mut self, delta: Delta) -> Option<WindowKey> {
         let s = delta.session_id;
         let mut keep = true;
+        let mut requeue = None;
         match &delta.kind {
             DeltaKind::SessionEnded => {
                 self.remove_where(|d| d.session_id == s);
                 self.pending_rows.retain(|(sid, _), _| *sid != s);
                 self.ended.insert(s);
             }
-            DeltaKind::WindowSnapshot { window, rev, .. } => {
+            DeltaKind::WindowSnapshot {
+                window, rev, rows, ..
+            } => {
                 let (w, r) = (*window, *rev);
+                let jump = self.take_jump(s, w);
                 self.remove_where(|d| {
                     d.session_id == s
                         && d.kind.window() == Some(w)
                         && d.rev <= r
-                        && !matches!(
-                            d.kind,
-                            DeltaKind::HistoryChanged { .. } | DeltaKind::JumpTarget { .. }
-                        )
+                        && !matches!(d.kind, DeltaKind::HistoryChanged { .. })
                 });
                 self.pending_rows.remove(&(s, w));
+                // A jump is answered after its rows: it moves behind the
+                // snapshot, and goes when the snapshot no longer holds a
+                // message it found.
+                requeue = jump.filter(|j| match j.kind {
+                    DeltaKind::JumpTarget {
+                        message,
+                        found: true,
+                        ..
+                    } => rows.iter().any(|row| row.server_id() == Some(message)),
+                    _ => true,
+                });
             }
             DeltaKind::ChannelRemoved { channel } => {
                 let c = *channel;
@@ -313,11 +327,26 @@ impl DeltaAccumulator {
         if keep {
             if let Some(last) = self.groups.back_mut() {
                 last.deltas.push(delta);
+                last.deltas.extend(requeue);
             }
         } else {
             self.merged = self.merged.saturating_add(1);
         }
         overflow
+    }
+
+    /// Takes the pending jump answer of window `w`, if any.
+    fn take_jump(&mut self, s: SessionId, w: WindowKey) -> Option<Delta> {
+        let is_jump = |d: &Delta| {
+            d.session_id == s
+                && matches!(&d.kind, DeltaKind::JumpTarget { window, .. } if *window == w)
+        };
+        for g in self.groups.iter_mut().rev() {
+            if let Some(ix) = g.deltas.iter().position(is_jump) {
+                return Some(g.deltas.remove(ix));
+            }
+        }
+        None
     }
 
     fn remove_where(&mut self, mut pred: impl FnMut(&Delta) -> bool) {

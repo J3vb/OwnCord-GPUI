@@ -1,7 +1,7 @@
 //! Jump to a message: the reducer side (anchor, read around it, answer).
 
 use super::*;
-use crate::state::{Me, PageDir};
+use crate::state::{Me, PageDir, PageOutcome};
 use owncord_proto::payloads::{ChatMessage, MessagePage};
 use owncord_proto::{ChannelId, UserId};
 
@@ -69,7 +69,7 @@ fn opened() -> DomainState {
 #[test]
 fn a_read_around_detaches_and_live_rows_are_held() {
     let mut s = opened();
-    assert_eq!(s.jump_to(w(), mid(100)), JumpStart::Fetch);
+    assert_eq!(s.jump_to(w(), mid(100)), JumpStart::Fetch(Vec::new()));
     let t = s.begin_fetch(w()).unwrap();
     assert_eq!(t.anchor, Some(mid(100)));
     let out = s.finish_around(t, &around(50..=149, true, true), true, Rev(2));
@@ -89,7 +89,7 @@ fn a_read_around_detaches_and_live_rows_are_held() {
 #[test]
 fn a_read_that_reaches_the_tail_keeps_newer_live_rows_and_drops_the_anchor() {
     let mut s = opened();
-    assert_eq!(s.jump_to(w(), mid(890)), JumpStart::Fetch);
+    assert_eq!(s.jump_to(w(), mid(890)), JumpStart::Fetch(Vec::new()));
     let t = s.begin_fetch(w()).unwrap();
     // Arrives while the read runs: the window is still at the tail.
     s.apply_chat_message(&wire(1001), Rev(2));
@@ -124,7 +124,7 @@ fn held_rows_answer_at_once_unless_a_revalidation_runs() {
     assert_eq!(answers(&d), [(950, true)]);
     assert!(!s.has_anchor(w()), "at the tail no anchor is kept");
     s.begin_fetch(w()).unwrap();
-    assert_eq!(s.jump_to(w(), mid(950)), JumpStart::Fetch);
+    assert_eq!(s.jump_to(w(), mid(950)), JumpStart::Fetch(Vec::new()));
 }
 
 #[test]
@@ -159,8 +159,8 @@ fn a_failed_or_empty_read_is_answered_not_found() {
 fn going_to_the_present_drops_the_jump_and_paging_back_clears_it() {
     let mut s = opened();
     s.jump_to(w(), mid(100));
-    assert!(s.clear_anchor(w()));
-    assert!(!s.clear_anchor(w()));
+    assert!(s.clear_anchor(w()).is_some());
+    assert!(s.clear_anchor(w()).is_none());
 
     s.jump_to(w(), mid(100));
     let t = s.begin_fetch(w()).unwrap();
@@ -173,4 +173,64 @@ fn going_to_the_present_drops_the_jump_and_paging_back_clears_it() {
     s.finish_page(pt, Ok(&p));
     assert!(!s.is_detached(w()));
     assert!(!s.has_anchor(w()));
+}
+
+/// A second jump made while the first read is in flight and no new read
+/// can start (offline): the first reply is dropped, and the reconnect reads
+/// around the second message.
+#[test]
+fn a_reply_to_an_older_jump_is_dropped_offline() {
+    let mut s = opened();
+    assert!(matches!(s.jump_to(w(), mid(100)), JumpStart::Fetch(_)));
+    let t = s.begin_fetch(w()).unwrap();
+    assert!(matches!(s.jump_to(w(), mid(300)), JumpStart::Fetch(_)));
+    let out = s.finish_around(t, &around(50..=149, true, true), false, Rev(2));
+    assert!(out.deltas.is_empty(), "{:?}", answers(&out.deltas));
+    let again = s.begin_fetch(w()).unwrap();
+    assert_eq!(again.anchor, Some(mid(300)));
+}
+
+/// Jump to present while the read around the jump is in flight (offline):
+/// the reply no longer replaces the rows or brings the anchor back.
+#[test]
+fn going_to_the_present_drops_the_read_around_the_jump() {
+    let mut s = opened();
+    s.jump_to(w(), mid(100));
+    let t = s.begin_fetch(w()).unwrap();
+    assert!(s.clear_anchor(w()).is_some());
+    let out = s.finish_around(t, &around(50..=149, true, true), false, Rev(2));
+    assert!(out.deltas.is_empty());
+    assert!(!s.has_anchor(w()));
+    assert!(s.fail_around(t).is_none());
+}
+
+/// A newer page in flight when a jump is made offline is dropped, so it
+/// cannot reattach the window and lose the jump; its edge stops loading.
+#[test]
+fn a_jump_drops_a_page_in_flight() {
+    let mut s = opened();
+    s.jump_to(w(), mid(100));
+    let t = s.begin_fetch(w()).unwrap();
+    s.finish_around(t, &around(50..=149, true, true), true, Rev(2));
+    let (pt, _) = s.begin_page(w(), PageDir::Newer).unwrap();
+    let JumpStart::Fetch(d) = s.jump_to(w(), mid(5)) else {
+        panic!("the window does not hold the message");
+    };
+    assert!(
+        d.iter().any(|k| matches!(
+            k,
+            DeltaKind::HistoryChanged {
+                newer: HistoryEdge::More,
+                ..
+            }
+        )),
+        "{d:?}"
+    );
+    let p = MessagePage {
+        messages: (150..=160).map(wire).collect(),
+        has_more: false,
+    };
+    assert_eq!(s.finish_page(pt, Ok(&p)), PageOutcome::default());
+    assert!(s.has_anchor(w()));
+    assert_eq!(s.begin_fetch(w()).unwrap().anchor, Some(mid(5)));
 }
