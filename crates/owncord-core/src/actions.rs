@@ -144,6 +144,14 @@ pub(crate) enum Waits {
         /// The window's number for the optimistic change.
         mark: Option<u64>,
     },
+    /// A thread create: answered by `thread_create_ok` or an `error`
+    /// (`THREAD_EXISTS` names the thread that won).
+    ThreadCreate,
+    /// A thread update or follow: answered by its `thread_*_ok` or an
+    /// `error`, both carrying the request id.
+    ThreadReply,
+    /// A thread delete: answered by `thread_deleted`.
+    ThreadDelete(ChannelId),
 }
 
 #[derive(Debug)]
@@ -253,6 +261,23 @@ impl PendingActions {
             })
             .max_by_key(|(seq, _)| *seq)
             .map(|(_, a)| a)
+    }
+
+    /// The direct reply to `request` arrived: its action is done. Returns
+    /// whether it was one of ours.
+    pub(crate) fn answered(&mut self, request: RequestId) -> bool {
+        match self.by_request.remove(&request) {
+            Some(p) => {
+                let _ = p.reply.send(ActionOutcome::Done);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Thread `id` was deleted: its delete is done.
+    pub(crate) fn thread_deleted(&mut self, id: ChannelId) {
+        self.finish_all(ActionOutcome::Done, |w| *w == Waits::ThreadDelete(id));
     }
 
     /// A reaction change of `message` with `emoji` is still waiting.

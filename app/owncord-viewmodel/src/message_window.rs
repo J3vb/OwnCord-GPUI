@@ -449,6 +449,7 @@ mod tests {
             reply: None,
             reactions: Arc::default(),
             pinned: false,
+            thread: None,
             state: RowState::Delivered,
         })
     }

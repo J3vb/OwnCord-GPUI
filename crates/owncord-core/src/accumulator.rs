@@ -474,6 +474,8 @@ pub struct DeltaView {
     pub emoji: Vec<Arc<EmojiRow>>,
     /// Custom stickers.
     pub stickers: Vec<Arc<StickerRow>>,
+    /// Known threads.
+    pub threads: Vec<Arc<crate::threads::ThreadRow>>,
     /// Ended sessions.
     pub ended: Vec<SessionId>,
 }
@@ -618,6 +620,9 @@ impl DeltaView {
             }
             DeltaKind::StickersChanged { stickers } => {
                 self.stickers = stickers.to_vec();
+            }
+            DeltaKind::ThreadsChanged { threads } => {
+                self.threads = threads.to_vec();
             }
             DeltaKind::SessionEnded => {
                 // Step 1 views hold one session; ending it clears them.

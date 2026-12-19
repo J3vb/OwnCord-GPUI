@@ -89,7 +89,7 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| Threads | not started |
+| Threads | in progress: core knows threads from starter messages, `thread_changed`, the viewer's follows and the list route; creates, renames, archives, locks, deletes, follows and unfollows them, and links a starter message to its thread; the thread chip, side panel and create dialog (UI-31) not built |
 | Forums | not started |
 | Voice-channel status line | not started |
 
