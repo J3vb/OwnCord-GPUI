@@ -71,6 +71,7 @@ fn msg(id: i64, chan: i64) -> Arc<MessageRow> {
         reactions: Arc::default(),
         pinned: false,
         thread: None,
+        group_event: None,
         state: RowState::Delivered,
     })
 }

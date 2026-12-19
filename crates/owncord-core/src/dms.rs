@@ -39,6 +39,9 @@ pub struct DmState {
     /// Closes so far, and the count at each DM's latest close.
     closes: u64,
     closed_at: BTreeMap<ChannelId, u64>,
+    /// `dm_channel_open` frames so far, and the count at each DM's latest.
+    opens: u64,
+    opened_at: BTreeMap<ChannelId, u64>,
 }
 
 /// Most recent first: newest message id, then newest channel. A DM with no
@@ -145,6 +148,23 @@ impl DmState {
         self.closed_at.get(&channel).is_some_and(|at| *at > before)
     }
 
+    /// A `dm_channel_open` frame arrived for `channel`.
+    pub fn note_frame(&mut self, channel: ChannelId) {
+        self.opens += 1;
+        self.opened_at.insert(channel, self.opens);
+    }
+
+    /// The number of `dm_channel_open` frames so far.
+    pub fn opens(&self) -> u64 {
+        self.opens
+    }
+
+    /// Whether a `dm_channel_open` for `channel` arrived after the frame
+    /// count was `before`.
+    pub fn opened_since(&self, channel: ChannelId, before: u64) -> bool {
+        self.opened_at.get(&channel).is_some_and(|at| *at > before)
+    }
+
     /// A live message: a newer one becomes the DM's last line.
     pub fn message(&mut self, m: &ChatMessage) -> bool {
         let Some(row) = self.rows.get_mut(&m.channel_id) else {
@@ -173,6 +193,7 @@ impl DmState {
     pub fn clear(&mut self) {
         self.rows.clear();
         self.closed_at.clear();
+        self.opened_at.clear();
     }
 }
 

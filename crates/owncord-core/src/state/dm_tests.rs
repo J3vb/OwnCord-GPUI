@@ -111,3 +111,61 @@ fn a_list_read_before_live_frames_does_not_undo_them() {
     s.apply_dm_list(&[summary(41, 0, 2)], s.dm_closes());
     assert!(s.is_open_dm(c(41)));
 }
+
+fn named(channel: i64, name: &str) -> DmSummary {
+    let mut s = summary(channel, 0, 0);
+    s.name = name.to_owned();
+    s.is_group = true;
+    s
+}
+
+fn name_of(s: &DomainState, channel: i64) -> Option<String> {
+    s.dm_list()
+        .iter()
+        .find(|r| r.id == c(channel))
+        .map(|r| r.name.to_string())
+}
+
+/// A group route's reply shows the change at once, and a group that is new
+/// to the list joins it with its counters.
+#[test]
+fn a_group_route_reply_is_applied_like_an_open_frame() {
+    let mut s = DomainState::new();
+    ready(&mut s, Some(&[named(40, "old")]));
+    let marks = s.dm_marks();
+    let d = s.apply_dm_reply(&named(40, "new"), marks);
+    assert!(d.iter().any(|k| matches!(k, DeltaKind::DmsChanged { .. })));
+    assert_eq!(name_of(&s, 40).as_deref(), Some("new"));
+    let d = s.apply_dm_reply(&named(41, "fresh"), s.dm_marks());
+    assert!(d.iter().any(|k| matches!(k, DeltaKind::DmsChanged { .. })));
+    assert_eq!(name_of(&s, 41).as_deref(), Some("fresh"));
+}
+
+/// Edge case: the viewer was removed while the route was in flight. The
+/// reply arrives after `dm_channel_close` and must not bring the group back.
+#[test]
+fn a_group_route_reply_after_a_close_does_not_bring_the_group_back() {
+    let mut s = DomainState::new();
+    ready(&mut s, Some(&[named(40, "old")]));
+    let marks = s.dm_marks();
+    s.apply_dm_close(c(40));
+    let d = s.apply_dm_reply(&named(40, "old"), marks);
+    assert!(d.iter().all(|k| !matches!(k, DeltaKind::DmsChanged { .. })));
+    assert!(!s.is_open_dm(c(40)));
+    // A request begun after the close may reopen it (added again).
+    s.apply_dm_reply(&named(40, "again"), s.dm_marks());
+    assert!(s.is_open_dm(c(40)));
+}
+
+/// A `dm_channel_open` that arrived while the route was in flight is at
+/// least as new as the reply: a reply that lost the race must not undo it.
+#[test]
+fn a_group_route_reply_does_not_undo_a_newer_open_frame() {
+    let mut s = DomainState::new();
+    ready(&mut s, Some(&[named(40, "old")]));
+    let marks = s.dm_marks();
+    // Another member renamed it again after ours; its frame came first.
+    s.apply_dm_open(&named(40, "theirs"));
+    s.apply_dm_reply(&named(40, "ours"), marks);
+    assert_eq!(name_of(&s, 40).as_deref(), Some("theirs"));
+}

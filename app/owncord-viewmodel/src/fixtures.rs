@@ -129,6 +129,7 @@ pub fn messages_with(channel: i64, texts: &[impl AsRef<str>]) -> Arc<[Arc<Messag
                 reactions: Arc::default(),
                 pinned: false,
                 thread: None,
+                group_event: None,
                 state: RowState::Delivered,
             })
         })

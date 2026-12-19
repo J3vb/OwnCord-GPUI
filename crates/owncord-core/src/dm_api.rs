@@ -4,7 +4,10 @@
 
 use std::sync::Arc;
 
-use owncord_proto::payloads::{DmList, OpenDmReply, OpenDmRequest};
+use owncord_proto::payloads::{
+    AddGroupMembersRequest, CreateGroupDmRequest, DmList, DmSummary, OpenDmReply, OpenDmRequest,
+    RenameGroupDmRequest, TransferGroupOwnerRequest,
+};
 use owncord_proto::{ChannelId, UserId};
 use owncord_transport::Transport;
 use secrecy::SecretString;
@@ -29,6 +32,57 @@ pub trait DmSource: Send + Sync + 'static {
     /// `DELETE /api/v1/dms/{id}`: closes a 1:1 DM or leaves a group. The
     /// server confirms with `dm_channel_close`.
     fn close(&self, channel: ChannelId) -> BoxFuture<'static, Result<(), ApiError>>;
+
+    /// `POST /api/v1/dms/group` (201): creates a group of the caller and
+    /// 2 to 8 `recipients`; `name` may be `""`. Answers the new group from
+    /// the creator's seat.
+    fn create_group(
+        &self,
+        recipients: Vec<UserId>,
+        name: String,
+    ) -> BoxFuture<'static, Result<DmSummary, ApiError>>;
+
+    /// `PATCH /api/v1/dms/{id}`: sets or (with `""`) clears a group's name.
+    /// `None` is a `204`: the change happened, the summary follows as
+    /// `dm_channel_open` (api.md; D-132).
+    fn rename_group(
+        &self,
+        channel: ChannelId,
+        name: String,
+    ) -> BoxFuture<'static, Result<Option<DmSummary>, ApiError>>;
+
+    /// `POST /api/v1/dms/{id}/members`: adds 1 to 9 people. `None` is a
+    /// `204`, as for [`DmSource::rename_group`].
+    fn add_members(
+        &self,
+        channel: ChannelId,
+        users: Vec<UserId>,
+    ) -> BoxFuture<'static, Result<Option<DmSummary>, ApiError>>;
+
+    /// `DELETE /api/v1/dms/{id}/members/{user}` (204, owner only). The
+    /// removed member gets `dm_channel_close`, the rest a refreshed
+    /// `dm_channel_open`.
+    fn remove_member(
+        &self,
+        channel: ChannelId,
+        user: UserId,
+    ) -> BoxFuture<'static, Result<(), ApiError>>;
+
+    /// `PUT /api/v1/dms/{id}/owner` (owner only). `None` is a `204`, as for
+    /// [`DmSource::rename_group`].
+    fn transfer_owner(
+        &self,
+        channel: ChannelId,
+        user: UserId,
+    ) -> BoxFuture<'static, Result<Option<DmSummary>, ApiError>>;
+
+    /// `DELETE /api/v1/dms/{id}/icon`. `None` is a `204`, as for
+    /// [`DmSource::rename_group`]. Uploading an icon is not a DM route of
+    /// this trait.
+    fn remove_icon(
+        &self,
+        channel: ChannelId,
+    ) -> BoxFuture<'static, Result<Option<DmSummary>, ApiError>>;
 }
 
 /// A session without DM routes: every call is [`ApiError::Unavailable`].
@@ -45,6 +99,53 @@ impl DmSource for NoDms {
     }
 
     fn close(&self, _channel: ChannelId) -> BoxFuture<'static, Result<(), ApiError>> {
+        Box::pin(async { Err(ApiError::Unavailable) })
+    }
+
+    fn create_group(
+        &self,
+        _recipients: Vec<UserId>,
+        _name: String,
+    ) -> BoxFuture<'static, Result<DmSummary, ApiError>> {
+        Box::pin(async { Err(ApiError::Unavailable) })
+    }
+
+    fn rename_group(
+        &self,
+        _channel: ChannelId,
+        _name: String,
+    ) -> BoxFuture<'static, Result<Option<DmSummary>, ApiError>> {
+        Box::pin(async { Err(ApiError::Unavailable) })
+    }
+
+    fn add_members(
+        &self,
+        _channel: ChannelId,
+        _users: Vec<UserId>,
+    ) -> BoxFuture<'static, Result<Option<DmSummary>, ApiError>> {
+        Box::pin(async { Err(ApiError::Unavailable) })
+    }
+
+    fn remove_member(
+        &self,
+        _channel: ChannelId,
+        _user: UserId,
+    ) -> BoxFuture<'static, Result<(), ApiError>> {
+        Box::pin(async { Err(ApiError::Unavailable) })
+    }
+
+    fn transfer_owner(
+        &self,
+        _channel: ChannelId,
+        _user: UserId,
+    ) -> BoxFuture<'static, Result<Option<DmSummary>, ApiError>> {
+        Box::pin(async { Err(ApiError::Unavailable) })
+    }
+
+    fn remove_icon(
+        &self,
+        _channel: ChannelId,
+    ) -> BoxFuture<'static, Result<Option<DmSummary>, ApiError>> {
         Box::pin(async { Err(ApiError::Unavailable) })
     }
 }
@@ -67,6 +168,17 @@ impl RestDms {
     pub fn new(transport: Arc<Transport>, token: SecretString) -> Self {
         Self { transport, token }
     }
+}
+
+/// The summary a group route answers with; an empty body is the `204` the
+/// docs allow after the change committed, not a failure.
+fn summary_or_none(what: &'static str, body: &[u8]) -> Result<Option<DmSummary>, ApiError> {
+    if body.iter().all(u8::is_ascii_whitespace) {
+        return Ok(None);
+    }
+    owncord_proto::decode_json::<DmSummary>(what, text(body)?)
+        .map(Some)
+        .map_err(|_| ApiError::BadReply)
 }
 
 fn text(body: &[u8]) -> Result<&str, ApiError> {
@@ -115,5 +227,158 @@ impl DmSource for RestDms {
                 .await?;
             Ok(())
         })
+    }
+
+    fn create_group(
+        &self,
+        recipients: Vec<UserId>,
+        name: String,
+    ) -> BoxFuture<'static, Result<DmSummary, ApiError>> {
+        let this = self.clone();
+        Box::pin(async move {
+            let body = this
+                .transport
+                .post_json(
+                    "/api/v1/dms/group",
+                    &CreateGroupDmRequest {
+                        recipient_ids: recipients,
+                        name,
+                    },
+                    Some(&this.token),
+                    Some(DM_SMALL_BODY_CAP),
+                )
+                .await?;
+            // The 201 always carries the summary; without it the caller
+            // could not name the new group.
+            summary_or_none("group dm create", &body)?.ok_or(ApiError::BadReply)
+        })
+    }
+
+    fn rename_group(
+        &self,
+        channel: ChannelId,
+        name: String,
+    ) -> BoxFuture<'static, Result<Option<DmSummary>, ApiError>> {
+        let this = self.clone();
+        Box::pin(async move {
+            let body = this
+                .transport
+                .patch_json(
+                    &format!("/api/v1/dms/{channel}"),
+                    &RenameGroupDmRequest { name },
+                    Some(&this.token),
+                    Some(DM_SMALL_BODY_CAP),
+                )
+                .await?;
+            summary_or_none("group dm rename", &body)
+        })
+    }
+
+    fn add_members(
+        &self,
+        channel: ChannelId,
+        users: Vec<UserId>,
+    ) -> BoxFuture<'static, Result<Option<DmSummary>, ApiError>> {
+        let this = self.clone();
+        Box::pin(async move {
+            let body = this
+                .transport
+                .post_json(
+                    &format!("/api/v1/dms/{channel}/members"),
+                    &AddGroupMembersRequest { user_ids: users },
+                    Some(&this.token),
+                    Some(DM_SMALL_BODY_CAP),
+                )
+                .await?;
+            summary_or_none("group dm add", &body)
+        })
+    }
+
+    fn remove_member(
+        &self,
+        channel: ChannelId,
+        user: UserId,
+    ) -> BoxFuture<'static, Result<(), ApiError>> {
+        let this = self.clone();
+        Box::pin(async move {
+            this.transport
+                .delete(
+                    &format!("/api/v1/dms/{channel}/members/{user}"),
+                    Some(&this.token),
+                    Some(DM_SMALL_BODY_CAP),
+                )
+                .await?;
+            Ok(())
+        })
+    }
+
+    fn transfer_owner(
+        &self,
+        channel: ChannelId,
+        user: UserId,
+    ) -> BoxFuture<'static, Result<Option<DmSummary>, ApiError>> {
+        let this = self.clone();
+        Box::pin(async move {
+            let body = this
+                .transport
+                .put_json(
+                    &format!("/api/v1/dms/{channel}/owner"),
+                    &TransferGroupOwnerRequest { user_id: user },
+                    Some(&this.token),
+                    Some(DM_SMALL_BODY_CAP),
+                )
+                .await?;
+            summary_or_none("group dm owner", &body)
+        })
+    }
+
+    fn remove_icon(
+        &self,
+        channel: ChannelId,
+    ) -> BoxFuture<'static, Result<Option<DmSummary>, ApiError>> {
+        let this = self.clone();
+        Box::pin(async move {
+            let body = this
+                .transport
+                .delete(
+                    &format!("/api/v1/dms/{channel}/icon"),
+                    Some(&this.token),
+                    Some(DM_SMALL_BODY_CAP),
+                )
+                .await?;
+            summary_or_none("group dm icon", &body)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SUMMARY: &str = r#"{"channel_id": 100, "name": "Lunch crew", "is_group": true,
+        "owner_id": 2, "icon": "", "recipients": [], "last_message_id": null,
+        "last_message": "", "last_message_at": "", "unread_count": 0}"#;
+
+    /// Edge case: the 200 routes may answer `204 No Content` once the change
+    /// committed. An empty body is "no summary yet", not a failure.
+    #[test]
+    fn an_empty_reply_is_no_summary_not_an_error() {
+        assert_eq!(summary_or_none("x", b"").unwrap(), None);
+        assert_eq!(summary_or_none("x", b" \n").unwrap(), None);
+        let s = summary_or_none("x", SUMMARY.as_bytes()).unwrap().unwrap();
+        assert_eq!(s.channel_id.get(), 100);
+        assert!(s.is_group);
+    }
+
+    #[test]
+    fn a_body_that_is_not_a_summary_is_a_bad_reply() {
+        assert!(matches!(
+            summary_or_none("x", b"{\"ok\":true}"),
+            Err(ApiError::BadReply)
+        ));
+        assert!(matches!(
+            summary_or_none("x", &[0xff, 0xfe]),
+            Err(ApiError::BadReply)
+        ));
     }
 }
