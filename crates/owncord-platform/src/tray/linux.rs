@@ -26,6 +26,8 @@ struct Item {
     id: String,
     title: String,
     icon: Vec<ksni::Icon>,
+    /// `state.icon` converted, when there is one.
+    badge_icon: Vec<ksni::Icon>,
     state: TrayState,
     handler: TrayHandler,
 }
@@ -40,7 +42,15 @@ impl ksni::Tray for Item {
     }
 
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-        self.icon.clone()
+        if self.badge_icon.is_empty() {
+            self.icon.clone()
+        } else {
+            self.badge_icon.clone()
+        }
+    }
+
+    fn x_ayatana_label(&self) -> String {
+        self.state.label.clone().unwrap_or_default()
     }
 
     fn tool_tip(&self) -> ksni::ToolTip {
@@ -109,6 +119,17 @@ fn argb(icon: &TrayIcon) -> Result<ksni::Icon, TrayError> {
     })
 }
 
+/// The state's replacement icon, converted; empty when it has none or it
+/// is malformed (the starting icon shows then).
+fn badge_icon(state: &TrayState) -> Vec<ksni::Icon> {
+    state
+        .icon
+        .as_ref()
+        .and_then(|icon| argb(icon).ok())
+        .into_iter()
+        .collect()
+}
+
 /// The newest state asked for. Updates apply this, not the state they were
 /// made with, so tasks that run out of order still end on the newest.
 #[derive(Debug, Default)]
@@ -175,6 +196,7 @@ impl LinuxTray {
             id: id.to_owned(),
             title: title.to_owned(),
             icon: vec![argb(icon)?],
+            badge_icon: badge_icon(&state),
             state,
             handler,
         };
@@ -194,7 +216,10 @@ impl LinuxTray {
         let handle = self.handle.clone();
         record_then_apply(&self.latest, state, move |newest| async move {
             handle
-                .update(move |item| item.state = newest)
+                .update(move |item| {
+                    item.badge_icon = badge_icon(&newest);
+                    item.state = newest;
+                })
                 .await
                 .is_some()
         })
@@ -218,7 +243,7 @@ mod tests {
     fn state(tooltip: &str) -> TrayState {
         TrayState {
             tooltip: tooltip.to_owned(),
-            entries: Vec::new(),
+            ..TrayState::default()
         }
     }
 

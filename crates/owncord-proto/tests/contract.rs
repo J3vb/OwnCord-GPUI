@@ -14,17 +14,18 @@
 )]
 
 use owncord_proto::payloads::{
-    Auth, AuthError, AuthOk, ChannelActivity, ChannelCategories, ChannelCreate, ChannelDelete,
-    ChannelUpdate, ChatBulkDeleted, ChatDelete, ChatDeleted, ChatEdit, ChatEdited, ChatMessage,
-    ChatPinned, ChatSend, ChatSendOk, EmojiUpdate, ErrorFrame, GameActivityPolicy, MemberBan,
-    MemberJoin, MemberTimeouts, MemberUpdate, MemberUpdateBatch, MentionCount, MessageLinkPreviews,
-    NotificationDefault, NsfwAck, Ping, Pong, Presence, PresenceBatch, ReactionAdd, ReactionRemove,
-    ReactionTarget, ReactionUpdate, ReadState, Ready, RolesUpdate, ServerPayload, ServerRestart,
-    ServerSettingsUpdate, SidebarPinOk, SidebarPinsUpdate, StickerUpdate, Typing,
-    UploadPolicyUpdate, UserUpdate, VideoBitrateCap, VoiceDeafen, VoiceDisconnected,
-    VoiceE2eeAnnounceIn, VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest,
-    VoiceLeft, VoiceMoved, VoiceMute, VoiceRosterFrame, VoiceSpeak, VoiceStateFrame, VoiceTextChat,
-    VoiceTokenFrame, VoiceWatch,
+    AppealStatus, Auth, AuthError, AuthOk, ChannelActivity, ChannelCategories, ChannelCreate,
+    ChannelDelete, ChannelUpdate, ChatBulkDeleted, ChatDelete, ChatDeleted, ChatEdit, ChatEdited,
+    ChatMessage, ChatPinned, ChatSend, ChatSendOk, CommandReply, EmojiUpdate, ErrorFrame,
+    GameActivityPolicy, JoinAlarm, MemberBan, MemberJoin, MemberTimeouts, MemberUpdate,
+    MemberUpdateBatch, MentionCount, MessageLinkPreviews, ModAction, ModQueue, NotificationDefault,
+    NsfwAck, Ping, PluginBroadcast, PollCreateOk, PollEndOk, PollUpdate, PollVoteOk, Pong,
+    Presence, PresenceBatch, ReactionAdd, ReactionRemove, ReactionTarget, ReactionUpdate,
+    ReadState, Ready, RolesUpdate, ServerPayload, ServerRestart, ServerSettingsUpdate,
+    SidebarPinOk, SidebarPinsUpdate, StickerUpdate, Typing, UploadPolicyUpdate, UserUpdate,
+    VideoBitrateCap, VoiceDeafen, VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeOfferIn,
+    VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceMoved, VoiceMute,
+    VoiceRosterFrame, VoiceSpeak, VoiceStateFrame, VoiceTextChat, VoiceTokenFrame, VoiceWatch,
 };
 use owncord_proto::{
     ChannelId, ClientFrame, ClientMsgType, Envelope, MessageId, OWNCORD_COMMIT, PROTOCOL_EPOCH,
@@ -186,6 +187,16 @@ fn decoder(kind: &str) -> Option<Decoder> {
         "video_bitrate_cap" => d::<VideoBitrateCap>,
         "notification_default" => d::<NotificationDefault>,
         "voice_text_chat" => d::<VoiceTextChat>,
+        "poll_create_ok" => d::<PollCreateOk>,
+        "poll_vote_ok" => d::<PollVoteOk>,
+        "poll_end_ok" => d::<PollEndOk>,
+        "poll_update" => d::<PollUpdate>,
+        "mod_queue" => d::<ModQueue>,
+        "mod_action" => d::<ModAction>,
+        "appeal_status" => d::<AppealStatus>,
+        "join_alarm" => d::<JoinAlarm>,
+        "command_reply" => d::<CommandReply>,
+        "plugin_broadcast" => d::<PluginBroadcast>,
         _ => return None,
     })
 }
@@ -276,6 +287,13 @@ const BASELINE: &[&str] = &[
     "nsfw_ack",
     "emoji_update",
     "upload_policy",
+    "poll_create_ok",
+    "poll_vote_ok",
+    "poll_end_ok",
+    "poll_update",
+    "mod_queue",
+    "mod_action",
+    "appeal_status",
 ];
 
 /// Modelled types no epoch-2 fixture journey carries: each has a doc-sample
@@ -292,6 +310,9 @@ const MODELLED_WITHOUT_FIXTURE: &[&str] = &[
     "video_bitrate_cap",
     "notification_default",
     "voice_text_chat",
+    "join_alarm",
+    "command_reply",
+    "plugin_broadcast",
 ];
 
 #[test]
@@ -632,6 +653,66 @@ const FIELDS: &[(&str, &str, Keys)] = &[
         &[("blocked_extensions", true), ("allowed_extensions", true)],
     ),
     ("emoji_update", "", &[("emoji", true)]),
+    (
+        "poll_update",
+        "",
+        &[
+            ("channel_id", true),
+            ("message_id", true),
+            ("version", true),
+            ("total_voters", true),
+            ("counts", true),
+            ("ended", true),
+            ("ended_at", false),
+            ("user_id", false),
+            ("answer_ids", false),
+        ],
+    ),
+    (
+        "poll_update",
+        "/counts/0",
+        &[("answer_id", true), ("count", true)],
+    ),
+    (
+        "poll_vote_ok",
+        "",
+        &[
+            ("message_id", true),
+            ("version", true),
+            ("answer_ids", true),
+        ],
+    ),
+    (
+        "poll_create_ok",
+        "",
+        &[
+            ("message_id", true),
+            ("channel_id", true),
+            ("client_message_id", true),
+            ("deduplicated", false),
+        ],
+    ),
+    ("poll_end_ok", "", &[("message_id", true)]),
+    (
+        "mod_queue",
+        "",
+        &[("report_id", false), ("appeal_id", false), ("state", true)],
+    ),
+    (
+        "mod_action",
+        "",
+        &[
+            ("id", true),
+            ("kind", true),
+            ("reason", false),
+            ("expires_at", false),
+        ],
+    ),
+    (
+        "appeal_status",
+        "",
+        &[("id", true), ("state", true), ("decision_note", false)],
+    ),
     (
         "emoji_update",
         "/emoji/0",

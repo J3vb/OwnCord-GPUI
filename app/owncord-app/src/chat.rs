@@ -16,8 +16,9 @@ impl ChatActions for ClientChat {
         session: SessionId,
         channel: ChannelId,
         text: String,
-        _cx: &mut App,
+        cx: &mut App,
     ) -> Result<(), SendRejected> {
+        crate::idle::note_activity(&self.0, cx);
         // The local echo and its fate arrive through the deltas; the ticket
         // is for callers that wait on the outbox.
         self.0

@@ -124,6 +124,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         client
             .handle()
             .set_peer_pins(Arc::clone(&persistence.peer_pins));
+        persistence.attach_settings(&client.handle().settings());
         (client, persistence)
     };
     let (client, persistence) = client;
@@ -166,7 +167,9 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             // Before the tray starts: its icon shows the count this keeps.
             watchers.push(crate::platform::watch_unread(&models, tray_text(), cx));
         }
-        keep_for_app_lifetime(vec![pump, dispatch], watchers, cx);
+        let (idle_poll, idle_keys) = crate::idle::start(handle.clone(), cx);
+        watchers.push(idle_keys);
+        keep_for_app_lifetime(vec![pump, dispatch, idle_poll], watchers, cx);
         if let Some(first) = first_event.filter(|e| *e != PlatformEvent::Activate) {
             events_tx.offer(first);
         }

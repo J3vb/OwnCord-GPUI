@@ -19,11 +19,13 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
+pub mod idle;
 pub mod instance;
 pub mod keychain;
 pub mod notify;
 pub mod perms;
 pub mod scheme;
+pub mod taskbar;
 pub mod tray;
 
 pub use keychain::{
