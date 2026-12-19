@@ -175,6 +175,11 @@ impl Navigator {
         if self.session() != Some(session) {
             self.close_dm_surfaces();
         }
+        // One conversation shows in one place: a DM moving to the main
+        // pane leaves the popup.
+        if self.open_dm == Some(channel) {
+            self.open_dm = None;
+        }
         self.main = next;
         self.main_at_bottom = true;
         true
@@ -291,6 +296,10 @@ impl Navigator {
     }
 
     fn show_popup(&mut self, channel: ChannelId) -> bool {
+        // A DM the main pane shows already is not shown twice.
+        if self.main_channel() == Some(channel) {
+            return false;
+        }
         let changed = self.open_dm != Some(channel) || self.direct_open;
         if self.open_dm != Some(channel) {
             self.dm_at_bottom = true;
@@ -570,6 +579,20 @@ mod tests {
         assert!(n.move_dm_to_main(c(40)));
         assert_eq!((n.main_channel(), n.open_dm()), (Some(c(40)), None));
         assert_eq!(n.dm_tabs()[0], c(40), "the tab stays");
+        assert!(
+            !n.click_dm_tab(c(40)),
+            "a DM in the main pane gets no popup"
+        );
+        assert!(!n.open_dm_popup(c(40)));
+        assert_eq!(n.open_dm(), None);
+        n.open_dm_popup(c(41));
+        n.open_channel(s(1), c(41));
+        assert_eq!(
+            n.open_dm(),
+            None,
+            "opening it in the main pane leaves the popup"
+        );
+        n.open_channel(s(1), c(5));
         n.open_dm_popup(c(42));
         assert!(n.close_dm_tabs(&[c(42), c(41)]));
         assert_eq!((n.dm_tabs(), n.open_dm()), (&[c(40)][..], None));

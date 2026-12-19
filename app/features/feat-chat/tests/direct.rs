@@ -247,8 +247,14 @@ fn the_popup_header_moves_minimises_and_closes(cx: &mut TestAppContext) {
     assert_eq!(r.tabs().len(), 2);
 
     r.click("dm-tab-0");
+    r.vcx.simulate_input("half typed");
     r.click("dm-popup-main");
     assert_eq!(r.open_dm(), None, "the popup folds");
+    r.vcx.run_until_parked();
+    let text = r
+        .shell
+        .read_with(&r.vcx, |s, cx| s.composer().value(cx).to_string());
+    assert_eq!(text, "half typed", "the popup's draft moves with the DM");
     assert_eq!(r.tabs().len(), 2, "the tab stays");
     let (open, title) = r
         .shell
@@ -260,10 +266,13 @@ fn the_popup_header_moves_minimises_and_closes(cx: &mut TestAppContext) {
         "titled as a DM, not a channel"
     );
 
+    // The DM in the main pane gets no second view in a popup.
     r.click("dm-tab-0");
+    assert_eq!(r.open_dm(), None);
+    r.click("dm-tab-1");
     r.click("dm-popup-close");
     assert_eq!(r.open_dm(), None);
-    assert_eq!(r.tabs(), vec![ch(DM)], "the tab closed");
+    assert_eq!(r.tabs(), vec![ch(DM + 1)], "the tab closed");
 }
 
 /// A tab's x closes that tab and leaves the popup of another DM alone.

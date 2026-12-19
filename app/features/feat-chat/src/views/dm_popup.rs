@@ -49,7 +49,7 @@ impl DirectDock {
 
     /// Parks the composer's text as the draft of the conversation it was
     /// typed in.
-    fn park_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn park_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(open) = self.popup.take() else {
             return;
         };
@@ -269,8 +269,8 @@ impl DirectDock {
                                     IconName::Maximize,
                                     Text::new(Key::DmOpenMain),
                                 )
-                                .on_click(move |_, cx| {
-                                    main.update(cx, |d, cx| d.move_to_main(cx)).ok();
+                                .on_click(move |window, cx| {
+                                    main.update(cx, |d, cx| d.move_to_main(window, cx)).ok();
                                 }),
                             ),
                         )

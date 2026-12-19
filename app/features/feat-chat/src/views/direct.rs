@@ -233,11 +233,13 @@ impl DirectDock {
         cx.notify();
     }
 
-    /// The popup's "Open in the main chat".
-    pub(crate) fn move_to_main(&mut self, cx: &mut Context<Self>) {
+    /// The popup's "Open in the main chat": the popup's text is parked
+    /// first, so the main composer opens with it.
+    pub(crate) fn move_to_main(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(channel) = self.popup.as_ref().map(|p| p.channel) else {
             return;
         };
+        self.park_draft(window, cx);
         self.nav_update(cx, |n| n.move_dm_to_main(channel));
     }
 
