@@ -27,6 +27,8 @@ pub struct VisiblePanes {
     pub window_focused: bool,
     /// The main pane is scrolled to the bottom.
     pub main_at_bottom: bool,
+    /// The DM popup is scrolled to the bottom.
+    pub dm_at_bottom: bool,
 }
 
 /// One thing the session must do after a panes change.

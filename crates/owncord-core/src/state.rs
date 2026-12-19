@@ -22,7 +22,7 @@ use crate::members::{Members, ReadyMembers};
 use crate::outbox::{Ack, Outbox};
 use crate::read_state::{ReadPanes, ReadTracker};
 use crate::rows::{
-    Byline, ChannelRow, DmRow, MessageKey, MessageRow, ReplyRef, RowState, UnreadRow,
+    Byline, CardOffer, ChannelRow, DmRow, MessageKey, MessageRow, ReplyRef, RowState, UnreadRow,
 };
 use crate::server_state::ServerState;
 use crate::typing::TypingState;
@@ -441,16 +441,20 @@ impl DomainState {
         self.read_sync()
     }
 
-    /// Reads the channel being read up to the newest row its window shows,
-    /// once the window is live.
+    /// Reads each conversation being read up to the newest row its window
+    /// shows, once the window is live.
     fn read_sync(&mut self) -> Vec<DeltaKind> {
-        let shown = self.read.reading().and_then(|c| {
-            self.windows
+        let reading: Vec<ChannelId> = self.read.reading().collect();
+        let mut out = Vec::new();
+        for c in reading {
+            let shown = self
+                .windows
                 .get(&WindowKey(c))
                 .filter(|w| !w.stale && w.newer == HistoryEdge::End)
-                .and_then(|w| w.rows.keys().next_back().copied())
-        });
-        self.read.sync(shown).into_iter().collect()
+                .and_then(|w| w.rows.keys().next_back().copied());
+            out.extend(self.read.sync(c, shown));
+        }
+        out
     }
 
     /// A mark that could not be written goes back in the queue.
@@ -486,9 +490,9 @@ impl DomainState {
         self.read.take_marks(now)
     }
 
-    /// The channel whose counters the reader keeps at zero (it is read).
-    pub fn reading(&self) -> Option<ChannelId> {
-        self.read.reading()
+    /// Whether the reader keeps `channel`'s counters at zero (it is read).
+    pub fn is_reading(&self, channel: ChannelId) -> bool {
+        self.read.is_reading(channel)
     }
 
     /// A channel's unread counters.
@@ -1661,7 +1665,11 @@ impl DomainState {
         win.remember(RecentChange::Cards(Arc::new(f.clone())));
         if let Some(held) = win.held_live.get_mut(&f.message_id) {
             let mut row = (**held).clone();
-            if row.link_cards.offer(&f.content_version, &f.link_previews) {
+            if row
+                .link_cards
+                .offer(&f.content_version, &f.link_previews)
+                .stored()
+            {
                 *held = Arc::new(row);
             }
         }
@@ -1669,12 +1677,19 @@ impl DomainState {
             return Vec::new();
         };
         let mut row = (**old).clone();
-        if !row.link_cards.offer(&f.content_version, &f.link_previews) {
+        // A version-only change is stored without a redraw, so a late frame
+        // built for an older version cannot bring old cards back.
+        let offer = row.link_cards.offer(&f.content_version, &f.link_previews);
+        if !offer.stored() {
             return Vec::new();
         }
         let row = Arc::new(row);
         win.rows.insert(f.message_id, Arc::clone(&row));
-        vec![DeltaKind::MessageReplaced { window: w, row }]
+        if offer == CardOffer::Changed {
+            vec![DeltaKind::MessageReplaced { window: w, row }]
+        } else {
+            Vec::new()
+        }
     }
 
     /// `chat_deleted`.
