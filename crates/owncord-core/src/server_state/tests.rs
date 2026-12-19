@@ -174,3 +174,37 @@ fn emoji_and_stickers_replace_wholesale_and_look_up_by_shortcode() {
     assert_eq!(&*set[0].name, "Party");
     assert_eq!(set[0].emoji, None, "an empty related emoji is none");
 }
+
+/// Edge case 1 of F5b: a list read that started before a live
+/// `emoji_update` must not undo it, and a read from an earlier `ready`
+/// (a reconnect superseded it) never lands after a newer one.
+#[test]
+fn a_list_read_older_than_a_frame_or_a_newer_read_does_not_land() {
+    let mut s = ServerState::new();
+    let e = |id: i64, code: &str| WireEmoji {
+        id,
+        shortcode: code.into(),
+        url: format!("/api/v1/emoji/{id}/image"),
+    };
+    let st = |id: i64| WireSticker {
+        id,
+        name: format!("s{id}"),
+        emoji: None,
+        url: format!("/api/v1/stickers/{id}/image"),
+    };
+    // A frame arrives while the read is out: the read's older list is dropped.
+    let read = s.begin_list_read();
+    s.apply_emoji(&[e(1, "new")]);
+    assert!(s.apply_emoji_list(read, &[e(2, "old")]).is_empty());
+    assert_eq!(&*s.emoji()[0].shortcode, "new");
+    // The stickers of that read had no frame meanwhile: they land.
+    assert_eq!(s.apply_sticker_list(read, &[st(1)]).len(), 1);
+
+    // A reconnect starts a second read; the first one answers last.
+    let first = s.begin_list_read();
+    let second = s.begin_list_read();
+    assert_eq!(s.apply_emoji_list(second, &[e(3, "fresh")]).len(), 1);
+    assert!(s.apply_emoji_list(first, &[e(4, "stale")]).is_empty());
+    assert!(s.apply_sticker_list(first, &[]).is_empty());
+    assert_eq!(&*s.emoji()[0].shortcode, "fresh");
+}

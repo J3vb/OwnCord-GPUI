@@ -13,6 +13,7 @@
 pub mod accumulator;
 pub mod actions;
 pub mod alerts;
+pub mod asset_api;
 pub mod connection;
 pub mod delta;
 pub mod dm_api;
@@ -35,6 +36,7 @@ pub use accumulator::{
     DeltaAccumulator, DeltaSink, DeltaView, PushOutcome, SharedAccumulator, WINDOW_OVERFLOW_ROWS,
 };
 pub use alerts::{AlertMemory, AlertSink, LiveAlert, ReplayGate};
+pub use asset_api::{AssetSource, NoAssets, RestAssets};
 pub use connection::{
     Backoff, Connector, FrameReader, FrameWriter, SessionConfig, Socket, SystemClock,
     TransportConnector, WallClock,
@@ -53,7 +55,7 @@ pub use rows::{
 pub use search::{
     NoSearch, RestSearch, SEARCH_PAGE, SearchFailure, SearchRequest, SearchSort, SearchSource,
 };
-pub use server_state::{ServerState, emoji_by_shortcode};
+pub use server_state::{ListRead, ServerState, emoji_by_shortcode};
 pub use session::{
     AttemptId, CommandRoom, ConnectionState, LeaveOutcome, SendTicket, ServerSession,
     SessionCommand, SessionCounters, SessionExit, SessionHandle, SessionParams, VoiceFrame,
