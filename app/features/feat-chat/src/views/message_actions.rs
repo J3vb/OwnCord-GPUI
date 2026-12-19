@@ -162,6 +162,12 @@ impl ServerShell {
             self.remeasure_row(key, cx);
         }
         self.remeasure_edited(cx);
+        // Up may pick a row above the fold: the field must be on screen.
+        let key = row.key;
+        if let Some(open) = self.open.as_ref() {
+            open.list
+                .update(cx, |l: &mut MessageList, cx| l.reveal_key(key, cx));
+        }
         cx.notify();
     }
 
