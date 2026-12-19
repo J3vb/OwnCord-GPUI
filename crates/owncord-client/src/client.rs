@@ -22,9 +22,10 @@ use std::time::Duration;
 
 use owncord_core::presence::PresenceChange;
 use owncord_core::{
-    ConnectionState, Connector, DeltaGroup, DeltaKind, HistorySource, LeaveOutcome, RestHistory,
-    Rev, SendTicket, ServerSession, SessionCommand, SessionConfig, SessionHandle, SessionParams,
-    SharedAccumulator, SystemClock, TransportConnector, VisiblePanes, WallClock, WindowKey,
+    ConnectionState, Connector, DeltaGroup, DeltaKind, DmSource, HistorySource, LeaveOutcome,
+    NoDms, RestDms, RestHistory, Rev, SendTicket, ServerSession, SessionCommand, SessionConfig,
+    SessionHandle, SessionParams, SharedAccumulator, SystemClock, TransportConnector, VisiblePanes,
+    WallClock, WindowKey,
 };
 use owncord_platform::{AccountKind, Keychain, KeychainAccount};
 use owncord_proto::payloads::UserStatus;
@@ -40,7 +41,7 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::alert_queue::AlertQueue;
-use crate::error::ClientError;
+use crate::error::{ClientError, DmError};
 use crate::servers::ServerMap;
 use crate::settings::SettingsStore;
 use crate::signin::SignOutApi;
@@ -123,6 +124,8 @@ pub struct ConnectParams {
     pub connector: Arc<dyn Connector>,
     /// History over REST.
     pub history: Arc<dyn HistorySource>,
+    /// The DM routes ([`NoDms`] over a bare connector).
+    pub dms: Arc<dyn DmSource>,
     /// Session timings.
     pub config: SessionConfig,
     /// The wall clock.
@@ -166,6 +169,7 @@ impl ConnectParams {
             token,
             connector,
             history,
+            dms: Arc::new(NoDms),
             config: SessionConfig::default(),
             clock: Arc::new(SystemClock),
             identity_public_key: None,
@@ -182,6 +186,7 @@ impl ConnectParams {
             profile,
             server: Some(transport.addr().clone()),
             history: Arc::new(RestHistory::new(Arc::clone(&transport), token.clone())),
+            dms: Arc::new(RestDms::new(Arc::clone(&transport), token.clone())),
             connector: Arc::new(TransportConnector::new(transport)),
             token,
             config: SessionConfig::default(),
@@ -685,6 +690,7 @@ impl ClientHandle {
                 config: params.config,
                 connector: params.connector,
                 history: params.history,
+                dms: params.dms,
                 clock: params.clock,
                 sink: Arc::clone(&inner.deltas) as _,
                 alerts: Some(Arc::clone(&inner.alerts) as _),
@@ -826,6 +832,40 @@ impl ClientHandle {
         Ok(self
             .session_handle(session)?
             .command(SessionCommand::NetworkUp)?)
+    }
+
+    /// Opens (or creates) the 1:1 DM with `user` in `session`. Answers once
+    /// the session's DM list holds it (a `DmsChanged` delta went out first).
+    ///
+    /// # Errors
+    ///
+    /// [`DmError`]: the session is gone or busy, or the server refused.
+    pub async fn open_dm(&self, session: SessionId, user: UserId) -> Result<ChannelId, DmError> {
+        let rx = self
+            .session_handle(session)?
+            .open_dm(user)
+            .map_err(ClientError::from)?;
+        match rx.await {
+            Ok(result) => Ok(result?),
+            Err(_) => Err(DmError::Client(ClientError::NoSession)),
+        }
+    }
+
+    /// Closes a 1:1 DM or leaves a group in `session`. The DM leaves the
+    /// list when the server confirms.
+    ///
+    /// # Errors
+    ///
+    /// As [`Client::open_dm`].
+    pub async fn close_dm(&self, session: SessionId, channel: ChannelId) -> Result<(), DmError> {
+        let rx = self
+            .session_handle(session)?
+            .close_dm(channel)
+            .map_err(ClientError::from)?;
+        match rx.await {
+            Ok(result) => Ok(result?),
+            Err(_) => Err(DmError::Client(ClientError::NoSession)),
+        }
     }
 
     /// Reads one page of older history into `window` (section 4.8).
@@ -1208,6 +1248,7 @@ mod tests {
                 token: SecretString::from("device-a"),
                 connector: Arc::new(MemConnector::new(server.clone())),
                 history: server.history(),
+                dms: server.dms(),
                 config: SessionConfig::default(),
                 clock: Arc::new(ManualClock::new(1_800_000_000_000)),
                 identity_public_key: None,

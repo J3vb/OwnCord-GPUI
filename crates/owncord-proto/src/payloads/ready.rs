@@ -1,7 +1,9 @@
 //! `ready` (server to client), the subset this client reads so far (protocol.md "Initial
 //! State (ready)"). Fields not listed here are ignored; later lanes add them.
 
-use super::{ReadyActivity, ReadyListening, ServerPayload, WireMember, WireRole, WireTimeout};
+use super::{
+    DmSummary, ReadyActivity, ReadyListening, ServerPayload, WireMember, WireRole, WireTimeout,
+};
 use crate::ServerMsgType;
 use crate::ids::{CategoryId, ChannelId, MessageId, UserId, zero_as_none};
 use serde::{Deserialize, Deserializer};
@@ -196,6 +198,9 @@ pub struct Ready {
     /// Songs being listened to; absent without `listening_activity`.
     #[serde(default)]
     pub listening: Option<Vec<ReadyListening>>,
+    /// The reader's open DMs.
+    #[serde(default)]
+    pub dm_channels: Vec<DmSummary>,
 }
 
 impl ServerPayload for Ready {

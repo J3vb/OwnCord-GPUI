@@ -15,12 +15,13 @@
 
 use owncord_proto::payloads::{
     Auth, AuthError, AuthOk, ChannelActivity, ChannelCreate, ChannelDelete, ChannelUpdate,
-    ChatDeleted, ChatEdited, ChatMessage, ChatSend, ChatSendOk, ErrorFrame, MemberBan, MemberJoin,
-    MemberTimeouts, MemberUpdate, MemberUpdateBatch, MentionCount, Ping, Pong, Presence,
-    PresenceBatch, ReadState, Ready, RolesUpdate, ServerPayload, ServerRestart, Typing, UserUpdate,
-    VoiceDeafen, VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeOfferIn, VoiceE2eeOfferOut,
-    VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceMoved, VoiceMute, VoiceRosterFrame, VoiceSpeak,
-    VoiceStateFrame, VoiceTokenFrame, VoiceWatch,
+    ChatDeleted, ChatEdited, ChatMessage, ChatSend, ChatSendOk, DmChannelClose, DmChannelOpen,
+    ErrorFrame, MemberBan, MemberJoin, MemberTimeouts, MemberUpdate, MemberUpdateBatch,
+    MentionCount, Ping, Pong, Presence, PresenceBatch, ReadState, Ready, RolesUpdate,
+    ServerPayload, ServerRestart, Typing, UserUpdate, VoiceDeafen, VoiceDisconnected,
+    VoiceE2eeAnnounceIn, VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest,
+    VoiceLeft, VoiceMoved, VoiceMute, VoiceRosterFrame, VoiceSpeak, VoiceStateFrame,
+    VoiceTokenFrame, VoiceWatch,
 };
 use owncord_proto::{
     ChannelId, ClientFrame, ClientMsgType, Envelope, MessageId, OWNCORD_COMMIT, PROTOCOL_EPOCH,
@@ -166,6 +167,8 @@ fn decoder(kind: &str) -> Option<Decoder> {
         "presence" => d::<Presence>,
         "presence_batch" => d::<PresenceBatch>,
         "typing" => d::<Typing>,
+        "dm_channel_open" => d::<DmChannelOpen>,
+        "dm_channel_close" => d::<DmChannelClose>,
         _ => return None,
     })
 }
@@ -250,6 +253,8 @@ const BASELINE: &[&str] = &[
     "presence",
     "presence_batch",
     "typing",
+    "dm_channel_open",
+    "dm_channel_close",
 ];
 
 /// Modelled types no epoch-2 fixture journey carries: each has a doc-sample
@@ -467,6 +472,37 @@ type Keys = &'static [(&'static str, bool)];
 
 const FIELDS: &[(&str, &str, Keys)] = &[
     (
+        "dm_channel_open",
+        "",
+        &[
+            ("channel_id", true),
+            ("name", false),
+            ("is_group", false),
+            ("recipient", false),
+            ("recipients", false),
+            ("owner_id", false),
+            ("icon", false),
+            ("last_message_id", true),
+            ("last_message", true),
+            ("last_message_at", true),
+            ("unread_count", true),
+            ("mention_count", false),
+            ("last_read_message_id", false),
+        ],
+    ),
+    (
+        "dm_channel_open",
+        "/recipients/0",
+        &[
+            ("id", true),
+            ("username", true),
+            ("display_name", false),
+            ("avatar", false),
+            ("status", false),
+        ],
+    ),
+    ("dm_channel_close", "", &[("channel_id", true)]),
+    (
         "auth_ok",
         "",
         &[
@@ -517,6 +553,7 @@ const FIELDS: &[(&str, &str, Keys)] = &[
             ("server_time_ms", false),
             ("server_name", false),
             ("motd", false),
+            ("dm_channels", false),
         ],
     ),
     (

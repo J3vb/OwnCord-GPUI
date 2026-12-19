@@ -9,18 +9,19 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
 use owncord_proto::payloads::{
-    Capabilities, ChatDeleted, ChatEdited, ChatMessage, ChatSendOk, MessagePage, ReadyChannel,
-    VoiceE2eeAnnounceIn, VoiceStateRow,
+    Capabilities, ChatDeleted, ChatEdited, ChatMessage, ChatSendOk, DmSummary, MessagePage,
+    ReadyChannel, VoiceE2eeAnnounceIn, VoiceStateRow,
 };
 use owncord_proto::{ChannelId, ClientMessageId, MessageId, RequestId, UserId, WsErrorCode};
 
 use tokio::time::Instant;
 
 use crate::delta::{DeltaKind, HistoryEdge, Rev, WindowKey};
+use crate::dms::DmState;
 use crate::members::{Members, ReadyMembers};
 use crate::outbox::{Ack, Outbox};
 use crate::read_state::{ReadPanes, ReadTracker};
-use crate::rows::{Byline, ChannelRow, MessageKey, MessageRow, RowState};
+use crate::rows::{Byline, ChannelRow, DmRow, MessageKey, MessageRow, RowState, UnreadRow};
 use crate::typing::TypingState;
 
 /// Rows kept per open window (section 8: 500 per open conversation).
@@ -274,6 +275,7 @@ pub struct DomainState {
     members: Members,
     typing: TypingState,
     read: ReadTracker,
+    dms: DmState,
     outbox: Outbox,
     visible_clock: u64,
     /// Source of page generations (see `Window::page_gen`).
@@ -556,6 +558,27 @@ impl DomainState {
         clock_offset_ms: Option<i64>,
         members: Option<ReadyMembers<'_>>,
     ) -> Vec<DeltaKind> {
+        self.apply_ready_all(
+            channels,
+            capabilities,
+            voice,
+            clock_offset_ms,
+            members,
+            None,
+        )
+    }
+
+    /// The whole `ready`: [`DomainState::apply_ready_with_members`] plus the
+    /// open DMs when `dms` is given (`None` keeps the DMs held).
+    pub fn apply_ready_all(
+        &mut self,
+        channels: &[ReadyChannel],
+        capabilities: Capabilities,
+        voice: &[VoiceStateRow],
+        clock_offset_ms: Option<i64>,
+        members: Option<ReadyMembers<'_>>,
+        dms: Option<&[DmSummary]>,
+    ) -> Vec<DeltaKind> {
         let mut out = Vec::new();
         let mut next = BTreeMap::new();
         for c in channels {
@@ -608,8 +631,97 @@ impl DomainState {
         if voice_changed {
             out.push(self.voice_roster_changed());
         }
-        out.extend(self.read.ready(channels));
+        let seeds: Vec<(ChannelId, UnreadRow)> = match dms {
+            Some(list) => {
+                out.extend(self.replace_dms(list));
+                list.iter()
+                    .map(|s| (s.channel_id, crate::dms::unread_of(s)))
+                    .collect()
+            }
+            None => self
+                .dms
+                .list()
+                .iter()
+                .filter_map(|r| self.read.get(r.id).map(|u| (r.id, u)))
+                .collect(),
+        };
+        out.extend(self.read.ready_with(channels, &seeds));
         out.extend(self.read_sync());
+        out
+    }
+
+    // ----- DMs ------------------------------------------------------------
+
+    /// Every open DM, most recent first.
+    pub fn dm_list(&self) -> Arc<[Arc<DmRow>]> {
+        self.dms.list()
+    }
+
+    /// Whether `channel` is an open DM.
+    pub fn is_open_dm(&self, channel: ChannelId) -> bool {
+        self.dms.contains(channel)
+    }
+
+    /// Replaces the DM rows; closed DMs lose their window, typing and
+    /// counters. Counters are seeded by the caller.
+    fn replace_dms(&mut self, list: &[DmSummary]) -> Vec<DeltaKind> {
+        let diff = self.dms.replace(list);
+        let mut out = Vec::new();
+        for c in diff.removed {
+            out.extend(self.drop_dm(c));
+        }
+        if diff.changed {
+            out.push(DeltaKind::DmsChanged {
+                dms: self.dms.list(),
+            });
+        }
+        out
+    }
+
+    fn drop_dm(&mut self, c: ChannelId) -> Vec<DeltaKind> {
+        self.windows.remove(&WindowKey(c));
+        self.typing.channel_gone(c);
+        self.read.channel_gone(c);
+        vec![DeltaKind::ChannelRemoved { channel: c }]
+    }
+
+    /// `GET /api/v1/dms`: the fresh list and its counters.
+    pub fn apply_dm_list(&mut self, list: &[DmSummary]) -> Vec<DeltaKind> {
+        let mut out = self.replace_dms(list);
+        for s in list {
+            out.extend(self.read.seed(s.channel_id, crate::dms::unread_of(s)));
+        }
+        out.extend(self.read_sync());
+        out
+    }
+
+    /// `dm_channel_open`. A DM new to the list takes the summary's
+    /// counters; one already held keeps its live ones (the summary of an
+    /// open DM carries no read pointer).
+    pub fn apply_dm_open(&mut self, s: &DmSummary) -> Vec<DeltaKind> {
+        let (changed, added) = self.dms.open(s);
+        let mut out = Vec::new();
+        if added || self.read.get(s.channel_id).is_none() {
+            out.extend(self.read.seed(s.channel_id, crate::dms::unread_of(s)));
+        }
+        if changed {
+            out.push(DeltaKind::DmsChanged {
+                dms: self.dms.list(),
+            });
+        }
+        out.extend(self.read_sync());
+        out
+    }
+
+    /// `dm_channel_close`.
+    pub fn apply_dm_close(&mut self, c: ChannelId) -> Vec<DeltaKind> {
+        if !self.dms.close(c) {
+            return Vec::new();
+        }
+        let mut out = self.drop_dm(c);
+        out.push(DeltaKind::DmsChanged {
+            dms: self.dms.list(),
+        });
         out
     }
 
@@ -1248,6 +1360,11 @@ impl DomainState {
         let me = self.me.as_ref().map(|me| me.id);
         out.extend(self.read.message(m, me));
         out.extend(self.read_sync());
+        if self.dms.message(m) {
+            out.push(DeltaKind::DmsChanged {
+                dms: self.dms.list(),
+            });
+        }
         out
     }
 
@@ -1392,6 +1509,16 @@ impl DomainState {
 
     /// `chat_edited`.
     pub fn apply_chat_edited(&mut self, e: &ChatEdited) -> Vec<DeltaKind> {
+        let mut out = self.chat_edited_rows(e);
+        if self.dms.edited(e) {
+            out.push(DeltaKind::DmsChanged {
+                dms: self.dms.list(),
+            });
+        }
+        out
+    }
+
+    fn chat_edited_rows(&mut self, e: &ChatEdited) -> Vec<DeltaKind> {
         let w = WindowKey(e.channel_id);
         let Some(win) = self.windows.get_mut(&w) else {
             return Vec::new();
@@ -1488,6 +1615,8 @@ impl DomainState {
     }
 }
 
+#[cfg(test)]
+mod dm_tests;
 #[cfg(test)]
 mod paging_tests;
 

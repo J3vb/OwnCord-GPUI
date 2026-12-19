@@ -10,6 +10,7 @@
 mod channels;
 mod chat;
 mod connection;
+mod dms;
 mod members;
 mod presence;
 mod read_state;
@@ -27,6 +28,9 @@ pub use connection::{
     Auth, AuthError, AuthOk, ErrorFrame, GameActivityPolicy, MAX_IDENTITY_KEY_LEN,
     NotificationDefault, NotificationLevel, Ping, Pong, ReplaySource, SelfUser, ServerRestart,
     ServerSettings, UploadPolicy, VideoBitrateCap, VoiceTextChat,
+};
+pub use dms::{
+    DmChannelClose, DmChannelOpen, DmList, DmSummary, DmUser, OpenDmReply, OpenDmRequest,
 };
 pub use members::{
     MemberBan, MemberJoin, MemberTimeouts, MemberUpdate, MemberUpdateBatch, RolesUpdate,

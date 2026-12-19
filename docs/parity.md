@@ -76,7 +76,7 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| 1:1 DMs | partial: Direct button and DM tab slots only (placeholders) |
+| 1:1 DMs | partial: core keeps the DM list (from `ready`, `dm_channel_open`/`dm_channel_close`, live messages) with unread counters, and opens or closes a DM over REST; no DM screens yet |
 | Group DMs | not started |
 | Message requests | not started |
 | DM privacy | not started |

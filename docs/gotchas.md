@@ -314,6 +314,13 @@ Neutral, factual wording only: this repository is public.
 - Fix: track call ownership; show "in a call on another device", never auto-rejoin, and send `voice_leave` only for a call held here.
 - Date: 2026-12-16; Status: resolved by design.
 
+### G-400 Opening an existing DM sends the caller no frame
+- Symptom: after `POST /api/v1/dms` for someone the viewer already had a DM with, nothing new shows up, although the call returned `200`.
+- Cause: reopening (`200`) only touches the caller's own open state and emits nothing; a new DM (`201`) sends `dm_channel_open` to the recipient only. The creator learns the DM from the reply body, which carries only `channel_id` and `recipient`, not the summary. Separately, a `dm_channel_open` summary has no `last_read_message_id`.
+- Fix: the session answers `open_dm` only after it read `GET /api/v1/dms` and applied the fresh list, so the DM's row and counters exist when the UI opens it. A `dm_channel_open` for a DM already held keeps the live counters instead of the summary's.
+- Date: 2026-12-19; Status: resolved by design.
+- Refs: OwnCord `docs/api.md` "POST /api/v1/dms", `docs/protocol.md` "dm_channel_open".
+
 ### G-076 Fixture placeholders reuse `<id:string>` for client message ids
 - Symptom: contract tests fail to decode `chat_send` and `chat_send_ok` fixtures after placeholder substitution.
 - Cause: the epoch-2 fixtures write `<id:string>` both for envelope ids (UUIDs) and for `client_message_id`, which has its own strict `<13-digit ms>:<uuid v4>` format.

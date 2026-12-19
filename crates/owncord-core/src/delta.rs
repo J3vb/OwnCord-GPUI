@@ -10,7 +10,8 @@ use owncord_proto::payloads::VoiceStateRow;
 use owncord_proto::{ChannelId, ClientMessageId, SessionId, UserId};
 
 use crate::rows::{
-    ChannelRow, MemberRow, MemberTimeout, MessageKey, MessageRow, PresenceRow, RoleRow, UnreadRow,
+    ChannelRow, DmRow, MemberRow, MemberTimeout, MessageKey, MessageRow, PresenceRow, RoleRow,
+    UnreadRow,
 };
 
 /// A per-session state revision. Strictly increasing within a session: one
@@ -194,6 +195,12 @@ pub enum DeltaKind {
         channel: ChannelId,
         /// Who is typing.
         users: Arc<[UserId]>,
+    },
+    /// The viewer's open DMs, most recent first (the whole list; last
+    /// write wins). A DM that left the list also gets a `ChannelRemoved`.
+    DmsChanged {
+        /// Every open DM.
+        dms: Arc<[Arc<DmRow>]>,
     },
     /// Barrier: the session ended (section 3.5 step 5). Nothing for this
     /// session follows it.
