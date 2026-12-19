@@ -2,7 +2,9 @@
 
 use feat_chat::{ChatActions, SendRejected};
 use gpui::App;
-use owncord_client::types::{ChannelId, SessionId, UserStatus, WindowKey};
+use owncord_client::types::{
+    ChannelId, MessageAction, MessageId, SessionId, UserStatus, WindowKey,
+};
 use owncord_client::{ClientError, ClientHandle};
 use owncord_viewmodel::VoiceControl;
 
@@ -34,6 +36,21 @@ impl ChatActions for ClientChat {
                     _ => SendRejected::NoSession,
                 }
             })
+    }
+
+    fn message_action(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        message: MessageId,
+        action: MessageAction,
+        cx: &mut App,
+    ) {
+        crate::idle::note_activity(&self.0, cx);
+        // The outcome shows through the deltas (a refusal puts the row back).
+        if let Err(e) = self.0.message_action(session, channel, message, action) {
+            tracing::warn!(error = %e, "message action not sent");
+        }
     }
 
     fn load_older(&self, session: SessionId, window: WindowKey, _cx: &mut App) {

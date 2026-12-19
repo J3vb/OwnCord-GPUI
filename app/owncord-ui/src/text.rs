@@ -515,6 +515,10 @@ pub enum Key {
     BrandTagline,
     /// The server-tab overflow button, "+{count}" (UI-08).
     TabsMore,
+    /// A reply whose original is gone or not loaded (UI-26).
+    ReplyDeleted,
+    /// A reply to a message with attachments and no text, "Attachment" (UI-26).
+    ReplyAttachment,
 }
 
 fn english(key: Key) -> &'static str {
@@ -798,6 +802,8 @@ fn english(key: Key) -> &'static str {
         Key::ServersAddDuplicate => "This server is already in your list.",
         Key::ServersAddFull => "The saved-server list is full. Remove a server first.",
         Key::TabsMore => "+{count}",
+        Key::ReplyDeleted => "Original message was deleted",
+        Key::ReplyAttachment => "Attachment",
         Key::BrandTagline => "Self-hosted chat \u{2014} Your server, your rules",
     }
 }

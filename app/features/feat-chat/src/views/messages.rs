@@ -12,8 +12,10 @@ use gpui::{
     ParentElement as _, SharedString, Styled as _, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use owncord_client::types::{ChannelId, MessageKey, RowState, UserId};
-use owncord_ui::components::{Delivery, MessageRowView};
+use owncord_client::types::{ChannelId, MessageKey, MessageRow, ReplySnippet, RowState, UserId};
+use owncord_ui::components::{
+    Chip, Delivery, MessageRowView, ReactionChips, ReplyLine, ReplyQuote, first_line,
+};
 use owncord_ui::{
     Key, LinkOpen, RenderRow, RichAction, RichText, RichTextView, Text, Theme, UserText,
     link_to_open,
@@ -72,6 +74,59 @@ fn day_text(label: DayLabel) -> SharedString {
     }
 }
 
+/// The quote above a reply: the original's author and first line, or
+/// "deleted" when it is gone or not loaded.
+fn reply_quote(row: &MessageRow) -> Option<ReplyQuote> {
+    let reply = row.reply.as_ref()?;
+    Some(match &reply.snippet {
+        Some(ReplySnippet::Live {
+            author_name, text, ..
+        }) => {
+            let line = first_line(text);
+            ReplyQuote::Live {
+                author: UserText::new(author_name.to_string()),
+                text: (!line.trim().is_empty()).then(|| UserText::new(line.to_string())),
+            }
+        }
+        Some(ReplySnippet::Deleted) | None => ReplyQuote::Deleted,
+    })
+}
+
+/// The reaction chips under `row`; a click toggles the viewer's reaction.
+fn reactions(row: &MessageRow, ix: usize, ctx: &Rc<RowContext>) -> Option<AnyElement> {
+    if row.reactions.is_empty() {
+        return None;
+    }
+    let chips: Vec<Chip> = row
+        .reactions
+        .iter()
+        .map(|r| Chip {
+            emoji: r.emoji.to_string().into(),
+            count: r.count,
+            mine: r.me,
+        })
+        .collect();
+    let view = ReactionChips::new(
+        ElementId::NamedInteger("reactions".into(), ix as u64),
+        chips,
+    );
+    let view = match row.server_id() {
+        Some(message) if row.state == RowState::Delivered => {
+            let (ctx, list) = (Rc::clone(ctx), Arc::clone(&row.reactions));
+            view.on_click(Rc::new(move |chip, _, cx| {
+                if let Some(r) = list.get(chip) {
+                    let (emoji, mine) = (r.emoji.to_string(), r.me);
+                    drop(ctx.shell.update(cx, |shell, cx| {
+                        shell.toggle_reaction(message, emoji, mine, cx);
+                    }));
+                }
+            }))
+        }
+        _ => view,
+    };
+    Some(view.into_any_element())
+}
+
 fn row(r: &WindowRow, ix: usize, ctx: &Rc<RowContext>, cx: &mut App) -> AnyElement {
     let today = ctx.today.get();
     let time = match (r.starts_group, r.local_time) {
@@ -118,6 +173,8 @@ fn row(r: &WindowRow, ix: usize, ctx: &Rc<RowContext>, cx: &mut App) -> AnyEleme
                 r.starts_group,
             )
             .day(day)
+            .reply(reply_quote(&r.row).map(|q| ReplyLine::new(q).into_any_element()))
+            .footer(reactions(&r.row, ix, ctx))
             .when_some(r.local_time, |v, local| {
                 v.time_detail(
                     ElementId::NamedInteger("message-time".into(), ix as u64),

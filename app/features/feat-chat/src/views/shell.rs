@@ -12,7 +12,9 @@ use gpui::{
     ParentElement as _, Render, Styled as _, Subscription, Task, Window, div,
     prelude::FluentBuilder as _,
 };
-use owncord_client::types::{ChannelId, SessionId, WindowKey, message_too_long};
+use owncord_client::types::{
+    ChannelId, MessageAction, MessageId, ReactionAction, SessionId, WindowKey, message_too_long,
+};
 use owncord_ui::{
     ComposerEditor, ComposerEvent, FieldEvent, Key, MessageList, MessageListEvent, OverlayHost,
     Text, TextField, Theme,
@@ -476,6 +478,44 @@ impl ServerShell {
         }
     }
 
+    /// Adds the viewer's reaction `emoji` to `message` in the open channel,
+    /// or takes it off when `mine` (a click on a reaction chip, UI-27).
+    /// Nothing happens where the channel refuses reactions.
+    pub fn toggle_reaction(
+        &mut self,
+        message: MessageId,
+        emoji: String,
+        mine: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let (session, channel) = (open.session, open.channel);
+        let can_react = self
+            .models
+            .read(cx)
+            .tree
+            .read(cx)
+            .channel(channel)
+            .is_none_or(|c| c.can_react != Some(false));
+        if !can_react {
+            return;
+        }
+        let action = if mine {
+            ReactionAction::Remove
+        } else {
+            ReactionAction::Add
+        };
+        self.chat.message_action(
+            session,
+            channel,
+            message,
+            MessageAction::React { emoji, action },
+            cx,
+        );
+    }
+
     fn step_channel(&mut self, step: isize, cx: &mut Context<Self>) {
         let m = self.models.read(cx);
         let (navigator, tree) = (m.navigator.clone(), m.tree.clone());
@@ -714,6 +754,15 @@ mod tests {
             _: &mut gpui::App,
         ) -> Result<(), crate::SendRejected> {
             Ok(())
+        }
+        fn message_action(
+            &self,
+            _: SessionId,
+            _: ChannelId,
+            _: owncord_client::types::MessageId,
+            _: owncord_client::types::MessageAction,
+            _: &mut gpui::App,
+        ) {
         }
         fn load_older(&self, _: SessionId, _: WindowKey, _: &mut gpui::App) {}
         fn load_newer(&self, _: SessionId, _: WindowKey, _: &mut gpui::App) {}
