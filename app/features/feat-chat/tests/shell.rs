@@ -1963,6 +1963,83 @@ fn server_link_cards_show_under_their_message(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("link-card-12-0").is_none());
 }
 
+/// A session with no saved server key still shows its server's cards: a
+/// link that needs consent (here one whose card holds only an image) is
+/// skipped on its own, not with every embed after it.
+#[gpui::test]
+fn a_session_without_a_server_key_keeps_its_server_cards(cx: &mut TestAppContext) {
+    use std::sync::Arc;
+
+    use owncord_client::types::{
+        DeltaGroup, DeltaKind, ImageHash, LinkCards, LinkPreview, LinkPreviewImage, Rev,
+        ServerPolicies,
+    };
+
+    let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let mut texts = vec!["hello"; 12];
+    texts.push("see https://pics.example/p and https://blog.example.org/a");
+    let rows = fixtures::messages_with(fixtures::GENERAL, &texts);
+    let mut row = (*rows[12]).clone();
+    let image = Some(LinkPreviewImage {
+        hash: ImageHash::parse(&"c".repeat(64)).unwrap(),
+        width: 640,
+        height: 360,
+    });
+    row.link_cards = LinkCards {
+        version: Arc::from("t"),
+        cards: Arc::new([
+            LinkPreview {
+                url: "https://pics.example/p".into(),
+                title: None,
+                description: None,
+                site_name: None,
+                image: image.clone(),
+            },
+            LinkPreview {
+                url: "https://blog.example.org/a".into(),
+                title: Some("A post".into()),
+                description: None,
+                site_name: None,
+                image,
+            },
+        ]),
+    };
+    let mut policies = ServerPolicies::default();
+    policies.link_cards = true;
+    vcx.update(|_, cx| {
+        let servers = models.read(cx).servers.clone();
+        servers.update(cx, |s, cx| {
+            s.session_ended(session());
+            cx.notify();
+        });
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(2),
+                    vec![
+                        DeltaKind::PoliciesChanged {
+                            policies: Arc::new(policies),
+                        },
+                        DeltaKind::MessagesAppended {
+                            window: WindowKey(ch(fixtures::GENERAL)),
+                            rows: vec![Arc::new(row)],
+                        },
+                    ],
+                ),
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("message-row-12").is_some());
+    assert!(vcx.debug_bounds("external-load-12-0").is_none(), "no key");
+    assert!(
+        vcx.debug_bounds("link-card-12-1").is_some(),
+        "the server card still shows"
+    );
+}
+
 /// Opens the shell with two messages that link images on another site
 /// (rows 12 and 13), and the server saved with no choice for such content.
 fn with_image_links(

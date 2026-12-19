@@ -16,7 +16,7 @@ use gpui::{
     ParentElement as _, StatefulInteractiveElement as _, Styled as _, StyledImage as _, WeakEntity,
     Window, div, img, px,
 };
-use owncord_client::images::{ExternalFailure, ImageState, PreviewState};
+use owncord_client::images::{ExternalFailure, ImageFailure, ImageState, PreviewState};
 use owncord_client::types::{ImageHash, LinkPreviewImage, MessageRow, SessionId};
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
@@ -82,13 +82,17 @@ pub(crate) fn embeds(
                 Some(video(session, at, &open, title, still.as_ref(), scale, cx))
             }
             Embed::ExternalImage { url, host } => {
-                let k = key.get_or_insert_with(|| server(cx)).clone()?;
+                let Some(k) = key.get_or_insert_with(|| server(cx)).clone() else {
+                    continue;
+                };
                 Some(external_image(
                     session, &k, at, &url, &host, shell, scale, cx,
                 ))
             }
             Embed::SitePage { url, host } => {
-                let k = key.get_or_insert_with(|| server(cx)).clone()?;
+                let Some(k) = key.get_or_insert_with(|| server(cx)).clone() else {
+                    continue;
+                };
                 if ExternalContent::concealed(&k, &url, cx) {
                     Some(load_button(&k, at, &url, &host, shell))
                 } else {
@@ -101,7 +105,9 @@ pub(crate) fn embeds(
                 still,
                 oembed,
             } => {
-                let k = key.get_or_insert_with(|| server(cx)).clone()?;
+                let Some(k) = key.get_or_insert_with(|| server(cx)).clone() else {
+                    continue;
+                };
                 if ExternalContent::concealed(&k, &url, cx) {
                     Some(load_button(&k, at, &url, &host, shell))
                 } else {
@@ -133,10 +139,11 @@ pub(crate) fn embeds(
     )
 }
 
-/// The card of a page previewed through the broker (D-211), once its
-/// preview arrived; nothing while it loads or when the page gave nothing to
-/// show, and the failed card when the fetch failed. A picture that failed is
-/// left out.
+/// The card of a page previewed through the broker (D-211): its host alone
+/// while it loads, the card once its preview arrived, nothing when the page
+/// gave nothing to show, and the failed card when the fetch failed. A
+/// picture the site refused or that did not decode is left out; one that
+/// did not arrive keeps its box with Retry (and loads after a reconnect).
 fn site_page(
     session: SessionId,
     at: (usize, usize),
@@ -147,7 +154,7 @@ fn site_page(
 ) -> Option<AnyElement> {
     let preview = match Pictures::preview(session, url, cx) {
         PreviewState::Ready(p) => p,
-        PreviewState::Loading => return None,
+        PreviewState::Loading => return Some(loading(at, host, cx)),
         PreviewState::Failed(f) => return Some(failed(session, at, url, host, f, cx)),
     };
     let found = site_card(&preview)?;
@@ -163,7 +170,7 @@ fn site_page(
     if let Some((w, h)) = decode_box(&image, scale)
         && matches!(
             Pictures::preview_image(session, url, w, h, cx),
-            ImageState::Failed(_)
+            ImageState::Failed(f) if f != ImageFailure::Unavailable
         )
     {
         image = CardImage::None;
@@ -173,6 +180,23 @@ fn site_page(
     }
     let text = (found.title.as_deref(), found.description.as_deref());
     Some(card(session, at, url, host, text, &image, scale, cx))
+}
+
+/// A page preview still loading: the card with its host line only, so the
+/// row grows by the rest once, when the preview arrives.
+fn loading((row, ix): (usize, usize), host: &str, cx: &App) -> AnyElement {
+    let t = *Theme::of(cx);
+    shell(cx)
+        .debug_selector(move || format!("link-loading-{row}-{ix}"))
+        .px(px(PAD))
+        .py(px(10.))
+        .child(
+            div()
+                .text_size(t.text.xs)
+                .text_color(t.colors.text_faint)
+                .child(UserText::new(host.to_owned()).0),
+        )
+        .into_any_element()
 }
 
 /// A page preview that failed, as the current client shows it: the host as
