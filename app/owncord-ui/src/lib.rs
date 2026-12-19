@@ -39,7 +39,7 @@ pub use rich_text::{
     LinkOpen, NoResolve, OnAction, Resolve, RichAction, RichTextView, link_to_open,
 };
 pub use text::{Key, Text, UserText};
-pub use theme::{Theme, ThemeTokens};
+pub use theme::{Theme, ThemeTokens, parse_hex};
 
 /// Initialises the kit, the theme and the shared key bindings.
 pub fn init(cx: &mut gpui::App) {
