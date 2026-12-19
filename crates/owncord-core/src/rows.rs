@@ -6,7 +6,8 @@ use std::fmt;
 use std::sync::Arc;
 
 use owncord_proto::payloads::{
-    Attachment, ChannelKind, ChatMessage, LinkPreview, MessageKind, ReadyChannel, UserStatus,
+    Attachment, ChannelKind, ChatMessage, LinkPreview, MessageKind, NotificationLevel,
+    ReadyChannel, UploadPolicy, UserStatus, WireCategory, WireEmoji, WireSticker,
 };
 use owncord_proto::{
     CategoryId, ChannelId, ClientMessageId, MessageId, RoleId, UserId, WsErrorCode,
@@ -39,6 +40,8 @@ pub struct ChannelRow {
     pub nsfw: bool,
     /// Lock flag.
     pub private: bool,
+    /// The viewer consented to this NSFW-labelled channel.
+    pub nsfw_acknowledged: bool,
 }
 
 impl ChannelRow {
@@ -60,6 +63,7 @@ impl ChannelRow {
             can_send: c.can_send,
             nsfw: c.nsfw,
             private: c.private,
+            nsfw_acknowledged: c.nsfw_acknowledged,
         }
     }
 
@@ -72,6 +76,8 @@ impl ChannelRow {
         if next.can_send.is_none() {
             next.can_send = self.can_send;
         }
+        // Per viewer: only `ready` and `nsfw_ack` carry it.
+        next.nsfw_acknowledged = self.nsfw_acknowledged;
         next
     }
 }
@@ -733,6 +739,116 @@ pub struct UnreadRow {
     pub last_read: Option<MessageId>,
     /// The newest live message, `None` when empty or unknown.
     pub last_message: Option<MessageId>,
+}
+
+/// A channel category (`ready.categories`, `channel_categories`; only
+/// channel managers get the list).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CategoryRow {
+    /// Category id.
+    pub id: CategoryId,
+    /// Name (plain text, sanitised before display).
+    pub name: Arc<str>,
+    /// Sort position.
+    pub position: i64,
+}
+
+impl CategoryRow {
+    /// Builds a row from the wire object.
+    pub fn from_wire(c: &WireCategory) -> Self {
+        Self {
+            id: c.id,
+            name: Arc::from(c.name.as_str()),
+            position: c.position,
+        }
+    }
+}
+
+/// A custom emoji of the server. Whether it is animated is not on the wire:
+/// the image decides.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EmojiRow {
+    /// Emoji id.
+    pub id: i64,
+    /// Lowercase shortcode without colons.
+    pub shortcode: Arc<str>,
+    /// Server-relative image path (needs the session token).
+    pub url: Arc<str>,
+}
+
+impl EmojiRow {
+    /// Builds a row from the wire object.
+    pub fn from_wire(e: &WireEmoji) -> Self {
+        Self {
+            id: e.id,
+            shortcode: Arc::from(e.shortcode.as_str()),
+            url: Arc::from(e.url.as_str()),
+        }
+    }
+}
+
+/// A custom sticker of the server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StickerRow {
+    /// Sticker id.
+    pub id: i64,
+    /// Display name.
+    pub name: Arc<str>,
+    /// The related emoji or `:shortcode:` the picker searches by.
+    pub emoji: Option<Arc<str>>,
+    /// Server-relative image path (needs the session token).
+    pub url: Arc<str>,
+}
+
+impl StickerRow {
+    /// Builds a row from the wire object.
+    pub fn from_wire(s: &WireSticker) -> Self {
+        Self {
+            id: s.id,
+            name: Arc::from(s.name.as_str()),
+            emoji: s.emoji.as_deref().filter(|e| !e.is_empty()).map(Arc::from),
+            url: Arc::from(s.url.as_str()),
+        }
+    }
+}
+
+/// The server's policies as the client follows them (`auth_ok`, the policy
+/// frames and `server_settings`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ServerPolicies {
+    /// Upload limits and extension lists.
+    pub upload: UploadPolicy,
+    /// Member activity (games and music) shown; `None` leaves the answer to
+    /// `ready.capabilities`.
+    pub game_activity: Option<bool>,
+    /// Video upload cap per person in bits per second; `0` = none.
+    pub max_video_bitrate: u64,
+    /// The admin's default notification level.
+    pub notification_default: NotificationLevel,
+    /// Voice channel text chat switched on server-wide.
+    pub voice_text_chat: bool,
+    /// Ask the media server for FlexFEC repair on received video.
+    pub video_fec: bool,
+}
+
+impl Default for ServerPolicies {
+    fn default() -> Self {
+        Self {
+            upload: UploadPolicy {
+                max_upload_bytes: crate::server_state::DEFAULT_MAX_UPLOAD_BYTES,
+                blocked_extensions: Vec::new(),
+                allowed_extensions: Vec::new(),
+                thumbnails: false,
+                staged_lifetime_seconds: None,
+            },
+            game_activity: None,
+            max_video_bitrate: 0,
+            notification_default: NotificationLevel::Unset,
+            voice_text_chat: true,
+            video_fec: false,
+        }
+    }
 }
 
 #[cfg(test)]

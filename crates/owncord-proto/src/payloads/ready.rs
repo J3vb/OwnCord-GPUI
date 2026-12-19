@@ -2,7 +2,8 @@
 //! State (ready)"). Fields not listed here are ignored; later lanes add them.
 
 use super::{
-    DmSummary, ReadyActivity, ReadyListening, ServerPayload, WireMember, WireRole, WireTimeout,
+    DmSummary, ReadyActivity, ReadyListening, ServerPayload, SidebarPins, WireMember, WireRole,
+    WireTimeout,
 };
 use crate::ServerMsgType;
 use crate::ids::{CategoryId, ChannelId, MessageId, UserId, zero_as_none};
@@ -118,18 +119,15 @@ pub struct ReadyChannel {
     /// Channel lock flag.
     #[serde(default)]
     pub private: bool,
+    /// The viewer consented to this NSFW-labelled channel. Only `ready`
+    /// carries it; `channel_update` leaves it out (it is per viewer).
+    #[serde(default)]
+    pub nsfw_acknowledged: bool,
 }
 
-/// One entry of `ready.categories` (only for channel managers).
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct ReadyCategory {
-    /// Category id.
-    pub id: CategoryId,
-    /// Name.
-    pub name: String,
-    /// Sort position.
-    pub position: i64,
-}
+/// One entry of `ready.categories` (only for channel managers); the same
+/// shape as a `channel_categories` entry.
+pub type ReadyCategory = super::WireCategory;
 
 /// One entry of `ready.voice_states`: a user in a voice channel. Used for
 /// call ownership: listing the user without a local call means the call is
@@ -201,6 +199,11 @@ pub struct Ready {
     /// The reader's open DMs.
     #[serde(default)]
     pub dm_channels: Vec<DmSummary>,
+    /// The viewer's sidebar pins; absent without the `sidebar_pins`
+    /// capability or when the server could not read them (keep the list
+    /// held).
+    #[serde(default)]
+    pub sidebar_pins: Option<SidebarPins>,
 }
 
 impl ServerPayload for Ready {

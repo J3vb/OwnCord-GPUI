@@ -531,7 +531,7 @@ touch the UI thread. Rows are immutable `Arc<...>` values shared by both sides.
 | any member, presence or member snapshot delta | `MembersSnapshot` | MembersSnapshot only |
 | Presence/Typing | Presence/Typing | last write wins |
 | `UnreadChanged` for a channel | `UnreadChanged` (same channel) | last write wins |
-| `RolesChanged` / `TimeoutsChanged` | the same kind | last write wins |
+| a whole-value kind (`RolesChanged`, `TimeoutsChanged`, `VoiceRosterChanged`, `PoliciesChanged`, `SidebarPinsChanged`, `CategoriesChanged`, `EmojiChanged`, `StickersChanged`) | the same kind | last write wins |
 | anything for a session | `SessionEnded` | SessionEnded only |
 
 - A property test applies random event sequences merged and unmerged and
@@ -1533,11 +1533,15 @@ Features never import each other.
 
 ### 10.9 Design decisions (look, not structure)
 
-Decided screens are in [`design.md`](design.md) (UI-01 to UI-14): sign-in and
+Decided screens are in [`design.md`](design.md) (UI-01 to UI-34): sign-in and
 saved servers, two-factor step, certificate prompts, icons (Lucide), fonts
 (Inter and JetBrains Mono, bundled), times and dates, loading, empty and
 offline states, server tab overflow, the search field, narrow-window folding,
-voice panel, DM tabs, member list and user bar. Still open:
+voice panel, DM tabs, member list and user bar; and for phase 2 the settings
+window, profile editing, log out, attachments, link previews, external content,
+image viewer, uploads, GIFs, message actions, replies, reactions, edit and
+delete, pins, autocomplete, threads, search results and filters, and the
+first-run import. Still open:
 
 1. Palettes of the built-in themes beyond Gunmetal, density levels, radii,
    elevation, motion.
@@ -1872,6 +1876,7 @@ period with no open crash-class defects.
 | D-122 | The voice panel (UI-11) shows while a call is joining or held; its timer (mm:ss, then hh:mm:ss) runs from the join click and is kept across a rejoin of the same channel; it names the call's channel from that session's channels whichever server is open; the ping shows when the engine reports a round-trip time and the call is secured. The panel and the shell redraw for a call status change only when what they show changes. The camera, screen share and music buttons are not built yet: they are drawn dimmed with "Not available yet" and do nothing, behind one constant (`feat_chat::views::voice::UNBUILT_BUTTONS`) that hides them instead; the owner chose dimmed (`docs/design.md` UI-11). A voice channel row joins unless the call is already in or joining that channel (`voiceChannelClick.ts`) | The layout D drawing keeps its four buttons, and the owner can switch to hidden with a one-line change; no invented numbers for a ping the engine does not measure yet |
 | D-130 | DMs live in core: `dms::DmState` keeps one `DmRow` per open DM (peers, group name and icon, owner, the last message id, a preview cut to 200 characters, its time), replaced from `ready.dm_channels`, merged from `GET /api/v1/dms` (read while frames keep arriving, so a held DM keeps a newer last line and its live counters, and a DM closed after the read began stays closed), one summary at a time from `dm_channel_open`, removed by `dm_channel_close` (with `ChannelRemoved`, so its window, typing and counters go), and moved by live messages and an edit of the last one. The views get the whole list, most recent first, as `DeltaKind::DmsChanged` (last write wins). A DM's unread counters are the read tracker's like a channel's, seeded from the summary; a summary for a DM already held keeps the live counters. The REST calls go through a `DmSource` (`RestDms` in production, `NoDms` for a bare connector); `open_dm` answers only after it applied a fresh `GET /dms`, read up to four times, and answers that read's error if none succeeds (G-400) | One place for counters, so the badge, notifications and read marking treat DMs and channels alike; the list is small, so whole-list deltas are simplest; names and presence stay fresher in the member list, so the DM row's copies are only a fallback |
 | D-150 | A message row holds its full attachment list and its link cards with the message version they stand for (`LinkCards`): a history row carries the message's own version (`edited_at`, else `timestamp`) even with no cards, and a `message_link_previews` frame replaces the cards only when its `content_version` is not older (plain string order; equal replaces). An edit keeps the cards until the server's next frame. Frames join edits in the window's recent-change log, so a frame that races a page read is applied to what the page brings. Cards are read one by one: a malformed card is dropped, at most five, text capped at 2 KiB, `http(s)` URLs only, and an image hash that is not 64 lower-case hex drops the image | protocol.md "message_link_previews"; carrying the message version on history rows stops a frame built for the text before an edit from bringing old cards back when it races a page that already reads the edited text; the hash becomes a URL path segment |
+| D-190 | Server-wide state outside channels and members lives in `owncord-core::server_state`: the policies (`auth_ok`, `upload_policy`, `game_activity_policy`, `video_bitrate_cap`, `notification_default`, `voice_text_chat`, `server_settings`), the viewer's sidebar pins, the category list and custom emoji and stickers. Each is one whole value and one whole-value delta (`PoliciesChanged`, `SidebarPinsChanged`, `CategoriesChanged`, `EmojiChanged`, `StickersChanged`; last write wins per session). Every `auth_ok` rebuilds the policies from the defaults, so a frame seen before a drop never outlives a reconnect, and the first one always publishes; `server_settings` keys win over the older fields, and a settings value of a shape this build cannot use reads as absent. Pins follow the higher-`rev`-wins rule (an equal `rev` with a different list is taken; `ready` is authoritative). `nsfw_ack` updates the channel row; `channel_update` keeps the viewer's acknowledgement. Their dispatch sits in `session/server_frames.rs` | protocol.md `sidebar_pins_update`, `server_settings` ("a client ignores ... a value it cannot use"), `upload_policy` (only the two lists), `nsfw_ack`; one whole value per kind keeps the merge rule simple and the view free of partial state; a dispatch file of its own keeps parallel lanes out of each other's way in `session.rs` |
 
 ### 15.2 Maintainer decisions (2026-12-16)
 

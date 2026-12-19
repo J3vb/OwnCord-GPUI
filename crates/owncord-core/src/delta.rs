@@ -10,8 +10,8 @@ use owncord_proto::payloads::VoiceStateRow;
 use owncord_proto::{ChannelId, ClientMessageId, SessionId, UserId};
 
 use crate::rows::{
-    ChannelRow, DmRow, MemberRow, MemberTimeout, MessageKey, MessageRow, PresenceRow, RoleRow,
-    UnreadRow,
+    CategoryRow, ChannelRow, DmRow, EmojiRow, MemberRow, MemberTimeout, MessageKey, MessageRow,
+    PresenceRow, RoleRow, ServerPolicies, StickerRow, UnreadRow,
 };
 
 /// A per-session state revision. Strictly increasing within a session: one
@@ -202,6 +202,33 @@ pub enum DeltaKind {
         /// Every open DM.
         dms: Arc<[Arc<DmRow>]>,
     },
+    /// The server's policies (upload limits, member activity, video cap,
+    /// notification default, voice text chat). Last write wins.
+    PoliciesChanged {
+        /// The whole set.
+        policies: Arc<ServerPolicies>,
+    },
+    /// The viewer's sidebar pins, oldest first. Last write wins.
+    SidebarPinsChanged {
+        /// Pinned channels and DMs.
+        channels: Arc<[ChannelId]>,
+    },
+    /// The category list (channel managers only), by position. Last write
+    /// wins.
+    CategoriesChanged {
+        /// Every category.
+        categories: Arc<[Arc<CategoryRow>]>,
+    },
+    /// The custom emoji set, by shortcode. Last write wins.
+    EmojiChanged {
+        /// Every custom emoji.
+        emoji: Arc<[Arc<EmojiRow>]>,
+    },
+    /// The custom sticker set, by name ignoring case. Last write wins.
+    StickersChanged {
+        /// Every custom sticker.
+        stickers: Arc<[Arc<StickerRow>]>,
+    },
     /// Barrier: the session ended (section 3.5 step 5). Nothing for this
     /// session follows it.
     SessionEnded,
@@ -244,6 +271,23 @@ impl DeltaKind {
                 | Self::MemberRemoved { .. }
                 | Self::PresenceChanged { .. }
                 | Self::MembersSnapshot { .. }
+        )
+    }
+
+    /// Whether this delta carries a whole server-wide value of which only
+    /// the newest pending one matters (policies, pins, categories, emoji,
+    /// stickers, roles, timeouts, the voice roster).
+    pub fn is_whole_value(&self) -> bool {
+        matches!(
+            self,
+            Self::PoliciesChanged { .. }
+                | Self::SidebarPinsChanged { .. }
+                | Self::CategoriesChanged { .. }
+                | Self::EmojiChanged { .. }
+                | Self::StickersChanged { .. }
+                | Self::RolesChanged { .. }
+                | Self::TimeoutsChanged { .. }
+                | Self::VoiceRosterChanged { .. }
         )
     }
 

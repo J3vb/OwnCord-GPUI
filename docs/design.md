@@ -190,3 +190,246 @@ Invisible (with their one-line notes), Set a custom status, Edit profile, Copy
 user ID, Sign out.
 
 Status: the settings button appears with the settings screens (phase 2).
+
+# Phase 2 screens
+
+Picks by @J3vb on 2026-12-19, made the same way (two or three drawn options
+each). Option A copied the current client in every pick and was chosen every
+time, so the current client is also the reference for any state not drawn.
+
+| ID | Screen | Decision |
+| --- | --- | --- |
+| UI-15 | Settings window | A window over the app, as the current client |
+| UI-16 | Edit profile | Profile section of Account with one Save button |
+| UI-17 | Log out | Confirm first; logging out forgets the saved password |
+| UI-18 | Image attachments | The current client's mosaic grid |
+| UI-19 | Files, audio, video | File card, audio player row, video poster |
+| UI-20 | Link previews | Accent bar card; YouTube card; image links as images |
+| UI-21 | External content | Load button, then one choice per server |
+| UI-22 | Image viewer | Fills the app window |
+| UI-23 | Uploads | Tray above the message box, drop zone over the chat |
+| UI-24 | GIFs | Play while on screen; setting shows a still |
+| UI-25 | Message actions | Full hover bar and the current right-click menu |
+| UI-26 | Replies | Connector line above the reply; Replying bar |
+| UI-27 | Reactions | Chips under the message, picker with search |
+| UI-28 | Edit and delete | Edit in place; delete confirm shows the message |
+| UI-29 | Pins | Right panel |
+| UI-30 | Autocomplete | Wide list above the message box |
+| UI-31 | Threads | Right panel |
+| UI-32 | Search results | Right panel, grouped by channel |
+| UI-33 | Search filters | Typed in the field with suggestions |
+| UI-34 | First-run import | A card in the sign-in server list |
+
+## UI-15 Settings window
+
+![UI-15](design/15A-settings-deck-window.png)
+
+- A window over the app with a dimmed backdrop, at most 1280 x 960 px; below
+  900 px wide or 600 px tall it fills the app. Esc or the close button shuts it.
+- 42 px title bar: `SETTINGS / User|App · <tab>` breadcrumb, settings search,
+  an ESC key chip and close.
+- 224 px nav: avatar, name and an Edit profile link; USER SETTINGS (Account,
+  Privacy & safety, My uploads) then APP SETTINGS (Appearance, Accessibility,
+  Voice & video, Text & images, Notifications, Keybinds, Streamer mode,
+  Advanced, Diagnostics & logs, About); Log out and the version at the bottom.
+  Active tab: active fill plus a 3 px accent bar.
+- A page is a heading, then sections drawn as bordered panels with an 11 px
+  caps heading strip. A row is label and optional description on the left, the
+  control on the right, a hairline between rows, at least 42 px tall. A single
+  choice is a squared segmented control. Changes apply at once.
+- A tab ships only when its settings work (no dead UI).
+
+## UI-16 Edit profile
+
+![UI-16](design/16A-profile-as-today.png)
+
+- Edit profile (nav link and status menu) opens Settings > Account.
+- Profile section: display name (32 characters, counter), About me, banner
+  colour swatches, Change or Remove avatar, Upload banner, and the profile card
+  preview beside the fields. One Save profile button.
+- Leaving the tab or closing settings with unsaved edits asks "Unsaved
+  changes" with Keep editing focused.
+
+## UI-17 Log out
+
+![UI-17](design/17A-logout-confirm.png)
+
+- Same from Settings and the status menu: a small confirm in the UI-03 modal
+  look. Body names the server and says that this also forgets the saved
+  password and turns off Auto connect for this account on this PC.
+- Cancel has focus, so a stray Enter cancels. Log out is red.
+
+## UI-18 Image attachments
+
+![UI-18](design/18A-images-mosaic.png)
+
+- One image fits the text column, at most 420 x 320 px, keeping its shape.
+- 2 to 10 images use the mosaic: 2 side by side, 3 as one tall plus two, 4 as
+  2 x 2, 5 as two over three, 6 and 9 in thirds, 7 and 10 with the first full
+  width.
+- The size is reserved while loading (a box with an image icon). A failed
+  image is a dashed box with "Image unavailable" and Retry image.
+
+## UI-19 Files, audio and video
+
+![UI-19](design/19A-files-cards.png)
+
+- File: a 420 px card with the type icon, the name as a link that opens it,
+  the size and a download button.
+- Audio: the same card with a player row (play, time, seek, volume).
+- Video: the poster frame with a round play button and a name, size and length
+  label.
+
+## UI-20 Link previews
+
+![UI-20](design/20A-links-accent-card.png)
+
+- A card with a 4 px accent bar on the left, at most 420 px: host, title as a
+  link, description, and an 80 px thumbnail on the right, or a large image
+  under the text when the site offers a wide one.
+- YouTube: title and a 16:9 thumbnail with a play button; playing opens the
+  browser.
+- A direct link to an image shows as an image (UI-18 rules).
+
+## UI-21 External content
+
+![UI-21](design/21A-consent-dialog.png)
+
+- Content fetched from another site shows only a "Load external content from
+  <host>" button until the user chooses.
+- The first activation on a server asks "Load external content on this
+  server?" with Cancel (focused), Ask each time, and Load automatically on this
+  server. Previews built by the user's server never ask.
+
+## UI-22 Image viewer
+
+![UI-22](design/22A-viewer-overlay.png)
+
+- Fills the app window over a dark backdrop.
+- Top bar: author, file name, size and dimensions; zoom out, zoom level, zoom
+  in, fit; copy, save, open original in the browser, close.
+- Previous and next arrows, a thumbnail strip with "3 of 5". Wheel or +/-
+  zooms, drag pans, arrow keys step, Esc closes.
+
+## UI-23 Uploads
+
+![UI-23](design/23A-uploads-tray.png)
+
+- A tray above the message box with 96 px tiles: thumbnail or file icon, name,
+  a round remove button, a spoiler toggle on images, a progress bar while
+  uploading.
+- An error bar above the tray: "File too large: <name> exceeds <n> MB limit"
+  with Remove and dismiss.
+- Dragging files over the chat shows a dashed accent drop zone, "Drop to upload
+  to #channel", with the server's limits. Pasting an image or copied file adds
+  a tile.
+
+## UI-24 GIFs
+
+![UI-24](design/24A-gif-autoplay.png)
+
+- GIFs play while on screen by default. Text & images > Animate GIFs off shows
+  the first frame, which plays while hovered. Reduce motion turns it off.
+
+## UI-25 Message actions
+
+![UI-25](design/25A-actions-full-bar.png)
+
+- Hover bar at the row's top right: three quick reactions, React, Edit (own) or
+  Reply (others'), Pin, Delete, More; each shows only when allowed.
+- Right-click or More opens the menu: Add Reaction, Reply, Edit, Forward,
+  Create Thread; Copy Text, Mark Unread, Pin Message; Delete Message, Report
+  Message (red); Copy Message ID.
+
+## UI-26 Replies
+
+![UI-26](design/26A-reply-line.png)
+
+- Above a reply: a curved connector, a 16 px avatar, the author and the first
+  line of the original. A click jumps to it. A deleted or unloaded original
+  reads "Original message was deleted" in italics.
+- The message box shows "Replying to <name>" with an @ ping toggle and a cancel
+  button (Esc).
+
+## UI-27 Reactions
+
+![UI-27](design/27A-reactions-chips.png)
+
+- Chips under the message (emoji and count); the user's own reactions have an
+  accent outline and tint. A + chip adds one. Hover lists who reacted.
+- Picker: search, a category row (recent, people, nature, food, activities,
+  flags, server emoji), an 8-column grid and a name preview line.
+
+## UI-28 Edit and delete
+
+![UI-28](design/28A-edit-inline.png)
+
+- Edit in place: a field replaces the text, with "escape to cancel · enter to
+  save". Up arrow in an empty message box edits the last own message.
+- Delete asks in a dialog that shows the message, Cancel focused, Delete red,
+  with a tip that Shift+click skips the question.
+
+## UI-29 Pins
+
+![UI-29](design/29A-pins-panel.png)
+
+- The channel header's pin button opens "Pinned messages · N" in the right
+  panel, in place of the member list. Each card: avatar, name, date, Jump,
+  Unpin and the text.
+
+## UI-30 Autocomplete
+
+![UI-30](design/30A-autocomplete-wide.png)
+
+- A list above the message box at its full width, with headed sections
+  (members, roles, @everyone and @here with their notes), a highlighted row
+  and a key hint footer (Tab or Enter picks, Up and Down move, Esc closes).
+- The same list serves #channel (with the channel type) and :emoji: (with the
+  server's own emoji).
+
+## UI-31 Threads
+
+![UI-31](design/31A-thread-panel.png)
+
+- A thread opens in the right panel: name, Follow, close; the starter message,
+  the reply count, the replies and its own message box.
+- The starter message shows a chip: thread name, reply count and last
+  activity. Create Thread asks for a name (100 characters) in a small dialog.
+
+## UI-32 Search results
+
+![UI-32](design/32A-search-grouped-panel.png)
+
+![UI-32 states](design/32S-search-states.png)
+
+- Results open in the right panel (UI-09): scope (Whole server or the current
+  channel), sort (Newest or Best), the filter chips and a result count.
+- Grouped by channel with a count; each row has the avatar, name, time, a
+  thread line when it is in a thread, and the text with matched words
+  highlighted. Load more pages.
+- Up and Down move, Enter or a click jumps to the message and flashes it.
+- States: searching (placeholder rows), no results, failed with Retry, rate
+  limited with the wait, too many matches, and an unfinished filter.
+
+## UI-33 Search filters
+
+![UI-33](design/33A-filters-typed.png)
+
+- Filters are typed in the field: from:, in:, has:, mentions:, before:,
+  after:, during:, pinned:. A list under the field suggests members or
+  channels for the filter being typed, then the filter words with hints. A
+  finished filter becomes a chip.
+
+## UI-34 First-run import
+
+![UI-34](design/34A-import-card.png)
+
+![UI-34 done](design/34D-import-card-done.png)
+
+- On first start with no saved servers, when the current client's data is
+  found, a card tops the server list: the servers found (first five, then
+  +N), a line that trusted certificates and voice keys come along, a line
+  that passwords are not copied, and Not now or Import.
+- Done: "N servers imported, M already here", each row marked, then Done.
+- Not now hides the card; a link under Add server and an entry in Settings >
+  Advanced offer the import again.

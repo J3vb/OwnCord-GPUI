@@ -196,24 +196,26 @@ pub struct VoiceTextChat {
     pub enabled: bool,
 }
 
-/// `auth_ok.server_settings`: settings keyed by name; a client applies the
-/// keys it knows. Every field is optional (older servers omit keys).
+/// `auth_ok.server_settings` and the `server_settings` frame: settings keyed
+/// by name; a client applies the keys it knows. Every field is optional
+/// (older servers omit keys), and a value of a shape this build cannot use
+/// reads as absent.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 pub struct ServerSettings {
     /// `""`, `"all"` or `"mentions"`.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::server::lenient")]
     pub default_notification_level: Option<NotificationLevel>,
     /// Voice channel text chat switch.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::server::lenient")]
     pub voice_text_chat_enabled: Option<bool>,
     /// Game activity switch.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::server::lenient")]
     pub game_activity_enabled: Option<bool>,
     /// Video cap in kbit/s, `0` = none.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::server::lenient")]
     pub voice_max_video_kbps: Option<u64>,
     /// Absent means off (a server older than the switch).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::server::lenient")]
     pub voice_video_fec_enabled: Option<bool>,
 }
 
