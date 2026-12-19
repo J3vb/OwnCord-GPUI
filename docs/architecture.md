@@ -531,7 +531,7 @@ touch the UI thread. Rows are immutable `Arc<...>` values shared by both sides.
 | any member, presence or member snapshot delta | `MembersSnapshot` | MembersSnapshot only |
 | Presence/Typing | Presence/Typing | last write wins |
 | `UnreadChanged` for a channel | `UnreadChanged` (same channel) | last write wins |
-| `RolesChanged` / `TimeoutsChanged` | the same kind | last write wins |
+| a whole-value kind (`RolesChanged`, `TimeoutsChanged`, `VoiceRosterChanged`, `PoliciesChanged`, `SidebarPinsChanged`, `CategoriesChanged`, `EmojiChanged`, `StickersChanged`) | the same kind | last write wins |
 | anything for a session | `SessionEnded` | SessionEnded only |
 
 - A property test applies random event sequences merged and unmerged and
@@ -1533,11 +1533,15 @@ Features never import each other.
 
 ### 10.9 Design decisions (look, not structure)
 
-Decided screens are in [`design.md`](design.md) (UI-01 to UI-14): sign-in and
+Decided screens are in [`design.md`](design.md) (UI-01 to UI-34): sign-in and
 saved servers, two-factor step, certificate prompts, icons (Lucide), fonts
 (Inter and JetBrains Mono, bundled), times and dates, loading, empty and
 offline states, server tab overflow, the search field, narrow-window folding,
-voice panel, DM tabs, member list and user bar. Still open:
+voice panel, DM tabs, member list and user bar; and for phase 2 the settings
+window, profile editing, log out, attachments, link previews, external content,
+image viewer, uploads, GIFs, message actions, replies, reactions, edit and
+delete, pins, autocomplete, threads, search results and filters, and the
+first-run import. Still open:
 
 1. Palettes of the built-in themes beyond Gunmetal, density levels, radii,
    elevation, motion.
@@ -1879,6 +1883,7 @@ period with no open crash-class defects.
 | D-150 | A message row holds its full attachment list and its link cards with the message version they stand for (`LinkCards`): a history row carries the message's own version (`edited_at`, else `timestamp`) even with no cards, and a `message_link_previews` frame replaces the cards only when its `content_version` is not older (plain string order; equal replaces). An edit keeps the cards until the server's next frame. Frames join edits in the window's recent-change log, so a frame that races a page read is applied to what the page brings. Cards are read one by one: a malformed card is dropped, at most five, text capped at 2 KiB, `http(s)` URLs only, and an image hash that is not 64 lower-case hex drops the image | protocol.md "message_link_previews"; carrying the message version on history rows stops a frame built for the text before an edit from bringing old cards back when it races a page that already reads the edited text; the hash becomes a URL path segment |
 | D-180 | The one-time import (11.4) reads the current client's own JSON files in its app data folder (`<data>/com.owncord.client`: `settings.json` key `owncord:profiles`, `certs.json`, `cert_web_pki.json`, `identity_pins.json`) and never writes there. `owncord-client::import` turns them into our types and merges them into the live `ProfileStore`, `PinStore` and `PeerPinStore` (`import` on each): an entry already here always stays, servers go to the end of the list in the old order, and each store writes once through its usual sink. Remembered passwords, Auto connect and the identity key stay behind (keychain only, never read). A part whose own file is unreadable or newer this run is not imported; a part whose old file is unreadable or newer is skipped and named | The app's own changes and the import go through the same locks and writer, so neither overwrites the other; a pin or server the user already confirmed here is the newer decision; passwords and keys never cross between apps (O-03, KEY-3) |
 | D-181 | Spellings of one server in the old files (case, a default `:443`, brackets) fold into our key with `owncord_parse::pins`. Certificate pins and renewal records come only from entries stored under their canonical key (`cert_store_key`), the only ones the current client reads; other spellings are leftovers and stay behind. Peer pins of one peer are merged the way the current client reads them (canonical spelling first, then the others sorted by key, `merge_identity_pin_slots`). A renewal record comes along only with its own pin and only when it names that leaf. Fingerprints are lowercased; keys over the pin files' caps are skipped, and a bare IPv6 address is saved bracketed | Import what the current client trusts today and nothing it no longer reads; a key over a cap would make the next load of our own file fail |
+| D-190 | Server-wide state outside channels and members lives in `owncord-core::server_state`: the policies (`auth_ok`, `upload_policy`, `game_activity_policy`, `video_bitrate_cap`, `notification_default`, `voice_text_chat`, `server_settings`), the viewer's sidebar pins, the category list and custom emoji and stickers. Each is one whole value and one whole-value delta (`PoliciesChanged`, `SidebarPinsChanged`, `CategoriesChanged`, `EmojiChanged`, `StickersChanged`; last write wins per session). Every `auth_ok` rebuilds the policies from the defaults, so a frame seen before a drop never outlives a reconnect, and the first one always publishes; `server_settings` keys win over the older fields, and a settings value of a shape this build cannot use reads as absent. Pins follow the higher-`rev`-wins rule (an equal `rev` with a different list is taken; `ready` is authoritative). `nsfw_ack` updates the channel row; `channel_update` keeps the viewer's acknowledgement. Their dispatch sits in `session/server_frames.rs` | protocol.md `sidebar_pins_update`, `server_settings` ("a client ignores ... a value it cannot use"), `upload_policy` (only the two lists), `nsfw_ack`; one whole value per kind keeps the merge rule simple and the view free of partial state; a dispatch file of its own keeps parallel lanes out of each other's way in `session.rs` |
 
 ### 15.2 Maintainer decisions (2026-12-16)
 
