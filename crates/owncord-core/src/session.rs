@@ -435,6 +435,16 @@ pub enum SessionCommand {
         /// Whether the server took it.
         reply: oneshot::Sender<Result<(), crate::error::ApiError>>,
     },
+    /// A group DM route (see [`GroupDmOp`]). A reply that carries the
+    /// summary is applied to the DM list at once, unless a close or a newer
+    /// `dm_channel_open` for the group already arrived; one without (a
+    /// `204`) leaves the list to the frame. Answered with the group.
+    GroupDm {
+        /// The route and its arguments.
+        op: GroupDmOp,
+        /// The group, or why the route failed.
+        reply: oneshot::Sender<Result<ChannelId, crate::error::ApiError>>,
+    },
     /// Saves the signed-in user's profile over REST. The session adds the
     /// user's own username (read from their member row) and answers when
     /// the server has. The new values reach the member row through the
@@ -512,6 +522,7 @@ impl std::fmt::Debug for SessionCommand {
             Self::ResumeAfterCert => "ResumeAfterCert",
             Self::OpenDm { .. } => "OpenDm",
             Self::CloseDm { .. } => "CloseDm",
+            Self::GroupDm { .. } => "GroupDm",
             Self::UpdateProfile { .. } => "UpdateProfile",
             Self::Act { .. } => "Act",
             Self::LoadPins { .. } => "LoadPins",
@@ -802,6 +813,66 @@ impl SessionHandle {
         self.command(SessionCommand::UpdateProfile { changes, reply })?;
         Ok(result)
     }
+
+    /// Runs a group DM route; the receiver answers with the group (the new
+    /// one for a create) once the route succeeded.
+    ///
+    /// # Errors
+    ///
+    /// [`Busy`] when the command queue is full.
+    pub fn group_dm(
+        &self,
+        op: GroupDmOp,
+    ) -> Result<oneshot::Receiver<Result<ChannelId, crate::error::ApiError>>, Busy> {
+        let (reply, result) = oneshot::channel();
+        self.command(SessionCommand::GroupDm { op, reply })?;
+        Ok(result)
+    }
+}
+
+/// One group DM route with its arguments (api.md "Group DMs").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GroupDmOp {
+    /// `POST /dms/group`.
+    Create {
+        /// 2 to 8 other users.
+        recipients: Vec<UserId>,
+        /// The name, or `""`.
+        name: String,
+    },
+    /// `PATCH /dms/{id}`.
+    Rename {
+        /// The group.
+        channel: ChannelId,
+        /// The new name; `""` clears it.
+        name: String,
+    },
+    /// `POST /dms/{id}/members`.
+    AddMembers {
+        /// The group.
+        channel: ChannelId,
+        /// 1 to 9 users.
+        users: Vec<UserId>,
+    },
+    /// `DELETE /dms/{id}/members/{user}` (owner only).
+    RemoveMember {
+        /// The group.
+        channel: ChannelId,
+        /// The member to remove.
+        user: UserId,
+    },
+    /// `PUT /dms/{id}/owner` (owner only).
+    TransferOwner {
+        /// The group.
+        channel: ChannelId,
+        /// The new owner, a member.
+        user: UserId,
+    },
+    /// `DELETE /dms/{id}/icon`.
+    RemoveIcon {
+        /// The group.
+        channel: ChannelId,
+    },
 }
 
 /// A running session. Dropping it aborts the task; [`ServerSession::finish`]
@@ -986,6 +1057,22 @@ struct Fetched {
 type FetchResult = (FetchTicket, Result<Fetched, crate::error::ApiError>);
 
 /// What a history page task delivers.
+/// What a DM task delivers to the session.
+enum DmDone {
+    Opened(DmOpened),
+    Group(Box<GroupDone>),
+}
+
+/// A group DM route answered.
+struct GroupDone {
+    channel: ChannelId,
+    /// The close and `dm_channel_open` counts when the route was called.
+    marks: crate::state::DmMarks,
+    /// The summary the route answered with; `None` for a `204`.
+    summary: Option<owncord_proto::payloads::DmSummary>,
+    reply: oneshot::Sender<Result<ChannelId, crate::error::ApiError>>,
+}
+
 /// A DM opened over REST and the list read after it.
 struct DmOpened {
     channel: ChannelId,
@@ -1091,8 +1178,8 @@ struct Task {
     history_rx: mpsc::Receiver<FetchResult>,
     dms: Arc<dyn DmSource>,
     profile_source: Arc<dyn crate::profile_api::ProfileSource>,
-    dm_tx: mpsc::Sender<DmOpened>,
-    dm_rx: mpsc::Receiver<DmOpened>,
+    dm_tx: mpsc::Sender<DmDone>,
+    dm_rx: mpsc::Receiver<DmDone>,
     assets: Arc<dyn AssetSource>,
     lists_tx: mpsc::Sender<server_frames::ListsRead>,
     lists_rx: mpsc::Receiver<server_frames::ListsRead>,
@@ -1533,7 +1620,7 @@ impl Task {
                 changed = self.panes.changed(), if self.panes_open => self.on_panes(changed, None),
                 Some((ticket, result)) = self.history_rx.recv() => self.finish_fetch(ticket, result),
                 Some((ticket, result)) = self.page_rx.recv() => self.finish_page(ticket, result),
-                Some(opened) = self.dm_rx.recv() => self.finish_open_dm(opened),
+                Some(done) = self.dm_rx.recv() => self.finish_dm(done),
                 Some(read) = self.lists_rx.recv() => self.finish_list_read(read),
                 Some(r) = self.act_rx.recv() => self.on_act_result(r),
                 permit = voice_room.reserve(), if backlog => self.on_voice_room(permit),
@@ -1698,7 +1785,7 @@ impl Task {
                 }
                 Some((ticket, result)) = self.history_rx.recv() => self.finish_fetch(ticket, result),
                 Some((ticket, result)) = self.page_rx.recv() => self.finish_page(ticket, result),
-                Some(opened) = self.dm_rx.recv() => self.finish_open_dm(opened),
+                Some(done) = self.dm_rx.recv() => self.finish_dm(done),
                 Some(read) = self.lists_rx.recv() => self.finish_list_read(read),
                 Some(r) = self.act_rx.recv() => self.on_act_result(r),
                 () = sleep_until(action_at.unwrap_or(far)), if action_at.is_some() => {
@@ -1849,6 +1936,9 @@ impl Task {
                     let _ = reply.send(Err(crate::error::ApiError::Unavailable));
                 }
                 SessionCommand::CloseDm { reply, .. } => {
+                    let _ = reply.send(Err(crate::error::ApiError::Unavailable));
+                }
+                SessionCommand::GroupDm { reply, .. } => {
                     let _ = reply.send(Err(crate::error::ApiError::Unavailable));
                 }
                 SessionCommand::UpdateProfile { reply, .. } => {
@@ -2534,6 +2624,7 @@ impl Task {
     fn handle_command(&mut self, cmd: SessionCommand, live: Option<&Live>) {
         match cmd {
             SessionCommand::OpenDm { user, reply } => self.start_open_dm(user, reply),
+            SessionCommand::GroupDm { op, reply } => self.start_group_dm(op, reply),
             SessionCommand::CloseDm { channel, reply } => {
                 let dms = Arc::clone(&self.dms);
                 self.aux.spawn(async move {
@@ -2875,14 +2966,78 @@ impl Task {
             }
             // A separate task may wait for room; the session never does.
             let _ = tx
-                .send(DmOpened {
+                .send(DmDone::Opened(DmOpened {
                     channel,
                     list,
                     closes,
                     reply,
-                })
+                }))
                 .await;
         });
+    }
+
+    fn start_group_dm(
+        &mut self,
+        op: GroupDmOp,
+        reply: oneshot::Sender<Result<ChannelId, crate::error::ApiError>>,
+    ) {
+        let dms = Arc::clone(&self.dms);
+        let tx = self.dm_tx.clone();
+        let marks = self.domain.dm_marks();
+        self.aux.spawn(async move {
+            let done = match op {
+                GroupDmOp::Create { recipients, name } => dms
+                    .create_group(recipients, name)
+                    .await
+                    .map(|s| (s.channel_id, Some(s))),
+                GroupDmOp::Rename { channel, name } => {
+                    dms.rename_group(channel, name).await.map(|s| (channel, s))
+                }
+                GroupDmOp::AddMembers { channel, users } => {
+                    dms.add_members(channel, users).await.map(|s| (channel, s))
+                }
+                GroupDmOp::RemoveMember { channel, user } => dms
+                    .remove_member(channel, user)
+                    .await
+                    .map(|()| (channel, None)),
+                GroupDmOp::TransferOwner { channel, user } => dms
+                    .transfer_owner(channel, user)
+                    .await
+                    .map(|s| (channel, s)),
+                GroupDmOp::RemoveIcon { channel } => {
+                    dms.remove_icon(channel).await.map(|s| (channel, s))
+                }
+            };
+            match done {
+                Ok((channel, summary)) => {
+                    // A separate task may wait for room; the session never does.
+                    let _ = tx
+                        .send(DmDone::Group(Box::new(GroupDone {
+                            channel,
+                            marks,
+                            summary,
+                            reply,
+                        })))
+                        .await;
+                }
+                Err(e) => {
+                    let _ = reply.send(Err(e));
+                }
+            }
+        });
+    }
+
+    fn finish_dm(&mut self, done: DmDone) {
+        match done {
+            DmDone::Opened(opened) => self.finish_open_dm(opened),
+            DmDone::Group(g) => {
+                if let Some(summary) = &g.summary {
+                    let d = self.domain.apply_dm_reply(summary, g.marks);
+                    self.emit(d);
+                }
+                let _ = g.reply.send(Ok(g.channel));
+            }
+        }
     }
 
     fn finish_open_dm(&mut self, opened: DmOpened) {

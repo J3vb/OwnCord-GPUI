@@ -134,6 +134,16 @@ pub struct PageTicket {
     pub threads_from: u64,
 }
 
+/// The DM close and `dm_channel_open` counts at one moment
+/// ([`DomainState::dm_marks`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DmMarks {
+    /// DM closes so far.
+    pub closes: u64,
+    /// `dm_channel_open` frames so far.
+    pub opens: u64,
+}
+
 /// What [`DomainState::finish_page`] asks of the session.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct PageOutcome {
@@ -817,6 +827,28 @@ impl DomainState {
         self.dms.closes()
     }
 
+    /// The close and `dm_channel_open` counts now: taken before a group
+    /// route is called, so [`DomainState::apply_dm_reply`] can tell what
+    /// the frames already said.
+    pub fn dm_marks(&self) -> DmMarks {
+        DmMarks {
+            closes: self.dms.closes(),
+            opens: self.dms.opens(),
+        }
+    }
+
+    /// The summary a group route answered with: applied like a
+    /// `dm_channel_open` (so the caller sees the change before the frame),
+    /// unless the group closed since `marks` (it must not come back) or a
+    /// `dm_channel_open` for it arrived since (the frame is at least as new
+    /// as the reply, and a reply that lost the race would undo it).
+    pub fn apply_dm_reply(&mut self, s: &DmSummary, marks: DmMarks) -> Vec<DeltaKind> {
+        if self.dms.opened_since(s.channel_id, marks.opens) {
+            return Vec::new();
+        }
+        self.apply_dm_list(std::slice::from_ref(s), marks.closes)
+    }
+
     /// `GET /api/v1/dms`, read while frames kept arriving: merged, not
     /// replaced. Each summary is applied like a `dm_channel_open` (a held
     /// DM keeps a newer last line and its live counters), a DM closed after
@@ -848,6 +880,7 @@ impl DomainState {
     /// counters; one already held keeps its live ones (the summary of an
     /// open DM carries no read pointer).
     pub fn apply_dm_open(&mut self, s: &DmSummary) -> Vec<DeltaKind> {
+        self.dms.note_frame(s.channel_id);
         let (changed, added) = self.dms.open(s);
         let mut out = Vec::new();
         if added || self.read.get(s.channel_id).is_none() {
@@ -1653,6 +1686,7 @@ impl DomainState {
             reactions: Arc::default(),
             pinned: false,
             thread: None,
+            group_event: None,
             state: RowState::Delivered,
         });
         let unloaded = match Self::insert_row(win, w, Arc::clone(&row), ok.message_id) {

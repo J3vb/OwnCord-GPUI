@@ -32,7 +32,7 @@ pub use actions::{
 pub use channels::{ChannelCreate, ChannelDelete, ChannelUpdate};
 pub use chat::{
     Attachment, ChannelFocus, ChatDeleted, ChatEdited, ChatMessage, ChatSend, ChatSendOk,
-    ImportedAuthor, MAX_MESSAGE_CHARS, MessageAuthor, MessageKind, ReferencedAuthor,
+    GroupEvent, ImportedAuthor, MAX_MESSAGE_CHARS, MessageAuthor, MessageKind, ReferencedAuthor,
     ReferencedMessage, ThreadFocus, Timestamp, WebhookAuthor, message_too_long,
 };
 pub use connection::{
@@ -41,7 +41,8 @@ pub use connection::{
     ServerSettings, UploadPolicy, VideoBitrateCap, VoiceTextChat,
 };
 pub use dms::{
-    DmChannelClose, DmChannelOpen, DmList, DmSummary, DmUser, OpenDmReply, OpenDmRequest,
+    AddGroupMembersRequest, CreateGroupDmRequest, DmChannelClose, DmChannelOpen, DmList, DmSummary,
+    DmUser, OpenDmReply, OpenDmRequest, RenameGroupDmRequest, TransferGroupOwnerRequest,
 };
 pub use link_preview::{
     ImageHash, LinkPreview, LinkPreviewImage, MAX_CARD_TEXT_BYTES, MAX_CARD_URL_BYTES,

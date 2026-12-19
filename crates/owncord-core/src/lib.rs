@@ -61,7 +61,7 @@ pub use search::{
 };
 pub use server_state::{ListRead, ServerState, emoji_by_shortcode};
 pub use session::{
-    AttemptId, CommandRoom, ConnectionState, LeaveOutcome, SendTicket, ServerSession,
+    AttemptId, CommandRoom, ConnectionState, GroupDmOp, LeaveOutcome, SendTicket, ServerSession,
     SessionCommand, SessionCounters, SessionExit, SessionHandle, SessionParams, VoiceFrame,
     VoiceSignal, new_request_id,
 };

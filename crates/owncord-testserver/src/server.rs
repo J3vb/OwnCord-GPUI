@@ -19,10 +19,8 @@ use owncord_core::{
     ApiError, AssetSource, DmSource, HistoryQuery, HistorySource, ProfileEdit, ProfileSource,
     SearchRequest, SearchSort, SearchSource,
 };
-use owncord_proto::payloads::{
-    DmList, MessagePage, OpenDmReply, SearchPage, WireEmoji, WireSticker,
-};
-use owncord_proto::{ChannelId, MessageId, UserId};
+use owncord_proto::payloads::{MessagePage, SearchPage, WireEmoji, WireSticker};
+use owncord_proto::{ChannelId, MessageId};
 use owncord_transport::test_support::ServerWs;
 use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc};
@@ -31,6 +29,7 @@ use tokio::task::JoinSet;
 use crate::mem::{MemFrame, MemServerEnd};
 
 mod actions;
+mod groups;
 mod threads;
 
 /// Events kept for replay (the server's in-memory ring).
@@ -147,6 +146,12 @@ struct State {
     next_dm: i64,
     /// DM list reads still to answer with a 503.
     dm_list_failures: u32,
+    /// Group DMs by channel id (they share `next_dm` with the 1:1 DMs).
+    groups: BTreeMap<i64, groups::Group>,
+    /// Summary-bearing group routes still to answer with a 204.
+    group_204: u32,
+    /// Group route replies waiting on the hold.
+    group_waiting: u32,
     /// Every search request's path, in order.
     searches: Vec<String>,
     /// Every accepted profile save's request body, in order.
@@ -174,6 +179,8 @@ struct Inner {
     st: Mutex<State>,
     tasks: Mutex<JoinSet<()>>,
     changed: Notify,
+    /// `true` while group route replies are held.
+    gate: tokio::sync::watch::Sender<bool>,
 }
 
 /// The fake server. Cheap to clone; tasks end when the last clone drops.
@@ -239,6 +246,9 @@ impl FakeServer {
                     dms: BTreeMap::new(),
                     next_dm: 1_000,
                     dm_list_failures: 0,
+                    groups: BTreeMap::new(),
+                    group_204: 0,
+                    group_waiting: 0,
                     searches: Vec::new(),
                     profile_saves: Vec::new(),
                     profile_failures: VecDeque::new(),
@@ -253,6 +263,7 @@ impl FakeServer {
                 }),
                 tasks: Mutex::new(JoinSet::new()),
                 changed: Notify::new(),
+                gate: tokio::sync::watch::channel(false).0,
             }),
         }
     }
@@ -668,6 +679,7 @@ impl FakeServer {
     pub fn dms(&self) -> Arc<dyn DmSource> {
         Arc::new(FakeDms {
             server: self.clone(),
+            viewer: None,
         })
     }
 
@@ -800,7 +812,7 @@ impl State {
         }
     }
 
-    fn ready(&self) -> Value {
+    fn ready(&self, viewer: Option<i64>) -> Value {
         let voice: Vec<Value> = self
             .conns
             .values()
@@ -814,7 +826,9 @@ impl State {
             "channels": self.channels,
             "voice_states": voice,
             "server_name": "fake",
-            "dm_channels": self.dms.values().cloned().collect::<Vec<_>>(),
+            "dm_channels": self.dms.values().cloned()
+                .chain(viewer.into_iter().flat_map(|v| self.group_summaries(v)))
+                .collect::<Vec<_>>(),
         })
     }
 
@@ -999,7 +1013,7 @@ impl State {
                 self.push_seq(conn, s, &k, &v);
             }
         } else {
-            let mut ready = self.ready();
+            let mut ready = self.ready(self.author(conn));
             if let Some(user) = self.author(conn) {
                 ready["threads"] = json!(self.followed(user));
             }
@@ -1273,7 +1287,7 @@ impl VirtualDevice {
     }
 }
 
-fn dm_summary(channel: i64, user: i64, unread: u32) -> Value {
+pub(super) fn dm_summary(channel: i64, user: i64, unread: u32) -> Value {
     let peer = json!({"id": user, "username": format!("user{user}"), "display_name": "",
         "avatar": "", "status": "online"});
     json!({
@@ -1310,74 +1324,12 @@ impl AssetSource for FakeAssets {
     }
 }
 
+/// The DM routes; `viewer` is the user who calls them (`None`: the shared
+/// one-viewer seat of [`FakeServer::dms`], with no group routes).
+#[derive(Clone)]
 struct FakeDms {
     server: FakeServer,
-}
-
-impl DmSource for FakeDms {
-    fn list(&self) -> BoxFuture<'static, Result<DmList, ApiError>> {
-        let server = self.server.clone();
-        Box::pin(async move {
-            let list: Vec<Value> = {
-                let mut st = server.lock();
-                if st.dm_list_failures > 0 {
-                    st.dm_list_failures -= 1;
-                    return Err(ApiError::Transport(
-                        owncord_transport::TransportError::Http {
-                            status: 503,
-                            api_code: None,
-                        },
-                    ));
-                }
-                st.dms.values().rev().cloned().collect()
-            };
-            serde_json::from_value(json!({ "dm_channels": list })).map_err(|_| ApiError::BadReply)
-        })
-    }
-
-    /// Reopens the DM with `user`, or creates one; like the server, the
-    /// caller gets no frame either way.
-    fn open(&self, user: UserId) -> BoxFuture<'static, Result<OpenDmReply, ApiError>> {
-        let server = self.server.clone();
-        Box::pin(async move {
-            let mut st = server.lock();
-            let held = st
-                .dms
-                .iter()
-                .find(|(_, v)| v["recipient"]["id"] == json!(user.get()))
-                .map(|(c, _)| *c);
-            let (channel, created) = match held {
-                Some(c) => (c, false),
-                None => {
-                    let c = st.next_dm;
-                    st.next_dm += 1;
-                    st.dms.insert(c, dm_summary(c, user.get(), 0));
-                    (c, true)
-                }
-            };
-            serde_json::from_value(json!({"channel_id": channel, "created": created}))
-                .map_err(|_| ApiError::BadReply)
-        })
-    }
-
-    /// Closes the DM and confirms with `dm_channel_close`.
-    fn close(&self, channel: ChannelId) -> BoxFuture<'static, Result<(), ApiError>> {
-        let server = self.server.clone();
-        Box::pin(async move {
-            let had = server.lock().dms.remove(&channel.get()).is_some();
-            if !had {
-                return Err(ApiError::BadReply);
-            }
-            server.inject(&frame(
-                "dm_channel_close",
-                json!({ "channel_id": channel.get() }),
-                None,
-                None,
-                None,
-            ));
-            Ok(())
-        })
-    }
+    viewer: Option<i64>,
 }
 
 struct FakeProfile {
