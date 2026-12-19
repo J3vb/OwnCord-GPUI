@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
 use owncord_proto::payloads::{
-    Capabilities, ChatDeleted, ChatEdited, ChatMessage, ChatSendOk, MessagePage, ReadyChannel,
-    VoiceE2eeAnnounceIn, VoiceStateRow,
+    Capabilities, ChatDeleted, ChatEdited, ChatMessage, ChatSendOk, MessageLinkPreviews,
+    MessagePage, ReadyChannel, VoiceE2eeAnnounceIn, VoiceStateRow,
 };
 use owncord_proto::{ChannelId, ClientMessageId, MessageId, RequestId, UserId, WsErrorCode};
 
@@ -79,10 +79,10 @@ pub struct Window {
     held_dropped: Option<MessageId>,
     /// Recently deleted ids.
     recent_deletes: VecDeque<MessageId>,
-    /// Recent edits, numbered: a page or revalidation read before an edit
-    /// arrived would bring the old text back, so the edits that arrived
-    /// while it ran are applied to what it brings.
-    recent_edits: VecDeque<(u64, Arc<ChatEdited>)>,
+    /// Recent edits and link card frames, numbered: a page or revalidation
+    /// read before one arrived would bring the old state back, so those
+    /// that arrived while it ran are applied to what it brings.
+    recent_edits: VecDeque<(u64, RecentChange)>,
     /// The number of the next edit.
     edit_seq: u64,
     /// `edit_seq` when the running page started.
@@ -177,12 +177,11 @@ impl Window {
         self.recent_deletes.push_back(id);
     }
 
-    fn remember_edit(&mut self, e: &ChatEdited) {
+    fn remember(&mut self, change: RecentChange) {
         if self.recent_edits.len() >= RECENT_EDITS {
             self.recent_edits.pop_front();
         }
-        self.recent_edits
-            .push_back((self.edit_seq, Arc::new(e.clone())));
+        self.recent_edits.push_back((self.edit_seq, change));
         self.edit_seq = self.edit_seq.wrapping_add(1);
     }
 
@@ -192,14 +191,40 @@ impl Window {
             return row;
         };
         let mut row = row;
-        for (_, e) in self
+        for (_, c) in self
             .recent_edits
             .iter()
-            .filter(|(n, e)| *n >= from && e.message_id == id)
+            .filter(|(n, c)| *n >= from && c.message_id() == id)
         {
-            edit_row(&mut row, e);
+            c.apply(&mut row);
         }
         row
+    }
+}
+
+/// An edit or a link card frame, kept to re-apply to a page read that
+/// started before it arrived.
+#[derive(Debug)]
+enum RecentChange {
+    Edit(Arc<ChatEdited>),
+    Cards(Arc<MessageLinkPreviews>),
+}
+
+impl RecentChange {
+    fn message_id(&self) -> MessageId {
+        match self {
+            Self::Edit(e) => e.message_id,
+            Self::Cards(c) => c.message_id,
+        }
+    }
+
+    fn apply(&self, row: &mut MessageRow) {
+        match self {
+            Self::Edit(e) => edit_row(row, e),
+            Self::Cards(c) => {
+                row.link_cards.offer(&c.content_version, &c.link_previews);
+            }
+        }
     }
 }
 
@@ -209,7 +234,7 @@ fn edit_row(row: &mut MessageRow, e: &ChatEdited) {
     row.mentions.users = e.mentions.as_slice().into();
     row.edited_at = e.edited_at.as_ref().map(|t| Arc::from(t.0.as_str()));
     if let Some(list) = &e.attachments {
-        row.attachments = u32::try_from(list.len()).unwrap_or(u32::MAX);
+        row.attachments = list.as_slice().into();
     }
 }
 
@@ -1365,7 +1390,8 @@ impl DomainState {
             rich,
             timestamp: Arc::from(ok.timestamp.0.as_str()),
             edited_at: None,
-            attachments: 0,
+            attachments: Default::default(),
+            link_cards: Default::default(),
             client_message_id: Some(local),
             mentions: Default::default(),
             state: RowState::Delivered,
@@ -1396,7 +1422,7 @@ impl DomainState {
         let Some(win) = self.windows.get_mut(&w) else {
             return Vec::new();
         };
-        win.remember_edit(e);
+        win.remember(RecentChange::Edit(Arc::new(e.clone())));
         if let Some(held) = win.held_live.get_mut(&e.message_id) {
             let mut row = (**held).clone();
             edit_row(&mut row, e);
@@ -1412,6 +1438,33 @@ impl DomainState {
         }
         let row = Arc::new(row);
         win.rows.insert(e.message_id, Arc::clone(&row));
+        vec![DeltaKind::MessageReplaced { window: w, row }]
+    }
+
+    /// `message_link_previews`: replaces a loaded or held row's cards unless
+    /// it holds cards for a newer text; a frame for a message not loaded is
+    /// only remembered for a page read already running.
+    pub fn apply_message_link_previews(&mut self, f: &MessageLinkPreviews) -> Vec<DeltaKind> {
+        let w = WindowKey(f.channel_id);
+        let Some(win) = self.windows.get_mut(&w) else {
+            return Vec::new();
+        };
+        win.remember(RecentChange::Cards(Arc::new(f.clone())));
+        if let Some(held) = win.held_live.get_mut(&f.message_id) {
+            let mut row = (**held).clone();
+            if row.link_cards.offer(&f.content_version, &f.link_previews) {
+                *held = Arc::new(row);
+            }
+        }
+        let Some(old) = win.rows.get(&f.message_id) else {
+            return Vec::new();
+        };
+        let mut row = (**old).clone();
+        if !row.link_cards.offer(&f.content_version, &f.link_previews) {
+            return Vec::new();
+        }
+        let row = Arc::new(row);
+        win.rows.insert(f.message_id, Arc::clone(&row));
         vec![DeltaKind::MessageReplaced { window: w, row }]
     }
 
@@ -1490,6 +1543,9 @@ impl DomainState {
 
 #[cfg(test)]
 mod paging_tests;
+
+#[cfg(test)]
+mod link_card_tests;
 
 #[cfg(test)]
 mod tests {
