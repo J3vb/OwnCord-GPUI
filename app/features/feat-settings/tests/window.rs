@@ -620,3 +620,20 @@ fn unblock_removes_the_row_once_the_server_agrees(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("settings-unblock-2").is_none());
     assert_eq!(*fake.blocked.borrow(), vec![UserId::new(77).unwrap()]);
 }
+
+#[gpui::test]
+fn a_reply_from_an_earlier_visit_is_dropped(cx: &mut TestAppContext) {
+    let (view, _, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::PrivacySafety);
+    let first = vcx.update(|_, cx| view.read(cx).privacy().generation);
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    open_tab(&mut vcx, &models, SettingsTab::PrivacySafety);
+    let state = vcx.update(|_, cx| view.read(cx).privacy().clone());
+    assert!(state.generation > first, "a reopen is a new load");
+    assert!(
+        !state.owns(session(), first),
+        "the old load's replies no longer fit"
+    );
+    assert!(state.owns(session(), state.generation));
+}

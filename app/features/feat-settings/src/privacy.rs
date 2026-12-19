@@ -26,6 +26,10 @@ pub enum Load<T> {
 pub struct PrivacyState {
     /// The session the state belongs to.
     pub session: Option<SessionId>,
+    /// Which load this is: a reply from an earlier visit or session (same
+    /// id after a close and reopen, or A to B to A) carries another one and
+    /// is dropped.
+    pub generation: u64,
     /// The DM switches.
     pub dm: Load<DmPrivacy>,
     /// A change is out.
@@ -44,6 +48,7 @@ impl Default for PrivacyState {
     fn default() -> Self {
         Self {
             session: None,
+            generation: 0,
             dm: Load::Idle,
             saving: false,
             dm_problem: None,
@@ -55,11 +60,18 @@ impl Default for PrivacyState {
 }
 
 impl PrivacyState {
-    /// Fresh state for `session`, both parts loading.
+    /// Whether a reply for `session` from load `generation` still belongs.
     #[must_use]
-    pub fn loading(session: SessionId) -> Self {
+    pub fn owns(&self, session: SessionId, generation: u64) -> bool {
+        self.session == Some(session) && self.generation == generation
+    }
+
+    /// Fresh state for `session`, both parts loading, as load `generation`.
+    #[must_use]
+    pub fn loading(session: SessionId, generation: u64) -> Self {
         Self {
             session: Some(session),
+            generation,
             dm: Load::Loading,
             blocks: Load::Loading,
             ..Self::default()

@@ -75,6 +75,8 @@ pub struct SettingsWindow {
     switch_focus: Vec<[FocusHandle; 2]>,
     /// Privacy & safety, for one session.
     privacy: PrivacyState,
+    /// Counts privacy loads, so a late reply from an earlier one is dropped.
+    privacy_gen: u64,
     /// The On and Off segments of the two DM switches.
     privacy_focus: [[FocusHandle; 2]; 2],
     /// Each blocked user's Unblock button.
@@ -152,6 +154,7 @@ impl SettingsWindow {
                 .map(|_| cx.focus_handle().tab_stop(true))
                 .collect(),
             privacy: PrivacyState::default(),
+            privacy_gen: 0,
             privacy_focus: std::array::from_fn(|_| {
                 std::array::from_fn(|_| cx.focus_handle().tab_stop(true))
             }),
@@ -203,6 +206,7 @@ impl SettingsWindow {
         // Closed from outside (sign-out): the edits go with the session.
         self.profile.discard(window, cx);
         // Asked again on the next visit: another device may have changed it.
+        self.privacy_gen += 1;
         self.privacy = PrivacyState::default();
         if let Some(back) = self.back.take() {
             window.focus(&back, cx);
@@ -1380,7 +1384,8 @@ impl SettingsWindow {
         if self.privacy.session == Some(session) {
             return;
         }
-        self.privacy = PrivacyState::loading(session);
+        self.privacy_gen += 1;
+        self.privacy = PrivacyState::loading(session, self.privacy_gen);
         self.fetch_dm(session, cx);
         self.fetch_blocks(session, cx);
     }
@@ -1392,10 +1397,11 @@ impl SettingsWindow {
     fn fetch_dm(&mut self, session: SessionId, cx: &mut Context<Self>) {
         self.privacy.dm = Load::Loading;
         let task = self.actions.dm_privacy(session, cx);
+        let generation = self.privacy.generation;
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
-                if this.privacy.session == Some(session) {
+                if this.privacy.owns(session, generation) {
                     this.privacy.dm = privacy::loaded(result);
                     cx.notify();
                 }
@@ -1408,10 +1414,11 @@ impl SettingsWindow {
     fn fetch_blocks(&mut self, session: SessionId, cx: &mut Context<Self>) {
         self.privacy.blocks = Load::Loading;
         let task = self.actions.blocked_users(session, cx);
+        let generation = self.privacy.generation;
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
-                if this.privacy.session == Some(session) {
+                if this.privacy.owns(session, generation) {
                     this.privacy.blocks = privacy::loaded(result);
                     this.ensure_block_focus(cx);
                     cx.notify();
@@ -1449,10 +1456,11 @@ impl SettingsWindow {
         self.privacy.dm_problem = None;
         cx.notify();
         let task = self.actions.set_dm_privacy(session, next, cx);
+        let generation = self.privacy.generation;
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
-                if this.privacy.session != Some(session) {
+                if !this.privacy.owns(session, generation) {
                     return;
                 }
                 this.privacy.saving = false;
@@ -1479,10 +1487,11 @@ impl SettingsWindow {
         self.privacy.blocks_problem = None;
         cx.notify();
         let task = self.actions.unblock(session, user, cx);
+        let generation = self.privacy.generation;
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
-                if this.privacy.session != Some(session) {
+                if !this.privacy.owns(session, generation) {
                     return;
                 }
                 this.privacy.unblocking.retain(|u| *u != user);

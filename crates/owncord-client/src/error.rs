@@ -103,8 +103,8 @@ pub enum PrivacyError {
     /// The command could not be queued.
     #[error("{0}")]
     Client(#[from] ClientError),
-    /// The session has no privacy route, or the server does not have it
-    /// (404 or 405 on a server older than the feature).
+    /// The server does not have the route (404 or 405 on a server older
+    /// than the feature).
     #[error("privacy settings are not available here")]
     Unavailable,
     /// The server refused the call (400 or 403).
@@ -130,7 +130,9 @@ impl From<owncord_core::ApiError> for PrivacyError {
                     _ => Self::Failed,
                 }
             }
-            owncord_core::ApiError::Unavailable => Self::Unavailable,
+            // The session ending (or no route on a bare connector) is a
+            // failure to retry, not a server without the feature.
+            owncord_core::ApiError::Unavailable => Self::Failed,
             _ => Self::Failed,
         }
     }
@@ -299,9 +301,10 @@ mod tests {
             PrivacyError::from(http(429, Some(RestErrorCode::RateLimited))),
             PrivacyError::RateLimited
         );
+        // A session that is ending answers Unavailable: retry, don't hide.
         assert_eq!(
             PrivacyError::from(owncord_core::ApiError::Unavailable),
-            PrivacyError::Unavailable
+            PrivacyError::Failed
         );
         assert_eq!(
             PrivacyError::from(owncord_core::ApiError::BadReply),
