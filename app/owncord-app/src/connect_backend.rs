@@ -182,6 +182,14 @@ fn notice(p: &owncord_client::persistence::LoadProblem) -> SavedFileNotice {
     }
 }
 
+/// A session this backend started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Live {
+    key: String,
+    session: SessionId,
+    user: Option<UserId>,
+}
+
 /// The production backend.
 #[derive(Clone)]
 pub struct ClientConnect {
@@ -193,7 +201,7 @@ pub struct ClientConnect {
     pending: Arc<Mutex<Pending>>,
     /// Sessions this backend started, by server key, so removing the
     /// server ends them.
-    live: Arc<Mutex<Vec<(String, SessionId)>>>,
+    live: Arc<Mutex<Vec<Live>>>,
     /// The launch sign-in was handed out (once per run).
     auto_taken: Arc<AtomicBool>,
 }
@@ -232,6 +240,40 @@ impl ClientConnect {
             live: Arc::default(),
             auto_taken: Arc::default(),
         }
+    }
+
+    /// Logs out of `session` (UI-17): this account's remembered password
+    /// and Auto connect for its server are cleared first, so no later
+    /// launch signs in with them, then the session is torn down as a
+    /// sign-out (its token and saved password leave the keychain and the
+    /// server is told). A session that is not live any more (a second
+    /// press) changes nothing.
+    pub fn log_out(&self, session: SessionId, cx: &mut App) {
+        let found = {
+            let mut live = self.live.lock().unwrap_or_else(PoisonError::into_inner);
+            live.iter()
+                .position(|l| l.session == session)
+                .map(|i| live.remove(i))
+        };
+        let Some(Live { key, user, .. }) = found else {
+            return;
+        };
+        let remembered = self
+            .profiles
+            .list()
+            .into_iter()
+            .any(|s| s.key == key && user.is_some() && s.remembered == user);
+        if remembered && let Err(e) = self.profiles.set_login(&key, None, false) {
+            tracing::warn!(error = %e, "the saved sign-in was not cleared");
+        }
+        let client = self.client.clone();
+        spawn_tokio(cx, async move {
+            let report = client.teardown(session, TeardownKind::SignOut).await;
+            if report.cleanup_failed || report.logout_failed {
+                tracing::warn!(?report, "log out finished with leftovers");
+            }
+        })
+        .detach();
     }
 
     fn blocked(&self) -> bool {
@@ -428,7 +470,11 @@ impl ClientConnect {
                 self.live
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
-                    .push((target.key().as_str().to_owned(), done.session));
+                    .push(Live {
+                        key: target.key().as_str().to_owned(),
+                        session: done.session,
+                        user: done.user,
+                    });
                 Ok(BackendStep::Connected(SignedInfo {
                     session: done.session,
                     server: done.server.into(),
@@ -552,9 +598,9 @@ impl ConnectBackend for ClientConnect {
             let mut live = self.live.lock().unwrap_or_else(PoisonError::into_inner);
             let (gone, kept) = std::mem::take(&mut *live)
                 .into_iter()
-                .partition(|(k, _)| k == key);
+                .partition(|l: &Live| l.key == key);
             *live = kept;
-            gone.into_iter().map(|(_, s)| s).collect()
+            gone.into_iter().map(|l| l.session).collect()
         };
         let this = self.clone();
         spawn_tokio(cx, async move {
@@ -1039,6 +1085,69 @@ mod tests {
         assert_eq!(*s.steps.forgotten.lock().unwrap(), [(key, vec![7])]);
         assert!(s.backend.saved_servers().is_empty());
         assert!(s.backend.live.lock().unwrap().is_empty());
+    }
+
+    /// Log out forgets this account's saved password and Auto connect
+    /// and ends the session; edge case: a second press (the session is no
+    /// longer live) changes nothing.
+    #[gpui::test]
+    fn log_out_forgets_the_saved_sign_in_once(cx: &mut TestAppContext) {
+        let s = setup(
+            cx,
+            FakeSteps::new(vec![Password::SignedIn], vec![Connect::Ok]),
+        );
+        let key = s.backend.profiles.add("", "chat.example").unwrap();
+        let b = s.backend.clone();
+        let Ok(BackendStep::Connected(info)) = run(cx, |cx| b.sign_in(remembering(true), cx))
+        else {
+            panic!("not connected");
+        };
+        let saved = s.backend.saved_servers();
+        assert_eq!(saved[0].remembered, UserId::new(7));
+        assert!(saved[0].auto_login);
+        let b = s.backend.clone();
+        cx.update(|cx| b.log_out(info.session, cx));
+        let saved = s.backend.saved_servers();
+        assert_eq!(saved[0].key, key);
+        assert_eq!(saved[0].remembered, None);
+        assert!(!saved[0].auto_login);
+        assert!(s.backend.live.lock().unwrap().is_empty());
+        // The server stays in the list; a second press finds nothing.
+        s.backend
+            .profiles
+            .set_login(&key, UserId::new(7), true)
+            .unwrap();
+        let b = s.backend.clone();
+        cx.update(|cx| b.log_out(info.session, cx));
+        assert_eq!(s.backend.saved_servers()[0].remembered, UserId::new(7));
+        cx.run_until_parked();
+    }
+
+    /// Edge case: another account's saved password for the same server is
+    /// not this log out's to forget.
+    #[gpui::test]
+    fn log_out_keeps_another_accounts_saved_sign_in(cx: &mut TestAppContext) {
+        let s = setup(
+            cx,
+            FakeSteps::new(vec![Password::SignedIn], vec![Connect::Ok]),
+        );
+        let key = s.backend.profiles.add("", "chat.example").unwrap();
+        let b = s.backend.clone();
+        let Ok(BackendStep::Connected(info)) = run(cx, |cx| b.sign_in(remembering(true), cx))
+        else {
+            panic!("not connected");
+        };
+        s.backend
+            .profiles
+            .set_login(&key, UserId::new(9), true)
+            .unwrap();
+        let b = s.backend.clone();
+        cx.update(|cx| b.log_out(info.session, cx));
+        let saved = s.backend.saved_servers();
+        assert_eq!(saved[0].remembered, UserId::new(9));
+        assert!(saved[0].auto_login);
+        assert!(s.backend.live.lock().unwrap().is_empty());
+        cx.run_until_parked();
     }
 
     fn kept(s: &Setup) -> Vec<((String, i64), String)> {

@@ -195,6 +195,12 @@ pub enum Key {
     StatusChange,
     /// "Copy User ID".
     CopyUserId,
+    /// "Log out" (status menu, the confirm's title and button).
+    LogOut,
+    /// "Are you sure you want to log out of {server}?"
+    LogOutBody,
+    /// What a log out forgets on this PC.
+    LogOutForgets,
     /// The member list with nobody in it.
     MembersEmpty,
     /// A member's game line: "Playing {game}".
@@ -501,6 +507,11 @@ fn english(key: Key) -> &'static str {
         Key::StatusClearCustom => "Clear custom status",
         Key::StatusChange => "Change status",
         Key::CopyUserId => "Copy User ID",
+        Key::LogOut => "Log out",
+        Key::LogOutBody => "Are you sure you want to log out of {server}?",
+        Key::LogOutForgets => {
+            "This also forgets the saved password and turns off Auto connect for this account on this PC."
+        }
         Key::MembersEmpty => "No members online",
         Key::MemberPlaying => "Playing {game}",
         Key::MemberInVoice => "In a voice channel",

@@ -30,6 +30,8 @@ struct Sent(
     RefCell<Vec<SessionId>>,
     /// Voice asks, in order: joins, leaves and controls.
     RefCell<Vec<VoiceAsk>>,
+    /// Log outs, by session.
+    RefCell<Vec<SessionId>>,
 );
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,6 +87,9 @@ impl ChatActions for Chat {
     }
     fn set_voice_control(&self, control: VoiceControl, _: &mut App) {
         self.0.5.borrow_mut().push(VoiceAsk::Control(control));
+    }
+    fn log_out(&self, session: SessionId, _: &mut App) {
+        self.0.6.borrow_mut().push(session);
     }
 }
 
@@ -980,4 +985,50 @@ fn top_bar_controls_take_the_press(cx: &mut TestAppContext) {
         !press(&mut narrow, at),
         "sidebar-menu lets the press through"
     );
+}
+
+/// UI-17: Log out in the status menu asks first, with Cancel focused;
+/// Cancel and Escape both cancel; only the red button logs out, once.
+#[gpui::test]
+fn log_out_asks_first_with_cancel_focused(cx: &mut TestAppContext) {
+    use owncord_client::types::UserId;
+
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.servers
+                .update(cx, |s, _| s.set_user(session(), UserId::new(1).unwrap()));
+        });
+    });
+    let click = |vcx: &mut VisualTestContext, name: &'static str| {
+        let b = bounds(vcx, name);
+        vcx.simulate_click(b.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+    };
+    let ask = |vcx: &mut VisualTestContext| {
+        click(vcx, "user-identity");
+        click(vcx, "log-out");
+        assert!(vcx.debug_bounds("status-menu").is_none());
+        bounds(vcx, "log-out-confirm");
+    };
+    let depth =
+        |vcx: &mut VisualTestContext| usize::from(vcx.debug_bounds("log-out-confirm").is_some());
+
+    ask(&mut vcx);
+    let focused = vcx.update(|w, cx| shell.read(cx).confirm_cancel_focused(w, cx));
+    assert_eq!(focused, Some(true), "Cancel has the focus");
+    click(&mut vcx, "log-out-cancel");
+    assert_eq!(depth(&mut vcx), 0);
+    assert!(sent.6.borrow().is_empty());
+
+    ask(&mut vcx);
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert_eq!(depth(&mut vcx), 0);
+    assert!(sent.6.borrow().is_empty());
+
+    ask(&mut vcx);
+    click(&mut vcx, "log-out-confirm");
+    assert_eq!(depth(&mut vcx), 0);
+    assert_eq!(sent.6.borrow().as_slice(), &[session()]);
 }

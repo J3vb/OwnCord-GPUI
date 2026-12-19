@@ -14,8 +14,8 @@ use gpui::{
 };
 use owncord_client::types::{ChannelId, SessionId, WindowKey, message_too_long};
 use owncord_ui::{
-    ComposerEditor, ComposerEvent, FieldEvent, Key, MessageList, MessageListEvent, Text, TextField,
-    Theme,
+    ComposerEditor, ComposerEvent, FieldEvent, Key, MessageList, MessageListEvent, OverlayHost,
+    Text, TextField, Theme,
 };
 use owncord_viewmodel::{
     ConnectionBadge, Date, DraftKey, TimeZone, ViewModels, today, until_tomorrow,
@@ -88,6 +88,10 @@ pub struct ServerShell {
         std::collections::HashMap<SessionId, owncord_client::types::UserStatus>,
     /// The status menu's custom status field.
     pub(crate) custom_status: TextField,
+    /// Dialogs over the shell (Log out).
+    pub(crate) overlay: Entity<OverlayHost>,
+    /// The confirm dialog last opened.
+    pub(crate) confirm: Option<gpui::WeakEntity<owncord_ui::ConfirmDialog>>,
     /// The typing line, its own view: typing is the chattiest change.
     pub(crate) typing: Entity<super::messages::TypingLine>,
     /// The offline banner, its own view: its countdown ticks each second.
@@ -226,6 +230,8 @@ impl ServerShell {
             status_menu: false,
             chosen_status: std::collections::HashMap::new(),
             custom_status,
+            overlay: cx.new(OverlayHost::new),
+            confirm: None,
             typing,
             offline,
             voice_panel,
@@ -642,6 +648,7 @@ impl Render for ServerShell {
                 this.focus_search(window, cx);
             }))
             .on_key_down(cx.listener(Self::close_overlays))
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -681,6 +688,7 @@ impl Render for ServerShell {
                     }),
             )
             .child(super::chrome::bottom_bar(self, cx))
+            .child(self.overlay.clone())
     }
 }
 
@@ -719,6 +727,7 @@ mod tests {
         fn join_voice(&self, _: SessionId, _: ChannelId, _: &mut gpui::App) {}
         fn leave_voice(&self, _: SessionId, _: &mut gpui::App) {}
         fn set_voice_control(&self, _: owncord_viewmodel::VoiceControl, _: &mut gpui::App) {}
+        fn log_out(&self, _: SessionId, _: &mut gpui::App) {}
     }
 
     /// A day that passed while the machine slept (the midnight timer did

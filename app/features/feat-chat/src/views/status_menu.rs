@@ -1,19 +1,21 @@
 //! The user bar's status menu (design UI-14): Online, Idle, Do Not Disturb
-//! and Invisible with their notes, the custom status line, and Copy User ID.
-//! Edit profile and Sign out join it with the settings and sign-out work.
+//! and Invisible with their notes, the custom status line, Copy User ID and
+//! Log out (UI-17, after a confirm). Edit profile joins it with the
+//! settings work.
 //! Contents as the current client's own-profile card
 //! (`Client/src/features/profiles/SelfProfileCard.ts` in J3vb/OwnCord).
 
 use std::sync::Arc;
 
 use gpui::{
-    Anchor, AnchoredPositionMode, ClipboardItem, Context, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, anchored, deferred, div, point, prelude::FluentBuilder as _, px,
+    Anchor, AnchoredPositionMode, AppContext as _, ClipboardItem, Context, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, anchored, deferred, div, point,
+    prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{SessionId, UserId, UserStatus};
 use owncord_ui::components::status_color;
-use owncord_ui::{Key, Text, Theme};
+use owncord_ui::{ButtonKind, ConfirmDialog, Key, Text, Theme};
 
 use super::shell::ServerShell;
 
@@ -175,6 +177,81 @@ impl ServerShell {
         cx.notify();
     }
 
+    /// Asks before logging out of the active session (UI-17): Cancel has
+    /// the focus; Escape or a click outside cancels.
+    pub fn confirm_log_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.status_menu = false;
+        cx.notify();
+        let Some(session) = self.own_presence(cx).session else {
+            return;
+        };
+        let server = {
+            let m = self.models.read(cx);
+            m.servers
+                .read(cx)
+                .active()
+                .map(|e| Arc::clone(&e.name))
+                .unwrap_or_default()
+        };
+        let shell = cx.entity().downgrade();
+        let close = {
+            let shell = shell.clone();
+            move |cx: &mut gpui::App| {
+                shell
+                    .update(cx, |s, cx| {
+                        s.overlay.update(cx, |o, cx| o.close_top(cx));
+                    })
+                    .ok();
+            }
+        };
+        let on_confirm: owncord_ui::confirm::OnChoice = {
+            let (shell, close) = (shell.clone(), close.clone());
+            std::rc::Rc::new(move |_, cx| {
+                close(cx);
+                shell
+                    .update(cx, |s, cx| {
+                        // The session may have ended while the dialog was open.
+                        if s.own_presence(cx).session == Some(session) {
+                            s.chat.log_out(session, cx);
+                        }
+                    })
+                    .ok();
+            })
+        };
+        let on_cancel: owncord_ui::confirm::OnChoice = std::rc::Rc::new(move |_, cx| close(cx));
+        let dialog = cx.new(|cx| {
+            ConfirmDialog::new(
+                "log-out",
+                Text::new(Key::LogOut),
+                vec![
+                    Text::new(Key::LogOutBody).arg("server", server.to_string()),
+                    Text::new(Key::LogOutForgets),
+                ],
+                Text::new(Key::LogOut),
+                ButtonKind::Danger,
+                on_confirm,
+                on_cancel,
+                cx,
+            )
+        });
+        self.overlay.update(cx, |o, cx| {
+            o.push(dialog.clone().into(), Some(Box::new(|_, _| {})), window, cx);
+        });
+        let cancel = dialog.read(cx).cancel_handle();
+        window.focus(&cancel, cx);
+        self.confirm = Some(dialog.downgrade());
+    }
+
+    /// Whether an open confirm dialog has Cancel focused; `None` when no
+    /// dialog is open.
+    pub fn confirm_cancel_focused(&self, window: &Window, cx: &gpui::App) -> Option<bool> {
+        if self.overlay.read(cx).depth() == 0 {
+            return None;
+        }
+        let dialog = self.confirm.as_ref()?.upgrade()?;
+        Some(dialog.read(cx).cancel_focused(window))
+    }
+
     fn copy_user_id(&mut self, cx: &mut Context<Self>) {
         if let Some(user) = self.own_presence(cx).user {
             cx.write_to_clipboard(ClipboardItem::new_string(user.get().to_string()));
@@ -302,6 +379,14 @@ pub fn status_menu(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl I
                     .child(
                         action("copy-user-id", Key::CopyUserId)
                             .on_click(cx.listener(|this, _, _, cx| this.copy_user_id(cx))),
+                    )
+                    .child(divider())
+                    .child(
+                        action("log-out", Key::LogOut)
+                            .text_color(c.red)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.confirm_log_out(window, cx);
+                            })),
                     ),
             ),
     )
