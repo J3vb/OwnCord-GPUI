@@ -19,6 +19,7 @@ mod presence;
 mod read_state;
 mod ready;
 mod rest;
+mod search;
 mod server;
 mod voice;
 
@@ -60,6 +61,7 @@ pub use rest::{
     HealthReply, LoginOutcome, LoginReply, LoginRequest, MessagePage, RestError, RestUser,
     VerifyTotpRequest,
 };
+pub use search::{SearchHit, SearchPage, SearchSticker, SearchUser};
 pub use server::{
     ChannelCategories, EmojiUpdate, NsfwAck, ServerSettingsUpdate, SidebarPinOk, SidebarPins,
     SidebarPinsUpdate, StickerUpdate, UploadPolicyUpdate, WireCategory, WireEmoji, WireSticker,

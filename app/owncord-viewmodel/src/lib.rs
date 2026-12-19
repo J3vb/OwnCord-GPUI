@@ -22,6 +22,7 @@ pub mod member_list;
 pub mod message_window;
 pub mod navigator;
 pub mod router;
+pub mod search;
 pub mod server_list;
 pub mod source;
 pub mod time;
@@ -36,6 +37,10 @@ pub use message_window::{GROUP_THRESHOLD_MS, ListChange, MessageWindow, WindowRo
 pub use navigator::{Navigator, Route, RouteKind, SidePanel};
 pub use owncord_client::types::VisiblePanes;
 pub use router::{Applied, OnSessionEnded, ViewModels, start_pump};
+pub use search::{
+    HitGroup, MIN_QUERY_CHARS, SEARCH_DEBOUNCE, SEARCH_MIN_INTERVAL, SearchResults, SearchStatus,
+    SearchTicket, is_searchable,
+};
 pub use server_list::{ConnectionBadge, Lost, ServerEntry, ServerList};
 pub use source::AccumulatorSource;
 pub use time::{
@@ -51,6 +56,3 @@ pub use voice::{
 pub use jiff::civil::{Date, DateTime};
 /// Re-exported so the app reads time zones without naming `jiff`.
 pub use jiff::tz::TimeZone;
-
-// `owncord-text` arrives with the rich-text lane (phase 1 lane E).
-use owncord_text as _;

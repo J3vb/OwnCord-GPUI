@@ -6272,6 +6272,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "url",
  "uuid",
 ]
 
@@ -6474,6 +6475,7 @@ dependencies = [
  "owncord-client",
  "owncord-text",
  "proptest",
+ "serde_json",
 ]
 
 [[package]]
