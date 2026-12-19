@@ -32,18 +32,25 @@ pub fn tab_label(tab: SettingsTab) -> Key {
 /// The tabs whose page works, in nav order. A tab joins this list with
 /// its page (no dead UI).
 pub const BUILT: &[SettingsTab] = &[
+    SettingsTab::Account,
     SettingsTab::Appearance,
     SettingsTab::VoiceVideo,
     SettingsTab::About,
 ];
 
 /// The tab the user bar's settings button opens.
-pub const FIRST: SettingsTab = SettingsTab::Appearance;
+pub const FIRST: SettingsTab = SettingsTab::Account;
 
 /// The settings a page shows, with their labels: the search matches them.
 pub fn page_settings(tab: SettingsTab) -> &'static [(&'static str, Key)] {
     match tab {
         SettingsTab::Appearance => &[(registry::THEME, Key::SettingsTheme)],
+        SettingsTab::Account => &[
+            ("", Key::ProfileHeading),
+            ("", Key::ProfileDisplayName),
+            ("", Key::ProfileAbout),
+            ("", Key::ProfileBannerColour),
+        ],
         SettingsTab::VoiceVideo => &[
             (registry::INPUT_DEVICE, Key::SettingsInputDevice),
             (registry::OUTPUT_DEVICE, Key::SettingsOutputDevice),

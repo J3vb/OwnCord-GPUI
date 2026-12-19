@@ -4,8 +4,9 @@ use std::sync::Arc;
 
 use feat_settings::SettingsActions;
 use gpui::{App, SharedString, Task};
+use owncord_bridge::spawn_tokio;
 use owncord_client::types::{DeviceInfo, SessionId};
-use owncord_client::{ClientHandle, SettingsStore};
+use owncord_client::{ClientError, ClientHandle, ProfileChanges, ProfileEditError, SettingsStore};
 
 use crate::connect_backend::ClientConnect;
 
@@ -26,6 +27,23 @@ impl SettingsActions for ClientSettings {
 
     fn log_out(&self, session: SessionId, cx: &mut App) {
         self.1.log_out(session, cx);
+    }
+
+    fn update_profile(
+        &self,
+        session: SessionId,
+        changes: ProfileChanges,
+        cx: &mut App,
+    ) -> Task<Result<(), ProfileEditError>> {
+        let client = self.0.clone();
+        let task = spawn_tokio(
+            cx,
+            async move { client.update_profile(session, changes).await },
+        );
+        cx.background_executor().spawn(async move {
+            task.await
+                .unwrap_or(Err(ProfileEditError::Client(ClientError::NoSession)))
+        })
     }
 
     fn version(&self) -> SharedString {

@@ -280,6 +280,23 @@ impl ComposerEditor {
         Self { state }
     }
 
+    /// A plain multi-line field (About me): `min_rows` to `max_rows` high,
+    /// Enter types a new line. Draw it with [`Self::render_area`].
+    pub fn area(
+        placeholder: Text,
+        min_rows: usize,
+        max_rows: usize,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        let state = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(min_rows, max_rows)
+                .placeholder(placeholder.resolve())
+        });
+        Self { state }
+    }
+
     /// The current text, including any text an IME is still composing.
     pub fn value(&self, cx: &App) -> SharedString {
         self.state.read(cx).value()
@@ -396,6 +413,14 @@ impl ComposerEditor {
                     cx.stop_propagation();
                 }
             })
+            .child(Textarea::new(&self.state))
+    }
+
+    /// The element of a field made with [`Self::area`].
+    pub fn render_area(&self, id: ElementId) -> impl IntoElement + use<> {
+        gpui::div()
+            .id(id)
+            .w_full()
             .child(Textarea::new(&self.state))
     }
 }

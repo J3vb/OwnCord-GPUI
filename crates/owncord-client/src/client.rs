@@ -26,10 +26,11 @@ use owncord_core::presence::PresenceChange;
 use owncord_core::threads::ThreadAction;
 use owncord_core::{
     AssetSource, ConnectionState, Connector, DeltaGroup, DeltaKind, DmSource, GroupDmOp,
-    HistorySource, LeaveOutcome, NoAssets, NoDms, NoSearch, ReplyTo, RestAssets, RestDms,
-    RestHistory, RestSearch, Rev, SearchFailure, SearchRequest, SearchSource, SendTicket,
-    ServerSession, SessionCommand, SessionConfig, SessionHandle, SessionParams, SharedAccumulator,
-    SystemClock, TransportConnector, VisiblePanes, WallClock, Warm, WindowKey, new_request_id,
+    HistorySource, LeaveOutcome, NoAssets, NoDms, NoProfile, NoSearch, ProfileChanges,
+    ProfileSource, ReplyTo, RestAssets, RestDms, RestHistory, RestProfile, RestSearch, Rev,
+    SearchFailure, SearchRequest, SearchSource, SendTicket, ServerSession, SessionCommand,
+    SessionConfig, SessionHandle, SessionParams, SharedAccumulator, SystemClock,
+    TransportConnector, VisiblePanes, WallClock, Warm, WindowKey, new_request_id,
 };
 use owncord_persist::BlobCache;
 use owncord_platform::{AccountKind, Keychain, KeychainAccount};
@@ -46,7 +47,7 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::alert_queue::AlertQueue;
-use crate::error::{ClientError, DmError};
+use crate::error::{ClientError, DmError, ProfileEditError, check_profile};
 use crate::servers::ServerMap;
 use crate::settings::SettingsStore;
 use crate::signin::SignOutApi;
@@ -151,6 +152,8 @@ pub struct ConnectParams {
     pub warm: Option<Warm>,
     /// Message search over REST.
     pub search: Arc<dyn SearchSource>,
+    /// The profile route ([`NoProfile`] over a bare connector).
+    pub profile_source: Arc<dyn ProfileSource>,
     /// Session timings.
     pub config: SessionConfig,
     /// The wall clock.
@@ -201,6 +204,7 @@ impl ConnectParams {
             assets: Arc::new(NoAssets),
             warm: None,
             search: Arc::new(NoSearch),
+            profile_source: Arc::new(NoProfile),
             config: SessionConfig::default(),
             clock: Arc::new(SystemClock),
             identity_public_key: None,
@@ -223,6 +227,7 @@ impl ConnectParams {
             assets: Arc::new(RestAssets::new(Arc::clone(&transport), token.clone())),
             warm: None,
             search: Arc::new(RestSearch::new(Arc::clone(&transport), token.clone())),
+            profile_source: Arc::new(RestProfile::new(Arc::clone(&transport), token.clone())),
             connector: Arc::new(TransportConnector::new(transport)),
             token,
             config: SessionConfig::default(),
@@ -240,6 +245,13 @@ impl ConnectParams {
     #[must_use]
     pub fn with_search(mut self, search: Arc<dyn SearchSource>) -> Self {
         self.search = search;
+        self
+    }
+
+    /// The same parameters with the profile route served by `profile_source`.
+    #[must_use]
+    pub fn with_profile_source(mut self, profile_source: Arc<dyn ProfileSource>) -> Self {
+        self.profile_source = profile_source;
         self
     }
 }
@@ -747,6 +759,7 @@ impl ClientHandle {
                 history: params.history,
                 dms: params.dms,
                 assets: params.assets,
+                profile_source: params.profile_source,
                 warm: params.warm,
                 clock: params.clock,
                 sink: Arc::clone(&inner.deltas) as _,
@@ -1174,6 +1187,37 @@ impl ClientHandle {
         match rx.await {
             Ok(result) => Ok(result?),
             Err(_) => Err(DmError::Client(ClientError::NoSession)),
+        }
+    }
+
+    /// Saves the signed-in user's display name, about text and banner
+    /// colour in `session` over REST. A field left `None` stays as it is;
+    /// an empty string clears it. Every field is checked first
+    /// ([`owncord_text::profile_input`]) and the whole save is refused,
+    /// with no request, when any is wrong. The username sent is the
+    /// user's own, never changed. Answers when the server has; the new
+    /// values reach the member row through its `user_update`.
+    ///
+    /// # Errors
+    ///
+    /// [`ProfileEditError`]: a field is invalid, the session is gone or
+    /// busy or has no member row for the user yet, or the server refused.
+    pub async fn update_profile(
+        &self,
+        session: SessionId,
+        changes: ProfileChanges,
+    ) -> Result<(), ProfileEditError> {
+        let changes = check_profile(changes)?;
+        if changes.is_empty() {
+            return Ok(());
+        }
+        let rx = self
+            .session_handle(session)?
+            .update_profile(changes)
+            .map_err(ClientError::from)?;
+        match rx.await {
+            Ok(result) => Ok(result?),
+            Err(_) => Err(ProfileEditError::Client(ClientError::NoSession)),
         }
     }
 
@@ -1670,6 +1714,7 @@ mod tests {
                 assets: server.assets(),
                 warm: None,
                 search: server.search(),
+                profile_source: server.profile(),
                 config: SessionConfig::default(),
                 clock: Arc::new(ManualClock::new(1_800_000_000_000)),
                 identity_public_key: None,
