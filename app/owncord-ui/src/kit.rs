@@ -70,7 +70,10 @@ gpui_kit::assets::icon_assets!(
         Car,
         Gamepad2,
         Lightbulb,
-        Flag
+        Flag,
+        Play,
+        Pause,
+        VolumeX
     ]
 );
 

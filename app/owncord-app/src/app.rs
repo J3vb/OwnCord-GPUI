@@ -142,6 +142,11 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         Tokio::init(cx, slot);
         feat_chat::init_pictures(handle.media_fetch(), cx);
         feat_chat::init_downloads(handle.file_saver(), cx);
+        feat_chat::init_clips(
+            handle.clip_fetch(),
+            std::sync::Arc::new(crate::voice::ClipDevice),
+            cx,
+        );
         let models = build_models(&handle, cx);
         feat_chat::follow_reconnects(&models, cx);
         alerts::install_silent(cx);
@@ -194,12 +199,14 @@ fn build_models(client: &ClientHandle, cx: &mut App) -> Entity<ViewModels> {
     let ack = client.clone();
     let tz = TimeZone::try_system().unwrap_or(TimeZone::UTC);
     let pictures = feat_chat::Pictures::session_ender(cx);
+    let clips = feat_chat::Clips::session_ender(cx);
     cx.new(|cx| {
         ViewModels::new(
             cx,
             tz,
             Rc::new(move |s| {
                 pictures(s);
+                clips(s);
                 ack.ack_session_ended(s);
             }),
         )

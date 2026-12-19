@@ -499,6 +499,16 @@ pub enum Key {
     Downloading,
     /// "Download failed".
     DownloadFailed,
+    /// "Play" (an audio clip).
+    ClipPlay,
+    /// "Pause" (an audio clip).
+    ClipPause,
+    /// "Mute clips".
+    ClipMute,
+    /// "Unmute clips".
+    ClipUnmute,
+    /// "Can't play this file".
+    ClipFailed,
     /// "New message" (notification body in streamer mode).
     NoticeStreamerBody,
     /// "{name} (BOT)": a webhook's byline in a notification title.
@@ -1167,6 +1177,11 @@ fn english(key: Key) -> &'static str {
         Key::Download => "Download",
         Key::Downloading => "Downloading {percent}%",
         Key::DownloadFailed => "Download failed",
+        Key::ClipPlay => "Play",
+        Key::ClipPause => "Pause",
+        Key::ClipMute => "Mute clips",
+        Key::ClipUnmute => "Unmute clips",
+        Key::ClipFailed => "Can't play this file",
         Key::NoticeStreamerBody => "New message",
         Key::NoticeWebhookTagged => "{name} (BOT)",
         Key::NoticeWebhookUnknown => "Webhook",

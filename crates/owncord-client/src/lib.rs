@@ -13,6 +13,7 @@
 
 pub mod alert_queue;
 pub mod client;
+pub mod clips;
 pub mod downloads;
 pub mod error;
 pub mod flow;

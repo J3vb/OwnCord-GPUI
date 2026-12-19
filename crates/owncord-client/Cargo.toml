@@ -28,6 +28,8 @@ quick_cache.workspace = true
 secrecy.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+symphonia.workspace = true
+opus-pure.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 tokio-util.workspace = true
 tracing.workspace = true

@@ -86,5 +86,8 @@ names = ["owncord-testutil", "owncord-testserver", "owncord-bench", "owncord-rea
 "gif" = ["owncord-client"]
 "jpeg-decoder" = ["owncord-client"]
 "quick_cache" = ["owncord-client"]
+# Audio clips (D-156): owncord-client only.
+"symphonia*" = ["owncord-client"]
+"opus-pure" = ["owncord-client"]
 # Crypto library (D-05, E2E-1).
 "aws-lc*" = ["owncord-transport", "owncord-crypto"]
