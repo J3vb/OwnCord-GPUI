@@ -1625,3 +1625,32 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-19; Status: resolved (2026-12-19).
 - Refs: `.gitattributes`, `crates/owncord-persist/tests/fixtures/chromium-local-storage`.
 
+## External content (D-159)
+
+### G-448 html5ever for the broker duplicates the line gpui-base uses
+- Symptom: after adding `html5ever` to `owncord-transport`, `Cargo.lock` holds two lines of html5ever (0.27 and 0.40), markup5ever (0.12 and 0.40), string_cache, string_cache_codegen, tendril and phf_codegen, which `cargo deny`'s `multiple-versions` check lists as duplicates.
+- Cause: the broker's Open Graph parser is ported from the current client on the html5ever 0.40 tokenizer API (`TokenSink::process_token(&self, ..)`, `BufferQueue` behind `&`), while the pinned `gpui-base` (D-01) still depends on html5ever 0.27, whose API differs.
+- Fix: depend on `html5ever = "0.40.1"` and accept the duplicates (`multiple-versions = "warn"`); only `owncord-transport` may name html5ever or markup5ever (`xtask/layers.toml`). Re-check on every gpui-kit bump, and drop the older line when gpui-base moves.
+- Date: 2026-12-19; Status: accepted (re-check per gpui-kit bump).
+- Refs: `Cargo.toml`, `crates/owncord-transport/src/broker.rs`, `xtask/layers.toml`.
+
+### G-449 `AtomicUsize::fetch_update` is deprecated on the pinned toolchain
+- Symptom: the ported byte budget fails `cargo clippy -- -D warnings` with "use of deprecated method `fetch_update`: renamed to `try_update`".
+- Cause: Rust 1.100 renamed the atomic `fetch_update` to `try_update`; the current client's code builds on an older toolchain.
+- Fix: call `try_update` with the same orderings and closure (as `owncord-testserver` already does).
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-transport/src/broker.rs` (`ByteBudget::try_reserve`).
+
+### G-450 `#[tokio::test(start_paused = true)]` does not build in owncord-transport
+- Symptom: the ported permit-deadline test fails to compile with "no method named `start_paused` found for struct `tokio::runtime::Builder`".
+- Cause: paused time needs tokio's `test-util` feature, which neither the crate's tokio nor its dev-dependency tokio enables.
+- Fix: the test uses a broker with a 200 ms image deadline in real time instead of adding a feature for one test.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-transport/src/broker/tests.rs` (`fetch_deadline_includes_the_wait_for_a_permit`).
+
+### G-451 Ignoring a lock guard in a tuple pattern is a compile error
+- Symptom: test code `let (_, generation) = broker.enter("p");` fails with "non-binding let on a synchronization lock".
+- Cause: `enter` returns the state `MutexGuard` with the generation; rustc's deny-by-default `let_underscore_lock` refuses dropping a guard through `_`, even in a tuple.
+- Fix: a test helper `live(&broker, partition)` returns `broker.enter(partition).1`, so the guard is a dropped temporary.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-transport/src/broker/tests.rs`.
