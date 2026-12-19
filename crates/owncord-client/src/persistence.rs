@@ -23,12 +23,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use owncord_persist::{
-    AppPaths, DocFile, PersistWriter, PinFile, ProfileFile, SettingsFile, WriterHandle,
+    AppPaths, DocFile, ImportStateFile, PersistWriter, PinFile, ProfileFile, SettingsFile,
+    WriterHandle,
 };
 use owncord_transport::{PinSink, PinSnapshot, PinStore};
 use serde_json::{Map, Value};
 use tokio::sync::{Notify, mpsc, oneshot};
 
+use crate::import::{ImportState, ImportStateSink};
 use crate::profiles::{ProfileSink, ProfileStore, SavedServer};
 use crate::settings::{SettingsSink, SettingsStore};
 use crate::voice_identity::PeerPinStore;
@@ -89,6 +91,14 @@ impl PinSink for DocSink<PinFile> {
         self.changed(PinFile {
             certs: snapshot.certs.clone(),
             web_pki: snapshot.web_pki.clone(),
+        });
+    }
+}
+
+impl ImportStateSink for DocSink<ImportStateFile> {
+    fn answered(&self, at: i64) {
+        self.changed(ImportStateFile {
+            answered_at: Some(at),
         });
     }
 }
@@ -210,6 +220,8 @@ pub struct Persistence {
     /// Voice peer pins, for `ClientHandle::set_peer_pins`. Written behind
     /// through the same writer; [`Self::stop`] flushes them first.
     pub peer_pins: Arc<PeerPinStore>,
+    /// Whether the one-time import was answered (`import.json`).
+    pub import_state: Arc<ImportState>,
     /// The loaded `settings.json` values, for [`Self::attach_settings`].
     settings: Map<String, Value>,
     /// `None` when settings are not saved this run.
@@ -235,6 +247,7 @@ impl Persistence {
             pins: Arc::new(PinStore::new(None)),
             profiles: Arc::new(ProfileStore::new(None)),
             peer_pins: PeerPinStore::in_memory(),
+            import_state: Arc::new(ImportState::new(None, None)),
             settings: Map::new(),
             settings_saver: None,
             stop: None,
@@ -275,6 +288,7 @@ impl Persistence {
         let mut problems = Vec::new();
         let pins = load_pins(paths.pins_file(), &outbox, &mut problems);
         let profiles = load_profiles(paths.profiles_file(), &outbox, &mut problems);
+        let import_state = Arc::new(load_import_state(paths.import_state_file(), &outbox));
         let pins_path = paths.identity_pins_file();
         let peer_pins = PeerPinStore::open_with(pins_path.clone(), writer.clone(), pins_behind);
         if peer_pins.unreadable() {
@@ -295,6 +309,7 @@ impl Persistence {
             pins: Arc::new(pins),
             profiles: Arc::new(profiles),
             peer_pins,
+            import_state,
             settings,
             settings_saver,
             stop: Some(stop),
@@ -410,6 +425,26 @@ fn load_pins(path: PathBuf, outbox: &Arc<Outbox>, problems: &mut Vec<LoadProblem
         Err(e) => {
             tracing::error!(error = %e, "certificate pins not loaded; the file is left as it is");
             unreadable(problems, path)
+        }
+    }
+}
+
+/// The import answer. A file that does not load counts as answered and is
+/// never written: the first-run offer stays away, and the link still works.
+fn load_import_state(path: PathBuf, outbox: &Arc<Outbox>) -> ImportState {
+    match DocFile::<ImportStateFile>::load(&path) {
+        Ok(doc) if doc.access() == owncord_persist::Access::ReadWrite => {
+            let at = doc.value.answered_at;
+            let sink = Arc::new(DocSink {
+                doc: Mutex::new(doc),
+                outbox: Arc::clone(outbox),
+            }) as Arc<dyn ImportStateSink>;
+            ImportState::new(at, Some(sink))
+        }
+        Ok(doc) => ImportState::new(Some(doc.value.answered_at.unwrap_or(0)), None),
+        Err(e) => {
+            tracing::warn!(error = %e, "import answer not loaded; the file is left as it is");
+            ImportState::new(Some(0), None)
         }
     }
 }

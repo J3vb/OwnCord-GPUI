@@ -858,6 +858,127 @@ impl MemberTimeout {
     }
 }
 
+/// A DM participant other than the viewer, as the DM summary carries them.
+/// The member list's rows are fresher for names and presence; this is the
+/// fallback for someone it does not hold.
+#[derive(Clone, PartialEq, Eq)]
+pub struct DmPeer {
+    /// User id.
+    pub id: UserId,
+    /// Handle.
+    pub username: Arc<str>,
+    /// Nickname; empty when unset.
+    pub display_name: Arc<str>,
+    /// Avatar path or URL; empty when none.
+    pub avatar: Arc<str>,
+    /// Presence as this viewer sees it.
+    pub status: UserStatus,
+}
+
+impl fmt::Debug for DmPeer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DmPeer")
+            .field("id", &self.id)
+            .field("status", &self.status)
+            .finish_non_exhaustive()
+    }
+}
+
+/// One open DM conversation (protocol.md "Direct Messages"). Its unread
+/// counters travel as `UnreadChanged` like a channel's. Content-bearing
+/// (the last line, a group's name): `Debug` prints ids and sizes.
+#[derive(Clone, PartialEq, Eq)]
+pub struct DmRow {
+    /// The DM's channel id.
+    pub id: ChannelId,
+    /// Group name; empty for a 1:1 DM and an unnamed group.
+    pub name: Arc<str>,
+    /// A group DM.
+    pub is_group: bool,
+    /// Everyone but the viewer, in the server's order.
+    pub peers: Arc<[DmPeer]>,
+    /// A group's owner.
+    pub owner: Option<UserId>,
+    /// A group's icon file URL; empty when none.
+    pub icon: Arc<str>,
+    /// The newest message, `None` when empty.
+    pub last_message: Option<MessageId>,
+    /// The newest message's text, cut to [`DM_PREVIEW_CHARS`].
+    pub preview: Arc<str>,
+    /// The newest message's time (RFC 3339); empty when unknown.
+    pub last_at: Arc<str>,
+}
+
+/// The most characters of a DM's last line kept for its preview.
+pub const DM_PREVIEW_CHARS: usize = 200;
+
+fn preview_of(text: &str) -> Arc<str> {
+    match text.char_indices().nth(DM_PREVIEW_CHARS) {
+        Some((at, _)) => Arc::from(&text[..at]),
+        None => Arc::from(text),
+    }
+}
+
+impl DmRow {
+    /// The row of a wire summary.
+    pub fn from_wire(s: &owncord_proto::payloads::DmSummary) -> Self {
+        let peers: Vec<DmPeer> = s
+            .others()
+            .into_iter()
+            .map(|u| DmPeer {
+                id: u.id,
+                username: Arc::from(u.username),
+                display_name: Arc::from(u.display_name),
+                avatar: Arc::from(u.avatar),
+                status: u.status,
+            })
+            .collect();
+        Self {
+            id: s.channel_id,
+            name: Arc::from(s.name.as_str()),
+            is_group: s.is_group,
+            peers: peers.into(),
+            owner: s.owner_id,
+            icon: Arc::from(s.icon.as_str()),
+            last_message: s.last_message_id,
+            preview: preview_of(&s.last_message),
+            last_at: Arc::from(s.last_message_at.as_str()),
+        }
+    }
+
+    /// The row after a newer message: its id, text and time.
+    #[must_use]
+    pub fn with_message(&self, id: MessageId, text: &str, at: &str) -> Self {
+        Self {
+            last_message: Some(id),
+            preview: preview_of(text),
+            last_at: Arc::from(at),
+            ..self.clone()
+        }
+    }
+
+    /// The row after its newest message was edited.
+    #[must_use]
+    pub fn with_preview(&self, text: &str) -> Self {
+        Self {
+            preview: preview_of(text),
+            ..self.clone()
+        }
+    }
+}
+
+impl fmt::Debug for DmRow {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DmRow")
+            .field("id", &self.id)
+            .field("is_group", &self.is_group)
+            .field("peers", &self.peers.len())
+            .field("last_message", &self.last_message)
+            .field("preview_len", &self.preview.len())
+            .finish_non_exhaustive()
+    }
+}
+
 /// A channel's or DM's unread counters for this viewer (protocol.md
 /// "read_state", "mention_count", `ready` `channels[]`). A DM's entry is
 /// cleared by the `ChannelRemoved` its reducer emits when the DM closes.

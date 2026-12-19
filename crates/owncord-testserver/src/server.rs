@@ -16,10 +16,10 @@ use std::time::Duration;
 
 use owncord_core::connection::BoxFuture;
 use owncord_core::{
-    ApiError, HistoryQuery, HistorySource, SearchRequest, SearchSort, SearchSource,
+    ApiError, DmSource, HistoryQuery, HistorySource, SearchRequest, SearchSort, SearchSource,
 };
-use owncord_proto::payloads::{MessagePage, SearchPage};
-use owncord_proto::{ChannelId, MessageId};
+use owncord_proto::payloads::{DmList, MessagePage, OpenDmReply, SearchPage};
+use owncord_proto::{ChannelId, MessageId, UserId};
 use owncord_transport::test_support::ServerWs;
 use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc};
@@ -136,6 +136,13 @@ struct State {
     auths: u64,
     /// The last accepted `presence_update` per user (one per 10 s).
     presence_at: HashMap<i64, tokio::time::Instant>,
+    /// Open DM summaries by channel id (one viewer's seat; every account
+    /// sees the same list).
+    dms: BTreeMap<i64, Value>,
+    /// The next DM channel id.
+    next_dm: i64,
+    /// DM list reads still to answer with a 503.
+    dm_list_failures: u32,
     /// Every search request's path, in order.
     searches: Vec<String>,
     /// Reactions per message: each emoji with the users who chose it.
@@ -209,6 +216,9 @@ impl FakeServer {
                     held_tokens: Vec::new(),
                     auths: 0,
                     presence_at: HashMap::new(),
+                    dms: BTreeMap::new(),
+                    next_dm: 1_000,
+                    dm_list_failures: 0,
                     searches: Vec::new(),
                     reactions: BTreeMap::new(),
                 }),
@@ -550,6 +560,68 @@ impl FakeServer {
         self.touched();
     }
 
+    /// Adds an open 1:1 DM with `user` (in the next `ready` and `GET /dms`);
+    /// returns its channel id. Not announced: see [`FakeServer::announce_dm`].
+    pub fn add_dm(&self, user: i64, unread: u32) -> i64 {
+        let mut st = self.lock();
+        let id = st.next_dm;
+        st.next_dm += 1;
+        st.dms.insert(id, dm_summary(id, user, unread));
+        id
+    }
+
+    /// Answers the next `times` DM list reads with a 503.
+    pub fn fail_dm_list(&self, times: u32) {
+        self.lock().dm_list_failures = times;
+    }
+
+    /// Forgets a held DM without telling anyone (closed on another device
+    /// while this one was away).
+    pub fn drop_dm(&self, channel: i64) {
+        self.lock().dms.remove(&channel);
+    }
+
+    /// Sends `dm_channel_open` for a held DM to every authenticated
+    /// connection (unsequenced, as the server does).
+    pub fn announce_dm(&self, channel: i64) {
+        let summary = self.lock().dms.get(&channel).cloned();
+        if let Some(s) = summary {
+            self.inject(&frame("dm_channel_open", s, None, None, None));
+        }
+    }
+
+    /// Another user posts in a DM: every authenticated connection gets it,
+    /// whatever it focuses (DM events reach participants). Returns the id.
+    pub fn post_dm(&self, channel: i64, author: i64, text: &str) -> i64 {
+        let mut st = self.lock();
+        let id = st.next_msg;
+        st.next_msg += 1;
+        let msg = json!({
+            "id": id, "channel_id": channel,
+            "user": {"id": author, "username": format!("user{author}")},
+            "content": text, "timestamp": "2026-12-16T00:00:00Z"
+        });
+        st.messages
+            .entry(channel)
+            .or_default()
+            .insert(id, msg.clone());
+        if let Some(dm) = st.dms.get_mut(&channel) {
+            dm["last_message_id"] = json!(id);
+            dm["last_message"] = json!(text);
+        }
+        st.broadcast("chat_message", msg, None);
+        drop(st);
+        self.touched();
+        id
+    }
+
+    /// The DM routes, served from the held summaries.
+    pub fn dms(&self) -> Arc<dyn DmSource> {
+        Arc::new(FakeDms {
+            server: self.clone(),
+        })
+    }
+
     /// History for revalidation, served from the store, as nobody in
     /// particular sees it (no reaction is `me`).
     pub fn history(&self) -> Arc<dyn HistorySource> {
@@ -675,6 +747,7 @@ impl State {
             "channels": self.channels,
             "voice_states": voice,
             "server_name": "fake",
+            "dm_channels": self.dms.values().cloned().collect::<Vec<_>>(),
         })
     }
 
@@ -1123,6 +1196,87 @@ impl VirtualDevice {
     /// The call this device holds, per the server.
     pub fn call(&self) -> Option<i64> {
         self.server.call_of(self.id)
+    }
+}
+
+fn dm_summary(channel: i64, user: i64, unread: u32) -> Value {
+    let peer = json!({"id": user, "username": format!("user{user}"), "display_name": "",
+        "avatar": "", "status": "online"});
+    json!({
+        "channel_id": channel, "name": "", "is_group": false, "icon": "",
+        "recipient": peer.clone(), "recipients": [peer],
+        "last_message_id": null, "last_message": "", "last_message_at": "",
+        "unread_count": unread, "mention_count": 0, "last_read_message_id": 0
+    })
+}
+
+struct FakeDms {
+    server: FakeServer,
+}
+
+impl DmSource for FakeDms {
+    fn list(&self) -> BoxFuture<'static, Result<DmList, ApiError>> {
+        let server = self.server.clone();
+        Box::pin(async move {
+            let list: Vec<Value> = {
+                let mut st = server.lock();
+                if st.dm_list_failures > 0 {
+                    st.dm_list_failures -= 1;
+                    return Err(ApiError::Transport(
+                        owncord_transport::TransportError::Http {
+                            status: 503,
+                            api_code: None,
+                        },
+                    ));
+                }
+                st.dms.values().rev().cloned().collect()
+            };
+            serde_json::from_value(json!({ "dm_channels": list })).map_err(|_| ApiError::BadReply)
+        })
+    }
+
+    /// Reopens the DM with `user`, or creates one; like the server, the
+    /// caller gets no frame either way.
+    fn open(&self, user: UserId) -> BoxFuture<'static, Result<OpenDmReply, ApiError>> {
+        let server = self.server.clone();
+        Box::pin(async move {
+            let mut st = server.lock();
+            let held = st
+                .dms
+                .iter()
+                .find(|(_, v)| v["recipient"]["id"] == json!(user.get()))
+                .map(|(c, _)| *c);
+            let (channel, created) = match held {
+                Some(c) => (c, false),
+                None => {
+                    let c = st.next_dm;
+                    st.next_dm += 1;
+                    st.dms.insert(c, dm_summary(c, user.get(), 0));
+                    (c, true)
+                }
+            };
+            serde_json::from_value(json!({"channel_id": channel, "created": created}))
+                .map_err(|_| ApiError::BadReply)
+        })
+    }
+
+    /// Closes the DM and confirms with `dm_channel_close`.
+    fn close(&self, channel: ChannelId) -> BoxFuture<'static, Result<(), ApiError>> {
+        let server = self.server.clone();
+        Box::pin(async move {
+            let had = server.lock().dms.remove(&channel.get()).is_some();
+            if !had {
+                return Err(ApiError::BadReply);
+            }
+            server.inject(&frame(
+                "dm_channel_close",
+                json!({ "channel_id": channel.get() }),
+                None,
+                None,
+                None,
+            ));
+            Ok(())
+        })
     }
 }
 

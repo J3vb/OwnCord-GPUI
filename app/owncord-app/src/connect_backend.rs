@@ -12,10 +12,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use feat_connect::{
-    BackendStep, CertPrompt, ConnectBackend, SavedFileNotice, SignInRequest, SignedInfo, StepTask,
+    BackendStep, CertPrompt, ConnectBackend, ImportDone, ImportRowState, ImportServer,
+    SavedFileNotice, SignInRequest, SignedInfo, StepTask,
 };
 use gpui::{App, SharedString};
 use owncord_bridge::spawn_tokio;
+use owncord_client::import::{Found, ImportIssue, ImportPart, ImportSource, ImportTarget};
 use owncord_client::persistence::{LoadIssue, SavedDoc};
 use owncord_client::types::{FailureKind, PendingCert, PinStore, SecretString, SessionId, UserId};
 use owncord_client::{
@@ -196,6 +198,10 @@ pub struct ClientConnect {
     live: Arc<Mutex<Vec<(String, SessionId)>>>,
     /// The launch sign-in was handed out (once per run).
     auto_taken: Arc<AtomicBool>,
+    /// Where an import goes; `None` turns the import off (tests).
+    import: Option<ImportTarget>,
+    /// What the last offer read from the current client.
+    found: Arc<Mutex<Option<Found>>>,
 }
 
 impl ClientConnect {
@@ -212,6 +218,8 @@ impl ClientConnect {
             pending: Arc::new(Mutex::new(Pending::default())),
             live: Arc::default(),
             auto_taken: Arc::default(),
+            import: Some(ImportTarget::new(persistence)),
+            found: Arc::default(),
         }
     }
 
@@ -231,6 +239,8 @@ impl ClientConnect {
             pending: Arc::new(Mutex::new(Pending::default())),
             live: Arc::default(),
             auto_taken: Arc::default(),
+            import: None,
+            found: Arc::default(),
         }
     }
 
@@ -594,11 +604,87 @@ impl ConnectBackend for ClientConnect {
         self.profiles.auto_login().map(|s| s.key)
     }
 
+    fn import_offer(&self, cx: &mut App) -> gpui::Task<Vec<ImportServer>> {
+        if self.import.is_none() {
+            return gpui::Task::ready(Vec::new());
+        }
+        let slot = Arc::clone(&self.found);
+        cx.background_executor().spawn(async move {
+            let found = ImportSource::discover()
+                .map(|s| s.read())
+                .unwrap_or_default();
+            let offer = found.servers.iter().map(import_server).collect();
+            *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(found);
+            offer
+        })
+    }
+
+    fn import_answered(&self) -> bool {
+        self.import.as_ref().is_none_or(ImportTarget::answered)
+    }
+
+    fn import_now(&self) -> Option<ImportDone> {
+        let target = self.import.as_ref()?;
+        let found = self
+            .found
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()?;
+        let before: Vec<String> = self.profiles.list().into_iter().map(|s| s.key).collect();
+        let report = target.apply(&found);
+        let mut done = import_rows(&found.servers, &before, &report.servers.added_keys);
+        done.pins_missed = pins_missed(&report.issues);
+        Some(done)
+    }
+
+    fn decline_import(&self) {
+        if let Some(target) = &self.import {
+            target.decline();
+        }
+    }
+
     fn check_health(&self, address: &str, cx: &mut App) -> gpui::Task<ServerHealth> {
         let (this, address) = (self.clone(), address.to_owned());
         let task = spawn_tokio(cx, async move { this.flow().await.health(&address).await });
         cx.background_executor()
             .spawn(async move { task.await.unwrap_or(ServerHealth::Unreachable) })
+    }
+}
+
+fn import_server(s: &SavedServer) -> ImportServer {
+    ImportServer {
+        key: SharedString::from(s.key.clone()),
+        name: SharedString::from(s.name.clone()),
+        address: SharedString::from(s.address.clone()),
+    }
+}
+
+/// Whether any certificate or voice pins were not read or not kept.
+fn pins_missed(issues: &[(ImportPart, ImportIssue)]) -> bool {
+    issues
+        .iter()
+        .any(|(part, _)| matches!(part, ImportPart::CertPins | ImportPart::PeerPins))
+}
+
+/// Each offered server and what the import did with it: added, already
+/// saved before, or neither (the list was full or not saved this run).
+fn import_rows(offered: &[SavedServer], before: &[String], added: &[String]) -> ImportDone {
+    let rows = offered
+        .iter()
+        .map(|s| {
+            let state = if added.contains(&s.key) {
+                ImportRowState::Imported
+            } else if before.contains(&s.key) {
+                ImportRowState::AlreadyHere
+            } else {
+                ImportRowState::Skipped
+            };
+            (import_server(s), state)
+        })
+        .collect();
+    ImportDone {
+        rows,
+        pins_missed: false,
     }
 }
 
@@ -1223,5 +1309,50 @@ mod tests {
         );
         assert!(s.steps.typed.lock().unwrap().len() == 1, "nothing was sent");
         assert_eq!(kept(&s).len(), 1, "and nothing was forgotten");
+    }
+    #[test]
+    fn import_rows_mark_each_offered_server() {
+        let server = |key: &str| SavedServer {
+            key: key.into(),
+            address: key.into(),
+            name: key.into(),
+            username: String::new(),
+            last_connected: None,
+            accounts: Vec::new(),
+            remembered: None,
+            auto_login: false,
+        };
+        let offered = [server("a"), server("b"), server("c")];
+        let done = import_rows(&offered, &["a".into()], &["b".into()]);
+        let states: Vec<_> = done
+            .rows
+            .iter()
+            .map(|(s, st)| (s.key.to_string(), *st))
+            .collect();
+        assert_eq!(
+            states,
+            vec![
+                ("a".into(), ImportRowState::AlreadyHere),
+                ("b".into(), ImportRowState::Imported),
+                ("c".into(), ImportRowState::Skipped),
+            ]
+        );
+        assert_eq!(done.count(ImportRowState::Imported), 1);
+    }
+    #[test]
+    fn only_pin_issues_mark_the_import_short() {
+        assert!(!pins_missed(&[]));
+        assert!(!pins_missed(&[(
+            ImportPart::Servers,
+            ImportIssue::Unreadable
+        )]));
+        assert!(pins_missed(&[(
+            ImportPart::CertPins,
+            ImportIssue::Unreadable
+        )]));
+        assert!(pins_missed(&[(
+            ImportPart::PeerPins,
+            ImportIssue::NotSaved
+        )]));
     }
 }

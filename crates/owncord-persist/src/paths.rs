@@ -91,6 +91,12 @@ impl AppPaths {
         self.config.join("profiles.json")
     }
 
+    /// `<config>/import.json`: whether the one-time import was answered.
+    #[must_use]
+    pub fn import_state_file(&self) -> PathBuf {
+        self.config.join("import.json")
+    }
+
     /// `<data>/pins.json` (TLS-12).
     #[must_use]
     pub fn pins_file(&self) -> PathBuf {

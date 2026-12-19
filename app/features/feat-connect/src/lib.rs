@@ -10,6 +10,7 @@
 pub mod backend;
 pub mod cert;
 pub mod flow;
+pub mod import_card;
 pub mod servers;
 pub mod view;
 
@@ -20,7 +21,8 @@ use owncord_ui::DestinationRegistry;
 use owncord_viewmodel::{RouteKind, ViewModels};
 
 pub use backend::{
-    BackendStep, CertPrompt, ConnectBackend, SavedFileNotice, SignInRequest, SignedInfo, StepTask,
+    BackendStep, CertPrompt, ConnectBackend, ImportDone, ImportRowState, ImportServer,
+    SavedFileNotice, SignInRequest, SignedInfo, StepTask,
 };
 pub use flow::{ConnectFlow, MAX_SIGN_OUT_WAITS, Next, Stage};
 pub use view::ConnectView;

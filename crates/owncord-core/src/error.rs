@@ -62,6 +62,10 @@ pub enum ApiError {
     /// The reply did not decode.
     #[error("bad reply")]
     BadReply,
+    /// This session has no way to make the call (a test or measurement
+    /// session without REST).
+    #[error("not available")]
+    Unavailable,
 }
 
 impl ApiError {
@@ -83,7 +87,7 @@ impl ApiError {
                         | TransportError::Closed
                 ) || matches!(e, TransportError::Http { status, .. } if *status >= 500)
             }
-            Self::BadReply => false,
+            Self::BadReply | Self::Unavailable => false,
         }
     }
 }

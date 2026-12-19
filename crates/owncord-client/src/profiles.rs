@@ -90,10 +90,12 @@ pub enum ProfileError {
 }
 
 /// What [`ProfileStore::import`] did, in servers.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProfileImport {
     /// Servers added.
     pub added: usize,
+    /// Keys of the servers added, in list order.
+    pub added_keys: Vec<String>,
     /// Servers already in the list: their entry stayed.
     pub kept: usize,
     /// Malformed entries, or no room left.
@@ -378,6 +380,7 @@ impl ProfileStore {
                         auto_login: false,
                     });
                     out.added += 1;
+                    out.added_keys.push(s.key.clone());
                 }
             }
             if out.added == 0 {
@@ -452,6 +455,7 @@ mod tests {
             done,
             ProfileImport {
                 added: 1,
+                added_keys: vec!["b.example.org".into()],
                 kept: 1,
                 skipped: 1
             }

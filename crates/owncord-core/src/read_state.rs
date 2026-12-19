@@ -71,6 +71,13 @@ fn delta(channel: ChannelId, row: UnreadRow) -> DeltaKind {
     }
 }
 
+fn capped(row: UnreadRow) -> UnreadRow {
+    UnreadRow {
+        unread: row.unread.min(UNREAD_CAP),
+        ..row
+    }
+}
+
 fn newer(a: Option<MessageId>, b: Option<MessageId>) -> Option<MessageId> {
     a.max(b)
 }
@@ -122,8 +129,22 @@ impl ReadTracker {
     /// `ready`: the server's counters for every channel that has them. A
     /// channel without them (forum, older server) has no row.
     pub fn ready(&mut self, channels: &[ReadyChannel]) -> Vec<DeltaKind> {
+        self.ready_with(channels, &[])
+    }
+
+    /// [`Self::ready`] plus the counters of the open DMs, which the guild
+    /// channel list does not carry.
+    pub fn ready_with(
+        &mut self,
+        channels: &[ReadyChannel],
+        dms: &[(ChannelId, UnreadRow)],
+    ) -> Vec<DeltaKind> {
         let mut out = Vec::new();
         let mut keep = BTreeSet::new();
+        for (c, row) in dms {
+            keep.insert(*c);
+            out.extend(self.set(*c, capped(*row)));
+        }
         for c in channels {
             let Some(unread) = c.unread_count else {
                 continue;
@@ -141,6 +162,12 @@ impl ReadTracker {
         self.rows.retain(|c, _| keep.contains(c));
         self.queued.retain(|c, _| keep.contains(c));
         out
+    }
+
+    /// Seeds or replaces one conversation's counters (a DM that opened, or
+    /// a fresh DM list).
+    pub fn seed(&mut self, channel: ChannelId, row: UnreadRow) -> Option<DeltaKind> {
+        self.set(channel, capped(row))
     }
 
     /// New panes; [`Self::sync`] then reads the channel being read.
