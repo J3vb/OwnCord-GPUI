@@ -1930,3 +1930,114 @@ fn server_link_cards_show_under_their_message(cx: &mut TestAppContext) {
     apply(&mut vcx, 4, vec![policies(false)]);
     assert!(vcx.debug_bounds("link-card-12-0").is_none());
 }
+
+fn rows(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> Option<Vec<String>> {
+    vcx.read_entity(shell, |s, _| s.autocomplete_rows())
+}
+
+/// `@` lists members; Tab puts the pick in place of the token, and the send
+/// carries the member's id token (UI-30).
+#[gpui::test]
+fn the_at_list_picks_a_member_and_sends_its_id(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    vcx.run_until_parked();
+    vcx.simulate_input("hey @fo");
+    vcx.run_until_parked();
+    assert_eq!(rows(&shell, &mut vcx), Some(vec!["@fox".to_owned()]));
+    assert!(vcx.debug_bounds("autocomplete-0").is_some());
+    vcx.simulate_keystrokes("tab");
+    vcx.run_until_parked();
+    assert_eq!(composer_text(&shell, &mut vcx), "hey @fox ");
+    assert_eq!(rows(&shell, &mut vcx), None);
+    vcx.simulate_input("and @foxy");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    let last = sent.0.borrow().last().map(|(_, _, t)| t.clone());
+    assert_eq!(last.as_deref(), Some("hey <@2> and @foxy"));
+}
+
+/// Down moves the highlight, Escape closes the list until the token
+/// changes, and `#` lists channels; Enter picks rather than sends.
+#[gpui::test]
+fn the_list_moves_closes_and_completes_channels(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    vcx.run_until_parked();
+    vcx.simulate_input("@");
+    vcx.run_until_parked();
+    assert_eq!(rows(&shell, &mut vcx).map(|r| r.len()), Some(5));
+    vcx.simulate_keystrokes("down down up");
+    assert_eq!(
+        vcx.read_entity(&shell, |s, _| s.autocomplete_pick()),
+        Some(1)
+    );
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert_eq!(rows(&shell, &mut vcx), None);
+    vcx.simulate_input("o");
+    vcx.run_until_parked();
+    assert_eq!(rows(&shell, &mut vcx), None, "same token, still closed");
+    vcx.simulate_input(" #gen");
+    vcx.run_until_parked();
+    assert_eq!(rows(&shell, &mut vcx), Some(vec!["#general".to_owned()]));
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(composer_text(&shell, &mut vcx), "@o #general ");
+    assert!(sent.0.borrow().is_empty());
+}
+
+/// A pick after the caret left the token puts nothing in; `:` lists emoji.
+#[gpui::test]
+fn a_pick_away_from_the_token_does_nothing(cx: &mut TestAppContext) {
+    let (shell, _, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    vcx.run_until_parked();
+    vcx.simulate_input("hi @fo");
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("home");
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("tab");
+    vcx.run_until_parked();
+    assert_eq!(composer_text(&shell, &mut vcx), "hi @fo");
+    assert_eq!(rows(&shell, &mut vcx), None);
+
+    vcx.simulate_keystrokes("end");
+    vcx.simulate_input(" :thumbsu");
+    vcx.run_until_parked();
+    assert_eq!(
+        rows(&shell, &mut vcx)
+            .and_then(|r| r.first().cloned())
+            .as_deref(),
+        Some("👍")
+    );
+    vcx.simulate_keystrokes("tab");
+    vcx.run_until_parked();
+    assert_eq!(composer_text(&shell, &mut vcx), "hi @fo 👍 ");
+}
+
+/// A channel switch closes the list, and its draft's token opens it again
+/// on the way back; keys of a composing input method are left alone.
+#[gpui::test]
+fn the_list_follows_the_channel_and_leaves_ime_keys(cx: &mut TestAppContext) {
+    let (shell, _, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    vcx.run_until_parked();
+    vcx.simulate_input("hey @fo");
+    vcx.run_until_parked();
+    assert!(rows(&shell, &mut vcx).is_some());
+    vcx.update(|_, cx| shell.update(cx, |s, cx| s.select_channel(ch(3), cx)));
+    vcx.run_until_parked();
+    assert_eq!(rows(&shell, &mut vcx), None);
+    vcx.simulate_keystrokes("down");
+    vcx.update(|_, cx| shell.update(cx, |s, cx| s.select_channel(ch(fixtures::GENERAL), cx)));
+    vcx.run_until_parked();
+    assert_eq!(rows(&shell, &mut vcx), Some(vec!["@fox".to_owned()]));
+
+    // Keys of a composing input method do not move the list.
+    vcx.simulate_input(" @");
+    vcx.run_until_parked();
+    assert_eq!(rows(&shell, &mut vcx).map(|r| r.len()), Some(5));
+    preedit(&shell, &mut vcx, "ｘ", 1);
+    vcx.simulate_keystrokes("down");
+    assert_eq!(
+        vcx.read_entity(&shell, |s, _| s.autocomplete_pick()),
+        Some(0)
+    );
+}

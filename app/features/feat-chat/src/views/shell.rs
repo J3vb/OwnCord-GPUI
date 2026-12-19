@@ -19,6 +19,7 @@ use owncord_ui::{
     ComposerEditor, ComposerEvent, FieldEvent, Key, MessageList, MessageListEvent, OverlayHost,
     Text, TextField, Theme,
 };
+use owncord_viewmodel::autocomplete::apply_picked_mentions;
 use owncord_viewmodel::{
     ConnectionBadge, Date, DraftKey, TimeZone, ViewModels, today, until_tomorrow,
 };
@@ -110,6 +111,8 @@ pub struct ServerShell {
     pub(crate) reaction_picker: Option<super::reaction_picker::OpenPicker>,
     /// The who-reacted reads (UI-27).
     pub(crate) reactors: super::reactors::ReactorCache,
+    /// The composer's autocomplete list and picked mentions (UI-30).
+    pub(crate) autocomplete: super::autocomplete::Autocomplete,
     /// The confirm dialog last opened.
     pub(crate) confirm: Option<gpui::WeakEntity<owncord_ui::ConfirmDialog>>,
     /// The session the open confirm dialog is about.
@@ -165,10 +168,9 @@ impl ServerShell {
         let tz = m.tz().clone();
         let today = today(&tz);
         let mut subs = vec![
-            composer.subscribe(window, cx, |this, ev, window, cx| {
-                if ev == ComposerEvent::Submit {
-                    this.send(window, cx);
-                }
+            composer.subscribe(window, cx, |this, ev, window, cx| match ev {
+                ComposerEvent::Submit => this.send(window, cx),
+                ComposerEvent::Changed => this.refresh_autocomplete(window, cx),
             }),
             search.subscribe(window, cx, |this, ev, window, cx| match ev {
                 FieldEvent::Submit => this.open_jump(this.search_pick, window, cx),
@@ -201,6 +203,33 @@ impl ServerShell {
             let k = &ev.keystroke;
             if k.modifiers.modified() {
                 return;
+            }
+            // The autocomplete list takes its keys first.
+            let list = me
+                .read_with(cx, |s, cx| {
+                    // An input method that is composing keeps its keys.
+                    s.autocomplete_open()
+                        && s.composer.is_focused(window, cx)
+                        && !s.composer.is_composing(cx)
+                })
+                .unwrap_or(false);
+            if list {
+                let took = match k.key.as_str() {
+                    "up" => me.update(cx, |s, cx| s.autocomplete_move(-1, cx)).is_ok(),
+                    "down" => me.update(cx, |s, cx| s.autocomplete_move(1, cx)).is_ok(),
+                    "tab" | "enter" => me
+                        .update(cx, |s, cx| {
+                            let ix = s.autocomplete_pick().unwrap_or(0);
+                            s.autocomplete_pick_row(ix, window, cx);
+                        })
+                        .is_ok(),
+                    "escape" => me.update(cx, |s, cx| s.autocomplete_dismiss(cx)).is_ok(),
+                    _ => false,
+                };
+                if took {
+                    cx.stop_propagation();
+                    return;
+                }
             }
             match k.key.as_str() {
                 "up" => {
@@ -309,6 +338,7 @@ impl ServerShell {
             pins_ticket: 0,
             reaction_picker: None,
             reactors: super::reactors::ReactorCache::default(),
+            autocomplete: super::autocomplete::Autocomplete::default(),
             composer,
             open: None,
             today,
@@ -446,8 +476,13 @@ impl ServerShell {
             session: open.session,
             channel: open.channel,
         };
+        let picks = std::mem::take(&mut self.autocomplete.picks);
+        self.autocomplete_reset();
         let drafts = self.models.read(cx).drafts.clone();
-        drafts.update(cx, |d, _| d.set(key, text));
+        drafts.update(cx, |d, _| {
+            d.set(key, text);
+            d.set_picks(key, picks);
+        });
         self.composer.set_value("", window, cx);
     }
 
@@ -523,11 +558,16 @@ impl ServerShell {
             _media: media,
         });
         let drafts = self.models.read(cx).drafts.clone();
-        let draft = drafts.update(cx, |d, _| d.take(DraftKey { session, channel }));
+        let key = DraftKey { session, channel };
+        let (draft, picks) = drafts.update(cx, |d, _| (d.take(key), d.take_picks(key)));
+        // `set_value` leaves the caret at the start (G-466); the composer
+        // is empty here, so an insert puts the caret after the draft.
         if !draft.is_empty() {
-            self.composer.set_value(draft, window, cx);
+            self.composer.insert(&draft, window, cx);
         }
+        self.autocomplete.picks = picks;
         self.composer.focus(window, cx);
+        self.refresh_autocomplete(window, cx);
     }
 
     /// Turns the list's paging asks into client commands, and keeps the
@@ -605,7 +645,8 @@ impl ServerShell {
             return;
         };
         let (session, channel) = (open.session, open.channel);
-        let text = self.composer.value(cx).to_string();
+        // Picked mentions go out as their id tokens.
+        let text = apply_picked_mentions(&self.composer.value(cx), &self.autocomplete.picks);
         // Too long stays in the composer; the length hint is a design pick.
         if text.trim().is_empty() || message_too_long(&text) {
             return;
@@ -617,6 +658,8 @@ impl ServerShell {
         };
         if sent.is_ok() {
             self.composer.set_value("", window, cx);
+            self.autocomplete.picks.clear();
+            self.autocomplete_reset();
             self.cancel_reply(cx);
         }
     }

@@ -176,3 +176,54 @@ fn emoji_list_custom_first_then_unicode_by_how_well_the_name_fits() {
     );
     assert!(emoji_suggestions("t", &custom, &catalog).is_empty());
 }
+
+fn pick(text: &str, token: &str) -> PickedMention {
+    PickedMention {
+        text: text.to_owned(),
+        token: token.to_owned(),
+    }
+}
+
+#[test]
+fn a_pick_names_its_id_token() {
+    let user = MentionSuggestion::User {
+        id: uid(7),
+        token: Arc::from("alice"),
+        label: Arc::from("Alice"),
+        role: Arc::from(""),
+    };
+    assert_eq!(PickedMention::of(&user), Some(pick("@alice", "<@7>")));
+    let role = MentionSuggestion::Role {
+        id: rid(3),
+        name: Arc::from("Night Owls"),
+    };
+    assert_eq!(PickedMention::of(&role), Some(pick("@Night Owls", "<@&3>")));
+    assert_eq!(PickedMention::of(&MentionSuggestion::Everyone), None);
+}
+
+#[test]
+fn whole_picked_spans_become_tokens() {
+    let picks = [pick("@alice", "<@7>"), pick("@Night Owls", "<@&3>")];
+    assert_eq!(
+        apply_picked_mentions("hi @alice and @Night Owls!", &picks),
+        "hi <@7> and <@&3>!"
+    );
+    // Edited, glued or carried on: left as typed.
+    assert_eq!(
+        apply_picked_mentions("@alicia mail@alice @alice_b @alice.x @alice.", &picks),
+        "@alicia mail@alice @alice_b @alice.x <@7>."
+    );
+    assert_eq!(apply_picked_mentions("@alice-", &picks), "<@7>-");
+}
+
+#[test]
+fn a_spelling_two_picks_share_stays_text() {
+    let picks = [
+        pick("@sam", "<@1>"),
+        pick("@sam", "<@2>"),
+        pick("@sam", "<@1>"),
+    ];
+    assert_eq!(apply_picked_mentions("hey @sam", &picks), "hey @sam");
+    let same = [pick("@sam", "<@1>"), pick("@sam", "<@1>")];
+    assert_eq!(apply_picked_mentions("hey @sam", &same), "hey <@1>");
+}

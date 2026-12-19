@@ -1,5 +1,6 @@
 //! The shell's views; no business logic.
 
+pub(crate) mod autocomplete;
 pub mod chrome;
 pub mod direct;
 pub mod dm_bar;
