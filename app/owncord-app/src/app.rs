@@ -166,7 +166,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         watchers.push(pending);
         if with_tray {
             // Before the tray starts: its icon shows the count this keeps.
-            watchers.push(crate::platform::watch_unread(&models, tray_text(), cx));
+            watchers.extend(crate::platform::watch_unread(&models, tray_text(), cx));
         }
         let (idle_poll, idle_keys) = crate::idle::start(handle.clone(), cx);
         watchers.push(idle_keys);
