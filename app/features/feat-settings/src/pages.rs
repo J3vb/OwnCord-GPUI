@@ -31,14 +31,19 @@ pub fn tab_label(tab: SettingsTab) -> Key {
 
 /// The tabs whose page works, in nav order. A tab joins this list with
 /// its page (no dead UI).
-pub const BUILT: &[SettingsTab] = &[SettingsTab::VoiceVideo, SettingsTab::About];
+pub const BUILT: &[SettingsTab] = &[
+    SettingsTab::Appearance,
+    SettingsTab::VoiceVideo,
+    SettingsTab::About,
+];
 
 /// The tab the user bar's settings button opens.
-pub const FIRST: SettingsTab = SettingsTab::VoiceVideo;
+pub const FIRST: SettingsTab = SettingsTab::Appearance;
 
 /// The settings a page shows, with their labels: the search matches them.
 pub fn page_settings(tab: SettingsTab) -> &'static [(&'static str, Key)] {
     match tab {
+        SettingsTab::Appearance => &[(registry::THEME, Key::SettingsTheme)],
         SettingsTab::VoiceVideo => &[
             (registry::INPUT_DEVICE, Key::SettingsInputDevice),
             (registry::OUTPUT_DEVICE, Key::SettingsOutputDevice),
@@ -63,6 +68,17 @@ pub fn matches(tab: SettingsTab, query: &str) -> bool {
             || registry::find(key).is_some_and(|d| d.keywords.iter().any(|w| hit(w)))
     })
 }
+
+/// The theme tiles in the current client's order: each palette, then
+/// the one that follows the computer.
+pub const THEME_TILES: &[(&str, Key)] = &[
+    ("dark", Key::ThemeDark),
+    ("neon-glow", Key::ThemeNeonGlow),
+    ("midnight", Key::ThemeMidnight),
+    ("gunmetal", Key::ThemeGunmetal),
+    ("light", Key::ThemeLight),
+    ("system", Key::ThemeSystem),
+];
 
 /// A bordered section with a caps heading strip.
 pub fn section(title: Key, rows: impl IntoIterator<Item = AnyElement>, cx: &App) -> AnyElement {
@@ -157,6 +173,7 @@ mod tests {
         );
         assert!(!matches(SettingsTab::About, "headphones"));
         assert!(matches(SettingsTab::About, "about"));
+        assert!(matches(SettingsTab::Appearance, "theme"));
     }
 
     #[test]
@@ -167,5 +184,14 @@ mod tests {
             .collect();
         assert!(order.windows(2).all(|w| w[0] < w[1]));
         assert!(BUILT.contains(&FIRST));
+    }
+
+    #[test]
+    fn every_registry_theme_has_a_tile() {
+        let mut tiles: Vec<&str> = THEME_TILES.iter().map(|(v, _)| *v).collect();
+        let mut themes = registry::THEMES.to_vec();
+        tiles.sort_unstable();
+        themes.sort_unstable();
+        assert_eq!(tiles, themes);
     }
 }
