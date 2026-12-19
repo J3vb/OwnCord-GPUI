@@ -1248,8 +1248,7 @@ impl HistorySource for FakeHistory {
                 (msgs, has_before, has_after)
             };
             let msgs = server.with_reactions(msgs, viewer);
-            let reply =
-                json!({"messages": msgs, "has_more_before": has_before, "has_more_after": has_after});
+            let reply = json!({"messages": msgs, "has_more_before": has_before, "has_more_after": has_after});
             serde_json::from_value(reply).map_err(|_| ApiError::BadReply)
         })
     }
