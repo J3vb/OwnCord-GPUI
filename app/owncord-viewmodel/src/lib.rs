@@ -34,6 +34,7 @@ pub mod search;
 pub mod server_list;
 pub mod settings_tab;
 pub mod source;
+pub mod threads;
 pub mod time;
 pub mod voice;
 

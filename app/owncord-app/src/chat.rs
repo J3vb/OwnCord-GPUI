@@ -105,6 +105,23 @@ impl ChatActions for ClientChat {
         })
     }
 
+    fn thread_action(
+        &self,
+        session: SessionId,
+        action: owncord_client::types::ThreadAction,
+        cx: &mut App,
+    ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+        crate::idle::note_activity(&self.0, cx);
+        let rx = match self.0.thread_action(session, action) {
+            Ok(rx) => rx,
+            Err(e) => {
+                tracing::warn!(error = %e, "thread action not sent");
+                return gpui::Task::ready(None);
+            }
+        };
+        cx.background_executor().spawn(async move { rx.await.ok() })
+    }
+
     fn load_reaction_users(
         &self,
         session: SessionId,

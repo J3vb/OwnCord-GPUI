@@ -70,6 +70,18 @@ impl ServerShell {
         })
     }
 
+    /// Closes the thread panel; `false` when none was open.
+    pub(crate) fn close_thread(&mut self, cx: &mut Context<Self>) -> bool {
+        let navigator = self.models.read(cx).navigator.clone();
+        navigator.update(cx, |n, cx| {
+            let closed = n.close_thread();
+            if closed {
+                cx.notify();
+            }
+            closed
+        })
+    }
+
     /// The pinned messages shown, `None` while the panel is closed or the
     /// first read has not landed (tests).
     pub fn pins(&self) -> Option<Vec<Arc<MessageRow>>> {

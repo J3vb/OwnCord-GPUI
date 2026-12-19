@@ -77,6 +77,14 @@ impl ChatActions for Chat {
         self.0.0.borrow_mut().push((session, channel, text));
         Ok(())
     }
+    fn thread_action(
+        &self,
+        _: SessionId,
+        _: owncord_client::types::ThreadAction,
+        _: &mut gpui::App,
+    ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+        gpui::Task::ready(None)
+    }
     fn load_reaction_users(
         &self,
         _: SessionId,

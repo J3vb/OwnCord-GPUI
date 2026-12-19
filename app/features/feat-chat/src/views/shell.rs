@@ -124,6 +124,8 @@ pub struct ServerShell {
     /// The DM tabs, the Direct button and the DM popup, their own view:
     /// typing in a DM redraws them and not the shell.
     pub(crate) dock: Entity<super::direct::DirectDock>,
+    /// The thread panel (UI-31), its own view like the DM popup.
+    pub(crate) thread_panel: Entity<super::thread_panel::ThreadPanel>,
     /// The voice panel, its own view: its timer ticks each second.
     pub(crate) voice_panel: Entity<super::voice::VoicePanelView>,
     /// The user bar's voice buttons as last drawn: a call status change
@@ -165,6 +167,7 @@ impl ServerShell {
             m.direct.clone(),
         );
         let pins = m.pins.clone();
+        let threads = m.threads.clone();
         let tz = m.tz().clone();
         let today = today(&tz);
         let mut subs = vec![
@@ -192,6 +195,7 @@ impl ServerShell {
                 this.remeasure_on_new_names(cx);
             }),
             cx.observe(&pins, |this, _, cx| this.sync_pins(cx)),
+            cx.observe(&threads, |this, _, cx| this.remeasure_thread_starters(cx)),
         ];
         // Fields bind Up and Escape to their own actions, which run before
         // any key listener (G-463), so the shell looks at these keys first.
@@ -303,6 +307,19 @@ impl ServerShell {
                 super::direct::DirectDock::new(models, chat, shell, today_cell, names, window, cx)
             })
         };
+        let thread_panel = {
+            let (models, chat) = (models.clone(), Rc::clone(&chat));
+            let (shell, today_cell, names) = (
+                cx.entity().downgrade(),
+                Rc::clone(&today_cell),
+                Rc::clone(&names),
+            );
+            cx.new(|cx| {
+                super::thread_panel::ThreadPanel::new(
+                    models, chat, shell, today_cell, names, window, cx,
+                )
+            })
+        };
         let voice_panel = {
             let (models, chat) = (models.clone(), Rc::clone(&chat));
             cx.new(|cx| super::voice::VoicePanelView::new(models, chat, cx))
@@ -358,6 +375,7 @@ impl ServerShell {
             typing,
             offline,
             dock,
+            thread_panel,
             voice_panel,
             voice_buttons,
             clock: Rc::new(std::time::Instant::now),
@@ -417,6 +435,11 @@ impl ServerShell {
     /// The typing line's text now (tests).
     pub fn typing_text(&self, cx: &gpui::App) -> Option<gpui::SharedString> {
         self.typing.read(cx).text(cx)
+    }
+
+    /// The thread panel (tests).
+    pub fn thread_panel(&self) -> &Entity<super::thread_panel::ThreadPanel> {
+        &self.thread_panel
     }
 
     /// The DM dock (tests).
@@ -796,6 +819,7 @@ impl ServerShell {
             self.sidebar_overlay = false;
             if self.members_overlay {
                 self.close_pins(cx);
+                self.close_thread(cx);
             }
             cx.notify();
             return;
@@ -846,7 +870,7 @@ impl ServerShell {
         } else if self.replying.is_some() {
             self.cancel_reply(cx);
             cx.stop_propagation();
-        } else if self.close_pins(cx) {
+        } else if self.close_pins(cx) || self.close_thread(cx) {
             cx.stop_propagation();
         }
     }
@@ -884,7 +908,12 @@ impl Render for ServerShell {
             .read(cx)
             .side_panel()
             .is_some();
-        let pins_panel = super::pins::pins_panel(self, cx);
+        let pins_panel = super::pins::pins_panel(self, cx).or_else(|| {
+            self.thread_panel
+                .read(cx)
+                .thread()
+                .map(|_| self.thread_panel.clone().into_any_element())
+        });
         let members_in_layout = fold == Fold::Wide && side_panel && pins_panel.is_none();
         let (pins_docked, pins_over) = match pins_panel {
             Some(p) if fold == Fold::Wide => (Some(p), None),
@@ -993,6 +1022,14 @@ mod tests {
             _: &mut gpui::App,
         ) -> Result<(), crate::SendRejected> {
             Ok(())
+        }
+        fn thread_action(
+            &self,
+            _: SessionId,
+            _: owncord_client::types::ThreadAction,
+            _: &mut gpui::App,
+        ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+            gpui::Task::ready(None)
         }
         fn load_reaction_users(
             &self,

@@ -66,6 +66,12 @@ pub enum SidePanel {
         /// The channel.
         channel: ChannelId,
     },
+    /// A thread of the main pane's channel (UI-31). It closes when the
+    /// main pane leaves that channel.
+    Thread {
+        /// The thread.
+        thread: ChannelId,
+    },
 }
 
 /// Navigation state. Not a route: the side panel and DM popups are fields
@@ -74,7 +80,7 @@ pub enum SidePanel {
 pub struct Navigator {
     main: Route,
     side_panel: Option<SidePanel>,
-    /// What the pins panel covers, shown again when it closes.
+    /// What the pins or thread panel covers, shown again when it closes.
     under_pins: Option<SidePanel>,
     /// Open DM tabs per session: switching servers keeps each one's tabs.
     dm_tabs: HashMap<SessionId, DmTabs>,
@@ -174,7 +180,7 @@ impl Navigator {
         }
         self.close_dm_surfaces();
         self.main = Route::Server { session };
-        self.close_pins();
+        self.close_cover();
         self.main_at_bottom = true;
         true
     }
@@ -195,7 +201,7 @@ impl Navigator {
             self.open_dm = None;
         }
         self.main = next;
-        self.close_pins();
+        self.close_cover();
         self.main_at_bottom = true;
         true
     }
@@ -210,7 +216,7 @@ impl Navigator {
         let mut changed = false;
         if self.main_channel() == Some(channel) {
             self.main = Route::Server { session };
-            self.close_pins();
+            self.close_cover();
             self.main_at_bottom = true;
             changed = true;
         }
@@ -250,7 +256,7 @@ impl Navigator {
         }
         self.settings = None;
         self.main = Route::Connect;
-        self.close_pins();
+        self.close_cover();
         self.close_dm_surfaces();
         true
     }
@@ -382,7 +388,9 @@ impl Navigator {
         self.under_pins = None;
         self.side_panel = match self.side_panel {
             Some(SidePanel::Members) => None,
-            Some(SidePanel::Pins { .. }) | None => Some(SidePanel::Members),
+            Some(SidePanel::Pins { .. } | SidePanel::Thread { .. }) | None => {
+                Some(SidePanel::Members)
+            }
         };
     }
 
@@ -396,9 +404,52 @@ impl Navigator {
         let Some(channel) = self.main_channel() else {
             return false;
         };
-        self.under_pins = self.side_panel;
+        if !matches!(self.side_panel, Some(SidePanel::Thread { .. })) {
+            self.under_pins = self.side_panel;
+        }
         self.side_panel = Some(SidePanel::Pins { channel });
         true
+    }
+
+    /// Opens `thread` in the right panel in place of what it shows.
+    /// Returns whether anything changed.
+    pub fn open_thread(&mut self, thread: ChannelId) -> bool {
+        if self.thread_panel() == Some(thread) || self.main_channel().is_none() {
+            return false;
+        }
+        if !matches!(
+            self.side_panel,
+            Some(SidePanel::Pins { .. } | SidePanel::Thread { .. })
+        ) {
+            self.under_pins = self.side_panel;
+        }
+        self.side_panel = Some(SidePanel::Thread { thread });
+        true
+    }
+
+    /// The thread the right panel shows, if it shows one.
+    pub fn thread_panel(&self) -> Option<ChannelId> {
+        match self.side_panel {
+            Some(SidePanel::Thread { thread }) => Some(thread),
+            _ => None,
+        }
+    }
+
+    /// Closes the thread panel (its close button, Escape, the thread
+    /// deleted). Returns whether it was open.
+    pub fn close_thread(&mut self) -> bool {
+        if !matches!(self.side_panel, Some(SidePanel::Thread { .. })) {
+            return false;
+        }
+        self.side_panel = self.under_pins.take();
+        true
+    }
+
+    /// Closes the pins or thread panel (the main pane left its channel).
+    fn close_cover(&mut self) {
+        if !self.close_pins() {
+            self.close_thread();
+        }
     }
 
     /// The channel whose pins the right panel shows, if it shows them.
@@ -488,7 +539,7 @@ impl Navigator {
         VisiblePanes {
             session_id: self.session(),
             main_channel: self.main_channel(),
-            thread: None,
+            thread: self.thread_panel(),
             open_dm: self.open_dm,
             window_focused: self.window_focused,
             // The settings window covers the channel: nothing is being read.
@@ -611,6 +662,35 @@ mod tests {
         n.toggle_side_panel();
         assert_eq!(n.side_panel(), Some(SidePanel::Members));
         assert!(!n.close_pins());
+    }
+
+    #[test]
+    fn a_thread_covers_the_panel_publishes_its_slot_and_closes_with_its_channel() {
+        let s = SessionId::new(1).unwrap();
+        let (a, b, t) = (
+            ChannelId::new(1).unwrap(),
+            ChannelId::new(2).unwrap(),
+            ChannelId::new(50).unwrap(),
+        );
+        let mut n = Navigator::new();
+        assert!(!n.open_thread(t), "no channel open");
+        n.open_channel(s, a);
+        assert!(n.open_thread(t));
+        assert!(!n.open_thread(t), "already open");
+        assert_eq!(n.thread_panel(), Some(t));
+        assert_eq!(n.visible_panes().thread, Some(t));
+        // The pins over a thread close back to the members.
+        assert!(n.toggle_pins());
+        assert!(n.toggle_pins());
+        assert_eq!(n.side_panel(), Some(SidePanel::Members));
+        n.open_thread(t);
+        assert!(n.close_thread());
+        assert_eq!(n.side_panel(), Some(SidePanel::Members));
+        assert_eq!(n.visible_panes().thread, None);
+        n.open_thread(t);
+        n.open_channel(s, b);
+        assert_eq!(n.thread_panel(), None);
+        assert_eq!(n.side_panel(), Some(SidePanel::Members));
     }
 
     #[test]

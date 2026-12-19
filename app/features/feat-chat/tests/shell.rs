@@ -47,6 +47,8 @@ struct Sent(
     /// Who reacted, served for any emoji, and the reads: (message, emoji).
     RefCell<Vec<owncord_client::types::ReactionUser>>,
     RefCell<Vec<(MessageId, String)>>,
+    /// Thread actions, in order.
+    RefCell<Vec<owncord_client::types::ThreadAction>>,
 );
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,6 +84,15 @@ impl ChatActions for Chat {
     ) -> Result<(), SendRejected> {
         self.0.9.borrow_mut().push((channel, text, to));
         Ok(())
+    }
+    fn thread_action(
+        &self,
+        _: SessionId,
+        action: owncord_client::types::ThreadAction,
+        _: &mut App,
+    ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+        self.0.14.borrow_mut().push(action);
+        gpui::Task::ready(Some(owncord_client::types::ActionOutcome::Done))
     }
     fn load_reaction_users(
         &self,
@@ -1964,4 +1975,130 @@ fn the_list_follows_the_channel_and_leaves_ime_keys(cx: &mut TestAppContext) {
         vcx.read_entity(&shell, |s, _| s.autocomplete_pick()),
         Some(0)
     );
+}
+
+fn thread_delta(
+    models: &Entity<ViewModels>,
+    vcx: &mut VisualTestContext,
+    rev: u64,
+    threads: Vec<owncord_client::types::ThreadRow>,
+) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev, WindowKey};
+    let mut starter = (*fixtures::messages(fixtures::GENERAL, 12)[3]).clone();
+    starter.thread = threads.first().map(|t| t.id);
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(rev),
+                    vec![
+                        DeltaKind::MessageReplaced {
+                            window: WindowKey(ch(fixtures::GENERAL)),
+                            row: Arc::new(starter),
+                        },
+                        DeltaKind::ThreadsChanged {
+                            threads: threads.into_iter().map(Arc::new).collect(),
+                        },
+                    ],
+                ),
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
+}
+
+fn map_vote(following: bool) -> owncord_client::types::ThreadRow {
+    owncord_client::types::ThreadRow {
+        id: ch(50),
+        parent: ch(fixtures::GENERAL),
+        name: Arc::from("Map vote"),
+        owner: None,
+        starter: Some(row_id(3)),
+        archived: false,
+        locked: false,
+        auto_archive_minutes: 1440,
+        message_count: 12,
+        last_message_at: Some(Arc::from("2026-12-19T10:00:00Z")),
+        created_at: Arc::from("2026-12-19T09:00:00Z"),
+        following: Some(following),
+    }
+}
+
+fn thread_shown(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> Option<ChannelId> {
+    vcx.read_entity(shell, |s, cx| s.thread_panel().read(cx).thread())
+}
+
+/// The starter's chip opens the thread in place of the members: the
+/// starter and its reply count on top, Follow sends the follow, Enter
+/// sends to the thread and Escape closes it (UI-31).
+#[gpui::test]
+fn a_thread_chip_opens_the_thread_which_follows_and_sends_to_it(cx: &mut TestAppContext) {
+    use owncord_client::types::ThreadAction;
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    thread_delta(&models, &mut vcx, 2, vec![map_vote(false)]);
+    assert!(vcx.debug_bounds("thread-chip-3").is_some());
+    click(&mut vcx, "thread-chip-3");
+    assert_eq!(thread_shown(&shell, &mut vcx), Some(ch(50)));
+    assert!(vcx.debug_bounds("thread-panel").is_some());
+    assert!(vcx.debug_bounds("member-list").is_none(), "in its place");
+    assert!(vcx.debug_bounds("thread-starter").is_some());
+    assert!(vcx.debug_bounds("thread-count").is_some());
+
+    click(&mut vcx, "thread-follow");
+    assert!(matches!(
+        sent.14.borrow().as_slice(),
+        [ThreadAction::Follow { thread, follow: true }] if *thread == ch(50)
+    ));
+
+    vcx.simulate_input("gg");
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(
+        sent.0.borrow().last().cloned(),
+        Some((session(), ch(50), "gg".to_owned()))
+    );
+
+    vcx.simulate_keystrokes("escape");
+    assert_eq!(thread_shown(&shell, &mut vcx), None);
+    assert!(vcx.debug_bounds("thread-panel").is_none());
+    assert!(
+        vcx.debug_bounds("member-list").is_some(),
+        "the members are back"
+    );
+}
+
+/// Leaving the channel closes the thread and keeps what was typed in it
+/// for the next time it opens; a thread deleted while open closes it.
+#[gpui::test]
+fn a_thread_closes_with_its_channel_keeps_its_draft_and_goes_when_deleted(cx: &mut TestAppContext) {
+    let (shell, _sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    thread_delta(&models, &mut vcx, 2, vec![map_vote(true)]);
+    click(&mut vcx, "thread-chip-3");
+    vcx.simulate_input("half");
+    vcx.simulate_keystrokes("alt-down");
+    assert_eq!(thread_shown(&shell, &mut vcx), None, "its channel was left");
+    assert!(vcx.debug_bounds("thread-panel").is_none());
+    let draft = vcx.read_entity(&models, |m, cx| {
+        m.drafts
+            .read(cx)
+            .get(owncord_viewmodel::DraftKey {
+                session: session(),
+                channel: ch(50),
+            })
+            .to_owned()
+    });
+    assert_eq!(draft, "half");
+
+    vcx.simulate_keystrokes("alt-up");
+    click(&mut vcx, "thread-chip-3");
+    let text = vcx.read_entity(&shell, |s, cx| {
+        s.thread_panel().read(cx).composer().value(cx).to_string()
+    });
+    assert_eq!(text, "half", "the draft came back");
+
+    thread_delta(&models, &mut vcx, 3, Vec::new());
+    assert_eq!(thread_shown(&shell, &mut vcx), None, "deleted");
+    assert!(vcx.debug_bounds("thread-chip-3").is_none());
+    assert!(vcx.debug_bounds("member-list").is_some());
 }
