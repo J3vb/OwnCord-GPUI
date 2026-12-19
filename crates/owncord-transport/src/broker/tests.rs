@@ -1047,15 +1047,16 @@ fn eviction_is_byte_weighted_lru() {
     cache.put("p", "a", image(40));
     cache.put("p", "b", image(40));
     cache.get("p", "a"); // b is now least recently used
-    cache.put("p", "c", image(40)); // 120 > 100: evict b
+    // Each entry also pays 2 x ("p" + key) = 4 bytes for its key.
+    cache.put("p", "c", image(40)); // 132 > 100: evict b
     assert!(cache.get("p", "a").is_some());
     assert!(cache.get("p", "b").is_none());
     assert!(cache.get("p", "c").is_some());
-    assert_eq!(cache.used, 80);
+    assert_eq!(cache.used, 88);
     cache.put("p", "huge", image(101)); // larger than the whole budget
     assert!(cache.get("p", "huge").is_none());
-    assert_eq!(cache.used, 80);
-    cache.put("p", "fill", image(20)); // exactly at budget: nothing evicted
+    assert_eq!(cache.used, 88);
+    cache.put("p", "fill", image(2)); // 2 + 2 x 5: exactly at budget
     assert_eq!(cache.used, 100);
     assert!(cache.get("p", "a").is_some() && cache.get("p", "c").is_some());
 }
@@ -1064,10 +1065,10 @@ fn eviction_is_byte_weighted_lru() {
 fn the_byte_budget_is_shared_across_partitions() {
     let mut cache = ByteCache::new(100);
     cache.put("a", "k", image(60));
-    cache.put("b", "k", image(60)); // 120 > 100: a's older entry goes
+    cache.put("b", "k", image(60)); // 128 > 100: a's older entry goes
     assert!(cache.get("a", "k").is_none());
     assert!(cache.get("b", "k").is_some());
-    assert_eq!(cache.used, 60);
+    assert_eq!(cache.used, 64);
 }
 
 #[test]
@@ -1083,7 +1084,7 @@ fn the_entry_count_is_capped_oldest_first() {
     assert_eq!(cache.order.len(), 3, "the index follows the entries");
     assert!(cache.get("p", "2").is_none());
     assert!(cache.get("p", "1").is_some());
-    assert_eq!(cache.used, 3);
+    assert_eq!(cache.used, 3 * (1 + 4));
 }
 
 #[test]
@@ -1093,9 +1094,44 @@ fn dropping_a_partition_keeps_the_others() {
     cache.put("a", "2", image(8));
     cache.put("b", "1", image(8));
     cache.drop_partition("a");
-    assert_eq!(cache.used, 8);
+    assert_eq!(cache.used, 8 + 4);
     assert!(cache.get("a", "1").is_none());
     assert!(cache.get("b", "1").is_some());
+}
+
+#[test]
+fn keys_count_towards_the_byte_budget() {
+    let mut cache = ByteCache::new(10_000);
+    let long = "k".repeat(1000);
+    cache.put("p", &long, image(1));
+    assert_eq!(
+        cache.used,
+        1 + 2 * 1001,
+        "both copies of the key are paid for"
+    );
+    cache.put("p", &long, image(3)); // a replacement frees the old weight
+    assert_eq!(cache.used, 3 + 2 * 1001);
+    for i in 0..10 {
+        cache.put("p", &format!("{i}{long}"), image(1));
+    }
+    assert!(cache.used <= 10_000, "long keys alone evict entries");
+    assert!(cache.get("p", &long).is_none());
+}
+
+#[tokio::test]
+async fn an_overlong_url_is_refused_before_any_work() {
+    let b = broker();
+    b.open_partition("p");
+    let url = format!("https://example.com/{}", "a".repeat(2048));
+    assert_eq!(
+        b.preview("p", &url).await.err(),
+        Some(Failure::BlockedDestination)
+    );
+    assert_eq!(
+        b.image("p", ImageRef::Url(&url)).await.err(),
+        Some(Failure::BlockedDestination)
+    );
+    assert!(lock(&b.state).cache.entries.is_empty());
 }
 
 #[tokio::test]

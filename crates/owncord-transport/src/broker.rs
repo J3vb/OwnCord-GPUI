@@ -300,6 +300,9 @@ impl Policy {
 /// Parse `raw` and refuse it unless it is a permitted scheme and port with a
 /// host and no embedded credentials.
 fn vet_url(policy: &Policy, raw: &str) -> Result<Url, Failure> {
+    if raw.len() > MAX_URL_BYTES {
+        return Err(Failure::BlockedDestination);
+    }
     let url = Url::parse(raw).map_err(|_| Failure::BlockedDestination)?;
     let scheme_ok = url.scheme() == "https" || (policy.allow_http && url.scheme() == "http");
     if !scheme_ok || !url.username().is_empty() || url.password().is_some() {
@@ -496,6 +499,12 @@ impl Cached {
 
 type CacheKey = (String, String);
 
+/// What one entry costs the budget: its value, plus its key, which is held
+/// twice (in `entries` and in `order`).
+fn entry_weight(key: &CacheKey, value: &Cached) -> usize {
+    value.weight() + 2 * (key.0.len() + key.1.len())
+}
+
 /// Byte-weighted LRU keyed by (partition, kind + URL), one budget and one
 /// entry cap for all partitions. The partition is part of the key, not a
 /// filter on the way out, so one server's previews can never answer for
@@ -533,14 +542,14 @@ impl ByteCache {
     }
 
     fn put(&mut self, partition: &str, key: &str, value: Cached) {
-        let weight = value.weight();
+        let k = (partition.to_owned(), key.to_owned());
+        let weight = entry_weight(&k, &value);
         if weight > self.budget {
             return;
         }
         self.tick += 1;
-        let k = (partition.to_owned(), key.to_owned());
         if let Some((old, old_tick)) = self.entries.insert(k.clone(), (value, self.tick)) {
-            self.used = self.used.saturating_sub(old.weight());
+            self.used = self.used.saturating_sub(entry_weight(&k, &old));
             self.order.remove(&old_tick);
         }
         self.order.insert(self.tick, k);
@@ -550,7 +559,7 @@ impl ByteCache {
                 break;
             };
             if let Some((evicted, _)) = self.entries.remove(&oldest) {
-                self.used = self.used.saturating_sub(evicted.weight());
+                self.used = self.used.saturating_sub(entry_weight(&oldest, &evicted));
             }
         }
     }
@@ -558,10 +567,10 @@ impl ByteCache {
     /// Drop every entry of one partition; the others keep theirs.
     fn drop_partition(&mut self, partition: &str) {
         let mut freed = 0;
-        self.entries.retain(|(p, _), (value, _)| {
-            let keep = p != partition;
+        self.entries.retain(|k, (value, _)| {
+            let keep = k.0 != partition;
             if !keep {
-                freed += value.weight();
+                freed += entry_weight(k, value);
             }
             keep
         });
@@ -589,8 +598,9 @@ pub enum ImageRef<'a> {
 /// handle's image is refused as expired, and the caller asks once more for
 /// the preview.
 const MAX_HANDLES: usize = 4096;
-/// A longer preview image URL is dropped, which bounds what `Handles` holds.
-const MAX_IMAGE_URL_BYTES: usize = 2048;
+/// A longer URL is refused before any work, and a longer preview image URL
+/// is dropped. This bounds what `Handles` and the cache keys hold.
+const MAX_URL_BYTES: usize = 2048;
 
 /// One partition's handles, oldest first. One URL has one handle, so
 /// asking for the same preview again does not use up the cap.
@@ -873,6 +883,9 @@ impl Broker {
     /// A [`Failure`] class, nothing more specific;
     /// [`Failure::Unavailable`] for a partition that is not open.
     pub async fn preview(&self, partition: &str, url: &str) -> Result<ExternalPreview, Failure> {
+        if url.len() > MAX_URL_BYTES {
+            return Err(Failure::BlockedDestination);
+        }
         let key = format!("preview:{url}");
         let (cached, generation) = {
             let (mut state, generation) = self.opened(partition)?;
@@ -933,6 +946,9 @@ impl Broker {
                     .and_then(|l| l.handles.by_id.get(&h.0))
                     .cloned()
                     .ok_or(Failure::ExpiredHandle)?,
+                ImageRef::Url(u) if u.len() > MAX_URL_BYTES => {
+                    return Err(Failure::BlockedDestination);
+                }
                 ImageRef::Url(u) => u.to_owned(),
             };
             let key = format!("image:{target}");
@@ -1232,7 +1248,7 @@ fn reduce_page(fetched: &Fetched) -> Result<PreviewData, Failure> {
         .filter(|s| !s.is_empty())
         .and_then(|s| fetched.url.join(s).ok())
         .map(String::from)
-        .filter(|u| u.len() <= MAX_IMAGE_URL_BYTES);
+        .filter(|u| u.len() <= MAX_URL_BYTES);
     Ok(PreviewData {
         title: tags.title,
         description: tags.description,
