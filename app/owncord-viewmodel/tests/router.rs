@@ -565,3 +565,95 @@ fn only_a_ring_change_rebuilds_the_tree(cx: &mut TestAppContext) {
     set(cx, true, 25);
     assert_eq!(notes.get(), 1);
 }
+
+fn request_row(id: i64) -> Arc<owncord_client::types::RequestRow> {
+    use owncord_client::types::{DmRequestId, RequestRow, RequestSender};
+    Arc::new(RequestRow {
+        id: DmRequestId::new(id).unwrap(),
+        channel: ch(100 + id),
+        sender: RequestSender {
+            id: UserId::new(20 + id).unwrap(),
+            username: Arc::from("stranger"),
+            display_name: Arc::from(""),
+        },
+        preview: None,
+        created_at: Arc::from(""),
+    })
+}
+
+fn requests_group(
+    s: SessionId,
+    rev: u64,
+    rows: Vec<Arc<owncord_client::types::RequestRow>>,
+) -> DeltaGroup {
+    DeltaGroup::new(
+        s,
+        Rev(rev),
+        vec![DeltaKind::DmRequestsChanged {
+            requests: rows.into(),
+        }],
+    )
+}
+
+/// The waiting message requests (D-136) reach their own entity and wake
+/// nothing else, in particular not the DM list; an ended session forgets
+/// them.
+#[gpui::test]
+fn requests_reach_their_entity_alone_and_go_with_the_session(cx: &mut TestAppContext) {
+    let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
+    let (req_notes, dm_notes) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+    let (r, d) = (Rc::clone(&req_notes), Rc::clone(&dm_notes));
+    let _subs = cx.update(|cx| {
+        let (requests, direct) = models.update(cx, |m, _| (m.requests.clone(), m.direct.clone()));
+        (
+            cx.observe(&requests, move |_, _| r.set(r.get() + 1)),
+            cx.observe(&direct, move |_, _| d.set(d.get() + 1)),
+        )
+    });
+
+    let applied = cx.update(|cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                requests_group(sid(1), 2, vec![request_row(2), request_row(1)]),
+                cx,
+            )
+        })
+    });
+    cx.run_until_parked();
+    assert!(applied.requests && !applied.dms);
+    assert_eq!((req_notes.get(), dm_notes.get()), (1, 0));
+    cx.update(|cx| {
+        let m = models.read(cx);
+        assert_eq!(m.requests.read(cx).count(sid(1)), 2);
+        assert_eq!(m.requests.read(cx).count(sid(2)), 0);
+    });
+
+    // The same list again changes nothing and wakes nobody.
+    let again = cx.update(|cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                requests_group(sid(1), 3, vec![request_row(2), request_row(1)]),
+                cx,
+            )
+        })
+    });
+    cx.run_until_parked();
+    assert!(!again.requests);
+    assert_eq!(req_notes.get(), 1);
+
+    // The session's end empties the list and wakes it once.
+    cx.update(|cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(sid(1), Rev(4), vec![DeltaKind::SessionEnded]),
+                cx,
+            )
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(req_notes.get(), 2);
+    cx.update(|cx| {
+        let m = models.read(cx);
+        assert_eq!(m.requests.read(cx).count(sid(1)), 0);
+    });
+}

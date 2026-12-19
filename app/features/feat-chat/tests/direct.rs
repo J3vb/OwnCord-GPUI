@@ -10,12 +10,16 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use feat_chat::{ChatActions, DmAction, DmDone, GroupCreated, SendRejected, ServerShell};
+use feat_chat::{
+    ChatActions, Dismissal, DmAction, DmDone, GroupCreated, RequestAccepted, SendRejected,
+    ServerShell,
+};
 use gpui::{
     App, AppContext as _, Bounds, Entity, Pixels, Size, TestAppContext, VisualTestContext, px, size,
 };
 use owncord_client::types::{
-    ChannelId, MessageAction, MessageId, ReplyTo, SessionId, UserId, UserStatus, WindowKey,
+    ChannelId, DmRequestId, MessageAction, MessageId, ReplyTo, SessionId, UserId, UserStatus,
+    WindowKey,
 };
 use owncord_viewmodel::{TimeZone, ViewModels, VoiceControl, fixtures};
 
@@ -34,6 +38,13 @@ struct Sent(
     RefCell<Vec<(SessionId, Vec<UserId>, String)>>,
     /// Their answers, still to be given (oldest first).
     RefCell<Vec<GroupCreated>>,
+    /// The message request decisions asked for, in order: (session,
+    /// request, `None` for an accept, else how it was turned away).
+    RefCell<Vec<(SessionId, DmRequestId, Option<Dismissal>)>>,
+    /// The answers of accepts, still to be given (oldest first).
+    RefCell<Vec<RequestAccepted>>,
+    /// The answers of the other decisions, still to be given (oldest first).
+    RefCell<Vec<DmDone>>,
 );
 
 struct Chat(Rc<Sent>);
@@ -122,6 +133,27 @@ impl ChatActions for Chat {
     ) {
         self.0.5.borrow_mut().push((session, recipients, name));
         self.0.6.borrow_mut().push(done);
+    }
+    fn accept_request(
+        &self,
+        session: SessionId,
+        request: DmRequestId,
+        done: RequestAccepted,
+        _: &mut App,
+    ) {
+        self.0.7.borrow_mut().push((session, request, None));
+        self.0.8.borrow_mut().push(done);
+    }
+    fn dismiss_request(
+        &self,
+        session: SessionId,
+        request: DmRequestId,
+        how: Dismissal,
+        done: DmDone,
+        _: &mut App,
+    ) {
+        self.0.7.borrow_mut().push((session, request, Some(how)));
+        self.0.9.borrow_mut().push(done);
     }
 }
 
@@ -693,5 +725,7 @@ mod groups;
 mod new_message;
 #[path = "direct/people.rs"]
 mod people;
+#[path = "direct/requests.rs"]
+mod requests;
 #[path = "direct/resize.rs"]
 mod resize;

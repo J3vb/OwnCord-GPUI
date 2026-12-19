@@ -24,6 +24,7 @@ use crate::member_list::MemberList;
 use crate::message_window::MessageWindow;
 use crate::navigator::Navigator;
 use crate::pins::PinChanges;
+use crate::requests::DmRequests;
 use crate::server_list::ServerList;
 use crate::source::AccumulatorSource;
 use crate::voice::{Moderation, VoiceCall, VoiceControl, VoiceRoster};
@@ -45,6 +46,8 @@ pub struct Applied {
     pub activity: bool,
     /// The DM list changed.
     pub dms: bool,
+    /// The waiting message requests changed.
+    pub requests: bool,
     /// Message windows that changed.
     pub windows: usize,
     /// The group ended its session.
@@ -67,6 +70,8 @@ pub struct ViewModels {
     pub activity: Entity<Activity>,
     /// The open DMs, by session.
     pub direct: Entity<DirectMessages>,
+    /// The waiting DM message requests, by session (D-136).
+    pub requests: Entity<DmRequests>,
     /// Navigation.
     pub navigator: Entity<Navigator>,
     /// Unsent composer text per conversation (no observers).
@@ -105,6 +110,7 @@ impl ViewModels {
             members: cx.new(|_| MemberList::new()),
             activity: cx.new(|_| Activity::new()),
             direct: cx.new(|_| DirectMessages::new()),
+            requests: cx.new(|_| DmRequests::new()),
             navigator: cx.new(|_| Navigator::new()),
             drafts: cx.new(|_| ComposerDrafts::new()),
             voice: cx.new(|_| VoiceCall::new()),
@@ -214,6 +220,7 @@ impl ViewModels {
                     out.members |= self.members.update(cx, |m, _| m.apply(delta));
                     out.activity |= self.activity.update(cx, |a, _| a.apply(delta));
                     out.dms |= self.direct.update(cx, |d, _| d.apply(delta));
+                    out.requests |= self.requests.update(cx, |r, _| r.apply(delta));
                     for (key, w) in &self.windows {
                         if w.update(cx, |w, _| w.apply(delta)) && !touched.contains(key) {
                             touched.push(*key);
@@ -236,6 +243,9 @@ impl ViewModels {
                 DeltaKind::DmsChanged { .. } => {
                     out.activity |= self.activity.update(cx, |a, _| a.apply(delta));
                     out.dms |= self.direct.update(cx, |d, _| d.apply(delta));
+                }
+                DeltaKind::DmRequestsChanged { .. } => {
+                    out.requests |= self.requests.update(cx, |r, _| r.apply(delta));
                 }
                 kind => {
                     if let Some(key) = kind.window() {
@@ -265,6 +275,9 @@ impl ViewModels {
         }
         if out.dms {
             self.direct.update(cx, |_, cx| cx.notify());
+        }
+        if out.requests {
+            self.requests.update(cx, |_, cx| cx.notify());
         }
         if (out.dms || out.activity) && !out.ended {
             self.observe_dms(session, cx);

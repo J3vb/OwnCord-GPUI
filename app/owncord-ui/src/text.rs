@@ -937,6 +937,48 @@ pub enum Key {
     DmGroupRefused,
     /// Any other failure to create a group.
     DmCreateGroupFailed,
+    /// The Direct panel's "Requests" tab (UI-12, D-136).
+    DmRequestsTab,
+    /// The Requests tab's first line.
+    RequestsIntro,
+    /// The Requests tab with no waiting request.
+    RequestsEmpty,
+    /// A request whose held message has no text.
+    RequestNoText,
+    /// A request whose sender has no name.
+    RequestUnknownSender,
+    /// A request's Accept button.
+    RequestAccept,
+    /// A request's Ignore button.
+    RequestIgnore,
+    /// A request's Delete button (it asks first).
+    RequestDelete,
+    /// A request's Block button (it asks first).
+    RequestBlock,
+    /// Accept while its answer is awaited.
+    RequestAccepting,
+    /// Ignore while its answer is awaited.
+    RequestIgnoring,
+    /// Delete while its answer is awaited.
+    RequestDeleting,
+    /// Block while its answer is awaited.
+    RequestBlocking,
+    /// A decision on a request that was handled elsewhere, "{name}".
+    RequestStale,
+    /// A decision that did not go through, "{name}".
+    RequestFailed,
+    /// The Delete confirm's title.
+    RequestDeleteTitle,
+    /// The Delete confirm's text, "{name}".
+    RequestDeleteBody,
+    /// The Delete confirm's button.
+    RequestDeleteConfirm,
+    /// The Block confirm's title, "{name}".
+    RequestBlockTitle,
+    /// The Block confirm's text, "{name}".
+    RequestBlockBody,
+    /// The Block confirm's button.
+    RequestBlockConfirm,
 }
 
 fn english(key: Key) -> &'static str {
@@ -1451,6 +1493,37 @@ fn english(key: Key) -> &'static str {
             "One of these people can't be added right now. A pending message request can cause this."
         }
         Key::DmCreateGroupFailed => "Failed to create group DM",
+        Key::DmRequestsTab => "Requests",
+        Key::RequestsIntro => {
+            "First messages from people you haven't accepted yet. They are shown as plain text: links, images and attachments are not loaded."
+        }
+        Key::RequestsEmpty => "No pending message requests.",
+        Key::RequestNoText => "This message has no text to preview.",
+        Key::RequestUnknownSender => "Unknown user",
+        Key::RequestAccept => "Accept",
+        Key::RequestIgnore => "Ignore",
+        Key::RequestDelete => "Delete…",
+        Key::RequestBlock => "Block…",
+        Key::RequestAccepting => "Accepting…",
+        Key::RequestIgnoring => "Ignoring…",
+        Key::RequestDeleting => "Deleting…",
+        Key::RequestBlocking => "Blocking…",
+        Key::RequestStale => {
+            "{name}'s request was already handled, perhaps on another device. The list was refreshed."
+        }
+        Key::RequestFailed => {
+            "Your choice for {name}'s request didn't go through. Check your connection and try again."
+        }
+        Key::RequestDeleteTitle => "Delete this request?",
+        Key::RequestDeleteBody => {
+            "The request from {name} is removed from your inbox. {name} is not told."
+        }
+        Key::RequestDeleteConfirm => "Delete request",
+        Key::RequestBlockTitle => "Block {name}?",
+        Key::RequestBlockBody => {
+            "{name} can no longer message you on this server, and this request is removed. They are not told now, but if they message you again they will see it wasn't sent. You can unblock them later."
+        }
+        Key::RequestBlockConfirm => "Block",
         Key::BrandTagline => "Self-hosted chat \u{2014} Your server, your rules",
     }
 }

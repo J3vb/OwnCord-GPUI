@@ -95,6 +95,23 @@ impl ChatActions for NoChat {
         _: &mut App,
     ) {
     }
+    fn accept_request(
+        &self,
+        _: SessionId,
+        _: owncord_client::types::DmRequestId,
+        _: feat_chat::RequestAccepted,
+        _: &mut App,
+    ) {
+    }
+    fn dismiss_request(
+        &self,
+        _: SessionId,
+        _: owncord_client::types::DmRequestId,
+        _: feat_chat::Dismissal,
+        _: feat_chat::DmDone,
+        _: &mut App,
+    ) {
+    }
 }
 
 /// Advances the clock in 16 ms steps (a 60 Hz display) and returns the

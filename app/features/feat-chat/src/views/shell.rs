@@ -1007,6 +1007,23 @@ mod tests {
             _: &mut gpui::App,
         ) {
         }
+        fn accept_request(
+            &self,
+            _: SessionId,
+            _: owncord_client::types::DmRequestId,
+            _: crate::RequestAccepted,
+            _: &mut gpui::App,
+        ) {
+        }
+        fn dismiss_request(
+            &self,
+            _: SessionId,
+            _: owncord_client::types::DmRequestId,
+            _: crate::Dismissal,
+            _: crate::DmDone,
+            _: &mut gpui::App,
+        ) {
+        }
     }
 
     /// A day that passed while the machine slept (the midnight timer did
