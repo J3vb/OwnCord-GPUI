@@ -875,6 +875,22 @@ pub enum Key {
     PickerSearch,
     /// The member picker with nobody to list.
     PickerNoMatches,
+    /// The Direct panel's "+" button (tooltip): "New DM".
+    DmNew,
+    /// The new message picker's title.
+    PickerTitle,
+    /// The new message picker's line, "Select one member for a DM, or up to {max} for a group".
+    PickerGroupHint,
+    /// The new message picker's group name field, shown with two picks.
+    PickerGroupNamePlaceholder,
+    /// The new message picker's button with one pick.
+    PickerCreate,
+    /// The new message picker's button with two or more picks, "Create Group DM ({count})".
+    PickerCreateGroup,
+    /// A group the server would not create for these people.
+    DmGroupRefused,
+    /// Any other failure to create a group.
+    DmCreateGroupFailed,
 }
 
 fn english(key: Key) -> &'static str {
@@ -1356,6 +1372,16 @@ fn english(key: Key) -> &'static str {
         Key::PickerAdd => "Add",
         Key::PickerSearch => "Search for people",
         Key::PickerNoMatches => "No one matches",
+        Key::DmNew => "New DM",
+        Key::PickerTitle => "New Direct Message",
+        Key::PickerGroupHint => "Select one member for a DM, or up to {max} for a group",
+        Key::PickerGroupNamePlaceholder => "Group name (optional)",
+        Key::PickerCreate => "Create DM",
+        Key::PickerCreateGroup => "Create Group DM ({count})",
+        Key::DmGroupRefused => {
+            "One of these people can't be added right now. A pending message request can cause this."
+        }
+        Key::DmCreateGroupFailed => "Failed to create group DM",
         Key::BrandTagline => "Self-hosted chat \u{2014} Your server, your rules",
     }
 }

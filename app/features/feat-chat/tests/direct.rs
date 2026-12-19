@@ -10,7 +10,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use feat_chat::{ChatActions, DmAction, DmDone, SendRejected, ServerShell};
+use feat_chat::{ChatActions, DmAction, DmDone, GroupCreated, SendRejected, ServerShell};
 use gpui::{
     App, AppContext as _, Bounds, Entity, Pixels, Size, TestAppContext, VisualTestContext, px, size,
 };
@@ -30,6 +30,10 @@ struct Sent(
     /// Their answers, still to be given (oldest first): a change is in
     /// flight until a test answers it.
     RefCell<Vec<DmDone>>,
+    /// The groups asked for: (session, recipients, name).
+    RefCell<Vec<(SessionId, Vec<UserId>, String)>>,
+    /// Their answers, still to be given (oldest first).
+    RefCell<Vec<GroupCreated>>,
 );
 
 struct Chat(Rc<Sent>);
@@ -97,6 +101,17 @@ impl ChatActions for Chat {
     fn dm_action(&self, session: SessionId, action: DmAction, done: DmDone, _: &mut App) {
         self.0.3.borrow_mut().push((session, action));
         self.0.4.borrow_mut().push(done);
+    }
+    fn create_group_dm(
+        &self,
+        session: SessionId,
+        recipients: Vec<UserId>,
+        name: String,
+        done: GroupCreated,
+        _: &mut App,
+    ) {
+        self.0.5.borrow_mut().push((session, recipients, name));
+        self.0.6.borrow_mut().push(done);
     }
 }
 
@@ -663,6 +678,9 @@ fn the_popup_reports_that_it_is_at_the_bottom(cx: &mut TestAppContext) {
 
 #[path = "direct/groups.rs"]
 mod groups;
+
+#[path = "direct/new_message.rs"]
+mod new_message;
 #[path = "direct/people.rs"]
 mod people;
 #[path = "direct/resize.rs"]

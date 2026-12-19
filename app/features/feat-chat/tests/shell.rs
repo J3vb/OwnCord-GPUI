@@ -136,6 +136,15 @@ impl ChatActions for Chat {
         self.0.8.borrow_mut().push((session, user));
     }
     fn dm_action(&self, _: SessionId, _: feat_chat::DmAction, _: feat_chat::DmDone, _: &mut App) {}
+    fn create_group_dm(
+        &self,
+        _: SessionId,
+        _: Vec<owncord_client::types::UserId>,
+        _: String,
+        _: feat_chat::GroupCreated,
+        _: &mut App,
+    ) {
+    }
 }
 
 fn session() -> SessionId {

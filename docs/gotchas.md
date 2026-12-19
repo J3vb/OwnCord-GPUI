@@ -412,6 +412,13 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-19; Status: resolved by design (2026-12-19).
 - Refs: `app/features/feat-chat/src/views/group_dialogs.rs` (`close_later`).
 
+### G-414 A created group opened on the server the viewer had switched to
+- Symptom: none seen; found while designing the new message picker. A group takes a moment to create; if the viewer clicked another server meanwhile, the answer would open the new group's popup (and tab) in the session they were looking at now, a channel that does not exist there.
+- Cause: `Navigator::open_dm_popup` acts on whichever session is shown, and the answer of a request knows nothing of what is on screen. `open_dm` already checks in the app; the picker's answer is handled in the view, so the check belongs there too.
+- Fix: the picker is bound to its session. It closes when the navigator leaves that session, its confirm checks again before it sends, and `DirectDock::show_created` shows the group only while the viewer is still on the session that asked, whether or not the picker is still open (a picker dismissed mid-flight still gets its group opened). The navigation runs in a deferred step (G-413). The tests `a_server_switch_closes_the_picker_and_a_late_reply_opens_nothing` and `a_double_confirm_sends_one_create` fail without these checks.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/features/feat-chat/src/views/new_message.rs`, `app/features/feat-chat/src/views/direct.rs` (`show_created`).
+
 ### G-076 Fixture placeholders reuse `<id:string>` for client message ids
 - Symptom: contract tests fail to decode `chat_send` and `chat_send_ok` fixtures after placeholder substitution.
 - Cause: the epoch-2 fixtures write `<id:string>` both for envelope ids (UUIDs) and for `client_message_id`, which has its own strict `<13-digit ms>:<uuid v4>` format.

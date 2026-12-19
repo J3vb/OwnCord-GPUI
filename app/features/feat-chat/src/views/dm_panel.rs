@@ -8,7 +8,8 @@ use gpui::{
     Pixels, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
 };
 use owncord_ui::components::Avatar;
-use owncord_ui::{Key, Text, Theme};
+use owncord_ui::kit::IconName;
+use owncord_ui::{Button, Key, Text, Theme};
 use owncord_viewmodel::DirectTab;
 
 use super::direct::DirectDock;
@@ -52,6 +53,27 @@ impl DirectDock {
                 cx.notify();
             }))
             .child(Text::new(label).resolve())
+            .into_any_element()
+    }
+
+    /// The header's "+": the new message picker (UI-12, D-134).
+    fn new_message_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let (dock, shell) = (cx.entity().downgrade(), self.shell.clone());
+        div()
+            .debug_selector(|| "dm-new".into())
+            .flex_none()
+            .h_full()
+            .flex()
+            .items_center()
+            .child(
+                Button::icon("dm-new", IconName::Plus, Text::new(Key::DmNew)).on_click(
+                    move |window, cx| {
+                        // The picker is a dialog of the shell: the panel steps aside.
+                        drop(dock.update(cx, |d, cx| d.close_panel(cx)));
+                        drop(shell.update(cx, |s, cx| s.open_new_message(window, cx)));
+                    },
+                ),
+            )
             .into_any_element()
     }
 
@@ -167,7 +189,9 @@ impl DirectDock {
                         DirectTab::People,
                         tab,
                         cx,
-                    )),
+                    ))
+                    .child(div().flex_1())
+                    .child(self.new_message_button(cx)),
             )
             .map(|d| {
                 if tab == DirectTab::People {

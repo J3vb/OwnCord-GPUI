@@ -1,6 +1,6 @@
 //! `ChatActions` over `ClientHandle`.
 
-use feat_chat::{ChatActions, DmAction, DmDone, SendRejected};
+use feat_chat::{ChatActions, DmAction, DmDone, GroupCreated, SendRejected};
 use gpui::{App, WeakEntity};
 use owncord_bridge::spawn_tokio;
 use owncord_client::types::{
@@ -220,6 +220,34 @@ impl ChatActions for ClientChat {
             let result = task.await.unwrap_or(Err(DmError::Failed));
             if let Err(e) = &result {
                 tracing::warn!(error = %e, "direct message change refused");
+            }
+            cx.update(|cx| done(result, cx));
+        })
+        .detach();
+    }
+
+    fn create_group_dm(
+        &self,
+        session: SessionId,
+        recipients: Vec<UserId>,
+        name: String,
+        done: GroupCreated,
+        cx: &mut App,
+    ) {
+        crate::idle::note_activity(&self.0, cx);
+        let client = self.0.clone();
+        cx.spawn(async move |cx| {
+            let task = cx.update(|cx| {
+                spawn_tokio(cx, async move {
+                    client.create_group_dm(session, recipients, name).await
+                })
+            });
+            // A runtime that is gone cancelled the call: the picker that
+            // asked shows its generic failure. The group is shown by the
+            // picker, which knows whether the viewer is still on `session`.
+            let result = task.await.unwrap_or(Err(DmError::Failed));
+            if let Err(e) = &result {
+                tracing::warn!(error = %e, "group direct message not created");
             }
             cx.update(|cx| done(result, cx));
         })
