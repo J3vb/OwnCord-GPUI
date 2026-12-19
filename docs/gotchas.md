@@ -1411,6 +1411,27 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-19; Status: resolved (2026-12-19).
 - Refs: `app/owncord-bridge/src/pump.rs`.
 
+### G-462 A new edit field put its text before the caret
+- Symptom: typing in a freshly opened edit field (UI-28) put the text at the start of the message, not after it.
+- Cause: the kit's `set_value` on a textarea that has not been drawn yet leaves the caret at offset 0, though it moves it to the end once laid out.
+- Fix: `ComposerEditor::insert` puts the text at the caret through the input handler, so the caret ends after it; the edit field uses it after `focus`. `up_in_the_empty_composer_edits_the_last_own_message` types after the text.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/owncord-ui/src/kit.rs`, `app/features/feat-chat/src/views/message_actions.rs`.
+
+### G-463 A key listener on the shell cannot claim Up in the composer
+- Symptom: Up in the empty composer must edit the last own message, but the textarea's own Up (a caret move) acts first.
+- Cause: GPUI's `dispatch_key_event` matches key bindings before it calls `on_key_down` and `capture_key_down` listeners (read in gpui 0.3.0 `window.rs`); the textarea binds Up.
+- Fix: the shell registers `cx.intercept_keystrokes`, which runs before bindings, and stops the key only when it starts an edit (composer focused, empty, not composing).
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `gpui` `App::intercept_keystrokes`; `app/features/feat-chat/src/views/shell.rs`.
+
+### G-464 Scrolling a row into view did nothing at the live edge
+- Symptom: `ListState::scroll_to_reveal_item` on a row above the fold left the list at the bottom while it followed new messages.
+- Cause: in `FollowMode::Tail` the list snaps back to the end on its next layout while it is following.
+- Fix: `MessageList::reveal_key` calls `pause_following_tail` first; following comes back when the reader scrolls to the bottom. `up_reveals_a_last_own_message_above_the_fold` failed without it.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `gpui` `elements/list.rs`; `app/owncord-ui/src/message_list.rs`.
+
 ## Rich content (lane R)
 
 ### G-441 Feature crate tests do not link in a bare Linux container
