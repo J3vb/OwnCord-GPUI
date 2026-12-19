@@ -208,6 +208,13 @@ pub enum DeltaKind {
         /// The whole set.
         policies: Arc<ServerPolicies>,
     },
+    /// A message of `channel` was pinned or unpinned (`chat_pinned`),
+    /// whether or not a window holds it: a pins list of the channel is
+    /// stale.
+    PinsChanged {
+        /// The channel or DM.
+        channel: ChannelId,
+    },
     /// The viewer's sidebar pins, oldest first. Last write wins.
     SidebarPinsChanged {
         /// Pinned channels and DMs.
@@ -261,6 +268,7 @@ impl DeltaKind {
     pub fn channel(&self) -> Option<ChannelId> {
         match self {
             Self::ChannelRemoved { channel }
+            | Self::PinsChanged { channel }
             | Self::TypingChanged { channel, .. }
             | Self::UnreadChanged { channel, .. } => Some(*channel),
             other => other.window().map(|w| w.0),

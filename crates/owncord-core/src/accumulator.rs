@@ -609,6 +609,8 @@ impl DeltaView {
             DeltaKind::PoliciesChanged { policies } => {
                 self.policies = Some(Arc::clone(policies));
             }
+            // A signal to read a channel's pins again; no state of its own.
+            DeltaKind::PinsChanged { .. } => {}
             DeltaKind::SidebarPinsChanged { channels } => {
                 self.sidebar_pins = channels.to_vec();
             }

@@ -40,6 +40,9 @@ struct Sent(
     RefCell<Vec<(SessionId, owncord_client::types::UserId)>>,
     /// Replies sent, in order.
     RefCell<Vec<(ChannelId, String, ReplyTo)>>,
+    /// The pins the server has, and how many times they were read.
+    RefCell<Vec<std::sync::Arc<owncord_client::types::MessageRow>>>,
+    Cell<usize>,
 );
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,6 +78,15 @@ impl ChatActions for Chat {
     ) -> Result<(), SendRejected> {
         self.0.9.borrow_mut().push((channel, text, to));
         Ok(())
+    }
+    fn load_pins(
+        &self,
+        _: SessionId,
+        _: ChannelId,
+        _: &mut App,
+    ) -> gpui::Task<Option<Vec<std::sync::Arc<owncord_client::types::MessageRow>>>> {
+        self.0.11.set(self.0.11.get() + 1);
+        gpui::Task::ready(Some(self.0.10.borrow().clone()))
     }
     fn message_action(
         &self,
@@ -691,6 +703,101 @@ fn escape_cancels_an_edit_and_blank_text_asks_to_delete(cx: &mut TestAppContext)
         *sent.7.borrow(),
         [(ch(fixtures::GENERAL), row_id(11), MessageAction::Delete)]
     );
+}
+
+fn pinned(n: usize) -> std::sync::Arc<owncord_client::types::MessageRow> {
+    let mut r = (*fixtures::messages(fixtures::GENERAL, 12)[n]).clone();
+    r.pinned = true;
+    std::sync::Arc::new(r)
+}
+
+fn pins_changed(models: &Entity<ViewModels>, vcx: &mut VisualTestContext, channel: i64, rev: u64) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev};
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(rev),
+                    vec![DeltaKind::PinsChanged {
+                        channel: ch(channel),
+                    }],
+                ),
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
+}
+
+/// The pin button opens the channel's pins in place of the member list;
+/// Unpin takes a card off at once and sends the unpin; Escape closes the
+/// panel and the members come back (UI-29).
+#[gpui::test]
+fn the_pin_button_opens_the_pins_in_place_of_the_members(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    *sent.10.borrow_mut() = vec![pinned(3)];
+    assert!(vcx.debug_bounds("member-list").is_some());
+    click(&mut vcx, "toggle-pins");
+    assert!(vcx.debug_bounds("pins-panel").is_some());
+    assert!(vcx.debug_bounds("member-list").is_none(), "in its place");
+    assert!(vcx.debug_bounds("pin-card-0").is_some());
+    assert_eq!(sent.11.get(), 1, "read once");
+
+    let (panel, unpin) = (
+        bounds(&mut vcx, "pins-panel"),
+        bounds(&mut vcx, "pin-unpin-0"),
+    );
+    assert!(
+        unpin.right() <= panel.right(),
+        "the card fits the panel: {unpin:?} {panel:?}"
+    );
+    click(&mut vcx, "pin-unpin-0");
+    assert_eq!(
+        *sent.7.borrow(),
+        [(
+            ch(fixtures::GENERAL),
+            row_id(3),
+            MessageAction::Pin { pinned: false },
+        )]
+    );
+    assert!(vcx.debug_bounds("pin-card-0").is_none());
+    assert!(vcx.debug_bounds("pins-empty").is_some());
+
+    vcx.simulate_keystrokes("escape");
+    assert!(vcx.debug_bounds("pins-panel").is_none());
+    assert!(
+        vcx.debug_bounds("member-list").is_some(),
+        "the members are back"
+    );
+    assert_eq!(vcx.read_entity(&shell, |s, _| s.pins()), None);
+}
+
+/// A pin change in the panel's channel reads the pins again (one in
+/// another channel does not); leaving the channel closes the panel.
+#[gpui::test]
+fn a_pin_change_reads_the_pins_again_and_leaving_closes_them(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    *sent.10.borrow_mut() = vec![pinned(3)];
+    click(&mut vcx, "toggle-pins");
+    assert_eq!(sent.11.get(), 1);
+
+    *sent.10.borrow_mut() = vec![pinned(5), pinned(3)];
+    pins_changed(&models, &mut vcx, fixtures::GENERAL, 2);
+    assert_eq!(sent.11.get(), 2, "read again");
+    let shown = vcx.read_entity(&shell, |s, _| s.pins()).unwrap();
+    assert_eq!(shown.len(), 2);
+    assert!(vcx.debug_bounds("pin-card-1").is_some());
+
+    pins_changed(&models, &mut vcx, 2, 3);
+    assert_eq!(sent.11.get(), 2, "another channel's pins");
+
+    vcx.simulate_keystrokes("alt-down");
+    assert!(
+        vcx.debug_bounds("pins-panel").is_none(),
+        "its channel was left"
+    );
+    assert!(vcx.debug_bounds("member-list").is_some());
 }
 
 /// The open channel is removed: the shell opens the first text channel.

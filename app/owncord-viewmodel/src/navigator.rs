@@ -60,6 +60,12 @@ pub enum SidePanel {
     /// The member list.
     #[default]
     Members,
+    /// The pinned messages of the channel the panel was opened for
+    /// (UI-29). It closes when the main pane leaves that channel.
+    Pins {
+        /// The channel.
+        channel: ChannelId,
+    },
 }
 
 /// Navigation state. Not a route: the side panel and DM popups are fields
@@ -68,6 +74,8 @@ pub enum SidePanel {
 pub struct Navigator {
     main: Route,
     side_panel: Option<SidePanel>,
+    /// What the pins panel covers, shown again when it closes.
+    under_pins: Option<SidePanel>,
     /// Open DM tabs per session: switching servers keeps each one's tabs.
     dm_tabs: HashMap<SessionId, DmTabs>,
     /// The popup's size per session and the Direct panel's tab.
@@ -86,6 +94,7 @@ impl Default for Navigator {
         Self {
             main: Route::Connect,
             side_panel: Some(SidePanel::Members),
+            under_pins: None,
             dm_tabs: HashMap::new(),
             dm_view: DmView::default(),
             open_dm: None,
@@ -165,6 +174,7 @@ impl Navigator {
         }
         self.close_dm_surfaces();
         self.main = Route::Server { session };
+        self.close_pins();
         self.main_at_bottom = true;
         true
     }
@@ -185,6 +195,7 @@ impl Navigator {
             self.open_dm = None;
         }
         self.main = next;
+        self.close_pins();
         self.main_at_bottom = true;
         true
     }
@@ -199,6 +210,7 @@ impl Navigator {
         let mut changed = false;
         if self.main_channel() == Some(channel) {
             self.main = Route::Server { session };
+            self.close_pins();
             self.main_at_bottom = true;
             changed = true;
         }
@@ -238,6 +250,7 @@ impl Navigator {
         }
         self.settings = None;
         self.main = Route::Connect;
+        self.close_pins();
         self.close_dm_surfaces();
         true
     }
@@ -363,12 +376,47 @@ impl Navigator {
         changed
     }
 
-    /// Shows or hides the right panel (the top bar's member toggle).
+    /// Shows or hides the right panel (the top bar's member toggle). Over
+    /// the pins panel it shows the members.
     pub fn toggle_side_panel(&mut self) {
+        self.under_pins = None;
         self.side_panel = match self.side_panel {
-            Some(_) => None,
-            None => Some(SidePanel::Members),
+            Some(SidePanel::Members) => None,
+            Some(SidePanel::Pins { .. }) | None => Some(SidePanel::Members),
         };
+    }
+
+    /// Opens the pinned messages of the main pane's channel in the right
+    /// panel, or closes them (the pin button). Closing shows again what
+    /// they covered. Returns whether anything changed.
+    pub fn toggle_pins(&mut self) -> bool {
+        if matches!(self.side_panel, Some(SidePanel::Pins { .. })) {
+            return self.close_pins();
+        }
+        let Some(channel) = self.main_channel() else {
+            return false;
+        };
+        self.under_pins = self.side_panel;
+        self.side_panel = Some(SidePanel::Pins { channel });
+        true
+    }
+
+    /// The channel whose pins the right panel shows, if it shows them.
+    pub fn pins_channel(&self) -> Option<ChannelId> {
+        match self.side_panel {
+            Some(SidePanel::Pins { channel }) => Some(channel),
+            _ => None,
+        }
+    }
+
+    /// Closes the pins panel (Escape, its close button, leaving its
+    /// channel). Returns whether it was open.
+    pub fn close_pins(&mut self) -> bool {
+        if !matches!(self.side_panel, Some(SidePanel::Pins { .. })) {
+            return false;
+        }
+        self.side_panel = self.under_pins.take();
+        true
     }
 
     /// The size the user gave the DM popup of the shown session, in whole
@@ -532,6 +580,37 @@ mod tests {
         n.toggle_direct();
         n.open_channel(s(2), c(1));
         assert!(!n.direct_open());
+    }
+
+    #[test]
+    fn the_pins_panel_covers_the_members_and_closes_with_its_channel() {
+        let s = SessionId::new(1).unwrap();
+        let (a, b) = (ChannelId::new(1).unwrap(), ChannelId::new(2).unwrap());
+        let mut n = Navigator::new();
+        assert!(!n.toggle_pins(), "no channel open");
+        n.open_channel(s, a);
+        assert!(n.toggle_pins());
+        assert_eq!(n.pins_channel(), Some(a));
+        assert!(n.toggle_pins(), "a second press closes it");
+        assert_eq!(
+            n.side_panel(),
+            Some(SidePanel::Members),
+            "the members are back"
+        );
+
+        // Opened with the right panel hidden, it closes to nothing; leaving
+        // its channel closes it.
+        n.toggle_side_panel();
+        n.toggle_pins();
+        n.open_channel(s, b);
+        assert_eq!(n.pins_channel(), None);
+        assert_eq!(n.side_panel(), None);
+
+        // The member toggle over the pins shows the members.
+        n.toggle_pins();
+        n.toggle_side_panel();
+        assert_eq!(n.side_panel(), Some(SidePanel::Members));
+        assert!(!n.close_pins());
     }
 
     #[test]

@@ -328,16 +328,20 @@ impl DomainState {
     /// `chat_pinned`, or a pin the viewer's own REST call made.
     pub fn apply_chat_pinned(&mut self, p: &ChatPinned) -> Vec<DeltaKind> {
         let w = WindowKey(p.channel_id);
-        let Some(win) = self.windows.get_mut(&w) else {
-            return Vec::new();
-        };
-        win.remember_mark(p.message_id, Mark::Pin(p.pinned));
-        let row = win.change_row(p.message_id, |row| {
-            let changed = row.pinned != p.pinned;
-            row.pinned = p.pinned;
-            changed
+        let mut out = Vec::new();
+        if let Some(win) = self.windows.get_mut(&w) {
+            win.remember_mark(p.message_id, Mark::Pin(p.pinned));
+            let row = win.change_row(p.message_id, |row| {
+                let changed = row.pinned != p.pinned;
+                row.pinned = p.pinned;
+                changed
+            });
+            out = replaced(w, row);
+        }
+        out.push(DeltaKind::PinsChanged {
+            channel: p.channel_id,
         });
-        replaced(w, row)
+        out
     }
 
     /// `chat_bulk_deleted`: each id as a `chat_deleted`.
@@ -668,8 +672,43 @@ mod tests {
         assert!(!row(&s, 150).pinned);
         // Nothing seen since: the result applies.
         let since = s.change_number(w());
-        assert_eq!(s.apply_own_pin(&pin(true), since).len(), 1);
+        let d = s.apply_own_pin(&pin(true), since);
+        assert!(matches!(d[0], DeltaKind::MessageReplaced { .. }));
+        assert_eq!(
+            d[1],
+            DeltaKind::PinsChanged {
+                channel: ChannelId::new(CH).unwrap()
+            }
+        );
+        assert_eq!(d.len(), 2);
         assert!(row(&s, 150).pinned);
+    }
+
+    #[test]
+    fn a_pin_outside_the_loaded_rows_still_says_the_pins_changed() {
+        let mut s = opened();
+        let pinned = ChatPinned {
+            message_id: mid(9_999),
+            channel_id: ChannelId::new(CH).unwrap(),
+            pinned: true,
+        };
+        assert_eq!(
+            s.apply_chat_pinned(&pinned),
+            [DeltaKind::PinsChanged {
+                channel: ChannelId::new(CH).unwrap()
+            }]
+        );
+        let elsewhere = ChatPinned {
+            channel_id: ChannelId::new(CH + 1).unwrap(),
+            ..pinned
+        };
+        assert_eq!(
+            s.apply_chat_pinned(&elsewhere),
+            [DeltaKind::PinsChanged {
+                channel: ChannelId::new(CH + 1).unwrap()
+            }],
+            "no window for the channel"
+        );
     }
 
     #[test]
