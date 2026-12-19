@@ -375,6 +375,7 @@ impl ServerShell {
         *self.names.borrow_mut() = Rc::new(NameIndex::build(self.models.read(cx), cx));
         let render_row = super::messages::row_renderer(super::messages::RowContext {
             today: Rc::clone(&self.today_cell),
+            window: entity.clone(),
             models: self.models.clone(),
             shell: cx.entity().downgrade(),
             revealed: Revealed::default(),

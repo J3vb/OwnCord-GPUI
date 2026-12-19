@@ -129,6 +129,14 @@ impl MessageWindow {
         self.key
     }
 
+    /// The loaded row of server message `id`, if any.
+    pub fn row_by_id(&self, id: owncord_client::types::MessageId) -> Option<&WindowRow> {
+        self.rows
+            .iter()
+            .rev()
+            .find(|r| r.row.server_id() == Some(id))
+    }
+
     /// The rows, oldest first.
     pub fn rows(&self) -> &[WindowRow] {
         &self.rows

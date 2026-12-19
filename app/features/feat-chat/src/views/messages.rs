@@ -21,8 +21,8 @@ use owncord_ui::{
     link_to_open,
 };
 use owncord_viewmodel::{
-    Date, DayLabel, MemberList, TimeLabel, ViewModels, WindowRow, clock, day_label, full_date_time,
-    now_unix, time_label,
+    Date, DayLabel, MemberList, MessageWindow, TimeLabel, ViewModels, WindowRow, clock, day_label,
+    full_date_time, now_unix, time_label,
 };
 
 use super::rich::{ChatResolve, NameIndex};
@@ -54,6 +54,8 @@ pub(crate) type Names = Rc<RefCell<Rc<NameIndex>>>;
 /// and "Yesterday", `models` resolve mentions, `shell` acts on clicks.
 pub(crate) struct RowContext {
     pub(crate) today: Rc<Cell<Date>>,
+    /// The window the rows belong to (a reply's original is looked up here).
+    pub(crate) window: Entity<MessageWindow>,
     pub(crate) models: Entity<ViewModels>,
     pub(crate) shell: WeakEntity<ServerShell>,
     pub(crate) revealed: Revealed,
@@ -74,21 +76,28 @@ fn day_text(label: DayLabel) -> SharedString {
     }
 }
 
+fn live_quote(author: &str, text: &str) -> ReplyQuote {
+    let line = first_line(text);
+    ReplyQuote::Live {
+        author: UserText::new(author.to_string()),
+        text: (!line.trim().is_empty()).then(|| UserText::new(line.to_string())),
+    }
+}
+
 /// The quote above a reply: the original's author and first line, or
-/// "deleted" when it is gone or not loaded.
-fn reply_quote(row: &MessageRow) -> Option<ReplyQuote> {
+/// "deleted" when it is gone or not loaded. A reply that came without the
+/// server's snippet (a local echo, a replayed frame) quotes the original
+/// from the open window when it is loaded there.
+fn reply_quote(row: &MessageRow, window: &MessageWindow) -> Option<ReplyQuote> {
     let reply = row.reply.as_ref()?;
     Some(match &reply.snippet {
         Some(ReplySnippet::Live {
             author_name, text, ..
-        }) => {
-            let line = first_line(text);
-            ReplyQuote::Live {
-                author: UserText::new(author_name.to_string()),
-                text: (!line.trim().is_empty()).then(|| UserText::new(line.to_string())),
-            }
-        }
-        Some(ReplySnippet::Deleted) | None => ReplyQuote::Deleted,
+        }) => live_quote(author_name, text),
+        Some(ReplySnippet::Deleted) => ReplyQuote::Deleted,
+        None => window.row_by_id(reply.id).map_or(ReplyQuote::Deleted, |p| {
+            live_quote(&p.row.author_name, &p.row.content)
+        }),
     })
 }
 
@@ -173,7 +182,10 @@ fn row(r: &WindowRow, ix: usize, ctx: &Rc<RowContext>, cx: &mut App) -> AnyEleme
                 r.starts_group,
             )
             .day(day)
-            .reply(reply_quote(&r.row).map(|q| ReplyLine::new(q).into_any_element()))
+            .reply(
+                reply_quote(&r.row, ctx.window.read(cx))
+                    .map(|q| ReplyLine::new(q).into_any_element()),
+            )
             .footer(reactions(&r.row, ix, ctx))
             .when_some(r.local_time, |v, local| {
                 v.time_detail(
@@ -486,6 +498,44 @@ mod tests {
             },
         });
         l
+    }
+
+    #[test]
+    fn a_reply_without_a_snippet_quotes_its_loaded_original() {
+        use owncord_client::types::{ReplyRef, WindowKey};
+        use owncord_ui::components::ReplyQuote;
+        use owncord_viewmodel::{MessageWindow, TimeZone, fixtures};
+
+        let rows = fixtures::messages(fixtures::GENERAL, 3);
+        let key = WindowKey(owncord_client::types::ChannelId::new(fixtures::GENERAL).unwrap());
+        let mut w = MessageWindow::new(key, TimeZone::UTC);
+        w.apply(&Delta {
+            session_id: SessionId::new(1).unwrap(),
+            rev: Rev(1),
+            kind: DeltaKind::MessagesAppended {
+                window: key,
+                rows: rows[..2].to_vec(),
+            },
+        });
+        let mut reply = (*rows[2]).clone();
+        let quote = |reply: &owncord_client::types::MessageRow| match super::reply_quote(reply, &w)
+        {
+            Some(ReplyQuote::Live { author, .. }) => Some(author.0.to_string()),
+            Some(ReplyQuote::Deleted) => Some("deleted".into()),
+            None => None,
+        };
+        assert_eq!(quote(&reply), None, "not a reply");
+        reply.reply = Some(Arc::new(ReplyRef {
+            id: rows[0].server_id().unwrap(),
+            snippet: None,
+        }));
+        assert_eq!(quote(&reply).as_deref(), Some(&*rows[0].author_name));
+        // An original that is not loaded reads as deleted.
+        reply.reply = Some(Arc::new(ReplyRef {
+            id: owncord_client::types::MessageId::new(999_999).unwrap(),
+            snippet: None,
+        }));
+        assert_eq!(quote(&reply).as_deref(), Some("deleted"));
     }
 
     #[test]
