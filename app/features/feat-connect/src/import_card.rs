@@ -137,8 +137,13 @@ fn note(glyph: IconName, colour: Hsla, key: Key, cx: &App) -> AnyElement {
 }
 
 /// The offer: the first [`SHOWN_ROWS`] servers, the two notes, Not now and
-/// Import.
-pub fn offer(offer: &[ImportServer], me: &WeakEntity<ConnectView>, cx: &App) -> AnyElement {
+/// Import; Import waits while a sign-in runs.
+pub fn offer(
+    offer: &[ImportServer],
+    me: &WeakEntity<ConnectView>,
+    busy: bool,
+    cx: &App,
+) -> AnyElement {
     let t = Theme::of(cx);
     let c = t.colors;
     let n = offer.len();
@@ -209,11 +214,11 @@ pub fn offer(offer: &[ImportServer], me: &WeakEntity<ConnectView>, cx: &App) -> 
                     }),
                 )
                 .child(
-                    Button::new("import-now", ButtonKind::Primary, button).on_click(
-                        move |window, cx| {
+                    Button::new("import-now", ButtonKind::Primary, button)
+                        .disabled(busy)
+                        .on_click(move |window, cx| {
                             now.update(cx, |v, cx| v.import_now(window, cx)).ok();
-                        },
-                    ),
+                        }),
                 ),
         )
         .into_any_element()

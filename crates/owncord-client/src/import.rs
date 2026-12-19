@@ -280,7 +280,7 @@ impl ImportTarget {
     }
 
     /// Merges `found` into the live stores and records the import as
-    /// answered. A part whose own file is unreadable or newer this run is
+    /// answered, unless the servers could not be kept this run. A part whose own file is unreadable or newer this run is
     /// not imported ([`ImportIssue::NotSaved`]), so nothing is shown that
     /// would be lost at quit.
     #[must_use]
@@ -316,7 +316,14 @@ impl ImportTarget {
                     .push((ImportPart::PeerPins, ImportIssue::NotSaved)),
             }
         }
-        self.state.answer(jiff::Timestamp::now().as_second());
+        // An import whose servers could not be kept is not an answer: the
+        // offer comes back on the next start.
+        let kept = !report
+            .issues
+            .contains(&(ImportPart::Servers, ImportIssue::NotSaved));
+        if kept {
+            self.state.answer(jiff::Timestamp::now().as_second());
+        }
         tracing::info!(
             servers = report.servers.added,
             cert_pins = report.cert_pins.added,
@@ -795,5 +802,24 @@ mod tests {
         assert!(again.import_state.answered());
         assert!(again.profiles.list().is_empty());
         again.stop().await;
+    }
+    /// Servers that could not be kept leave the import unanswered.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn an_unsaved_server_list_leaves_the_offer_open() {
+        let old = old_client("unsaved-old");
+        let ours = Scratch::new("unsaved-ours");
+        let config = ours.path().join("config");
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(config.join("profiles.json"), b"{torn").unwrap();
+        let p = Persistence::open(&PersistRoot::At(ours.path().to_owned()));
+        let target = ImportTarget::new(&p);
+        let report = target.apply(&ImportSource::at(old.path().to_owned()).read());
+        assert!(
+            report
+                .issues
+                .contains(&(ImportPart::Servers, ImportIssue::NotSaved))
+        );
+        assert!(!target.answered());
+        p.stop().await;
     }
 }

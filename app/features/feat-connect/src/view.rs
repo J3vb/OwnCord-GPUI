@@ -249,13 +249,35 @@ impl ConnectView {
             .iter()
             .find(|(_, s)| *s == ImportRowState::Imported)
             .map(|(s, _)| s.key.to_string());
+        // Only an untouched form takes the first imported server.
+        let untouched = self.host.value(cx).is_empty() && self.username.value(cx).is_empty();
         if self.selected.is_none()
+            && untouched
             && let Some(key) = first
         {
             self.pick_server(&key, window, cx);
         }
+        // The new rows get their health line now, not at the next round.
+        for (server, state) in &done.rows {
+            if *state == ImportRowState::Imported {
+                self.check_one(server.key.to_string(), server.address.to_string(), cx);
+            }
+        }
         self.import_card = ImportCard::Done(done);
         cx.notify();
+    }
+
+    fn check_one(&mut self, key: String, address: String, cx: &mut Context<Self>) {
+        let check = self.backend.check_health(&address, cx);
+        cx.spawn(async move |this, cx| {
+            let health = check.await;
+            this.update(cx, |v, cx| {
+                v.health.insert(key, health);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Done: the result card closes.
@@ -937,7 +959,12 @@ impl ConnectView {
         let me = cx.entity().downgrade();
         let card = match &self.import_card {
             ImportCard::Hidden => None,
-            ImportCard::Offer => Some(import_card::offer(&self.import_offer, &me, cx)),
+            ImportCard::Offer => Some(import_card::offer(
+                &self.import_offer,
+                &me,
+                self.flow.is_busy(),
+                cx,
+            )),
             ImportCard::Done(done) => Some(import_card::done(done, &me, cx)),
         };
         let show_link = self.import_card == ImportCard::Hidden && !self.import_offer.is_empty();
@@ -996,7 +1023,9 @@ impl ConnectView {
                             add.update(cx, |v, cx| v.open_add_server(window, cx)).ok();
                         }),
                     )
-                    .when(show_link, |d| d.child(import_card::link(&me, cx))),
+                    .when(show_link && !self.flow.is_busy(), |d| {
+                        d.child(import_card::link(&me, cx))
+                    }),
             )
     }
 

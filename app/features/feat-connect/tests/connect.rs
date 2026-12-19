@@ -836,3 +836,22 @@ fn saved_servers_keep_the_card_closed_but_leave_the_link(cx: &mut TestAppContext
     assert_eq!(card(&view, &mut vcx), ImportCard::Hidden);
     assert!(vcx.debug_bounds("import-link").is_none());
 }
+
+/// An import keeps what the user typed in the form.
+#[gpui::test]
+fn an_import_keeps_a_typed_form(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake {
+        offer: vec![offered("home.example", "Home")],
+        ..Fake::default()
+    });
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.run_until_parked();
+    vcx.simulate_input("typed.example");
+    view.update_in(&mut vcx, |v, window, cx| v.import_now(window, cx));
+    vcx.run_until_parked();
+    let (host, selected) = vcx.read_entity(&view, |v, cx| {
+        (v.form_values(cx).0, v.selected_server().map(str::to_owned))
+    });
+    assert_eq!(host.as_ref(), "typed.example");
+    assert_eq!(selected, None);
+}
