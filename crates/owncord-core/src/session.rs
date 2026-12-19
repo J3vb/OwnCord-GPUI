@@ -16,12 +16,12 @@ use owncord_proto::payloads::{
     ActivityEntry, Auth, AuthError, AuthOk, ChannelActivity, ChannelCreate, ChannelDelete,
     ChannelFocus, ChannelUpdate, ChatDeleted, ChatEdited, ChatMessage, ChatSendOk, ClientPayload,
     DmChannelClose, DmChannelOpen, ErrorFrame, MarkRead, MemberBan, MemberJoin, MemberTimeouts,
-    MemberUpdate, MemberUpdateBatch, MentionCount, MessagePage, Ping, Presence, PresenceBatch,
-    ReadState, Ready, ReplaySource, RolesUpdate, ServerPayload, ServerRestart, ThreadFocus, Typing,
-    UserUpdate, VoiceDeafen, VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut,
-    VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceMoved,
-    VoiceMute, VoiceRosterFrame, VoiceSpeak, VoiceStateFrame, VoiceStateRow, VoiceTokenFrame,
-    VoiceWatch,
+    MemberUpdate, MemberUpdateBatch, MentionCount, MessageLinkPreviews, MessagePage, Ping,
+    Presence, PresenceBatch, ReadState, Ready, ReplaySource, RolesUpdate, ServerPayload,
+    ServerRestart, ThreadFocus, Typing, UserUpdate, VoiceDeafen, VoiceDisconnected,
+    VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin,
+    VoiceLeaveRequest, VoiceLeft, VoiceMoved, VoiceMute, VoiceRosterFrame, VoiceSpeak,
+    VoiceStateFrame, VoiceStateRow, VoiceTokenFrame, VoiceWatch,
 };
 use owncord_proto::{
     ChannelId, ClientFrame, ClientMessageId, Envelope, PROTOCOL_EPOCH, RequestId, ServerMsgType,
@@ -886,7 +886,7 @@ struct DmOpened {
     channel: ChannelId,
     /// The DM close count when the list was asked for.
     closes: u64,
-    list: Option<owncord_proto::payloads::DmList>,
+    list: Result<owncord_proto::payloads::DmList, crate::error::ApiError>,
     reply: oneshot::Sender<Result<ChannelId, crate::error::ApiError>>,
 }
 
@@ -2040,6 +2040,10 @@ impl Task {
                 let d = self.domain.apply_chat_edited(&e);
                 self.emit(d);
             }),
+            ServerMsgType::MessageLinkPreviews => decode(env).map(|f: MessageLinkPreviews| {
+                let d = self.domain.apply_message_link_previews(&f);
+                self.emit(d);
+            }),
             ServerMsgType::ChatDeleted => decode(env).map(|e: ChatDeleted| {
                 let d = self.domain.apply_chat_deleted(&e);
                 self.emit(d);
@@ -2538,10 +2542,18 @@ impl Task {
                     return;
                 }
             };
-            // The list is read after the open, so it holds the DM; a failed
-            // read still answers with the DM (its summary comes with the
-            // next `ready` or `dm_channel_open`).
-            let list = dms.list().await.ok();
+            // The list is read after the open, so it holds the DM. The open
+            // sends the caller no frame (G-400), so a read that still fails
+            // after the retries answers with its error: the DM would
+            // otherwise stay missing until the next `ready`.
+            let mut list = dms.list().await;
+            for delay in FETCH_RETRY_DELAYS {
+                if !list.as_ref().is_err_and(|e| e.is_retryable()) {
+                    break;
+                }
+                tokio::time::sleep(delay).await;
+                list = dms.list().await;
+            }
             // A separate task may wait for room; the session never does.
             let _ = tx
                 .send(DmOpened {
@@ -2555,11 +2567,16 @@ impl Task {
     }
 
     fn finish_open_dm(&mut self, opened: DmOpened) {
-        if let Some(list) = opened.list {
-            let d = self.domain.apply_dm_list(&list.dm_channels, opened.closes);
-            self.emit(d);
+        match opened.list {
+            Ok(list) => {
+                let d = self.domain.apply_dm_list(&list.dm_channels, opened.closes);
+                self.emit(d);
+                let _ = opened.reply.send(Ok(opened.channel));
+            }
+            Err(e) => {
+                let _ = opened.reply.send(Err(e));
+            }
         }
-        let _ = opened.reply.send(Ok(opened.channel));
     }
 
     fn start_fetch(&mut self, w: WindowKey) {

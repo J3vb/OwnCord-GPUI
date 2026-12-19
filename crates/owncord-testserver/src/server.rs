@@ -130,6 +130,8 @@ struct State {
     dms: BTreeMap<i64, Value>,
     /// The next DM channel id.
     next_dm: i64,
+    /// DM list reads still to answer with a 503.
+    dm_list_failures: u32,
 }
 
 #[derive(Debug)]
@@ -201,6 +203,7 @@ impl FakeServer {
                     presence_at: HashMap::new(),
                     dms: BTreeMap::new(),
                     next_dm: 1_000,
+                    dm_list_failures: 0,
                 }),
                 tasks: Mutex::new(JoinSet::new()),
                 changed: Notify::new(),
@@ -548,6 +551,11 @@ impl FakeServer {
         st.next_dm += 1;
         st.dms.insert(id, dm_summary(id, user, unread));
         id
+    }
+
+    /// Answers the next `times` DM list reads with a 503.
+    pub fn fail_dm_list(&self, times: u32) {
+        self.lock().dm_list_failures = times;
     }
 
     /// Forgets a held DM without telling anyone (closed on another device
@@ -1152,7 +1160,19 @@ impl DmSource for FakeDms {
     fn list(&self) -> BoxFuture<'static, Result<DmList, ApiError>> {
         let server = self.server.clone();
         Box::pin(async move {
-            let list: Vec<Value> = server.lock().dms.values().rev().cloned().collect();
+            let list: Vec<Value> = {
+                let mut st = server.lock();
+                if st.dm_list_failures > 0 {
+                    st.dm_list_failures -= 1;
+                    return Err(ApiError::Transport(
+                        owncord_transport::TransportError::Http {
+                            status: 503,
+                            api_code: None,
+                        },
+                    ));
+                }
+                st.dms.values().rev().cloned().collect()
+            };
             serde_json::from_value(json!({ "dm_channels": list })).map_err(|_| ApiError::BadReply)
         })
     }

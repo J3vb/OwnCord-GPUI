@@ -172,6 +172,28 @@ async fn opening_a_dm_answers_once_the_list_holds_it_and_closing_removes_it() {
     h.finish().await;
 }
 
+/// A list read that fails after the open is tried again; one that keeps
+/// failing answers with the error instead of a DM the views cannot show.
+#[tokio::test(start_paused = true)]
+async fn a_failed_list_read_after_an_open_is_retried_or_reported() {
+    let server = FakeServer::new();
+    server.add_account(TOKEN, ME, "me");
+    let mut h = Harness::new(&server);
+    h.connected().await;
+
+    server.fail_dm_list(2);
+    let dm = h.handle.open_dm(UserId::new(30).unwrap()).unwrap();
+    let dm = dm.await.unwrap().unwrap();
+    assert_eq!(h.dm_ids(), vec![dm.get()]);
+    assert_eq!(h.unread(dm.get()), Some(0));
+
+    server.fail_dm_list(10);
+    let failed = h.handle.open_dm(UserId::new(31).unwrap()).unwrap();
+    assert!(failed.await.unwrap().is_err());
+    assert_eq!(h.dm_ids(), vec![dm.get()]);
+    h.finish().await;
+}
+
 /// A DM closed on another device while this one was away is gone after the
 /// full `ready` of the reconnect, with its counters.
 #[tokio::test(start_paused = true)]

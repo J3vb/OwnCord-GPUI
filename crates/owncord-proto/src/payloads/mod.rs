@@ -11,6 +11,7 @@ mod channels;
 mod chat;
 mod connection;
 mod dms;
+mod link_preview;
 mod members;
 mod presence;
 mod read_state;
@@ -31,6 +32,10 @@ pub use connection::{
 };
 pub use dms::{
     DmChannelClose, DmChannelOpen, DmList, DmSummary, DmUser, OpenDmReply, OpenDmRequest,
+};
+pub use link_preview::{
+    ImageHash, LinkPreview, LinkPreviewImage, MAX_CARD_TEXT_BYTES, MAX_CARD_URL_BYTES,
+    MAX_LINK_PREVIEWS, MessageLinkPreviews,
 };
 pub use members::{
     MemberBan, MemberJoin, MemberTimeouts, MemberUpdate, MemberUpdateBatch, RolesUpdate,
