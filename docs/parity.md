@@ -76,7 +76,7 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| 1:1 DMs | partial: core keeps the DM list (from `ready`, `dm_channel_open`/`dm_channel_close`, live messages) with unread counters, and opens or closes a DM over REST; the view model has the DM list, the tab rules (per server, at most 20, a new message brings a tab back) and the popup, which marks read at the bottom; no DM screens yet, tabs not saved across restarts |
+| 1:1 DMs | partial: core keeps the DM list (from `ready`, `dm_channel_open`/`dm_channel_close`, live messages) with unread counters, and opens or closes a DM over REST. Screens (UI-12): DM tabs left of a labelled Direct button in the bottom bar (avatar with presence, title, "typing…" or the last line, unread count, accent underline on the shown one, x on hover, "+N" menu for the tabs that do not fit with "Close these tabs"); the Direct panel (Chats list, newest first, time, unread, "No direct messages yet"); the 380 x 470 popup (open in the main chat, minimise, close, message list and composer, typing line, Esc minimises) that marks read at the bottom; below 800 px no tabs or popup and a pick opens the DM in the main chat; a DM in the main pane is titled and placeholdered as a DM. Not yet: People and Requests tabs, a call button, avatar pictures (letters only), a group's own avatar, starting a DM from a member, the popup folding on a click away, tabs saved across restarts |
 | Group DMs | not started |
 | Message requests | not started |
 | DM privacy | not started |
