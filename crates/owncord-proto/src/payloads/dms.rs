@@ -153,6 +153,36 @@ pub struct OpenDmReply {
     pub created: bool,
 }
 
+/// `POST /api/v1/dms/group` request body (2 to 8 other users).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CreateGroupDmRequest {
+    /// The other members.
+    pub recipient_ids: Vec<UserId>,
+    /// The group's name (at most 100 characters); `""` for an unnamed group.
+    pub name: String,
+}
+
+/// `PATCH /api/v1/dms/{id}` request body: `""` clears the name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RenameGroupDmRequest {
+    /// The new name.
+    pub name: String,
+}
+
+/// `POST /api/v1/dms/{id}/members` request body (1 to 9 users).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AddGroupMembersRequest {
+    /// The people to add.
+    pub user_ids: Vec<UserId>,
+}
+
+/// `PUT /api/v1/dms/{id}/owner` request body.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct TransferGroupOwnerRequest {
+    /// The new owner, a current member.
+    pub user_id: UserId,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -214,5 +244,28 @@ mod tests {
         )
         .unwrap();
         assert_eq!(r.channel_id, ChannelId::new(100).unwrap());
+    }
+
+    #[test]
+    fn group_request_bodies_match_the_docs() {
+        let u = |n| UserId::new(n).unwrap();
+        let create = serde_json::to_string(&CreateGroupDmRequest {
+            recipient_ids: vec![u(2), u(3)],
+            name: "Lunch crew".into(),
+        })
+        .unwrap();
+        assert_eq!(create, r#"{"recipient_ids":[2,3],"name":"Lunch crew"}"#);
+        let rename = serde_json::to_string(&RenameGroupDmRequest {
+            name: String::new(),
+        })
+        .unwrap();
+        assert_eq!(rename, r#"{"name":""}"#);
+        let add = serde_json::to_string(&AddGroupMembersRequest {
+            user_ids: vec![u(4), u(5)],
+        })
+        .unwrap();
+        assert_eq!(add, r#"{"user_ids":[4,5]}"#);
+        let owner = serde_json::to_string(&TransferGroupOwnerRequest { user_id: u(3) }).unwrap();
+        assert_eq!(owner, r#"{"user_id":3}"#);
     }
 }

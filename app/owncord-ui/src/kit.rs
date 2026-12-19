@@ -59,7 +59,8 @@ gpui_kit::assets::icon_assets!(
         PinOff,
         Trash,
         Ellipsis,
-        Copy
+        Copy,
+        Pencil
     ]
 );
 
@@ -346,6 +347,15 @@ impl ComposerEditor {
         let value = value.into();
         self.state
             .update(cx, |s, cx| s.set_value(value, window, cx));
+    }
+
+    /// Puts `value` at the caret, which then sits after it. A field made
+    /// with a text to change uses this: `set_value` before the first frame
+    /// leaves the caret at the start.
+    pub fn insert(&self, value: &str, window: &mut Window, cx: &mut App) {
+        self.state.update(cx, |s, cx| {
+            gpui::EntityInputHandler::replace_text_in_range(s, None, value, window, cx)
+        });
     }
 
     /// Replaces the placeholder.

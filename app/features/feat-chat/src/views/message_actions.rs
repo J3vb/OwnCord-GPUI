@@ -1,5 +1,5 @@
 //! The message actions screens: the hover bar and message menu (UI-25),
-//! the reply bar (UI-26) and the delete dialog (UI-28). The rules for who
+//! the reply bar (UI-26), edit in place and the delete dialog (UI-28). The rules for who
 //! may do what are core's (`affordances`); the server decides again.
 
 use std::rc::Rc;
@@ -8,14 +8,15 @@ use std::sync::Arc;
 use gpui::{
     AnyElement, App, ClipboardItem, Context, ElementId, FontWeight, InteractiveElement as _,
     IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    WeakEntity, Window, div, px,
+    Subscription, WeakEntity, Window, div, px,
 };
 use owncord_client::types::{
-    Affordances, ChannelId, MessageAction, MessageId, MessageRow, ReplyTo, affordances,
+    Affordances, ChannelId, MAX_MESSAGE_CHARS, MessageAction, MessageId, MessageRow, ReplyTo,
+    affordances, message_too_long,
 };
 use owncord_ui::components::{HoverBar, HoverButton, first_line};
 use owncord_ui::kit::{ButtonKind, IconName, MenuItem};
-use owncord_ui::{ConfirmDialog, Key, Text, Theme};
+use owncord_ui::{ComposerEditor, ComposerEvent, ConfirmDialog, Key, MessageList, Text, Theme};
 
 use super::shell::ServerShell;
 
@@ -34,6 +35,28 @@ pub struct Replying {
     pub ping: bool,
 }
 
+/// The message being edited in place (UI-28).
+pub(crate) struct Editing {
+    /// The row as it was when the edit began.
+    row: Arc<MessageRow>,
+    field: ComposerEditor,
+    /// The line under the field (too long).
+    error: Option<Text>,
+    _events: Subscription,
+}
+
+impl Editing {
+    /// The message edited.
+    pub(crate) fn message(&self) -> Option<MessageId> {
+        self.row.server_id()
+    }
+
+    /// Whether an input method is composing in the field.
+    pub(crate) fn composing(&self, cx: &App) -> bool {
+        self.field.is_composing(cx)
+    }
+}
+
 impl ServerShell {
     /// What the viewer may do with `row` in its own channel. A reply is
     /// written in the main composer, so rows outside the main pane's
@@ -48,7 +71,10 @@ impl ServerShell {
         };
         let channel = m.tree.read(cx).channel(row.channel).cloned();
         let mut gates = affordances(row, channel.as_deref(), me);
-        gates.reply &= row.channel == open.channel;
+        // Replies and edits are written in the main pane.
+        let main = row.channel == open.channel;
+        gates.reply &= main;
+        gates.edit &= main;
         gates
     }
 
@@ -95,6 +121,147 @@ impl ServerShell {
             id: r.message,
             ping: r.ping,
         })
+    }
+
+    /// The message being edited, if any.
+    pub fn editing(&self) -> Option<MessageId> {
+        self.editing.as_ref().and_then(Editing::message)
+    }
+
+    /// The edit field, while a message is edited (tests).
+    pub fn edit_field(&self) -> Option<&ComposerEditor> {
+        self.editing.as_ref().map(|e| &e.field)
+    }
+
+    /// Opens the edit field in place of `row`'s text, holding its text,
+    /// with the focus (Edit, or Up in an empty composer).
+    pub fn start_edit(
+        &mut self,
+        row: &Arc<MessageRow>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if row.server_id().is_none() {
+            return;
+        }
+        let old = self.editing.take().map(|e| e.row.key);
+        let field = ComposerEditor::new(Text::new(Key::EditLabel), window, cx);
+        field.focus(window, cx);
+        field.insert(&row.content, window, cx);
+        let events = field.subscribe(window, cx, |this, ev, window, cx| match ev {
+            ComposerEvent::Submit => this.save_edit(window, cx),
+            ComposerEvent::Changed => {
+                if let Some(e) = this.editing.as_mut() {
+                    e.error = None;
+                }
+                this.remeasure_edited(cx);
+            }
+        });
+        self.editing = Some(Editing {
+            row: Arc::clone(row),
+            field,
+            error: None,
+            _events: events,
+        });
+        if let Some(key) = old {
+            self.remeasure_row(key, cx);
+        }
+        self.remeasure_edited(cx);
+        // Up may pick a row above the fold: the field must be on screen.
+        let key = row.key;
+        if let Some(open) = self.open.as_ref() {
+            open.list
+                .update(cx, |l: &mut MessageList, cx| l.reveal_key(key, cx));
+        }
+        cx.notify();
+    }
+
+    /// Closes the edit field without saving (Escape, the cancel link); the
+    /// composer takes the focus back.
+    pub fn cancel_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(e) = self.editing.take() {
+            self.remeasure_row(e.row.key, cx);
+            self.composer.focus(window, cx);
+            cx.notify();
+        }
+    }
+
+    /// Saves the edit (Enter, the save link). Blank text asks to delete the
+    /// message instead; text over the limit stays with a note; unchanged
+    /// text just closes the field.
+    pub fn save_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(e) = self.editing.as_mut() else {
+            return;
+        };
+        if e.field.is_composing(cx) {
+            e.field.end_composition(window, cx);
+            return;
+        }
+        let text = e.field.value(cx).trim().to_string();
+        if message_too_long(&text) {
+            e.error = Some(Text::new(Key::EditTooLong).arg("max", MAX_MESSAGE_CHARS.to_string()));
+            self.remeasure_edited(cx);
+            cx.notify();
+            return;
+        }
+        let row = Arc::clone(&e.row);
+        self.cancel_edit(window, cx);
+        let Some(message) = row.server_id() else {
+            return;
+        };
+        if text.is_empty() {
+            self.ask_delete(&row, window, cx);
+        } else if text != *row.content {
+            self.act(
+                row.channel,
+                message,
+                MessageAction::Edit { content: text },
+                cx,
+            );
+        }
+    }
+
+    /// Up in the empty main composer: edits the viewer's newest message
+    /// that can be edited. Returns whether it began an edit.
+    pub(crate) fn edit_last(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.editing.is_some()
+            || !self.composer.is_focused(window, cx)
+            || self.composer.is_composing(cx)
+            || !self.composer.value(cx).is_empty()
+        {
+            return false;
+        }
+        let Some(open) = self.open.as_ref() else {
+            return false;
+        };
+        let window_rows = open.list.read(cx).window().clone();
+        let last = window_rows
+            .read(cx)
+            .rows()
+            .iter()
+            .rev()
+            .find(|r| self.affordances_for(&r.row, cx).edit)
+            .map(|r| Arc::clone(&r.row));
+        match last {
+            Some(row) => {
+                self.start_edit(&row, window, cx);
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn remeasure_edited(&mut self, cx: &mut Context<Self>) {
+        if let Some(key) = self.editing.as_ref().map(|e| e.row.key) {
+            self.remeasure_row(key, cx);
+        }
+    }
+
+    fn remeasure_row(&mut self, key: owncord_client::types::MessageKey, cx: &mut Context<Self>) {
+        if let Some(open) = self.open.as_ref() {
+            open.list
+                .update(cx, |l: &mut MessageList, cx| l.remeasure_key(key, cx));
+        }
     }
 
     /// Pins or unpins `message` in `channel`.
@@ -185,6 +352,15 @@ pub(crate) fn menu_items(
             },
         ));
     }
+    if gates.edit {
+        let (shell, row) = (shell.clone(), Arc::clone(row));
+        items.push(MenuItem::new(
+            Text::new(Key::MenuEdit),
+            move |window, cx| {
+                drop(shell.update(cx, |s, cx| s.start_edit(&row, window, cx)));
+            },
+        ));
+    }
     let copy = (!row.content.is_empty()).then(|| {
         let text = row.content.to_string();
         MenuItem::new(Text::new(Key::MenuCopyText), move |_, cx| {
@@ -220,8 +396,8 @@ pub(crate) fn menu_items(
     items
 }
 
-/// The hover bar of `row` (UI-25): quick reactions, Reply (others'
-/// messages), Pin, Delete and More. `None` when the row offers nothing.
+/// The hover bar of `row` (UI-25): quick reactions, Edit (own messages)
+/// or Reply (others'), Pin, Delete and More. `None` when the row offers nothing.
 pub(crate) fn hover_bar(
     row: &Arc<MessageRow>,
     ix: usize,
@@ -248,8 +424,17 @@ pub(crate) fn hover_bar(
             ));
         }
     }
-    let theirs = gates.reply && !gates.edit;
-    if theirs {
+    if gates.edit {
+        let (shell, row) = (shell.clone(), Arc::clone(row));
+        buttons.push(HoverButton::icon(
+            id("edit"),
+            IconName::Pencil,
+            Text::new(Key::ActionEdit),
+            move |window, cx| {
+                drop(shell.update(cx, |s, cx| s.start_edit(&row, window, cx)));
+            },
+        ));
+    } else if gates.reply {
         let (shell, row) = (shell.clone(), Arc::clone(row));
         buttons.push(HoverButton::icon(
             id("reply"),
@@ -365,6 +550,80 @@ pub(crate) fn reply_bar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> O
             )
             .child(toggle)
             .child(close)
+            .into_any_element(),
+    )
+}
+
+/// The edit field in place of `row`'s text while it is edited (UI-28):
+/// the field, then "escape to cancel • enter to save" with both as links,
+/// then the too-long note. `None` when `row` is not the one edited.
+pub(crate) fn edit_view(
+    shell: &ServerShell,
+    row: &MessageRow,
+    weak: &WeakEntity<ServerShell>,
+    cx: &App,
+) -> Option<AnyElement> {
+    let e = shell.editing.as_ref()?;
+    if e.row.key != row.key {
+        return None;
+    }
+    let t = *Theme::of(cx);
+    let c = t.colors;
+    let link = |id: &'static str, key: Key, save: bool| {
+        let weak = weak.clone();
+        div()
+            .debug_selector(move || id.into())
+            .id(id)
+            .cursor_pointer()
+            .text_color(c.text_link)
+            .hover(|s| s.underline())
+            .on_click(move |_, window, cx| {
+                drop(weak.update(cx, |s, cx| {
+                    if save {
+                        s.save_edit(window, cx);
+                    } else {
+                        s.cancel_edit(window, cx);
+                    }
+                }));
+            })
+            .child(Text::new(key).resolve())
+    };
+    let words = |key: Key| div().child(Text::new(key).resolve());
+    let hint = div()
+        .flex()
+        .flex_wrap()
+        .gap(px(4.))
+        .text_size(t.text.xs)
+        .text_color(c.text_muted)
+        .child(words(Key::EditEscapeTo))
+        .child(link("edit-cancel", Key::EditCancel, false))
+        .child(words(Key::EditSeparator))
+        .child(words(Key::EditEnterTo))
+        .child(link("edit-save", Key::EditSave, true));
+    let error = e.error.as_ref().map(|text| {
+        div()
+            .debug_selector(|| "edit-error".into())
+            .text_size(t.text.xs)
+            .text_color(c.text_danger)
+            .child(text.resolve())
+    });
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .py(px(2.))
+            .child(
+                div()
+                    .debug_selector(|| "edit-field".into())
+                    .px(t.space.s3)
+                    .py(t.space.s2)
+                    .rounded(t.radius.lg)
+                    .bg(c.bg_input)
+                    .child(e.field.render("edit-field".into())),
+            )
+            .child(hint)
+            .children(error)
             .into_any_element(),
     )
 }

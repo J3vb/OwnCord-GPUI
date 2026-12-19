@@ -53,7 +53,7 @@ impl From<Busy> for ClientError {
     }
 }
 
-/// Opening or closing a DM failed.
+/// Opening, closing or changing a DM (a group included) failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum DmError {
@@ -73,6 +73,16 @@ pub enum DmError {
     /// Too many DM opens in a minute.
     #[error("too many attempts")]
     RateLimited,
+    /// The server took the request as malformed: a group with too few or
+    /// too many people, a name over 100 characters, a group route on a 1:1
+    /// DM, or a change that changes nothing (every person added is already
+    /// a member). The UI checks these first, so this is the late answer
+    /// (D-132).
+    #[error("the server did not accept the request")]
+    Rejected,
+    /// The group already has its 10 members (`GROUP_DM_FULL`).
+    #[error("the group is full")]
+    Full,
     /// The connection failed or the reply was unusable.
     #[error("the request failed")]
     Failed,
@@ -84,6 +94,8 @@ impl From<owncord_core::ApiError> for DmError {
         match e {
             owncord_core::ApiError::Transport(TransportError::Http { status, api_code }) => {
                 match (status, api_code) {
+                    (400, _) => Self::Rejected,
+                    (409, Some(Code::GroupDmFull)) => Self::Full,
                     (403, Some(Code::TimedOut)) => Self::TimedOut,
                     (403, _) => Self::Refused,
                     (404, _) => Self::NotFound,
@@ -209,6 +221,13 @@ mod tests {
         assert_eq!(DmError::from(http(404, None)), DmError::NotFound);
         assert_eq!(DmError::from(http(429, None)), DmError::RateLimited);
         assert_eq!(DmError::from(http(500, None)), DmError::Failed);
+        assert_eq!(DmError::from(http(400, None)), DmError::Rejected);
+        assert_eq!(
+            DmError::from(http(409, Some(RestErrorCode::GroupDmFull))),
+            DmError::Full
+        );
+        // A 409 for another cause is not "full".
+        assert_eq!(DmError::from(http(409, None)), DmError::Failed);
         assert_eq!(
             DmError::from(owncord_core::ApiError::BadReply),
             DmError::Failed

@@ -445,6 +445,7 @@ fn echo(e: &Entry, me: UserId, my_name: &Arc<str>) -> MessageRow {
         reactions: Arc::default(),
         pinned: false,
         thread: None,
+        group_event: None,
         state: match e.state {
             EntryState::Pending => RowState::Pending,
             EntryState::Failed(r) => RowState::Failed(r),

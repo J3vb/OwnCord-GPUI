@@ -193,6 +193,26 @@ impl MessageList {
         cx.notify();
     }
 
+    /// Measures the row of `key` again (its height changed in place, as
+    /// when the edit field opens or grows).
+    pub fn remeasure_key(&mut self, key: MessageKey, cx: &mut Context<Self>) {
+        if let Some(ix) = self.keys.iter().position(|k| *k == key) {
+            self.list.remeasure_items(ix..ix + 1);
+            cx.notify();
+        }
+    }
+
+    /// Scrolls the row of `key` into view (an edit opened from the
+    /// keyboard on a row above the fold).
+    pub fn reveal_key(&mut self, key: MessageKey, cx: &mut Context<Self>) {
+        if let Some(ix) = self.keys.iter().position(|k| *k == key) {
+            // Following the tail would pull the list back down.
+            self.list.pause_following_tail();
+            self.list.scroll_to_reveal_item(ix);
+            cx.notify();
+        }
+    }
+
     /// Scrolls to the live edge and follows it.
     pub fn scroll_to_end(&mut self, cx: &mut Context<Self>) {
         self.list.set_follow_mode(gpui::FollowMode::Tail);
