@@ -1661,3 +1661,10 @@ Neutral, factual wording only: this repository is public.
 - Fix: `proxy_variables_are_ignored` runs the ignored `proxy_child` test in a child process of the same test binary with the variables set, and a counting listener stands in for the proxy. A control client that reads the environment shows the variables take effect.
 - Date: 2026-12-19; Status: resolved (2026-12-19).
 - Refs: `crates/owncord-transport/src/broker/tests.rs`.
+
+### G-453 Removing a lowercase variable also removes the uppercase one on Windows
+- Symptom: `proxy_variables_are_ignored` passed on Linux but timed out on Windows: the control client never reached the stand-in proxy.
+- Cause: Windows environment names are case-insensitive, and so is `std::process::Command`'s env map there. The test set `HTTP_PROXY` and then called `env_remove("http_proxy")`, which removed the variable it had just set.
+- Fix: call every `env_remove` before the `env` calls that set the variables.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-transport/src/broker/tests.rs`.

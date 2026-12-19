@@ -746,15 +746,17 @@ fn proxy_variables_are_ignored() {
                 "--ignored",
                 "--test-threads=1",
             ])
-            .env(PROXY_CHILD, mode)
-            .env("HTTP_PROXY", &proxy)
-            .env("HTTPS_PROXY", &proxy)
-            .env("ALL_PROXY", &proxy)
+            // Removals first: Windows names are case-insensitive, so removing
+            // `http_proxy` after setting `HTTP_PROXY` would remove both.
             .env_remove("http_proxy")
             .env_remove("https_proxy")
             .env_remove("all_proxy")
             .env_remove("NO_PROXY")
             .env_remove("no_proxy")
+            .env(PROXY_CHILD, mode)
+            .env("HTTP_PROXY", &proxy)
+            .env("HTTPS_PROXY", &proxy)
+            .env("ALL_PROXY", &proxy)
             .output()
             .unwrap();
         let stdout = String::from_utf8_lossy(&out.stdout);
