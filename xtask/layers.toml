@@ -54,6 +54,9 @@ names = ["owncord-testutil", "owncord-testserver", "owncord-bench", "owncord-rea
 "rustls*" = ["owncord-transport"]
 "webpki-roots" = ["owncord-transport"]
 "livekit-net" = ["owncord-transport"]
+# The current client's webview storage, read for the import: persist only (D-183).
+"rusty-leveldb" = ["owncord-persist"]
+"rusqlite" = ["owncord-persist"]
 # Media: owncord-voice only (D-13).
 "livekit*" = ["owncord-voice"]
 "libwebrtc" = ["owncord-voice"]
