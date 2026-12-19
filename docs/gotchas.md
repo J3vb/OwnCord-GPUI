@@ -1223,6 +1223,27 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-17; Status: resolved (2026-12-17).
 - Refs: tray-icon 0.28.0 `src/lib.rs` (`TrayIcon`), `crates/owncord-desktop/src/tray.rs` (`TrayStart`), `app/owncord-app/src/app.rs` (`start_tray`).
 
+### G-520 ksni has no tray label without its `ayatana` feature
+- Symptom: implementing `x_ayatana_label` on the tray item fails with "method is not a member of trait `ksni::Tray`".
+- Cause: ksni 0.3.9 puts the Ayatana properties (`XAyatanaLabel` and friends) behind the `ayatana` cargo feature, off by default. GNOME's AppIndicator extension shows that label next to the icon, and it is the only place stock GNOME can show the unread count.
+- Fix: `ksni` is built with `features = ["async-io", "ayatana"]`; the feature adds no dependency.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: ksni 0.3.9 `src/lib.rs` (`Tray::x_ayatana_label`), `crates/owncord-platform/src/tray/linux.rs`.
+
+### G-521 A window's own handle cannot reach it from inside its callbacks
+- Symptom: a function that reads the main window through its `AnyWindowHandle` (`handle.update(cx, ...)`) gets an error when it runs from that window's own activation callback, so the taskbar badge was not redrawn when the window came back.
+- Cause: GPUI takes the window out of the app while one of its callbacks runs, and puts it back afterwards; an update through the handle meanwhile finds no window.
+- Fix: callbacks of the window pass the `&Window` they were given (`platform::push_badge_from`); only code outside the window's callbacks goes through the handle (`platform::push_badge`).
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: gpui 0.3.0 `src/app.rs` (`update_window_id`), `app/owncord-app/src/platform.rs`, `app/owncord-app/src/shell.rs`.
+
+### G-522 `window.window_handle()` on a GPUI window is not the raw handle
+- Symptom: the Windows build fails with "no method named `ok` found for struct `gpui::AnyWindowHandle`" where the main window's `HWND` is read for the taskbar badge.
+- Cause: `gpui::Window` has an inherent `window_handle()` returning its `AnyWindowHandle`; method lookup takes it over `raw_window_handle::HasWindowHandle::window_handle`, which `Window` also implements.
+- Fix: call the trait method by path, `HasWindowHandle::window_handle(window)`.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: gpui 0.3.0 `src/window.rs` (`Window::window_handle`, `impl HasWindowHandle for Window`), `app/owncord-app/src/platform.rs` (`native`).
+
 ## Markup and content
 
 ### G-280 A JavaScript `.` stops at `\r`, so a line ending in CR is not a block marker

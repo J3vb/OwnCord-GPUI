@@ -34,6 +34,10 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 tracing-appender.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+# The main window's HWND for the taskbar badge (same version as GPUI's).
+raw-window-handle = "=0.6.2"
+
 [dev-dependencies]
 owncord-client = { workspace = true, features = ["test-support"] }
 gpui = { workspace = true, features = ["test-support"] }

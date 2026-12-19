@@ -56,6 +56,10 @@ pub struct TrayMenu {
     pub items: Vec<TrayItem>,
     /// The tooltip.
     pub tooltip: String,
+    /// The unread badge label ([`crate::badge_label`]); while there is one
+    /// the icon carries a red dot and, where the tray host shows text
+    /// beside it, the label.
+    pub badge: Option<String>,
 }
 
 /// The tray's state. Voice and status items join when their lanes land.
@@ -65,6 +69,11 @@ pub struct TrayModel {
 }
 
 impl TrayModel {
+    /// The unread count shown.
+    pub fn unread(&self) -> u32 {
+        self.unread
+    }
+
     /// Sets the unread count; returns whether the menu changed.
     pub fn set_unread(&mut self, unread: u32) -> bool {
         let changed = self.unread != unread;
@@ -90,14 +99,18 @@ impl TrayModel {
                 },
             ],
             tooltip,
+            badge: crate::badge_label(self.unread),
         }
     }
 }
 
 impl TrayMenu {
-    /// The menu as the OS adapter draws it.
-    pub fn state(&self) -> TrayState {
+    /// The menu as the OS adapter draws it; `dotted` is the icon with the
+    /// unread dot.
+    pub fn state(&self, dotted: &TrayIcon) -> TrayState {
         TrayState {
+            icon: self.badge.as_ref().map(|_| dotted.clone()),
+            label: self.badge.clone(),
             tooltip: self.tooltip.clone(),
             entries: self
                 .items
@@ -126,6 +139,9 @@ fn event_for(event: TrayEvent) -> PlatformEvent {
 /// The OS tray icon. Dropping it removes the icon.
 #[derive(Debug)]
 pub struct SystemTray {
+    /// The starting icon with the unread dot.
+    #[cfg(any(target_os = "linux", windows))]
+    dotted: TrayIcon,
     #[cfg(target_os = "linux")]
     _inner: owncord_platform::tray::LinuxTray,
     #[cfg(windows)]
@@ -180,7 +196,7 @@ impl SystemTray {
     pub fn update(&self, menu: &TrayMenu) -> TrayUpdate {
         #[cfg(target_os = "linux")]
         {
-            let update = self._inner.update_later(menu.state());
+            let update = self._inner.update_later(menu.state(&self.dotted));
             TrayUpdate::Later(Box::pin(async move {
                 if !update.await {
                     tracing::debug!("the tray ended before an update");
@@ -189,7 +205,7 @@ impl SystemTray {
         }
         #[cfg(windows)]
         {
-            if let Err(e) = self._inner.update(&menu.state()) {
+            if let Err(e) = self._inner.update(&menu.state(&self.dotted)) {
                 tracing::debug!(error = %e, "the tray refused an update");
             }
             TrayUpdate::Done
@@ -217,11 +233,12 @@ impl SystemTray {
         });
         #[cfg(target_os = "linux")]
         {
+            let dotted = crate::with_red_dot(icon);
             let (app_id, title, icon, state) = (
                 app_id.to_owned(),
                 title.to_owned(),
                 icon.clone(),
-                menu.state(),
+                menu.state(&dotted),
             );
             TrayStart::Later(Box::pin(async move {
                 match owncord_platform::tray::LinuxTray::spawn(
@@ -229,7 +246,10 @@ impl SystemTray {
                 )
                 .await
                 {
-                    Ok(inner) => Some(Self { _inner: inner }),
+                    Ok(inner) => Some(Self {
+                        dotted,
+                        _inner: inner,
+                    }),
                     Err(e) => {
                         tracing::info!(error = %e, "running without a tray");
                         None
@@ -240,14 +260,18 @@ impl SystemTray {
         #[cfg(windows)]
         {
             let _ = title;
+            let dotted = crate::with_red_dot(icon);
             TrayStart::Ready(
                 match owncord_platform::tray::WindowsTray::create(
                     app_id,
                     icon,
-                    &menu.state(),
+                    &menu.state(&dotted),
                     handler,
                 ) {
-                    Ok(inner) => Some(Self { _inner: inner }),
+                    Ok(inner) => Some(Self {
+                        dotted,
+                        _inner: inner,
+                    }),
                     Err(e) => {
                         tracing::info!(error = %e, "running without a tray");
                         None
@@ -288,8 +312,14 @@ mod tests {
             event_for(TrayEvent::Shown(false)),
             PlatformEvent::TrayShown(false)
         );
-        let state = TrayModel::default().menu(&text()).state();
+        let dotted = TrayIcon {
+            width: 1,
+            height: 1,
+            rgba: vec![1, 2, 3, 4],
+        };
+        let state = TrayModel::default().menu(&text()).state(&dotted);
         assert_eq!(state.tooltip, "App");
+        assert_eq!((state.icon, state.label), (None, None), "no unread: no dot");
         assert_eq!(
             state.entries,
             [
@@ -307,6 +337,11 @@ mod tests {
 
     #[test]
     fn the_menu_opens_and_quits_and_the_tooltip_counts_unread() {
+        let dotted = TrayIcon {
+            width: 1,
+            height: 1,
+            rgba: vec![1, 2, 3, 4],
+        };
         let mut m = TrayModel::default();
         let menu = m.menu(&text());
         assert_eq!(
@@ -319,5 +354,8 @@ mod tests {
         assert_eq!(m.menu(&text()).tooltip, "App: 3 unread");
         m.set_unread(500);
         assert_eq!(m.menu(&text()).tooltip, "App: 99+ unread");
+        let state = m.menu(&text()).state(&dotted);
+        assert_eq!(state.icon, Some(dotted), "unread: the dot");
+        assert_eq!(state.label.as_deref(), Some("9+"));
     }
 }

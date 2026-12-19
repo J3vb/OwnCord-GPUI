@@ -7,17 +7,19 @@ use std::path::Path;
 use std::sync::Arc;
 
 pub use owncord_desktop::{
-    MAX_BODY_CHARS, MAX_COUNTED_UNREAD, MAX_TITLE_CHARS, NoNotifier, Notice, NoticeDraft,
-    NoticePlace, NoticeTag, NoticeTarget, NoticeWords, Notifier, NotifyOptions,
-    PLATFORM_EVENT_QUEUE, PlatformEvent, PlatformEventSender, PlatformEvents, SystemNotifier,
-    SystemTray, TrayCommand, TrayIcon, TrayItem, TrayMenu, TrayModel, TrayStart, TrayText,
-    TrayUpdate, plain_body, platform_events,
+    AUTO_IDLE_AFTER, AwayWatch, BadgeUpdate, IDLE_POLL, MAX_BODY_CHARS, MAX_COUNTED_UNREAD,
+    MAX_TITLE_CHARS, NoNotifier, Notice, NoticeDraft, NoticePlace, NoticeTag, NoticeTarget,
+    NoticeWords, Notifier, NotifyOptions, PLATFORM_EVENT_QUEUE, PlatformEvent, PlatformEventSender,
+    PlatformEvents, SystemNotifier, SystemTray, TaskbarBadge, TrayCommand, TrayIcon, TrayItem,
+    TrayMenu, TrayModel, TrayStart, TrayText, TrayUpdate, plain_body, platform_events,
 };
+pub use owncord_platform::idle::system_idle;
 pub use owncord_platform::instance::{
     self, InstanceError, InstanceLock, InstanceOptions, InstanceRequest, InstanceServer, Launch,
     Reply, ShutdownSwitch, Startup, launch_from_args,
 };
 pub use owncord_platform::scheme::Registration;
+pub use owncord_platform::taskbar::NativeWindow;
 pub use owncord_text::deep_link::{self, DeepLink, DeepLinkError, InviteCode, LinkHost};
 use owncord_transport::{AddrPolicy, ServerAddr, ServerKey};
 
