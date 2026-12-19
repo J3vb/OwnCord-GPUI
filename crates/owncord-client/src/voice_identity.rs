@@ -125,6 +125,23 @@ struct Disk {
     queued: u64,
 }
 
+/// What [`PeerPinStore::import`] did, in peers.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PeerPinImport {
+    /// Pins added.
+    pub added: usize,
+    /// Peers already pinned here: their pin stayed.
+    pub kept: usize,
+    /// Malformed entries, or no room left.
+    pub skipped: usize,
+}
+
+/// The peer pins could not take an import this run (unreadable or newer
+/// file).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("the voice pin file is not writable this run")]
+pub struct PinImportRefused;
+
 /// Every server's peer pins, shared by the sessions of one client.
 #[derive(Debug)]
 pub struct PeerPinStore {
@@ -260,6 +277,44 @@ impl PeerPinStore {
             store: Arc::clone(self),
             host: host.to_owned(),
         })
+    }
+
+    /// Adds peer pins copied from the current client (section 11.4) for
+    /// peers with no pin here; a pin already here always stays. Values are
+    /// that client's pin set text as is (D-53). Entries with an empty key or
+    /// an over-long value are skipped, and nothing is added past the cap.
+    /// Written behind like any other pin.
+    ///
+    /// # Errors
+    ///
+    /// [`PinImportRefused`] when this run's file is unreadable or newer:
+    /// nothing could be kept.
+    pub fn import(
+        &self,
+        found: &BTreeMap<String, String>,
+    ) -> Result<PeerPinImport, PinImportRefused> {
+        let mut out = PeerPinImport::default();
+        let mut pins = self.lock();
+        if pins.unreadable || pins.read_only {
+            return Err(PinImportRefused);
+        }
+        for (key, value) in found {
+            if key.is_empty() || value.is_empty() || value.len() > MAX_IDENTITY_PIN_VALUE_BYTES {
+                out.skipped += 1;
+            } else if pins.peers.contains_key(key) {
+                out.kept += 1;
+            } else if pins.peers.len() >= MAX_IDENTITY_PIN_ENTRIES {
+                out.skipped += 1;
+            } else {
+                pins.peers.insert(key.clone(), Arc::from(value.as_str()));
+                out.added += 1;
+            }
+        }
+        drop(pins);
+        if out.added > 0 {
+            self.changed.send_modify(|n| *n = n.wrapping_add(1));
+        }
+        Ok(out)
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Pins> {
@@ -438,6 +493,45 @@ mod tests {
             book.write(uid(2), None, Arc::from("QUJD")),
             PinWrite::Refused
         ));
+        assert_eq!(std::fs::read(&path).unwrap(), b"{not json");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn import_adds_missing_peers_and_keeps_pins_already_here() {
+        let store = PeerPinStore::in_memory();
+        let book = store.book("chat.example.com");
+        assert!(matches!(
+            book.write(uid(2), None, Arc::from("TUlORQ==")),
+            PinWrite::Stored
+        ));
+        let mut found = BTreeMap::new();
+        found.insert("chat.example.com:2".to_owned(), "VEhFSVJT".to_owned());
+        found.insert("chat.example.com:3".to_owned(), "TkVX_-T0xE".to_owned());
+        found.insert("chat.example.com:4".to_owned(), "A".repeat(513));
+        let done = store.import(&found).unwrap();
+        assert_eq!(
+            done,
+            PeerPinImport {
+                added: 1,
+                kept: 1,
+                skipped: 1
+            }
+        );
+        assert!(matches!(book.read(uid(2)), PinRead::Pinned(p) if &*p == "TUlORQ=="));
+        assert!(matches!(book.read(uid(3)), PinRead::Pinned(p) if &*p == "TkVX_-T0xE"));
+        assert!(matches!(book.read(uid(4)), PinRead::Unpinned));
+    }
+
+    #[tokio::test]
+    async fn import_is_refused_when_the_pin_file_is_unreadable() {
+        let dir = scratch("import-unreadable");
+        let path = dir.join("identity_pins.json");
+        std::fs::write(&path, b"{not json").unwrap();
+        let (writer, _task) = PersistWriter::spawn();
+        let store = PeerPinStore::open(path.clone(), writer);
+        let mut found = BTreeMap::new();
+        found.insert("chat.example.com:2".to_owned(), "QUJD".to_owned());
+        assert_eq!(store.import(&found), Err(PinImportRefused));
         assert_eq!(std::fs::read(&path).unwrap(), b"{not json");
         let _ = std::fs::remove_dir_all(&dir);
     }

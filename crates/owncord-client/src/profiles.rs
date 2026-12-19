@@ -89,6 +89,17 @@ pub enum ProfileError {
     Duplicate,
 }
 
+/// What [`ProfileStore::import`] did, in servers.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ProfileImport {
+    /// Servers added.
+    pub added: usize,
+    /// Servers already in the list: their entry stayed.
+    pub kept: usize,
+    /// Malformed entries, or no room left.
+    pub skipped: usize,
+}
+
 /// The saved servers.
 pub struct ProfileStore {
     servers: RwLock<Vec<SavedServer>>,
@@ -329,6 +340,53 @@ impl ProfileStore {
         removed
     }
 
+    /// Adds servers copied from the current client (section 11.4) at the
+    /// end of the list, in their order. A server already in the list keeps
+    /// its entry; entries past [`MAX_PROFILES`] or with an empty key or an
+    /// over-long field are skipped. Nothing is remembered or set to sign in
+    /// at launch: passwords are never copied. One change for the sink, if
+    /// anything was added.
+    pub fn import(&self, found: &[SavedServer]) -> ProfileImport {
+        let mut out = ProfileImport::default();
+        let _ = self.update(|list| {
+            for s in found {
+                let fields_ok = !s.key.is_empty()
+                    && !s.address.is_empty()
+                    && [&s.key, &s.address, &s.name, &s.username]
+                        .iter()
+                        .all(|f| field_ok(f));
+                if !fields_ok {
+                    out.skipped += 1;
+                } else if list.iter().any(|e| e.key == s.key) {
+                    out.kept += 1;
+                } else if list.len() >= MAX_PROFILES {
+                    out.skipped += 1;
+                } else {
+                    list.push(SavedServer {
+                        key: s.key.clone(),
+                        address: s.address.clone(),
+                        name: if s.name.is_empty() {
+                            s.key.clone()
+                        } else {
+                            s.name.clone()
+                        },
+                        username: s.username.clone(),
+                        last_connected: s.last_connected,
+                        accounts: Vec::new(),
+                        remembered: None,
+                        auto_login: false,
+                    });
+                    out.added += 1;
+                }
+            }
+            if out.added == 0 {
+                return Err(ProfileError::Duplicate);
+            }
+            Ok(())
+        });
+        out
+    }
+
     fn read(&self) -> std::sync::RwLockReadGuard<'_, Vec<SavedServer>> {
         self.servers.read().unwrap_or_else(PoisonError::into_inner)
     }
@@ -362,6 +420,63 @@ mod tests {
                 .unwrap()
                 .push(servers.iter().map(|s| s.key.clone()).collect());
         }
+    }
+
+    fn found(key: &str, name: &str) -> SavedServer {
+        SavedServer {
+            key: key.into(),
+            address: key.into(),
+            name: name.into(),
+            username: "alice".into(),
+            last_connected: Some(5),
+            accounts: vec![UserId::new(9).unwrap()],
+            remembered: UserId::new(9),
+            auto_login: true,
+        }
+    }
+
+    #[test]
+    fn import_appends_new_servers_keeps_existing_ones_and_remembers_nothing() {
+        let sink = Arc::new(Recorder::default());
+        let store = ProfileStore::new(Some(sink.clone()));
+        store.add("Mine", "a.example.org").unwrap();
+        let writes_before = sink.0.lock().unwrap().len();
+        let long = "n".repeat(MAX_PROFILE_FIELD_BYTES + 1);
+        let done = store.import(&[
+            found("a.example.org", "Theirs"),
+            found("b.example.org", ""),
+            found("c.example.org", &long),
+        ]);
+        assert_eq!(
+            done,
+            ProfileImport {
+                added: 1,
+                kept: 1,
+                skipped: 1
+            }
+        );
+        let list = store.list();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].name, "Mine");
+        let b = &list[1];
+        assert_eq!(b.name, "b.example.org");
+        assert_eq!(b.username, "alice");
+        assert_eq!(b.last_connected, Some(5));
+        assert!(b.accounts.is_empty() && b.remembered.is_none() && !b.auto_login);
+        assert_eq!(sink.0.lock().unwrap().len(), writes_before + 1);
+        assert_eq!(store.import(&[found("b.example.org", "x")]).added, 0);
+        assert_eq!(sink.0.lock().unwrap().len(), writes_before + 1);
+    }
+
+    #[test]
+    fn import_stops_at_the_list_cap() {
+        let store = ProfileStore::new(None);
+        let many: Vec<_> = (0..MAX_PROFILES + 2)
+            .map(|i| found(&format!("s{i}.example.org"), "S"))
+            .collect();
+        let done = store.import(&many);
+        assert_eq!(done.added, MAX_PROFILES);
+        assert_eq!(done.skipped, 2);
     }
 
     #[test]

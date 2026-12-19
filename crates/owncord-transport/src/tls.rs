@@ -139,6 +139,17 @@ impl fmt::Debug for PendingCert {
 #[error("the server certificate needs confirmation")]
 pub struct PinRejected(pub PendingCert);
 
+/// What [`PinStore::import`] did, in entries.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PinImport {
+    /// Pins added.
+    pub added: usize,
+    /// Servers already pinned here: their pin stayed.
+    pub kept: usize,
+    /// Malformed entries, or no room left.
+    pub skipped: usize,
+}
+
 /// In-memory pins: read by the verifier without I/O, persisted through the
 /// sink.
 pub struct PinStore {
@@ -243,6 +254,39 @@ impl PinStore {
             let b = pins.web_pki.remove(key.as_str()).is_some();
             if a || b { Ok(()) } else { Err(PinError::Stale) }
         });
+    }
+
+    /// Adds pins copied from the current client (section 11.4) for servers
+    /// this store has no pin for; a pin already here always stays. A renewal
+    /// record comes along only with its own imported pin and only when it
+    /// names that same leaf. Entries that are not a key and a valid
+    /// fingerprint are skipped, and nothing is added past
+    /// the store's cap. One change for the sink, if anything was added.
+    pub fn import(&self, found: &PinSnapshot) -> PinImport {
+        let mut out = PinImport::default();
+        let _ = self.update(|pins| {
+            for (key, fp) in &found.certs {
+                if key.is_empty() || !is_valid_cert_fingerprint(fp) {
+                    out.skipped += 1;
+                } else if pins.certs.contains_key(key) {
+                    out.kept += 1;
+                } else if pins.certs.len() >= MAX_PIN_ENTRIES {
+                    out.skipped += 1;
+                } else {
+                    pins.certs.insert(key.clone(), fp.clone());
+                    pins.web_pki.remove(key);
+                    if found.web_pki.get(key) == Some(fp) {
+                        pins.web_pki.insert(key.clone(), fp.clone());
+                    }
+                    out.added += 1;
+                }
+            }
+            if out.added == 0 {
+                return Err(PinError::Stale);
+            }
+            Ok(())
+        });
+        out
     }
 
     fn read(&self) -> std::sync::RwLockReadGuard<'_, PinSnapshot> {
@@ -502,6 +546,65 @@ mod tests {
         assert!(is_valid_cert_fingerprint(&fp));
         assert!(fp.starts_with("ba:78:16:bf"));
         assert_eq!(fp, fp.to_ascii_lowercase());
+    }
+
+    #[test]
+    fn import_adds_only_missing_pins_and_their_own_renewal_records() {
+        let sink = Arc::new(Recorder::default());
+        let store = PinStore::new(Some(sink.clone()));
+        let here = key("here.example.org");
+        let pending = store
+            .evaluate(&here, &observed(b"mine", false))
+            .unwrap_err();
+        store.confirm(&pending).unwrap();
+        let writes_before = sink.0.lock().unwrap().len();
+
+        let mut found = PinSnapshot::default();
+        found
+            .certs
+            .insert(here.as_str().into(), fingerprint_hex(b"theirs"));
+        found
+            .certs
+            .insert("new.example.org".into(), fingerprint_hex(b"new"));
+        found
+            .web_pki
+            .insert("new.example.org".into(), fingerprint_hex(b"new"));
+        found
+            .certs
+            .insert("other.example.org".into(), fingerprint_hex(b"other"));
+        found
+            .web_pki
+            .insert("other.example.org".into(), fingerprint_hex(b"older leaf"));
+        found
+            .web_pki
+            .insert(here.as_str().into(), fingerprint_hex(b"theirs"));
+        found.certs.insert("bad.example.org".into(), "zz".into());
+
+        let done = store.import(&found);
+        assert_eq!(
+            done,
+            PinImport {
+                added: 2,
+                kept: 1,
+                skipped: 1
+            }
+        );
+        assert_eq!(store.pin(&here), Some(fingerprint_hex(b"mine")));
+        let snap = store.snapshot();
+        assert_eq!(
+            snap.web_pki.get("new.example.org"),
+            Some(&fingerprint_hex(b"new"))
+        );
+        assert!(!snap.web_pki.contains_key("other.example.org"));
+        assert!(!snap.web_pki.contains_key(here.as_str()));
+        assert!(!snap.certs.contains_key("bad.example.org"));
+        let writes = sink.0.lock().unwrap();
+        assert_eq!(writes.len(), writes_before + 1, "one write for the batch");
+        drop(writes);
+
+        let again = store.import(&found);
+        assert_eq!(again.added, 0);
+        assert_eq!(sink.0.lock().unwrap().len(), writes_before + 1);
     }
 
     #[test]

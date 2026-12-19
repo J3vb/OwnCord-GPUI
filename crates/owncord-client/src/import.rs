@@ -1,0 +1,635 @@
+//! One-time, read-only import from the current client (section 11.4, O-03,
+//! D-180): its saved servers, certificate pins and voice peer pins.
+//!
+//! [`ImportSource::read`] reads the current client's own files in its app
+//! data folder and never writes there. Its keychain entries (passwords,
+//! tokens, its voice identity key) are never read: an imported server asks
+//! for the password once. [`apply`] merges what was found into this app's
+//! live stores, so the import and the app's own changes go through the same
+//! locks and the same write path; an entry already here always stays.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use owncord_parse::pins::{
+    cert_store_key, identity_pin_key, is_valid_cert_fingerprint, merge_identity_pin_slots,
+};
+use owncord_persist::{MAX_DOCUMENT_BYTES, read_capped};
+use owncord_transport::{AddrPolicy, PinImport, PinSnapshot, ServerAddr};
+use serde_json::{Map, Value};
+
+use crate::persistence::{LoadIssue, Persistence, SavedDoc};
+use crate::profiles::{ProfileImport, SavedServer};
+use crate::voice_identity::PeerPinImport;
+
+/// The current client's settings file; saved servers are under
+/// [`PROFILES_KEY`].
+pub const SETTINGS_FILE: &str = "settings.json";
+/// The current client's certificate pins, keyed like ours.
+pub const CERTS_FILE: &str = "certs.json";
+/// The current client's public-CA renewal records.
+pub const CERT_WEB_PKI_FILE: &str = "cert_web_pki.json";
+/// The current client's voice peer pins.
+pub const IDENTITY_PINS_FILE: &str = "identity_pins.json";
+/// The settings key holding the saved-server envelope.
+pub const PROFILES_KEY: &str = "owncord:profiles";
+/// The saved-server envelope version this build reads.
+const PROFILES_SCHEMA: u64 = 1;
+
+/// What part of the current client's data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImportPart {
+    /// Saved servers.
+    Servers,
+    /// Certificate pins.
+    CertPins,
+    /// Voice peer pins.
+    PeerPins,
+}
+
+/// Why a part was not imported.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImportIssue {
+    /// The current client's file could not be read or parsed.
+    Unreadable,
+    /// The current client's file is from a newer version than this build
+    /// reads.
+    Newer,
+    /// This app's own file for the part is unreadable or newer this run, so
+    /// nothing would be kept.
+    NotSaved,
+}
+
+/// What [`ImportSource::read`] found.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Found {
+    /// Saved servers, in the current client's order, one per server key.
+    pub servers: Vec<SavedServer>,
+    /// Certificate pins and renewal records under our server keys.
+    pub cert_pins: PinSnapshot,
+    /// Voice peer pins under `{server key}:{user id}`, one per peer.
+    pub peer_pins: BTreeMap<String, String>,
+    /// Entries left out: malformed, or two spellings of one server with
+    /// different certificate pins.
+    pub dropped: usize,
+    /// Parts that could not be read.
+    pub issues: Vec<(ImportPart, ImportIssue)>,
+}
+
+impl Found {
+    /// Whether there is nothing to import.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.servers.is_empty() && self.cert_pins.certs.is_empty() && self.peer_pins.is_empty()
+    }
+}
+
+/// What [`apply`] did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ImportReport {
+    /// Saved servers.
+    pub servers: ProfileImport,
+    /// Certificate pins.
+    pub cert_pins: PinImport,
+    /// Voice peer pins.
+    pub peer_pins: PeerPinImport,
+    /// Entries left out while reading (see [`Found::dropped`]).
+    pub dropped: usize,
+    /// Parts not imported, and why.
+    pub issues: Vec<(ImportPart, ImportIssue)>,
+}
+
+/// The current client's app data folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportSource {
+    dir: PathBuf,
+}
+
+impl ImportSource {
+    /// The current client's folder on this machine, when it exists.
+    #[must_use]
+    pub fn discover() -> Option<Self> {
+        owncord_persist::current_client_data_dir()
+            .filter(|d| d.is_dir())
+            .map(Self::at)
+    }
+
+    /// A folder laid out like the current client's (tests, a copy).
+    #[must_use]
+    pub fn at(dir: PathBuf) -> Self {
+        Self { dir }
+    }
+
+    /// The folder read.
+    #[must_use]
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Reads the current client's files. Never writes; a missing file is
+    /// an empty part, and a part that cannot be read is listed in
+    /// [`Found::issues`] while the others are still read.
+    #[must_use]
+    pub fn read(&self) -> Found {
+        let mut found = Found::default();
+        match read_map(&self.dir.join(SETTINGS_FILE)) {
+            Ok(settings) => match read_servers(settings.get(PROFILES_KEY)) {
+                Ok((servers, dropped)) => {
+                    found.servers = servers;
+                    found.dropped += dropped;
+                }
+                Err(issue) => found.issues.push((ImportPart::Servers, issue)),
+            },
+            Err(issue) => found.issues.push((ImportPart::Servers, issue)),
+        }
+        match read_map(&self.dir.join(CERTS_FILE)) {
+            Ok(certs) => {
+                let (pins, dropped) = cert_map(&certs);
+                found.cert_pins.certs = pins;
+                found.dropped += dropped;
+                // Losing the renewal records only means the next public-CA
+                // renewal asks again.
+                if let Ok(records) = read_map(&self.dir.join(CERT_WEB_PKI_FILE)) {
+                    let (records, _) = cert_map(&records);
+                    found.cert_pins.web_pki = records
+                        .into_iter()
+                        .filter(|(k, v)| found.cert_pins.certs.get(k) == Some(v))
+                        .collect();
+                }
+            }
+            Err(issue) => found.issues.push((ImportPart::CertPins, issue)),
+        }
+        match read_map(&self.dir.join(IDENTITY_PINS_FILE)) {
+            Ok(peers) => {
+                let (pins, dropped) = peer_map(&peers);
+                found.peer_pins = pins;
+                found.dropped += dropped;
+            }
+            Err(issue) => found.issues.push((ImportPart::PeerPins, issue)),
+        }
+        found
+    }
+}
+
+/// Merges `found` into the live stores of `persistence`. A part whose own
+/// file is unreadable or newer this run is not imported
+/// ([`ImportIssue::NotSaved`]), so nothing is shown that would be lost at
+/// quit.
+#[must_use]
+pub fn apply(found: &Found, persistence: &Persistence) -> ImportReport {
+    let mut report = ImportReport {
+        dropped: found.dropped,
+        issues: found.issues.clone(),
+        ..ImportReport::default()
+    };
+    let blocked = |doc: SavedDoc| {
+        persistence
+            .problems()
+            .iter()
+            .any(|p| p.doc == doc && matches!(p.issue, LoadIssue::Unreadable | LoadIssue::Newer))
+    };
+    if !found.servers.is_empty() {
+        if blocked(SavedDoc::Servers) {
+            report
+                .issues
+                .push((ImportPart::Servers, ImportIssue::NotSaved));
+        } else {
+            report.servers = persistence.profiles.import(&found.servers);
+        }
+    }
+    if !found.cert_pins.certs.is_empty() {
+        if blocked(SavedDoc::Pins) {
+            report
+                .issues
+                .push((ImportPart::CertPins, ImportIssue::NotSaved));
+        } else {
+            report.cert_pins = persistence.pins.import(&found.cert_pins);
+        }
+    }
+    if !found.peer_pins.is_empty() {
+        match persistence.peer_pins.import(&found.peer_pins) {
+            Ok(done) => report.peer_pins = done,
+            Err(_) => report
+                .issues
+                .push((ImportPart::PeerPins, ImportIssue::NotSaved)),
+        }
+    }
+    tracing::info!(
+        servers = report.servers.added,
+        cert_pins = report.cert_pins.added,
+        peer_pins = report.peer_pins.added,
+        dropped = report.dropped,
+        issues = report.issues.len(),
+        "imported from the current client"
+    );
+    report
+}
+
+/// The JSON object in `path`; a missing file is an empty object.
+fn read_map(path: &Path) -> Result<Map<String, Value>, ImportIssue> {
+    let bytes = match read_capped(path, MAX_DOCUMENT_BYTES) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Ok(Map::new()),
+        Err(e) => {
+            tracing::warn!(error = %e, "a current-client file could not be read");
+            return Err(ImportIssue::Unreadable);
+        }
+    };
+    owncord_parse::store::parse_map(&bytes).map_err(|why| {
+        tracing::warn!(%why, "a current-client file does not parse");
+        ImportIssue::Unreadable
+    })
+}
+
+/// The saved servers in the `owncord:profiles` envelope, and how many
+/// entries were left out.
+fn read_servers(envelope: Option<&Value>) -> Result<(Vec<SavedServer>, usize), ImportIssue> {
+    let Some(envelope) = envelope.filter(|v| !v.is_null()) else {
+        return Ok((Vec::new(), 0));
+    };
+    let schema = envelope.get("schemaVersion").and_then(Value::as_u64);
+    let entries = envelope.get("profiles").and_then(Value::as_array);
+    let (Some(schema), Some(entries)) = (schema, entries) else {
+        return Err(ImportIssue::Unreadable);
+    };
+    if schema > PROFILES_SCHEMA {
+        return Err(ImportIssue::Newer);
+    }
+    if schema < PROFILES_SCHEMA {
+        return Err(ImportIssue::Unreadable);
+    }
+    let mut servers: Vec<SavedServer> = Vec::new();
+    let mut dropped = 0;
+    for entry in entries {
+        match server_entry(entry) {
+            Some(s) if !servers.iter().any(|e| e.key == s.key) => servers.push(s),
+            _ => dropped += 1,
+        }
+    }
+    Ok((servers, dropped))
+}
+
+/// One saved server of the current client. Its remembered-password and
+/// auto-connect switches stay behind with the password itself.
+fn server_entry(entry: &Value) -> Option<SavedServer> {
+    let text = |k: &str| entry.get(k).and_then(Value::as_str).map(str::trim);
+    let name = text("name").filter(|n| !n.is_empty())?;
+    let host = text("host").filter(|h| !h.is_empty())?;
+    let username = match entry.get("username") {
+        None | Some(Value::Null) => "",
+        Some(Value::String(u)) => u.trim(),
+        Some(_) => return None,
+    };
+    let last_connected = text("lastConnected")
+        .and_then(|t| t.parse::<jiff::Timestamp>().ok())
+        .map(jiff::Timestamp::as_second);
+    let key = server_key(host)?;
+    Some(SavedServer {
+        key,
+        address: host.to_owned(),
+        name: name.to_owned(),
+        username: username.to_owned(),
+        last_connected,
+        accounts: Vec::new(),
+        remembered: None,
+        auto_login: false,
+    })
+}
+
+/// Our server key for an address the current client saved. A bare IPv6
+/// literal, which that client accepts, is read bracketed.
+fn server_key(host: &str) -> Option<String> {
+    let parse = |a: &str| {
+        ServerAddr::parse(a, AddrPolicy::default())
+            .ok()
+            .map(|addr| addr.key().as_str().to_owned())
+    };
+    parse(host).or_else(|| {
+        let bare_v6 = host.matches(':').count() >= 2 && !host.contains(['[', '/']);
+        bare_v6.then(|| parse(&format!("[{host}]"))).flatten()
+    })
+}
+
+/// Pins under our keys. The current client may hold one server under
+/// several spellings (case, a default `:443`, brackets); they fold into one
+/// key, and spellings that disagree leave the server unpinned, so it asks
+/// on first use rather than trusting either.
+fn cert_map(map: &Map<String, Value>) -> (BTreeMap<String, String>, usize) {
+    let mut out: BTreeMap<String, Option<String>> = BTreeMap::new();
+    let mut dropped = 0;
+    for (host, value) in map {
+        let Some(fp) = value.as_str().map(str::to_ascii_lowercase) else {
+            dropped += 1;
+            continue;
+        };
+        let key = cert_store_key(host);
+        if key.is_empty() || !is_valid_cert_fingerprint(&fp) {
+            dropped += 1;
+            continue;
+        }
+        let slot = out.entry(key).or_insert_with(|| Some(fp.clone()));
+        if slot.as_deref() != Some(fp.as_str()) {
+            *slot = None;
+        }
+    }
+    let pins = out
+        .into_iter()
+        .filter_map(|(k, v)| match v {
+            Some(v) => Some((k, v)),
+            None => {
+                dropped += 1;
+                None
+            }
+        })
+        .collect();
+    (pins, dropped)
+}
+
+/// Peer pins under our keys, `{server key}:{user id}`. The current client
+/// may hold one peer under several host spellings; it reads them as one
+/// union (canonical spelling first, then the others in key order), and so
+/// does this.
+fn peer_map(map: &Map<String, Value>) -> (BTreeMap<String, String>, usize) {
+    let mut slots: BTreeMap<String, (Option<&str>, Vec<&str>)> = BTreeMap::new();
+    let mut dropped = 0;
+    for (stored, value) in map {
+        let parts = stored.rsplit_once(':').filter(|(host, user)| {
+            !host.is_empty() && !user.is_empty() && user.parse::<u64>().is_ok_and(|u| u > 0)
+        });
+        let (Some((host, user)), Some(text)) = (parts, value.as_str()) else {
+            dropped += 1;
+            continue;
+        };
+        let key = identity_pin_key(host, user);
+        let entry = slots.entry(key.clone()).or_default();
+        if *stored == key {
+            entry.0 = Some(text);
+        } else {
+            entry.1.push(text);
+        }
+    }
+    let pins = slots
+        .into_iter()
+        .filter_map(|(key, (canonical, others))| {
+            let merged = merge_identity_pin_slots(canonical.into_iter().chain(others));
+            match merged {
+                Some(text) if !text.is_empty() => Some((key, text)),
+                _ => {
+                    dropped += 1;
+                    None
+                }
+            }
+        })
+        .collect();
+    (pins, dropped)
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
+)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::persistence::PersistRoot;
+    use owncord_transport::fingerprint_hex;
+
+    /// A scratch folder under the OS temp directory, removed on drop
+    /// (`tempfile` is owncord-persist's alone, check-deps).
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("oc-import-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+
+        fn write(&self, name: &str, body: &str) {
+            std::fs::write(self.0.join(name), body).unwrap();
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn fp(seed: &str) -> String {
+        fingerprint_hex(seed.as_bytes())
+    }
+
+    /// A current-client folder: two good servers, one bad, one repeat.
+    fn old_client(name: &str) -> Scratch {
+        let dir = Scratch::new(name);
+        let settings = serde_json::json!({
+            "windowState": {"x": 1},
+            PROFILES_KEY: {
+                "schemaVersion": 1,
+                "profiles": [
+                    {"id": "1", "name": "Home", "host": "Chat.Example.org:443", "username": "alice",
+                     "autoConnect": true, "rememberPassword": true, "color": "#fff",
+                     "lastConnected": "2026-12-01T10:00:00.000Z"},
+                    {"id": "2", "name": "Lan", "host": "fd00::7", "username": "bob",
+                     "autoConnect": false, "color": "#000", "lastConnected": null},
+                    {"id": "3", "name": "", "host": "nameless.example.org", "username": "x",
+                     "autoConnect": false, "color": "#000", "lastConnected": null},
+                    {"id": "4", "name": "Again", "host": "chat.example.org", "username": "c",
+                     "autoConnect": false, "color": "#000", "lastConnected": null}
+                ]
+            }
+        });
+        dir.write(SETTINGS_FILE, &settings.to_string());
+        let certs = serde_json::json!({
+            "chat.example.org": fp("chat"),
+            "CHAT.example.org:443": fp("chat").to_ascii_uppercase(),
+            "split.example.org": fp("one"),
+            "Split.example.org": fp("two"),
+            "bad.example.org": "not a fingerprint",
+        });
+        dir.write(CERTS_FILE, &certs.to_string());
+        let records = serde_json::json!({
+            "chat.example.org": fp("chat"),
+            "other.example.org": fp("other"),
+        });
+        dir.write(CERT_WEB_PKI_FILE, &records.to_string());
+        let peers = serde_json::json!({
+            "chat.example.org:42": "KA==",
+            "Chat.Example.org:443:42": "KB==",
+            "chat.example.org:7": "KC==",
+            "chat.example.org:nope": "KD==",
+        });
+        dir.write(IDENTITY_PINS_FILE, &peers.to_string());
+        dir
+    }
+
+    #[test]
+    fn reads_servers_pins_and_peer_pins_under_our_keys() {
+        let dir = old_client("read");
+        let found = ImportSource::at(dir.path().to_owned()).read();
+        assert!(found.issues.is_empty(), "{:?}", found.issues);
+
+        let keys: Vec<_> = found.servers.iter().map(|s| s.key.as_str()).collect();
+        assert_eq!(keys.len(), 2, "{keys:?}");
+        assert_eq!(keys[0], "chat.example.org");
+        let home = &found.servers[0];
+        assert_eq!(home.name, "Home");
+        assert_eq!(home.address, "Chat.Example.org:443");
+        assert_eq!(home.username, "alice");
+        assert_eq!(home.last_connected, Some(1_796_119_200));
+        assert!(home.remembered.is_none() && !home.auto_login);
+        assert_eq!(found.servers[1].name, "Lan");
+
+        assert_eq!(
+            found.cert_pins.certs,
+            BTreeMap::from([("chat.example.org".to_owned(), fp("chat"))])
+        );
+        assert_eq!(
+            found.cert_pins.web_pki,
+            BTreeMap::from([("chat.example.org".to_owned(), fp("chat"))])
+        );
+
+        assert_eq!(
+            found
+                .peer_pins
+                .get("chat.example.org:42")
+                .map(String::as_str),
+            Some("KA==_KB==")
+        );
+        assert_eq!(
+            found
+                .peer_pins
+                .get("chat.example.org:7")
+                .map(String::as_str),
+            Some("KC==")
+        );
+        assert_eq!(found.peer_pins.len(), 2);
+        // Nameless and repeated servers, the split pin, the bad pin and the
+        // non-numeric peer.
+        assert_eq!(found.dropped, 5);
+    }
+
+    #[test]
+    fn a_missing_folder_or_file_is_nothing_to_import() {
+        let dir = Scratch::new("empty");
+        let found = ImportSource::at(dir.path().join("absent")).read();
+        assert!(found.is_empty());
+        assert!(found.issues.is_empty());
+        dir.write(SETTINGS_FILE, r#"{"windowState":{}}"#);
+        let found = ImportSource::at(dir.path().to_owned()).read();
+        assert!(found.is_empty() && found.issues.is_empty());
+    }
+
+    #[test]
+    fn a_bad_or_newer_file_skips_only_its_part() {
+        let dir = old_client("bad");
+        dir.write(CERTS_FILE, "{torn");
+        let settings = serde_json::json!({PROFILES_KEY: {"schemaVersion": 2, "profiles": []}});
+        dir.write(SETTINGS_FILE, &settings.to_string());
+        let found = ImportSource::at(dir.path().to_owned()).read();
+        assert_eq!(
+            found.issues,
+            vec![
+                (ImportPart::Servers, ImportIssue::Newer),
+                (ImportPart::CertPins, ImportIssue::Unreadable),
+            ]
+        );
+        assert!(found.servers.is_empty());
+        assert!(found.cert_pins.certs.is_empty() && found.cert_pins.web_pki.is_empty());
+        assert_eq!(found.peer_pins.len(), 2);
+        assert_eq!(
+            std::fs::read(dir.path().join(CERTS_FILE)).unwrap(),
+            b"{torn"
+        );
+    }
+
+    /// Edge case 1: the import and the user's own changes race on the same
+    /// stores. Both land, nothing already here is replaced, and the result
+    /// reaches disk through the app's writer.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn import_racing_the_apps_own_changes_loses_nothing() {
+        let old = old_client("race-old");
+        let ours = Scratch::new("race-ours");
+        let root = PersistRoot::At(ours.path().to_owned());
+        let p = Persistence::open(&root);
+        p.profiles.add("Mine", "chat.example.org").unwrap();
+
+        let mut found = ImportSource::at(old.path().to_owned()).read();
+        for i in 0..20 {
+            found.servers.push(SavedServer {
+                key: format!("old{i}.example.org"),
+                address: format!("old{i}.example.org"),
+                name: format!("Old {i}"),
+                ..found.servers[0].clone()
+            });
+        }
+        let profiles = Arc::clone(&p.profiles);
+        let by_hand = std::thread::spawn(move || {
+            for i in 0..20 {
+                profiles
+                    .add(&format!("New {i}"), &format!("new{i}.example.org"))
+                    .unwrap();
+            }
+        });
+        let report = apply(&found, &p);
+        by_hand.join().unwrap();
+
+        assert_eq!(report.servers.added, 21, "Lan plus 20");
+        assert_eq!(report.servers.kept, 1, "Home is already here as Mine");
+        assert_eq!(report.cert_pins.added, 1);
+        assert_eq!(report.peer_pins.added, 2);
+        assert!(report.issues.is_empty());
+        let list = p.profiles.list();
+        assert_eq!(list.len(), 42);
+        assert_eq!(list[0].name, "Mine");
+        p.stop().await;
+
+        let again = Persistence::open(&root);
+        assert_eq!(again.profiles.list().len(), 42);
+        assert_eq!(
+            again.pins.snapshot().certs.get("chat.example.org"),
+            Some(&fp("chat"))
+        );
+        assert!(matches!(
+            again
+                .peer_pins
+                .book("chat.example.org")
+                .read(owncord_proto::UserId::new(42).unwrap()),
+            owncord_voice_api::PinRead::Pinned(p) if &*p == "KA==_KB=="
+        ));
+        again.stop().await;
+    }
+
+    /// Edge case 2: this app's own pin file is unreadable this run. The
+    /// pins are not imported (they would be lost at quit) and the file is
+    /// left as it is; servers still come over.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn an_unreadable_own_pin_file_takes_no_pins() {
+        let old = old_client("blocked-old");
+        let ours = Scratch::new("blocked-ours");
+        let data = ours.path().join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(data.join("pins.json"), b"{torn").unwrap();
+        let p = Persistence::open(&PersistRoot::At(ours.path().to_owned()));
+        assert!(p.pins_blocked());
+
+        let found = ImportSource::at(old.path().to_owned()).read();
+        let report = apply(&found, &p);
+        assert_eq!(
+            report.issues,
+            vec![(ImportPart::CertPins, ImportIssue::NotSaved)]
+        );
+        assert_eq!(report.cert_pins, PinImport::default());
+        assert_eq!(report.servers.added, 2);
+        p.stop().await;
+        assert_eq!(std::fs::read(data.join("pins.json")).unwrap(), b"{torn");
+    }
+}
