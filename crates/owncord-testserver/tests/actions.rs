@@ -222,6 +222,50 @@ async fn a_refused_reaction_is_undone_and_a_repeat_add_sends_nothing() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn refused_toggles_leave_the_row_as_the_server_has_it() {
+    let server = FakeServer::new();
+    server.add_account(TOKEN, ME, "me");
+    let id = server.post(1, OTHER, "toggle me");
+    let mut h = Harness::connected(&server).await;
+    h.until("history", |h| h.row(id).is_some()).await;
+
+    // Add, remove, add, remove, sent at once. The server takes two and
+    // refuses the rest: it ends without the reaction, and so must the row.
+    server.script(|s| s.reaction_budget = Some(2));
+    let outcomes = [
+        h.act(id, react("👍", ReactionAction::Add)),
+        h.act(id, react("👍", ReactionAction::Remove)),
+        h.act(id, react("👍", ReactionAction::Add)),
+        h.act(id, react("👍", ReactionAction::Remove)),
+    ];
+    let mut got = Vec::new();
+    for o in outcomes {
+        got.push(o.await.unwrap());
+    }
+    assert_eq!(
+        got,
+        vec![
+            ActionOutcome::Done,
+            ActionOutcome::Done,
+            ActionOutcome::Refused(Some(WsErrorCode::RateLimited)),
+            ActionOutcome::Refused(Some(WsErrorCode::RateLimited)),
+        ]
+    );
+    assert_eq!(server.reaction_count(id, "👍"), 0);
+    // The rechecks the refusals started settle it.
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    h.until("row as the server", |h| h.chips(id).is_empty())
+        .await;
+
+    // Another user's reaction meanwhile is kept by the reads too.
+    server.script(|s| s.reaction_budget = None);
+    server.react(id, OTHER, "👍", true);
+    h.until("theirs", |h| h.chips(id) == vec![("👍".into(), 1, false)])
+        .await;
+    h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_pin_shows_on_the_row_and_in_the_pins_list() {
     let server = FakeServer::new();
     server.add_account(TOKEN, ME, "me");

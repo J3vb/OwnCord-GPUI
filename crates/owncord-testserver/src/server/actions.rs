@@ -92,6 +92,11 @@ impl State {
         if add && self.script.refuse_reactions {
             return self.refuse(conn, id, "REACTION_LIMIT");
         }
+        match &mut self.script.reaction_budget {
+            Some(0) => return self.refuse(conn, id, "RATE_LIMITED"),
+            Some(n) => *n -= 1,
+            None => {}
+        }
         let mid = p["message_id"].as_i64().unwrap_or(0);
         let emoji = p["emoji"].as_str().unwrap_or_default().to_owned();
         if self.find(mid).is_none() {

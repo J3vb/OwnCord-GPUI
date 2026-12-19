@@ -957,6 +957,10 @@ struct Task {
     /// Edits, deletes and reactions waiting for their answer.
     actions: PendingActions,
     aux: JoinSet<()>,
+    /// Limit on pin calls and pin list reads.
+    action_calls: Arc<tokio::sync::Semaphore>,
+    /// Limit on recheck reads.
+    recheck_calls: Arc<tokio::sync::Semaphore>,
     /// The running fetch of each window (its generation): a newer fetch of
     /// the window aborts it.
     fetches: HashMap<WindowKey, (u64, AbortHandle)>,
@@ -977,6 +981,7 @@ impl Task {
         let (history_tx, history_rx) = mpsc::channel(HISTORY_QUEUE);
         let (page_tx, page_rx) = mpsc::channel(HISTORY_QUEUE);
         let (act_tx, act_rx) = mpsc::channel(HISTORY_QUEUE);
+        let limits = msg_actions::call_limits();
         let now = Instant::now();
         Self {
             id: p.session_id,
@@ -1036,6 +1041,8 @@ impl Task {
             act_rx,
             actions: PendingActions::default(),
             aux: JoinSet::new(),
+            action_calls: limits.0,
+            recheck_calls: limits.1,
             fetches: HashMap::new(),
             pages: HashMap::new(),
         }
@@ -1508,7 +1515,8 @@ impl Task {
                 Some((ticket, result)) = self.page_rx.recv() => self.finish_page(ticket, result),
                 Some(r) = self.act_rx.recv() => self.on_act_result(r),
                 () = sleep_until(action_at.unwrap_or(far)), if action_at.is_some() => {
-                    self.actions.expire(Instant::now());
+                    let late = self.actions.expire(Instant::now());
+                    self.recheck_unanswered(late, true);
                 }
                 permit = voice_room.reserve(), if backlog => self.on_voice_room(permit),
                 _ = heartbeat.tick() => {
@@ -1615,7 +1623,9 @@ impl Task {
         live.cancel.cancel();
         drop(live.out);
         while live.tasks.join_next().await.is_some() {}
-        self.actions.connection_lost();
+        // Read again after the reconnect's revalidation.
+        let lost = self.actions.connection_lost();
+        self.recheck_unanswered(lost, false);
         if let Some((request, _)) = self.outstanding_join.take() {
             self.voice(VoiceSignal::JoinFailed {
                 request,

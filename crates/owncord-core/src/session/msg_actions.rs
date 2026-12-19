@@ -3,6 +3,7 @@
 //! [`crate::state`] asks for after a history page lands.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use owncord_proto::payloads::{
     ChatDelete, ChatEdit, ChatPinned, MessagePage, ReactionAction, ReactionAdd, ReactionRemove,
@@ -10,7 +11,7 @@ use owncord_proto::payloads::{
 };
 use owncord_proto::{ChannelId, MessageId, RequestId};
 use owncord_transport::TransportError;
-use tokio::sync::oneshot;
+use tokio::sync::{Semaphore, oneshot};
 use tokio::time::Instant;
 
 use super::{Live, Task, write};
@@ -21,12 +22,29 @@ use crate::history::HistoryQuery;
 use crate::rows::MessageRow;
 use crate::state::RecheckTicket;
 
+/// Pin calls and pin list reads running at once; one past it is not sent.
+pub(super) const MAX_ACTION_CALLS: usize = 4;
+/// Recheck reads running at once; the rest wait their turn.
+pub(super) const MAX_RECHECK_CALLS: usize = 2;
+/// A recheck read that failed waits this long per earlier attempt.
+const RECHECK_RETRY_DELAY: Duration = Duration::from_secs(2);
+
+/// The limits on [`MAX_ACTION_CALLS`] and [`MAX_RECHECK_CALLS`].
+pub(super) fn call_limits() -> (Arc<Semaphore>, Arc<Semaphore>) {
+    (
+        Arc::new(Semaphore::new(MAX_ACTION_CALLS)),
+        Arc::new(Semaphore::new(MAX_RECHECK_CALLS)),
+    )
+}
+
 /// A finished REST call of a message action, or a recheck read.
 #[derive(Debug)]
 pub(super) enum ActResult {
     /// A pin or unpin call ended.
     Pinned {
         pin: ChatPinned,
+        /// The window's change number when the call started.
+        since: Option<u64>,
         result: Result<(), ApiError>,
         reply: oneshot::Sender<ActionOutcome>,
     },
@@ -89,15 +107,20 @@ impl Task {
                     let _ = reply.send(ActionOutcome::NotSent);
                     return;
                 }
-                // Already as asked (a double click): nothing to send, and a
-                // refusal could not undo a reaction this did not add.
+                // Already as asked (a double click): nothing to send. While
+                // an earlier change of it waits, that one decides.
                 let want = action == ReactionAction::Add;
                 if self
                     .domain
                     .own_reaction(WindowKey(channel), message, &emoji)
                     == Some(want)
                 {
-                    let _ = reply.send(ActionOutcome::Done);
+                    let outcome = if self.actions.reacting(message, &emoji) {
+                        ActionOutcome::Unconfirmed
+                    } else {
+                        ActionOutcome::Done
+                    };
+                    let _ = reply.send(outcome);
                     return;
                 }
                 let target = ReactionTarget {
@@ -110,6 +133,7 @@ impl Task {
                         write(live, Some(request), &ReactionRemove(target.clone()))
                     }
                 };
+                let mark = self.domain.change_number(WindowKey(channel));
                 if sent {
                     // Shown at once; undone if the server refuses it.
                     let d = self.domain.apply_own_reaction(
@@ -125,6 +149,7 @@ impl Task {
                     message,
                     emoji: target.emoji,
                     action,
+                    mark,
                 })
             }
             MessageAction::Pin { .. } => None,
@@ -144,17 +169,30 @@ impl Task {
         pinned: bool,
         reply: oneshot::Sender<ActionOutcome>,
     ) {
+        let Ok(permit) = Arc::clone(&self.action_calls).try_acquire_owned() else {
+            let _ = reply.send(ActionOutcome::NotSent);
+            return;
+        };
+        let since = self.domain.change_number(WindowKey(channel));
         let history = Arc::clone(&self.history);
         let tx = self.act_tx.clone();
         self.aux.spawn(async move {
             let result = history.set_pinned(channel, message, pinned).await;
+            drop(permit);
             let pin = ChatPinned {
                 message_id: message,
                 channel_id: channel,
                 pinned,
             };
             // A separate task may wait for room; the session never does.
-            let _ = tx.send(ActResult::Pinned { pin, result, reply }).await;
+            let _ = tx
+                .send(ActResult::Pinned {
+                    pin,
+                    since,
+                    result,
+                    reply,
+                })
+                .await;
         });
     }
 
@@ -163,9 +201,15 @@ impl Task {
         channel: ChannelId,
         reply: oneshot::Sender<Result<Vec<Arc<MessageRow>>, ApiError>>,
     ) {
+        let Ok(permit) = Arc::clone(&self.action_calls).try_acquire_owned() else {
+            let _ = reply.send(Err(ApiError::Transport(TransportError::Closed)));
+            return;
+        };
         let history = Arc::clone(&self.history);
         self.aux.spawn(async move {
-            let rows = history.pins(channel).await.map(|page| {
+            let result = history.pins(channel).await;
+            drop(permit);
+            let rows = result.map(|page| {
                 page.messages
                     .iter()
                     .filter(|m| m.channel_id == channel)
@@ -178,12 +222,18 @@ impl Task {
 
     pub(super) fn on_act_result(&mut self, r: ActResult) {
         match r {
-            ActResult::Pinned { pin, result, reply } => {
+            ActResult::Pinned {
+                pin,
+                since,
+                result,
+                reply,
+            } => {
                 let outcome = match &result {
                     // The caller's own pin applies at once, whether or not
-                    // its `chat_pinned` reaches this socket.
+                    // its `chat_pinned` reaches this socket, unless a pin
+                    // change of the message came since it started.
                     Ok(()) => {
-                        let d = self.domain.apply_chat_pinned(&pin);
+                        let d = self.domain.apply_own_pin(&pin, since);
                         self.emit(d);
                         ActionOutcome::Done
                     }
@@ -209,26 +259,58 @@ impl Task {
         self.emit(d);
         if self.domain.me().is_some_and(|me| me.id == r.user_id) {
             self.actions.reacted(r.message_id, &r.emoji, r.action);
+        } else if self.replay.resuming(self.clock.now_ms()) {
+            // A replayed change may already be in a page read during the
+            // gap: the row's totals are read again.
+            self.domain
+                .queue_recheck(WindowKey(r.channel_id), r.message_id);
+            self.start_rechecks();
         }
     }
 
-    /// The server refused an action: an optimistic reaction is undone.
+    /// The server refused an action. An optimistic reaction is forgotten,
+    /// and shown undone when it is the only change of that emoji waiting
+    /// (with others in flight the inverse could land on the wrong state);
+    /// the row is read again either way, since another device may have made
+    /// the same change.
     pub(super) fn undo_refused(&mut self, waits: Waits) {
         if let Waits::React {
             channel,
             message,
             emoji,
             action,
+            mark,
         } = waits
         {
-            let inverse = match action {
-                ReactionAction::Add => ReactionAction::Remove,
-                ReactionAction::Remove => ReactionAction::Add,
-            };
-            let d = self
-                .domain
-                .apply_own_reaction(WindowKey(channel), message, &emoji, inverse);
+            let invert = !self.actions.reacting(message, &emoji);
+            let d = self.domain.undo_own_reaction(
+                WindowKey(channel),
+                message,
+                &emoji,
+                action,
+                mark,
+                invert,
+            );
             self.emit(d);
+            self.domain.queue_recheck(WindowKey(channel), message);
+            self.start_rechecks();
+        }
+    }
+
+    /// Reactions that got no answer keep their optimistic change: their rows
+    /// are read again, now when `live`, else after the reconnect's
+    /// revalidation.
+    pub(super) fn recheck_unanswered(&mut self, ended: Vec<Waits>, live: bool) {
+        for w in ended {
+            if let Waits::React {
+                channel, message, ..
+            } = w
+            {
+                self.domain.queue_recheck(WindowKey(channel), message);
+            }
+        }
+        if live {
+            self.start_rechecks();
         }
     }
 
@@ -239,12 +321,21 @@ impl Task {
         }
     }
 
+    /// Reads a row again, at most [`MAX_RECHECK_CALLS`] reads at once; a
+    /// retry waits longer each time.
     fn recheck(&mut self, ticket: RecheckTicket) {
         let history = Arc::clone(&self.history);
+        let calls = Arc::clone(&self.recheck_calls);
         let tx = self.act_tx.clone();
         let query = HistoryQuery::Message(ticket.message);
+        let delay = RECHECK_RETRY_DELAY * u32::from(ticket.attempt().saturating_sub(1));
         self.aux.spawn(async move {
+            tokio::time::sleep(delay).await;
+            let Ok(permit) = calls.acquire_owned().await else {
+                return;
+            };
             let result = history.fetch(ticket.window.0, query).await;
+            drop(permit);
             let _ = tx.send(ActResult::Recheck { ticket, result }).await;
         });
     }

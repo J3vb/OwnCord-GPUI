@@ -52,8 +52,18 @@ pub struct RecheckTicket {
     pub message: MessageId,
     /// The window's change number when the read started.
     from: u64,
+    /// The window's revalidation when the read started: a read from before
+    /// a resync knows nothing of what the gap missed.
+    generation: u64,
     /// Reads of this row so far, this one included.
     attempt: u8,
+}
+
+impl RecheckTicket {
+    /// Reads of this row so far, this one included.
+    pub fn attempt(&self) -> u8 {
+        self.attempt
+    }
 }
 
 impl Window {
@@ -95,15 +105,25 @@ impl Window {
 
     /// Queues a re-read of each of `ids` that another user reacted to since
     /// change `from`.
+    /// When the changes since `from` no longer all fit in memory, every row
+    /// is uncertain.
     pub(super) fn note_rechecks(&mut self, from: u64, ids: impl Iterator<Item = MessageId>) {
+        let forgot = self.recent_marks.len() >= RECENT_MARKS
+            && self.recent_marks.front().is_some_and(|(n, _, _)| *n > from);
         for id in ids {
             if self.rechecks.len() >= MAX_RECHECKS {
                 break;
             }
-            if self.other_since(from, id) {
+            if forgot || self.other_since(from, id) {
                 self.rechecks.insert(id);
             }
         }
+    }
+
+    fn pin_since(&self, from: u64, id: MessageId) -> bool {
+        self.recent_marks
+            .iter()
+            .any(|(n, m, mark)| *n >= from && *m == id && matches!(mark, Mark::Pin(_)))
     }
 
     /// Applies `f` to the row `id`, loaded or held; the replaced loaded row
@@ -162,6 +182,41 @@ impl DomainState {
         self.react(window, message, emoji, action, true)
     }
 
+    /// The server refused the viewer's reaction change remembered as change
+    /// `mark` (from [`DomainState::change_number`] just before
+    /// [`DomainState::apply_own_reaction`]). The change is forgotten, so no
+    /// page in flight replays it, and with `invert` the row shows its
+    /// inverse; the inverse is not remembered (the server never had it).
+    pub fn undo_own_reaction(
+        &mut self,
+        w: WindowKey,
+        id: MessageId,
+        emoji: &str,
+        action: ReactionAction,
+        mark: Option<u64>,
+        invert: bool,
+    ) -> Vec<DeltaKind> {
+        let Some(win) = self.windows.get_mut(&w) else {
+            return Vec::new();
+        };
+        if let Some(n) = mark {
+            win.recent_marks.retain(|(seq, m, mk)| {
+                !(*seq == n
+                    && *m == id
+                    && matches!(mk, Mark::Own(e, a) if &**e == emoji && *a == action))
+            });
+        }
+        if !invert {
+            return Vec::new();
+        }
+        let inverse = match action {
+            ReactionAction::Add => ReactionAction::Remove,
+            ReactionAction::Remove => ReactionAction::Add,
+        };
+        let row = win.change_row(id, |row| row.apply_reaction(emoji, inverse, true));
+        replaced(w, row)
+    }
+
     /// Whether the viewer's reaction `emoji` is on the loaded row `id`;
     /// `None` when the row is not loaded.
     pub fn own_reaction(&self, w: WindowKey, id: MessageId, emoji: &str) -> Option<bool> {
@@ -188,6 +243,38 @@ impl DomainState {
         win.remember_mark(id, mark);
         let row = win.change_row(id, |row| row.apply_reaction(emoji, action, mine));
         replaced(w, row)
+    }
+
+    /// The change number of window `w`, to pass back with a later result.
+    pub fn change_number(&self, w: WindowKey) -> Option<u64> {
+        self.windows.get(&w).map(|win| win.edit_seq)
+    }
+
+    /// The viewer's own pin call succeeded. It started at change `since`:
+    /// a pin change seen since then (its own broadcast, or someone else's
+    /// later one) already stands, so this applies only when none came.
+    pub fn apply_own_pin(&mut self, p: &ChatPinned, since: Option<u64>) -> Vec<DeltaKind> {
+        let seen = since.is_some_and(|from| {
+            self.windows
+                .get(&WindowKey(p.channel_id))
+                .is_some_and(|win| win.pin_since(from, p.message_id))
+        });
+        if seen {
+            return Vec::new();
+        }
+        self.apply_chat_pinned(p)
+    }
+
+    /// Reads row `id` of window `w` again (its totals may be off: a
+    /// refused or unanswered change, a replayed one). Started by the next
+    /// [`DomainState::take_rechecks`].
+    pub fn queue_recheck(&mut self, w: WindowKey, id: MessageId) {
+        if let Some(win) = self.windows.get_mut(&w)
+            && (win.rows.contains_key(&id) || win.held_live.contains_key(&id))
+            && win.rechecks.len() < MAX_RECHECKS
+        {
+            win.rechecks.insert(id);
+        }
     }
 
     /// `chat_pinned`, or a pin the viewer's own REST call made.
@@ -226,6 +313,7 @@ impl DomainState {
                     window: *w,
                     message: id,
                     from: win.edit_seq,
+                    generation: win.fetch_gen,
                     attempt: 1,
                 });
             }
@@ -245,9 +333,14 @@ impl DomainState {
         };
         let again = |win: &Window| RecheckTicket {
             from: win.edit_seq,
+            generation: win.fetch_gen,
             attempt: ticket.attempt.saturating_add(1),
             ..ticket
         };
+        if win.fetch_gen != ticket.generation {
+            let next = (ticket.attempt < MAX_RECHECK_ATTEMPTS).then(|| again(win));
+            return (Vec::new(), next);
+        }
         let Ok(page) = page else {
             let next = (ticket.attempt < MAX_RECHECK_ATTEMPTS).then(|| again(win));
             return (Vec::new(), next);
@@ -441,5 +534,45 @@ mod tests {
         assert_eq!(chips(&row(&s, 150)), vec![("❤️".into(), 1, false)]);
         assert_eq!(s.own_reaction(w(), mid(150), "👍"), Some(false));
         assert_eq!(s.own_reaction(w(), mid(5), "👍"), None);
+    }
+
+    #[test]
+    fn an_own_pin_result_yields_to_a_pin_change_seen_since_it_started() {
+        let mut s = opened();
+        let pin = |pinned| ChatPinned {
+            message_id: mid(150),
+            channel_id: ChannelId::new(CH).unwrap(),
+            pinned,
+        };
+        // Started, then someone else unpinned it before the result came.
+        let since = s.change_number(w());
+        s.apply_chat_pinned(&pin(false));
+        assert!(s.apply_own_pin(&pin(true), since).is_empty());
+        assert!(!row(&s, 150).pinned);
+        // Nothing seen since: the result applies.
+        let since = s.change_number(w());
+        assert_eq!(s.apply_own_pin(&pin(true), since).len(), 1);
+        assert!(row(&s, 150).pinned);
+    }
+
+    #[test]
+    fn a_recheck_from_before_a_resync_is_read_again() {
+        let mut s = opened();
+        s.queue_recheck(w(), mid(150));
+        let mut t = s.take_rechecks();
+        assert_eq!(t.len(), 1);
+        let ticket = t.remove(0);
+        let f = s.begin_fetch(w()).unwrap();
+        let p = page(
+            (101..=200).rev().map(|i| wire(i, &[], false)).collect(),
+            true,
+        );
+        s.finish_fetch(f, &[p], true, true, Rev(2));
+        let stale = page(vec![wire(150, &[("👍", 9, false)], false)], true);
+        let (d, next) = s.finish_recheck(ticket, Ok(&stale));
+        assert!(d.is_empty());
+        let next = next.expect("read again");
+        assert_eq!(next.attempt(), 2);
+        assert!(row(&s, 150).reactions.is_empty());
     }
 }

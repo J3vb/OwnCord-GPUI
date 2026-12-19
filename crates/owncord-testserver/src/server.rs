@@ -93,6 +93,9 @@ pub struct Script {
     pub join_to_create: Vec<(i64, i64)>,
     /// Refuse every `reaction_add` with `REACTION_LIMIT`.
     pub refuse_reactions: bool,
+    /// Accept this many more reaction frames, then refuse each with
+    /// `RATE_LIMITED` (`None`: no limit).
+    pub reaction_budget: Option<usize>,
 }
 
 #[derive(Debug, Clone)]
