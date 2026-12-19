@@ -117,6 +117,9 @@ impl PresenceOut {
             (self.auto_idle && ours && effective == UserStatus::Idle).then_some(UserStatus::Online)
         };
         if !away {
+            if self.auto_idle && next.is_none() {
+                self.drop_waiting_idle();
+            }
             self.auto_idle = false;
         }
         let Some(status) = next else {
@@ -129,6 +132,20 @@ impl PresenceOut {
             current: echoed,
         });
         true
+    }
+
+    /// The claim ended without a change of ours (another device's status
+    /// is the echo): an automatic Idle still waiting for the budget must not
+    /// go out over it. A waiting custom status stays.
+    fn drop_waiting_idle(&mut self) {
+        if let Some(p) = self.pending.as_mut()
+            && p.status == Some(UserStatus::Idle)
+        {
+            p.status = None;
+            if p.custom_status.is_none() {
+                self.pending = None;
+            }
+        }
     }
 
     /// When the waiting change may go, `None` when nothing waits. A time in
@@ -347,6 +364,18 @@ mod tests {
         assert!(!p.away(false, UserStatus::Dnd, t0));
         assert!(!p.away(true, UserStatus::Dnd, t0));
         assert_eq!(p.due_at(t0 + PRESENCE_GAP), None);
+        // The Idle still waits for the budget behind a custom status when
+        // the other device's choice arrives: it never goes out, the custom
+        // status does.
+        let mut p = PresenceOut::default();
+        p.set(change(None, Some("lunch")));
+        send(&mut p, 1, t0);
+        assert!(p.away(true, UserStatus::Online, t0));
+        p.set(change(None, Some("back soon")));
+        assert!(!p.away(false, UserStatus::Dnd, t0));
+        let sent = send(&mut p, 2, t0 + PRESENCE_GAP).unwrap();
+        assert_ne!(sent.status, UserStatus::Idle);
+        assert_eq!(sent.custom_status.as_deref(), Some("back soon"));
     }
 
     /// Once our Idle was echoed, a status set elsewhere is the truth: an
