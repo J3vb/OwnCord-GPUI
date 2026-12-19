@@ -207,7 +207,10 @@ impl ServerShell {
             // The autocomplete list takes its keys first.
             let list = me
                 .read_with(cx, |s, cx| {
-                    s.autocomplete_open() && s.composer.is_focused(window, cx)
+                    // An input method that is composing keeps its keys.
+                    s.autocomplete_open()
+                        && s.composer.is_focused(window, cx)
+                        && !s.composer.is_composing(cx)
                 })
                 .unwrap_or(false);
             if list {
@@ -474,6 +477,7 @@ impl ServerShell {
             channel: open.channel,
         };
         let picks = std::mem::take(&mut self.autocomplete.picks);
+        self.autocomplete_reset();
         let drafts = self.models.read(cx).drafts.clone();
         drafts.update(cx, |d, _| {
             d.set(key, text);
@@ -556,11 +560,14 @@ impl ServerShell {
         let drafts = self.models.read(cx).drafts.clone();
         let key = DraftKey { session, channel };
         let (draft, picks) = drafts.update(cx, |d, _| (d.take(key), d.take_picks(key)));
+        // `set_value` leaves the caret at the start (G-466); the composer
+        // is empty here, so an insert puts the caret after the draft.
         if !draft.is_empty() {
-            self.composer.set_value(draft, window, cx);
+            self.composer.insert(&draft, window, cx);
         }
         self.autocomplete.picks = picks;
         self.composer.focus(window, cx);
+        self.refresh_autocomplete(window, cx);
     }
 
     /// Turns the list's paging asks into client commands, and keeps the
@@ -652,6 +659,7 @@ impl ServerShell {
         if sent.is_ok() {
             self.composer.set_value("", window, cx);
             self.autocomplete.picks.clear();
+            self.autocomplete_reset();
             self.cancel_reply(cx);
         }
     }

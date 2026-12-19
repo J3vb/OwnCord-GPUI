@@ -97,6 +97,13 @@ impl ServerShell {
         self.autocomplete.list.is_some()
     }
 
+    /// Closes the list and forgets a dismissal: the composer's text was
+    /// replaced without a change event (a send, a channel switch).
+    pub(crate) fn autocomplete_reset(&mut self) {
+        self.autocomplete.list = None;
+        self.autocomplete.dismissed = None;
+    }
+
     /// Opens, updates or closes the list for the token before the caret
     /// (after every composer change).
     pub(crate) fn refresh_autocomplete(&mut self, window: &mut Window, cx: &mut Context<Self>) {

@@ -357,7 +357,9 @@ impl ComposerEditor {
         });
     }
 
-    /// Replaces the text; the caret goes to the end.
+    /// Replaces the text. The caret is not moved to its end and no
+    /// change event is raised (G-466); [`Self::insert`] into an empty field
+    /// does both.
     pub fn set_value(&self, value: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
         let value = value.into();
         self.state

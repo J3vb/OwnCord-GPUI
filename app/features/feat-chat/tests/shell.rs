@@ -1936,3 +1936,32 @@ fn a_pick_away_from_the_token_does_nothing(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     assert_eq!(composer_text(&shell, &mut vcx), "hi @fo 👍 ");
 }
+
+/// A channel switch closes the list, and its draft's token opens it again
+/// on the way back; keys of a composing input method are left alone.
+#[gpui::test]
+fn the_list_follows_the_channel_and_leaves_ime_keys(cx: &mut TestAppContext) {
+    let (shell, _, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    vcx.run_until_parked();
+    vcx.simulate_input("hey @fo");
+    vcx.run_until_parked();
+    assert!(rows(&shell, &mut vcx).is_some());
+    vcx.update(|_, cx| shell.update(cx, |s, cx| s.select_channel(ch(3), cx)));
+    vcx.run_until_parked();
+    assert_eq!(rows(&shell, &mut vcx), None);
+    vcx.simulate_keystrokes("down");
+    vcx.update(|_, cx| shell.update(cx, |s, cx| s.select_channel(ch(fixtures::GENERAL), cx)));
+    vcx.run_until_parked();
+    assert_eq!(rows(&shell, &mut vcx), Some(vec!["@fox".to_owned()]));
+
+    // Keys of a composing input method do not move the list.
+    vcx.simulate_input(" @");
+    vcx.run_until_parked();
+    assert_eq!(rows(&shell, &mut vcx).map(|r| r.len()), Some(5));
+    preedit(&shell, &mut vcx, "ｘ", 1);
+    vcx.simulate_keystrokes("down");
+    assert_eq!(
+        vcx.read_entity(&shell, |s, _| s.autocomplete_pick()),
+        Some(0)
+    );
+}
