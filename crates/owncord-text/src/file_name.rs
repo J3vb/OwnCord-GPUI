@@ -16,6 +16,8 @@ use regex::Regex;
 pub const MAX_FILE_NAME_CHARS: usize = 180;
 /// The name used when nothing of the given one is left.
 pub const FALLBACK_FILE_NAME: &str = "file";
+/// The longest name kept, in UTF-8 bytes: common file systems take 255.
+pub const MAX_FILE_NAME_BYTES: usize = 240;
 /// The longest tail kept as an extension when a long name is cut.
 const MAX_EXTENSION_CHARS: usize = 16;
 
@@ -33,8 +35,12 @@ fn trim_dots_and_spaces(s: &str) -> &str {
     s.trim_matches(|c: char| c == '.' || c.is_whitespace())
 }
 
+fn cut_bytes(text: &str, bytes: usize) -> &str {
+    text.get(..text.floor_char_boundary(bytes)).unwrap_or(text)
+}
+
 fn cap_length(name: &str) -> String {
-    if name.chars().count() <= MAX_FILE_NAME_CHARS {
+    if name.chars().count() <= MAX_FILE_NAME_CHARS && name.len() <= MAX_FILE_NAME_BYTES {
         return name.to_owned();
     }
     let split = name
@@ -45,9 +51,11 @@ fn cap_length(name: &str) -> String {
     match split {
         Some((stem, ext)) => {
             let room = MAX_FILE_NAME_CHARS.saturating_sub(ext.chars().count());
-            format!("{}{ext}", cut(stem, room))
+            let stem = cut(stem, room);
+            let stem = cut_bytes(stem, MAX_FILE_NAME_BYTES.saturating_sub(ext.len()));
+            format!("{stem}{ext}")
         }
-        None => cut(name, MAX_FILE_NAME_CHARS).to_owned(),
+        None => cut_bytes(cut(name, MAX_FILE_NAME_CHARS), MAX_FILE_NAME_BYTES).to_owned(),
     }
 }
 
@@ -95,10 +103,14 @@ mod tests {
 
     #[test]
     fn a_long_name_keeps_its_extension() {
-        let long = format!("{}.tar.gz", "é".repeat(300));
+        let long = format!("{}.tar.gz", "e".repeat(300));
         let cleaned = clean_file_name(&long);
         assert_eq!(cleaned.chars().count(), MAX_FILE_NAME_CHARS);
         assert!(cleaned.ends_with(".gz"));
+        let wide = format!("{}.pdf", "日".repeat(170));
+        let cleaned = clean_file_name(&wide);
+        assert!(cleaned.len() <= MAX_FILE_NAME_BYTES, "{}", cleaned.len());
+        assert!(cleaned.ends_with(".pdf"));
         let odd = format!("{}.{}", "a".repeat(200), "b".repeat(40));
         assert_eq!(clean_file_name(&odd).chars().count(), MAX_FILE_NAME_CHARS);
     }

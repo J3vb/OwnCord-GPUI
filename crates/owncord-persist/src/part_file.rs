@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use tempfile::NamedTempFile;
 
-use crate::error::{PersistError, file_name, io_err};
+use crate::error::{PersistError, io_err};
 
 /// A partly written file; dropping it without [`PartFile::commit`] deletes
 /// what was written.
@@ -30,7 +30,9 @@ impl PartFile {
             _ => Path::new("."),
         };
         let temp = tempfile::Builder::new()
-            .prefix(&format!(".{}.", file_name(target)))
+            // Short and fixed, so any name the folder takes fits once the
+            // random part and the suffix are added.
+            .prefix(".owncord-")
             .suffix(".part")
             .tempfile_in(dir)
             .map_err(io_err(target))?;
@@ -109,6 +111,17 @@ mod tests {
         part.commit().unwrap();
         assert_eq!(std::fs::read(&target).unwrap(), b"new bytes");
         assert_eq!(entries(&d), ["notes.pdf"]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_name_as_long_as_the_folder_takes_still_saves() {
+        let d = dir("long");
+        let target = d.join(format!("{}.zip", "a".repeat(251)));
+        let mut part = PartFile::create(&target).unwrap();
+        part.write(b"x").unwrap();
+        part.commit().unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"x");
         let _ = std::fs::remove_dir_all(&d);
     }
 
