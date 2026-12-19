@@ -22,6 +22,7 @@ pub mod outbox;
 pub mod presence;
 pub mod read_state;
 pub mod rows;
+pub mod search;
 pub mod server_state;
 pub mod session;
 pub mod state;
@@ -44,6 +45,9 @@ pub use rows::{
     Byline, CategoryRow, ChannelRow, EmojiRow, FailReason, GameActivity, ListeningActivity,
     MemberRow, MemberTimeout, Mentions, MessageKey, MessageRow, PresenceRow, Reaction, RoleRow,
     RowState, ServerPolicies, StickerRow, UnreadRow, rich_of, warm_markup,
+};
+pub use search::{
+    NoSearch, RestSearch, SEARCH_PAGE, SearchFailure, SearchRequest, SearchSort, SearchSource,
 };
 pub use server_state::{ServerState, emoji_by_shortcode};
 pub use session::{
