@@ -50,6 +50,14 @@ impl ServerShell {
         });
     }
 
+    /// Opens the pins panel, or leaves it open (a pin row's link).
+    pub(crate) fn open_pins(&mut self, cx: &mut Context<Self>) {
+        let navigator = self.models.read(cx).navigator.clone();
+        if navigator.read(cx).pins_channel().is_none() {
+            self.toggle_pins(cx);
+        }
+    }
+
     /// Closes the pins panel. Returns whether it was open.
     pub(crate) fn close_pins(&mut self, cx: &mut Context<Self>) -> bool {
         let navigator = self.models.read(cx).navigator.clone();

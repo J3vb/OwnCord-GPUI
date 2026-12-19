@@ -282,6 +282,38 @@ fn the_popup_is_anchored_to_its_tab_and_sends_to_the_dm(cx: &mut TestAppContext)
 
 /// A reaction chip and the hover bar in the popup act in the DM, not in
 /// the channel the main pane shows.
+/// A "pinned a message" row in the DM popup is drawn as a pin line, but
+/// its "pinned messages" is plain text: the pins panel is the main
+/// channel's, not the DM's.
+#[gpui::test]
+fn a_popup_pin_row_has_no_pins_link(cx: &mut TestAppContext) {
+    use owncord_client::types::{ChatMessageKind, DeltaGroup, DeltaKind, GroupEvent, Rev};
+
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    r.open_tab(0);
+    let row = fixtures::group_row(DM, 900, 2, ChatMessageKind::PinAdd, GroupEvent::default());
+    let models = r.models.clone();
+    r.vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(2),
+                    vec![DeltaKind::MessagesAppended {
+                        window: WindowKey(ch(DM)),
+                        rows: vec![row],
+                    }],
+                ),
+                cx,
+            );
+        });
+    });
+    r.vcx.run_until_parked();
+    let line = r.bounds("kind-row-0");
+    assert!(r.bounds("dm-popup").contains(&line.center()));
+    assert!(!r.drawn("kind-row-pins-0"));
+}
+
 #[gpui::test]
 fn the_popup_rows_act_in_the_dm(cx: &mut TestAppContext) {
     use std::sync::Arc;

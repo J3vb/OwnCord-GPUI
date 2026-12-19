@@ -1,25 +1,34 @@
 //! Rows the server writes from a kind alone (D-133): a one-line record with
 //! an icon, a sentence and a time, drawn instead of a message. The group DM
-//! events are the first users; the pin rows plug into [`line_of`] the same
-//! way. The sentence is built from the row's `kind` and its data, never from
+//! events and the "pinned a message" rows use it. The sentence is built from the row's `kind` and its data, never from
 //! its `content` (the server's English fallback), and it is set as plain
 //! text, so a group's name is never read as markup or mentions.
 
+use std::ops::Range;
+use std::rc::Rc;
+
 use gpui::{
-    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, Styled as _, div, px,
+    AnyElement, App, ElementId, HighlightStyle, InteractiveElement as _, InteractiveText,
+    IntoElement, ParentElement as _, SharedString, Styled as _, StyledText, UnderlineStyle, Window,
+    div, px,
 };
 use owncord_client::types::{ChatMessageKind, GroupEvent, MessageKind, MessageRow, UserId};
 use owncord_ui::components::day_divider;
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Key, Text, Theme};
 
-/// What a kind row says: its icon and its sentence.
+/// What a kind row says: its icon and its sentence, and the part of the
+/// sentence that opens the pins panel (a pin row's "pinned messages").
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct KindLine {
     pub(crate) icon: IconName,
     pub(crate) text: SharedString,
+    pub(crate) pins_link: Option<Range<usize>>,
 }
+
+/// Stands in for a link while the sentence is worded, so a translation
+/// keeps its own word order.
+const LINK_MARK: char = '\u{E000}';
 
 /// The names a kind row's sentence needs.
 pub(crate) struct Who<'a> {
@@ -98,7 +107,69 @@ pub(crate) fn group_line(row: &MessageRow, who: &Who<'_>) -> Option<KindLine> {
     Some(KindLine {
         icon,
         text: text.resolve(),
+        pins_link: None,
     })
+}
+
+/// The line of a "pinned a message" row, `None` for any other row. Words
+/// as the current client's `pinRows.ts`; the author's name loses any link
+/// marker so the link cannot move into it.
+pub(crate) fn pin_line(row: &MessageRow, who: &Who<'_>) -> Option<KindLine> {
+    if row.kind != Some(MessageKind::Known(ChatMessageKind::PinAdd)) {
+        return None;
+    }
+    let author: String = if Some(row.author) == who.me {
+        Text::new(Key::GroupYou).resolve().to_string()
+    } else {
+        who.author.replace(LINK_MARK, "")
+    };
+    let sentence = Text::new(Key::PinRow)
+        .arg("author", author)
+        .arg("message", Text::new(Key::PinRowMessage).resolve())
+        .arg("pins", LINK_MARK.to_string())
+        .resolve();
+    let label = Text::new(Key::PinRowPins).resolve();
+    let at = sentence.find(LINK_MARK);
+    let text = sentence.replacen(LINK_MARK, &label, 1);
+    Some(KindLine {
+        icon: IconName::Pin,
+        text: text.into(),
+        pins_link: at.map(|at| at..at + label.len()),
+    })
+}
+
+/// Opens the pins panel from a kind row's link.
+pub(crate) type OpenPins = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// A kind row's sentence; its pins link is a link only when `open_pins`
+/// is given (the main chat), else plain text.
+fn sentence(ix: usize, line: KindLine, open_pins: Option<OpenPins>, cx: &App) -> AnyElement {
+    let (Some(range), Some(open)) = (line.pins_link.clone(), open_pins) else {
+        return line.text.into_any_element();
+    };
+    let link = Theme::of(cx).colors.text_link;
+    let text = StyledText::new(line.text).with_highlights([(
+        range.clone(),
+        HighlightStyle {
+            color: Some(link),
+            underline: Some(UnderlineStyle {
+                thickness: px(1.),
+                color: Some(link),
+                wavy: false,
+            }),
+            ..HighlightStyle::default()
+        },
+    )]);
+    // Sized to its text, so the link sits at its end.
+    div()
+        .flex()
+        .min_w_0()
+        .debug_selector(move || format!("kind-row-pins-{ix}"))
+        .child(
+            InteractiveText::new(ElementId::NamedInteger("kind-text".into(), ix as u64), text)
+                .on_click(vec![range], move |_, window, cx| open(window, cx)),
+        )
+        .into_any_element()
 }
 
 /// Draws one kind row `ix` of a list: an optional day divider, then the
@@ -108,6 +179,7 @@ pub(crate) fn kind_row(
     line: KindLine,
     time: SharedString,
     day: Option<SharedString>,
+    open_pins: Option<OpenPins>,
     cx: &App,
 ) -> AnyElement {
     let t = Theme::of(cx);
@@ -129,8 +201,9 @@ pub(crate) fn kind_row(
             div()
                 .flex_1()
                 .min_w_0()
+                .flex()
                 .text_size(t.text.md)
-                .child(line.text),
+                .child(sentence(ix, line, open_pins, cx)),
         )
         .child(div().flex_none().text_size(t.text.xs).child(time));
     match day {
@@ -259,12 +332,40 @@ mod tests {
     }
 
     #[test]
+    fn a_pin_row_has_the_current_clients_words_and_its_pins_link() {
+        let pin = row(ChatMessageKind::PinAdd, 2, GroupEvent::default());
+        let who = |me: i64| Who {
+            me: Some(u(me)),
+            author: "fox",
+            name_of: &|_| None,
+        };
+        let line = pin_line(&pin, &who(1)).unwrap();
+        assert_eq!(line.icon, IconName::Pin);
+        assert_eq!(
+            &*line.text,
+            "fox pinned a message to this channel. See all pinned messages."
+        );
+        assert_eq!(&line.text[line.pins_link.unwrap()], "pinned messages");
+        let mine = pin_line(&pin, &who(2)).unwrap();
+        assert!(mine.text.starts_with("You pinned"));
+        // A name holding the link's stand-in cannot move the link into it.
+        let odd = Who {
+            author: "f\u{E000}ox",
+            ..who(1)
+        };
+        let line = pin_line(&pin, &odd).unwrap();
+        assert!(line.text.starts_with("fox pinned"));
+        assert_eq!(&line.text[line.pins_link.unwrap()], "pinned messages");
+        // Not a group row, and a group row is not a pin row.
+        assert_eq!(say(&pin, 1), None);
+        let leave = row(ChatMessageKind::GroupLeave, 2, GroupEvent::default());
+        assert_eq!(pin_line(&leave, &who(1)), None);
+    }
+
+    #[test]
     fn other_rows_are_not_kind_rows() {
         let mut plain = row(ChatMessageKind::GroupLeave, 2, GroupEvent::default());
         plain.kind = None;
         assert_eq!(say(&plain, 1), None);
-        // A kind this line does not word (a pin) is left to its own lane.
-        let pin = row(ChatMessageKind::PinAdd, 2, GroupEvent::default());
-        assert_eq!(say(&pin, 1), None);
     }
 }
