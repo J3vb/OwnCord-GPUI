@@ -108,7 +108,9 @@ pub fn fill(
     head: Arc<Playhead>,
 ) -> impl FnMut(&mut [f32], usize) + Send + 'static {
     let step = f64::from(clip.rate()) / f64::from(OUT_RATE);
-    let mut pos = 0.0_f64;
+    // A callback made again for the same playhead (the output reopened)
+    // goes on from where the last one stopped.
+    let mut pos = head.at.load(Ordering::Acquire).min(clip.frames()) as f64;
     move |out: &mut [f32], channels: usize| {
         let sought = head.seek.load(Ordering::Acquire);
         if sought != NO_SEEK {

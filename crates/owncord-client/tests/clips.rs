@@ -215,3 +215,21 @@ fn play_after_a_seek_to_the_end_starts_over() {
     assert_eq!(out, vec![0.25; 4]);
     assert!(head.is_playing());
 }
+
+/// The output closed and opened again (a new callback for the same
+/// playhead) goes on from where it was.
+#[test]
+fn a_reopened_output_goes_on_from_where_it_was() {
+    let samples: Vec<i16> = (0..100).map(|i| i * 100).collect();
+    let clip = Arc::new(Clip::new(48_000, 1, samples));
+    let head = Arc::new(Playhead::new(&clip));
+    head.play();
+    let mut first = fill(Arc::clone(&clip), Arc::clone(&head));
+    let mut out = vec![0.; 40];
+    first(&mut out, 1);
+    drop(first);
+    let mut again = fill(Arc::clone(&clip), Arc::clone(&head));
+    let mut out = vec![0.; 1];
+    again(&mut out, 1);
+    assert!((out[0] - 4_000. / 32_768.).abs() < 1e-6, "{out:?}");
+}
