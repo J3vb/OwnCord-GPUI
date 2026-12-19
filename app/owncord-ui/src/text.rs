@@ -649,6 +649,18 @@ pub enum Key {
     ReplyAttachment,
     /// The hover bar's Reply.
     ActionReply,
+    /// The top bar's pin button (UI-29).
+    PinsToggle,
+    /// The pins panel's title.
+    PinsTitle,
+    /// The pins panel's close button.
+    PinsClose,
+    /// A pin card's Unpin.
+    PinsUnpin,
+    /// The pins panel with no pins.
+    PinsEmpty,
+    /// The pins panel when the read failed.
+    PinsLoadFailed,
     /// The hover bar's Edit (own messages).
     ActionEdit,
     /// The message menu's Edit Message.
@@ -1225,6 +1237,12 @@ fn english(key: Key) -> &'static str {
         Key::ReplyDeleted => "Original message was deleted",
         Key::ReplyAttachment => "Attachment",
         Key::ActionReply => "Reply",
+        Key::PinsToggle => "Pinned messages",
+        Key::PinsTitle => "Pinned Messages",
+        Key::PinsClose => "Close pinned messages",
+        Key::PinsUnpin => "Unpin message",
+        Key::PinsEmpty => "This channel doesn't have any pinned messages\u{2026} yet!",
+        Key::PinsLoadFailed => "Failed to load pinned messages",
         Key::ActionEdit => "Edit",
         Key::MenuEdit => "Edit Message",
         Key::EditLabel => "Edit message",

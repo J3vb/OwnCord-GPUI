@@ -22,6 +22,7 @@ use crate::direct::DirectMessages;
 use crate::member_list::MemberList;
 use crate::message_window::MessageWindow;
 use crate::navigator::Navigator;
+use crate::pins::PinChanges;
 use crate::server_list::ServerList;
 use crate::source::AccumulatorSource;
 use crate::voice::{Moderation, VoiceCall, VoiceControl, VoiceRoster};
@@ -71,6 +72,8 @@ pub struct ViewModels {
     pub drafts: Entity<ComposerDrafts>,
     /// The call and the user's own mute and deafen (voice panel, user bar).
     pub voice: Entity<VoiceCall>,
+    /// Pin changes per channel (the pins list).
+    pub pins: Entity<PinChanges>,
     /// Who is in which voice channel, per session.
     rosters: HashMap<SessionId, VoiceRoster>,
     windows: HashMap<WindowKey, Entity<MessageWindow>>,
@@ -102,6 +105,7 @@ impl ViewModels {
             navigator: cx.new(|_| Navigator::new()),
             drafts: cx.new(|_| ComposerDrafts::new()),
             voice: cx.new(|_| VoiceCall::new()),
+            pins: cx.new(|_| PinChanges::new()),
             rosters: HashMap::new(),
             windows: HashMap::new(),
             tz,
@@ -163,6 +167,7 @@ impl ViewModels {
         // tree or the names they show changed.
         let mut voice = false;
         let mut names = false;
+        let mut pins = false;
         for delta in &group.deltas {
             match &delta.kind {
                 DeltaKind::VoiceRosterChanged { roster } => {
@@ -192,8 +197,13 @@ impl ViewModels {
                         });
                     }
                 }
+                DeltaKind::PinsChanged { channel } => {
+                    self.pins.update(cx, |p, _| p.changed(session, *channel));
+                    pins = true;
+                }
                 DeltaKind::SessionEnded => {
                     out.ended = true;
+                    self.pins.update(cx, |p, _| p.session_ended(session));
                     voice |= self.rosters.remove(&session).is_some();
                     self.voice.update(cx, |v, _| v.session_ended(session));
                     out.tree |= self.tree.update(cx, |t, _| t.apply(delta));
@@ -235,6 +245,9 @@ impl ViewModels {
         }
         if names {
             self.refresh_channel_names(cx);
+        }
+        if pins {
+            self.pins.update(cx, |_, cx| cx.notify());
         }
         if voice {
             out.tree |= self.refresh_voice(cx);

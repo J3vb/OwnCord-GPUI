@@ -18,6 +18,7 @@ pub(crate) mod new_message;
 pub mod offline;
 pub mod panels;
 pub(crate) mod pictures;
+pub mod pins;
 pub(crate) mod rich;
 pub mod search;
 pub mod shell;

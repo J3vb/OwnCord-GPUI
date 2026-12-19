@@ -80,6 +80,31 @@ impl ChatActions for ClientChat {
         }
     }
 
+    fn load_pins(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        cx: &mut App,
+    ) -> gpui::Task<Option<Vec<std::sync::Arc<owncord_client::types::MessageRow>>>> {
+        let rx = match self.0.load_pins(session, channel) {
+            Ok(rx) => rx,
+            Err(e) => {
+                tracing::warn!(error = %e, "pins not read");
+                return gpui::Task::ready(None);
+            }
+        };
+        cx.background_executor().spawn(async move {
+            match rx.await {
+                Ok(Ok(rows)) => Some(rows),
+                Ok(Err(e)) => {
+                    tracing::warn!(error = %e, "pins not read");
+                    None
+                }
+                Err(_) => None,
+            }
+        })
+    }
+
     fn load_older(&self, session: SessionId, window: WindowKey, _cx: &mut App) {
         if let Err(e) = self.0.load_older(session, window) {
             tracing::debug!(error = %e, "older page not asked for");

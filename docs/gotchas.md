@@ -1502,6 +1502,13 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-19; Status: resolved (2026-12-19).
 - Refs: `gpui` `elements/list.rs`; `app/owncord-ui/src/message_list.rs`.
 
+### G-465 A pin card's Unpin was drawn outside the panel
+- Symptom: in the 240 px pins panel the Unpin button sat to the right of the panel and clicks missed it.
+- Cause: a flex row sizes its children to their content: the author name and the full date pushed the row wider than the panel, and nothing clipped it.
+- Fix: the name and date share a `flex_1().min_w_0()` column with `truncate()`, and the card is `w_full().min_w_0()`. `the_pin_button_opens_the_pins_in_place_of_the_members` checks the button lies inside the panel.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/features/feat-chat/src/views/pins.rs`.
+
 ## Rich content (lane R)
 
 ### G-441 Feature crate tests do not link in a bare Linux container

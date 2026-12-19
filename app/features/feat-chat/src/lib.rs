@@ -126,6 +126,15 @@ pub trait ChatActions: 'static {
         cx: &mut App,
     );
 
+    /// Reads the pinned messages of `channel`, most recently pinned first
+    /// (the pins panel, UI-29). `None` when the read failed.
+    fn load_pins(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        cx: &mut App,
+    ) -> gpui::Task<Option<Vec<std::sync::Arc<owncord_client::types::MessageRow>>>>;
+
     /// Reads one page of older history into `window` (the reader nears its
     /// oldest row).
     fn load_older(&self, session: SessionId, window: WindowKey, cx: &mut App);

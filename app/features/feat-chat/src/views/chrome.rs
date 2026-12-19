@@ -384,6 +384,24 @@ pub fn top_bar(
                         .child(div().size(px(8.)).rounded_full().bg(dot))
                         .child(Text::new(badge_text(badge)).resolve()),
                 )
+                .when(shell.open.is_some(), |d| {
+                    let me = me.clone();
+                    d.child(
+                        div()
+                            .debug_selector(|| "toggle-pins".into())
+                            .top_bar_control()
+                            .child(
+                                Button::icon(
+                                    "toggle-pins",
+                                    IconName::Pin,
+                                    Text::new(Key::PinsToggle),
+                                )
+                                .on_click(move |_, cx| {
+                                    me.update(cx, |s, cx| s.toggle_pins(cx)).ok();
+                                }),
+                            ),
+                    )
+                })
                 .child(
                     div()
                         .debug_selector(|| "toggle-members".into())

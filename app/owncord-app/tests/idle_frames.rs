@@ -40,6 +40,14 @@ impl ChatActions for NoChat {
     ) -> Result<(), feat_chat::SendRejected> {
         Ok(())
     }
+    fn load_pins(
+        &self,
+        _: SessionId,
+        _: ChannelId,
+        _: &mut gpui::App,
+    ) -> gpui::Task<Option<Vec<std::sync::Arc<owncord_client::types::MessageRow>>>> {
+        gpui::Task::ready(None)
+    }
     fn message_action(
         &self,
         _: SessionId,
