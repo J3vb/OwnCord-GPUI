@@ -683,6 +683,34 @@ pub enum Key {
     PinsEmpty,
     /// The pins panel when the read failed.
     PinsLoadFailed,
+    /// The hover bar's React button: "React".
+    ActionReact,
+    /// The menu's "Add Reaction", also the + chip's name.
+    MenuAddReaction,
+    /// The reaction picker's search placeholder.
+    EmojiSearch,
+    /// The reaction picker when nothing matches.
+    EmojiEmpty,
+    /// Picker category "Recent".
+    EmojiRecent,
+    /// Picker category "Smileys".
+    EmojiSmileys,
+    /// Picker category "People".
+    EmojiPeople,
+    /// Picker category "Nature".
+    EmojiNature,
+    /// Picker category "Food".
+    EmojiFood,
+    /// Picker category "Travel".
+    EmojiTravel,
+    /// Picker category "Activities".
+    EmojiActivities,
+    /// Picker category "Objects".
+    EmojiObjects,
+    /// Picker category "Symbols".
+    EmojiSymbols,
+    /// Picker category "Flags".
+    EmojiFlags,
     /// A pin row: "{author} pinned {message} to this channel. See all {pins}."
     PinRow,
     /// A pin row's "a message".
@@ -1282,6 +1310,20 @@ fn english(key: Key) -> &'static str {
         Key::PinsUnpin => "Unpin message",
         Key::PinsEmpty => "This channel doesn't have any pinned messages\u{2026} yet!",
         Key::PinsLoadFailed => "Failed to load pinned messages",
+        Key::ActionReact => "React",
+        Key::MenuAddReaction => "Add Reaction",
+        Key::EmojiSearch => "Search emoji...",
+        Key::EmojiEmpty => "No emoji found",
+        Key::EmojiRecent => "Recent",
+        Key::EmojiSmileys => "Smileys",
+        Key::EmojiPeople => "People",
+        Key::EmojiNature => "Nature",
+        Key::EmojiFood => "Food",
+        Key::EmojiTravel => "Travel",
+        Key::EmojiActivities => "Activities",
+        Key::EmojiObjects => "Objects",
+        Key::EmojiSymbols => "Symbols",
+        Key::EmojiFlags => "Flags",
         Key::PinRow => "{author} pinned {message} to this channel. See all {pins}.",
         Key::PinRowMessage => "a message",
         Key::PinRowPins => "pinned messages",

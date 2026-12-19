@@ -368,7 +368,7 @@ pub enum EmojiSuggestion {
 /// name once underscores drop (`thumbsup`), an exact keyword, a keyword once
 /// underscores drop, the start of a keyword, anywhere in one. `None`: no
 /// match.
-fn unicode_rank(e: &CatalogEmoji<'_>, q: &str) -> Option<u8> {
+pub(crate) fn unicode_rank(e: &CatalogEmoji<'_>, q: &str) -> Option<u8> {
     let loose = |w: &str| w.replace('_', "") == q;
     let found = e
         .keywords

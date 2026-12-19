@@ -104,8 +104,9 @@ fn reply_quote(row: &MessageRow, window: &MessageWindow) -> Option<ReplyQuote> {
     })
 }
 
-/// The reaction chips under `row`; a click toggles the viewer's reaction.
-fn reactions(row: &MessageRow, ix: usize, ctx: &Rc<RowContext>) -> Option<AnyElement> {
+/// The reaction chips under `row`; a click toggles the viewer's reaction,
+/// and the + chip (when the viewer may react) opens the picker.
+fn reactions(row: &MessageRow, ix: usize, react: bool, ctx: &Rc<RowContext>) -> Option<AnyElement> {
     if row.reactions.is_empty() {
         return None;
     }
@@ -125,14 +126,24 @@ fn reactions(row: &MessageRow, ix: usize, ctx: &Rc<RowContext>) -> Option<AnyEle
     let view = match row.server_id() {
         Some(message) if row.state == RowState::Delivered => {
             let (ctx, list, channel) = (Rc::clone(ctx), Arc::clone(&row.reactions), row.channel);
-            view.on_click(Rc::new(move |chip, _, cx| {
+            let add = Rc::clone(&ctx);
+            let view = view.on_click(Rc::new(move |chip, _, cx| {
                 if let Some(r) = list.get(chip) {
                     let (emoji, mine) = (r.emoji.to_string(), r.me);
                     drop(ctx.shell.update(cx, |shell, cx| {
                         shell.toggle_reaction(channel, message, emoji, mine, cx);
                     }));
                 }
-            }))
+            }));
+            if react {
+                view.on_add(Rc::new(move |window, cx| {
+                    drop(add.shell.update(cx, |shell, cx| {
+                        shell.open_reaction_picker(channel, message, window, cx);
+                    }));
+                }))
+            } else {
+                view
+            }
         }
         _ => view,
     };
@@ -234,7 +245,13 @@ fn row(
         .upgrade()
         .map(|s| s.read(cx).affordances_for(&r.row, cx))
         .unwrap_or_default();
-    let toolbar = super::message_actions::hover_bar(&r.row, ix, gates, &ctx.shell);
+    let quick = ctx
+        .models
+        .read(cx)
+        .recent_emoji
+        .read(cx)
+        .quick(super::message_actions::QUICK_REACTIONS);
+    let toolbar = super::message_actions::hover_bar(&r.row, ix, gates, &ctx.shell, &quick);
     let menu = {
         let (row, shell) = (Arc::clone(&r.row), ctx.shell.clone());
         move |_: &App| super::message_actions::menu_items(&row, gates, &shell)
@@ -276,7 +293,7 @@ fn row(
                     .map(|q| ReplyLine::new(q).into_any_element()),
             )
             .toolbar(toolbar)
-            .footer(reactions(&r.row, ix, ctx))
+            .footer(reactions(&r.row, ix, gates.react, ctx))
             .when_some(r.local_time, |v, local| {
                 v.time_detail(
                     ElementId::NamedInteger("message-time".into(), ix as u64),
