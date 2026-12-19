@@ -124,10 +124,22 @@ fn find_webkit_storage(dir: &Path, depth: usize, found: &mut Vec<WebStore>) {
         } else if kind.is_file()
             && entry.file_name() == "localstorage.sqlite3"
             && dir.file_name().is_some_and(|n| n == "LocalStorage")
+            && dir.parent().is_some_and(webkit_origin_is_ours)
         {
             found.push(WebStore::WebKit(path));
         }
     }
+}
+
+/// Whether a WebKitGTK origin folder belongs to `tauri://localhost`: its
+/// `origin` file names the scheme and host as plain text. A folder without
+/// one is not read.
+fn webkit_origin_is_ours(origin_dir: &Path) -> bool {
+    let Ok(Some(bytes)) = crate::atomic::read_capped(&origin_dir.join("origin"), 4096) else {
+        return false;
+    };
+    let has = |needle: &[u8]| bytes.windows(needle.len()).any(|w| w == needle);
+    has(b"tauri") && has(b"localhost")
 }
 
 fn modified(path: &Path) -> SystemTime {
@@ -408,6 +420,22 @@ mod tests {
         webkit_store(&old, &[("owncord:settings:fontSize", &utf16("14"))]);
         let deep = root.path().join("storage/aa/bb/LocalStorage");
         fs::create_dir_all(&deep).unwrap();
+        fs::write(
+            root.path().join("storage/aa/bb/origin"),
+            b"\x05tauri\x09localhost\x00\x05tauri\x09localhost\x00",
+        )
+        .unwrap();
+        let dev = root.path().join("storage/cc/dd/LocalStorage");
+        fs::create_dir_all(&dev).unwrap();
+        fs::write(
+            root.path().join("storage/cc/dd/origin"),
+            b"\x04http\x09localhost\x01\x8c\x05",
+        )
+        .unwrap();
+        webkit_store(
+            &dev.join("localstorage.sqlite3"),
+            &[("owncord:settings:fontSize", &utf16("12"))],
+        );
         let new = deep.join("localstorage.sqlite3");
         let big = "x".repeat(MAX_WEB_STORAGE_VALUE_BYTES + 1);
         webkit_store(
