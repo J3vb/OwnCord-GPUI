@@ -16,6 +16,7 @@ mod presence;
 mod read_state;
 mod ready;
 mod rest;
+mod server;
 mod voice;
 
 pub use channels::{ChannelCreate, ChannelDelete, ChannelUpdate};
@@ -46,6 +47,10 @@ pub use ready::{Capabilities, ChannelKind, Ready, ReadyCategory, ReadyChannel, V
 pub use rest::{
     HealthReply, LoginOutcome, LoginReply, LoginRequest, MessagePage, RestError, RestUser,
     VerifyTotpRequest,
+};
+pub use server::{
+    ChannelCategories, EmojiUpdate, NsfwAck, ServerSettingsUpdate, SidebarPinOk, SidebarPins,
+    SidebarPinsUpdate, StickerUpdate, UploadPolicyUpdate, WireCategory, WireEmoji, WireSticker,
 };
 pub use voice::{
     VoiceDeafen, VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn,
