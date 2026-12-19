@@ -127,6 +127,12 @@ impl ViewModels {
         self.policies.get(&session).cloned().unwrap_or_default()
     }
 
+    /// Whether `session`'s server builds link cards (read per drawn row,
+    /// so no allocation).
+    pub fn link_cards(&self, session: SessionId) -> bool {
+        self.policies.get(&session).is_some_and(|p| p.link_cards)
+    }
+
     /// The time zone message times are shown in.
     pub fn tz(&self) -> &TimeZone {
         &self.tz
@@ -210,7 +216,7 @@ impl ViewModels {
                     }
                 }
                 DeltaKind::PoliciesChanged { policies } => {
-                    let cards = self.policies(session).link_cards != policies.link_cards;
+                    let cards = self.link_cards(session) != policies.link_cards;
                     self.policies.insert(session, Arc::clone(policies));
                     // Embeds under messages follow the link-card switch.
                     if cards {
