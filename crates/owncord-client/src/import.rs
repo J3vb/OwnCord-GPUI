@@ -10,6 +10,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use owncord_parse::pins::{
     cert_store_key, identity_pin_key, is_valid_cert_fingerprint, merge_identity_pin_slots,
@@ -17,12 +18,12 @@ use owncord_parse::pins::{
 use owncord_persist::{
     MAX_DOCUMENT_BYTES, MAX_IDENTITY_PIN_KEY_BYTES, MAX_PIN_KEY_BYTES, read_capped,
 };
-use owncord_transport::{AddrPolicy, PinImport, PinSnapshot, ServerAddr};
+use owncord_transport::{AddrPolicy, PinImport, PinSnapshot, PinStore, ServerAddr};
 use serde_json::{Map, Value};
 
 use crate::persistence::{LoadIssue, Persistence, SavedDoc};
-use crate::profiles::{ProfileImport, SavedServer};
-use crate::voice_identity::PeerPinImport;
+use crate::profiles::{ProfileImport, ProfileStore, SavedServer};
+use crate::voice_identity::{PeerPinImport, PeerPinStore};
 
 /// The current client's settings file; saved servers are under
 /// [`PROFILES_KEY`].
@@ -101,6 +102,62 @@ pub struct ImportReport {
     pub issues: Vec<(ImportPart, ImportIssue)>,
 }
 
+/// Receives the time the import was answered, to queue a disk write.
+pub trait ImportStateSink: Send + Sync + 'static {
+    /// The import was answered at `at` (unix seconds).
+    fn answered(&self, at: i64);
+}
+
+/// Whether the user answered the one-time import (imported, or chose Not
+/// now), so the first-run offer is shown once.
+pub struct ImportState {
+    answered_at: std::sync::Mutex<Option<i64>>,
+    sink: Option<Arc<dyn ImportStateSink>>,
+}
+
+impl std::fmt::Debug for ImportState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ImportState")
+            .field("answered", &self.answered())
+            .finish_non_exhaustive()
+    }
+}
+
+impl ImportState {
+    /// The state loaded from disk, written through `sink`.
+    #[must_use]
+    pub fn new(answered_at: Option<i64>, sink: Option<Arc<dyn ImportStateSink>>) -> Self {
+        Self {
+            answered_at: std::sync::Mutex::new(answered_at),
+            sink,
+        }
+    }
+
+    /// Whether the import was answered.
+    #[must_use]
+    pub fn answered(&self) -> bool {
+        self.lock().is_some()
+    }
+
+    /// Records the answer at `now` (unix seconds); a later answer keeps
+    /// the first time.
+    pub fn answer(&self, now: i64) {
+        let mut at = self.lock();
+        if at.is_none() {
+            *at = Some(now);
+            if let Some(sink) = &self.sink {
+                sink.answered(now);
+            }
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<i64>> {
+        self.answered_at
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
 /// The current client's app data folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImportSource {
@@ -173,58 +230,103 @@ impl ImportSource {
     }
 }
 
-/// Merges `found` into the live stores of `persistence`. A part whose own
-/// file is unreadable or newer this run is not imported
-/// ([`ImportIssue::NotSaved`]), so nothing is shown that would be lost at
-/// quit.
+/// Merges `found` into the live stores of `persistence`; see
+/// [`ImportTarget::apply`].
 #[must_use]
 pub fn apply(found: &Found, persistence: &Persistence) -> ImportReport {
-    let mut report = ImportReport {
-        dropped: found.dropped,
-        issues: found.issues.clone(),
-        ..ImportReport::default()
-    };
-    let blocked = |doc: SavedDoc| {
-        persistence
-            .problems()
-            .iter()
-            .any(|p| p.doc == doc && matches!(p.issue, LoadIssue::Unreadable | LoadIssue::Newer))
-    };
-    if !found.servers.is_empty() {
-        if blocked(SavedDoc::Servers) {
-            report
-                .issues
-                .push((ImportPart::Servers, ImportIssue::NotSaved));
-        } else {
-            report.servers = persistence.profiles.import(&found.servers);
+    ImportTarget::new(persistence).apply(found)
+}
+
+/// The live stores an import goes into, and whether each part would be
+/// kept this run.
+#[derive(Debug, Clone)]
+pub struct ImportTarget {
+    profiles: Arc<ProfileStore>,
+    pins: Arc<PinStore>,
+    peer_pins: Arc<PeerPinStore>,
+    state: Arc<ImportState>,
+    servers_blocked: bool,
+    pins_blocked: bool,
+}
+
+impl ImportTarget {
+    /// The stores of `persistence`.
+    #[must_use]
+    pub fn new(persistence: &Persistence) -> Self {
+        let blocked = |doc: SavedDoc| {
+            persistence.problems().iter().any(|p| {
+                p.doc == doc && matches!(p.issue, LoadIssue::Unreadable | LoadIssue::Newer)
+            })
+        };
+        Self {
+            profiles: Arc::clone(&persistence.profiles),
+            pins: Arc::clone(&persistence.pins),
+            peer_pins: Arc::clone(&persistence.peer_pins),
+            state: Arc::clone(&persistence.import_state),
+            servers_blocked: blocked(SavedDoc::Servers),
+            pins_blocked: blocked(SavedDoc::Pins),
         }
     }
-    if !found.cert_pins.certs.is_empty() {
-        if blocked(SavedDoc::Pins) {
-            report
-                .issues
-                .push((ImportPart::CertPins, ImportIssue::NotSaved));
-        } else {
-            report.cert_pins = persistence.pins.import(&found.cert_pins);
-        }
+
+    /// Whether the import was answered (imported, or Not now).
+    #[must_use]
+    pub fn answered(&self) -> bool {
+        self.state.answered()
     }
-    if !found.peer_pins.is_empty() {
-        match persistence.peer_pins.import(&found.peer_pins) {
-            Ok(done) => report.peer_pins = done,
-            Err(_) => report
-                .issues
-                .push((ImportPart::PeerPins, ImportIssue::NotSaved)),
-        }
+
+    /// Records Not now: the first-run offer is not shown again.
+    pub fn decline(&self) {
+        self.state.answer(jiff::Timestamp::now().as_second());
     }
-    tracing::info!(
-        servers = report.servers.added,
-        cert_pins = report.cert_pins.added,
-        peer_pins = report.peer_pins.added,
-        dropped = report.dropped,
-        issues = report.issues.len(),
-        "imported from the current client"
-    );
-    report
+
+    /// Merges `found` into the live stores and records the import as
+    /// answered. A part whose own file is unreadable or newer this run is
+    /// not imported ([`ImportIssue::NotSaved`]), so nothing is shown that
+    /// would be lost at quit.
+    #[must_use]
+    pub fn apply(&self, found: &Found) -> ImportReport {
+        let mut report = ImportReport {
+            dropped: found.dropped,
+            issues: found.issues.clone(),
+            ..ImportReport::default()
+        };
+        if !found.servers.is_empty() {
+            if self.servers_blocked {
+                report
+                    .issues
+                    .push((ImportPart::Servers, ImportIssue::NotSaved));
+            } else {
+                report.servers = self.profiles.import(&found.servers);
+            }
+        }
+        if !found.cert_pins.certs.is_empty() {
+            if self.pins_blocked {
+                report
+                    .issues
+                    .push((ImportPart::CertPins, ImportIssue::NotSaved));
+            } else {
+                report.cert_pins = self.pins.import(&found.cert_pins);
+            }
+        }
+        if !found.peer_pins.is_empty() {
+            match self.peer_pins.import(&found.peer_pins) {
+                Ok(done) => report.peer_pins = done,
+                Err(_) => report
+                    .issues
+                    .push((ImportPart::PeerPins, ImportIssue::NotSaved)),
+            }
+        }
+        self.state.answer(jiff::Timestamp::now().as_second());
+        tracing::info!(
+            servers = report.servers.added,
+            cert_pins = report.cert_pins.added,
+            peer_pins = report.peer_pins.added,
+            dropped = report.dropped,
+            issues = report.issues.len(),
+            "imported from the current client"
+        );
+        report
+    }
 }
 
 /// The JSON object in `path`; a missing file is an empty object.
@@ -394,8 +496,6 @@ fn peer_map(map: &Map<String, Value>) -> (BTreeMap<String, String>, usize) {
     reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
 )]
 mod tests {
-    use std::sync::Arc;
-
     use super::*;
     use crate::persistence::PersistRoot;
     use owncord_transport::fingerprint_hex;
@@ -666,5 +766,34 @@ mod tests {
         );
         p.stop().await;
         assert_eq!(std::fs::read(data.join("pins.json")).unwrap(), body);
+    }
+    /// The answer is kept across runs, so the first-run offer shows once:
+    /// an import counts, and so does Not now.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn the_answer_is_saved_and_shown_once() {
+        let old = old_client("answer-old");
+        let ours = Scratch::new("answer-ours");
+        let root = PersistRoot::At(ours.path().to_owned());
+        let p = Persistence::open(&root);
+        let target = ImportTarget::new(&p);
+        assert!(!target.answered());
+        let report = target.apply(&ImportSource::at(old.path().to_owned()).read());
+        assert_eq!(report.servers.added_keys.len(), 2);
+        assert!(target.answered());
+        p.stop().await;
+
+        let again = Persistence::open(&root);
+        assert!(ImportTarget::new(&again).answered());
+        again.stop().await;
+
+        let fresh = Scratch::new("answer-decline");
+        let root = PersistRoot::At(fresh.path().to_owned());
+        let p = Persistence::open(&root);
+        ImportTarget::new(&p).decline();
+        p.stop().await;
+        let again = Persistence::open(&root);
+        assert!(again.import_state.answered());
+        assert!(again.profiles.list().is_empty());
+        again.stop().await;
     }
 }

@@ -91,6 +91,43 @@ impl SavedFileNotice {
     }
 }
 
+/// A server the current client has saved, offered for import (UI-34).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportServer {
+    /// Its server key.
+    pub key: SharedString,
+    /// The name it has there.
+    pub name: SharedString,
+    /// Its address.
+    pub address: SharedString,
+}
+
+/// What an import did with one offered server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImportRowState {
+    /// Added to the saved servers.
+    Imported,
+    /// Already saved here; left as it is.
+    AlreadyHere,
+    /// Not added (the list is full, or its file is not saved this run).
+    Skipped,
+}
+
+/// The result of an import, per offered server in offer order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportDone {
+    /// Each offered server and what happened to it.
+    pub rows: Vec<(ImportServer, ImportRowState)>,
+}
+
+impl ImportDone {
+    /// How many rows are in `state`.
+    #[must_use]
+    pub fn count(&self, state: ImportRowState) -> usize {
+        self.rows.iter().filter(|(_, s)| *s == state).count()
+    }
+}
+
 /// The result of a step.
 pub type StepTask = Task<Result<BackendStep, FailureKind>>;
 
@@ -128,4 +165,20 @@ pub trait ConnectBackend: 'static {
     /// The saved server to sign in to at launch: `Some` at most once per
     /// app run, so a later sign-in screen does not sign in by itself.
     fn take_auto_connect(&self) -> Option<String>;
+    /// Reads the current client's saved servers off the UI thread (UI-34);
+    /// empty when it is not on this PC or has none.
+    fn import_offer(&self, _cx: &mut App) -> Task<Vec<ImportServer>> {
+        Task::ready(Vec::new())
+    }
+    /// Whether the import was answered before (imported, or Not now): the
+    /// first-run card is then not shown by itself.
+    fn import_answered(&self) -> bool {
+        true
+    }
+    /// Imports what [`Self::import_offer`] last read, with its pins.
+    fn import_now(&self) -> Option<ImportDone> {
+        None
+    }
+    /// Records Not now.
+    fn decline_import(&self) {}
 }

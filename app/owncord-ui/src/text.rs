@@ -359,6 +359,42 @@ pub enum Key {
     ServersEmpty,
     /// "Add Server".
     ServersAdd,
+    /// The first-run import card's title (UI-34).
+    ImportTitle,
+    /// "We found the OwnCord app on this PC with {count} servers."
+    ImportFound,
+    /// The same with one server.
+    ImportFoundOne,
+    /// "+{count} more" under the first five offered servers.
+    ImportMore,
+    /// The line about pins coming along.
+    ImportPinsCome,
+    /// The line about passwords.
+    ImportNoPasswords,
+    /// "Not now" on the import card.
+    ImportNotNow,
+    /// "Import {count} servers".
+    ImportButton,
+    /// The same for one server.
+    ImportButtonOne,
+    /// "{count} servers imported" (done state).
+    ImportDoneImported,
+    /// The same for one server.
+    ImportDoneImportedOne,
+    /// ", {count} already here" after the imported count.
+    ImportDoneAlready,
+    /// A row's "Imported" mark.
+    ImportRowImported,
+    /// A row's "Already here" mark.
+    ImportRowAlready,
+    /// A row that was not added.
+    ImportRowSkipped,
+    /// The done state's note.
+    ImportDoneNote,
+    /// "Done" on the import card.
+    ImportDone,
+    /// The link under Add Server that brings the card back.
+    ImportLink,
     /// The row menu's tooltip.
     ServersMenu,
     /// "Remove server" (row menu).
@@ -583,6 +619,24 @@ fn english(key: Key) -> &'static str {
         Key::ServersHeading => "Servers",
         Key::ServersEmpty => "No saved servers yet — add one below.",
         Key::ServersAdd => "Add Server",
+        Key::ImportTitle => "Bring over your servers?",
+        Key::ImportFound => "We found the OwnCord app on this PC with {count} servers.",
+        Key::ImportFoundOne => "We found the OwnCord app on this PC with 1 server.",
+        Key::ImportMore => "+{count} more",
+        Key::ImportPinsCome => "Trusted certificates and voice keys come along.",
+        Key::ImportNoPasswords => "Passwords are not copied: sign in once on each.",
+        Key::ImportNotNow => "Not now",
+        Key::ImportButton => "Import {count} servers",
+        Key::ImportButtonOne => "Import 1 server",
+        Key::ImportDoneImported => "{count} servers imported",
+        Key::ImportDoneImportedOne => "1 server imported",
+        Key::ImportDoneAlready => ", {count} already here",
+        Key::ImportRowImported => "Imported",
+        Key::ImportRowAlready => "Already here",
+        Key::ImportRowSkipped => "Not added",
+        Key::ImportDoneNote => "Sign in once on each; passwords were not copied.",
+        Key::ImportDone => "Done",
+        Key::ImportLink => "Import from the OwnCord app",
         Key::ServersMenu => "Server options",
         Key::ServersRemove => "Remove server",
         Key::ServersRemoveTitle => "Remove saved server?",

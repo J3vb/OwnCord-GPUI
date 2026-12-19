@@ -13,9 +13,10 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 use std::time::Duration;
 
+use feat_connect::import_card::ImportCard;
 use feat_connect::{
-    BackendStep, CertPrompt, ConnectBackend, ConnectView, SavedFileNotice, SignInRequest,
-    SignedInfo, Stage, StepTask,
+    BackendStep, CertPrompt, ConnectBackend, ConnectView, ImportDone, ImportRowState, ImportServer,
+    SavedFileNotice, SignInRequest, SignedInfo, Stage, StepTask,
 };
 use gpui::{
     App, AppContext as _, Entity, SharedString, Task, TestAppContext, VisualTestContext, px, size,
@@ -36,6 +37,9 @@ struct Fake {
     /// (use_saved, remember, auto_login) of each sign-in.
     choices: RefCell<Vec<(bool, bool, bool)>>,
     auto: RefCell<Option<String>>,
+    /// The current client's servers the import offers.
+    offer: Vec<ImportServer>,
+    answered: std::cell::Cell<bool>,
 }
 
 impl Fake {
@@ -135,6 +139,34 @@ impl ConnectBackend for Shared {
     }
     fn take_auto_connect(&self) -> Option<String> {
         self.0.auto.borrow_mut().take()
+    }
+    fn import_offer(&self, _cx: &mut App) -> Task<Vec<ImportServer>> {
+        Task::ready(self.0.offer.clone())
+    }
+    fn import_answered(&self) -> bool {
+        self.0.answered.get()
+    }
+    fn import_now(&self) -> Option<ImportDone> {
+        self.0.answered.set(true);
+        let mut servers = self.0.servers.borrow_mut();
+        let rows = self
+            .0
+            .offer
+            .iter()
+            .map(|o| {
+                let state = if servers.iter().any(|s| s.key == o.key.as_ref()) {
+                    ImportRowState::AlreadyHere
+                } else {
+                    servers.push(saved(&o.key, &o.name, ""));
+                    ImportRowState::Imported
+                };
+                (o.clone(), state)
+            })
+            .collect();
+        Some(ImportDone { rows })
+    }
+    fn decline_import(&self) {
+        self.0.answered.set(true);
     }
     fn add_server(&self, name: &str, address: &str) -> Result<String, ProfileError> {
         let key = address.trim().to_lowercase();
@@ -716,4 +748,91 @@ fn auto_connect_signs_in_at_launch_and_the_menu_turns_it_off(cx: &mut TestAppCon
     );
     vcx.run_until_parked();
     assert!(vcx.debug_bounds("auto-login-home").is_none());
+}
+
+fn offered(key: &str, name: &str) -> ImportServer {
+    ImportServer {
+        key: key.to_owned().into(),
+        name: name.to_owned().into(),
+        address: format!("{key}:8443").into(),
+    }
+}
+
+fn card(view: &Entity<ConnectView>, vcx: &mut VisualTestContext) -> ImportCard {
+    vcx.read_entity(view, |v, _| v.import_card().clone())
+}
+
+/// UI-34: a first start with no saved servers offers the import once; Not
+/// now closes it for good and leaves the link; the link brings it back,
+/// and an import lists the servers and marks each row.
+#[gpui::test]
+fn a_first_start_offers_the_import_once_and_the_link_brings_it_back(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake {
+        offer: (0..7)
+            .map(|i| offered(&format!("s{i}.example"), &format!("Server {i}")))
+            .collect(),
+        ..Fake::default()
+    });
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.run_until_parked();
+    assert_eq!(card(&view, &mut vcx), ImportCard::Offer);
+    assert!(vcx.debug_bounds("import-card").is_some());
+    assert!(vcx.debug_bounds("import-link").is_none());
+
+    view.update(&mut vcx, |v, cx| v.decline_import(cx));
+    vcx.run_until_parked();
+    assert!(fake.answered.get());
+    assert_eq!(card(&view, &mut vcx), ImportCard::Hidden);
+    assert!(vcx.debug_bounds("import-card").is_none());
+    assert!(vcx.debug_bounds("import-link").is_some());
+
+    view.update(&mut vcx, |v, cx| v.open_import(cx));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("import-card").is_some());
+    view.update_in(&mut vcx, |v, window, cx| v.import_now(window, cx));
+    vcx.run_until_parked();
+    let ImportCard::Done(done) = card(&view, &mut vcx) else {
+        panic!("the result shows");
+    };
+    assert_eq!(done.count(ImportRowState::Imported), 7);
+    assert!(vcx.debug_bounds("import-done").is_some());
+    assert!(vcx.debug_bounds("import-row-s0.example").is_some());
+    let listed = vcx.read_entity(&view, |v, _| v.saved_servers().len());
+    assert_eq!(listed, 7);
+
+    view.update(&mut vcx, |v, cx| v.close_import(cx));
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("import-done").is_none());
+}
+
+/// With saved servers, or once answered, the card stays closed; the link
+/// is there while the current client has servers.
+#[gpui::test]
+fn saved_servers_keep_the_card_closed_but_leave_the_link(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake {
+        offer: vec![offered("home.example", "Home")],
+        ..Fake::default()
+    });
+    fake.servers
+        .borrow_mut()
+        .push(saved("home.example", "Home", "alice"));
+    let (view, _, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.run_until_parked();
+    assert_eq!(card(&view, &mut vcx), ImportCard::Hidden);
+    assert!(vcx.debug_bounds("import-link").is_some());
+
+    view.update_in(&mut vcx, |v, window, cx| {
+        v.open_import(cx);
+        v.import_now(window, cx);
+    });
+    let ImportCard::Done(done) = card(&view, &mut vcx) else {
+        panic!("the result shows");
+    };
+    assert_eq!(done.count(ImportRowState::AlreadyHere), 1);
+
+    let none = Rc::new(Fake::default());
+    let (view, _, mut vcx) = open(cx, none);
+    vcx.run_until_parked();
+    assert_eq!(card(&view, &mut vcx), ImportCard::Hidden);
+    assert!(vcx.debug_bounds("import-link").is_none());
 }
