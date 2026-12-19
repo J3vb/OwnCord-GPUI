@@ -2,6 +2,7 @@
 //! NET-7).
 
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use owncord_proto::payloads::{
@@ -57,6 +58,9 @@ pub struct Transport {
     http: reqwest::Client,
     ws_tls: Arc<ClientConfig>,
     options: TransportOptions,
+    /// Set once extension media paths proved not to reach the server
+    /// (`media.rs`); shared by clones.
+    media_suffix_stopped: Arc<AtomicBool>,
 }
 
 impl std::fmt::Debug for Transport {
@@ -102,6 +106,7 @@ impl Transport {
             http,
             ws_tls: Arc::new(ws_tls),
             options,
+            media_suffix_stopped: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -115,6 +120,14 @@ impl Transport {
     #[must_use]
     pub fn options(&self) -> TransportOptions {
         self.options
+    }
+
+    pub(crate) fn http(&self) -> &reqwest::Client {
+        &self.http
+    }
+
+    pub(crate) fn media_suffix_stopped(&self) -> &AtomicBool {
+        &self.media_suffix_stopped
     }
 
     pub(crate) fn ws_tls(&self) -> Arc<ClientConfig> {

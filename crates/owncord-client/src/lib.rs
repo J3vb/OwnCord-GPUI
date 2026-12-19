@@ -15,6 +15,7 @@ pub mod alert_queue;
 pub mod client;
 pub mod error;
 pub mod flow;
+pub mod images;
 pub mod notify;
 pub mod persistence;
 pub mod platform;

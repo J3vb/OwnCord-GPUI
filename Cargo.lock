@@ -6232,6 +6232,7 @@ dependencies = [
 name = "owncord-client"
 version = "0.0.0"
 dependencies = [
+ "image",
  "owncord-core",
  "owncord-crypto",
  "owncord-desktop",
@@ -6243,6 +6244,7 @@ dependencies = [
  "owncord-text",
  "owncord-transport",
  "owncord-voice-api",
+ "quick_cache",
  "secrecy",
  "serde_json",
  "thiserror 2.0.21",
@@ -7206,6 +7208,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e660451e55124f798a69a5af3f49ccfbefbd41910eefd25caf2393e1f3473ec1"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "quick_cache"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "61a4aa7efb13601e9a34f75e34003ebd96843e69c7bd0c6c82a2177b67a2eef5"
+dependencies = [
+ "equivalent",
+ "hashbrown 0.17.2",
 ]
 
 [[package]]
