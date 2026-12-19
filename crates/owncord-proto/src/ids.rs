@@ -93,6 +93,11 @@ wire_id!(
     /// A channel category id.
     CategoryId
 );
+wire_id!(
+    /// A DM message request id (`message_requests` row; `dm_request`,
+    /// `GET /api/v1/dm-requests`).
+    DmRequestId
+);
 
 /// Decodes an optional id where the wire uses `0` (or `null`, or nothing) for
 /// "none". Negative values are refused.

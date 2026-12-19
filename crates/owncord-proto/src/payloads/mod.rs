@@ -11,6 +11,7 @@ mod actions;
 mod channels;
 mod chat;
 mod connection;
+mod dm_requests;
 mod dms;
 mod link_preview;
 mod members;
@@ -39,6 +40,9 @@ pub use connection::{
     Auth, AuthError, AuthOk, ErrorFrame, GameActivityPolicy, MAX_IDENTITY_KEY_LEN,
     NotificationDefault, NotificationLevel, Ping, Pong, ReplaySource, SelfUser, ServerRestart,
     ServerSettings, UploadPolicy, VideoBitrateCap, VoiceTextChat,
+};
+pub use dm_requests::{
+    DmRequest, DmRequestItem, DmRequestList, DmRequestPreview, DmRequestSender, DmRequestState,
 };
 pub use dms::{
     AddGroupMembersRequest, CreateGroupDmRequest, DmChannelClose, DmChannelOpen, DmList, DmSummary,

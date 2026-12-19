@@ -25,8 +25,8 @@ use owncord_proto::payloads::{
     VoiceRosterFrame, VoiceSpeak, VoiceStateFrame, VoiceStateRow, VoiceTokenFrame, VoiceWatch,
 };
 use owncord_proto::{
-    ChannelId, ClientFrame, ClientMessageId, Envelope, MessageId, PROTOCOL_EPOCH, RequestId,
-    ServerMsgType, SessionId, UserId, WsErrorCode,
+    ChannelId, ClientFrame, ClientMessageId, DmRequestId, Envelope, MessageId, PROTOCOL_EPOCH,
+    RequestId, ServerMsgType, SessionId, UserId, WsErrorCode,
 };
 use owncord_transport::{PendingCert, TransportError, WsEvent};
 use secrecy::zeroize::Zeroizing;
@@ -435,6 +435,18 @@ pub enum SessionCommand {
         /// Whether the server took it.
         reply: oneshot::Sender<Result<(), crate::error::ApiError>>,
     },
+    /// Decides a waiting DM message request over REST. The request leaves
+    /// the list when the server says yes; an accept also reads the DM list
+    /// and answers the DM it opened. A 409 or 404 reads the inbox again.
+    DmRequest {
+        /// The request.
+        id: DmRequestId,
+        /// What to do with it.
+        decision: crate::dm_api::RequestDecision,
+        /// The DM an accept opened (`None` for the other decisions), or
+        /// why the server refused.
+        reply: dm_requests::DecisionReply,
+    },
     /// A group DM route (see [`GroupDmOp`]). A reply that carries the
     /// summary is applied to the DM list at once, unless a close or a newer
     /// `dm_channel_open` for the group already arrived; one without (a
@@ -545,6 +557,7 @@ impl std::fmt::Debug for SessionCommand {
             Self::OpenDm { .. } => "OpenDm",
             Self::CloseDm { .. } => "CloseDm",
             Self::GroupDm { .. } => "GroupDm",
+            Self::DmRequest { .. } => "DmRequest",
             Self::UpdateProfile { .. } => "UpdateProfile",
             Self::Privacy { .. } => "Privacy",
             Self::Act { .. } => "Act",
@@ -822,6 +835,27 @@ impl SessionHandle {
     ) -> Result<oneshot::Receiver<Result<(), crate::error::ApiError>>, Busy> {
         let (reply, result) = oneshot::channel();
         self.command(SessionCommand::CloseDm { channel, reply })?;
+        Ok(result)
+    }
+
+    /// Decides a waiting message request; the receiver answers with the DM
+    /// an accept opened (`None` for ignore, delete and block) once the
+    /// server has taken it.
+    ///
+    /// # Errors
+    ///
+    /// [`Busy`] when the command queue is full.
+    pub fn decide_request(
+        &self,
+        id: DmRequestId,
+        decision: crate::dm_api::RequestDecision,
+    ) -> Result<oneshot::Receiver<Result<Option<ChannelId>, crate::error::ApiError>>, Busy> {
+        let (reply, result) = oneshot::channel();
+        self.command(SessionCommand::DmRequest {
+            id,
+            decision,
+            reply,
+        })?;
         Ok(result)
     }
 
@@ -1105,6 +1139,8 @@ type FetchResult = (FetchTicket, Result<Fetched, crate::error::ApiError>);
 enum DmDone {
     Opened(DmOpened),
     Group(Box<GroupDone>),
+    RequestRead(Box<dm_requests::RequestsRead>),
+    RequestDecided(Box<dm_requests::RequestDecided>),
 }
 
 /// A group DM route answered.
@@ -1987,6 +2023,9 @@ impl Task {
                 SessionCommand::GroupDm { reply, .. } => {
                     let _ = reply.send(Err(crate::error::ApiError::Unavailable));
                 }
+                SessionCommand::DmRequest { reply, .. } => {
+                    let _ = reply.send(Err(crate::error::ApiError::Unavailable));
+                }
                 SessionCommand::UpdateProfile { reply, .. } => {
                     let _ = reply.send(Err(crate::error::ApiError::Unavailable));
                 }
@@ -2218,6 +2257,9 @@ impl Task {
         self.post_auth_resends(live, !ctx.expect_ready);
         if !ctx.expect_ready {
             self.revalidate_all(false);
+            // A resume gets no `ready`, and a `dm_request` missed while
+            // away is not replayed: only the inbox has it (D-135).
+            self.start_request_read();
         }
     }
 
@@ -2301,6 +2343,7 @@ impl Task {
                 self.warm_next
                     .get_or_insert_with(|| Instant::now() + crate::warm::WARM_SAVE_EVERY);
                 self.start_list_read();
+                self.start_request_read();
                 self.send_marks(live);
                 // Windows of visible panes survive a ready; repaint them.
                 if let Some(me) = self.domain.me().map(|m| m.id) {
@@ -2442,6 +2485,7 @@ impl Task {
                 self.emit(d);
                 self.send_marks(live);
             }),
+            ServerMsgType::DmRequest => self.dispatch_dm_request(env),
             ServerMsgType::DmChannelClose => decode(env).map(|c: DmChannelClose| {
                 let d = self.domain.apply_dm_close(c.channel_id);
                 self.emit(d);
@@ -2674,6 +2718,11 @@ impl Task {
         match cmd {
             SessionCommand::OpenDm { user, reply } => self.start_open_dm(user, reply),
             SessionCommand::GroupDm { op, reply } => self.start_group_dm(op, reply),
+            SessionCommand::DmRequest {
+                id,
+                decision,
+                reply,
+            } => self.start_decide_request(id, decision, reply),
             SessionCommand::CloseDm { channel, reply } => {
                 let dms = Arc::clone(&self.dms);
                 self.aux.spawn(async move {
@@ -3091,6 +3140,8 @@ impl Task {
     fn finish_dm(&mut self, done: DmDone) {
         match done {
             DmDone::Opened(opened) => self.finish_open_dm(opened),
+            DmDone::RequestRead(r) => self.finish_request_read(*r),
+            DmDone::RequestDecided(r) => self.finish_request_decided(*r),
             DmDone::Group(g) => {
                 if let Some(summary) = &g.summary {
                     let d = self.domain.apply_dm_reply(summary, g.marks);
@@ -3425,6 +3476,7 @@ fn auth_text(auth: &Auth) -> Option<Zeroizing<String>> {
     }
 }
 
+mod dm_requests;
 mod server_frames;
 mod warm_save;
 

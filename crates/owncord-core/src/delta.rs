@@ -202,6 +202,13 @@ pub enum DeltaKind {
         /// Every open DM.
         dms: Arc<[Arc<DmRow>]>,
     },
+    /// The viewer's waiting DM message requests, newest first (the whole
+    /// list; last write wins). The Direct button's request count is the
+    /// list's length: only waiting requests are held.
+    DmRequestsChanged {
+        /// Every waiting request.
+        requests: Arc<[Arc<crate::dm_requests::RequestRow>]>,
+    },
     /// The server's policies (upload limits, member activity, video cap,
     /// notification default, voice text chat). Last write wins.
     PoliciesChanged {
@@ -289,7 +296,7 @@ impl DeltaKind {
 
     /// Whether this delta carries a whole server-wide value of which only
     /// the newest pending one matters (policies, pins, categories, emoji,
-    /// stickers, roles, timeouts, the voice roster).
+    /// stickers, roles, timeouts, the voice roster, DM requests).
     pub fn is_whole_value(&self) -> bool {
         matches!(
             self,
@@ -302,6 +309,7 @@ impl DeltaKind {
                 | Self::RolesChanged { .. }
                 | Self::TimeoutsChanged { .. }
                 | Self::VoiceRosterChanged { .. }
+                | Self::DmRequestsChanged { .. }
         )
     }
 

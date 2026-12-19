@@ -30,6 +30,7 @@ use crate::mem::{MemFrame, MemServerEnd};
 
 mod actions;
 mod groups;
+mod requests;
 mod threads;
 
 /// Events kept for replay (the server's in-memory ring).
@@ -152,6 +153,20 @@ struct State {
     group_204: u32,
     /// Group route replies waiting on the hold.
     group_waiting: u32,
+    /// DM message requests by id.
+    dm_requests: BTreeMap<i64, requests::Request>,
+    /// The next request id.
+    next_request: i64,
+    /// Inbox reads still to park on the hold.
+    request_hold: u32,
+    /// Inbox reads parked on the hold now.
+    request_parked: u32,
+    /// Inbox reads so far.
+    request_reads: u32,
+    /// Decision calls so far, as `action id`.
+    request_calls: Vec<String>,
+    /// Decisions made over REST send no frame to the caller's connections.
+    request_frames_off: bool,
     /// Every search request's path, in order.
     searches: Vec<String>,
     /// Every accepted profile save's request body, in order.
@@ -191,6 +206,8 @@ struct Inner {
     changed: Notify,
     /// `true` while group route replies are held.
     gate: tokio::sync::watch::Sender<bool>,
+    /// `true` while inbox reads are held.
+    request_gate: tokio::sync::watch::Sender<bool>,
 }
 
 /// The fake server. Cheap to clone; tasks end when the last clone drops.
@@ -259,6 +276,13 @@ impl FakeServer {
                     groups: BTreeMap::new(),
                     group_204: 0,
                     group_waiting: 0,
+                    dm_requests: BTreeMap::new(),
+                    next_request: 5_000,
+                    request_hold: 0,
+                    request_parked: 0,
+                    request_reads: 0,
+                    request_calls: Vec::new(),
+                    request_frames_off: false,
                     searches: Vec::new(),
                     profile_saves: Vec::new(),
                     profile_failures: VecDeque::new(),
@@ -281,6 +305,7 @@ impl FakeServer {
                 tasks: Mutex::new(JoinSet::new()),
                 changed: Notify::new(),
                 gate: tokio::sync::watch::channel(false).0,
+                request_gate: tokio::sync::watch::channel(false).0,
             }),
         }
     }

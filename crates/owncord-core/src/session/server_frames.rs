@@ -22,7 +22,7 @@ pub(super) struct ListsRead {
 }
 
 /// One list, retried like a history page while the error is retryable.
-async fn with_retries<T, F, Fut>(mut call: F) -> Result<T, ApiError>
+pub(super) async fn with_retries<T, F, Fut>(mut call: F) -> Result<T, ApiError>
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = Result<T, ApiError>>,
