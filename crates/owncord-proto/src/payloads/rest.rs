@@ -260,3 +260,21 @@ pub struct MessagePage {
     #[serde(default)]
     pub has_more: bool,
 }
+
+/// `GET /api/v1/channels/{id}/messages/{messageId}/reactions/{emoji}/users`
+/// reply: who reacted with one emoji, oldest first, at most 100.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ReactionUsers {
+    /// The users.
+    #[serde(default)]
+    pub users: Vec<ReactionUser>,
+}
+
+/// One user of [`ReactionUsers`].
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ReactionUser {
+    /// User id.
+    pub id: UserId,
+    /// Handle.
+    pub username: String,
+}

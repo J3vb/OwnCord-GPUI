@@ -25,8 +25,8 @@ use owncord_proto::payloads::{
     VoiceRosterFrame, VoiceSpeak, VoiceStateFrame, VoiceStateRow, VoiceTokenFrame, VoiceWatch,
 };
 use owncord_proto::{
-    ChannelId, ClientFrame, ClientMessageId, Envelope, PROTOCOL_EPOCH, RequestId, ServerMsgType,
-    SessionId, UserId, WsErrorCode,
+    ChannelId, ClientFrame, ClientMessageId, Envelope, MessageId, PROTOCOL_EPOCH, RequestId,
+    ServerMsgType, SessionId, UserId, WsErrorCode,
 };
 use owncord_transport::{PendingCert, TransportError, WsEvent};
 use secrecy::zeroize::Zeroizing;
@@ -504,6 +504,19 @@ pub enum SessionCommand {
         /// The pinned messages as rows.
         reply: oneshot::Sender<Result<Vec<Arc<MessageRow>>, crate::error::ApiError>>,
     },
+    /// Read who reacted to `message` with `emoji` (REST), oldest first.
+    LoadReactionUsers {
+        /// The channel or DM.
+        channel: ChannelId,
+        /// The message.
+        message: MessageId,
+        /// The emoji as the reaction carries it.
+        emoji: String,
+        /// The users.
+        reply: oneshot::Sender<
+            Result<Vec<owncord_proto::payloads::ReactionUser>, crate::error::ApiError>,
+        >,
+    },
     /// Graceful close (teardown step 3).
     Close {
         /// Answered when the socket is closed.
@@ -536,6 +549,7 @@ impl std::fmt::Debug for SessionCommand {
             Self::Privacy { .. } => "Privacy",
             Self::Act { .. } => "Act",
             Self::LoadPins { .. } => "LoadPins",
+            Self::LoadReactionUsers { .. } => "LoadReactionUsers",
             Self::ThreadAct { .. } => "ThreadAct",
             Self::LoadThreads { .. } => "LoadThreads",
             Self::Close { .. } => "Close",
@@ -2825,6 +2839,12 @@ impl Task {
                 reply,
             } => self.act(live, request, channel, message, action, reply),
             SessionCommand::LoadPins { channel, reply } => self.load_pins(channel, reply),
+            SessionCommand::LoadReactionUsers {
+                channel,
+                message,
+                emoji,
+                reply,
+            } => self.load_reaction_users(channel, message, &emoji, reply),
             SessionCommand::ThreadAct {
                 request,
                 action,

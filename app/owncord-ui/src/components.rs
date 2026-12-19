@@ -837,6 +837,9 @@ pub struct Chip {
 /// Called with the index of the chip clicked.
 pub type OnChip = std::rc::Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
+/// Builds the hover tooltip of the chip at the index.
+pub type ChipTooltip = std::rc::Rc<dyn Fn(usize, &mut Window, &mut App) -> gpui::AnyView>;
+
 /// The reaction chips under a message (UI-27): emoji and count, the
 /// viewer's own outlined in the accent with a tinted fill. A click toggles
 /// the viewer's reaction.
@@ -846,6 +849,7 @@ pub struct ReactionChips {
     chips: Vec<Chip>,
     on_click: Option<OnChip>,
     on_add: Option<OnPress>,
+    tooltip: Option<ChipTooltip>,
 }
 
 impl ReactionChips {
@@ -856,7 +860,15 @@ impl ReactionChips {
             chips,
             on_click: None,
             on_add: None,
+            tooltip: None,
         }
+    }
+
+    /// Hovering a chip shows the view `f` builds (who reacted).
+    #[must_use]
+    pub fn tooltip(mut self, f: ChipTooltip) -> Self {
+        self.tooltip = Some(f);
+        self
     }
 
     /// Clicks toggle the viewer's reaction; without it the chips only show.
@@ -915,6 +927,13 @@ impl RenderOnce for ReactionChips {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(chip.count.to_string()),
                     );
+                let chip_el = match &self.tooltip {
+                    Some(f) => {
+                        let f = std::rc::Rc::clone(f);
+                        chip_el.tooltip(move |window, cx| f(ix, window, cx))
+                    }
+                    None => chip_el,
+                };
                 match &self.on_click {
                     Some(f) => {
                         let f = std::rc::Rc::clone(f);

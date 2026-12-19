@@ -48,6 +48,33 @@ impl NameIndex {
         h.finish()
     }
 
+    /// The member name of `id`, `None` for someone not in the member list.
+    pub(crate) fn member_name(&self, id: UserId) -> Option<SharedString> {
+        self.users.get(&id).map(|(name, _)| name.clone())
+    }
+
+    /// The viewer.
+    pub(crate) fn viewer(&self) -> Option<UserId> {
+        self.me
+    }
+
+    /// An index of `members` (id, member name) seen by `me`.
+    #[cfg(test)]
+    pub(crate) fn for_tests(me: Option<UserId>, members: &[(i64, &str)]) -> Self {
+        let mut index = Self {
+            me,
+            ..Self::default()
+        };
+        for (id, name) in members {
+            if let Some(id) = UserId::new(*id) {
+                index
+                    .users
+                    .insert(id, ((*name).to_owned().into(), Arc::from(*name)));
+            }
+        }
+        index
+    }
+
     /// Indexes `m`.
     pub(crate) fn build(m: &ViewModels, cx: &App) -> Self {
         let me = me(m, cx);

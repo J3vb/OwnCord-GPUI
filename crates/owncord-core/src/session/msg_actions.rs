@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use owncord_proto::payloads::{
     ChatDelete, ChatEdit, ChatPinned, MessagePage, ReactionAction, ReactionAdd, ReactionRemove,
-    ReactionTarget, ReactionUpdate, message_too_long, reaction_is_valid,
+    ReactionTarget, ReactionUpdate, ReactionUser, message_too_long, reaction_is_valid,
 };
 use owncord_proto::{ChannelId, MessageId, RequestId};
 use owncord_transport::TransportError;
@@ -235,6 +235,25 @@ impl Task {
                     .collect()
             });
             let _ = reply.send(rows);
+        });
+    }
+
+    pub(super) fn load_reaction_users(
+        &mut self,
+        channel: ChannelId,
+        message: MessageId,
+        emoji: &str,
+        reply: oneshot::Sender<Result<Vec<ReactionUser>, ApiError>>,
+    ) {
+        let Ok(permit) = Arc::clone(&self.action_calls).try_acquire_owned() else {
+            let _ = reply.send(Err(ApiError::Transport(TransportError::Closed)));
+            return;
+        };
+        let read = self.history.reaction_users(channel, message, emoji);
+        self.aux.spawn(async move {
+            let result = read.await;
+            drop(permit);
+            let _ = reply.send(result.map(|r| r.users));
         });
     }
 

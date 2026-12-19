@@ -298,6 +298,41 @@ async fn a_pin_shows_on_the_row_and_in_the_pins_list() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_reaction_users_read_names_who_reacted_with_that_emoji() {
+    let server = FakeServer::new();
+    server.add_account(TOKEN, ME, "me");
+    let id = server.post(1, OTHER, "vote");
+    server.react(id, OTHER, "👍", true);
+    server.react(id, ME, "👍", true);
+    server.react(id, OTHER, "🎉", true);
+    let h = Harness::connected(&server).await;
+
+    let read = |emoji: &str| {
+        let (reply, rx) = oneshot::channel();
+        h.handle
+            .command(SessionCommand::LoadReactionUsers {
+                channel: ch(),
+                message: MessageId::new(id).unwrap(),
+                emoji: emoji.to_owned(),
+                reply,
+            })
+            .unwrap();
+        rx
+    };
+    let thumbs = read("👍").await.unwrap().unwrap();
+    let mut ids: Vec<i64> = thumbs.iter().map(|u| u.id.get()).collect();
+    ids.sort_unstable();
+    let mut want = vec![ME, OTHER];
+    want.sort_unstable();
+    assert_eq!(ids, want);
+    let party = read("🎉").await.unwrap().unwrap();
+    assert_eq!(party.len(), 1);
+    assert_eq!(party[0].username, format!("user{OTHER}"));
+    assert!(read("🙃").await.unwrap().unwrap().is_empty());
+    h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_reply_carries_its_parent_and_loses_the_snippet_when_it_is_deleted() {
     let server = FakeServer::new();
     server.add_account(TOKEN, ME, "me");

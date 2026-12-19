@@ -59,6 +59,10 @@ use crate::voice_identity::{IdentityError, LoadedIdentity, PeerPinStore, load_id
 pub type PinsReply =
     oneshot::Receiver<Result<Vec<Arc<owncord_core::MessageRow>>, owncord_core::ApiError>>;
 
+/// The answer of [`ClientHandle::load_reaction_users`]: who reacted.
+pub type ReactionUsersReply =
+    oneshot::Receiver<Result<Vec<owncord_proto::payloads::ReactionUser>, owncord_core::ApiError>>;
+
 /// The answer of [`ClientHandle::load_threads`]: one page of threads.
 pub type ThreadsReceiver =
     oneshot::Receiver<Result<owncord_proto::payloads::ThreadPage, owncord_core::ApiError>>;
@@ -1016,6 +1020,30 @@ impl ClientHandle {
         let (reply, rx) = oneshot::channel();
         self.session_handle(session)?
             .command(SessionCommand::LoadPins { channel, reply })?;
+        Ok(rx)
+    }
+
+    /// Reads who reacted to `message` with `emoji`, oldest first, at most
+    /// 100 (the reaction tooltip, UI-27).
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn load_reaction_users(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        message: MessageId,
+        emoji: &str,
+    ) -> Result<ReactionUsersReply, ClientError> {
+        let (reply, rx) = oneshot::channel();
+        self.session_handle(session)?
+            .command(SessionCommand::LoadReactionUsers {
+                channel,
+                message,
+                emoji: emoji.to_owned(),
+                reply,
+            })?;
         Ok(rx)
     }
 

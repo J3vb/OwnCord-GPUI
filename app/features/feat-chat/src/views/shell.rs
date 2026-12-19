@@ -108,6 +108,8 @@ pub struct ServerShell {
     pub(crate) pins_ticket: u64,
     /// The open reaction picker (UI-27).
     pub(crate) reaction_picker: Option<super::reaction_picker::OpenPicker>,
+    /// The who-reacted reads (UI-27).
+    pub(crate) reactors: super::reactors::ReactorCache,
     /// The confirm dialog last opened.
     pub(crate) confirm: Option<gpui::WeakEntity<owncord_ui::ConfirmDialog>>,
     /// The session the open confirm dialog is about.
@@ -306,6 +308,7 @@ impl ServerShell {
             pins: None,
             pins_ticket: 0,
             reaction_picker: None,
+            reactors: super::reactors::ReactorCache::default(),
             composer,
             open: None,
             today,
@@ -947,6 +950,16 @@ mod tests {
             _: &mut gpui::App,
         ) -> Result<(), crate::SendRejected> {
             Ok(())
+        }
+        fn load_reaction_users(
+            &self,
+            _: SessionId,
+            _: ChannelId,
+            _: owncord_client::types::MessageId,
+            _: &str,
+            _: &mut gpui::App,
+        ) -> gpui::Task<Option<Vec<owncord_client::types::ReactionUser>>> {
+            gpui::Task::ready(None)
         }
         fn load_pins(
             &self,
