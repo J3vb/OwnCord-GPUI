@@ -92,6 +92,30 @@ impl Pictures {
         }
     }
 
+    /// The image at `url` on another site, fetched through the broker in
+    /// `session`'s partition and decoded for a box of `width` x `height`
+    /// physical pixels; starts loading it if needed. The caller has the
+    /// user's consent (UI-21).
+    pub fn external(
+        session: SessionId,
+        url: &str,
+        width: u32,
+        height: u32,
+        cx: &App,
+    ) -> ImageState<Arc<RenderImage>> {
+        Self::get(external_key(session, url, width, height), cx)
+    }
+
+    /// Tries a failed image from another site again.
+    pub fn retry_external(session: SessionId, url: &str, width: u32, height: u32, cx: &App) {
+        if let (Some(p), Some(k)) = (
+            cx.try_global::<Self>(),
+            external_key(session, url, width, height),
+        ) {
+            p.store.retry(&k);
+        }
+    }
+
     fn get(key: Option<ImageKey>, cx: &App) -> ImageState<Arc<RenderImage>> {
         match (cx.try_global::<Self>(), key) {
             (Some(p), Some(k)) => p.store.get(&k),
@@ -149,6 +173,14 @@ fn card_key(session: SessionId, hash: &ImageHash, width: u32, height: u32) -> Im
         source: ImageSource::LinkCard(hash.clone()),
         fit: Fit { width, height },
     }
+}
+
+fn external_key(session: SessionId, url: &str, width: u32, height: u32) -> Option<ImageKey> {
+    Some(ImageKey {
+        session,
+        source: ImageSource::external(url)?,
+        fit: Fit { width, height },
+    })
 }
 
 fn key(session: SessionId, id: &str, width: u32, height: u32) -> Option<ImageKey> {

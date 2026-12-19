@@ -1644,6 +1644,13 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-19; Status: resolved (2026-12-19).
 - Refs: `app/owncord-ui/src/kit.rs`.
 
+### G-454 A single picture's row was measured as tall as a column-wide picture
+- Symptom: a message with one 800 x 600 picture drew it at 420 x 315, but its row was about 560 px tall, with empty space under the picture; a link to an image did the same with its 320 x 240 box.
+- Cause: the picture block was `w_full()` with `max_w(px(width))` and an `aspect_ratio`. When the message list measures a row (width given, height min-content), taffy takes the block's height from the column's width through the aspect ratio before `max_w` narrows it; the paint pass then clamps the width, so the row's measured height and the picture's drawn height disagree.
+- Fix: the block sets its own width, `w(px(width))`, with `max_w(relative(1.))` so it still narrows in a narrow column; its height then follows the width it really has. Tests: `a_single_picture_row_is_as_tall_as_its_picture` and the row check in `choosing_auto_loads_every_concealed_item_on_the_server` (`feat-chat/tests/shell.rs`).
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/features/feat-chat/src/views/pictures.rs`, `app/features/feat-chat/src/views/external.rs`.
+
 ## Import from the current client (lane I)
 
 ### G-500 The current client's preferences live only in its webview storage

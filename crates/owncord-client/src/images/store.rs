@@ -1,5 +1,6 @@
-//! `ImageStore`: fetches pictures from a session's server, decodes them off
-//! the async threads and keeps them in a byte-weighted memory cache (D-18,
+//! `ImageStore`: fetches pictures from a session's server, or from another
+//! site through the external-content broker (D-210), decodes them off the
+//! async threads and keeps them in a byte-weighted memory cache (D-18,
 //! section 8 "Images").
 //!
 //! - One load per key at a time; a failed key stays failed until
@@ -22,7 +23,7 @@ use std::time::Duration;
 use owncord_persist::BlobCache;
 use owncord_proto::SessionId;
 use owncord_proto::payloads::ImageHash;
-use owncord_transport::{MediaReply, TransportError};
+use owncord_transport::{Failure, MediaReply, TransportError};
 use tokio::sync::{Semaphore, watch};
 use tokio_util::sync::CancellationToken;
 
@@ -45,6 +46,9 @@ pub enum ImageSource {
     },
     /// A link card's thumbnail.
     LinkCard(ImageHash),
+    /// An image on another site, fetched through the external-content
+    /// broker; never kept on disk.
+    External(Arc<str>),
 }
 
 impl ImageSource {
@@ -62,28 +66,44 @@ impl ImageSource {
         })
     }
 
-    /// The name of its bytes in the account's blob cache. Attachment ids
-    /// are hashed, so ids that differ only in case stay apart on file
-    /// systems that ignore case.
-    pub fn blob_key(&self) -> String {
+    /// An image on another site; `None` unless `url` is `https` and at most
+    /// [`MAX_EXTERNAL_URL_BYTES`] long (the broker checks the rest).
+    pub fn external(url: &str) -> Option<Self> {
+        (url.len() <= MAX_EXTERNAL_URL_BYTES && url.starts_with("https://"))
+            .then(|| Self::External(Arc::from(url)))
+    }
+
+    /// The name of its bytes in the account's blob cache; `None` for an
+    /// image from another site, which stays in memory. Attachment ids are
+    /// hashed, so ids that differ only in case stay apart on file systems
+    /// that ignore case.
+    pub fn blob_key(&self) -> Option<String> {
         match self {
             Self::Attachment { id, thumb } => {
                 let kind = if *thumb { 't' } else { 'f' };
-                format!("{kind}-{}", owncord_crypto::sha256_hex(id.as_bytes()))
+                Some(format!(
+                    "{kind}-{}",
+                    owncord_crypto::sha256_hex(id.as_bytes())
+                ))
             }
-            Self::LinkCard(hash) => format!("l-{}", hash.as_str()),
+            Self::LinkCard(hash) => Some(format!("l-{}", hash.as_str())),
+            Self::External(_) => None,
         }
     }
 
-    /// The server-relative path.
-    pub fn path(&self) -> String {
+    /// The server-relative path; `None` for an image from another site.
+    pub fn path(&self) -> Option<String> {
         match self {
-            Self::Attachment { id, thumb: true } => format!("/api/v1/files/{id}/thumb"),
-            Self::Attachment { id, thumb: false } => format!("/api/v1/files/{id}"),
-            Self::LinkCard(hash) => format!("/api/v1/link-previews/images/{}", hash.as_str()),
+            Self::Attachment { id, thumb: true } => Some(format!("/api/v1/files/{id}/thumb")),
+            Self::Attachment { id, thumb: false } => Some(format!("/api/v1/files/{id}")),
+            Self::LinkCard(hash) => Some(format!("/api/v1/link-previews/images/{}", hash.as_str())),
+            Self::External(_) => None,
         }
     }
 }
+
+/// The longest URL an external image source takes (the broker's own cap).
+pub const MAX_EXTERNAL_URL_BYTES: usize = 2048;
 
 /// One cached picture: a session's source decoded for a box size.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -105,6 +125,10 @@ pub enum ImageFailure {
     Decode(DecodeFailure),
     /// Decoding ran over its time budget.
     TimedOut,
+    /// The external-content broker refused it (a blocked destination, too
+    /// many redirects, too large, or not an image); only
+    /// [`ImageStore::retry`] tries again.
+    Refused,
 }
 
 /// A picture's state for a view.
@@ -133,6 +157,29 @@ pub trait MediaFetch: Send + Sync + 'static {
     fn blobs(&self, _session: SessionId) -> Option<Arc<BlobCache>> {
         None
     }
+
+    /// The bytes of the image at `url` on another site, through the
+    /// external-content broker in `session`'s partition. The caller has the
+    /// user's consent (UI-21).
+    fn external(
+        &self,
+        _session: SessionId,
+        _url: Arc<str>,
+    ) -> BoxFuture<'_, Result<Arc<Vec<u8>>, Failure>> {
+        Box::pin(async { Err(Failure::Unavailable) })
+    }
+}
+
+/// The store's failure for a broker refusal: a network failure is retried
+/// like the server's (on reconnect), a refusal only on Retry.
+fn external_failure(f: Failure) -> ImageFailure {
+    match f {
+        Failure::Unavailable | Failure::ExpiredHandle => ImageFailure::Unavailable,
+        Failure::BlockedDestination
+        | Failure::TooManyRedirects
+        | Failure::Oversized
+        | Failure::WrongType => ImageFailure::Refused,
+    }
 }
 
 /// Limits and budgets.
@@ -143,6 +190,11 @@ pub struct ImageStoreConfig {
     /// Fetches at once in all; a fetched body keeps its slot until it is
     /// decoded.
     pub global: usize,
+    /// Fetches from other sites at once for one session, apart from
+    /// `per_session`, so slow sites never hold the server's slots.
+    pub external_per_session: usize,
+    /// Fetches from other sites at once in all, apart from `global`.
+    pub external_global: usize,
     /// Decodes at once.
     pub decoders: usize,
     /// Memory cache size in bytes.
@@ -156,6 +208,8 @@ impl Default for ImageStoreConfig {
         Self {
             per_session: 6,
             global: 16,
+            external_per_session: 2,
+            external_global: 6,
             decoders: std::thread::available_parallelism().map_or(2, |n| n.get().clamp(1, 4)),
             cache_bytes: 96 * 1024 * 1024,
             decode_budget: Duration::from_secs(5),
@@ -186,6 +240,8 @@ struct State {
 
 struct Live {
     permits: Arc<Semaphore>,
+    /// The session's slots for images from other sites.
+    external: Arc<Semaphore>,
     cancel: CancellationToken,
 }
 
@@ -196,6 +252,7 @@ struct Inner<P> {
     cache: Cache<P>,
     state: Mutex<State>,
     global: Arc<Semaphore>,
+    external_global: Arc<Semaphore>,
     decoders: Arc<Semaphore>,
     ready: watch::Sender<u64>,
     runtime: tokio::runtime::Handle,
@@ -258,6 +315,7 @@ impl<P: Clone + Send + Sync + 'static> ImageStore<P> {
                 cache,
                 state: Mutex::new(State::default()),
                 global: Arc::new(Semaphore::new(config.global.max(1))),
+                external_global: Arc::new(Semaphore::new(config.external_global.max(1))),
                 decoders: Arc::new(Semaphore::new(config.decoders.max(1))),
                 ready: watch::channel(0).0,
                 runtime,
@@ -294,12 +352,18 @@ impl<P: Clone + Send + Sync + 'static> ImageStore<P> {
         if !st.loading.insert(key.clone()) {
             return ImageState::Loading;
         }
-        let per_session = self.inner.config.per_session.max(1);
+        let config = self.inner.config;
         let live = st.sessions.entry(key.session).or_insert_with(|| Live {
-            permits: Arc::new(Semaphore::new(per_session)),
+            permits: Arc::new(Semaphore::new(config.per_session.max(1))),
+            external: Arc::new(Semaphore::new(config.external_per_session.max(1))),
             cancel: CancellationToken::new(),
         });
-        let (permits, cancel) = (Arc::clone(&live.permits), live.cancel.clone());
+        let permits = if matches!(key.source, ImageSource::External(_)) {
+            Arc::clone(&live.external)
+        } else {
+            Arc::clone(&live.permits)
+        };
+        let cancel = live.cancel.clone();
         drop(st);
         let inner = Arc::clone(&self.inner);
         let key = key.clone();
@@ -376,19 +440,28 @@ impl<P: Clone + Send + Sync + 'static> Inner<P> {
         // within the global limit however slow the decoders or the disk are;
         // the session's own slot frees once the bytes are in. The session
         // slot comes first, so a load waiting on it holds no global slot.
+        // Images from other sites count against slots of their own, so a
+        // stalling site never keeps the server's pictures waiting.
         let mine = permits
             .acquire_owned()
             .await
             .map_err(|_| ImageFailure::Unavailable)?;
-        let all = Arc::clone(&self.global)
+        let global = if matches!(key.source, ImageSource::External(_)) {
+            &self.external_global
+        } else {
+            &self.global
+        };
+        let all = Arc::clone(global)
             .acquire_owned()
             .await
             .map_err(|_| ImageFailure::Unavailable)?;
-        let blobs = self.fetch.blobs(key.session);
-        let blob_key = key.source.blob_key();
+        let blobs = key
+            .source
+            .blob_key()
+            .and_then(|k| Some((self.fetch.blobs(key.session)?, k)));
         let cached = match &blobs {
-            Some(b) => {
-                let (b, k) = (Arc::clone(b), blob_key.clone());
+            Some((b, k)) => {
+                let (b, k) = (Arc::clone(b), k.clone());
                 tokio::task::spawn_blocking(move || b.get(&k))
                     .await
                     .ok()
@@ -397,15 +470,24 @@ impl<P: Clone + Send + Sync + 'static> Inner<P> {
             None => None,
         };
         let from_disk = cached.is_some();
-        let bytes = if let Some(bytes) = cached {
-            bytes
-        } else {
-            let cap = u64::try_from(MAX_INPUT_BYTES).unwrap_or(u64::MAX);
-            self.fetch
-                .fetch(key.session, key.source.path(), cap)
+        let bytes = match (cached, &key.source) {
+            (Some(bytes), _) => Arc::new(bytes),
+            (None, ImageSource::External(url)) => self
+                .fetch
+                .external(key.session, Arc::clone(url))
                 .await
-                .map_err(|_| ImageFailure::Unavailable)?
-                .bytes
+                .map_err(external_failure)?,
+            (None, source) => {
+                let cap = u64::try_from(MAX_INPUT_BYTES).unwrap_or(u64::MAX);
+                let path = source.path().ok_or(ImageFailure::Unavailable)?;
+                Arc::new(
+                    self.fetch
+                        .fetch(key.session, path, cap)
+                        .await
+                        .map_err(|_| ImageFailure::Unavailable)?
+                        .bytes,
+                )
+            }
         };
         drop(mine);
         let decoder = Arc::clone(&self.decoders)
@@ -427,7 +509,7 @@ impl<P: Clone + Send + Sync + 'static> Inner<P> {
         // The disk write runs on its own, outside the decode budget: only
         // bytes that decoded are kept, and a disk copy that no longer decodes
         // is dropped and counts as a fetch failure, so a retry fetches it.
-        if let Some(b) = blobs {
+        if let Some((b, blob_key)) = blobs {
             match (&decoded, from_disk) {
                 (Ok(_), false) => {
                     drop(tokio::task::spawn_blocking(move || {

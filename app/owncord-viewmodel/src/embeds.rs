@@ -1,15 +1,18 @@
 //! Link previews (UI-20, D-158): which embeds a message shows under its
-//! text, from the cards the server built.
+//! text, from the cards the server built, and the links that are images on
+//! another site (UI-21, D-210).
 //!
-//! A server that builds cards (`ready.capabilities.link_previews`) is the
-//! only source here: the viewer's computer contacts only that server (the
-//! card text came with the message, the thumbnail from
-//! `/api/v1/link-previews/images/{hash}`), so no external-content consent
-//! applies. A link that is itself an image, and every link on a server that
-//! builds no cards, is fetched from its site and waits for UI-21.
+//! A server-built card needs no consent: the viewer's computer contacts only
+//! that server (the card text came with the message, the thumbnail from
+//! `/api/v1/link-previews/images/{hash}`). A link that is itself an image is
+//! fetched from its site, so it shows only once the user lets it
+//! ([`concealed`]). Every other link on a server that builds no cards waits
+//! for local previews.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
+use owncord_client::ExternalChoice;
 use owncord_client::types::{LinkPreview, LinkPreviewImage};
 use owncord_text::embed_link::{
     MAX_EMBEDS, card_matches, embed_links, is_direct_image_url, youtube_id,
@@ -53,6 +56,51 @@ pub enum Embed {
         /// The still the server stored.
         still: Option<LinkPreviewImage>,
     },
+    /// A link to an image on another site, shown as a picture (UI-18) once
+    /// the user lets it load (UI-21).
+    ExternalImage {
+        /// The `https` URL fetched, re-serialised by the link policy.
+        url: Arc<str>,
+        /// Its host as the link policy shows it.
+        host: Arc<str>,
+    },
+}
+
+/// Whether an item from another site shows only its "Load external content"
+/// button: unless the server's choice is to load automatically, an item
+/// shows once the user admitted it this run.
+pub fn concealed(choice: Option<ExternalChoice>, admitted: &HashSet<Arc<str>>, url: &str) -> bool {
+    choice != Some(ExternalChoice::Auto) && !admitted.contains(url)
+}
+
+/// What the Load button of a concealed item does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoadPress {
+    /// Ask how this server treats content from other sites (the dialog).
+    AskServer,
+    /// Load just this item.
+    Admit,
+}
+
+/// The Load button's action under the server's `choice`.
+pub fn load_press(choice: Option<ExternalChoice>) -> LoadPress {
+    match choice {
+        None => LoadPress::AskServer,
+        Some(_) => LoadPress::Admit,
+    }
+}
+
+/// The embed for a bare link to an image: only `https` (the broker fetches
+/// nothing else) and no user information in the URL.
+fn external_image(url: &str) -> Option<Embed> {
+    let check = check_link(url, LinkForm::Bare, |_| false)?;
+    if check.confirm || check.url.scheme() != "https" {
+        return None;
+    }
+    Some(Embed::ExternalImage {
+        url: Arc::from(String::from(check.url)),
+        host: Arc::from(check.display_host),
+    })
 }
 
 /// Smallest width of a wide picture, in pixels (the server stores at most
@@ -84,18 +132,21 @@ const TITLE: PlainTextLimits = PlainTextLimits {
 };
 
 /// The embeds of a message with text `rich` and server cards `cards`, at
-/// most five. `server_builds` is the session's `link_cards` policy; without
-/// it nothing shows yet.
+/// most five, in link order. A link that is itself an image always shows
+/// as one, as the current client does, even when the server built a card
+/// for it. `server_builds` is the session's `link_cards` policy; without it
+/// no card shows.
 pub fn embeds(rich: &RichText, cards: &[LinkPreview], server_builds: bool) -> Vec<Embed> {
-    if !server_builds || cards.is_empty() {
-        return Vec::new();
-    }
     let mut out = Vec::new();
     for url in embed_links(rich) {
         if out.len() >= MAX_EMBEDS {
             break;
         }
         if is_direct_image_url(&url) {
+            out.extend(external_image(&url));
+            continue;
+        }
+        if !server_builds {
             continue;
         }
         let Some(card) = cards.iter().find(|c| card_matches(&c.url, &url)) else {
@@ -177,7 +228,15 @@ mod tests {
             card("https://i.example.net/cat.png", None, image(640, 480)),
         ];
         let e = embeds(&rich, &cards, true);
-        assert_eq!(e.len(), 2, "the image link waits for the local fetch");
+        assert_eq!(e.len(), 3);
+        assert_eq!(
+            e[2],
+            Embed::ExternalImage {
+                url: "https://i.example.net/cat.png".into(),
+                host: "i.example.net".into(),
+            },
+            "the image link is fetched from its site, card or not"
+        );
         let Embed::Card {
             host, title, image, ..
         } = &e[0]
@@ -188,10 +247,51 @@ mod tests {
         assert_eq!(title.as_deref(), Some("Self-hosting"));
         assert!(matches!(image, CardImage::Side(_)));
         assert!(matches!(&e[1], Embed::Video { title: Some(t), .. } if &**t == "Speedrun"));
-        assert!(
-            embeds(&rich, &cards, false).is_empty(),
-            "no cards built: none yet"
+        assert_eq!(
+            embeds(&rich, &cards, false),
+            [e[2].clone()],
+            "no cards built: only the image link"
         );
+    }
+
+    #[test]
+    fn image_links_are_https_without_user_information_and_five_at_most() {
+        let rich = owncord_text::parse(
+            "http://i.example.net/a.png https://me@i.example.net/b.png \
+             https://i.example.net/c.PNG https://i.example.net/page",
+        );
+        let e = embeds(&rich, &[], false);
+        assert_eq!(e.len(), 1, "{e:?}");
+        assert!(matches!(&e[0], Embed::ExternalImage { url, .. } if url.ends_with("/c.PNG")));
+        let many: Vec<String> = (0..7)
+            .map(|i| format!("https://i.example.net/{i}.gif"))
+            .collect();
+        assert_eq!(
+            embeds(&owncord_text::parse(&many.join(" ")), &[], true).len(),
+            MAX_EMBEDS
+        );
+    }
+
+    #[test]
+    fn an_item_from_another_site_shows_after_auto_or_its_own_admission() {
+        let url = "https://i.example.net/cat.png";
+        let mut admitted = HashSet::new();
+        assert!(concealed(None, &admitted, url));
+        assert!(concealed(Some(ExternalChoice::Ask), &admitted, url));
+        assert!(!concealed(Some(ExternalChoice::Auto), &admitted, url));
+        admitted.insert(Arc::from(url));
+        assert!(!concealed(Some(ExternalChoice::Ask), &admitted, url));
+        assert!(!concealed(None, &admitted, url));
+        assert!(
+            concealed(
+                Some(ExternalChoice::Ask),
+                &admitted,
+                "https://i.example.net/dog.png"
+            ),
+            "admitting one item admits only that one"
+        );
+        assert_eq!(load_press(None), LoadPress::AskServer);
+        assert_eq!(load_press(Some(ExternalChoice::Ask)), LoadPress::Admit);
     }
 
     #[test]

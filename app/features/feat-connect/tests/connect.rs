@@ -192,6 +192,7 @@ fn saved(key: &str, name: &str, username: &str) -> SavedServer {
         accounts: Vec::new(),
         remembered: None,
         auto_login: false,
+        external_content: None,
     }
 }
 

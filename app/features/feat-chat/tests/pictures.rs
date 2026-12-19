@@ -17,7 +17,7 @@ use feat_chat::Pictures;
 use gpui::{App, AppContext as _, TestAppContext};
 use owncord_bridge::{RuntimeSlot, Tokio};
 use owncord_client::images::{
-    BoxFuture, ImageFailure, ImageState, MediaFetch, MediaReply, TransportError,
+    BoxFuture, ExternalFailure, ImageFailure, ImageState, MediaFetch, MediaReply, TransportError,
 };
 use owncord_client::types::SessionId;
 use owncord_viewmodel::{TimeZone, ViewModels, fixtures};
@@ -35,6 +35,8 @@ const PNG: &[u8] = &[
 struct Server {
     down: AtomicBool,
     fetches: AtomicUsize,
+    /// Fetches from other sites (through the broker).
+    external: AtomicUsize,
 }
 
 impl MediaFetch for Server {
@@ -55,6 +57,15 @@ impl MediaFetch for Server {
                 content_type: None,
             })
         })
+    }
+
+    fn external(
+        &self,
+        _: SessionId,
+        _: Arc<str>,
+    ) -> BoxFuture<'_, Result<Arc<Vec<u8>>, ExternalFailure>> {
+        self.external.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async { Ok(Arc::new(PNG.to_vec())) })
     }
 }
 
@@ -142,6 +153,47 @@ fn retry_loads_again_and_an_ended_session_keeps_nothing(cx: &mut TestAppContext)
         ImageState::Failed(ImageFailure::Unavailable)
     ));
     assert_eq!(server.fetches.load(Ordering::SeqCst), 2);
+    cx.update(|cx| {
+        Tokio::shutdown(cx, Duration::from_secs(1));
+    });
+}
+
+/// An image from another site loads through the broker seam, never through
+/// the server's media fetch, and is dropped when its session ends.
+#[gpui::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the store's loads run on real runtime threads, outside the test clock"
+)]
+fn an_image_from_another_site_loads_and_ends_with_its_session(cx: &mut TestAppContext) {
+    let server = start(cx);
+    let url = "https://i.example.net/cat.png";
+    let get = |cx: &mut TestAppContext| {
+        cx.update(|cx: &mut App| Pictures::external(session(), url, 840, 640, cx))
+    };
+    let mut state = get(cx);
+    for _ in 0..500 {
+        if !matches!(state, ImageState::Loading) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+        cx.run_until_parked();
+        state = get(cx);
+    }
+    let ImageState::Ready(image) = state else {
+        panic!("not loaded: {state:?}");
+    };
+    assert_eq!(image.size(0).width.0, 1, "decoded at its own size");
+    assert_eq!(server.external.load(Ordering::SeqCst), 1);
+    assert_eq!(server.fetches.load(Ordering::SeqCst), 0);
+
+    let end = cx.update(|cx| Pictures::session_ender(cx));
+    end(session());
+    assert!(matches!(
+        get(cx),
+        ImageState::Failed(ImageFailure::Unavailable)
+    ));
+    assert_eq!(server.external.load(Ordering::SeqCst), 1);
     cx.update(|cx| {
         Tokio::shutdown(cx, Duration::from_secs(1));
     });

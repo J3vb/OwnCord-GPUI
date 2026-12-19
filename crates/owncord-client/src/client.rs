@@ -37,7 +37,9 @@ use owncord_persist::BlobCache;
 use owncord_platform::{AccountKind, Keychain, KeychainAccount};
 use owncord_proto::payloads::UserStatus;
 use owncord_proto::{ChannelId, DmRequestId, MessageId, RequestId, SessionId, UserId};
-use owncord_transport::{MediaKind, MediaReply, ServerAddr, Transport, TransportError};
+use owncord_transport::{
+    Broker, Failure, ImageRef, MediaKind, MediaReply, ServerAddr, Transport, TransportError,
+};
 use owncord_voice_api::{
     CallOwnership, CallSecurity, PeerVolume, VoiceEngine, VoiceOutputKind, VoiceOutputReceiver,
 };
@@ -350,6 +352,9 @@ struct Inner {
     peer_pins: Mutex<Option<Arc<PeerPinStore>>>,
     /// The server of every session in `registry`, for the voice engine.
     servers: Arc<ServerMap>,
+    /// Content from other sites (D-159): one partition per session in
+    /// `registry`, opened and ended with its entry.
+    broker: Arc<Broker>,
     /// Tests: runs right after a teardown's registry section.
     #[cfg(test)]
     after_removal: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
@@ -468,6 +473,7 @@ impl Client {
             teardown_done: Notify::new(),
             peer_pins: Mutex::new(None),
             servers,
+            broker: Arc::new(Broker::new()),
             #[cfg(test)]
             after_removal: Mutex::new(None),
         });
@@ -800,6 +806,7 @@ impl ClientHandle {
                 // Visible to the engine before any join can name the session.
                 inner.servers.insert(id, server);
             }
+            inner.broker.open_partition(&partition(id));
             reg.sessions.insert(
                 id,
                 Entry {
@@ -1641,6 +1648,7 @@ impl ClientHandle {
                 return TeardownReport::default();
             };
             inner.servers.remove(session);
+            inner.broker.end_partition(&partition(session));
             reg.barriers.insert(entry.profile.clone(), session);
             (entry, Running::new(inner))
         };
@@ -1870,6 +1878,12 @@ async fn open_blobs(dir: Option<PathBuf>) -> Option<Arc<BlobCache>> {
     }
 }
 
+/// The broker partition of `session`: its own, so an ended session's
+/// fetches, cache entries and connections never serve the next one.
+fn partition(session: SessionId) -> String {
+    format!("session-{}", session.get())
+}
+
 /// [`ClientHandle::media_fetch`]: looks the session up when a fetch starts,
 /// so no fetch starts after its session ended (one already running ends on
 /// its own or through `ImageStore::end_session`).
@@ -1901,6 +1915,18 @@ impl crate::images::MediaFetch for SessionMedia {
         let inner = self.inner.upgrade()?;
         let reg = lock(&inner.registry);
         reg.sessions.get(&session)?.blobs.clone()
+    }
+
+    fn external(
+        &self,
+        session: SessionId,
+        url: Arc<str>,
+    ) -> crate::images::store::BoxFuture<'_, Result<Arc<Vec<u8>>, Failure>> {
+        let broker = self.inner.upgrade().map(|inner| Arc::clone(&inner.broker));
+        Box::pin(async move {
+            let broker = broker.ok_or(Failure::Unavailable)?;
+            broker.image(&partition(session), ImageRef::Url(&url)).await
+        })
     }
 }
 
@@ -2068,5 +2094,61 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, TransportError::Closed), "client gone");
+    }
+
+    /// Each session has its own broker partition for content from other
+    /// sites while it is registered: its fetches are checked (an address
+    /// the broker blocks is refused as such), and once it is torn down a
+    /// late fetch is refused before any check, so it never reaches the next
+    /// session's partition.
+    #[tokio::test]
+    async fn external_images_use_the_session_partition_until_teardown() {
+        let server = FakeServer::new();
+        server.add_account("device-a", 7, "me");
+        let (tx, rx) = output_channel();
+        let engine = Arc::new(FakeVoiceEngine::new(tx));
+        let client = Client::start(engine, rx, ClientTimings::default(), || {}).unwrap();
+        let h = client.handle();
+        let fetch = h.media_fetch();
+        let url: Arc<str> = Arc::from("https://127.0.0.1/cat.png");
+        let unknown = SessionId::new(99).unwrap();
+        assert_eq!(
+            fetch.external(unknown, Arc::clone(&url)).await,
+            Err(Failure::Unavailable),
+            "no partition for a session that never started"
+        );
+        let sid = h
+            .connect(ConnectParams {
+                profile: "fake/device-a".into(),
+                token: SecretString::from("device-a"),
+                connector: Arc::new(MemConnector::new(server.clone())),
+                history: server.history(),
+                dms: server.dms(),
+                assets: server.assets(),
+                warm: None,
+                search: server.search(),
+                profile_source: server.profile(),
+                privacy_source: server.privacy(),
+                config: SessionConfig::default(),
+                clock: Arc::new(ManualClock::new(1_800_000_000_000)),
+                identity_public_key: None,
+                first_sign_in: false,
+                leave_owed: false,
+                account: None,
+                server: None,
+                media: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            fetch.external(sid, Arc::clone(&url)).await,
+            Err(Failure::BlockedDestination)
+        );
+        h.teardown(sid, TeardownKind::SwitchServer).await;
+        assert_eq!(
+            fetch.external(sid, url).await,
+            Err(Failure::Unavailable),
+            "an ended session's partition is gone"
+        );
     }
 }
