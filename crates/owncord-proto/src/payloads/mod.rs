@@ -10,6 +10,7 @@
 mod channels;
 mod chat;
 mod connection;
+mod link_preview;
 mod members;
 mod presence;
 mod read_state;
@@ -28,6 +29,10 @@ pub use connection::{
     Auth, AuthError, AuthOk, ErrorFrame, GameActivityPolicy, MAX_IDENTITY_KEY_LEN,
     NotificationDefault, NotificationLevel, Ping, Pong, ReplaySource, SelfUser, ServerRestart,
     ServerSettings, UploadPolicy, VideoBitrateCap, VoiceTextChat,
+};
+pub use link_preview::{
+    ImageHash, LinkPreview, LinkPreviewImage, MAX_CARD_TEXT_BYTES, MAX_CARD_URL_BYTES,
+    MAX_LINK_PREVIEWS, MessageLinkPreviews,
 };
 pub use members::{
     MemberBan, MemberJoin, MemberTimeouts, MemberUpdate, MemberUpdateBatch, RolesUpdate,

@@ -16,11 +16,12 @@ use owncord_proto::payloads::{
     ActivityEntry, Auth, AuthError, AuthOk, ChannelActivity, ChannelCreate, ChannelDelete,
     ChannelFocus, ChannelUpdate, ChatDeleted, ChatEdited, ChatMessage, ChatSendOk, ClientPayload,
     ErrorFrame, MarkRead, MemberBan, MemberJoin, MemberTimeouts, MemberUpdate, MemberUpdateBatch,
-    MentionCount, MessagePage, Ping, Presence, PresenceBatch, ReadState, Ready, ReplaySource,
-    RolesUpdate, ServerPayload, ServerRestart, ThreadFocus, Typing, UserUpdate, VoiceDeafen,
-    VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn,
-    VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceMoved, VoiceMute,
-    VoiceRosterFrame, VoiceSpeak, VoiceStateFrame, VoiceStateRow, VoiceTokenFrame, VoiceWatch,
+    MentionCount, MessageLinkPreviews, MessagePage, Ping, Presence, PresenceBatch, ReadState,
+    Ready, ReplaySource, RolesUpdate, ServerPayload, ServerRestart, ThreadFocus, Typing,
+    UserUpdate, VoiceDeafen, VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut,
+    VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceMoved,
+    VoiceMute, VoiceRosterFrame, VoiceSpeak, VoiceStateFrame, VoiceStateRow, VoiceTokenFrame,
+    VoiceWatch,
 };
 use owncord_proto::{
     ChannelId, ClientFrame, ClientMessageId, Envelope, PROTOCOL_EPOCH, RequestId, ServerMsgType,
@@ -1959,6 +1960,10 @@ impl Task {
             }),
             ServerMsgType::ChatEdited => decode(env).map(|e: ChatEdited| {
                 let d = self.domain.apply_chat_edited(&e);
+                self.emit(d);
+            }),
+            ServerMsgType::MessageLinkPreviews => decode(env).map(|f: MessageLinkPreviews| {
+                let d = self.domain.apply_message_link_previews(&f);
                 self.emit(d);
             }),
             ServerMsgType::ChatDeleted => decode(env).map(|e: ChatDeleted| {
