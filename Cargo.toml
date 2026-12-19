@@ -125,6 +125,10 @@ tokio-tungstenite = { version = "=0.30.0", default-features = false, features = 
 # Files (D-28).
 tempfile = "3.23.0"
 directories = "6.0.0"
+# Reading the current client's webview localStorage for the import (D-183):
+# Chromium LevelDB (WebView2) and SQLite (WebKitGTK).
+rusty-leveldb = "4.0.2"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 # OS keychain (D-16): keyring-core with one store crate per OS.
 keyring-core = "=1.1.0"
 # O_NOFOLLOW for owner-only permissions on Unix (owncord-platform only).

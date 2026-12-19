@@ -166,6 +166,7 @@ impl ConnectBackend for Shared {
         Some(ImportDone {
             rows,
             pins_missed: false,
+            settings: 0,
         })
     }
     fn decline_import(&self) {

@@ -393,6 +393,8 @@ pub enum Key {
     ImportDoneNote,
     /// The done state's warning when pins did not come along.
     ImportDonePinsMissed,
+    /// The done state's line when settings came along.
+    ImportDoneSettings,
     /// "Done" on the import card.
     ImportDone,
     /// The link under Add Server that brings the card back.
@@ -642,6 +644,7 @@ fn english(key: Key) -> &'static str {
         Key::ImportDonePinsMissed => {
             "Some trusted certificates or voice keys could not be copied. You will be asked to confirm those servers again."
         }
+        Key::ImportDoneSettings => "Your theme and other settings came along too.",
         Key::ImportDone => "Done",
         Key::ImportLink => "Import from the OwnCord app",
         Key::ServersMenu => "Server options",

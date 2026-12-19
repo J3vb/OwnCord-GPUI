@@ -209,6 +209,7 @@ impl ClientConnect {
     /// keychain opens on first use.
     pub fn new(client: ClientHandle, persistence: &Persistence) -> Self {
         let notices = persistence.problems().iter().map(notice).collect();
+        let import = ImportTarget::new(persistence).with_settings(client.settings());
         Self {
             flow: Arc::new(OnceCell::new()),
             pins: Arc::clone(&persistence.pins),
@@ -218,7 +219,7 @@ impl ClientConnect {
             pending: Arc::new(Mutex::new(Pending::default())),
             live: Arc::default(),
             auto_taken: Arc::default(),
-            import: Some(ImportTarget::new(persistence)),
+            import: Some(import),
             found: Arc::default(),
         }
     }
@@ -634,6 +635,7 @@ impl ConnectBackend for ClientConnect {
         let report = target.apply(&found);
         let mut done = import_rows(&found.servers, &before, &report.servers.added_keys);
         done.pins_missed = pins_missed(&report.issues);
+        done.settings = report.settings;
         Some(done)
     }
 
@@ -685,6 +687,7 @@ fn import_rows(offered: &[SavedServer], before: &[String], added: &[String]) -> 
     ImportDone {
         rows,
         pins_missed: false,
+        settings: 0,
     }
 }
 

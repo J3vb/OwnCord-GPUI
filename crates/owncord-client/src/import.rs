@@ -1,5 +1,6 @@
 //! One-time, read-only import from the current client (section 11.4, O-03,
-//! D-180): its saved servers, certificate pins and voice peer pins.
+//! D-180, D-183): its saved servers, certificate pins, voice peer pins and
+//! the preferences that have a setting here.
 //!
 //! [`ImportSource::read`] reads the current client's own files in its app
 //! data folder and never writes there. Its keychain entries (passwords,
@@ -16,13 +17,15 @@ use owncord_parse::pins::{
     cert_store_key, identity_pin_key, is_valid_cert_fingerprint, merge_identity_pin_slots,
 };
 use owncord_persist::{
-    MAX_DOCUMENT_BYTES, MAX_IDENTITY_PIN_KEY_BYTES, MAX_PIN_KEY_BYTES, read_capped,
+    MAX_DOCUMENT_BYTES, MAX_IDENTITY_PIN_KEY_BYTES, MAX_PIN_KEY_BYTES, WebStore, read_capped,
+    read_web_store,
 };
 use owncord_transport::{AddrPolicy, PinImport, PinSnapshot, PinStore, ServerAddr};
 use serde_json::{Map, Value};
 
 use crate::persistence::{LoadIssue, Persistence, SavedDoc};
 use crate::profiles::{ProfileImport, ProfileStore, SavedServer};
+use crate::settings::{SettingValue, SettingsStore, registry};
 use crate::voice_identity::{PeerPinImport, PeerPinStore};
 
 /// The current client's settings file; saved servers are under
@@ -48,6 +51,8 @@ pub enum ImportPart {
     CertPins,
     /// Voice peer pins.
     PeerPins,
+    /// Preferences (the webview's `localStorage`).
+    Settings,
 }
 
 /// Why a part was not imported.
@@ -72,6 +77,8 @@ pub struct Found {
     pub cert_pins: PinSnapshot,
     /// Voice peer pins under `{server key}:{user id}`, one per peer.
     pub peer_pins: BTreeMap<String, String>,
+    /// Preferences mapped onto our settings, valid for the registry.
+    pub settings: Vec<(&'static str, SettingValue)>,
     /// Entries left out: malformed, or two spellings of one server with
     /// different certificate pins.
     pub dropped: usize,
@@ -83,7 +90,10 @@ impl Found {
     /// Whether there is nothing to import.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.servers.is_empty() && self.cert_pins.certs.is_empty() && self.peer_pins.is_empty()
+        self.servers.is_empty()
+            && self.cert_pins.certs.is_empty()
+            && self.peer_pins.is_empty()
+            && self.settings.is_empty()
     }
 }
 
@@ -96,6 +106,8 @@ pub struct ImportReport {
     pub cert_pins: PinImport,
     /// Voice peer pins.
     pub peer_pins: PeerPinImport,
+    /// Settings brought over; one the user already set here stays.
+    pub settings: usize,
     /// Entries left out while reading (see [`Found::dropped`]).
     pub dropped: usize,
     /// Parts not imported, and why.
@@ -162,6 +174,7 @@ impl ImportState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImportSource {
     dir: PathBuf,
+    web_stores: Vec<WebStore>,
 }
 
 impl ImportSource {
@@ -170,13 +183,18 @@ impl ImportSource {
     pub fn discover() -> Option<Self> {
         owncord_persist::current_client_data_dir()
             .filter(|d| d.is_dir())
-            .map(Self::at)
+            .map(|dir| Self {
+                dir,
+                web_stores: owncord_persist::current_client_web_stores(),
+            })
     }
 
-    /// A folder laid out like the current client's (tests, a copy).
+    /// A folder laid out like the current client's (tests, a copy), with
+    /// its webview storage inside it.
     #[must_use]
     pub fn at(dir: PathBuf) -> Self {
-        Self { dir }
+        let web_stores = owncord_persist::web_stores_in(std::slice::from_ref(&dir));
+        Self { dir, web_stores }
     }
 
     /// The folder read.
@@ -226,6 +244,24 @@ impl ImportSource {
             }
             Err(issue) => found.issues.push((ImportPart::PeerPins, issue)),
         }
+        // Oldest store first, so the newest value of a key wins.
+        let mut prefs = BTreeMap::new();
+        let mut unreadable = false;
+        for store in &self.web_stores {
+            match read_web_store(store, PREFS_PREFIX) {
+                Ok(entries) => prefs.extend(entries),
+                Err(e) => {
+                    tracing::warn!(error = %e, "the current client's preferences could not be read");
+                    unreadable = true;
+                }
+            }
+        }
+        if unreadable {
+            found
+                .issues
+                .push((ImportPart::Settings, ImportIssue::Unreadable));
+        }
+        found.settings = map_settings(&prefs);
         found
     }
 }
@@ -245,8 +281,10 @@ pub struct ImportTarget {
     pins: Arc<PinStore>,
     peer_pins: Arc<PeerPinStore>,
     state: Arc<ImportState>,
+    settings: Option<Arc<SettingsStore>>,
     servers_blocked: bool,
     pins_blocked: bool,
+    settings_blocked: bool,
 }
 
 impl ImportTarget {
@@ -263,9 +301,19 @@ impl ImportTarget {
             pins: Arc::clone(&persistence.pins),
             peer_pins: Arc::clone(&persistence.peer_pins),
             state: Arc::clone(&persistence.import_state),
+            settings: None,
             servers_blocked: blocked(SavedDoc::Servers),
             pins_blocked: blocked(SavedDoc::Pins),
+            settings_blocked: blocked(SavedDoc::Settings),
         }
+    }
+
+    /// Imports preferences into `settings` too (the store
+    /// `Persistence::attach_settings` saves).
+    #[must_use]
+    pub fn with_settings(mut self, settings: Arc<SettingsStore>) -> Self {
+        self.settings = Some(settings);
+        self
     }
 
     /// Whether the import was answered (imported, or Not now).
@@ -316,6 +364,15 @@ impl ImportTarget {
                     .push((ImportPart::PeerPins, ImportIssue::NotSaved)),
             }
         }
+        if let (Some(store), false) = (&self.settings, found.settings.is_empty()) {
+            if self.settings_blocked {
+                report
+                    .issues
+                    .push((ImportPart::Settings, ImportIssue::NotSaved));
+            } else {
+                report.settings = import_settings(store, &found.settings);
+            }
+        }
         // An import whose servers could not be kept is not an answer: the
         // offer comes back on the next start.
         let kept = !report
@@ -328,12 +385,90 @@ impl ImportTarget {
             servers = report.servers.added,
             cert_pins = report.cert_pins.added,
             peer_pins = report.peer_pins.added,
+            settings = report.settings,
             dropped = report.dropped,
             issues = report.issues.len(),
             "imported from the current client"
         );
         report
     }
+}
+
+/// The current client's preference keys in its webview `localStorage`.
+const PREFS_PREFIX: &str = "owncord:";
+/// A preference: `owncord:settings:<name>`, its value JSON.
+const PREF: &str = "owncord:settings:";
+/// The chosen theme, stored as plain text.
+const THEME_KEY: &str = "owncord:theme:active";
+
+/// Sets the settings the user has not set here; returns how many.
+fn import_settings(store: &SettingsStore, settings: &[(&'static str, SettingValue)]) -> usize {
+    let unset: Vec<(&str, SettingValue)> = settings
+        .iter()
+        .filter(|(key, _)| !store.is_set(key))
+        .map(|(key, value)| (*key, value.clone()))
+        .collect();
+    match store.set_many(&unset) {
+        Ok(_) => unset.len(),
+        Err(e) => {
+            tracing::warn!(error = ?e, "imported settings were refused");
+            0
+        }
+    }
+}
+
+/// Our settings for the current client's preferences. A preference with
+/// no setting here, or a value our registry refuses, is left out.
+/// Microphone, speaker and camera choices are browser device ids, which
+/// name nothing here, so they stay behind.
+fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingValue)> {
+    let pref = |name: &str| -> Option<Value> {
+        serde_json::from_str(prefs.get(&format!("{PREF}{name}"))?).ok()
+    };
+    let flag = |name: &str| pref(name).and_then(|v| v.as_bool()).map(SettingValue::Bool);
+    let number = |name: &str| pref(name).and_then(|v| v.as_i64()).map(SettingValue::Int);
+    let text = |v: &str| SettingValue::Text(Arc::from(v));
+    let theme = prefs
+        .get(THEME_KEY)
+        .cloned()
+        .or_else(|| pref("theme").and_then(|v| v.as_str().map(str::to_owned)));
+    let density = pref("compactMode")
+        .and_then(|v| v.as_bool())
+        .map(|compact| text(if compact { "compact" } else { "cosy" }));
+    let time = pref("timeFormat")
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .filter(|t| t == "12h" || t == "24h");
+    let date = pref("dateFormat").and_then(|v| {
+        let order = match v.as_str()? {
+            "auto" => "auto",
+            "dayFirst" => "dmy",
+            "us" => "mdy",
+            "iso" => "ymd",
+            _ => return None,
+        };
+        Some(text(order))
+    });
+    let candidates = [
+        ("appearance.theme", theme.as_deref().map(text)),
+        ("appearance.font_size", number("fontSize")),
+        ("appearance.density", density),
+        ("appearance.time_format", time.as_deref().map(text)),
+        ("appearance.date_order", date),
+        ("appearance.reduced_motion", flag("reducedMotion")),
+        ("voice.input_volume", number("inputVolume")),
+        ("voice.output_volume", number("outputVolume")),
+        ("notifications.desktop", flag("desktopNotifications")),
+        ("notifications.sounds", flag("notificationSounds")),
+        ("notifications.flash_taskbar", flag("flashTaskbar")),
+        ("notifications.unread_badge", flag("unreadBadge")),
+    ];
+    candidates
+        .into_iter()
+        .filter_map(|(key, value)| {
+            let def = registry::find(key)?;
+            Some((def.key, def.check(value?)?))
+        })
+        .collect()
 }
 
 /// The JSON object in `path`; a missing file is an empty object.
@@ -821,5 +956,98 @@ mod tests {
         );
         assert!(!target.answered());
         p.stop().await;
+    }
+    /// Copies the Chromium store written by Chromium itself (theme
+    /// midnight, font size 18, compact, 24h, day first, sounds off, output
+    /// 150) to where WebView2 keeps it under `dir`.
+    fn webview2_store(dir: &Path) {
+        let from = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../owncord-persist/tests/fixtures/chromium-local-storage");
+        let to = dir.join("EBWebView/Default/Local Storage/leveldb");
+        std::fs::create_dir_all(&to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            std::fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
+        }
+    }
+
+    /// Preferences come over where the user has not set them here; one
+    /// they already set stays.
+    #[test]
+    fn preferences_fill_only_unset_settings() {
+        let old = old_client("prefs-old");
+        webview2_store(old.path());
+        let found = ImportSource::at(old.path().to_owned()).read();
+        assert!(found.issues.is_empty(), "{:?}", found.issues);
+        let p = Persistence::in_memory();
+        let settings = Arc::new(SettingsStore::new());
+        settings
+            .set("appearance.font_size", SettingValue::Int(14))
+            .unwrap();
+        let report = ImportTarget::new(&p)
+            .with_settings(Arc::clone(&settings))
+            .apply(&found);
+        assert_eq!(report.settings, 6);
+        let text = |k: &str| settings.get(k).and_then(|v| v.as_text().map(str::to_owned));
+        assert_eq!(text("appearance.theme").as_deref(), Some("midnight"));
+        assert_eq!(text("appearance.density").as_deref(), Some("compact"));
+        assert_eq!(text("appearance.time_format").as_deref(), Some("24h"));
+        assert_eq!(text("appearance.date_order").as_deref(), Some("dmy"));
+        assert_eq!(
+            settings.get("notifications.sounds"),
+            Some(SettingValue::Bool(false))
+        );
+        assert_eq!(
+            settings.get("voice.output_volume"),
+            Some(SettingValue::Int(150))
+        );
+        assert_eq!(
+            settings.get("appearance.font_size"),
+            Some(SettingValue::Int(14)),
+            "the user's own choice stays"
+        );
+        assert_eq!(report.servers.added, 2, "the servers still come along");
+    }
+
+    /// A store that does not read is reported; servers and pins still
+    /// import.
+    #[test]
+    fn an_unreadable_preference_store_leaves_the_rest() {
+        let old = old_client("prefs-broken");
+        let store = old.path().join("localstorage");
+        std::fs::create_dir_all(&store).unwrap();
+        std::fs::write(store.join("tauri_localhost_0.localstorage"), b"not sqlite").unwrap();
+        let found = ImportSource::at(old.path().to_owned()).read();
+        assert_eq!(
+            found.issues,
+            vec![(ImportPart::Settings, ImportIssue::Unreadable)]
+        );
+        assert!(found.settings.is_empty());
+        assert_eq!(found.servers.len(), 2);
+        assert!(!found.cert_pins.certs.is_empty());
+    }
+
+    /// Values our registry refuses, and unknown names, are left out.
+    #[test]
+    fn preferences_out_of_range_are_left_out() {
+        let prefs: BTreeMap<String, String> = [
+            ("owncord:settings:fontSize", "99"),
+            ("owncord:settings:theme", "\"bogus\""),
+            ("owncord:settings:timeFormat", "\"auto\""),
+            ("owncord:settings:inputVolume", "80"),
+            ("owncord:settings:compactMode", "false"),
+            ("owncord:settings:unreadBadge", "\"yes\""),
+            ("owncord:settings:audioInputDevice", "\"abc123\""),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect();
+        assert_eq!(
+            map_settings(&prefs),
+            vec![
+                ("appearance.density", SettingValue::Text(Arc::from("cosy"))),
+                ("voice.input_volume", SettingValue::Int(80)),
+            ]
+        );
     }
 }

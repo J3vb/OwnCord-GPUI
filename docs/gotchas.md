@@ -1280,3 +1280,12 @@ Neutral, factual wording only: this repository is public.
 - Fix: an inner spoiler joins its outer one in the Rust lowering and in the corpus generator; a unit test and three corpus cases cover it.
 - Date: 2026-12-17; Status: resolved (2026-12-17).
 - Refs: `crates/owncord-text/src/markup/mod.rs` (`Builder::inline`), `scripts/markup-corpus/gen.mjs`.
+
+## Import from the current client (lane I)
+
+### G-500 The current client's preferences live only in its webview storage
+- Symptom: the current client's `settings.json` holds saved servers, window state and per-user volumes, but none of the preferences (theme, font size, notifications, voice volumes).
+- Cause: its preference helpers write `localStorage` (`owncord:settings:<name>` as JSON, and the theme as plain text under `owncord:theme:active`); only the close-to-tray switches are mirrored into `settings.json`.
+- Fix: read the webview's own store (D-183). WebView2 keeps a Chromium LevelDB whose keys are `_<origin>\0<kind><key>` and values `<kind><text>`, kind 1 Latin-1 and kind 0 UTF-16LE; WebKitGTK keeps SQLite `ItemTable(key, value)` with UTF-16LE values. The test fixture is a store written by Chromium itself.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-persist/src/web_storage.rs`, `crates/owncord-persist/tests/fixtures/chromium-local-storage`.
