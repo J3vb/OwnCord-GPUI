@@ -141,24 +141,19 @@ impl ServerShell {
         });
     }
 
-    /// Unpins `row` (a card's Unpin): the card leaves at once; the
-    /// server's broadcast reads the list again.
+    /// Unpins `row` (a card's Unpin). The card stays until the server's
+    /// pin broadcast reads the list again, so a refused unpin leaves it.
     fn unpin(&mut self, row: &MessageRow, cx: &mut Context<Self>) {
-        let (Some(p), Some(message)) = (self.pins.as_mut(), row.server_id()) else {
+        let (Some(p), Some(message)) = (self.pins.as_ref(), row.server_id()) else {
             return;
         };
-        if let Some(rows) = p.rows.as_mut() {
-            rows.retain(|r| r.key != row.key);
-        }
-        let session = p.session;
         self.chat.message_action(
-            session,
+            p.session,
             row.channel,
             message,
             MessageAction::Pin { pinned: false },
             cx,
         );
-        cx.notify();
     }
 }
 

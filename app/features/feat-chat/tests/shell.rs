@@ -731,11 +731,12 @@ fn pins_changed(models: &Entity<ViewModels>, vcx: &mut VisualTestContext, channe
 }
 
 /// The pin button opens the channel's pins in place of the member list;
-/// Unpin takes a card off at once and sends the unpin; Escape closes the
-/// panel and the members come back (UI-29).
+/// Unpin sends the unpin and the card stays until the server's pin change
+/// arrives (a refused unpin leaves it); Escape closes the panel and the
+/// members come back (UI-29).
 #[gpui::test]
 fn the_pin_button_opens_the_pins_in_place_of_the_members(cx: &mut TestAppContext) {
-    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     *sent.10.borrow_mut() = vec![pinned(3)];
     assert!(vcx.debug_bounds("member-list").is_some());
     click(&mut vcx, "toggle-pins");
@@ -761,6 +762,12 @@ fn the_pin_button_opens_the_pins_in_place_of_the_members(cx: &mut TestAppContext
             MessageAction::Pin { pinned: false },
         )]
     );
+    assert!(
+        vcx.debug_bounds("pin-card-0").is_some(),
+        "kept until the server says"
+    );
+    sent.10.borrow_mut().clear();
+    pins_changed(&models, &mut vcx, fixtures::GENERAL, 2);
     assert!(vcx.debug_bounds("pin-card-0").is_none());
     assert!(vcx.debug_bounds("pins-empty").is_some());
 
