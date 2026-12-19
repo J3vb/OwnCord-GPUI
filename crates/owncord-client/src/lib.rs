@@ -16,6 +16,7 @@ pub mod client;
 pub mod error;
 pub mod flow;
 pub mod images;
+pub mod import;
 pub mod notify;
 pub mod persistence;
 pub mod platform;
@@ -40,12 +41,15 @@ pub use flow::{
     connect_then_remember, profile_key,
 };
 pub use persistence::{PersistRoot, Persistence};
-pub use profiles::{ProfileError, ProfileSink, ProfileStore, SavedServer};
+pub use profiles::{ProfileError, ProfileImport, ProfileSink, ProfileStore, SavedServer};
 pub use servers::{ServerMap, register_voice_signalling};
 pub use settings::{NetworkSettings, SettingsStore};
 pub use signin::{SignInApi, SignInStep, SignOutApi, SignedIn, TotpChallenge, sign_in};
 pub use voice::{CallMedia, CallStatus, OwnershipMap, VoiceCounters, VoiceOrchestrator};
-pub use voice_identity::{IdentityError, LoadedIdentity, PeerPinStore, PinCounters, load_identity};
+pub use voice_identity::{
+    IdentityError, LoadedIdentity, PeerPinImport, PeerPinStore, PinCounters, PinImportRefused,
+    load_identity,
+};
 
 // Layer edges from docs/architecture.md section 2.4 not used yet; their
 // lanes replace these with real imports. `cargo xtask check-deps` keeps the

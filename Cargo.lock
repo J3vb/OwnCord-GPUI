@@ -6233,6 +6233,7 @@ name = "owncord-client"
 version = "0.0.0"
 dependencies = [
  "image",
+ "jiff 1.1.1",
  "owncord-core",
  "owncord-crypto",
  "owncord-desktop",

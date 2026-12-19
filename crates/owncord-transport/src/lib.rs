@@ -34,6 +34,6 @@ pub use media::{MediaKind, MediaReply};
 pub use provider::{crypto_provider, install_crypto_provider};
 pub use rest::{DEFAULT_MAX_BODY_BYTES, Transport, TransportOptions};
 pub use tls::{
-    PendingCert, PinError, PinRejected, PinSink, PinSnapshot, PinStore, fingerprint_hex,
+    PendingCert, PinError, PinImport, PinRejected, PinSink, PinSnapshot, PinStore, fingerprint_hex,
 };
 pub use ws::{WS_CLOSE_TIMEOUT, WS_SEND_TIMEOUT, WsEvent, WsReader, WsWriter};
