@@ -125,7 +125,7 @@ fn the_window_opens_on_a_built_page_and_escape_closes_it(cx: &mut TestAppContext
     open_tab(&mut vcx, &models, SettingsTab::ALL[0]);
     let w = bounds(&mut vcx, "settings-window");
     assert!((f32::from(w.size.width) - (1280. - 2. * 115.2)).abs() < 1.);
-    bounds(&mut vcx, "settings-input-device");
+    bounds(&mut vcx, "settings-theme-gunmetal");
     assert!(
         vcx.debug_bounds("settings-tab-account").is_none(),
         "no dead tab"
@@ -133,7 +133,7 @@ fn the_window_opens_on_a_built_page_and_escape_closes_it(cx: &mut TestAppContext
 
     click(&mut vcx, "settings-tab-about");
     assert_eq!(open_now(&mut vcx, &models), Some(SettingsTab::About));
-    assert!(vcx.debug_bounds("settings-input-device").is_none());
+    assert!(vcx.debug_bounds("settings-theme-gunmetal").is_none());
 
     vcx.simulate_keystrokes("escape");
     vcx.run_until_parked();
@@ -247,4 +247,50 @@ fn closing_drops_the_dialog_and_gives_the_focus_back(cx: &mut TestAppContext) {
         vcx.debug_bounds("settings-log-out-confirm").is_none(),
         "the old dialog is gone"
     );
+}
+
+#[gpui::test]
+fn a_theme_tile_saves_the_theme(cx: &mut TestAppContext) {
+    let (view, fake, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::Appearance);
+    assert_eq!(vcx.update(|_, cx| view.read(cx).theme_choice()), "gunmetal");
+    click(&mut vcx, "settings-theme-light");
+    assert_eq!(
+        fake.store.get(registry::THEME),
+        Some(SettingValue::Text(Arc::from("light")))
+    );
+    click(&mut vcx, "settings-theme-system");
+    assert_eq!(vcx.update(|_, cx| view.read(cx).theme_choice()), "system");
+}
+
+/// Tab reaches the theme tiles, arrows move the pick and Enter picks.
+#[gpui::test]
+fn the_theme_tiles_work_from_the_keyboard(cx: &mut TestAppContext) {
+    let (view, _, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::Appearance);
+    let choice = |vcx: &mut VisualTestContext| vcx.update(|_, cx| view.read(cx).theme_choice());
+    // Tab past the search field and the nav tabs to the first tile.
+    for _ in 0..12 {
+        vcx.simulate_keystrokes("tab");
+        if vcx
+            .update(|w, cx| view.read(cx).theme_tile_focused(w))
+            .is_some()
+        {
+            break;
+        }
+    }
+    assert_eq!(
+        vcx.update(|w, cx| view.read(cx).theme_tile_focused(w)),
+        Some(0)
+    );
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(choice(&mut vcx), "dark");
+    vcx.simulate_keystrokes("right");
+    assert_eq!(choice(&mut vcx), "neon-glow");
+    assert_eq!(
+        vcx.update(|w, cx| view.read(cx).theme_tile_focused(w)),
+        Some(1)
+    );
+    vcx.simulate_keystrokes("left left");
+    assert_eq!(choice(&mut vcx), "system");
 }
