@@ -301,3 +301,96 @@ async fn the_cache_stays_inside_its_byte_budget() {
     s.set_cache_bytes(64 * 64 * 4);
     assert!(s.cached_bytes() <= 64 * 64 * 4);
 }
+
+/// A full-size picture (several MB decoded) is cached after one fetch, and
+/// one larger than the whole budget fails once instead of reloading on
+/// every redraw.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn large_pictures_are_cached_or_fail_once() {
+    let fake = Fake::new(png(1600, 1000));
+    let s = store(&fake, ImageStoreConfig::default());
+    let k = ImageKey {
+        fit: Fit {
+            width: 2000,
+            height: 2000,
+        },
+        ..key(1, "big")
+    };
+    for _ in 0..3 {
+        assert_eq!(settled(&s, &k).await, ImageState::Ready((1600, 1000)));
+    }
+    assert_eq!(fake.fetches.load(Ordering::SeqCst), 1);
+
+    let tiny = store(
+        &fake,
+        ImageStoreConfig {
+            cache_bytes: 1000,
+            ..ImageStoreConfig::default()
+        },
+    );
+    for _ in 0..3 {
+        assert_eq!(
+            settled(&tiny, &k).await,
+            ImageState::Failed(ImageFailure::Decode(DecodeFailure::TooLarge))
+        );
+    }
+    assert_eq!(fake.fetches.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unmeasured_box_loads_nothing() {
+    let fake = Fake::new(png(2, 2));
+    let s = store(&fake, ImageStoreConfig::default());
+    let k = ImageKey {
+        fit: Fit {
+            width: 0,
+            height: 10,
+        },
+        ..key(1, "a")
+    };
+    assert!(matches!(s.get(&k), ImageState::Failed(_)));
+    assert_eq!(fake.fetches.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_panicking_prepare_fails_the_picture_instead_of_hanging() {
+    let fake = Fake::new(png(2, 2));
+    let fetch: Arc<dyn MediaFetch> = Arc::clone(&fake) as Arc<dyn MediaFetch>;
+    let s: ImageStore<()> = ImageStore::new(
+        fetch,
+        |_d| panic!("prepare failed"),
+        ImageStoreConfig::default(),
+        tokio::runtime::Handle::current(),
+    );
+    let k = key(1, "a");
+    s.get(&k);
+    assert!(matches!(settled(&s, &k).await, ImageState::Failed(_)));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reconnect_retries_fetch_failures_but_not_bad_pictures() {
+    let fake = Fake::new(png(2, 2));
+    *fake.fail.lock().unwrap() = true;
+    let s = store(&fake, ImageStoreConfig::default());
+    let gone = key(1, "a");
+    s.get(&gone);
+    assert_eq!(
+        settled(&s, &gone).await,
+        ImageState::Failed(ImageFailure::Unavailable)
+    );
+    *fake.fail.lock().unwrap() = false;
+    *fake.body.lock().unwrap() = b"junk".to_vec();
+    let bad = key(1, "b");
+    s.get(&bad);
+    assert!(matches!(
+        settled(&s, &bad).await,
+        ImageState::Failed(ImageFailure::Decode(_))
+    ));
+    *fake.body.lock().unwrap() = png(2, 2);
+    s.retry_unavailable(session(1));
+    assert_eq!(settled(&s, &gone).await, ImageState::Ready((2, 2)));
+    assert!(matches!(
+        s.get(&bad),
+        ImageState::Failed(ImageFailure::Decode(_))
+    ));
+}

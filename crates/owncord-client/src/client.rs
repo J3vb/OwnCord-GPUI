@@ -1194,8 +1194,9 @@ async fn remove_account(
     }
 }
 
-/// [`ClientHandle::media_fetch`]: looks the session up per request, so a
-/// fetch never outlives its sign-in's token.
+/// [`ClientHandle::media_fetch`]: looks the session up when a fetch starts,
+/// so no fetch starts after its session ended (one already running ends on
+/// its own or through `ImageStore::end_session`).
 struct SessionMedia {
     inner: std::sync::Weak<Inner>,
 }

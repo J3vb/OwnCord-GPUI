@@ -214,11 +214,28 @@ impl<P: Clone + Send + Sync + 'static> ImageStore<P> {
         let items = usize::try_from(config.cache_bytes / (64 * 1024))
             .unwrap_or(usize::MAX)
             .max(16);
+        // One shard: quick_cache refuses an entry heavier than its shard,
+        // and sharding would split the budget into pieces smaller than one
+        // full-size picture. The store's mutex serialises writes anyway.
+        let options = quick_cache::OptionsBuilder::new()
+            .shards(1)
+            .estimated_items_capacity(items)
+            .weight_capacity(config.cache_bytes.max(1))
+            .build();
+        let cache = match options {
+            Ok(o) => Cache::with_options(
+                o,
+                ByteWeight,
+                quick_cache::DefaultHashBuilder::default(),
+                quick_cache::sync::DefaultLifecycle::default(),
+            ),
+            Err(_) => Cache::with_weighter(items, config.cache_bytes.max(1), ByteWeight),
+        };
         Self {
             inner: Arc::new(Inner {
                 fetch,
                 prepare: Box::new(prepare),
-                cache: Cache::with_weighter(items, config.cache_bytes.max(1), ByteWeight),
+                cache,
                 state: Mutex::new(State::default()),
                 global: Arc::new(Semaphore::new(config.global.max(1))),
                 decoders: Arc::new(Semaphore::new(config.decoders.max(1))),
@@ -240,9 +257,16 @@ impl<P: Clone + Send + Sync + 'static> ImageStore<P> {
         if let Some((p, _)) = self.inner.cache.get(key) {
             return ImageState::Ready(p);
         }
+        if key.fit.width == 0 || key.fit.height == 0 {
+            return ImageState::Failed(ImageFailure::Decode(DecodeFailure::TooLarge));
+        }
         let mut st = self.inner.lock();
         if let Some(f) = st.failed.get(key) {
             return ImageState::Failed(*f);
+        }
+        // A load may have finished since the first look.
+        if let Some((p, _)) = self.inner.cache.get(key) {
+            return ImageState::Ready(p);
         }
         if st.ended.contains(&key.session) {
             return ImageState::Failed(ImageFailure::Unavailable);
@@ -260,11 +284,18 @@ impl<P: Clone + Send + Sync + 'static> ImageStore<P> {
         let inner = Arc::clone(&self.inner);
         let key = key.clone();
         self.inner.runtime.spawn(async move {
+            // Clears the key from `loading` even if the task panics.
+            let mut guard = Pending {
+                inner: Arc::clone(&inner),
+                key: Some(key.clone()),
+            };
             let outcome = tokio::select! {
                 () = cancel.cancelled() => None,
                 o = inner.load(&key, permits) => Some(o),
             };
-            inner.finish(key, outcome);
+            if let Some(key) = guard.key.take() {
+                inner.finish(key, outcome);
+            }
         });
         ImageState::Loading
     }
@@ -272,6 +303,17 @@ impl<P: Clone + Send + Sync + 'static> ImageStore<P> {
     /// Forgets a failure so the next [`get`](Self::get) tries again.
     pub fn retry(&self, key: &ImageKey) {
         self.inner.lock().failed.remove(key);
+        self.inner.tick();
+    }
+
+    /// Forgets `session`'s fetch failures (not decode failures), so its
+    /// pictures load again: call when the session reconnects.
+    pub fn retry_unavailable(&self, session: SessionId) {
+        self.inner
+            .lock()
+            .failed
+            .retain(|k, f| k.session != session || *f != ImageFailure::Unavailable);
+        self.inner.tick();
     }
 
     /// Drops everything of `session` and cancels its loads (sign-out,
@@ -325,19 +367,31 @@ impl<P: Clone + Send + Sync + 'static> Inner<P> {
                 .map_err(|_| ImageFailure::Unavailable)?
                 .bytes
         };
-        let _decoder = Arc::clone(&self.decoders)
+        let decoder = Arc::clone(&self.decoders)
             .acquire_owned()
             .await
             .map_err(|_| ImageFailure::Unavailable)?;
         let fit = key.fit;
-        let job = tokio::task::spawn_blocking(move || decode(&bytes, Some(fit)));
+        // The permit lives as long as the decode itself: a decode that ran
+        // over its budget keeps its slot until it really ends.
+        let job = tokio::task::spawn_blocking(move || {
+            let _decoder = decoder;
+            decode(&bytes, Some(fit))
+        });
         let decoded = tokio::time::timeout(self.config.decode_budget, job)
             .await
             .map_err(|_| ImageFailure::TimedOut)?
             .map_err(|_| ImageFailure::Decode(DecodeFailure::Corrupt))?
             .map_err(ImageFailure::Decode)?;
         let weight = u64::try_from(decoded.byte_size()).unwrap_or(u64::MAX);
-        Ok(((self.prepare)(decoded), weight))
+        let prepared =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (self.prepare)(decoded)))
+                .map_err(|_| ImageFailure::Decode(DecodeFailure::Corrupt))?;
+        Ok((prepared, weight))
+    }
+
+    fn tick(&self) {
+        self.ready.send_modify(|n| *n = n.wrapping_add(1));
     }
 
     /// Records a load's result unless its session ended meanwhile; `None`
@@ -345,18 +399,46 @@ impl<P: Clone + Send + Sync + 'static> Inner<P> {
     fn finish(&self, key: ImageKey, outcome: Option<Result<(P, u64), ImageFailure>>) {
         let mut st = self.lock();
         st.loading.remove(&key);
-        if st.ended.contains(&key.session) {
-            return;
-        }
-        match outcome {
-            None => return,
-            Some(Ok(entry)) => self.cache.insert(key, entry),
-            Some(Err(f)) => {
+        if !st.ended.contains(&key.session) {
+            let failure = match outcome {
+                None => None,
+                Some(Ok(entry)) => {
+                    self.cache.insert(key.clone(), entry);
+                    // Larger than the whole budget: refused by the cache.
+                    // Failing it stops a redraw from loading it again.
+                    (!self.cache.contains_key(&key))
+                        .then_some(ImageFailure::Decode(DecodeFailure::TooLarge))
+                }
+                Some(Err(f)) => Some(f),
+            };
+            if let Some(f) = failure {
+                if st.failed.len() >= MAX_FAILURES {
+                    st.failed.clear();
+                }
                 st.failed.insert(key, f);
             }
         }
         drop(st);
-        self.ready.send_modify(|n| *n = n.wrapping_add(1));
+        self.tick();
+    }
+}
+
+/// Most failures remembered; past it they are forgotten (and retried).
+const MAX_FAILURES: usize = 4096;
+
+/// A load in flight: dropped without finishing (a panic), it clears the
+/// key from `loading` so it can load again.
+struct Pending<P: Clone + Send + Sync + 'static> {
+    inner: Arc<Inner<P>>,
+    key: Option<ImageKey>,
+}
+
+impl<P: Clone + Send + Sync + 'static> Drop for Pending<P> {
+    fn drop(&mut self) {
+        if let Some(key) = self.key.take() {
+            self.inner.lock().loading.remove(&key);
+            self.inner.tick();
+        }
     }
 }
 

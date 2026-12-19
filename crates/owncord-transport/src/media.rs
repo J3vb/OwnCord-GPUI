@@ -113,6 +113,7 @@ impl Transport {
         // Checked on the resolved path too, so `..` or an encoded dot can
         // never carry the bearer to another route.
         let routed = MEDIA_ROUTES.iter().any(|r| canonical.starts_with(r))
+            && !canonical.contains('%')
             && self.addr().resolve(canonical)?.path() == canonical;
         if !routed {
             return Err(TransportError::ForeignOrigin);

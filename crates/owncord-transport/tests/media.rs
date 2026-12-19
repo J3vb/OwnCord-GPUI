@@ -214,6 +214,7 @@ async fn other_routes_and_foreign_urls_are_refused_before_any_request() {
         "/api/v1/files/../users/me",
         "/api/v1/files/%2e%2e/users/me",
         "/api/v1/files/./x",
+        "/api/v1/files/x%2f..%2f..%2fusers%2fme",
     ] {
         let err = t
             .get_media(path, Some(&token()), None, 1024)
