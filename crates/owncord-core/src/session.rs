@@ -884,6 +884,8 @@ type FetchResult = (FetchTicket, Result<Fetched, crate::error::ApiError>);
 /// A DM opened over REST and the list read after it.
 struct DmOpened {
     channel: ChannelId,
+    /// The DM close count when the list was asked for.
+    closes: u64,
     list: Option<owncord_proto::payloads::DmList>,
     reply: oneshot::Sender<Result<ChannelId, crate::error::ApiError>>,
 }
@@ -1672,6 +1674,13 @@ impl Task {
                     self.queue_leave(live.as_ref(), Some(reply))
                 }
                 SessionCommand::Close { reply } => self.close_reply = Some(reply),
+                // Ending: nothing reads DM results any more.
+                SessionCommand::OpenDm { reply, .. } => {
+                    let _ = reply.send(Err(crate::error::ApiError::Unavailable));
+                }
+                SessionCommand::CloseDm { reply, .. } => {
+                    let _ = reply.send(Err(crate::error::ApiError::Unavailable));
+                }
                 other => self.handle_command(other, None),
             }
         }
@@ -2520,6 +2529,7 @@ impl Task {
     ) {
         let dms = Arc::clone(&self.dms);
         let tx = self.dm_tx.clone();
+        let closes = self.domain.dm_closes();
         self.aux.spawn(async move {
             let channel = match dms.open(user).await {
                 Ok(r) => r.channel_id,
@@ -2537,6 +2547,7 @@ impl Task {
                 .send(DmOpened {
                     channel,
                     list,
+                    closes,
                     reply,
                 })
                 .await;
@@ -2545,7 +2556,7 @@ impl Task {
 
     fn finish_open_dm(&mut self, opened: DmOpened) {
         if let Some(list) = opened.list {
-            let d = self.domain.apply_dm_list(&list.dm_channels);
+            let d = self.domain.apply_dm_list(&list.dm_channels, opened.closes);
             self.emit(d);
         }
         let _ = opened.reply.send(Ok(opened.channel));

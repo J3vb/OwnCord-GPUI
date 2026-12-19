@@ -6,9 +6,9 @@ pub use crate::flow::FailureKind;
 pub use crate::voice::{CallMedia, CallStatus};
 pub use owncord_core::{
     AlertSink, AttemptId, Byline, ChannelRow, ConnectionState, Delta, DeltaGroup, DeltaKind,
-    DeltaSink, FailReason, GameActivity, HistoryEdge, ListeningActivity, LiveAlert, MemberRow,
-    MemberTimeout, Mentions, MessageKey, MessageRow, PresenceRow, Rev, RoleRow, RowState,
-    SharedAccumulator, UnreadRow, VisiblePanes, WindowKey, rich_of,
+    DeltaSink, DmPeer, DmRow, FailReason, GameActivity, HistoryEdge, ListeningActivity, LiveAlert,
+    MemberRow, MemberTimeout, Mentions, MessageKey, MessageRow, PresenceRow, Rev, RoleRow,
+    RowState, SharedAccumulator, UnreadRow, VisiblePanes, WindowKey, rich_of,
 };
 pub use owncord_proto::RequestId;
 pub use owncord_proto::payloads::{

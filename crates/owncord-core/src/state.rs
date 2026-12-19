@@ -685,11 +685,34 @@ impl DomainState {
         vec![DeltaKind::ChannelRemoved { channel: c }]
     }
 
-    /// `GET /api/v1/dms`: the fresh list and its counters.
-    pub fn apply_dm_list(&mut self, list: &[DmSummary]) -> Vec<DeltaKind> {
-        let mut out = self.replace_dms(list);
+    /// How many DMs closed so far: taken before a `GET /dms` starts, so
+    /// [`DomainState::apply_dm_list`] can tell which closes it missed.
+    pub fn dm_closes(&self) -> u64 {
+        self.dms.closes()
+    }
+
+    /// `GET /api/v1/dms`, read while frames kept arriving: merged, not
+    /// replaced. Each summary is applied like a `dm_channel_open` (a held
+    /// DM keeps a newer last line and its live counters), a DM closed after
+    /// `closes_before` stays closed, and nothing is removed (closes arrive
+    /// as frames; `ready` replaces the list).
+    pub fn apply_dm_list(&mut self, list: &[DmSummary], closes_before: u64) -> Vec<DeltaKind> {
+        let mut out = Vec::new();
+        let mut changed = false;
         for s in list {
-            out.extend(self.read.seed(s.channel_id, crate::dms::unread_of(s)));
+            if self.dms.closed_since(s.channel_id, closes_before) {
+                continue;
+            }
+            let (c, added) = self.dms.open(s);
+            changed |= c;
+            if added || self.read.get(s.channel_id).is_none() {
+                out.extend(self.read.seed(s.channel_id, crate::dms::unread_of(s)));
+            }
+        }
+        if changed {
+            out.push(DeltaKind::DmsChanged {
+                dms: self.dms.list(),
+            });
         }
         out.extend(self.read_sync());
         out

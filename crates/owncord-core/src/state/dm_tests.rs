@@ -83,15 +83,31 @@ fn closing_a_dm_drops_its_window_counters_and_typing() {
     assert!(s.apply_dm_close(c(40)).is_empty());
 }
 
+/// A `GET /dms` list read while frames kept arriving: a message and a close
+/// that came in after the read win over the list.
 #[test]
-fn a_fresh_list_replaces_rows_and_counters() {
+fn a_list_read_before_live_frames_does_not_undo_them() {
     let mut s = DomainState::new();
-    ready(&mut s, Some(&[summary(40, 1, 9), summary(41, 0, 2)]));
-    let d = s.apply_dm_list(&[summary(41, 2, 5)]);
-    assert!(
-        d.iter()
-            .any(|k| matches!(k, DeltaKind::ChannelRemoved { channel } if *channel == c(40)))
+    ready(&mut s, Some(&[summary(40, 0, 9), summary(41, 0, 2)]));
+    let closes = s.dm_closes();
+    // The list is read now; then a message and a close arrive.
+    let stale = [summary(40, 0, 9), summary(41, 0, 2), summary(42, 4, 1)];
+    s.apply_chat_message(&message(40, 10), Rev::default());
+    s.apply_dm_close(c(41));
+    s.apply_dm_list(&stale, closes);
+    assert_eq!(unread(&s, 40), Some(1));
+    assert_eq!(
+        s.dm_list()
+            .iter()
+            .find(|r| r.id == c(40))
+            .unwrap()
+            .last_message,
+        MessageId::new(10)
     );
-    assert_eq!(unread(&s, 41), Some(2));
-    assert_eq!(s.dm_list().len(), 1);
+    assert!(!s.is_open_dm(c(41)));
+    // A DM new to the list joins with its counters.
+    assert_eq!(unread(&s, 42), Some(4));
+    // A list read after the close may bring the DM back (reopened).
+    s.apply_dm_list(&[summary(41, 0, 2)], s.dm_closes());
+    assert!(s.is_open_dm(c(41)));
 }

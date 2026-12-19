@@ -36,10 +36,13 @@ pub struct DmDiff {
 #[derive(Debug, Default)]
 pub struct DmState {
     rows: BTreeMap<ChannelId, Arc<DmRow>>,
+    /// Closes so far, and the count at each DM's latest close.
+    closes: u64,
+    closed_at: BTreeMap<ChannelId, u64>,
 }
 
-/// Most recent first: newest message id, then newest channel (a DM with no
-/// message sorts by when it was created).
+/// Most recent first: newest message id, then newest channel. A DM with no
+/// message yet sorts below every DM with one.
 fn order(a: &DmRow, b: &DmRow) -> std::cmp::Ordering {
     let key = |r: &DmRow| r.last_message.map_or(0, owncord_proto::MessageId::get);
     key(b).cmp(&key(a)).then_with(|| b.id.cmp(&a.id))
@@ -127,7 +130,19 @@ impl DmState {
 
     /// `dm_channel_close`: whether the DM was open.
     pub fn close(&mut self, channel: ChannelId) -> bool {
+        self.closes += 1;
+        self.closed_at.insert(channel, self.closes);
         self.rows.remove(&channel).is_some()
+    }
+
+    /// The number of closes so far.
+    pub fn closes(&self) -> u64 {
+        self.closes
+    }
+
+    /// Whether `channel` closed after the close count was `before`.
+    pub fn closed_since(&self, channel: ChannelId, before: u64) -> bool {
+        self.closed_at.get(&channel).is_some_and(|at| *at > before)
     }
 
     /// A live message: a newer one becomes the DM's last line.
@@ -157,6 +172,7 @@ impl DmState {
     /// Drops everything (the session ended).
     pub fn clear(&mut self) {
         self.rows.clear();
+        self.closed_at.clear();
     }
 }
 
