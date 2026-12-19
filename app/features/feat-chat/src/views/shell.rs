@@ -103,6 +103,9 @@ pub struct ServerShell {
     /// The Escape being handled was an input method's (set before the
     /// field ends the composition, read by the Escape listener).
     pub(crate) escape_ends_composition: bool,
+    /// The pins panel's list (UI-29), while it is open.
+    pub(crate) pins: Option<super::pins::PinsList>,
+    pub(crate) pins_ticket: u64,
     /// The confirm dialog last opened.
     pub(crate) confirm: Option<gpui::WeakEntity<owncord_ui::ConfirmDialog>>,
     /// The session the open confirm dialog is about.
@@ -154,6 +157,7 @@ impl ServerShell {
             m.activity.clone(),
             m.direct.clone(),
         );
+        let pins = m.pins.clone();
         let tz = m.tz().clone();
         let today = today(&tz);
         let mut subs = vec![
@@ -181,10 +185,8 @@ impl ServerShell {
                 this.sync(window, cx);
                 this.remeasure_on_new_names(cx);
             }),
+            cx.observe(&pins, |this, _, cx| this.sync_pins(cx)),
         ];
-        // The midnight timer runs on monotonic time, which stops while the
-        // machine sleeps (G-035): a resume past midnight is caught when the
-        // window becomes active again.
         // Fields bind Up and Escape to their own actions, which run before
         // any key listener (G-463), so the shell looks at these keys first.
         // Up in the empty composer edits the viewer's last message. An
@@ -212,6 +214,9 @@ impl ServerShell {
                 _ => {}
             }
         }));
+        // The midnight timer runs on monotonic time, which stops while the
+        // machine sleeps (G-035): a resume past midnight is caught when the
+        // window becomes active again.
         subs.push(cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 this.refresh_today(cx);
@@ -232,6 +237,7 @@ impl ServerShell {
             this.drop_stale_confirm(cx);
             this.drop_stale_group_dialog(cx);
             this.update_placeholder(window, cx);
+            this.sync_pins(cx);
             cx.notify();
         }));
         subs.push(cx.observe(&activity, |this, activity, cx| {
@@ -295,6 +301,8 @@ impl ServerShell {
             group: super::group_dm::GroupState::default(),
             editing: None,
             escape_ends_composition: false,
+            pins: None,
+            pins_ticket: 0,
             composer,
             open: None,
             today,
@@ -416,6 +424,7 @@ impl ServerShell {
             self.show_window(target, window, cx);
         }
         self.update_placeholder(window, cx);
+        self.sync_pins(cx);
         cx.notify();
     }
 
@@ -728,6 +737,9 @@ impl ServerShell {
         if Self::fold(window) != Fold::Wide {
             self.members_overlay = !self.members_overlay;
             self.sidebar_overlay = false;
+            if self.members_overlay {
+                self.close_pins(cx);
+            }
             cx.notify();
             return;
         }
@@ -775,6 +787,8 @@ impl ServerShell {
         } else if self.replying.is_some() {
             self.cancel_reply(cx);
             cx.stop_propagation();
+        } else if self.close_pins(cx) {
+            cx.stop_propagation();
         }
     }
 
@@ -811,7 +825,12 @@ impl Render for ServerShell {
             .read(cx)
             .side_panel()
             .is_some();
-        let members_in_layout = fold == Fold::Wide && side_panel;
+        let pins_panel = super::pins::pins_panel(self, cx);
+        let members_in_layout = fold == Fold::Wide && side_panel && pins_panel.is_none();
+        let (pins_docked, pins_over) = match pins_panel {
+            Some(p) if fold == Fold::Wide => (Some(p), None),
+            p => (None, p),
+        };
         let overlay = |d: gpui::Div| {
             d.absolute()
                 .occlude()
@@ -853,6 +872,15 @@ impl Render for ServerShell {
                     .child(super::messages::main_pane(self, window, cx))
                     .when(members_in_layout, |d| {
                         d.child(super::panels::member_list(self, cx))
+                    })
+                    .children(pins_docked)
+                    .when_some(pins_over, |d, p| {
+                        d.child(
+                            overlay(div())
+                                .debug_selector(|| "pins-overlay".into())
+                                .right(t.space.s2)
+                                .child(p),
+                        )
                     })
                     .when(self.members_overlay, |d| {
                         d.child(
@@ -905,6 +933,14 @@ mod tests {
             _: &mut gpui::App,
         ) -> Result<(), crate::SendRejected> {
             Ok(())
+        }
+        fn load_pins(
+            &self,
+            _: SessionId,
+            _: ChannelId,
+            _: &mut gpui::App,
+        ) -> gpui::Task<Option<Vec<std::sync::Arc<owncord_client::types::MessageRow>>>> {
+            gpui::Task::ready(None)
         }
         fn message_action(
             &self,

@@ -400,7 +400,13 @@ fn an_edit_racing_a_page_is_kept() {
         "edited_at": "2026-12-16T00:00:02Z"
     }))
     .unwrap();
-    assert!(s.apply_chat_edited(&e).is_empty());
+    // Not loaded yet: only a pins list may show it.
+    assert_eq!(
+        s.apply_chat_edited(&e),
+        [DeltaKind::PinsChanged {
+            channel: ChannelId::new(CH).unwrap()
+        }]
+    );
     s.finish_page(t, Ok(&older_page(t.from, 1)));
     let row = s
         .window(w())

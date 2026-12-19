@@ -1,0 +1,343 @@
+//! The pinned messages panel (UI-29): the right panel in place of the
+//! member list, opened by the top bar's pin button for the main pane's
+//! channel. Each card shows the author, the date, Unpin (where the viewer
+//! may pin) and the text. The list is read when the panel opens, again on
+//! every pin change in the channel and after a reconnect.
+
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui::{
+    AnyElement, Context, ElementId, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, StatefulInteractiveElement as _, Styled as _, Task, div,
+    prelude::FluentBuilder as _, px,
+};
+use owncord_client::types::{ChannelId, MessageAction, MessageRow, SessionId};
+use owncord_ui::components::Avatar;
+use owncord_ui::kit::IconName;
+use owncord_ui::{Button, Key, RichTextView, Text, Theme, UserText};
+use owncord_viewmodel::{ConnectionBadge, full_date_time, local_time, now_unix, parse_rfc3339};
+
+use super::rich::ChatResolve;
+use super::shell::ServerShell;
+
+/// The pins list the panel shows.
+pub(crate) struct PinsList {
+    session: SessionId,
+    channel: ChannelId,
+    /// `None` until the first read lands.
+    rows: Option<Vec<Arc<MessageRow>>>,
+    /// The last read failed.
+    failed: bool,
+    /// The channel's pin change count the last read started at.
+    seen: u64,
+    /// The session was connected at the last look.
+    connected: bool,
+    ticket: u64,
+    _read: Task<()>,
+}
+
+impl ServerShell {
+    /// Opens or closes the pins panel (the top bar's pin button).
+    pub fn toggle_pins(&mut self, cx: &mut Context<Self>) {
+        // One right-hand panel at a time.
+        self.members_overlay = false;
+        let navigator = self.models.read(cx).navigator.clone();
+        navigator.update(cx, |n, cx| {
+            if n.toggle_pins() {
+                cx.notify();
+            }
+        });
+    }
+
+    /// Closes the pins panel. Returns whether it was open.
+    pub(crate) fn close_pins(&mut self, cx: &mut Context<Self>) -> bool {
+        let navigator = self.models.read(cx).navigator.clone();
+        navigator.update(cx, |n, cx| {
+            let closed = n.close_pins();
+            if closed {
+                cx.notify();
+            }
+            closed
+        })
+    }
+
+    /// The pinned messages shown, `None` while the panel is closed or the
+    /// first read has not landed (tests).
+    pub fn pins(&self) -> Option<Vec<Arc<MessageRow>>> {
+        self.pins.as_ref().and_then(|p| p.rows.clone())
+    }
+
+    /// Follows the navigator, the pin changes and the connection: reads
+    /// the pins when the panel opens, when its channel's pins changed and
+    /// when the session connects again.
+    pub(crate) fn sync_pins(&mut self, cx: &mut Context<Self>) {
+        let m = self.models.read(cx);
+        let channel = m.navigator.read(cx).pins_channel();
+        let session = self.open.as_ref().map(|o| o.session);
+        let (Some(channel), Some(session)) = (channel, session) else {
+            self.pins = None;
+            return;
+        };
+        let count = m.pins.read(cx).count(session, channel);
+        let connected = m
+            .servers
+            .read(cx)
+            .entry(session)
+            .is_some_and(|e| e.badge == ConnectionBadge::Connected);
+        let stale = match self.pins.as_mut() {
+            Some(p) if p.session == session && p.channel == channel => {
+                let back = connected && !p.connected;
+                p.connected = connected;
+                p.seen != count || back
+            }
+            _ => {
+                self.pins = None;
+                true
+            }
+        };
+        if stale {
+            self.read_pins(session, channel, count, connected, cx);
+        }
+    }
+
+    fn read_pins(
+        &mut self,
+        session: SessionId,
+        channel: ChannelId,
+        seen: u64,
+        connected: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.pins_ticket += 1;
+        let ticket = self.pins_ticket;
+        let read = self.chat.load_pins(session, channel, cx);
+        let task = cx.spawn(async move |this, cx| {
+            let rows = read.await;
+            this.update(cx, |s, cx| {
+                // A read that a newer one replaced lands nowhere.
+                if let Some(p) = s.pins.as_mut().filter(|p| p.ticket == ticket) {
+                    p.failed = rows.is_none();
+                    if rows.is_some() {
+                        p.rows = rows;
+                    }
+                    cx.notify();
+                }
+            })
+            .ok();
+        });
+        let rows = self
+            .pins
+            .take()
+            .filter(|p| p.session == session && p.channel == channel)
+            .and_then(|p| p.rows);
+        self.pins = Some(PinsList {
+            session,
+            channel,
+            rows,
+            failed: false,
+            seen,
+            connected,
+            ticket,
+            _read: task,
+        });
+    }
+
+    /// Unpins `row` (a card's Unpin). The card stays until the server's
+    /// pin broadcast reads the list again, so a refused unpin leaves it.
+    fn unpin(&mut self, row: &MessageRow, cx: &mut Context<Self>) {
+        let (Some(p), Some(message)) = (self.pins.as_ref(), row.server_id()) else {
+            return;
+        };
+        self.chat.message_action(
+            p.session,
+            row.channel,
+            message,
+            MessageAction::Pin { pinned: false },
+            cx,
+        );
+    }
+}
+
+/// The pins panel, or `None` while it is closed.
+pub(crate) fn pins_panel(shell: &ServerShell, cx: &mut Context<ServerShell>) -> Option<AnyElement> {
+    let list = shell.pins.as_ref()?;
+    let t = *Theme::of(cx);
+    let c = t.colors;
+    let me = cx.entity().downgrade();
+    let count = list.rows.as_ref().map_or(0, Vec::len);
+    let close = {
+        let me = me.clone();
+        div().debug_selector(|| "pins-close".into()).child(
+            Button::icon("pins-close", IconName::X, Text::new(Key::PinsClose))
+                .small()
+                .on_click(move |_, cx| {
+                    drop(me.update(cx, |s, cx| s.close_pins(cx)));
+                }),
+        )
+    };
+    let header = div()
+        .flex()
+        .items_center()
+        .gap(t.space.s2)
+        .h(px(48.))
+        .px(t.space.s4)
+        .border_b_1()
+        .border_color(c.border)
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(c.header_primary)
+        .child(owncord_ui::kit::icon(IconName::Pin).text_color(c.text_muted))
+        .child(Text::new(Key::PinsTitle).resolve())
+        .child(
+            div()
+                .debug_selector(|| "pins-count".into())
+                .text_color(c.text_muted)
+                .child(format!("\u{00B7} {count}")),
+        )
+        .child(div().flex_1())
+        .child(close);
+    let note = |key: Key, id: &'static str| {
+        div()
+            .debug_selector(move || id.into())
+            .p(t.space.s4)
+            .text_align(gpui::TextAlign::Center)
+            .text_size(t.text.sm)
+            .text_color(c.text_muted)
+            .child(Text::new(key).resolve())
+            .into_any_element()
+    };
+    let body: Vec<AnyElement> = match &list.rows {
+        Some(rows) if !rows.is_empty() => rows
+            .iter()
+            .enumerate()
+            .map(|(ix, row)| card(shell, row, ix, cx))
+            .collect(),
+        Some(_) => vec![note(Key::PinsEmpty, "pins-empty")],
+        None if list.failed => vec![note(Key::PinsLoadFailed, "pins-failed")],
+        None => Vec::new(),
+    };
+    Some(
+        div()
+            .id("pins-panel")
+            .debug_selector(|| "pins-panel".into())
+            .w(t.layout.member_list_width)
+            .flex_none()
+            .flex()
+            .flex_col()
+            .rounded(t.radius.lg)
+            .bg(c.bg_secondary)
+            .border_1()
+            .border_color(c.border)
+            .child(header)
+            .child(
+                div()
+                    .id("pins-list")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .p(t.space.s2)
+                    .flex()
+                    .flex_col()
+                    .gap(t.space.s2)
+                    .children(body),
+            )
+            .into_any_element(),
+    )
+}
+
+fn card(
+    shell: &ServerShell,
+    row: &Arc<MessageRow>,
+    ix: usize,
+    cx: &mut Context<ServerShell>,
+) -> AnyElement {
+    let t = *Theme::of(cx);
+    let c = t.colors;
+    let tz = shell.models.read(cx).tz().clone();
+    let date = parse_rfc3339(&row.timestamp)
+        .and_then(|unix| local_time(unix, &tz))
+        .map(full_date_time)
+        .unwrap_or_default();
+    let can_unpin = shell.affordances_for(row, cx).pin;
+    let index = Rc::clone(&shell.names.borrow());
+    let resolve = ChatResolve {
+        index: &index,
+        tz: &tz,
+        now: now_unix(),
+    };
+    let text = RichTextView::new(
+        ElementId::NamedInteger("pin-text".into(), ix as u64),
+        &row.rich,
+        &row.mentions,
+        &resolve,
+    );
+    let unpin = can_unpin.then(|| {
+        let (me, row) = (cx.entity().downgrade(), Arc::clone(row));
+        div()
+            .debug_selector(move || format!("pin-unpin-{ix}"))
+            .child(
+                Button::icon(
+                    ElementId::NamedInteger("pin-unpin".into(), ix as u64),
+                    IconName::X,
+                    Text::new(Key::PinsUnpin),
+                )
+                .small()
+                .on_click(move |_, cx| {
+                    drop(me.update(cx, |s, cx| s.unpin(&row, cx)));
+                }),
+            )
+    });
+    div()
+        .debug_selector(move || format!("pin-card-{ix}"))
+        .w_full()
+        .min_w_0()
+        .overflow_hidden()
+        .flex()
+        .flex_col()
+        .gap(t.space.s1)
+        .p(t.space.s3)
+        .rounded(t.radius.md)
+        .bg(c.bg_primary)
+        .border_1()
+        .border_color(c.border)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(t.space.s2)
+                .min_w_0()
+                .child(Avatar::new(row.author_name.to_string(), px(24.)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .truncate()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(c.header_primary)
+                                .child(UserText::new(row.author_name.to_string()).0),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(t.text.xs)
+                                .text_color(c.text_muted)
+                                .child(date),
+                        ),
+                )
+                .children(unpin),
+        )
+        .child(text)
+        .when(row.content.is_empty() && !row.attachments.is_empty(), |d| {
+            d.child(
+                div()
+                    .text_size(t.text.sm)
+                    .text_color(c.text_muted)
+                    .child(Text::new(Key::ReplyAttachment).resolve()),
+            )
+        })
+        .into_any_element()
+}
