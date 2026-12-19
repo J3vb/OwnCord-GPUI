@@ -9,6 +9,7 @@ pub use decode::{Clip, ClipError, MAX_CLIP_SAMPLES, decode_clip};
 pub use play::{OUT_RATE, Playhead, fill};
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use owncord_transport::{MediaReply, TransportError};
 
@@ -54,20 +55,54 @@ pub fn extension(name: &str) -> Option<String> {
     (!ext.is_empty() && ext.len() <= 5).then(|| ext.to_ascii_lowercase())
 }
 
-/// Fetches attachment `id` of `session` and decodes it on a blocking
-/// thread. `hint` is the file's extension ([`extension`]) for the
-/// container probe. Runs on the tokio runtime.
-pub async fn load(
+/// A clip load running on the tokio runtime. Dropping it (or
+/// [`cancel`](Self::cancel)) stops the fetch and the decode at its next
+/// packet, so a clip the user moved on from holds no memory.
+#[derive(Debug)]
+pub struct LoadJob {
+    abort: tokio::task::AbortHandle,
+    cancel: Arc<AtomicBool>,
+}
+
+impl LoadJob {
+    /// Stops the load.
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+        self.abort.abort();
+    }
+}
+
+impl Drop for LoadJob {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+
+/// Starts fetching attachment `id` of `session` on `runtime`, then decodes
+/// it on a blocking thread. `hint` is the file's extension
+/// ([`extension`]) for the container probe. The handle yields the clip;
+/// the [`LoadJob`] stops it.
+pub fn start_load(
+    runtime: &tokio::runtime::Handle,
     fetch: Arc<dyn ClipFetch>,
     session: SessionId,
     id: String,
     hint: Option<String>,
-) -> Result<Clip, ClipError> {
-    let reply = fetch
-        .fetch_clip(session, id, MAX_CLIP_BYTES)
-        .await
-        .map_err(|_| ClipError::Fetch)?;
-    tokio::task::spawn_blocking(move || decode_clip(reply.bytes, hint.as_deref()))
-        .await
-        .map_err(|_| ClipError::Corrupt)?
+) -> (LoadJob, tokio::task::JoinHandle<Result<Clip, ClipError>>) {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&cancel);
+    let task = runtime.spawn(async move {
+        let reply = fetch
+            .fetch_clip(session, id, MAX_CLIP_BYTES)
+            .await
+            .map_err(|_| ClipError::Fetch)?;
+        tokio::task::spawn_blocking(move || decode_clip(reply.bytes, hint.as_deref(), &flag))
+            .await
+            .map_err(|_| ClipError::Corrupt)?
+    });
+    let job = LoadJob {
+        abort: task.abort_handle(),
+        cancel,
+    };
+    (job, task)
 }

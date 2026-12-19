@@ -1,7 +1,10 @@
 //! Audio clips in messages (UI-19, D-156): one clip plays at a time. A
 //! click on play fetches and decodes the file on the tokio runtime, then
-//! plays it on the default output; playing another clip stops the first.
-//! The card redraws its time and seek bar while the clip plays.
+//! plays it on the default output; playing another clip stops the first
+//! and cancels a load still running. The card redraws its time and seek
+//! bar while the clip plays. A clip paused or ended for [`IDLE_CLOSE`]
+//! closes its output (play opens it again), and a session that ends stops
+//! its clip and forgets it.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -9,11 +12,14 @@ use std::time::Duration;
 
 use gpui::{App, AppContext as _, Context, Entity, Global, Task};
 use owncord_bridge::Tokio;
-use owncord_client::clips::{self, AudioOut, AudioStream, ClipFetch, Playhead};
+use owncord_client::clips::{self, AudioOut, AudioStream, Clip, ClipFetch, LoadJob, Playhead};
 use owncord_client::types::{Attachment, SessionId};
 
 /// How often a playing clip's card redraws.
 const TICK: Duration = Duration::from_millis(250);
+
+/// How long a paused or ended clip keeps its output open.
+pub const IDLE_CLOSE: Duration = Duration::from_secs(5);
 
 type ClipKey = (SessionId, Arc<str>);
 
@@ -36,11 +42,13 @@ pub enum ClipView {
 }
 
 enum Now {
-    Loading,
+    /// Dropping the job cancels the load.
+    Loading { _job: LoadJob },
     Active {
+        clip: Arc<Clip>,
         head: Arc<Playhead>,
-        length: Duration,
-        stream: Box<dyn AudioStream>,
+        /// The open output; `None` once closed after [`IDLE_CLOSE`].
+        stream: Option<Box<dyn AudioStream>>,
     },
 }
 
@@ -64,10 +72,10 @@ impl ClipPlayer {
     fn view(&self, key: &ClipKey) -> ClipView {
         match &self.current {
             Some(c) if c.key == *key => match &c.now {
-                Now::Loading => ClipView::Loading,
-                Now::Active { head, length, .. } => ClipView::Active {
+                Now::Loading { .. } => ClipView::Loading,
+                Now::Active { head, clip, .. } => ClipView::Active {
                     head: Arc::clone(head),
-                    length: *length,
+                    length: clip.duration(),
                 },
             },
             _ if self.failed.contains(key) => ClipView::Failed,
@@ -75,42 +83,106 @@ impl ClipPlayer {
         }
     }
 
-    /// Stops the current clip (its stream closes) and forgets it.
+    /// Whether a clip's output is open (for tests and diagnostics).
+    pub fn output_open(&self) -> bool {
+        matches!(
+            &self.current,
+            Some(Current {
+                now: Now::Active {
+                    stream: Some(_),
+                    ..
+                },
+                ..
+            })
+        )
+    }
+
+    /// Stops the current clip: silenced first, then its output closes or
+    /// its load is cancelled as it drops.
     fn stop(&mut self) {
+        if let Some(Current {
+            now: Now::Active { head, .. },
+            ..
+        }) = &self.current
+        {
+            head.pause();
+        }
         self.current = None;
         self.ticker = None;
     }
 
-    /// Redraws while the clip plays; stops itself when the clip ends or its
-    /// device fails.
+    /// Opens the output for the active clip and plays it.
+    fn open(&mut self, out: &dyn AudioOut, cx: &mut Context<Self>) {
+        let Some(Current {
+            now: Now::Active { clip, head, stream },
+            ..
+        }) = &mut self.current
+        else {
+            return;
+        };
+        head.play();
+        if stream.is_none() {
+            *stream = Some(out.start(Box::new(clips::fill(Arc::clone(clip), Arc::clone(head)))));
+        }
+        self.tick(cx);
+    }
+
+    /// Redraws while the clip plays; marks it failed when its device fails,
+    /// and closes its output once it has been still for [`IDLE_CLOSE`].
     fn tick(&mut self, cx: &mut Context<Self>) {
         let timer = cx.background_executor().clone();
         self.ticker = Some(cx.spawn(async move |this, cx| {
+            let mut still = Duration::ZERO;
             loop {
                 timer.timer(TICK).await;
                 let go_on = this.update(cx, |p, cx| {
-                    cx.notify();
                     let Some(Current {
                         key,
                         now: Now::Active { head, stream, .. },
                         ..
-                    }) = &p.current
+                    }) = &mut p.current
                     else {
                         return false;
                     };
-                    if stream.failed() {
+                    if stream.as_ref().is_some_and(|s| s.failed()) {
+                        // Not `stop`: that would drop this very task.
+                        head.pause();
                         let key = key.clone();
                         p.current = None;
                         p.failed.insert(key);
+                        cx.notify();
                         return false;
                     }
-                    head.is_playing()
+                    if head.is_playing() {
+                        still = Duration::ZERO;
+                        cx.notify();
+                        return true;
+                    }
+                    // Paused or ended: one redraw shows it, then nothing
+                    // until the output closes.
+                    if still.is_zero() {
+                        cx.notify();
+                    }
+                    still += TICK;
+                    if still < IDLE_CLOSE {
+                        return true;
+                    }
+                    *stream = None;
+                    cx.notify();
+                    false
                 });
                 if !matches!(go_on, Ok(true)) {
                     break;
                 }
             }
         }));
+    }
+
+    fn end_session(&mut self, session: SessionId) {
+        if self.current.as_ref().is_some_and(|c| c.key.0 == session) {
+            self.stop();
+        }
+        self.failed.retain(|k| k.0 != session);
     }
 }
 
@@ -150,6 +222,26 @@ impl Clips {
             .is_some_and(|c| c.player.read(cx).muted)
     }
 
+    /// What to call when a session ends: its clip stops and its failures
+    /// are forgotten. Runs later on the UI thread, so it may be called
+    /// while the app is borrowed.
+    pub fn session_ender(cx: &App) -> impl Fn(SessionId) + use<> {
+        let app = cx.to_async();
+        move |session| {
+            app.spawn(async move |cx| {
+                cx.update(|cx| {
+                    if let Some(player) = Self::player(cx) {
+                        player.update(cx, |p, cx| {
+                            p.end_session(session);
+                            cx.notify();
+                        });
+                    }
+                });
+            })
+            .detach();
+        }
+    }
+
     /// Play or pause: loads and plays `attachment` (stopping any other
     /// clip), pauses it while it plays, plays it on while paused. Nothing
     /// while it loads.
@@ -160,17 +252,15 @@ impl Clips {
         let key: ClipKey = (session, Arc::from(attachment.id.as_str()));
         match c.player.read(cx).view(&key) {
             ClipView::Loading => {}
-            ClipView::Active { head, .. } => {
-                if head.is_playing() {
-                    head.pause();
-                    c.player.update(cx, |_, cx| cx.notify());
-                } else {
-                    head.play();
-                    c.player.update(cx, |p, cx| {
-                        p.tick(cx);
-                        cx.notify();
-                    });
-                }
+            ClipView::Active { head, .. } if head.is_playing() => {
+                head.pause();
+                c.player.update(cx, |_, cx| cx.notify());
+            }
+            ClipView::Active { .. } => {
+                c.player.update(cx, |p, cx| {
+                    p.open(c.out.as_ref(), cx);
+                    cx.notify();
+                });
             }
             ClipView::Idle | ClipView::Failed => {
                 Self::load(&c, key, attachment, cx);
@@ -179,9 +269,16 @@ impl Clips {
     }
 
     fn load(c: &Self, key: ClipKey, attachment: &Attachment, cx: &mut App) {
-        let Some(handle) = cx.try_global::<Tokio>().and_then(|t| t.0.handle()) else {
+        let Some(runtime) = cx.try_global::<Tokio>().and_then(|t| t.0.handle()) else {
             return;
         };
+        let (job, task) = clips::start_load(
+            &runtime,
+            Arc::clone(&c.fetch),
+            key.0,
+            attachment.id.clone(),
+            clips::extension(&attachment.filename),
+        );
         let generation = c.player.update(cx, |p, cx| {
             p.stop();
             p.failed.remove(&key);
@@ -189,21 +286,15 @@ impl Clips {
             p.current = Some(Current {
                 key: key.clone(),
                 generation: p.generation,
-                now: Now::Loading,
+                now: Now::Loading { _job: job },
             });
             cx.notify();
             p.generation
         });
-        let job = handle.spawn(clips::load(
-            Arc::clone(&c.fetch),
-            key.0,
-            attachment.id.clone(),
-            clips::extension(&attachment.filename),
-        ));
         let out = Arc::clone(&c.out);
         let player = c.player.downgrade();
         cx.spawn(async move |cx| {
-            let loaded = job.await.ok().and_then(Result::ok);
+            let loaded = task.await.ok().and_then(Result::ok);
             drop(player.update(cx, |p, cx| {
                 // A newer click owns the player now: this clip is dropped.
                 if p.current
@@ -214,22 +305,18 @@ impl Clips {
                 }
                 match loaded {
                     Some(clip) => {
-                        let clip = Arc::new(clip);
                         let head = Arc::new(Playhead::new(&clip));
                         head.set_muted(p.muted);
-                        head.play();
-                        let stream =
-                            out.start(Box::new(clips::fill(Arc::clone(&clip), Arc::clone(&head))));
                         p.current = Some(Current {
                             key,
                             generation,
                             now: Now::Active {
+                                clip: Arc::new(clip),
                                 head,
-                                length: clip.duration(),
-                                stream,
+                                stream: None,
                             },
                         });
-                        p.tick(cx);
+                        p.open(out.as_ref(), cx);
                     }
                     None => {
                         p.current = None;

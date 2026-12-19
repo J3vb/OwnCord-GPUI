@@ -68,9 +68,11 @@ impl Playhead {
 
     /// Plays from where it is; from the start when it had reached the end.
     pub fn play(&self) {
-        if self.at.load(Ordering::Acquire) >= self.frames
-            && self.seek.load(Ordering::Acquire) == NO_SEEK
-        {
+        let at = match self.seek.load(Ordering::Acquire) {
+            NO_SEEK => self.at.load(Ordering::Acquire),
+            pending => pending,
+        };
+        if at >= self.frames {
             self.seek.store(0, Ordering::Release);
         }
         self.playing.store(true, Ordering::Release);
@@ -108,10 +110,16 @@ pub fn fill(
     let step = f64::from(clip.rate()) / f64::from(OUT_RATE);
     let mut pos = 0.0_f64;
     move |out: &mut [f32], channels: usize| {
-        let sought = head.seek.swap(NO_SEEK, Ordering::AcqRel);
+        let sought = head.seek.load(Ordering::Acquire);
         if sought != NO_SEEK {
             pos = sought as f64;
+            // The position first, then the seek cleared: a card reading
+            // between the two sees the new place either way. A newer seek
+            // stored meanwhile stays for the next call.
             head.at.store(sought, Ordering::Release);
+            let _ =
+                head.seek
+                    .compare_exchange(sought, NO_SEEK, Ordering::AcqRel, Ordering::Acquire);
         }
         if channels == 0 || !head.playing.load(Ordering::Acquire) {
             out.fill(0.);
@@ -143,7 +151,11 @@ pub fn fill(
         }
         if ended {
             head.at.store(frames, Ordering::Release);
-            head.playing.store(false, Ordering::Release);
+            // A seek the card stored while this call ran plays on from
+            // there rather than pausing at the end.
+            if head.seek.load(Ordering::Acquire) == NO_SEEK {
+                head.playing.store(false, Ordering::Release);
+            }
         } else {
             head.at.store(pos as u64, Ordering::Release);
         }

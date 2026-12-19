@@ -3,6 +3,8 @@
 //! symphonia does not. The result is 16-bit samples at the file's own rate.
 
 use std::io::Cursor;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use opus_pure::OpusDecoder;
@@ -17,8 +19,12 @@ use symphonia::core::meta::MetadataOptions;
 use symphonia::core::packet::Packet;
 
 /// The most samples (all channels) a decoded clip may hold: 128 MiB of
-/// 16-bit samples, about 11 minutes of 48 kHz stereo.
+/// 16-bit samples, about 11 minutes of 48 kHz stereo. The buffer grows in
+/// steps up to this and never past it.
 pub const MAX_CLIP_SAMPLES: usize = 64 * 1024 * 1024;
+
+/// The first step of the sample buffer: 10 s of 48 kHz stereo.
+const FIRST_STEP: usize = 960_000;
 
 /// Opus always decodes at 48 kHz here.
 const OPUS_RATE: u32 = 48_000;
@@ -30,7 +36,7 @@ const OPUS_MAX_FRAMES: usize = 5_760;
 pub struct Clip {
     rate: u32,
     channels: u16,
-    samples: Box<[i16]>,
+    samples: Vec<i16>,
 }
 
 impl Clip {
@@ -39,7 +45,7 @@ impl Clip {
         Self {
             rate: rate.max(1),
             channels: channels.max(1),
-            samples: samples.into_boxed_slice(),
+            samples,
         }
     }
 
@@ -78,13 +84,26 @@ pub enum ClipError {
     Unsupported,
     /// The file is damaged or holds no sound.
     Corrupt,
-    /// Longer than [`MAX_CLIP_SAMPLES`].
+    /// Longer than [`MAX_CLIP_SAMPLES`], or no memory for it.
     TooLong,
+    /// Stopped: the user moved on.
+    Cancelled,
 }
 
 /// Decodes `bytes` whole. `extension` (no dot) helps the container probe.
-/// Runs for a while on a long file: call it off the UI thread.
-pub fn decode_clip(bytes: Vec<u8>, extension: Option<&str>) -> Result<Clip, ClipError> {
+/// Runs for a while on a long file: call it off the UI thread. Setting
+/// `cancel` stops it at the next packet. A file that makes a parser panic
+/// is [`ClipError::Corrupt`] (G-446).
+pub fn decode_clip(
+    bytes: Vec<u8>,
+    extension: Option<&str>,
+    cancel: &AtomicBool,
+) -> Result<Clip, ClipError> {
+    catch_unwind(AssertUnwindSafe(|| decode(bytes, extension, cancel)))
+        .unwrap_or(Err(ClipError::Corrupt))
+}
+
+fn decode(bytes: Vec<u8>, extension: Option<&str>, cancel: &AtomicBool) -> Result<Clip, ClipError> {
     let stream = MediaSourceStream::new(
         Box::new(Cursor::new(bytes)),
         MediaSourceStreamOptions::default(),
@@ -111,6 +130,9 @@ pub fn decode_clip(bytes: Vec<u8>, extension: Option<&str>) -> Result<Clip, Clip
     let mut decoder = Decoder::new(&params)?;
     let mut out = Pcm::default();
     loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(ClipError::Cancelled);
+        }
         let packet = match format.next_packet() {
             Ok(Some(p)) => p,
             Ok(None) => break,
@@ -152,12 +174,25 @@ impl Pcm {
         Ok(())
     }
 
-    fn room(&self, more: usize) -> Result<(), ClipError> {
-        if self.samples.len().saturating_add(more) > MAX_CLIP_SAMPLES {
-            Err(ClipError::TooLong)
-        } else {
-            Ok(())
+    /// Makes room for `more` samples: within the cap, growing by half at a
+    /// time (never doubling past it), and failing rather than aborting
+    /// when memory runs out.
+    fn room(&mut self, more: usize) -> Result<(), ClipError> {
+        let need = self.samples.len().saturating_add(more);
+        if need > MAX_CLIP_SAMPLES {
+            return Err(ClipError::TooLong);
         }
+        let cap = self.samples.capacity();
+        if need <= cap {
+            return Ok(());
+        }
+        let target = cap
+            .saturating_add(cap / 2)
+            .max(FIRST_STEP)
+            .clamp(need, MAX_CLIP_SAMPLES);
+        self.samples
+            .try_reserve_exact(target.saturating_sub(self.samples.len()))
+            .map_err(|_| ClipError::TooLong)
     }
 
     fn finish(self) -> Result<Clip, ClipError> {
@@ -201,7 +236,10 @@ impl Decoder {
         let head = params.extra_data.as_deref().unwrap_or_default();
         let channels = match head.get(..8) {
             Some(b"OpusHead") => head.get(9).copied(),
-            _ => params.channels.as_ref().map(|c| c.count() as u8),
+            _ => params
+                .channels
+                .as_ref()
+                .and_then(|c| u8::try_from(c.count()).ok()),
         };
         let family = head.get(18).copied().unwrap_or(0);
         let channels = match (channels, family) {

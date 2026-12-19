@@ -16,7 +16,7 @@ use std::task::{Poll, Waker};
 use std::time::Duration;
 
 use feat_chat::Clips;
-use feat_chat::clips::ClipView;
+use feat_chat::clips::{ClipView, IDLE_CLOSE};
 use gpui::TestAppContext;
 use owncord_bridge::{RuntimeSlot, Tokio};
 use owncord_client::clips::{AudioOut, AudioStream, ClipFetch, Fill};
@@ -53,6 +53,21 @@ struct Files {
     held: Mutex<HashSet<String>>,
     broken: Mutex<HashSet<String>>,
     waiting: Mutex<Vec<Waker>>,
+    /// Fetches dropped before they ended (a cancelled load).
+    abandoned: AtomicUsize,
+    /// Fetches started.
+    started: AtomicUsize,
+}
+
+/// Counts a fetch dropped before it ended.
+struct Abandon(Arc<Files>, bool);
+
+impl Drop for Abandon {
+    fn drop(&mut self) {
+        if !self.1 {
+            self.0.abandoned.fetch_add(1, Ordering::SeqCst);
+        }
+    }
 }
 
 impl Files {
@@ -74,11 +89,15 @@ impl ClipFetch for Fetch {
         _: u64,
     ) -> BoxFuture<'static, Result<MediaReply, TransportError>> {
         let files = Arc::clone(&self.0);
+        files.started.fetch_add(1, Ordering::SeqCst);
+        let mut guard = Abandon(Arc::clone(&files), false);
         Box::pin(std::future::poll_fn(move |cx| {
+            let guard = &mut guard;
             if files.held.lock().unwrap().contains(&id) {
                 files.waiting.lock().unwrap().push(cx.waker().clone());
                 return Poll::Pending;
             }
+            guard.1 = true;
             if files.broken.lock().unwrap().contains(&id) {
                 return Poll::Ready(Err(TransportError::Closed));
             }
@@ -94,14 +113,21 @@ impl ClipFetch for Fetch {
 #[derive(Default)]
 struct Out {
     starts: AtomicUsize,
+    closes: Arc<AtomicUsize>,
     fail: Arc<AtomicBool>,
 }
 
-struct Stream(Arc<AtomicBool>);
+struct Stream(Arc<AtomicBool>, Arc<AtomicUsize>);
 
 impl AudioStream for Stream {
     fn failed(&self) -> bool {
         self.0.load(Ordering::SeqCst)
+    }
+}
+
+impl Drop for Stream {
+    fn drop(&mut self) {
+        self.1.fetch_add(1, Ordering::SeqCst);
     }
 }
 
@@ -110,7 +136,7 @@ struct SharedOut(Arc<Out>);
 impl AudioOut for SharedOut {
     fn start(&self, _: Fill) -> Box<dyn AudioStream> {
         self.0.starts.fetch_add(1, Ordering::SeqCst);
-        Box::new(Stream(Arc::clone(&self.0.fail)))
+        Box::new(Stream(Arc::clone(&self.0.fail), Arc::clone(&self.0.closes)))
     }
 }
 
@@ -183,6 +209,38 @@ fn let_tokio_run(cx: &mut TestAppContext) {
     }
 }
 
+/// Waits in real time until `n` fetches have started.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the fetch starts on real runtime threads"
+)]
+fn started(files: &Files, n: usize) {
+    for _ in 0..300 {
+        if files.started.load(Ordering::SeqCst) >= n {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("the fetch never started");
+}
+
+/// Waits in real time until `n` fetches were dropped unfinished.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the cancelled fetch is dropped on real runtime threads"
+)]
+fn abandoned(cx: &mut TestAppContext, files: &Files, n: usize) -> usize {
+    for _ in 0..300 {
+        cx.run_until_parked();
+        let now = files.abandoned.load(Ordering::SeqCst);
+        if now >= n {
+            return now;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    files.abandoned.load(Ordering::SeqCst)
+}
+
 fn stop(cx: &mut TestAppContext) {
     cx.update(|cx| {
         Tokio::shutdown(cx, Duration::from_secs(1));
@@ -198,6 +256,7 @@ fn a_late_load_of_a_clip_left_behind_is_dropped(cx: &mut TestAppContext) {
     files.held.lock().unwrap().insert("a".into());
     toggle(cx, "a");
     assert!(matches!(state(cx, "a"), ClipView::Loading));
+    started(&files, 1);
     toggle(cx, "b");
     assert!(matches!(state(cx, "a"), ClipView::Idle), "a was let go");
     let ClipView::Active { head, length } = settled(cx, "b") else {
@@ -206,6 +265,7 @@ fn a_late_load_of_a_clip_left_behind_is_dropped(cx: &mut TestAppContext) {
     assert!(head.is_playing());
     assert_eq!(length, Duration::from_secs(1));
 
+    assert_eq!(abandoned(cx, &files, 1), 1, "a's fetch was cancelled");
     files.release("a");
     let_tokio_run(cx);
     assert!(matches!(state(cx, "a"), ClipView::Idle));
@@ -241,5 +301,60 @@ fn a_failed_device_or_file_shows_and_can_be_tried_again(cx: &mut TestAppContext)
         matches!(state(cx, "a"), ClipView::Idle),
         "starting c stopped a"
     );
+    stop(cx);
+}
+
+fn output_open(cx: &mut TestAppContext) -> bool {
+    cx.update(|cx| Clips::player(cx).unwrap().read(cx).output_open())
+}
+
+/// A clip left paused closes its output after a while; play opens it again.
+#[gpui::test]
+fn a_still_clip_closes_its_output_and_play_reopens_it(cx: &mut TestAppContext) {
+    let (_files, out) = start(cx);
+    toggle(cx, "a");
+    assert!(matches!(settled(cx, "a"), ClipView::Active { .. }));
+    toggle(cx, "a");
+    cx.executor().advance_clock(IDLE_CLOSE / 2);
+    cx.run_until_parked();
+    assert!(output_open(cx), "a short pause keeps the device");
+    cx.executor().advance_clock(IDLE_CLOSE);
+    cx.run_until_parked();
+    assert!(!output_open(cx));
+    assert_eq!(out.closes.load(Ordering::SeqCst), 1);
+    assert!(
+        matches!(state(cx, "a"), ClipView::Active { .. }),
+        "still loaded"
+    );
+
+    toggle(cx, "a");
+    assert!(output_open(cx));
+    assert_eq!(out.starts.load(Ordering::SeqCst), 2);
+    let ClipView::Active { head, .. } = state(cx, "a") else {
+        panic!("a plays");
+    };
+    assert!(head.is_playing());
+    stop(cx);
+}
+
+/// A session that ends stops its clip and cancels its load.
+#[gpui::test]
+fn the_end_of_a_session_stops_its_clip(cx: &mut TestAppContext) {
+    let (files, out) = start(cx);
+    let end = cx.update(|cx| Clips::session_ender(cx));
+    toggle(cx, "a");
+    assert!(matches!(settled(cx, "a"), ClipView::Active { .. }));
+    end(session());
+    cx.run_until_parked();
+    assert!(matches!(state(cx, "a"), ClipView::Idle));
+    assert_eq!(out.closes.load(Ordering::SeqCst), 1);
+
+    files.held.lock().unwrap().insert("b".into());
+    toggle(cx, "b");
+    started(&files, 2);
+    end(session());
+    cx.run_until_parked();
+    assert!(matches!(state(cx, "b"), ClipView::Idle));
+    assert_eq!(abandoned(cx, &files, 1), 1, "b's fetch was cancelled");
     stop(cx);
 }

@@ -4,7 +4,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use opus_pure::{Application, OggOpusWriter, OpusEncoder, OpusHead};
+use std::sync::atomic::AtomicBool;
+
 use owncord_client::clips::{Clip, ClipError, OUT_RATE, Playhead, decode_clip, extension, fill};
+
+fn decode_clip_(bytes: Vec<u8>, ext: Option<&str>) -> Result<Clip, ClipError> {
+    decode_clip(bytes, ext, &AtomicBool::new(false))
+}
 
 fn sine(rate: u32, channels: u16, frames: usize) -> Vec<i16> {
     (0..frames)
@@ -55,7 +61,7 @@ fn ogg_opus(channels: usize, frames: usize) -> opus_pure::Result<Vec<u8>> {
 #[test]
 fn a_wav_decodes_to_its_samples() {
     let samples = sine(22_050, 2, 2_205);
-    let clip = decode_clip(wav(22_050, 2, &samples), Some("wav")).unwrap();
+    let clip = decode_clip_(wav(22_050, 2, &samples), Some("wav")).unwrap();
     assert_eq!((clip.rate(), clip.channels()), (22_050, 2));
     assert_eq!(clip.samples(), samples.as_slice());
     assert_eq!(clip.duration(), Duration::from_millis(100));
@@ -65,7 +71,7 @@ fn a_wav_decodes_to_its_samples() {
 /// at 48 kHz with the encoder delay trimmed off.
 #[test]
 fn an_ogg_opus_voice_message_decodes_at_48_khz() {
-    let clip = decode_clip(ogg_opus(1, 48_000).unwrap(), Some("ogg")).unwrap();
+    let clip = decode_clip_(ogg_opus(1, 48_000).unwrap(), Some("ogg")).unwrap();
     assert_eq!((clip.rate(), clip.channels()), (48_000, 1));
     let frames = clip.frames();
     assert!((47_000..=48_000).contains(&frames), "{frames} frames");
@@ -76,12 +82,12 @@ fn an_ogg_opus_voice_message_decodes_at_48_khz() {
 #[test]
 fn what_is_not_a_clip_is_refused() {
     assert_eq!(
-        decode_clip(b"not a sound file at all".to_vec(), Some("mp3")),
+        decode_clip_(b"not a sound file at all".to_vec(), Some("mp3")),
         Err(ClipError::Unsupported)
     );
-    assert_eq!(decode_clip(Vec::new(), None), Err(ClipError::Unsupported));
+    assert_eq!(decode_clip_(Vec::new(), None), Err(ClipError::Unsupported));
     let header_only = wav(8_000, 1, &[]);
-    assert!(decode_clip(header_only, Some("wav")).is_err());
+    assert!(decode_clip_(header_only, Some("wav")).is_err());
 }
 
 #[test]
@@ -177,4 +183,35 @@ fn a_seek_lands_on_the_next_fill_and_mute_silences() {
     f(&mut out, 1);
     assert!(out.iter().all(|s| *s == 0.));
     assert!(head.is_playing(), "muted still plays on");
+}
+
+/// A header no real file has (65,535 channels) makes the WAV reader's
+/// arithmetic overflow; the clip fails instead of taking the app down.
+#[test]
+fn a_malformed_header_is_a_corrupt_clip_not_a_crash() {
+    let mut bytes = wav(8_000, 1, &[0; 16]);
+    bytes[22..24].copy_from_slice(&u16::MAX.to_le_bytes());
+    assert_eq!(decode_clip_(bytes, Some("wav")), Err(ClipError::Corrupt));
+}
+
+#[test]
+fn a_cancelled_decode_stops() {
+    let samples = sine(8_000, 1, 8_000);
+    assert_eq!(
+        decode_clip(wav(8_000, 1, &samples), Some("wav"), &AtomicBool::new(true)),
+        Err(ClipError::Cancelled)
+    );
+}
+
+#[test]
+fn play_after_a_seek_to_the_end_starts_over() {
+    let clip = Arc::new(Clip::new(48_000, 1, vec![8_192; 10]));
+    let head = Arc::new(Playhead::new(&clip));
+    head.seek_to(1.);
+    head.play();
+    let mut f = fill(Arc::clone(&clip), Arc::clone(&head));
+    let mut out = vec![0.; 4];
+    f(&mut out, 1);
+    assert_eq!(out, vec![0.25; 4]);
+    assert!(head.is_playing());
 }
