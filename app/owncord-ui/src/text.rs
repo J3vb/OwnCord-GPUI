@@ -693,6 +693,8 @@ pub enum Key {
     ThreadLast,
     /// The thread composer's placeholder.
     ThreadPlaceholder,
+    /// After an edited message's text.
+    MessageEdited,
     /// The message menu's Create Thread (UI-31).
     MenuCreateThread,
     /// The Create Thread dialog's title.
@@ -1440,6 +1442,7 @@ fn english(key: Key) -> &'static str {
         Key::ThreadReplies => "{n} replies",
         Key::ThreadLast => "last {when}",
         Key::ThreadPlaceholder => "Message {name}",
+        Key::MessageEdited => "(edited)",
         Key::MenuCreateThread => "Create Thread",
         Key::ThreadCreateTitle => "Create thread",
         Key::ThreadNameLabel => "Thread name",
