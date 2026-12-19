@@ -46,6 +46,7 @@ impl ChatActions for NoChat {
     fn join_voice(&self, _: SessionId, _: ChannelId, _: &mut App) {}
     fn leave_voice(&self, _: SessionId, _: &mut App) {}
     fn set_voice_control(&self, _: owncord_viewmodel::VoiceControl, _: &mut App) {}
+    fn log_out(&self, _: SessionId, _: &mut App) {}
 }
 
 /// Advances the clock in 16 ms steps (a 60 Hz display) and returns the

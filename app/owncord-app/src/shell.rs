@@ -95,7 +95,19 @@ impl Render for AppShell {
         if kind == RouteKind::Server && !m.tree.read(cx).groups().is_empty() {
             metrics::channel_list_drawn();
         }
+        let settings_open = m.navigator.read(cx).settings().is_some();
         let content = self.view(kind, window, cx);
-        window_frame().child(div().size_full().children(content))
+        // The settings window (UI-15) lies over the route's view; that view
+        // stays built, so closing settings returns to it as it was.
+        let settings = settings_open
+            .then(|| self.view(RouteKind::Settings, window, cx))
+            .flatten();
+        window_frame().child(
+            div()
+                .relative()
+                .size_full()
+                .children(content)
+                .children(settings.map(|v| div().absolute().inset_0().child(v))),
+        )
     }
 }

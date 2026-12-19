@@ -1,0 +1,113 @@
+//! DMs in the domain state: the list and its counters across `ready`,
+//! `dm_channel_open`, `dm_channel_close`, live messages and `GET /dms`.
+
+use super::*;
+use owncord_proto::payloads::DmSummary;
+
+fn c(n: i64) -> ChannelId {
+    ChannelId::new(n).unwrap()
+}
+
+fn summary(channel: i64, unread: u32, last: i64) -> DmSummary {
+    serde_json::from_value(serde_json::json!({
+        "channel_id": channel,
+        "recipients": [{"id": channel + 100, "username": "peer", "status": "online"}],
+        "last_message_id": last, "last_message": "x", "last_message_at": "",
+        "unread_count": unread, "mention_count": 0
+    }))
+    .unwrap()
+}
+
+fn message(channel: i64, id: i64) -> ChatMessage {
+    serde_json::from_value(serde_json::json!({
+        "id": id, "channel_id": channel,
+        "user": {"id": 2, "username": "u2"},
+        "content": "new", "timestamp": "2026-12-16T00:00:00Z"
+    }))
+    .unwrap()
+}
+
+fn ready(s: &mut DomainState, dms: Option<&[DmSummary]>) -> Vec<DeltaKind> {
+    s.apply_ready_all(&[], Capabilities::default(), &[], None, None, dms)
+}
+
+fn unread(s: &DomainState, channel: i64) -> Option<u32> {
+    s.unread(c(channel)).map(|u| u.unread)
+}
+
+#[test]
+fn ready_seeds_dm_counters_and_a_ready_without_dms_keeps_them() {
+    let mut s = DomainState::new();
+    let d = ready(&mut s, Some(&[summary(40, 3, 9)]));
+    assert!(
+        d.iter()
+            .any(|k| matches!(k, DeltaKind::DmsChanged { dms } if dms.len() == 1))
+    );
+    assert_eq!(unread(&s, 40), Some(3));
+    // A live message counts like a channel's.
+    s.apply_chat_message(&message(40, 10), Rev::default());
+    assert_eq!(unread(&s, 40), Some(4));
+    // An older caller's `ready` without DMs drops neither the DM nor its
+    // counters.
+    ready(&mut s, None);
+    assert!(s.is_open_dm(c(40)));
+    assert_eq!(unread(&s, 40), Some(4));
+}
+
+/// A `dm_channel_open` for a DM already held (a rename, a member change)
+/// carries no read pointer: the live counters stay.
+#[test]
+fn an_open_summary_of_a_held_dm_keeps_its_live_counters() {
+    let mut s = DomainState::new();
+    ready(&mut s, Some(&[summary(40, 1, 9)]));
+    s.apply_chat_message(&message(40, 10), Rev::default());
+    assert_eq!(unread(&s, 40), Some(2));
+    s.apply_dm_open(&summary(40, 0, 9));
+    assert_eq!(unread(&s, 40), Some(2));
+    // A DM new to the list takes the summary's counters.
+    let d = s.apply_dm_open(&summary(41, 5, 3));
+    assert_eq!(unread(&s, 41), Some(5));
+    assert!(d.iter().any(|k| matches!(k, DeltaKind::DmsChanged { .. })));
+}
+
+#[test]
+fn closing_a_dm_drops_its_window_counters_and_typing() {
+    let mut s = DomainState::new();
+    ready(&mut s, Some(&[summary(40, 1, 9)]));
+    s.open_window(WindowKey(c(40)), true);
+    let d = s.apply_dm_close(c(40));
+    assert!(matches!(d[0], DeltaKind::ChannelRemoved { channel } if channel == c(40)));
+    assert!(matches!(&d[1], DeltaKind::DmsChanged { dms } if dms.is_empty()));
+    assert!(s.window(WindowKey(c(40))).is_none());
+    assert_eq!(unread(&s, 40), None);
+    assert!(s.apply_dm_close(c(40)).is_empty());
+}
+
+/// A `GET /dms` list read while frames kept arriving: a message and a close
+/// that came in after the read win over the list.
+#[test]
+fn a_list_read_before_live_frames_does_not_undo_them() {
+    let mut s = DomainState::new();
+    ready(&mut s, Some(&[summary(40, 0, 9), summary(41, 0, 2)]));
+    let closes = s.dm_closes();
+    // The list is read now; then a message and a close arrive.
+    let stale = [summary(40, 0, 9), summary(41, 0, 2), summary(42, 4, 1)];
+    s.apply_chat_message(&message(40, 10), Rev::default());
+    s.apply_dm_close(c(41));
+    s.apply_dm_list(&stale, closes);
+    assert_eq!(unread(&s, 40), Some(1));
+    assert_eq!(
+        s.dm_list()
+            .iter()
+            .find(|r| r.id == c(40))
+            .unwrap()
+            .last_message,
+        MessageId::new(10)
+    );
+    assert!(!s.is_open_dm(c(41)));
+    // A DM new to the list joins with its counters.
+    assert_eq!(unread(&s, 42), Some(4));
+    // A list read after the close may bring the DM back (reopened).
+    s.apply_dm_list(&[summary(41, 0, 2)], s.dm_closes());
+    assert!(s.is_open_dm(c(41)));
+}

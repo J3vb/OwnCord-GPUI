@@ -1,0 +1,54 @@
+//! `feat-settings` (L5): the settings window (`docs/design.md` UI-15), drawn
+//! over the app while the navigator has it open. Its pages render from the
+//! settings registry (`owncord_client::settings::registry`) and change
+//! values through the client's `SettingsStore`; a change applies at once.
+//!
+//! Tabs appear only once their page works (no dead UI).
+
+pub mod actions;
+pub mod pages;
+pub mod window;
+
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui::{App, AppContext as _, Entity, SharedString, Task};
+use owncord_client::SettingsStore;
+use owncord_client::types::{DeviceInfo, SessionId};
+use owncord_ui::DestinationRegistry;
+use owncord_viewmodel::{RouteKind, ViewModels};
+
+pub use window::SettingsWindow;
+
+/// What the settings window asks of the app.
+pub trait SettingsActions: 'static {
+    /// The client's settings store.
+    fn store(&self) -> Arc<SettingsStore>;
+
+    /// The audio devices the OS offers now (asked off the UI thread).
+    fn audio_devices(&self, cx: &mut App) -> Task<Vec<DeviceInfo>>;
+
+    /// Logs out of `session` after the user confirmed (UI-17).
+    fn log_out(&self, session: SessionId, cx: &mut App);
+
+    /// The app version shown in the nav and on About.
+    fn version(&self) -> SharedString;
+}
+
+/// Registers the settings window as the `Settings` destination.
+pub fn register(
+    registry: &mut DestinationRegistry,
+    models: Entity<ViewModels>,
+    settings: Rc<dyn SettingsActions>,
+    cx: &mut App,
+) {
+    actions::bind_keys(cx);
+    registry.register(RouteKind::Settings, move |window, cx| {
+        let (models, settings) = (models.clone(), Rc::clone(&settings));
+        cx.new(|cx| SettingsWindow::new(models, settings, window, cx))
+            .into()
+    });
+}
+
+// The bridge arrives in this crate with pages that follow live values.
+use owncord_bridge as _;

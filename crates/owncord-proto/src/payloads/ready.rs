@@ -2,7 +2,8 @@
 //! State (ready)"). Fields not listed here are ignored; later lanes add them.
 
 use super::{
-    ReadyActivity, ReadyListening, ServerPayload, SidebarPins, WireMember, WireRole, WireTimeout,
+    DmSummary, ReadyActivity, ReadyListening, ServerPayload, SidebarPins, WireMember, WireRole,
+    WireTimeout,
 };
 use crate::ServerMsgType;
 use crate::ids::{CategoryId, ChannelId, MessageId, UserId, zero_as_none};
@@ -206,6 +207,9 @@ pub struct Ready {
     /// Songs being listened to; absent without `listening_activity`.
     #[serde(default)]
     pub listening: Option<Vec<ReadyListening>>,
+    /// The reader's open DMs.
+    #[serde(default)]
+    pub dm_channels: Vec<DmSummary>,
     /// The viewer's sidebar pins; absent without the `sidebar_pins`
     /// capability or when the server could not read them (keep the list
     /// held).

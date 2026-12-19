@@ -314,6 +314,13 @@ Neutral, factual wording only: this repository is public.
 - Fix: track call ownership; show "in a call on another device", never auto-rejoin, and send `voice_leave` only for a call held here.
 - Date: 2026-12-16; Status: resolved by design.
 
+### G-400 Opening an existing DM sends the caller no frame
+- Symptom: after `POST /api/v1/dms` for someone the viewer already had a DM with, nothing new shows up, although the call returned `200`.
+- Cause: reopening (`200`) only touches the caller's own open state and emits nothing; a new DM (`201`) sends `dm_channel_open` to the recipient only. The creator learns the DM from the reply body, which carries only `channel_id` and `recipient`, not the summary. Separately, a `dm_channel_open` summary has no `last_read_message_id`.
+- Fix: the session answers `open_dm` only after it read `GET /api/v1/dms` and applied the fresh list, so the DM's row and counters exist when the UI opens it. A `dm_channel_open` for a DM already held keeps the live counters instead of the summary's.
+- Date: 2026-12-19; Status: resolved by design.
+- Refs: OwnCord `docs/api.md` "POST /api/v1/dms", `docs/protocol.md` "dm_channel_open".
+
 ### G-076 Fixture placeholders reuse `<id:string>` for client message ids
 - Symptom: contract tests fail to decode `chat_send` and `chat_send_ok` fixtures after placeholder substitution.
 - Cause: the epoch-2 fixtures write `<id:string>` both for envelope ids (UUIDs) and for `client_message_id`, which has its own strict `<13-digit ms>:<uuid v4>` format.
@@ -1280,6 +1287,22 @@ Neutral, factual wording only: this repository is public.
 - Fix: an inner spoiler joins its outer one in the Rust lowering and in the corpus generator; a unit test and three corpus cases cover it.
 - Date: 2026-12-17; Status: resolved (2026-12-17).
 - Refs: `crates/owncord-text/src/markup/mod.rs` (`Builder::inline`), `scripts/markup-corpus/gen.mjs`.
+
+## Settings and Log out (lane S)
+
+### G-420 Two checkouts sharing one `CARGO_TARGET_DIR` build against each other's crates
+- Symptom: after building a git worktree of this repo into the main checkout's `target/`, the main checkout fails with errors about fields and types that its own source has (`MessageRow has no field named link_cards`).
+- Cause: Cargo names the artefacts of a workspace member by package name and version, not by path, so both checkouts write the same `owncord-core` file; a fingerprint from the other checkout can count as fresh.
+- Fix: give each checkout its own target directory. To recover, touch the sources or `cargo clean -p` the stale crates.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: Cargo book, "Build cache".
+
+### G-421 A click on an element that takes no focus leaves the window with none
+- Symptom: after the Log out dialog closed, the composer no longer got typing and the shell's keys did nothing until the user clicked a field.
+- Cause: GPUI moves the focus on mouse down; a click on the user bar (no focus handle) blurs the composer, and the dialog's Cancel button, which had the focus last, is gone when the dialog closes.
+- Fix: `ConfirmDialog::ask` remembers what had the focus and gives it back on every way out; the status menu focuses the composer before asking, and the settings window gives the focus back to what had it before it opened.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/owncord-ui/src/confirm.rs`, `app/features/feat-chat/src/views/status_menu.rs`, `app/features/feat-settings/src/window.rs`.
 
 ## Import from the current client (lane I)
 

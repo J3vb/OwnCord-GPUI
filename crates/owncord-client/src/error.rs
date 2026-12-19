@@ -51,3 +51,75 @@ impl From<Busy> for ClientError {
         Self::Busy
     }
 }
+
+/// Opening or closing a DM failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum DmError {
+    /// The command could not be queued.
+    #[error("{0}")]
+    Client(#[from] ClientError),
+    /// The server refused: a block, or the person takes no DMs from the
+    /// viewer (one answer for every cause, by design).
+    #[error("you can't message this user")]
+    Refused,
+    /// The viewer is timed out and may not start a new DM.
+    #[error("you are timed out")]
+    TimedOut,
+    /// The person or the DM does not exist.
+    #[error("not found")]
+    NotFound,
+    /// Too many DM opens in a minute.
+    #[error("too many attempts")]
+    RateLimited,
+    /// The connection failed or the reply was unusable.
+    #[error("the request failed")]
+    Failed,
+}
+
+impl From<owncord_core::ApiError> for DmError {
+    fn from(e: owncord_core::ApiError) -> Self {
+        use owncord_proto::RestErrorCode as Code;
+        match e {
+            owncord_core::ApiError::Transport(TransportError::Http { status, api_code }) => {
+                match (status, api_code) {
+                    (403, Some(Code::TimedOut)) => Self::TimedOut,
+                    (403, _) => Self::Refused,
+                    (404, _) => Self::NotFound,
+                    (429, _) => Self::RateLimited,
+                    _ => Self::Failed,
+                }
+            }
+            _ => Self::Failed,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use owncord_proto::RestErrorCode;
+
+    fn http(status: u16, api_code: Option<RestErrorCode>) -> owncord_core::ApiError {
+        owncord_core::ApiError::Transport(TransportError::Http { status, api_code })
+    }
+
+    #[test]
+    fn dm_refusals_map_to_what_the_ui_says() {
+        assert_eq!(
+            DmError::from(http(403, Some(RestErrorCode::TimedOut))),
+            DmError::TimedOut
+        );
+        assert_eq!(
+            DmError::from(http(403, Some(RestErrorCode::Forbidden))),
+            DmError::Refused
+        );
+        assert_eq!(DmError::from(http(404, None)), DmError::NotFound);
+        assert_eq!(DmError::from(http(429, None)), DmError::RateLimited);
+        assert_eq!(DmError::from(http(500, None)), DmError::Failed);
+        assert_eq!(
+            DmError::from(owncord_core::ApiError::BadReply),
+            DmError::Failed
+        );
+    }
+}

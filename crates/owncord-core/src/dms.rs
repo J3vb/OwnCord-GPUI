@@ -1,0 +1,180 @@
+//! The viewer's open DMs (protocol.md "Direct Messages"): `ready.dm_channels`
+//! and `GET /api/v1/dms` replace the list, `dm_channel_open` replaces one
+//! summary, `dm_channel_close` removes one, and live messages move a DM's
+//! last line. Unread counters live in the read tracker like a channel's.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use owncord_proto::ChannelId;
+use owncord_proto::payloads::{ChatEdited, ChatMessage, DmSummary};
+
+use crate::rows::{DmRow, UnreadRow};
+
+/// A summary's unread counters.
+pub fn unread_of(s: &DmSummary) -> UnreadRow {
+    UnreadRow {
+        unread: s.unread_count,
+        mentions: s.mention_count,
+        last_read: s.last_read_message_id,
+        last_message: s.last_message_id,
+    }
+}
+
+/// What a list replace changed.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct DmDiff {
+    /// DMs no longer open.
+    pub removed: Vec<ChannelId>,
+    /// DMs new to the list.
+    pub added: Vec<ChannelId>,
+    /// Any row changed, was added or removed.
+    pub changed: bool,
+}
+
+/// The open DMs of one session.
+#[derive(Debug, Default)]
+pub struct DmState {
+    rows: BTreeMap<ChannelId, Arc<DmRow>>,
+    /// Closes so far, and the count at each DM's latest close.
+    closes: u64,
+    closed_at: BTreeMap<ChannelId, u64>,
+}
+
+/// Most recent first: newest message id, then newest channel. A DM with no
+/// message yet sorts below every DM with one.
+fn order(a: &DmRow, b: &DmRow) -> std::cmp::Ordering {
+    let key = |r: &DmRow| r.last_message.map_or(0, owncord_proto::MessageId::get);
+    key(b).cmp(&key(a)).then_with(|| b.id.cmp(&a.id))
+}
+
+impl DmState {
+    /// Empty.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Whether `channel` is an open DM.
+    pub fn contains(&self, channel: ChannelId) -> bool {
+        self.rows.contains_key(&channel)
+    }
+
+    /// One DM's row.
+    pub fn get(&self, channel: ChannelId) -> Option<&Arc<DmRow>> {
+        self.rows.get(&channel)
+    }
+
+    /// Every open DM, most recent first.
+    pub fn list(&self) -> Arc<[Arc<DmRow>]> {
+        let mut rows: Vec<Arc<DmRow>> = self.rows.values().cloned().collect();
+        rows.sort_by(|a, b| order(a, b));
+        rows.into()
+    }
+
+    /// Replaces the whole list (`ready`, `GET /dms`). Unchanged rows keep
+    /// their `Arc`.
+    pub fn replace(&mut self, list: &[DmSummary]) -> DmDiff {
+        let mut next = BTreeMap::new();
+        for s in list {
+            let row = DmRow::from_wire(s);
+            let kept = match self.rows.get(&s.channel_id) {
+                Some(old) if **old == row => Arc::clone(old),
+                _ => Arc::new(row),
+            };
+            next.insert(s.channel_id, kept);
+        }
+        let removed: Vec<ChannelId> = self
+            .rows
+            .keys()
+            .filter(|c| !next.contains_key(c))
+            .copied()
+            .collect();
+        let added: Vec<ChannelId> = next
+            .keys()
+            .filter(|c| !self.rows.contains_key(c))
+            .copied()
+            .collect();
+        let changed = !removed.is_empty()
+            || !added.is_empty()
+            || next
+                .iter()
+                .any(|(c, row)| self.rows.get(c).is_none_or(|old| !Arc::ptr_eq(old, row)));
+        self.rows = next;
+        DmDiff {
+            removed,
+            added,
+            changed,
+        }
+    }
+
+    /// `dm_channel_open`: replaces or adds one summary. Returns `(changed,
+    /// added)`. A summary older than a live message already applied keeps
+    /// that message as the last line.
+    pub fn open(&mut self, s: &DmSummary) -> (bool, bool) {
+        let mut row = DmRow::from_wire(s);
+        let old = self.rows.get(&s.channel_id);
+        if let Some(old) = old
+            && old.last_message > row.last_message
+        {
+            row.last_message = old.last_message;
+            row.preview = Arc::clone(&old.preview);
+            row.last_at = Arc::clone(&old.last_at);
+        }
+        if old.is_some_and(|o| **o == row) {
+            return (false, false);
+        }
+        let added = old.is_none();
+        self.rows.insert(s.channel_id, Arc::new(row));
+        (true, added)
+    }
+
+    /// `dm_channel_close`: whether the DM was open.
+    pub fn close(&mut self, channel: ChannelId) -> bool {
+        self.closes += 1;
+        self.closed_at.insert(channel, self.closes);
+        self.rows.remove(&channel).is_some()
+    }
+
+    /// The number of closes so far.
+    pub fn closes(&self) -> u64 {
+        self.closes
+    }
+
+    /// Whether `channel` closed after the close count was `before`.
+    pub fn closed_since(&self, channel: ChannelId, before: u64) -> bool {
+        self.closed_at.get(&channel).is_some_and(|at| *at > before)
+    }
+
+    /// A live message: a newer one becomes the DM's last line.
+    pub fn message(&mut self, m: &ChatMessage) -> bool {
+        let Some(row) = self.rows.get_mut(&m.channel_id) else {
+            return false;
+        };
+        if row.last_message >= Some(m.id) {
+            return false;
+        }
+        *row = Arc::new(row.with_message(m.id, &m.content, &m.timestamp.0));
+        true
+    }
+
+    /// An edit of a DM's newest message changes its last line.
+    pub fn edited(&mut self, e: &ChatEdited) -> bool {
+        let Some(row) = self.rows.get_mut(&e.channel_id) else {
+            return false;
+        };
+        if row.last_message != Some(e.message_id) || *row.preview == *e.content {
+            return false;
+        }
+        *row = Arc::new(row.with_preview(&e.content));
+        true
+    }
+
+    /// Drops everything (the session ended).
+    pub fn clear(&mut self) {
+        self.rows.clear();
+        self.closed_at.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests;

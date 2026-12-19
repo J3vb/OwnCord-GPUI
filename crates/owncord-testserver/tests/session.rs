@@ -114,6 +114,7 @@ impl Harness {
             config: SessionConfig::default(),
             connector,
             history,
+            dms: server.dms(),
             clock: Arc::new(clock.clone()),
             sink: acc.clone(),
             alerts: None,

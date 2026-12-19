@@ -6,9 +6,12 @@ use owncord_client::types::{ChannelId, SessionId, UserStatus, WindowKey};
 use owncord_client::{ClientError, ClientHandle};
 use owncord_viewmodel::VoiceControl;
 
-/// The production chat actions.
+use crate::connect_backend::ClientConnect;
+
+/// The production chat actions: commands go to the client; Log out goes
+/// through the sign-in backend, which owns the saved sign-ins.
 #[derive(Clone)]
-pub struct ClientChat(pub ClientHandle);
+pub struct ClientChat(pub ClientHandle, pub ClientConnect);
 
 impl ChatActions for ClientChat {
     fn send_message(
@@ -85,5 +88,9 @@ impl ChatActions for ClientChat {
         if let Err(e) = self.0.set_presence(session, status, custom_status, current) {
             tracing::warn!(error = %e, "status change not queued");
         }
+    }
+
+    fn log_out(&self, session: SessionId, cx: &mut App) {
+        self.1.log_out(session, cx);
     }
 }
