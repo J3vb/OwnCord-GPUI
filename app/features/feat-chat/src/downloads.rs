@@ -1,7 +1,9 @@
 //! Downloads the user asked for (UI-19): the save dialog, then the file
 //! streams to the chosen path on the tokio runtime while its card shows the
 //! progress. One download per file at a time: a second click while one runs
-//! does nothing.
+//! does nothing. A video opens in the system's player (O-05, D-157): it
+//! downloads into the account's cache first, or opens at once when it is
+//! already there.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -11,7 +13,10 @@ use std::time::Duration;
 
 use gpui::{App, AppContext as _, Entity, Global};
 use owncord_bridge::Tokio;
-use owncord_client::downloads::{FileSaver, clean_file_name, downloads_dir};
+use owncord_client::downloads::{
+    FileSaver, SaveError, clean_file_name, downloads_dir, fetch_for_opening, open_path,
+};
+use owncord_client::images::BoxFuture;
 use owncord_client::types::{Attachment, SessionId};
 
 /// How often a card redraws its progress while a download runs.
@@ -117,6 +122,64 @@ impl Downloads {
         let Some(d) = cx.try_global::<Self>().cloned() else {
             return false;
         };
+        if Self::running(session, id, cx) {
+            return false;
+        }
+        let done = Arc::new(AtomicU64::new(0));
+        let job = d
+            .saver
+            .save(session, id.to_owned(), dest, Arc::clone(&done));
+        Self::run(&d, session, id, size, done, job, None, cx)
+    }
+
+    /// Opens video `attachment` in the system's player: from the account's
+    /// cache when it is there whole, else after downloading it there. The
+    /// copy always carries a video extension.
+    /// Returns false when it is already downloading, downloads do not run
+    /// or the session has no account folder.
+    pub fn open(session: SessionId, attachment: &Attachment, cx: &mut App) -> bool {
+        let Some(d) = cx.try_global::<Self>().cloned() else {
+            return false;
+        };
+        if Self::running(session, &attachment.id, cx) {
+            return false;
+        }
+        let Some(dir) = d.saver.open_dir(session) else {
+            return false;
+        };
+        let Some(ext) = owncord_viewmodel::files::video_extension(attachment) else {
+            return false;
+        };
+        let stem = attachment
+            .filename
+            .rsplit_once('.')
+            .map_or(attachment.filename.as_str(), |(stem, _)| stem);
+        let dest = open_path(&dir, &attachment.id, &format!("{stem}.{ext}"));
+        let size = attachment.size;
+        let done = Arc::new(AtomicU64::new(0));
+        let job = fetch_for_opening(
+            Arc::clone(&d.saver),
+            session,
+            attachment.id.clone(),
+            dir,
+            dest.clone(),
+            size,
+            Arc::clone(&done),
+        );
+        Self::run(&d, session, &attachment.id, size, done, job, Some(dest), cx)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run(
+        d: &Self,
+        session: SessionId,
+        id: &str,
+        size: u64,
+        done: Arc<AtomicU64>,
+        job: BoxFuture<'static, Result<u64, SaveError>>,
+        then_open: Option<PathBuf>,
+        cx: &mut App,
+    ) -> bool {
         let Some(handle) = cx.try_global::<Tokio>().and_then(|t| t.0.handle()) else {
             return false;
         };
@@ -124,7 +187,6 @@ impl Downloads {
             return false;
         }
         let key: JobKey = (session, Arc::from(id));
-        let done = Arc::new(AtomicU64::new(0));
         d.jobs.update(cx, |j, cx| {
             j.jobs.insert(
                 key.clone(),
@@ -135,7 +197,7 @@ impl Downloads {
             );
             cx.notify();
         });
-        let job = handle.spawn(d.saver.save(session, id.to_owned(), dest, done));
+        let job = handle.spawn(job);
         let jobs = d.jobs.downgrade();
         let ticks = d.jobs.downgrade();
         let timer = cx.background_executor().clone();
@@ -154,6 +216,9 @@ impl Downloads {
             drop(jobs.update(cx, |j, cx| {
                 if ok {
                     j.jobs.remove(&key);
+                    if let Some(path) = &then_open {
+                        cx.open_with_system(path);
+                    }
                 } else {
                     j.jobs.insert(key, Download::Failed);
                 }

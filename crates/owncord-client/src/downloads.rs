@@ -65,6 +65,84 @@ pub trait FileSaver: Send + Sync + 'static {
         dest: PathBuf,
         progress: Arc<AtomicU64>,
     ) -> BoxFuture<'static, Result<u64, SaveError>>;
+
+    /// Where files of `session` opened in another app are kept: a folder in
+    /// the account's cache, removed with the account. `None` when the
+    /// session has no account folder.
+    fn open_dir(&self, _session: SessionId) -> Option<PathBuf> {
+        None
+    }
+}
+
+/// Files kept in an account's open folder; older ones are removed when
+/// another is opened.
+pub const OPEN_KEEP: usize = 3;
+
+/// Where attachment `id` named `name` goes in an open folder: the id keeps
+/// two files of the same name apart.
+pub fn open_path(dir: &Path, id: &str, name: &str) -> PathBuf {
+    let id: String = id
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .take(40)
+        .collect();
+    dir.join(clean_file_name(&format!("{id}-{name}")))
+}
+
+/// The job behind opening attachment `id` of `session` from `dir`: when
+/// `dest` already holds all `size` bytes it is used as it is, else the
+/// folder is readied and the file downloaded there.
+pub fn fetch_for_opening(
+    saver: Arc<dyn FileSaver>,
+    session: SessionId,
+    id: String,
+    dir: PathBuf,
+    dest: PathBuf,
+    size: u64,
+    progress: Arc<AtomicU64>,
+) -> BoxFuture<'static, Result<u64, SaveError>> {
+    Box::pin(async move {
+        let probe = dest.clone();
+        let whole = tokio::task::spawn_blocking(move || {
+            std::fs::metadata(&probe).is_ok_and(|m| m.is_file() && m.len() == size)
+        })
+        .await
+        .unwrap_or(false);
+        if whole {
+            progress.store(size, Ordering::Relaxed);
+            return Ok(size);
+        }
+        ready_open_dir(dir, dest.clone()).await?;
+        saver.save(session, id, dest, progress).await
+    })
+}
+
+/// Readies `dir` for `next`: creates it, then removes all but the newest
+/// [`OPEN_KEEP`] - 1 other files (a file another app still holds open
+/// stays). Runs the file work on a blocking thread.
+pub async fn ready_open_dir(dir: PathBuf, next: PathBuf) -> Result<(), SaveError> {
+    tokio::task::spawn_blocking(move || {
+        std::fs::create_dir_all(&dir).map_err(|_| SaveError::Disk)?;
+        let mut files: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(&dir)
+            .map_err(|_| SaveError::Disk)?
+            .filter_map(Result::ok)
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+            .map(|e| e.path())
+            .filter(|p| *p != next)
+            .filter_map(|p| {
+                let at = std::fs::metadata(&p).and_then(|m| m.modified()).ok()?;
+                Some((at, p))
+            })
+            .collect();
+        files.sort_by_key(|f| std::cmp::Reverse(f.0));
+        for (_, old) in files.into_iter().skip(OPEN_KEEP.saturating_sub(1)) {
+            // Still open elsewhere (Windows): it goes next time.
+            drop(std::fs::remove_file(old));
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|_| SaveError::Disk)?
 }
 
 /// A body read in pieces.
@@ -165,6 +243,43 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[tokio::test]
+    async fn the_open_folder_keeps_the_newest_few() {
+        let d = dir("open").join("videos");
+        std::fs::create_dir_all(&d).unwrap();
+        for n in 0..5 {
+            std::fs::write(d.join(format!("f{n}")), b"x").unwrap();
+            let t = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000 + n);
+            std::fs::File::options()
+                .write(true)
+                .open(d.join(format!("f{n}")))
+                .unwrap()
+                .set_modified(t)
+                .unwrap();
+        }
+        ready_open_dir(d.clone(), d.join("f0")).await.unwrap();
+        let mut left: Vec<String> = std::fs::read_dir(&d)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(
+            left,
+            ["f0", "f3", "f4"],
+            "the next file and the newest others"
+        );
+        let fresh = d.join("new");
+        ready_open_dir(d.join("sub"), fresh).await.unwrap();
+        assert!(d.join("sub").is_dir(), "a missing folder is made");
+        let _ = std::fs::remove_dir_all(d.parent().unwrap());
+    }
+
+    #[test]
+    fn open_paths_keep_the_id_and_a_clean_name() {
+        let p = open_path(Path::new("v"), "f/1:x", "clip.mp4");
+        assert_eq!(p, Path::new("v").join("f1x-clip.mp4"));
     }
 
     #[tokio::test]

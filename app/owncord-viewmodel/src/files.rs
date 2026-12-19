@@ -103,6 +103,58 @@ pub fn plays_inline(a: &Attachment) -> bool {
     INLINE_AUDIO.contains(&mime.as_str())
 }
 
+/// The video types that get a poster, as in the current client.
+const INLINE_VIDEO: [&str; 7] = [
+    "video/mp4",
+    "video/webm",
+    "video/ogg",
+    "video/quicktime",
+    "video/3gpp",
+    "video/x-m4v",
+    "video/x-matroska",
+];
+
+/// The extension of each [`INLINE_VIDEO`] type.
+const MIME_EXTENSIONS: [&str; 7] = ["mp4", "webm", "ogv", "mov", "3gp", "m4v", "mkv"];
+
+/// Video extensions trusted only when the server gave no real type.
+const VIDEO_EXTENSIONS: [&str; 7] = ["mov", "mp4", "m4v", "webm", "mkv", "3gp", "ogv"];
+
+/// The extension `a` is opened with in the system's player, when it shows
+/// as a video poster: its own when that is a video extension, else the
+/// one of its MIME type. A copy opened elsewhere always carries a video
+/// extension, so the system picks a video player for it.
+pub fn video_extension(a: &Attachment) -> Option<&'static str> {
+    let mime = a
+        .mime_type
+        .as_deref()
+        .and_then(|m| m.split(';').next())
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    let own = a
+        .filename
+        .rsplit_once('.')
+        .filter(|(stem, _)| !stem.is_empty())
+        .and_then(|(_, e)| {
+            let e = e.to_ascii_lowercase();
+            VIDEO_EXTENSIONS.iter().copied().find(|v| *v == e)
+        });
+    if let Some(at) = INLINE_VIDEO.iter().position(|m| *m == mime) {
+        return Some(own.unwrap_or(MIME_EXTENSIONS[at]));
+    }
+    if !mime.is_empty() && mime != "application/octet-stream" {
+        return None;
+    }
+    own
+}
+
+/// Whether `a` shows as a video poster: by its MIME type, or by its
+/// extension when the type is missing or generic (as the current client).
+pub fn is_video(a: &Attachment) -> bool {
+    video_extension(a).is_some()
+}
+
 /// A clip time as the player shows it: `0:42`, `3:15`, `1:02:03`.
 pub fn clip_time(d: std::time::Duration) -> String {
     let s = d.as_secs();
@@ -186,6 +238,34 @@ mod tests {
             "s.mp3",
             Some("application/octet-stream")
         )));
+    }
+
+    #[test]
+    fn videos_by_type_or_by_name_when_untyped() {
+        assert!(is_video(&file("a.mp4", Some("video/mp4"))));
+        assert!(is_video(&file("a.MOV", None)));
+        assert!(is_video(&file("a.mkv", Some("application/octet-stream"))));
+        assert!(!is_video(&file("a.avi", Some("video/x-msvideo"))));
+        assert!(!is_video(&file("a.mp4", Some("text/plain"))));
+        assert!(!is_video(&file(".mp4", None)));
+    }
+
+    #[test]
+    fn an_opened_video_always_has_a_video_extension() {
+        assert_eq!(
+            video_extension(&file("a.MKV", Some("video/mp4"))),
+            Some("mkv")
+        );
+        assert_eq!(
+            video_extension(&file("a.exe", Some("video/mp4"))),
+            Some("mp4")
+        );
+        assert_eq!(
+            video_extension(&file("clip", Some("video/quicktime"))),
+            Some("mov")
+        );
+        assert_eq!(video_extension(&file("a.webm", None)), Some("webm"));
+        assert_eq!(video_extension(&file("a.exe", None)), None);
     }
 
     #[test]
