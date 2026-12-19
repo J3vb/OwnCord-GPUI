@@ -86,7 +86,9 @@ pub fn open_path(dir: &Path, id: &str, name: &str) -> PathBuf {
         .filter(char::is_ascii_alphanumeric)
         .take(40)
         .collect();
-    dir.join(clean_file_name(&format!("{id}-{name}")))
+    // Cleaned before the id goes in front: cleaning drops anything up to
+    // a path separator, which would take the id with it.
+    dir.join(clean_file_name(&format!("{id}-{}", clean_file_name(name))))
 }
 
 /// The job behind opening attachment `id` of `session` from `dir`: when
@@ -117,6 +119,16 @@ pub fn fetch_for_opening(
     })
 }
 
+/// A part file older than this is left from a download that ended badly.
+const PART_STALE: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// Whether `p` is a download's part file (`owncord_persist::PartFile`).
+fn is_part_file(p: &Path) -> bool {
+    p.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.starts_with(".owncord-") && n.ends_with(".part"))
+}
+
 /// Readies `dir` for `next`: creates it, then removes all but the newest
 /// [`OPEN_KEEP`] - 1 other files (a file another app still holds open
 /// stays). Runs the file work on a blocking thread.
@@ -133,6 +145,9 @@ pub async fn ready_open_dir(dir: PathBuf, next: PathBuf) -> Result<(), SaveError
                 let at = std::fs::metadata(&p).and_then(|m| m.modified()).ok()?;
                 Some((at, p))
             })
+            // A part file still being written belongs to a download that
+            // runs; one left by a crash goes once it is an hour old.
+            .filter(|(at, p)| !is_part_file(p) || at.elapsed().is_ok_and(|age| age >= PART_STALE))
             .collect();
         files.sort_by_key(|f| std::cmp::Reverse(f.0));
         for (_, old) in files.into_iter().skip(OPEN_KEEP.saturating_sub(1)) {
@@ -249,6 +264,7 @@ mod tests {
     async fn the_open_folder_keeps_the_newest_few() {
         let d = dir("open").join("videos");
         std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join(".owncord-abc.part"), b"x").unwrap();
         for n in 0..5 {
             std::fs::write(d.join(format!("f{n}")), b"x").unwrap();
             let t = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000 + n);
@@ -267,8 +283,8 @@ mod tests {
         left.sort();
         assert_eq!(
             left,
-            ["f0", "f3", "f4"],
-            "the next file and the newest others"
+            [".owncord-abc.part", "f0", "f3", "f4"],
+            "the next file, the newest others and a download still running"
         );
         let fresh = d.join("new");
         ready_open_dir(d.join("sub"), fresh).await.unwrap();
@@ -280,6 +296,16 @@ mod tests {
     fn open_paths_keep_the_id_and_a_clean_name() {
         let p = open_path(Path::new("v"), "f/1:x", "clip.mp4");
         assert_eq!(p, Path::new("v").join("f1x-clip.mp4"));
+        let p = open_path(Path::new("v"), "a1", "folder/clip.mp4");
+        assert_eq!(
+            p,
+            Path::new("v").join("a1-clip.mp4"),
+            "a folder in the name keeps the id"
+        );
+        let long = format!("{}.mp4", "n".repeat(400));
+        let p = open_path(Path::new("v"), "a1", &long);
+        let name = p.file_name().unwrap().to_str().unwrap();
+        assert!(name.starts_with("a1-") && name.ends_with(".mp4") && name.len() <= 240);
     }
 
     #[tokio::test]
