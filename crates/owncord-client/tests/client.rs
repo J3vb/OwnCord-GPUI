@@ -80,6 +80,7 @@ fn params_with(server: &FakeServer, token: &str, conn: MemConnector) -> ConnectP
         history: server.history(),
         dms: server.dms(),
         assets: server.assets(),
+        warm: None,
         search: server.search(),
         config: SessionConfig::default(),
         clock: Arc::new(ManualClock::new(1_800_000_000_000)),
@@ -909,6 +910,7 @@ async fn sign_out_and_forget_remove_the_account_data() {
             user: UserId::new(7).unwrap(),
             host: HOST.to_owned(),
             dirs: vec![dir.clone()],
+            warm: None,
         });
         let sid = h.connect(p).await.unwrap();
         connected(&h, sid).await;
@@ -1015,6 +1017,7 @@ async fn a_sign_in_waits_for_a_sign_out_in_progress() {
         user: UserId::new(7).unwrap(),
         host: HOST.to_owned(),
         dirs: vec![dir.clone()],
+        warm: None,
     });
     let sid = h.connect(p).await.unwrap();
     connected(&h, sid).await;
@@ -1079,6 +1082,7 @@ async fn the_token_is_saved_only_after_connect_succeeds() {
         user: UserId::new(7).unwrap(),
         host: HOST.to_owned(),
         dirs: Vec::new(),
+        warm: None,
     });
     let sid = h.connect(p).await.unwrap();
     connected(&h, sid).await;
@@ -1933,6 +1937,7 @@ fn account(keychain: &Keychain) -> AccountData {
         user: uid(7),
         host: HOST.to_owned(),
         dirs: Vec::new(),
+        warm: None,
     }
 }
 

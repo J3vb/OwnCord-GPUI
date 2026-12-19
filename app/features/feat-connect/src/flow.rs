@@ -239,6 +239,7 @@ mod tests {
             server: "chat.example:443".into(),
             user_name: None,
             user: None,
+            last_channel: None,
         }
     }
 
