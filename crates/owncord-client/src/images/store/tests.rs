@@ -394,3 +394,31 @@ async fn a_reconnect_retries_fetch_failures_but_not_bad_pictures() {
         ImageState::Failed(ImageFailure::Decode(_))
     ));
 }
+
+/// Edge case: decoders slower than the network. A fetched body keeps its
+/// global slot until it is decoded, so bodies waiting for a decoder never
+/// pile up past the global limit.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn fetched_bodies_waiting_for_a_decoder_stay_within_the_global_limit() {
+    let fake = Fake::new(png(8, 8));
+    let s = store(
+        &fake,
+        ImageStoreConfig {
+            global: 2,
+            decoders: 1,
+            ..ImageStoreConfig::default()
+        },
+    );
+    let busy = Arc::clone(&s.inner.decoders).acquire_owned().await.unwrap();
+    let keys: Vec<_> = (0..5).map(|n| key(1, &format!("a{n}"))).collect();
+    for k in &keys {
+        assert!(matches!(s.get(k), ImageState::Loading));
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(fake.fetches.load(Ordering::SeqCst), 2, "two bodies held");
+    drop(busy);
+    for k in &keys {
+        assert!(matches!(settled(&s, k).await, ImageState::Ready(_)));
+    }
+    assert_eq!(fake.fetches.load(Ordering::SeqCst), 5);
+}

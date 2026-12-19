@@ -121,7 +121,8 @@ pub trait MediaFetch: Send + Sync + 'static {
 pub struct ImageStoreConfig {
     /// Fetches at once for one session.
     pub per_session: usize,
-    /// Fetches at once in all.
+    /// Fetches at once in all; a fetched body keeps its slot until it is
+    /// decoded.
     pub global: usize,
     /// Decodes at once.
     pub decoders: usize,
@@ -351,15 +352,21 @@ impl<P: Clone + Send + Sync + 'static> Inner<P> {
         key: &ImageKey,
         permits: Arc<Semaphore>,
     ) -> Result<(P, u64), ImageFailure> {
+        // A fetched body keeps its global slot until its decode ends, so the
+        // bodies held at once stay within the global limit however slow the
+        // decoders are; the session's own slot frees once the fetch is done.
+        // The session slot comes first, so a load waiting on it holds no
+        // global slot.
+        let mine = permits
+            .acquire_owned()
+            .await
+            .map_err(|_| ImageFailure::Unavailable)?;
+        let all = Arc::clone(&self.global)
+            .acquire_owned()
+            .await
+            .map_err(|_| ImageFailure::Unavailable)?;
         let bytes = {
-            let _mine = permits
-                .acquire_owned()
-                .await
-                .map_err(|_| ImageFailure::Unavailable)?;
-            let _all = Arc::clone(&self.global)
-                .acquire_owned()
-                .await
-                .map_err(|_| ImageFailure::Unavailable)?;
+            let _mine = mine;
             let cap = u64::try_from(MAX_INPUT_BYTES).unwrap_or(u64::MAX);
             self.fetch
                 .fetch(key.session, key.source.path(), cap)
@@ -372,11 +379,12 @@ impl<P: Clone + Send + Sync + 'static> Inner<P> {
             .await
             .map_err(|_| ImageFailure::Unavailable)?;
         let fit = key.fit;
-        // The permit lives as long as the decode itself: a decode that ran
-        // over its budget keeps its slot until it really ends.
+        // Both permits live as long as the decode itself: a decode that ran
+        // over its budget keeps its slots until it really ends.
         let job = tokio::task::spawn_blocking(move || {
-            let _decoder = decoder;
-            decode(&bytes, Some(fit))
+            let decoded = decode(&bytes, Some(fit));
+            drop((decoder, all));
+            decoded
         });
         let decoded = tokio::time::timeout(self.config.decode_budget, job)
             .await
