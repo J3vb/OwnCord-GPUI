@@ -9,6 +9,7 @@
 )]
 
 use super::*;
+use rustls::pki_types::CertificateDer;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 // --- The shared corpus ------------------------------------------------
@@ -169,36 +170,56 @@ fn small_limits() -> Limits {
     }
 }
 
-/// Serve `route(path)` (raw response bytes, or None to hang) on a fresh
-/// loopback port. A `/slow` prefix delays the answer by 300 ms. Returns the
-/// base URL.
-async fn serve(route: fn(&str) -> Option<Vec<u8>>) -> String {
+type Route = fn(&str) -> Option<Vec<u8>>;
+
+/// Answer one request on `sock` with `route(path)` (raw response bytes, or
+/// None to hang). A `/slow` prefix delays the answer by 300 ms.
+async fn answer<S>(sock: &mut S, route: Route)
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    let mut buf = vec![0u8; 4096];
+    let n = sock.read(&mut buf).await.unwrap_or(0);
+    let head = String::from_utf8_lossy(&buf[..n]);
+    let mut path = head.split_whitespace().nth(1).unwrap_or("/").to_string();
+    if let Some(rest) = path.strip_prefix("/slow") {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        path = rest.to_string();
+    }
+    match route(&path) {
+        Some(resp) => {
+            let _ = sock.write_all(&resp).await;
+            let _ = sock.shutdown().await;
+        }
+        None => std::future::pending::<()>().await,
+    }
+}
+
+/// Serve `route` over plain HTTP on a fresh loopback port. Returns the base
+/// URL and the number of connections accepted.
+async fn serve_counted(route: Route) -> (String, Arc<AtomicUsize>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let accepted = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&accepted);
     tokio::spawn(async move {
         loop {
             let Ok((mut sock, _)) = listener.accept().await else {
                 return;
             };
-            tokio::spawn(async move {
-                let mut buf = vec![0u8; 4096];
-                let n = sock.read(&mut buf).await.unwrap_or(0);
-                let head = String::from_utf8_lossy(&buf[..n]);
-                let mut path = head.split_whitespace().nth(1).unwrap_or("/").to_string();
-                if let Some(rest) = path.strip_prefix("/slow") {
-                    tokio::time::sleep(Duration::from_millis(300)).await;
-                    path = rest.to_string();
-                }
-                match route(&path) {
-                    Some(resp) => {
-                        let _ = sock.write_all(&resp).await;
-                    }
-                    None => std::future::pending::<()>().await,
-                }
-            });
+            count.fetch_add(1, Ordering::SeqCst);
+            tokio::spawn(async move { answer(&mut sock, route).await });
         }
     });
-    base
+    (base, accepted)
+}
+
+async fn serve(route: Route) -> String {
+    serve_counted(route).await.0
+}
+
+fn port_of(base: &str) -> u16 {
+    Url::parse(base).unwrap().port().unwrap()
 }
 
 fn response(status: &str, headers: &[(&str, &str)], body: &[u8]) -> Vec<u8> {
@@ -260,12 +281,35 @@ fn routes(path: &str) -> Option<Vec<u8>> {
             br#"{"type":"video","version":"1.0","title":"Video"}"#,
         ),
         "/hang" => return None,
+        p if p.starts_with("/to-port/") => {
+            let port = p.trim_start_matches("/to-port/");
+            response(
+                "302 Found",
+                &[("Location", &format!("http://127.0.0.1:{port}/i.gif"))],
+                b"",
+            )
+        }
         _ => response("404 Not Found", &[], b""),
     })
 }
 
+/// The partitions the test brokers open.
+const OPEN: [&str; 3] = ["p", "a", "b"];
+
+fn broker_with(policy: Policy, limits: Limits, roots: Arc<RootCertStore>) -> Broker {
+    let b = Broker::with(policy, limits, roots);
+    for p in OPEN {
+        b.open_partition(p);
+    }
+    b
+}
+
 fn broker() -> Broker {
-    Broker::with(loopback_policy(), small_limits())
+    broker_with(loopback_policy(), small_limits(), web_pki_roots())
+}
+
+fn broker_limits(limits: Limits) -> Broker {
+    broker_with(loopback_policy(), limits, web_pki_roots())
 }
 
 fn url(u: &str) -> ImageRef<'_> {
@@ -274,7 +318,8 @@ fn url(u: &str) -> ImageRef<'_> {
 
 /// Names `partition` (making it live) and returns its generation.
 fn live(b: &Broker, partition: &str) -> u64 {
-    b.enter(partition).1
+    b.open_partition(partition);
+    b.opened(partition).unwrap().1
 }
 
 /// Entries the cache holds for `partition`.
@@ -365,11 +410,17 @@ async fn end_partition_drops_its_cache_and_handles_only() {
     assert!(lock(&b.clients).by_key.keys().all(|k| k.0 != "a"));
     assert_eq!(
         b.image("a", ImageRef::Handle(&a_handle)).await.err(),
+        Some(Failure::Unavailable),
+        "an ended partition is refused"
+    );
+    assert!(b.image("b", ImageRef::Handle(&b_handle)).await.is_ok());
+    // Opening the partition again starts it afresh, without the old handles.
+    b.open_partition("a");
+    assert_eq!(
+        b.image("a", ImageRef::Handle(&a_handle)).await.err(),
         Some(Failure::ExpiredHandle),
         "a handle does not outlive its partition"
     );
-    assert!(b.image("b", ImageRef::Handle(&b_handle)).await.is_ok());
-    // Naming the partition again starts it afresh.
     assert!(b.preview("a", &page).await.unwrap().image.is_some());
 }
 
@@ -382,8 +433,9 @@ async fn a_fetch_that_finishes_after_end_partition_is_not_cached() {
     let end = async {
         tokio::time::sleep(Duration::from_millis(100)).await;
         b.end_partition("a");
-        // Named again while the old fetches are still out: a new generation,
-        // which the late results must not land in either.
+        // Opened again while the old fetches are still out: a new
+        // generation, which the late results must not land in either.
+        b.open_partition("a");
         b.preview("a", &format!("{base}/page"))
             .await
             .unwrap()
@@ -429,7 +481,10 @@ async fn a_fetch_for_an_ended_partition_leaves_nothing_behind() {
     let state = lock(&b.state);
     assert!(state.cache.entries.is_empty());
     assert_eq!(state.cache.used, 0);
-    assert!(state.live.is_empty(), "a late result does not revive it");
+    assert!(
+        !state.live.contains_key("a"),
+        "a late result does not revive it"
+    );
 }
 
 #[tokio::test]
@@ -517,7 +572,7 @@ async fn the_deadline_bounds_a_response_that_never_comes() {
         image_deadline: Duration::from_millis(200),
         ..small_limits()
     };
-    let b = Broker::with(loopback_policy(), limits);
+    let b = broker_limits(limits);
     let got = b.image("p", url(&format!("{base}/hang"))).await;
     assert_eq!(got.err(), Some(Failure::Unavailable));
 }
@@ -529,14 +584,20 @@ async fn fetch_deadline_includes_the_wait_for_a_permit() {
         image_deadline: Duration::from_millis(200),
         ..small_limits()
     };
-    let b = Broker::with(loopback_policy(), limits);
+    let b = broker_limits(limits);
     let _held = b
         .gate
         .acquire_many(u32::try_from(MAX_CONCURRENT).unwrap())
         .await
         .unwrap();
     let generation = live(&b, "p");
-    let fetch = b.fetch("p", generation, "http://127.0.0.1:1/", Want::Image);
+    let fetch = b.fetch(
+        "p",
+        generation,
+        "http://127.0.0.1:1/",
+        Want::Image,
+        "image:http://127.0.0.1:1/",
+    );
     tokio::pin!(fetch);
     // Past the image deadline with every permit held, the call must give up.
     let got = tokio::time::timeout(limits.image_deadline + Duration::from_secs(1), &mut fetch)
@@ -578,7 +639,7 @@ async fn the_aggregate_budget_refuses_a_read_that_would_exceed_it() {
         in_flight_bytes: 13, // one byte short of the 14-byte GIF
         ..small_limits()
     };
-    let b = Broker::with(loopback_policy(), limits);
+    let b = broker_limits(limits);
     assert_eq!(
         b.image("p", url(&format!("{base}/i.gif"))).await.err(),
         Some(Failure::Oversized)
@@ -590,20 +651,183 @@ async fn the_aggregate_budget_refuses_a_read_that_would_exceed_it() {
     );
 }
 
+// --- Wiring: resolver, proxy, ports, schemes ---------------------------------
+
+#[tokio::test]
+async fn a_client_dials_only_through_the_vetted_resolver() {
+    let base = serve(routes).await;
+    let port = port_of(&base);
+    let b = broker();
+    // `.invalid` never resolves (RFC 6761): only the vetted answer can
+    // reach the loopback server.
+    let named = Url::parse(&format!("http://name.invalid:{port}/i.gif")).unwrap();
+    let vetted = [SocketAddr::from((Ipv4Addr::LOCALHOST, port))];
+    let client = b.build_client(&named, &vetted).unwrap();
+    let resp = client.get(named).send().await.unwrap();
+    assert_eq!(resp.status().as_u16(), 200);
+    assert_eq!(resp.bytes().await.unwrap().as_ref(), GIF);
+    let other = Url::parse(&format!("http://other.invalid:{port}/i.gif")).unwrap();
+    assert!(
+        client.get(other).send().await.is_err(),
+        "another name on the same client must not resolve"
+    );
+    // A client for an IP literal resolves nothing at all.
+    let literal = Url::parse(&format!("{base}/i.gif")).unwrap();
+    let client = b.build_client(&literal, &vetted).unwrap();
+    assert!(client.get(literal).send().await.is_ok());
+    let by_name = format!("http://localhost:{port}/i.gif");
+    assert!(client.get(by_name).send().await.is_err());
+}
+
+/// The variable that tells `proxy_child` which side of the check to run.
+const PROXY_CHILD: &str = "OWNCORD_BROKER_PROXY_CHILD";
+
+/// Run by `proxy_variables_are_ignored` in a child process with the proxy
+/// variables set; environment variables are process-wide, so setting them
+/// here would race every other test (and `set_var` is unsafe).
+#[tokio::test]
+#[ignore = "run by proxy_variables_are_ignored in a child process"]
+async fn proxy_child() {
+    let Ok(mode) = std::env::var(PROXY_CHILD) else {
+        return;
+    };
+    let base = serve(routes).await;
+    let port = port_of(&base);
+    let named = Url::parse(&format!("http://name.invalid:{port}/i.gif")).unwrap();
+    if mode == "control" {
+        // A client that reads the environment, showing the variables work.
+        let client = reqwest::Client::builder()
+            .tls_backend_preconfigured(web_pki_config(web_pki_roots()).unwrap())
+            .build()
+            .unwrap();
+        let _ = client.get(named).send().await;
+        return;
+    }
+    let b = broker();
+    let got = b.image("p", url(&format!("{base}/i.gif"))).await.unwrap();
+    assert_eq!(got.as_slice(), GIF);
+    let vetted = [SocketAddr::from((Ipv4Addr::LOCALHOST, port))];
+    let client = b.build_client(&named, &vetted).unwrap();
+    assert_eq!(
+        client.get(named).send().await.unwrap().status().as_u16(),
+        200
+    );
+}
+
+#[test]
+fn proxy_variables_are_ignored() {
+    use std::io::{Read, Write};
+    use std::sync::mpsc::sync_channel;
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let proxy_addr = listener.local_addr().unwrap();
+    let proxy = format!("http://{proxy_addr}");
+    // Each connection's first bytes, in accept order.
+    let (tx, rx) = sync_channel::<String>(16);
+    std::thread::spawn(move || {
+        for conn in listener.incoming() {
+            let Ok(mut conn) = conn else { return };
+            let _ = conn.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut buf = [0u8; 64];
+            let n = conn.read(&mut buf).unwrap_or(0);
+            if tx
+                .send(String::from_utf8_lossy(&buf[..n]).into_owned())
+                .is_err()
+            {
+                return;
+            }
+        }
+    });
+    let run = |mode: &str| {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "broker::tests::proxy_child",
+                "--ignored",
+                "--test-threads=1",
+            ])
+            .env(PROXY_CHILD, mode)
+            .env("HTTP_PROXY", &proxy)
+            .env("HTTPS_PROXY", &proxy)
+            .env("ALL_PROXY", &proxy)
+            .env_remove("http_proxy")
+            .env_remove("https_proxy")
+            .env_remove("all_proxy")
+            .env_remove("NO_PROXY")
+            .env_remove("no_proxy")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && stdout.contains("1 passed"),
+            "{mode} child failed:\n{stdout}\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+
+    run("broker");
+    // A sentinel after the child exited: the proxy accepts in order, so
+    // anything the broker sent it would arrive first.
+    std::net::TcpStream::connect(proxy_addr)
+        .unwrap()
+        .write_all(b"SENTINEL")
+        .unwrap();
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+        "SENTINEL",
+        "the broker must not connect to the proxy"
+    );
+
+    run("control");
+    let first = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(
+        first.starts_with("GET ") || first.starts_with("CONNECT "),
+        "the control client should have used the proxy, got {first:?}"
+    );
+}
+
+/// The one port `port_pinned_policy` allows; only the test below sets it.
+static ALLOWED_PORT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+
+#[tokio::test]
+async fn a_redirect_to_another_port_is_refused() {
+    let base = serve(routes).await;
+    let other = serve(routes).await;
+    ALLOWED_PORT.store(port_of(&base), Ordering::SeqCst);
+    let policy = Policy {
+        port_allowed: |port| port == ALLOWED_PORT.load(Ordering::SeqCst),
+        ..loopback_policy()
+    };
+    let b = broker_with(policy, small_limits(), web_pki_roots());
+    assert!(b.image("p", url(&format!("{base}/hop1"))).await.is_ok());
+    assert_eq!(
+        b.image("p", url(&format!("{base}/to-port/{}", port_of(&other))))
+            .await
+            .err(),
+        Some(Failure::BlockedDestination),
+        "the other port is a live server: only the policy refuses it"
+    );
+    assert_eq!(
+        b.image("p", url(&format!("{other}/i.gif"))).await.err(),
+        Some(Failure::BlockedDestination)
+    );
+}
+
 // --- Web PKI (EXT-4) --------------------------------------------------------
 
-/// A TLS server with a self-signed certificate that answers every request
-/// with the GIF. A broker that skipped web-PKI verification would get it.
-async fn serve_self_signed() -> String {
+/// Serve `route` over TLS with a fresh self-signed certificate for
+/// 127.0.0.1. Returns the base URL and the certificate.
+async fn serve_tls(route: Route) -> (String, CertificateDer<'static>) {
     use rustls::ServerConfig;
     use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
     let ck = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_owned()]).unwrap();
+    let cert = ck.cert.der().clone();
     let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(ck.signing_key.serialize_der()));
     let mut config = ServerConfig::builder_with_provider(crypto_provider())
         .with_safe_default_protocol_versions()
         .unwrap()
         .with_no_client_auth()
-        .with_single_cert(vec![ck.cert.der().clone()], key)
+        .with_single_cert(vec![cert.clone()], key)
         .unwrap();
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
     let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
@@ -619,25 +843,168 @@ async fn serve_self_signed() -> String {
             };
             let acceptor = acceptor.clone();
             tokio::spawn(async move {
-                let Ok(mut tls) = acceptor.accept(sock).await else {
-                    return;
-                };
-                let mut buf = vec![0u8; 4096];
-                let _ = tls.read(&mut buf).await;
-                let resp = response("200 OK", &[("Content-Type", "image/gif")], GIF);
-                let _ = tls.write_all(&resp).await;
-                let _ = tls.shutdown().await;
+                if let Ok(mut tls) = acceptor.accept(sock).await {
+                    answer(&mut tls, route).await;
+                }
             });
         }
     });
-    base
+    (base, cert)
+}
+
+/// A root store holding only `cert`.
+fn trusting(cert: CertificateDer<'static>) -> Arc<RootCertStore> {
+    let mut roots = RootCertStore::empty();
+    roots.add(cert).unwrap();
+    Arc::new(roots)
 }
 
 #[tokio::test]
-async fn a_certificate_outside_the_web_pki_is_refused() {
-    let base = serve_self_signed().await;
-    let got = broker().image("p", url(&format!("{base}/i.gif"))).await;
-    assert_eq!(got.err(), Some(Failure::Unavailable));
+async fn only_the_configured_roots_are_trusted() {
+    let (base, cert) = serve_tls(routes).await;
+    let gif = format!("{base}/i.gif");
+    // The production roots: a self-signed server is refused.
+    assert_eq!(
+        broker().image("p", url(&gif)).await.err(),
+        Some(Failure::Unavailable)
+    );
+    // The same server with its certificate as the only root: fetched. So
+    // the refusal above is the certificate check, nothing else.
+    let b = broker_with(loopback_policy(), small_limits(), trusting(cert));
+    assert_eq!(b.image("p", url(&gif)).await.unwrap().as_slice(), GIF);
+}
+
+#[tokio::test]
+async fn a_redirect_from_https_to_http_is_refused() {
+    let (tls, cert) = serve_tls(routes).await;
+    let plain = serve(routes).await;
+    let https_only = Policy {
+        allow_http: false,
+        ..loopback_policy()
+    };
+    let b = broker_with(https_only, small_limits(), trusting(cert));
+    assert!(b.image("p", url(&format!("{tls}/hop1"))).await.is_ok());
+    assert_eq!(
+        b.image("p", url(&format!("{tls}/to-port/{}", port_of(&plain))))
+            .await
+            .err(),
+        Some(Failure::BlockedDestination),
+        "the http target is a live server: only the scheme rule refuses it"
+    );
+}
+
+// --- Partitions, permits and handles ------------------------------------------
+
+#[tokio::test]
+async fn a_call_after_end_partition_is_refused_and_leaves_nothing() {
+    let base = serve(routes).await;
+    let b = broker();
+    b.end_partition("a");
+    assert_eq!(
+        b.image("a", url(&format!("{base}/i.gif"))).await.err(),
+        Some(Failure::Unavailable)
+    );
+    assert_eq!(
+        b.preview("a", &format!("{base}/page")).await.err(),
+        Some(Failure::Unavailable)
+    );
+    assert_eq!(
+        b.preview("never-opened", &format!("{base}/page"))
+            .await
+            .err(),
+        Some(Failure::Unavailable)
+    );
+    assert_eq!(cached(&b, "a"), 0);
+    assert!(lock(&b.clients).by_key.is_empty(), "no client was built");
+    assert!(!lock(&b.state).live.contains_key("a"), "not reopened");
+}
+
+#[tokio::test]
+async fn queued_duplicates_are_answered_from_the_cache() {
+    let (base, accepted) = serve_counted(routes).await;
+    let b = broker();
+    // One process-wide permit left: the duplicates queue behind the first.
+    let _held = b
+        .gate
+        .acquire_many(u32::try_from(MAX_CONCURRENT - 1).unwrap())
+        .await
+        .unwrap();
+    let gif = format!("{base}/slow/i.gif");
+    let (x, y, z) = tokio::join!(
+        b.image("p", url(&gif)),
+        b.image("p", url(&gif)),
+        b.image("p", url(&gif))
+    );
+    for got in [x, y, z] {
+        assert_eq!(got.unwrap().as_slice(), GIF);
+    }
+    assert_eq!(accepted.load(Ordering::SeqCst), 1, "downloaded once");
+}
+
+#[tokio::test]
+async fn one_partition_cannot_take_every_permit() {
+    let (hang, hung) = serve_counted(routes).await;
+    let base = serve(routes).await;
+    let limits = Limits {
+        image_deadline: Duration::from_secs(1),
+        ..small_limits()
+    };
+    let b = broker_limits(limits);
+    let stuck = format!("{hang}/hang");
+    let flood =
+        futures_util::future::join_all((0..MAX_CONCURRENT).map(|_| b.image("a", url(&stuck))));
+    let other = async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let got = tokio::time::timeout(
+            Duration::from_millis(500),
+            b.image("b", url(&format!("{base}/i.gif"))),
+        )
+        .await
+        .expect("b must not wait for a's fetches");
+        assert_eq!(got.unwrap().as_slice(), GIF);
+        hung.load(Ordering::SeqCst)
+    };
+    let (flooded, in_flight) = tokio::join!(flood, other);
+    assert_eq!(
+        in_flight, MAX_CONCURRENT_PER_PARTITION,
+        "a's share, no more"
+    );
+    assert!(flooded.iter().all(|r| r.is_err()));
+}
+
+#[tokio::test]
+async fn the_same_image_keeps_its_handle() {
+    let base = serve(routes).await;
+    let b = broker();
+    let page = format!("{base}/page");
+    let first = b.preview("p", &page).await.unwrap().image.unwrap();
+    let again = b.preview("p", &page).await.unwrap().image.unwrap();
+    assert_eq!(first, again);
+    let state = lock(&b.state);
+    let handles = &state.live.get("p").unwrap().handles;
+    assert_eq!(handles.by_id.len(), 1);
+    assert_eq!(handles.order.len(), 1);
+}
+
+#[test]
+fn a_forgotten_handle_frees_its_url() {
+    let mut h = Handles::new();
+    for i in 0..=MAX_HANDLES {
+        h.insert(format!("h{i}"), format!("https://x/{i}"));
+    }
+    assert_eq!(h.by_id.len(), MAX_HANDLES);
+    assert_eq!(h.by_url.len(), MAX_HANDLES);
+    assert!(!h.by_url.contains_key("https://x/0"));
+}
+
+#[tokio::test]
+async fn a_returned_body_holds_no_spare_capacity() {
+    let base = serve(routes).await;
+    let bytes = broker()
+        .image("p", url(&format!("{base}/i.gif")))
+        .await
+        .unwrap();
+    assert_eq!(bytes.capacity(), bytes.len());
 }
 
 // --- Budgets and cache ------------------------------------------------------
@@ -704,6 +1071,22 @@ fn the_byte_budget_is_shared_across_partitions() {
 }
 
 #[test]
+fn the_entry_count_is_capped_oldest_first() {
+    let mut cache = ByteCache::new(1024);
+    cache.max_entries = 3;
+    for k in ["1", "2", "3"] {
+        cache.put("p", k, image(1));
+    }
+    cache.get("p", "1"); // 2 is now the oldest
+    cache.put("p", "4", image(1));
+    assert_eq!(cache.entries.len(), 3);
+    assert_eq!(cache.order.len(), 3, "the index follows the entries");
+    assert!(cache.get("p", "2").is_none());
+    assert!(cache.get("p", "1").is_some());
+    assert_eq!(cache.used, 3);
+}
+
+#[test]
 fn dropping_a_partition_keeps_the_others() {
     let mut cache = ByteCache::new(1024);
     cache.put("a", "1", image(8));
@@ -716,10 +1099,11 @@ fn dropping_a_partition_keeps_the_others() {
 }
 
 #[tokio::test]
-async fn an_empty_preview_names_the_partition_and_is_refused() {
+async fn opening_another_partition_clears_nothing() {
     let b = broker();
-    drop(b.enter("old"));
+    b.open_partition("old");
     lock(&b.state).cache.put("old", "k", image(8));
+    b.open_partition("new");
     assert_eq!(
         b.preview("new", "").await.err(),
         Some(Failure::BlockedDestination)
@@ -727,7 +1111,7 @@ async fn an_empty_preview_names_the_partition_and_is_refused() {
     assert_eq!(
         cached(&b, "old"),
         1,
-        "naming another partition clears nothing"
+        "opening another partition clears nothing"
     );
 }
 

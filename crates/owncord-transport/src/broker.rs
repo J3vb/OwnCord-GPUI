@@ -18,7 +18,8 @@
 //!   each hop re-running parse, resolve and classify;
 //! - bounds: a total deadline (the wait for a permit included), a streaming
 //!   byte ceiling, a content-type allowlist checked against the sniffed type
-//!   for images, a concurrency cap and a process-wide in-flight byte budget;
+//!   for images, a concurrency cap (with a smaller share per partition) and
+//!   a process-wide in-flight byte budget;
 //! - output: title, description, site name, dimensions and an opaque image
 //!   handle; never a status, header, body or the remote image URL.
 //!
@@ -28,14 +29,15 @@
 //!
 //! A partition is one server's view (the caller names it, for example by
 //! server key). Cache entries, image handles and pooled connections belong to
-//! one partition and never answer for another; several partitions are live
-//! at once, and [`Broker::end_partition`] drops one of them.
+//! one partition and never answer for another. Several partitions are open
+//! at once: [`Broker::open_partition`] opens one, [`Broker::end_partition`]
+//! drops it, and a call for a partition that is not open is refused.
 //!
 //! The server's own files are NOT fetched here: they go through the pinned
 //! [`crate::Transport`]. The two paths have opposite trust models, and there
 //! is deliberately no "is this the server?" branch in this file.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -59,6 +61,11 @@ const USER_AGENT: &str = "facebookexternalhit/1.1";
 const MAX_REDIRECTS: usize = 3;
 /// Concurrent broker fetches across the whole process.
 const MAX_CONCURRENT: usize = 6;
+/// Concurrent fetches of one partition, so one slow server's links cannot
+/// hold every permit and starve the other servers' previews.
+const MAX_CONCURRENT_PER_PARTITION: usize = 3;
+/// Entries the result cache holds at most, whatever their bytes.
+const MAX_CACHE_ENTRIES: usize = 8192;
 /// HTTP clients kept for reuse across all partitions, one per partition,
 /// host and vetted address set, so a run of fetches from one host (a page of
 /// GIFs) shares its open connections instead of a fresh TCP and TLS
@@ -359,6 +366,17 @@ impl reqwest::dns::Resolve for VettedResolver {
     }
 }
 
+/// The resolver of a client whose hop names an IP literal: nothing is ever
+/// looked up, so no client holds the system resolver.
+struct NoResolver;
+
+impl reqwest::dns::Resolve for NoResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let answer = Err(format!("{} was not vetted for this hop", name.as_str()).into());
+        Box::pin(std::future::ready(answer))
+    }
+}
+
 /// The Mozilla root list (EXT-4): external sites are checked as a browser
 /// would, never against a server pin.
 fn web_pki_roots() -> Arc<RootCertStore> {
@@ -372,11 +390,11 @@ fn web_pki_roots() -> Arc<RootCertStore> {
 
 /// A fresh web-PKI TLS config per client, so session tickets are never
 /// shared between clients (and so between partitions).
-fn web_pki_config() -> Option<ClientConfig> {
+fn web_pki_config(roots: Arc<RootCertStore>) -> Option<ClientConfig> {
     let mut config = ClientConfig::builder_with_provider(crypto_provider())
         .with_safe_default_protocol_versions()
         .ok()?
-        .with_root_certificates(web_pki_roots())
+        .with_root_certificates(roots)
         .with_no_client_auth();
     config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
     Some(config)
@@ -476,33 +494,41 @@ impl Cached {
     }
 }
 
-/// Byte-weighted LRU keyed by (partition, kind + URL), one budget for all
-/// partitions. The partition is part of the key, not a filter on the way
-/// out, so one server's previews can never answer for another's.
+type CacheKey = (String, String);
+
+/// Byte-weighted LRU keyed by (partition, kind + URL), one budget and one
+/// entry cap for all partitions. The partition is part of the key, not a
+/// filter on the way out, so one server's previews can never answer for
+/// another's. `order` indexes the entries by last use, so an eviction takes
+/// the oldest without scanning.
 struct ByteCache {
     budget: usize,
+    max_entries: usize,
     used: usize,
     tick: u64,
-    entries: HashMap<(String, String), (Cached, u64)>,
+    entries: HashMap<CacheKey, (Cached, u64)>,
+    order: BTreeMap<u64, CacheKey>,
 }
 
 impl ByteCache {
     fn new(budget: usize) -> Self {
         Self {
             budget,
+            max_entries: MAX_CACHE_ENTRIES,
             used: 0,
             tick: 0,
             entries: HashMap::new(),
+            order: BTreeMap::new(),
         }
     }
 
     fn get(&mut self, partition: &str, key: &str) -> Option<Cached> {
+        let k = (partition.to_owned(), key.to_owned());
+        let entry = self.entries.get_mut(&k)?;
         self.tick += 1;
-        let tick = self.tick;
-        let entry = self
-            .entries
-            .get_mut(&(partition.to_owned(), key.to_owned()))?;
-        entry.1 = tick;
+        self.order.remove(&entry.1);
+        entry.1 = self.tick;
+        self.order.insert(self.tick, k);
         Some(entry.0.clone())
     }
 
@@ -512,23 +538,15 @@ impl ByteCache {
             return;
         }
         self.tick += 1;
-        if let Some((old, _)) = self
-            .entries
-            .insert((partition.to_owned(), key.to_owned()), (value, self.tick))
-        {
+        let k = (partition.to_owned(), key.to_owned());
+        if let Some((old, old_tick)) = self.entries.insert(k.clone(), (value, self.tick)) {
             self.used = self.used.saturating_sub(old.weight());
+            self.order.remove(&old_tick);
         }
+        self.order.insert(self.tick, k);
         self.used += weight;
-        // O(n) scan for the least-recently-used entry per eviction; the
-        // budget holds at most a few thousand entries. Use an ordered index
-        // if the entry count ever grows by orders of magnitude.
-        while self.used > self.budget {
-            let Some(oldest) = self
-                .entries
-                .iter()
-                .min_by_key(|(_, (_, tick))| *tick)
-                .map(|(k, _)| k.clone())
-            else {
+        while self.used > self.budget || self.entries.len() > self.max_entries {
+            let Some((_, oldest)) = self.order.pop_first() else {
                 break;
             };
             if let Some((evicted, _)) = self.entries.remove(&oldest) {
@@ -547,6 +565,7 @@ impl ByteCache {
             }
             keep
         });
+        self.order.retain(|_, (p, _)| p != partition);
         self.used = self.used.saturating_sub(freed);
     }
 }
@@ -573,9 +592,11 @@ const MAX_HANDLES: usize = 4096;
 /// A longer preview image URL is dropped, which bounds what `Handles` holds.
 const MAX_IMAGE_URL_BYTES: usize = 2048;
 
-/// One partition's handles, oldest first.
+/// One partition's handles, oldest first. One URL has one handle, so
+/// asking for the same preview again does not use up the cap.
 struct Handles {
     by_id: HashMap<String, String>,
+    by_url: HashMap<String, String>,
     order: VecDeque<String>,
 }
 
@@ -583,27 +604,32 @@ impl Handles {
     fn new() -> Self {
         Self {
             by_id: HashMap::new(),
+            by_url: HashMap::new(),
             order: VecDeque::new(),
         }
     }
 
     fn insert(&mut self, id: String, url: String) {
+        self.by_url.insert(url.clone(), id.clone());
         self.by_id.insert(id.clone(), url);
         self.order.push_back(id);
         if self.order.len() > MAX_HANDLES
             && let Some(old) = self.order.pop_front()
+            && let Some(url) = self.by_id.remove(&old)
         {
-            self.by_id.remove(&old);
+            self.by_url.remove(&url);
         }
     }
 }
 
-/// A live partition. `generation` tells a request that started before an
+/// An open partition. `generation` tells a request that started before an
 /// [`Broker::end_partition`] from one that started after it, so a late
-/// result never lands in a partition that was ended (and maybe named again).
+/// result never lands in a partition that was ended (and maybe opened
+/// again). `gate` is its share of the process-wide permits.
 struct Live {
     generation: u64,
     handles: Handles,
+    gate: Arc<Semaphore>,
 }
 
 /// Everything partitioned, under one lock.
@@ -623,13 +649,18 @@ impl State {
             .is_some_and(|l| l.generation == generation)
     }
 
+    /// The handle for `url` in this partition: the one it already has, or a
+    /// new one. `None` once the partition ended or was opened again.
     fn mint(&mut self, partition: &str, generation: u64, url: String) -> Option<ImageHandle> {
-        self.next_handle += 1;
-        let id = format!("h{:x}", self.next_handle);
         let live = self
             .live
             .get_mut(partition)
             .filter(|l| l.generation == generation)?;
+        if let Some(id) = live.handles.by_url.get(&url) {
+            return Some(ImageHandle(id.clone()));
+        }
+        self.next_handle += 1;
+        let id = format!("h{:x}", self.next_handle);
         live.handles.insert(id.clone(), url);
         Some(ImageHandle(id))
     }
@@ -664,6 +695,13 @@ struct Fetched {
     body: Vec<u8>,
     content_type: String,
     url: Url,
+}
+
+/// What a fetch found once it held its permits: the answer another caller
+/// cached in the meantime, or a body of its own.
+enum Got {
+    Hit(Cached),
+    Fresh(Fetched),
 }
 
 /// A client answers only for the partition, host, port and addresses in its
@@ -725,6 +763,8 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct Broker {
     policy: Policy,
     limits: Limits,
+    /// The only roots a broker client trusts: the web PKI in production.
+    roots: Arc<RootCertStore>,
     gate: Semaphore,
     in_flight: ByteBudget,
     /// Lock order: `state` before `clients`.
@@ -748,13 +788,14 @@ impl Broker {
     /// The production broker.
     #[must_use]
     pub fn new() -> Self {
-        Self::with(Policy::PRODUCTION, Limits::PRODUCTION)
+        Self::with(Policy::PRODUCTION, Limits::PRODUCTION, web_pki_roots())
     }
 
-    fn with(policy: Policy, limits: Limits) -> Self {
+    fn with(policy: Policy, limits: Limits, roots: Arc<RootCertStore>) -> Self {
         Self {
             policy,
             limits,
+            roots,
             gate: Semaphore::new(MAX_CONCURRENT),
             in_flight: ByteBudget::new(limits.in_flight_bytes),
             state: Mutex::new(State {
@@ -767,13 +808,12 @@ impl Broker {
         }
     }
 
-    /// Lock the state with `partition` live (naming it makes it live) and
-    /// return its generation.
-    fn enter(&self, partition: &str) -> (MutexGuard<'_, State>, u64) {
+    /// Open `partition` (one server's view) for [`Broker::preview`] and
+    /// [`Broker::image`]. Opening an open partition changes nothing.
+    pub fn open_partition(&self, partition: &str) {
         let mut state = lock(&self.state);
-        if let Some(live) = state.live.get(partition) {
-            let generation = live.generation;
-            return (state, generation);
+        if state.live.contains_key(partition) {
+            return;
         }
         state.next_generation += 1;
         let generation = state.next_generation;
@@ -782,9 +822,22 @@ impl Broker {
             Live {
                 generation,
                 handles: Handles::new(),
+                gate: Arc::new(Semaphore::new(MAX_CONCURRENT_PER_PARTITION)),
             },
         );
-        (state, generation)
+    }
+
+    /// Lock the state with `partition` open and return its generation; a
+    /// partition that is not open is refused, so a call that starts after
+    /// [`Broker::end_partition`] never brings it back.
+    fn opened(&self, partition: &str) -> Result<(MutexGuard<'_, State>, u64), Failure> {
+        let state = lock(&self.state);
+        let generation = state
+            .live
+            .get(partition)
+            .map(|l| l.generation)
+            .ok_or(Failure::Unavailable)?;
+        Ok((state, generation))
     }
 
     /// Lock the state only if `partition` is still in `generation`. A request
@@ -800,34 +853,50 @@ impl Broker {
     /// caller but leave nothing behind. Other partitions are untouched.
     pub fn end_partition(&self, partition: &str) {
         let mut state = lock(&self.state);
-        state.live.remove(partition);
+        if let Some(live) = state.live.remove(partition) {
+            // Fetches still queued for a permit give up now.
+            live.gate.close();
+        }
         state.cache.drop_partition(partition);
         lock(&self.clients).drop_partition(partition);
     }
 
     /// The typed minimum for `url`: Open Graph for a page, the title for an
-    /// oEmbed document, with the preview image as an opaque handle.
+    /// oEmbed document, with the preview image as an opaque handle (the same
+    /// handle each time for the same image in one partition).
+    ///
+    /// The page is parsed on the calling task (up to 50 kB of HTML through
+    /// the tokenizer): call it on the tokio runtime, never the UI thread.
     ///
     /// # Errors
     ///
-    /// A [`Failure`] class, nothing more specific.
+    /// A [`Failure`] class, nothing more specific;
+    /// [`Failure::Unavailable`] for a partition that is not open.
     pub async fn preview(&self, partition: &str, url: &str) -> Result<ExternalPreview, Failure> {
         let key = format!("preview:{url}");
         let (cached, generation) = {
-            let (mut state, generation) = self.enter(partition);
+            let (mut state, generation) = self.opened(partition)?;
             (state.cache.get(partition, &key), generation)
         };
         let data = if let Some(Cached::Preview(data)) = cached {
             data
         } else {
-            let fetched = self.fetch(partition, generation, url, Want::Page).await?;
-            let data = reduce_page(&fetched)?;
-            if let Some(mut state) = self.current(partition, generation) {
-                state
-                    .cache
-                    .put(partition, &key, Cached::Preview(data.clone()));
+            match self
+                .fetch(partition, generation, url, Want::Page, &key)
+                .await?
+            {
+                Got::Hit(Cached::Preview(data)) => data,
+                Got::Hit(Cached::Image(_)) => return Err(Failure::Unavailable),
+                Got::Fresh(fetched) => {
+                    let data = reduce_page(&fetched)?;
+                    if let Some(mut state) = self.current(partition, generation) {
+                        state
+                            .cache
+                            .put(partition, &key, Cached::Preview(data.clone()));
+                    }
+                    data
+                }
             }
-            data
         };
         let image = data
             .image_url
@@ -848,14 +917,15 @@ impl Broker {
     /// # Errors
     ///
     /// A [`Failure`] class; [`Failure::ExpiredHandle`] for a handle this
-    /// partition does not hold.
+    /// partition does not hold, [`Failure::Unavailable`] for a partition
+    /// that is not open.
     pub async fn image(
         &self,
         partition: &str,
         source: ImageRef<'_>,
     ) -> Result<Arc<Vec<u8>>, Failure> {
         let (target, key, generation) = {
-            let (mut state, generation) = self.enter(partition);
+            let (mut state, generation) = self.opened(partition)?;
             let target = match source {
                 ImageRef::Handle(h) => state
                     .live
@@ -871,9 +941,14 @@ impl Broker {
             }
             (target, key, generation)
         };
-        let fetched = self
-            .fetch(partition, generation, &target, Want::Image)
-            .await?;
+        let fetched = match self
+            .fetch(partition, generation, &target, Want::Image, &key)
+            .await?
+        {
+            Got::Hit(Cached::Image(bytes)) => return Ok(bytes),
+            Got::Hit(Cached::Preview(_)) => return Err(Failure::Unavailable),
+            Got::Fresh(fetched) => fetched,
+        };
         let bytes = Arc::new(fetched.body);
         if let Some(mut state) = self.current(partition, generation) {
             state
@@ -883,51 +958,80 @@ impl Broker {
         Ok(bytes)
     }
 
+    /// Fetch `raw` for `partition`, holding one of its own permits and one
+    /// of the process-wide ones. `key` is looked up in the cache again once
+    /// both are held, so callers queued behind the same URL do not download
+    /// it again.
     async fn fetch(
         &self,
         partition: &str,
         generation: u64,
         raw: &str,
         want: Want,
-    ) -> Result<Fetched, Failure> {
+        key: &str,
+    ) -> Result<Got, Failure> {
         let deadline = match want {
             Want::Page => self.limits.page_deadline,
             Want::Image => self.limits.image_deadline,
         };
-        // The deadline covers the wait for a permit as well as the fetch.
+        let own_gate = self
+            .current(partition, generation)
+            .and_then(|state| state.live.get(partition).map(|l| Arc::clone(&l.gate)))
+            .ok_or(Failure::Unavailable)?;
+        // The deadline covers the wait for the permits as well as the fetch.
         tokio::time::timeout(deadline, async {
+            // The partition's permit first, so a partition at its share
+            // waits without holding a process-wide permit.
+            let _own = own_gate.acquire().await.map_err(|_| Failure::Unavailable)?;
             let _permit = self
                 .gate
                 .acquire()
                 .await
                 .map_err(|_| Failure::Unavailable)?;
+            {
+                let mut state = self
+                    .current(partition, generation)
+                    .ok_or(Failure::Unavailable)?;
+                if let Some(hit) = state.cache.get(partition, key) {
+                    return Ok(Got::Hit(hit));
+                }
+            }
             let mut reservation = Reservation {
                 budget: &self.in_flight,
                 held: 0,
             };
             self.follow(partition, generation, raw, want, deadline, &mut reservation)
                 .await
+                .map(Got::Fresh)
         })
         .await
         .map_err(|_| Failure::Unavailable)?
     }
 
     fn build_client(&self, url: &Url, addrs: &[SocketAddr]) -> Option<reqwest::Client> {
-        let mut builder = reqwest::Client::builder()
-            .tls_backend_preconfigured(web_pki_config()?)
+        let builder = reqwest::Client::builder()
+            .tls_backend_preconfigured(web_pki_config(Arc::clone(&self.roots))?)
             .redirect(reqwest::redirect::Policy::none())
             .no_proxy()
+            // Plain bodies only, whatever features another crate turns on
+            // in reqwest: the byte caps count what goes over the wire.
+            .no_gzip()
+            .no_brotli()
+            .no_deflate()
+            .no_zstd()
+            .no_hickory_dns()
             .referer(false)
             .user_agent(USER_AGENT)
             .pool_idle_timeout(CLIENT_IDLE)
             .https_only(!self.policy.allow_http);
-        if let Some(Host::Domain(name)) = url.host() {
-            builder = builder.dns_resolver(Arc::new(VettedResolver {
+        let builder = match url.host() {
+            Some(Host::Domain(name)) => builder.dns_resolver(Arc::new(VettedResolver {
                 host: name.to_owned(),
                 addrs: addrs.to_vec(),
                 classify: self.policy.classify,
-            }));
-        }
+            })),
+            _ => builder.dns_resolver(Arc::new(NoResolver)),
+        };
         builder.build().ok()
     }
 
@@ -1074,6 +1178,9 @@ impl Broker {
                 // The declared type is only a claim: the bytes have to agree.
                 return Err(Failure::WrongType);
             }
+            // The cache and the caller account for `len`; keep the
+            // allocation to it.
+            body.shrink_to_fit();
             return Ok(Fetched {
                 body,
                 content_type,

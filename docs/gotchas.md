@@ -1654,3 +1654,10 @@ Neutral, factual wording only: this repository is public.
 - Fix: a test helper `live(&broker, partition)` returns `broker.enter(partition).1`, so the guard is a dropped temporary.
 - Date: 2026-12-19; Status: resolved (2026-12-19).
 - Refs: `crates/owncord-transport/src/broker/tests.rs`.
+
+### G-452 A test cannot set proxy variables in its own process
+- Symptom: a test that proves the broker ignores `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY` cannot set them: `std::env::set_var` does not compile.
+- Cause: `set_var` is `unsafe` in edition 2024 and the workspace forbids `unsafe_code`; even where allowed, the variables are process-wide and would race every other test in the binary.
+- Fix: `proxy_variables_are_ignored` runs the ignored `proxy_child` test in a child process of the same test binary with the variables set, and a counting listener stands in for the proxy. A control client that reads the environment shows the variables take effect.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-transport/src/broker/tests.rs`.
