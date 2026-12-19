@@ -91,6 +91,7 @@ async fn connect(
             user: UserId::new(7).unwrap(),
             host: HOST.to_owned(),
             dirs: dirs.to_vec(),
+            blobs: None,
             warm: Some(file.clone()),
         }),
         server: None,

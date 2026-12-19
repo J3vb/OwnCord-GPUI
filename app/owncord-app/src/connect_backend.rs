@@ -206,7 +206,8 @@ pub struct ClientConnect {
     live: Arc<Mutex<Vec<Live>>>,
     /// The launch sign-in was handed out (once per run).
     auto_taken: Arc<AtomicBool>,
-    /// Where account folders live (warm start); `None` keeps none.
+    /// Where account folders live (warm start, pictures); `None` keeps
+    /// none.
     paths: Option<AppPaths>,
     /// Where an import goes; `None` turns the import off (tests).
     import: Option<ImportTarget>,

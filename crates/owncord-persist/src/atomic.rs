@@ -171,6 +171,21 @@ pub fn remove_dir_if_present(dir: &Path) -> Result<(), PersistError> {
     }
 }
 
+/// Removes an account's directories (`AppPaths::account_dirs`) and then
+/// each parent (the server's folder) if that left it empty. Reports whether
+/// every directory is gone.
+pub fn remove_account_dirs(dirs: &[PathBuf]) -> bool {
+    let mut all = true;
+    for dir in dirs {
+        all &= remove_dir_if_present(dir).is_ok();
+        if let Some(parent) = dir.parent() {
+            // Fails, harmlessly, while another account of the server is left.
+            let _ = std::fs::remove_dir(parent);
+        }
+    }
+    all
+}
+
 /// Deletes temp files left next to `target` by an interrupted write.
 /// Returns how many were removed.
 ///

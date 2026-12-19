@@ -19,6 +19,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use owncord_persist::BlobCache;
 use owncord_proto::SessionId;
 use owncord_proto::payloads::ImageHash;
 use owncord_transport::{MediaReply, TransportError};
@@ -59,6 +60,19 @@ impl ImageSource {
             id: Arc::from(id),
             thumb,
         })
+    }
+
+    /// The name of its bytes in the account's blob cache. Attachment ids
+    /// are hashed, so ids that differ only in case stay apart on file
+    /// systems that ignore case.
+    pub fn blob_key(&self) -> String {
+        match self {
+            Self::Attachment { id, thumb } => {
+                let kind = if *thumb { 't' } else { 'f' };
+                format!("{kind}-{}", owncord_crypto::sha256_hex(id.as_bytes()))
+            }
+            Self::LinkCard(hash) => format!("l-{}", hash.as_str()),
+        }
     }
 
     /// The server-relative path.
@@ -114,6 +128,11 @@ pub trait MediaFetch: Send + Sync + 'static {
         path: String,
         cap: u64,
     ) -> BoxFuture<'_, Result<MediaReply, TransportError>>;
+
+    /// The account's picture cache on disk, if it keeps one.
+    fn blobs(&self, _session: SessionId) -> Option<Arc<BlobCache>> {
+        None
+    }
 }
 
 /// Limits and budgets.
@@ -352,11 +371,11 @@ impl<P: Clone + Send + Sync + 'static> Inner<P> {
         key: &ImageKey,
         permits: Arc<Semaphore>,
     ) -> Result<(P, u64), ImageFailure> {
-        // A fetched body keeps its global slot until its decode ends, so the
-        // bodies held at once stay within the global limit however slow the
-        // decoders are; the session's own slot frees once the fetch is done.
-        // The session slot comes first, so a load waiting on it holds no
-        // global slot.
+        // Bytes in hand keep their global slot until they are decoded and,
+        // when fetched, written to disk, so the bodies held at once stay
+        // within the global limit however slow the decoders or the disk are;
+        // the session's own slot frees once the bytes are in. The session
+        // slot comes first, so a load waiting on it holds no global slot.
         let mine = permits
             .acquire_owned()
             .await
@@ -365,8 +384,22 @@ impl<P: Clone + Send + Sync + 'static> Inner<P> {
             .acquire_owned()
             .await
             .map_err(|_| ImageFailure::Unavailable)?;
-        let bytes = {
-            let _mine = mine;
+        let blobs = self.fetch.blobs(key.session);
+        let blob_key = key.source.blob_key();
+        let cached = match &blobs {
+            Some(b) => {
+                let (b, k) = (Arc::clone(b), blob_key.clone());
+                tokio::task::spawn_blocking(move || b.get(&k))
+                    .await
+                    .ok()
+                    .flatten()
+            }
+            None => None,
+        };
+        let from_disk = cached.is_some();
+        let bytes = if let Some(bytes) = cached {
+            bytes
+        } else {
             let cap = u64::try_from(MAX_INPUT_BYTES).unwrap_or(u64::MAX);
             self.fetch
                 .fetch(key.session, key.source.path(), cap)
@@ -374,23 +407,47 @@ impl<P: Clone + Send + Sync + 'static> Inner<P> {
                 .map_err(|_| ImageFailure::Unavailable)?
                 .bytes
         };
+        drop(mine);
         let decoder = Arc::clone(&self.decoders)
             .acquire_owned()
             .await
             .map_err(|_| ImageFailure::Unavailable)?;
         let fit = key.fit;
-        // Both permits live as long as the decode itself: a decode that ran
-        // over its budget keeps its slots until it really ends.
+        // The decoder permit lives as long as the decode itself: a decode
+        // that ran over its budget keeps its slot until it really ends.
         let job = tokio::task::spawn_blocking(move || {
             let decoded = decode(&bytes, Some(fit));
-            drop((decoder, all));
-            decoded
+            drop(decoder);
+            (decoded, bytes, all)
         });
-        let decoded = tokio::time::timeout(self.config.decode_budget, job)
+        let (decoded, bytes, all) = tokio::time::timeout(self.config.decode_budget, job)
             .await
             .map_err(|_| ImageFailure::TimedOut)?
-            .map_err(|_| ImageFailure::Decode(DecodeFailure::Corrupt))?
-            .map_err(ImageFailure::Decode)?;
+            .map_err(|_| ImageFailure::Decode(DecodeFailure::Corrupt))?;
+        // The disk write runs on its own, outside the decode budget: only
+        // bytes that decoded are kept, and a disk copy that no longer decodes
+        // is dropped and counts as a fetch failure, so a retry fetches it.
+        if let Some(b) = blobs {
+            match (&decoded, from_disk) {
+                (Ok(_), false) => {
+                    drop(tokio::task::spawn_blocking(move || {
+                        let _ = b.put(&blob_key, &bytes);
+                        drop(all);
+                    }));
+                }
+                (Err(_), true) => {
+                    drop(tokio::task::spawn_blocking(move || b.remove(&blob_key)));
+                }
+                _ => {}
+            }
+        }
+        let decoded = decoded.map_err(|e| {
+            if from_disk {
+                ImageFailure::Unavailable
+            } else {
+                ImageFailure::Decode(e)
+            }
+        })?;
         let weight = u64::try_from(decoded.byte_size()).unwrap_or(u64::MAX);
         let prepared =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (self.prepare)(decoded)))
