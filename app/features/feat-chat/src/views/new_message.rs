@@ -22,12 +22,13 @@ use owncord_viewmodel::ViewModels;
 
 use super::direct::DirectDock;
 use super::group_dialogs::{buttons, candidates_in, close_later, error_line, frame, help, present};
-use super::group_dm::{MAX_GROUP_MEMBERS, MAX_GROUP_NAME_CHARS, Op, collapse_spaces, group_error};
+use super::group_dm::{MAX_GROUP_NAME_CHARS, Op, collapse_spaces, group_error};
 use super::shell::ServerShell;
 use crate::ChatActions;
 
-/// Most people one can pick: the viewer is the tenth member of a group.
-const MAX_PICKS: usize = MAX_GROUP_MEMBERS - 1;
+/// Most people one can pick: a new group takes two to eight others
+/// (`POST /dms/group`); Add People can grow it to ten later.
+const MAX_PICKS: usize = 8;
 
 /// What the picker shows, for tests.
 #[derive(Debug, Clone, PartialEq, Eq)]

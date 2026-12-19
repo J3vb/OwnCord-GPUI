@@ -201,10 +201,10 @@ fn a_name_over_the_limit_is_not_sent(cx: &mut TestAppContext) {
     assert!(!v.busy);
 }
 
-/// A group has at most ten people: the picker takes nine picks and ignores
-/// a tenth; unpicking frees a slot.
+/// A new group takes at most eight others: the picker takes eight picks
+/// and ignores a ninth; unpicking frees a slot.
 #[gpui::test]
-fn the_picker_stops_at_nine_picks(cx: &mut TestAppContext) {
+fn the_picker_stops_at_eight_picks(cx: &mut TestAppContext) {
     let mut r = open(cx, size(px(1280.), px(720.)), 1);
     r.crowd(12);
     r.open_picker();
@@ -216,24 +216,24 @@ fn the_picker_stops_at_nine_picks(cx: &mut TestAppContext) {
         r.vcx.simulate_input(&format!("m{n:02}"));
         r.click("new-message-pick-0");
     };
-    for n in 1..=9 {
+    for n in 1..=8 {
         toggle(&mut r, n);
     }
     let v = r.picker().unwrap();
-    assert_eq!(v.picked.len(), 9);
-    assert_eq!(v.confirm, "Create Group DM (10)", "nine and the viewer");
-    // The tenth person is not taken.
+    assert_eq!(v.picked.len(), 8);
+    assert_eq!(v.confirm, "Create Group DM (9)", "eight and the viewer");
+    // The ninth person is not taken.
     toggle(&mut r, 12);
     assert!(!r.picker().unwrap().picked.contains(&u(13)));
-    assert_eq!(r.picker().unwrap().picked.len(), 9);
+    assert_eq!(r.picker().unwrap().picked.len(), 8);
     // Unpicking one frees a slot.
     toggle(&mut r, 1);
-    assert_eq!(r.picker().unwrap().picked.len(), 8);
+    assert_eq!(r.picker().unwrap().picked.len(), 7);
     toggle(&mut r, 12);
     assert!(r.picker().unwrap().picked.contains(&u(13)));
-    // The request carries all nine.
+    // The request carries all eight.
     r.click("new-message-confirm");
-    assert_eq!(r.created().first().map(|c| c.0.len()), Some(9));
+    assert_eq!(r.created().first().map(|c| c.0.len()), Some(8));
 }
 
 /// The server's refusal shows in the dialog in the current client's words;
