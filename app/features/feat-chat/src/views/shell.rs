@@ -527,11 +527,13 @@ impl ServerShell {
         }
     }
 
-    /// Adds the viewer's reaction `emoji` to `message` in the open channel,
-    /// or takes it off when `mine` (a click on a reaction chip, UI-27).
-    /// Nothing happens where the channel refuses reactions.
+    /// Adds the viewer's reaction `emoji` to `message` in `channel` (the
+    /// message's own, which a DM popup's rows do not share with the main
+    /// pane), or takes it off when `mine` (a click on a reaction chip,
+    /// UI-27). Nothing happens where the channel refuses reactions.
     pub fn toggle_reaction(
         &mut self,
+        channel: ChannelId,
         message: MessageId,
         emoji: String,
         mine: bool,
@@ -540,7 +542,7 @@ impl ServerShell {
         let Some(open) = self.open.as_ref() else {
             return;
         };
-        let (session, channel) = (open.session, open.channel);
+        let session = open.session;
         let can_react = self
             .models
             .read(cx)

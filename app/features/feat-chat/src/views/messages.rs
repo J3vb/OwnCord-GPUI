@@ -121,12 +121,12 @@ fn reactions(row: &MessageRow, ix: usize, ctx: &Rc<RowContext>) -> Option<AnyEle
     );
     let view = match row.server_id() {
         Some(message) if row.state == RowState::Delivered => {
-            let (ctx, list) = (Rc::clone(ctx), Arc::clone(&row.reactions));
+            let (ctx, list, channel) = (Rc::clone(ctx), Arc::clone(&row.reactions), row.channel);
             view.on_click(Rc::new(move |chip, _, cx| {
                 if let Some(r) = list.get(chip) {
                     let (emoji, mine) = (r.emoji.to_string(), r.me);
                     drop(ctx.shell.update(cx, |shell, cx| {
-                        shell.toggle_reaction(message, emoji, mine, cx);
+                        shell.toggle_reaction(channel, message, emoji, mine, cx);
                     }));
                 }
             }))
