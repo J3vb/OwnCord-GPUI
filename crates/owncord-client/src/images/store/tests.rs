@@ -32,6 +32,10 @@ struct Fake {
     disk: Mutex<Option<Arc<BlobCache>>>,
     /// What the broker answers for an image from another site.
     refuse: Mutex<Option<Failure>>,
+    /// Holds every fetch from another site until released.
+    sites_held: Mutex<bool>,
+    sites_gate: Notify,
+    sites_in_flight: AtomicUsize,
 }
 
 impl Fake {
@@ -47,6 +51,9 @@ impl Fake {
             paths: Mutex::default(),
             disk: Mutex::default(),
             refuse: Mutex::default(),
+            sites_held: Mutex::new(false),
+            sites_gate: Notify::new(),
+            sites_in_flight: AtomicUsize::new(0),
         })
     }
 
@@ -107,6 +114,15 @@ impl MediaFetch for Fake {
         url: Arc<str>,
     ) -> BoxFuture<'_, Result<Arc<Vec<u8>>, Failure>> {
         Box::pin(async move {
+            self.sites_in_flight.fetch_add(1, Ordering::SeqCst);
+            loop {
+                let wait = self.sites_gate.notified();
+                if !*self.sites_held.lock().unwrap() {
+                    break;
+                }
+                wait.await;
+            }
+            self.sites_in_flight.fetch_sub(1, Ordering::SeqCst);
             self.serve(format!("external {url}")).await;
             match *self.refuse.lock().unwrap() {
                 Some(f) => Err(f),
@@ -387,6 +403,30 @@ async fn external_images_load_through_the_broker_and_stay_off_the_disk() {
     );
     s.retry(&refused);
     assert!(matches!(settled(&s, &refused).await, ImageState::Ready(_)));
+}
+
+/// Sites that never answer hold only the slots for other sites: the
+/// session's attachments still load, and at most two site fetches of one
+/// session run at once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stalled_sites_never_hold_the_servers_slots() {
+    let fake = Fake::new(png(2, 2));
+    *fake.sites_held.lock().unwrap() = true;
+    let s = store(&fake, ImageStoreConfig::default());
+    for i in 0..10 {
+        s.get(&external(1, &format!("https://slow.example.net/{i}.png")));
+    }
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(fake.sites_in_flight.load(Ordering::SeqCst), 2);
+    let attachment = key(1, "a");
+    assert!(matches!(
+        settled(&s, &attachment).await,
+        ImageState::Ready(_)
+    ));
+    *fake.sites_held.lock().unwrap() = false;
+    fake.sites_gate.notify_waiters();
+    let last = external(1, "https://slow.example.net/9.png");
+    assert!(matches!(settled(&s, &last).await, ImageState::Ready(_)));
 }
 
 /// Edge case 1 for content from other sites (D-210): the session ends while

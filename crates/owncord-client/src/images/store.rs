@@ -190,6 +190,11 @@ pub struct ImageStoreConfig {
     /// Fetches at once in all; a fetched body keeps its slot until it is
     /// decoded.
     pub global: usize,
+    /// Fetches from other sites at once for one session, apart from
+    /// `per_session`, so slow sites never hold the server's slots.
+    pub external_per_session: usize,
+    /// Fetches from other sites at once in all, apart from `global`.
+    pub external_global: usize,
     /// Decodes at once.
     pub decoders: usize,
     /// Memory cache size in bytes.
@@ -203,6 +208,8 @@ impl Default for ImageStoreConfig {
         Self {
             per_session: 6,
             global: 16,
+            external_per_session: 2,
+            external_global: 6,
             decoders: std::thread::available_parallelism().map_or(2, |n| n.get().clamp(1, 4)),
             cache_bytes: 96 * 1024 * 1024,
             decode_budget: Duration::from_secs(5),
@@ -233,6 +240,8 @@ struct State {
 
 struct Live {
     permits: Arc<Semaphore>,
+    /// The session's slots for images from other sites.
+    external: Arc<Semaphore>,
     cancel: CancellationToken,
 }
 
@@ -243,6 +252,7 @@ struct Inner<P> {
     cache: Cache<P>,
     state: Mutex<State>,
     global: Arc<Semaphore>,
+    external_global: Arc<Semaphore>,
     decoders: Arc<Semaphore>,
     ready: watch::Sender<u64>,
     runtime: tokio::runtime::Handle,
@@ -305,6 +315,7 @@ impl<P: Clone + Send + Sync + 'static> ImageStore<P> {
                 cache,
                 state: Mutex::new(State::default()),
                 global: Arc::new(Semaphore::new(config.global.max(1))),
+                external_global: Arc::new(Semaphore::new(config.external_global.max(1))),
                 decoders: Arc::new(Semaphore::new(config.decoders.max(1))),
                 ready: watch::channel(0).0,
                 runtime,
@@ -341,12 +352,18 @@ impl<P: Clone + Send + Sync + 'static> ImageStore<P> {
         if !st.loading.insert(key.clone()) {
             return ImageState::Loading;
         }
-        let per_session = self.inner.config.per_session.max(1);
+        let config = self.inner.config;
         let live = st.sessions.entry(key.session).or_insert_with(|| Live {
-            permits: Arc::new(Semaphore::new(per_session)),
+            permits: Arc::new(Semaphore::new(config.per_session.max(1))),
+            external: Arc::new(Semaphore::new(config.external_per_session.max(1))),
             cancel: CancellationToken::new(),
         });
-        let (permits, cancel) = (Arc::clone(&live.permits), live.cancel.clone());
+        let permits = if matches!(key.source, ImageSource::External(_)) {
+            Arc::clone(&live.external)
+        } else {
+            Arc::clone(&live.permits)
+        };
+        let cancel = live.cancel.clone();
         drop(st);
         let inner = Arc::clone(&self.inner);
         let key = key.clone();
@@ -423,11 +440,18 @@ impl<P: Clone + Send + Sync + 'static> Inner<P> {
         // within the global limit however slow the decoders or the disk are;
         // the session's own slot frees once the bytes are in. The session
         // slot comes first, so a load waiting on it holds no global slot.
+        // Images from other sites count against slots of their own, so a
+        // stalling site never keeps the server's pictures waiting.
         let mine = permits
             .acquire_owned()
             .await
             .map_err(|_| ImageFailure::Unavailable)?;
-        let all = Arc::clone(&self.global)
+        let global = if matches!(key.source, ImageSource::External(_)) {
+            &self.external_global
+        } else {
+            &self.global
+        };
+        let all = Arc::clone(global)
             .acquire_owned()
             .await
             .map_err(|_| ImageFailure::Unavailable)?;

@@ -2,8 +2,9 @@
 //! pick from. In memory, read without I/O, persisted through an injected
 //! [`ProfileSink`] the same way pins are (TLS-13). Holds no secret (KEY-3).
 
+use std::collections::HashMap;
 use std::fmt;
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use owncord_persist::{
     MAX_PROFILE_ACCOUNTS, MAX_PROFILE_FIELD_BYTES, MAX_PROFILES, ProfileEntry, ProfileFile,
@@ -144,6 +145,28 @@ pub struct ProfileImport {
 pub struct ProfileStore {
     servers: RwLock<Vec<SavedServer>>,
     sink: Option<Arc<dyn ProfileSink>>,
+    /// A number per entry, new each time a server enters the list, so state
+    /// kept elsewhere for a server can tell a server forgotten and saved
+    /// again from the one it knew. Not stored.
+    incarnations: Mutex<Incarnations>,
+}
+
+#[derive(Default)]
+struct Incarnations {
+    next: u64,
+    by_key: HashMap<String, u64>,
+}
+
+impl Incarnations {
+    fn follow(&mut self, list: &[SavedServer]) {
+        self.by_key.retain(|k, _| list.iter().any(|s| &s.key == k));
+        for s in list {
+            if !self.by_key.contains_key(&s.key) {
+                self.next += 1;
+                self.by_key.insert(s.key.clone(), self.next);
+            }
+        }
+    }
 }
 
 impl fmt::Debug for ProfileStore {
@@ -174,6 +197,7 @@ impl ProfileStore {
         Self {
             servers: RwLock::new(Vec::new()),
             sink,
+            incarnations: Mutex::default(),
         }
     }
 
@@ -181,9 +205,13 @@ impl ProfileStore {
     /// [`ProfileFile::load`]).
     #[must_use]
     pub fn from_file(file: ProfileFile, sink: Option<Arc<dyn ProfileSink>>) -> Self {
+        let servers: Vec<SavedServer> = file.servers.into_iter().map(SavedServer::from).collect();
+        let mut incarnations = Incarnations::default();
+        incarnations.follow(&servers);
         Self {
-            servers: RwLock::new(file.servers.into_iter().map(SavedServer::from).collect()),
+            servers: RwLock::new(servers),
             sink,
+            incarnations: Mutex::new(incarnations),
         }
     }
 
@@ -366,7 +394,20 @@ impl ProfileStore {
             .and_then(|s| s.external_content)
     }
 
-    /// Sets the server `key`'s choice for content from other sites.
+    /// The number of the server `key`'s entry: it changes when the server is
+    /// forgotten and saved again. `None` when it is not saved.
+    #[must_use]
+    pub fn incarnation(&self, key: &str) -> Option<u64> {
+        self.incarnations
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .by_key
+            .get(key)
+            .copied()
+    }
+
+    /// Sets the server `key`'s choice for content from other sites; `None`
+    /// takes it back, so the next item asks again.
     ///
     /// # Errors
     ///
@@ -472,6 +513,10 @@ impl ProfileStore {
     ) -> Result<(), ProfileError> {
         let mut list = self.servers.write().unwrap_or_else(PoisonError::into_inner);
         change(&mut list)?;
+        self.incarnations
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .follow(&list);
         if let Some(sink) = &self.sink {
             sink.profiles_changed(&list);
         }
@@ -668,6 +713,30 @@ mod tests {
     }
 
     #[test]
+    fn a_server_saved_again_gets_a_new_incarnation() {
+        let store = ProfileStore::new(None);
+        assert_eq!(store.incarnation("s"), None);
+        store.remember("s", "s", "alice", None, 0).unwrap();
+        let first = store.incarnation("s").unwrap();
+        store.remember("s", "s", "alice", None, 1).unwrap();
+        store
+            .set_external_content("s", Some(ExternalChoice::Auto))
+            .unwrap();
+        assert_eq!(store.incarnation("s"), Some(first), "same entry");
+        store.forget("s");
+        assert_eq!(store.incarnation("s"), None);
+        store.remember("s", "s", "alice", None, 2).unwrap();
+        assert_ne!(store.incarnation("s"), Some(first));
+        assert_eq!(store.external_content("s"), None, "forgotten with it");
+        let file = ProfileStore::to_file(&store.list());
+        assert!(
+            ProfileStore::from_file(file, None)
+                .incarnation("s")
+                .is_some()
+        );
+    }
+
+    #[test]
     fn the_external_content_choice_round_trips_and_old_entries_are_unset() {
         let sink = Arc::new(Recorder::default());
         let store = ProfileStore::new(Some(sink.clone()));
@@ -686,6 +755,11 @@ mod tests {
             store.set_external_content("gone", None),
             Err(ProfileError::Invalid)
         );
+        store.set_external_content("t", None).unwrap();
+        assert_eq!(store.external_content("t"), None, "a choice taken back");
+        store
+            .set_external_content("t", Some(ExternalChoice::Ask))
+            .unwrap();
         let file = ProfileStore::to_file(&store.list());
         assert_eq!(file.servers[0].external_content.as_deref(), Some("auto"));
         let back = ProfileStore::from_file(file, None);
