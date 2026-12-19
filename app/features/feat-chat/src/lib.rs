@@ -85,6 +85,12 @@ pub trait ChatActions: 'static {
     /// The user's own mute or deafen (the user bar, UI-14), in and out of a
     /// call; it holds for every later call.
     fn set_voice_control(&self, control: VoiceControl, cx: &mut App);
+
+    /// Logs out of `session` after the user confirmed (UI-17): the session
+    /// ends, and this account's saved password and Auto connect on this
+    /// PC are forgotten. The shell returns to sign-in when the session's
+    /// end arrives.
+    fn log_out(&self, session: SessionId, cx: &mut App);
 }
 
 /// Registers the server shell as the `Server` destination.

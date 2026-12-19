@@ -17,6 +17,7 @@ pub mod idle;
 pub mod logging;
 pub mod metrics;
 pub mod platform;
+pub mod settings;
 pub mod shell;
 pub mod voice;
 
