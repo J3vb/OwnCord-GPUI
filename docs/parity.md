@@ -77,7 +77,7 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| 1:1 DMs | partial: core keeps the DM list (from `ready`, `dm_channel_open`/`dm_channel_close`, live messages) with unread counters, and opens or closes a DM over REST; no DM screens yet |
+| 1:1 DMs | partial: core keeps the DM list (from `ready`, `dm_channel_open`/`dm_channel_close`, live messages) with unread counters, and opens or closes a DM over REST; the view model has the DM list, the tab rules (per server, at most 20, a new message brings a tab back) and the popup, which marks read at the bottom; no DM screens yet, tabs not saved across restarts |
 | Group DMs | not started |
 | Message requests | not started |
 | DM privacy | not started |
@@ -179,7 +179,7 @@ Settings rows are the settings tabs of the current client.
 | Settings tab: Account | not started |
 | Settings tab: Safety | not started |
 | Settings tab: My uploads | not started |
-| Settings tab: Appearance | not started |
+| Settings tab: Appearance | partial: theme tiles (Dark, Neon glow, Midnight, Gunmetal, Light, Match my computer) that apply at once and follow the OS mode; font size, zoom, density, time format, custom themes and the rest not started |
 | Settings tab: Accessibility | not started |
 | Settings tab: Voice & Video | partial: input and output device pickers (a change applies from the next call); volumes, camera, noise suppression and the rest not started |
 | Settings tab: Text & Images | not started |

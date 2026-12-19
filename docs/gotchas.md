@@ -321,6 +321,12 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-19; Status: resolved by design.
 - Refs: OwnCord `docs/api.md` "POST /api/v1/dms", `docs/protocol.md` "dm_channel_open".
 
+### G-401 A cloud container's disk fills with `target/`
+- Symptom: `cargo clippy` or `cargo test` fails with "No space left on device" while linking; `df` shows the disk full.
+- Cause: debug builds of the whole workspace (all targets, several merges of `main`) grew `target/` to about 57 GB, the container's whole allowance.
+- Fix: `cargo clean`, then build again (about 35 GB for clippy and tests of the workspace without the WebRTC crates).
+- Date: 2026-12-19; Status: workaround.
+
 ### G-076 Fixture placeholders reuse `<id:string>` for client message ids
 - Symptom: contract tests fail to decode `chat_send` and `chat_send_ok` fixtures after placeholder substitution.
 - Cause: the epoch-2 fixtures write `<id:string>` both for envelope ids (UUIDs) and for `client_message_id`, which has its own strict `<13-digit ms>:<uuid v4>` format.

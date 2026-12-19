@@ -47,7 +47,7 @@ fn row(t: &ReadTracker, ch: i64) -> UnreadRow {
 fn panes(main: Option<i64>, reading: bool) -> ReadPanes {
     let main = main.map(c);
     ReadPanes {
-        reading: main.filter(|_| reading),
+        reading: [main.filter(|_| reading), None],
         live: [main, None, None],
     }
 }
@@ -80,13 +80,13 @@ fn reading_follows_what_the_window_shows_and_marks_are_paced() {
     t.ready(&[channel(1, 3, 1, 10, 13), channel(2, 2, 0, 0, 7)]);
     t.set_panes(panes(Some(1), true));
     // Window not live yet: nothing changes.
-    assert!(t.sync(None).is_none());
+    assert!(sync(&mut t, None).is_none());
     assert_eq!(row(&t, 1).unread, 3);
     // It shows up to 12 of 13: read to 12, badge stays.
-    t.sync(mid(12));
+    sync(&mut t, mid(12));
     assert_eq!((row(&t, 1).unread, row(&t, 1).last_read), (3, mid(12)));
     // Up to the newest: badge clears.
-    let d = t.sync(mid(13));
+    let d = sync(&mut t, mid(13));
     assert!(matches!(d, Some(DeltaKind::UnreadChanged { unread, .. })
         if unread.unread == 0 && unread.mentions == 0 && unread.last_read == mid(13)));
     let t0 = Instant::now();
@@ -95,9 +95,9 @@ fn reading_follows_what_the_window_shows_and_marks_are_paced() {
     // A message while reading counts nothing; the next sync reads it.
     t.message(&message(14, 1, 2, json!({})), Some(me()));
     assert_eq!(row(&t, 1).unread, 0);
-    t.sync(mid(14));
+    sync(&mut t, mid(14));
     t.set_panes(panes(Some(2), true));
-    t.sync(mid(7));
+    sync(&mut t, mid(7));
     assert!(t.take_marks(t0 + Duration::from_millis(500)).is_empty());
     assert_eq!(t.next_mark_at(), Some(t0 + MARK_INTERVAL));
     // A message in channel 1 after leaving it is not covered by its mark.
@@ -119,7 +119,7 @@ fn marks_go_out_in_batches_and_a_failed_one_is_queued_again() {
     t.ready(&chans);
     for i in 1..=6 {
         t.set_panes(panes(Some(i), true));
-        t.sync(mid(10 + i));
+        sync(&mut t, mid(10 + i));
     }
     let t0 = Instant::now();
     let first = t.take_marks(t0);
@@ -177,7 +177,7 @@ fn mention_count_and_read_state_respect_the_channel_being_read() {
     t.mention_count(c(2), 4);
     assert_eq!(row(&t, 2).mentions, 4);
     t.set_panes(panes(Some(1), true));
-    t.sync(mid(10));
+    sync(&mut t, mid(10));
     assert!(t.mention_count(c(1), 7).is_empty());
     let rs = |ch: i64, ptr: i64, unread: u32, mentions: u32| ReadState {
         channel_id: c(ch),
@@ -220,7 +220,7 @@ fn a_removed_channel_drops_its_queued_mark() {
     let mut t = ReadTracker::new();
     t.ready(&[channel(1, 3, 0, 0, 3)]);
     t.set_panes(panes(Some(1), true));
-    t.sync(mid(3));
+    sync(&mut t, mid(3));
     t.channel_gone(c(1));
     assert_eq!(t.next_mark_at(), None);
     assert!(t.take_marks(Instant::now()).is_empty());
@@ -246,4 +246,35 @@ fn ready_zeroes_a_seeded_row_the_server_no_longer_counts() {
         unread: UnreadRow::default(),
     }));
     assert_eq!(t.get(c(9)), None);
+}
+
+/// Syncs the first conversation being read.
+fn sync(t: &mut ReadTracker, shown: Option<MessageId>) -> Option<DeltaKind> {
+    let c = t.reading().next()?;
+    t.sync(c, shown)
+}
+
+/// Edge case: the main pane and the DM popup are read at the same time;
+/// each keeps its own badge at zero, and leaving the popup's bottom counts
+/// its messages again.
+#[test]
+fn the_main_pane_and_the_dm_popup_are_read_together() {
+    let mut t = ReadTracker::new();
+    t.ready(&[channel(1, 2, 0, 10, 12), channel(2, 1, 0, 0, 7)]);
+    t.set_panes(ReadPanes {
+        reading: [Some(c(1)), Some(c(2))],
+        live: [Some(c(1)), None, Some(c(2))],
+    });
+    t.sync(c(1), mid(12));
+    t.sync(c(2), mid(7));
+    assert_eq!((row(&t, 1).unread, row(&t, 2).unread), (0, 0));
+    t.message(&message(8, 2, 3, json!({})), Some(me()));
+    assert_eq!(row(&t, 2).unread, 0);
+    t.set_panes(ReadPanes {
+        reading: [Some(c(1)), None],
+        live: [Some(c(1)), None, Some(c(2))],
+    });
+    t.message(&message(9, 2, 3, json!({})), Some(me()));
+    assert_eq!(row(&t, 2).unread, 1);
+    assert!(t.sync(c(2), mid(9)).is_none());
 }
