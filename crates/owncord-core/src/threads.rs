@@ -175,6 +175,10 @@ impl ThreadRow {
 pub struct Threads {
     by_id: BTreeMap<ChannelId, Arc<ThreadRow>>,
     deleted: VecDeque<ChannelId>,
+    /// Counts live changes; a REST read notes it when it starts.
+    clock: u64,
+    /// The live change that last set each thread.
+    live_at: BTreeMap<ChannelId, u64>,
 }
 
 impl Threads {
@@ -191,6 +195,23 @@ impl Threads {
     /// The thread started on `message`, when known.
     pub fn of_starter(&self, message: MessageId) -> Option<&Arc<ThreadRow>> {
         self.by_id.values().find(|t| t.starter == Some(message))
+    }
+
+    /// The live-change count now: a REST read started now passes it to
+    /// [`Threads::learn_read`].
+    pub fn mark(&self) -> u64 {
+        self.clock
+    }
+
+    /// Whether a live frame changed `id` after the read that noted `since`
+    /// started (that read's copy of it is older).
+    pub fn changed_since(&self, id: ChannelId, since: u64) -> bool {
+        self.live_at.get(&id).is_some_and(|at| *at > since)
+    }
+
+    fn touch(&mut self, id: ChannelId) {
+        self.clock += 1;
+        self.live_at.insert(id, self.clock);
     }
 
     fn changed(&self) -> Vec<DeltaKind> {
@@ -214,17 +235,50 @@ impl Threads {
         true
     }
 
-    /// Threads read from messages, a list page or `thread_changed`.
+    /// A live `thread_changed`.
     pub fn learn<'a>(&mut self, list: impl IntoIterator<Item = &'a ThreadInfo>) -> Vec<DeltaKind> {
         let mut any = false;
         for t in list {
+            if !self.deleted.contains(&t.id) {
+                self.touch(t.id);
+            }
             any |= self.put(t, None);
         }
         if any { self.changed() } else { Vec::new() }
     }
 
+    /// Threads a REST read returned (history pages, the thread list, one
+    /// thread). `since` is [`Threads::mark`] when the read started: a
+    /// thread a live frame changed after that keeps the live state.
+    pub fn learn_read<'a>(
+        &mut self,
+        list: impl IntoIterator<Item = &'a ThreadInfo>,
+        since: u64,
+    ) -> Vec<DeltaKind> {
+        let mut any = false;
+        for t in list {
+            if !self.changed_since(t.id, since) {
+                any |= self.put(t, None);
+            }
+        }
+        if any { self.changed() } else { Vec::new() }
+    }
+
+    /// The thread `row`'s starter link should show: a deleted thread is
+    /// dropped and a known thread on that message wins over the copy a
+    /// REST read brought.
+    pub fn starter_link(&self, message: MessageId, read: Option<ChannelId>) -> Option<ChannelId> {
+        if let Some(t) = self.of_starter(message) {
+            return Some(t.id);
+        }
+        read.filter(|t| !self.is_deleted(*t))
+    }
+
     /// `thread_create_ok`: the creator follows it.
     pub fn created(&mut self, t: &ThreadInfo) -> Vec<DeltaKind> {
+        if !self.deleted.contains(&t.id) {
+            self.touch(t.id);
+        }
         if self.put(t, Some(true)) {
             self.changed()
         } else {
@@ -255,6 +309,9 @@ impl Threads {
     /// `thread_follow_update` or `thread_follow_ok`'s state.
     pub fn apply_follow(&mut self, u: &ThreadFollowUpdate) -> Vec<DeltaKind> {
         if let Some(t) = u.thread.as_ref().filter(|_| u.following) {
+            if !self.deleted.contains(&t.id) {
+                self.touch(t.id);
+            }
             return if self.put(t, Some(true)) {
                 self.changed()
             } else {
@@ -315,6 +372,34 @@ mod tests {
 
     fn cid(n: i64) -> ChannelId {
         ChannelId::new(n).unwrap()
+    }
+
+    #[test]
+    fn a_read_started_before_a_live_change_does_not_undo_it() {
+        let mut t = Threads::default();
+        t.learn([&info(91, 10, 1)]);
+        let since = t.mark();
+        // Renamed live (message count 5) while the read was in flight.
+        t.learn([&info(91, 10, 5)]);
+        assert!(t.learn_read([&info(91, 10, 1)], since).is_empty());
+        assert_eq!(t.get(cid(91)).unwrap().message_count, 5);
+        // A read started after the change is taken.
+        let later = t.mark();
+        assert_eq!(t.learn_read([&info(91, 10, 7)], later).len(), 1);
+        assert_eq!(t.get(cid(91)).unwrap().message_count, 7);
+    }
+
+    #[test]
+    fn the_starter_link_follows_the_known_threads() {
+        let mut t = Threads::default();
+        let m = |n| MessageId::new(n).unwrap();
+        // Created live after the read: the read's row had no link.
+        t.created(&info(91, 10, 0));
+        assert_eq!(t.starter_link(m(10), None), Some(cid(91)));
+        // Deleted live after the read: the read's link is dropped.
+        t.delete(cid(91));
+        assert_eq!(t.starter_link(m(10), Some(cid(91))), None);
+        assert_eq!(t.starter_link(m(11), Some(cid(92))), Some(cid(92)));
     }
 
     #[test]

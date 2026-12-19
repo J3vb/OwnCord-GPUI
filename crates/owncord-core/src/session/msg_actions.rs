@@ -54,11 +54,15 @@ pub(super) enum ActResult {
         result: Result<MessagePage, ApiError>,
     },
     /// A thread read by id.
-    Thread(Box<owncord_proto::payloads::ThreadInfo>),
+    Thread {
+        info: Box<owncord_proto::payloads::ThreadInfo>,
+        since: u64,
+    },
     /// A page of a channel's threads.
     Threads {
         result: Result<owncord_proto::payloads::ThreadPage, ApiError>,
         reply: super::thread_actions::ThreadsReply,
+        since: u64,
     },
 }
 
@@ -266,8 +270,12 @@ impl Task {
                     self.recheck(t);
                 }
             }
-            ActResult::Thread(info) => self.on_thread_read(&info),
-            ActResult::Threads { result, reply } => self.on_threads_read(result, reply),
+            ActResult::Thread { info, since } => self.on_thread_read(&info, since),
+            ActResult::Threads {
+                result,
+                reply,
+                since,
+            } => self.on_threads_read(result, reply, since),
         }
         while self.aux.try_join_next().is_some() {}
     }

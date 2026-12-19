@@ -14,12 +14,28 @@ impl DomainState {
         &self.threads
     }
 
-    /// Threads read from messages (history pages, live frames) or a list.
+    /// The live-change count of the threads now; a REST read that learns
+    /// threads notes it when it starts.
+    pub fn thread_mark(&self) -> u64 {
+        self.threads.mark()
+    }
+
+    /// Threads a REST read returned (history pages or a list) that started
+    /// at `since` ([`DomainState::thread_mark`]).
     pub fn learn_threads<'a>(
         &mut self,
         list: impl IntoIterator<Item = &'a ThreadInfo>,
+        since: u64,
     ) -> Vec<DeltaKind> {
-        self.threads.learn(list)
+        self.threads.learn_read(list, since)
+    }
+
+    /// One thread read over REST (started at `since`); its starter row
+    /// shows it.
+    pub fn apply_thread_read(&mut self, t: &ThreadInfo, since: u64) -> Vec<DeltaKind> {
+        let mut out = self.threads.learn_read([t], since);
+        out.extend(self.link_starter(t));
+        out
     }
 
     /// `thread_changed`: the thread's state, and its starter row shows it.

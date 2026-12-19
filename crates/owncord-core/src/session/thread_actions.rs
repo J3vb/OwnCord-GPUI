@@ -100,11 +100,13 @@ impl Task {
         };
         let history = Arc::clone(&self.history);
         let tx = self.act_tx.clone();
+        let since = self.domain.thread_mark();
         self.aux.spawn(async move {
             let result = history.thread(thread).await;
             drop(permit);
             if let Ok(info) = result {
-                let _ = tx.send(ActResult::Thread(Box::new(info))).await;
+                let info = Box::new(info);
+                let _ = tx.send(ActResult::Thread { info, since }).await;
             }
         });
     }
@@ -124,16 +126,23 @@ impl Task {
         };
         let history = Arc::clone(&self.history);
         let tx = self.act_tx.clone();
+        let since = self.domain.thread_mark();
         self.aux.spawn(async move {
             let result = history.threads(channel, query).await;
             drop(permit);
-            let _ = tx.send(ActResult::Threads { result, reply }).await;
+            let _ = tx
+                .send(ActResult::Threads {
+                    result,
+                    reply,
+                    since,
+                })
+                .await;
         });
     }
 
     /// A thread read in the background: it joins the known set.
-    pub(super) fn on_thread_read(&mut self, info: &ThreadInfo) {
-        let d = self.domain.apply_thread_changed(info);
+    pub(super) fn on_thread_read(&mut self, info: &ThreadInfo, since: u64) {
+        let d = self.domain.apply_thread_read(info, since);
         self.emit(d);
     }
 
@@ -142,19 +151,21 @@ impl Task {
         &mut self,
         result: Result<ThreadPage, ApiError>,
         reply: ThreadsReply,
+        since: u64,
     ) {
         if let Ok(page) = &result {
-            let d = self.domain.learn_threads(page.threads.iter());
+            let d = self.domain.learn_threads(page.threads.iter(), since);
             self.emit(d);
         }
         let _ = reply.send(result);
     }
 
     /// The threads on the starter messages of a history page.
-    pub(super) fn learn_page_threads(&mut self, page: &MessagePage) {
-        let d = self
-            .domain
-            .learn_threads(page.messages.iter().filter_map(|m| m.thread.as_ref()));
+    pub(super) fn learn_page_threads(&mut self, page: &MessagePage, since: u64) {
+        let d = self.domain.learn_threads(
+            page.messages.iter().filter_map(|m| m.thread.as_ref()),
+            since,
+        );
         self.emit(d);
     }
 }

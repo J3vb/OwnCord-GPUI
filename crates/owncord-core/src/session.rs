@@ -2872,7 +2872,7 @@ impl Task {
             self.pages.remove(&ticket.window);
         }
         if let Ok(page) = &result {
-            self.learn_page_threads(page);
+            self.learn_page_threads(page, ticket.threads_from);
         }
         let out = self
             .domain
@@ -2900,7 +2900,7 @@ impl Task {
         match result {
             Ok(fetched) => {
                 for page in &fetched.pages {
-                    self.learn_page_threads(page);
+                    self.learn_page_threads(page, ticket.threads_from);
                 }
                 let live = self.subs.is_live(ticket.window) || self.domain.is_dm(ticket.window);
                 let next = self.rev.next();
