@@ -117,7 +117,14 @@ mod tests {
     #[test]
     fn a_name_as_long_as_the_folder_takes_still_saves() {
         let d = dir("long");
-        let target = d.join(format!("{}.zip", "a".repeat(251)));
+        // 255 bytes, the most a name can take; on Windows the whole path
+        // must also stay under 260 characters (G-444).
+        let room = if cfg!(windows) {
+            255.min(250usize.saturating_sub(d.as_os_str().len()))
+        } else {
+            255
+        };
+        let target = d.join(format!("{}.zip", "a".repeat(room.saturating_sub(4))));
         let mut part = PartFile::create(&target).unwrap();
         part.write(b"x").unwrap();
         part.commit().unwrap();

@@ -911,6 +911,13 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-17; Status: worked around.
 - Refs: `app/owncord-ui/src/kit.rs`.
 
+### G-444 A long file name fails on Windows where Linux takes it
+- Symptom: a test that saves a file with a 255-byte name passed on Linux and failed on the Windows runner at the rename.
+- Cause: without the long-path opt-in, Windows limits a whole path to 260 characters (`MAX_PATH`), and the runner's temp folder is already deep; Linux limits only each name to 255 bytes.
+- Fix: the test sizes its name to the folder on Windows. A real save goes where the save dialog allowed it, which applies the same limit.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-persist/src/part_file.rs`.
+
 ### G-246 A submit-on-Enter textarea types a newline after the submit
 - Symptom: the composer sent "text\n" and kept a newline after sending.
 - Cause: gpui-base 1.0.0's Enter handler raises `PressEnter` and lets the action propagate; a key that nothing handles is then typed as text, so the Enter becomes "\n".
