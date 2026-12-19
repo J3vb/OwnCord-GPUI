@@ -1533,11 +1533,15 @@ Features never import each other.
 
 ### 10.9 Design decisions (look, not structure)
 
-Decided screens are in [`design.md`](design.md) (UI-01 to UI-14): sign-in and
+Decided screens are in [`design.md`](design.md) (UI-01 to UI-34): sign-in and
 saved servers, two-factor step, certificate prompts, icons (Lucide), fonts
 (Inter and JetBrains Mono, bundled), times and dates, loading, empty and
 offline states, server tab overflow, the search field, narrow-window folding,
-voice panel, DM tabs, member list and user bar. Still open:
+voice panel, DM tabs, member list and user bar; and for phase 2 the settings
+window, profile editing, log out, attachments, link previews, external content,
+image viewer, uploads, GIFs, message actions, replies, reactions, edit and
+delete, pins, autocomplete, threads, search results and filters, and the
+first-run import. Still open:
 
 1. Palettes of the built-in themes beyond Gunmetal, density levels, radii,
    elevation, motion.
