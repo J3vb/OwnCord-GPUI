@@ -124,8 +124,8 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| Desktop notifications | partial: Linux adapter (replace per channel, click opens the channel) built and tested; Windows toasts (replace per channel by tag, click opens the channel through the `owncord-next://` link) built; the when-to-notify rules (a port of the current client's, D-44) built, tested and wired: live messages, activity and mention rises become popups, a webhook named by its byline and marked BOT; channels of a server that is not the one shown, DMs and threads are not known by name yet; flash and chime planned only |
-| Unread badge | partial: sidebar channel rows and server tabs; the count (unread mentions plus every unread direct message, over all signed-in servers) shows on the taskbar (Windows: an overlay with 1 to 9, then "9+"; Linux: the dock's launcher count on KDE Plasma and Ubuntu's dock) and on the tray (a red dot on the icon, the "9+" label beside it on GNOME, the count in the tooltip). Not yet: a muted DM counting its mentions only, the Settings switch that turns the badge off, a channel set to "nothing" dropping its mentions, followed threads |
+| Desktop notifications | partial: Linux adapter (replace per channel, click opens the channel) built and tested; Windows toasts (replace per channel by tag, click opens the channel through the `owncord-next://` link) built; the when-to-notify rules (a port of the current client's, D-44) built, tested and wired: live messages, activity and mention rises become popups, a webhook named by its byline and marked BOT; channels of a server that is not the one shown, DMs and threads are not known by name yet; flash and chime planned only; the Settings > Notifications switch turns popups off |
+| Unread badge | partial: sidebar channel rows and server tabs; the count (unread mentions plus every unread direct message, over all signed-in servers) shows on the taskbar (Windows: an overlay with 1 to 9, then "9+"; Linux: the dock's launcher count on KDE Plasma and Ubuntu's dock) and on the tray (a red dot on the icon, the "9+" label beside it on GNOME, the count in the tooltip). The Settings > Notifications switch turns the taskbar badge off (the tray keeps its count). Not yet: a muted DM counting its mentions only, a channel set to "nothing" dropping its mentions, followed threads |
 | Taskbar flash / attention | not started |
 | Per-channel notification settings | not started |
 | Server default notification level | not started |
@@ -183,7 +183,7 @@ Settings rows are the settings tabs of the current client.
 | Settings tab: Accessibility | not started |
 | Settings tab: Voice & Video | partial: input and output device pickers (a change applies from the next call); volumes, camera, noise suppression and the rest not started |
 | Settings tab: Text & Images | not started |
-| Settings tab: Notifications | not started |
+| Settings tab: Notifications | partial: Desktop notifications and Unread badge switches (On / Off) that apply at once; sounds, taskbar flash and per-channel levels not started |
 | Settings tab: Keybinds | not started |
 | Settings tab: Streamer mode | not started |
 | Settings tab: Advanced | not started |

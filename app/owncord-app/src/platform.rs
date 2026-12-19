@@ -176,6 +176,12 @@ fn push_badge_on(window: Option<NativeWindow>, cx: &mut App) {
     else {
         return;
     };
+    // Unread badge off: the taskbar shows none; the tray keeps its count.
+    let count = if crate::notifications::badge_on(cx) {
+        count
+    } else {
+        0
+    };
     let Some(update) = cx
         .try_global::<Taskbar>()
         .map(|t| t.0.show(count, window, &description))

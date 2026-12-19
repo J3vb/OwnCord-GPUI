@@ -321,6 +321,20 @@ pub enum Key {
     SettingsDevices,
     /// "Theme".
     SettingsTheme,
+    /// Notifications section heading.
+    SettingsNotificationsHeading,
+    /// Desktop notifications switch.
+    SettingsDesktopNotifications,
+    /// Its description.
+    SettingsDesktopNotificationsDesc,
+    /// Unread badge switch.
+    SettingsUnreadBadge,
+    /// Its description.
+    SettingsUnreadBadgeDesc,
+    /// A switch's on segment.
+    SettingOn,
+    /// A switch's off segment.
+    SettingOff,
     /// "Dark".
     ThemeDark,
     /// "Neon glow".
@@ -798,6 +812,15 @@ fn english(key: Key) -> &'static str {
         Key::TabAbout => "About",
         Key::SettingsDevices => "Devices",
         Key::SettingsTheme => "Theme",
+        Key::SettingsNotificationsHeading => "Alerts",
+        Key::SettingsDesktopNotifications => "Desktop notifications",
+        Key::SettingsDesktopNotificationsDesc => {
+            "A popup for messages and mentions while the app is not in front"
+        }
+        Key::SettingsUnreadBadge => "Unread badge",
+        Key::SettingsUnreadBadgeDesc => "The unread count on the taskbar button",
+        Key::SettingOn => "On",
+        Key::SettingOff => "Off",
         Key::ThemeDark => "Dark",
         Key::ThemeNeonGlow => "Neon glow",
         Key::ThemeMidnight => "Midnight",
