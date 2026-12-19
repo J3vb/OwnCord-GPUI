@@ -123,6 +123,7 @@ impl SlowAccount {
             host: self.host.clone(),
             dirs: Vec::new(),
             blobs: None,
+            warm: None,
         }
     }
 

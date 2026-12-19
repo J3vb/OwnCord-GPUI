@@ -30,7 +30,9 @@ pub mod server_state;
 pub mod session;
 pub mod state;
 pub mod subscriptions;
+pub mod threads;
 pub mod typing;
+pub mod warm;
 
 pub use accumulator::{
     DeltaAccumulator, DeltaSink, DeltaView, PushOutcome, SharedAccumulator, WINDOW_OVERFLOW_ROWS,
@@ -44,7 +46,7 @@ pub use connection::{
 pub use delta::{Delta, DeltaGroup, DeltaKind, HistoryEdge, Rev, WindowKey};
 pub use dm_api::{DmSource, NoDms, RestDms};
 pub use error::{ApiError, Busy, SessionError, TerminalReason};
-pub use history::{HistoryQuery, HistorySource, RestHistory};
+pub use history::{HistoryQuery, HistorySource, RestHistory, ThreadQuery};
 pub use outbox::{Outbox, OutboxError, ReplyTo};
 pub use rows::{
     Byline, CardOffer, CategoryRow, ChannelRow, DM_PREVIEW_CHARS, DmPeer, DmRow, EmojiRow,
@@ -62,10 +64,10 @@ pub use session::{
     VoiceSignal, new_request_id,
 };
 pub use subscriptions::{SubAction, Subscriptions, VisiblePanes};
+pub use warm::{WARM_FINAL_SAVE, WARM_SAVE_EVERY, Warm, WarmSink, WarmStart};
 
 // Layer edges from docs/architecture.md section 2.4 not used yet; their
 // lanes replace these with real imports. `cargo xtask check-deps` keeps the
 // edges inside the table.
 use owncord_crypto as _;
-use owncord_persist as _;
 use owncord_text as _;

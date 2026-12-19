@@ -204,6 +204,8 @@ pub struct MessageRow {
     pub reactions: Arc<[Reaction]>,
     /// Pinned in its channel.
     pub pinned: bool,
+    /// The thread started on it (the starter message only).
+    pub thread: Option<ChannelId>,
     /// Delivery state.
     pub state: RowState,
 }
@@ -464,6 +466,7 @@ impl MessageRow {
                 })
                 .collect(),
             pinned: m.pinned,
+            thread: m.thread.as_ref().map(|t| t.id),
             state: RowState::Delivered,
         }
     }

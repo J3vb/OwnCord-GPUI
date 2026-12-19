@@ -215,6 +215,9 @@ pub struct Ready {
     /// held).
     #[serde(default)]
     pub sidebar_pins: Option<SidebarPins>,
+    /// The viewer's followed threads (with capability `thread_follows`).
+    #[serde(default)]
+    pub threads: Option<Vec<super::ThreadInfo>>,
 }
 
 impl ServerPayload for Ready {

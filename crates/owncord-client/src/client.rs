@@ -20,14 +20,16 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use owncord_core::ThreadQuery;
 use owncord_core::actions::{ActionOutcome, MessageAction};
 use owncord_core::presence::PresenceChange;
+use owncord_core::threads::ThreadAction;
 use owncord_core::{
     AssetSource, ConnectionState, Connector, DeltaGroup, DeltaKind, DmSource, HistorySource,
     LeaveOutcome, NoAssets, NoDms, NoSearch, ReplyTo, RestAssets, RestDms, RestHistory, RestSearch,
     Rev, SearchFailure, SearchRequest, SearchSource, SendTicket, ServerSession, SessionCommand,
     SessionConfig, SessionHandle, SessionParams, SharedAccumulator, SystemClock,
-    TransportConnector, VisiblePanes, WallClock, WindowKey, new_request_id,
+    TransportConnector, VisiblePanes, WallClock, Warm, WindowKey, new_request_id,
 };
 use owncord_persist::BlobCache;
 use owncord_platform::{AccountKind, Keychain, KeychainAccount};
@@ -44,16 +46,20 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::alert_queue::AlertQueue;
-
-/// The answer of [`ClientHandle::load_pins`]: the pinned messages as rows.
-pub type PinsReply =
-    oneshot::Receiver<Result<Vec<Arc<owncord_core::MessageRow>>, owncord_core::ApiError>>;
 use crate::error::{ClientError, DmError};
 use crate::servers::ServerMap;
 use crate::settings::SettingsStore;
 use crate::signin::SignOutApi;
 use crate::voice::{OwnershipMap, VoiceOrchestrator};
 use crate::voice_identity::{IdentityError, LoadedIdentity, PeerPinStore, load_identity};
+
+/// The answer of [`ClientHandle::load_pins`]: the pinned messages as rows.
+pub type PinsReply =
+    oneshot::Receiver<Result<Vec<Arc<owncord_core::MessageRow>>, owncord_core::ApiError>>;
+
+/// The answer of [`ClientHandle::load_threads`]: one page of threads.
+pub type ThreadsReceiver =
+    oneshot::Receiver<Result<owncord_proto::payloads::ThreadPage, owncord_core::ApiError>>;
 
 /// Capacity of core -> orchestrator signals per session (section 3.3).
 pub const VOICE_SIGNAL_QUEUE: usize = 256;
@@ -114,6 +120,8 @@ pub struct AccountData {
     /// The account's blob cache directory (inside a cache directory of
     /// `dirs`); `None` keeps no pictures on disk.
     pub blobs: Option<PathBuf>,
+    /// The account's warm-start file, closed before the directories go.
+    pub warm: Option<crate::warm::WarmFile>,
 }
 
 impl std::fmt::Debug for AccountData {
@@ -139,6 +147,8 @@ pub struct ConnectParams {
     /// The custom emoji and sticker lists ([`NoAssets`] over a bare
     /// connector).
     pub assets: Arc<dyn AssetSource>,
+    /// The warm start (D-194); `None` keeps nothing on disk.
+    pub warm: Option<Warm>,
     /// Message search over REST.
     pub search: Arc<dyn SearchSource>,
     /// Session timings.
@@ -189,6 +199,7 @@ impl ConnectParams {
             history,
             dms: Arc::new(NoDms),
             assets: Arc::new(NoAssets),
+            warm: None,
             search: Arc::new(NoSearch),
             config: SessionConfig::default(),
             clock: Arc::new(SystemClock),
@@ -210,6 +221,7 @@ impl ConnectParams {
             history: Arc::new(RestHistory::new(Arc::clone(&transport), token.clone())),
             dms: Arc::new(RestDms::new(Arc::clone(&transport), token.clone())),
             assets: Arc::new(RestAssets::new(Arc::clone(&transport), token.clone())),
+            warm: None,
             search: Arc::new(RestSearch::new(Arc::clone(&transport), token.clone())),
             connector: Arc::new(TransportConnector::new(transport)),
             token,
@@ -735,6 +747,7 @@ impl ClientHandle {
                 history: params.history,
                 dms: params.dms,
                 assets: params.assets,
+                warm: params.warm,
                 clock: params.clock,
                 sink: Arc::clone(&inner.deltas) as _,
                 alerts: Some(Arc::clone(&inner.alerts) as _),
@@ -897,6 +910,51 @@ impl ClientHandle {
             action,
             reply,
         })?;
+        Ok(rx)
+    }
+
+    /// Creates, changes, deletes or follows a thread. The receiver answers
+    /// once the server applied or refused it; the thread itself arrives as
+    /// `DeltaKind::ThreadsChanged` (on a refused create because the
+    /// message already has a thread, that thread is read and arrives too).
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn thread_action(
+        &self,
+        session: SessionId,
+        action: ThreadAction,
+    ) -> Result<oneshot::Receiver<ActionOutcome>, ClientError> {
+        let (reply, rx) = oneshot::channel();
+        self.session_handle(session)?
+            .command(SessionCommand::ThreadAct {
+                request: new_request_id(),
+                action,
+                reply,
+            })?;
+        Ok(rx)
+    }
+
+    /// Reads a page of `channel`'s threads (open or archived, newest
+    /// activity first); they also join the known set.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn load_threads(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        query: ThreadQuery,
+    ) -> Result<ThreadsReceiver, ClientError> {
+        let (reply, rx) = oneshot::channel();
+        self.session_handle(session)?
+            .command(SessionCommand::LoadThreads {
+                channel,
+                query,
+                reply,
+            })?;
         Ok(rx)
     }
 
@@ -1395,9 +1453,16 @@ async fn remove_account(
         report.cleanup_failed |= !removed;
     }
     let dirs = account.dirs.clone();
-    let removed = tokio::task::spawn_blocking(move || owncord_persist::remove_account_dirs(&dirs))
-        .await
-        .unwrap_or(false);
+    let warm = account.warm.clone();
+    let removed = tokio::task::spawn_blocking(move || {
+        if let Some(w) = &warm {
+            w.close();
+        }
+        // Every folder is tried, even after one fails; emptied parents go too.
+        owncord_persist::remove_account_dirs(&dirs)
+    })
+    .await
+    .unwrap_or(false);
     report.cleanup_failed |= !removed;
     if kind == TeardownKind::SignOut {
         let logout = account.api.logout(token);
@@ -1493,6 +1558,7 @@ mod tests {
                 history: server.history(),
                 dms: server.dms(),
                 assets: server.assets(),
+                warm: None,
                 search: server.search(),
                 config: SessionConfig::default(),
                 clock: Arc::new(ManualClock::new(1_800_000_000_000)),

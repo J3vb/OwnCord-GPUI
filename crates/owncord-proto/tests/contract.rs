@@ -22,7 +22,8 @@ use owncord_proto::payloads::{
     NotificationDefault, NsfwAck, Ping, PluginBroadcast, PollCreateOk, PollEndOk, PollUpdate,
     PollVoteOk, Pong, Presence, PresenceBatch, ReactionAdd, ReactionRemove, ReactionTarget,
     ReactionUpdate, ReadState, Ready, RolesUpdate, ServerPayload, ServerRestart,
-    ServerSettingsUpdate, SidebarPinOk, SidebarPinsUpdate, StickerUpdate, Typing,
+    ServerSettingsUpdate, SidebarPinOk, SidebarPinsUpdate, StickerUpdate, ThreadChanged,
+    ThreadCreateOk, ThreadDeleted, ThreadFollowOk, ThreadFollowUpdate, ThreadUpdateOk, Typing,
     UploadPolicyUpdate, UserUpdate, VideoBitrateCap, VoiceDeafen, VoiceDisconnected,
     VoiceE2eeAnnounceIn, VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest,
     VoiceLeft, VoiceMoved, VoiceMute, VoiceRosterFrame, VoiceSpeak, VoiceStateFrame, VoiceTextChat,
@@ -148,6 +149,12 @@ fn decoder(kind: &str) -> Option<Decoder> {
         "chat_deleted" => d::<ChatDeleted>,
         "chat_bulk_deleted" => d::<ChatBulkDeleted>,
         "chat_pinned" => d::<ChatPinned>,
+        "thread_create_ok" => d::<ThreadCreateOk>,
+        "thread_update_ok" => d::<ThreadUpdateOk>,
+        "thread_follow_ok" => d::<ThreadFollowOk>,
+        "thread_follow_update" => d::<ThreadFollowUpdate>,
+        "thread_changed" => d::<ThreadChanged>,
+        "thread_deleted" => d::<ThreadDeleted>,
         "reaction_update" => d::<ReactionUpdate>,
         "message_link_previews" => d::<MessageLinkPreviews>,
         "channel_create" => d::<ChannelCreate>,
@@ -318,6 +325,12 @@ const MODELLED_WITHOUT_FIXTURE: &[&str] = &[
     "join_alarm",
     "command_reply",
     "plugin_broadcast",
+    "thread_create_ok",
+    "thread_update_ok",
+    "thread_follow_ok",
+    "thread_follow_update",
+    "thread_changed",
+    "thread_deleted",
 ];
 
 #[test]
@@ -646,6 +659,7 @@ const FIELDS: &[(&str, &str, Keys)] = &[
             ("motd", false),
             ("dm_channels", false),
             ("sidebar_pins", false),
+            ("threads", false),
         ],
     ),
     (
@@ -776,6 +790,7 @@ const FIELDS: &[(&str, &str, Keys)] = &[
             ("kind", false),
             ("reactions", false),
             ("referenced_message", false),
+            ("thread", false),
         ],
     ),
     (
