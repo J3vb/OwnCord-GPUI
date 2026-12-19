@@ -1854,3 +1854,79 @@ fn edit_profile_in_the_status_menu_opens_account(cx: &mut TestAppContext) {
     let open = vcx.update(|_, cx| models.read(cx).navigator.read(cx).settings());
     assert_eq!(open, Some(owncord_viewmodel::SettingsTab::Account));
 }
+
+/// Link previews the server built show under their message once the server
+/// says it builds them (UI-20): a page card and a YouTube card; a server
+/// that stops building them shows none.
+#[gpui::test]
+fn server_link_cards_show_under_their_message(cx: &mut TestAppContext) {
+    use std::sync::Arc;
+
+    use owncord_client::types::{
+        DeltaGroup, DeltaKind, ImageHash, LinkCards, LinkPreview, LinkPreviewImage, Rev,
+        ServerPolicies,
+    };
+
+    let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let mut texts = vec!["hello"; 12];
+    texts.push("look https://blog.example.org/a and https://youtu.be/abc123");
+    let rows = fixtures::messages_with(fixtures::GENERAL, &texts);
+    let mut row = (*rows[12]).clone();
+    let card = |url: &str, title: &str| LinkPreview {
+        url: url.into(),
+        title: Some(title.into()),
+        description: None,
+        site_name: None,
+        image: Some(LinkPreviewImage {
+            hash: ImageHash::parse(&"c".repeat(64)).unwrap(),
+            width: 640,
+            height: 360,
+        }),
+    };
+    row.link_cards = LinkCards {
+        version: Arc::from("t"),
+        cards: Arc::new([
+            card("https://blog.example.org/a", "A post"),
+            card("https://youtu.be/abc123", "A video"),
+        ]),
+    };
+    let policies = |on: bool| {
+        let mut p = ServerPolicies::default();
+        p.link_cards = on;
+        DeltaKind::PoliciesChanged {
+            policies: Arc::new(p),
+        }
+    };
+    let apply = |vcx: &mut VisualTestContext, rev: u64, deltas: Vec<DeltaKind>| {
+        vcx.update(|_, cx| {
+            models.update(cx, |m, cx| {
+                m.apply_group(DeltaGroup::new(session(), Rev(rev), deltas), cx);
+            });
+        });
+        vcx.run_until_parked();
+    };
+    apply(
+        &mut vcx,
+        2,
+        vec![DeltaKind::MessagesAppended {
+            window: WindowKey(ch(fixtures::GENERAL)),
+            rows: vec![Arc::new(row)],
+        }],
+    );
+    assert!(
+        vcx.debug_bounds("link-card-12-0").is_none(),
+        "no cards before the server says it builds them"
+    );
+    let plain = bounds(&mut vcx, "message-row-12").size.height;
+    apply(&mut vcx, 3, vec![policies(true)]);
+    let card = bounds(&mut vcx, "link-card-12-0");
+    let with_cards = bounds(&mut vcx, "message-row-12");
+    assert!(with_cards.size.height > plain, "the row is measured again");
+    assert!(
+        with_cards.contains(&card.origin),
+        "the card is inside its row"
+    );
+    assert!(vcx.debug_bounds("video-link-play-12-1").is_some());
+    apply(&mut vcx, 4, vec![policies(false)]);
+    assert!(vcx.debug_bounds("link-card-12-0").is_none());
+}

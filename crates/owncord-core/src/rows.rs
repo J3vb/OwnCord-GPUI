@@ -1116,6 +1116,10 @@ pub struct ServerPolicies {
     pub voice_text_chat: bool,
     /// Ask the media server for FlexFEC repair on received video.
     pub video_fec: bool,
+    /// The server builds link cards (`ready.capabilities.link_previews`):
+    /// a link without a card has none yet, and nothing is fetched from the
+    /// linked site.
+    pub link_cards: bool,
 }
 
 impl Default for ServerPolicies {
@@ -1133,6 +1137,7 @@ impl Default for ServerPolicies {
             notification_default: NotificationLevel::Unset,
             voice_text_chat: true,
             video_fec: false,
+            link_cards: false,
         }
     }
 }
