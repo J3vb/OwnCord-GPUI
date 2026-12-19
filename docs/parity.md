@@ -43,7 +43,7 @@ Settings rows are the settings tabs of the current client.
 | Optimistic send + retry | not started |
 | Edit / delete | in progress: core sends edits and deletes and reports the server's answer, with bulk deletes applied; inline edit and the delete dialog (UI-28) not built |
 | Reactions | in progress: core keeps per-message totals (exact while history pages load), shows the user's own reaction at once and undoes it if refused; chips and picker (UI-27) not built |
-| Replies, forward, pin | in progress: core pins and unpins and reads a channel's pins; replies, forward and the pins panel (UI-29) not built |
+| Replies, forward, pin | in progress: core pins and unpins and reads a channel's pins; core sends replies (with or without a ping), keeps the replied-to snippet, redacts it when the parent is deleted and refreshes it when the parent is edited; the reply line, reply bar, forward and the pins panel (UI-26, UI-29) not built |
 | Polls | not started |
 | Mentions | partial: parsed (`<@id>`, `<@&id>`, `@name`, `@everyone`, `@here`, `#channel`); resolution and chips not started |
 | Slash commands (plugins) | not started |
@@ -112,7 +112,7 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| Own status | partial: the user bar's status menu (UI-14) sets Online, Idle, Do Not Disturb or Invisible and the custom status line, and copies the user ID; changes wait for the server's one-per-10-s budget and a rate-limited one goes again; status durations, "clear after", a message when the server refuses a change, Edit profile, Sign out and keeping the chosen status across launches not started |
+| Own status | partial: the user bar's status menu (UI-14) sets Online, Idle, Do Not Disturb or Invisible and the custom status line, copies the user ID and logs out (UI-17: asks first, then forgets this account's saved password and Auto connect on this PC); changes wait for the server's one-per-10-s budget and a rate-limited one goes again; status durations, "clear after", a message when the server refuses a change, Edit profile and keeping the chosen status across launches not started |
 | Auto-idle | done: after ten minutes without input (system-wide on Windows, GNOME and KDE on X11; our own windows elsewhere) an Online becomes an automatic Idle, and the first keystroke, sent message or OS-seen input brings it back; Do Not Disturb, Invisible, a chosen Idle and a status another device set are never touched. Not yet: Wayland `ext-idle-notify-v1`, own speaking in a call as activity |
 | Game activity | partial: core keeps game activity from `ready` and `presence`; the member list shows "Playing {game}" |
 | Music / listening activity | partial: core keeps listening activity from `ready` and `presence`; not drawn yet |
@@ -180,15 +180,15 @@ Settings rows are the settings tabs of the current client.
 | Settings tab: My uploads | not started |
 | Settings tab: Appearance | not started |
 | Settings tab: Accessibility | not started |
-| Settings tab: Voice & Video | not started |
+| Settings tab: Voice & Video | partial: input and output device pickers (a change applies from the next call); volumes, camera, noise suppression and the rest not started |
 | Settings tab: Text & Images | not started |
 | Settings tab: Notifications | not started |
 | Settings tab: Keybinds | not started |
 | Settings tab: Streamer mode | not started |
 | Settings tab: Advanced | not started |
 | Settings tab: Logs | not started |
-| Settings tab: About | not started |
-| Settings overlay chrome | not started |
+| Settings tab: About | partial: app version and licence; update check and links not started |
+| Settings overlay chrome | partial: window over the app (UI-15) from the user bar's gear, breadcrumb, search over tab names and settings, Escape and X close, nav with the signed-in user, Log out and version; only built tabs are listed; Edit profile link not started |
 
 ## Admin panel
 
@@ -213,7 +213,7 @@ Settings rows are the settings tabs of the current client.
 | --- | --- |
 | Message search | partial: search request, filters, paging and results model (no results panel yet) |
 | Quick switcher | not started |
-| Emoji / member / channel autocomplete | not started |
+| Emoji / member / channel autocomplete | in progress: view model finds the `@`, `#` and `:` token at the caret and ranks members (recent authors first), `@everyone`/`@here` and roles by permission, channels and server emoji as today; the Unicode emoji catalog and the list (UI-30) not built |
 
 ## Themes, i18n
 

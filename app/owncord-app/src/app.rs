@@ -20,6 +20,7 @@ use crate::alerts;
 use crate::chat::ClientChat;
 use crate::connect_backend::ClientConnect;
 use crate::platform::{InstanceListener, MainWindow, ReopenMain};
+use crate::settings::ClientSettings;
 use crate::shell::AppShell;
 
 /// Called once the main window is open.
@@ -197,16 +198,18 @@ fn destinations(
     cx: &mut App,
 ) -> DestinationRegistry {
     let mut registry = DestinationRegistry::new();
-    feat_connect::register(
-        &mut registry,
-        models.clone(),
-        Rc::new(ClientConnect::new(client.clone(), persistence)),
-        cx,
-    );
+    let connect = ClientConnect::new(client.clone(), persistence);
+    feat_connect::register(&mut registry, models.clone(), Rc::new(connect.clone()), cx);
     feat_chat::register(
         &mut registry,
         models.clone(),
-        Rc::new(ClientChat(client.clone())),
+        Rc::new(ClientChat(client.clone(), connect.clone())),
+        cx,
+    );
+    feat_settings::register(
+        &mut registry,
+        models.clone(),
+        Rc::new(ClientSettings(client.clone(), connect)),
         cx,
     );
     registry

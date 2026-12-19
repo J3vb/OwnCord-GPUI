@@ -1,0 +1,244 @@
+//! Media fetches against a loopback server (NET-2 developer mode): the
+//! label extension, the canonical retry behind a proxy that answers
+//! extension paths itself, bearer scope and caps.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "G-071: integration-test helpers are not #[test] fns"
+)]
+#![allow(
+    clippy::disallowed_methods,
+    reason = "G-070: #[tokio::test] expands to Runtime::block_on; tests only"
+)]
+
+use std::sync::{Arc, Mutex};
+
+use owncord_transport::{
+    AddrPolicy, MediaKind, PinStore, ServerAddr, Transport, TransportError, TransportOptions,
+};
+use secrecy::SecretString;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+
+/// One request the server saw: its path and whether it carried a bearer.
+type Seen = Arc<Mutex<Vec<(String, bool)>>>;
+
+/// Serves `route(path) -> (status line, extra headers, body)`.
+async fn serve(route: fn(&str) -> (&'static str, &'static str, Vec<u8>)) -> (Transport, Seen) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen: Seen = Arc::default();
+    let log = Arc::clone(&seen);
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut tcp, _)) = listener.accept().await else {
+                return;
+            };
+            let log = Arc::clone(&log);
+            tokio::spawn(async move {
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 4096];
+                while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                    let n = tcp.read(&mut chunk).await.unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                }
+                let head = String::from_utf8_lossy(&buf).to_string();
+                let path = head.split_whitespace().nth(1).unwrap_or("").to_owned();
+                let bearer = head
+                    .to_ascii_lowercase()
+                    .contains("authorization: bearer tok");
+                log.lock().unwrap().push((path.clone(), bearer));
+                let (status, headers, body) = route(&path);
+                let mut out = format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\n{headers}Connection: close\r\n\r\n",
+                    body.len()
+                )
+                .into_bytes();
+                out.extend_from_slice(&body);
+                let _ = tcp.write_all(&out).await;
+                let _ = tcp.shutdown().await;
+            });
+        }
+    });
+    let addr = ServerAddr::parse(
+        &format!("http://127.0.0.1:{port}"),
+        AddrPolicy {
+            allow_plain_loopback: true,
+        },
+    )
+    .unwrap();
+    let t = Transport::new(
+        addr,
+        Arc::new(PinStore::new(None)),
+        TransportOptions::default(),
+    )
+    .unwrap();
+    (t, seen)
+}
+
+fn token() -> SecretString {
+    SecretString::from("tok".to_owned())
+}
+
+const PNG: &str = "Content-Type: image/png\r\n";
+const SERVER_PNG: &str = "Content-Type: image/png\r\nVary: *\r\n";
+
+#[tokio::test]
+async fn automatic_loads_ask_for_the_labelled_path_with_the_bearer() {
+    let (t, seen) = serve(|p| match p {
+        "/api/v1/files/f1/thumb.webp?size=128" => ("200 OK", SERVER_PNG, b"img".to_vec()),
+        "/api/v1/files/f1" => ("200 OK", PNG, b"full".to_vec()),
+        _ => ("404 Not Found", "Vary: *\r\n", Vec::new()),
+    })
+    .await;
+    let r = t
+        .get_media(
+            "/api/v1/files/f1/thumb?size=128",
+            Some(&token()),
+            Some(MediaKind::Image),
+            1024,
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.bytes, b"img");
+    assert_eq!(r.content_type.as_deref(), Some("image/png"));
+    let r = t
+        .get_media("/api/v1/files/f1", Some(&token()), None, 1024)
+        .await
+        .unwrap();
+    assert_eq!(
+        r.bytes, b"full",
+        "a download the user asked for is canonical"
+    );
+    let seen = seen.lock().unwrap().clone();
+    assert_eq!(
+        seen,
+        [
+            ("/api/v1/files/f1/thumb.webp?size=128".to_owned(), true),
+            ("/api/v1/files/f1".to_owned(), true),
+        ]
+    );
+}
+
+/// Edge case 1: a proxy in front of the server answers extension paths with
+/// its own 404; the canonical path is asked once and later loads skip the
+/// extension.
+#[tokio::test]
+async fn a_proxy_404_falls_back_to_canonical_and_stops_labelling() {
+    let (t, seen) = serve(|p| match p {
+        "/api/v1/link-previews/images/aa" | "/api/v1/link-previews/images/bb" => {
+            ("200 OK", PNG, b"thumb".to_vec())
+        }
+        _ => (
+            "404 Not Found",
+            "Content-Type: text/html\r\n",
+            b"<h1>nope</h1>".to_vec(),
+        ),
+    })
+    .await;
+    let kind = Some(MediaKind::Image);
+    let r = t
+        .get_media(
+            "/api/v1/link-previews/images/aa",
+            Some(&token()),
+            kind,
+            1024,
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.bytes, b"thumb");
+    let clone = t.clone();
+    let r = clone
+        .get_media(
+            "/api/v1/link-previews/images/bb",
+            Some(&token()),
+            kind,
+            1024,
+        )
+        .await
+        .unwrap();
+    assert_eq!(r.bytes, b"thumb");
+    let paths: Vec<String> = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(p, _)| p.clone())
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            "/api/v1/link-previews/images/aa.webp",
+            "/api/v1/link-previews/images/aa",
+            "/api/v1/link-previews/images/bb",
+        ]
+    );
+}
+
+/// Edge case 2: the server itself says the file is gone (its 404 carries
+/// `Vary: *`): no retry, and labelling goes on.
+#[tokio::test]
+async fn a_server_404_is_final_and_keeps_labelling() {
+    let (t, seen) = serve(|_| ("404 Not Found", "Vary: *\r\n", Vec::new())).await;
+    let kind = Some(MediaKind::Image);
+    for _ in 0..2 {
+        let err = t
+            .get_media("/api/v1/emoji/7/image", Some(&token()), kind, 1024)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, TransportError::Http { status: 404, .. }));
+    }
+    let paths: Vec<String> = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(p, _)| p.clone())
+        .collect();
+    assert_eq!(
+        paths,
+        ["/api/v1/emoji/7/image.webp", "/api/v1/emoji/7/image.webp"]
+    );
+}
+
+#[tokio::test]
+async fn other_routes_and_foreign_urls_are_refused_before_any_request() {
+    let (t, seen) = serve(|_| ("200 OK", PNG, b"x".to_vec())).await;
+    for path in [
+        "/api/v1/users/me",
+        "https://evil.example/api/v1/files/x",
+        "//evil.example/api/v1/files/x",
+        "/api/v1/files/../users/me",
+        "/api/v1/files/%2e%2e/users/me",
+        "/api/v1/files/./x",
+        "/api/v1/files/x%2f..%2f..%2fusers%2fme",
+    ] {
+        let err = t
+            .get_media(path, Some(&token()), None, 1024)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, TransportError::ForeignOrigin),
+            "{path}: {err:?}"
+        );
+    }
+    assert!(seen.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn bodies_over_the_cap_are_refused() {
+    let (t, _) = serve(|_| ("200 OK", SERVER_PNG, vec![0u8; 4096])).await;
+    let err = t
+        .get_media(
+            "/api/v1/files/big",
+            Some(&token()),
+            Some(MediaKind::Image),
+            1024,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(err, TransportError::BodyTooLarge { cap: 1024 }));
+}

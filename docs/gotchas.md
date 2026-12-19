@@ -1287,3 +1287,35 @@ Neutral, factual wording only: this repository is public.
 - Fix: an inner spoiler joins its outer one in the Rust lowering and in the corpus generator; a unit test and three corpus cases cover it.
 - Date: 2026-12-17; Status: resolved (2026-12-17).
 - Refs: `crates/owncord-text/src/markup/mod.rs` (`Builder::inline`), `scripts/markup-corpus/gen.mjs`.
+
+## Settings and Log out (lane S)
+
+### G-420 Two checkouts sharing one `CARGO_TARGET_DIR` build against each other's crates
+- Symptom: after building a git worktree of this repo into the main checkout's `target/`, the main checkout fails with errors about fields and types that its own source has (`MessageRow has no field named link_cards`).
+- Cause: Cargo names the artefacts of a workspace member by package name and version, not by path, so both checkouts write the same `owncord-core` file; a fingerprint from the other checkout can count as fresh.
+- Fix: give each checkout its own target directory. To recover, touch the sources or `cargo clean -p` the stale crates.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: Cargo book, "Build cache".
+
+### G-421 A click on an element that takes no focus leaves the window with none
+- Symptom: after the Log out dialog closed, the composer no longer got typing and the shell's keys did nothing until the user clicked a field.
+- Cause: GPUI moves the focus on mouse down; a click on the user bar (no focus handle) blurs the composer, and the dialog's Cancel button, which had the focus last, is gone when the dialog closes.
+- Fix: `ConfirmDialog::ask` remembers what had the focus and gives it back on every way out; the status menu focuses the composer before asking, and the settings window gives the focus back to what had it before it opened.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/owncord-ui/src/confirm.rs`, `app/features/feat-chat/src/views/status_menu.rs`, `app/features/feat-settings/src/window.rs`.
+
+## Message actions (lane X)
+
+### G-460 The local build folder fills the disk after a day of rebuilds
+- Symptom: a local `cargo clippy` or `cargo test` stops with `No space left on device`; `target/debug/build` holds about 50 GB.
+- Cause: each change of features or dependencies leaves another hashed folder per package under `target/debug/build` (test binaries and build script output of about 1 GB each for the UI crates); cargo never removes the old ones.
+- Fix: delete all but the newest two hashed folders per package (`for d in target/debug/build/*/; do ls -dt "$d"*/ | tail -n +3 | xargs -r rm -rf; done`) and `target/debug/incremental`, or `cargo clean`; build with `CARGO_INCREMENTAL=0`.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: cargo build directory layout.
+
+### G-461 The pump floor test failed when a turn was slow on the runner
+- Symptom: `pump::tests::run_waits_for_wakes_and_keeps_the_floor` failed on Windows CI with `w[1].0 - w[0].0 >= 8 ms`.
+- Cause: `EventPump::run` timed a turn with the real clock while the test sleeps on tokio's paused clock. A turn that took 8 ms or more of real time (a busy runner) skipped the floor sleep, so two turns landed at the same paused instant.
+- Fix: the turn is timed by a clock passed with `sleep` (`run_timed`); the app keeps the real clock, the test passes the paused one. A 10 ms real sleep inside the turn reproduced the failure before the fix and passes after it.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/owncord-bridge/src/pump.rs`.

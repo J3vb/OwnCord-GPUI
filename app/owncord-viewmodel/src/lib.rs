@@ -13,6 +13,7 @@
 //! only the ones that changed.
 
 pub mod activity;
+pub mod autocomplete;
 pub mod channel_tree;
 pub mod composer_draft;
 #[cfg(feature = "fixtures")]
@@ -24,6 +25,7 @@ pub mod navigator;
 pub mod router;
 pub mod search;
 pub mod server_list;
+pub mod settings_tab;
 pub mod source;
 pub mod time;
 pub mod voice;
@@ -42,6 +44,7 @@ pub use search::{
     SearchTicket, is_searchable,
 };
 pub use server_list::{ConnectionBadge, Lost, ServerEntry, ServerList};
+pub use settings_tab::{SettingsGroup, SettingsTab};
 pub use source::AccumulatorSource;
 pub use time::{
     DayLabel, RelUnit, TimeLabel, clock, day_label, full_date_time, local_time, now_unix, relative,

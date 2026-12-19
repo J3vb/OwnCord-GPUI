@@ -177,6 +177,7 @@ mod tests {
             },
             content: String::new(),
             reply_to: None,
+            referenced_message: None,
             timestamp: Timestamp(ts.to_string()),
             edited_at: None,
             attachments: Vec::new(),
