@@ -21,6 +21,7 @@ pub mod document;
 mod error;
 pub mod identity_pins;
 pub mod import_state;
+pub mod part_file;
 pub mod paths;
 pub mod pins;
 pub mod profiles;
@@ -41,7 +42,10 @@ pub use identity_pins::{
     MAX_IDENTITY_PIN_VALUE_BYTES,
 };
 pub use import_state::ImportStateFile;
-pub use paths::{AppPaths, CURRENT_CLIENT_ID, current_client_data_dir, server_key_hash};
+pub use part_file::PartFile;
+pub use paths::{
+    AppPaths, CURRENT_CLIENT_ID, current_client_data_dir, downloads_dir, server_key_hash,
+};
 pub use pins::{MAX_PIN_ENTRIES, MAX_PIN_KEY_BYTES, MAX_PIN_VALUE_BYTES, PinFile};
 pub use profiles::{
     MAX_PROFILE_ACCOUNTS, MAX_PROFILE_FIELD_BYTES, MAX_PROFILES, ProfileEntry, ProfileFile,

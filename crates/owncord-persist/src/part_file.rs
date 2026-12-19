@@ -1,0 +1,144 @@
+//! A file the user saves (a download), written in pieces: a temp file next
+//! to the chosen path, renamed over it only once every piece is on disk, so
+//! a download that fails part way leaves the folder as it was.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use tempfile::NamedTempFile;
+
+use crate::error::{PersistError, io_err};
+
+/// A partly written file; dropping it without [`PartFile::commit`] deletes
+/// what was written.
+#[derive(Debug)]
+pub struct PartFile {
+    temp: NamedTempFile,
+    target: PathBuf,
+    written: u64,
+}
+
+impl PartFile {
+    /// Starts a file that will become `target`. Blocking.
+    ///
+    /// # Errors
+    ///
+    /// [`PersistError::Io`] when the folder cannot take a new file.
+    pub fn create(target: &Path) -> Result<Self, PersistError> {
+        let dir = match target.parent() {
+            Some(p) if !p.as_os_str().is_empty() => p,
+            _ => Path::new("."),
+        };
+        let temp = tempfile::Builder::new()
+            // Short and fixed, so any name the folder takes fits once the
+            // random part and the suffix are added.
+            .prefix(".owncord-")
+            .suffix(".part")
+            .tempfile_in(dir)
+            .map_err(io_err(target))?;
+        Ok(Self {
+            temp,
+            target: target.to_path_buf(),
+            written: 0,
+        })
+    }
+
+    /// Appends `bytes`. Blocking.
+    ///
+    /// # Errors
+    ///
+    /// [`PersistError::Io`], for example a full disk.
+    pub fn write(&mut self, bytes: &[u8]) -> Result<(), PersistError> {
+        self.temp.write_all(bytes).map_err(io_err(&self.target))?;
+        self.written = self
+            .written
+            .saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
+        Ok(())
+    }
+
+    /// Bytes written so far.
+    #[must_use]
+    pub fn written(&self) -> u64 {
+        self.written
+    }
+
+    /// Syncs the file and renames it over the target (replacing a file the
+    /// user chose to overwrite). Blocking.
+    ///
+    /// # Errors
+    ///
+    /// [`PersistError::Io`]; the partial file is removed on failure.
+    pub fn commit(self) -> Result<(), PersistError> {
+        let target = self.target;
+        self.temp.as_file().sync_all().map_err(io_err(&target))?;
+        self.temp
+            .persist(&target)
+            .map_err(|e| io_err(&target)(e.error))?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("oc-part-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn entries(d: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(d)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn pieces_become_the_file_only_on_commit() {
+        let d = dir("commit");
+        let target = d.join("notes.pdf");
+        std::fs::write(&target, b"old").unwrap();
+        let mut part = PartFile::create(&target).unwrap();
+        part.write(b"new ").unwrap();
+        part.write(b"bytes").unwrap();
+        assert_eq!(part.written(), 9);
+        assert_eq!(std::fs::read(&target).unwrap(), b"old", "untouched so far");
+        part.commit().unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"new bytes");
+        assert_eq!(entries(&d), ["notes.pdf"]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_name_as_long_as_the_folder_takes_still_saves() {
+        let d = dir("long");
+        // 255 bytes, the most a name can take; on Windows the whole path
+        // must also stay under 260 characters (G-444).
+        let room = if cfg!(windows) {
+            255.min(250usize.saturating_sub(d.as_os_str().len()))
+        } else {
+            255
+        };
+        let target = d.join(format!("{}.zip", "a".repeat(room.saturating_sub(4))));
+        let mut part = PartFile::create(&target).unwrap();
+        part.write(b"x").unwrap();
+        part.commit().unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"x");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_dropped_download_leaves_nothing() {
+        let d = dir("drop");
+        let mut part = PartFile::create(&d.join("clip.mp4")).unwrap();
+        part.write(b"half").unwrap();
+        drop(part);
+        assert!(entries(&d).is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}

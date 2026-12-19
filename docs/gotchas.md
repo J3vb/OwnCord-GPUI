@@ -933,6 +933,13 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-17; Status: worked around.
 - Refs: `app/owncord-ui/src/kit.rs`.
 
+### G-444 A long file name fails on Windows where Linux takes it
+- Symptom: a test that saves a file with a 255-byte name passed on Linux and failed on the Windows runner at the rename.
+- Cause: without the long-path opt-in, Windows limits a whole path to 260 characters (`MAX_PATH`), and the runner's temp folder is already deep; Linux limits only each name to 255 bytes.
+- Fix: the test sizes its name to the folder on Windows. A real save goes where the save dialog allowed it, which applies the same limit.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-persist/src/part_file.rs`.
+
 ### G-246 A submit-on-Enter textarea types a newline after the submit
 - Symptom: the composer sent "text\n" and kept a newline after sending.
 - Cause: gpui-base 1.0.0's Enter handler raises `PressEnter` and lets the action propagate; a key that nothing handles is then typed as text, so the Enter becomes "\n".
@@ -1475,6 +1482,13 @@ Neutral, factual wording only: this repository is public.
 - Fix: such tests call `cx.executor().allow_parking()` and wait for the store in real time (as the quit tests do, G-131).
 - Date: 2026-12-19; Status: resolved (2026-12-19).
 - Refs: `app/features/feat-chat/tests/pictures.rs`, `gpui_scheduler` `TestScheduler`.
+
+### G-443 An icon outside the bundled set draws nothing
+- Symptom: the failed-picture box showed its text but no image-off icon; no warning anywhere.
+- Cause: gpui-kit embeds only its 101 component icons; any other `IconName` must be listed in `ExtraIcons` (`owncord-ui/src/kit.rs`), or its SVG is never found and the icon renders empty.
+- Fix: list every icon the app uses outside the default set in `ExtraIcons` (`ImageOff`, `Download` and the file-type icons were added). The default set is `default-icons.txt` in the gpui-kit-assets crate.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/owncord-ui/src/kit.rs`.
 
 ## Import from the current client (lane I)
 

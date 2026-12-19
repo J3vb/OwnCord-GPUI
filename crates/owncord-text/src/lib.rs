@@ -19,6 +19,7 @@
 )]
 
 pub mod deep_link;
+pub mod file_name;
 pub mod link;
 mod markup;
 pub mod profile_input;

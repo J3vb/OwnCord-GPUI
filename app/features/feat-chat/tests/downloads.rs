@@ -1,0 +1,145 @@
+//! Downloads from file cards (UI-19): one download per file at a time, and a
+//! failed one shows as failed and can be tried again.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "G-071: integration-test helpers are not #[test] fns"
+)]
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::task::{Poll, Waker};
+use std::time::Duration;
+
+use feat_chat::Downloads;
+use feat_chat::downloads::Download;
+use gpui::TestAppContext;
+use owncord_bridge::{RuntimeSlot, Tokio};
+use owncord_client::downloads::{FileSaver, SaveError};
+use owncord_client::images::BoxFuture;
+use owncord_client::types::SessionId;
+
+/// A saver whose downloads wait until the test lets them end.
+#[derive(Default)]
+struct Saver {
+    saves: AtomicUsize,
+    fail: AtomicBool,
+    open: AtomicBool,
+    waiting: Mutex<Vec<Waker>>,
+}
+
+impl Saver {
+    fn release(&self) {
+        self.open.store(true, Ordering::SeqCst);
+        for w in self.waiting.lock().unwrap().drain(..) {
+            w.wake();
+        }
+    }
+}
+
+struct Shared(Arc<Saver>);
+
+impl FileSaver for Shared {
+    fn save(
+        &self,
+        _: SessionId,
+        _: String,
+        _: PathBuf,
+        progress: Arc<AtomicU64>,
+    ) -> BoxFuture<'static, Result<u64, SaveError>> {
+        let s = Arc::clone(&self.0);
+        s.saves.fetch_add(1, Ordering::SeqCst);
+        progress.store(50, Ordering::SeqCst);
+        Box::pin(std::future::poll_fn(move |cx| {
+            if !s.open.load(Ordering::SeqCst) {
+                s.waiting.lock().unwrap().push(cx.waker().clone());
+                return Poll::Pending;
+            }
+            Poll::Ready(if s.fail.load(Ordering::SeqCst) {
+                Err(SaveError::Network(None))
+            } else {
+                Ok(100)
+            })
+        }))
+    }
+}
+
+fn session() -> SessionId {
+    SessionId::new(1).unwrap()
+}
+
+fn start(cx: &mut TestAppContext) -> Arc<Saver> {
+    let saver = Arc::new(Saver::default());
+    // The download ends on the runtime's threads.
+    cx.executor().allow_parking();
+    let shared = Arc::new(Shared(Arc::clone(&saver)));
+    cx.update(|cx| {
+        Tokio::init(cx, RuntimeSlot::build().unwrap());
+        feat_chat::init_downloads(shared, cx);
+    });
+    saver
+}
+
+fn state(cx: &mut TestAppContext) -> Option<Download> {
+    cx.update(|cx| Downloads::state(session(), "f1", cx))
+}
+
+fn save(cx: &mut TestAppContext) -> bool {
+    cx.update(|cx| Downloads::save_to(session(), "f1", 100, PathBuf::from("x"), cx))
+}
+
+/// Waits (in real time: the download ends on tokio) until it stops running.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the download ends on real runtime threads, outside the test clock"
+)]
+fn settled(cx: &mut TestAppContext) -> Option<Download> {
+    for _ in 0..500 {
+        cx.run_until_parked();
+        match state(cx) {
+            Some(Download::Running { .. }) => std::thread::sleep(Duration::from_millis(10)),
+            done => return done,
+        }
+    }
+    panic!("the download never ended");
+}
+
+fn stop(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        Tokio::shutdown(cx, Duration::from_secs(1));
+    });
+}
+
+/// Edge case: a second click while the file downloads starts nothing; the
+/// card shows the progress and goes back to its size when the file is saved.
+#[gpui::test]
+fn a_second_click_while_downloading_starts_nothing(cx: &mut TestAppContext) {
+    let saver = start(cx);
+    assert!(save(cx));
+    assert!(!save(cx), "already downloading");
+    let running = state(cx).expect("running");
+    assert_eq!(running.percent(), Some(50));
+    assert_eq!(saver.saves.load(Ordering::SeqCst), 1);
+    saver.release();
+    assert!(settled(cx).is_none(), "a saved file shows its size again");
+    assert_eq!(saver.saves.load(Ordering::SeqCst), 1);
+    stop(cx);
+}
+
+/// A download that failed shows as failed, and the next click tries again.
+#[gpui::test]
+fn a_failed_download_shows_and_can_be_tried_again(cx: &mut TestAppContext) {
+    let saver = start(cx);
+    saver.fail.store(true, Ordering::SeqCst);
+    saver.release();
+    assert!(save(cx));
+    assert!(matches!(settled(cx), Some(Download::Failed)));
+    saver.fail.store(false, Ordering::SeqCst);
+    assert!(save(cx), "a failed download can be tried again");
+    assert!(settled(cx).is_none());
+    assert_eq!(saver.saves.load(Ordering::SeqCst), 2);
+    stop(cx);
+}

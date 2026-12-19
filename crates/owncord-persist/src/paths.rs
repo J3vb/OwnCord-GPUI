@@ -27,6 +27,19 @@ pub fn current_client_data_dir() -> Option<PathBuf> {
     directories::BaseDirs::new().map(|base| base.data_dir().join(CURRENT_CLIENT_ID))
 }
 
+/// Where a save dialog opens: the user's Downloads folder, else the home
+/// folder, else the current folder.
+#[must_use]
+pub fn downloads_dir() -> PathBuf {
+    directories::UserDirs::new()
+        .and_then(|u| {
+            u.download_dir()
+                .map(Path::to_path_buf)
+                .or_else(|| Some(u.home_dir().to_path_buf()))
+        })
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
 /// The directory name of a server key in `accounts/`: the lowercase hex
 /// SHA-256 of the key, so a host never shows in a path and every key is a
 /// safe name.
