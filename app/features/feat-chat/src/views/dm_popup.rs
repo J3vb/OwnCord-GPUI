@@ -25,6 +25,7 @@ pub(crate) struct PopupWindow {
     pub(crate) channel: ChannelId,
     pub(crate) list: Entity<MessageList>,
     _events: Subscription,
+    _pictures: Option<Subscription>,
 }
 
 impl DirectDock {
@@ -93,6 +94,7 @@ impl DirectDock {
             shell: self.shell.clone(),
             revealed: Revealed::default(),
             names: Rc::clone(&self.names),
+            session,
             window: entity.clone(),
         });
         let padding = Theme::of(cx).space.s3;
@@ -106,6 +108,13 @@ impl DirectDock {
         let events = cx.subscribe(&list, move |this, _, ev: &MessageListEvent, cx| {
             this.on_list(session, channel, *ev, cx);
         });
+        // A picture that finished loading redraws the rows on screen.
+        let redraw = list.downgrade();
+        let pictures = crate::Pictures::tick(cx).map(|tick| {
+            cx.observe(&tick, move |_, _, cx| {
+                drop(redraw.update(cx, |_, cx| cx.notify()));
+            })
+        });
         // A new list opens at the live edge.
         self.set_dm_at_bottom(true, cx);
         self.popup = Some(PopupWindow {
@@ -113,6 +122,7 @@ impl DirectDock {
             channel,
             list,
             _events: events,
+            _pictures: pictures,
         });
         let drafts = self.models.read(cx).drafts.clone();
         let draft = drafts.update(cx, |d, _| d.take(DraftKey { session, channel }));

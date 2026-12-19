@@ -332,7 +332,7 @@ impl AlertView for ModelView<'_> {
     }
 
     fn prefs(&self) -> AlertPrefs {
-        AlertPrefs::default()
+        crate::notifications::prefs(self.cx)
     }
 
     fn dnd(&self) -> bool {

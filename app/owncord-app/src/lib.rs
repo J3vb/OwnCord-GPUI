@@ -17,6 +17,7 @@ pub mod connect_backend;
 pub mod idle;
 pub mod logging;
 pub mod metrics;
+pub mod notifications;
 pub mod platform;
 pub mod settings;
 pub mod shell;

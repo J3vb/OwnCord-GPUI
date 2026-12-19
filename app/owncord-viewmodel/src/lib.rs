@@ -21,6 +21,7 @@ pub mod dm_tabs;
 pub mod dm_view;
 #[cfg(feature = "fixtures")]
 pub mod fixtures;
+pub mod media_layout;
 pub mod member_groups;
 pub mod member_list;
 pub mod message_window;
@@ -39,6 +40,7 @@ pub use composer_draft::{ComposerDrafts, DraftKey};
 pub use direct::{DirectMessages, DmEntry, title_of};
 pub use dm_tabs::{DmTabs, MAX_OPEN_TABS};
 pub use dm_view::{DirectTab, DmView};
+pub use media_layout::{Mosaic, Tile, is_picture};
 pub use member_groups::{GroupEntry, GroupKind, MemberGroup};
 pub use member_list::{Member, MemberList};
 pub use message_window::{GROUP_THRESHOLD_MS, ListChange, MessageWindow, WindowRow};

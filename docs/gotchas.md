@@ -1411,6 +1411,22 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-19; Status: resolved (2026-12-19).
 - Refs: `app/owncord-bridge/src/pump.rs`.
 
+## Rich content (lane R)
+
+### G-441 Feature crate tests do not link in a bare Linux container
+- Symptom: `cargo test -p feat-chat` fails to link with `unable to find library -lxkbcommon` and `-lxkbcommon-x11`, while `cargo check` passes.
+- Cause: GPUI's X11 backend links the system xkbcommon libraries; a container without the development packages has no `.so` to link test binaries against.
+- Fix: install `libxkbcommon-dev` and `libxkbcommon-x11-dev` (CI images have them).
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/features/feat-chat/tests/pictures.rs`.
+
+### G-442 A test that runs the image store trips GPUI's determinism check
+- Symptom: a GPUI test panics with "Detected activity on thread oc-rt ... Your test is not deterministic" once a picture finishes loading.
+- Cause: the store loads on the tokio runtime, and its completion wakes the redraw tick, a foreground task, from a runtime thread; the test scheduler refuses wakes from other threads.
+- Fix: such tests call `cx.executor().allow_parking()` and wait for the store in real time (as the quit tests do, G-131).
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/features/feat-chat/tests/pictures.rs`, `gpui_scheduler` `TestScheduler`.
+
 ## Import from the current client (lane I)
 
 ### G-500 The current client's preferences live only in its webview storage

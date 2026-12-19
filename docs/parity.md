@@ -62,7 +62,7 @@ Settings rows are the settings tabs of the current client.
 | --- | --- |
 | Markdown parse + render | partial: parser at parity with the current client on the shared corpus (`owncord-text`, lane E); rendering in lane B. Differences by design: a `:shortcode:` running into a pasted `owncord://` link gives way to the link (the client keeps the emoji when the server has one by that name); unicode emoji are left to the font (O-09), no jumbo emoji-only size yet; a spoiler nested in a spoiler is uncovered with its outer one (the client asks for a second click) |
 | Custom emoji and stickers | partial: core reads both lists at each `ready` and keeps them from `emoji_update` / `sticker_update`, with a shortcode lookup; rendering not yet |
-| Image attachments, lightbox | not started |
+| Image attachments, lightbox | partial: pictures in messages as the UI-18 mosaic (one fits 420 x 320 keeping its shape, 2 to 10 in a grid, ten per block) in the main chat and the DM popup, a placeholder while loading, "Image unavailable" with Retry when one fails, a retry by itself after a reconnect; bytes kept on disk per account. Not yet: small previews from the server, the viewer, GIF play rules, pictures from links |
 | Video / audio attachments | not started; video as poster plus open externally until phase 4 (O-05) |
 | Voice message playback | not started |
 | Generic file chips / download | not started |
@@ -124,8 +124,8 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| Desktop notifications | partial: Linux adapter (replace per channel, click opens the channel) built and tested; Windows toasts (replace per channel by tag, click opens the channel through the `owncord-next://` link) built; the when-to-notify rules (a port of the current client's, D-44) built, tested and wired: live messages, activity and mention rises become popups, a webhook named by its byline and marked BOT; channels of a server that is not the one shown, DMs and threads are not known by name yet; flash and chime planned only |
-| Unread badge | partial: sidebar channel rows and server tabs; the count (unread mentions plus every unread direct message, over all signed-in servers) shows on the taskbar (Windows: an overlay with 1 to 9, then "9+"; Linux: the dock's launcher count on KDE Plasma and Ubuntu's dock) and on the tray (a red dot on the icon, the "9+" label beside it on GNOME, the count in the tooltip). Not yet: a muted DM counting its mentions only, the Settings switch that turns the badge off, a channel set to "nothing" dropping its mentions, followed threads |
+| Desktop notifications | partial: Linux adapter (replace per channel, click opens the channel) built and tested; Windows toasts (replace per channel by tag, click opens the channel through the `owncord-next://` link) built; the when-to-notify rules (a port of the current client's, D-44) built, tested and wired: live messages, activity and mention rises become popups, a webhook named by its byline and marked BOT; channels of a server that is not the one shown, DMs and threads are not known by name yet; flash and chime planned only; the Settings > Notifications switch turns popups off |
+| Unread badge | partial: sidebar channel rows and server tabs; the count (unread mentions plus every unread direct message, over all signed-in servers) shows on the taskbar (Windows: an overlay with 1 to 9, then "9+"; Linux: the dock's launcher count on KDE Plasma and Ubuntu's dock) and on the tray (a red dot on the icon, the "9+" label beside it on GNOME, the count in the tooltip). The Settings > Notifications switch turns the taskbar badge off (the tray keeps its count). Not yet: a muted DM counting its mentions only, a channel set to "nothing" dropping its mentions, followed threads |
 | Taskbar flash / attention | not started |
 | Per-channel notification settings | not started |
 | Server default notification level | not started |
@@ -183,7 +183,7 @@ Settings rows are the settings tabs of the current client.
 | Settings tab: Accessibility | not started |
 | Settings tab: Voice & Video | partial: input and output device pickers (a change applies from the next call); volumes, camera, noise suppression and the rest not started |
 | Settings tab: Text & Images | not started |
-| Settings tab: Notifications | not started |
+| Settings tab: Notifications | partial: Desktop notifications and Unread badge switches (On / Off) that apply at once; sounds, taskbar flash and per-channel levels not started |
 | Settings tab: Keybinds | not started |
 | Settings tab: Streamer mode | not started |
 | Settings tab: Advanced | not started |

@@ -138,8 +138,11 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
     owncord_ui::kit::application().run(move |cx| {
         owncord_ui::init(cx);
         crate::appearance::follow(handle.settings(), cx);
+        crate::notifications::follow(handle.settings(), cx);
         Tokio::init(cx, slot);
+        feat_chat::init_pictures(handle.media_fetch(), cx);
         let models = build_models(&handle, cx);
+        feat_chat::follow_reconnects(&models, cx);
         alerts::install_silent(cx);
         let (queue, weak) = (handle.alerts(), models.downgrade());
         // A queued alert wakes the pump too; draining after the turn finds
@@ -189,7 +192,17 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
 fn build_models(client: &ClientHandle, cx: &mut App) -> Entity<ViewModels> {
     let ack = client.clone();
     let tz = TimeZone::try_system().unwrap_or(TimeZone::UTC);
-    cx.new(|cx| ViewModels::new(cx, tz, Rc::new(move |s| ack.ack_session_ended(s))))
+    let pictures = feat_chat::Pictures::session_ender(cx);
+    cx.new(|cx| {
+        ViewModels::new(
+            cx,
+            tz,
+            Rc::new(move |s| {
+                pictures(s);
+                ack.ack_session_ended(s);
+            }),
+        )
+    })
 }
 
 fn destinations(

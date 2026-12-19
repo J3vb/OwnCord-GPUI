@@ -321,6 +321,20 @@ pub enum Key {
     SettingsDevices,
     /// "Theme".
     SettingsTheme,
+    /// Notifications section heading.
+    SettingsNotificationsHeading,
+    /// Desktop notifications switch.
+    SettingsDesktopNotifications,
+    /// Its description.
+    SettingsDesktopNotificationsDesc,
+    /// Unread badge switch.
+    SettingsUnreadBadge,
+    /// Its description.
+    SettingsUnreadBadgeDesc,
+    /// A switch's on segment.
+    SettingOn,
+    /// A switch's off segment.
+    SettingOff,
     /// "Dark".
     ThemeDark,
     /// "Neon glow".
@@ -425,6 +439,10 @@ pub enum Key {
     NoticeAttachmentOther,
     /// "OwnCord" (notification title in streamer mode).
     NoticeStreamerTitle,
+    /// "Image unavailable": a picture that did not load.
+    ImageUnavailable,
+    /// "Retry image": loads a failed picture again.
+    RetryImage,
     /// "New message" (notification body in streamer mode).
     NoticeStreamerBody,
     /// "{name} (BOT)": a webhook's byline in a notification title.
@@ -794,6 +812,15 @@ fn english(key: Key) -> &'static str {
         Key::TabAbout => "About",
         Key::SettingsDevices => "Devices",
         Key::SettingsTheme => "Theme",
+        Key::SettingsNotificationsHeading => "Alerts",
+        Key::SettingsDesktopNotifications => "Desktop notifications",
+        Key::SettingsDesktopNotificationsDesc => {
+            "A popup for messages and mentions while the app is not in front"
+        }
+        Key::SettingsUnreadBadge => "Unread badge",
+        Key::SettingsUnreadBadgeDesc => "The unread count on the taskbar button",
+        Key::SettingOn => "On",
+        Key::SettingOff => "Off",
         Key::ThemeDark => "Dark",
         Key::ThemeNeonGlow => "Neon glow",
         Key::ThemeMidnight => "Midnight",
@@ -848,6 +875,8 @@ fn english(key: Key) -> &'static str {
         Key::NoticeAttachmentOne => "sent an attachment",
         Key::NoticeAttachmentOther => "sent {count} attachments",
         Key::NoticeStreamerTitle => "OwnCord",
+        Key::ImageUnavailable => "Image unavailable",
+        Key::RetryImage => "Retry image",
         Key::NoticeStreamerBody => "New message",
         Key::NoticeWebhookTagged => "{name} (BOT)",
         Key::NoticeWebhookUnknown => "Webhook",
