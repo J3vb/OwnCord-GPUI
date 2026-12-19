@@ -906,7 +906,8 @@ impl ClientHandle {
     /// # Errors
     ///
     /// [`ClientError::NoSession`] at once; the future fails with a
-    /// [`SearchFailure`].
+    /// [`SearchFailure`]. A request refused as a bad query while it named
+    /// a time zone is sent once more without the zone.
     pub fn search(
         &self,
         session: SessionId,
@@ -923,10 +924,24 @@ impl ClientHandle {
             .map(|e| Arc::clone(&e.search))
             .ok_or(ClientError::NoSession)?;
         Ok(async move {
-            source
-                .search(request)
-                .await
-                .map_err(|e| SearchFailure::from(&e))
+            let first = source.search(request.clone()).await;
+            // A system time zone the server does not know is a 400 for
+            // every search: ask once more without it (UTC day bounds).
+            let reply = match first {
+                Err(e)
+                    if SearchFailure::from(&e) == SearchFailure::BadQuery
+                        && request.tz.is_some() =>
+                {
+                    source
+                        .search(SearchRequest {
+                            tz: None,
+                            ..request
+                        })
+                        .await
+                }
+                other => other,
+            };
+            reply.map_err(|e| SearchFailure::from(&e))
         })
     }
 

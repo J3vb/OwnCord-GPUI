@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use owncord_proto::payloads::SearchPage;
-use owncord_proto::{ChannelId, MessageId, RestErrorCode};
+use owncord_proto::{ChannelId, MessageId};
 use owncord_transport::{Transport, TransportError};
 use secrecy::SecretString;
 use url::form_urlencoded::byte_serialize;
@@ -132,11 +132,7 @@ pub enum SearchFailure {
 impl From<&ApiError> for SearchFailure {
     fn from(e: &ApiError) -> Self {
         match e {
-            ApiError::Transport(TransportError::Http { status: 429, .. })
-            | ApiError::Transport(TransportError::Http {
-                api_code: Some(RestErrorCode::RateLimited),
-                ..
-            }) => Self::RateLimited,
+            ApiError::Transport(TransportError::Http { status: 429, .. }) => Self::RateLimited,
             ApiError::Transport(TransportError::Http { status: 400, .. }) => Self::BadQuery,
             ApiError::Transport(TransportError::Http {
                 status: 403 | 404, ..
@@ -256,10 +252,6 @@ mod tests {
             |status, api_code| ApiError::Transport(TransportError::Http { status, api_code });
         assert_eq!(
             SearchFailure::from(&http(429, None)),
-            SearchFailure::RateLimited
-        );
-        assert_eq!(
-            SearchFailure::from(&http(403, Some(RestErrorCode::RateLimited))),
             SearchFailure::RateLimited
         );
         assert_eq!(

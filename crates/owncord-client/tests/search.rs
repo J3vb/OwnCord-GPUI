@@ -136,3 +136,47 @@ async fn words_match_and_failures_come_back_by_kind() {
         Err(ClientError::NoSession)
     ));
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_time_zone_is_dropped_once() {
+    let server = FakeServer::new();
+    server.add_account(A, 7, "me");
+    server.post(1, 9, "deploy");
+    let (_client, h, sid) = connect(&server).await;
+
+    let mut with_zone = req("deploy");
+    with_zone.tz = Some("Mars/Olympus".to_owned());
+    server.script(|s| s.search_status = Some(400));
+    let page = h.search(sid, with_zone).unwrap().await.unwrap();
+    assert_eq!(page.results.len(), 1);
+    let paths = server.searches();
+    assert_eq!(paths.len(), 2);
+    assert!(paths[0].contains("tz=Mars"));
+    assert!(!paths[1].contains("tz="));
+
+    // Without a zone a bad query is reported at once.
+    server.script(|s| s.search_status = Some(400));
+    let err = h.search(sid, req("x")).unwrap().await.unwrap_err();
+    assert_eq!(err, SearchFailure::BadQuery);
+    assert_eq!(server.searches().len(), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn quoted_and_empty_filters_read_like_the_server() {
+    let server = FakeServer::new();
+    server.add_account(A, 7, "me");
+    server.post(1, 9, "hello there");
+    let (_client, h, sid) = connect(&server).await;
+    let page = h
+        .search(sid, req(r#"from:"user9" hello in:"#))
+        .unwrap()
+        .await
+        .unwrap();
+    assert_eq!(page.results.len(), 1);
+    let page = h
+        .search(sid, req(r#"from:"user8" hello"#))
+        .unwrap()
+        .await
+        .unwrap();
+    assert!(page.results.is_empty());
+}

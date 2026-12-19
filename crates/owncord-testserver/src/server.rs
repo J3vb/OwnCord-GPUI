@@ -1173,13 +1173,33 @@ impl SearchSource for FakeSearch {
 impl State {
     fn search(&self, request: &SearchRequest) -> Value {
         let (mut words, mut from, mut inside) = (Vec::new(), Vec::new(), Vec::new());
-        for token in request.query.split_whitespace() {
-            match token.split_once(':') {
+        let mut rest = request.query.as_str();
+        loop {
+            rest = rest.trim_start();
+            if rest.is_empty() {
+                break;
+            }
+            let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+            let (mut token, mut after) = rest.split_at(end);
+            // A quoted filter value runs to its closing quote or the end.
+            if let Some((k, v)) = token.split_once(':')
+                && v.starts_with('"')
+            {
+                let open = k.len() + 2;
+                let close = rest[open..].find('"').map_or(rest.len(), |c| open + c + 1);
+                (token, after) = rest.split_at(close);
+            }
+            rest = after;
+            let filter = token
+                .split_once(':')
+                .map(|(k, v)| (k, v.trim_matches('"').to_lowercase()));
+            match filter {
+                Some((_, v)) if v.is_empty() => {}
                 Some((k, v)) if k.eq_ignore_ascii_case("from") => {
-                    from.push(v.trim_start_matches('@').to_lowercase());
+                    from.push(v.trim_start_matches('@').to_owned());
                 }
                 Some((k, v)) if k.eq_ignore_ascii_case("in") => {
-                    inside.push(v.trim_start_matches('#').to_lowercase());
+                    inside.push(v.trim_start_matches('#').to_owned());
                 }
                 Some((k, _)) if ignored_filter(k) => {}
                 _ => words.push(token.to_lowercase()),
