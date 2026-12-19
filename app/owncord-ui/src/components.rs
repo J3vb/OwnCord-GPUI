@@ -845,6 +845,7 @@ pub struct ReactionChips {
     id: ElementId,
     chips: Vec<Chip>,
     on_click: Option<OnChip>,
+    on_add: Option<OnPress>,
 }
 
 impl ReactionChips {
@@ -854,6 +855,7 @@ impl ReactionChips {
             id: id.into(),
             chips,
             on_click: None,
+            on_add: None,
         }
     }
 
@@ -861,6 +863,13 @@ impl ReactionChips {
     #[must_use]
     pub fn on_click(mut self, f: OnChip) -> Self {
         self.on_click = Some(f);
+        self
+    }
+
+    /// Adds the + chip after the others ("Add Reaction"), which calls `f`.
+    #[must_use]
+    pub fn on_add(mut self, f: OnPress) -> Self {
+        self.on_add = Some(f);
         self
     }
 }
@@ -917,6 +926,32 @@ impl RenderOnce for ReactionChips {
                     None => chip_el,
                 }
             }))
+            .when_some(self.on_add, |d, f| {
+                d.child(
+                    div()
+                        .debug_selector(|| "reaction-add".into())
+                        .id(ElementId::NamedChild(
+                            std::sync::Arc::new(self.id.clone()),
+                            "add".into(),
+                        ))
+                        .h(px(24.))
+                        .px(t.space.s2)
+                        .flex()
+                        .items_center()
+                        .rounded(t.radius.md)
+                        .border_1()
+                        .border_color(gpui::transparent_black())
+                        .bg(c.bg_secondary)
+                        .text_color(c.text_muted)
+                        .cursor_pointer()
+                        .hover(move |s| s.border_color(c.border_strong).text_color(c.text_normal))
+                        .tooltip(crate::kit::tooltip(
+                            Text::new(Key::MenuAddReaction).resolve(),
+                        ))
+                        .child(crate::kit::icon(IconName::FaceSlightlySmilingPlus).size(px(16.)))
+                        .on_click(move |_, window, cx| f(window, cx)),
+                )
+            })
     }
 }
 

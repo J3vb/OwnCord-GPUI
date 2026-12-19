@@ -10,6 +10,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use feat_chat::{ChatActions, SendRejected, ServerShell};
 use gpui::{
@@ -533,6 +534,158 @@ fn the_hover_bar_reacts_and_replies(cx: &mut TestAppContext) {
     );
     assert!(sent.0.borrow().is_empty(), "sent as a reply only");
     assert!(vcx.debug_bounds("reply-bar").is_none());
+}
+
+fn react(emoji: &str, action: owncord_client::types::ReactionAction) -> MessageAction {
+    MessageAction::React {
+        emoji: emoji.into(),
+        action,
+    }
+}
+
+/// React opens the picker (every category, no Recent yet); a search finds
+/// the emoji by name, a click reacts and closes the picker, and the pick
+/// then leads the Recent row and the quick reactions (UI-27).
+#[gpui::test]
+fn the_picker_reacts_and_remembers_the_pick(cx: &mut TestAppContext) {
+    use owncord_client::types::ReactionAction::Add;
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    hover(&mut vcx, "message-row-9");
+    click(&mut vcx, "hover-react-9");
+    let picker = vcx
+        .read_entity(&shell, |s, _| s.reaction_picker().cloned())
+        .unwrap();
+    assert_eq!(vcx.read_entity(&picker, |p, _| p.message()), row_id(9));
+    assert_eq!(
+        vcx.read_entity(&picker, |p, _| p.headings()),
+        [
+            "smileys",
+            "people",
+            "nature",
+            "food",
+            "travel",
+            "activities",
+            "objects",
+            "symbols",
+            "flags"
+        ]
+    );
+    assert!(vcx.debug_bounds("emoji-0").is_some());
+
+    vcx.simulate_input("eyes");
+    vcx.run_until_parked();
+    let shown = vcx.read_entity(&picker, |p, _| p.shown());
+    assert_eq!(&*shown[0], "\u{1F440}");
+    assert!(
+        vcx.read_entity(&picker, |p, _| p.headings()).is_empty(),
+        "hits only"
+    );
+    click(&mut vcx, "emoji-0");
+    assert_eq!(
+        *sent.7.borrow(),
+        [(ch(fixtures::GENERAL), row_id(9), react("\u{1F440}", Add))]
+    );
+    assert!(vcx.read_entity(&shell, |s, _| s.reaction_picker().is_none()));
+    assert!(vcx.debug_bounds("emoji-picker").is_none());
+
+    // The pick is first in Recent and among the quick reactions.
+    hover(&mut vcx, "message-row-7");
+    click(&mut vcx, "hover-quick-0-7");
+    assert_eq!(
+        sent.7.borrow()[1],
+        (ch(fixtures::GENERAL), row_id(7), react("\u{1F440}", Add))
+    );
+    hover(&mut vcx, "message-row-7");
+    click(&mut vcx, "hover-react-7");
+    let picker = vcx
+        .read_entity(&shell, |s, _| s.reaction_picker().cloned())
+        .unwrap();
+    assert_eq!(vcx.read_entity(&picker, |p, _| p.headings())[0], "recent");
+    assert_eq!(&*vcx.read_entity(&picker, |p, _| p.shown())[0], "\u{1F440}");
+}
+
+/// Escape closes the picker before anything else; Shift keeps it open for
+/// several picks, and Enter picks the first emoji shown.
+#[gpui::test]
+fn the_picker_closes_on_escape_and_shift_keeps_it_open(cx: &mut TestAppContext) {
+    use owncord_client::types::ReactionAction::Add;
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    hover(&mut vcx, "message-row-9");
+    click(&mut vcx, "hover-reply-9");
+    hover(&mut vcx, "message-row-9");
+    click(&mut vcx, "hover-react-9");
+    vcx.simulate_keystrokes("escape");
+    assert!(vcx.read_entity(&shell, |s, _| s.reaction_picker().is_none()));
+    assert!(
+        vcx.debug_bounds("reply-bar").is_some(),
+        "only the picker closed"
+    );
+
+    hover(&mut vcx, "message-row-9");
+    click(&mut vcx, "hover-react-9");
+    let b = bounds(&mut vcx, "emoji-1");
+    vcx.simulate_click(b.center(), gpui::Modifiers::shift());
+    vcx.run_until_parked();
+    assert!(
+        vcx.read_entity(&shell, |s, _| s.reaction_picker().is_some()),
+        "kept open"
+    );
+    vcx.simulate_input("thumbsup");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert!(vcx.read_entity(&shell, |s, _| s.reaction_picker().is_none()));
+    let got: Vec<_> = sent.7.borrow().iter().map(|a| a.2.clone()).collect();
+    assert_eq!(got, [react("\u{1F603}", Add), react("\u{1F44D}", Add)]);
+}
+
+/// The + chip after a message's reactions opens the picker; on a message
+/// at the server's 20-emoji cap a new emoji sends nothing, while one it
+/// already has still toggles.
+#[gpui::test]
+fn the_plus_chip_opens_the_picker_and_the_cap_holds(cx: &mut TestAppContext) {
+    use owncord_client::types::ReactionAction::Remove;
+    use owncord_client::types::{DeltaGroup, DeltaKind, Reaction, Rev, WindowKey};
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let mut row = (*fixtures::messages(fixtures::GENERAL, 12)[9]).clone();
+    let face = |n: u32| char::from_u32(0x1F600 + n).unwrap().to_string();
+    row.reactions = (0..20)
+        .map(|n| Reaction {
+            emoji: Arc::from(face(n)),
+            count: 1,
+            me: n == 0,
+        })
+        .collect();
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(2),
+                    vec![DeltaKind::MessageReplaced {
+                        window: WindowKey(ch(fixtures::GENERAL)),
+                        row: Arc::new(row),
+                    }],
+                ),
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
+    click(&mut vcx, "reaction-add");
+    assert!(vcx.read_entity(&shell, |s, _| s.reaction_picker().is_some()));
+    vcx.simulate_input("eyes");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert!(sent.7.borrow().is_empty(), "a 21st emoji is not sent");
+
+    click(&mut vcx, "reaction-add");
+    vcx.simulate_input(&face(0));
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(
+        *sent.7.borrow(),
+        [(ch(fixtures::GENERAL), row_id(9), react(&face(0), Remove))]
+    );
 }
 
 /// Escape drops the reply; the viewer's own message offers no Reply in

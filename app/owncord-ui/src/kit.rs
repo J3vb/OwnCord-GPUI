@@ -60,7 +60,17 @@ gpui_kit::assets::icon_assets!(
         Trash,
         Ellipsis,
         Copy,
-        Pencil
+        Pencil,
+        Clock,
+        FaceSlightlySmiling,
+        FaceSlightlySmilingPlus,
+        Hand,
+        Leaf,
+        Pizza,
+        Car,
+        Gamepad2,
+        Lightbulb,
+        Flag
     ]
 );
 

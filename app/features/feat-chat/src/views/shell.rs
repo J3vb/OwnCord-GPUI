@@ -106,6 +106,8 @@ pub struct ServerShell {
     /// The pins panel's list (UI-29), while it is open.
     pub(crate) pins: Option<super::pins::PinsList>,
     pub(crate) pins_ticket: u64,
+    /// The open reaction picker (UI-27).
+    pub(crate) reaction_picker: Option<Entity<super::reaction_picker::ReactionPicker>>,
     /// The confirm dialog last opened.
     pub(crate) confirm: Option<gpui::WeakEntity<owncord_ui::ConfirmDialog>>,
     /// The session the open confirm dialog is about.
@@ -303,6 +305,7 @@ impl ServerShell {
             escape_ends_composition: false,
             pins: None,
             pins_ticket: 0,
+            reaction_picker: None,
             composer,
             open: None,
             today,
@@ -452,9 +455,11 @@ impl ServerShell {
         cx: &mut Context<Self>,
     ) {
         self.park_draft(window, cx);
-        // A reply or an edit belongs to the channel it was started in.
+        // A reply, an edit or a picker belongs to the channel it was
+        // started in.
         self.replying = None;
         self.editing = None;
+        self.reaction_picker = None;
         let Some((session, channel)) = target else {
             return;
         };
@@ -772,7 +777,9 @@ impl ServerShell {
             // The input method's own Escape: it ended the composition only.
             return;
         }
-        if self.members_overlay || self.sidebar_overlay || self.status_menu {
+        if self.close_reaction_picker(cx) {
+            cx.stop_propagation();
+        } else if self.members_overlay || self.sidebar_overlay || self.status_menu {
             self.members_overlay = false;
             self.sidebar_overlay = false;
             self.status_menu = false;
@@ -901,6 +908,7 @@ impl Render for ServerShell {
             )
             .child(super::chrome::bottom_bar(self, cx))
             .children(super::group_dm::notice(self, cx))
+            .children(self.reaction_picker.clone())
             .child(self.overlay.clone())
     }
 }

@@ -117,6 +117,9 @@ rtrb = "0.3.6"
 # (D-57): the synchronous FFT resampler, no allocation while processing.
 rubato = { version = "5.1.1", default-features = false, features = ["fft_resampler"] }
 async-trait = "0.1.92"
+# The Unicode emoji set with groups, names and shortcodes (D-28), only in
+# owncord-viewmodel: the reaction picker and the composer's `:` list.
+emojis = "0.9.1"
 futures-util = { version = "0.3.31", default-features = false, features = ["std", "sink"] }
 # TLS and HTTP stack (D-05, D-06): rustls with aws-lc-rs installed by us.
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12", "logging"] }
