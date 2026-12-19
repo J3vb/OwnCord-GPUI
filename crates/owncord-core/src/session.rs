@@ -48,7 +48,7 @@ use crate::dm_api::DmSource;
 use crate::error::{Busy, TerminalReason};
 use crate::history::{HistoryQuery, HistorySource};
 use crate::members::ReadyMembers;
-use crate::outbox::{MAX_RETRY_WINDOW, OutboxError};
+use crate::outbox::{MAX_RETRY_WINDOW, OutboxError, ReplyTo};
 use crate::read_state::ReadPanes;
 use crate::rows::{MessageKey, MessageRow};
 use crate::state::{DomainState, FetchTicket, Me, PageDir, PageTicket};
@@ -336,6 +336,8 @@ pub enum SessionCommand {
         channel: ChannelId,
         /// Text.
         content: String,
+        /// The message it replies to.
+        replying: Option<ReplyTo>,
         /// The minted `client_message_id`, or why the outbox refused it.
         reply: oneshot::Sender<Result<ClientMessageId, OutboxError>>,
     },
@@ -688,12 +690,27 @@ impl SessionHandle {
     ///
     /// [`Busy`] when the command queue is full.
     pub fn send_message(&self, channel: ChannelId, content: String) -> Result<SendTicket, Busy> {
+        self.send_reply(channel, content, None)
+    }
+
+    /// Sends a chat message that may reply to another.
+    ///
+    /// # Errors
+    ///
+    /// [`Busy`] when the command queue is full.
+    pub fn send_reply(
+        &self,
+        channel: ChannelId,
+        content: String,
+        replying: Option<ReplyTo>,
+    ) -> Result<SendTicket, Busy> {
         let request = new_request_id();
         let (reply, result) = oneshot::channel();
         self.command(SessionCommand::Send {
             request,
             channel,
             content,
+            replying,
             reply,
         })?;
         Ok(SendTicket { request, result })
@@ -2403,6 +2420,7 @@ impl Task {
                 request,
                 channel,
                 content,
+                replying,
                 reply,
             } => {
                 let now_ms = i64::try_from(self.clock.now_ms())
@@ -2410,10 +2428,13 @@ impl Task {
                     .saturating_add(self.domain.clock_offset_ms());
                 let floor = self.domain.capabilities().message_retry_floor_ms;
                 let millis = u64::try_from(now_ms).unwrap_or(0).max(floor);
-                let result =
-                    self.domain
-                        .outbox_mut()
-                        .enqueue(channel, &content, millis, random_bytes());
+                let result = self.domain.outbox_mut().enqueue_reply(
+                    channel,
+                    &content,
+                    replying,
+                    millis,
+                    random_bytes(),
+                );
                 if let Ok(id) = result {
                     let d = self.domain.echo_appended(id, channel);
                     self.emit(d);

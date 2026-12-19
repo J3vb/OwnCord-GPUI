@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use super::{FakeServer, State, frame};
 
 impl State {
-    fn find(&self, id: i64) -> Option<(i64, &Value)> {
+    pub(super) fn find(&self, id: i64) -> Option<(i64, &Value)> {
         self.messages
             .iter()
             .find_map(|(ch, m)| m.get(&id).map(|v| (*ch, v)))
@@ -77,6 +77,15 @@ impl State {
         }
         if let Some(m) = self.messages.get_mut(&channel) {
             m.remove(&mid);
+            // Replies keep a redacted snippet, as the server reads them.
+            for reply in m.values_mut() {
+                if reply["referenced_message"]["id"].as_i64() == Some(mid) {
+                    reply["referenced_message"] = json!({
+                        "id": mid, "user": null, "content": "",
+                        "deleted": true, "has_attachments": false
+                    });
+                }
+            }
         }
         self.broadcast(
             "chat_deleted",

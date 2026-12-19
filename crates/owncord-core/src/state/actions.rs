@@ -150,6 +150,54 @@ impl Window {
     }
 }
 
+impl Window {
+    /// Redacts the reply snippets of the rows replying to `parent`.
+    pub(super) fn redact_replies_to(&mut self, w: WindowKey, parent: MessageId) -> Vec<DeltaKind> {
+        self.change_replies_to(w, parent, |row| row.redact_reply(parent))
+    }
+
+    /// Shows `parent`'s new text in the snippets of its replies.
+    pub(super) fn refresh_replies_to(
+        &mut self,
+        w: WindowKey,
+        parent: MessageId,
+        content: &str,
+    ) -> Vec<DeltaKind> {
+        self.change_replies_to(w, parent, |row| row.refresh_reply(parent, content))
+    }
+
+    fn change_replies_to(
+        &mut self,
+        w: WindowKey,
+        parent: MessageId,
+        change: impl Fn(&mut MessageRow) -> bool,
+    ) -> Vec<DeltaKind> {
+        let points = |row: &MessageRow| row.reply.as_ref().is_some_and(|r| r.id == parent);
+        for held in self.held_live.values_mut() {
+            if points(held) {
+                let mut row = (**held).clone();
+                if change(&mut row) {
+                    *held = Arc::new(row);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        for row in self.rows.values_mut() {
+            if points(row) {
+                let mut next = (**row).clone();
+                if change(&mut next) {
+                    *row = Arc::new(next);
+                    out.push(DeltaKind::MessageReplaced {
+                        window: w,
+                        row: Arc::clone(row),
+                    });
+                }
+            }
+        }
+        out
+    }
+}
+
 fn replaced(window: WindowKey, row: Option<Arc<MessageRow>>) -> Vec<DeltaKind> {
     row.map(|row| DeltaKind::MessageReplaced { window, row })
         .into_iter()
@@ -369,8 +417,9 @@ impl DomainState {
 mod tests {
     use super::*;
     use crate::delta::Rev;
-    use crate::rows::Reaction;
+    use crate::rows::{Reaction, ReplySnippet};
     use crate::state::{Me, PageDir};
+    use owncord_proto::payloads::ChatEdited;
     use owncord_proto::payloads::ChatMessage;
     use owncord_proto::{ChannelId, UserId};
 
@@ -534,6 +583,74 @@ mod tests {
         assert_eq!(chips(&row(&s, 150)), vec![("❤️".into(), 1, false)]);
         assert_eq!(s.own_reaction(w(), mid(150), "👍"), Some(false));
         assert_eq!(s.own_reaction(w(), mid(5), "👍"), None);
+    }
+
+    #[test]
+    fn deleting_a_parent_redacts_the_snippets_of_its_replies() {
+        let mut s = DomainState::new();
+        s.set_me(Me {
+            id: UserId::new(ME).unwrap(),
+            name: Arc::from("me"),
+        });
+        s.open_window(w(), false);
+        let t = s.begin_fetch(w()).unwrap();
+        let reply: ChatMessage = serde_json::from_value(serde_json::json!({
+            "id": 12, "channel_id": CH,
+            "user": {"id": 2, "username": "u2"},
+            "content": "yes", "timestamp": "2026-12-16T00:00:00Z",
+            "reply_to": 11,
+            "referenced_message": {
+                "id": 11, "user": {"id": 3, "username": "u3"},
+                "content": "secret plan", "deleted": false, "has_attachments": false
+            }
+        }))
+        .unwrap();
+        let p = page(vec![reply, wire(11, &[], false)], false);
+        s.finish_fetch(t, &[p], true, true, Rev(1));
+        assert!(matches!(
+            row(&s, 12).reply.as_ref().unwrap().snippet,
+            Some(ReplySnippet::Live { .. })
+        ));
+
+        // Editing the parent refreshes the snippet, cut to 100 characters.
+        let long = "é".repeat(150);
+        let d = s.apply_chat_edited(&ChatEdited {
+            message_id: mid(11),
+            channel_id: ChannelId::new(CH).unwrap(),
+            content: long,
+            edited_at: None,
+            attachments: None,
+            mentions: Vec::new(),
+        });
+        assert_eq!(d.len(), 2, "the parent and its reply change");
+        match &row(&s, 12).reply.as_ref().unwrap().snippet {
+            Some(ReplySnippet::Live { text, .. }) => assert_eq!(text.chars().count(), 100),
+            _ => panic!("expected a live snippet"),
+        }
+
+        let d = s.apply_chat_deleted(&ChatDeleted {
+            message_id: mid(11),
+            channel_id: ChannelId::new(CH).unwrap(),
+        });
+        assert!(
+            d.iter()
+                .any(|k| matches!(k, DeltaKind::MessageRemoved { .. }))
+        );
+        assert!(
+            d.iter()
+                .any(|k| matches!(k, DeltaKind::MessageReplaced { .. }))
+        );
+        let r = row(&s, 12);
+        let reply = r.reply.as_ref().unwrap();
+        assert_eq!(reply.id, mid(11));
+        assert_eq!(reply.snippet, Some(ReplySnippet::Deleted));
+
+        // A second delete of the same parent changes nothing.
+        let again = s.apply_chat_deleted(&ChatDeleted {
+            message_id: mid(11),
+            channel_id: ChannelId::new(CH).unwrap(),
+        });
+        assert!(again.is_empty());
     }
 
     #[test]

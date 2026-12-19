@@ -22,7 +22,7 @@ use crate::members::{Members, ReadyMembers};
 use crate::outbox::{Ack, Outbox};
 use crate::read_state::{ReadPanes, ReadTracker};
 use crate::rows::{
-    Byline, CardOffer, ChannelRow, DmRow, MessageKey, MessageRow, RowState, UnreadRow,
+    Byline, CardOffer, ChannelRow, DmRow, MessageKey, MessageRow, ReplyRef, RowState, UnreadRow,
 };
 use crate::server_state::ServerState;
 use crate::typing::TypingState;
@@ -204,12 +204,21 @@ impl Window {
             return row;
         };
         let mut row = row;
-        for (_, c) in self
-            .recent_edits
-            .iter()
-            .filter(|(n, c)| *n >= from && c.message_id() == id)
+        let parent = row.reply.as_ref().map(|r| r.id);
+        for (_, c) in self.recent_edits.iter().filter(|(n, _)| *n >= from) {
+            if c.message_id() == id {
+                c.apply(&mut row);
+            } else if Some(c.message_id()) == parent
+                && let RecentChange::Edit(e) = c
+            {
+                row.refresh_reply(e.message_id, &e.content);
+            }
+        }
+        // A parent deleted while the page was read: its snippet is gone.
+        if let Some(parent) = row.reply.as_ref().map(|r| r.id)
+            && self.recent_deletes.contains(&parent)
         {
-            c.apply(&mut row);
+            row.redact_reply(parent);
         }
         self.with_marks_since(from, row)
     }
@@ -1542,6 +1551,7 @@ impl DomainState {
             channel,
             content,
             rich,
+            reply,
         } = self
             .outbox
             .acknowledge(ok.client_message_id, request, ok.message_id)
@@ -1578,6 +1588,7 @@ impl DomainState {
             link_cards: Default::default(),
             client_message_id: Some(local),
             mentions: Default::default(),
+            reply: reply.map(|id| ReplyRef::to(id, win.rows.get(&id).map(|r| &**r))),
             reactions: Arc::default(),
             pinned: false,
             state: RowState::Delivered,
@@ -1624,17 +1635,19 @@ impl DomainState {
             edit_row(&mut row, e);
             *held = Arc::new(row);
         }
-        let Some(old) = win.rows.get(&e.message_id) else {
-            return Vec::new();
-        };
-        let mut row = (**old).clone();
-        edit_row(&mut row, e);
-        if row == **old {
-            return Vec::new();
+        let mut out = Vec::new();
+        if let Some(old) = win.rows.get(&e.message_id) {
+            let mut row = (**old).clone();
+            edit_row(&mut row, e);
+            if row != **old {
+                let row = Arc::new(row);
+                win.rows.insert(e.message_id, Arc::clone(&row));
+                out.push(DeltaKind::MessageReplaced { window: w, row });
+            }
         }
-        let row = Arc::new(row);
-        win.rows.insert(e.message_id, Arc::clone(&row));
-        vec![DeltaKind::MessageReplaced { window: w, row }]
+        // Replies to it show the new text.
+        out.extend(win.refresh_replies_to(w, e.message_id, &e.content));
+        out
     }
 
     /// `message_link_previews`: replaces a loaded or held row's cards unless
@@ -1686,14 +1699,16 @@ impl DomainState {
         }
         win.remember_delete(d.message_id);
         win.held_live.remove(&d.message_id);
+        let mut out = Vec::new();
         if win.rows.remove(&d.message_id).is_some() {
-            vec![DeltaKind::MessageRemoved {
+            out.push(DeltaKind::MessageRemoved {
                 window: w,
                 key: MessageKey::Server(d.message_id),
-            }]
-        } else {
-            Vec::new()
+            });
         }
+        // Replies to it now say the original was deleted.
+        out.extend(win.redact_replies_to(w, d.message_id));
+        out
     }
 
     /// A user send: the echo row is appended to its window, if open.
@@ -1830,6 +1845,42 @@ mod tests {
         );
         assert!(s.apply_chat_send_ok(&ok, Some(req), Rev(3)).is_empty());
         assert_eq!(s.window(WindowKey(ch)).unwrap().rows().count(), 1);
+    }
+
+    #[test]
+    fn a_reply_acked_before_its_broadcast_keeps_its_parent() {
+        let mut s = state();
+        let ch = ChannelId::new(5).unwrap();
+        s.apply_chat_message(&msg(10, 5, 2, "the parent", None), Rev(1));
+        let parent = MessageId::new(10).unwrap();
+        let to = crate::outbox::ReplyTo {
+            id: parent,
+            ping: false,
+        };
+        let id = s
+            .outbox_mut()
+            .enqueue_reply(ch, "yes", Some(to), 1_800_000_000_000, [7; 16])
+            .unwrap();
+        let req = RequestId::from_random_bytes([1; 16]);
+        s.outbox_mut()
+            .frame_for(id, req, tokio::time::Instant::now());
+        let ok = ChatSendOk {
+            message_id: MessageId::new(20).unwrap(),
+            timestamp: Timestamp("t".into()),
+            client_message_id: Some(id),
+            deduplicated: true,
+            skipped_attachment_ids: Vec::new(),
+        };
+        let d = s.apply_chat_send_ok(&ok, Some(req), Rev(2));
+        let [DeltaKind::EchoReconciled { row, .. }] = d.as_slice() else {
+            panic!("{d:?}");
+        };
+        let reply = row.reply.as_ref().expect("reply kept");
+        assert_eq!(reply.id, parent);
+        assert!(matches!(
+            &reply.snippet,
+            Some(crate::rows::ReplySnippet::Live { text, .. }) if &**text == "the parent"
+        ));
     }
 
     #[test]

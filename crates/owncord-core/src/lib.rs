@@ -43,12 +43,12 @@ pub use delta::{Delta, DeltaGroup, DeltaKind, HistoryEdge, Rev, WindowKey};
 pub use dm_api::{DmSource, NoDms, RestDms};
 pub use error::{ApiError, Busy, SessionError, TerminalReason};
 pub use history::{HistoryQuery, HistorySource, RestHistory};
-pub use outbox::{Outbox, OutboxError};
+pub use outbox::{Outbox, OutboxError, ReplyTo};
 pub use rows::{
     Byline, CardOffer, CategoryRow, ChannelRow, DM_PREVIEW_CHARS, DmPeer, DmRow, EmojiRow,
     FailReason, GameActivity, LinkCards, ListeningActivity, MemberRow, MemberTimeout, Mentions,
-    MessageKey, MessageRow, PresenceRow, Reaction, RoleRow, RowState, ServerPolicies, StickerRow,
-    UnreadRow, rich_of, warm_markup,
+    MessageKey, MessageRow, PresenceRow, Reaction, ReplyRef, ReplySnippet, RoleRow, RowState,
+    ServerPolicies, StickerRow, UnreadRow, rich_of, warm_markup,
 };
 pub use search::{
     NoSearch, RestSearch, SEARCH_PAGE, SearchFailure, SearchRequest, SearchSort, SearchSource,
