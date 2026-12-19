@@ -1,0 +1,114 @@
+//! Threads in the domain state: the set (`crate::threads`) and the link
+//! from a starter message's row to its thread.
+
+use owncord_proto::payloads::{ThreadDeleted, ThreadFollowUpdate, ThreadInfo};
+use owncord_proto::{ChannelId, MessageId};
+
+use super::DomainState;
+use crate::delta::{DeltaKind, WindowKey};
+use crate::threads::Threads;
+
+impl DomainState {
+    /// The threads the session knows.
+    pub fn threads(&self) -> &Threads {
+        &self.threads
+    }
+
+    /// The live-change count of the threads now; a REST read that learns
+    /// threads notes it when it starts.
+    pub fn thread_mark(&self) -> u64 {
+        self.threads.mark()
+    }
+
+    /// Threads a REST read returned (history pages or a list) that started
+    /// at `since` ([`DomainState::thread_mark`]).
+    pub fn learn_threads<'a>(
+        &mut self,
+        list: impl IntoIterator<Item = &'a ThreadInfo>,
+        since: u64,
+    ) -> Vec<DeltaKind> {
+        self.threads.learn_read(list, since)
+    }
+
+    /// One thread read over REST (started at `since`); its starter row
+    /// shows it.
+    pub fn apply_thread_read(&mut self, t: &ThreadInfo, since: u64) -> Vec<DeltaKind> {
+        let mut out = self.threads.learn_read([t], since);
+        out.extend(self.link_starter(t));
+        out
+    }
+
+    /// `thread_changed`: the thread's state, and its starter row shows it.
+    pub fn apply_thread_changed(&mut self, t: &ThreadInfo) -> Vec<DeltaKind> {
+        let mut out = self.threads.learn([t]);
+        out.extend(self.link_starter(t));
+        out
+    }
+
+    /// `thread_create_ok`: the viewer's new thread.
+    pub fn apply_thread_created(&mut self, t: &ThreadInfo) -> Vec<DeltaKind> {
+        let mut out = self.threads.created(t);
+        out.extend(self.link_starter(t));
+        out
+    }
+
+    /// `ready.threads` (a full `ready` only).
+    pub fn apply_ready_threads(&mut self, followed: Option<&[ThreadInfo]>) -> Vec<DeltaKind> {
+        self.threads.apply_ready(followed)
+    }
+
+    /// `thread_follow_update`.
+    pub fn apply_thread_follow(&mut self, u: &ThreadFollowUpdate) -> Vec<DeltaKind> {
+        self.threads.apply_follow(u)
+    }
+
+    /// `thread_follow_ok`.
+    pub fn apply_thread_following(&mut self, id: ChannelId, following: bool) -> Vec<DeltaKind> {
+        self.threads.set_following(id, following)
+    }
+
+    /// `thread_deleted`: gone, and its starter row loses the link (the
+    /// message may start a new one).
+    pub fn apply_thread_deleted(&mut self, d: &ThreadDeleted) -> Vec<DeltaKind> {
+        let (starter, mut out) = self.threads.delete(d.thread_id);
+        if let Some(m) = starter {
+            out.extend(self.set_row_thread(d.channel_id, m, d.thread_id, false));
+        }
+        out
+    }
+
+    fn link_starter(&mut self, t: &ThreadInfo) -> Vec<DeltaKind> {
+        match t.starter_message_id {
+            Some(m) if !self.threads.is_deleted(t.id) => {
+                self.set_row_thread(t.parent_id, m, t.id, true)
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn set_row_thread(
+        &mut self,
+        parent: ChannelId,
+        message: MessageId,
+        thread: ChannelId,
+        linked: bool,
+    ) -> Vec<DeltaKind> {
+        let w = WindowKey(parent);
+        let Some(win) = self.windows.get_mut(&w) else {
+            return Vec::new();
+        };
+        let row = win.change_row(message, |row| {
+            let next = if linked {
+                Some(thread)
+            } else {
+                row.thread.filter(|t| *t != thread)
+            };
+            let changed = row.thread != next;
+            row.thread = next;
+            changed
+        });
+        row.map(|row| DeltaKind::MessageReplaced { window: w, row })
+            .into_iter()
+            .collect()
+    }
+}

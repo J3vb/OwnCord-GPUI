@@ -1,0 +1,211 @@
+//! What the DM tabs, the "+N" menu and the Direct panel show and how the
+//! dock lays them out: the sizes, how many tabs fit, a conversation's
+//! line (title, last line, "typing…", counts, age).
+
+use gpui::{App, SharedString};
+use owncord_client::types::{ChannelId, SessionId, UserStatus};
+use owncord_ui::{Key, Text};
+use owncord_viewmodel::{DmEntry, RelUnit, ViewModels, parse_rfc3339, relative};
+
+/// Below this window width there are no tabs and no popup: a pick in the
+/// Direct panel opens the conversation in the main chat (as the current
+/// client).
+pub(super) const NARROW_BELOW: f32 = 800.;
+/// One tab's width.
+pub(super) const TAB_W: f32 = 170.;
+/// The gap between the dock's items.
+pub(super) const GAP: f32 = 8.;
+/// The "+N" button's width.
+pub(super) const MORE_W: f32 = 48.;
+/// The Direct button's width.
+pub(super) const DIRECT_W: f32 = 116.;
+pub(super) const PANEL_W: f32 = 320.;
+pub(super) const PANEL_H: f32 = 420.;
+pub(super) const MORE_MENU_W: f32 = 300.;
+
+/// How many of `tabs` tabs fit in a dock `avail` px wide: all of them when
+/// they and the Direct button fit, else as many as fit beside the "+N"
+/// button.
+pub(super) fn tabs_fit(avail: f32, tabs: usize) -> usize {
+    let room = avail - DIRECT_W;
+    let step = TAB_W + GAP;
+    if tabs as f32 * step <= room {
+        return tabs;
+    }
+    let rest = room - MORE_W - GAP;
+    let fit = (rest / step).floor().max(0.);
+    (fit as usize).min(tabs)
+}
+
+/// The distance from the dock's right edge to the right edge of the
+/// visible tab `k` of `fit`.
+pub(super) fn tab_right(fit: usize, more: bool, k: usize) -> f32 {
+    let behind = fit.saturating_sub(k + 1);
+    DIRECT_W + GAP + if more { MORE_W + GAP } else { 0. } + behind as f32 * (TAB_W + GAP)
+}
+
+/// The distance from the dock's right edge to the "+N" button's.
+pub(super) fn more_right() -> f32 {
+    DIRECT_W + GAP
+}
+
+/// The title of the DM `channel` of `session`, `None` when it is no open DM.
+pub(super) fn dm_title(
+    m: &ViewModels,
+    session: SessionId,
+    channel: ChannelId,
+    cx: &App,
+) -> Option<SharedString> {
+    m.direct
+        .read(cx)
+        .entry(session, channel)
+        .map(|e| SharedString::from(e.title.to_string()))
+}
+
+/// A DM's age as the Direct panel writes it: "now", "5m", "2h", "3d".
+pub(super) fn ago_text(last_at: &str, now: i64) -> Option<SharedString> {
+    let unix = parse_rfc3339(last_at)?;
+    let key = match relative(unix, now) {
+        None | Some((true, ..) | (_, _, RelUnit::Second)) => {
+            return Some(Text::new(Key::DmAgoNow).resolve());
+        }
+        Some((false, n, unit)) => (
+            match unit {
+                RelUnit::Second | RelUnit::Minute => Key::DmAgoMinutes,
+                RelUnit::Hour => Key::DmAgoHours,
+                RelUnit::Day => Key::DmAgoDays,
+                RelUnit::Month => Key::DmAgoMonths,
+                RelUnit::Year => Key::DmAgoYears,
+            },
+            n,
+        ),
+    };
+    Some(Text::new(key.0).arg("n", key.1.to_string()).resolve())
+}
+
+/// One conversation as the tabs, the menu and the panel show it.
+#[derive(Debug, Clone)]
+pub(super) struct ChatLine {
+    pub(crate) id: ChannelId,
+    pub(crate) title: SharedString,
+    /// The name the avatar takes its letter and colour from.
+    pub(crate) avatar_name: SharedString,
+    pub(crate) status: UserStatus,
+    /// The last line, or "No messages yet".
+    pub(crate) preview: SharedString,
+    pub(crate) typing: bool,
+    /// Unread plus mentions.
+    pub(crate) count: u32,
+    pub(crate) mentions: u32,
+    pub(crate) time: Option<SharedString>,
+}
+
+/// `entry` as a line. Presence comes from the member list when it has the
+/// peer (it is fresher than the DM row's copy).
+pub(super) fn chat_line(
+    m: &ViewModels,
+    session: SessionId,
+    entry: &DmEntry,
+    now: i64,
+    cx: &App,
+) -> ChatLine {
+    let first = entry.row.peers.first();
+    let members = m.members.read(cx);
+    let known = members.session() == Some(session);
+    let status = first.map_or(UserStatus::Offline, |p| {
+        known
+            .then(|| members.members().iter().find(|x| x.user == p.id))
+            .flatten()
+            .map_or(p.status, |x| x.presence.status)
+    });
+    let avatar_name = first.map_or_else(
+        || SharedString::from(entry.title.to_string()),
+        |p| {
+            SharedString::from(if p.display_name.is_empty() {
+                p.username.to_string()
+            } else {
+                p.display_name.to_string()
+            })
+        },
+    );
+    let (unread, mentions) = m.activity.read(cx).unread(session, entry.id());
+    let preview = if entry.row.preview.is_empty() {
+        Text::new(Key::DmNoMessages).resolve()
+    } else {
+        SharedString::from(entry.row.preview.replace(['\n', '\r'], " "))
+    };
+    ChatLine {
+        id: entry.id(),
+        title: SharedString::from(entry.title.to_string()),
+        avatar_name,
+        status,
+        preview,
+        typing: !m.activity.read(cx).typing(session, entry.id()).is_empty(),
+        count: unread.saturating_add(mentions),
+        mentions,
+        time: ago_text(&entry.row.last_at, now),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tabs_that_fit_all_show_and_the_rest_go_behind_the_button() {
+        let step = TAB_W + GAP;
+        // Room for the Direct button and four tabs.
+        let wide = DIRECT_W + 4. * step;
+        assert_eq!(tabs_fit(wide, 4), 4);
+        assert_eq!(tabs_fit(wide, 0), 0);
+        // Five tabs: the "+N" button takes room, so three tabs fit.
+        assert_eq!(tabs_fit(wide, 5), 3);
+        // Unmeasured (first frame): everything shows.
+        assert_eq!(tabs_fit(f32::INFINITY, 20), 20);
+        // No room at all: every tab is behind the button.
+        assert_eq!(tabs_fit(10., 3), 0);
+    }
+
+    #[test]
+    fn a_popup_lines_up_with_the_right_edge_of_its_tab() {
+        let step = TAB_W + GAP;
+        // The last visible tab sits next to the Direct button...
+        assert!((tab_right(3, false, 2) - (DIRECT_W + GAP)).abs() < 0.01);
+        // ...the one before it a tab further, and the "+N" button pushes
+        // them all left.
+        assert!((tab_right(3, false, 1) - (DIRECT_W + GAP + step)).abs() < 0.01);
+        assert!((tab_right(3, true, 2) - (DIRECT_W + GAP + MORE_W + GAP)).abs() < 0.01);
+    }
+
+    #[test]
+    fn ages_are_short_words() {
+        let now = 1_797_674_400;
+        let at = |secs: i64| {
+            let t = jiff_free_rfc3339(now - secs);
+            ago_text(&t, now).map(|s| s.to_string())
+        };
+        assert_eq!(at(10).as_deref(), Some("now"));
+        assert_eq!(at(5 * 60).as_deref(), Some("5m"));
+        assert_eq!(at(3 * 3_600).as_deref(), Some("3h"));
+        assert_eq!(at(2 * 86_400).as_deref(), Some("2d"));
+        assert_eq!(ago_text("", now), None);
+        // A clock a little ahead of ours is "now", not "in 2m".
+        assert_eq!(at(-120).as_deref(), Some("now"));
+    }
+
+    /// `unix` as an RFC 3339 UTC time, without a date library (the sample
+    /// time is 2026-12-19T10:00:00Z).
+    fn jiff_free_rfc3339(unix: i64) -> String {
+        let base = 1_797_674_400_i64; // 2026-12-19T10:00:00Z
+        let diff = unix - base;
+        let secs_of_day = (10 * 3_600 + diff).rem_euclid(86_400);
+        let day = 19 + (10 * 3_600 + diff).div_euclid(86_400);
+        let (month, day) = if day >= 1 { (12, day) } else { (11, 30 + day) };
+        format!(
+            "2026-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+            secs_of_day / 3_600,
+            secs_of_day % 3_600 / 60,
+            secs_of_day % 60
+        )
+    }
+}

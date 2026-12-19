@@ -31,6 +31,7 @@ use tokio::task::JoinSet;
 use crate::mem::{MemFrame, MemServerEnd};
 
 mod actions;
+mod threads;
 
 /// Events kept for replay (the server's in-memory ring).
 pub const RING: usize = 1_000;
@@ -156,6 +157,10 @@ struct State {
     profiles: HashMap<i64, Value>,
     /// Reactions per message: each emoji with the users who chose it.
     reactions: BTreeMap<i64, Vec<(String, std::collections::BTreeSet<i64>)>>,
+    /// Threads by id (`ThreadInfo` as the server writes it).
+    threads: BTreeMap<i64, Value>,
+    next_thread: i64,
+    follows: threads::Follows,
     /// The custom emoji `GET /emoji` answers with.
     emoji: Vec<Value>,
     /// The stickers `GET /stickers` answers with.
@@ -239,6 +244,9 @@ impl FakeServer {
                     profile_failures: VecDeque::new(),
                     profiles: HashMap::new(),
                     reactions: BTreeMap::new(),
+                    threads: BTreeMap::new(),
+                    next_thread: 9_000,
+                    follows: threads::Follows::new(),
                     emoji: Vec::new(),
                     stickers: Vec::new(),
                     emoji_reads: 0,
@@ -834,6 +842,10 @@ impl State {
             "chat_delete" => self.chat_delete(conn, p, id),
             "reaction_add" => self.reaction(conn, p, id, true),
             "reaction_remove" => self.reaction(conn, p, id, false),
+            "thread_create" => self.thread_create(conn, p, id),
+            "thread_update" => self.thread_update(conn, p, id),
+            "thread_delete" => self.thread_delete(conn, p, id),
+            "thread_follow" => self.thread_follow(conn, p, id),
             "voice_join" => self.voice_join(conn, p, id),
             "voice_leave" => self.voice_leave(conn),
             "presence_update" => self.presence_update(conn, id),
@@ -987,7 +999,10 @@ impl State {
                 self.push_seq(conn, s, &k, &v);
             }
         } else {
-            let ready = self.ready();
+            let mut ready = self.ready();
+            if let Some(user) = self.author(conn) {
+                ready["threads"] = json!(self.followed(user));
+            }
             self.push(conn, frame("ready", ready, None, None, None));
         }
     }
@@ -1540,6 +1555,30 @@ impl HistorySource for FakeHistory {
             let msgs = server.with_reactions(msgs, viewer);
             let page = json!({"messages": msgs, "has_more": false});
             serde_json::from_value(page).map_err(|_| ApiError::BadReply)
+        })
+    }
+
+    fn threads(
+        &self,
+        channel: ChannelId,
+        query: owncord_core::ThreadQuery,
+    ) -> BoxFuture<'static, Result<owncord_proto::payloads::ThreadPage, ApiError>> {
+        let server = self.server.clone();
+        Box::pin(async move {
+            let list = server.thread_list(channel.get(), query.archived);
+            let page = json!({"threads": list, "has_more": false, "next_before": ""});
+            serde_json::from_value(page).map_err(|_| ApiError::BadReply)
+        })
+    }
+
+    fn thread(
+        &self,
+        id: ChannelId,
+    ) -> BoxFuture<'static, Result<owncord_proto::payloads::ThreadInfo, ApiError>> {
+        let server = self.server.clone();
+        Box::pin(async move {
+            let info = server.thread_by_id(id.get()).ok_or(ApiError::BadReply)?;
+            serde_json::from_value(info).map_err(|_| ApiError::BadReply)
         })
     }
 }

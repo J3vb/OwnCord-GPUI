@@ -9,8 +9,11 @@ repository.workspace = true
 [dependencies]
 owncord-platform.workspace = true
 directories.workspace = true
+rusqlite.workspace = true
+rusty-leveldb.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time"] }

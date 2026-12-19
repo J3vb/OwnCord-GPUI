@@ -4,7 +4,7 @@
 //! pending certificate, the signed-in token); the view never holds them.
 
 use gpui::{App, SharedString, Task};
-use owncord_client::types::{FailureKind, SecretString, SessionId, UserId};
+use owncord_client::types::{ChannelId, FailureKind, SecretString, SessionId, UserId};
 use owncord_client::{ProfileError, SavedServer, ServerHealth};
 
 /// What the form submits.
@@ -47,6 +47,9 @@ pub struct SignedInfo {
     pub user_name: Option<SharedString>,
     /// The user's id, when the server sent it.
     pub user: Option<UserId>,
+    /// The channel the last session of this account showed (warm start),
+    /// opened instead of the first channel.
+    pub last_channel: Option<ChannelId>,
 }
 
 /// Where a step led.
@@ -122,6 +125,8 @@ pub struct ImportDone {
     pub rows: Vec<(ImportServer, ImportRowState)>,
     /// Some trusted certificates or voice keys could not be read or kept.
     pub pins_missed: bool,
+    /// How many settings came over from the current client.
+    pub settings: usize,
 }
 
 impl ImportDone {

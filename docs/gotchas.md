@@ -327,6 +327,41 @@ Neutral, factual wording only: this repository is public.
 - Fix: `cargo clean`, then build again (about 35 GB for clippy and tests of the workspace without the WebRTC crates).
 - Date: 2026-12-19; Status: workaround.
 
+### G-402 A press on the Direct button closed its panel and the click opened it again
+- Symptom: a second click on the Direct button, with its panel open, closed the panel and at once showed it again, so the button could not close it.
+- Cause: GPUI sends "mouse down outside" to the panel in the capture phase of the press, before the button's click handler runs. The press closed the panel as a click outside, and the button's click then toggled it back open.
+- Fix: the dock keeps the bounds the Direct and "+N" buttons were drawn at (an invisible canvas in each) and ignores a press that lands on the button that toggles the panel or menu. The test `the_direct_panel_lists_chats_and_opens_the_popup` presses the button twice.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/features/feat-chat/src/views/direct.rs` (`press_outside_panel`, `probe`).
+
+### G-403 A popup hidden by a narrow window kept being read
+- Symptom: none seen yet; found while building the popup. Shrinking the window under 800 px hides the tabs and the popup, but the navigator still held the open DM.
+- Cause: core marks the popup's DM read while `VisiblePanes::open_dm` is set and `dm_at_bottom` is true, whether or not the popup is drawn.
+- Fix: the dock minimises the popup in the frame a narrow window would hide it, so nothing is read unseen. The popup does not come back when the window widens again. The test `narrowing_the_window_folds_the_popup` covers it.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/features/feat-chat/src/views/direct.rs` (`render`).
+
+### G-404 A click on a tab's x also clicked the tab
+- Symptom: none in the shipped code; the x sits inside the tab, so without a guard a click on it would close the tab and then show or minimise its popup.
+- Cause: GPUI runs the click handlers of an element and of its parents; the x's handler runs first and the tab's after it.
+- Fix: the x's handler stops propagation, as the "+N" menu's row x does. The test `a_tabs_x_closes_it_without_touching_the_shown_popup` checks that the popup of another DM stays and that closing the shown tab closes its popup.
+- Date: 2026-12-19; Status: resolved by design.
+- Refs: `app/features/feat-chat/src/views/direct.rs` (`tab`, `more_menu`).
+
+### G-405 An absolutely placed probe started inside its parent's padding
+- Symptom: a press on the "+N" menu's top row counted as a click away from the popup, 1 px outside the bounds the menu had recorded.
+- Cause: the invisible canvas that records an element's bounds is `absolute().size_full()` with no offsets. GPUI places such a child at the parent's content origin, so a parent with a border or padding (the menu has both) records bounds shifted by them and smaller than itself.
+- Fix: the probes set `top_0()` and `left_0()`. The test `the_plus_n_button_and_menu_do_not_minimise_the_popup` presses the menu's first row.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/features/feat-chat/src/views/dm_bar.rs` (`probe`, `tab_probe`).
+
+### G-406 A simulated click is "outside" by where the pointer last moved
+- Symptom: a test press outside a popup did not reach its "mouse down outside" handler, although it ran for the same press in an earlier test.
+- Cause: GPUI judges "outside" with `Window::mouse_position()`, which only mouse-move events update. `simulate_click` sends a press and a release at the point without a move, so the position was still that of the previous click.
+- Fix: the DM tests move the pointer to the point first (`Rig::click_at`), as a person's pointer does.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/features/feat-chat/tests/direct.rs` (`click_at`).
+
 ### G-076 Fixture placeholders reuse `<id:string>` for client message ids
 - Symptom: contract tests fail to decode `chat_send` and `chat_send_ok` fixtures after placeholder substitution.
 - Cause: the epoch-2 fixtures write `<id:string>` both for envelope ids (UUIDs) and for `client_message_id`, which has its own strict `<13-digit ms>:<uuid v4>` format.
@@ -1250,6 +1285,20 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-19; Status: resolved (2026-12-19).
 - Refs: gpui 0.3.0 `src/window.rs` (`Window::window_handle`, `impl HasWindowHandle for Window`), `app/owncord-app/src/platform.rs` (`native`).
 
+### G-523 Deltas a test reads late are already merged away
+- Symptom: a test that takes every delta group after the session connected finds the warm-start seed's tree but none of its unread counters in the first group.
+- Cause: the accumulator merges by its table (section 4.4) as groups arrive: a later `UnreadChanged` of a channel replaces the earlier one and `ChannelRemoved` drops every earlier delta of that channel, so by the time the test reads, the seed's counters are gone from their group.
+- Fix: read a state that must hold before `ready` from a session whose connector never answers (`tests/warm.rs`, `Unreachable`), and check the state after `ready` separately.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-core/src/accumulator.rs` (`add`), `crates/owncord-testserver/tests/warm.rs`.
+
+### G-524 A new struct field breaks code that only CI builds
+- Symptom: `missing field` errors in CI for `owncord-client` (lib) and `owncord-interop-tests` after a field was added to `AccountData`, although local clippy and tests passed.
+- Cause: `owncord-client`'s `test_support` module builds only with the `test-support` feature, and `tests/interop` needs the LiveKit WebRTC build, which does not build without clang 21; neither is in a plain local `cargo clippy -p ...` run.
+- Fix: run `cargo clippy --all-features -p owncord-client`, and `grep -rn "StructName {" --include=*.rs .` over the whole repository (not only `crates/` and `app/`) before adding a field.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-client/src/test_support/account.rs`, `tests/interop/src/bin/interop_peer.rs`.
+
 ## Markup and content
 
 ### G-280 A JavaScript `.` stops at `\r`, so a line ending in CR is not a block marker
@@ -1339,3 +1388,20 @@ Neutral, factual wording only: this repository is public.
 - Fix: the turn is timed by a clock passed with `sleep` (`run_timed`); the app keeps the real clock, the test passes the paused one. A 10 ms real sleep inside the turn reproduced the failure before the fix and passes after it.
 - Date: 2026-12-19; Status: resolved (2026-12-19).
 - Refs: `app/owncord-bridge/src/pump.rs`.
+
+## Import from the current client (lane I)
+
+### G-500 The current client's preferences live only in its webview storage
+- Symptom: the current client's `settings.json` holds saved servers, window state and per-user volumes, but none of the preferences (theme, font size, notifications, voice volumes).
+- Cause: its preference helpers write `localStorage` (`owncord:settings:<name>` as JSON, and the theme as plain text under `owncord:theme:active`); only the close-to-tray switches are mirrored into `settings.json`.
+- Fix: read the webview's own store (D-183). WebView2 keeps a Chromium LevelDB whose keys are `_<origin>\0<kind><key>` and values `<kind><text>`, kind 1 Latin-1 and kind 0 UTF-16LE; WebKitGTK keeps SQLite `ItemTable(key, value)` with UTF-16LE values. The test fixture is a store written by Chromium itself.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-persist/src/web_storage.rs`, `crates/owncord-persist/tests/fixtures/chromium-local-storage`.
+
+### G-501 A LevelDB fixture does not open on Windows CI
+- Symptom: the Chromium store tests pass on Linux and fail on Windows with `Corrupt { file: "Local Storage" }` (the store does not open).
+- Cause: Git on the Windows runner checks text files out with CRLF; the store's `CURRENT` file looks like text, so it became `MANIFEST-000001\r\n` and names a file that does not exist.
+- Fix: `.gitattributes` marks `crates/owncord-persist/tests/fixtures/**` as `-text`, so fixtures stay byte-exact. Real stores are written by the webview and are not affected.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `.gitattributes`, `crates/owncord-persist/tests/fixtures/chromium-local-storage`.
+

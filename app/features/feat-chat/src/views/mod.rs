@@ -1,6 +1,13 @@
 //! The shell's views; no business logic.
 
 pub mod chrome;
+pub mod direct;
+pub mod dm_bar;
+pub mod dm_data;
+pub mod dm_panel;
+pub mod dm_people;
+pub mod dm_popup;
+pub mod dm_resize;
 pub mod messages;
 pub mod offline;
 pub mod panels;

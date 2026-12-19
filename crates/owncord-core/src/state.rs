@@ -28,6 +28,7 @@ use crate::server_state::ServerState;
 use crate::typing::TypingState;
 
 mod actions;
+mod thread_state;
 pub use actions::RecheckTicket;
 
 /// Rows kept per open window (section 8: 500 per open conversation).
@@ -129,6 +130,8 @@ pub struct PageTicket {
     pub dir: PageDir,
     /// The page starts past this id.
     pub from: MessageId,
+    /// The threads' live-change count when the read started.
+    pub threads_from: u64,
 }
 
 /// What [`DomainState::finish_page`] asks of the session.
@@ -305,6 +308,8 @@ pub struct FetchTicket {
     pub window: WindowKey,
     /// Its generation when the fetch started.
     pub generation: u64,
+    /// The threads' live-change count when the fetch started.
+    pub threads_from: u64,
 }
 
 /// The per-session domain state.
@@ -320,6 +325,7 @@ pub struct DomainState {
     voice_keys: BTreeMap<UserId, (ChannelId, Arc<VoiceE2eeAnnounceIn>)>,
     members: Members,
     server: ServerState,
+    threads: crate::threads::Threads,
     typing: TypingState,
     read: ReadTracker,
     dms: DmState,
@@ -609,6 +615,48 @@ impl DomainState {
     /// The channel tree.
     pub fn channel_tree(&self) -> Arc<[Arc<ChannelRow>]> {
         sorted_tree(&self.channels)
+    }
+
+    /// Shows a warm start before the first `ready` (D-194): its channels
+    /// and their counters. Ignored once the state holds channels.
+    pub fn seed_warm(&mut self, warm: &crate::warm::WarmStart) -> Vec<DeltaKind> {
+        if !self.channels.is_empty() || warm.channels.is_empty() {
+            return Vec::new();
+        }
+        for c in &warm.channels {
+            self.channels.insert(c.id, Arc::new(c.clone()));
+        }
+        let mut out = vec![DeltaKind::ChannelTreeChanged {
+            channels: self.channel_tree(),
+        }];
+        for (c, row) in &warm.unread {
+            if self.channels.contains_key(c) {
+                out.extend(self.read.seed(*c, *row));
+            }
+        }
+        out
+    }
+
+    /// The warm start to save: the tree (at most
+    /// [`owncord_persist::MAX_SNAPSHOT_CHANNELS`] rows), its counters, and
+    /// `last_channel` when it is still in the tree.
+    pub fn warm_start(&self, last_channel: Option<ChannelId>) -> crate::warm::WarmStart {
+        let channels: Vec<ChannelRow> = self
+            .channel_tree()
+            .iter()
+            .take(owncord_persist::MAX_SNAPSHOT_CHANNELS)
+            .map(|c| crate::warm::WarmStart::kept(c))
+            .collect();
+        let unread = channels
+            .iter()
+            .filter_map(|c| self.read.get(c.id).map(|u| (c.id, u)))
+            .collect();
+        let last_channel = last_channel.filter(|c| channels.iter().any(|r| r.id == *c));
+        crate::warm::WarmStart {
+            channels,
+            unread,
+            last_channel,
+        }
     }
 
     // ----- channels -------------------------------------------------------
@@ -1007,6 +1055,7 @@ impl DomainState {
         Some(FetchTicket {
             window: w,
             generation: win.fetch_gen,
+            threads_from: self.threads.mark(),
         })
     }
 
@@ -1059,6 +1108,7 @@ impl DomainState {
         live: bool,
         rev: Rev,
     ) -> Vec<DeltaKind> {
+        let threads = &self.threads;
         let Some(win) = self.windows.get_mut(&ticket.window) else {
             return Vec::new();
         };
@@ -1104,6 +1154,7 @@ impl DomainState {
                 continue;
             }
             let mut row = win.with_edits_since(win.fetch_edits_from, MessageRow::from_wire(m));
+            row.thread = threads.starter_link(m.id, row.thread);
             // REST rows carry no `client_message_id`: a row the live path
             // already reconciled keeps its own.
             if row.client_message_id.is_none()
@@ -1206,6 +1257,7 @@ impl DomainState {
             generation: win.page_gen,
             dir,
             from,
+            threads_from: self.threads.mark(),
         };
         Some((ticket, vec![win.edges(w)]))
     }
@@ -1222,6 +1274,7 @@ impl DomainState {
         page: Result<&MessagePage, ()>,
     ) -> PageOutcome {
         let w = ticket.window;
+        let threads = &self.threads;
         let Some(win) = self.windows.get_mut(&w) else {
             return PageOutcome::default();
         };
@@ -1255,7 +1308,11 @@ impl DomainState {
                 (_, None) => true,
             })
             .filter(|m| !win.recent_deletes.contains(&m.id))
-            .map(|m| Arc::new(win.with_edits_since(win.page_edits_from, MessageRow::from_wire(m))))
+            .map(|m| {
+                let mut row = win.with_edits_since(win.page_edits_from, MessageRow::from_wire(m));
+                row.thread = threads.starter_link(m.id, row.thread);
+                Arc::new(row)
+            })
             .collect();
         fresh.sort_by_key(|r| r.server_id());
         fresh.dedup_by_key(|r| r.server_id());
@@ -1595,6 +1652,7 @@ impl DomainState {
             reply: reply.map(|id| ReplyRef::to(id, win.rows.get(&id).map(|r| &**r))),
             reactions: Arc::default(),
             pinned: false,
+            thread: None,
             state: RowState::Delivered,
         });
         let unloaded = match Self::insert_row(win, w, Arc::clone(&row), ok.message_id) {
@@ -1923,6 +1981,55 @@ mod tests {
         assert!(!stale);
         // A result for an old generation is dropped.
         assert!(s.finish_fetch(ticket, &[], true, true, Rev(6)).is_empty());
+    }
+
+    #[test]
+    fn a_fetch_from_before_a_thread_change_keeps_the_live_link() {
+        let mut s = state();
+        let w = WindowKey(ChannelId::new(5).unwrap());
+        let thread: owncord_proto::payloads::ThreadInfo =
+            serde_json::from_value(serde_json::json!({
+                "id": 91, "parent_id": 5, "name": "t", "owner_id": 2,
+                "starter_message_id": 1, "archived": false, "locked": false,
+                "auto_archive_minutes": 1440, "message_count": 0,
+                "last_message_at": null, "created_at": "2026-12-19T00:00:00Z"
+            }))
+            .unwrap();
+        let mut started = msg(1, 5, 2, "x", None);
+        started.thread = Some(thread.clone());
+        s.apply_chat_message(&msg(1, 5, 2, "x", None), Rev(1));
+        s.apply_chat_message(&msg(2, 5, 2, "y", None), Rev(1));
+        let link = |s: &DomainState, id: i64| {
+            s.window(w)
+                .unwrap()
+                .rows()
+                .find(|r| r.server_id() == MessageId::new(id))
+                .and_then(|r| r.thread)
+        };
+
+        // The page was read before the thread was made: the row links.
+        let ticket = s.begin_fetch(w).unwrap();
+        s.apply_thread_created(&thread);
+        let page = MessagePage {
+            messages: vec![msg(1, 5, 2, "x", None), msg(2, 5, 2, "y", None)],
+            has_more: false,
+        };
+        s.finish_fetch(ticket, &[page], true, true, Rev(2));
+        assert_eq!(link(&s, 1), ChannelId::new(91));
+
+        // The page was read before the thread was deleted: no link comes back.
+        let ticket = s.begin_fetch(w).unwrap();
+        s.apply_thread_deleted(&owncord_proto::payloads::ThreadDeleted {
+            channel_id: w.0,
+            thread_id: ChannelId::new(91).unwrap(),
+        });
+        let page = MessagePage {
+            messages: vec![started, msg(2, 5, 2, "y", None)],
+            has_more: false,
+        };
+        s.finish_fetch(ticket, &[page], true, true, Rev(3));
+        assert_eq!(link(&s, 1), None);
+        assert!(s.threads().get(ChannelId::new(91).unwrap()).is_none());
     }
 
     fn echo_rows(s: &DomainState, w: WindowKey) -> Vec<MessageKey> {

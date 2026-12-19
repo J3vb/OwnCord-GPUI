@@ -22,6 +22,7 @@ Settings rows are the settings tabs of the current client.
 | Account recovery | not started |
 | Auto-login / saved credentials | partial: Remember password (OS keychain) and Auto connect per saved server (UI-01); no notice yet when the OS has no keychain |
 | Certificate trust (TOFU) | partial: trust/refuse prompt for a new certificate at sign-in; pins kept in memory only, prompt look needs a mockup pick |
+| Reopen the last channel | done: each account's warm start keeps the channel tree, unread counters and last channel, shown at sign-in before the server answers (D-194) |
 | Logout / session end | in progress: "Signing out" wait while the previous sign-in tears down |
 | Session revalidation / ban / kick | not started |
 | Protocol compatibility check | not started |
@@ -76,7 +77,7 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| 1:1 DMs | partial: core keeps the DM list (from `ready`, `dm_channel_open`/`dm_channel_close`, live messages) with unread counters, and opens or closes a DM over REST; the view model has the DM list, the tab rules (per server, at most 20, a new message brings a tab back) and the popup, which marks read at the bottom; no DM screens yet, tabs not saved across restarts |
+| 1:1 DMs | partial: core keeps the DM list (from `ready`, `dm_channel_open`/`dm_channel_close`, live messages) with unread counters, and opens or closes a DM over REST. Screens (UI-12): DM tabs left of a labelled Direct button in the bottom bar (avatar with presence, title, "typing…" or the last line, unread count, accent underline on the shown one, x on hover, "+N" menu for the tabs that do not fit with "Close these tabs"); the Direct panel (Chats list, newest first, time, unread, "No direct messages yet"); the popup (380 x 470 by default; open in the main chat, minimise, close, message list and composer, typing line; Esc or a click away minimises; resizable from its top edge, left edge or top-left corner or with the arrow keys, Home resets, the size is kept per server for the app run) that marks read at the bottom; the panel's People tab (members but you, Online and All chips with counts, name search, "Message" opens or creates the DM); below 800 px no tabs or popup and a pick or "Message" opens the DM in the main chat; a DM in the main pane is titled and placeholdered as a DM. Not yet: the Requests tab, a call button, avatar pictures (letters only), a group's own avatar, an error toast when "Message" is refused, tabs and the popup size saved across restarts |
 | Group DMs | not started |
 | Message requests | not started |
 | DM privacy | not started |
@@ -89,7 +90,7 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| Threads | not started |
+| Threads | in progress: core knows threads from starter messages, `thread_changed`, the viewer's follows and the list route; creates, renames, archives, locks, deletes, follows and unfollows them, and links a starter message to its thread; the thread chip, side panel and create dialog (UI-31) not built |
 | Forums | not started |
 | Voice-channel status line | not started |
 

@@ -4,6 +4,11 @@
 
 pub use crate::flow::FailureKind;
 pub use crate::voice::{CallMedia, CallStatus};
+pub use owncord_core::ThreadQuery;
+pub use owncord_core::actions::{ActionOutcome, Affordances, MessageAction, affordances};
+pub use owncord_core::threads::{
+    ThreadAction, ThreadRow, auto_archive_is_valid, thread_name_is_valid,
+};
 pub use owncord_core::{
     AlertSink, AttemptId, Byline, ChannelRow, ConnectionState, Delta, DeltaGroup, DeltaKind,
     DeltaSink, DmPeer, DmRow, FailReason, GameActivity, HistoryEdge, ListeningActivity, LiveAlert,
@@ -11,6 +16,7 @@ pub use owncord_core::{
     RowState, SEARCH_PAGE, SearchFailure, SearchRequest, SearchSort, SharedAccumulator, UnreadRow,
     VisiblePanes, WindowKey, rich_of,
 };
+pub use owncord_persist::AppPaths;
 pub use owncord_proto::RequestId;
 pub use owncord_proto::payloads::{
     ChannelKind, MAX_MESSAGE_CHARS, MessageKind, SearchHit, SearchPage, UserStatus, VoiceStateRow,

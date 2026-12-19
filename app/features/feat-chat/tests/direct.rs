@@ -1,0 +1,515 @@
+//! DM tabs, the Direct button and panel, and the DM popup (UI-12, D-131).
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "G-071: integration-test helpers are not #[test] fns"
+)]
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use feat_chat::{ChatActions, SendRejected, ServerShell};
+use gpui::{
+    App, AppContext as _, Bounds, Entity, Pixels, Size, TestAppContext, VisualTestContext, px, size,
+};
+use owncord_client::types::{ChannelId, SessionId, UserId, UserStatus, WindowKey};
+use owncord_viewmodel::{TimeZone, ViewModels, VoiceControl, fixtures};
+
+#[derive(Default)]
+struct Sent(
+    RefCell<Vec<(SessionId, ChannelId, String)>>,
+    /// "Message" asks: (session, user).
+    RefCell<Vec<(SessionId, UserId)>>,
+);
+
+struct Chat(Rc<Sent>);
+
+impl ChatActions for Chat {
+    fn send_message(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        text: String,
+        _: &mut App,
+    ) -> Result<(), SendRejected> {
+        self.0.0.borrow_mut().push((session, channel, text));
+        Ok(())
+    }
+    fn load_older(&self, _: SessionId, _: WindowKey, _: &mut App) {}
+    fn load_newer(&self, _: SessionId, _: WindowKey, _: &mut App) {}
+    fn release_history(&self, _: SessionId, _: WindowKey, _: &mut App) {}
+    fn set_presence(
+        &self,
+        _: SessionId,
+        _: Option<UserStatus>,
+        _: Option<String>,
+        _: UserStatus,
+        _: &mut App,
+    ) {
+    }
+    fn retry_now(&self, _: SessionId, _: &mut App) {}
+    fn join_voice(&self, _: SessionId, _: ChannelId, _: &mut App) {}
+    fn leave_voice(&self, _: SessionId, _: &mut App) {}
+    fn set_voice_control(&self, _: VoiceControl, _: &mut App) {}
+    fn log_out(&self, _: SessionId, _: &mut App) {}
+    fn open_dm(&self, session: SessionId, user: UserId, _: &mut App) {
+        self.0.1.borrow_mut().push((session, user));
+    }
+}
+
+fn session() -> SessionId {
+    SessionId::new(3).unwrap()
+}
+
+fn ch(n: i64) -> ChannelId {
+    ChannelId::new(n).unwrap()
+}
+
+/// The first DM's channel; DM `n` (0-based) is `DM + n`.
+const DM: i64 = 100;
+
+struct Rig {
+    shell: Entity<ServerShell>,
+    sent: Rc<Sent>,
+    models: Entity<ViewModels>,
+    vcx: VisualTestContext,
+}
+
+/// A shell of `window` size with `dms` open DMs ("ann0", "ann1", ...; the
+/// last one is the most recent, so it is listed first).
+fn open(cx: &mut TestAppContext, window: Size<Pixels>, dms: i64) -> Rig {
+    owncord_ui::testing::init(cx);
+    cx.update(feat_chat::actions::bind_keys);
+    let models = cx.update(|cx| {
+        let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+        fixtures::load(&m, session(), 12, cx);
+        // The DM list a ready brings: its first list only sets the tabs'
+        // baseline, so nothing opens by itself.
+        let rows = (0..dms)
+            .rev()
+            .map(|n| fixtures::dm(DM + n, &format!("ann{n}"), 2, &format!("hello {n}")))
+            .collect();
+        fixtures::set_dms(&m, session(), rows, cx);
+        m
+    });
+    let sent = Rc::new(Sent::default());
+    let chat = Chat(Rc::clone(&sent));
+    let m = models.clone();
+    let (shell, _, vcx) = owncord_ui::testing::open_window(cx, window, move |w, cx| {
+        cx.new(|cx| ServerShell::new(m, Rc::new(chat), w, cx))
+    });
+    vcx.run_until_parked();
+    Rig {
+        shell,
+        sent,
+        models,
+        vcx,
+    }
+}
+
+impl Rig {
+    fn bounds(&mut self, name: &'static str) -> Bounds<Pixels> {
+        self.vcx
+            .debug_bounds(name)
+            .unwrap_or_else(|| panic!("{name} was not drawn"))
+    }
+
+    fn drawn(&mut self, name: &'static str) -> bool {
+        self.vcx.debug_bounds(name).is_some()
+    }
+
+    fn click(&mut self, name: &'static str) {
+        let b = self.bounds(name);
+        self.click_at(b.center());
+    }
+
+    /// A click at `p`: the pointer arrives first, as it does for a person
+    /// (GPUI judges "outside" by where the pointer last was).
+    fn click_at(&mut self, p: gpui::Point<Pixels>) {
+        self.vcx
+            .simulate_mouse_move(p, None, gpui::Modifiers::none());
+        self.vcx.simulate_click(p, gpui::Modifiers::none());
+        self.vcx.run_until_parked();
+    }
+
+    fn nav<R>(&mut self, f: impl FnOnce(&mut owncord_viewmodel::Navigator) -> R) -> R {
+        let navigator = self
+            .vcx
+            .read_entity(&self.models, |m, _| m.navigator.clone());
+        self.vcx.update(|_, cx| {
+            navigator.update(cx, |n, cx| {
+                cx.notify();
+                f(n)
+            })
+        })
+    }
+
+    fn open_dm(&mut self) -> Option<ChannelId> {
+        self.vcx
+            .read_entity(&self.models, |m, cx| m.navigator.read(cx).open_dm())
+    }
+
+    fn tabs(&mut self) -> Vec<ChannelId> {
+        self.vcx.read_entity(&self.models, |m, cx| {
+            m.navigator.read(cx).dm_tabs().to_vec()
+        })
+    }
+
+    /// Opens a tab for DM `n` without leaving it shown.
+    fn open_tab(&mut self, n: i64) {
+        self.nav(|nav| {
+            nav.open_dm_popup(ch(DM + n));
+        });
+        self.vcx.run_until_parked();
+    }
+}
+
+/// A click on a tab shows its popup and a second click minimises it; the
+/// popup's conversation is the tab's.
+#[gpui::test]
+fn a_tab_click_shows_the_popup_and_a_second_click_minimises(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(1280.), px(720.)), 3);
+    assert!(
+        r.drawn("direct-button"),
+        "the Direct button is always there"
+    );
+    assert!(!r.drawn("dm-tab-0"), "no tab before a conversation opens");
+    r.open_tab(0);
+    r.open_tab(1);
+    // Newest first: tab 0 is DM 1, tab 1 is DM 0; DM 1's popup is shown.
+    assert_eq!(r.open_dm(), Some(ch(DM + 1)));
+    assert!(r.drawn("dm-popup"));
+    assert!(r.drawn("dm-tab-shown-0") && !r.drawn("dm-tab-shown-1"));
+
+    r.click("dm-tab-1");
+    assert_eq!(r.open_dm(), Some(ch(DM)));
+    assert!(r.drawn("dm-tab-shown-1") && !r.drawn("dm-tab-shown-0"));
+    let popup = r
+        .shell
+        .read_with(&r.vcx, |s, cx| s.dock().read(cx).popup_channel());
+    assert_eq!(popup, Some(ch(DM)), "the popup swapped its conversation");
+
+    r.click("dm-tab-1");
+    assert_eq!(r.open_dm(), None, "a second click minimises");
+    assert!(!r.drawn("dm-popup"));
+    assert_eq!(r.tabs().len(), 2, "the tab stays");
+}
+
+/// The popup sits above the bottom bar, right-aligned to its tab, at its
+/// size, and its composer sends to the DM.
+#[gpui::test]
+fn the_popup_is_anchored_to_its_tab_and_sends_to_the_dm(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(1280.), px(720.)), 2);
+    r.open_tab(0);
+    r.open_tab(1);
+    r.click("dm-tab-1");
+    let (popup, tab, bar) = (
+        r.bounds("dm-popup"),
+        r.bounds("dm-tab-1"),
+        r.bounds("user-bar"),
+    );
+    assert_eq!((popup.size.width, popup.size.height), (px(380.), px(470.)));
+    assert!(popup.bottom() <= bar.origin.y, "above the bottom bar");
+    assert!(
+        (popup.right() - tab.right()).abs() < px(1.),
+        "right-aligned to its tab: {popup:?} {tab:?}"
+    );
+    // Header: no call button, the three actions.
+    for name in ["dm-popup-main", "dm-popup-minimise", "dm-popup-close"] {
+        assert!(r.drawn(name), "{name}");
+    }
+
+    // The popup's composer has the focus and sends to its DM.
+    r.vcx.simulate_input("hi there");
+    r.vcx.simulate_keystrokes("enter");
+    assert_eq!(
+        r.sent.0.borrow().as_slice(),
+        [(session(), ch(DM), "hi there".to_owned())]
+    );
+}
+
+/// Escape in the popup minimises it; the main composer gets the focus back.
+#[gpui::test]
+fn escape_minimises_the_popup(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    r.open_tab(0);
+    assert_eq!(r.open_dm(), Some(ch(DM)));
+    r.vcx.simulate_keystrokes("escape");
+    assert_eq!(r.open_dm(), None);
+    assert!(!r.drawn("dm-popup"));
+    r.vcx.run_until_parked();
+    // Typing goes to the main pane's composer again.
+    r.vcx.simulate_input("back");
+    r.vcx.simulate_keystrokes("enter");
+    assert_eq!(
+        r.sent.0.borrow().as_slice(),
+        [(session(), ch(fixtures::GENERAL), "back".to_owned())]
+    );
+}
+
+/// The popup's header actions: "Open in the main chat" moves the DM to the
+/// main pane and keeps its tab; "-" minimises; x closes the tab.
+#[gpui::test]
+fn the_popup_header_moves_minimises_and_closes(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(1280.), px(720.)), 2);
+    r.open_tab(0);
+    r.open_tab(1);
+
+    r.click("dm-popup-minimise");
+    assert_eq!(r.open_dm(), None);
+    assert_eq!(r.tabs().len(), 2);
+
+    r.click("dm-tab-0");
+    r.vcx.simulate_input("half typed");
+    r.click("dm-popup-main");
+    assert_eq!(r.open_dm(), None, "the popup folds");
+    r.vcx.run_until_parked();
+    let text = r
+        .shell
+        .read_with(&r.vcx, |s, cx| s.composer().value(cx).to_string());
+    assert_eq!(text, "half typed", "the popup's draft moves with the DM");
+    assert_eq!(r.tabs().len(), 2, "the tab stays");
+    let (open, title) = r
+        .shell
+        .read_with(&r.vcx, |s, cx| (s.open_channel(), s.open_dm_title(cx)));
+    assert_eq!(open, Some(ch(DM + 1)), "the DM is in the main pane");
+    assert_eq!(
+        title.as_deref(),
+        Some("ann1"),
+        "titled as a DM, not a channel"
+    );
+
+    // The DM in the main pane gets no second view in a popup.
+    r.click("dm-tab-0");
+    assert_eq!(r.open_dm(), None);
+    r.click("dm-tab-1");
+    r.click("dm-popup-close");
+    assert_eq!(r.open_dm(), None);
+    assert_eq!(r.tabs(), vec![ch(DM + 1)], "the tab closed");
+}
+
+/// A tab's x closes that tab and leaves the popup of another DM alone.
+#[gpui::test]
+fn a_tabs_x_closes_it_without_touching_the_shown_popup(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(1280.), px(720.)), 2);
+    r.open_tab(0);
+    r.open_tab(1);
+    assert_eq!(r.open_dm(), Some(ch(DM + 1)));
+    r.click("dm-tab-close-1");
+    assert_eq!(r.tabs(), vec![ch(DM + 1)]);
+    assert_eq!(
+        r.open_dm(),
+        Some(ch(DM + 1)),
+        "the click did not reach the tab"
+    );
+    r.click("dm-tab-close-0");
+    assert!(r.tabs().is_empty());
+    assert_eq!(r.open_dm(), None, "closing the shown tab closes its popup");
+}
+
+/// Tabs that do not fit go behind "+N" with a menu: a pick makes the chat
+/// the newest tab and shows its popup; "Close these tabs" closes the rest.
+#[gpui::test]
+fn tabs_that_do_not_fit_go_behind_a_plus_n_menu(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(1000.), px(720.)), 8);
+    for n in 0..8 {
+        r.open_tab(n);
+    }
+    r.nav(|n| n.minimise_dm());
+    r.vcx.run_until_parked();
+    // 1000 px: 8 + 240 + 8 for the user bar, 116 + 48 + gaps for the
+    // buttons; three 170 px tabs fit.
+    let names = [
+        "dm-tab-0", "dm-tab-1", "dm-tab-2", "dm-tab-3", "dm-tab-4", "dm-tab-5", "dm-tab-6",
+        "dm-tab-7",
+    ];
+    let shown: Vec<bool> = names.iter().map(|n| r.drawn(n)).collect();
+    assert_eq!(shown, [true, true, true, false, false, false, false, false]);
+    assert!(r.drawn("dm-tabs-more"));
+    assert!(!r.drawn("dm-more-menu"));
+
+    // Newest first: the hidden ones are DM 4 .. DM 0.
+    r.click("dm-tabs-more");
+    assert!(r.drawn("dm-more-menu"));
+    assert!(r.drawn("dm-more-row-4") && !r.drawn("dm-more-row-5"));
+    r.click("dm-more-row-0");
+    assert_eq!(r.open_dm(), Some(ch(DM + 4)));
+    assert_eq!(r.tabs()[0], ch(DM + 4), "the pick is the newest tab");
+    assert!(!r.drawn("dm-more-menu"));
+
+    r.click("dm-tabs-more");
+    r.click("dm-more-close-all");
+    assert_eq!(r.tabs().len(), 3, "only the visible tabs are left");
+    assert!(!r.drawn("dm-tabs-more") && !r.drawn("dm-more-menu"));
+}
+
+/// Escape and a click outside close the "+N" menu.
+#[gpui::test]
+fn the_plus_n_menu_closes_on_escape_and_a_click_outside(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(1000.), px(720.)), 6);
+    for n in 0..6 {
+        r.open_tab(n);
+    }
+    r.nav(|n| n.minimise_dm());
+    r.click("dm-tabs-more");
+    assert!(r.drawn("dm-more-menu"));
+    r.vcx.simulate_keystrokes("escape");
+    assert!(!r.drawn("dm-more-menu"));
+    r.click("dm-tabs-more");
+    assert!(r.drawn("dm-more-menu"));
+    let main = r.bounds("main-pane");
+    r.vcx.simulate_click(main.center(), gpui::Modifiers::none());
+    r.vcx.run_until_parked();
+    assert!(!r.drawn("dm-more-menu"));
+}
+
+/// The Direct panel lists the chats most recent first, opens a popup on a
+/// pick, and closes on Escape and on a click outside.
+#[gpui::test]
+fn the_direct_panel_lists_chats_and_opens_the_popup(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(1280.), px(720.)), 3);
+    assert!(!r.drawn("direct-panel"));
+    r.click("direct-button");
+    assert!(r.drawn("direct-panel"));
+    let panel = r.bounds("direct-panel");
+    assert_eq!((panel.size.width, panel.size.height), (px(320.), px(420.)));
+    let button = r.bounds("direct-button");
+    assert!(panel.bottom() <= button.origin.y && (panel.right() - button.right()).abs() < px(1.));
+    // Row 0 is the most recent chat (DM 2).
+    let (r0, r1) = (r.bounds("direct-row-0"), r.bounds("direct-row-1"));
+    assert!(r0.origin.y < r1.origin.y);
+
+    r.click("direct-row-1");
+    assert_eq!(r.open_dm(), Some(ch(DM + 1)), "second row is DM 1");
+    assert!(!r.drawn("direct-panel"), "a pick closes the panel");
+    assert!(r.drawn("dm-popup"));
+    assert_eq!(r.tabs(), vec![ch(DM + 1)], "the pick got a tab");
+
+    // Escape and an outside click close it.
+    r.click("direct-button");
+    assert!(r.drawn("direct-panel"));
+    r.vcx.simulate_keystrokes("escape");
+    assert!(!r.drawn("direct-panel"));
+    r.click("direct-button");
+    let main = r.bounds("main-pane");
+    r.vcx.simulate_click(main.center(), gpui::Modifiers::none());
+    r.vcx.run_until_parked();
+    assert!(!r.drawn("direct-panel"));
+    // A second click on the button closes an open panel (and the press
+    // outside it does not reopen it).
+    r.click("direct-button");
+    assert!(r.drawn("direct-panel"));
+    r.click("direct-button");
+    assert!(!r.drawn("direct-panel"));
+}
+
+#[gpui::test]
+fn an_empty_direct_panel_says_so(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(1280.), px(720.)), 0);
+    r.click("direct-button");
+    assert!(r.drawn("direct-empty"));
+}
+
+/// Below 800 px there are no tabs and no popup: the Direct button still
+/// opens the panel, and a pick opens the DM in the main chat.
+#[gpui::test]
+fn a_narrow_window_opens_the_dm_in_the_main_chat(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(700.), px(600.)), 2);
+    r.open_tab(0);
+    assert!(!r.drawn("dm-tab-0"), "no tabs in a narrow window");
+    assert!(!r.drawn("dm-popup"), "no popup in a narrow window");
+    assert_eq!(r.open_dm(), None, "a popup nobody sees is not left open");
+    let opened = r.nav(|n| n.main_channel());
+    assert!(
+        opened.is_some_and(|c| c.get() >= DM),
+        "a DM opened while narrow goes to the main chat: {opened:?}"
+    );
+
+    r.click("direct-button");
+    assert!(r.drawn("direct-panel"));
+    r.click("direct-row-0");
+    let main = r.nav(|n| n.main_channel());
+    assert_eq!(main, Some(ch(DM + 1)));
+    assert_eq!(r.open_dm(), None);
+    assert!(!r.drawn("direct-panel"));
+    let open = r.shell.read_with(&r.vcx, |s, _| s.open_channel());
+    assert_eq!(open, Some(ch(DM + 1)), "the main pane shows the DM");
+}
+
+/// Widening a window with a popup open keeps it; narrowing folds it.
+#[gpui::test]
+fn narrowing_the_window_folds_the_popup(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    r.open_tab(0);
+    assert!(r.drawn("dm-popup"));
+    r.vcx.simulate_resize(size(px(700.), px(600.)));
+    r.vcx.run_until_parked();
+    assert_eq!(r.open_dm(), None);
+    assert!(!r.drawn("dm-popup") && !r.drawn("dm-tab-0"));
+}
+
+/// The Direct button: a red count for mentions, a dot for unread without.
+#[gpui::test]
+fn the_direct_button_shows_mentions_or_a_dot(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(1280.), px(720.)), 2);
+    assert!(!r.drawn("direct-badge") && !r.drawn("direct-dot"));
+    r.vcx.update(|_, cx| {
+        let m = r.models.clone();
+        fixtures::set_unread(&m, session(), DM, 2, 0, cx);
+    });
+    r.vcx.run_until_parked();
+    assert!(r.drawn("direct-dot") && !r.drawn("direct-badge"));
+    r.vcx.update(|_, cx| {
+        let m = r.models.clone();
+        fixtures::set_unread(&m, session(), DM + 1, 1, 3, cx);
+    });
+    r.vcx.run_until_parked();
+    assert!(r.drawn("direct-badge") && !r.drawn("direct-dot"));
+}
+
+/// A tab's second line is "typing…" while someone types, else the last
+/// line; its badge counts unread plus mentions.
+#[gpui::test]
+fn a_tab_shows_typing_the_last_line_and_its_count(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    r.open_tab(0);
+    r.nav(|n| n.minimise_dm());
+    let text = |r: &mut Rig| {
+        r.shell
+            .read_with(&r.vcx, |s, cx| s.dock().read(cx).tab_text(ch(DM), cx))
+    };
+    assert_eq!(text(&mut r), Some(("hello 0".to_owned(), 0)));
+    r.vcx.update(|_, cx| {
+        let m = r.models.clone();
+        fixtures::set_unread(&m, session(), DM, 2, 1, cx);
+        fixtures::set_typing(&m, session(), DM, &[2], cx);
+    });
+    r.vcx.run_until_parked();
+    assert_eq!(text(&mut r), Some(("typing…".to_owned(), 3)));
+    r.vcx.update(|_, cx| {
+        let m = r.models.clone();
+        fixtures::set_typing(&m, session(), DM, &[], cx);
+    });
+    r.vcx.run_until_parked();
+    assert_eq!(text(&mut r), Some(("hello 0".to_owned(), 3)));
+}
+
+/// What the popup shows is read: it reports its scroll state to the
+/// navigator like the main pane does.
+#[gpui::test]
+fn the_popup_reports_that_it_is_at_the_bottom(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    r.open_tab(0);
+    let at_bottom = r.nav(|n| n.dm_at_bottom());
+    assert!(at_bottom, "a new popup opens at the live edge");
+    let panes = r.nav(|n| n.visible_panes());
+    assert_eq!(panes.open_dm, Some(ch(DM)));
+    assert!(panes.dm_at_bottom);
+}
+
+#[path = "direct/people.rs"]
+mod people;
+#[path = "direct/resize.rs"]
+mod resize;

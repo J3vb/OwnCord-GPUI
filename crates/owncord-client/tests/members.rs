@@ -41,6 +41,7 @@ fn params(server: &FakeServer) -> ConnectParams {
         history: server.history(),
         dms: server.dms(),
         assets: server.assets(),
+        warm: None,
         search: server.search(),
         profile_source: server.profile(),
         config: SessionConfig::default(),
