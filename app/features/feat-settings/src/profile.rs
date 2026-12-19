@@ -24,6 +24,26 @@ pub struct ProfileValues {
     pub banner_color: Option<String>,
 }
 
+impl ProfileValues {
+    /// The values as the server would store them (spaces collapsed and
+    /// trimmed, colour lower case, an empty colour as none); a field that
+    /// fails its check stays as typed.
+    #[must_use]
+    pub fn normalized(&self) -> Self {
+        Self {
+            display_name: check_display_name(&self.display_name)
+                .unwrap_or_else(|_| self.display_name.clone()),
+            about: check_about(&self.about).unwrap_or_else(|_| self.about.clone()),
+            banner_color: self
+                .banner_color
+                .as_deref()
+                .map(str::trim)
+                .filter(|c| !c.is_empty())
+                .map(str::to_lowercase),
+        }
+    }
+}
+
 /// Where a save stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SaveState {
@@ -82,7 +102,7 @@ impl ProfileEditor {
 
     /// Whether anything differs from what the server has.
     pub fn dirty(&self, cx: &gpui::App) -> bool {
-        self.loaded_for.is_some() && self.current(cx) != self.saved
+        self.loaded_for.is_some() && self.current(cx).normalized() != self.saved
     }
 
     /// Fills the fields with `values` for `who`.
@@ -96,7 +116,7 @@ impl ProfileEditor {
         self.name.set_value(values.display_name.clone(), window, cx);
         self.about.set_value(values.about.clone(), window, cx);
         self.banner_color = values.banner_color.clone();
-        self.saved = values;
+        self.saved = values.normalized();
         self.loaded_for = Some(who);
         self.state = SaveState::Idle;
     }
@@ -122,7 +142,7 @@ impl ProfileEditor {
 
     /// The changes to send: only fields that differ from the server's.
     pub fn changes(&self, cx: &gpui::App) -> ProfileChanges {
-        let v = self.current(cx);
+        let v = self.current(cx).normalized();
         let mut changes = ProfileChanges::default();
         if v.display_name != self.saved.display_name {
             changes.display_name = Some(v.display_name);
@@ -137,21 +157,23 @@ impl ProfileEditor {
     }
 }
 
-/// The counter beside a label: characters used and the most allowed.
-pub fn counter(text: &str, max: usize) -> Text {
+/// The counter beside a label: `count` characters used of `max`.
+pub fn counter(count: usize, max: usize) -> Text {
     Text::new(Key::ProfileCounter)
-        .arg("count", text.chars().count().to_string())
+        .arg("count", count.to_string())
         .arg("max", max.to_string())
 }
 
-/// The display name counter.
+/// The display name counter, counted as the check counts: runs of spaces
+/// as one, ends trimmed.
 pub fn name_counter(text: &str) -> Text {
-    counter(text, MAX_DISPLAY_NAME_CHARS)
+    let words: usize = text.split_whitespace().map(|w| w.chars().count() + 1).sum();
+    counter(words.saturating_sub(1), MAX_DISPLAY_NAME_CHARS)
 }
 
-/// The about counter.
+/// The about counter, counted as the check counts: ends trimmed.
 pub fn about_counter(text: &str) -> Text {
-    counter(text, MAX_ABOUT_CHARS)
+    counter(text.trim().chars().count(), MAX_ABOUT_CHARS)
 }
 
 fn name_problem(e: DisplayNameError) -> Key {
@@ -201,5 +223,32 @@ mod tests {
     fn the_counter_counts_characters() {
         assert_eq!(name_counter("Zoë").resolve(), "3 / 32");
         assert_eq!(about_counter("").resolve(), "0 / 300");
+        assert_eq!(name_counter(" Ann  Lee ").resolve(), "7 / 32");
+        assert_eq!(about_counter("  hi \n").resolve(), "2 / 300");
+    }
+
+    #[test]
+    fn values_compare_as_the_server_stores_them() {
+        let typed = ProfileValues {
+            display_name: " Ann  Lee ".into(),
+            about: "hi \n".into(),
+            banner_color: Some("#C0506F".into()),
+        };
+        let stored = ProfileValues {
+            display_name: "Ann Lee".into(),
+            about: "hi".into(),
+            banner_color: Some("#c0506f".into()),
+        };
+        assert_eq!(typed.normalized(), stored);
+        let cleared = ProfileValues {
+            banner_color: Some(String::new()),
+            ..stored.clone()
+        };
+        assert_eq!(cleared.normalized().banner_color, None);
+        let too_long = ProfileValues {
+            display_name: "x".repeat(40),
+            ..stored
+        };
+        assert_eq!(too_long.normalized().display_name, "x".repeat(40));
     }
 }

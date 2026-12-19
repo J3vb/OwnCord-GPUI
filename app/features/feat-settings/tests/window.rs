@@ -441,3 +441,31 @@ fn leaving_with_unsaved_changes_asks_first(cx: &mut TestAppContext) {
     click(&mut vcx, "settings-edit-profile");
     assert_eq!(open_now(&mut vcx, &models), Some(SettingsTab::Account));
 }
+
+#[gpui::test]
+fn the_server_colour_stays_on_offer_and_spaces_alone_change_nothing(cx: &mut TestAppContext) {
+    let (view, fake, mut vcx, models) = open(cx);
+    let mut custom = owl();
+    custom.banner_color = Some(Arc::from("#123456"));
+    own_row_changes(&mut vcx, &models, custom);
+    open_tab(&mut vcx, &models, SettingsTab::Account);
+    click(&mut vcx, "settings-banner-none");
+    bounds(&mut vcx, "settings-banner-123456");
+    click(&mut vcx, "settings-banner-123456");
+    let dirty = |vcx: &mut VisualTestContext| vcx.update(|_, cx| view.read(cx).profile().dirty(cx));
+    assert!(!dirty(&mut vcx), "back to the server's colour");
+
+    type_name(&mut vcx, " Owl ");
+    assert!(!dirty(&mut vcx), "spaces the server trims are no change");
+    click(&mut vcx, "settings-profile-save");
+    assert!(fake.profile_saves.borrow().is_empty());
+
+    // An empty colour from the server is no colour.
+    let mut cleared = owl();
+    cleared.banner_color = Some(Arc::from(""));
+    own_row_changes(&mut vcx, &models, cleared);
+    let banner = vcx.update(|_, cx| view.read(cx).profile().current(cx).banner_color);
+    assert_eq!(banner, None);
+    assert!(vcx.debug_bounds("settings-banner-").is_none());
+    assert!(!dirty(&mut vcx));
+}

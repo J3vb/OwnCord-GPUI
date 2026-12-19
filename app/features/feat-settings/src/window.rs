@@ -290,8 +290,9 @@ impl SettingsWindow {
         let values = ProfileValues {
             display_name: row.display_name.as_deref().unwrap_or("").to_owned(),
             about: row.about.as_deref().unwrap_or("").to_owned(),
-            banner_color: row.banner_color.as_deref().map(str::to_lowercase),
-        };
+            banner_color: row.banner_color.as_deref().map(str::to_owned),
+        }
+        .normalized();
         let who = (session, user);
         let fresh = self.profile.loaded_for != Some(who);
         if fresh || (!self.profile.dirty(cx) && self.profile.saved != values) {
@@ -341,7 +342,7 @@ impl SettingsWindow {
                 }
                 this.profile.state = match result {
                     Ok(()) => {
-                        this.profile.saved = sent;
+                        this.profile.saved = sent.normalized();
                         SaveState::Saved
                     }
                     Err(e) => SaveState::Failed(profile::save_problem(&e)),
@@ -946,7 +947,8 @@ impl SettingsWindow {
                 .iter()
                 .map(|s| Some((*s).to_owned())),
         );
-        if let Some(c) = &self.profile.banner_color
+        // The server's colour, so picking another swatch keeps it on offer.
+        if let Some(c) = &self.profile.saved.banner_color
             && !profile::BANNER_SWATCHES.contains(&c.as_str())
         {
             out.push(Some(c.clone()));
