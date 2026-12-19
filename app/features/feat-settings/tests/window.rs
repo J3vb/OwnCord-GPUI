@@ -262,3 +262,35 @@ fn a_theme_tile_saves_the_theme(cx: &mut TestAppContext) {
     click(&mut vcx, "settings-theme-system");
     assert_eq!(vcx.update(|_, cx| view.read(cx).theme_choice()), "system");
 }
+
+/// Tab reaches the theme tiles, arrows move the pick and Enter picks.
+#[gpui::test]
+fn the_theme_tiles_work_from_the_keyboard(cx: &mut TestAppContext) {
+    let (view, _, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::Appearance);
+    let choice = |vcx: &mut VisualTestContext| vcx.update(|_, cx| view.read(cx).theme_choice());
+    // Tab past the search field and the nav tabs to the first tile.
+    for _ in 0..12 {
+        vcx.simulate_keystrokes("tab");
+        if vcx
+            .update(|w, cx| view.read(cx).theme_tile_focused(w))
+            .is_some()
+        {
+            break;
+        }
+    }
+    assert_eq!(
+        vcx.update(|w, cx| view.read(cx).theme_tile_focused(w)),
+        Some(0)
+    );
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(choice(&mut vcx), "dark");
+    vcx.simulate_keystrokes("right");
+    assert_eq!(choice(&mut vcx), "neon-glow");
+    assert_eq!(
+        vcx.update(|w, cx| view.read(cx).theme_tile_focused(w)),
+        Some(1)
+    );
+    vcx.simulate_keystrokes("left left");
+    assert_eq!(choice(&mut vcx), "system");
+}
