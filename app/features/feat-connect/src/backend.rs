@@ -79,6 +79,8 @@ pub enum SavedFileNotice {
     /// The voice peer pins could not be read: voice calls are off this
     /// run (sign-in is not).
     VoicePinsUnreadable(SharedString),
+    /// The settings could not be read: defaults this run, nothing saved.
+    SettingsUnreadable(SharedString),
     /// A file from a newer version: read, but not saved this run.
     Newer(SharedString),
 }
