@@ -163,7 +163,10 @@ impl ConnectBackend for Shared {
                 (o.clone(), state)
             })
             .collect();
-        Some(ImportDone { rows })
+        Some(ImportDone {
+            rows,
+            pins_missed: false,
+        })
     }
     fn decline_import(&self) {
         self.0.answered.set(true);

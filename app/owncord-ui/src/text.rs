@@ -391,6 +391,8 @@ pub enum Key {
     ImportRowSkipped,
     /// The done state's note.
     ImportDoneNote,
+    /// The done state's warning when pins did not come along.
+    ImportDonePinsMissed,
     /// "Done" on the import card.
     ImportDone,
     /// The link under Add Server that brings the card back.
@@ -635,6 +637,9 @@ fn english(key: Key) -> &'static str {
         Key::ImportRowAlready => "Already here",
         Key::ImportRowSkipped => "Not added",
         Key::ImportDoneNote => "Sign in once on each; passwords were not copied.",
+        Key::ImportDonePinsMissed => {
+            "Some trusted certificates or voice keys could not be copied. You will be asked to confirm those servers again."
+        }
         Key::ImportDone => "Done",
         Key::ImportLink => "Import from the OwnCord app",
         Key::ServersMenu => "Server options",

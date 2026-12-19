@@ -17,7 +17,7 @@ use feat_connect::{
 };
 use gpui::{App, SharedString};
 use owncord_bridge::spawn_tokio;
-use owncord_client::import::{Found, ImportSource, ImportTarget};
+use owncord_client::import::{Found, ImportIssue, ImportPart, ImportSource, ImportTarget};
 use owncord_client::persistence::{LoadIssue, SavedDoc};
 use owncord_client::types::{FailureKind, PendingCert, PinStore, SecretString, SessionId, UserId};
 use owncord_client::{
@@ -631,11 +631,9 @@ impl ConnectBackend for ClientConnect {
             .clone()?;
         let before: Vec<String> = self.profiles.list().into_iter().map(|s| s.key).collect();
         let report = target.apply(&found);
-        Some(import_rows(
-            &found.servers,
-            &before,
-            &report.servers.added_keys,
-        ))
+        let mut done = import_rows(&found.servers, &before, &report.servers.added_keys);
+        done.pins_missed = pins_missed(&report.issues);
+        Some(done)
     }
 
     fn decline_import(&self) {
@@ -660,6 +658,13 @@ fn import_server(s: &SavedServer) -> ImportServer {
     }
 }
 
+/// Whether any certificate or voice pins were not read or not kept.
+fn pins_missed(issues: &[(ImportPart, ImportIssue)]) -> bool {
+    issues
+        .iter()
+        .any(|(part, _)| matches!(part, ImportPart::CertPins | ImportPart::PeerPins))
+}
+
 /// Each offered server and what the import did with it: added, already
 /// saved before, or neither (the list was full or not saved this run).
 fn import_rows(offered: &[SavedServer], before: &[String], added: &[String]) -> ImportDone {
@@ -676,7 +681,10 @@ fn import_rows(offered: &[SavedServer], before: &[String], added: &[String]) -> 
             (import_server(s), state)
         })
         .collect();
-    ImportDone { rows }
+    ImportDone {
+        rows,
+        pins_missed: false,
+    }
 }
 
 #[cfg(test)]
@@ -1329,5 +1337,21 @@ mod tests {
             ]
         );
         assert_eq!(done.count(ImportRowState::Imported), 1);
+    }
+    #[test]
+    fn only_pin_issues_mark_the_import_short() {
+        assert!(!pins_missed(&[]));
+        assert!(!pins_missed(&[(
+            ImportPart::Servers,
+            ImportIssue::Unreadable
+        )]));
+        assert!(pins_missed(&[(
+            ImportPart::CertPins,
+            ImportIssue::Unreadable
+        )]));
+        assert!(pins_missed(&[(
+            ImportPart::PeerPins,
+            ImportIssue::NotSaved
+        )]));
     }
 }

@@ -261,6 +261,14 @@ pub fn done(done: &ImportDone, me: &WeakEntity<ConnectView>, cx: &App) -> AnyEle
             };
             server_line(server, Some(mark), cx)
         }))
+        .when(done.pins_missed, |card| {
+            card.child(
+                div()
+                    .text_size(t.text.sm)
+                    .text_color(c.text_warning)
+                    .child(Text::new(Key::ImportDonePinsMissed).resolve()),
+            )
+        })
         .child(
             div()
                 .text_size(t.text.sm)

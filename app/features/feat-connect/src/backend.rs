@@ -118,6 +118,8 @@ pub enum ImportRowState {
 pub struct ImportDone {
     /// Each offered server and what happened to it.
     pub rows: Vec<(ImportServer, ImportRowState)>,
+    /// Some trusted certificates or voice keys could not be read or kept.
+    pub pins_missed: bool,
 }
 
 impl ImportDone {
