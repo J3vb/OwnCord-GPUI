@@ -1328,3 +1328,11 @@ Neutral, factual wording only: this repository is public.
 - Fix: read the webview's own store (D-183). WebView2 keeps a Chromium LevelDB whose keys are `_<origin>\0<kind><key>` and values `<kind><text>`, kind 1 Latin-1 and kind 0 UTF-16LE; WebKitGTK keeps SQLite `ItemTable(key, value)` with UTF-16LE values. The test fixture is a store written by Chromium itself.
 - Date: 2026-12-19; Status: resolved (2026-12-19).
 - Refs: `crates/owncord-persist/src/web_storage.rs`, `crates/owncord-persist/tests/fixtures/chromium-local-storage`.
+
+### G-501 A LevelDB fixture does not open on Windows CI
+- Symptom: the Chromium store tests pass on Linux and fail on Windows with `Corrupt { file: "Local Storage" }` (the store does not open).
+- Cause: Git on the Windows runner checks text files out with CRLF; the store's `CURRENT` file looks like text, so it became `MANIFEST-000001\r\n` and names a file that does not exist.
+- Fix: `.gitattributes` marks `crates/owncord-persist/tests/fixtures/**` as `-text`, so fixtures stay byte-exact. Real stores are written by the webview and are not affected.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `.gitattributes`, `crates/owncord-persist/tests/fixtures/chromium-local-storage`.
+
