@@ -47,10 +47,10 @@ pub use error::{ApiError, Busy, SessionError, TerminalReason};
 pub use history::{HistoryQuery, HistorySource, RestHistory};
 pub use outbox::{Outbox, OutboxError, ReplyTo};
 pub use rows::{
-    Byline, CategoryRow, ChannelRow, DM_PREVIEW_CHARS, DmPeer, DmRow, EmojiRow, FailReason,
-    GameActivity, ListeningActivity, MemberRow, MemberTimeout, Mentions, MessageKey, MessageRow,
-    PresenceRow, Reaction, ReplyRef, ReplySnippet, RoleRow, RowState, ServerPolicies, StickerRow,
-    UnreadRow, rich_of, warm_markup,
+    Byline, CardOffer, CategoryRow, ChannelRow, DM_PREVIEW_CHARS, DmPeer, DmRow, EmojiRow,
+    FailReason, GameActivity, LinkCards, ListeningActivity, MemberRow, MemberTimeout, Mentions,
+    MessageKey, MessageRow, PresenceRow, Reaction, ReplyRef, ReplySnippet, RoleRow, RowState,
+    ServerPolicies, StickerRow, UnreadRow, rich_of, warm_markup,
 };
 pub use search::{
     NoSearch, RestSearch, SEARCH_PAGE, SearchFailure, SearchRequest, SearchSort, SearchSource,
