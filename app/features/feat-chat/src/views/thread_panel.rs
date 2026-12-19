@@ -176,8 +176,16 @@ impl ThreadPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let had_focus = self.composer.is_focused(window, cx);
         self.park_draft(window, cx);
         let Some((session, thread)) = target else {
+            if had_focus {
+                // Closed with the focus in it: the main composer takes it.
+                let shell = self.shell.clone();
+                window.defer(cx, move |window, cx| {
+                    drop(shell.update(cx, |s, cx| s.focus_composer(window, cx)));
+                });
+            }
             return;
         };
         let entity = self

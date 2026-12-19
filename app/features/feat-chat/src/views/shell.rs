@@ -246,7 +246,8 @@ impl ServerShell {
                 }
                 "escape" => drop(me.update(cx, |s, cx| {
                     s.escape_ends_composition = s.composer.is_composing(cx)
-                        || s.editing.as_ref().is_some_and(|e| e.composing(cx));
+                        || s.editing.as_ref().is_some_and(|e| e.composing(cx))
+                        || s.thread_panel.read(cx).composer().is_composing(cx);
                 })),
                 _ => {}
             }

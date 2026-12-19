@@ -2059,12 +2059,26 @@ fn a_thread_chip_opens_the_thread_which_follows_and_sends_to_it(cx: &mut TestApp
         Some((session(), ch(50), "gg".to_owned()))
     );
 
+    let composer = vcx.read_entity(&shell, |s, cx| s.thread_panel().read(cx).composer().clone());
+    vcx.update(|window, cx| composer.simulate_preedit("ka", 2, window, cx));
+    vcx.simulate_keystrokes("escape");
+    assert_eq!(
+        thread_shown(&shell, &mut vcx),
+        Some(ch(50)),
+        "an input method's Escape only ends the composition"
+    );
+
     vcx.simulate_keystrokes("escape");
     assert_eq!(thread_shown(&shell, &mut vcx), None);
     assert!(vcx.debug_bounds("thread-panel").is_none());
     assert!(
         vcx.debug_bounds("member-list").is_some(),
         "the members are back"
+    );
+    vcx.simulate_input("x");
+    assert!(
+        composer_text(&shell, &mut vcx).ends_with('x'),
+        "the main composer has the focus back"
     );
 }
 
