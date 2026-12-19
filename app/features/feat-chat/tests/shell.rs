@@ -19,7 +19,8 @@ use gpui::{
     App, AppContext as _, Bounds, Entity, Pixels, Size, TestAppContext, VisualTestContext, px, size,
 };
 use owncord_client::types::{
-    ChannelId, MessageAction, MessageId, ReplyTo, SEARCH_PAGE, SearchFailure, SearchPage, SearchRequest, SearchSort, SessionId, UserStatus, WindowKey,
+    ChannelId, MessageAction, MessageId, ReplyTo, SEARCH_PAGE, SearchFailure, SearchPage,
+    SearchRequest, SearchSort, SessionId, UserStatus, WindowKey,
 };
 use owncord_viewmodel::{TimeZone, ViewModels, VoiceControl, fixtures};
 
@@ -2996,6 +2997,30 @@ fn search_for(vcx: &mut VisualTestContext, words: &str) {
     vcx.run_until_parked();
 }
 
+/// The right side holds one panel: a search replaces the pins, and pins
+/// opened over the results replace the search.
+#[gpui::test]
+fn the_results_and_the_pins_take_turns(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    click(&mut vcx, "toggle-pins");
+    bounds(&mut vcx, "pins-panel");
+    script(&sent, 0, Ok(three_hits()));
+    search_for(&mut vcx, "lobby");
+    bounds(&mut vcx, "search-panel");
+    assert!(vcx.debug_bounds("pins-panel").is_none());
+
+    click(&mut vcx, "toggle-pins");
+    bounds(&mut vcx, "pins-panel");
+    assert!(vcx.debug_bounds("search-panel").is_none());
+    assert!(!vcx.read_entity(&shell, |s, _| s.search_panel_open()));
+
+    vcx.simulate_keystrokes("escape");
+    assert!(
+        vcx.debug_bounds("member-list").is_some(),
+        "members are back"
+    );
+}
+
 /// UI-09 and UI-32: Ctrl+F searches messages instead of jumping, and the
 /// results open in the right panel (380 px, in place of the member list),
 /// grouped by channel, with a chip for the filter and the count.
@@ -3129,6 +3154,7 @@ fn sort_and_scope_rerun_and_a_stale_reply_is_dropped(cx: &mut TestAppContext) {
         )),
     );
     search_for(&mut vcx, "lobby");
+    bounds(&mut vcx, "search-spinner");
     bounds(&mut vcx, "search-skeleton-0");
     assert_eq!(hit_ids(&shell, &mut vcx), Vec::<i64>::new());
 
@@ -3263,4 +3289,48 @@ fn the_panel_is_an_overlay_in_a_medium_window(cx: &mut TestAppContext) {
     search_for(&mut vcx, "lobby");
     bounds(&mut vcx, "search-overlay");
     bounds(&mut vcx, "search-hit-0");
+}
+
+/// Closing the results (X) leaves message-search mode: the field jumps again.
+#[gpui::test]
+fn the_field_jumps_again_after_the_panel_closes(cx: &mut TestAppContext) {
+    let (_, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    script(&sent, 0, Ok(three_hits()));
+    search_for(&mut vcx, "lobby");
+    click(&mut vcx, "search-close");
+    click(&mut vcx, "search");
+    vcx.simulate_input("m");
+    vcx.run_until_parked();
+    bounds(&mut vcx, "jump-results");
+}
+
+/// Escape closes the panel when the focus is in it; in the field it only
+/// leaves the field. Below 1280 px (an overlay) Escape anywhere closes it.
+#[gpui::test]
+fn escape_closes_the_panel_from_inside_it(cx: &mut TestAppContext) {
+    let (_, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    script(&sent, 0, Ok(three_hits()));
+    search_for(&mut vcx, "lobby");
+    vcx.simulate_keystrokes("escape");
+    bounds(&mut vcx, "search-panel");
+    // A press on the panel's own surface gives it the focus.
+    let count = bounds(&mut vcx, "search-count");
+    vcx.simulate_click(count.center(), gpui::Modifiers::none());
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("search-panel").is_none());
+    bounds(&mut vcx, "member-list");
+}
+
+#[gpui::test]
+fn escape_closes_the_overlay_panel_anywhere(cx: &mut TestAppContext) {
+    let (_, sent, mut vcx) = open(cx, size(px(1000.), px(720.)));
+    script(&sent, 0, Ok(three_hits()));
+    search_for(&mut vcx, "lobby");
+    vcx.simulate_keystrokes("escape");
+    bounds(&mut vcx, "search-overlay");
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("search-overlay").is_none());
 }

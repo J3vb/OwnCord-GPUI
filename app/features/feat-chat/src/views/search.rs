@@ -234,6 +234,14 @@ pub fn search_field(
     // UI-10: below 900 px the field is an icon until it has the focus.
     let folded = !focused && ServerShell::fold(window) == super::shell::Fold::Narrow;
     let jumping = shell.search_mode == SearchMode::Jump;
+    // A field that lost the focus with no results open is for jumping again.
+    if !focused && !jumping && shell.search_panel.is_none() {
+        cx.defer_in(window, |this, window, cx| {
+            if !this.search.is_focused(window, cx) && this.search_panel.is_none() {
+                this.set_search_mode(SearchMode::Jump, window, cx);
+            }
+        });
+    }
     let results = if focused && jumping {
         shell.jump_results(cx)
     } else {

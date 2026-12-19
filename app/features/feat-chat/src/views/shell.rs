@@ -516,6 +516,13 @@ impl ServerShell {
         {
             self.search_panel = None;
         }
+        // Pins or a thread opened over the results take their place.
+        let nav = navigator.read(cx);
+        if self.search_panel.is_some()
+            && (nav.pins_channel().is_some() || nav.thread_panel().is_some())
+        {
+            self.replace_search_panel(window, cx);
+        }
         let target = session.zip(channel);
         if target != self.open.as_ref().map(|o| (o.session, o.channel)) {
             self.show_window(target, window, cx);
@@ -902,8 +909,8 @@ impl ServerShell {
         cx: &mut Context<Self>,
     ) {
         // With the results open the toggle brings the member list back.
-        if self.search_panel.take().is_some() {
-            cx.notify();
+        if self.search_panel.is_some() {
+            self.replace_search_panel(window, cx);
             return;
         }
         if Self::fold(window) != Fold::Wide {
@@ -945,9 +952,14 @@ impl ServerShell {
             // The input method's own Escape: it ended the composition only.
             return;
         }
+        let search_overlay = self.search_panel.is_some() && Self::fold(window) != Fold::Wide;
         if self.close_reaction_picker(window, cx) {
             cx.stop_propagation();
-        } else if self.members_overlay || self.sidebar_overlay || self.status_menu {
+        } else if self.members_overlay || self.sidebar_overlay || self.status_menu || search_overlay
+        {
+            if search_overlay {
+                self.close_search_panel(window, cx);
+            }
             self.members_overlay = false;
             self.sidebar_overlay = false;
             self.status_menu = false;

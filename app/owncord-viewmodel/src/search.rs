@@ -280,7 +280,22 @@ fn regroup(hits: &mut [SearchHit]) {
 /// its plain text cut to a window around the first matched word.
 pub fn hit_preview(content: &str, terms: &[String]) -> Preview {
     let rich = owncord_text::parse(content);
-    owncord_text::search::preview(rich.text(), terms)
+    // One line of words: a line break reads as a space.
+    let flat: String = rich
+        .text()
+        .chars()
+        .map(|c| {
+            if matches!(
+                c,
+                '\n' | '\r' | '\u{b}' | '\u{c}' | '\u{85}' | '\u{2028}' | '\u{2029}'
+            ) {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    owncord_text::search::preview(&flat, terms)
 }
 
 /// When `hit` was sent, in `tz`; `None` when the server's time does not
@@ -522,6 +537,13 @@ mod tests {
         assert_eq!(p.text, "The lobby link");
         assert_eq!(p.hits.len(), 1);
         assert_eq!((p.hits[0].start, p.hits[0].end), (4, 9));
+    }
+
+    #[test]
+    fn line_breaks_in_a_preview_become_spaces() {
+        let p = hit_preview("one\ntwo\r\nlobby\u{2028}end", &["lobby".to_owned()]);
+        assert_eq!(p.text, "one two  lobby end");
+        assert_eq!((p.hits[0].start, p.hits[0].end), (9, 14));
     }
 
     #[test]

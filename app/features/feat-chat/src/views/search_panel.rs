@@ -160,8 +160,11 @@ impl ServerShell {
         {
             self.search_panel = None;
         }
-        // The panel takes the member list's place, overlay or docked.
+        // The panel takes the place of the member list, the pins or the
+        // thread, overlay or docked.
         self.members_overlay = false;
+        self.close_pins(cx);
+        self.close_thread(cx);
         let panel = self.search_panel.get_or_insert_with(|| SearchPanel {
             session,
             results: SearchResults::new(),
@@ -293,9 +296,25 @@ impl ServerShell {
     /// Closes the panel (its X); the member list comes back.
     pub(crate) fn close_search_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.search_panel.take().is_some() {
+            self.set_search_mode(SearchMode::Jump, window, cx);
             self.composer.focus(window, cx);
             cx.notify();
         }
+    }
+
+    /// Another panel takes the results' place. The words leave the field
+    /// too, so it does not offer them as a jump; a focus elsewhere stays.
+    pub(crate) fn replace_search_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(p) = self.search_panel.take() else {
+            return;
+        };
+        let focused = p.focus.contains_focused(window, cx) || self.search.is_focused(window, cx);
+        self.search.set_value(String::new(), window, cx);
+        self.set_search_mode(SearchMode::Jump, window, cx);
+        if focused {
+            self.composer.focus(window, cx);
+        }
+        cx.notify();
     }
 
     /// Moves the selection by `step` hits.
@@ -365,7 +384,7 @@ impl ServerShell {
                 let at = self.search_panel.as_ref().map_or(0, |p| p.pick);
                 self.open_hit(at, window, cx);
             }
-            "escape" => self.composer.focus(window, cx),
+            "escape" => self.close_search_panel(window, cx),
             _ => return,
         }
         cx.stop_propagation();
@@ -390,9 +409,10 @@ fn segmented(
                 .debug_selector(move || name.into())
                 .px(t.space.s3)
                 .py(t.space.s1)
+                .max_w(px(160.))
+                .truncate()
                 .text_size(t.text.sm)
                 .cursor_pointer()
-                .whitespace_nowrap()
                 .when(active, |d| {
                     d.bg(c.bg_active)
                         .text_color(c.header_primary)
@@ -608,16 +628,29 @@ pub(crate) fn search_panel(shell: &ServerShell, cx: &mut Context<ServerShell>) -
 
     let body = match status {
         SearchStatus::Idle => Vec::new(),
-        SearchStatus::Loading => (0..3)
-            .map(|i| {
-                div()
-                    .debug_selector(move || format!("search-skeleton-{i}"))
-                    .h(px(64.))
-                    .rounded(t.radius.md)
-                    .bg(c.bg_input)
-                    .into_any_element()
-            })
-            .collect(),
+        SearchStatus::Loading => {
+            let spinner = div()
+                .debug_selector(|| "search-spinner".into())
+                .flex()
+                .justify_center()
+                .pb(t.space.s1)
+                .child(
+                    icon(IconName::Loader)
+                        .size(px(24.))
+                        .text_color(c.text_muted),
+                )
+                .into_any_element();
+            std::iter::once(spinner)
+                .chain((0..3).map(|i| {
+                    div()
+                        .debug_selector(move || format!("search-skeleton-{i}"))
+                        .h(px(64.))
+                        .rounded(t.radius.md)
+                        .bg(c.bg_input)
+                        .into_any_element()
+                }))
+                .collect()
+        }
         SearchStatus::Failed(f) => vec![failed_state(f, cx, &t)],
         SearchStatus::Ready | SearchStatus::LoadingMore | SearchStatus::MoreFailed(_) => {
             if hits.is_empty() {
@@ -741,7 +774,7 @@ fn failed_state(
     match failure {
         SearchFailure::RateLimited => state_block(
             "search-rate-limited",
-            IconName::CircleAlert,
+            IconName::Timer,
             c.yellow,
             Text::new(Key::SearchRateLimited),
             None,
@@ -801,20 +834,15 @@ fn hit_list(
     let mut out: Vec<AnyElement> = Vec::new();
 
     if panel.results.too_broad() {
-        out.push(
-            div()
-                .debug_selector(|| "search-too-broad".into())
-                .px(t.space.s2)
-                .pb(t.space.s1)
-                .text_size(t.text.sm)
-                .text_color(c.text_warning)
-                .child(
-                    Text::new(Key::SearchTooBroad)
-                        .arg("count", SEARCH_PAGE.to_string())
-                        .resolve(),
-                )
-                .into_any_element(),
-        );
+        out.push(state_block(
+            "search-too-broad",
+            IconName::Funnel,
+            c.yellow,
+            Text::new(Key::SearchTooBroad).arg("count", SEARCH_PAGE.to_string()),
+            None,
+            None,
+            t,
+        ));
     }
 
     for (gi, group) in panel.results.groups().into_iter().enumerate() {
@@ -823,6 +851,7 @@ fn hit_list(
                 .debug_selector(move || format!("search-group-{gi}"))
                 .px(t.space.s2)
                 .pt(t.space.s2)
+                .truncate()
                 .text_size(t.text.xs)
                 .font_weight(FontWeight::BOLD)
                 .text_color(c.text_faint)
@@ -897,6 +926,7 @@ fn hit_list(
                                     .gap(t.space.s2)
                                     .child(
                                         div()
+                                            .min_w_0()
                                             .truncate()
                                             .text_size(t.text.sm)
                                             .font_weight(FontWeight::BOLD)
@@ -925,14 +955,17 @@ fn hit_list(
                                                 .text_color(c.text_muted),
                                         )
                                         .child(
-                                            Text::new(Key::SearchInThread)
-                                                .arg("name", hit.channel_name.clone())
-                                                .resolve(),
+                                            div().min_w_0().truncate().child(
+                                                Text::new(Key::SearchInThread)
+                                                    .arg("name", hit.channel_name.clone())
+                                                    .resolve(),
+                                            ),
                                         ),
                                 )
                             })
                             .child(
                                 div()
+                                    .line_clamp(3)
                                     .text_size(t.text.sm)
                                     .text_color(c.text_normal)
                                     .child(text),
