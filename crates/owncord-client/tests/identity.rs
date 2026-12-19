@@ -71,6 +71,7 @@ fn params(server: &FakeServer, keychain: &Keychain) -> ConnectParams {
             dirs: Vec::new(),
         }),
         server: None,
+        media: None,
     }
 }
 

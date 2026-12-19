@@ -32,7 +32,7 @@ use owncord_core::{
 use owncord_platform::{AccountKind, Keychain, KeychainAccount};
 use owncord_proto::payloads::UserStatus;
 use owncord_proto::{ChannelId, MessageId, RequestId, SessionId, UserId};
-use owncord_transport::{ServerAddr, Transport};
+use owncord_transport::{MediaKind, MediaReply, ServerAddr, Transport, TransportError};
 use owncord_voice_api::{
     CallOwnership, CallSecurity, PeerVolume, VoiceEngine, VoiceOutputKind, VoiceOutputReceiver,
 };
@@ -150,6 +150,9 @@ pub struct ConnectParams {
     /// checks ([`ServerMap`]); `None` for an in-process connector, whose
     /// calls then fail to connect.
     pub server: Option<ServerAddr>,
+    /// The transport pictures and files are fetched with
+    /// ([`ClientHandle::media_fetch`]); `None` fetches none.
+    pub media: Option<Arc<Transport>>,
 }
 
 impl std::fmt::Debug for ConnectParams {
@@ -186,6 +189,7 @@ impl ConnectParams {
             leave_owed: false,
             account: None,
             server: None,
+            media: None,
         }
     }
 
@@ -194,6 +198,7 @@ impl ConnectParams {
         Self {
             profile,
             server: Some(transport.addr().clone()),
+            media: Some(Arc::clone(&transport)),
             history: Arc::new(RestHistory::new(Arc::clone(&transport), token.clone())),
             dms: Arc::new(RestDms::new(Arc::clone(&transport), token.clone())),
             search: Arc::new(RestSearch::new(Arc::clone(&transport), token.clone())),
@@ -253,6 +258,7 @@ struct Entry {
     router: JoinHandle<()>,
     token: SecretString,
     account: Option<AccountData>,
+    media: Option<Arc<Transport>>,
     search: Arc<dyn SearchSource>,
 }
 
@@ -616,6 +622,12 @@ impl ClientHandle {
         Arc::clone(&self.inner.settings)
     }
 
+    /// The audio devices the OS offers now. Asks the OS: call it off the
+    /// UI thread.
+    pub fn audio_devices(&self) -> Vec<owncord_voice_api::DeviceInfo> {
+        self.inner.engine.devices()
+    }
+
     /// The voice orchestrator (diagnostics and tests).
     pub fn voice(&self) -> Arc<VoiceOrchestrator> {
         Arc::clone(&self.inner.voice)
@@ -740,6 +752,7 @@ impl ClientHandle {
                     router,
                     token: params.token,
                     account: params.account,
+                    media: params.media,
                     search: params.search,
                 },
             );
@@ -750,6 +763,16 @@ impl ClientHandle {
             id
         };
         Ok(id)
+    }
+
+    /// The fetch seam for an [`ImageStore`](crate::images::ImageStore):
+    /// media GETs of a live session with its transport and token, as
+    /// automatic image loads. A session that ended or has no transport
+    /// answers [`TransportError::Closed`](owncord_transport::TransportError).
+    pub fn media_fetch(&self) -> Arc<dyn crate::images::MediaFetch> {
+        Arc::new(SessionMedia {
+            inner: Arc::downgrade(&self.inner),
+        })
     }
 
     /// Loads the voice identity key of `params`' account when the peer pin
@@ -1360,6 +1383,34 @@ async fn remove_account(
     }
 }
 
+/// [`ClientHandle::media_fetch`]: looks the session up when a fetch starts,
+/// so no fetch starts after its session ended (one already running ends on
+/// its own or through `ImageStore::end_session`).
+struct SessionMedia {
+    inner: std::sync::Weak<Inner>,
+}
+
+impl crate::images::MediaFetch for SessionMedia {
+    fn fetch(
+        &self,
+        session: SessionId,
+        path: String,
+        cap: u64,
+    ) -> crate::images::store::BoxFuture<'_, Result<MediaReply, TransportError>> {
+        let found = self.inner.upgrade().and_then(|inner| {
+            let reg = lock(&inner.registry);
+            let entry = reg.sessions.get(&session)?;
+            Some((Arc::clone(entry.media.as_ref()?), entry.token.clone()))
+        });
+        Box::pin(async move {
+            let (transport, token) = found.ok_or(TransportError::Closed)?;
+            transport
+                .get_media(&path, Some(&token), Some(MediaKind::Image), cap)
+                .await
+        })
+    }
+}
+
 #[cfg(test)]
 #[allow(
     clippy::disallowed_methods,
@@ -1400,6 +1451,7 @@ mod tests {
                 leave_owed: false,
                 account: None,
                 server: None,
+                media: None,
             })
             .await
             .unwrap();
@@ -1436,5 +1488,27 @@ mod tests {
         assert!(!teardown.await.unwrap().aborted);
         assert_eq!(engine.close_count(), 1);
         assert_eq!(h.inner.teardowns.load(Ordering::SeqCst), 0);
+    }
+
+    /// Media fetches go only through a live session with a transport: an
+    /// unknown session and one over an in-process connector fetch nothing.
+    #[tokio::test]
+    async fn media_fetch_needs_a_live_session_with_a_transport() {
+        let (tx, rx) = output_channel();
+        let engine = Arc::new(FakeVoiceEngine::new(tx));
+        let client = Client::start(engine, rx, ClientTimings::default(), || {}).unwrap();
+        let fetch = client.handle().media_fetch();
+        let unknown = SessionId::new(99).unwrap();
+        let err = fetch
+            .fetch(unknown, "/api/v1/files/a/thumb".into(), 1024)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, TransportError::Closed));
+        drop(client);
+        let err = fetch
+            .fetch(unknown, "/api/v1/files/a/thumb".into(), 1024)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, TransportError::Closed), "client gone");
     }
 }

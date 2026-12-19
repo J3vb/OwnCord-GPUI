@@ -419,7 +419,7 @@ pub fn bottom_bar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl In
         .map(|n| SharedString::from(n.to_string()))
         .unwrap_or_default();
     let me = cx.entity().downgrade();
-    let (mute, deafen) = (me.clone(), me);
+    let (mute, deafen, settings) = (me.clone(), me.clone(), me);
     let buttons = shell.voice_buttons(cx);
     let own = shell.own_presence(cx);
     let own_line: SharedString = own.custom.as_ref().map_or_else(
@@ -520,8 +520,21 @@ pub fn bottom_bar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl In
                             deafen.update(cx, |s, cx| s.toggle_deafen(cx)).ok();
                         }),
                     ),
-                ), // Settings (UI-14) and Direct (UI-12) are drawn once their
-                   // screens exist, so no button shows that does nothing.
+                )
+                // Direct (UI-12) is drawn once its screen exists, so no
+                // button shows that does nothing.
+                .child(
+                    div().debug_selector(|| "user-settings".into()).child(
+                        Button::icon(
+                            "user-settings",
+                            IconName::Settings,
+                            Text::new(Key::Settings),
+                        )
+                        .on_click(move |_, cx| {
+                            settings.update(cx, |s, cx| s.open_settings(cx)).ok();
+                        }),
+                    ),
+                ),
         )
 }
 

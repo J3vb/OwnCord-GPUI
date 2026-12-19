@@ -26,6 +26,7 @@ members = [
     # start; a glob over an empty folder is a Cargo error.
     "app/features/feat-connect",
     "app/features/feat-chat",
+    "app/features/feat-settings",
     "app/owncord-app",
     "tests/interop",
     "xtask",
@@ -57,6 +58,7 @@ owncord-viewmodel = { path = "app/owncord-viewmodel" }
 owncord-ui = { path = "app/owncord-ui" }
 feat-connect = { path = "app/features/feat-connect" }
 feat-chat = { path = "app/features/feat-chat" }
+feat-settings = { path = "app/features/feat-settings" }
 owncord-testserver = { path = "crates/owncord-testserver" }
 owncord-bench = { path = "crates/owncord-bench" }
 
@@ -122,6 +124,13 @@ aws-lc-rs = { version = "1.15.0", default-features = false, features = ["aws-lc-
 webpki-roots = "1.0.4"
 reqwest = { version = "=0.13.5", default-features = false, features = ["rustls-no-provider", "http2"] }
 tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["connect", "__rustls-tls"] }
+# Image decoding (D-18, IMG-1), only in owncord-client: the format-specific
+# decoders behind `image::codecs` (png, zune-jpeg, gif, image-webp), the
+# version gpui already resolves, so `image::Frame` is the type RenderImage
+# takes.
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+# Byte-weighted image caches with pinning (D-28), only in owncord-client.
+quick_cache = { version = "0.8.0", default-features = false }
 # Files (D-28).
 tempfile = "3.23.0"
 directories = "6.0.0"
