@@ -52,7 +52,14 @@ impl DomainState {
         }
         // A revalidation in flight or owed replaces the rows: the jump must
         // replace it, even when the rows hold the message now.
-        if !win.fetching && !win.stale && !win.needs_fetch && win.rows.contains_key(&message) {
+        // A page in flight could evict the message once it lands.
+        let paging = win.older == HistoryEdge::Loading || win.newer == HistoryEdge::Loading;
+        if !win.fetching
+            && !paging
+            && !win.stale
+            && !win.needs_fetch
+            && win.rows.contains_key(&message)
+        {
             win.anchor = win.detached().then_some(message);
             win.jump_owed = false;
             return JumpStart::Answered(vec![DeltaKind::JumpTarget {
@@ -184,8 +191,10 @@ impl DomainState {
         win.rows.clear();
         win.held_live.clear();
         win.held_dropped = None;
+        let from = win.fetch_edits_from;
+        win.note_rechecks(from, fetched.iter().map(|m| m.id));
         for m in fetched {
-            let row = win.with_edits_since(win.fetch_edits_from, MessageRow::from_wire(m));
+            let row = win.with_edits_since(from, MessageRow::from_wire(m));
             win.rows.insert(m.id, Arc::new(row));
         }
         win.rows.extend(newer);

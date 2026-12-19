@@ -2714,6 +2714,7 @@ impl Task {
                 if out.revalidate {
                     self.start_fetch(ticket.window);
                 }
+                self.start_rechecks();
             }
             Err(_) if ticket.anchor.is_some() && !online => {
                 // The connection is gone: the jump stays owed and the

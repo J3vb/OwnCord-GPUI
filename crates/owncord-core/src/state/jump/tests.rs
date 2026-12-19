@@ -234,3 +234,24 @@ fn a_jump_drops_a_page_in_flight() {
     assert!(s.has_anchor(w()));
     assert_eq!(s.begin_fetch(w()).unwrap().anchor, Some(mid(5)));
 }
+
+/// A held message is read around again while a page is in flight: the page
+/// could evict it once it lands.
+#[test]
+fn a_page_in_flight_sends_a_held_message_through_a_read() {
+    let mut s = opened();
+    s.begin_page(w(), PageDir::Older).unwrap();
+    let JumpStart::Fetch(d) = s.jump_to(w(), mid(950)) else {
+        panic!("the page could evict the message");
+    };
+    assert!(
+        d.iter().any(|k| matches!(
+            k,
+            DeltaKind::HistoryChanged {
+                older: HistoryEdge::More,
+                ..
+            }
+        )),
+        "{d:?}"
+    );
+}
