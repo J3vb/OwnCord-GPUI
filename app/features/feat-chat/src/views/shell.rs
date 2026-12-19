@@ -721,6 +721,9 @@ impl ServerShell {
         if Self::fold(window) != Fold::Wide {
             self.members_overlay = !self.members_overlay;
             self.sidebar_overlay = false;
+            if self.members_overlay {
+                self.close_pins(cx);
+            }
             cx.notify();
             return;
         }

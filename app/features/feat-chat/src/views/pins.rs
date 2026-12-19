@@ -40,6 +40,8 @@ pub(crate) struct PinsList {
 impl ServerShell {
     /// Opens or closes the pins panel (the top bar's pin button).
     pub fn toggle_pins(&mut self, cx: &mut Context<Self>) {
+        // One right-hand panel at a time.
+        self.members_overlay = false;
         let navigator = self.models.read(cx).navigator.clone();
         navigator.update(cx, |n, cx| {
             if n.toggle_pins() {

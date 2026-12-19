@@ -780,6 +780,29 @@ fn the_pin_button_opens_the_pins_in_place_of_the_members(cx: &mut TestAppContext
     assert_eq!(vcx.read_entity(&shell, |s, _| s.pins()), None);
 }
 
+/// In a folded window the pins and the member overlay take turns: opening
+/// one closes the other.
+#[gpui::test]
+fn folded_pins_and_members_take_turns(cx: &mut TestAppContext) {
+    let (_shell, sent, mut vcx) = open(cx, size(px(640.), px(480.)));
+    *sent.10.borrow_mut() = vec![pinned(3)];
+    vcx.dispatch_action(feat_chat::actions::ToggleMembers);
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("member-overlay").is_some());
+
+    click(&mut vcx, "toggle-pins");
+    assert!(vcx.debug_bounds("pins-overlay").is_some());
+    assert!(
+        vcx.debug_bounds("member-overlay").is_none(),
+        "the members do not cover the pins"
+    );
+
+    vcx.dispatch_action(feat_chat::actions::ToggleMembers);
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("member-overlay").is_some());
+    assert!(vcx.debug_bounds("pins-overlay").is_none());
+}
+
 /// A pin change in the panel's channel reads the pins again (one in
 /// another channel does not); leaving the channel closes the panel.
 #[gpui::test]

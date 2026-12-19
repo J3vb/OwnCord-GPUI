@@ -208,9 +208,9 @@ pub enum DeltaKind {
         /// The whole set.
         policies: Arc<ServerPolicies>,
     },
-    /// A message of `channel` was pinned or unpinned (`chat_pinned`),
-    /// whether or not a window holds it: a pins list of the channel is
-    /// stale.
+    /// A pins list of `channel` is stale: a message was pinned or unpinned
+    /// (`chat_pinned`), whether or not a window holds it, or one that may
+    /// be pinned was edited or deleted (pinned, or not loaded).
     PinsChanged {
         /// The channel or DM.
         channel: ChannelId,
