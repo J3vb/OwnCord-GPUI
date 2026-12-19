@@ -504,3 +504,30 @@ fn a_change_elsewhere_fills_untouched_fields_and_one_save_runs_at_a_time(cx: &mu
     let state = vcx.update(|_, cx| view.read(cx).profile().state);
     assert_eq!(state, feat_settings::profile::SaveState::Saving);
 }
+
+#[gpui::test]
+fn a_notification_switch_saves_at_once_and_works_from_the_keyboard(cx: &mut TestAppContext) {
+    let (_, fake, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::Notifications);
+    let badge = |fake: &Fake| fake.store.get(registry::UNREAD_BADGE);
+    assert_eq!(badge(&fake), Some(SettingValue::Bool(true)));
+
+    click(&mut vcx, "settings-unread_badge-off");
+    assert_eq!(badge(&fake), Some(SettingValue::Bool(false)));
+    vcx.simulate_keystrokes("left");
+    vcx.run_until_parked();
+    assert_eq!(
+        badge(&fake),
+        Some(SettingValue::Bool(true)),
+        "arrows flip it"
+    );
+    click(&mut vcx, "settings-desktop-off");
+    assert_eq!(
+        fake.store.get(registry::DESKTOP_NOTIFICATIONS),
+        Some(SettingValue::Bool(false))
+    );
+    assert!(
+        vcx.debug_bounds("settings-sounds-on").is_none(),
+        "no switch for what this client does not do yet"
+    );
+}

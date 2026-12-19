@@ -138,6 +138,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
     owncord_ui::kit::application().run(move |cx| {
         owncord_ui::init(cx);
         crate::appearance::follow(handle.settings(), cx);
+        crate::notifications::follow(handle.settings(), cx);
         Tokio::init(cx, slot);
         let models = build_models(&handle, cx);
         alerts::install_silent(cx);

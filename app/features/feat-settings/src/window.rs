@@ -66,6 +66,8 @@ pub struct SettingsWindow {
     tab_focus: Vec<FocusHandle>,
     /// One focus stop per theme tile, in `pages::THEME_TILES` order.
     theme_focus: Vec<FocusHandle>,
+    /// The On and Off segments of each Notifications switch.
+    switch_focus: Vec<[FocusHandle; 2]>,
     /// Account > Profile.
     profile: ProfileEditor,
     /// The banner swatches: "No colour", each swatch, then a current
@@ -135,6 +137,15 @@ impl SettingsWindow {
             tab_focus: SettingsTab::ALL
                 .iter()
                 .map(|_| cx.focus_handle().tab_stop(true))
+                .collect(),
+            switch_focus: pages::NOTIFICATION_SWITCHES
+                .iter()
+                .map(|_| {
+                    [
+                        cx.focus_handle().tab_stop(true),
+                        cx.focus_handle().tab_stop(true),
+                    ]
+                })
                 .collect(),
             theme_focus: pages::THEME_TILES
                 .iter()
@@ -1235,8 +1246,101 @@ impl SettingsWindow {
         section(Key::ProfileHeading, [body], cx)
     }
 
+    /// Sets the on/off setting `key`.
+    pub fn set_switch(&mut self, key: &'static str, on: bool, cx: &mut Context<Self>) {
+        self.actions.store().set(key, SettingValue::Bool(on)).ok();
+        cx.notify();
+    }
+
+    /// A squared On | Off segmented control for the setting `key` (UI-15).
+    fn switch(
+        &self,
+        i: usize,
+        key: &'static str,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = *Theme::of(cx);
+        let c = t.colors;
+        let on = self
+            .actions
+            .store()
+            .get(key)
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let name = key.rsplit('.').next().unwrap_or(key);
+        let segments = [(true, Key::SettingOn), (false, Key::SettingOff)]
+            .into_iter()
+            .enumerate()
+            .map(|(j, (value, label))| {
+                let chosen = on == value;
+                let focus = self.switch_focus[i][j].clone();
+                let id = SharedString::from(format!(
+                    "settings-{name}-{}",
+                    if value { "on" } else { "off" }
+                ));
+                let sel = id.to_string();
+                div()
+                    .id(id)
+                    .debug_selector(move || sel.clone())
+                    .track_focus(&focus)
+                    .min_w(px(52.))
+                    .h(px(28.))
+                    .px(px(10.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .text_size(t.text.sm)
+                    .when(j == 1, |d| d.border_l_1().border_color(c.border))
+                    .map(|d| {
+                        if chosen {
+                            d.bg(c.accent).text_color(c.on_accent)
+                        } else {
+                            d.text_color(c.text_muted).hover(move |s| s.bg(c.bg_hover))
+                        }
+                    })
+                    .when(focus.is_focused(window), |d| {
+                        d.border_1().border_color(c.focus_ring)
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_switch(key, value, cx)))
+                    .on_key_down(cx.listener(move |this, ev: &gpui::KeyDownEvent, _, cx| {
+                        match ev.keystroke.key.as_str() {
+                            "enter" | "space" => this.set_switch(key, value, cx),
+                            "left" | "right" => this.set_switch(key, !on, cx),
+                            _ => return,
+                        }
+                        cx.stop_propagation();
+                    }))
+                    .child(Text::new(label).resolve())
+            });
+        div()
+            .flex()
+            .overflow_hidden()
+            .border_1()
+            .border_color(c.border)
+            .children(segments)
+            .into_any_element()
+    }
+
     fn page(&self, tab: SettingsTab, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         match tab {
+            SettingsTab::Notifications => {
+                let descriptions = [
+                    Key::SettingsDesktopNotificationsDesc,
+                    Key::SettingsUnreadBadgeDesc,
+                ];
+                let rows: Vec<AnyElement> = pages::NOTIFICATION_SWITCHES
+                    .iter()
+                    .zip(descriptions)
+                    .enumerate()
+                    .map(|(i, (&(key, label), desc))| {
+                        let control = self.switch(i, key, window, cx);
+                        row(label, Some(Text::new(desc).resolve()), control, cx)
+                    })
+                    .collect();
+                vec![section(Key::SettingsNotificationsHeading, rows, cx)]
+            }
             SettingsTab::Account => vec![self.profile_page(window, cx)],
             SettingsTab::Appearance => {
                 let tiles = self.theme_tiles(window, cx).into_any_element();
