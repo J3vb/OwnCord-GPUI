@@ -124,6 +124,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         client
             .handle()
             .set_peer_pins(Arc::clone(&persistence.peer_pins));
+        persistence.attach_settings(&client.handle().settings());
         (client, persistence)
     };
     let (client, persistence) = client;

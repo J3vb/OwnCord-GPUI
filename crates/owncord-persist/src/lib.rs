@@ -11,8 +11,8 @@
 //!
 //! Step 1 ships [`paths`], [`atomic`] writes, versioned [`document`]s, the
 //! [`writer`] task, the [`pins`] file document (section 11, TLS-12), the
-//! voice [`identity_pins`] document and the saved-server [`profiles`]
-//! document (section 4.9).
+//! voice [`identity_pins`] document, the saved-server [`profiles`]
+//! document (section 4.9) and the [`settings`] document (section 10.6).
 
 pub mod atomic;
 pub mod document;
@@ -21,6 +21,7 @@ pub mod identity_pins;
 pub mod paths;
 pub mod pins;
 pub mod profiles;
+pub mod settings;
 pub mod writer;
 
 pub use atomic::{
@@ -38,4 +39,5 @@ pub use pins::{MAX_PIN_ENTRIES, MAX_PIN_KEY_BYTES, MAX_PIN_VALUE_BYTES, PinFile}
 pub use profiles::{
     MAX_PROFILE_ACCOUNTS, MAX_PROFILE_FIELD_BYTES, MAX_PROFILES, ProfileEntry, ProfileFile,
 };
+pub use settings::{MAX_SETTINGS_ENTRIES, MAX_SETTINGS_KEY_BYTES, SettingsFile};
 pub use writer::{PersistWriter, WRITER_QUEUE_CAPACITY, WriterError, WriterHandle};
