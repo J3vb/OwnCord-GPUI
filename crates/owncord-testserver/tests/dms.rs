@@ -248,3 +248,37 @@ async fn the_dm_popup_at_the_bottom_reads_its_dm() {
         .await;
     h.finish().await;
 }
+
+/// Edge case: switching to another server stops reading this one's DM
+/// popup, so a DM that arrives meanwhile counts.
+#[tokio::test(start_paused = true)]
+async fn another_server_on_screen_stops_reading_the_popup() {
+    let server = FakeServer::new();
+    server.add_account(TOKEN, ME, "me");
+    let dm = server.add_dm(30, 1);
+    server.post_dm(dm, 30, "first");
+    let mut h = Harness::new(&server);
+    h.connected().await;
+    h.until("DM counted", |h| h.unread(dm) == Some(1)).await;
+    let base = *h.panes.borrow();
+    h.panes.send_replace(VisiblePanes {
+        open_dm: Some(c(dm)),
+        dm_at_bottom: true,
+        ..base
+    });
+    h.until("DM read", |h| h.unread(dm) == Some(0)).await;
+
+    h.panes.send_replace(VisiblePanes {
+        session_id: Some(SessionId::new(2).unwrap()),
+        main_channel: Some(c(1)),
+        ..VisiblePanes::default()
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    server.post_dm(dm, 30, "second");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    h.until("DM counted on the other server", |h| {
+        h.unread(dm) == Some(1)
+    })
+    .await;
+    h.finish().await;
+}

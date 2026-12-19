@@ -2564,6 +2564,15 @@ impl Task {
 
     fn apply_panes(&mut self, panes: VisiblePanes, live: Option<&Live>) {
         if panes.session_id.is_some_and(|s| s != self.id) {
+            // Another server is on screen: this one keeps its subscriptions
+            // but nothing of it is being read.
+            let p = self.subs.panes();
+            let read = ReadPanes {
+                reading: [None, None],
+                live: [p.main_channel, p.thread, p.open_dm],
+            };
+            let d = self.domain.set_read_panes(read);
+            self.emit(d);
             return;
         }
         for a in self.subs.update(panes, live.is_some()) {
