@@ -921,7 +921,7 @@ async fn sign_out_and_forget_remove_the_account_data() {
         blobs.put("f-1", b"picture").unwrap();
         assert!(dir.join("blobs").join("f-1").exists());
         let report = h.teardown(sid, kind).await;
-        // A write that comes after a sign-out creates nothing.
+        // A write that comes after any teardown creates nothing.
         blobs.put("f-2", b"late").unwrap();
         assert!(
             !report.logout_failed && !report.cleanup_failed,
@@ -938,8 +938,12 @@ async fn sign_out_and_forget_remove_the_account_data() {
     let [switch, sign_out, forget] = ids.try_into().unwrap();
     assert!(switch.1.exists());
     assert!(
-        switch.1.join("blobs").join("f-2").exists(),
-        "a switch keeps the cache"
+        switch.1.join("blobs").join("f-1").exists(),
+        "a switch keeps the cache's files"
+    );
+    assert!(
+        !switch.1.join("blobs").join("f-2").exists(),
+        "and closes it: no write after the switch"
     );
     assert_eq!(switch.2, KINDS.to_vec());
     assert_eq!(switch.3, 0, "no logout on a server switch");

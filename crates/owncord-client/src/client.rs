@@ -1347,11 +1347,10 @@ async fn teardown_steps(
     // 4. Cache (sign-out and forget): the account's keychain entries and
     // directories first, then the logout call. The profile's barrier is
     // still set, so a new session of the profile waits for this step.
-    if kind != TeardownKind::SwitchServer
-        && let Some(blobs) = &entry.blobs
-    {
-        // Closed before its directory goes, so no late write creates it
-        // again.
+    if let Some(blobs) = &entry.blobs {
+        // Closed on every teardown (closing keeps the files): before the
+        // directory goes, so no late write creates it again, and on a
+        // switch, so a later forget of this server finds no writer left.
         let blobs = Arc::clone(blobs);
         let _ = tokio::task::spawn_blocking(move || blobs.close()).await;
     }
