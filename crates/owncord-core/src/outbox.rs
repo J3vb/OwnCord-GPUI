@@ -17,7 +17,7 @@ use tokio::time::Instant;
 
 use owncord_text::RichText;
 
-use crate::rows::{Byline, FailReason, MessageKey, MessageRow, RowState, rich_of};
+use crate::rows::{Byline, FailReason, MessageKey, MessageRow, ReplyRef, RowState, rich_of};
 
 /// Most entries per (server, account).
 pub const MAX_OUTBOX_ENTRIES: usize = 64;
@@ -53,6 +53,15 @@ pub enum OutboxError {
     InFlight,
 }
 
+/// The message a send replies to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReplyTo {
+    /// The replied-to message.
+    pub id: MessageId,
+    /// Ping its author.
+    pub ping: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum EntryState {
     Pending,
@@ -66,6 +75,7 @@ struct Entry {
     content: Arc<str>,
     /// `content` parsed once for every echo built from it.
     rich: Arc<RichText>,
+    reply: Option<ReplyTo>,
     state: EntryState,
     /// Envelope id of the latest frame written for it.
     request: Option<RequestId>,
@@ -82,6 +92,7 @@ impl std::fmt::Debug for Entry {
             .field("id", &self.id)
             .field("channel", &self.channel)
             .field("content_len", &self.content.len())
+            .field("reply", &self.reply)
             .field("state", &self.state)
             .field("resent", &self.resent)
             .finish_non_exhaustive()
@@ -163,6 +174,22 @@ impl Outbox {
         millis: u64,
         random: [u8; 16],
     ) -> Result<ClientMessageId, OutboxError> {
+        self.enqueue_reply(channel, content, None, millis, random)
+    }
+
+    /// [`Outbox::enqueue`] for a message that may reply to another.
+    ///
+    /// # Errors
+    ///
+    /// As [`Outbox::enqueue`].
+    pub fn enqueue_reply(
+        &mut self,
+        channel: ChannelId,
+        content: &str,
+        reply: Option<ReplyTo>,
+        millis: u64,
+        random: [u8; 16],
+    ) -> Result<ClientMessageId, OutboxError> {
         if content.trim().is_empty() {
             return Err(OutboxError::Empty);
         }
@@ -180,6 +207,7 @@ impl Outbox {
             channel,
             content: Arc::from(content),
             rich: rich_of(content),
+            reply,
             state: EntryState::Pending,
             request: None,
             written_at: None,
@@ -203,8 +231,8 @@ impl Outbox {
         Some(ChatSend {
             channel_id: e.channel,
             content: e.content.to_string(),
-            reply_to: None,
-            reply_ping: false,
+            reply_to: e.reply.map(|r| r.id),
+            reply_ping: e.reply.is_some_and(|r| r.ping),
             attachments: Vec::new(),
             client_message_id: Some(e.id),
         })
@@ -405,6 +433,12 @@ fn echo(e: &Entry, me: UserId, my_name: &Arc<str>) -> MessageRow {
         link_cards: Default::default(),
         client_message_id: Some(e.id),
         mentions: Default::default(),
+        reply: e.reply.map(|r| {
+            Arc::new(ReplyRef {
+                id: r.id,
+                snippet: None,
+            })
+        }),
         reactions: Arc::default(),
         pinned: false,
         state: match e.state {
@@ -538,5 +572,32 @@ mod tests {
         assert_eq!(row.state, RowState::Pending);
         assert!(!format!("{row:?}").contains("sentinel-outbox"));
         assert!(!format!("{o:?}").contains("sentinel-outbox"));
+    }
+
+    #[test]
+    fn a_reply_carries_its_parent_in_the_frame_and_the_echo() {
+        let t = Instant::now();
+        let me = UserId::new(1).unwrap();
+        let name: Arc<str> = Arc::from("me");
+        let parent = MessageId::new(40).unwrap();
+        let mut o = Outbox::new();
+        let to = ReplyTo {
+            id: parent,
+            ping: true,
+        };
+        let a = o
+            .enqueue_reply(ch(), "yes", Some(to), NOW_MS, [3; 16])
+            .unwrap();
+        let f = o.frame_for(a, req(3), t).unwrap();
+        assert_eq!(f.reply_to, Some(parent));
+        assert!(f.reply_ping);
+        let echo = o.echo_row(a, me, &name).unwrap();
+        assert_eq!(echo.reply.as_ref().map(|r| r.id), Some(parent));
+
+        let b = o.enqueue(ch(), "plain", NOW_MS, [4; 16]).unwrap();
+        let f = o.frame_for(b, req(4), t).unwrap();
+        assert_eq!(f.reply_to, None);
+        assert!(!f.reply_ping);
+        assert!(o.echo_row(b, me, &name).unwrap().reply.is_none());
     }
 }

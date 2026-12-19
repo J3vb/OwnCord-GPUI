@@ -174,6 +174,52 @@ pub struct Attachment {
     pub height: Option<u32>,
 }
 
+/// The author block of a [`ReferencedMessage`]; `null` once redacted.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ReferencedAuthor {
+    /// Author id.
+    pub id: UserId,
+    /// Author handle.
+    pub username: String,
+    /// Avatar path or URL (validated before any fetch, TLS-8).
+    #[serde(default)]
+    pub avatar: Option<String>,
+}
+
+/// `referenced_message`: the replied-to message as a snippet. A deleted
+/// parent is redacted (`deleted: true`, no `user`, empty `content`).
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+pub struct ReferencedMessage {
+    /// The parent.
+    pub id: MessageId,
+    /// Its author; `None` when redacted.
+    #[serde(default)]
+    pub user: Option<ReferencedAuthor>,
+    /// Its text cut to 100 characters (markup, not rendered).
+    #[serde(default)]
+    pub content: String,
+    /// The parent was deleted.
+    #[serde(default)]
+    pub deleted: bool,
+    /// The parent has attachments.
+    #[serde(default)]
+    pub has_attachments: bool,
+    /// Set when the parent was imported; its name is shown instead of `user`.
+    #[serde(default, deserialize_with = "lenient")]
+    pub imported_author: Option<ImportedAuthor>,
+}
+
+impl fmt::Debug for ReferencedMessage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ReferencedMessage")
+            .field("id", &self.id)
+            .field("author", &self.user.as_ref().map(|u| u.id))
+            .field("content_len", &self.content.len())
+            .field("deleted", &self.deleted)
+            .finish_non_exhaustive()
+    }
+}
+
 /// `chat_message` (server to client, sequenced). Content-bearing: `Debug`
 /// prints ids and sizes only.
 #[derive(Clone, PartialEq, Eq, Deserialize)]
@@ -189,6 +235,11 @@ pub struct ChatMessage {
     /// The replied-to message.
     #[serde(default)]
     pub reply_to: Option<MessageId>,
+    /// A snippet of the replied-to message, so a reply to a message that is
+    /// not loaded still shows who and what. `null` when the parent is gone,
+    /// in another channel, or the frame was replayed.
+    #[serde(default)]
+    pub referenced_message: Option<ReferencedMessage>,
     /// When it was sent.
     pub timestamp: Timestamp,
     /// Set when edited.

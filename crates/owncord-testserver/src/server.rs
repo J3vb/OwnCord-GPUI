@@ -873,6 +873,21 @@ impl State {
             "user": {"id": account.id, "username": account.name},
             "content": p["content"], "timestamp": ts
         });
+        if let Some(parent) = p["reply_to"].as_i64() {
+            msg["reply_to"] = json!(parent);
+            if let Some((_, m)) = self.find(parent) {
+                let text: String = m["content"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .chars()
+                    .take(100)
+                    .collect();
+                msg["referenced_message"] = json!({
+                    "id": parent, "user": m["user"], "content": text,
+                    "deleted": false, "has_attachments": false
+                });
+            }
+        }
         self.messages
             .entry(channel)
             .or_default()

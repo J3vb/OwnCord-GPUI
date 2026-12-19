@@ -23,10 +23,10 @@ use std::time::Duration;
 use owncord_core::actions::{ActionOutcome, MessageAction};
 use owncord_core::presence::PresenceChange;
 use owncord_core::{
-    ConnectionState, Connector, DeltaGroup, DeltaKind, HistorySource, LeaveOutcome, RestHistory,
-    Rev, SendTicket, ServerSession, SessionCommand, SessionConfig, SessionHandle, SessionParams,
-    SharedAccumulator, SystemClock, TransportConnector, VisiblePanes, WallClock, WindowKey,
-    new_request_id,
+    ConnectionState, Connector, DeltaGroup, DeltaKind, HistorySource, LeaveOutcome, ReplyTo,
+    RestHistory, Rev, SendTicket, ServerSession, SessionCommand, SessionConfig, SessionHandle,
+    SessionParams, SharedAccumulator, SystemClock, TransportConnector, VisiblePanes, WallClock,
+    WindowKey, new_request_id,
 };
 use owncord_platform::{AccountKind, Keychain, KeychainAccount};
 use owncord_proto::payloads::UserStatus;
@@ -789,6 +789,23 @@ impl ClientHandle {
         Ok(self
             .session_handle(session)?
             .send_message(channel, content)?)
+    }
+
+    /// Sends a chat message replying to `to` (the reply bar's target).
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn send_reply(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        content: String,
+        to: ReplyTo,
+    ) -> Result<SendTicket, ClientError> {
+        Ok(self
+            .session_handle(session)?
+            .send_reply(channel, content, Some(to))?)
     }
 
     /// Edits, deletes, reacts to or pins `message` in `channel`. The

@@ -39,11 +39,11 @@ pub use connection::{
 pub use delta::{Delta, DeltaGroup, DeltaKind, HistoryEdge, Rev, WindowKey};
 pub use error::{ApiError, Busy, SessionError, TerminalReason};
 pub use history::{HistoryQuery, HistorySource, RestHistory};
-pub use outbox::{Outbox, OutboxError};
+pub use outbox::{Outbox, OutboxError, ReplyTo};
 pub use rows::{
     Byline, CategoryRow, ChannelRow, EmojiRow, FailReason, GameActivity, ListeningActivity,
-    MemberRow, MemberTimeout, Mentions, MessageKey, MessageRow, PresenceRow, Reaction, RoleRow,
-    RowState, ServerPolicies, StickerRow, UnreadRow, rich_of, warm_markup,
+    MemberRow, MemberTimeout, Mentions, MessageKey, MessageRow, PresenceRow, Reaction, ReplyRef,
+    ReplySnippet, RoleRow, RowState, ServerPolicies, StickerRow, UnreadRow, rich_of, warm_markup,
 };
 pub use server_state::{ServerState, emoji_by_shortcode};
 pub use session::{

@@ -657,6 +657,7 @@ const FIELDS: &[(&str, &str, Keys)] = &[
             ("client_message_id", false),
             ("kind", false),
             ("reactions", false),
+            ("referenced_message", false),
         ],
     ),
     (

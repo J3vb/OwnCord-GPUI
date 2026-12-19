@@ -201,12 +201,21 @@ impl Window {
             return row;
         };
         let mut row = row;
-        for (_, c) in self
-            .recent_edits
-            .iter()
-            .filter(|(n, c)| *n >= from && c.message_id() == id)
+        let parent = row.reply.as_ref().map(|r| r.id);
+        for (_, c) in self.recent_edits.iter().filter(|(n, _)| *n >= from) {
+            if c.message_id() == id {
+                c.apply(&mut row);
+            } else if Some(c.message_id()) == parent
+                && let RecentChange::Edit(e) = c
+            {
+                row.refresh_reply(e.message_id, &e.content);
+            }
+        }
+        // A parent deleted while the page was read: its snippet is gone.
+        if let Some(parent) = row.reply.as_ref().map(|r| r.id)
+            && self.recent_deletes.contains(&parent)
         {
-            c.apply(&mut row);
+            row.redact_reply(parent);
         }
         self.with_marks_since(from, row)
     }
@@ -1436,6 +1445,7 @@ impl DomainState {
             link_cards: Default::default(),
             client_message_id: Some(local),
             mentions: Default::default(),
+            reply: None,
             reactions: Arc::default(),
             pinned: false,
             state: RowState::Delivered,
@@ -1472,17 +1482,19 @@ impl DomainState {
             edit_row(&mut row, e);
             *held = Arc::new(row);
         }
-        let Some(old) = win.rows.get(&e.message_id) else {
-            return Vec::new();
-        };
-        let mut row = (**old).clone();
-        edit_row(&mut row, e);
-        if row == **old {
-            return Vec::new();
+        let mut out = Vec::new();
+        if let Some(old) = win.rows.get(&e.message_id) {
+            let mut row = (**old).clone();
+            edit_row(&mut row, e);
+            if row != **old {
+                let row = Arc::new(row);
+                win.rows.insert(e.message_id, Arc::clone(&row));
+                out.push(DeltaKind::MessageReplaced { window: w, row });
+            }
         }
-        let row = Arc::new(row);
-        win.rows.insert(e.message_id, Arc::clone(&row));
-        vec![DeltaKind::MessageReplaced { window: w, row }]
+        // Replies to it show the new text.
+        out.extend(win.refresh_replies_to(w, e.message_id, &e.content));
+        out
     }
 
     /// `message_link_previews`: replaces a loaded or held row's cards unless
@@ -1523,14 +1535,16 @@ impl DomainState {
         }
         win.remember_delete(d.message_id);
         win.held_live.remove(&d.message_id);
+        let mut out = Vec::new();
         if win.rows.remove(&d.message_id).is_some() {
-            vec![DeltaKind::MessageRemoved {
+            out.push(DeltaKind::MessageRemoved {
                 window: w,
                 key: MessageKey::Server(d.message_id),
-            }]
-        } else {
-            Vec::new()
+            });
         }
+        // Replies to it now say the original was deleted.
+        out.extend(win.redact_replies_to(w, d.message_id));
+        out
     }
 
     /// A user send: the echo row is appended to its window, if open.

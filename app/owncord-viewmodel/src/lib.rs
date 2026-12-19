@@ -13,6 +13,7 @@
 //! only the ones that changed.
 
 pub mod activity;
+pub mod autocomplete;
 pub mod channel_tree;
 pub mod composer_draft;
 #[cfg(feature = "fixtures")]

@@ -198,12 +198,116 @@ pub struct MessageRow {
     pub client_message_id: Option<ClientMessageId>,
     /// The mentions the server honoured: only those are drawn as pings.
     pub mentions: Mentions,
+    /// The message this one replies to, with what is known of it.
+    pub reply: Option<Arc<ReplyRef>>,
     /// Reaction totals, in the server's order (a new emoji goes last).
     pub reactions: Arc<[Reaction]>,
     /// Pinned in its channel.
     pub pinned: bool,
     /// Delivery state.
     pub state: RowState,
+}
+
+/// The server cuts a reply snippet to this many characters.
+pub const REPLY_SNIPPET_CHARS: usize = 100;
+
+/// The replied-to message of a reply. The server's snippet when it sent
+/// one; otherwise only the id, and the view looks the parent up in the
+/// loaded rows (then "unknown message").
+#[derive(Clone, PartialEq, Eq)]
+pub struct ReplyRef {
+    /// The parent.
+    pub id: MessageId,
+    /// The server's snippet, `None` when it sent none (a replayed frame,
+    /// an older server).
+    pub snippet: Option<ReplySnippet>,
+}
+
+/// What the server said about a replied-to message.
+#[derive(Clone, PartialEq, Eq)]
+pub enum ReplySnippet {
+    /// The parent was deleted (redacted: no author, no text).
+    Deleted,
+    /// The parent as it was when this message was read.
+    Live {
+        /// Its author; `None` for an imported parent.
+        author: Option<UserId>,
+        /// The name to show: the imported name, else the handle (the view
+        /// prefers the member's current display name when it knows them).
+        author_name: Arc<str>,
+        /// Its text, cut by the server to 100 characters (markup).
+        text: Arc<str>,
+        /// It has attachments (shown when the text is empty).
+        has_attachments: bool,
+    },
+}
+
+impl fmt::Debug for ReplySnippet {
+    /// Never the text (LOG-1).
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Deleted => f.write_str("Deleted"),
+            Self::Live {
+                author,
+                text,
+                has_attachments,
+                ..
+            } => f
+                .debug_struct("Live")
+                .field("author", author)
+                .field("text_len", &text.len())
+                .field("has_attachments", has_attachments)
+                .finish_non_exhaustive(),
+        }
+    }
+}
+
+impl fmt::Debug for ReplyRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let snippet = match &self.snippet {
+            None => "none",
+            Some(ReplySnippet::Deleted) => "deleted",
+            Some(ReplySnippet::Live { .. }) => "live",
+        };
+        f.debug_struct("ReplyRef")
+            .field("id", &self.id)
+            .field("snippet", &snippet)
+            .finish()
+    }
+}
+
+impl ReplyRef {
+    fn from_wire(m: &ChatMessage) -> Option<Arc<Self>> {
+        let id = m
+            .reply_to
+            .or_else(|| m.referenced_message.as_ref().map(|r| r.id))?;
+        let snippet = m
+            .referenced_message
+            .as_ref()
+            .filter(|r| r.id == id)
+            .map(|r| {
+                if r.deleted {
+                    return ReplySnippet::Deleted;
+                }
+                let name = r
+                    .imported_author
+                    .as_ref()
+                    .map(|i| i.name.as_str())
+                    .or_else(|| r.user.as_ref().map(|u| u.username.as_str()))
+                    .unwrap_or_default();
+                ReplySnippet::Live {
+                    author: r
+                        .user
+                        .as_ref()
+                        .filter(|_| r.imported_author.is_none())
+                        .map(|u| u.id),
+                    author_name: Arc::from(name),
+                    text: Arc::from(r.content.as_str()),
+                    has_attachments: r.has_attachments,
+                }
+            });
+        Some(Arc::new(Self { id, snippet }))
+    }
 }
 
 /// One emoji's total on a message.
@@ -305,6 +409,7 @@ impl MessageRow {
                 users: m.mentions.as_slice().into(),
                 roles: m.mention_roles.as_slice().into(),
             },
+            reply: ReplyRef::from_wire(m),
             reactions: m
                 .reactions
                 .iter()
@@ -329,6 +434,56 @@ impl MessageRow {
     pub fn set_content(&mut self, content: &str) {
         self.content = Arc::from(content);
         self.rich = rich_of(content);
+    }
+
+    /// The parent `id` was deleted: a snippet of it is redacted. `false`
+    /// when this row does not reply to it.
+    pub fn redact_reply(&mut self, id: MessageId) -> bool {
+        match &self.reply {
+            Some(r) if r.id == id && r.snippet != Some(ReplySnippet::Deleted) => {
+                self.reply = Some(Arc::new(ReplyRef {
+                    id,
+                    snippet: Some(ReplySnippet::Deleted),
+                }));
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The parent `id` was edited to `content`: a live snippet of it shows
+    /// the new text, cut like the server's (100 characters). `false` when
+    /// nothing changed.
+    pub fn refresh_reply(&mut self, id: MessageId, content: &str) -> bool {
+        let Some(r) = &self.reply else {
+            return false;
+        };
+        let Some(ReplySnippet::Live {
+            author,
+            author_name,
+            text,
+            has_attachments,
+        }) = &r.snippet
+        else {
+            return false;
+        };
+        if r.id != id {
+            return false;
+        }
+        let cut: String = content.chars().take(REPLY_SNIPPET_CHARS).collect();
+        if **text == *cut {
+            return false;
+        }
+        self.reply = Some(Arc::new(ReplyRef {
+            id,
+            snippet: Some(ReplySnippet::Live {
+                author: *author,
+                author_name: Arc::clone(author_name),
+                text: Arc::from(cut),
+                has_attachments: *has_attachments,
+            }),
+        }));
+        true
     }
 
     /// Applies one user's reaction change. The viewer's own change is
