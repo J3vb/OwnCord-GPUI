@@ -6,7 +6,8 @@ use std::fmt;
 use std::sync::Arc;
 
 use owncord_proto::payloads::{
-    ChannelKind, ChatMessage, MessageKind, ReactionAction, ReadyChannel, UserStatus,
+    Attachment, ChannelKind, ChatMessage, LinkPreview, MessageKind, ReactionAction, ReadyChannel,
+    UserStatus,
 };
 use owncord_proto::{
     CategoryId, ChannelId, ClientMessageId, MessageId, RoleId, UserId, WsErrorCode,
@@ -184,8 +185,10 @@ pub struct MessageRow {
     pub timestamp: Arc<str>,
     /// When last edited.
     pub edited_at: Option<Arc<str>>,
-    /// Number of attachments.
-    pub attachments: u32,
+    /// The attachments, in server order.
+    pub attachments: Arc<[Attachment]>,
+    /// The link cards the server built for this message.
+    pub link_cards: LinkCards,
     /// The retry-safe id, when this row was sent by this client.
     pub client_message_id: Option<ClientMessageId>,
     /// The mentions the server honoured: only those are drawn as pings.
@@ -208,6 +211,38 @@ pub struct Reaction {
     pub count: u32,
     /// The viewer is one of them.
     pub me: bool,
+}
+
+/// A message's link cards and the message version they stand for
+/// (protocol.md "message_link_previews"). A history row carries the
+/// message's own version, so a frame built for an older text is dropped even
+/// when the row has no cards.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LinkCards {
+    /// The `content_version` (`edited_at`, else `timestamp`); empty for an
+    /// echo. Plain string order is time order.
+    pub version: Arc<str>,
+    /// The cards, at most five.
+    pub cards: Arc<[LinkPreview]>,
+}
+
+impl LinkCards {
+    /// Takes `cards` built for `version` unless the cards held stand for a
+    /// newer version; an equal version replaces (two edits in one second
+    /// share it, and the later frame is the newer state). Reports a change.
+    pub fn offer(&mut self, version: &str, cards: &[LinkPreview]) -> bool {
+        if version < &*self.version {
+            return false;
+        }
+        let changed = *self.cards != *cards;
+        if &*self.version != version {
+            self.version = Arc::from(version);
+        }
+        if changed {
+            self.cards = cards.into();
+        }
+        changed
+    }
 }
 
 /// The mentions the server honoured for a message: `@everyone` and `@here`
@@ -253,7 +288,11 @@ impl MessageRow {
             rich: rich_of(&m.content),
             timestamp: Arc::from(m.timestamp.0.as_str()),
             edited_at: m.edited_at.as_ref().map(|t| Arc::from(t.0.as_str())),
-            attachments: u32::try_from(m.attachments.len()).unwrap_or(u32::MAX),
+            attachments: m.attachments.as_slice().into(),
+            link_cards: LinkCards {
+                version: Arc::from(m.edited_at.as_ref().unwrap_or(&m.timestamp).0.as_str()),
+                cards: m.link_previews.as_slice().into(),
+            },
             client_message_id: m.client_message_id,
             mentions: Mentions {
                 everyone: m.mentions_everyone,
@@ -348,6 +387,8 @@ impl fmt::Debug for MessageRow {
             .field("byline", &self.byline)
             .field("kind", &self.kind)
             .field("content_len", &self.content.len())
+            .field("attachments", &self.attachments.len())
+            .field("link_cards", &self.link_cards.cards.len())
             .field("state", &self.state)
             .finish_non_exhaustive()
     }
@@ -731,5 +772,47 @@ mod tests {
         assert_eq!(pin.kind, Some(MessageKind::Known(ChatMessageKind::PinAdd)));
         assert!(pin.is_server_row());
         assert!(row(r#","kind":"from_a_newer_server""#).is_server_row());
+    }
+
+    #[test]
+    fn history_rows_carry_attachments_and_cards_for_their_version() {
+        let hash = "a".repeat(64);
+        let r = row(&format!(
+            r#","edited_at":"2026-11-13 10:15:31",
+                "attachments":[{{"id":"u1","filename":"a.png","size":3,"width":2,"height":1}}],
+                "link_previews":[{{"url":"https://e.example/","title":"T",
+                    "image":{{"hash":"{hash}","width":4,"height":2}}}}]"#
+        ));
+        assert_eq!(r.attachments.len(), 1);
+        assert_eq!(r.attachments[0].width, Some(2));
+        assert_eq!(&*r.link_cards.version, "2026-11-13 10:15:31");
+        assert_eq!(r.link_cards.cards[0].title.as_deref(), Some("T"));
+        assert_eq!(&*row("").link_cards.version, "t");
+        assert!(row("").link_cards.cards.is_empty());
+    }
+
+    /// Older frames lose, equal and newer ones replace, and a row without
+    /// cards still drops a frame built for an older text.
+    #[test]
+    fn link_cards_take_only_frames_at_least_as_new() {
+        let card = |t: &str| {
+            let r = row(&format!(
+                r#","link_previews":[{{"url":"https://e.example/","title":"{t}"}}]"#
+            ));
+            r.link_cards.cards[0].clone()
+        };
+        let mut held = LinkCards {
+            version: Arc::from("2026-01-01 00:00:02"),
+            cards: Arc::from([]),
+        };
+        assert!(!held.offer("2026-01-01 00:00:01", &[card("old")]));
+        assert!(held.cards.is_empty());
+        assert!(held.offer("2026-01-01 00:00:02", &[card("same")]));
+        assert!(held.offer("2026-01-01 00:00:02", &[card("later frame")]));
+        assert_eq!(held.cards[0].title.as_deref(), Some("later frame"));
+        assert!(!held.offer("2026-01-01 00:00:02", &[card("later frame")]));
+        assert!(held.offer("2026-01-01 00:00:03", &[]));
+        assert!(held.cards.is_empty());
+        assert_eq!(&*held.version, "2026-01-01 00:00:03");
     }
 }

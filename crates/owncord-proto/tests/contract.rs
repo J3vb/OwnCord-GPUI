@@ -17,11 +17,12 @@ use owncord_proto::payloads::{
     Auth, AuthError, AuthOk, ChannelActivity, ChannelCreate, ChannelDelete, ChannelUpdate,
     ChatBulkDeleted, ChatDelete, ChatDeleted, ChatEdit, ChatEdited, ChatMessage, ChatPinned,
     ChatSend, ChatSendOk, ErrorFrame, MemberBan, MemberJoin, MemberTimeouts, MemberUpdate,
-    MemberUpdateBatch, MentionCount, Ping, Pong, Presence, PresenceBatch, ReactionAdd,
-    ReactionRemove, ReactionTarget, ReactionUpdate, ReadState, Ready, RolesUpdate, ServerPayload,
-    ServerRestart, Typing, UserUpdate, VoiceDeafen, VoiceDisconnected, VoiceE2eeAnnounceIn,
-    VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceMoved,
-    VoiceMute, VoiceRosterFrame, VoiceSpeak, VoiceStateFrame, VoiceTokenFrame, VoiceWatch,
+    MemberUpdateBatch, MentionCount, MessageLinkPreviews, Ping, Pong, Presence, PresenceBatch,
+    ReactionAdd, ReactionRemove, ReactionTarget, ReactionUpdate, ReadState, Ready, RolesUpdate,
+    ServerPayload, ServerRestart, Typing, UserUpdate, VoiceDeafen, VoiceDisconnected,
+    VoiceE2eeAnnounceIn, VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest,
+    VoiceLeft, VoiceMoved, VoiceMute, VoiceRosterFrame, VoiceSpeak, VoiceStateFrame,
+    VoiceTokenFrame, VoiceWatch,
 };
 use owncord_proto::{
     ChannelId, ClientFrame, ClientMsgType, Envelope, MessageId, OWNCORD_COMMIT, PROTOCOL_EPOCH,
@@ -144,6 +145,7 @@ fn decoder(kind: &str) -> Option<Decoder> {
         "chat_bulk_deleted" => d::<ChatBulkDeleted>,
         "chat_pinned" => d::<ChatPinned>,
         "reaction_update" => d::<ReactionUpdate>,
+        "message_link_previews" => d::<MessageLinkPreviews>,
         "channel_create" => d::<ChannelCreate>,
         "channel_update" => d::<ChannelUpdate>,
         "channel_delete" => d::<ChannelDelete>,
@@ -261,7 +263,7 @@ const BASELINE: &[&str] = &[
 
 /// Modelled types no epoch-2 fixture journey carries: each has a doc-sample
 /// decode test next to its payload instead.
-const MODELLED_WITHOUT_FIXTURE: &[&str] = &["member_update_batch"];
+const MODELLED_WITHOUT_FIXTURE: &[&str] = &["member_update_batch", "message_link_previews"];
 
 #[test]
 fn coverage_baseline_is_modelled() {

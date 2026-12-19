@@ -190,6 +190,7 @@ mod tests {
             kind: None,
             webhook_author: None,
             imported_author: None,
+            link_previews: Vec::new(),
         }
     }
 
