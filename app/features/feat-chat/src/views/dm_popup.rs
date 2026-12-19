@@ -95,6 +95,7 @@ impl DirectDock {
             revealed: Revealed::default(),
             names: Rc::clone(&self.names),
             session,
+            window: entity.clone(),
         });
         let padding = Theme::of(cx).space.s3;
         let models = self.models.clone();
