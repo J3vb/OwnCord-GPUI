@@ -51,6 +51,7 @@ fn channel(
         can_send: None,
         nsfw: false,
         private: false,
+        nsfw_acknowledged: false,
     })
 }
 

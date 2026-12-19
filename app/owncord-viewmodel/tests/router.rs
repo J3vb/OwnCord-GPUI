@@ -44,6 +44,7 @@ fn channel(id: i64, name: &str) -> Arc<ChannelRow> {
         can_send: None,
         nsfw: false,
         private: false,
+        nsfw_acknowledged: false,
     })
 }
 

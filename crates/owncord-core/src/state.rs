@@ -21,6 +21,7 @@ use crate::members::{Members, ReadyMembers};
 use crate::outbox::{Ack, Outbox};
 use crate::read_state::{ReadPanes, ReadTracker};
 use crate::rows::{Byline, ChannelRow, MessageKey, MessageRow, RowState};
+use crate::server_state::ServerState;
 use crate::typing::TypingState;
 
 /// Rows kept per open window (section 8: 500 per open conversation).
@@ -272,6 +273,7 @@ pub struct DomainState {
     /// was in when it announced (keys are per join).
     voice_keys: BTreeMap<UserId, (ChannelId, Arc<VoiceE2eeAnnounceIn>)>,
     members: Members,
+    server: ServerState,
     typing: TypingState,
     read: ReadTracker,
     outbox: Outbox,
@@ -312,6 +314,33 @@ impl DomainState {
     /// Members, presence, roles and timeouts.
     pub fn members(&self) -> &Members {
         &self.members
+    }
+
+    /// Policies, sidebar pins, categories, emoji and stickers.
+    pub fn server(&self) -> &ServerState {
+        &self.server
+    }
+
+    /// The server-wide reducer, for the session's dispatch.
+    pub fn server_mut(&mut self) -> &mut ServerState {
+        &mut self.server
+    }
+
+    /// `nsfw_ack`: the viewer's consent for a channel changed on another of
+    /// their devices.
+    pub fn apply_nsfw_ack(&mut self, channel: ChannelId, acknowledged: bool) -> Vec<DeltaKind> {
+        let Some(old) = self.channels.get(&channel) else {
+            return Vec::new();
+        };
+        if old.nsfw_acknowledged == acknowledged {
+            return Vec::new();
+        }
+        let mut row = (**old).clone();
+        row.nsfw_acknowledged = acknowledged;
+        self.channels.insert(channel, Arc::new(row));
+        vec![DeltaKind::ChannelTreeChanged {
+            channels: self.channel_tree(),
+        }]
     }
 
     /// The member reducer, for the session's dispatch.

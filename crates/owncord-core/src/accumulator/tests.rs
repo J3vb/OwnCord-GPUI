@@ -469,6 +469,26 @@ fn unread_is_last_write_wins_per_channel_and_dropped_with_the_channel() {
 }
 
 #[test]
+fn whole_value_kinds_are_last_write_wins_per_kind() {
+    let mut a = DeltaAccumulator::new();
+    let pins = |c: i64| DeltaKind::SidebarPinsChanged {
+        channels: Arc::from([ch(c)]),
+    };
+    let emoji = DeltaKind::EmojiChanged {
+        emoji: Arc::from([]),
+    };
+    a.push(group(1, 1, vec![pins(1), emoji.clone()]));
+    a.push(group(1, 2, vec![pins(2)]));
+    a.push(group(2, 1, vec![pins(3)]));
+    let all = a.take_all();
+    let kinds: Vec<&DeltaKind> = all
+        .iter()
+        .flat_map(|g| g.deltas.iter().map(|d| &d.kind))
+        .collect();
+    assert_eq!(kinds, vec![&emoji, &pins(2), &pins(3)], "per session");
+}
+
+#[test]
 fn roles_and_timeouts_are_last_write_wins() {
     let mut a = DeltaAccumulator::new();
     let role = |name: &str| DeltaKind::RolesChanged {
@@ -573,6 +593,9 @@ enum Ev {
         channel: i64,
         count: u32,
     },
+    Pins {
+        channels: Vec<i64>,
+    },
     Drain,
 }
 
@@ -599,6 +622,7 @@ fn ev() -> impl Strategy<Value = Ev> {
         1 => proptest::collection::vec(any::<u8>(), 0..3).prop_map(|names| Ev::Roles { names }),
         1 => proptest::collection::vec(1_i64..5, 0..3).prop_map(|users| Ev::Timeouts { users }),
         2 => (1_i64..4, 0_u32..5).prop_map(|(channel, count)| Ev::Unread { channel, count }),
+        1 => proptest::collection::vec(1_i64..5, 0..3).prop_map(|channels| Ev::Pins { channels }),
         2 => Just(Ev::Drain),
     ]
 }
@@ -861,6 +885,9 @@ impl Harness {
                     unread: *count,
                     ..UnreadRow::default()
                 },
+            }],
+            Ev::Pins { channels } => vec![DeltaKind::SidebarPinsChanged {
+                channels: channels.iter().map(|c| ch(*c)).collect::<Vec<_>>().into(),
             }],
             Ev::Drain => {
                 let groups = self.acc.take_all();
