@@ -43,7 +43,7 @@ Settings rows are the settings tabs of the current client.
 | Optimistic send + retry | not started |
 | Edit / delete | in progress: core sends edits and deletes and reports the server's answer, with bulk deletes applied; inline edit and the delete dialog (UI-28) not built |
 | Reactions | in progress: core keeps per-message totals (exact while history pages load), shows the user's own reaction at once and undoes it if refused; chips and picker (UI-27) not built |
-| Replies, forward, pin | in progress: core pins and unpins and reads a channel's pins; replies, forward and the pins panel (UI-29) not built |
+| Replies, forward, pin | in progress: core pins and unpins and reads a channel's pins; core sends replies (with or without a ping), keeps the replied-to snippet, redacts it when the parent is deleted and refreshes it when the parent is edited; the reply line, reply bar, forward and the pins panel (UI-26, UI-29) not built |
 | Polls | not started |
 | Mentions | partial: parsed (`<@id>`, `<@&id>`, `@name`, `@everyone`, `@here`, `#channel`); resolution and chips not started |
 | Slash commands (plugins) | not started |
@@ -213,7 +213,7 @@ Settings rows are the settings tabs of the current client.
 | --- | --- |
 | Message search | partial: search request, filters, paging and results model (no results panel yet) |
 | Quick switcher | not started |
-| Emoji / member / channel autocomplete | not started |
+| Emoji / member / channel autocomplete | in progress: view model finds the `@`, `#` and `:` token at the caret and ranks members (recent authors first), `@everyone`/`@here` and roles by permission, channels and server emoji as today; the Unicode emoji catalog and the list (UI-30) not built |
 
 ## Themes, i18n
 
