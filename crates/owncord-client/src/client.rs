@@ -1383,8 +1383,12 @@ async fn remove_account(
         if let Some(w) = &warm {
             w.close();
         }
+        // Every folder is tried, even after one fails.
         dirs.iter()
-            .all(|d| owncord_persist::remove_dir_if_present(d).is_ok())
+            .map(|d| owncord_persist::remove_dir_if_present(d).is_ok())
+            .filter(|ok| !ok)
+            .count()
+            == 0
     })
     .await
     .unwrap_or(false);
