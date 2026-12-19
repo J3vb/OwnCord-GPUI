@@ -1257,6 +1257,13 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-19; Status: resolved (2026-12-19).
 - Refs: `crates/owncord-core/src/accumulator.rs` (`add`), `crates/owncord-testserver/tests/warm.rs`.
 
+### G-524 A new struct field breaks code that only CI builds
+- Symptom: `missing field` errors in CI for `owncord-client` (lib) and `owncord-interop-tests` after a field was added to `AccountData`, although local clippy and tests passed.
+- Cause: `owncord-client`'s `test_support` module builds only with the `test-support` feature, and `tests/interop` needs the LiveKit WebRTC build, which does not build without clang 21; neither is in a plain local `cargo clippy -p ...` run.
+- Fix: run `cargo clippy --all-features -p owncord-client`, and `grep -rn "StructName {" --include=*.rs .` over the whole repository (not only `crates/` and `app/`) before adding a field.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-client/src/test_support/account.rs`, `tests/interop/src/bin/interop_peer.rs`.
+
 ## Markup and content
 
 ### G-280 A JavaScript `.` stops at `\r`, so a line ending in CR is not a block marker
