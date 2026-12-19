@@ -74,7 +74,16 @@ jobs:
         env:
           VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.json
           SCROLL_GATE_P99_MS: "6"
+        # Runner noise only adds time, so the best of three runs is the
+        # measure: a real regression fails all three (G-381).
         run: |
-          xvfb-run -a -s "-screen 0 1920x1080x24" \
-            target/release/examples/scroll | tee "$RUNNER_TEMP/b5.txt"
-          grep '^B5 ' "$RUNNER_TEMP/b5.txt" >> "$GITHUB_STEP_SUMMARY"
+          for run in 1 2 3; do
+            if xvfb-run -a -s "-screen 0 1920x1080x24" \
+              target/release/examples/scroll | tee "$RUNNER_TEMP/b5-$run.txt"; then
+              grep '^B5 ' "$RUNNER_TEMP/b5-$run.txt" | sed "s/^/run $run: /" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            grep '^B5 ' "$RUNNER_TEMP/b5-$run.txt" | sed "s/^/run $run (over the gate): /" >> "$GITHUB_STEP_SUMMARY" || true
+          done
+          echo "B5 gate failed in all three runs" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
