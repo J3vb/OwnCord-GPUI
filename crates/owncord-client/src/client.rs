@@ -616,6 +616,12 @@ impl ClientHandle {
         Arc::clone(&self.inner.settings)
     }
 
+    /// The audio devices the OS offers now. Asks the OS: call it off the
+    /// UI thread.
+    pub fn audio_devices(&self) -> Vec<owncord_voice_api::DeviceInfo> {
+        self.inner.engine.devices()
+    }
+
     /// The voice orchestrator (diagnostics and tests).
     pub fn voice(&self) -> Arc<VoiceOrchestrator> {
         Arc::clone(&self.inner.voice)

@@ -11,6 +11,7 @@
 
 pub mod chrome;
 pub mod components;
+pub mod confirm;
 pub mod destinations;
 pub mod kit;
 pub mod logo;
@@ -22,6 +23,7 @@ pub mod testing;
 pub mod text;
 pub mod theme;
 
+pub use confirm::ConfirmDialog;
 pub use destinations::DestinationRegistry;
 pub use kit::{
     Button, ButtonKind, COMPOSER_MAX_ROWS, CheckBox, ComposerEditor, ComposerEvent, FieldEvent,

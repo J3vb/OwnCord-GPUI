@@ -27,6 +27,7 @@ owncord-viewmodel.workspace = true
 owncord-ui.workspace = true
 feat-connect.workspace = true
 feat-chat.workspace = true
+feat-settings.workspace = true
 gpui.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt", "sync"] }
