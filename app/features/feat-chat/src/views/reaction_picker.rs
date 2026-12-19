@@ -11,8 +11,8 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
-    Anchor, AnchoredPositionMode, App, AppContext as _, Context, ElementId, Entity, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render,
+    Anchor, AnchoredPositionMode, App, AppContext as _, Context, ElementId, Entity, FocusHandle,
+    FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render,
     ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
     UniformListScrollHandle, WeakEntity, Window, anchored, deferred, div,
     prelude::FluentBuilder as _, px, uniform_list,
@@ -175,6 +175,14 @@ pub struct ReactionPicker {
     _typing: Subscription,
 }
 
+/// The open picker as the shell keeps it: the view, its search field and
+/// what had focus before it.
+pub(crate) struct OpenPicker {
+    view: Entity<ReactionPicker>,
+    search: TextField,
+    back: Option<FocusHandle>,
+}
+
 impl ReactionPicker {
     /// Opens a picker for `message` at the window point `at`, its search
     /// field focused.
@@ -190,7 +198,7 @@ impl ReactionPicker {
         let search = TextField::new(Text::new(Key::EmojiSearch), false, window, cx);
         let picker = cx.new(|cx| {
             let typing = search.subscribe(window, cx, |this: &mut Self, ev, window, cx| match ev {
-                FieldEvent::Changed => this.rebuild(cx),
+                FieldEvent::Changed => this.rebuild(true, cx),
                 FieldEvent::Submit => {
                     if let Some(first) = this.grid.cells.first().cloned() {
                         this.pick(first, false, window, cx);
@@ -209,7 +217,7 @@ impl ReactionPicker {
                 scroll: UniformListScrollHandle::new(),
                 _typing: typing,
             };
-            p.rebuild(cx);
+            p.rebuild(true, cx);
             p
         });
         search.focus(window, cx);
@@ -238,12 +246,16 @@ impl ReactionPicker {
             .collect()
     }
 
-    fn rebuild(&mut self, cx: &mut Context<Self>) {
+    /// Builds the grid again (a new search, or a new Recent row); `to_top`
+    /// scrolls back to the start, else the grid stays where it is.
+    fn rebuild(&mut self, to_top: bool, cx: &mut Context<Self>) {
         let query = self.search.value(cx);
         let recent = self.models.read(cx).recent_emoji.read(cx).list().to_vec();
         self.grid = Rc::new(Grid::build(&query, &recent));
-        self.hovered = None;
-        self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+        if to_top {
+            self.hovered = None;
+            self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+        }
         cx.notify();
     }
 
@@ -252,7 +264,7 @@ impl ReactionPicker {
         if !self.search.value(cx).is_empty() {
             // Clearing the field rebuilds the grid through its change event.
             self.search.set_value("", window, cx);
-            self.rebuild(cx);
+            self.rebuild(true, cx);
         }
         if let Some(row) = self.grid.heading_row(section) {
             self.scroll.scroll_to_item(row, ScrollStrategy::Top);
@@ -266,7 +278,7 @@ impl ReactionPicker {
         &mut self,
         emoji: SharedString,
         keep_open: bool,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let (channel, message) = (self.channel, self.message);
@@ -289,12 +301,16 @@ impl ReactionPicker {
             .as_ref()
             .is_some_and(|r| r.reactions.len() >= MAX_DISTINCT_REACTIONS);
         let send = row.is_some() && (mine.is_some() || !full);
+        if keep_open {
+            // The pick joins the Recent row at once.
+            self.rebuild(false, cx);
+        }
         drop(self.shell.update(cx, |s, cx| {
             if send {
                 s.toggle_reaction(channel, message, emoji, mine == Some(true), cx);
             }
             if !keep_open {
-                s.close_reaction_picker(cx);
+                s.close_reaction_picker(window, cx);
             }
         }));
     }
@@ -455,9 +471,12 @@ impl Render for ReactionPicker {
                         .border_1()
                         .border_color(c.border)
                         .shadow_lg()
-                        .on_mouse_down_out(move |_, _, cx| {
+                        .on_mouse_down_out(move |_, window, cx| {
                             drop(me.update(cx, |p, cx| {
-                                drop(p.shell.update(cx, |s, cx| s.close_reaction_picker(cx)));
+                                drop(
+                                    p.shell
+                                        .update(cx, |s, cx| s.close_reaction_picker(window, cx)),
+                                );
                             }));
                         })
                         .child(
@@ -485,7 +504,8 @@ impl ServerShell {
         cx: &mut Context<Self>,
     ) {
         let at = window.mouse_position();
-        let picker = ReactionPicker::open(
+        let back = window.focused(cx);
+        let view = ReactionPicker::open(
             cx.entity().downgrade(),
             self.models.clone(),
             channel,
@@ -494,21 +514,28 @@ impl ServerShell {
             window,
             cx,
         );
-        self.reaction_picker = Some(picker);
+        let search = view.read(cx).search.clone();
+        self.reaction_picker = Some(OpenPicker { view, search, back });
         cx.notify();
     }
 
-    /// Closes the reaction picker. Returns whether it was open.
-    pub fn close_reaction_picker(&mut self, cx: &mut Context<Self>) -> bool {
-        let open = self.reaction_picker.take().is_some();
-        if open {
-            cx.notify();
+    /// Closes the reaction picker, giving focus back to what had it
+    /// before. Returns whether it was open.
+    pub fn close_reaction_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(open) = self.reaction_picker.take() else {
+            return false;
+        };
+        // Only while the picker still holds focus: a click elsewhere keeps
+        // its own target.
+        if let Some(back) = open.back.filter(|_| open.search.is_focused(window, cx)) {
+            back.focus(window, cx);
         }
-        open
+        cx.notify();
+        true
     }
 
     /// The open picker (tests).
     pub fn reaction_picker(&self) -> Option<&Entity<ReactionPicker>> {
-        self.reaction_picker.as_ref()
+        self.reaction_picker.as_ref().map(|o| &o.view)
     }
 }

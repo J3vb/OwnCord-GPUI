@@ -620,6 +620,12 @@ fn the_picker_closes_on_escape_and_shift_keeps_it_open(cx: &mut TestAppContext) 
         vcx.debug_bounds("reply-bar").is_some(),
         "only the picker closed"
     );
+    // The composer has the keys again: typing lands there, and a second
+    // Escape drops the reply.
+    vcx.simulate_input("x");
+    assert_eq!(composer_text(&shell, &mut vcx), "x");
+    vcx.simulate_keystrokes("escape");
+    assert!(vcx.debug_bounds("reply-bar").is_none());
 
     hover(&mut vcx, "message-row-9");
     click(&mut vcx, "hover-react-9");
@@ -629,6 +635,14 @@ fn the_picker_closes_on_escape_and_shift_keeps_it_open(cx: &mut TestAppContext) 
     assert!(
         vcx.read_entity(&shell, |s, _| s.reaction_picker().is_some()),
         "kept open"
+    );
+    let picker = vcx
+        .read_entity(&shell, |s, _| s.reaction_picker().cloned())
+        .unwrap();
+    assert_eq!(
+        vcx.read_entity(&picker, |p, _| p.headings())[0],
+        "recent",
+        "the pick joins Recent at once"
     );
     vcx.simulate_input("thumbsup");
     vcx.simulate_keystrokes("enter");

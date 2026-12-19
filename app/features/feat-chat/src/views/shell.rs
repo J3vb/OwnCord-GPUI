@@ -107,7 +107,7 @@ pub struct ServerShell {
     pub(crate) pins: Option<super::pins::PinsList>,
     pub(crate) pins_ticket: u64,
     /// The open reaction picker (UI-27).
-    pub(crate) reaction_picker: Option<Entity<super::reaction_picker::ReactionPicker>>,
+    pub(crate) reaction_picker: Option<super::reaction_picker::OpenPicker>,
     /// The confirm dialog last opened.
     pub(crate) confirm: Option<gpui::WeakEntity<owncord_ui::ConfirmDialog>>,
     /// The session the open confirm dialog is about.
@@ -777,7 +777,7 @@ impl ServerShell {
             // The input method's own Escape: it ended the composition only.
             return;
         }
-        if self.close_reaction_picker(cx) {
+        if self.close_reaction_picker(window, cx) {
             cx.stop_propagation();
         } else if self.members_overlay || self.sidebar_overlay || self.status_menu {
             self.members_overlay = false;
@@ -908,7 +908,7 @@ impl Render for ServerShell {
             )
             .child(super::chrome::bottom_bar(self, cx))
             .children(super::group_dm::notice(self, cx))
-            .children(self.reaction_picker.clone())
+            .children(self.reaction_picker().cloned())
             .child(self.overlay.clone())
     }
 }
