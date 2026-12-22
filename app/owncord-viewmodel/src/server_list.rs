@@ -31,6 +31,7 @@ impl From<&ConnectionState> for ConnectionBadge {
             ConnectionState::Connected { .. } => Self::Connected,
             ConnectionState::Reconnecting { .. }
             | ConnectionState::ServerBusy
+            | ConnectionState::Unreadable { .. }
             | ConnectionState::RestartCountdown { .. } => Self::Reconnecting,
             ConnectionState::Paused(_) => Self::NeedsCertificate,
             ConnectionState::Terminal(_) => Self::Ended,
@@ -59,6 +60,13 @@ pub enum Lost {
     },
     /// The server said it is busy; it says when to come back.
     Busy,
+    /// The server answered, but this build cannot read its state. Trying
+    /// again at `at`. Shown on a first connection too: there is no other
+    /// sign of it.
+    Unreadable {
+        /// When the next dial starts.
+        at: Instant,
+    },
 }
 
 /// One server in the list.
@@ -216,7 +224,8 @@ impl ServerList {
         let Some(e) = self.entries.iter_mut().find(|e| e.session == Some(session)) else {
             return false;
         };
-        e.connected_once |= badge == ConnectionBadge::Connected;
+        e.connected_once |= badge == ConnectionBadge::Connected
+            || matches!(state, ConnectionState::Unreadable { .. });
         let lost = if e.connected_once {
             lost_of(state)
         } else {
@@ -256,6 +265,7 @@ fn lost_of(state: &ConnectionState) -> Option<Lost> {
             can_retry_now: *can_retry_now,
         }),
         ConnectionState::ServerBusy => Some(Lost::Busy),
+        ConnectionState::Unreadable { retry_at } => Some(Lost::Unreadable { at: *retry_at }),
         _ => None,
     }
 }
@@ -298,6 +308,11 @@ mod tests {
         };
         assert!(l.set_state(s, &waiting));
         assert_eq!(l.active().unwrap().lost, None, "never connected yet");
+        let mut first = l.clone();
+        assert!(first.set_state(s, &ConnectionState::Unreadable { retry_at: at }));
+        let e = first.active().unwrap();
+        assert_eq!(e.badge, ConnectionBadge::Reconnecting);
+        assert_eq!(e.lost, Some(Lost::Unreadable { at }), "said the first time");
         l.set_state(
             s,
             &ConnectionState::Connected {
