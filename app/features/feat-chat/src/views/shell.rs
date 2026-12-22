@@ -137,6 +137,7 @@ pub struct ServerShell {
     pub(crate) sent_edit: Option<(u64, ChannelId)>,
     /// How many edits were sent.
     pub(crate) edits_sent: u64,
+    pub(crate) unsaved_edits: HashMap<(SessionId, MessageId), super::message_actions::UnsavedEdit>,
     /// The Escape being handled was an input method's (set before the
     /// field ends the composition, read by the Escape listener).
     pub(crate) escape_ends_composition: bool,
@@ -538,6 +539,7 @@ impl ServerShell {
             editing: None,
             sent_edit: None,
             edits_sent: 0,
+            unsaved_edits: HashMap::new(),
             escape_ends_composition: false,
             pins: None,
             thread_pins_of: None,
@@ -767,6 +769,9 @@ impl ServerShell {
     /// draft and tells the others the viewer types.
     fn composer_changed(&mut self, cx: &mut Context<Self>) {
         let text = self.composer.value(cx);
+        if self.message_box.read(cx).restored(&text) {
+            self.own_typing.put(&text);
+        }
         if !self.own_typing.edited(&text) {
             return;
         }
@@ -1068,9 +1073,19 @@ impl ServerShell {
         let sent = self
             .chat
             .send_reply(session, channel, "\u{1F44B}".to_owned(), to, cx);
-        if sent.is_ok() {
+        if let Ok(answer) = sent {
             self.waved.insert((session, message));
             window.refresh();
+            cx.spawn(async move |this, cx| {
+                if answer.await.is_err() {
+                    this.update(cx, |this, cx| {
+                        this.waved.remove(&(session, message));
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            })
+            .detach();
         }
     }
 
@@ -1519,8 +1534,8 @@ mod tests {
             _: ChannelId,
             _: String,
             _: &mut gpui::App,
-        ) -> Result<(), crate::SendRejected> {
-            Ok(())
+        ) -> Result<crate::SendAnswer, crate::SendRejected> {
+            Ok(gpui::Task::ready(Ok(())))
         }
         fn send_reply(
             &self,
@@ -1529,8 +1544,8 @@ mod tests {
             _: String,
             _: owncord_client::types::ReplyTo,
             _: &mut gpui::App,
-        ) -> Result<(), crate::SendRejected> {
-            Ok(())
+        ) -> Result<crate::SendAnswer, crate::SendRejected> {
+            Ok(gpui::Task::ready(Ok(())))
         }
         fn thread_action(
             &self,

@@ -1,7 +1,8 @@
 //! `ChatActions` over `ClientHandle`.
 
 use feat_chat::{
-    ChatActions, Dismissal, DmAction, DmDone, GroupCreated, RequestAccepted, SendRejected,
+    ChatActions, Dismissal, DmAction, DmDone, GroupCreated, RequestAccepted, SendAnswer,
+    SendRejected,
 };
 use feat_connect::ConnectBackend as _;
 use gpui::{App, AppContext as _, WeakEntity};
@@ -14,7 +15,8 @@ use owncord_client::types::{
     WsErrorCode,
 };
 use owncord_client::{
-    ClientError, ClientHandle, DmError, IdentityError, PeerSound, SavedServer, SettingGroup,
+    ClientError, ClientHandle, DmError, IdentityError, OutboxError, PeerSound, SavedServer,
+    SendTicket, SettingGroup,
 };
 use owncord_ui::{Key, Text, Toast, ToastKind};
 use owncord_viewmodel::{DmCallView, ViewModels, VoiceControl, call_channel};
@@ -197,6 +199,30 @@ impl ClientChat {
     }
 }
 
+/// Turns a queued send into the answer the message box waits for.
+fn answer(sent: Result<SendTicket, ClientError>, cx: &mut App) -> Result<SendAnswer, SendRejected> {
+    let ticket = sent.map_err(|e| {
+        tracing::warn!(error = %e, "message not queued");
+        match e {
+            ClientError::Busy => SendRejected::Busy,
+            _ => SendRejected::NoSession,
+        }
+    })?;
+    Ok(cx.background_executor().spawn(async move {
+        match ticket.result.await {
+            Ok(Ok(_)) => Ok(()),
+            Ok(Err(e)) => {
+                tracing::warn!(error = %e, "the outbox did not take the message");
+                Err(match e {
+                    OutboxError::Full => SendRejected::Full,
+                    _ => SendRejected::Refused,
+                })
+            }
+            Err(_) => Err(SendRejected::NoSession),
+        }
+    }))
+}
+
 impl ChatActions for ClientChat {
     fn developer_mode(&self) -> bool {
         self.0
@@ -211,20 +237,11 @@ impl ChatActions for ClientChat {
         channel: ChannelId,
         text: String,
         cx: &mut App,
-    ) -> Result<(), SendRejected> {
+    ) -> Result<SendAnswer, SendRejected> {
         crate::idle::note_activity(&self.0, cx);
         // The local echo and its fate arrive through the deltas; the ticket
-        // is for callers that wait on the outbox.
-        self.0
-            .send_message(session, channel, text)
-            .map(drop)
-            .map_err(|e| {
-                tracing::warn!(error = %e, "message not queued");
-                match e {
-                    ClientError::Busy => SendRejected::Busy,
-                    _ => SendRejected::NoSession,
-                }
-            })
+        // only says whether the outbox took the message.
+        answer(self.0.send_message(session, channel, text), cx)
     }
 
     fn send_reply(
@@ -234,18 +251,9 @@ impl ChatActions for ClientChat {
         text: String,
         to: ReplyTo,
         cx: &mut App,
-    ) -> Result<(), SendRejected> {
+    ) -> Result<SendAnswer, SendRejected> {
         crate::idle::note_activity(&self.0, cx);
-        self.0
-            .send_reply(session, channel, text, to)
-            .map(drop)
-            .map_err(|e| {
-                tracing::warn!(error = %e, "reply not queued");
-                match e {
-                    ClientError::Busy => SendRejected::Busy,
-                    _ => SendRejected::NoSession,
-                }
-            })
+        answer(self.0.send_reply(session, channel, text, to), cx)
     }
 
     fn retry_message(&self, session: SessionId, id: ClientMessageId, cx: &mut App) {

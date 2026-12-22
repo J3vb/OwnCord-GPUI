@@ -14,6 +14,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px,
 };
+use owncord_client::downloads::clean_file_name;
 use owncord_client::types::{
     ChannelId, ChannelKind, MessageRow, SessionId, ThreadAction, ThreadRights, ThreadRow, WindowKey,
 };
@@ -21,21 +22,24 @@ use owncord_ui::components::Avatar;
 use owncord_ui::kit::{ButtonKind, IconName, MenuItem, icon};
 use owncord_ui::message_row::RowLook;
 use owncord_ui::{
-    Button, ComposerEditor, ComposerEvent, ConfirmDialog, Key, MessageList, MessageListEvent, Text,
-    Theme, UserText,
+    Button, ComposerEditor, ComposerEvent, ConfirmDialog, Key, MessageList, MessageListEvent,
+    RichTextView, Text, Theme, UserText,
 };
 use owncord_viewmodel::{Date, DraftKey, ViewModels, now_unix, parse_rfc3339};
 
 use super::message_actions::Shown;
 use super::message_box::MessageBox;
-use super::messages::{Names, Revealed, RowContext, row_renderer};
+use super::messages::{EMOJI_DECODE, Names, Revealed, RowContext, row_renderer};
 use super::own_typing::OwnTyping;
 use super::posting::PostingGate;
-use super::rich::relative_text;
+use super::rich::{ChatResolve, physical, relative_text};
 use super::shell::ServerShell;
 use super::thread_resize::Drag;
 use super::upload_tray::{Pane, UploadTray};
 use crate::ChatActions;
+
+/// The most height the starter's text takes above the replies.
+const STARTER_HEIGHT: gpui::Pixels = px(120.);
 
 /// The thread shown.
 struct OpenThread {
@@ -300,6 +304,9 @@ impl ThreadPanel {
     /// draft and tells the others the viewer types.
     fn composer_changed(&mut self, cx: &mut Context<Self>) {
         let text = self.composer.value(cx);
+        if self.message_box.read(cx).restored(&text) {
+            self.own_typing.put(&text);
+        }
         if self.own_typing.edited(&text)
             && let Some(open) = &self.open
         {
@@ -473,7 +480,7 @@ impl ThreadPanel {
             return;
         };
         let follow = row.following != Some(true);
-        let task = self.chat.thread_action(
+        let answer = self.chat.thread_action(
             open.session,
             ThreadAction::Follow {
                 thread: open.thread,
@@ -481,7 +488,7 @@ impl ThreadPanel {
             },
             cx,
         );
-        task.detach();
+        super::rename_thread::report(answer, cx);
     }
 
     fn rights(&self, cx: &App) -> ThreadRights {
@@ -504,6 +511,7 @@ impl ThreadPanel {
             return Vec::new();
         };
         let rights = p.rights(cx);
+        let offline = super::offline::is_offline(&p.models, cx);
         let weak = panel.downgrade();
         let weak_panel = weak.clone();
         let set = |label, name, archived, locked| {
@@ -512,6 +520,7 @@ impl ThreadPanel {
                 drop(weak.update(cx, |p, cx| p.change(archived, locked, None, cx)));
             })
             .icon(name)
+            .disabled(offline)
         };
         let mut items = Vec::new();
         if rights.manage {
@@ -520,9 +529,10 @@ impl ThreadPanel {
                 MenuItem::new(Text::new(Key::ThreadRename), move |window, cx| {
                     drop(weak.update(cx, |p, cx| p.rename(window, cx)));
                 })
-                .icon(IconName::Pencil),
+                .icon(IconName::Pencil)
+                .disabled(offline),
             );
-            items.push(Self::hide_times(&weak_panel, row.auto_archive_minutes));
+            items.push(Self::hide_times(&weak_panel, row.auto_archive_minutes).disabled(offline));
             items.push(MenuItem::separator());
             let label = if row.archived {
                 Key::ThreadUnarchive
@@ -544,7 +554,8 @@ impl ThreadPanel {
                     drop(weak.update(cx, |p, cx| p.ask_delete(window, cx)));
                 })
                 .icon(IconName::Trash)
-                .danger(),
+                .danger()
+                .disabled(offline),
             );
         }
         items
@@ -580,7 +591,8 @@ impl ThreadPanel {
             locked,
             auto_archive_minutes,
         };
-        self.chat.thread_action(open.session, action, cx).detach();
+        let answer = self.chat.thread_action(open.session, action, cx);
+        super::rename_thread::report(answer, cx);
     }
 
     fn rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -612,8 +624,8 @@ impl ThreadPanel {
             Text::new(Key::ThreadDeleteConfirm),
             ButtonKind::Danger,
             move |_, cx| {
-                chat.thread_action(session, ThreadAction::Delete { thread }, cx)
-                    .detach();
+                let answer = chat.thread_action(session, ThreadAction::Delete { thread }, cx);
+                super::rename_thread::report(answer, cx);
             },
             window,
             cx,
@@ -664,8 +676,10 @@ fn replies(n: u32) -> SharedString {
 /// The starter message above the replies, then their count.
 fn starter_view(
     models: &Entity<ViewModels>,
+    names: &Names,
     thread: Option<&ThreadRow>,
     read: &Starter,
+    scale: f32,
     cx: &App,
 ) -> AnyElement {
     let t = *Theme::of(cx);
@@ -717,6 +731,28 @@ fn starter_view(
             )
         })
         .when_some(starter, |d, row| {
+            let index = Rc::clone(&names.borrow());
+            let resolve = ChatResolve {
+                index: &index,
+                tz: m.tz(),
+                times: m.times.read(cx),
+                now: now_unix(),
+                emoji: Some((cx, physical(EMOJI_DECODE, scale))),
+                soonest: Cell::default(),
+            };
+            let text = RichTextView::new(
+                ElementId::Name("thread-starter-text".into()),
+                &row.rich,
+                &row.mentions,
+                &resolve,
+            );
+            let files = row.attachments.iter().map(|a| {
+                div()
+                    .truncate()
+                    .text_size(t.text.sm)
+                    .text_color(c.text_muted)
+                    .child(UserText::new(clean_file_name(&a.filename)).0)
+            });
             d.child(
                 div()
                     .debug_selector(|| "thread-starter".into())
@@ -737,10 +773,12 @@ fn starter_view(
                             )
                             .child(
                                 div()
-                                    .text_color(c.text_normal)
-                                    .line_clamp(4)
-                                    .child(UserText::new(row.content.to_string()).0),
-                            ),
+                                    .debug_selector(|| "thread-starter-text".into())
+                                    .max_h(STARTER_HEIGHT)
+                                    .overflow_hidden()
+                                    .child(text),
+                            )
+                            .children(files),
                     ),
             )
         })
@@ -778,6 +816,7 @@ impl Render for ThreadPanel {
             div().debug_selector(|| "thread-follow".into()).child(
                 Button::new("thread-follow", ButtonKind::Secondary, Text::new(label))
                     .small()
+                    .disabled(super::offline::is_offline(&self.models, cx))
                     .on_click(move |_, cx| {
                         drop(me.update(cx, |p, cx| p.toggle_follow(cx)));
                     }),
@@ -882,8 +921,10 @@ impl Render for ThreadPanel {
             )
             .child(starter_view(
                 &self.models,
+                &self.names,
                 row.as_deref(),
                 &self.starter,
+                window.scale_factor(),
                 cx,
             ))
             .child(div().flex_1().min_h_0().child(open.list.clone()))

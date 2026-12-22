@@ -1,8 +1,7 @@
 //! The who-reacted tooltip (UI-27): hovering a reaction chip names who
 //! reacted, "Alder (you), Jonas, Tessa and Kai reacted with :thumbsup:".
 //! The names are read from the server when the tooltip first shows, and the
-//! read is kept per message and emoji until that reaction's count or the
-//! viewer's part in it changes.
+//! read is kept per message and emoji until the message's reactions change.
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -12,7 +11,7 @@ use gpui::{
     AnyView, App, AppContext as _, Context, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, Styled as _, Task, WeakEntity, Window, div, px,
 };
-use owncord_client::types::{ChannelId, MessageId, ReactionUser, SessionId};
+use owncord_client::types::{ChannelId, MessageId, Reaction, ReactionUser, SessionId};
 use owncord_ui::components::label_text;
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::EmojiCatalog;
@@ -25,16 +24,9 @@ const MAX_NAMES: usize = 4;
 /// Reads kept; past it the cache starts over.
 const MAX_CACHED: usize = 256;
 
-/// What a read still answers: the reaction's count and whether the viewer
-/// was one of them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Stamp {
-    count: u32,
-    mine: bool,
-}
-
-/// One read: what it answers and the names.
-type Read = (Stamp, Arc<[ReactionUser]>);
+/// One read: the message's reactions it answers, and the names. Every
+/// reaction change makes a new list, so the list itself is the stamp.
+type Read = (Arc<[Reaction]>, Arc<[ReactionUser]>);
 
 /// The reads of who reacted, per server, message and emoji.
 #[derive(Default)]
@@ -49,7 +41,7 @@ impl ReactorCache {
         let key = (target.session, target.message, target.emoji.to_string());
         self.reads
             .get(&key)
-            .filter(|(stamp, _)| *stamp == target.stamp())
+            .filter(|(of, _)| Arc::ptr_eq(of, &target.reactions))
             .map(|(_, users)| Arc::clone(users))
     }
 
@@ -58,7 +50,8 @@ impl ReactorCache {
             self.reads.clear();
         }
         let key = (target.session, target.message, target.emoji.to_string());
-        self.reads.insert(key, (target.stamp(), users));
+        self.reads
+            .insert(key, (Arc::clone(&target.reactions), users));
     }
 }
 
@@ -70,16 +63,8 @@ pub(crate) struct ChipTarget {
     pub(crate) message: MessageId,
     pub(crate) emoji: Arc<str>,
     pub(crate) count: u32,
-    pub(crate) mine: bool,
-}
-
-impl ChipTarget {
-    fn stamp(&self) -> Stamp {
-        Stamp {
-            count: self.count,
-            mine: self.mine,
-        }
-    }
+    /// The message's reactions as the chip was drawn from them.
+    pub(crate) reactions: Arc<[Reaction]>,
 }
 
 /// The tooltip of one reaction chip.
@@ -275,7 +260,7 @@ mod tests {
             message: MessageId::new(1).expect("message"),
             emoji: emoji.into(),
             count,
-            mine: false,
+            reactions: Arc::from(Vec::new()),
         }
     }
 
@@ -319,19 +304,22 @@ mod tests {
     }
 
     #[test]
-    fn a_read_is_kept_for_the_same_count_only() {
+    fn a_read_is_kept_until_the_reactions_change() {
         let mut cache = ReactorCache::default();
         let t = target("👍", 2);
         cache.put(&t, Arc::from(vec![user(2, "a"), user(3, "b")]));
         assert!(cache.get(&t).is_some());
-        assert!(cache.get(&target("👍", 3)).is_none());
-        let mine = ChipTarget { mine: true, ..t };
-        assert!(cache.get(&mine).is_none());
-        assert!(cache.get(&target("🎉", 2)).is_none());
+        // Somebody left and somebody joined: the same count, another list.
+        assert!(cache.get(&target("👍", 2)).is_none());
+        let other = ChipTarget {
+            emoji: "🎉".into(),
+            ..t.clone()
+        };
+        assert!(cache.get(&other).is_none());
         // Message ids are per server.
         let other_server = ChipTarget {
             session: SessionId::new(2).expect("session"),
-            ..target("👍", 2)
+            ..t
         };
         assert!(cache.get(&other_server).is_none());
     }

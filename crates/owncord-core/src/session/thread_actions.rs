@@ -1,6 +1,7 @@
 //! The session side of threads: create, update, delete and follow (see
 //! [`crate::threads`]), the thread frames, and the thread list reads.
 
+use super::msg_actions::slot;
 use std::sync::Arc;
 
 use owncord_proto::payloads::{
@@ -101,16 +102,17 @@ impl Task {
         thread: ChannelId,
         reply: Option<oneshot::Sender<JumpLanding>>,
     ) {
-        let Ok(permit) = Arc::clone(&self.action_calls).try_acquire_owned() else {
-            if let Some(reply) = reply {
-                let _ = reply.send(JumpLanding::Failed);
-            }
-            return;
-        };
+        let calls = Arc::clone(&self.read_calls);
         let history = Arc::clone(&self.history);
         let tx = self.act_tx.clone();
         let since = self.domain.thread_mark();
         self.aux.spawn(async move {
+            let Some(permit) = slot(calls).await else {
+                if let Some(reply) = reply {
+                    let _ = reply.send(JumpLanding::Failed);
+                }
+                return;
+            };
             let result = history.thread(thread).await;
             drop(permit);
             let _ = tx
@@ -131,16 +133,17 @@ impl Task {
         query: ThreadQuery,
         reply: ThreadsReply,
     ) {
-        let Ok(permit) = Arc::clone(&self.action_calls).try_acquire_owned() else {
-            let _ = reply.send(Err(ApiError::Transport(
-                owncord_transport::TransportError::Closed,
-            )));
-            return;
-        };
+        let calls = Arc::clone(&self.read_calls);
         let history = Arc::clone(&self.history);
         let tx = self.act_tx.clone();
         let since = self.domain.thread_mark();
         self.aux.spawn(async move {
+            let Some(permit) = slot(calls).await else {
+                let _ = reply.send(Err(ApiError::Transport(
+                    owncord_transport::TransportError::Closed,
+                )));
+                return;
+            };
             let result = history.threads(channel, query).await;
             drop(permit);
             let _ = tx

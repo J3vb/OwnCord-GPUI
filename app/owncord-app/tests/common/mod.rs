@@ -76,9 +76,9 @@ impl ChatActions for Chat {
         _: ChannelId,
         text: String,
         _: &mut App,
-    ) -> Result<(), feat_chat::SendRejected> {
+    ) -> Result<feat_chat::SendAnswer, feat_chat::SendRejected> {
         self.sent.borrow_mut().push(text);
-        Ok(())
+        Ok(feat_chat::SendAnswer::ready(Ok(())))
     }
     fn send_reply(
         &self,
@@ -87,8 +87,8 @@ impl ChatActions for Chat {
         _: String,
         _: owncord_client::types::ReplyTo,
         _: &mut App,
-    ) -> Result<(), feat_chat::SendRejected> {
-        Ok(())
+    ) -> Result<feat_chat::SendAnswer, feat_chat::SendRejected> {
+        Ok(feat_chat::SendAnswer::ready(Ok(())))
     }
     fn thread_action(
         &self,

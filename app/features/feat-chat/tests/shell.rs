@@ -14,7 +14,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use feat_chat::{ChatActions, SendRejected, ServerShell};
+use feat_chat::{ChatActions, SendAnswer, SendRejected, ServerShell};
 use gpui::{
     App, AppContext as _, Bounds, Entity, Modifiers, MouseButton, Pixels, ScrollDelta, ScrollEvent,
     Size, TestAppContext, VisualTestContext, point, px, size,
@@ -89,6 +89,8 @@ struct Sent(
     /// Threads read alone, in order, and how such a read ends.
     RefCell<Vec<ChannelId>>,
     Cell<Option<owncord_client::types::JumpLanding>>,
+    /// The outbox's refusal of a queued message, if any.
+    Cell<Option<SendRejected>>,
 );
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,12 +112,12 @@ impl ChatActions for Chat {
         channel: ChannelId,
         text: String,
         _: &mut App,
-    ) -> Result<(), SendRejected> {
+    ) -> Result<SendAnswer, SendRejected> {
         if let Some(rejected) = self.0.1.get() {
             return Err(rejected);
         }
         self.0.0.borrow_mut().push((session, channel, text));
-        Ok(())
+        Ok(SendAnswer::ready(self.0.32.get().map_or(Ok(()), Err)))
     }
     fn send_reply(
         &self,
@@ -124,9 +126,9 @@ impl ChatActions for Chat {
         text: String,
         to: ReplyTo,
         _: &mut App,
-    ) -> Result<(), SendRejected> {
+    ) -> Result<SendAnswer, SendRejected> {
         self.0.9.borrow_mut().push((channel, text, to));
-        Ok(())
+        Ok(SendAnswer::ready(Ok(())))
     }
     fn retry_message(&self, _: SessionId, id: ClientMessageId, _: &mut App) {
         self.0.20.borrow_mut().push(("retry", id));
@@ -464,6 +466,39 @@ fn a_rejected_send_keeps_the_text(cx: &mut TestAppContext) {
         sent.0.borrow().as_slice(),
         [(session(), ch(1), "你好 world".to_owned())]
     );
+}
+
+/// The outbox answers after the box has emptied: what it did not take comes
+/// back, with the reason.
+#[gpui::test]
+fn a_message_the_outbox_did_not_take_comes_back(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    sent.32.set(Some(SendRejected::Full));
+    vcx.simulate_input("keep me");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    let kept = vcx.update(|_, cx| shell.read(cx).composer().value(cx).to_string());
+    assert_eq!(kept, "keep me");
+    assert!(vcx.debug_bounds("composer-refused").is_some());
+}
+
+#[gpui::test]
+fn refused_messages_come_back_in_the_order_sent_without_typing(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    sent.32.set(Some(SendRejected::Full));
+    // Two sends, neither answered yet.
+    for text in ["one", "two"] {
+        vcx.update(|window, cx| shell.read(cx).composer().clone().insert(text, window, cx));
+        vcx.update(|window, cx| {
+            window.dispatch_keystroke(gpui::Keystroke::parse("enter").unwrap(), cx);
+        });
+    }
+    let typed = sent.16.borrow().len();
+    vcx.run_until_parked();
+    assert_eq!(sent.0.borrow().len(), 2);
+    let kept = vcx.update(|_, cx| shell.read(cx).composer().value(cx).to_string());
+    assert_eq!(kept, "one\ntwo");
+    assert_eq!(sent.16.borrow().len(), typed, "text put back is not typing");
 }
 
 fn open_channel(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> Option<ChannelId> {
@@ -3686,6 +3721,8 @@ fn a_pick_away_from_the_token_does_nothing(cx: &mut TestAppContext) {
     assert_eq!(composer_text(&shell, &mut vcx), "hi @fo");
     assert_eq!(rows(&shell, &mut vcx), None);
 
+    // With no list, Tab moved on to the next control.
+    vcx.update(|window, cx| shell.read(cx).composer().clone().focus(window, cx));
     vcx.simulate_keystrokes("end");
     vcx.simulate_input(" :thumbsu");
     vcx.run_until_parked();
@@ -6914,6 +6951,157 @@ fn a_gif_scrolled_away_plays_again_on_its_return(cx: &mut TestAppContext) {
         ..Default::default()
     });
     assert!(drawn_soon(&mut vcx, "picture-12-0-moving"));
+}
+
+fn edit_text(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> Option<String> {
+    vcx.read_entity(shell, |s, cx| {
+        s.edit_field().map(|f| f.value(cx).to_string())
+    })
+}
+
+fn box_text(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> String {
+    vcx.read_entity(shell, |s, cx| s.composer().value(cx).to_string())
+}
+
+#[gpui::test]
+fn an_edit_scrolled_out_of_view_keeps_its_typing(cx: &mut TestAppContext) {
+    use owncord_client::types::DeltaKind;
+    let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    vcx.simulate_keystrokes("up");
+    let texts: Vec<String> = (0..52).map(|n| format!("line {n}")).collect();
+    let rows = fixtures::messages_with(fixtures::GENERAL, &texts)[12..].to_vec();
+    let window = WindowKey(ch(fixtures::GENERAL));
+    apply(
+        &models,
+        &mut vcx,
+        2,
+        DeltaKind::MessagesAppended { window, rows },
+    );
+    vcx.update(|window, _| window.refresh());
+    vcx.run_until_parked();
+    vcx.simulate_input("still here");
+    vcx.run_until_parked();
+    assert!(edit_text(&shell, &mut vcx).unwrap().ends_with("still here"));
+    assert_eq!(box_text(&shell, &mut vcx), "");
+}
+
+#[gpui::test]
+fn deleting_the_edited_message_closes_the_edit(cx: &mut TestAppContext) {
+    use owncord_client::types::{DeltaKind, MessageKey};
+    let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    vcx.simulate_keystrokes("up");
+    let window = WindowKey(ch(fixtures::GENERAL));
+    let key = MessageKey::Server(row_id(11));
+    apply(
+        &models,
+        &mut vcx,
+        2,
+        DeltaKind::MessageRemoved { window, key },
+    );
+    assert_eq!(edit_text(&shell, &mut vcx), None);
+    assert!(
+        toast_texts(&mut vcx)
+            .iter()
+            .any(|t| t == "The message you were editing was deleted")
+    );
+    vcx.simulate_input("x");
+    assert_eq!(box_text(&shell, &mut vcx), "x");
+}
+
+#[gpui::test]
+fn a_changed_edit_left_behind_comes_back(cx: &mut TestAppContext) {
+    let (shell, _, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    vcx.simulate_keystrokes("up");
+    vcx.simulate_input(" draft");
+    for channel in [2, fixtures::GENERAL] {
+        vcx.update(|window, cx| {
+            shell.update(cx, |s, cx| s.select_channel(ch(channel), cx));
+            window.refresh();
+        });
+        vcx.run_until_parked();
+    }
+    assert_eq!(edit_text(&shell, &mut vcx), None);
+    vcx.simulate_keystrokes("up");
+    assert!(edit_text(&shell, &mut vcx).unwrap().ends_with(" draft"));
+
+    vcx.simulate_keystrokes("escape up");
+    assert!(!edit_text(&shell, &mut vcx).unwrap().ends_with(" draft"));
+}
+
+#[gpui::test]
+fn an_unconfirmed_edit_opens_again_with_its_text(cx: &mut TestAppContext) {
+    use owncord_client::types::ActionOutcome;
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    sent.15.set(Some(ActionOutcome::Unconfirmed));
+    vcx.simulate_keystrokes("up");
+    vcx.simulate_input(" again");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert!(edit_text(&shell, &mut vcx).unwrap().ends_with(" again"));
+    assert!(vcx.debug_bounds("edit-error").is_some());
+}
+
+#[gpui::test]
+fn emptying_a_caption_keeps_the_picture(cx: &mut TestAppContext) {
+    use owncord_client::types::DeltaKind;
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let mut row = (*fixtures::messages(fixtures::GENERAL, 12)[11]).clone();
+    row.attachments = Arc::from(vec![picture("a1")]);
+    let row = Arc::new(row);
+    let window = WindowKey(ch(fixtures::GENERAL));
+    apply(
+        &models,
+        &mut vcx,
+        2,
+        DeltaKind::MessageReplaced {
+            window,
+            row: Arc::clone(&row),
+        },
+    );
+    vcx.update(|window, cx| shell.update(cx, |s, cx| s.start_edit(&row, window, cx)));
+    vcx.run_until_parked();
+    vcx.update(|window, cx| {
+        shell.update(cx, |s, cx| {
+            s.edit_field().unwrap().set_value("", window, cx);
+            s.save_edit(window, cx);
+        });
+    });
+    vcx.run_until_parked();
+    assert_eq!(
+        sent.7.borrow().last().unwrap().2,
+        MessageAction::Edit {
+            content: String::new()
+        }
+    );
+}
+
+#[gpui::test]
+fn enter_sends_once_the_caret_has_left_the_suggested_word(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    vcx.simulate_input("hello @");
+    vcx.run_until_parked();
+    let listed = |vcx: &mut VisualTestContext| {
+        vcx.read_entity(&shell, |s, cx| {
+            s.message_box().read(cx).autocomplete_rows().is_some()
+        })
+    };
+    assert!(listed(&mut vcx));
+    vcx.simulate_keystrokes("home");
+    vcx.run_until_parked();
+    assert!(!listed(&mut vcx));
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(sent.0.borrow().len(), 1);
+}
+
+#[gpui::test]
+fn a_refused_follow_says_so(cx: &mut TestAppContext) {
+    use owncord_client::types::ActionOutcome;
+    let (_shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    thread_delta(&models, &mut vcx, 2, vec![map_vote(false)]);
+    click(&mut vcx, "thread-chip-3");
+    sent.15.set(Some(ActionOutcome::NotSent));
+    click(&mut vcx, "thread-follow");
+    assert!(toast_texts(&mut vcx).iter().any(|t| t == "Not connected"));
 }
 
 /// A key in the composer draws neither the sidebar, the member list nor the
