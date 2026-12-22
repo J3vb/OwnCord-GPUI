@@ -1105,7 +1105,8 @@ Byte-compatible with the current client (section 9.4 has the protocol).
 - **IMG-2** Format from magic bytes; Content-Type and extension are hints.
 - **IMG-3** Header first: refuse side > 16,384, > 40 MP stills, > 16 MP per
   animation frame, > 1,000 frames, > 256 MiB decoded, > 16 MiB input; decoder
-  limits set too.
+  limits set too, for PNG when it is built (32 MiB until the pixels). A WebP
+  whose bitstream has another size than its container declares is refused.
 - **IMG-4** Decode on a bounded pool with a time budget and `catch_unwind`;
   failure is a placeholder.
 - **IMG-5** A helper-process decode sandbox is required before any C decoder.

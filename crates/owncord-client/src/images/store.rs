@@ -27,7 +27,10 @@ use owncord_transport::{Failure, MediaReply, TransportError};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
 use tokio_util::sync::CancellationToken;
 
-use super::decode::{DecodeFailure, DecodedImage, Fit, MAX_INPUT_BYTES, animate, decode};
+use super::decode::{
+    DecodeFailure, DecodedImage, Fit, MAX_FRAME_PIXELS, MAX_INPUT_BYTES, animate, decode,
+    frame_pixels,
+};
 use super::previews::SitePreview;
 
 /// A boxed future, for the fetch seam.
@@ -257,6 +260,10 @@ pub struct ImageStoreConfig {
     pub decoders: usize,
     /// Animations played at once; one more waits, showing its still.
     pub animations: usize,
+    /// The frame pixels of the animations played at once, together: one
+    /// holds a few frames of its file's full size, whatever size it shows
+    /// at. An animation that does not fit waits, showing its still.
+    pub animation_pixels: u32,
     /// Memory cache size in bytes.
     pub cache_bytes: u64,
     /// Time one decode may take before its result is dropped.
@@ -272,6 +279,7 @@ impl Default for ImageStoreConfig {
             external_global: 6,
             decoders: std::thread::available_parallelism().map_or(2, |n| n.get().clamp(1, 4)),
             animations: 16,
+            animation_pixels: 2 * MAX_FRAME_PIXELS as u32,
             cache_bytes: 96 * 1024 * 1024,
             decode_budget: Duration::from_secs(5),
         }
@@ -342,6 +350,7 @@ struct Inner<P> {
     external_global: Arc<Semaphore>,
     decoders: Arc<Semaphore>,
     animations: Arc<Semaphore>,
+    animation_pixels: Arc<Semaphore>,
     ready: watch::Sender<u64>,
     runtime: tokio::runtime::Handle,
 }
@@ -406,6 +415,7 @@ impl<P: Clone + Send + Sync + 'static> ImageStore<P> {
                 external_global: Arc::new(Semaphore::new(config.external_global.max(1))),
                 decoders: Arc::new(Semaphore::new(config.decoders.max(1))),
                 animations: Arc::new(Semaphore::new(config.animations.max(1))),
+                animation_pixels: Arc::new(Semaphore::new(config.animation_pixels.max(1) as usize)),
                 ready: watch::channel(0).0,
                 runtime,
                 config,
@@ -485,22 +495,23 @@ impl<P: Clone + Send + Sync + 'static> ImageStore<P> {
         self.inner.runtime.spawn(async move {
             let load = async {
                 let slot = Arc::clone(&inner.animations).acquire_owned().await.ok()?;
-                let loaded = inner.bytes(&key, permits).await.ok()?;
-                Some((slot, loaded.bytes))
+                let bytes = inner.bytes(&key, permits).await.ok()?.bytes;
+                let share = inner.animation_share(Arc::clone(&bytes)).await?;
+                Some(((slot, share), bytes))
             };
             let loaded = tokio::select! {
                 () = cancel.cancelled() => None,
                 () = tx.closed() => None,
                 l = load => l,
             };
-            let Some((slot, bytes)) = loaded else {
+            let Some((slots, bytes)) = loaded else {
                 return;
             };
             // Waits on the channel most of the time, so it takes a thread of
             // its own: neither a decoder slot nor one of the runtime's
             // threads, whose shutdown would wait for it.
             let play = move || {
-                let _slot = slot;
+                let _slots = slots;
                 loop {
                     let round = animate(&bytes, key.fit, |frame, shown| {
                         !cancel.is_cancelled()
@@ -642,6 +653,20 @@ impl<P: Clone + Send + Sync + 'static> Inner<P> {
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (self.prepare)(decoded)))
                 .map_err(|_| ImageFailure::Decode(DecodeFailure::Corrupt))?;
         Ok((prepared, weight))
+    }
+
+    /// The share of the animation budget `bytes` plays under, sized by the
+    /// frames its header declares.
+    async fn animation_share(&self, bytes: Arc<Vec<u8>>) -> Option<OwnedSemaphorePermit> {
+        let pixels = tokio::task::spawn_blocking(move || frame_pixels(&bytes))
+            .await
+            .ok()??;
+        let most = u64::from(self.config.animation_pixels.max(1));
+        let share = u32::try_from(pixels.clamp(1, most)).ok()?;
+        Arc::clone(&self.animation_pixels)
+            .acquire_many_owned(share)
+            .await
+            .ok()
     }
 
     /// The bytes of `key`: from the disk cache, else fetched.
