@@ -1,21 +1,60 @@
-//! The import card at the top of the saved-server list (`docs/design.md`
-//! UI-34): the current client's servers offered once on a first start with
-//! none saved, and the result after an import.
+//! The import card (`docs/design.md` UI-34): the current client's servers
+//! offered, and the result after an import. The sign-in screen and
+//! Settings > Advanced draw the same card, each with its own handlers.
 
 use gpui::{
     AnyElement, App, FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity, div,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use owncord_ui::kit::{IconName, icon};
-use owncord_ui::theme::{avatar_color, avatar_initial};
-use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
 
-use crate::backend::{ImportDone, ImportRowState, ImportServer};
-use crate::view::ConnectView;
+use crate::kit::{IconName, icon};
+use crate::theme::{avatar_color, avatar_initial};
+use crate::{Button, ButtonKind, Key, Text, Theme, UserText};
 
 /// Rows listed before "+N more".
 pub const SHOWN_ROWS: usize = 5;
+
+/// A server the current client has saved, offered for import (UI-34).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportServer {
+    /// Its server key.
+    pub key: SharedString,
+    /// The name it has there.
+    pub name: SharedString,
+    /// Its address.
+    pub address: SharedString,
+}
+
+/// What an import did with one offered server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImportRowState {
+    /// Added to the saved servers.
+    Imported,
+    /// Already saved here; left as it is.
+    AlreadyHere,
+    /// Not added (the list is full, or its file is not saved this run).
+    Skipped,
+}
+
+/// The result of an import, per offered server in offer order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportDone {
+    /// Each offered server and what happened to it.
+    pub rows: Vec<(ImportServer, ImportRowState)>,
+    /// Some trusted certificates or voice keys could not be read or kept.
+    pub pins_missed: bool,
+    /// How many settings came over from the current client.
+    pub settings: usize,
+}
+
+impl ImportDone {
+    /// How many rows are in `state`.
+    #[must_use]
+    pub fn count(&self, state: ImportRowState) -> usize {
+        self.rows.iter().filter(|(_, s)| *s == state).count()
+    }
+}
 
 /// What the card shows.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -137,11 +176,12 @@ fn note(glyph: IconName, colour: Hsla, key: Key, cx: &App) -> AnyElement {
 }
 
 /// The offer: the first [`SHOWN_ROWS`] servers, the two notes, Not now and
-/// Import; Import waits while a sign-in runs.
+/// Import; `busy` disables Import.
 pub fn offer(
     offer: &[ImportServer],
-    me: &WeakEntity<ConnectView>,
     busy: bool,
+    not_now: impl Fn(&mut Window, &mut App) + 'static,
+    import: impl Fn(&mut Window, &mut App) + 'static,
     cx: &App,
 ) -> AnyElement {
     let t = Theme::of(cx);
@@ -157,7 +197,6 @@ pub fn offer(
     } else {
         Text::new(Key::ImportButton).arg("count", n.to_string())
     };
-    let (later, now) = (me.clone(), me.clone());
     frame("import-card", c.accent, cx)
         .child(heading(
             IconName::Download,
@@ -209,23 +248,23 @@ pub fn offer(
                         ButtonKind::Secondary,
                         Text::new(Key::ImportNotNow),
                     )
-                    .on_click(move |_, cx| {
-                        later.update(cx, |v, cx| v.decline_import(cx)).ok();
-                    }),
+                    .on_click(not_now),
                 )
                 .child(
                     Button::new("import-now", ButtonKind::Primary, button)
                         .disabled(busy)
-                        .on_click(move |window, cx| {
-                            now.update(cx, |v, cx| v.import_now(window, cx)).ok();
-                        }),
+                        .on_click(import),
                 ),
         )
         .into_any_element()
 }
 
 /// The result: counts, each row's mark, the note and Done.
-pub fn done(done: &ImportDone, me: &WeakEntity<ConnectView>, cx: &App) -> AnyElement {
+pub fn done(
+    done: &ImportDone,
+    close: impl Fn(&mut Window, &mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
     let t = Theme::of(cx);
     let c = t.colors;
     let imported = done.count(ImportRowState::Imported);
@@ -245,7 +284,6 @@ pub fn done(done: &ImportDone, me: &WeakEntity<ConnectView>, cx: &App) -> AnyEle
                 .resolve(),
         );
     }
-    let close = me.clone();
     frame("import-done", c.green, cx)
         .child(heading(
             IconName::CircleCheck,
@@ -290,18 +328,15 @@ pub fn done(done: &ImportDone, me: &WeakEntity<ConnectView>, cx: &App) -> AnyEle
                     ButtonKind::Secondary,
                     Text::new(Key::ImportDone),
                 )
-                .on_click(move |_, cx| {
-                    close.update(cx, |v, cx| v.close_import(cx)).ok();
-                }),
+                .on_click(close),
             ),
         )
         .into_any_element()
 }
 
 /// The link under Add Server that brings the offer back.
-pub fn link(me: &WeakEntity<ConnectView>, cx: &App) -> AnyElement {
+pub fn link(open: impl Fn(&mut Window, &mut App) + 'static, cx: &App) -> AnyElement {
     let t = Theme::of(cx);
-    let me = me.clone();
     div()
         .id("import-link")
         .debug_selector(|| "import-link".into())
@@ -313,8 +348,6 @@ pub fn link(me: &WeakEntity<ConnectView>, cx: &App) -> AnyElement {
         .text_color(t.colors.text_link)
         .underline()
         .child(Text::new(Key::ImportLink).resolve())
-        .on_click(move |_, _, cx| {
-            me.update(cx, |v, cx| v.open_import(cx)).ok();
-        })
+        .on_click(move |_, window, cx| open(window, cx))
         .into_any_element()
 }
