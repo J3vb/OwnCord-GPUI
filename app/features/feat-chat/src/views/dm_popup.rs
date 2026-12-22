@@ -124,6 +124,8 @@ impl DirectDock {
             clock: super::rich::RelativeClock::default(),
             session,
             look: Rc::clone(&look),
+            quotes: Default::default(),
+            plans: Default::default(),
             window: entity.clone(),
             pressed_link: Rc::default(),
         });

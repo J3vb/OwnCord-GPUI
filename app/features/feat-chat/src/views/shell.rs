@@ -815,6 +815,8 @@ impl ServerShell {
             session,
             pressed_link: Rc::default(),
             look: Rc::clone(&look),
+            quotes: Default::default(),
+            plans: Default::default(),
         });
         let padding = Theme::of(cx).space.s4;
         let models = self.models.clone();

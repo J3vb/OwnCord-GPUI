@@ -3,6 +3,7 @@
 //! the list. Down goes from the field into the list, Up on the first row
 //! goes back; Enter or Space picks the row.
 
+use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -65,6 +66,9 @@ pub(super) fn candidates(
 /// Who can be picked now and at most how many.
 type Source = Box<dyn Fn(&App) -> (Vec<Candidate>, usize)>;
 
+/// The same, as last asked.
+type People = (Rc<Vec<Candidate>>, usize);
+
 /// What a dialog hears of its picker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PickEvent {
@@ -78,6 +82,8 @@ pub(super) struct PeoplePick {
     /// The start of every element's name.
     id: &'static str,
     source: Source,
+    /// Until the members or the groups change: one draw asks several times.
+    people: RefCell<Option<People>>,
     search: TextField,
     /// In the order they were picked; may name someone who left since.
     picked: Vec<UserId>,
@@ -118,6 +124,7 @@ impl PeoplePick {
             Self {
                 id,
                 source: Box::new(source),
+                people: RefCell::new(None),
                 search,
                 picked: Vec::new(),
                 locked: false,
@@ -126,8 +133,8 @@ impl PeoplePick {
                 scroll: UniformListScrollHandle::new(),
                 _subscriptions: vec![
                     typing,
-                    cx.observe(&members, |_, _, cx| cx.notify()),
-                    cx.observe(&direct, |_, _, cx| cx.notify()),
+                    cx.observe(&members, |this: &mut Self, _, cx| this.forget(cx)),
+                    cx.observe(&direct, |this: &mut Self, _, cx| this.forget(cx)),
                 ],
             }
         })
@@ -147,25 +154,39 @@ impl PeoplePick {
         cx.notify();
     }
 
-    /// The people the search shows, by nickname or username.
-    pub(super) fn listed(&self, cx: &App) -> Vec<Candidate> {
-        self.found((self.source)(cx).0, cx)
+    fn people(&self, cx: &App) -> People {
+        let mut kept = self.people.borrow_mut();
+        let (people, max) = kept.get_or_insert_with(|| {
+            let (people, max) = (self.source)(cx);
+            (Rc::new(people), max)
+        });
+        (Rc::clone(people), *max)
     }
 
-    fn found(&self, mut people: Vec<Candidate>, cx: &App) -> Vec<Candidate> {
+    fn forget(&mut self, cx: &mut Context<Self>) {
+        self.people.take();
+        cx.notify();
+    }
+
+    /// The people the search shows, by nickname or username.
+    pub(super) fn listed(&self, cx: &App) -> Rc<Vec<Candidate>> {
+        self.found(self.people(cx).0, cx)
+    }
+
+    fn found(&self, people: Rc<Vec<Candidate>>, cx: &App) -> Rc<Vec<Candidate>> {
         let query = self.search.value(cx).trim().to_lowercase();
         if query.is_empty() {
             return people;
         }
         let hit = |name: &str| name.to_lowercase().contains(&query);
-        people.retain(|p| hit(&p.name) || hit(&p.username));
-        people
+        let found = people.iter().filter(|p| hit(&p.name) || hit(&p.username));
+        Rc::new(found.cloned().collect())
     }
 
     /// The picks that can still be picked. Whoever left the server or joined
     /// the group meanwhile holds no slot.
     pub(super) fn picked(&self, cx: &App) -> Vec<UserId> {
-        self.chosen(&(self.source)(cx).0)
+        self.chosen(&self.people(cx).0)
             .into_iter()
             .map(|p| p.user)
             .collect()
@@ -182,7 +203,7 @@ impl PeoplePick {
         if self.locked {
             return;
         }
-        let (people, max) = (self.source)(cx);
+        let (people, max) = self.people(cx);
         self.picked.retain(|u| people.iter().any(|p| p.user == *u));
         if let Some(at) = self.picked.iter().position(|u| *u == user) {
             self.picked.remove(at);
@@ -369,9 +390,9 @@ impl Render for PeoplePick {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
         let id = self.id;
-        let people = (self.source)(cx).0;
+        let people = self.people(cx).0;
         let chosen = self.chosen(&people);
-        let list = Rc::new(self.found(people, cx));
+        let list = self.found(people, cx);
         let at = self
             .list_focus
             .is_focused(window)
