@@ -340,7 +340,17 @@ fn row(
                 as super::pictures::Reveal
         })
     };
-    let pictures = super::pictures::blocks(ctx.session, ix, &stored, &opener, &cover, window, cx);
+    let previews = ctx.models.read(cx).picture_previews(ctx.session);
+    let pictures = super::pictures::blocks(
+        ctx.session,
+        ix,
+        &stored,
+        previews,
+        &opener,
+        &cover,
+        window,
+        cx,
+    );
     let files = super::files::cards(ctx.session, ix, &stored, cx);
     let link_cards = ctx.models.read(cx).link_cards(ctx.session);
     let (models, session) = (&ctx.models, ctx.session);

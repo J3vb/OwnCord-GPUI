@@ -4241,6 +4241,8 @@ fn width_soon(vcx: &mut VisualTestContext, name: &'static str, width: Pixels) ->
 struct Pics {
     fetches: std::sync::atomic::AtomicUsize,
     fail_from: std::sync::atomic::AtomicUsize,
+    /// The paths asked for, in order.
+    paths: std::sync::Mutex<Vec<String>>,
     /// Stickers answer 404.
     no_stickers: std::sync::atomic::AtomicBool,
 }
@@ -4265,6 +4267,7 @@ impl owncord_client::images::MediaFetch for Pics {
         let n = self.fetches.fetch_add(1, Ordering::SeqCst) + 1;
         let from = self.fail_from.load(Ordering::SeqCst);
         let fail = from != 0 && n >= from;
+        self.paths.lock().unwrap().push(path.clone());
         let gone = path.starts_with("/api/v1/stickers/") && self.no_stickers.load(Ordering::SeqCst);
         Box::pin(async move {
             if gone {
@@ -4988,4 +4991,33 @@ fn a_sticker_gone_from_the_server_keeps_the_rows_height(cx: &mut TestAppContext)
     assert!(drawn_soon(&mut vcx, "sticker-deleted-12"));
     assert_eq!(bounds(&mut vcx, "message-row-12").size.height, before);
     assert_eq!(pics.fetched(), 1, "not asked again on a redraw");
+}
+
+/// A big picture comes as the server's preview in the message and as the
+/// file itself in the viewer; edge case: a server that makes no previews is
+/// asked for the file in both.
+#[gpui::test]
+fn a_big_picture_loads_as_the_servers_preview_in_a_message(cx: &mut TestAppContext) {
+    use owncord_client::types::{DeltaKind, ServerPolicies};
+    let (_, mut vcx, models, pics, _) = with_pictures(cx, "trip", &["p0"], 0);
+    let paths = |pics: &Pics| pics.paths.lock().unwrap().clone();
+    assert_eq!(paths(&pics), ["/api/v1/files/p0/thumb"]);
+    click(&mut vcx, "picture-12-0");
+    assert!(drawn_soon(&mut vcx, "image-viewer-picture"));
+    assert_eq!(paths(&pics)[1..], ["/api/v1/files/p0"]);
+    vcx.simulate_keystrokes("escape");
+
+    let mut policies = ServerPolicies::default();
+    policies.upload.thumbnails = false;
+    apply(
+        &models,
+        &mut vcx,
+        3,
+        DeltaKind::PoliciesChanged {
+            policies: Arc::new(policies),
+        },
+    );
+    vcx.update(|w, _| w.refresh());
+    vcx.run_until_parked();
+    assert_eq!(paths(&pics)[2..], ["/api/v1/files/p0"]);
 }

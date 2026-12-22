@@ -171,9 +171,27 @@ pub(super) struct Item {
     pub(super) attachment: Option<Attachment>,
     /// The box the message row decodes it for, in physical pixels.
     pub(super) small: (u32, u32),
+    /// The row decodes it from the server's preview.
+    pub(super) preview: bool,
 }
 
 impl Item {
+    /// The picture decoded for its box in the message.
+    pub(super) fn small_state(&self, session: SessionId, cx: &App) -> ImageState<Arc<RenderImage>> {
+        match &self.target {
+            Target::Attachment(id) => {
+                Pictures::attachment(session, id, self.preview, self.small, cx)
+            }
+            Target::External(_) => self.state(session, self.small, cx),
+        }
+    }
+
+    /// Whether only the server's preview shows it.
+    fn converted(&self) -> bool {
+        (self.attachment.as_ref()).is_some_and(media_layout::is_converted)
+    }
+
+    /// The whole picture decoded for a box of `w` x `h` physical pixels.
     pub(super) fn state(
         &self,
         session: SessionId,
@@ -181,15 +199,25 @@ impl Item {
         cx: &App,
     ) -> ImageState<Arc<RenderImage>> {
         match &self.target {
-            Target::Attachment(id) => Pictures::attachment(session, id, w, h, cx),
+            Target::Attachment(id) => {
+                Pictures::attachment(session, id, self.converted(), (w, h), cx)
+            }
             Target::External(url) => Pictures::external(session, url, w, h, cx),
         }
     }
 
-    fn retry(&self, session: SessionId, (w, h): (u32, u32), cx: &App) {
+    /// Tries both decodes again, the row's and the one for `large`.
+    fn retry(&self, session: SessionId, large: (u32, u32), cx: &App) {
         match &self.target {
-            Target::Attachment(id) => Pictures::retry(session, id, w, h, cx),
-            Target::External(url) => Pictures::retry_external(session, url, w, h, cx),
+            Target::Attachment(id) => {
+                Pictures::retry(session, id, self.preview, self.small, cx);
+                Pictures::retry(session, id, self.converted(), large, cx);
+            }
+            Target::External(url) => {
+                for (w, h) in [self.small, large] {
+                    Pictures::retry_external(session, url, w, h, cx);
+                }
+            }
         }
     }
 
@@ -238,6 +266,7 @@ fn items(
         .filter(|a| media_layout::is_picture(a))
         .collect();
     let sizes: Vec<Option<(u32, u32)>> = pictures.iter().map(|a| a.width.zip(a.height)).collect();
+    let previews = models.read(cx).picture_previews(session);
     let mut out: Vec<Item> = pictures
         .into_iter()
         .zip(super::pictures::decode_boxes(&sizes, scale))
@@ -245,6 +274,7 @@ fn items(
             target: Target::Attachment(Arc::from(a.id.as_str())),
             attachment: Some(a.clone()),
             small,
+            preview: media_layout::takes_preview(a, previews, small),
         })
         .collect();
     let spoiler = |i: &Item| (i.attachment.as_ref()).is_some_and(|a| is_spoiler_name(&a.filename));
@@ -277,6 +307,7 @@ fn items(
                 target: Target::External(url),
                 attachment: None,
                 small,
+                preview: false,
             });
         }
     }
@@ -466,7 +497,7 @@ impl ImageViewer {
         let item = self.items.get(self.at)?;
         match (
             item.state(self.session, self.large, cx),
-            item.state(self.session, item.small, cx),
+            item.small_state(self.session, cx),
         ) {
             (ImageState::Ready(i), _) | (_, ImageState::Ready(i)) => Some(i),
             _ => None,
@@ -606,7 +637,6 @@ impl ImageViewer {
                         Text::new(Key::RetryImage),
                     )
                     .on_click(move |_, cx| {
-                        item.retry(session, item.small, cx);
                         item.retry(session, large, cx);
                     }),
                 ),
@@ -661,7 +691,7 @@ impl Render for ImageViewer {
         let (side, bottom) = if many { (SIDE, BOTTOM) } else { (EDGE, EDGE) };
         let stage = ((vw - 2. * side).max(1.), (vh - TOP - bottom).max(1.));
         let large = item.state(self.session, self.large, cx);
-        let small = item.state(self.session, item.small, cx);
+        let small = item.small_state(self.session, cx);
         let shown = match (&large, &small) {
             (ImageState::Ready(i), _) | (_, ImageState::Ready(i)) => Some(Arc::clone(i)),
             _ => None,
@@ -963,7 +993,7 @@ impl ImageViewer {
         let c = t.colors;
         let mut thumbs = div().flex().items_center().gap(t.space.s2);
         for (i, item) in self.items.iter().enumerate() {
-            let state = item.state(self.session, item.small, cx);
+            let state = item.small_state(self.session, cx);
             let me = me.clone();
             let mut thumb = div()
                 .id(ElementId::NamedInteger(

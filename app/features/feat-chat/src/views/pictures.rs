@@ -34,13 +34,15 @@ pub(super) struct Press {
     pub(super) scale: f32,
 }
 
-/// The picture blocks of a row, or `None` when it has no pictures. `opener`
-/// gives what opens the viewer, asked only when the row has pictures;
+/// The picture blocks of a row, or `None` when it has no pictures. `previews`:
+/// the server scales big pictures. `opener` gives what opens the viewer, asked only when the row has pictures;
 /// `cover` what reveals the n-th picture while it is a covered spoiler.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn blocks(
     session: SessionId,
     row: usize,
     attachments: &Arc<[Attachment]>,
+    previews: bool,
     opener: &dyn Fn() -> Opener,
     cover: &dyn Fn(usize, &Attachment) -> Option<Reveal>,
     window: &mut Window,
@@ -86,7 +88,7 @@ pub(crate) fn blocks(
                 continue;
             }
             block = block.child(picture(
-                session, a, *size, tile, &mosaic, scale, id, &opener, cx,
+                session, a, *size, previews, tile, &mosaic, scale, id, &opener, cx,
             ));
         }
         out = out.child(block);
@@ -183,6 +185,7 @@ fn picture(
     session: SessionId,
     a: &Attachment,
     size: Option<(u32, u32)>,
+    previews: bool,
     tile: &Tile,
     mosaic: &Mosaic,
     scale: f32,
@@ -190,7 +193,8 @@ fn picture(
     opener: &Opener,
     cx: &mut App,
 ) -> AnyElement {
-    let (w, h) = decode_box(size, tile, mosaic.cover, scale);
+    let size = decode_box(size, tile, mosaic.cover, scale);
+    let thumb = media_layout::takes_preview(a, previews, size);
     let id = a.id.clone();
     let fit = if mosaic.cover {
         ObjectFit::Cover
@@ -199,10 +203,10 @@ fn picture(
     };
     picture_box(
         place(tile, mosaic),
-        Pictures::attachment(session, &a.id, w, h, cx),
+        Pictures::attachment(session, &a.id, thumb, size, cx),
         fit,
         ElementId::NamedInteger(format!("retry-image-{block}-{ix}").into(), row as u64),
-        move |cx| Pictures::retry(session, &id, w, h, cx),
+        move |cx| Pictures::retry(session, &id, thumb, size, cx),
         Press {
             id: ElementId::NamedInteger(format!("open-image-{block}-{ix}").into(), row as u64),
             selector: format!("picture-{row}-{}", block * media_layout::MAX_TILES + ix),

@@ -75,16 +75,17 @@ impl Pictures {
         cx.try_global::<Self>().map(|p| Arc::clone(&p.fetch))
     }
 
-    /// Attachment `id` of `session` decoded for a box of `width` x `height`
-    /// physical pixels; starts loading it if needed.
+    /// Attachment `id` of `session` (the server's preview of it when
+    /// `thumb`) decoded for a box of `width` x `height` physical pixels;
+    /// starts loading it if needed.
     pub fn attachment(
         session: SessionId,
         id: &str,
-        width: u32,
-        height: u32,
+        thumb: bool,
+        (width, height): (u32, u32),
         cx: &App,
     ) -> ImageState<Arc<RenderImage>> {
-        Self::get(key(session, id, width, height), cx)
+        Self::get(key(session, id, thumb, (width, height)), cx)
     }
 
     /// The thumbnail of a server-built link card, decoded for a box of
@@ -202,8 +203,8 @@ impl Pictures {
     }
 
     /// Tries a failed attachment again.
-    pub fn retry(session: SessionId, id: &str, width: u32, height: u32, cx: &App) {
-        if let (Some(p), Some(k)) = (cx.try_global::<Self>(), key(session, id, width, height)) {
+    pub fn retry(session: SessionId, id: &str, thumb: bool, size: (u32, u32), cx: &App) {
+        if let (Some(p), Some(k)) = (cx.try_global::<Self>(), key(session, id, thumb, size)) {
             p.store.retry(&k);
         }
     }
@@ -295,10 +296,10 @@ fn preview_key(session: SessionId, url: &str, width: u32, height: u32) -> Option
     })
 }
 
-fn key(session: SessionId, id: &str, width: u32, height: u32) -> Option<ImageKey> {
+fn key(session: SessionId, id: &str, thumb: bool, (width, height): (u32, u32)) -> Option<ImageKey> {
     Some(ImageKey {
         session,
-        source: ImageSource::attachment(id, false)?,
+        source: ImageSource::attachment(id, thumb)?,
         fit: Fit { width, height },
     })
 }

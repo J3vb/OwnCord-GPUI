@@ -72,12 +72,10 @@ pub(super) fn copy(session: SessionId, item: &Item, cx: &mut App) {
                 ImageState::Failed(_) => break,
             }
         }
-        let image = image.or_else(
-            || match cx.update(|cx| item.state(session, item.small, cx)) {
-                ImageState::Ready(i) => Some(i),
-                _ => None,
-            },
-        );
+        let image = image.or_else(|| match cx.update(|cx| item.small_state(session, cx)) {
+            ImageState::Ready(i) => Some(i),
+            _ => None,
+        });
         let Some((w, h, bgra)) = image.as_deref().and_then(pixels) else {
             return;
         };
@@ -110,6 +108,7 @@ mod tests {
             target,
             attachment: None,
             small: (1, 1),
+            preview: false,
         };
         let labels = |images, target| -> Vec<String> {
             let list = entries(images, session, &item(target));

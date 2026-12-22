@@ -86,7 +86,7 @@ fn start(cx: &mut TestAppContext) -> Arc<Server> {
 }
 
 fn get(cx: &mut TestAppContext) -> ImageState<Arc<gpui::RenderImage>> {
-    cx.update(|cx: &mut App| Pictures::attachment(session(), "a1", 8, 8, cx))
+    cx.update(|cx: &mut App| Pictures::attachment(session(), "a1", false, (8, 8), cx))
 }
 
 /// Waits (in real time: the store runs on tokio) until the picture leaves
@@ -143,7 +143,7 @@ fn retry_loads_again_and_an_ended_session_keeps_nothing(cx: &mut TestAppContext)
     server.down.store(true, Ordering::SeqCst);
     assert!(matches!(settled(cx), ImageState::Failed(_)));
     server.down.store(false, Ordering::SeqCst);
-    cx.update(|cx| Pictures::retry(session(), "a1", 8, 8, cx));
+    cx.update(|cx| Pictures::retry(session(), "a1", false, (8, 8), cx));
     assert!(matches!(settled(cx), ImageState::Ready(_)));
 
     let end = cx.update(|cx| Pictures::session_ender(cx));

@@ -304,6 +304,13 @@ impl ViewModels {
         self.policies.get(&session).is_some_and(|p| p.threads)
     }
 
+    /// Whether `session`'s server scales big pictures. Until its policies are
+    /// known it counts as one that does, so a warm start finds the previews
+    /// it kept on disk.
+    pub fn picture_previews(&self, session: SessionId) -> bool {
+        (self.policies.get(&session)).is_none_or(|p| p.upload.thumbnails)
+    }
+
     /// Whether `session`'s server builds link cards (read per drawn row,
     /// so no allocation).
     pub fn link_cards(&self, session: SessionId) -> bool {
