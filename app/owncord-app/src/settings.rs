@@ -1,23 +1,45 @@
 //! `SettingsActions` over `ClientHandle`.
 
+use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
+use feat_chat::Pictures;
 use feat_connect::ConnectBackend as _;
-use feat_settings::SettingsActions;
-use gpui::{App, SharedString, Task};
+use feat_settings::{MicMeter, SettingsActions, StepHeard};
+use gpui::{App, RenderImage, SharedString, Subscription, Task, WeakEntity};
 use owncord_bridge::spawn_tokio;
+use owncord_client::account::{AccountApi, BoxFuture};
+use owncord_client::connection_test::{MicrophoneProbe, StageResult, StageStatus};
+use owncord_client::diagnostics::{self, AppFacts};
+use owncord_client::event_log::Event;
+use owncord_client::images::ImageState;
+use owncord_client::logs::LogRing;
+use owncord_client::my_uploads::UploadsApi;
+use owncord_client::platform::{can_open_files, memory_mib};
+use owncord_client::sounds::AppSound;
 use owncord_client::types::{DeviceInfo, SessionId, UserId};
 use owncord_client::{
     ClientError, ClientHandle, DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError,
-    SettingsStore,
+    SettingsStore, platform,
 };
 use owncord_ui::import_card::{ImportDone, ImportServer};
 
+use owncord_viewmodel::ViewModels;
+
 use crate::connect_backend::ClientConnect;
+use crate::logging::Logs;
 
 /// The production settings actions: values go to the client's store; Log
 /// out goes through the sign-in backend, which owns the saved sign-ins.
-pub struct ClientSettings(pub ClientHandle, pub ClientConnect);
+/// The view models are for redrawing the messages, the log is what
+/// Diagnostics & logs shows.
+pub struct ClientSettings(
+    pub ClientHandle,
+    pub ClientConnect,
+    pub WeakEntity<ViewModels>,
+    pub Logs,
+);
 
 impl SettingsActions for ClientSettings {
     fn store(&self) -> Arc<SettingsStore> {
@@ -28,6 +50,14 @@ impl SettingsActions for ClientSettings {
         let client = self.0.clone();
         cx.background_executor()
             .spawn(async move { client.audio_devices() })
+    }
+
+    fn watch_microphone(&self) -> Option<Box<dyn MicMeter>> {
+        Some(Box::new(self.0.watch_microphone()))
+    }
+
+    fn reset_external_content(&self, cx: &mut App) {
+        crate::text_images::reset_external_content(&self.2, cx);
     }
 
     fn log_out(&self, session: SessionId, cx: &mut App) {
@@ -92,16 +122,114 @@ impl SettingsActions for ClientSettings {
         privacy_task(cx, async move { client.unblock(session, user).await })
     }
 
+    fn notifications_allowed(&self, cx: &mut App) -> Task<Option<bool>> {
+        cx.background_executor()
+            .spawn(async { platform::notifications_allowed() })
+    }
+
+    fn open_notification_settings(&self, cx: &mut App) {
+        cx.open_url(platform::NOTIFICATION_SETTINGS_URL);
+    }
+
+    fn play_sound(&self, sound: AppSound, cx: &mut App) -> Option<(u64, Duration)> {
+        crate::sounds::preview(sound, cx)
+    }
+
+    fn stop_sound(&self, id: u64, cx: &mut App) {
+        crate::sounds::stop(id, cx);
+    }
+
     fn import_offer(&self, cx: &mut App) -> Task<Vec<ImportServer>> {
         self.1.import_offer(cx)
     }
 
-    fn import_now(&self) -> Option<ImportDone> {
-        self.1.import_now()
+    fn import_now(&self, cx: &mut App) -> Option<ImportDone> {
+        self.1.import_now(cx)
     }
 
     fn clear_image_cache(&self, cx: &mut App) -> Task<bool> {
         self.1.clear_image_cache(cx)
+    }
+
+    fn account(&self, session: SessionId, _: &mut App) -> Option<Arc<dyn AccountApi>> {
+        let hooks = self.1.account_hooks(session)?;
+        Some(Arc::new(self.0.account(session, hooks)?))
+    }
+
+    fn my_uploads(&self, session: SessionId, _: &mut App) -> Option<Arc<dyn UploadsApi>> {
+        Some(Arc::new(self.0.my_uploads(session)?))
+    }
+
+    fn picture(
+        &self,
+        session: SessionId,
+        id: &str,
+        (width, height): (u32, u32),
+        cx: &App,
+    ) -> Option<Arc<RenderImage>> {
+        match Pictures::attachment(session, id, width, height, cx) {
+            ImageState::Ready(picture) => Some(picture),
+            ImageState::Loading | ImageState::Failed(_) => None,
+        }
+    }
+
+    fn watch_pictures(&self, redraw: Rc<dyn Fn(&mut App)>, cx: &mut App) -> Option<Subscription> {
+        Some(cx.observe(&Pictures::tick(cx)?, move |_, cx| redraw(cx)))
+    }
+
+    fn run(&self, work: BoxFuture<'static, ()>, cx: &mut App) -> Task<()> {
+        let task = spawn_tokio(cx, work);
+        cx.background_executor().spawn(async move {
+            // A runtime that is gone leaves the work without an answer.
+            let _ = task.await;
+        })
+    }
+
+    fn log(&self) -> Arc<LogRing> {
+        Arc::clone(&self.3.kept)
+    }
+
+    fn open_log_folder(&self, cx: &mut App) -> bool {
+        let Some(dir) = self.3.dir.as_deref().filter(|_| can_open_files()) else {
+            return false;
+        };
+        cx.open_with_system(dir);
+        true
+    }
+
+    fn connection_test(
+        &self,
+        session: Option<SessionId>,
+        microphone: bool,
+        heard: StepHeard,
+    ) -> BoxFuture<'static, ()> {
+        let microphone =
+            microphone.then(|| Arc::new(crate::voice::Microphone) as Arc<dyn MicrophoneProbe>);
+        let test = self.0.connection_test(session, microphone);
+        let events = self.0.event_log();
+        Box::pin(test.run(move |r: StageResult| {
+            if r.status != StageStatus::Running {
+                events.record(Event::Test {
+                    stage: r.stage,
+                    status: r.status,
+                    detail: r.detail,
+                });
+            }
+            heard(r);
+        }))
+    }
+
+    fn voice_state(&self) -> String {
+        diagnostics::voice_state(&self.0)
+    }
+
+    fn diagnostics_report(&self, tests: &[StageResult]) -> String {
+        let app = AppFacts {
+            version: env!("CARGO_PKG_VERSION"),
+            running_s: crate::metrics::since_start().as_secs(),
+            memory_mib: memory_mib(),
+        };
+        diagnostics::report(&self.0, app, tests)
     }
 
     fn version(&self) -> SharedString {

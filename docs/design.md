@@ -4,7 +4,7 @@ Picks by @J3vb on 2026-12-17, made from drawn mockup options (three per pick).
 Each section names the decision and the details a builder needs. The picture
 next to each one is the chosen mockup, drawn in the Gunmetal theme at 1x; it
 shows layout and content, not exact pixels. Where a picture and this text
-differ, the text wins.
+differ, the text wins. New screens are files of their own, `design/UI-NN.md`.
 
 Colours are the Gunmetal tokens (section 10.4 of `architecture.md`):
 background `0c0f13` / `12161b` / `181d24`, input `202731`, border `29313c`,
@@ -120,6 +120,9 @@ shows the full date and time.
 - Offline: a yellow banner under the top bar with the retry countdown and
   Retry now; content stays readable but dimmed; the composer says the message
   waits until the client is back online (the outbox, section 4.6).
+- No posting here: the composer is read-only and its placeholder says why, as
+  in the current client; text it still holds stays, with the reason on a
+  muted line above it.
 
 ## UI-08 Server tabs
 
@@ -254,8 +257,10 @@ time, so the current client is also the reference for any state not drawn.
 ![UI-15](design/15A-settings-deck-window.png)
 
 - A window over the app with a dimmed backdrop, at most 1280 x 960 px; below
-  900 px wide or 600 px tall it fills the app. Esc or the close button shuts it.
-- 42 px title bar: `SETTINGS / User|App · <tab>` breadcrumb, settings search,
+  900 px wide or 600 px tall it fills the app. Esc, the close button or a
+  click outside shuts it.
+- 42 px title bar: `SETTINGS / User|App · <tab>` breadcrumb, settings search
+  (Ctrl+F; marks its hits),
   an ESC key chip and close.
 - 224 px nav: avatar, name and an Edit profile link; USER SETTINGS (Account,
   Privacy & safety, My uploads) then APP SETTINGS (Appearance, Accessibility,

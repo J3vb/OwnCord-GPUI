@@ -1,7 +1,8 @@
 # Gotchas
 
 Problems met while building this client, so nobody solves them twice.
-Format and rules: `docs/architecture.md` section 16. Newest entries at the end.
+Format and rules: `docs/architecture.md` section 16. New entries are files of
+their own in `docs/gotchas/`; nothing is added here any more.
 Neutral, factual wording only: this repository is public.
 
 ---
@@ -1394,8 +1395,8 @@ Neutral, factual wording only: this repository is public.
 ### G-261 A second process cannot always raise the main window
 - Symptom: a second launch or a notification click reaches the running app, but its window stays behind other windows; on Wayland it only flashes or asks for attention.
 - Cause: the foreground right belongs to the process the user just started, not to the running one. GPUI's Linux `Platform::activate` is a no-op, and a Wayland window can take focus only with an XDG activation token from a recent user input.
-- Fix: Windows: the second process calls `AllowSetForegroundWindow` with the primary's process id before it sends. Linux: the second process forwards its `XDG_ACTIVATION_TOKEN` or `DESKTOP_STARTUP_ID` in the instance frame, for use when GPUI can take one; until then Wayland shows an attention request.
-- Date: 2026-12-17; Status: workaround.
+- Fix: Windows: the second process calls `AllowSetForegroundWindow` with the primary's process id before it sends. Linux: the second process forwards its `XDG_ACTIVATION_TOKEN` or `DESKTOP_STARTUP_ID` in the instance frame, and a notification click brings one in the `ActivationToken` signal. Our GPUI patch (`patches/README.md`, D-235) takes such a token and the next `activate()` uses it. A desktop that sends no token still only shows an attention request.
+- Date: 2026-12-17; Status: resolved (2026-12-22).
 - Refs: gpui_platform_linux 0.3.0 `src/linux/platform.rs` (`fn activate`), `src/linux/wayland/window.rs` (activation), `docs/architecture-notes/platform.md` sections 2 and 4.
 
 ### G-262 GPUI's system notifications do not fit a chat client

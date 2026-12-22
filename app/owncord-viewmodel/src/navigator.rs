@@ -76,6 +76,17 @@ pub enum SidePanel {
     },
 }
 
+/// A conversation that went away while the user looked at it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GonePlace {
+    /// A channel: deleted, or no longer visible to the user.
+    Channel,
+    /// A 1:1 DM, closed on another device.
+    Dm,
+    /// A group DM the user is no longer in.
+    Group,
+}
+
 /// Navigation state. Not a route: the side panel and DM popups are fields
 /// of their own (section 10.2).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,6 +111,14 @@ pub struct Navigator {
     visit: u64,
     /// The channel each session showed last, to come back to.
     last_main: HashMap<SessionId, ChannelId>,
+    /// The tab the settings window showed last.
+    last_settings: crate::SettingsTab,
+    /// The sign-in notice asked for the devices list.
+    devices_requested: bool,
+    /// DMs the user is closing here: their going away is no news.
+    closing: Vec<(SessionId, ChannelId)>,
+    /// The open conversation that went away, until the shell says so.
+    gone: Option<GonePlace>,
 }
 
 /// What the sign-in screen does as soon as it shows.
@@ -147,6 +166,10 @@ impl Default for Navigator {
             wish: None,
             visit: 0,
             last_main: HashMap::new(),
+            last_settings: crate::SettingsTab::ALL[0],
+            devices_requested: false,
+            closing: Vec::new(),
+            gone: None,
         }
     }
 }
@@ -172,6 +195,18 @@ impl Navigator {
         self.session()
             .and_then(|s| self.dm_tabs.get(&s))
             .map_or(&[], DmTabs::ids)
+    }
+
+    /// Takes over the tabs `session`'s server had at the last run. Returns
+    /// whether anything changed.
+    pub fn restore_dm_tabs(&mut self, session: SessionId, saved: &[ChannelId]) -> bool {
+        self.dm_tabs.entry(session).or_default().restore(saved)
+    }
+
+    /// The tabs to save, per session that took over its saved ones.
+    pub fn dm_tabs_to_save(&self) -> impl Iterator<Item = (SessionId, &[ChannelId])> {
+        let restored = self.dm_tabs.iter().filter(|(_, t)| t.restored());
+        restored.map(|(session, t)| (*session, t.ids()))
     }
 
     /// The shown session's tabs that fit in `fit` places and the ones
@@ -251,13 +286,23 @@ impl Navigator {
 
     /// `channel` of `session` is gone (deleted, or no longer visible): the
     /// main pane leaves it for the server view, and a DM tab of it closes.
-    /// Returns whether anything changed.
-    pub fn channel_removed(&mut self, session: SessionId, channel: ChannelId) -> bool {
+    /// When it was open and the user did not close it, [`Self::take_gone`]
+    /// answers `what` next. Returns whether anything changed.
+    pub fn channel_removed(
+        &mut self,
+        session: SessionId,
+        channel: ChannelId,
+        what: GonePlace,
+    ) -> bool {
+        let own = self.end_closing(session, channel);
         if self.last_main.get(&session) == Some(&channel) {
             self.last_main.remove(&session);
         }
         let shown = self.session() == Some(session);
         let mut changed = false;
+        if shown && !own && [self.main_channel(), self.open_dm].contains(&Some(channel)) {
+            self.gone = Some(what);
+        }
         if shown && self.main_channel() == Some(channel) {
             self.main = Route::Server { session };
             self.close_cover();
@@ -274,6 +319,26 @@ impl Navigator {
         changed
     }
 
+    /// The user closes or leaves the DM `channel` here.
+    pub fn begin_closing(&mut self, session: SessionId, channel: ChannelId) {
+        if !self.closing.contains(&(session, channel)) {
+            self.closing.push((session, channel));
+        }
+    }
+
+    /// The close of `channel` is over: it went away, or the server refused.
+    /// Returns whether one was under way.
+    pub fn end_closing(&mut self, session: SessionId, channel: ChannelId) -> bool {
+        let before = self.closing.len();
+        self.closing.retain(|c| *c != (session, channel));
+        self.closing.len() != before
+    }
+
+    /// The open conversation that went away since the last call.
+    pub fn take_gone(&mut self) -> Option<GonePlace> {
+        self.gone.take()
+    }
+
     /// The settings window's tab, `None` when it is closed.
     pub fn settings(&self) -> Option<crate::SettingsTab> {
         self.settings
@@ -284,7 +349,24 @@ impl Navigator {
     pub fn open_settings(&mut self, tab: crate::SettingsTab) -> bool {
         let changed = self.settings != Some(tab);
         self.settings = Some(tab);
+        self.last_settings = tab;
         changed
+    }
+
+    /// Opens the settings window on the tab it showed last (the first one
+    /// at the start). Returns whether anything changed.
+    pub fn reopen_settings(&mut self) -> bool {
+        self.settings.is_none() && self.open_settings(self.last_settings)
+    }
+
+    /// The Account tab, once it shows, opens its devices list.
+    pub fn request_devices(&mut self) {
+        self.devices_requested = true;
+    }
+
+    /// Whether the devices list was asked for since the last call.
+    pub fn take_devices_request(&mut self) -> bool {
+        std::mem::take(&mut self.devices_requested)
     }
 
     /// Closes the settings window. Returns whether it was open.
@@ -343,6 +425,7 @@ impl Navigator {
             wish.after = wish.after.filter(|s| *s != session);
         }
         self.last_main.remove(&session);
+        self.closing.retain(|c| c.0 != session);
         let had = self
             .dm_tabs
             .remove(&session)
@@ -457,6 +540,21 @@ impl Navigator {
         {
             self.open_dm = None;
             changed = true;
+        }
+        changed
+    }
+
+    /// Whether the member list shows, or would without the pins or thread
+    /// that cover it.
+    pub fn members_open(&self) -> bool {
+        [self.side_panel, self.under_pins].contains(&Some(SidePanel::Members))
+    }
+
+    /// Shows or hides the member list as the last run left it.
+    pub fn restore_members(&mut self, open: bool) -> bool {
+        let changed = self.members_open() != open;
+        if changed {
+            self.toggle_side_panel();
         }
         changed
     }
@@ -892,7 +990,9 @@ mod tests {
         assert_eq!(n.settings(), Some(SettingsTab::About));
         assert!(n.close_settings());
         assert!(!n.close_settings());
-        n.open_settings(SettingsTab::About);
+        assert!(n.reopen_settings());
+        assert_eq!(n.settings(), Some(SettingsTab::About), "the last tab");
+        assert!(!n.reopen_settings(), "open already");
         assert!(n.show_connect());
         assert_eq!(n.settings(), None);
     }

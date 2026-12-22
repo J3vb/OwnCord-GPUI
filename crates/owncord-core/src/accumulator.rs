@@ -652,7 +652,7 @@ impl DeltaView {
             DeltaKind::TypingChanged { channel, users } => {
                 self.typing.insert(*channel, Arc::clone(users));
             }
-            DeltaKind::VoiceRosterChanged { roster } => {
+            DeltaKind::VoiceRosterChanged { roster, .. } => {
                 self.voice = roster.to_vec();
             }
             DeltaKind::DmsChanged { dms } => {

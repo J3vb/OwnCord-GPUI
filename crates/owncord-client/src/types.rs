@@ -18,22 +18,23 @@ pub use owncord_core::{
     SEARCH_PAGE, SearchFailure, SearchRequest, SearchSort, SharedAccumulator, TerminalReason,
     UnreadRow, VisiblePanes, WindowKey, rich_of,
 };
-pub use owncord_core::{LinkCards, ServerPolicies};
+pub use owncord_core::{LinkCards, PostingFacts, PostingLock, ServerPolicies, posting_lock};
 pub use owncord_persist::AppPaths;
 pub use owncord_proto::RequestId;
 pub use owncord_proto::payloads::{
     Attachment, ChannelKind, GroupEvent, ImageHash, LinkPreview, LinkPreviewImage,
-    MAX_MESSAGE_CHARS, MAX_THREAD_NAME_CHARS, MessageKind, ReactionAction, ReactionUser,
-    RegistrationMode, SearchHit, SearchPage, SearchUser, ServerInfo, ServerRetention, ThreadInfo,
-    Timestamp, UserStatus, VoiceStateRow, message_too_long,
+    MAX_MESSAGE_CHARS, MAX_THREAD_NAME_CHARS, MessageKind, NotificationLevel, ReactionAction,
+    ReactionUser, RegistrationMode, SearchHit, SearchPage, SearchUser, ServerInfo, ServerRetention,
+    ThreadInfo, Timestamp, UploadPolicy, UserStatus, VoiceStateRow, message_too_long,
 };
 pub use owncord_proto::{
     CategoryId, ChannelId, ChatMessageKind, ClientMessageId, DmRequestId, MessageId, RoleId,
     SessionId, UserId, WsErrorCode,
 };
-pub use owncord_transport::{AddrError, PendingCert, PinStore, ServerAddr, ServerKey};
+pub use owncord_transport::{AddrError, PendingCert, PinStore, ServerAddr, ServerKey, UploadError};
 pub use owncord_voice_api::{
     CallOwnership, DeviceId, DeviceInfo, DeviceKind, DeviceReport, DeviceSelection, DeviceStatus,
-    DisconnectReason, E2eeFailure, EngineState, JoinAttempt, PeerVolume, VoiceError, VoiceOwner,
+    DisconnectReason, E2eeFailure, EngineState, JoinAttempt, MicLevel, PeerVolume, VoiceError,
+    VoiceOwner,
 };
 pub use secrecy::{ExposeSecret, SecretString};

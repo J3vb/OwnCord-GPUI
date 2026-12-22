@@ -72,6 +72,31 @@ fn ready_sets_counters_and_a_channel_without_them_has_no_row() {
     assert!(t.get(c(1)).is_none());
 }
 
+/// Edge case: the connection drops between Mark as Read and the mark, so
+/// the next `ready` still counts what the mark reads.
+#[test]
+fn a_channel_marked_read_offline_stays_read_after_the_reconnect() {
+    let mut t = ReadTracker::new();
+    t.ready(&[channel(1, 3, 1, 10, 13), channel(2, 0, 0, 7, 7)]);
+    assert!(t.mark(c(2)).is_none(), "nothing to read");
+    let d = t.mark(c(1));
+    assert!(matches!(d, Some(DeltaKind::UnreadChanged { unread, .. })
+        if (unread.unread, unread.mentions, unread.last_read) == (0, 0, mid(13))));
+    assert!(t.mark(c(1)).is_none());
+
+    let same = [channel(1, 3, 1, 10, 13), channel(2, 0, 0, 7, 7)];
+    assert!(t.ready(&same).is_empty());
+    let marks = t.take_marks(Instant::now());
+    assert_eq!(marks, vec![(c(1), MessageId::new(13).unwrap())]);
+    // Written once, the server's count stands again.
+    t.ready(&[channel(1, 1, 0, 13, 14)]);
+    assert_eq!(row(&t, 1).unread, 1);
+    // One newer than the mark is still unread.
+    t.mark(c(1));
+    t.ready(&[channel(1, 2, 0, 13, 15)]);
+    assert_eq!(row(&t, 1).unread, 2);
+}
+
 /// Edge case: reading a channel waits for its window to show rows, reads
 /// it only up to the newest row shown, and marks are paced and batched.
 #[test]
@@ -285,7 +310,7 @@ fn the_main_pane_and_the_dm_popup_are_read_together() {
 fn marking_as_read_clears_what_was_read_already() {
     let mut t = ReadTracker::new();
     t.ready(&[channel(1, 2, 1, 5, 5), channel(2, 3, 0, 5, 8)]);
-    assert_eq!(t.mark([c(1), c(2)].into_iter()).len(), 2);
+    assert!(t.mark(c(1)).is_some() && t.mark(c(2)).is_some());
     assert_eq!((row(&t, 1).unread, row(&t, 1).mentions), (0, 0));
     assert_eq!(row(&t, 2).unread, 0);
     let marks = t.take_marks(Instant::now());

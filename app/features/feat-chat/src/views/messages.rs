@@ -8,23 +8,21 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Context, ElementId, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement, SharedString, Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _,
-    px,
+    AnyElement, App, Context, ElementId, Entity, FontWeight, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement, SharedString, Styled as _, WeakEntity, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{
-    ChannelId, MessageKey, MessageRow, ReplySnippet, RowState, SessionId, UserId,
+    Byline, ChannelId, MessageKey, MessageRow, ReplySnippet, RowState, SessionId, UserId,
 };
-use owncord_ui::components::{
-    AuthorTag, Chip, Delivery, MessageRowView, ReactionChips, ReplyLine, ReplyQuote, first_line,
-};
+use owncord_ui::components::{AuthorTag, Chip, Delivery, ReactionChips};
+use owncord_ui::message_row::{MessageRowView, ReplyLine, ReplyQuote, RowLook, first_line};
 use owncord_ui::{
     Key, LinkOpen, RenderRow, RichAction, RichText, RichTextView, Text, Theme, UserText,
-    link_to_open,
+    link_to_open, time_text,
 };
 use owncord_viewmodel::{
-    Date, DayLabel, MemberList, MessageWindow, TimeLabel, ViewModels, WindowRow, clock, day_label,
-    full_date_time, now_unix, time_label,
+    Date, DayLabel, MemberList, MessageWindow, ViewModels, WindowRow, now_unix,
 };
 
 use super::reactors::{ChipTarget, WhoReacted};
@@ -39,14 +37,6 @@ fn delivery(state: &RowState) -> Delivery {
         RowState::Delivered => Delivery::Delivered,
         RowState::Pending => Delivery::Pending,
         RowState::Failed(_) => Delivery::Failed,
-    }
-}
-
-pub(crate) fn time_text(label: TimeLabel) -> SharedString {
-    match label {
-        TimeLabel::Today(time) => Text::new(Key::DateToday).arg("time", time).resolve(),
-        TimeLabel::Yesterday(time) => Text::new(Key::DateYesterday).arg("time", time).resolve(),
-        TimeLabel::Other(s) => s.into(),
     }
 }
 
@@ -67,6 +57,8 @@ pub(crate) struct RowContext {
     pub(crate) revealed: Revealed,
     pub(crate) names: Names,
     pub(crate) session: SessionId,
+    /// How the list draws its rows now.
+    pub(crate) look: Rc<Cell<RowLook>>,
 }
 
 /// Draws the main pane's rows.
@@ -81,6 +73,17 @@ fn day_text(label: DayLabel) -> SharedString {
         DayLabel::Yesterday => Text::new(Key::DayYesterday).resolve(),
         DayLabel::Other(s) => s.into(),
     }
+}
+
+/// The colour of the author's name: the member's role colour, an imported
+/// author's own, none for a webhook.
+fn author_color(row: &MessageRow, names: &NameIndex, cx: &App) -> Option<Hsla> {
+    let raw = match row.byline {
+        Byline::Imported { color } => color.map(|c| gpui::rgb(c).into()),
+        Byline::Webhook { .. } => None,
+        Byline::Member => names.name_color(row.author),
+    };
+    Theme::name_color(raw, cx)
 }
 
 fn live_quote(author: &str, text: &str) -> ReplyQuote {
@@ -216,15 +219,17 @@ fn row(
     cx: &mut App,
 ) -> AnyElement {
     let today = ctx.today.get();
+    let look = ctx.look.get();
+    let times = ctx.models.read(cx).times.read(cx);
     let time = match (r.starts_group, r.local_time) {
-        (true, Some(local)) => time_text(time_label(local, today)),
-        (false, Some(local)) => clock(local).into(),
+        (true, Some(local)) => time_text(times.time_label(local, today)),
+        (false, Some(local)) => times.clock(local).into(),
         (_, None) => SharedString::default(),
     };
     let day = r
         .local_time
         .filter(|_| r.starts_day)
-        .map(|local| day_text(day_label(local.date(), today)));
+        .map(|local| day_text(times.day_label(local.date(), today)));
     if let Some(line) = kind_line(&r.row, &ctx.models, ctx.session, cx) {
         // The pins panel is the main channel's; a DM popup's row has no link.
         let main = ctx.models.read(cx).navigator.read(cx).main_channel() == Some(r.row.channel);
@@ -234,8 +239,15 @@ fn row(
                 shell.update(cx, |s, cx| s.open_pins(cx)).ok();
             })
         });
-        return super::kind_row::kind_row(ix, line, time, day, open_pins, cx);
+        return super::kind_row::kind_row(ix, line, time, (day, look), open_pins, cx);
     }
+    // Beside the name instead of after it: the clock time alone.
+    let time = match r.local_time {
+        Some(local) if r.starts_group && look != RowLook::Cosy => {
+            ctx.models.read(cx).times.read(cx).clock(local).into()
+        }
+        _ => time,
+    };
     let key = r.row.key;
     let revealed = ctx.revealed.borrow().get(&key).cloned().unwrap_or_default();
     let color = delivery(&r.row.state).body_color(&Theme::of(cx).colors);
@@ -244,6 +256,7 @@ fn row(
         let resolve = ChatResolve {
             index: &index,
             tz: ctx.models.read(cx).tz(),
+            times: ctx.models.read(cx).times.read(cx),
             now: now_unix(),
         };
         let view = RichTextView::new(
@@ -297,9 +310,15 @@ fn row(
             key,
         )
     };
-    let pictures =
-        super::pictures::blocks(ctx.session, ix, &r.row.attachments, &opener, window, cx);
-    let files = super::files::cards(ctx.session, ix, &r.row.attachments, cx);
+    // The files of a message still on its way show their upload instead.
+    let uploads = super::upload_strip::strip(&r.row, ix, ctx.session, cx);
+    let stored = if uploads.is_some() {
+        Arc::default()
+    } else {
+        Arc::clone(&r.row.attachments)
+    };
+    let pictures = super::pictures::blocks(ctx.session, ix, &stored, &opener, window, cx);
+    let files = super::files::cards(ctx.session, ix, &stored, cx);
     let link_cards = ctx.models.read(cx).link_cards(ctx.session);
     let (models, session) = (&ctx.models, ctx.session);
     let server = |cx: &App| {
@@ -326,7 +345,8 @@ fn row(
         Some(field) => field,
         None => body.into_any_element(),
     };
-    let failed = super::failed_send::failed_line(&r.row, ix, ctx.session, &ctx.shell, cx);
+    let failed =
+        super::failed_send::failed_line(&r.row, ix, ctx.session, &ctx.shell, &ctx.models, cx);
     let body = div()
         .flex()
         .flex_col()
@@ -334,6 +354,7 @@ fn row(
         .child(body)
         .when_some(pictures, ParentElement::child)
         .when_some(files, ParentElement::child)
+        .when_some(uploads, ParentElement::child)
         .when_some(links, ParentElement::child)
         .when_some(
             super::thread_panel::thread_chip(&r.row, ix, ctx.session, &ctx.models, cx),
@@ -364,11 +385,13 @@ fn row(
                 time,
                 r.starts_group,
             )
+            .author_color(author_color(&r.row, &ctx.names.borrow(), cx))
+            .look(look)
             .day(day)
             .tag(AuthorTag::of(&r.row.byline, ("author-tag", ix)))
             .reply(
                 reply_quote(&r.row, ctx.window.read(cx))
-                    .map(|q| ReplyLine::new(q).into_any_element()),
+                    .map(|q| ReplyLine::new(q).look(look).into_any_element()),
             )
             .toolbar(
                 ElementId::NamedInteger("message-actions".into(), ix as u64),
@@ -378,7 +401,12 @@ fn row(
             .when_some(r.local_time, |v, local| {
                 v.time_detail(
                     ElementId::NamedInteger("message-time".into(), ix as u64),
-                    full_date_time(local).into(),
+                    ctx.models
+                        .read(cx)
+                        .times
+                        .read(cx)
+                        .full_date_time(local)
+                        .into(),
                 )
             }),
         );
@@ -623,7 +651,7 @@ pub fn main_pane(
         (None, None) => (SharedString::default(), None),
     };
     // Offline, what is shown stays readable but dimmed (UI-07).
-    let offline = super::offline::shown_lost(&shell.models, cx).is_some();
+    let offline = super::offline::is_offline(&shell.models, cx);
     let messages = div()
         .flex_1()
         .min_h_0()
@@ -631,6 +659,7 @@ pub fn main_pane(
         .when_some(shell.open.as_ref(), |d, open| d.child(open.list.clone()));
     div()
         .debug_selector(|| "main-pane".into())
+        .relative()
         .flex_1()
         .min_w_0()
         .flex()
@@ -686,9 +715,11 @@ pub fn main_pane(
                 .px(t.space.s4)
                 .pb(t.space.s4)
                 .children(super::message_actions::reply_bar(shell, cx))
-                .child(shell.composer.render("composer".into()))
+                .children(shell.posting.line(&shell.composer, cx))
+                .child(shell.tray.clone())
                 .children(super::autocomplete::autocomplete_list(shell, cx)),
         )
+        .child(shell.tray.read(cx).zone())
 }
 
 #[cfg(test)]
@@ -731,7 +762,7 @@ mod tests {
     #[test]
     fn a_reply_without_a_snippet_quotes_its_loaded_original() {
         use owncord_client::types::{ReplyRef, WindowKey};
-        use owncord_ui::components::ReplyQuote;
+        use owncord_ui::message_row::ReplyQuote;
         use owncord_viewmodel::{MessageWindow, TimeZone, fixtures};
 
         let rows = fixtures::messages(fixtures::GENERAL, 3);

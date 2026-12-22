@@ -20,6 +20,7 @@ use owncord_client::types::{
 };
 use owncord_ui::components::Avatar;
 use owncord_ui::kit::{ButtonKind, IconName, icon};
+use owncord_ui::message_row::RowLook;
 use owncord_ui::{
     Button, ComposerEditor, ComposerEvent, Key, MessageList, MessageListEvent, Text, Theme,
     UserText,
@@ -28,8 +29,10 @@ use owncord_viewmodel::{Date, Draft, DraftKey, ViewModels, now_unix, parse_rfc33
 
 use super::messages::{Names, Revealed, RowContext, row_renderer};
 use super::own_typing::OwnTyping;
+use super::posting::PostingGate;
 use super::rich::relative_text;
 use super::shell::ServerShell;
+use super::upload_tray::{FileSend, Pane, UploadTray};
 use crate::ChatActions;
 
 /// The panel's width.
@@ -51,6 +54,9 @@ pub struct ThreadPanel {
     shell: WeakEntity<ServerShell>,
     composer: ComposerEditor,
     own_typing: OwnTyping,
+    /// Its box with its files (UI-23).
+    tray: Entity<UploadTray>,
+    posting: PostingGate,
     open: Option<OpenThread>,
     today: Rc<Cell<Date>>,
     names: Names,
@@ -73,11 +79,12 @@ impl ThreadPanel {
             cx,
         );
         let m = models.read(cx);
-        let (navigator, threads, members, tree) = (
+        let (navigator, threads, members, tree, times) = (
             m.navigator.clone(),
             m.threads.clone(),
             m.members.clone(),
             m.tree.clone(),
+            m.times.clone(),
         );
         let subs = vec![
             composer.subscribe(window, cx, |this, ev, window, cx| match ev {
@@ -92,15 +99,31 @@ impl ThreadPanel {
                 this.update_placeholder(window, cx);
                 cx.notify();
             }),
-            cx.observe(&members, |this, _, cx| this.names_moved(cx)),
-            cx.observe(&tree, |this, _, cx| this.names_moved(cx)),
+            cx.observe_in(&members, window, |this, _, window, cx| {
+                this.names_moved(cx);
+                this.update_placeholder(window, cx);
+            }),
+            cx.observe_in(&tree, window, |this, _, window, cx| {
+                this.names_moved(cx);
+                this.update_placeholder(window, cx);
+            }),
+            cx.observe_in(&times, window, |this, _, window, cx| {
+                this.names_moved(cx);
+                this.update_placeholder(window, cx);
+            }),
         ];
+        let tray = {
+            let (models, composer) = (models.clone(), composer.clone());
+            cx.new(|cx| UploadTray::new(models, composer, Pane::Thread, window, cx))
+        };
         Self {
             models,
+            tray,
             chat,
             shell,
             composer,
             own_typing: OwnTyping::default(),
+            posting: PostingGate::default(),
             open: None,
             today,
             names,
@@ -116,6 +139,11 @@ impl ThreadPanel {
     /// The composer (tests).
     pub fn composer(&self) -> &ComposerEditor {
         &self.composer
+    }
+
+    /// The thread's files (tests).
+    pub fn tray(&self) -> &Entity<UploadTray> {
+        &self.tray
     }
 
     fn row(&self, cx: &App) -> Option<Arc<ThreadRow>> {
@@ -150,7 +178,8 @@ impl ThreadPanel {
         }
     }
 
-    /// Measures the rows again when a name they may show changed.
+    /// Measures the rows again when a name they may show changed, or how
+    /// times are written.
     fn names_moved(&mut self, cx: &mut Context<Self>) {
         if let Some(open) = &self.open {
             open.list.update(cx, MessageList::remeasure_all);
@@ -172,6 +201,7 @@ impl ThreadPanel {
         drafts.update(cx, |d, _| d.set(key, text.into()));
         self.composer.set_value("", window, cx);
         self.own_typing.put("");
+        self.tray.update(cx, |t, cx| t.show(None, window, cx));
     }
 
     /// The composer's text changed. An edit by the viewer is kept as the
@@ -211,6 +241,7 @@ impl ThreadPanel {
         let entity = self
             .models
             .update(cx, |m, cx| m.window(WindowKey(thread), cx));
+        let look: Rc<Cell<RowLook>> = Rc::default();
         let render_row = row_renderer(RowContext {
             today: Rc::clone(&self.today),
             models: self.models.clone(),
@@ -218,11 +249,13 @@ impl ThreadPanel {
             revealed: Revealed::default(),
             names: Rc::clone(&self.names),
             session,
+            look: Rc::clone(&look),
             window: entity.clone(),
         });
         let padding = Theme::of(cx).space.s3;
         let list = cx.new(|cx| {
             let mut l = MessageList::new(entity.clone(), render_row, cx);
+            l.follow_density(look, false, cx);
             l.set_bottom_padding(padding, cx);
             l
         });
@@ -255,6 +288,7 @@ impl ThreadPanel {
                 drop(redraw.update(cx, |_, cx| cx.notify()));
             }));
         }
+        media.extend(crate::uploads::follow_rows(&list, cx));
         self.open = Some(OpenThread {
             session,
             thread,
@@ -263,12 +297,12 @@ impl ThreadPanel {
             _media: media,
         });
         let drafts = self.models.read(cx).drafts.clone();
-        let draft = drafts.update(cx, |d, _| {
-            d.take(DraftKey {
-                session,
-                channel: thread,
-            })
-        });
+        let key = DraftKey {
+            session,
+            channel: thread,
+        };
+        let draft = drafts.update(cx, |d, _| d.take(key));
+        self.tray.update(cx, |t, cx| t.show(Some(key), window, cx));
         if !draft.text.is_empty() {
             self.composer.insert(&draft.text, window, cx);
             self.own_typing.put(&draft.text);
@@ -279,14 +313,25 @@ impl ThreadPanel {
 
     /// "Message <thread>".
     fn update_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(row) = self.row(cx) else {
-            return;
-        };
-        self.composer.set_placeholder(
-            Text::new(Key::ThreadPlaceholder).arg("name", row.name.to_string()),
+        let target = self.open.as_ref().map(|o| (o.session, o.thread));
+        let reason = self.posting.refresh(
+            &self.models,
+            target,
+            &self.composer,
+            Self::update_placeholder,
             window,
             cx,
         );
+        if let Some(reason) = reason {
+            self.composer.set_placeholder(reason, window, cx);
+            return;
+        }
+        let Some(row) = self.row(cx) else {
+            return;
+        };
+        let text = Text::new(Key::ThreadPlaceholder).arg("name", row.name.to_string());
+        self.tray
+            .update(cx, |t, cx| t.set_placeholder(text, window, cx));
     }
 
     /// Sends the composer's text to the thread (Enter).
@@ -298,12 +343,25 @@ impl ThreadPanel {
         let Some(open) = self.open.as_ref() else {
             return;
         };
-        let (session, thread) = (open.session, open.thread);
-        let text = self.composer.value(cx).to_string();
-        if text.trim().is_empty() || message_too_long(&text) {
+        if self.posting.locked() {
             return;
         }
-        if self.chat.send_message(session, thread, text, cx).is_ok() {
+        let text = self.composer.value(cx).to_string();
+        let (session, thread) = (open.session, open.thread);
+        if message_too_long(&text) {
+            return;
+        }
+        let files = self
+            .tray
+            .update(cx, |t, cx| t.send(&text, None, window, cx));
+        let sent = match files {
+            FileSend::Sent => true,
+            FileSend::NoFiles if !text.trim().is_empty() => {
+                self.chat.send_message(session, thread, text, cx).is_ok()
+            }
+            FileSend::NoFiles | FileSend::Kept => false,
+        };
+        if sent {
             self.composer.set_value("", window, cx);
             self.own_typing.put("");
             self.chat
@@ -446,6 +504,7 @@ impl Render for ThreadPanel {
         div()
             .id("thread-panel")
             .debug_selector(|| "thread-panel".into())
+            .relative()
             .w(px(PANEL_WIDTH))
             .h_full()
             .flex_none()
@@ -487,8 +546,10 @@ impl Render for ThreadPanel {
                     .flex_none()
                     .px(t.space.s3)
                     .pb(t.space.s3)
-                    .child(self.composer.render("thread-composer".into())),
+                    .children(self.posting.line(&self.composer, cx))
+                    .child(self.tray.clone()),
             )
+            .child(self.tray.read(cx).zone())
             .into_any_element()
     }
 }

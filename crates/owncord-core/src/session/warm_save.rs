@@ -28,7 +28,8 @@ impl Task {
     fn changed_warm(&mut self) -> Option<WarmStart> {
         self.warm_sink.as_ref()?;
         self.warm_next?;
-        let now = self.domain.warm_start(self.last_main);
+        let mut now = self.domain.warm_start(self.last_main);
+        now.idle_chosen = self.presence.idle_chosen();
         let failed = self.warm_failed.swap(false, Ordering::AcqRel);
         if !failed && self.warm_saved.as_ref() == Some(&now) {
             return None;

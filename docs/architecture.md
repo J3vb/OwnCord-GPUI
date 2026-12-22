@@ -193,7 +193,7 @@ tree), `feat-dms` (DM tabs, Direct popup), `feat-settings`. Later:
 | `owncord-desktop` | Safe logic over the platform adapters: game and media activity detection rules, push-to-talk state machine, tray menu model, unread badge model, autostart entry content, window preferences, notification text building and escaping, crash log formatting, external-open URL policy | `unsafe`, OS API crates, network |
 | `owncord-core` | Per-server `ServerSession`: connection state machine (auth, resume, replay, gap detection, liveness, backoff), typed REST API (batching, rate limiting), domain state and reducers producing `Delta`s, subscriptions and staleness, focus and read derivation from `VisiblePanes`, outbox, history windows, permissions, capabilities, server clock | GPUI, LiveKit, audio devices, OS calls |
 | `owncord-voice` | `VoiceEngine` implementation: LiveKit `Room` per join attempt, E2EE key-holder state machine and key provider glue, audio capture (cpal, APM, RNNoise) and playout mixer, camera and screen capture, app-audio share, remote video into latest-frame mailboxes, stats | Server WebSocket, UI |
-| `owncord-client` | `Client` facade: session registry keyed by `SessionId`, profile store, sign-in flows, secrets (via platform), `SettingsStore` (authoritative settings), consent and streamer-mode gates, voice orchestration and call ownership, `ImageStore` (fetch via transport, decode under limits, caches), notification policy, update checker; exposes `ClientHandle` commands and `ClientEvents`; `SlowAccount` and `FakeSignIn` behind a `test-support` feature | GPUI, LiveKit (it only knows `dyn VoiceEngine`) |
+| `owncord-client` | `Client` facade: session registry keyed by `SessionId`, profile store, sign-in flows, secrets (via platform), `SettingsStore` (authoritative settings), consent and streamer-mode gates, voice orchestration and call ownership, `Uploads` (files of unsent messages), `ImageStore` (fetch via transport, decode under limits, caches), notification policy, update checker; exposes `ClientHandle` commands and `ClientEvents`; `SlowAccount` and `FakeSignIn` behind a `test-support` feature | GPUI, LiveKit (it only knows `dyn VoiceEngine`) |
 | `owncord-bridge` | The tokio `Runtime` as a GPUI `Global` (`Option<Runtime>`), `spawn_tokio` returning GPUI tasks that abort on drop, the event pump and the coalescing mailbox, shutdown sequencing | Domain logic |
 | `owncord-viewmodel` | GPUI `Entity` per domain slice (section 4.7), applying `Delta`s; presentation-derived data per window (day dividers, author grouping, block filtering); `Navigator` and `VisiblePanes` | Widgets, layout |
 | `owncord-ui` | The only importer of `gpui-kit`; component facade, theme tokens and themes, i18n catalogs and `Text`, icons, overlay host, shared composite components (message list, rich text element, composer editor, avatar, member row), keymap and action registry | Talking to `owncord-client` commands (it renders view models and emits actions) |
@@ -604,9 +604,10 @@ Rules:
   `ConnectionState::Reconnecting` carries the next dial time (the offline
   banner's countdown, UI-07) and whether Retry now may cut the wait short;
   `Client::retry_now` sends the same signal as the network coming back, so
-  it never shortens a `server_restart` or `SERVER_BUSY` wait.
-- **`server_restart`**: with `delay_seconds > 0`, keep the session and show a
-  countdown; first redial at `delay_seconds` plus a uniform offset in
+  it never shortens a `server_restart` or `SERVER_BUSY` wait. The user coming
+  back to the PC counts as such a signal (D-269).
+- **`server_restart`**: with `delay_seconds > 0`, stay `Connected` with
+  `restart_at` set and show a countdown (D-266); first redial at `delay_seconds` plus a uniform offset in
   `[0, reconnect_spread_ms]` (a network-return signal does not shorten it);
   `delay_seconds = 0` cancels the countdown. After the drop and the next
   `ready`, a call that was held here rejoins with one ordinary `voice_join`
@@ -637,13 +638,17 @@ Rules:
   retry the protocol allows; the server answers `deduplicated: true` if it had
   committed it). The acknowledgement is merged by `message_id` into any row
   history already brought in.
+- Writes are paced (D-264): at most 5 a second, in order per channel, and
+  what was queued offline waits out a channel's slow mode. The 15 s count
+  from the write, not from the send.
 - User Retry reuses the same id. Expired ids are never re-minted silently: the
   text is kept for copying or discarding.
 - After a restart, persisted entries show as `Failed` with Retry; they are
   never sent automatically.
 - Limits: 64 messages, 128 KiB, age `min(24 h, message_retry_window_seconds)`,
-  per (server, account). Sends with attachments wait for upload ids, then post
-  one ordinary `chat_send`; expired upload ids are re-uploaded.
+  per (server, account). Sends with attachments wait in the outbox as
+  held entries for their upload ids, then post one ordinary `chat_send`;
+  expired upload ids are re-uploaded first (D-213).
 - Forum posts and other idempotent creates use the same mechanism.
 
 ### 4.7 View models, navigation and visible panes
@@ -786,9 +791,11 @@ reach participants whatever they focus.
 
 - Profiles are a list of `ServerProfile { key, display, last_user,
   last_known_epoch, order }`.
-- Several `ServerSession`s are live at once (D-244); one is shown. A server
-  that is not shown keeps its channel tree, members, read state, unread
-  counters and voice roster, and no message bodies.
+- Several `ServerSession`s are live at once, one per signed-in server, and one
+  is shown (O-02, revised 2026-12-22, D-244; it holds only while B3 does).
+  Switching servers signs nobody out. Servers that are not shown keep only
+  channel tree, members, read state, unread counters and voice roster; no
+  message bodies. One voice call at a time, whatever the server.
 - Per (server, account): secrets, caches, outbox, settings overrides. Per
   server: TLS pins. Per peer: identity pins.
 
@@ -824,7 +831,8 @@ has 44 client-to-server and 78 server-to-client types.
   decode failure, the others are used (D-260).
 - Every server time is RFC 3339 once decoded; the server also writes the
   database's `YYYY-MM-DD HH:MM:SS`, UTC (D-261, G-620).
-- Limits: WS message and frame 2 MiB; REST JSON 4 MiB default with per-route
+- Limits: WS message and frame 2 MiB, `ready` and `auth_ok` 32 MiB (D-267);
+  REST JSON 4 MiB default with per-route
   caps; serde recursion limit on.
 - Outbound frames are built from typed structs only (`ClientFrame<T>`).
 - `voice_e2ee_announce` always carries `identity_public_key`, `key_slots`,
@@ -1014,10 +1022,11 @@ Requirements with stable IDs; PRs and tests cite them.
 
 - **NET-1** `ServerAddr` accepts `host`, `host:port`, `https://host[:port][/]`;
   rejects userinfo, other schemes, empty host, any path other than `/`,
-  control characters and whitespace. Hosts are keyed in punycode.
+  control characters and whitespace. Hosts are keyed in punycode. What a user
+  typed or pasted goes through `ServerAddr::parse_typed` first (D-268).
 - **NET-2** Plain HTTP only to loopback IP literals behind a developer setting,
   marked unencrypted in the UI.
-- **NET-3** Byte caps: WS 2 MiB; REST per route, read by streaming
+- **NET-3** Byte caps: WS 2 MiB (`ready` and `auth_ok` 32 MiB); REST per route, read by streaming
   (`Content-Length` then a counting reader).
 - **NET-4** Bounded queues everywhere (section 3.3).
 - **NET-5** Checked or saturating arithmetic on every wire counter.
@@ -1411,8 +1420,11 @@ livekit-net 0.2.0 offers a process-global hook (`set_ws_client`,
 ### 9.5 Audio
 
 - Capture: `cpal` (WASAPI; PulseAudio protocol with ALSA fallback) -> 10 ms
-  frames -> libwebrtc APM -> RNNoise (`nnnoiseless`) when enabled -> voice
-  gate -> `NativeAudioSource`.
+  frames -> libwebrtc APM (echo cancellation, noise suppression, gain
+  control) -> RNNoise (`nnnoiseless`: the enhanced suppression, and the
+  gate's speech probability) -> input volume -> voice gate ->
+  `NativeAudioSource` (D-258). What the output plays reaches the echo
+  canceller over a ring; no device callback calls libwebrtc.
 - Playout: one stream per remote audio track -> per-peer ring (prime 30 ms, cap
   200 ms, drop oldest back to prime, 2 s backlog trim) -> mixer with per-user
   volume and local mute -> `cpal` output at a 20 ms period (constants of the
@@ -1420,6 +1432,8 @@ livekit-net 0.2.0 offers a process-global hook (`set_ws_client`,
 - The SDK's device module is not used (per-track gain and a capture hook are
   needed). Callbacks use wait-free rings.
 - Hot-plug, default-device following, mic test and app sounds are ported.
+  A sound-server restart is survived: the backend connects anew and both
+  streams open again (D-259).
 
 ### 9.6 Video into GPUI
 
@@ -1686,8 +1700,8 @@ speaker and camera choices stay behind.
 CI: one aggregator check `ci-ok` requires fmt, clippy and tests on Linux and
 Windows, cargo-deny, MSRV for the `crates/` library crates, hygiene (xtask
 checks, generated-code drift, workflow lint), secret scan, and voice when its
-paths changed. Expected PR wall clock: 12-14 min with warm caches, up to 25 min
-cold on Windows. Coverage floors, the duplication baseline, the quarantine list
+paths changed. Expected PR wall clock: about 9 min with warm caches, about 16
+without (D-400). Coverage floors, the duplication baseline, the quarantine list
 and the mutants score ratchet in one direction. Until the go/stop decision the
 spike runs the trimmed set in O-14; everything here is restored at phase 2
 entry.
@@ -1701,8 +1715,8 @@ Definition of done: pre-flight posted (affected files, state mutations, exactly
 two edge cases) and those cases tested; unit, property (parsers), contract,
 integration, UI interaction and layout tests as applicable; budgets respected
 with numbers for hot paths; input limits stated and tested; a gotchas entry
-for every surprise; a decision entry for design choices; `docs/parity.md`
-updated; no new untracked `#[allow]`/TODO; review findings fixed.
+for every surprise; a decision entry for design choices; the new `docs/parity.md` texts
+in the PR; no new untracked `#[allow]`/TODO; review findings fixed.
 
 ---
 
@@ -1713,8 +1727,9 @@ updated; no new untracked `#[allow]`/TODO; review findings fixed.
   service, single-instance names, autostart). Display name "OwnCord (Native)"
   during the transition. Deep-link scheme `owncord-next://`; taking over
   `owncord://` is an explicit, reversible user action at cutover.
-- **CI.** One job per OS for clippy then tests; `rust-cache` saved only from
-  `main`; libwebrtc archive cached by tag and SHA-256 and verified on restore;
+- **CI.** One Linux job for clippy then tests, two Windows jobs side by side
+  (D-400); `rust-cache` saved only from `main`; libwebrtc archive cached by
+  tag and SHA-256 and verified on restore;
   voice job path-filtered; nightly runs voice on both OS, advisories against an
   unlocked lockfile, packaging smoke and the update rehearsal.
 - **Supply chain.** Actions pinned by SHA with `permissions: {}`; tools from
@@ -1866,6 +1881,9 @@ period with no open crash-class defects.
 
 ### 15.1 Decisions log
 
+New decisions are files, one each: `docs/decisions/D-NNN.md`. The rows below
+are edited in place; no new rows are added.
+
 | ID | Decision | Reason |
 | --- | --- | --- |
 | D-01 | `gpui =0.3.0` and `gpui_platform =0.3.0` from crates.io, used through `gpui-kit =1.0.0` (`default-features = false`); `gpui` may be a direct dependency of `app/` crates only at the same exact version (xtask check) | Maintained, native, GPU rendering; exact pins because both are pre-stable |
@@ -1976,7 +1994,7 @@ period with no open crash-class defects.
 | D-135 | DM message requests live in core (data half; the screens are a later lane). **Wire:** `owncord-proto` gains `DmRequest` (the `dm_request` frame: `id`, `state`, `channel_id`, `sender`, `preview`, `created_at`, `decided_at`), `DmRequestList`/`DmRequestItem` (`GET /api/v1/dm-requests`), `DmRequestState` (`pending`, `accepted`, `ignored`, `deleted`, `blocked`, and `Unknown` for any other text, which is not waiting) and the id type `DmRequestId`; `state` is required (a missing one must never read as pending). **State:** `dm_requests::RequestState` keeps one `RequestRow` per *waiting* request (id, DM channel, sender id, handle and nickname, the held message cut to 200 characters with its time, created time), newest first, as `DeltaKind::DmRequestsChanged { requests }` (the whole list, last write wins, in `DeltaView::dm_requests`; the Direct button's request count is its length, added to the DM unread count as the current client's `directButton.ts` does). Any frame of another state removes the row, so `ignored` is "not in the list", as in the current client's `store.ts`; the sender's avatar URL is dropped on purpose (a stranger's URL, never fetched before an accept). A request's DM is not in `ready.dm_channels` or `GET /dms` until it is accepted, and a request raises no unread count, mention or alert. **Reads:** `DmSource` gains `list_requests` and `decide_request(id, RequestDecision)` (a sibling trait would have meant a new `ConnectParams` field and every struct literal in the repo; the routes are DM routes in api.md); the inbox is read at every `ready` and at every resumed `auth_ok` (the frame is unsequenced and never replayed, a resume has no `ready`), with the history retry delays on the `aux` task. **Race rules (same shape as G-407/G-408/D-193):** each read takes a sequence number and the frame revision when it starts; only the newest read lands (a reconnect's read supersedes an older one answered late), and a request a frame or a decision touched after the read began keeps that word, so the older snapshot neither brings back a request the frame removed nor drops one the frame added; marks the newest read has seen are pruned. **Decisions:** one `SessionCommand::DmRequest { id, decision, reply }` for accept, ignore, delete and block; the 200 removes the request at once (a mark like a frame, so an in-flight read cannot bring it back, and the frame that follows changes nothing); an accept also reads `GET /dms` (merged with the DM close count taken before the call, G-407) and answers the request's DM in the same group of deltas, so it works when no `dm_channel_open` follows; an accept of a request the session no longer holds is answered as gone with no call (only the held row names the DM). A 409 or 404 reads the inbox again instead of guessing and answers `DmError::Stale` (new; "no longer waiting", the UI's own message), other errors map as for DM routes. `Client` exposes `accept_dm_request` (answers the `ChannelId`), `ignore_dm_request`, `delete_dm_request` and `block_dm_request` (the block list is read on demand by `blocked_users`, so a block that failed half way is seen there). The decision routes take no body, so the transport sends `{}`. **Fake server:** `add_dm_request` (frame) and `stage_dm_request` (silent) stand in for the trust rule (the fake has no per-user trust or `allow_member_dms`), the inbox route, the four decisions with the frames the docs promise (`dm_channel_open` then `dm_request` on an accept, `dm_request` with the new state otherwise, 409 for a request not pending, 404 for another user's or an unknown one), `decide_request_elsewhere` and `decide_request_quietly` for another device, `hold_next_request_reads` and `silence_decision_frames` for the races. Left out: a load-failed status for the inbox (a failed read keeps what the frames said and the next connection reads again), the viewmodel entity and the Requests tab, call refusals for a pending request (`CALL_REQUIRES_ACCEPTANCE`, the sender's notice), a rate-limit message of its own | The current client's `message-requests/{api,store,sync,wsHandlers,decisions}.ts` and `directButton.ts` (rules, badge, "a decision's 200 is applied as a frame", "a 409 or 404 refetches"); api.md "Message Requests" and protocol.md `dm_request` (unsequenced, not replayed, the list is the source of truth); the DM pattern of D-130 and D-132 keeps REST out of the reducer and a late answer from undoing a newer frame |
 | D-136 | The Requests tab (UI-12) in `feat-chat::views::dm_requests`, a port of the current client's message requests inbox (`Inbox.ts`, `decisions.ts`, `directButton.ts`, `i18n/messageRequests.ts`). **View model:** `DmRequests` (`owncord-viewmodel::requests`) holds each session's waiting `RequestRow`s as core sent them (newest first), fed by `DmRequestsChanged` in the router and cleared at `SessionEnded`; it is an entity of its own, not part of `DirectMessages`, because the DM list wakes the tabs, the popup and the group dialogs and a request is not a DM until it is accepted, so a request arriving must wake none of them. **Screen:** `DirectTab::Requests` is a third tab ("Requests" with an accent count while any wait); the tab lists the intro line of the inbox, then a row per request: an initial for an avatar (never the sender's picture), the name (and `@handle` when a nickname hides it), the time, the held message as plain text (three lines at most, or "This message has no text to preview."), and Accept, Ignore, Delete… and Block…; with none, "No pending message requests.". Delete and Block ask first with the inbox's words (`ConfirmDialog`, Cancel focused); Accept and Ignore go at once. **Direct button:** its one number is the DM mentions plus the waiting requests (the current client's `directButton.ts` adds the requests to the DM count), red while a mention is in it and accent otherwise; plain unread messages stay the dot the button already had, and a number replaces it (the current client counts every unread message in its number; this client's button showed mentions only, UI-12). **API choice:** two methods, not one `decide_request`. `accept_request(session, request, RequestAccepted, cx)` answers `Result<ChannelId, DmError>` and `dismiss_request(session, request, Dismissal, DmDone, cx)` answers `Result<(), DmError>` (`Dismissal`: Ignore, Delete, Block). One method with `Result<Option<ChannelId>, _>` would carry an "is `Some` only for an accept" rule that no type states, and every ignore would take an unused value; as for `create_group_dm` (D-134) the answer of an accept is a channel to show, showing it is the view's decision (is the viewer still on that server, is the window narrow), and a refusal that is only a refusal reuses `DmDone`. **Answers:** `DmError::Stale` shows "{name}'s request was already handled, perhaps on another device. The list was refreshed.", any other refusal "Your choice for {name}'s request didn't go through. Check your connection and try again." (the inbox's two lines), in the row; a refusal frees the row. A yes keeps the row busy until the list drops it (core removes the request in the same group of deltas, D-135). **Races:** (1) each row takes one decision at a time (a busy row ignores every button, so a double click sends one); (2) the accept's answer shows the DM through `DirectDock::show_created`, which checks that the viewer is still on the session that asked (G-414), so a late answer opens nothing on another server; (3) a request that left the list (a frame from another device, a decision elsewhere) takes its row state with it, and an open Delete or Block confirm for it closes (`requests_moved`, run on every list or server change) and the confirm's button re-checks before it sends, so nothing is sent for a request that is gone and a later request with the same id does not come back busy. A press on the confirm does not close the panel (G-560). **Left out:** the inbox's "decisions help" line, its Retry and "Reconnecting" lines (no load-failed state in core, D-135), the "Accepted X's request" status line (the row leaves and the DM opens), a toast for a refusal that arrives after the panel was closed (the row simply is not there to show it), the sender's "request pending" notice and call refusals (D-135), roving keyboard navigation of the rows | The design rule for DM screens is "port the current client"; the current client has no Requests tab in a Direct panel (G-562), so the rows, actions, confirms and words of its inbox go into the tab; one entity per kind of data keeps wakes narrow; the request's list is core's truth, so the screen never decides a request left, it only follows | 
 | D-190 | Server-wide state outside channels and members lives in `owncord-core::server_state`: the policies (`auth_ok`, `upload_policy`, `game_activity_policy`, `video_bitrate_cap`, `notification_default`, `voice_text_chat`, `server_settings`), the viewer's sidebar pins, the category list and custom emoji and stickers. Each is one whole value and one whole-value delta (`PoliciesChanged`, `SidebarPinsChanged`, `CategoriesChanged`, `EmojiChanged`, `StickersChanged`; last write wins per session). Every `auth_ok` rebuilds the policies from the defaults, so a frame seen before a drop never outlives a reconnect, and the first one always publishes; `server_settings` keys win over the older fields, and a settings value of a shape this build cannot use reads as absent. Pins follow the higher-`rev`-wins rule (an equal `rev` with a different list is taken; `ready` is authoritative). `nsfw_ack` updates the channel row; `channel_update` keeps the viewer's acknowledgement. Their dispatch sits in `session/server_frames.rs` | protocol.md `sidebar_pins_update`, `server_settings` ("a client ignores ... a value it cannot use"), `upload_policy` (only the two lists), `nsfw_ack`; one whole value per kind keeps the merge rule simple and the view free of partial state; a dispatch file of its own keeps parallel lanes out of each other's way in `session.rs` |
-| D-191 | Auto-idle is split by layer: `owncord-platform::idle::system_idle` reads the OS idle time (Windows `GetLastInputInfo`; Linux Mutter `IdleMonitor`, then `org.freedesktop.ScreenSaver`, each bounded by 500 ms); `owncord-desktop::AwayWatch` decides away from that poll (every 30 s), keystrokes in our windows and activity the OS cannot see (a sent message), with a ten-minute delay; the app reports the answer to every session on each poll (`ClientHandle::set_away`, idempotent), and the session's `PresenceOut::away` owns the status rule: only an Online (chosen here and echoed) becomes an automatic Idle, only that Idle becomes Online again, a manual pick ends the claim, and an echo other than Idle or Online (another device's choice) is never undone; a status this device sent counts over the echo only until the echo arrives (at most one 11 s window), so a status set elsewhere afterwards is the truth. Another device's manual Idle set while this one is auto-idle reads as ours and becomes Online on return, as in the current client. Before `ready` nothing moves | The current client's `autoIdle.ts` and `src-tauri/src/idle.rs`; the rule in core sees each server's own echo and budget, so several servers and devices stay right without the app tracking statuses; reporting on every poll lets a session that was not ready, or had a full command queue, catch up |
+| D-191 | Auto-idle is split by layer: `owncord-platform::idle::system_idle` reads the OS idle time (Windows `GetLastInputInfo`; Linux Mutter `IdleMonitor`, then `org.freedesktop.ScreenSaver`, each bounded by 500 ms); `owncord-desktop::AwayWatch` decides away from that poll (every 30 s), keystrokes in our windows and activity the OS cannot see (a sent message), with a ten-minute delay; the app reports the answer to every session on each poll (`ClientHandle::set_away`, idempotent), and the session's `PresenceOut::away` owns the status rule: only an Online the server reported becomes an automatic Idle, only that Idle becomes Online again, a manual pick ends the claim, and a status other than Idle or Online (another device's choice) is never undone (whose status counts: D-265). Another device's manual Idle set while this one is auto-idle reads as ours and becomes Online on return, as in the current client. Before `auth_ok` nothing moves | The current client's `autoIdle.ts` and `src-tauri/src/idle.rs`; the rule in core sees each server's own echo and budget, so several servers and devices stay right without the app tracking statuses; reporting on every poll lets a session that was not ready, or had a full command queue, catch up |
 | D-192 | The unread badge is split by layer: `owncord-desktop::badge` holds the label rule (nothing at 0, 1 to 9, then "9+"), draws the Windows overlay and the tray's red dot from pixels, and `TaskbarBadge` sends the count; `owncord-platform::taskbar` draws it (`set_overlay` through `ITaskbarList3` on the window's thread; `LauncherCount`, a Unity `LauncherEntry.Update` signal on one kept session-bus connection that always sends the newest count). The tray's dot and its Ayatana label travel in `TrayState` beside the tooltip, from the same `TrayModel` count. The app pushes the count when it changes, when the main window opens and when it is activated (Windows drops the overlay when the taskbar button is made again) | The current client's `unread_badge.rs`, `unreadBadge.ts` and `text.rs`; one count for the tooltip, the dot and the taskbar keeps them from disagreeing; drawing the images in code needs no image files or decoder; a dock drops a launcher count once its sender leaves the bus, so the connection lives with the app |
 | D-193 | Custom emoji and stickers, which `ready` does not carry, are read over REST at each `ready` (`owncord-core::asset_api::AssetSource`: `RestAssets` in production, `NoAssets` over a bare connector, the fake server's lists in tests; `ConnectParams.assets`), both at once on an `aux` task with the history retry delays. `ServerState` counts an epoch per set: every frame and every read started bumps it, and a read lands only if its epoch still holds, so a list read before an `emoji_update` or from an earlier `ready` never undoes newer state. The unread badge adds each signed-in session's open-DM unread messages (`Activity::dm_unread`) to its mentions | The current client's `emoji.store.ts` and `stickers.store.ts` (load at ready, revision guard); every `ready` reads again because a reconnect may have missed a frame; the DM routes' pattern (D-130) keeps REST out of the reducer |
 | D-194 | The warm start is split by layer: `owncord-persist::snapshot::SnapshotFile` is the versioned file (`<data>/accounts/<sha256 of the server key>/<userId>/snapshot.json`, owner-only; a corrupt, too large or newer file is renamed to `snapshot.json.set-aside`); `owncord-core::warm::WarmStart` converts it (rows without topic or permissions, at most 2,000 channels, bad rows dropped) and the session shows it as its first delta group, before the first dial; `ready` replaces it by the usual diff, and a counter the server no longer sends is shown as read. The session hands a fresh `WarmStart` to its `WarmSink` only after a `ready`, at most every 30 s and only when it changed, and once more when it ends (up to 1 s). A failed write is tried again at the next tick. `owncord-client::WarmFile` writes on the blocking pool, a later save winning over an older one still waiting; `WarmFiles` (one per sign-in flow) gives every sign-in of an account the same open file, so a sign-in reads after the last session's save. Sign-out and forget close it before the account folders go, forget also for a sign-in still starting, so a late save cannot bring the file back; sign-in opens the last channel only while the tree it shows still holds it. It is read at sign-in (after the REST login), so the channels, counters and last channel show while the socket connects; the startup phase 1 skeleton before sign-in waits for a sign-in from the saved token | Each layer stays in its lane (persist knows no rows, core no files); a session that never connected keeps the older snapshot instead of an empty one; the close gate is the one ordering that sign-out must win; the per-account folder is what KEY-6 already wipes |
@@ -1997,7 +2015,7 @@ was chosen in every case and is now binding.
 
 | ID | Question | Decision | Trade-off accepted |
 | --- | --- | --- | --- |
-| O-02 | Several servers live at once, and is B3 a gate? | Keep `ServerSession` per profile; ship one live session (parity); B3 non-gating; several live sessions may be enabled after phase 2 if B3 holds | Unread across servers sooner vs memory and test cost now |
+| O-02 | Several servers live at once, and is B3 a gate? | Several live sessions, one `ServerSession` per profile, on condition that B3 holds; B3 is the gate for it (revised 2026-12-22; until then one live session and B3 non-gating) | Memory and test cost for unread marks and notices from every server |
 | O-03 | Coexistence and migration with the current client | Side by side; one-time import of profiles, pins, settings; new voice identity key | Peers see "new key" once vs copying a private key between apps |
 | O-04 | Installer and updater tooling | cargo-packager plus own updater; revisit Velopack if update size hurts | Known trust model vs delta updates |
 | O-05 | Inline video attachment playback | Poster plus "open externally" until phase 4, then OS decoders behind one player interface | Smaller scope now vs parity gap until phase 4 |
@@ -2023,8 +2041,9 @@ registered.
 
 ## 16. Gotchas policy
 
-`docs/gotchas.md` records every problem met during the work so nobody solves
-it twice. Format per entry:
+`docs/gotchas.md` and, since 2026-12-22, one file per entry in `docs/gotchas/`
+record every problem met during the work so nobody solves it twice. A new entry
+is `docs/gotchas/G-NNN.md` with a `#` title. Format per entry:
 
 ```
 ### G-NNN Short title
@@ -2080,7 +2099,8 @@ at the top. Command-layer glue is not copied.
 | `windows_app_audio/` | `owncord-voice::app_audio` (Windows) | |
 | `popout.rs` | `owncord-app` (GPUI windows) | |
 | `ws_proxy.rs`, `http_proxy.rs`, `livekit_proxy.rs`, `proxy_common.rs`, `loopback_no_proxy.rs`, `http_pool.rs` | not needed | Pinned TLS is applied directly; LiveKit uses the transport hook |
-| `gpu_adapter.rs`, `linux_pinch.rs`, `linux_spellcheck.rs`, `windows_share_bar.rs`, `exit_watch/` webview parts | not needed | Webview-specific |
+| `gpu_adapter.rs` | `owncord-voice` (video), setting in Settings > Voice & video | The choice of graphics card for video on Windows stays (maintainer, 2026-12-22); built with the camera and screen share of phase 3, which also finds out how the engine picks its card |
+| `linux_pinch.rs`, `linux_spellcheck.rs`, `windows_share_bar.rs`, `exit_watch/` webview parts | not needed | Webview-specific |
 | `sync.rs` | `owncord-desktop::sync` (or each crate's own copy) | The single poison-tolerant lock helper, kept with its lint |
 | `diagnostics.rs` (panic part) | `owncord-app` panic hook | Webview parts not needed |
 | `commands.rs`, `active_session.rs`, `config_gates.rs`, `constants.rs`, `lib.rs`, `main.rs`, `native_voice/page_gone.rs` | not copied | Command-layer, webview and bundle glue; the rules they enforce are restated in sections 3 and 7 |

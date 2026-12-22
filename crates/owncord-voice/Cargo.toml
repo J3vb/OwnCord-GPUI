@@ -27,6 +27,7 @@ tracing.workspace = true
 tokio-util.workspace = true
 futures-util.workspace = true
 cpal.workspace = true
+nnnoiseless.workspace = true
 rtrb.workspace = true
 rubato.workspace = true
 

@@ -11,16 +11,18 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Edges, Element, ElementId, FontWeight,
     GlobalElementId, Hsla, InspectorElementId, InteractiveElement as _, IntoElement, LayoutId,
-    ParentElement as _, Pixels, Position, RenderOnce, SharedString,
+    MouseButton, ParentElement as _, Pixels, Point, Position, RenderOnce, SharedString,
     StatefulInteractiveElement as _, Style, Styled as _, Window, div, point,
-    prelude::FluentBuilder as _, px, relative, size,
+    prelude::FluentBuilder as _, px, size,
 };
 
 use owncord_client::types::{Byline, UserStatus};
+use owncord_viewmodel::files::FileKind;
 
 use crate::kit::{IconName, icon};
+use crate::message_row::ROW_GROUP;
 use crate::text::{Key, Text, UserText};
-use crate::theme::{Colors, Theme, ThemeTokens, avatar_color, avatar_initial};
+use crate::theme::{Colors, Theme, avatar_color, avatar_initial};
 
 /// The presence dot's colour: green online, yellow idle, red do not
 /// disturb, grey otherwise (design UI-13).
@@ -30,6 +32,19 @@ pub fn status_color(status: UserStatus, c: &Colors) -> Hsla {
         UserStatus::Idle => c.yellow,
         UserStatus::Dnd => c.red,
         UserStatus::Invisible | UserStatus::Offline => c.interactive_muted,
+    }
+}
+
+/// The icon of a kind of file (UI-19).
+pub fn file_icon(kind: FileKind) -> IconName {
+    match kind {
+        FileKind::Archive => IconName::FileArchive,
+        FileKind::Document => IconName::FileText,
+        FileKind::Audio => IconName::Headphones,
+        FileKind::Video => IconName::FileVideoCamera,
+        FileKind::Image => IconName::FileImage,
+        FileKind::Code => IconName::FileCode,
+        FileKind::Other => IconName::File,
     }
 }
 
@@ -134,6 +149,11 @@ impl AuthorTag {
         }
     }
 
+    /// Whether this is the label of an imported message.
+    pub(crate) fn is_imported(&self) -> bool {
+        self.label == Key::TagImported
+    }
+
     /// The label for `byline`, `None` for a member.
     pub fn of(byline: &Byline, id: impl Into<ElementId>) -> Option<Self> {
         match byline {
@@ -167,19 +187,31 @@ impl RenderOnce for AuthorTag {
 #[derive(IntoElement)]
 pub struct CategoryHeader {
     label: SharedString,
+    folded: bool,
 }
 
 impl CategoryHeader {
     /// A header showing a server-provided category name.
     pub fn named(name: UserText) -> Self {
-        Self { label: name.0 }
+        Self {
+            label: name.0,
+            folded: false,
+        }
     }
 
     /// A header with catalog text (the synthetic Voice group).
     pub fn text(text: Text) -> Self {
         Self {
             label: text.resolve(),
+            folded: false,
         }
+    }
+
+    /// Whether its channels are folded away (the arrow points right).
+    #[must_use]
+    pub fn folded(mut self, folded: bool) -> Self {
+        self.folded = folded;
+        self
     }
 }
 
@@ -197,8 +229,15 @@ impl RenderOnce for CategoryHeader {
             .text_size(t.text.xs)
             .font_weight(FontWeight::BOLD)
             .text_color(t.colors.text_faint)
-            .child(icon(IconName::ChevronDown).size(px(12.)))
-            .child(self.label.to_uppercase())
+            .child(
+                icon(if self.folded {
+                    IconName::ChevronRight
+                } else {
+                    IconName::ChevronDown
+                })
+                .size(px(12.)),
+            )
+            .child(div().min_w_0().truncate().child(self.label.to_uppercase()))
     }
 }
 
@@ -223,6 +262,7 @@ pub struct ChannelRowView {
     active: bool,
     unread: bool,
     mentions: u32,
+    muted: bool,
     on_click: Option<ClickHandler>,
 }
 
@@ -236,8 +276,16 @@ impl ChannelRowView {
             active: false,
             unread: false,
             mentions: 0,
+            muted: false,
             on_click: None,
         }
+    }
+
+    /// Dims the row of a muted channel; a mention still brightens it.
+    #[must_use]
+    pub fn muted(mut self, muted: bool) -> Self {
+        self.muted = muted;
+        self
     }
 
     /// Unread messages (bright name and a pip) and the mention count (a red
@@ -274,6 +322,11 @@ impl RenderOnce for ChannelRowView {
         };
         let on_click = self.on_click;
         let bright = self.unread && !self.active;
+        let quiet = if self.muted {
+            c.text_faint
+        } else {
+            c.text_muted
+        };
         div()
             .id(self.id)
             .relative()
@@ -296,7 +349,7 @@ impl RenderOnce for ChannelRowView {
                         .font_weight(FontWeight::SEMIBOLD)
                         .hover(move |s| s.bg(c.bg_hover))
                 } else {
-                    d.text_color(c.text_muted)
+                    d.text_color(quiet)
                         .hover(move |s| s.bg(c.bg_hover).text_color(c.text_normal))
                 }
             })
@@ -358,13 +411,29 @@ pub fn mention_pill(count: u32, cx: &App) -> impl IntoElement + use<> {
         .child(label)
 }
 
+/// A small icon at the right of a voice participant's row (UI-56).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParticipantMark {
+    /// The glyph.
+    pub icon: IconName,
+    /// A moderator's doing: red.
+    pub danger: bool,
+    /// What it says on hover.
+    pub tooltip: Option<Key>,
+}
+
 /// A voice participant under its channel (option D).
 #[derive(IntoElement)]
 pub struct VoiceParticipantRow {
     id: ElementId,
     name: SharedString,
     speaking: bool,
+    marks: Vec<ParticipantMark>,
+    menu: Option<OpenMenu>,
 }
+
+/// Opens a menu at a window point.
+type OpenMenu = Box<dyn Fn(Point<Pixels>, &mut Window, &mut App) + 'static>;
 
 impl VoiceParticipantRow {
     /// A participant row.
@@ -373,7 +442,23 @@ impl VoiceParticipantRow {
             id: id.into(),
             name: name.0,
             speaking,
+            marks: Vec::new(),
+            menu: None,
         }
+    }
+
+    /// Adds an icon after the name.
+    #[must_use]
+    pub fn mark(mut self, mark: ParticipantMark) -> Self {
+        self.marks.push(mark);
+        self
+    }
+
+    /// A right click opens a menu where the pointer is.
+    #[must_use]
+    pub fn on_menu(mut self, f: impl Fn(Point<Pixels>, &mut Window, &mut App) + 'static) -> Self {
+        self.menu = Some(Box::new(f));
+        self
     }
 }
 
@@ -384,8 +469,10 @@ impl RenderOnce for VoiceParticipantRow {
         if self.speaking {
             avatar = avatar.ring(t.colors.green);
         }
+        let selector = self.id.to_string();
         div()
             .id(self.id)
+            .debug_selector(move || selector)
             .ml(px(36.))
             .mr(t.space.s2)
             .py(px(3.))
@@ -394,8 +481,32 @@ impl RenderOnce for VoiceParticipantRow {
             .gap(t.space.s2)
             .text_size(t.text.md)
             .text_color(t.colors.text_muted)
+            .when_some(self.menu, |d, open| {
+                let hover = t.colors.bg_hover;
+                d.rounded(t.radius.sm)
+                    .hover(move |s| s.bg(hover))
+                    .on_mouse_down(MouseButton::Right, move |ev, window, cx| {
+                        cx.stop_propagation();
+                        open(ev.position, window, cx);
+                    })
+            })
             .child(avatar)
-            .child(div().truncate().child(self.name))
+            .child(div().flex_1().min_w_0().truncate().child(self.name))
+            .children(self.marks.into_iter().enumerate().map(|(n, m)| {
+                div()
+                    .id(("participant-mark", n))
+                    .debug_selector(|| "participant-mark".into())
+                    .flex_none()
+                    .text_color(if m.danger {
+                        t.colors.red
+                    } else {
+                        t.colors.text_muted
+                    })
+                    .child(icon(m.icon).size(px(14.)))
+                    .when_some(m.tooltip, |d, key| {
+                        d.tooltip(crate::kit::tooltip(Text::new(key).resolve()))
+                    })
+            }))
     }
 }
 
@@ -416,222 +527,6 @@ impl Delivery {
         match self {
             Self::Delivered | Self::Failed => c.text_normal,
             Self::Pending => c.text_muted,
-        }
-    }
-}
-
-/// One message row: the body, with author, avatar and time when it starts
-/// a group.
-#[derive(IntoElement)]
-pub struct MessageRowView {
-    author: SharedString,
-    body: AnyElement,
-    time: SharedString,
-    starts_group: bool,
-    day: Option<SharedString>,
-    tag: Option<AuthorTag>,
-    detail: Option<(ElementId, SharedString)>,
-    reply: Option<AnyElement>,
-    footer: Option<AnyElement>,
-    toolbar: Option<HoverSlot>,
-}
-
-impl MessageRowView {
-    /// A row. `body` is the drawn content (a `RichTextView`); `time` is the
-    /// formatted time (`Today at 18:02` for a group head, `18:02` for the
-    /// rest, which show it on hover).
-    pub fn new(
-        author: UserText,
-        body: impl IntoElement,
-        time: SharedString,
-        starts_group: bool,
-    ) -> Self {
-        Self {
-            author: author.0,
-            body: body.into_any_element(),
-            time,
-            starts_group,
-            day: None,
-            tag: None,
-            detail: None,
-            reply: None,
-            footer: None,
-            toolbar: None,
-        }
-    }
-
-    /// The hover bar at the row's top right, shown while the pointer is over
-    /// the row. `build` runs only then (and while the bar's menu is open), so
-    /// a list full of rows lays out one bar and not one per row. `id` must be
-    /// unique in the list.
-    pub fn toolbar(
-        mut self,
-        id: impl Into<ElementId>,
-        build: impl FnOnce(&mut App) -> Option<HoverBar> + 'static,
-    ) -> Self {
-        self.toolbar = Some(HoverSlot {
-            id: id.into(),
-            build: Some(Box::new(build)),
-        });
-        self
-    }
-
-    /// The quote of the message this row replies to, above its head (a
-    /// [`ReplyLine`]); a reply always starts a group.
-    pub fn reply(mut self, quote: Option<AnyElement>) -> Self {
-        self.reply = quote;
-        self
-    }
-
-    /// Content under the body (the [`ReactionChips`]).
-    pub fn footer(mut self, footer: Option<AnyElement>) -> Self {
-        self.footer = footer;
-        self
-    }
-
-    /// A day divider labelled `label` above the row.
-    pub fn day(mut self, label: Option<SharedString>) -> Self {
-        self.day = label;
-        self
-    }
-
-    /// The label beside the author's name.
-    pub fn tag(mut self, tag: Option<AuthorTag>) -> Self {
-        self.tag = tag;
-        self
-    }
-
-    /// Hovering the time shows `full` (the full date and time); `id` must be
-    /// unique in the list.
-    pub fn time_detail(mut self, id: impl Into<ElementId>, full: SharedString) -> Self {
-        self.detail = Some((id.into(), full));
-        self
-    }
-}
-
-const ROW_GROUP: &str = "message-row";
-
-/// The line with a day's name that opens a day in a message list.
-pub fn day_divider(label: SharedString, t: &ThemeTokens) -> impl IntoElement {
-    let c = t.colors;
-    let line = || div().flex_1().h(px(1.)).bg(c.border);
-    div()
-        .flex()
-        .items_center()
-        .gap(t.space.s2)
-        .mt(t.layout.message_group_spacing)
-        .ml(t.space.s4)
-        .mr(t.layout.message_content_right)
-        .child(line())
-        .child(
-            div()
-                .text_size(t.text.xs)
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(c.text_muted)
-                .child(label),
-        )
-        .child(line())
-}
-
-impl RenderOnce for MessageRowView {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let t = Theme::of(cx);
-        let c = t.colors;
-        let l = t.layout;
-        let body = div()
-            .text_size(t.text.lg)
-            .line_height(relative(1.45))
-            .child(self.body)
-            .children(self.footer);
-        let detail = self.detail.clone();
-        let time = move |d: gpui::Div| match detail.clone() {
-            Some((id, full)) => d
-                .id(id)
-                .tooltip(crate::kit::tooltip(full))
-                .into_any_element(),
-            None => d.into_any_element(),
-        };
-        let row = div()
-            .group(ROW_GROUP)
-            .relative()
-            .w_full()
-            .pl(l.message_content_left)
-            .pr(l.message_content_right)
-            .py(px(2.))
-            .hover(move |s| s.bg(c.modifier_hover))
-            .children(self.toolbar);
-        let row = if self.starts_group {
-            row.mt(if self.day.is_some() {
-                t.space.s2
-            } else {
-                l.message_group_spacing
-            })
-            .min_h(px(44.))
-            .children(self.reply)
-            .child(
-                div()
-                    .relative()
-                    .child(
-                        div()
-                            .absolute()
-                            .left(t.space.s4 - l.message_content_left)
-                            .top(px(2.))
-                            .child(Avatar::new(self.author.clone(), l.avatar_size)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_baseline()
-                            .gap(t.space.s2)
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_size(t.text.lg)
-                                    .text_color(c.text_normal)
-                                    .truncate()
-                                    .child(self.author),
-                            )
-                            .children(self.tag)
-                            .child(time(
-                                div()
-                                    .text_size(t.text.xs)
-                                    .text_color(c.text_muted)
-                                    .child(self.time.clone()),
-                            )),
-                    ),
-            )
-            .child(body)
-            .into_any_element()
-        } else {
-            // The time sits in the avatar gutter and shows on hover only:
-            // drawn transparent so the row's height never depends on hover.
-            let muted = c.text_muted;
-            row.min_h(px(22.))
-                .child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .w(l.message_content_left)
-                        .top(px(6.))
-                        .flex()
-                        .justify_center()
-                        .child(time(
-                            div()
-                                .text_size(t.text.xxs)
-                                .text_color(gpui::transparent_black())
-                                .group_hover(ROW_GROUP, move |s| s.text_color(muted))
-                                .child(self.time.clone()),
-                        )),
-                )
-                .child(body)
-                .into_any_element()
-        };
-        match self.day {
-            Some(label) => div()
-                .child(day_divider(label, t))
-                .child(row)
-                .into_any_element(),
-            None => row,
         }
     }
 }
@@ -811,91 +706,6 @@ pub fn section_label(text: SharedString, cx: &App) -> impl IntoElement + use<> {
         .child(text)
 }
 
-/// What a reply quotes (UI-26).
-pub enum ReplyQuote {
-    /// The original: its author and first line, or `None` text when it has
-    /// only attachments.
-    Live {
-        /// The original's author.
-        author: UserText,
-        /// Its first line.
-        text: Option<UserText>,
-    },
-    /// The original is deleted or not loaded.
-    Deleted,
-}
-
-/// The quote above a reply (UI-26): a curved connector from the avatar
-/// gutter, a 16 px avatar, the author and the original's first line.
-#[derive(IntoElement)]
-pub struct ReplyLine {
-    quote: ReplyQuote,
-}
-
-impl ReplyLine {
-    /// The quote of `quote`.
-    pub fn new(quote: ReplyQuote) -> Self {
-        Self { quote }
-    }
-}
-
-/// The reply line's first line: up to the first line break.
-pub fn first_line(text: &str) -> &str {
-    text.lines().next().unwrap_or_default()
-}
-
-impl RenderOnce for ReplyLine {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let t = Theme::of(cx);
-        let c = t.colors;
-        let l = t.layout;
-        // From the middle of the avatar column up and right to the quote.
-        let gutter = l.message_content_left - t.space.s4;
-        let connector = div()
-            .absolute()
-            .left(t.space.s4 + l.avatar_size / 2. - l.message_content_left)
-            .top(px(9.))
-            .w(gutter - l.avatar_size / 2. - px(4.))
-            .h(px(10.))
-            .border_l_2()
-            .border_t_2()
-            .rounded_tl(px(6.))
-            .border_color(c.border_strong);
-        let line = div()
-            .debug_selector(|| "reply-line".into())
-            .relative()
-            .h(px(18.))
-            .flex()
-            .items_center()
-            .gap(t.space.s1)
-            .text_size(t.text.sm)
-            .text_color(c.text_muted)
-            .child(connector);
-        match self.quote {
-            ReplyQuote::Live { author, text } => {
-                let text = match text {
-                    Some(text) => div().truncate().child(text.0),
-                    None => div()
-                        .italic()
-                        .child(Text::new(Key::ReplyAttachment).resolve()),
-                };
-                line.child(Avatar::new(author.0.clone(), px(16.)))
-                    .child(
-                        div()
-                            .flex_none()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(c.text_normal)
-                            .child(author.0),
-                    )
-                    .child(text.min_w_0())
-            }
-            ReplyQuote::Deleted => {
-                line.child(div().italic().child(Text::new(Key::ReplyDeleted).resolve()))
-            }
-        }
-    }
-}
-
 /// One reaction under a message.
 #[derive(Clone)]
 pub struct Chip {
@@ -1053,9 +863,21 @@ type BuildBar = Box<dyn FnOnce(&mut App) -> Option<HoverBar>>;
 /// inside, or while the bar's own menu is open (its state would be lost with
 /// the bar, and the menu would close). The row redraws when its hover
 /// changes, so the bar is there in the same frame.
-struct HoverSlot {
+pub(crate) struct HoverSlot {
     id: ElementId,
     build: Option<BuildBar>,
+}
+
+impl HoverSlot {
+    pub(crate) fn new(
+        id: ElementId,
+        build: impl FnOnce(&mut App) -> Option<HoverBar> + 'static,
+    ) -> Self {
+        Self {
+            id,
+            build: Some(Box::new(build)),
+        }
+    }
 }
 
 impl Element for HoverSlot {

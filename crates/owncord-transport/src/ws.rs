@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
-use owncord_proto::MAX_WS_MESSAGE_BYTES;
+use owncord_proto::{Envelope, MAX_SIGN_IN_BYTES, MAX_WS_MESSAGE_BYTES};
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::error::ProtocolError;
@@ -35,7 +35,8 @@ type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 /// What the reader saw.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WsEvent {
-    /// A text frame (one protocol envelope), at most 2 MiB (NET-3).
+    /// A text frame (one protocol envelope), at most 2 MiB, or 32 MiB for
+    /// `ready` and `auth_ok` (NET-3).
     Text(String),
     /// A ping, pong or other non-text frame: proof of liveness only.
     Activity,
@@ -77,6 +78,15 @@ impl WsReader {
             return Ok(WsEvent::Closed { code: None });
         };
         match item {
+            // Judged here, so an oversized frame never reaches the queue.
+            Ok(Message::Text(text))
+                if text.len() > MAX_WS_MESSAGE_BYTES && Envelope::parse(text.as_str()).is_err() =>
+            {
+                self.closed = true;
+                Err(TransportError::BodyTooLarge {
+                    cap: MAX_WS_MESSAGE_BYTES as u64,
+                })
+            }
             Ok(Message::Text(text)) => Ok(WsEvent::Text(text.as_str().to_owned())),
             Ok(Message::Close(frame)) => {
                 self.closed = true;
@@ -190,7 +200,7 @@ impl WsWriter {
 impl Transport {
     /// Opens the WebSocket (`/api/v1/ws`) through the pinned TLS config:
     /// DNS, TCP connect and the TLS plus upgrade handshake each have a
-    /// deadline; frames are capped at 2 MiB. No proxy (TLS-10).
+    /// deadline; frames are capped (see [`WsEvent::Text`]). No proxy (TLS-10).
     ///
     /// # Errors
     ///
@@ -204,8 +214,8 @@ impl Transport {
             .await
             .map_err(|_| TransportError::Timeout(Phase::Connect))??;
         let config = WebSocketConfig::default()
-            .max_message_size(Some(MAX_WS_MESSAGE_BYTES))
-            .max_frame_size(Some(MAX_WS_MESSAGE_BYTES));
+            .max_message_size(Some(MAX_SIGN_IN_BYTES))
+            .max_frame_size(Some(MAX_SIGN_IN_BYTES));
         let handshake = tokio_tungstenite::client_async_tls_with_config(
             url.as_str(),
             tcp,

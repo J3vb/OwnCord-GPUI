@@ -10,7 +10,7 @@ use owncord_proto::payloads::{
     RegisterRequest, RestError, RestUser, ServerInfo, VerifyTotpRequest,
 };
 use owncord_proto::{DecodeError, DecodeErrorKind, decode_json};
-use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue};
+use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue};
 use rustls::ClientConfig;
 use secrecy::{ExposeSecret, SecretString};
 use serde::Serialize;
@@ -25,7 +25,7 @@ use crate::tls::{PinStore, pinned_config};
 pub const DEFAULT_MAX_BODY_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Cap for an error body read only for its `error` code.
-const MAX_ERROR_BODY_BYTES: u64 = 64 * 1024;
+pub(crate) const MAX_ERROR_BODY_BYTES: u64 = 64 * 1024;
 /// The server caps its icon at this.
 const MAX_ICON_BYTES: u64 = 64 * 1024;
 
@@ -44,6 +44,8 @@ pub struct TransportOptions {
     pub handshake_timeout: Duration,
     /// REST reply cap unless a call names its own.
     pub max_body_bytes: u64,
+    /// An upload that moves no byte for this long is given up.
+    pub upload_stall: Duration,
 }
 
 impl Default for TransportOptions {
@@ -53,6 +55,7 @@ impl Default for TransportOptions {
             request_timeout: Duration::from_secs(15),
             handshake_timeout: Duration::from_secs(10),
             max_body_bytes: DEFAULT_MAX_BODY_BYTES,
+            upload_stall: Duration::from_secs(30),
         }
     }
 }
@@ -265,6 +268,34 @@ impl Transport {
         self.execute(request, bearer, cap).await
     }
 
+    /// `DELETE` with a JSON body (the server asks for the password again);
+    /// returns the reply body. `timeout` replaces the usual request timeout
+    /// for a call the server takes long over.
+    ///
+    /// # Errors
+    ///
+    /// Any [`TransportError`].
+    pub async fn delete_json<B: Serialize + ?Sized>(
+        &self,
+        path: &str,
+        body: &B,
+        bearer: Option<&SecretString>,
+        timeout: Option<Duration>,
+    ) -> Result<Vec<u8>, TransportError> {
+        let url: Url = self.addr.resolve(path)?;
+        let bytes = serde_json::to_vec(body)
+            .map_err(|_| DecodeError::new(path, DecodeErrorKind::Encode, ""))?;
+        let mut request = self
+            .http
+            .delete(url)
+            .header(CONTENT_TYPE, HeaderValue::from_static("application/json"))
+            .body(bytes);
+        if let Some(limit) = timeout {
+            request = request.timeout(limit);
+        }
+        self.execute(request, bearer, None).await
+    }
+
     /// `POST /api/v1/auth/login`.
     ///
     /// # Errors
@@ -400,10 +431,7 @@ impl Transport {
     ) -> Result<Vec<u8>, SignInError> {
         request = request.header(ACCEPT, HeaderValue::from_static("application/json"));
         if let Some(token) = bearer {
-            let mut value = HeaderValue::from_str(&format!("Bearer {}", token.expose_secret()))
-                .map_err(|_| TransportError::Io(std::io::ErrorKind::InvalidInput))?;
-            value.set_sensitive(true);
-            request = request.header(AUTHORIZATION, value);
+            request = request.header(AUTHORIZATION, bearer_value(token)?);
         }
         let mut response = request
             .send()
@@ -438,8 +466,30 @@ impl Transport {
                 }),
             });
         }
+        if is_web_page(response.headers()) {
+            return Err(TransportError::WebPage.into());
+        }
         Ok(read_capped(&mut response, cap.unwrap_or(self.options.max_body_bytes)).await?)
     }
+}
+
+/// The `Authorization` value of `token`, kept out of debug output.
+pub(crate) fn bearer_value(token: &SecretString) -> Result<HeaderValue, TransportError> {
+    let mut value = HeaderValue::from_str(&format!("Bearer {}", token.expose_secret()))
+        .map_err(|_| TransportError::Io(std::io::ErrorKind::InvalidInput))?;
+    value.set_sensitive(true);
+    Ok(value)
+}
+
+/// Whether a reply is a web page (the login or block page of a proxy).
+pub(crate) fn is_web_page(headers: &HeaderMap) -> bool {
+    let kind = headers
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .unwrap_or_default()
+        .trim();
+    kind.eq_ignore_ascii_case("text/html") || kind.eq_ignore_ascii_case("application/xhtml+xml")
 }
 
 /// Reads a body with `Content-Length` checked first, then a counting read

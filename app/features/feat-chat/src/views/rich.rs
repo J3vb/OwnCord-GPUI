@@ -12,7 +12,7 @@ use owncord_client::platform::server_key_for;
 use owncord_client::types::{ChannelId, RoleId, UserId};
 use owncord_ui::theme::parse_hex;
 use owncord_ui::{Key, NoResolve, Resolve, Text, TimestampStyle};
-use owncord_viewmodel::{RelUnit, TimeZone, ViewModels, local_time, relative};
+use owncord_viewmodel::{RelUnit, TimeFormats, TimeZone, ViewModels, local_time, relative};
 
 /// What message bodies look up, indexed once per change of the names in
 /// it, so drawing a row does no scans.
@@ -25,6 +25,8 @@ pub(crate) struct NameIndex {
     /// Display name and handle.
     users: HashMap<UserId, (SharedString, Arc<str>)>,
     roles: HashMap<RoleId, (SharedString, Option<Hsla>)>,
+    /// The role colour of each member's name, as the member list picks it.
+    name_colors: HashMap<UserId, Hsla>,
     /// Lower-case name to id.
     channels: HashMap<String, ChannelId>,
     channel_labels: HashMap<ChannelId, SharedString>,
@@ -33,7 +35,8 @@ pub(crate) struct NameIndex {
 }
 
 impl NameIndex {
-    /// A hash of every name a body can show and of who the reader is.
+    /// A hash of every name and name colour a row can show and of who the
+    /// reader is.
     /// Presence and voice updates leave it unchanged.
     pub(crate) fn fingerprint(m: &ViewModels, cx: &App) -> u64 {
         let mut h = DefaultHasher::new();
@@ -41,10 +44,10 @@ impl NameIndex {
         let members = m.members.read(cx);
         for member in members.members() {
             (member.user, &*member.name, &*member.row.username).hash(&mut h);
-            member.row.role_ids.hash(&mut h);
+            (&member.row.role_ids, &*member.row.top_role).hash(&mut h);
         }
         for role in members.roles() {
-            (role.id, &*role.name, role.color.as_deref()).hash(&mut h);
+            (role.id, &*role.name, role.color.as_deref(), role.position).hash(&mut h);
         }
         for c in m.tree.read(cx).groups().iter().flat_map(|g| &g.channels) {
             (c.id, &*c.name).hash(&mut h);
@@ -58,6 +61,11 @@ impl NameIndex {
     /// The member name of `id`, `None` for someone not in the member list.
     pub(crate) fn member_name(&self, id: UserId) -> Option<SharedString> {
         self.users.get(&id).map(|(name, _)| name.clone())
+    }
+
+    /// The role colour of `id`'s name, as the server set it.
+    pub(crate) fn name_color(&self, id: UserId) -> Option<Hsla> {
+        self.name_colors.get(&id).copied()
     }
 
     /// The viewer.
@@ -104,6 +112,13 @@ impl NameIndex {
                 ),
             );
         }
+        for entry in members.groups().iter().flat_map(|g| &g.entries) {
+            let member = members.members().get(entry.index);
+            let color = entry.color.as_deref().and_then(parse_hex);
+            if let (Some(member), Some(color)) = (member, color) {
+                index.name_colors.insert(member.user, color);
+            }
+        }
         for role in members.roles() {
             let color = role.color.as_deref().and_then(parse_hex);
             index
@@ -137,6 +152,7 @@ fn me(m: &ViewModels, cx: &App) -> Option<UserId> {
 pub(crate) struct ChatResolve<'a> {
     pub(crate) index: &'a NameIndex,
     pub(crate) tz: &'a TimeZone,
+    pub(crate) times: &'a TimeFormats,
     pub(crate) now: i64,
 }
 
@@ -189,7 +205,7 @@ impl Resolve for ChatResolve<'_> {
     }
 
     fn timestamp(&self, unix: i64, style: TimestampStyle) -> SharedString {
-        timestamp_text(unix, style, self.tz, self.now)
+        timestamp_text(unix, style, self.tz, self.times, self.now)
     }
 
     fn invite(&self, host: Option<&LinkHost>) -> SharedString {
@@ -201,13 +217,12 @@ impl Resolve for ChatResolve<'_> {
     }
 }
 
-/// `<t:unix:style>` as text. Step 1 writes ISO dates and 24-hour times,
-/// like the message headers (`owncord_viewmodel::time`); region formats
-/// follow with the platform's region support.
+/// `<t:unix:style>` as text, written as the message headers are.
 pub(crate) fn timestamp_text(
     unix: i64,
     style: TimestampStyle,
     tz: &TimeZone,
+    times: &TimeFormats,
     now: i64,
 ) -> SharedString {
     if style == TimestampStyle::Relative {
@@ -216,14 +231,7 @@ pub(crate) fn timestamp_text(
     let Some(t) = local_time(unix, tz) else {
         return unix.to_string().into();
     };
-    let pattern = match style {
-        TimestampStyle::ShortTime => "%H:%M",
-        TimestampStyle::LongTime => "%H:%M:%S",
-        TimestampStyle::ShortDate | TimestampStyle::LongDate => "%Y-%m-%d",
-        TimestampStyle::ShortDateTime | TimestampStyle::Relative => "%Y-%m-%d %H:%M",
-        TimestampStyle::LongDateTime => "%A %Y-%m-%d %H:%M",
-    };
-    t.strftime(pattern).to_string().into()
+    times.styled(t, style).into()
 }
 
 pub(crate) fn relative_text(unix: i64, now: i64) -> SharedString {
@@ -254,22 +262,32 @@ mod tests {
     #[test]
     fn timestamps_follow_the_style_in_the_readers_zone() {
         let tz = TimeZone::UTC;
+        let times = TimeFormats::default();
         let t = 1_700_000_000; // 2023-11-14 22:13:20 UTC
-        let f = |s| timestamp_text(t, s, &tz, t + 7_200).to_string();
+        let f = |s| timestamp_text(t, s, &tz, &times, t + 7_200).to_string();
         assert_eq!(f(TimestampStyle::ShortTime), "22:13");
         assert_eq!(f(TimestampStyle::LongTime), "22:13:20");
         assert_eq!(f(TimestampStyle::ShortDate), "2023-11-14");
-        assert_eq!(f(TimestampStyle::ShortDateTime), "2023-11-14 22:13");
-        assert_eq!(f(TimestampStyle::LongDateTime), "Tuesday 2023-11-14 22:13");
+        assert_eq!(
+            f(TimestampStyle::ShortDateTime),
+            "November 14, 2023 at 22:13"
+        );
+        assert_eq!(
+            f(TimestampStyle::LongDateTime),
+            "Tuesday, November 14, 2023 at 22:13"
+        );
         assert_eq!(f(TimestampStyle::Relative), "2 hours ago");
         assert_eq!(
-            timestamp_text(t + 60, TimestampStyle::Relative, &tz, t),
+            timestamp_text(t + 60, TimestampStyle::Relative, &tz, &times, t),
             "in 1 minute"
         );
-        assert_eq!(timestamp_text(t, TimestampStyle::Relative, &tz, t), "now");
+        assert_eq!(
+            timestamp_text(t, TimestampStyle::Relative, &tz, &times, t),
+            "now"
+        );
         // Out of jiff's range: the number, never a panic.
         assert_eq!(
-            timestamp_text(i64::MAX, TimestampStyle::ShortTime, &tz, t),
+            timestamp_text(i64::MAX, TimestampStyle::ShortTime, &tz, &times, t),
             i64::MAX.to_string()
         );
     }
@@ -284,6 +302,7 @@ mod tests {
         let r = ChatResolve {
             index: &index,
             tz: &TimeZone::UTC,
+            times: &TimeFormats::default(),
             now: 0,
         };
         assert_eq!(r.user_by_name("bob.", &[]), None);

@@ -10,7 +10,7 @@ use owncord_persist::{
     MAX_PROFILE_ACCOUNTS, MAX_PROFILE_FIELD_BYTES, MAX_PROFILES, ProfileEntry, ProfileFile,
 };
 use owncord_proto::UserId;
-use owncord_transport::{AddrPolicy, ServerAddr};
+use owncord_transport::{AddrPolicy, ServerAddr, typed_address};
 
 /// Whether content from other sites loads on a server (UI-21, D-210).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -265,7 +265,8 @@ impl ProfileStore {
     /// [`ProfileError::Address`], [`ProfileError::Duplicate`],
     /// [`ProfileError::Full`] or [`ProfileError::Invalid`].
     pub fn add(&self, name: &str, address: &str) -> Result<String, ProfileError> {
-        let address = address.trim();
+        let address =
+            &typed_address(address, AddrPolicy::default()).map_err(|_| ProfileError::Address)?;
         let key = ServerAddr::parse(address, AddrPolicy::default())
             .map_err(|_| ProfileError::Address)?
             .key()
@@ -393,6 +394,54 @@ impl ProfileStore {
         Ok(before)
     }
 
+    /// The account `user` of the server `key` is called `name` now: the
+    /// form offers that name from here on, unless another account signed in
+    /// there since.
+    ///
+    /// # Errors
+    ///
+    /// [`ProfileError::Invalid`] when the server is not in the list or the
+    /// name is too long for it.
+    pub fn rename_account(&self, key: &str, user: UserId, name: &str) -> Result<(), ProfileError> {
+        if !field_ok(name) {
+            return Err(ProfileError::Invalid);
+        }
+        self.update(|list| {
+            let entry = list
+                .iter_mut()
+                .find(|e| e.key == key)
+                .ok_or(ProfileError::Invalid)?;
+            if entry.accounts.last() == Some(&user) {
+                name.clone_into(&mut entry.username);
+            }
+            Ok(())
+        })
+    }
+
+    /// The account `user` of the server `key` does not exist any more: its
+    /// name, password and Auto connect go; the server stays in the list.
+    ///
+    /// # Errors
+    ///
+    /// [`ProfileError::Invalid`] when the server is not in the list.
+    pub fn drop_account(&self, key: &str, user: UserId) -> Result<(), ProfileError> {
+        self.update(|list| {
+            let entry = list
+                .iter_mut()
+                .find(|e| e.key == key)
+                .ok_or(ProfileError::Invalid)?;
+            if entry.accounts.last() == Some(&user) {
+                entry.username.clear();
+            }
+            entry.accounts.retain(|a| *a != user);
+            if entry.remembered == Some(user) {
+                entry.remembered = None;
+                entry.auto_login = false;
+            }
+            Ok(())
+        })
+    }
+
     /// Turns Auto connect on or off for the server `key`; on needs a
     /// remembered password. Returns whether it is on now.
     ///
@@ -478,6 +527,20 @@ impl ProfileStore {
             Ok(())
         })
         .is_ok()
+    }
+
+    /// Takes back every server's choice for content from other sites.
+    ///
+    /// # Errors
+    ///
+    /// None in practice: nothing in the list can refuse it.
+    pub fn reset_external_content(&self) -> Result<(), ProfileError> {
+        self.update(|list| {
+            for entry in list.iter_mut() {
+                entry.external_content = None;
+            }
+            Ok(())
+        })
     }
 
     /// The first server set to sign in at launch, if any.
@@ -634,6 +697,36 @@ mod tests {
         assert!(!store.set_face(&plain, "Friends", Some("0123456789abcdef")));
         assert!(!store.set_face("gone.example:443", "Friends", None));
         assert_eq!(sink.0.lock().unwrap().len(), writes);
+    }
+
+    #[test]
+    fn a_renamed_or_deleted_account_updates_its_own_server_entry() {
+        let store = ProfileStore::new(None);
+        let (old, now) = (UserId::new(4).unwrap(), UserId::new(9).unwrap());
+        let key = "a.example.org";
+        for (name, user) in [("bob", old), ("alice", now)] {
+            store.remember(key, key, name, Some(user), 5).unwrap();
+        }
+        store.set_login(key, Some(now), true).unwrap();
+        let entry = || store.list().remove(0);
+
+        store.rename_account(key, old, "robert").unwrap();
+        assert_eq!(entry().username, "alice", "the last one signed in");
+        store.rename_account(key, now, "alicia").unwrap();
+        assert_eq!(entry().username, "alicia");
+
+        store.drop_account(key, old).unwrap();
+        let e = entry();
+        assert_eq!((e.accounts, e.remembered), (vec![now], Some(now)));
+        assert_eq!((e.username.as_str(), e.auto_login), ("alicia", true));
+        store.drop_account(key, now).unwrap();
+        let e = entry();
+        assert_eq!((e.accounts, e.remembered), (Vec::new(), None));
+        assert_eq!((e.username.as_str(), e.auto_login), ("", false));
+        assert_eq!(
+            store.drop_account("b.example.org", now),
+            Err(ProfileError::Invalid)
+        );
     }
 
     #[test]

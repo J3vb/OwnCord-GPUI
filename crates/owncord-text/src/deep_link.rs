@@ -22,6 +22,9 @@ use owncord_proto::{ChannelId, MessageId};
 /// The scheme this client registers. Never the current client's `owncord`.
 pub const SCHEME: &str = "owncord-next";
 
+/// The scheme of links people share (the current client's).
+pub const SHARED_SCHEME: &str = "owncord";
+
 /// Longest link accepted, in bytes.
 pub const MAX_LINK_BYTES: usize = 2048;
 
@@ -124,7 +127,17 @@ impl DeepLink {
 
     /// The canonical link. `parse(&link.format())` gives `link` back.
     pub fn format(&self) -> String {
-        let mut out = format!("{SCHEME}://");
+        self.format_under(SCHEME)
+    }
+
+    /// The link to hand to other people: under [`SHARED_SCHEME`], which
+    /// every OwnCord client writes.
+    pub fn format_shared(&self) -> String {
+        self.format_under(SHARED_SCHEME)
+    }
+
+    fn format_under(&self, scheme: &str) -> String {
+        let mut out = format!("{scheme}://");
         match self {
             Self::Invite { code, .. } => {
                 let _ = write!(out, "{INVITE_ROUTE}/{}", code.as_str());
@@ -331,6 +344,18 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
+
+    #[test]
+    fn a_shared_link_is_the_current_clients() {
+        let link = DeepLink::Channel {
+            channel: ch(7),
+            host: LinkHost::new("chat.example.org:8443"),
+        };
+        assert_eq!(
+            link.format_shared(),
+            "owncord://channel/7?host=chat.example.org%3A8443"
+        );
+    }
 
     fn ch(n: i64) -> ChannelId {
         ChannelId::new(n).unwrap()

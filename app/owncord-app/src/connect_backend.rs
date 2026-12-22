@@ -6,6 +6,8 @@
 //! The remembered password is read from the keychain here too, so it never
 //! reaches the form.
 
+mod account;
+
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,7 +16,8 @@ use std::time::Duration;
 
 use feat_connect::{
     BackendStep, CertPrompt, ConnectBackend, ImportDone, ImportRowState, ImportServer, RecoverForm,
-    RegisterForm, Registrations, SavedFileNotice, SignInRequest, SignedInfo, StepFailure, StepTask,
+    RegisterForm, Registrations, SavedFileNotice, SignInNote, SignInRequest, SignedInfo,
+    StepFailure, StepTask,
 };
 use gpui::{App, Entity, SharedString, WeakEntity};
 use owncord_bridge::spawn_tokio;
@@ -30,7 +33,7 @@ use owncord_client::{
     SignInFlow, SignInStep, SignedIn, Target, TeardownKind, TotpChallenge,
 };
 use owncord_ui::ServerPictures;
-use owncord_viewmodel::{ServerList, SignInNote};
+use owncord_viewmodel::ServerList;
 use tokio::sync::OnceCell;
 
 /// How long a session with a full command queue is left alone before it is
@@ -335,6 +338,9 @@ pub struct ClientConnect {
     live: Arc<Mutex<Vec<Live>>>,
     /// The launch sign-in was handed out (once per run).
     auto_taken: Arc<AtomicBool>,
+    /// The last account signed in here was deleted: the sign-in screen says
+    /// so until the next attempt.
+    deleted: Arc<AtomicBool>,
     /// Where account folders live (warm start, pictures); `None` keeps
     /// none.
     paths: Option<AppPaths>,
@@ -361,6 +367,7 @@ impl ClientConnect {
             pending: Arc::new(Mutex::new(Pending::default())),
             live: Arc::default(),
             auto_taken: Arc::default(),
+            deleted: Arc::default(),
             paths: persistence.disk().map(|(p, _)| p.clone()),
             import: Some(import),
             found: Arc::default(),
@@ -385,6 +392,7 @@ impl ClientConnect {
             pending: Arc::new(Mutex::new(Pending::default())),
             live: Arc::default(),
             auto_taken: Arc::default(),
+            deleted: Arc::default(),
             paths: None,
             import: None,
             found: Arc::default(),
@@ -413,25 +421,37 @@ impl ClientConnect {
     /// server is told). A session that is not live any more (a second
     /// press) changes nothing.
     pub fn log_out(&self, session: SessionId, cx: &mut App) {
-        let Some(Live { key, user, .. }) = self.take_live(session) else {
+        if self.forget_login(session).is_none() {
             return;
-        };
-        let remembered = self
-            .profiles
-            .list()
-            .into_iter()
-            .any(|s| s.key == key && user.is_some() && s.remembered == user);
-        if remembered && let Err(e) = self.profiles.set_login(&key, None, false) {
+        }
+        let this = self.clone();
+        spawn_tokio(cx, async move { this.end_sign_in(session).await }).detach();
+    }
+
+    /// Takes `session` off the live list and clears its account's saved
+    /// sign-in; `None` when it is not live any more.
+    fn forget_login(&self, session: SessionId) -> Option<()> {
+        let account = self.take_live(session)?;
+        if self.remembers(&account)
+            && let Err(e) = self.profiles.set_login(&account.key, None, false)
+        {
             tracing::warn!(error = %e, "the saved sign-in was not cleared");
         }
-        let client = self.client.clone();
-        spawn_tokio(cx, async move {
-            let report = client.teardown(session, TeardownKind::SignOut).await;
-            if report.cleanup_failed || report.logout_failed {
-                tracing::warn!(?report, "log out finished with leftovers");
-            }
-        })
-        .detach();
+        Some(())
+    }
+
+    /// Whether this PC remembers the password of `account`.
+    fn remembers(&self, account: &Live) -> bool {
+        account.user.is_some()
+            && (self.profiles.list().iter())
+                .any(|s| s.key == account.key && s.remembered == account.user)
+    }
+
+    async fn end_sign_in(&self, session: SessionId) {
+        let report = (self.client).teardown(session, TeardownKind::SignOut).await;
+        if report.cleanup_failed || report.logout_failed {
+            tracing::warn!(?report, "log out finished with leftovers");
+        }
     }
 
     /// Takes `session` off the sessions this backend started; `None` when it
@@ -810,14 +830,15 @@ impl ClientConnect {
         if self.blocked() {
             return gpui::Task::ready(Err(FailureKind::Certificate.into()));
         }
+        self.deleted.store(false, Ordering::SeqCst);
         let this = self.clone();
         self.spawn(cx, async move {
             this.with(|s| *s = Pending::default());
             let target = this.flow().await.target(&address);
             let target = target.map_err(|e| failure(&e))?;
             this.with(|s| {
+                s.who = username.map(|u| (target.address().to_owned(), u));
                 s.target = Some(target);
-                s.who = username.map(|u| (address.trim().to_owned(), u));
             });
             this.resume(step).await
         })
@@ -899,6 +920,7 @@ impl ConnectBackend for ClientConnect {
         if self.blocked() {
             return gpui::Task::ready(Err(FailureKind::Certificate.into()));
         }
+        self.deleted.store(false, Ordering::SeqCst);
         let this = self.clone();
         self.spawn(cx, async move {
             this.with(|s| *s = Pending::default());
@@ -908,12 +930,12 @@ impl ConnectBackend for ClientConnect {
                 .target(&request.address)
                 .map_err(|e| failure(&e))?;
             let SignInRequest {
-                address,
                 username,
                 password,
                 use_saved,
                 remember,
                 auto_login: auto,
+                ..
             } = request;
             let (step, keep) = if use_saved {
                 let user = this
@@ -934,8 +956,8 @@ impl ConnectBackend for ClientConnect {
                 (step, Keep::Password { password, auto })
             };
             this.with(|s| {
+                s.who = Some((target.address().to_owned(), username));
                 s.target = Some(target);
-                s.who = Some((address.trim().to_owned(), username));
                 s.keep = if remember { keep } else { Keep::Nothing };
             });
             this.resume(step).await
@@ -946,6 +968,7 @@ impl ConnectBackend for ClientConnect {
         if self.blocked() {
             return gpui::Task::ready(Err(FailureKind::Certificate.into()));
         }
+        self.deleted.store(false, Ordering::SeqCst);
         let (this, key) = (self.clone(), key.to_owned());
         self.spawn(cx, async move {
             this.with(|s| *s = Pending::default());
@@ -1099,7 +1122,10 @@ impl ConnectBackend for ClientConnect {
         let this = self.clone();
         spawn_tokio(cx, async move {
             for session in sessions {
-                this.client.teardown(session, TeardownKind::Forget).await;
+                let report = this.client.teardown(session, TeardownKind::Forget).await;
+                if report.cleanup_failed || report.logout_failed {
+                    tracing::warn!(?report, "a removed server was not signed out of in full");
+                }
             }
             let mut accounts = server.accounts.clone();
             if let Some(u) = server.remembered.filter(|u| !accounts.contains(u)) {
@@ -1117,6 +1143,10 @@ impl ConnectBackend for ClientConnect {
 
     fn saved_file_notices(&self) -> Vec<SavedFileNotice> {
         self.notices.to_vec()
+    }
+
+    fn account_deleted(&self) -> bool {
+        self.deleted.load(Ordering::SeqCst)
     }
 
     fn add_server(&self, name: &str, address: &str) -> Result<String, ProfileError> {
@@ -1153,7 +1183,7 @@ impl ConnectBackend for ClientConnect {
         self.import.as_ref().is_none_or(ImportTarget::answered)
     }
 
-    fn import_now(&self) -> Option<ImportDone> {
+    fn import_now(&self, cx: &mut App) -> Option<ImportDone> {
         let target = self.import.as_ref()?;
         let found = self
             .found
@@ -1162,6 +1192,7 @@ impl ConnectBackend for ClientConnect {
             .clone()?;
         let before: Vec<String> = self.profiles.list().into_iter().map(|s| s.key).collect();
         let report = target.apply(&found);
+        crate::notifications::levels_changed(cx);
         let mut done = import_rows(&found.servers, &before, &report.servers.added_keys);
         done.pins_missed = pins_missed(&report.issues);
         done.settings = report.settings;
@@ -2150,6 +2181,79 @@ mod tests {
         assert!(saved[0].auto_login);
         assert!(s.backend.live.lock().unwrap().is_empty());
         cx.run_until_parked();
+    }
+
+    fn finish(
+        cx: &mut TestAppContext,
+        b: &ClientConnect,
+        work: impl Future<Output = ()> + Send + 'static,
+    ) {
+        let step = async move {
+            work.await;
+            Err(FailureKind::Session.into())
+        };
+        let _ = run(cx, |cx| b.spawn(cx, step));
+    }
+
+    /// The remembered password follows a password change, unless a log out
+    /// came first: then the new one must not stay behind.
+    #[gpui::test]
+    fn a_new_password_is_remembered_until_a_log_out(cx: &mut TestAppContext) {
+        let s = setup(
+            cx,
+            FakeSteps::new(vec![Password::SignedIn], vec![Connect::Ok]),
+        );
+        let b = s.backend.clone();
+        let step = run(cx, |cx| b.sign_in(remembering(true), cx));
+        let Ok(BackendStep::Connected(info)) = step else {
+            panic!("not connected");
+        };
+        let hooks = b.account_hooks(info.session).unwrap();
+        let h = Arc::clone(&hooks);
+        finish(cx, &b, async move {
+            h.password_changed(&SecretString::from("changed")).await;
+            h.username_changed("me.too").await;
+        });
+        let passwords: Vec<_> = kept(&s).into_iter().map(|(_, p)| p).collect();
+        assert_eq!(passwords, ["changed"]);
+        let saved = b.saved_servers().remove(0);
+        assert_eq!(
+            (saved.username.as_str(), saved.auto_login),
+            ("me.too", true)
+        );
+
+        finish(cx, &b, async move {
+            // Signing out everywhere ends this sign-in as a log out does.
+            hooks.signed_out().await;
+            hooks.password_changed(&SecretString::from("late")).await;
+        });
+        assert_eq!(b.saved_servers()[0].remembered, None);
+        assert!(kept(&s).iter().all(|(_, p)| p != "late"));
+        assert!(b.account_hooks(info.session).is_none());
+    }
+
+    #[gpui::test]
+    fn a_deleted_account_leaves_its_server_and_says_so_once(cx: &mut TestAppContext) {
+        let s = setup(
+            cx,
+            FakeSteps::new(vec![Password::SignedIn, Password::Fail], vec![Connect::Ok]),
+        );
+        let b = s.backend.clone();
+        let step = run(cx, |cx| b.sign_in(remembering(true), cx));
+        let Ok(BackendStep::Connected(info)) = step else {
+            panic!("not connected");
+        };
+        let hooks = b.account_hooks(info.session).unwrap();
+        assert!(!b.account_deleted());
+        finish(cx, &b, async move { hooks.deleted().await });
+        assert!(b.account_deleted());
+        let saved = b.saved_servers().remove(0);
+        assert_eq!((saved.remembered, saved.auto_login), (None, false));
+        assert!(saved.username.is_empty() && saved.accounts.is_empty());
+        let forgotten = s.steps.forgotten.lock().unwrap().clone();
+        assert_eq!(forgotten, [("chat.example".to_owned(), vec![7])]);
+        let _ = run(cx, |cx| b.sign_in(request(), cx));
+        assert!(!b.account_deleted(), "the next attempt clears it");
     }
 
     fn kept(s: &Setup) -> Vec<((String, i64), String)> {

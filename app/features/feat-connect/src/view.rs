@@ -283,7 +283,7 @@ impl ConnectView {
         if self.flow.is_busy() {
             return;
         }
-        let Some(done) = self.backend.import_now() else {
+        let Some(done) = self.backend.import_now(cx) else {
             self.import_card = ImportCard::Hidden;
             cx.notify();
             return;
@@ -1129,11 +1129,15 @@ impl ConnectView {
             if let Some(user) = info.user {
                 changed |= s.set_user(info.session, user);
             }
-            changed |= s.set_notes(info.session, info.notes);
             if changed {
                 cx.notify();
             }
         });
+        self.models
+            .update(cx, |m, cx| m.signed_in(info.session, cx));
+        for note in info.notes {
+            note.toast(name).show(cx);
+        }
         navigator.update(cx, |n, cx| {
             // The user asked for something else here meanwhile: the new
             // server waits in its tab.
@@ -1248,6 +1252,26 @@ impl ConnectView {
                     .into_any_element()
             })
             .collect()
+    }
+
+    /// "Account deleted.", after the user deleted theirs.
+    fn deleted_banner(&self, cx: &App) -> Option<AnyElement> {
+        let t = Theme::of(cx);
+        self.backend.account_deleted().then(|| {
+            div()
+                .debug_selector(|| "account-deleted".into())
+                .mb(t.space.s4)
+                .px(px(14.))
+                .py(px(12.))
+                .rounded(t.radius.sm)
+                .bg(t.colors.green.opacity(0.12))
+                .border_l_4()
+                .border_color(t.colors.green)
+                .text_size(t.text.sm)
+                .text_color(t.colors.text_normal)
+                .child(Text::new(Key::AccountDeleteDone).resolve())
+                .into_any_element()
+        })
     }
 
     fn logo(&self, cx: &App) -> impl IntoElement + use<> {
@@ -1574,6 +1598,7 @@ impl ConnectView {
             .id("sign-in-form")
             .child(self.logo(cx))
             .children(self.notice_banners(cx))
+            .children(self.deleted_banner(cx))
             .children(self.error_banner(cx))
             .child(self.field(Key::HostLabel, &self.host, "host", cx))
             .child(self.field(Key::UsernameLabel, &self.username, "username", cx))

@@ -17,14 +17,15 @@ use feat_connect::import_card::ImportCard;
 use feat_connect::register::FormError;
 use feat_connect::{
     BackendStep, CertPrompt, ConnectBackend, ConnectView, ImportDone, ImportRowState, ImportServer,
-    RecoverForm, RegisterForm, Registrations, SavedFileNotice, SignInRequest, SignedInfo, Stage,
-    StepFailure, StepTask,
+    RecoverForm, RegisterForm, Registrations, SavedFileNotice, SignInNote, SignInRequest,
+    SignedInfo, Stage, StepFailure, StepTask,
 };
 use gpui::{
     App, AppContext as _, Entity, SharedString, Task, TestAppContext, VisualTestContext, px, size,
 };
 use owncord_client::types::{
-    ChannelId, ExposeSecret, FailureKind, RegistrationMode, SavedDraft, SecretString, SessionId,
+    ChannelId, ChannelKind, ChannelRow, DeltaGroup, DeltaKind, ExposeSecret, FailureKind,
+    RegistrationMode, Rev, SavedDraft, SecretString, SessionId, UnreadRow,
 };
 use owncord_client::{ProfileError, SavedServer, ServerHealth};
 use owncord_ui::Key;
@@ -195,7 +196,7 @@ impl ConnectBackend for Shared {
     fn import_answered(&self) -> bool {
         self.0.answered.get()
     }
-    fn import_now(&self) -> Option<ImportDone> {
+    fn import_now(&self, _cx: &mut App) -> Option<ImportDone> {
         self.0.answered.set(true);
         let mut servers = self.0.servers.borrow_mut();
         let rows = self
@@ -805,6 +806,63 @@ fn a_remembered_server_signs_in_without_typing(cx: &mut TestAppContext) {
         vcx.read_entity(&view, |v, _| v.login_choices()),
         (false, false)
     );
+}
+
+/// Edge case: the session's first deltas come before its server tab. The
+/// tab shows their mentions as soon as it is there.
+#[gpui::test]
+fn mentions_that_came_before_the_tab_show_on_it(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    fake.servers
+        .borrow_mut()
+        .push(remembered("home", "Home", "alice", false));
+    fake.replies.borrow_mut().push_back(Ok(connected()));
+    let (view, models, mut vcx) = open(cx, Rc::clone(&fake));
+    let channel = ChannelId::new(1).unwrap();
+    let row = ChannelRow {
+        id: channel,
+        name: "general".into(),
+        kind: ChannelKind::Text,
+        category_id: None,
+        category: None,
+        category_position: 0,
+        position: 1,
+        topic: None,
+        can_send: None,
+        can_delete_others: None,
+        can_pin: None,
+        can_react: None,
+        can_attach: Some(true),
+        can_bypass_slow_mode: None,
+        slow_mode: 0,
+        text_chat: None,
+        nsfw: false,
+        private: false,
+        nsfw_acknowledged: false,
+        notification_default: owncord_client::types::NotificationLevel::Unset,
+    };
+    let mut unread = UnreadRow::default();
+    unread.unread = 3;
+    unread.mentions = 2;
+    let first = vec![
+        DeltaKind::ChannelTreeChanged {
+            channels: vec![std::sync::Arc::new(row)].into(),
+        },
+        DeltaKind::UnreadChanged { channel, unread },
+    ];
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(DeltaGroup::new(session(), Rev(1), first), cx)
+        });
+    });
+    vcx.update(|w, cx| view.update(cx, |v, cx| v.pick_server("home", w, cx)));
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    let tab = vcx.update(|_, cx| {
+        let e = models.read(cx).servers.read(cx).entry(session()).cloned();
+        e.map(|e| (e.unread, e.mentions))
+    });
+    assert_eq!(tab, Some((true, 2)));
 }
 
 /// The drafts the account's last session left are in place when the server
@@ -1598,7 +1656,7 @@ fn the_list_is_read_again_when_the_screen_comes_back(cx: &mut TestAppContext) {
         cx.notify();
     });
     vcx.run_until_parked();
-    Shared(Rc::clone(&fake)).import_now();
+    vcx.update(|_, cx| Shared(Rc::clone(&fake)).import_now(cx));
     // A server added in the current client since the start.
     fake.offer.borrow_mut().push(offered("new.example", "New"));
     navigator.update(&mut vcx, |n, cx| {
@@ -1611,4 +1669,27 @@ fn the_list_is_read_again_when_the_screen_comes_back(cx: &mut TestAppContext) {
     assert!(vcx.read_entity(&view, |v, _| v.health_line("home.example").is_some()));
     let offer = vcx.read_entity(&view, |v, _| v.import_offer().len());
     assert_eq!(offer, 2, "the offer lists what an import would take now");
+}
+
+/// What a sign-in left to say names its server and stays until it is closed.
+#[gpui::test]
+fn a_sign_in_note_stays_until_it_is_closed(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    let BackendStep::Connected(mut info) = connected() else {
+        unreachable!()
+    };
+    info.notes = vec![
+        SignInNote::RecoveryCodesLeft(2),
+        SignInNote::PasswordNotSaved,
+    ];
+    let reply = Ok(BackendStep::Connected(info));
+    fake.replies.borrow_mut().push_back(reply);
+    let (_view, _, mut vcx) = open(cx, fake);
+    sign_in_by_keyboard(&mut vcx);
+    vcx.executor().advance_clock(Duration::from_secs(60));
+    vcx.run_until_parked();
+    let said = vcx.update(|_, cx| owncord_ui::toast::shown(cx));
+    let said: Vec<_> = said.iter().map(|t| t.message.clone()).collect();
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert!(said.iter().all(|t| t.contains("chat.example")), "{said:?}");
 }

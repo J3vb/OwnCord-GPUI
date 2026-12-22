@@ -3,7 +3,7 @@
 
 use gpui::{Modifiers, MouseButton};
 use owncord_client::SavedServer;
-use owncord_viewmodel::{ComeBack, OnConnect, Route, SettingsTab, SignInNote};
+use owncord_viewmodel::{ComeBack, OnConnect, Route, SettingsTab};
 
 use super::*;
 
@@ -59,7 +59,7 @@ fn pick_in_add_menu(vcx: &mut VisualTestContext, row: usize) {
 fn the_add_menu_opens_saved_servers_and_new_ones(cx: &mut TestAppContext) {
     let (_, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     let shown = shown_key(&models, &mut vcx);
-    sent.23
+    sent.26
         .borrow_mut()
         .extend([saved(&shown, "Friends"), saved("home:8443", "Home")]);
     pick_in_add_menu(&mut vcx, 1);
@@ -77,7 +77,7 @@ fn the_add_menu_opens_saved_servers_and_new_ones(cx: &mut TestAppContext) {
         wish(&models, &mut vcx),
         (Some(OnConnect::AddServer), Route::Connect)
     );
-    assert!(sent.22.borrow().is_empty(), "nobody is signed out");
+    assert!(sent.25.borrow().is_empty(), "nobody is signed out");
 }
 
 /// The join dialog says when a text is no invite, and hands a link on.
@@ -137,33 +137,8 @@ fn the_server_name_opens_the_server_menu(cx: &mut TestAppContext) {
     };
     assert_eq!(pick_first(true), None);
     let read = format!("read {}", session().get());
-    assert_eq!(sent.22.borrow().as_slice(), [read]);
+    assert_eq!(sent.25.borrow().as_slice(), [read]);
     assert_eq!(pick_first(false), Some(SettingsTab::Notifications));
-}
-
-/// What a sign-in left to say shows on its server until it is closed.
-#[gpui::test]
-fn a_sign_in_note_shows_until_it_is_closed(cx: &mut TestAppContext) {
-    let (_, _, mut vcx, models) = open_with_models(cx, size(px(640.), px(480.)));
-    vcx.update(|_, cx| {
-        let servers = models.read(cx).servers.clone();
-        servers.update(cx, |s, cx| {
-            let notes = vec![
-                SignInNote::RecoveryCodesLeft(2),
-                SignInNote::PasswordNotSaved,
-            ];
-            s.set_notes(session(), notes);
-            cx.notify();
-        });
-    });
-    vcx.run_until_parked();
-    let line = bounds(&mut vcx, "note-password");
-    assert!(line.left() >= px(0.) && line.right() <= px(640.));
-    click(&mut vcx, "note-codes-close");
-    assert!(vcx.debug_bounds("note-codes").is_none());
-    bounds(&mut vcx, "note-password");
-    click(&mut vcx, "note-password-close");
-    assert!(vcx.debug_bounds("note-password").is_none());
 }
 
 /// A right click on a tab acts on that tab's server, shown or not; Log out
@@ -181,14 +156,14 @@ fn the_tab_menu_acts_on_its_own_server(cx: &mut TestAppContext) {
         });
     });
     vcx.run_until_parked();
-    sent.23.borrow_mut().push(saved("club:8443", "Book club"));
+    sent.26.borrow_mut().push(saved("club:8443", "Book club"));
     let tab = "server-tab-1";
     pick_in_tab_menu(&mut vcx, tab, 1);
     pick_in_tab_menu(&mut vcx, tab, 2);
     let copied = vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
     assert_eq!(copied.as_deref(), Some("https://club:8443"));
     pick_in_tab_menu(&mut vcx, tab, 3);
-    assert_eq!(sent.22.borrow().as_slice(), ["read 100", "close 100"]);
+    assert_eq!(sent.25.borrow().as_slice(), ["read 100", "close 100"]);
 
     pick_in_tab_menu(&mut vcx, tab, 4);
     assert!(sent.6.borrow().is_empty(), "asks first");
@@ -207,7 +182,7 @@ fn the_tab_menu_acts_on_its_own_server(cx: &mut TestAppContext) {
     });
     vcx.run_until_parked();
     assert!(vcx.debug_bounds("remove-server-confirm").is_none());
-    assert_eq!(sent.22.borrow().len(), 2);
+    assert_eq!(sent.25.borrow().len(), 2);
     let active = vcx.read_entity(&shell, |s, cx| s.own_presence(cx).session);
     assert_eq!(active, Some(session()));
 }

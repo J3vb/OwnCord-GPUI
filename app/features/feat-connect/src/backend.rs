@@ -10,9 +10,8 @@ use owncord_client::types::{
     ChannelId, FailureKind, RegistrationMode, SavedDraft, SecretString, SessionId, UserId,
 };
 use owncord_client::{ProfileError, RefusalText, SavedServer, ServerHealth};
-use owncord_ui::CertPrompt;
 pub use owncord_ui::import_card::{ImportDone, ImportRowState, ImportServer};
-use owncord_viewmodel::SignInNote;
+use owncord_ui::{CertPrompt, Key, Text, Toast, ToastKind};
 
 /// What the form submits.
 #[derive(Debug)]
@@ -101,6 +100,29 @@ pub struct SignedInfo {
     pub notes: Vec<SignInNote>,
     /// The drafts the last session of this account left.
     pub drafts: Vec<(ChannelId, SavedDraft)>,
+}
+
+/// What the user should know after a sign-in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SignInNote {
+    /// A recovery code was used; so many are left.
+    RecoveryCodesLeft(u32),
+    /// The password was to be remembered and could not be saved.
+    PasswordNotSaved,
+}
+
+impl SignInNote {
+    /// The note about the server shown as `server`, until it is closed.
+    pub(crate) fn toast(self, server: &str) -> Toast {
+        let text = match self {
+            Self::RecoveryCodesLeft(0) => Text::new(Key::RecoveryCodesNone),
+            Self::RecoveryCodesLeft(n) => {
+                Text::new(Key::RecoveryCodesLeft).arg("count", n.to_string())
+            }
+            Self::PasswordNotSaved => Text::new(Key::PasswordNotSaved),
+        };
+        Toast::new(ToastKind::Warning, text.arg("server", server.to_owned())).sticky()
+    }
 }
 
 /// Where a step led.
@@ -193,6 +215,11 @@ pub trait ConnectBackend: 'static {
     fn forget_server(&self, key: &str, cx: &mut App);
     /// The saved files that did not load this run.
     fn saved_file_notices(&self) -> Vec<SavedFileNotice>;
+    /// The last account that was signed in was deleted; until the next
+    /// attempt to sign in.
+    fn account_deleted(&self) -> bool {
+        false
+    }
     /// Asks the server at `address` how it is (the row's health line).
     fn check_health(&self, address: &str, cx: &mut App) -> Task<ServerHealth>;
     /// Adds a server by hand (the Add Server dialog); returns its key.
@@ -218,7 +245,7 @@ pub trait ConnectBackend: 'static {
         true
     }
     /// Imports what [`Self::import_offer`] last read, with its pins.
-    fn import_now(&self) -> Option<ImportDone> {
+    fn import_now(&self, _cx: &mut App) -> Option<ImportDone> {
         None
     }
     /// Records Not now.
