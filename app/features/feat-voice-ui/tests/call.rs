@@ -417,6 +417,35 @@ fn f_and_escape_and_a_double_click_switch_the_full_screen(cx: &mut TestAppContex
     assert!(!c.shown("call-full-screen") && c.shown("call-dock"));
 }
 
+/// UI-70: the first click of a double click moves the tiles; the video
+/// clicked goes over the whole screen, not the one that took its place.
+#[gpui::test]
+fn a_double_click_on_a_small_tile_shows_that_video(cx: &mut TestAppContext) {
+    let mut c = Call::standard(cx);
+    c.click("tile-camera-4");
+    let at = c.center("tile-camera-2");
+    for click_count in [1, 2] {
+        c.vcx.simulate_event(gpui::MouseDownEvent {
+            position: at,
+            button: MouseButton::Left,
+            click_count,
+            modifiers: Modifiers::none(),
+            first_mouse: false,
+        });
+        c.vcx.simulate_event(gpui::MouseUpEvent {
+            position: at,
+            button: MouseButton::Left,
+            click_count,
+            modifiers: Modifiers::none(),
+        });
+        c.vcx.run_until_parked();
+    }
+    let view = c.vcx.update(|_, cx| c.host.read(cx).view.clone());
+    let view = view.downcast::<feat_voice_ui::CallView>().unwrap();
+    let full = c.vcx.update(|_, cx| view.read(cx).full_screen());
+    assert_eq!(full, Some(camera(2)));
+}
+
 #[gpui::test]
 fn something_that_takes_the_focus_ends_the_full_screen(cx: &mut TestAppContext) {
     let mut c = Call::standard(cx);

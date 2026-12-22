@@ -325,14 +325,19 @@ pub fn fake() -> Fake {
     }
 }
 
-pub fn open(
-    cx: &mut TestAppContext,
-) -> (
+type Opened = (
     Entity<SettingsWindow>,
     Rc<Fake>,
     VisualTestContext,
     Entity<ViewModels>,
-) {
+);
+
+pub fn open(cx: &mut TestAppContext) -> Opened {
+    open_on(cx, None)
+}
+
+/// The window built with Settings already open on `tab`.
+pub fn open_on(cx: &mut TestAppContext, tab: Option<SettingsTab>) -> Opened {
     owncord_ui::testing::init(cx);
     cx.update(feat_settings::actions::bind_keys);
     let models = cx.update(|cx| {
@@ -354,6 +359,10 @@ pub fn open(
             *l = NotifyLevels::new(Arc::default(), Arc::clone(&fake.store));
         });
     });
+    if let Some(tab) = tab {
+        let navigator = cx.read_entity(&models, |m, _| m.navigator.clone());
+        navigator.update(cx, |n, _| n.open_settings(tab));
+    }
     let (m, actions) = (models.clone(), Rc::clone(&fake));
     let (view, _, vcx) =
         owncord_ui::testing::open_window(cx, size(px(1280.), px(800.)), move |w, cx| {
