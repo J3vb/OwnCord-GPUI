@@ -51,10 +51,11 @@ use tokio_util::sync::CancellationToken;
 
 use crate::alert_queue::AlertQueue;
 use crate::error::{ClientError, DmError, PrivacyError, ProfileEditError, check_profile};
+use crate::peer_volumes::{PeerVolumeStore, ServerVolumes};
 use crate::servers::ServerMap;
 use crate::settings::SettingsStore;
 use crate::signin::SignOutApi;
-use crate::voice::{OwnershipMap, VoiceOrchestrator};
+use crate::voice::{OwnershipMap, VoiceNotice, VoiceOrchestrator};
 use crate::voice_identity::{IdentityError, LoadedIdentity, PeerPinStore, load_identity};
 
 /// The answer of [`ClientHandle::load_pins`]: the pinned messages as rows.
@@ -350,6 +351,8 @@ struct Inner {
     teardown_done: Notify,
     /// Peer pins for voice; until set, no call gets security.
     peer_pins: Mutex<Option<Arc<PeerPinStore>>>,
+    /// The saved call volumes; for this run only until set.
+    peer_volumes: Mutex<Arc<PeerVolumeStore>>,
     /// The server of every session in `registry`, for the voice engine.
     servers: Arc<ServerMap>,
     /// Content from other sites (D-159): one partition per session in
@@ -389,7 +392,7 @@ pub struct Client {
     handle: ClientHandle,
     output_router: JoinHandle<()>,
     engine_retry: JoinHandle<()>,
-    self_pacer: JoinHandle<()>,
+    voice_timers: JoinHandle<()>,
 }
 
 impl std::fmt::Debug for Client {
@@ -402,7 +405,7 @@ impl Drop for Client {
     fn drop(&mut self) {
         self.output_router.abort();
         self.engine_retry.abort();
-        self.self_pacer.abort();
+        self.voice_timers.abort();
     }
 }
 
@@ -472,13 +475,14 @@ impl Client {
             teardowns: AtomicUsize::new(0),
             teardown_done: Notify::new(),
             peer_pins: Mutex::new(None),
+            peer_volumes: Mutex::default(),
             servers,
             broker: Arc::new(Broker::new()),
             #[cfg(test)]
             after_removal: Mutex::new(None),
         });
         let engine_retry = rt.spawn(retry_engine(Arc::clone(&voice), root.clone()));
-        let self_pacer = rt.spawn(pace_self_frames(Arc::clone(&voice), root.clone()));
+        let voice_timers = rt.spawn(run_voice_timers(Arc::clone(&voice), root.clone()));
         let output_router = rt.spawn(route_outputs(voice, outputs, root));
         // The first parse compiles the markup patterns (G-282): not on the
         // first message.
@@ -487,7 +491,7 @@ impl Client {
             handle: ClientHandle { inner },
             output_router,
             engine_retry,
-            self_pacer,
+            voice_timers,
         })
     }
 
@@ -529,24 +533,24 @@ async fn retry_engine(voice: Arc<VoiceOrchestrator>, stop: CancellationToken) {
     }
 }
 
-/// Sends the user's own mute and deafen frames that the server's budget
-/// held back, once it allows them.
-async fn pace_self_frames(voice: Arc<VoiceOrchestrator>, stop: CancellationToken) {
+/// Runs the voice orchestrator's timers: own mute and deafen frames the
+/// server's budget held back, token refreshes, joins nobody answered.
+async fn run_voice_timers(voice: Arc<VoiceOrchestrator>, stop: CancellationToken) {
     loop {
-        // Cancel safety: `cancelled` and `Notify::notified` lose nothing.
+        let next = voice.next_timer();
+        let due = async {
+            match next {
+                Some(at) => tokio::time::sleep_until(at).await,
+                None => std::future::pending().await,
+            }
+        };
+        // Cancel safety: `cancelled`, `Notify::notified` and `sleep_until`
+        // lose nothing.
         tokio::select! {
             biased;
             () = stop.cancelled() => return,
-            () = voice.self_frames_wanted() => {}
-        }
-        while let Some(at) = voice.self_frames_due() {
-            // Cancel safety: `cancelled` and `sleep_until` lose nothing.
-            tokio::select! {
-                biased;
-                () = stop.cancelled() => return,
-                () = tokio::time::sleep_until(at) => {}
-            }
-            voice.send_due_self_frames();
+            () = voice.timers_changed() => {}
+            () = due => voice.run_timers(),
         }
     }
 }
@@ -819,9 +823,15 @@ impl ClientHandle {
             // Registered and routed before the entry is visible, so a
             // teardown always finds both. Lock order: registry, then the
             // orchestrator's state (never the reverse).
+            let volumes = params
+                .server
+                .as_ref()
+                .map_or_else(ServerVolumes::in_memory, |s| {
+                    lock(&inner.peer_volumes).server(s.key().as_str())
+                });
             inner
                 .voice
-                .register(id, session.handle(), params.identity_public_key);
+                .register(id, session.handle(), params.identity_public_key, volumes);
             let router = tokio::spawn(route_signals(Arc::clone(&inner.voice), id, voice_rx));
             if let Some(server) = params.server {
                 // Visible to the engine before any join can name the session.
@@ -925,6 +935,12 @@ impl ClientHandle {
     /// start). Sessions connected before it is set get no call security.
     pub fn set_peer_pins(&self, pins: Arc<PeerPinStore>) {
         *lock(&self.inner.peer_pins) = Some(pins);
+    }
+
+    /// Sets the saved call volumes that sessions connected from now on use;
+    /// call it once at start.
+    pub fn set_peer_volumes(&self, volumes: Arc<PeerVolumeStore>) {
+        *lock(&self.inner.peer_volumes) = volumes;
     }
 
     /// Publishes what the user sees (section 4.7). Latest value wins.
@@ -1616,7 +1632,22 @@ impl ClientHandle {
         session: SessionId,
         channel: ChannelId,
     ) -> Result<RequestId, ClientError> {
-        self.inner.voice.join(session, channel, true)
+        self.inner.voice.join(session, channel, None)
+    }
+
+    /// [`ClientHandle::join_voice`] with the channel's password: the answer
+    /// to a [`VoiceNotice::JoinRefused`] for a missing or wrong one.
+    ///
+    /// # Errors
+    ///
+    /// As [`ClientHandle::join_voice`].
+    pub fn join_voice_with_password(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        password: SecretString,
+    ) -> Result<RequestId, ClientError> {
+        self.inner.voice.join(session, channel, Some(password))
     }
 
     /// Sets the voice identity and pins `session`'s calls use; joins are
@@ -1652,7 +1683,7 @@ impl ClientHandle {
     }
 
     /// Sets the playback volume of `user` on `session`'s server, for the
-    /// held call and every later call of the session.
+    /// held call and every later call on that server.
     ///
     /// # Errors
     ///
@@ -1664,6 +1695,16 @@ impl ClientHandle {
         volume: PeerVolume,
     ) -> Result<(), ClientError> {
         self.inner.voice.set_peer_volume(session, user, volume)
+    }
+
+    /// The playback volume of `user` on `session`'s server.
+    pub fn peer_volume(&self, session: SessionId, user: UserId) -> PeerVolume {
+        self.inner.voice.peer_volume(session, user)
+    }
+
+    /// What the user has to be told about voice; `None` when taken before.
+    pub fn take_voice_notices(&self) -> Option<mpsc::Receiver<VoiceNotice>> {
+        self.inner.voice.take_notices()
     }
 
     /// The UI pump applied the `SessionEnded` barrier of `session`.

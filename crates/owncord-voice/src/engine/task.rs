@@ -10,36 +10,65 @@ use owncord_crypto::KeySlot;
 use owncord_proto::UserId;
 use owncord_voice_api::{
     CallSecurity, DeviceSelection, DisconnectReason, E2eeFailure, EngineState, KeyRole,
-    VoiceDirective, VoiceError, VoiceInboundEvent, VoiceOutput, VoiceOutputKind, VoiceOutputSender,
-    VoiceOwner, VoiceToken,
+    OutboundSignal, VoiceDirective, VoiceError, VoiceInboundEvent, VoiceOutput, VoiceOutputKind,
+    VoiceOutputSender, VoiceOwner, VoiceToken,
 };
 use tokio::sync::mpsc;
 use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::Instant;
-use tokio_util::sync::CancellationToken;
+use tokio_util::sync::{CancellationToken, DropGuard};
 use zeroize::Zeroizing;
 
 use super::SessionServers;
 use super::ring::RingAnnouncer;
+use super::speakers::Speakers;
 use crate::audio::{AudioEvent, AudioIo, MediaEvent, PeerFeed, PeerKey};
 use crate::e2ee::{Action, E2eeMachine, FrameKey, Input};
 use crate::room::{
     BoxFuture, JoinFailed, Joined, LocalMic, MediaRoom, PcmStream, PublishFailed, RemoteAudio,
-    RoomConnector, RoomRequest, RoomSignal, SlotKey, signal_url,
+    RoomConnector, RoomCounters, RoomRequest, RoomSignal, SlotKey, StatsMeter, signal_url,
 };
 
-/// Codecs this engine announces it decodes.
-const VIDEO_DECODE: &[&str] = &["vp8"];
+/// Codecs this engine announces it decodes. It shows no video yet, but a
+/// codec left out here makes everyone else in the call send without it.
+const VIDEO_DECODE: &[&str] = &["vp8", "h264"];
 
-/// Joins of one call that may fail in a row before it ends. The first try
-/// and each rejoin after a lost connection count; a room that stayed up for
-/// [`STABLE_AFTER`] resets it.
+/// Joins of a call that may fail in a row before it ends, when no room was
+/// joined yet.
 pub(crate) const MAX_JOIN_TRIES: u32 = 4;
 
-/// How long a room must stay up before a loss starts a fresh retry budget.
+/// How long a room must stay up before a loss starts a fresh rejoin budget.
 pub(crate) const STABLE_AFTER: Duration = Duration::from_secs(30);
 
-/// Wait before the n-th retry (n from 1): 1 s, 2 s, 4 s.
+/// How long after its room was lost a call is joined again, before it ends.
+/// Long enough for a restart of the media server or a longer network drop,
+/// and a bound on how long the others see a user who is not there (the
+/// current client's `livekitReconnect.ts`).
+pub(crate) const REJOIN_FOR: Duration = Duration::from_secs(5 * 60);
+
+/// Rejoins at a short distance before the slow ones.
+const FAST_REJOINS: u32 = 5;
+
+/// Wait before the n-th rejoin in a row (n from 1): 3 s, 6 s up to the
+/// fifth, then 15 s.
+pub(crate) fn rejoin_delay(n: u32) -> Duration {
+    Duration::from_secs(match n {
+        0 | 1 => 3,
+        2..=FAST_REJOINS => 6,
+        _ => 15,
+    })
+}
+
+/// How long the SDK may restore a room's connection before the engine gives
+/// that room up and joins a new one (the current client's
+/// `roomEventHandlers.ts`).
+pub(crate) const RESTORE_WAIT: Duration = Duration::from_secs(10);
+
+/// How often the call's statistics are read and sent.
+pub(crate) const STATS_EVERY: Duration = Duration::from_secs(2);
+
+/// Wait before the n-th retry of a first join or a publish (n from 1):
+/// 1 s, 2 s, 4 s.
 pub(crate) fn retry_delay(n: u32) -> Duration {
     Duration::from_secs(1 << n.saturating_sub(1).min(4))
 }
@@ -58,7 +87,30 @@ enum Media {
         events: mpsc::Receiver<RoomSignal>,
         since: Instant,
         audio: LiveAudio,
+        stats: Box<LiveStats>,
+        /// The SDK is restoring the connection, until this time at most.
+        restoring: Option<Instant>,
     },
+}
+
+/// The statistics of a live room.
+struct LiveStats {
+    meter: StatsMeter,
+    /// The next reading; `None` while one runs.
+    due: Option<Instant>,
+    /// Ends a running reading with the room.
+    stop: DropGuard,
+}
+
+impl LiveStats {
+    fn new(stop: &CancellationToken) -> Self {
+        let now = Instant::now();
+        Self {
+            meter: StatsMeter::new(now),
+            due: Some(now + STATS_EVERY),
+            stop: stop.child_token().drop_guard(),
+        }
+    }
 }
 
 /// The microphone of a live room.
@@ -71,6 +123,8 @@ enum Mic {
     Publishing(CancellationToken),
     /// Published; frames flow while unmuted.
     Live(Box<dyn LocalMic>),
+    /// Its publication is being ended (the media server withdrew it).
+    Withdrawing,
     /// The last `tries` publishes failed. Retried at `retry_at` (after
     /// [`retry_delay`]), up to [`MAX_PUBLISH_TRIES`] in a row; after that
     /// on the next unmute.
@@ -94,6 +148,10 @@ struct Track {
 #[derive(Default)]
 struct LiveAudio {
     mic: Mic,
+    /// The right to speak was taken away while the microphone was being
+    /// published: what comes of it is withdrawn, also when the right is
+    /// back by then.
+    revoked: bool,
     tracks: HashMap<Arc<str>, Track>,
 }
 
@@ -104,7 +162,7 @@ impl LiveAudio {
         match self.mic {
             Mic::Publishing(cancel) => cancel.cancel(),
             Mic::Live(_) => audio.attach_microphone(None),
-            Mic::None | Mic::Failed { .. } => {}
+            Mic::None | Mic::Withdrawing | Mic::Failed { .. } => {}
         }
         for track in self.tracks.into_values() {
             track.reader.abort();
@@ -143,8 +201,15 @@ impl LiveRoom {
         self.0.is_some()
     }
 
-    fn publish_microphone(&self) -> Option<BoxFuture<Result<Box<dyn LocalMic>, PublishFailed>>> {
-        self.0.as_ref().map(|r| r.publish_microphone())
+    fn publish_microphone(
+        &self,
+        bitrate: Option<u32>,
+    ) -> Option<BoxFuture<Result<Box<dyn LocalMic>, PublishFailed>>> {
+        self.0.as_ref().map(|r| r.publish_microphone(bitrate))
+    }
+
+    fn counters(&self) -> Option<BoxFuture<Option<RoomCounters>>> {
+        self.0.as_ref().map(|r| r.counters())
     }
 
     /// Closes the room; the room stays inside until the close has finished.
@@ -180,6 +245,12 @@ struct Call {
     failures: u32,
     /// A room was joined once in this call: retries are reconnects.
     was_live: bool,
+    /// When the call lost its room; kept over rooms that did not last.
+    lost_at: Option<Instant>,
+    /// The media server takes no microphone from this user now.
+    listen_only: bool,
+    /// What the server wants the microphone sent with, in bit/s.
+    mic_bitrate: Option<u32>,
     /// Self-muted; true from the call's start until a `SetMuted` for it.
     muted: bool,
     /// Self-deafened (also mutes the microphone, as the current client);
@@ -188,6 +259,8 @@ struct Call {
     /// The voice gate's verdict (`None`: no gate runs).
     verdict: Option<bool>,
     ring: RingAnnouncer,
+    /// Who speaks in the call.
+    speakers: Speakers,
     /// Failed microphone publishes in a row in the current room.
     publish_tries: u32,
 }
@@ -208,7 +281,8 @@ impl Call {
 
     /// This client's speaking ring now.
     fn ring_state(&self) -> Option<bool> {
-        self.verdict.map(|v| v && !self.mic_muted())
+        self.verdict
+            .map(|v| v && !self.mic_muted() && !self.listen_only)
     }
 
     fn slot_keys(&self) -> Vec<SlotKey> {
@@ -225,16 +299,32 @@ impl Call {
     }
 }
 
+/// What a join made.
+struct Live {
+    room: LiveRoom,
+    events: mpsc::Receiver<RoomSignal>,
+    mic_allowed: bool,
+}
+
 /// A finished background future.
 enum Done {
     Joined {
         id: u64,
-        result: Result<(LiveRoom, mpsc::Receiver<RoomSignal>), JoinFailed>,
+        result: Result<Live, JoinFailed>,
     },
     /// The microphone publish of room `id` ended.
     Published {
         id: u64,
         result: Result<Box<dyn LocalMic>, PublishFailed>,
+    },
+    /// The microphone's publication in room `id` ended.
+    Withdrawn {
+        id: u64,
+    },
+    /// A reading of room `id`'s counters ended.
+    Counted {
+        id: u64,
+        counters: Option<RoomCounters>,
     },
     Closed,
 }
@@ -364,6 +454,8 @@ impl EngineTask {
             }
             VoiceDirective::Signal { owner, event } => {
                 if self.current(&owner) {
+                    self.note_members(&event);
+                    self.speaking().await;
                     for input in self.inputs(event) {
                         self.feed(input).await;
                     }
@@ -382,6 +474,11 @@ impl EngineTask {
             VoiceDirective::RefreshToken { owner, token } => {
                 if let Some(call) = self.call.as_mut().filter(|c| c.owner == owner) {
                     call.token = token;
+                }
+            }
+            VoiceDirective::SetMicBitrate { owner, bitrate } => {
+                if let Some(call) = self.call.as_mut().filter(|c| c.owner == owner) {
+                    call.mic_bitrate = Some(bitrate);
                 }
             }
             VoiceDirective::SetMuted { owner, muted } => {
@@ -404,6 +501,13 @@ impl EngineTask {
             } => {
                 if self.current(&owner) {
                     self.audio.set_volume(user, volume);
+                }
+            }
+            VoiceDirective::SetPeerVolumes { owner, volumes } => {
+                if self.current(&owner) {
+                    for (user, volume) in volumes.iter() {
+                        self.audio.set_volume(*user, *volume);
+                    }
                 }
             }
             VoiceDirective::SetDevices(devices) => self.audio.select(&devices),
@@ -463,18 +567,50 @@ impl EngineTask {
             media: Media::Idle,
             failures: 0,
             was_live: false,
+            lost_at: None,
+            listen_only: false,
+            mic_bitrate: None,
             // Fail safe: nothing is captured or heard until the client
             // sends the user's state for this call (D-59).
             muted: true,
             deafened: true,
             verdict: None,
             ring: RingAnnouncer::default(),
+            speakers: Speakers::new(security.me),
             publish_tries: 0,
         });
         self.audio.start_call();
         self.audio.set_muted(true);
         self.audio.set_deafened(true);
         self.feed(Input::JoinStarted { role }).await;
+    }
+
+    /// Keeps the speaking rings in step with the call's members and what
+    /// they report for themselves.
+    fn note_members(&mut self, event: &VoiceInboundEvent) {
+        let Some(call) = self.call.as_mut() else {
+            return;
+        };
+        let channel = call.owner.channel;
+        let speakers = &mut call.speakers;
+        match event {
+            VoiceInboundEvent::State(p) if p.channel == channel => speakers.member(p),
+            VoiceInboundEvent::State(p) => speakers.left(p.user),
+            VoiceInboundEvent::Left { channel: c, user } if *c == channel => speakers.left(*user),
+            VoiceInboundEvent::Roster {
+                channel: c,
+                participants,
+            }
+            | VoiceInboundEvent::Resync {
+                channel: c,
+                participants,
+                ..
+            } if *c == channel => speakers.roster(participants),
+            VoiceInboundEvent::Speaking { user, speaking } => {
+                speakers.report(*user, *speaking, Instant::now());
+            }
+            _ => {}
+        }
     }
 
     /// The machine inputs of one signalling event for the current call.
@@ -640,7 +776,11 @@ impl EngineTask {
                 .catch_unwind()
                 .await
                 .unwrap_or(Err(JoinFailed))
-                .map(|Joined { room, events }| (LiveRoom(Some(room)), events));
+                .map(|joined: Joined| Live {
+                    room: LiveRoom(Some(joined.room)),
+                    events: joined.events,
+                    mic_allowed: joined.mic_allowed,
+                });
             Done::Joined { id, result }
         });
     }
@@ -686,6 +826,8 @@ impl EngineTask {
                 self.join_if_due();
             }
             Done::Published { id, result } => self.published(id, result).await,
+            Done::Withdrawn { id } => self.withdrawn(id),
+            Done::Counted { id, counters } => self.counted(id, counters).await,
             Done::Joined { id, result } => {
                 let current = self
                     .call
@@ -695,20 +837,25 @@ impl EngineTask {
                     // A join of an ended call: close what it made.
                     self.closing = self.closing.saturating_sub(1);
                     match result {
-                        Ok((room, _)) => self.close_room(room),
+                        Ok(live) => self.close_room(live.room),
                         Err(JoinFailed) => self.join_if_due(),
                     }
                     return;
                 }
                 match result {
-                    Ok((room, events)) => self.joined(id, room, events).await,
+                    Ok(live) => self.joined(id, live).await,
                     Err(JoinFailed) => self.join_failed().await,
                 }
             }
         }
     }
 
-    async fn joined(&mut self, id: u64, room: LiveRoom, events: mpsc::Receiver<RoomSignal>) {
+    async fn joined(&mut self, id: u64, live: Live) {
+        let Live {
+            room,
+            events,
+            mic_allowed,
+        } = live;
         let Some(call) = self.call.as_mut() else {
             return;
         };
@@ -726,12 +873,16 @@ impl EngineTask {
             events,
             since: Instant::now(),
             audio: LiveAudio::default(),
+            stats: Box::new(LiveStats::new(&self.stop)),
+            restoring: None,
         };
+        call.speakers.reset();
         call.was_live = true;
         let owner = call.owner;
         let secured = call.secured;
         if keyed {
             self.state(owner, EngineState::Connected { secured }).await;
+            self.mic_permission(id, mic_allowed).await;
             self.publish_if_due(false);
         } else {
             self.fail_closed(E2eeFailure::NoRoomKey).await;
@@ -741,7 +892,8 @@ impl EngineTask {
     // ── Audio ───────────────────────────────────────────────────────────────
 
     /// Publishes the microphone when the room is live, keyed and secured,
-    /// the microphone is not muted, and a capture path exists. After a
+    /// the media server takes a microphone from this user, it is not muted,
+    /// and a capture path exists. After a
     /// failure it waits for its retry time unless `now` (an unmute). The
     /// publish runs in the task set; its result comes back as
     /// `Done::Published`.
@@ -752,7 +904,7 @@ impl EngineTask {
         let Some(call) = self.call.as_mut() else {
             return;
         };
-        if !call.secured || call.mic_muted() {
+        if !call.secured || call.mic_muted() || call.listen_only {
             return;
         }
         let Media::Live {
@@ -764,7 +916,7 @@ impl EngineTask {
         let due = match audio.mic {
             Mic::None => true,
             Mic::Failed { retry_at, .. } => now || retry_at.is_some_and(|at| at <= Instant::now()),
-            Mic::Publishing(_) | Mic::Live(_) => false,
+            Mic::Publishing(_) | Mic::Live(_) | Mic::Withdrawing => false,
         };
         if !due {
             return;
@@ -773,7 +925,7 @@ impl EngineTask {
             Mic::Failed { tries, .. } => tries,
             _ => 0,
         };
-        let Some(publish) = room.publish_microphone() else {
+        let Some(publish) = room.publish_microphone(call.mic_bitrate) else {
             // No publish path in this room: no timed retry either.
             if let Mic::Failed { retry_at, .. } = &mut audio.mic {
                 *retry_at = None;
@@ -783,6 +935,7 @@ impl EngineTask {
         let id = *id;
         let cancel = self.stop.child_token();
         audio.mic = Mic::Publishing(cancel.clone());
+        audio.revoked = false;
         call.publish_tries = tries;
         self.work.spawn(async move {
             let result = tokio::select! {
@@ -802,6 +955,7 @@ impl EngineTask {
         };
         let muted = call.mic_muted();
         let send = call.send;
+        let listen_only = call.listen_only;
         let Media::Live {
             id: live,
             room,
@@ -815,6 +969,13 @@ impl EngineTask {
             return;
         }
         match result {
+            // The right to speak went away meanwhile, and the media server
+            // dropped the publication with it.
+            Ok(mic) if listen_only || audio.revoked => {
+                audio.mic = Mic::Live(mic);
+                self.withdraw(id);
+            }
+            Err(PublishFailed) if listen_only => audio.mic = Mic::None,
             Ok(mic) => {
                 room.send_with(send);
                 mic.set_muted(muted);
@@ -832,10 +993,93 @@ impl EngineTask {
                 // Told once per run of failures.
                 if tries == 1 {
                     let owner = call.owner;
-                    self.emit(owner, VoiceOutputKind::Error(VoiceError::Device))
+                    self.emit(owner, VoiceOutputKind::Error(VoiceError::Microphone))
                         .await;
                 }
             }
+        }
+    }
+
+    /// Ends the publication of room `id`'s live microphone; captured frames
+    /// stop here at once. [`Self::withdrawn`] comes after it.
+    fn withdraw(&mut self, id: u64) {
+        let Some(Call {
+            media: Media::Live {
+                id: live, audio, ..
+            },
+            ..
+        }) = self.call.as_mut()
+        else {
+            return;
+        };
+        if *live != id || !matches!(audio.mic, Mic::Live(_)) {
+            return;
+        }
+        let Mic::Live(mic) = std::mem::replace(&mut audio.mic, Mic::Withdrawing) else {
+            return;
+        };
+        self.audio.attach_microphone(None);
+        self.work.spawn(async move {
+            let _ = AssertUnwindSafe(mic.withdraw()).catch_unwind().await;
+            Done::Withdrawn { id }
+        });
+    }
+
+    /// The publication is gone: a new one follows when one is due.
+    fn withdrawn(&mut self, id: u64) {
+        if let Some(Call {
+            media: Media::Live {
+                id: live, audio, ..
+            },
+            ..
+        }) = self.call.as_mut()
+            && *live == id
+            && matches!(audio.mic, Mic::Withdrawing)
+        {
+            audio.mic = Mic::None;
+            self.publish_if_due(false);
+        }
+    }
+
+    /// The media server takes a microphone from this user, or no longer.
+    /// Taking the right away also ends the publication there, and giving it
+    /// back does not bring it back (the current client's `session.rs`), so
+    /// it ends here too and a new one follows.
+    async fn mic_permission(&mut self, id: u64, allowed: bool) {
+        if !self.is_live_room(id) {
+            return;
+        }
+        let Some(call) = self.call.as_mut() else {
+            return;
+        };
+        if call.listen_only != allowed {
+            return;
+        }
+        call.listen_only = !allowed;
+        if let Media::Live { audio, .. } = &mut call.media {
+            audio.revoked |= !allowed && matches!(audio.mic, Mic::Publishing(_));
+        }
+        let owner = call.owner;
+        self.emit(owner, VoiceOutputKind::ListenOnly(!allowed))
+            .await;
+        if allowed {
+            self.publish_if_due(true);
+        } else {
+            self.withdraw(id);
+        }
+        self.ring(false).await;
+    }
+
+    /// Replaces a live microphone the room no longer holds.
+    fn check_microphone(&mut self, id: u64) {
+        if let Some(Call {
+            media: Media::Live { audio, .. },
+            ..
+        }) = &self.call
+            && let Mic::Live(mic) = &audio.mic
+            && !mic.is_published()
+        {
+            self.withdraw(id);
         }
     }
 
@@ -864,7 +1108,7 @@ impl EngineTask {
     }
 
     /// Sends the ring report the call has not heard (`repeat`: the repeat
-    /// timer fired).
+    /// timer fired), and the call's speakers when this changed them.
     async fn ring(&mut self, repeat: bool) {
         let Some(call) = self.call.as_mut() else {
             return;
@@ -874,9 +1118,81 @@ impl EngineTask {
         if let Some(speaking) = call.ring.update(state, Instant::now(), repeat) {
             self.emit(
                 owner,
-                VoiceOutputKind::Frame(owncord_voice_api::OutboundSignal::Speak(speaking)),
+                VoiceOutputKind::Frame(OutboundSignal::Speak(speaking)),
             )
             .await;
+        }
+        self.speaking().await;
+    }
+
+    /// Tells the client who speaks now, when that changed. Only while in the
+    /// room: outside it nobody is heard.
+    async fn speaking(&mut self) {
+        let Some(call) = self.call.as_mut() else {
+            return;
+        };
+        if !matches!(call.media, Media::Live { .. }) {
+            return;
+        }
+        let (own, muted) = (call.ring_state(), call.mic_muted());
+        let owner = call.owner;
+        if let Some(lit) = call.speakers.update(own, muted, Instant::now()) {
+            self.emit(owner, VoiceOutputKind::Speaking(lit)).await;
+        }
+    }
+
+    // ── Statistics ──────────────────────────────────────────────────────────
+
+    /// Starts reading the live room's counters when that is due.
+    fn count_if_due(&mut self) {
+        let Some(Call {
+            media: Media::Live {
+                id, room, stats, ..
+            },
+            ..
+        }) = self.call.as_mut()
+        else {
+            return;
+        };
+        if stats.due.is_none_or(|at| at > Instant::now()) {
+            return;
+        }
+        stats.due = None;
+        let Some(counters) = room.counters() else {
+            return;
+        };
+        let id = *id;
+        let stop = stats.stop.token().clone();
+        self.work.spawn(async move {
+            let counters = tokio::select! {
+                c = AssertUnwindSafe(counters).catch_unwind() => c.unwrap_or(None),
+                () = stop.cancelled() => None,
+            };
+            Done::Counted { id, counters }
+        });
+    }
+
+    /// A reading ended: the statistics go out, and the next one is planned.
+    async fn counted(&mut self, id: u64, counters: Option<RoomCounters>) {
+        let Some(Call {
+            owner,
+            media: Media::Live {
+                id: live, stats, ..
+            },
+            ..
+        }) = self.call.as_mut()
+        else {
+            return;
+        };
+        if *live != id {
+            return;
+        }
+        let now = Instant::now();
+        stats.due = Some(now + STATS_EVERY);
+        if let Some(counters) = counters {
+            let owner = *owner;
+            let stats = stats.meter.next(counters, now);
+            self.emit(owner, VoiceOutputKind::Stats(stats)).await;
         }
     }
 
@@ -888,10 +1204,9 @@ impl EngineTask {
                     self.ring(false).await;
                 }
             }
-            AudioEvent::DeviceFailed(_) => {
+            AudioEvent::Device(report) => {
                 if let Some(owner) = self.call.as_ref().map(|c| c.owner) {
-                    self.emit(owner, VoiceOutputKind::Error(VoiceError::Device))
-                        .await;
+                    self.emit(owner, VoiceOutputKind::Device(report)).await;
                 }
             }
         }
@@ -976,21 +1291,32 @@ impl EngineTask {
         }
     }
 
-    /// A join failed, or a joined room was lost: retry after a delay, up to
-    /// [`MAX_JOIN_TRIES`] failures in a row (section 9.2, held calls only).
+    /// A join failed, or a joined room was lost: try again after a delay
+    /// (section 9.2, held calls only). A call that had a room goes on for
+    /// [`REJOIN_FOR`] after it lost it, one that never had one for
+    /// [`MAX_JOIN_TRIES`] joins.
     async fn join_failed(&mut self) {
         let Some(call) = self.call.as_mut() else {
             return;
         };
         call.failures += 1;
-        if call.failures >= MAX_JOIN_TRIES {
+        let at = Instant::now();
+        let (retry_at, over) = if call.was_live {
+            let lost_at = *call.lost_at.get_or_insert(at);
+            let retry_at = at + rejoin_delay(call.failures);
+            (retry_at, retry_at > lost_at + REJOIN_FOR)
+        } else {
+            let over = call.failures >= MAX_JOIN_TRIES;
+            (at + retry_delay(call.failures), over)
+        };
+        if over {
             if let Some(owner) = self.end() {
                 self.failed(owner, VoiceError::Connect, DisconnectReason::ConnectionLost)
                     .await;
             }
             return;
         }
-        call.media = Media::Backoff(Instant::now() + retry_delay(call.failures));
+        call.media = Media::Backoff(retry_at);
         if call.was_live {
             let owner = call.owner;
             self.state(owner, EngineState::Reconnecting).await;
@@ -1010,50 +1336,80 @@ impl EngineTask {
             Some(RoomSignal::E2ee { user, ok, state }) => {
                 return self.e2ee_state(id, user, ok, state);
             }
+            Some(RoomSignal::Speakers(users)) => {
+                if self.is_live_room(id)
+                    && let Some(call) = self.call.as_mut()
+                {
+                    call.speakers.detected(&users, Instant::now());
+                    self.speaking().await;
+                }
+                return;
+            }
+            Some(RoomSignal::MicPermission(allowed)) => {
+                return self.mic_permission(id, allowed).await;
+            }
             other => other,
         };
         let Some(call) = self.call.as_mut() else {
             return;
         };
-        if !matches!(call.media, Media::Live { id: live, .. } if live == id) {
+        let secured = call.secured;
+        let owner = call.owner;
+        let Media::Live {
+            id: live,
+            restoring,
+            ..
+        } = &mut call.media
+        else {
+            return;
+        };
+        if *live != id {
             return;
         }
-        let owner = call.owner;
-        let secured = call.secured;
         match signal {
-            Some(RoomSignal::Reconnecting) => self.state(owner, EngineState::Reconnecting).await,
+            Some(RoomSignal::Reconnecting) => {
+                restoring.get_or_insert(Instant::now() + RESTORE_WAIT);
+                call.speakers.reset();
+                self.state(owner, EngineState::Reconnecting).await;
+            }
             Some(RoomSignal::Reconnected) => {
+                *restoring = None;
+                call.speakers.reset();
                 self.state(owner, EngineState::Connected { secured }).await;
+                self.speaking().await;
+                self.check_microphone(id);
             }
-            Some(RoomSignal::Removed) => {
-                if let Some(owner) = self.end() {
-                    self.state(
-                        owner,
-                        EngineState::Disconnected(DisconnectReason::RemovedByServer),
-                    )
-                    .await;
-                }
-            }
-            Some(RoomSignal::Lost) | None => {
-                if let Media::Live {
-                    room, since, audio, ..
-                } = std::mem::replace(&mut call.media, Media::Idle)
-                {
-                    if since.elapsed() >= STABLE_AFTER {
-                        call.failures = 0;
-                    }
-                    audio.release(&*self.audio);
-                    self.close_room(room);
-                }
-                self.join_failed().await;
-            }
+            Some(RoomSignal::MicWithdrawn) => self.check_microphone(id),
+            Some(RoomSignal::Lost) | None => self.room_lost().await,
             Some(
-                RoomSignal::RemoteAudio(_)
+                RoomSignal::MicPermission(_)
+                | RoomSignal::RemoteAudio(_)
                 | RoomSignal::RemoteAudioEnded { .. }
                 | RoomSignal::RemoteAudioRefused { .. }
+                | RoomSignal::Speakers(_)
                 | RoomSignal::E2ee { .. },
             ) => {}
         }
+    }
+
+    /// The live room is gone, or given up: its audio ends, it is closed,
+    /// and the call is joined again.
+    async fn room_lost(&mut self) {
+        let Some(call) = self.call.as_mut() else {
+            return;
+        };
+        if let Media::Live {
+            room, since, audio, ..
+        } = std::mem::replace(&mut call.media, Media::Idle)
+        {
+            if since.elapsed() >= STABLE_AFTER {
+                call.failures = 0;
+                call.lost_at = None;
+            }
+            audio.release(&*self.audio);
+            self.close_room(room);
+        }
+        self.join_failed().await;
     }
 
     // ── Timers ──────────────────────────────────────────────────────────────
@@ -1068,7 +1424,8 @@ impl EngineTask {
         // A retry counts only while it can run: a muted microphone or an
         // unsecured call waits for the unmute (which publishes at once),
         // so a retry time already passed must not wake the task again.
-        let can_publish = call.secured && !call.mic_muted() && self.audio.captures();
+        let can_publish =
+            call.secured && !call.mic_muted() && !call.listen_only && self.audio.captures();
         let publish = match &call.media {
             _ if !can_publish => None,
             Media::Live {
@@ -1081,11 +1438,18 @@ impl EngineTask {
             } => *retry_at,
             _ => None,
         };
+        let live = match &call.media {
+            Media::Live {
+                stats, restoring, ..
+            } => [stats.due, call.speakers.deadline(), *restoring],
+            _ => [None; 3],
+        };
         machine
             .into_iter()
             .chain(backoff)
             .chain(call.ring.deadline())
             .chain(publish)
+            .chain(live.into_iter().flatten())
             .min()
     }
 
@@ -1099,6 +1463,14 @@ impl EngineTask {
         {
             call.media = Media::Idle;
             self.join_if_due();
+        } else if let Media::Live {
+            restoring: Some(due),
+            ..
+        } = call.media
+            && due <= at
+        {
+            tracing::info!(target: "owncord_voice", "media connection not restored: joining again");
+            self.room_lost().await;
         }
         let machine_due = self
             .call
@@ -1116,6 +1488,8 @@ impl EngineTask {
         if ring_due {
             self.ring(true).await;
         }
+        self.speaking().await;
+        self.count_if_due();
         self.publish_if_due(false);
     }
 
@@ -1129,11 +1503,10 @@ impl EngineTask {
         self.end();
         while let Some(done) = self.work.join_next().await {
             if let Ok(Done::Joined {
-                result: Ok((room, _)),
-                ..
+                result: Ok(live), ..
             }) = done
             {
-                self.close_room(room);
+                self.close_room(live.room);
             }
         }
         self.readers.shutdown().await;

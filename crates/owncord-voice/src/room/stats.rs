@@ -1,0 +1,246 @@
+//! Call statistics from the room's `WebRTC` counters.
+//!
+//! The rules are those of J3vb/OwnCord `Client/src/lib/voice/connectionStats.ts`
+//! (AGPL-3.0): the smallest round trip any candidate pair measured, and the
+//! audio packet loss over the most recent stretch that carried enough
+//! packets to judge, the worse of both directions.
+
+use std::collections::{HashMap, VecDeque};
+use std::time::Duration;
+
+use livekit::webrtc::stats::RtcStats;
+use owncord_voice_api::VoiceStats;
+use tokio::time::Instant;
+
+/// Fewest audio packets a loss is judged over, so that one lost packet of a
+/// nearly silent stream does not read as a bad connection.
+const LOSS_SAMPLE_FLOOR: u64 = 200;
+
+/// How many past polls the loss may reach back over.
+const LOSS_HISTORY_POLLS: usize = 5;
+
+/// Packets of one audio stream since it started.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Packets {
+    pub(crate) lost: u64,
+    pub(crate) arrived: u64,
+}
+
+/// Audio streams by their stats id.
+type Streams = HashMap<String, Packets>;
+
+/// What one look at the room's connections counted.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct RoomCounters {
+    /// Round trip to the media server.
+    pub(crate) rtt_ms: Option<u32>,
+    /// Audio bytes sent since the room was joined.
+    pub(crate) audio_bytes_sent: u64,
+    /// What this client receives.
+    pub(crate) inbound: Streams,
+    /// What the media server receives from this client.
+    pub(crate) outbound: Streams,
+}
+
+/// Reads the counters out of the SDK's reports (both peer connections).
+pub(crate) fn read(reports: &[RtcStats]) -> RoomCounters {
+    let mut out = RoomCounters::default();
+    let mut rtt: Option<f64> = None;
+    let mut sent: HashMap<&str, u64> = HashMap::new();
+    for report in reports {
+        match report {
+            RtcStats::CandidatePair(pair) => {
+                let ms = pair.candidate_pair.current_round_trip_time * 1000.0;
+                if ms > 0.0 && rtt.is_none_or(|best| ms < best) {
+                    rtt = Some(ms);
+                }
+            }
+            RtcStats::OutboundRtp(s) if s.stream.kind == "audio" => {
+                out.audio_bytes_sent += s.sent.bytes_sent;
+                sent.insert(&s.rtc.id, s.sent.packets_sent);
+            }
+            RtcStats::InboundRtp(s) if s.stream.kind == "audio" => {
+                out.inbound.insert(
+                    s.rtc.id.clone(),
+                    Packets {
+                        lost: u64::try_from(s.received.packets_lost).unwrap_or(0),
+                        arrived: s.received.packets_received,
+                    },
+                );
+            }
+            _ => {}
+        }
+    }
+    for report in reports {
+        // The far end's report names our stream by its local id.
+        if let RtcStats::RemoteInboundRtp(s) = report
+            && s.stream.kind == "audio"
+            && let Some(sent) = sent.get(s.remote_inbound.local_id.as_str())
+        {
+            let lost = u64::try_from(s.received.packets_lost).unwrap_or(0);
+            out.outbound.insert(
+                s.rtc.id.clone(),
+                Packets {
+                    lost,
+                    arrived: sent.saturating_sub(lost),
+                },
+            );
+        }
+    }
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a float cast saturates, and the value is positive"
+    )]
+    {
+        out.rtt_ms = rtt.map(|ms| ms.round().max(1.0) as u32);
+    }
+    out
+}
+
+/// Turns the counters of one room into statistics, poll by poll.
+#[derive(Debug)]
+pub(crate) struct StatsMeter {
+    /// When the last poll was counted, and its bytes sent.
+    last: (Instant, u64),
+    /// The streams of the last polls, oldest first; starts with none, so a
+    /// stream seen for the first time counts from zero.
+    history: VecDeque<(Streams, Streams)>,
+}
+
+impl StatsMeter {
+    /// A meter of a room joined at `now`.
+    pub(crate) fn new(now: Instant) -> Self {
+        Self {
+            last: (now, 0),
+            history: VecDeque::from([Default::default()]),
+        }
+    }
+
+    /// The statistics at `now`.
+    pub(crate) fn next(&mut self, counters: RoomCounters, now: Instant) -> VoiceStats {
+        let (at, bytes) = self.last;
+        let audio_send_bps = rate_bps(
+            counters.audio_bytes_sent.saturating_sub(bytes),
+            now.saturating_duration_since(at),
+        );
+        self.last = (now, counters.audio_bytes_sent);
+        let loss = recent_loss(self.history.iter().map(|h| &h.0), &counters.inbound).max(
+            recent_loss(self.history.iter().map(|h| &h.1), &counters.outbound),
+        );
+        self.history
+            .push_back((counters.inbound, counters.outbound));
+        if self.history.len() > LOSS_HISTORY_POLLS {
+            self.history.pop_front();
+        }
+        VoiceStats {
+            rtt_ms: counters.rtt_ms,
+            packet_loss_permille: loss,
+            audio_send_bps,
+        }
+    }
+}
+
+fn rate_bps(bytes: u64, over: Duration) -> u32 {
+    let ms = u64::try_from(over.as_millis()).unwrap_or(u64::MAX);
+    let bps = bytes.saturating_mul(8_000).checked_div(ms).unwrap_or(0);
+    u32::try_from(bps).unwrap_or(u32::MAX)
+}
+
+/// Loss per mille over the most recent stretch of `history` that spans at
+/// least [`LOSS_SAMPLE_FLOOR`] packets; 0 when none does (everyone silent).
+fn recent_loss<'a>(history: impl DoubleEndedIterator<Item = &'a Streams>, now: &Streams) -> u16 {
+    for before in history.rev() {
+        let (mut lost, mut total) = (0_u64, 0_u64);
+        for (id, packets) in now {
+            let then = before.get(id).copied().unwrap_or_default();
+            // Duplicates can lower the loss counter.
+            let gone = packets.lost.saturating_sub(then.lost);
+            lost += gone;
+            total += gone + packets.arrived.saturating_sub(then.arrived);
+        }
+        if total >= LOSS_SAMPLE_FLOOR {
+            return u16::try_from(lost.saturating_mul(1000) / total).unwrap_or(1000);
+        }
+    }
+    0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use livekit::webrtc::stats::{
+        CandidatePairStats, InboundRtpStats, OutboundRtpStats, RemoteInboundRtpStats,
+    };
+
+    fn streams(lost: u64, arrived: u64) -> Streams {
+        HashMap::from([("a".to_owned(), Packets { lost, arrived })])
+    }
+
+    #[test]
+    fn counters_come_from_the_audio_streams_and_the_fastest_pair() {
+        let pair = |rtt: f64| {
+            let mut p = CandidatePairStats::default();
+            p.candidate_pair.current_round_trip_time = rtt;
+            RtcStats::CandidatePair(p)
+        };
+        let mut sent = OutboundRtpStats::default();
+        sent.rtc.id = "out".into();
+        sent.stream.kind = "audio".into();
+        sent.sent.bytes_sent = 900;
+        sent.sent.packets_sent = 100;
+        let mut video = sent.clone();
+        video.stream.kind = "video".into();
+        let mut far = RemoteInboundRtpStats::default();
+        far.rtc.id = "far".into();
+        far.stream.kind = "audio".into();
+        far.remote_inbound.local_id = "out".into();
+        far.received.packets_lost = 10;
+        let mut heard = InboundRtpStats::default();
+        heard.rtc.id = "in".into();
+        heard.stream.kind = "audio".into();
+        heard.received.packets_received = 50;
+        heard.received.packets_lost = -2;
+        let got = read(&[
+            RtcStats::RemoteInboundRtp(far),
+            pair(0.0),
+            pair(0.0312),
+            pair(0.0244),
+            RtcStats::OutboundRtp(sent),
+            RtcStats::OutboundRtp(video),
+            RtcStats::InboundRtp(heard),
+        ]);
+        assert_eq!(got.rtt_ms, Some(24));
+        assert_eq!(got.audio_bytes_sent, 900);
+        let packets = |lost, arrived| Packets { lost, arrived };
+        assert_eq!(got.outbound["far"], packets(10, 90));
+        assert_eq!(got.inbound["in"], packets(0, 50));
+        assert_eq!(read(&[pair(0.0)]).rtt_ms, None, "not measured yet");
+    }
+
+    #[test]
+    fn loss_needs_enough_packets_and_is_the_worse_direction() {
+        let t0 = Instant::now();
+        let mut m = StatsMeter::new(t0);
+        let poll = |m: &mut StatsMeter, n: u32, inbound, outbound| {
+            let counters = RoomCounters {
+                audio_bytes_sent: u64::from(n) * 8_000,
+                inbound,
+                outbound,
+                ..RoomCounters::default()
+            };
+            m.next(counters, t0 + Duration::from_secs(2) * n)
+        };
+        let s = poll(&mut m, 1, streams(1, 99), Streams::new());
+        assert_eq!(s.packet_loss_permille, 0, "100 packets say nothing");
+        assert_eq!(s.audio_send_bps, 32_000);
+        let s = poll(&mut m, 2, streams(10, 190), streams(40, 160));
+        assert_eq!(s.packet_loss_permille, 200);
+        // A silent stretch ages the loss out of the history.
+        let mut last = s;
+        for n in 3..=8 {
+            last = poll(&mut m, n, streams(10, 190), streams(40, 160));
+        }
+        assert_eq!(last.packet_loss_permille, 0);
+    }
+}
