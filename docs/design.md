@@ -240,9 +240,6 @@ time, so the current client is also the reference for any state not drawn.
 | UI-32 | Search results | Right panel, grouped by channel |
 | UI-33 | Search filters | Typed in the field with suggestions |
 | UI-34 | First-run import | A card in the sign-in server list |
-| UI-50 | Message that was not sent | Faded text, a grey reason, Retry and Delete as links |
-| UI-51 | New messages | A NEW line, an accent bar with Mark as read, a round button back to the newest |
-| UI-52 | Message box limits | A small ring in the box: slow mode counting down, characters left |
 
 ## UI-15 Settings window
 
@@ -462,59 +459,3 @@ time, so the current client is also the reference for any state not drawn.
   the row back (picked 2026-12-22).
 
 ![UI-34 in Settings](design/34E-import-in-settings.png)
-
-## UI-50 Message that was not sent
-
-![UI-50](design/50B-failed-message-quiet.png)
-
-- The text fades to 55 %. Under it one 12 px line: a red alert icon, "Not
-  sent." and the reason in muted grey, then two underlined links: Retry
-  (accent) and Delete (muted).
-- Reasons: slow mode, sending too fast, no permission to post, timed out,
-  the wait for new members, too many mentions, rejected, delivery not
-  confirmed, kept from the last run of the app.
-- Retry sends the same message again; the row turns to the pending look at
-  once, also while offline. Delete takes the row away without asking: the
-  message was never sent.
-- A message too old to send again has no Retry and says to copy the text
-  (Copy Text stays in the right-click menu).
-
-## UI-51 New messages
-
-![UI-51](design/51A-new-line-and-unread-bar.png)
-
-- A channel or DM with unread messages opens at the first of them. A red line
-  with a filled NEW label sits above it, under the day divider when both fall
-  there, and stays until the reader leaves. The message under it names its
-  author again.
-- A bar in the accent colour under the header: "12 new messages since 14:02"
-  (the day too when it was not today) and Mark as read. From 100 on it says
-  "99+ new messages". It goes at the newest message, or with Mark as read or
-  Esc, which also go there.
-- Unread messages that all fit in view are read at once, without a bar.
-- With nothing unread the conversation opens where the reader left it, else at
-  the newest message.
-- More than 100 px above the end: a round 40 px button with an arrow at the
-  bottom right, with a count of the messages of others that arrived since.
-- In old history the rows end before the newest message: an accent pill at the
-  bottom centre, "Jump to Present".
-- The reader's own message scrolls into view when it is sent.
-- The same in the DM popup.
-
-## UI-52 Message box limits
-
-![UI-52](design/52C-message-box-ring.png)
-
-- A 26 px ring at the right inside the message box, on the line of the last
-  row. The text always keeps clear of it, so nothing moves when it comes.
-- Slow mode, after a message was sent: the seconds left ("7s", "5m") in an
-  accent ring that empties. Enter keeps the text meanwhile. Whoever slow mode
-  does not hold back sees nothing.
-- From 200 characters left: the count in an accent ring that is as full as
-  the message.
-- Over the limit: a full red ring with how many too many ("-318", "-2k").
-  Enter keeps the text and puts a red line on the box, "318 characters too
-  long.", until it is short enough. "Send as message.txt" on that line comes
-  with file uploads.
-- A tooltip on the ring says the same in words.
-- Also in the DM popup and the thread panel (the length only).
