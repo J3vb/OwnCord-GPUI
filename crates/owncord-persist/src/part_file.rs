@@ -62,8 +62,8 @@ impl PartFile {
         self.written
     }
 
-    /// Syncs the file and renames it over the target (replacing a file the
-    /// user chose to overwrite). Blocking.
+    /// Syncs the file, marks it as downloaded (Windows) and renames it over
+    /// the target (replacing a file the user chose to overwrite). Blocking.
     ///
     /// # Errors
     ///
@@ -71,6 +71,10 @@ impl PartFile {
     pub fn commit(self) -> Result<(), PersistError> {
         let target = self.target;
         self.temp.as_file().sync_all().map_err(io_err(&target))?;
+        // A folder that cannot keep the mark still takes the file.
+        if let Err(e) = owncord_platform::mark_downloaded(self.temp.path()) {
+            tracing::debug!(error = %e, "the download mark was not written");
+        }
         self.temp
             .persist(&target)
             .map_err(|e| io_err(&target)(e.error))?;
@@ -111,6 +115,11 @@ mod tests {
         part.commit().unwrap();
         assert_eq!(std::fs::read(&target).unwrap(), b"new bytes");
         assert_eq!(entries(&d), ["notes.pdf"]);
+        #[cfg(windows)]
+        assert_eq!(
+            std::fs::read_to_string(d.join("notes.pdf:Zone.Identifier")).unwrap(),
+            "[ZoneTransfer]\r\nZoneId=3\r\n"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 
