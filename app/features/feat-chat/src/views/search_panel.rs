@@ -93,9 +93,19 @@ impl ServerShell {
         self.search.value(cx)
     }
 
+    /// The top field (tests).
+    pub fn search_field(&self) -> &owncord_ui::kit::TextField {
+        &self.search
+    }
+
     /// The open panel's selected hit (tests).
     pub fn search_pick(&self) -> Option<usize> {
         self.search_panel.as_ref().map(|p| p.pick)
+    }
+
+    /// The words the open panel's results are for.
+    pub(crate) fn shown_query(&self) -> Option<&str> {
+        self.search_panel.as_ref().and_then(|p| p.results.query())
     }
 
     /// Switches the top field between jumping and message search.
@@ -127,6 +137,7 @@ impl ServerShell {
             self.search.set_value(current, window, cx);
         }
         self.search.focus(window, cx);
+        self.refresh_search_suggest(window, cx);
         cx.notify();
     }
 
@@ -145,6 +156,7 @@ impl ServerShell {
             self.open_hit(at, window, cx);
             return;
         }
+        self.search_suggest = None;
         self.start_search(text, cx);
     }
 

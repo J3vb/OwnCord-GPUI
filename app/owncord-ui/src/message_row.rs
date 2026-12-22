@@ -13,7 +13,7 @@ use gpui::{
     relative,
 };
 
-use crate::components::{Avatar, HoverBar, HoverSlot};
+use crate::components::{AuthorTag, Avatar, HoverBar, HoverSlot};
 use crate::text::{Key, Text, UserText};
 use crate::theme::{Density, Theme, ThemeTokens};
 
@@ -73,6 +73,7 @@ pub struct MessageRowView {
     time: SharedString,
     starts_group: bool,
     day: Option<SharedString>,
+    tag: Option<AuthorTag>,
     detail: Option<(ElementId, SharedString)>,
     reply: Option<AnyElement>,
     footer: Option<AnyElement>,
@@ -97,6 +98,7 @@ impl MessageRowView {
             time,
             starts_group,
             day: None,
+            tag: None,
             detail: None,
             reply: None,
             footer: None,
@@ -150,6 +152,12 @@ impl MessageRowView {
     /// A day divider labelled `label` above the row.
     pub fn day(mut self, label: Option<SharedString>) -> Self {
         self.day = label;
+        self
+    }
+
+    /// The label beside the author's name.
+    pub fn tag(mut self, tag: Option<AuthorTag>) -> Self {
+        self.tag = tag;
         self
     }
 
@@ -345,6 +353,9 @@ impl RenderOnce for MessageRowView {
                 })
                 .min_h(m.head_height);
             if look.is_log() {
+                // Too long for the name column: the name is in italics.
+                let imported = self.tag.as_ref().is_some_and(AuthorTag::is_imported);
+                let tag = self.tag.filter(|_| !imported);
                 // Time, avatar and name sit in the gutter, on the text's
                 // first line.
                 let lead = if avatar.is_some() {
@@ -370,11 +381,20 @@ impl RenderOnce for MessageRowView {
                                 .child(time(clock)),
                         )
                         .child(
-                            name.flex_none()
+                            div()
+                                .flex_none()
                                 .pl(px(LOG_GAP + lead))
                                 .w(px(look.log_gutter() - LOG_TIME - LOG_GAP))
-                                .text_size(t.text.sm)
-                                .child(self.author),
+                                .flex()
+                                .items_center()
+                                .gap(px(4.))
+                                .child(
+                                    name.min_w_0()
+                                        .text_size(t.text.sm)
+                                        .when(imported, |d| d.italic())
+                                        .child(self.author),
+                                )
+                                .children(tag),
                         ),
                 )
                 .children(
@@ -388,9 +408,11 @@ impl RenderOnce for MessageRowView {
                 let name = name.text_size(t.text.lg).child(self.author);
                 let head = div().flex().items_baseline().gap(t.space.s2);
                 let head = if compact {
-                    head.child(time(clock.flex_none())).child(name)
+                    head.child(time(clock.flex_none()))
+                        .child(name)
+                        .children(self.tag)
                 } else {
-                    head.child(name).child(time(clock))
+                    head.child(name).children(self.tag).child(time(clock))
                 };
                 row.children(self.reply)
                     .child(

@@ -16,7 +16,7 @@ use gpui::{
     prelude::FluentBuilder as _, px, size,
 };
 
-use owncord_client::types::UserStatus;
+use owncord_client::types::{Byline, UserStatus};
 use owncord_viewmodel::files::FileKind;
 
 use crate::kit::{IconName, icon};
@@ -114,6 +114,72 @@ impl RenderOnce for Avatar {
                         .bg(status_color(status, &t.colors)),
                 )
             })
+    }
+}
+
+/// The label beside the name of an author who is no member: BOT for a
+/// webhook, IMPORTED for a message brought over from elsewhere (D-276). One
+/// piece for every place that names an author: messages, search results and
+/// the line above a reply.
+#[derive(IntoElement)]
+pub struct AuthorTag {
+    id: ElementId,
+    label: Key,
+    title: Key,
+}
+
+impl AuthorTag {
+    /// A webhook's label. `id` must be unique in its list: hovering the
+    /// label says what it means.
+    pub fn webhook(id: impl Into<ElementId>) -> Self {
+        Self {
+            id: id.into(),
+            label: Key::TagWebhook,
+            title: Key::TagWebhookTitle,
+        }
+    }
+
+    /// The label of an imported message's author; `id` as in
+    /// [`AuthorTag::webhook`].
+    pub fn imported(id: impl Into<ElementId>) -> Self {
+        Self {
+            id: id.into(),
+            label: Key::TagImported,
+            title: Key::TagImportedTitle,
+        }
+    }
+
+    /// Whether this is the label of an imported message.
+    pub(crate) fn is_imported(&self) -> bool {
+        self.label == Key::TagImported
+    }
+
+    /// The label for `byline`, `None` for a member.
+    pub fn of(byline: &Byline, id: impl Into<ElementId>) -> Option<Self> {
+        match byline {
+            Byline::Member => None,
+            Byline::Webhook { .. } => Some(Self::webhook(id)),
+            Byline::Imported { .. } => Some(Self::imported(id)),
+        }
+    }
+}
+
+impl RenderOnce for AuthorTag {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = Theme::of(cx);
+        let c = t.colors;
+        div()
+            .id(self.id)
+            .debug_selector(|| "author-tag".into())
+            .flex_none()
+            .px(t.space.s1)
+            .rounded(t.radius.sm)
+            .bg(c.bg_tertiary)
+            .text_size(t.text.xxs)
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(c.text_muted)
+            .tooltip(crate::kit::tooltip(Text::new(self.title).resolve()))
+            .child(Text::new(self.label).resolve())
     }
 }
 
@@ -360,7 +426,7 @@ pub enum Delivery {
     Delivered,
     /// Waiting for the server (dimmed).
     Pending,
-    /// Failed (danger colour).
+    /// Failed: the row fades the body and says why under it (UI-50).
     Failed,
 }
 
@@ -368,9 +434,8 @@ impl Delivery {
     /// The body text colour for this state.
     pub fn body_color(self, c: &crate::theme::Colors) -> Hsla {
         match self {
-            Self::Delivered => c.text_normal,
+            Self::Delivered | Self::Failed => c.text_normal,
             Self::Pending => c.text_muted,
-            Self::Failed => c.text_danger,
         }
     }
 }
