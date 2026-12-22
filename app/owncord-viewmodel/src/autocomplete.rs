@@ -203,6 +203,43 @@ fn label_order(a: &str, b: &str) -> Ordering {
         .then_with(|| a.cmp(b))
 }
 
+/// A matching member: its rank among recent authors, lower-case label and row.
+type Candidate<'a> = (Option<usize>, String, &'a Arc<MemberRow>);
+
+fn by_rank(a: &Candidate<'_>, b: &Candidate<'_>) -> Ordering {
+    match (a.0, b.0) {
+        (Some(x), Some(y)) if x != y => x.cmp(&y),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        _ => a.1.cmp(&b.1).then_with(|| a.2.name.cmp(&b.2.name)),
+    }
+}
+
+/// Keeps the first `n` of `v` in `order`, sorted, without sorting the rest.
+fn best<T>(v: &mut Vec<T>, n: usize, order: impl Fn(&T, &T) -> Ordering + Copy) {
+    if n < v.len() {
+        if n > 0 {
+            v.select_nth_unstable_by(n - 1, order);
+        }
+        v.truncate(n);
+    }
+    v.sort_by(order);
+}
+
+/// Whether `query` finds a member or a role, the broadcasts aside.
+pub fn mention_matches(query: &str, src: &MentionSource<'_>) -> bool {
+    let q = query.to_lowercase();
+    let hit = |name: &str| name.to_lowercase().contains(&q);
+    let ping_any = src.may(MENTION_EVERYONE);
+    src.members
+        .iter()
+        .any(|m| hit(&m.username) || m.display_name.as_deref().is_some_and(hit))
+        || src.roles.iter().any(|r| {
+            let lower = r.name.to_lowercase();
+            (r.mentionable || ping_any) && lower != EVERYONE && lower != HERE && lower.contains(&q)
+        })
+}
+
 /// The suggestions for `query`, in list order: `@everyone`/`@here` (only for
 /// a viewer allowed to ping them), members matching at the start of their
 /// username or display name, then anywhere in it (recent authors first,
@@ -237,29 +274,28 @@ pub fn mention_suggestions(query: &str, src: &MentionSource<'_>) -> Vec<MentionS
         if !q.is_empty() && !user.contains(&q) && !display.contains(&q) {
             continue;
         }
-        let entry = (rank(m.id), m);
-        if q.is_empty() || user.starts_with(&q) || display.starts_with(&q) {
+        let starts = q.is_empty() || user.starts_with(&q) || display.starts_with(&q);
+        // `name` is the display name when it says something, else the handle.
+        let label = if m.display_name.as_deref() == Some(&*m.name) {
+            display
+        } else {
+            user
+        };
+        let entry = (rank(m.id), label, m);
+        if starts {
             prefix.push(entry);
         } else {
             substring.push(entry);
         }
     }
-    let by_rank =
-        |a: &(Option<usize>, &Arc<MemberRow>), b: &(Option<usize>, &Arc<MemberRow>)| match (
-            a.0, b.0,
-        ) {
-            (Some(x), Some(y)) if x != y => x.cmp(&y),
-            (Some(_), None) => Ordering::Less,
-            (None, Some(_)) => Ordering::Greater,
-            _ => label_order(&a.1.name, &b.1.name),
-        };
-    prefix.sort_by(by_rank);
-    substring.sort_by(by_rank);
+    let room = MAX_MENTION_SUGGESTIONS - out.len();
+    best(&mut prefix, room, by_rank);
+    best(&mut substring, room.saturating_sub(prefix.len()), by_rank);
     out.extend(
         prefix
             .into_iter()
             .chain(substring)
-            .map(|(_, m)| MentionSuggestion::User {
+            .map(|(_, _, m)| MentionSuggestion::User {
                 id: m.id,
                 token: Arc::clone(&m.username),
                 label: Arc::clone(&m.name),

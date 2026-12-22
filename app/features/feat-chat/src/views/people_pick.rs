@@ -3,11 +3,15 @@
 //! the list. Down goes from the field into the list, Up on the first row
 //! goes back; Enter or Space picks the row.
 
+use std::ops::Range;
+use std::rc::Rc;
+use std::sync::Arc;
+
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, FontWeight,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, ScrollHandle,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, ScrollStrategy,
+    SharedString, StatefulInteractiveElement as _, Styled as _, UniformListScrollHandle, Window,
+    div, prelude::FluentBuilder as _, px, uniform_list,
 };
 use owncord_client::types::{SessionId, UserId, UserStatus};
 use owncord_ui::components::Avatar;
@@ -47,13 +51,14 @@ pub(super) fn candidates(
         .filter(|x| !skip(x.user))
         .map(|x| Candidate {
             user: x.user,
-            name: SharedString::from(x.name.to_string()),
+            name: SharedString::from(Arc::clone(&x.name)),
             status: x.status(),
-            username: SharedString::from(x.row.username.to_string()),
+            username: SharedString::from(Arc::clone(&x.row.username)),
         })
         .collect();
     let away = |c: &Candidate| matches!(c.status, UserStatus::Offline | UserStatus::Invisible);
-    out.sort_by_cached_key(|c| (away(c), c.name.to_lowercase(), c.user.get()));
+    // The member list is in name order and the sort is stable.
+    out.sort_by_key(away);
     out
 }
 
@@ -81,7 +86,7 @@ pub(super) struct PeoplePick {
     /// The row the keyboard is on.
     at: usize,
     list_focus: FocusHandle,
-    scroll: ScrollHandle,
+    scroll: UniformListScrollHandle,
     _subscriptions: Vec<gpui::Subscription>,
 }
 
@@ -100,7 +105,7 @@ impl PeoplePick {
             let typing = search.subscribe(window, cx, |this: &mut Self, ev, _, cx| match ev {
                 FieldEvent::Changed => {
                     this.at = 0;
-                    this.scroll.scroll_to_item(0);
+                    this.scroll.scroll_to_item(0, ScrollStrategy::Top);
                     cx.notify();
                 }
                 FieldEvent::Submit => cx.emit(PickEvent::Submit),
@@ -118,7 +123,7 @@ impl PeoplePick {
                 locked: false,
                 at: 0,
                 list_focus: cx.focus_handle().tab_stop(true),
-                scroll: ScrollHandle::new(),
+                scroll: UniformListScrollHandle::new(),
                 _subscriptions: vec![
                     typing,
                     cx.observe(&members, |_, _, cx| cx.notify()),
@@ -149,6 +154,9 @@ impl PeoplePick {
 
     fn found(&self, mut people: Vec<Candidate>, cx: &App) -> Vec<Candidate> {
         let query = self.search.value(cx).trim().to_lowercase();
+        if query.is_empty() {
+            return people;
+        }
         let hit = |name: &str| name.to_lowercase().contains(&query);
         people.retain(|p| hit(&p.name) || hit(&p.username));
         people
@@ -226,7 +234,7 @@ impl PeoplePick {
 
     fn go(&mut self, at: usize, cx: &mut Context<Self>) {
         self.at = at;
-        self.scroll.scroll_to_item(at);
+        self.scroll.scroll_to_item(at, ScrollStrategy::Nearest);
         cx.notify();
     }
 
@@ -362,20 +370,15 @@ impl Render for PeoplePick {
         let id = self.id;
         let people = (self.source)(cx).0;
         let chosen = self.chosen(&people);
-        let list = self.found(people, cx);
+        let list = Rc::new(self.found(people, cx));
         let at = self
             .list_focus
             .is_focused(window)
             .then(|| self.at.min(list.len().saturating_sub(1)));
-        let rows: Vec<_> = list
-            .iter()
-            .enumerate()
-            .map(|(i, p)| {
-                let on = chosen.iter().any(|x| x.user == p.user);
-                self.row(i, p, on, at == Some(i), cx)
-            })
-            .collect();
-        let empty = rows.is_empty();
+        let picked: Vec<UserId> = chosen.iter().map(|p| p.user).collect();
+        let count = list.len();
+        #[expect(clippy::cast_precision_loss, reason = "a member count")]
+        let height = count as f32 * ROW_H;
         // In a low window the list gives way, not the buttons under it.
         let room = f32::from(window.viewport_size().height) - 440.;
         div()
@@ -394,24 +397,38 @@ impl Render for PeoplePick {
                     .id(SharedString::from(format!("{id}-list")))
                     .debug_selector(move || format!("{id}-list"))
                     .track_focus(&self.list_focus)
-                    .track_scroll(&self.scroll)
                     .on_key_down(cx.listener(Self::list_key))
                     .mt(t.space.s2)
-                    .max_h(px(room.clamp(2. * ROW_H, 300.)))
-                    .min_h(px(ROW_H))
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .children(rows)
-                    .when(empty, |d| {
-                        d.child(
-                            div()
-                                .debug_selector(move || format!("{id}-empty"))
-                                .p(t.space.s3)
-                                .text_size(t.text.md)
-                                .text_color(t.colors.text_muted)
-                                .child(Text::new(Key::PickerNoMatches).resolve()),
-                        )
+                    .h(px(height.clamp(ROW_H, room.clamp(2. * ROW_H, 300.))))
+                    .map(|d| {
+                        if count == 0 {
+                            d.child(
+                                div()
+                                    .debug_selector(move || format!("{id}-empty"))
+                                    .p(t.space.s3)
+                                    .text_size(t.text.md)
+                                    .text_color(t.colors.text_muted)
+                                    .child(Text::new(Key::PickerNoMatches).resolve()),
+                            )
+                        } else {
+                            d.child(
+                                uniform_list(
+                                    SharedString::from(format!("{id}-rows")),
+                                    count,
+                                    cx.processor(move |this, range: Range<usize>, _, cx| {
+                                        range
+                                            .filter_map(|i| {
+                                                let p = list.get(i)?;
+                                                let on = picked.contains(&p.user);
+                                                Some(this.row(i, p, on, at == Some(i), cx))
+                                            })
+                                            .collect()
+                                    }),
+                                )
+                                .track_scroll(&self.scroll)
+                                .size_full(),
+                            )
+                        }
                     }),
             )
     }

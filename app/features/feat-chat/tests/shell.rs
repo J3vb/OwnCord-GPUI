@@ -16,8 +16,8 @@ use std::time::Duration;
 
 use feat_chat::{ChatActions, SendRejected, ServerShell};
 use gpui::{
-    App, AppContext as _, Bounds, Entity, Modifiers, MouseButton, Pixels, Size, TestAppContext,
-    VisualTestContext, px, size,
+    App, AppContext as _, Bounds, Entity, Modifiers, MouseButton, Pixels, ScrollDelta, ScrollEvent,
+    Size, TestAppContext, VisualTestContext, point, px, size,
 };
 use owncord_client::types::{
     CallStatus, ChannelId, ClientMessageId, MessageAction, MessageId, ReplyTo, SEARCH_PAGE,
@@ -647,6 +647,42 @@ fn folded_panels_open_as_overlays(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     assert!(vcx.debug_bounds("member-overlay").is_none());
     bounds(&mut vcx, "member-list");
+}
+
+/// A large server draws only the member rows in view, and scrolling draws
+/// the next ones.
+#[gpui::test]
+fn a_large_member_list_builds_only_the_rows_in_view(cx: &mut TestAppContext) {
+    let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(800.)));
+    vcx.update(|_, cx| fixtures::crowd(&models, session(), 2000, 0, cx));
+    vcx.run_until_parked();
+    // 2,000 members and their headers.
+    let drawn = |vcx: &mut VisualTestContext| -> Vec<usize> {
+        (0..2010)
+            .filter(|n| {
+                let name = Box::leak(format!("member-slot-{n}").into_boxed_str());
+                vcx.debug_bounds(name).is_some()
+            })
+            .collect()
+    };
+    let first = drawn(&mut vcx);
+    assert!(first.first() == Some(&0) && first.len() < 40, "{first:?}");
+
+    let at = bounds(&mut vcx, "member-rows").center();
+    // Rows are measured as they come into view, so the wheel goes in steps.
+    for _ in 0..8 {
+        vcx.simulate_event(ScrollEvent {
+            position: at,
+            delta: ScrollDelta::Pixels(point(px(0.), px(-300.))),
+            ..Default::default()
+        });
+        vcx.run_until_parked();
+    }
+    let later = drawn(&mut vcx);
+    assert!(
+        later.first() > first.last() && later.len() < 40,
+        "{later:?}"
+    );
 }
 
 #[gpui::test]

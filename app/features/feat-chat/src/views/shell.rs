@@ -151,6 +151,7 @@ pub struct ServerShell {
     pub(crate) picker_shut_at: Option<gpui::Point<gpui::Pixels>>,
     /// The who-reacted reads (UI-27).
     pub(crate) reactors: super::reactors::ReactorCache,
+    pub(super) member_rows: super::member_rows::MemberRows,
     /// The confirm dialog last opened.
     pub(crate) confirm: Option<gpui::WeakEntity<owncord_ui::ConfirmDialog>>,
     /// The session the open confirm dialog is about, and the one shown
@@ -533,6 +534,7 @@ impl ServerShell {
             reaction_picker: None,
             picker_shut_at: None,
             reactors: super::reactors::ReactorCache::default(),
+            member_rows: super::member_rows::MemberRows::new(),
             composer,
             own_typing: OwnTyping::default(),
             waved: HashSet::new(),

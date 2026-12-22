@@ -8,11 +8,10 @@ use gpui::{
 };
 use owncord_client::types::{ChannelKind, ChannelRow, SessionId};
 use owncord_ui::components::{
-    CategoryHeader, ChannelGlyph, ChannelRowView, MemberRowView, ParticipantMark,
-    VoiceParticipantRow, section_label,
+    CategoryHeader, ChannelGlyph, ChannelRowView, ParticipantMark, VoiceParticipantRow,
+    section_label,
 };
 use owncord_ui::kit::{IconName, context_menu, icon};
-use owncord_ui::theme::parse_hex;
 use owncord_ui::{Button, Key, Text, Theme, UserText};
 use owncord_viewmodel::member_groups::{GroupKind, MemberGroup};
 use owncord_viewmodel::member_list::Member;
@@ -377,49 +376,24 @@ pub fn member_list(shell: &ServerShell, cx: &mut Context<ServerShell>) -> AnyEle
     let t = *Theme::of(cx);
     let c = t.colors;
     let m = shell.models.read(cx);
-    let members = m.members.read(cx).clone();
     let in_voice = m.tree.read(cx).voice_users();
-    let mut rows = Vec::new();
-    for group in members.groups() {
-        rows.push(section_label(group_label(group), cx).into_any_element());
-        for entry in &group.entries {
-            let Some(member) = members.members().get(entry.index) else {
-                continue;
-            };
-            rows.push(
-                MemberRowView::new(
-                    ("member", member.user.get().unsigned_abs()),
-                    UserText::new(member.name.to_string()),
-                )
-                .status(member.status())
-                .color(Theme::name_color(
-                    entry.color.as_deref().and_then(parse_hex),
-                    cx,
-                ))
-                .line(member_line(member))
-                .in_voice(in_voice.contains(&member.user))
-                .into_any_element(),
-            );
-        }
-    }
-    let empty = rows.is_empty();
+    let rows = shell.member_rows.element(&m.members, in_voice, cx);
     let list = div()
         .id("member-list")
         .debug_selector(|| "member-rows".into())
         .flex_1()
         .min_h_0()
-        .overflow_y_scroll()
-        .pb(t.space.s2)
-        .children(rows)
-        .when(empty, |d| {
-            d.child(section_label(Text::new(Key::MembersHeading).resolve(), cx))
+        .map(|d| match rows {
+            Some(rows) => d.child(rows.size_full().pb(t.space.s2)),
+            None => d
+                .child(section_label(Text::new(Key::MembersHeading).resolve(), cx))
                 .child(
                     div()
                         .px(t.space.s4)
                         .text_size(t.text.md)
                         .text_color(c.text_muted)
                         .child(Text::new(Key::MembersEmpty).resolve()),
-                )
+                ),
         });
     div()
         .debug_selector(|| "member-list".into())
