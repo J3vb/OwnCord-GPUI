@@ -463,7 +463,10 @@ impl ViewModels {
         }
         self.refresh_voice(cx);
         self.tree.update(cx, |_, cx| cx.notify());
-        self.members.update(cx, |_, cx| cx.notify());
+        self.members.update(cx, |m, cx| {
+            m.regroup();
+            cx.notify();
+        });
     }
 
     /// Whether `tree`, `members` and `windows` are `session`'s. The first
@@ -750,11 +753,16 @@ impl ViewModels {
                 | DeltaKind::RolesChanged { .. }
                 | DeltaKind::TimeoutsChanged { .. } => {
                     if holds {
-                        let changed = self.members.update(cx, |m, _| m.apply(delta));
+                        let changed = self.members.update(cx, |m, _| m.apply_later(delta));
                         out.members |= changed;
                         voice |= changed;
                     } else {
-                        self.rest.entry(session).or_default().members.apply(delta);
+                        // Regrouped when the server is shown.
+                        self.rest
+                            .entry(session)
+                            .or_default()
+                            .members
+                            .apply_later(delta);
                     }
                 }
                 DeltaKind::UnreadChanged { .. }
@@ -809,7 +817,10 @@ impl ViewModels {
             self.tree.update(cx, |_, cx| cx.notify());
         }
         if out.members {
-            self.members.update(cx, |_, cx| cx.notify());
+            self.members.update(cx, |m, cx| {
+                m.regroup();
+                cx.notify();
+            });
         }
         if out.dms {
             self.direct.update(cx, |_, cx| cx.notify());

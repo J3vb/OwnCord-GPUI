@@ -20,7 +20,7 @@ use owncord_ui::{Key, Text, Theme, parse_hex};
 use owncord_viewmodel::EmojiCatalog;
 use owncord_viewmodel::autocomplete::{
     EmojiSuggestion, MentionSource, MentionSuggestion, PickedMention, Token, Trigger, active_token,
-    channel_suggestions, emoji_suggestions, mention_suggestions,
+    channel_suggestions, emoji_suggestions, mention_matches, mention_suggestions,
 };
 
 use super::message_box::MessageBox;
@@ -149,13 +149,21 @@ impl MessageBox {
     fn find_token(&self, window: &mut Window, cx: &mut App) -> Option<(Token, Vec<Item>)> {
         let (session, channel) = self.place()?;
         let before = self.composer.text_before_caret(window, cx)?;
+        // No trigger character, no token: nothing below is worth doing.
+        if !before.contains(['@', '#', ':']) {
+            return None;
+        }
         let m = self.models.read(cx);
         let members = m.members.read(cx);
-        let rows: Vec<Arc<MemberRow>> = members
-            .members()
-            .iter()
-            .map(|x| Arc::clone(&x.row))
-            .collect();
+        let rows: Vec<Arc<MemberRow>> = if before.contains('@') {
+            members
+                .members()
+                .iter()
+                .map(|x| Arc::clone(&x.row))
+                .collect()
+        } else {
+            Vec::new()
+        };
         let me = m.servers.read(cx).user(session);
         let my_roles = me
             .and_then(|me| members.members().iter().find(|x| x.user == me))
@@ -180,14 +188,7 @@ impl MessageBox {
             recent_authors: &recent,
             me,
         };
-        let token = active_token(&before, |q| {
-            mention_suggestions(q, &src).iter().any(|s| {
-                matches!(
-                    s,
-                    MentionSuggestion::User { .. } | MentionSuggestion::Role { .. }
-                )
-            })
-        })?;
+        let token = active_token(&before, |q| mention_matches(q, &src))?;
         let items: Vec<Item> = match token.trigger {
             Trigger::Mention => {
                 // Members first, then roles, then the broadcasts, as drawn.

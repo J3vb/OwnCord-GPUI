@@ -78,6 +78,7 @@ pub struct DirectDock {
     /// The People tab's search box and chip (`true`: "All").
     pub(super) people_search: TextField,
     pub(super) people_filter: super::dm_people::PeopleFilter,
+    pub(super) people_rows: super::virtual_rows::VirtualRows<owncord_client::types::UserId>,
     /// The Requests tab's rows' busy state and refusals, and its confirm.
     pub(super) requests_ui: super::dm_requests::RequestsUi,
     /// The popup's resize handles' focus, by [`Handle::index`].
@@ -231,6 +232,7 @@ impl DirectDock {
             chat_search,
             people_search,
             people_filter: super::dm_people::PeopleFilter::Online,
+            people_rows: super::virtual_rows::VirtualRows::new(),
             requests_ui: super::dm_requests::RequestsUi::default(),
             resize_focus: Handle::ALL.map(|_| cx.focus_handle().tab_stop(true)),
             tabs_focus: cx.focus_handle().tab_stop(true),

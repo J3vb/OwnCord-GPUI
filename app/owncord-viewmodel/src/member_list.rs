@@ -39,6 +39,8 @@ pub struct MemberList {
     roles: Arc<[Arc<RoleRow>]>,
     timeouts: Arc<[MemberTimeout]>,
     groups: Arc<[MemberGroup]>,
+    /// Rows changed since the groups were made.
+    regroup_due: bool,
 }
 
 fn order(a: &Member, b: &Member) -> std::cmp::Ordering {
@@ -89,6 +91,11 @@ impl MemberList {
         &self.groups
     }
 
+    /// [`Self::groups`] as held: another allocation after every regroup.
+    pub fn groups_shared(&self) -> &Arc<[MemberGroup]> {
+        &self.groups
+    }
+
     /// The server's roles, highest position first.
     pub fn roles(&self) -> &[Arc<RoleRow>] {
         &self.roles
@@ -111,11 +118,24 @@ impl MemberList {
 
     /// Applies one delta. Returns whether the list changed.
     pub fn apply(&mut self, delta: &Delta) -> bool {
+        let changed = self.apply_later(delta);
+        self.regroup();
+        changed
+    }
+
+    /// [`Self::apply`] without the groups: call [`Self::regroup`] after the
+    /// last delta of a batch, or when the list is shown.
+    pub fn apply_later(&mut self, delta: &Delta) -> bool {
         let changed = self.apply_rows(delta);
-        if changed {
+        self.regroup_due |= changed;
+        changed
+    }
+
+    /// Makes the groups again if a delta since the last time changed rows.
+    pub fn regroup(&mut self) {
+        if std::mem::take(&mut self.regroup_due) {
             self.groups = group(&self.members, &self.roles).into();
         }
-        changed
     }
 
     fn apply_rows(&mut self, delta: &Delta) -> bool {
@@ -281,5 +301,21 @@ mod tests {
         // A member that arrives on its own starts offline.
         assert!(l.apply(&d(1, member(3, "cat"))));
         assert_eq!(l.members()[2].status(), UserStatus::Offline);
+    }
+
+    #[test]
+    fn a_batch_regroups_once_and_only_when_asked() {
+        let mut l = MemberList::new();
+        assert!(l.apply(&d(1, member(1, "a"))));
+        let before = Arc::clone(l.groups_shared());
+        for n in 2..=4 {
+            assert!(l.apply_later(&d(1, member(n, "b"))));
+        }
+        assert!(Arc::ptr_eq(&before, l.groups_shared()));
+        l.regroup();
+        let made = Arc::clone(l.groups_shared());
+        assert_eq!(made[0].entries.len(), 4);
+        l.regroup();
+        assert!(Arc::ptr_eq(&made, l.groups_shared()));
     }
 }

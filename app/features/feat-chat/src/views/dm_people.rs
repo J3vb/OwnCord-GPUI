@@ -3,10 +3,13 @@
 //! search box. A row opens or creates the DM; the phone calls the person and
 //! "Join" joins the voice channel they are in.
 
+use std::rc::Rc;
+use std::sync::Arc;
+
 use gpui::{
     AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
-    px,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, list,
+    prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{ChannelId, SessionId, UserId, UserStatus};
 use owncord_ui::components::Avatar;
@@ -132,8 +135,8 @@ pub(super) fn people(m: &ViewModels, session: SessionId, cx: &App) -> Vec<Person
         .filter(|x| Some(x.user) != me)
         .map(|x| Person {
             user: x.user,
-            name: SharedString::from(x.name.to_string()),
-            username: SharedString::from(x.row.username.to_string()),
+            name: SharedString::from(Arc::clone(&x.name)),
+            username: SharedString::from(Arc::clone(&x.row.username)),
             status: x.status(),
             playing: x.presence.activity.is_some(),
             line: line(x),
@@ -371,11 +374,13 @@ impl DirectDock {
         let t = *Theme::of(cx);
         let c = t.colors;
         let query = self.people_search.value(cx);
-        let rows: Vec<AnyElement> = shown(everyone, self.people_filter, &query)
-            .into_iter()
-            .enumerate()
-            .map(|(i, p)| self.person_row(i, p, cx))
-            .collect();
+        let rows: Rc<Vec<Person>> = Rc::new(
+            shown(everyone, self.people_filter, &query)
+                .into_iter()
+                .cloned()
+                .collect(),
+        );
+        self.people_rows.sync(rows.iter().map(|p| p.user).collect());
         let chips = PeopleFilter::ALL.map(|f| self.chip(f, count(everyone, f), cx));
         let empty = rows.is_empty();
         div()
@@ -414,16 +419,18 @@ impl DirectDock {
                     )
                 } else {
                     d.child(
-                        div()
-                            .id("dm-people-list")
-                            .flex_1()
-                            .min_h_0()
+                        div().id("dm-people-list").flex_1().min_h_0().child(
+                            list(
+                                self.people_rows.list(),
+                                cx.processor(move |this, i: usize, _, cx| {
+                                    let row = rows.get(i).map(|p| this.person_row(i, p, cx));
+                                    div().w_full().children(row).into_any_element()
+                                }),
+                            )
+                            .size_full()
                             .px(t.space.s2)
-                            .pb(t.space.s2)
-                            .overflow_y_scroll()
-                            .flex()
-                            .flex_col()
-                            .children(rows),
+                            .pb(t.space.s2),
+                        ),
                     )
                 }
             })

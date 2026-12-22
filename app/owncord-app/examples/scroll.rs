@@ -14,6 +14,9 @@
 //! Environment:
 //! - `MEASURE_SIZE=WxH`: window size (default 1280x800).
 //! - `SCROLL_ROWS`: channel length (default 10000).
+//! - `SCROLL_MEMBERS`: members of the server (default: the sample's five).
+//!   With it the server also has `SCROLL_CHANNELS` more channels
+//!   (default 100).
 //! - `SCROLL_FRAMES`: injected events per direction (default 3000, about
 //!   540,000 px).
 //! - `SCROLL_GATE_P99_MS`: exit with status 1 when the draw p99 is above it.
@@ -58,6 +61,12 @@ fn fling_delta(n: u64) -> f32 {
 
 fn load(session: SessionId, rows: u64, cx: &mut App, started: &owncord_app::Started) {
     fixtures::load(&started.models, session, 40, cx);
+    if let Ok(members) = i64::try_from(env_u64("SCROLL_MEMBERS", 0))
+        && members > 0
+    {
+        let channels = i64::try_from(env_u64("SCROLL_CHANNELS", 100)).unwrap_or(0);
+        fixtures::crowd(&started.models, session, members, channels, cx);
+    }
     let texts = owncord_bench::channel_texts(rows, 5);
     let Some(general) = ChannelId::new(fixtures::GENERAL) else {
         return;
@@ -151,8 +160,9 @@ fn run(rows: u64, cx: &mut App) {
             total / u32::try_from(phases.len().max(1)).unwrap_or(1)
         };
         println!(
-            "B5 rows={rows} px_each_way={travelled:.0} frames={} draw_ms p50={} p95={} p99={} max={} over16={} over33={} \
+            "B5 rows={rows} members={} px_each_way={travelled:.0} frames={} draw_ms p50={} p95={} p99={} max={} over16={} over33={} \
              mean_layout={} mean_prepaint={} mean_paint={}",
+            env_u64("SCROLL_MEMBERS", 5),
             draws.len(),
             ms(percentile(&draws, 0.5)),
             ms(percentile(&draws, 0.95)),
