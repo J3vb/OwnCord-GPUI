@@ -651,6 +651,44 @@ async fn an_unreadable_ready_is_said_and_the_full_state_asked_again() {
     h.finish().await;
 }
 
+/// The server takes `last_seq: 0` for a client that starts afresh and ends
+/// its call: a redial whose last `ready` was not read carries the old one.
+/// The state stays "unreadable or trying" until a `ready` was read.
+#[tokio::test(start_paused = true)]
+async fn an_unreadable_ready_on_a_resync_keeps_the_last_seq() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    let a = h.server.post(1, 2, "a");
+    h.window(1, &[a]).await;
+    h.server.script(|s| {
+        s.ready_patches = vec![json!({"channels": 5}); 2].into();
+    });
+    h.server.restart_process(0);
+    let mut seen = Vec::new();
+    h.until("a readable ready", Duration::from_secs(120), |h| {
+        let state = h.state();
+        if h.auths().len() > 2 {
+            seen.push(state.clone());
+        }
+        h.auths().len() == 4 && matches!(state, ConnectionState::Connected { .. })
+    })
+    .await;
+    let connected = |s: &ConnectionState| matches!(s, ConnectionState::Connected { .. });
+    assert_eq!(seen.iter().filter(|s| connected(s)).count(), 1, "{seen:?}");
+    let last: Vec<_> = h
+        .auths()
+        .iter()
+        .map(|a| a["payload"]["last_seq"].clone())
+        .collect();
+    assert_eq!(last, [0, 1, 1, 1]);
+    let b = h.server.post(1, 2, "b");
+    h.until("the new row", Duration::from_secs(10), |h| {
+        h.ids(1).last() == Some(&b)
+    })
+    .await;
+    h.finish().await;
+}
+
 /// A server that stays unreadable is not hammered, and Retry now still
 /// works.
 #[tokio::test(start_paused = true)]

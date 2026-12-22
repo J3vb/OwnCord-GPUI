@@ -166,6 +166,9 @@ pub enum VoiceSignal {
         /// announcement: the server no longer lists a call held here, and a
         /// [`VoiceSignal::Resumed`] with `after_restart` follows.
         after_restart: bool,
+        /// Every entry of the roster was read. When not, a call held here
+        /// that it does not list may still be the server's.
+        complete: bool,
     },
     /// The socket is authenticated again (after `ready` when there was a
     /// full resync, otherwise after `auth_ok`).
@@ -250,11 +253,13 @@ impl std::fmt::Debug for VoiceSignal {
                 me,
                 roster,
                 after_restart,
+                complete,
             } => f
                 .debug_struct("Ready")
                 .field("me", me)
                 .field("roster", &roster.len())
                 .field("after_restart", after_restart)
+                .field("complete", complete)
                 .finish(),
             Self::Resumed { me, after_restart } => f
                 .debug_struct("Resumed")
@@ -1285,6 +1290,8 @@ struct Task {
     backoff: Backoff,
     attempts: u64,
     full_state_owed: bool,
+    /// The last attempt ended with a sign-in that could not be read.
+    unreadable: bool,
     wake_next_dial: bool,
     leave_owed: bool,
     /// `voice_leave` frames queued to a writer and not yet written.
@@ -1415,6 +1422,7 @@ impl Task {
             rev: Rev::default(),
             attempts: 0,
             full_state_owed: false,
+            unreadable: false,
             wake_next_dial: false,
             leave_owed: p.leave_owed,
             leaves_unwritten: Arc::new(AtomicUsize::new(0)),
@@ -1671,6 +1679,7 @@ impl Task {
                         AttemptEnd::Busy(d) => Wait::Busy(d),
                         AttemptEnd::Unreadable => {
                             // Never a healthy connection: the wait grows.
+                            self.unreadable = true;
                             Wait::Unreadable(self.backoff.fail(&mut self.rng))
                         }
                         AttemptEnd::GapResume => Wait::Now,
@@ -1841,7 +1850,7 @@ impl Task {
         // auth: last_seq is the applied watermark (D-30).
         let auth = Auth {
             token: self.token.clone(),
-            last_seq: self.seq.applied,
+            last_seq: self.seq.last_seq(),
             epoch: PROTOCOL_EPOCH,
             active_channel_id: self.subs.panes().main_channel,
             full_state: self.full_state_owed,
@@ -2238,6 +2247,10 @@ impl Task {
                 }
                 Err(_) => {
                     bump(&self.counters.decode_failures);
+                    // The server answered and took the account: the sign-in
+                    // did not time out.
+                    self.first_auth = None;
+                    self.full_state_owed = true;
                     Some(AttemptEnd::Unreadable)
                 }
             },
@@ -2308,7 +2321,12 @@ impl Task {
         // Only a `ready` that was read settles an owed `full_state`; a
         // replay leaves it owed for the next auth.
         self.full_state_owed |= ctx.expect_ready;
-        self.set_state(ConnectionState::Connected { attempt: live.id });
+        // After a sign-in that could not be read, this one counts once its
+        // `ready` was: the banner would blink away on every try.
+        self.unreadable &= ctx.expect_ready;
+        if !self.unreadable {
+            self.set_state(ConnectionState::Connected { attempt: live.id });
+        }
         // Step 5: a leave owed from while the socket was down, or queued to
         // the previous socket and never written, before ready.
         let unwritten = self.leaves_unwritten.swap(0, Ordering::AcqRel) > 0;
@@ -2384,7 +2402,11 @@ impl Task {
                     self.seq.new_epoch();
                     ctx.expect_ready = true;
                 }
+                self.seq.settle();
                 self.full_state_owed = false;
+                if std::mem::take(&mut self.unreadable) {
+                    self.set_state(ConnectionState::Connected { attempt: live.id });
+                }
                 self.counters
                     .decode_failures
                     .fetch_add(u64::from(r.skipped()), Ordering::Relaxed);
@@ -2427,6 +2449,7 @@ impl Task {
                         me,
                         roster: r.voice_states.to_vec(),
                         after_restart: self.restart_recovery,
+                        complete: r.voice_states.skipped() == 0,
                     });
                 }
                 self.resignal_refilled(&fills);

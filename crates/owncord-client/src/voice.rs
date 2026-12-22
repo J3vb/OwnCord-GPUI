@@ -1494,6 +1494,7 @@ impl VoiceOrchestrator {
                 me,
                 roster,
                 after_restart,
+                complete,
             } => {
                 if let Some(s) = st.sessions.get_mut(&session) {
                     s.server_left = None;
@@ -1504,6 +1505,11 @@ impl VoiceOrchestrator {
                         .iter()
                         .any(|r| r.user_id == me && r.channel_id == owner.channel)
                 {
+                    if !complete {
+                        // The entry that could not be read may be the
+                        // user's own: the call goes on.
+                        return;
+                    }
                     // The server no longer has the call.
                     self.end_by_server(
                         st,
