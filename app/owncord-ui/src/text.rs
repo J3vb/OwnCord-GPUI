@@ -99,6 +99,10 @@ pub enum Key {
     OfflineReconnecting,
     /// "The server is restarting. Retrying in {seconds} s".
     OfflineRestart,
+    /// Offline banner, before an announced restart. Argument: seconds.
+    RestartIn,
+    /// Offline banner, at the end of the restart countdown.
+    RestartNow,
     /// "The server is busy. Reconnecting soon".
     OfflineBusy,
     /// "This version of OwnCord cannot read ... Trying again in {seconds} s".
@@ -107,6 +111,16 @@ pub enum Key {
     OfflineRetryNow,
     /// "Message waits until you are back online" (the composer offline).
     ComposerOffline,
+    /// "You can't send messages until {time}" (a timeout; the composer).
+    PostTimedOut,
+    /// "New members can post in {time}" (a countdown; the composer).
+    PostNewMember,
+    /// "Text chat is turned off in this voice channel".
+    PostVoiceChatOff,
+    /// "Only moderators can post in announcement channels".
+    PostAnnouncementOnly,
+    /// "You don't have permission to send messages here".
+    PostNotAllowed,
     /// "Welcome to #{channel}" (an empty channel).
     ChannelWelcome,
     /// "This is the start of the channel. Say hi!".
@@ -1309,12 +1323,19 @@ fn english(key: Key) -> &'static str {
         Key::OfflineRetryIn => "Connection lost. Retrying in {seconds} s",
         Key::OfflineReconnecting => "Connection lost. Reconnecting…",
         Key::OfflineRestart => "The server is restarting. Retrying in {seconds} s",
+        Key::RestartIn => "Server restarting in {seconds} seconds…",
+        Key::RestartNow => "Server restarting…",
         Key::OfflineBusy => "The server is busy. Reconnecting soon",
         Key::OfflineUnreadable => {
             "This version of OwnCord cannot read what the server sent. Trying again in {seconds} s"
         }
         Key::OfflineRetryNow => "Retry now",
         Key::ComposerOffline => "Message waits until you are back online",
+        Key::PostTimedOut => "You can't send messages until {time}",
+        Key::PostNewMember => "New members can post in {time}",
+        Key::PostVoiceChatOff => "Text chat is turned off in this voice channel",
+        Key::PostAnnouncementOnly => "Only moderators can post in announcement channels",
+        Key::PostNotAllowed => "You don't have permission to send messages here",
         Key::ChannelWelcome => "Welcome to #{channel}",
         Key::ChannelWelcomeHint => "This is the start of the channel. Say hi!",
         Key::DayToday => "Today",

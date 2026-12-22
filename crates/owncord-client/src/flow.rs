@@ -11,6 +11,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use owncord_core::Warm;
 use owncord_persist::AppPaths;
@@ -20,7 +21,7 @@ use owncord_proto::payloads::HealthReply;
 use owncord_proto::{ChannelId, SessionId, UserId};
 use owncord_transport::{
     AddrError, AddrPolicy, PendingCert, PinError, PinStore, ServerAddr, ServerKey, Transport,
-    TransportError, TransportOptions,
+    TransportError, TransportOptions, typed_address,
 };
 use secrecy::SecretString;
 
@@ -132,7 +133,8 @@ fn transport_kind(e: &TransportError) -> FailureKind {
         | TransportError::Tls
         | TransportError::Proxy
         | TransportError::Io(_)
-        | TransportError::Closed => FailureKind::Unreachable,
+        | TransportError::Closed
+        | TransportError::WebPage => FailureKind::Unreachable,
         _ => FailureKind::Server,
     }
 }
@@ -164,9 +166,13 @@ pub struct Retry<T> {
     pub error: FlowError,
 }
 
+/// How long the server has to end the sign-in of a removed account.
+const FORGET_LOGOUT: Duration = Duration::from_secs(2);
+
 /// A parsed server address and the transport for it.
 #[derive(Debug, Clone)]
 pub struct Target {
+    address: String,
     transport: Arc<Transport>,
 }
 
@@ -174,6 +180,11 @@ impl Target {
     /// The server's key (TLS-3).
     pub fn key(&self) -> &ServerKey {
         self.transport.addr().key()
+    }
+
+    /// The address to keep: as typed, without the rest of a pasted link.
+    pub fn address(&self) -> &str {
+        &self.address
     }
 }
 
@@ -269,14 +280,35 @@ impl SignInFlow {
 
     /// Removes the folders and keychain entries of `users` at the server
     /// `key`: token, remembered password, outbox key and identity key
-    /// (KEY-6, forget). Absent entries count as removed; without a keychain
+    /// (KEY-6, forget). The sign-in of a token found there is then
+    /// ended on the server, if it answers in time. Absent entries count as removed; without a keychain
     /// there is nothing to remove. Returns whether everything went.
     pub async fn forget_accounts(&self, key: &str, users: &[UserId]) -> bool {
+        self.forget_accounts_with(key, users, |token| async move {
+            if let Ok(target) = self.target(key) {
+                let _ = target.transport.logout(&token).await;
+            }
+        })
+        .await
+    }
+
+    async fn forget_accounts_with<F: Future<Output = ()>>(
+        &self,
+        key: &str,
+        users: &[UserId],
+        logout: impl Fn(SecretString) -> F,
+    ) -> bool {
         let mut all = self.remove_account_dirs(key, users).await;
         let Some(keychain) = &self.keychain else {
             return all;
         };
+        let mut tokens = Vec::new();
         for &user in users {
+            if let Ok(name) = KeychainAccount::new(AccountKind::Token, user, key)
+                && let Ok(Some(token)) = keychain.get(&name).await
+            {
+                tokens.push(token);
+            }
             for kind in [
                 AccountKind::Token,
                 AccountKind::Password,
@@ -288,6 +320,9 @@ impl SignInFlow {
                     Err(_) => false,
                 };
             }
+        }
+        for token in tokens {
+            let _ = tokio::time::timeout(FORGET_LOGOUT, logout(token)).await;
         }
         all
     }
@@ -398,9 +433,11 @@ impl SignInFlow {
     ///
     /// [`FlowError::Address`] or [`FlowError::Transport`].
     pub fn target(&self, address: &str) -> Result<Target, FlowError> {
-        let addr = ServerAddr::parse(address.trim(), self.policy)?;
+        let address = typed_address(address, self.policy)?;
+        let addr = ServerAddr::parse(&address, self.policy)?;
         let transport = Transport::new(addr, Arc::clone(&self.pins), self.options)?;
         Ok(Target {
+            address,
             transport: Arc::new(transport),
         })
     }
@@ -621,6 +658,35 @@ mod tests {
             ),
             "no keychain is not the same as no entry"
         );
+    }
+
+    /// A server removed after a restart: its stored sign-ins end there too,
+    /// and leave the keychain also when the server does not answer.
+    #[tokio::test(start_paused = true)]
+    async fn forgetting_a_server_ends_its_stored_sign_ins() {
+        let keychain = Keychain::new(Arc::new(KeyringBackend::in_memory().unwrap()));
+        let flow = SignInFlow::new(
+            Arc::new(PinStore::new(None)),
+            Some(keychain.clone()),
+            AddrPolicy::default(),
+        );
+        let (a, b) = (UserId::new(1).unwrap(), UserId::new(2).unwrap());
+        let entry = |u| KeychainAccount::new(AccountKind::Token, u, "s:443").unwrap();
+        for (u, token) in [(a, "token-a"), (b, "token-b")] {
+            keychain.set(&entry(u), token.into()).await.unwrap();
+        }
+        let ended = std::sync::Mutex::new(Vec::new());
+        let all = flow
+            .forget_accounts_with("s:443", &[a, b], |token| {
+                ended.lock().unwrap().push(token.expose_secret().to_owned());
+                std::future::pending::<()>()
+            })
+            .await;
+        assert!(all);
+        assert_eq!(*ended.lock().unwrap(), ["token-a", "token-b"]);
+        for u in [a, b] {
+            assert!(keychain.get(&entry(u)).await.unwrap().is_none());
+        }
     }
 
     /// Edge case: a server removed from the list with no live session (the

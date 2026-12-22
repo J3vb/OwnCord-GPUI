@@ -93,6 +93,7 @@ impl ApiError {
                         | TransportError::Proxy
                         | TransportError::Io(_)
                         | TransportError::Closed
+                        | TransportError::WebPage
                 ) || matches!(e, TransportError::Http { status, .. } if *status >= 500)
             }
             Self::BadReply | Self::Unavailable => false,

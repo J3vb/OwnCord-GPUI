@@ -250,6 +250,10 @@ impl ViewModels {
                 }
                 DeltaKind::PoliciesChanged { policies } => {
                     let cards = self.link_cards(session) != policies.link_cards;
+                    // Whether a channel takes messages follows these two.
+                    let held = self.policies(session);
+                    out.tree |= held.voice_text_chat != policies.voice_text_chat
+                        || held.new_member_wait_until_ms != policies.new_member_wait_until_ms;
                     self.policies.insert(session, Arc::clone(policies));
                     // Embeds under messages follow the link-card switch.
                     if cards {

@@ -91,11 +91,14 @@ pub struct SnapshotFile {
     /// The channel open in the main pane last.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_channel: Option<i64>,
+    /// The user's Idle was chosen, not automatic.
+    #[serde(default)]
+    pub idle_chosen: bool,
 }
 
 impl Document for SnapshotFile {
     const VERSION: u32 = 1;
-    const KEYS: &'static [&'static str] = &["channels", "unread", "last_channel"];
+    const KEYS: &'static [&'static str] = &["channels", "unread", "last_channel", "idle_chosen"];
 
     fn migrations() -> &'static [Migration] {
         &[]
@@ -181,6 +184,7 @@ mod tests {
                 last_message: Some(94),
             }],
             last_channel: Some(5),
+            idle_chosen: true,
         }
     }
 

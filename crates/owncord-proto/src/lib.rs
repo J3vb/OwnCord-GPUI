@@ -30,7 +30,7 @@ mod generated {
     include!(concat!(env!("OUT_DIR"), "/generated.rs"));
 }
 
-pub use envelope::{ClientFrame, Envelope, MAX_WS_MESSAGE_BYTES};
+pub use envelope::{ClientFrame, Envelope, MAX_SIGN_IN_BYTES, MAX_WS_MESSAGE_BYTES};
 pub use error::{DecodeError, DecodeErrorKind, decode_json};
 pub use generated::{
     ChatMessageKind, ClientMsgType, CommandDeadline, OWNCORD_COMMIT, PROTOCOL_EPOCH, RestErrorCode,

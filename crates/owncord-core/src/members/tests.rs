@@ -222,6 +222,12 @@ fn timeouts_replace_wholesale_and_unreadable_times_are_dropped() {
     assert_eq!(m.timeouts()[0].user, uid(2));
     assert_eq!(m.timeouts()[0].expires_at_ms, 1_792_069_200_000);
     assert!(m.set_timeouts(&list).is_empty());
+    // A device clock a minute behind the server's: the same moment here.
+    m.set_clock_offset(60_000);
+    m.set_timeouts(&list);
+    assert_eq!(m.timeouts()[0].expires_at_ms, 1_792_069_140_000);
+    m.set_clock_offset(0);
+    m.set_timeouts(&list);
     // An older server's ready without the key clears them.
     let members = [wire_member(1, "a", "online")];
     let d = m.apply_ready(ReadyMembers {

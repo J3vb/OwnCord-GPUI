@@ -175,7 +175,6 @@ impl ChatActions for Chat {
         _: SessionId,
         status: Option<UserStatus>,
         custom: Option<String>,
-        _: UserStatus,
         _: &mut App,
     ) {
         self.0.3.borrow_mut().push((status, custom));
@@ -1615,7 +1614,7 @@ fn unread_counts_reach_the_tab_and_end_with_the_channel(cx: &mut TestAppContext)
 /// custom status, and Escape closes the menu.
 #[gpui::test]
 fn the_status_menu_sets_a_status_and_a_custom_status(cx: &mut TestAppContext) {
-    use owncord_client::types::UserId;
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev, UserId};
 
     let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
     vcx.update(|_, cx| {
@@ -1637,7 +1636,25 @@ fn the_status_menu_sets_a_status_and_a_custom_status(cx: &mut TestAppContext) {
         "closes on a pick"
     );
     assert_eq!(sent.3.borrow().as_slice(), &[(Some(UserStatus::Dnd), None)]);
-    // The bar shows the pick at once, before any echo.
+    // The session puts the pick in the viewer's member row at once; the bar
+    // reads it there.
+    let row = owncord_client::types::PresenceRow::new(UserStatus::Dnd);
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(2),
+                    vec![DeltaKind::PresenceChanged {
+                        user: UserId::new(1).unwrap(),
+                        presence: Arc::new(row),
+                    }],
+                ),
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
     let shown = vcx.update(|_, cx| shell.read(cx).own_presence(cx).status);
     assert_eq!(shown, UserStatus::Dnd);
 
@@ -1668,7 +1685,11 @@ fn the_status_menu_sets_a_status_and_a_custom_status(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_offline_banner_offers_retry_until_reconnected(cx: &mut TestAppContext) {
     use owncord_client::types::{AttemptId, ConnectionState};
-    let (_shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let placeholder = |vcx: &mut VisualTestContext| {
+        vcx.read_entity(&shell, |s, cx| s.composer().placeholder(cx).to_string())
+    };
+    let online = placeholder(&mut vcx);
     assert!(vcx.debug_bounds("offline-banner").is_none());
     let set = |vcx: &mut VisualTestContext, state: ConnectionState| {
         vcx.update(|_, cx| {
@@ -1690,6 +1711,7 @@ fn the_offline_banner_offers_retry_until_reconnected(cx: &mut TestAppContext) {
         },
     );
     assert!(vcx.debug_bounds("offline-banner").is_some());
+    assert_ne!(placeholder(&mut vcx), online);
     let retry = bounds(&mut vcx, "offline-retry-now");
     vcx.simulate_click(retry.center(), gpui::Modifiers::none());
     assert_eq!(sent.4.borrow().as_slice(), [session()]);
@@ -1698,9 +1720,23 @@ fn the_offline_banner_offers_retry_until_reconnected(cx: &mut TestAppContext) {
         &mut vcx,
         ConnectionState::Connected {
             attempt: AttemptId(2),
+            restart_at: None,
         },
     );
     assert!(vcx.debug_bounds("offline-banner").is_none());
+
+    // An announced restart is told, and everything still works.
+    let at = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    set(
+        &mut vcx,
+        ConnectionState::Connected {
+            attempt: AttemptId(2),
+            restart_at: Some(at),
+        },
+    );
+    assert!(vcx.debug_bounds("offline-banner").is_some());
+    assert!(vcx.debug_bounds("offline-retry-now").is_none());
+    assert_eq!(placeholder(&mut vcx), online);
 }
 
 fn click(vcx: &mut VisualTestContext, name: &'static str) {
@@ -2848,6 +2884,116 @@ fn map_vote(following: bool) -> owncord_client::types::ThreadRow {
 
 fn thread_shown(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> Option<ChannelId> {
     vcx.read_entity(shell, |s, cx| s.thread_panel().read(cx).thread())
+}
+
+/// The sample's channels where the viewer's `can_send` in General is
+/// `general` and elsewhere `elsewhere`, and the viewer's timeout.
+fn posting(
+    models: &Entity<ViewModels>,
+    vcx: &mut VisualTestContext,
+    rev: u64,
+    (general, elsewhere): (bool, bool),
+    timeout_until_ms: Option<i64>,
+) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, MemberTimeout, Rev, UserId};
+    let channels = fixtures::channels()
+        .iter()
+        .map(|c| {
+            let mut c = (**c).clone();
+            c.can_send = Some(if c.id == ch(fixtures::GENERAL) {
+                general
+            } else {
+                elsewhere
+            });
+            Arc::new(c)
+        })
+        .collect();
+    let timeouts = timeout_until_ms
+        .map(|ms| MemberTimeout::new(UserId::new(1).unwrap(), ms))
+        .into_iter()
+        .collect();
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(rev),
+                    vec![
+                        DeltaKind::ChannelTreeChanged { channels },
+                        DeltaKind::TimeoutsChanged { timeouts },
+                    ],
+                ),
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
+}
+
+/// Where the viewer may not post, the box takes nothing and says why; what
+/// was typed stays, with the reason above it, and goes out once they may.
+#[gpui::test]
+fn a_box_where_the_viewer_may_not_post_is_locked(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let placeholder = |vcx: &mut VisualTestContext| {
+        vcx.read_entity(&shell, |s, cx| s.composer().placeholder(cx).to_string())
+    };
+    let open_text = placeholder(&mut vcx);
+    vcx.simulate_input("half");
+    posting(&models, &mut vcx, 2, (false, true), None);
+    assert_eq!(
+        placeholder(&mut vcx),
+        "You don't have permission to send messages here"
+    );
+    assert!(vcx.debug_bounds("posting-reason").is_some());
+    vcx.simulate_input("x");
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(composer_text(&shell, &mut vcx), "half");
+    assert!(sent.0.borrow().is_empty());
+
+    // Another channel is open, and the draft comes back into the locked box.
+    vcx.simulate_keystrokes("alt-down");
+    vcx.simulate_input("elsewhere");
+    assert_eq!(composer_text(&shell, &mut vcx), "elsewhere");
+    vcx.simulate_keystrokes("alt-up");
+    assert_eq!(composer_text(&shell, &mut vcx), "half");
+    vcx.simulate_input("x");
+    assert_eq!(composer_text(&shell, &mut vcx), "half");
+
+    posting(&models, &mut vcx, 3, (true, true), None);
+    assert_eq!(placeholder(&mut vcx), open_text);
+    assert!(vcx.debug_bounds("posting-reason").is_none());
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(
+        sent.0.borrow().last().cloned(),
+        Some((session(), ch(1), "half".to_owned()))
+    );
+}
+
+/// A timeout locks the thread's box as well, which follows its channel, and
+/// both say when it ends.
+#[gpui::test]
+fn a_timeout_locks_the_thread_too(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    thread_delta(&models, &mut vcx, 2, vec![map_vote(false)]);
+    click(&mut vcx, "thread-chip-3");
+    let until = 4_102_444_800_000; // 2100-01-01 00:00 UTC
+    posting(&models, &mut vcx, 3, (false, false), Some(until));
+    let texts = vcx.read_entity(&shell, |s, cx| {
+        let thread = s.thread_panel().read(cx).composer().placeholder(cx);
+        [s.composer().placeholder(cx), thread]
+    });
+    for t in texts {
+        assert_eq!(t, "You can't send messages until 2100-01-01 00:00");
+    }
+    vcx.simulate_input("gg");
+    vcx.simulate_keystrokes("enter");
+    assert!(sent.0.borrow().is_empty());
+    // Over, and the server says so.
+    posting(&models, &mut vcx, 4, (true, true), None);
+    vcx.simulate_input("gg");
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(sent.0.borrow().len(), 1);
 }
 
 /// The starter's chip opens the thread in place of the members: the

@@ -112,6 +112,9 @@ shows the full date and time.
 - Offline: a yellow banner under the top bar with the retry countdown and
   Retry now; content stays readable but dimmed; the composer says the message
   waits until the client is back online (the outbox, section 4.6).
+- No posting here: the composer is read-only and its placeholder says why, as
+  in the current client; text it still holds stays, with the reason on a
+  muted line above it.
 
 ## UI-08 Server tabs
 

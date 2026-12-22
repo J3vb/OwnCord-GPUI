@@ -257,10 +257,9 @@ impl ChatActions for ClientChat {
         session: SessionId,
         status: Option<UserStatus>,
         custom_status: Option<String>,
-        current: UserStatus,
         _cx: &mut App,
     ) {
-        if let Err(e) = self.0.set_presence(session, status, custom_status, current) {
+        if let Err(e) = self.0.set_presence(session, status, custom_status) {
             tracing::warn!(error = %e, "status change not queued");
         }
     }

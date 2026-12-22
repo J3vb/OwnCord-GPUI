@@ -245,6 +245,9 @@ mod tests {
                 position: 0,
                 topic: None,
                 can_send: None,
+                can_bypass_slow_mode: None,
+                slow_mode: 0,
+                text_chat: None,
                 can_delete_others: None,
                 can_pin: None,
                 can_react: None,
@@ -254,6 +257,7 @@ mod tests {
             }],
             unread: Vec::new(),
             last_channel: ChannelId::new(5),
+            idle_chosen: false,
         }
     }
 

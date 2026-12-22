@@ -5,9 +5,10 @@
 //! an `error` or after 15 s. A failed entry stays reconcilable. After every
 //! `auth_ok`, an entry whose frame was written but not acknowledged is
 //! re-sent once with the same `client_message_id`; an entry never written is
-//! sent. User Retry reuses the id; an expired id is never re-minted.
+//! sent. They are written in order and paced ([`Outbox::next_due`]), so a
+//! full queue stays inside the server's rate limit and slow mode. User Retry reuses the id; an expired id is never re-minted.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -25,6 +26,19 @@ pub const MAX_OUTBOX_ENTRIES: usize = 64;
 pub const MAX_OUTBOX_BYTES: usize = 128 * 1024;
 /// A written entry with no acknowledgement fails after this long.
 pub const ACK_TIMEOUT: Duration = Duration::from_secs(15);
+/// At most [`SEND_BURST`] messages are written per this long. The server
+/// takes 10 a second; half of that stays under it when the network bunches
+/// two windows together.
+pub const SEND_WINDOW: Duration = Duration::from_secs(1);
+/// See [`SEND_WINDOW`].
+pub const SEND_BURST: usize = 5;
+/// Added to a channel's slow-mode time: the server counts from when it took
+/// the last message, a little after it was written here.
+const SLOW_MODE_MARGIN: Duration = Duration::from_millis(500);
+/// The longest slow mode a queued message waits out. Under a longer one it
+/// is written at once and the server answers: a message that goes out
+/// minutes later on its own would surprise its author.
+pub const MAX_SLOW_MODE_WAIT: Duration = Duration::from_secs(60);
 /// The longest retry window the protocol allows (24 h).
 pub const MAX_RETRY_WINDOW: Duration = Duration::from_secs(24 * 60 * 60);
 /// Acknowledged ids remembered so a late duplicate ack is a no-op.
@@ -131,6 +145,14 @@ struct Entry {
     written_at: Option<Instant>,
     /// The one transport re-send after an `auth_ok` was used.
     resent: bool,
+    /// To be written once its turn comes; its acknowledgement time has not
+    /// started.
+    owed: bool,
+    /// It was queued while offline, so it waits out slow mode. A message
+    /// sent while connected does not: the server's refusal is its answer.
+    queued: bool,
+    /// The envelope id the sender asked for.
+    asked: Option<RequestId>,
 }
 
 impl std::fmt::Debug for Entry {
@@ -188,6 +210,10 @@ impl std::fmt::Debug for Ack {
 pub struct Outbox {
     entries: VecDeque<Entry>,
     acked: VecDeque<(ClientMessageId, MessageId)>,
+    /// When the last [`SEND_BURST`] messages were written, oldest first.
+    written: VecDeque<Instant>,
+    /// When the last message was written to each channel.
+    last_in: BTreeMap<ChannelId, Instant>,
     /// Told of every entry that comes or goes.
     kept: Option<Arc<dyn UnsentSink>>,
 }
@@ -226,6 +252,9 @@ impl Outbox {
                 request: None,
                 written_at: None,
                 resent: false,
+                owed: false,
+                queued: false,
+                asked: None,
             });
         }
         self.kept = Some(unsent.sink);
@@ -320,6 +349,9 @@ impl Outbox {
             request: None,
             written_at: None,
             resent: false,
+            owed: false,
+            queued: false,
+            asked: None,
         });
         self.keep();
         Ok(id)
@@ -334,9 +366,18 @@ impl Outbox {
         now: Instant,
     ) -> Option<ChatSend> {
         let e = self.entries.iter_mut().find(|e| e.id == id)?;
+        e.resent |= e.written_at.is_some();
         e.request = Some(request);
         e.written_at = Some(now);
         e.state = EntryState::Pending;
+        e.owed = false;
+        if self.written.len() >= SEND_BURST {
+            self.written.pop_front();
+        }
+        self.written.push_back(now);
+        self.last_in
+            .retain(|_, t| now.saturating_duration_since(*t) <= MAX_SLOW_MODE_WAIT * 2);
+        self.last_in.insert(e.channel, now);
         Some(ChatSend {
             channel_id: e.channel,
             content: e.content.to_string(),
@@ -347,12 +388,12 @@ impl Outbox {
         })
     }
 
-    /// The entries to write after an `auth_ok`, in order: those never
-    /// written, and those written but not acknowledged that have not used
-    /// their one re-send (which this marks used). Entries that failed by
-    /// refusal or expiry wait for the user.
+    /// After an `auth_ok`, owes the server the entries never written and
+    /// those written but not acknowledged that have not used their one
+    /// re-send. Entries that failed by refusal or expiry wait for the user.
+    /// Returns the entries whose shown state changed.
     pub fn after_auth_ok(&mut self) -> Vec<ClientMessageId> {
-        let mut out = Vec::new();
+        let mut changed = Vec::new();
         for e in &mut self.entries {
             let retryable = matches!(
                 e.state,
@@ -361,14 +402,68 @@ impl Outbox {
             if !retryable {
                 continue;
             }
-            if e.written_at.is_none() {
-                out.push(e.id);
-            } else if !e.resent {
-                e.resent = true;
-                out.push(e.id);
+            if !e.owed && e.written_at.is_some() && e.resent {
+                continue;
+            }
+            e.owed = true;
+            // A re-send needs no wait: the server answers one it took from
+            // its receipt, and one it never got cost no slow mode.
+            e.queued = e.written_at.is_none();
+            if e.state != EntryState::Pending {
+                e.state = EntryState::Pending;
+                changed.push(e.id);
             }
         }
-        out
+        changed
+    }
+
+    /// Owes the server the entry `id` the user sends or retries while
+    /// connected, with `request` as its envelope id.
+    pub fn owe(&mut self, id: ClientMessageId, request: Option<RequestId>) {
+        if let Some(e) = self.entries.iter_mut().find(|e| e.id == id) {
+            e.owed = true;
+            e.queued = false;
+            e.asked = request;
+        }
+    }
+
+    /// The envelope id asked for with [`Outbox::owe`].
+    pub fn take_request(&mut self, id: ClientMessageId) -> Option<RequestId> {
+        self.entries.iter_mut().find(|e| e.id == id)?.asked.take()
+    }
+
+    /// The owed entry to write next and when its turn is (at or before
+    /// `now`: at once). A channel's entries keep their order; a channel that
+    /// waits for its slow mode (`slow_mode`, zero for none) holds up no
+    /// other.
+    pub fn next_due(
+        &self,
+        now: Instant,
+        slow_mode: impl Fn(ChannelId) -> Duration,
+    ) -> Option<(Instant, ClientMessageId)> {
+        let mut seen = BTreeSet::new();
+        let (at, id) = self
+            .entries
+            .iter()
+            .filter(|e| e.owed && seen.insert(e.channel))
+            .map(|e| {
+                let gap = Some(slow_mode(e.channel))
+                    .filter(|g| e.queued && !g.is_zero() && *g <= MAX_SLOW_MODE_WAIT);
+                let at = self
+                    .last_in
+                    .get(&e.channel)
+                    .zip(gap)
+                    .map_or(now, |(last, gap)| (*last + gap + SLOW_MODE_MARGIN).max(now));
+                (at, e.id)
+            })
+            // The first of the earliest: the order they were sent in.
+            .min_by_key(|(at, _)| *at)?;
+        let burst = self
+            .written
+            .front()
+            .filter(|_| self.written.len() >= SEND_BURST)
+            .map_or(at, |first| *first + SEND_WINDOW);
+        Some((at.max(burst), id))
     }
 
     /// Entries never written yet (sent at once while connected).
@@ -437,6 +532,7 @@ impl Outbox {
             .iter_mut()
             .find(|e| e.request == Some(request))?;
         e.state = EntryState::Failed(FailReason::Refused(code));
+        e.owed = false;
         Some(e.id)
     }
 
@@ -456,10 +552,12 @@ impl Outbox {
             let expired = now_ms.saturating_sub(e.id.millis()) > window_ms;
             if expired && e.state != EntryState::Failed(FailReason::Expired) {
                 e.state = EntryState::Failed(FailReason::Expired);
+                e.owed = false;
                 changed.push(e.id);
                 continue;
             }
             if e.state == EntryState::Pending
+                && !e.owed
                 && e.written_at
                     .is_some_and(|t| now.saturating_duration_since(t) >= ACK_TIMEOUT)
             {
@@ -612,13 +710,117 @@ mod tests {
         let a = o.enqueue(ch(), "hi", NOW_MS, [1; 16]).unwrap();
         let b = o.enqueue(ch(), "never written", NOW_MS, [2; 16]).unwrap();
         let first = o.frame_for(a, req(1), t).unwrap();
-        assert_eq!(o.after_auth_ok(), vec![a, b]);
+        assert!(o.after_auth_ok().is_empty(), "both still show as sending");
+        assert_eq!(due(&o, t), Some((t, a)));
         let again = o.frame_for(a, req(3), t).unwrap();
         assert_eq!(first.client_message_id, again.client_message_id);
+        // Cut before `b` was written: it is still owed, `a` is not.
+        o.after_auth_ok();
+        assert_eq!(due(&o, t), Some((t, b)));
         o.frame_for(b, req(4), t).unwrap();
+        assert_eq!(due(&o, t), None);
         // The one re-send of `a` is used; `b` gets its own one re-send.
-        assert_eq!(o.after_auth_ok(), vec![b]);
-        assert!(o.after_auth_ok().is_empty());
+        o.after_auth_ok();
+        assert_eq!(due(&o, t), Some((t, b)));
+        o.frame_for(b, req(5), t).unwrap();
+        o.after_auth_ok();
+        assert_eq!(due(&o, t), None);
+    }
+
+    fn due(o: &Outbox, now: Instant) -> Option<(Instant, ClientMessageId)> {
+        o.next_due(now, |_| Duration::ZERO)
+    }
+
+    /// Writes everything whose turn comes, and returns when each went out.
+    fn drain(
+        o: &mut Outbox,
+        from: Instant,
+        slow: impl Fn(ChannelId) -> Duration,
+    ) -> Vec<(Duration, ClientMessageId)> {
+        let mut now = from;
+        let mut out = Vec::new();
+        while let Some((at, id)) = o.next_due(now, &slow) {
+            now = at;
+            o.frame_for(id, req(9), now).unwrap();
+            out.push((now - from, id));
+        }
+        out
+    }
+
+    #[test]
+    fn a_full_queue_stays_inside_the_rate_limit_and_in_order() {
+        let t = Instant::now();
+        let mut o = Outbox::new();
+        let ids: Vec<_> = (0..MAX_OUTBOX_ENTRIES)
+            .map(|i| {
+                let b = u8::try_from(i).unwrap();
+                o.enqueue(ch(), "m", NOW_MS, [b; 16]).unwrap()
+            })
+            .collect();
+        o.after_auth_ok();
+        let sent = drain(&mut o, t, |_| Duration::ZERO);
+        assert_eq!(sent.iter().map(|s| s.1).collect::<Vec<_>>(), ids);
+        for w in sent.windows(SEND_BURST + 1) {
+            assert!(w[SEND_BURST].0 - w[0].0 >= SEND_WINDOW, "{w:?}");
+        }
+        // Waiting for a turn is not waiting for an answer.
+        assert_eq!(sent.last().unwrap().0, Duration::from_secs(12));
+    }
+
+    #[test]
+    fn queued_messages_wait_out_slow_mode_per_channel() {
+        let t = Instant::now();
+        let other = ChannelId::new(6).unwrap();
+        let slow = |secs| move |c: ChannelId| Duration::from_secs(if c == ch() { secs } else { 0 });
+        let mut o = Outbox::new();
+        let a = o.enqueue(ch(), "a", NOW_MS, [1; 16]).unwrap();
+        let b = o.enqueue(ch(), "b", NOW_MS, [2; 16]).unwrap();
+        let c = o.enqueue(other, "c", NOW_MS, [3; 16]).unwrap();
+        o.after_auth_ok();
+        let sent = drain(&mut o, t, slow(10));
+        let ms = Duration::from_millis;
+        assert_eq!(sent, [(ms(0), a), (ms(0), c), (ms(10_500), b)]);
+        assert!(
+            o.expire(t + ms(16_000), NOW_MS, MAX_RETRY_WINDOW) == [a, c],
+            "b's acknowledgement time starts when it is written"
+        );
+        for (n, id) in [a, b, c].into_iter().enumerate() {
+            let m = MessageId::new(i64::try_from(n).unwrap() + 1).unwrap();
+            o.acknowledge(Some(id), None, m);
+        }
+        // Sent while connected, or under a long slow mode: the server
+        // answers.
+        let live = o.enqueue(ch(), "live", NOW_MS, [4; 16]).unwrap();
+        o.owe(live, Some(req(7)));
+        assert_eq!(o.take_request(live), Some(req(7)));
+        let now = t + ms(11_000);
+        assert_eq!(o.next_due(now, slow(10)), Some((now, live)));
+        o.after_auth_ok();
+        assert_eq!(
+            o.next_due(now, slow(10)),
+            Some((t + ms(21_000), live)),
+            "cut before it was written: now it is a queued one"
+        );
+        assert_eq!(o.next_due(now, slow(300)), Some((now, live)));
+        // Written, then cut without an answer: it does not wait for itself.
+        o.frame_for(live, req(8), now).unwrap();
+        o.after_auth_ok();
+        assert_eq!(o.next_due(now, slow(10)), Some((now, live)));
+    }
+
+    #[test]
+    fn a_timed_out_message_shows_as_sending_again() {
+        let t = Instant::now();
+        let mut o = Outbox::new();
+        let a = o.enqueue(ch(), "a", NOW_MS, [1; 16]).unwrap();
+        o.frame_for(a, req(1), t).unwrap();
+        o.expire(t + ACK_TIMEOUT, NOW_MS, MAX_RETRY_WINDOW);
+        assert_eq!(o.after_auth_ok(), vec![a]);
+        assert!(
+            o.expire(t + ACK_TIMEOUT * 3, NOW_MS, MAX_RETRY_WINDOW)
+                .is_empty(),
+            "no answer is awaited before it is written"
+        );
     }
 
     #[test]
@@ -647,7 +849,8 @@ mod tests {
         let day_later = NOW_MS + 25 * 3600 * 1000;
         assert_eq!(o.expire(t, day_later, MAX_RETRY_WINDOW), vec![b]);
         assert_eq!(o.retry(b), Err(OutboxError::Expired));
-        assert!(o.after_auth_ok().is_empty(), "expired ids are never sent");
+        o.after_auth_ok();
+        assert_eq!(due(&o, t), None, "expired ids are never sent");
         assert!(o.discard(b));
     }
 
@@ -743,11 +946,14 @@ mod tests {
         });
         assert_eq!(o.len(), 2, "a repeated id and an empty text are left out");
         assert!(o.after_auth_ok().is_empty(), "never sent by itself");
+        let t = Instant::now();
+        assert_eq!(due(&o, t), None);
         assert!(o.unwritten().is_empty());
         assert!(kept.0.lock().unwrap().is_empty());
 
         o.retry(left(1, "").id).unwrap();
-        assert_eq!(o.after_auth_ok(), [left(1, "").id]);
+        o.after_auth_ok();
+        assert_eq!(due(&o, t), Some((t, left(1, "").id)));
         assert!(o.discard(left(3, "").id));
         let new = o
             .enqueue(ChannelId::new(5).unwrap(), "c", 1_800_000_000_001, [9; 16])

@@ -374,6 +374,8 @@ pub const COMPOSER_MAX_ROWS: usize = 10;
 #[derive(Debug, Clone)]
 pub struct ComposerEditor {
     state: Entity<TextareaState>,
+    /// Read-only ([`Self::set_locked`]).
+    locked: std::rc::Rc<std::cell::Cell<bool>>,
 }
 
 impl ComposerEditor {
@@ -385,7 +387,10 @@ impl ComposerEditor {
                 .submit_on_enter(true)
                 .placeholder(placeholder.resolve())
         });
-        Self { state }
+        Self {
+            state,
+            locked: std::rc::Rc::default(),
+        }
     }
 
     /// A plain multi-line field (About me): `min_rows` to `max_rows` high,
@@ -402,7 +407,21 @@ impl ComposerEditor {
                 .auto_grow(min_rows, max_rows)
                 .placeholder(placeholder.resolve())
         });
-        Self { state }
+        Self {
+            state,
+            locked: std::rc::Rc::default(),
+        }
+    }
+
+    /// Makes the field read-only, or lets the user type again. Its text
+    /// stays, can be selected and copied, and can still be set from here. A
+    /// composition under way becomes typed text first.
+    pub fn set_locked(&self, locked: bool, window: &mut Window, cx: &mut App) {
+        if locked {
+            self.end_composition(window, cx);
+        }
+        self.locked.set(locked);
+        self.state.update(cx, |s, cx| s.set_readonly(locked, cx));
     }
 
     /// The current text, including any text an IME is still composing.
@@ -474,8 +493,12 @@ impl ComposerEditor {
     /// with a text to change uses this: `set_value` before the first frame
     /// leaves the caret at the start.
     pub fn insert(&self, value: &str, window: &mut Window, cx: &mut App) {
+        let locked = self.locked.get();
         self.state.update(cx, |s, cx| {
-            gpui::EntityInputHandler::replace_text_in_range(s, None, value, window, cx)
+            // A read-only field refuses what comes in as typed text.
+            s.set_readonly(false, cx);
+            gpui::EntityInputHandler::replace_text_in_range(s, None, value, window, cx);
+            s.set_readonly(locked, cx);
         });
     }
 
@@ -484,6 +507,11 @@ impl ComposerEditor {
         self.state.update(cx, |s, cx| {
             s.set_placeholder(placeholder.resolve(), window, cx)
         });
+    }
+
+    /// The placeholder shown while the field is empty.
+    pub fn placeholder(&self, cx: &App) -> SharedString {
+        self.state.read(cx).presentation().placeholder().clone()
     }
 
     /// Moves keyboard focus here.
@@ -556,7 +584,7 @@ impl ComposerEditor {
                     cx.stop_propagation();
                 }
             })
-            .child(Textarea::new(&self.state))
+            .child(Textarea::new(&self.state).readonly(self.locked.get()))
     }
 
     /// The element of a field made with [`Self::area`].
