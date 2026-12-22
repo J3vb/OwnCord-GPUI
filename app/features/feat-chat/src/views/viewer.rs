@@ -212,14 +212,22 @@ impl Item {
         }
     }
 
+    fn source(&self) -> Option<ImageSource> {
+        match &self.target {
+            Target::Attachment(id) => ImageSource::attachment(id, self.converted()),
+            Target::External(url) => ImageSource::external(url),
+        }
+    }
+
+    /// Its window-size decode, when that is there; starts nothing.
+    fn cached(&self, session: SessionId, size: (u32, u32), cx: &App) -> Option<Arc<RenderImage>> {
+        Pictures::cached(session, self.source(), size, cx)
+    }
+
     /// The key of its window-size decode, when that is there and an
     /// animation.
     fn animation(&self, session: SessionId, size: (u32, u32), cx: &App) -> Option<ImageKey> {
-        let source = match &self.target {
-            Target::Attachment(id) => ImageSource::attachment(id, self.converted()),
-            Target::External(url) => ImageSource::external(url),
-        };
-        Pictures::animation(session, source, size, cx)
+        Pictures::animation(session, self.source(), size, cx)
     }
 
     /// Tries both decodes again, the row's and the one for `large`.
@@ -381,6 +389,14 @@ fn as_f32(v: i32) -> f32 {
     f
 }
 
+/// A window-size decode the viewer keeps.
+struct Held {
+    target: Target,
+    image: Arc<RenderImage>,
+    /// Its key, when it is an animation.
+    playable: Option<ImageKey>,
+}
+
 /// The image viewer over the shell's overlay layer.
 pub(crate) struct ImageViewer {
     host: WeakEntity<OverlayHost>,
@@ -400,6 +416,14 @@ pub(crate) struct ImageViewer {
     press: Option<Point<Pixels>>,
     /// The window-size decode's box at the last frame.
     large: (u32, u32),
+    /// The window-size decodes of the picture on show and its neighbours.
+    /// The store's budget does not fit three in a large window, so the
+    /// viewer keeps them itself.
+    held: Vec<Held>,
+    /// The box and consent round `held` belongs to.
+    held_for: ((u32, u32), u64),
+    /// The step the neighbours were last loaded for.
+    asked: Option<usize>,
     /// The stage's bounds at the last frame, for the wheel's pointer.
     stage: Rc<Cell<Bounds<Pixels>>>,
     back: Option<FocusHandle>,
@@ -442,6 +466,9 @@ impl ImageViewer {
             drag: None,
             press: None,
             large: (1, 1),
+            held: Vec::new(),
+            held_for: ((1, 1), 0),
+            asked: None,
             stage: Rc::default(),
             back: None,
             focus: cx.focus_handle(),
@@ -503,6 +530,48 @@ impl ImageViewer {
         }
     }
 
+    /// Drops what is held for another box or consent, or out of reach.
+    fn let_go(&mut self, cx: &App) {
+        let now = (self.large, Pictures::consent_round(cx));
+        if std::mem::replace(&mut self.held_for, now) != now {
+            self.held.clear();
+            self.asked = None;
+        }
+        let len = self.items.len();
+        let near = [Some(self.at), step(self.at, 1, len), step(self.at, -1, len)];
+        let items = &self.items;
+        self.held.retain(|h| {
+            let mut near = near.iter().flatten().filter_map(|&i| items.get(i));
+            near.any(|i| i.target == h.target)
+        });
+    }
+
+    fn held(&self, target: &Target) -> Option<&Held> {
+        self.held.iter().find(|h| h.target == *target)
+    }
+
+    /// The window-size decode of `item`, held once it is there. Without
+    /// `load`, one that is not decoded is left alone.
+    fn large_state(&mut self, item: &Item, load: bool, cx: &App) -> ImageState<Arc<RenderImage>> {
+        if let Some(h) = self.held(&item.target) {
+            return ImageState::Ready(Arc::clone(&h.image));
+        }
+        let state = if load {
+            item.state(self.session, self.large, cx)
+        } else {
+            item.cached(self.session, self.large, cx)
+                .map_or(ImageState::Loading, ImageState::Ready)
+        };
+        if let ImageState::Ready(image) = &state {
+            self.held.push(Held {
+                target: item.target.clone(),
+                image: Arc::clone(image),
+                playable: item.animation(self.session, self.large, cx),
+            });
+        }
+        state
+    }
+
     fn zoom(&mut self, f: impl FnOnce(&mut ZoomPan), cx: &mut Context<Self>) {
         f(&mut self.view);
         cx.notify();
@@ -511,6 +580,9 @@ impl ImageViewer {
     /// The picture on show: the window-size decode, else the row's.
     fn shown(&self, cx: &App) -> Option<Arc<RenderImage>> {
         let item = self.items.get(self.at)?;
+        if let Some(h) = self.held(&item.target) {
+            return Some(Arc::clone(&h.image));
+        }
         match (
             item.state(self.session, self.large, cx),
             item.small_state(self.session, cx),
@@ -703,10 +775,14 @@ impl Render for ImageViewer {
         let many = self.items.len() > 1;
         let (side, bottom) = if many { (SIDE, BOTTOM) } else { (EDGE, EDGE) };
         let stage = ((vw - 2. * side).max(1.), (vh - TOP - bottom).max(1.));
-        let large = item.state(self.session, self.large, cx);
-        let small = item.small_state(self.session, cx);
+        self.let_go(cx);
+        let large = self.large_state(&item, true, cx);
+        let small = match large {
+            ImageState::Ready(_) => None,
+            _ => Some(item.small_state(self.session, cx)),
+        };
         let shown = match (&large, &small) {
-            (ImageState::Ready(i), _) | (_, ImageState::Ready(i)) => Some(Arc::clone(i)),
+            (ImageState::Ready(i), _) | (_, Some(ImageState::Ready(i))) => Some(Arc::clone(i)),
             _ => None,
         };
         let large_ready = match &large {
@@ -739,22 +815,25 @@ impl Render for ImageViewer {
             self.view.set_frame(n, stage);
         }
         let failed_both =
-            matches!(large, ImageState::Failed(_)) && matches!(small, ImageState::Failed(_));
+            matches!(large, ImageState::Failed(_)) && matches!(small, Some(ImageState::Failed(_)));
         let full_failed = shown.is_some() && matches!(large, ImageState::Failed(_));
         let me = cx.entity().downgrade();
 
-        // The neighbours load ahead, once the one on show is there.
+        // The neighbours load ahead, once per step, when the one on show is
+        // there: asked again on every draw, pictures that do not all fit
+        // the store would push each other out without end.
         if many && large_ready.is_some() {
+            let load = self.asked.replace(self.at) != Some(self.at);
             for by in [1, -1] {
-                if let Some(i) = step(self.at, by, self.items.len()).and_then(|i| self.items.get(i))
-                {
-                    let _ = i.state(self.session, self.large, cx);
+                let next = step(self.at, by, self.items.len()).and_then(|i| self.items.get(i));
+                if let Some(next) = next.cloned() {
+                    let _ = self.large_state(&next, load, cx);
                 }
             }
         }
 
         let painted = Rc::clone(&self.stage);
-        let playable = item.animation(self.session, self.large, cx);
+        let playable = self.held(&item.target).and_then(|h| h.playable.clone());
         let gif = gif::player(playable, "viewer", gif::Place::Viewer, window, cx);
         let frame = gif.as_ref().and_then(|g| g.read(cx).frame());
         let picture = self

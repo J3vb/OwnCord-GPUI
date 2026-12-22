@@ -5973,6 +5973,8 @@ struct Pics {
     paths: std::sync::Mutex<Vec<String>>,
     /// Serve [`moving_gif`] in place of [`PNG`].
     gif: std::sync::atomic::AtomicBool,
+    /// Serve a large photo in place of [`PNG`].
+    big: std::sync::atomic::AtomicBool,
     /// Stickers answer 404.
     no_stickers: std::sync::atomic::AtomicBool,
 }
@@ -5998,7 +6000,9 @@ impl owncord_client::images::MediaFetch for Pics {
         let from = self.fail_from.load(Ordering::SeqCst);
         let fail = from != 0 && n >= from;
         self.paths.lock().unwrap().push(path.clone());
-        let bytes = if self.gif.load(Ordering::SeqCst) {
+        let bytes = if self.big.load(Ordering::SeqCst) {
+            owncord_client::images::encode_png(2500, 1800, &vec![128; 2500 * 1800 * 4]).unwrap()
+        } else if self.gif.load(Ordering::SeqCst) {
             moving_gif()
         } else {
             PNG.to_vec()
@@ -6070,6 +6074,8 @@ fn with_pictures(
     // A picture named "gif…" makes the server serve one.
     let gif = ids.iter().any(|id| id.starts_with("gif"));
     pics.gif.store(gif, std::sync::atomic::Ordering::SeqCst);
+    let big = ids.iter().any(|id| id.starts_with("big"));
+    pics.big.store(big, std::sync::atomic::Ordering::SeqCst);
     let fetch = Arc::clone(&pics) as Arc<dyn owncord_client::images::MediaFetch>;
     cx.executor().allow_parking();
     cx.update(|cx| {
@@ -7176,4 +7182,90 @@ fn typing_after_a_press_in_the_thread_goes_to_its_box(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     let last = sent.0.borrow().last().map(|(_, c, t)| (*c, t.clone()));
     assert_eq!(last, thread.map(|c| (c, "sure".to_owned())));
+}
+
+/// Lets the app and the picture threads run for `ticks` of 50 ms.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the pictures load on real runtime threads, outside the test clock"
+)]
+fn run_for(vcx: &mut VisualTestContext, ticks: usize) {
+    for _ in 0..ticks {
+        vcx.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// Three photos that do not all fit the picture memory: the viewer keeps
+/// what it shows and each is decoded for the window once.
+#[gpui::test]
+fn the_viewer_decodes_pictures_that_do_not_all_fit_only_once(cx: &mut TestAppContext) {
+    let (shell, mut vcx, _, pics, _) = with_pictures(cx, "trip", &["big0", "big1", "big2"], 0);
+    vcx.simulate_resize(size(px(1920.), px(1200.)));
+    // Half the budget, so three photos of a test's size are too many.
+    vcx.update(|_, cx| feat_chat::set_pictures_in_view(false, cx));
+    assert!(drawn_soon(&mut vcx, "picture-12-1"));
+    click(&mut vcx, "picture-12-1");
+    assert_eq!(viewer(&shell, &mut vcx), Some((1, 3)));
+    let decodes = |path: &str| {
+        let paths = pics.paths.lock().unwrap();
+        paths.iter().filter(|p| *p == path).count()
+    };
+    let large = ["0", "1", "2"].map(|n| format!("/api/v1/files/big{n}"));
+    for _ in 0..600 {
+        if large.iter().all(|p| decodes(p) > 0) {
+            break;
+        }
+        run_for(&mut vcx, 1);
+    }
+    run_for(&mut vcx, 100);
+    assert_eq!(large.each_ref().map(|p| decodes(p)), [1, 1, 1]);
+}
+
+/// Close to tray drops the window and keeps the app: the closed window's
+/// shell goes with it, so the next window's list hears of new messages.
+#[gpui::test]
+fn a_closed_windows_shell_is_let_go(cx: &mut TestAppContext) {
+    use owncord_client::types::{DeltaKind, Rev};
+
+    let size = size(px(1280.), px(720.));
+    let (shell, _, mut vcx, models) = open_with_models(cx, size);
+    assert!(vcx.debug_bounds("message-row-11").is_some());
+    let closed = shell.downgrade();
+    let (panel, dock, tray) = vcx.update(|_, cx| {
+        let s = shell.read(cx);
+        (
+            s.thread_panel().downgrade(),
+            s.dock().downgrade(),
+            s.tray().downgrade(),
+        )
+    });
+    drop(shell);
+    vcx.update(|w, _| w.remove_window());
+    vcx.run_until_parked();
+    assert!(closed.upgrade().is_none(), "the closed shell is still held");
+    assert!(panel.upgrade().is_none());
+    assert!(dock.upgrade().is_none());
+    assert!(tray.upgrade().is_none());
+
+    let m = models.clone();
+    let chat = Chat(Rc::new(Sent::default()));
+    let (_shell, _, mut vcx) = owncord_ui::testing::open_window(cx, size, move |w, cx| {
+        cx.new(|cx| ServerShell::new(m, Rc::new(chat), w, cx))
+    });
+    vcx.run_until_parked();
+    let rows = fixtures::messages_with(fixtures::GENERAL, &["hello"; 13]);
+    apply(
+        &models,
+        &mut vcx,
+        Rev(2).0,
+        DeltaKind::MessagesAppended {
+            window: WindowKey(ch(fixtures::GENERAL)),
+            rows: vec![Arc::clone(&rows[12])],
+        },
+    );
+    assert!(
+        vcx.debug_bounds("message-row-12").is_some(),
+        "the new row is not shown"
+    );
 }

@@ -245,6 +245,21 @@ impl Pictures {
         }
     }
 
+    /// The picture of `source` already decoded for that box; starts nothing.
+    pub(crate) fn cached(
+        session: SessionId,
+        source: Option<ImageSource>,
+        (width, height): (u32, u32),
+        cx: &App,
+    ) -> Option<Arc<RenderImage>> {
+        let key = ImageKey {
+            session,
+            source: source?,
+            fit: Fit { width, height },
+        };
+        cx.try_global::<Self>()?.store.peek(&key).map(|p| p.image)
+    }
+
     /// The key of `source` in `session` decoded for a box of `width` x
     /// `height` physical pixels, when it is there and an animation.
     pub(crate) fn animation(

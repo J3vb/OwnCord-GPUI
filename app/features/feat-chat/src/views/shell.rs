@@ -867,7 +867,7 @@ impl ServerShell {
                 places: Rc::clone(&self.places),
                 names: Rc::clone(&self.names),
                 today: Rc::clone(&self.today_cell),
-                cached: Some(cx.entity()),
+                cached: Some(cx.weak_entity()),
             };
             cx.new(|cx| Conversation::new(parts, cx))
         };
