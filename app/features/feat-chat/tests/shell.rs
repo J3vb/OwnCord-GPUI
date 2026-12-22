@@ -3098,6 +3098,28 @@ fn field(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> String {
         .to_string()
 }
 
+/// An input method that starts composing while the list shows keeps its keys:
+/// Tab and the arrows do not reach the list.
+#[gpui::test]
+fn the_filter_list_leaves_a_composition_alone(cx: &mut TestAppContext) {
+    let (shell, _, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    vcx.simulate_keystrokes("ctrl-f");
+    vcx.simulate_input("in:gen");
+    vcx.run_until_parked();
+    bounds(&mut vcx, "filter-list");
+    vcx.update(|window, cx| {
+        shell.update(cx, |s, cx| {
+            s.search_field().simulate_preedit("か", 1, window, cx);
+        });
+    });
+    vcx.simulate_keystrokes("down");
+    vcx.run_until_parked();
+    let pick = vcx.read_entity(&shell, |s, _| s.filter_pick());
+    assert_eq!(pick, Some(0), "the pick did not move");
+    vcx.simulate_keystrokes("tab");
+    assert_eq!(field(&shell, &mut vcx), "in:genか", "nothing completed");
+}
+
 /// UI-33: the list under the field offers what fits the filter being typed;
 /// Tab completes it, Enter searches and closes the list.
 #[gpui::test]

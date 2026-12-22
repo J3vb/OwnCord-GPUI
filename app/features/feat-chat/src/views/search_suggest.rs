@@ -35,6 +35,11 @@ pub(crate) struct FilterList {
 }
 
 impl ServerShell {
+    /// The picked row of the filter list (tests).
+    pub fn filter_pick(&self) -> Option<usize> {
+        self.search_suggest.as_ref().map(|l| l.pick)
+    }
+
     /// The rows of the open filter list (tests): what the field's text
     /// before the caret becomes with each.
     pub fn filter_rows(&self) -> Option<Vec<String>> {
@@ -98,6 +103,11 @@ impl ServerShell {
         cx: &mut Context<Self>,
     ) -> bool {
         if self.search_mode != SearchMode::Messages || !self.search.is_focused(window, cx) {
+            return false;
+        }
+        // An input method that is composing keeps its keys; the field reports
+        // no change when it starts, so the list may still be there.
+        if self.search.text_before_caret(window, cx).is_none() {
             return false;
         }
         let Some(list) = self.search_suggest.as_mut() else {

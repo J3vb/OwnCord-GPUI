@@ -151,8 +151,19 @@ fn starts_word(word: &str, typed: &str) -> bool {
         .is_some_and(|w| w.eq_ignore_ascii_case(typed))
 }
 
+/// Whether the caret is inside a filter's quoted value.
+fn in_open_quote(before_caret: &str) -> bool {
+    before_caret
+        .get(caret_token(before_caret).start..)
+        .and_then(filter_of)
+        .and_then(|(_, value)| value.strip_prefix('"'))
+        .is_some_and(|value| !value.contains('"'))
+}
+
 /// The rows for the text before the caret: values for the filter being
 /// typed, then the filter words (only those the typed word starts, if any).
+/// Inside an open quote there are no words: one put there would become part
+/// of the value.
 pub fn filter_suggestions(
     before_caret: &str,
     members: &[Arc<MemberRow>],
@@ -167,6 +178,9 @@ pub fn filter_suggestions(
         Some("pinned") => fixed(&["true", "false"], &query),
         _ => Vec::new(),
     };
+    if in_open_quote(before_caret) {
+        return out;
+    }
     let started = token.key.is_none() && WORDS.iter().any(|w| starts_word(w, &token.query));
     out.extend(
         WORDS
@@ -303,6 +317,14 @@ mod tests {
         assert_eq!(words("p"), ["pinned"]);
         assert!(!words("from:jo").contains(&"from"), "not the one typed");
         assert_eq!(words("zz").len(), WORDS.len());
+    }
+
+    #[test]
+    fn an_open_quote_offers_no_words() {
+        // A word added here would be read as part of the member's name.
+        assert_eq!(words(r#"from:"ann l"#), Vec::<&str>::new());
+        assert_eq!(words(r#"from:"ann lee""#).len(), WORDS.len() - 1);
+        assert_eq!(words(r#"lobby "ann l"#).len(), WORDS.len());
     }
 
     #[test]

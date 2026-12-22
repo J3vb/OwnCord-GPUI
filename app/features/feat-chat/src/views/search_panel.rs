@@ -93,6 +93,11 @@ impl ServerShell {
         self.search.value(cx)
     }
 
+    /// The top field (tests).
+    pub fn search_field(&self) -> &owncord_ui::kit::TextField {
+        &self.search
+    }
+
     /// The open panel's selected hit (tests).
     pub fn search_pick(&self) -> Option<usize> {
         self.search_panel.as_ref().map(|p| p.pick)
