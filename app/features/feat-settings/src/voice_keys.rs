@@ -198,6 +198,10 @@ impl VoiceKeys {
         let now = keys.now();
         let release = SliderField::new(0, 2000, RELEASE_STEP, 0, cx);
         let subs = vec![
+            // A closing window takes the page along without leaving it.
+            cx.on_release(|this: &mut Self, cx| {
+                this.stop_keys(cx);
+            }),
             cx.observe(&now, |_, _, cx| cx.notify()),
             release.subscribe(window, cx, |this, ms, _, cx| {
                 this.set(registry::PUSH_TO_TALK_RELEASE_MS, ms);
@@ -250,6 +254,15 @@ impl VoiceKeys {
 
     fn portal(&self, cx: &App) -> bool {
         self.now.read(cx).status.backend == Backend::Portal
+    }
+
+    fn stop_keys(&mut self, cx: &mut App) {
+        if self.picking.take().is_some() {
+            self.keys.picking(false, cx);
+        }
+        if self.shown {
+            self.keys.test(false, cx);
+        }
     }
 
     /// Ends the picking, whatever became of it.

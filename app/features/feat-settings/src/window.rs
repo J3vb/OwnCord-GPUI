@@ -23,7 +23,7 @@ use owncord_client::settings::registry::{self, SettingKind};
 use owncord_client::types::{DeviceInfo, DeviceKind, SessionId, UserId, UserStatus};
 use owncord_ui::color_field::ColorField;
 use owncord_ui::components::{Avatar, status_label};
-use owncord_ui::kit::icon;
+use owncord_ui::kit::{FocusTrapElement as _, icon};
 use owncord_ui::theme::parse_hex;
 use owncord_ui::{
     Button, ButtonKind, ConfirmDialog, FieldEvent, Key, MenuItem, OverlayHost, SliderField, Text,
@@ -33,7 +33,7 @@ use owncord_viewmodel::{SettingsGroup, SettingsTab, ViewModels};
 
 use crate::SettingsActions;
 use crate::account::{AccountPage, Hold};
-use crate::actions::{CloseSettings, FindSetting, FocusNext, FocusPrev, SETTINGS_CONTEXT};
+use crate::actions::{CloseSettings, FindSetting, SETTINGS_CONTEXT};
 use crate::advanced::AdvancedState;
 use crate::diagnostics::{self, Controls, DiagnosticsPage};
 use crate::keybinds;
@@ -2461,7 +2461,7 @@ pub(crate) fn shortcut_rows(group: &keybinds::ShortcutGroup, cx: &App) -> Vec<An
 impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(tab) = self.tab(cx) else {
-            return div().id("settings-closed");
+            return div().id("settings-closed").into_any_element();
         };
         self.follow_zoom(window, cx);
         // A tab that is not built yet (a deep link, an old state) shows the
@@ -2484,9 +2484,7 @@ impl Render for SettingsWindow {
             page.splice(0..0, pinned.take());
         }
         div()
-            .id("settings-backdrop")
             .key_context(SETTINGS_CONTEXT)
-            .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &CloseSettings, window, cx| this.escape(window, cx)))
             .on_action(cx.listener(|this, _: &FindSetting, window, cx| {
                 // A dialog over the window keeps the keys.
@@ -2494,8 +2492,6 @@ impl Render for SettingsWindow {
                     this.search.focus_all(window, cx);
                 }
             }))
-            .on_action(cx.listener(|_, _: &FocusNext, window, cx| window.focus_next(cx)))
-            .on_action(cx.listener(|_, _: &FocusPrev, window, cx| window.focus_prev(cx)))
             .absolute()
             .inset_0()
             .occlude()
@@ -2569,6 +2565,9 @@ impl Render for SettingsWindow {
                     ),
             )
             .child(self.overlay.clone())
+            // Tab stays in the settings window.
+            .focus_trap("settings-backdrop", &self.focus)
+            .into_any_element()
     }
 }
 

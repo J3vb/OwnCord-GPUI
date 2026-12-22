@@ -1147,6 +1147,19 @@ fn between_calls_a_device_list_request_is_still_answered() {
     assert!(rig.lock().unwrap().opened.is_empty(), "nothing opened");
 }
 
+/// Opening a picker shows what is plugged in now, the first time too.
+#[test]
+fn a_fresh_list_has_the_device_just_plugged_in() {
+    let rig = rig();
+    let a = audio(&rig);
+    assert_eq!(a.listed_devices().len(), 4);
+    rig.lock()
+        .unwrap()
+        .inputs
+        .push(device("mic-3", DeviceKind::AudioInput, false));
+    assert_eq!(a.listed_devices().len(), 5);
+}
+
 /// The device thread is gone: the engine is told once per call, and the
 /// next call starts a new one.
 #[test]

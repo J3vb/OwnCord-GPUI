@@ -167,6 +167,89 @@ impl std::fmt::Debug for ViewModels {
 }
 
 impl ViewModels {
+    /// Calls `f` when `models` or any of its entities notifies: what a view
+    /// that is drawn again only on demand listens to.
+    pub fn observe_all<V: 'static>(
+        models: &Entity<Self>,
+        cx: &mut Context<V>,
+        f: impl Fn(&mut V, &mut Context<V>) + Clone + 'static,
+    ) -> Vec<Subscription> {
+        fn on<V: 'static, T: 'static>(
+            entity: &Entity<T>,
+            cx: &mut Context<V>,
+            f: impl Fn(&mut V, &mut Context<V>) + 'static,
+        ) -> Subscription {
+            cx.observe(entity, move |view, _, cx| f(view, cx))
+        }
+        let m = models.read(cx);
+        // Named one by one, so a new entity does not compile until it is
+        // listed here.
+        let Self {
+            servers,
+            tree,
+            members,
+            activity,
+            direct,
+            requests,
+            blocks,
+            navigator,
+            drafts,
+            voice,
+            calls,
+            call_grid,
+            pins,
+            sidebar_pins,
+            threads,
+            notify_levels,
+            layout,
+            recent_emoji,
+            times,
+            rosters: _,
+            channels: _,
+            rooms: _,
+            policies: _,
+            emoji: _,
+            windows: _,
+            held: _,
+            shown: _,
+            rest: _,
+            _follow: _,
+            tz: _,
+            ended: _,
+            floor: _,
+            on_ended: _,
+        } = m;
+        let (servers, tree, members) = (servers.clone(), tree.clone(), members.clone());
+        let (activity, direct, requests) = (activity.clone(), direct.clone(), requests.clone());
+        let (blocks, navigator, drafts) = (blocks.clone(), navigator.clone(), drafts.clone());
+        let (voice, calls, call_grid) = (voice.clone(), calls.clone(), call_grid.clone());
+        let (pins, sidebar_pins, threads) = (pins.clone(), sidebar_pins.clone(), threads.clone());
+        let (notify_levels, layout) = (notify_levels.clone(), layout.clone());
+        let (recent_emoji, times) = (recent_emoji.clone(), times.clone());
+        vec![
+            on(models, cx, f.clone()),
+            on(&servers, cx, f.clone()),
+            on(&tree, cx, f.clone()),
+            on(&members, cx, f.clone()),
+            on(&activity, cx, f.clone()),
+            on(&direct, cx, f.clone()),
+            on(&requests, cx, f.clone()),
+            on(&blocks, cx, f.clone()),
+            on(&navigator, cx, f.clone()),
+            on(&drafts, cx, f.clone()),
+            on(&voice, cx, f.clone()),
+            on(&calls, cx, f.clone()),
+            on(&call_grid, cx, f.clone()),
+            on(&pins, cx, f.clone()),
+            on(&sidebar_pins, cx, f.clone()),
+            on(&threads, cx, f.clone()),
+            on(&notify_levels, cx, f.clone()),
+            on(&layout, cx, f.clone()),
+            on(&recent_emoji, cx, f.clone()),
+            on(&times, cx, f),
+        ]
+    }
+
     /// Creates the entities. Times are shown in `tz` (read once at start,
     /// off the frame path).
     pub fn new(cx: &mut Context<Self>, tz: TimeZone, on_ended: OnSessionEnded) -> Self {

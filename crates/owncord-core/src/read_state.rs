@@ -41,11 +41,15 @@ use tokio::time::Instant;
 use crate::delta::DeltaKind;
 use crate::rows::UnreadRow;
 
-/// The least time between two batches of `mark_read` frames.
-pub const MARK_INTERVAL: Duration = Duration::from_secs(1);
+/// The least time between two batches of `mark_read` frames: more than the
+/// second the server counts over, so that no two batches share one.
+pub const MARK_INTERVAL: Duration = Duration::from_millis(1100);
 
 /// The most `mark_read` frames sent at once.
 pub const MARK_BATCH: usize = 4;
+
+/// The most `mark_read` frames the server takes in one second.
+const MARK_BURST: usize = 5;
 
 /// The server's cap on `unread_count`; the client shows it as "99+".
 pub const UNREAD_CAP: u32 = 100;
@@ -81,6 +85,10 @@ pub struct ReadTracker {
     threads: BTreeSet<ChannelId>,
     panes: ReadPanes,
     queued: BTreeMap<ChannelId, MessageId>,
+    /// Marks written that no `read_state` has confirmed yet.
+    sent: BTreeMap<ChannelId, MessageId>,
+    /// Each channel's pointer as the server last said it.
+    confirmed: BTreeMap<ChannelId, MessageId>,
     /// Channels marked unread and not read since; whether the reader has
     /// been away from them meanwhile.
     held: BTreeMap<ChannelId, bool>,
@@ -246,6 +254,11 @@ impl ReadTracker {
         }
         self.rows.retain(|c, _| keep.contains(c));
         self.queued.retain(|c, _| keep.contains(c));
+        self.sent.retain(|c, _| keep.contains(c));
+        self.confirmed = channels
+            .iter()
+            .filter_map(|c| Some((c.id, c.last_read_message_id?)))
+            .collect();
         self.held.retain(|c, _| keep.contains(c));
         out
     }
@@ -310,6 +323,7 @@ impl ReadTracker {
     /// nothing in it is read, and a mark not sent yet is dropped.
     pub fn hold(&mut self, channel: ChannelId) {
         self.queued.remove(&channel);
+        self.sent.remove(&channel);
         if self.panes.is_live(channel) {
             self.held.insert(channel, !self.panes.is_reading(channel));
         }
@@ -368,6 +382,21 @@ impl ReadTracker {
             return Vec::new();
         };
         let last_read = r.last_read();
+        // A pointer moved back was marked unread on another device: an
+        // unconfirmed mark from before must not be sent again over it.
+        let back = last_read < self.confirmed.get(&c).copied();
+        if back
+            || self
+                .sent
+                .get(&c)
+                .is_some_and(|mark| last_read >= Some(*mark))
+        {
+            self.sent.remove(&c);
+        }
+        match last_read {
+            Some(id) => self.confirmed.insert(c, id),
+            None => self.confirmed.remove(&c),
+        };
         let reading = self.is_reading(c);
         let next = UnreadRow {
             unread: if reading {
@@ -431,6 +460,7 @@ impl ReadTracker {
     pub fn channel_gone(&mut self, channel: ChannelId) {
         self.rows.remove(&channel);
         self.queued.remove(&channel);
+        self.sent.remove(&channel);
         self.held.remove(&channel);
     }
 
@@ -452,18 +482,39 @@ impl ReadTracker {
             return Vec::new();
         }
         self.last_mark = Some(now);
+        self.take(MARK_BATCH)
+    }
+
+    /// The marks to send before closing, without waiting for the interval,
+    /// and no more than the server takes in one second. A batch sent just
+    /// before counts against that, so some may still be dropped.
+    pub fn take_last_marks(&mut self) -> Vec<(ChannelId, MessageId)> {
+        self.take(MARK_BURST)
+    }
+
+    fn take(&mut self, limit: usize) -> Vec<(ChannelId, MessageId)> {
         let mut out = Vec::new();
-        while out.len() < MARK_BATCH {
-            let Some(e) = self.queued.pop_first() else {
+        while out.len() < limit {
+            let Some((c, id)) = self.queued.pop_first() else {
                 break;
             };
-            out.push(e);
+            self.sent.insert(c, id);
+            out.push((c, id));
         }
         out
     }
 
+    /// A written mark may not have arrived: queue it again. The server only
+    /// moves a pointer forward, so a repeat is harmless.
+    pub fn connection_lost(&mut self) {
+        for (c, id) in std::mem::take(&mut self.sent) {
+            self.requeue(c, id);
+        }
+    }
+
     /// A mark that could not be written goes back in the queue.
     pub fn requeue(&mut self, channel: ChannelId, id: MessageId) {
+        self.sent.remove(&channel);
         if self.rows.contains_key(&channel) && !self.held.contains_key(&channel) {
             self.queue(channel, id);
         }

@@ -50,12 +50,19 @@ pub(crate) fn opt_time<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>
 pub struct Entries<T> {
     items: Vec<T>,
     skipped: u32,
+    skipped_ids: Vec<i64>,
 }
 
 impl<T> Entries<T> {
     /// How many entries could not be read.
     pub fn skipped(&self) -> u32 {
         self.skipped
+    }
+
+    /// The `id` of each entry that could not be read and has one: a paged
+    /// list still moves its cursor past them.
+    pub fn skipped_ids(&self) -> &[i64] {
+        &self.skipped_ids
     }
 }
 
@@ -64,13 +71,23 @@ impl<T> Default for Entries<T> {
         Self {
             items: Vec::new(),
             skipped: 0,
+            skipped_ids: Vec::new(),
         }
     }
 }
 
 impl<T> From<Vec<T>> for Entries<T> {
     fn from(items: Vec<T>) -> Self {
-        Self { items, skipped: 0 }
+        Self {
+            items,
+            ..Self::default()
+        }
+    }
+}
+
+impl<T> FromIterator<T> for Entries<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(items: I) -> Self {
+        Vec::from_iter(items).into()
     }
 }
 
@@ -106,7 +123,16 @@ impl<'de, T: DeserializeOwned> Deserialize<'de> for Entries<T> {
                 while let Some(raw) = seq.next_element::<Box<RawValue>>()? {
                     match serde_json::from_str(raw.get()) {
                         Ok(item) => out.items.push(item),
-                        Err(_) => out.skipped = out.skipped.saturating_add(1),
+                        Err(_) => {
+                            out.skipped = out.skipped.saturating_add(1);
+                            #[derive(Deserialize)]
+                            struct Id {
+                                id: i64,
+                            }
+                            if let Ok(entry) = serde_json::from_str::<Id>(raw.get()) {
+                                out.skipped_ids.push(entry.id);
+                            }
+                        }
                     }
                 }
                 Ok(out)

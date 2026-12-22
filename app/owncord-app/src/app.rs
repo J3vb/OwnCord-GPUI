@@ -206,6 +206,17 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         watchers.push(ViewModels::follow_layout(&models, cx));
         watch_call(&handle, &models, cx);
         crate::voice_notices::follow(&handle, &models, cx);
+        // Before any call: the first join starts with them.
+        let voice_client = handle.clone();
+        watchers.push(crate::self_voice::keep(
+            handle.settings(),
+            &models,
+            move |control| match control {
+                owncord_viewmodel::VoiceControl::Mute(on) => voice_client.set_voice_muted(on),
+                owncord_viewmodel::VoiceControl::Deafen(on) => voice_client.set_voice_deafened(on),
+            },
+            cx,
+        ));
         watchers.push(crate::sounds::install(
             Arc::new(crate::voice::SoundDevice::default()),
             handle.settings(),

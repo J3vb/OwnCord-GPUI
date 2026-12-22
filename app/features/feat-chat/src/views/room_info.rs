@@ -1,6 +1,6 @@
 //! The Room Info block (UI-66): the voice channel the user is in, under the
-//! member list. Its own view, so that a measurement every two seconds
-//! redraws only this. A short window has room for one line of it.
+//! member list. Its own view: a measurement every two seconds redraws it
+//! and the member column that holds it (G-781). A short window has room for one line of it.
 //!
 //! What it says follows J3vb/OwnCord (AGPL-3.0)
 //! `Client/src/features/deck/roomInfoPanel.ts`.
