@@ -568,6 +568,21 @@ impl VoiceRoster {
         &self.rows
     }
 
+    /// Who is in `channel`, in the order they arrived.
+    pub fn in_channel(&self, channel: ChannelId) -> Vec<UserId> {
+        let mut out: Vec<(u64, UserId)> = self
+            .rows
+            .iter()
+            .filter(|r| r.channel_id == channel)
+            .map(|r| {
+                let at = self.arrived.get(&r.user_id).map_or(u64::MAX, |a| a.1);
+                (at, r.user_id)
+            })
+            .collect();
+        out.sort_unstable();
+        out.into_iter().map(|(_, u)| u).collect()
+    }
+
     /// The server's row of `user`.
     pub fn row(&self, user: UserId) -> Option<&VoiceStateRow> {
         self.rows.iter().find(|r| r.user_id == user)

@@ -14,6 +14,7 @@
 
 pub mod activity;
 pub mod autocomplete;
+pub mod calls;
 pub mod channel_tree;
 pub mod composer_draft;
 pub mod direct;
@@ -45,9 +46,11 @@ pub mod source;
 pub mod threads;
 pub mod time;
 pub mod voice;
+pub mod voice_channel;
 pub mod voice_sounds;
 
 pub use activity::{Activity, Quiet, UnreadCounts};
+pub use calls::{DmCallView, DmCalls, Unanswered};
 pub use channel_tree::{
     ChannelGroup, ChannelTree, GroupKey, ModeratorAct, Silence, VoiceParticipant, group_channels,
 };
@@ -86,6 +89,11 @@ pub use voice::{
     SelfVoice, VoiceCall, VoiceControl, VoicePanel, VoiceRoster, format_call_timer,
 };
 pub use voice_sounds::{CallView, VoiceSounds};
+
+pub use voice_channel::{
+    ModerationState, VoiceChannelInfo, VoiceModeration, can_drag, session_timer,
+    voice_channel_info, voice_moderation,
+};
 
 /// Local date and time of a row, as the view models compute it.
 pub use jiff::civil::{Date, DateTime};

@@ -1,0 +1,432 @@
+//! DM calls per session: what rings, the user's own ring, and which of the
+//! call's faces a DM shows.
+//!
+//! Core sends the whole state on every change ([`CallsView`]); this joins it
+//! with the voice roster and the call this device holds. The decision
+//! follows J3vb/OwnCord (AGPL-3.0)
+//! `Client/src/features/direct-messages/DmCallViewModel.ts`
+//! (`deriveCallView`).
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use owncord_client::types::{
+    CallStatus, CallsView, ChannelId, Delta, DeltaKind, DmRow, IncomingCall, RingPhase, SessionId,
+    UserId,
+};
+
+use crate::voice::VoiceRoster;
+
+/// Why nobody is in the user's call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unanswered {
+    /// Everybody it rang at declined.
+    Declined,
+    /// It rang for the whole time.
+    NoAnswer,
+    /// The other person of a 1:1 shows as offline.
+    Offline,
+}
+
+/// What a DM shows of its call.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum DmCallView {
+    /// No call.
+    #[default]
+    None,
+    /// It rings here.
+    Incoming(IncomingCall),
+    /// Others are in the call; the user is not.
+    Live {
+        /// Who, in the order they came.
+        in_room: Vec<UserId>,
+        /// The call the user would leave by joining.
+        leaves: Option<(SessionId, ChannelId)>,
+    },
+    /// The user is in it alone and it rings at the others.
+    Outgoing {
+        /// Who has neither joined nor declined.
+        pending: Arc<[UserId]>,
+        /// When it stops ringing.
+        until: std::time::Instant,
+    },
+    /// The user is in it alone and the ring is over.
+    Unanswered(Unanswered),
+    /// The user is in the call.
+    Connected {
+        /// The others in it, in the order they came.
+        others: Vec<UserId>,
+        /// The other person of a 1:1 was there and left.
+        peer_left: bool,
+        /// Ringing again reaches somebody: the other person left, or a
+        /// member of the group is not in the call.
+        can_ring_again: bool,
+    },
+}
+
+/// The channel this device's call is in, or is joining.
+pub fn call_channel(status: &CallStatus) -> Option<(SessionId, ChannelId)> {
+    match status {
+        CallStatus::Idle => None,
+        CallStatus::Joining {
+            session, channel, ..
+        } => Some((*session, *channel)),
+        CallStatus::Held { owner, .. } => Some((owner.session_id, owner.channel)),
+    }
+}
+
+/// The DM call state of every session.
+#[derive(Debug, Default)]
+pub struct DmCalls {
+    sessions: HashMap<SessionId, Arc<CallsView>>,
+}
+
+impl DmCalls {
+    /// No calls.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Applies `delta`; returns whether anything changed.
+    pub fn apply(&mut self, delta: &Delta) -> bool {
+        match &delta.kind {
+            DeltaKind::CallsChanged { calls } => {
+                let before = self
+                    .sessions
+                    .insert(delta.session_id, Arc::clone(calls))
+                    .unwrap_or_default();
+                before != *calls
+            }
+            DeltaKind::SessionEnded => self
+                .sessions
+                .remove(&delta.session_id)
+                .is_some_and(|c| *c != CallsView::default()),
+            _ => false,
+        }
+    }
+
+    /// `session`'s state.
+    pub fn of(&self, session: SessionId) -> Option<&CallsView> {
+        self.sessions.get(&session).map(|c| &**c)
+    }
+
+    /// The call that rings here: the newest one when several servers ring.
+    pub fn incoming(&self) -> Option<(SessionId, &IncomingCall)> {
+        self.sessions
+            .iter()
+            .filter_map(|(s, c)| Some((*s, c.incoming.as_ref()?)))
+            .max_by_key(|(s, c)| (c.until, *s))
+    }
+
+    /// Whether `channel`'s other person still has to accept the user's
+    /// message request before a call reaches them, as far as the server
+    /// told. A hint: a call may be tried all the same.
+    pub fn waiting(&self, session: SessionId, channel: ChannelId) -> bool {
+        self.of(session)
+            .is_some_and(|c| c.waiting.contains(&channel))
+    }
+
+    /// What the DM `dm` shows: `me` is the user there, `roster` who is in
+    /// that session's voice channels, `held` this device's call.
+    pub fn view(
+        &self,
+        session: SessionId,
+        dm: &DmRow,
+        me: Option<UserId>,
+        roster: Option<&VoiceRoster>,
+        held: &CallStatus,
+    ) -> DmCallView {
+        let calls = self.of(session);
+        let held = call_channel(held);
+        let others: Vec<UserId> = roster.map_or_else(Vec::new, |r| {
+            r.in_channel(dm.id)
+                .into_iter()
+                .filter(|u| Some(*u) != me)
+                .collect()
+        });
+        if held != Some((session, dm.id)) {
+            if let Some(ring) = calls.and_then(|c| c.incoming.as_ref())
+                && ring.channel == dm.id
+            {
+                return DmCallView::Incoming(ring.clone());
+            }
+            return if others.is_empty() {
+                DmCallView::None
+            } else {
+                DmCallView::Live {
+                    in_room: others,
+                    leaves: held,
+                }
+            };
+        }
+        let ring = calls
+            .and_then(|c| c.outgoing.as_ref())
+            // Anybody else in the call means that it is up, whatever the
+            // ring said.
+            .filter(|o| o.channel == dm.id && others.is_empty());
+        if let Some(ring) = ring {
+            return match ring.phase {
+                RingPhase::Ringing { until } => DmCallView::Outgoing {
+                    pending: Arc::clone(&ring.pending),
+                    until,
+                },
+                RingPhase::Declined => DmCallView::Unanswered(Unanswered::Declined),
+                RingPhase::NoAnswer => DmCallView::Unanswered(Unanswered::NoAnswer),
+                RingPhase::Offline => DmCallView::Unanswered(Unanswered::Offline),
+            };
+        }
+        let peer_left = !dm.is_group
+            && others.is_empty()
+            && calls
+                .and_then(|c| c.answered)
+                .is_some_and(|a| a.channel == dm.id && a.alone);
+        let absent = dm.is_group && dm.peers.iter().any(|p| !others.contains(&p.id));
+        DmCallView::Connected {
+            others,
+            peer_left,
+            can_ring_again: peer_left || absent,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use owncord_client::types::{
+        AnsweredCall, DmPeer, OutgoingCall, Rev, UserStatus, VoiceStateRow,
+    };
+
+    use super::*;
+
+    const DM: i64 = 50;
+
+    fn sid(n: u64) -> SessionId {
+        SessionId::new(n).unwrap()
+    }
+    fn ch(n: i64) -> ChannelId {
+        ChannelId::new(n).unwrap()
+    }
+    fn uid(n: i64) -> UserId {
+        UserId::new(n).unwrap()
+    }
+
+    fn dm(peers: &[i64]) -> DmRow {
+        DmRow {
+            id: ch(DM),
+            name: Arc::from(""),
+            is_group: peers.len() > 1,
+            peers: peers
+                .iter()
+                .map(|id| DmPeer {
+                    id: uid(*id),
+                    username: Arc::from("u"),
+                    display_name: Arc::from(""),
+                    avatar: Arc::from(""),
+                    status: UserStatus::Online,
+                })
+                .collect(),
+            owner: None,
+            icon: Arc::from(""),
+            last_message: None,
+            preview: Arc::from(""),
+            last_at: Arc::from(""),
+        }
+    }
+
+    fn roster(users: &[i64]) -> VoiceRoster {
+        let mut r = VoiceRoster::new();
+        r.set(
+            sid(1),
+            users
+                .iter()
+                .map(|u| VoiceStateRow {
+                    channel_id: ch(DM),
+                    user_id: uid(*u),
+                    muted: false,
+                    deafened: false,
+                    server_muted: false,
+                    server_deafened: false,
+                    camera: false,
+                    screenshare: false,
+                })
+                .collect(),
+        );
+        r
+    }
+
+    fn ring(until: Instant) -> IncomingCall {
+        IncomingCall {
+            channel: ch(DM),
+            from: uid(2),
+            username: Arc::from("ann"),
+            until,
+        }
+    }
+
+    fn calls(session: u64, view: CallsView) -> DmCalls {
+        let mut c = DmCalls::new();
+        assert!(c.apply(&changed(session, view)));
+        c
+    }
+
+    fn changed(session: u64, view: CallsView) -> Delta {
+        Delta {
+            session_id: sid(session),
+            rev: Rev::default(),
+            kind: DeltaKind::CallsChanged {
+                calls: Arc::new(view),
+            },
+        }
+    }
+
+    fn here(session: u64, channel: i64) -> CallStatus {
+        CallStatus::Joining {
+            session: sid(session),
+            channel: ch(channel),
+            moved: false,
+        }
+    }
+
+    #[test]
+    fn a_ring_shows_until_the_user_is_in_the_call() {
+        let now = Instant::now();
+        let c = calls(
+            1,
+            CallsView {
+                incoming: Some(ring(now)),
+                ..CallsView::default()
+            },
+        );
+        let r = roster(&[2]);
+        let view = |held| c.view(sid(1), &dm(&[2]), Some(uid(1)), Some(&r), &held);
+        assert_eq!(view(CallStatus::Idle), DmCallView::Incoming(ring(now)));
+        assert_eq!(
+            view(here(1, DM)),
+            DmCallView::Connected {
+                others: vec![uid(2)],
+                peer_left: false,
+                can_ring_again: false
+            }
+        );
+        // The same channel id on another server is another call.
+        assert_eq!(view(here(2, DM)), DmCallView::Incoming(ring(now)));
+    }
+
+    #[test]
+    fn a_running_call_names_the_one_it_replaces() {
+        let c = DmCalls::new();
+        let r = roster(&[3, 1, 2]);
+        assert_eq!(
+            c.view(sid(1), &dm(&[2, 3]), Some(uid(1)), Some(&r), &here(2, 9)),
+            DmCallView::Live {
+                in_room: vec![uid(2), uid(3)],
+                leaves: Some((sid(2), ch(9)))
+            }
+        );
+        let nobody = roster(&[]);
+        assert_eq!(
+            c.view(
+                sid(1),
+                &dm(&[2]),
+                Some(uid(1)),
+                Some(&nobody),
+                &CallStatus::Idle
+            ),
+            DmCallView::None
+        );
+    }
+
+    /// Edge case: the other person joins before the end of the ring reached
+    /// this device: the call is up.
+    #[test]
+    fn somebody_in_the_call_beats_the_ring() {
+        let out = |phase| CallsView {
+            outgoing: Some(OutgoingCall {
+                channel: ch(DM),
+                phase,
+                pending: Arc::from([uid(2)]),
+            }),
+            ..CallsView::default()
+        };
+        let until = Instant::now();
+        let view = |phase, users: &[i64]| {
+            calls(1, out(phase)).view(
+                sid(1),
+                &dm(&[2]),
+                Some(uid(1)),
+                Some(&roster(users)),
+                &here(1, DM),
+            )
+        };
+        assert_eq!(
+            view(RingPhase::Ringing { until }, &[1]),
+            DmCallView::Outgoing {
+                pending: Arc::from([uid(2)]),
+                until
+            }
+        );
+        assert_eq!(
+            view(RingPhase::Declined, &[1]),
+            DmCallView::Unanswered(Unanswered::Declined)
+        );
+        assert!(matches!(
+            view(RingPhase::Ringing { until }, &[1, 2]),
+            DmCallView::Connected { .. }
+        ));
+    }
+
+    #[test]
+    fn ringing_again_is_offered_when_it_reaches_somebody() {
+        let left = CallsView {
+            answered: Some(AnsweredCall {
+                channel: ch(DM),
+                since: Instant::now(),
+                alone: true,
+            }),
+            ..CallsView::default()
+        };
+        let view = |peers: &[i64], users: &[i64]| {
+            let v = calls(1, left.clone()).view(
+                sid(1),
+                &dm(peers),
+                Some(uid(1)),
+                Some(&roster(users)),
+                &here(1, DM),
+            );
+            match v {
+                DmCallView::Connected {
+                    peer_left,
+                    can_ring_again,
+                    ..
+                } => (peer_left, can_ring_again),
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(view(&[2], &[1]), (true, true));
+        assert_eq!(view(&[2, 3], &[1, 2]), (false, true), "3 is not there");
+        assert_eq!(view(&[2, 3], &[1, 2, 3]), (false, false));
+    }
+
+    #[test]
+    fn the_newest_ring_of_all_servers_shows_and_goes_with_its_session() {
+        let now = Instant::now();
+        let later = now + std::time::Duration::from_secs(5);
+        let with = |until| CallsView {
+            incoming: Some(ring(until)),
+            waiting: Arc::from([ch(DM)]),
+            ..CallsView::default()
+        };
+        let mut c = calls(1, with(now));
+        c.apply(&changed(2, with(later)));
+        assert_eq!(c.incoming().unwrap().0, sid(2));
+        assert!(c.waiting(sid(2), ch(DM)) && !c.waiting(sid(2), ch(1)));
+        assert!(!c.apply(&changed(2, with(later))), "the same again");
+        assert!(c.apply(&Delta {
+            session_id: sid(2),
+            rev: Rev::default(),
+            kind: DeltaKind::SessionEnded,
+        }));
+        assert_eq!(c.incoming().unwrap().0, sid(1));
+    }
+}

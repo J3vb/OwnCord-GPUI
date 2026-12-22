@@ -21,9 +21,10 @@ use owncord_client::types::{
     UnreadRow, UserId, WindowKey,
 };
 use owncord_client::types::{
-    CallMedia, CallStatus, EngineState, JoinAttempt, RequestId, VoiceOwner, VoiceStateRow,
+    CallMedia, CallStatus, CallsView, DmRow, EngineState, IncomingCall, JoinAttempt, RequestId,
+    VoiceOwner, VoiceRoom, VoiceStateRow,
 };
-use owncord_viewmodel::{Route, TimeZone, ViewModels, start_pump};
+use owncord_viewmodel::{DmCallView, Route, TimeZone, ViewModels, start_pump};
 
 fn sid(n: u64) -> SessionId {
     SessionId::new(n).unwrap()
@@ -717,4 +718,80 @@ fn mutes_and_levels_decide_what_the_tab_shows(cx: &mut TestAppContext) {
     assert_eq!(tab(cx), (true, 0));
     levels.update(cx, |l, cx| l.set_channel_level("a", ch(1), None, cx));
     assert_eq!(tab(cx), (true, 2));
+}
+
+/// A voice channel's session, a DM call's state and the roster behind it
+/// reach their view models, each server its own, and go with the session.
+#[gpui::test]
+fn calls_and_voice_sessions_follow_their_server(cx: &mut TestAppContext) {
+    let (a, b) = (sid(1), sid(2));
+    let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
+    let mut rev = 0;
+    let mut apply = |cx: &mut TestAppContext, s: SessionId, kinds: Vec<DeltaKind>| {
+        rev += 1;
+        cx.update(|cx| {
+            models.update(cx, |m, cx| {
+                m.apply_group(DeltaGroup::new(s, Rev(rev), kinds), cx)
+            })
+        })
+    };
+    let rooms = |text: &str| DeltaKind::VoiceRoomsChanged {
+        rooms: Arc::from([VoiceRoom {
+            channel: ch(2),
+            started_at_ms: Some(5),
+            status: Arc::from(text),
+            status_by: None,
+        }]),
+    };
+    let status = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let tree = models.read(cx).tree.read(cx);
+            tree.voice_room(ch(2)).map(|r| r.status.to_string())
+        })
+    };
+    // Before the tree that names the channel: kept until it comes.
+    apply(cx, a, vec![rooms("on a")]);
+    assert_eq!(status(cx), None);
+    cx.update(|cx| models.update(cx, |m, cx| m.apply_group(tree(a), cx)));
+    assert_eq!(status(cx).as_deref(), Some("on a"));
+    assert!(!apply(cx, b, vec![rooms("on b")]).tree);
+    assert_eq!(status(cx).as_deref(), Some("on a"));
+
+    let ring = IncomingCall {
+        channel: ch(50),
+        from: UserId::new(9).unwrap(),
+        username: Arc::from("ann"),
+        until: std::time::Instant::now(),
+    };
+    let calls = DeltaKind::CallsChanged {
+        calls: Arc::new(CallsView {
+            incoming: Some(ring.clone()),
+            ..CallsView::default()
+        }),
+    };
+    let dm = Arc::new(DmRow {
+        id: ch(50),
+        name: Arc::from(""),
+        is_group: false,
+        peers: Arc::from([]),
+        owner: None,
+        icon: Arc::from(""),
+        last_message: None,
+        preview: Arc::from(""),
+        last_at: Arc::from(""),
+    });
+    apply(
+        cx,
+        b,
+        vec![DeltaKind::DmsChanged {
+            dms: Arc::from([dm]),
+        }],
+    );
+    let view = |s, cx: &mut TestAppContext| cx.update(|cx| models.read(cx).dm_call(s, ch(50), cx));
+    assert_eq!(view(b, cx), DmCallView::None);
+    apply(cx, b, vec![calls]);
+    assert_eq!(view(b, cx), DmCallView::Incoming(ring));
+    assert_eq!(view(a, cx), DmCallView::None, "no such DM there");
+    apply(cx, b, vec![DeltaKind::SessionEnded]);
+    cx.update(|cx| assert!(models.read(cx).calls.read(cx).incoming().is_none()));
 }

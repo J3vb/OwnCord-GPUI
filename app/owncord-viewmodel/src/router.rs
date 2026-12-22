@@ -14,10 +14,11 @@ use owncord_client::notify::Level;
 use owncord_client::notify_choices::{AdminLevels, Mute};
 use owncord_client::types::{
     CallStatus, ChannelId, ChannelKind, ChannelRow, DeltaGroup, DeltaKind, ServerPolicies,
-    SessionId, SharedAccumulator, UserId, WindowKey,
+    SessionId, SharedAccumulator, UserId, VoiceRoom, WindowKey,
 };
 
 use crate::activity::{Activity, Quiet, UnreadCounts};
+use crate::calls::{DmCallView, DmCalls};
 use crate::channel_tree::ChannelTree;
 use crate::composer_draft::ComposerDrafts;
 use crate::direct::DirectMessages;
@@ -33,6 +34,7 @@ use crate::server_list::ServerList;
 use crate::source::AccumulatorSource;
 use crate::threads::ThreadList;
 use crate::voice::{Moderation, VoiceCall, VoiceControl, VoiceRoster};
+use crate::voice_channel::{VoiceModeration, voice_moderation};
 
 /// Most ended sessions remembered (their late groups are dropped). Session
 /// ids only grow, so older ones are covered by [`ViewModels::floor`].
@@ -83,6 +85,8 @@ pub struct ViewModels {
     pub drafts: Entity<ComposerDrafts>,
     /// The call and the user's own mute and deafen (voice panel, user bar).
     pub voice: Entity<VoiceCall>,
+    /// DM calls: what rings, the user's own ring, by session.
+    pub calls: Entity<DmCalls>,
     /// Pin changes per channel (the pins list).
     pub pins: Entity<PinChanges>,
     /// The threads each session knows (chips, the thread panel).
@@ -97,6 +101,8 @@ pub struct ViewModels {
     rosters: HashMap<SessionId, VoiceRoster>,
     /// Each session's channels: the tree holds only the one on screen.
     channels: HashMap<SessionId, Arc<[Arc<ChannelRow>]>>,
+    /// The running session of each voice channel in use, per session.
+    rooms: HashMap<SessionId, Arc<[VoiceRoom]>>,
     /// Each session's server policies (link cards, upload limits).
     policies: HashMap<SessionId, Arc<ServerPolicies>>,
     windows: HashMap<WindowKey, Entity<MessageWindow>>,
@@ -129,6 +135,7 @@ impl ViewModels {
             navigator: cx.new(|_| Navigator::new()),
             drafts: cx.new(|_| ComposerDrafts::new()),
             voice: cx.new(|_| VoiceCall::new()),
+            calls: cx.new(|_| DmCalls::new()),
             pins: cx.new(|_| PinChanges::new()),
             threads: cx.new(|_| ThreadList::new()),
             notify_levels: cx.new(|_| NotifyLevels::default()),
@@ -136,6 +143,7 @@ impl ViewModels {
             recent_emoji: cx.new(|_| RecentEmoji::new()),
             rosters: HashMap::new(),
             channels: HashMap::new(),
+            rooms: HashMap::new(),
             policies: HashMap::new(),
             windows: HashMap::new(),
             tz,
@@ -325,6 +333,7 @@ impl ViewModels {
         let mut voice = false;
         let mut names = false;
         let mut pins = false;
+        let mut calls = false;
         for delta in &group.deltas {
             match &delta.kind {
                 DeltaKind::VoiceRosterChanged { roster, resyncs } => {
@@ -332,6 +341,15 @@ impl ViewModels {
                     known.set(session, Arc::clone(roster));
                     known.set_resyncs(*resyncs);
                     voice = true;
+                    // Who is in a DM's call is part of what the DM shows.
+                    calls = true;
+                }
+                DeltaKind::VoiceRoomsChanged { rooms } => {
+                    self.rooms.insert(session, Arc::clone(rooms));
+                    voice = true;
+                }
+                DeltaKind::CallsChanged { .. } => {
+                    calls |= self.calls.update(cx, |c, _| c.apply(delta));
                 }
                 DeltaKind::ChannelTreeChanged { .. } | DeltaKind::ChannelRemoved { .. } => {
                     voice = true;
@@ -410,6 +428,8 @@ impl ViewModels {
                     self.policies.remove(&session);
                     self.channels.remove(&session);
                     voice |= self.rosters.remove(&session).is_some();
+                    voice |= self.rooms.remove(&session).is_some();
+                    calls |= self.calls.update(cx, |c, _| c.apply(delta));
                     self.voice.update(cx, |v, _| v.session_ended(session));
                     out.tree |= self.tree.update(cx, |t, _| t.apply(delta));
                     out.members |= self.members.update(cx, |m, _| m.apply(delta));
@@ -454,6 +474,9 @@ impl ViewModels {
         }
         if names {
             self.refresh_channel_names(cx);
+        }
+        if calls {
+            self.calls.update(cx, |_, cx| cx.notify());
         }
         if pins {
             self.pins.update(cx, |_, cx| cx.notify());
@@ -555,7 +578,9 @@ impl ViewModels {
             }
             None => HashMap::new(),
         };
-        self.tree.update(cx, |t, _| t.set_voice(people))
+        let rooms = self.rooms.get(&session).cloned().unwrap_or_default();
+        self.tree
+            .update(cx, |t, _| t.set_voice(people) | t.set_voice_rooms(rooms))
     }
 
     /// Keeps the voice channel names of the tree's session for the panel.
@@ -642,6 +667,32 @@ impl ViewModels {
             self.tree.update(cx, |_, cx| cx.notify());
         }
         self.refresh_call(cx);
+    }
+
+    /// What the DM `channel` of `session` shows of its call.
+    pub fn dm_call(&self, session: SessionId, channel: ChannelId, cx: &App) -> DmCallView {
+        let direct = self.direct.read(cx);
+        let Some(dm) = direct.entry(session, channel) else {
+            return DmCallView::None;
+        };
+        self.calls.read(cx).view(
+            session,
+            &dm.row,
+            self.me(session, cx),
+            self.rosters.get(&session),
+            self.voice.read(cx).status(),
+        )
+    }
+
+    /// What the user may do to `user` in the voice channel they are in on
+    /// the server whose tree shows.
+    pub fn voice_moderation(&self, user: UserId, cx: &App) -> VoiceModeration {
+        let tree = self.tree.read(cx);
+        tree.session()
+            .and_then(|s| self.rosters.get(&s))
+            .and_then(|r| r.row(user))
+            .map(|row| voice_moderation(tree, row))
+            .unwrap_or_default()
     }
 
     /// A moderator's mute or deafen of the user in the held call, from the
