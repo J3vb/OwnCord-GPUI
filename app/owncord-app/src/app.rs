@@ -217,6 +217,9 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             cx,
         ));
         watchers.push(crate::call_alerts::install(&handle.settings(), &models, cx));
+        let save_notice = persistence
+            .disk()
+            .map(|(_, writer)| crate::save_notice::follow(writer.unsaved(), cx));
         let connect = ClientConnect::new(handle.clone(), &persistence);
         let settings: Rc<dyn SettingsActions> = Rc::new(ClientSettings(
             handle.clone(),
@@ -254,6 +257,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         let (key_changes, key_calls) = crate::voice_keys::start(handle.clone(), &models, cx);
         watchers.push(key_calls);
         let mut tasks = vec![pump, key_changes, health];
+        tasks.extend(save_notice);
         if let Some((lock, rt)) = serving {
             let _enter = rt.enter();
             serve_later_launches(&lock, events_tx.clone(), cx);
