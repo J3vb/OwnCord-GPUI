@@ -74,7 +74,7 @@ impl RollingLog {
     /// The OS error of the first file that could not be emptied; the others
     /// are done all the same.
     pub fn clear(&mut self) -> io::Result<()> {
-        let mut result = self.file.set_len(0);
+        let mut result = empty(&path_of(&self.dir, self.name, 0));
         self.size = 0;
         for n in 1..self.files {
             match std::fs::remove_file(path_of(&self.dir, self.name, n)) {
@@ -106,7 +106,7 @@ impl RollingLog {
             .flatten();
         match next {
             Some(file) => self.file = file,
-            None => self.file.set_len(0)?,
+            None => empty(&path_of(&self.dir, self.name, 0))?,
         }
         self.size = 0;
         Ok(())
@@ -158,6 +158,12 @@ fn open_append(path: &Path) -> Result<File, PersistError> {
     let file = options.open(path).map_err(io_err(path))?;
     restrict(path)?;
     Ok(file)
+}
+
+/// Empties a file that is also open for appending. Windows refuses this on
+/// the appending handle itself (G-585).
+fn empty(path: &Path) -> io::Result<()> {
+    OpenOptions::new().write(true).open(path)?.set_len(0)
 }
 
 fn restrict(path: &Path) -> Result<(), PersistError> {
