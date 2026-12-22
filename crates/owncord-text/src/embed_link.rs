@@ -9,12 +9,16 @@
 //! this crate's tests.
 
 use crate::{LinkForm, RichText};
+use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::sync::Arc;
 use url::Url;
 
 /// The most embeds one message draws; further links stay plain links.
 pub const MAX_EMBEDS: usize = 5;
+
+/// The most links of one message looked at for embeds.
+const MAX_LINKS: usize = 50;
 
 /// The links of `rich` that may get an embed, in order, each once: bare
 /// URLs that are not inside a spoiler or another link. A masked link
@@ -30,11 +34,15 @@ pub fn embed_links(rich: &RichText) -> Vec<Arc<str>> {
         }
     }
     let mut out: Vec<Arc<str>> = Vec::new();
+    let mut seen: HashSet<&str> = HashSet::new();
     for (link, hidden) in rich.links().iter().zip(hidden) {
+        if out.len() >= MAX_LINKS {
+            break;
+        }
         if hidden || link.form != LinkForm::Bare || link.parent.is_some() {
             continue;
         }
-        if !out.contains(&link.target) {
+        if seen.insert(&link.target) {
             out.push(Arc::clone(&link.target));
         }
     }
@@ -279,5 +287,15 @@ mod tests {
             "https://example.com/a",
             "https://example.com/b"
         ));
+    }
+
+    #[test]
+    fn a_link_counts_once_and_only_the_first_ones_are_looked_at() {
+        let text: String = (0..80)
+            .map(|n| format!("https://a.example/{n} https://a.example/0 "))
+            .collect();
+        let found = embed_links(&crate::parse(&text));
+        assert_eq!(found.len(), MAX_LINKS);
+        assert_eq!(&*found[1], "https://a.example/1");
     }
 }

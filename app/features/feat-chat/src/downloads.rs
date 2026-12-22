@@ -5,7 +5,7 @@
 //! downloads into the account's cache first, or opens at once when it is
 //! already there.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -76,6 +76,9 @@ type JobKey = (SessionId, Arc<str>);
 #[derive(Default)]
 pub struct DownloadJobs {
     jobs: HashMap<JobKey, Download>,
+    /// The jobs that save a file the user picked a place for; the others
+    /// fetch a video to open it.
+    saves: HashSet<JobKey>,
 }
 
 impl DownloadJobs {
@@ -98,6 +101,11 @@ impl Global for Downloads {}
 pub fn init_downloads(saver: Arc<dyn FileSaver>, cx: &mut App) {
     let jobs = cx.new(|_| DownloadJobs::default());
     cx.set_global(Downloads { saver, jobs });
+}
+
+/// No save dialog on this system (a desktop without a file portal).
+fn no_dialog(cx: &mut App) {
+    Toast::new(ToastKind::Error, Text::new(Key::SaveUnavailable)).show(cx);
 }
 
 fn tell(why: SaveError, cx: &mut App) {
@@ -138,6 +146,12 @@ impl Downloads {
         cx.try_global::<Self>().map(|d| d.jobs.clone())
     }
 
+    /// Whether the last download of attachment `id` was a save.
+    pub(crate) fn saving(session: SessionId, id: &str, cx: &App) -> bool {
+        cx.try_global::<Self>()
+            .is_some_and(|d| d.jobs.read(cx).saves.contains(&(session, Arc::from(id))))
+    }
+
     /// The download of attachment `id` of `session`.
     pub fn state(session: SessionId, id: &str, cx: &App) -> Option<Download> {
         let d = cx.try_global::<Self>()?;
@@ -154,17 +168,17 @@ impl Downloads {
         let chosen = cx.prompt_for_new_path(&downloads_dir(), Some(&name));
         let (id, size) = (attachment.id.clone(), attachment.size);
         let picture = is_picture(attachment);
-        cx.spawn(async move |cx| {
-            if let Ok(Ok(Some(dest))) = chosen.await {
-                cx.update(|cx| {
-                    let after = if picture {
-                        After::Tell(dest.clone())
-                    } else {
-                        After::Card(dest.clone())
-                    };
-                    Self::save_then(session, &id, size, dest, after, cx);
-                });
-            }
+        cx.spawn(async move |cx| match chosen.await {
+            Ok(Ok(Some(dest))) => cx.update(|cx| {
+                let after = if picture {
+                    After::Tell(dest.clone())
+                } else {
+                    After::Card(dest.clone())
+                };
+                Self::save_then(session, &id, size, dest, after, cx);
+            }),
+            Ok(Err(_)) => cx.update(no_dialog),
+            Ok(Ok(None)) | Err(_) => {}
         })
         .detach();
     }
@@ -211,14 +225,16 @@ impl Downloads {
             });
             let name = image_file_name(&name, &bytes);
             let chosen = cx.update(|cx| cx.prompt_for_new_path(&downloads_dir(), Some(&name)));
-            if let Ok(Ok(Some(dest))) = chosen.await {
-                cx.update(|cx| {
+            match chosen.await {
+                Ok(Ok(Some(dest))) => cx.update(|cx| {
                     let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
                     let done = Arc::new(AtomicU64::new(0));
                     let after = After::Tell(dest.clone());
                     let job = save_bytes(bytes, dest, Arc::clone(&done));
                     Self::run(&d, session, &url, size, done, job, after, cx);
-                });
+                }),
+                Ok(Err(_)) => cx.update(no_dialog),
+                Ok(Ok(None)) | Err(_) => {}
             }
         })
         .detach();
@@ -322,6 +338,11 @@ impl Downloads {
         }
         let key: JobKey = (session, Arc::from(id));
         d.jobs.update(cx, |j, cx| {
+            if matches!(after, After::Open(_)) {
+                j.saves.remove(&key);
+            } else {
+                j.saves.insert(key.clone());
+            }
             j.jobs.insert(
                 key.clone(),
                 Download::Running {

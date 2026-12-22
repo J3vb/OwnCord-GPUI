@@ -9,7 +9,7 @@
 //! follows through the deltas, so nothing here writes it.
 
 use gpui::{
-    AnyElement, App, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
+    AnyElement, App, Context, Entity, EntityId, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity,
     Window, div, prelude::FluentBuilder as _, px,
 };
@@ -179,13 +179,13 @@ pub(crate) fn group_error(err: DmError, op: Op) -> Key {
 /// client's `stillCanManage`, applied as the list changes).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Guard {
-    /// The dialog's view in the overlay host.
-    dialog: gpui::EntityId,
     session: SessionId,
     channel: ChannelId,
     /// An owner's action on this member: the viewer must still own the
     /// group and the member still be in it.
     target: Option<UserId>,
+    /// The dialog's view: only that one is closed.
+    dialog: EntityId,
 }
 
 /// The shell's state for the group screens.
@@ -272,29 +272,13 @@ impl ServerShell {
         })
     }
 
-    /// Remembers what keeps the dialog just opened valid.
-    fn watch_dialog(
-        &mut self,
-        session: SessionId,
-        channel: ChannelId,
-        target: Option<UserId>,
-        cx: &App,
-    ) {
-        self.group.guard = self.overlay.read(cx).top().map(|dialog| Guard {
-            dialog,
-            session,
-            channel,
-            target,
-        });
-    }
-
     /// Closes the open group dialog when the group closed, or the viewer
     /// stopped owning it, or its member left (the DM list changed under it).
     pub(crate) fn drop_stale_group_dialog(&mut self, cx: &mut Context<Self>) {
         let Some(guard) = self.group.guard else {
             return;
         };
-        if !self.overlay.read(cx).shows(guard.dialog) {
+        if self.overlay.read(cx).depth() == 0 {
             self.group.guard = None;
             return;
         }
@@ -362,7 +346,7 @@ impl ServerShell {
             .map(|m| m.name.clone())
             .unwrap_or_default();
         let shell = cx.entity().downgrade();
-        ConfirmDialog::ask(
+        let dialog = ConfirmDialog::ask(
             &self.overlay,
             "group-remove",
             Text::new(Key::GroupRemoveTitle).arg("name", name.clone()),
@@ -386,7 +370,12 @@ impl ServerShell {
             window,
             cx,
         );
-        self.watch_dialog(view.session, channel, Some(user), cx);
+        self.group.guard = Some(Guard {
+            session: view.session,
+            channel,
+            target: Some(user),
+            dialog: dialog.entity_id(),
+        });
     }
 
     /// Asks before handing the group `channel` to `user`.
@@ -407,7 +396,7 @@ impl ServerShell {
             .map(|m| m.name.clone())
             .unwrap_or_default();
         let shell = cx.entity().downgrade();
-        ConfirmDialog::ask(
+        let dialog = ConfirmDialog::ask(
             &self.overlay,
             "group-owner",
             Text::new(Key::GroupOwnerTitle).arg("name", name.clone()),
@@ -427,7 +416,12 @@ impl ServerShell {
             window,
             cx,
         );
-        self.watch_dialog(view.session, channel, Some(user), cx);
+        self.group.guard = Some(Guard {
+            session: view.session,
+            channel,
+            target: Some(user),
+            dialog: dialog.entity_id(),
+        });
     }
 
     /// The confirm's last look before it sends: still the owner of the same
@@ -501,7 +495,7 @@ impl ServerShell {
             Key::DmLeaveBody
         };
         let shell = cx.entity().downgrade();
-        ConfirmDialog::ask(
+        let dialog = ConfirmDialog::ask(
             &self.overlay,
             "dm-leave",
             Text::new(Key::DmLeaveTitle),
@@ -520,7 +514,12 @@ impl ServerShell {
             window,
             cx,
         );
-        self.watch_dialog(session, channel, None, cx);
+        self.group.guard = Some(Guard {
+            session,
+            channel,
+            target: None,
+            dialog: dialog.entity_id(),
+        });
     }
 
     /// Closes a 1:1 DM or leaves a group `channel`, without asking.
@@ -545,7 +544,12 @@ impl ServerShell {
         let me = cx.entity().downgrade();
         let dialog = RenameDialog::open(self, me, session, channel, &view.name, window, cx);
         self.group.rename = Some(dialog.downgrade());
-        self.watch_dialog(session, channel, None, cx);
+        self.group.guard = Some(Guard {
+            session,
+            channel,
+            target: None,
+            dialog: dialog.entity_id(),
+        });
     }
 
     /// Add People: the picker of the main pane's group.
@@ -555,7 +559,12 @@ impl ServerShell {
         };
         let dialog = AddPeopleDialog::open(self, view.session, view.channel, window, cx);
         self.group.add = Some(dialog.downgrade());
-        self.watch_dialog(view.session, view.channel, None, cx);
+        self.group.guard = Some(Guard {
+            session: view.session,
+            channel: view.channel,
+            target: None,
+            dialog: dialog.entity_id(),
+        });
     }
 }
 

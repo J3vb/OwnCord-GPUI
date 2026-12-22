@@ -247,6 +247,15 @@ impl MessageBox {
         }
     }
 
+    /// Whether the caret is still on the word the open list is for.
+    pub(crate) fn caret_in_token(&self, window: &mut Window, cx: &mut App) -> bool {
+        let Some(list) = &self.autocomplete.list else {
+            return false;
+        };
+        self.find_token(window, cx)
+            .is_some_and(|(t, _)| t.start == list.token.start && t.trigger == list.token.trigger)
+    }
+
     /// Puts row `ix` in place of the token. The caret may have left the
     /// token since the list was drawn: the token is found again and the
     /// pick lands only while it still starts where the list's did.
@@ -256,15 +265,13 @@ impl MessageBox {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let still = self.caret_in_token(window, cx);
         let Some(list) = self.autocomplete.list.take() else {
             return;
         };
         let Some(item) = list.items.get(ix).cloned() else {
             return;
         };
-        let still = self
-            .find_token(window, cx)
-            .is_some_and(|(t, _)| t.start == list.token.start && t.trigger == list.token.trigger);
         if !still {
             cx.notify();
             return;

@@ -29,6 +29,7 @@ use owncord_viewmodel::{
     now_unix, parse_rfc3339, plain_line,
 };
 
+use super::memo::Memo;
 use super::reactors::{ChipTarget, WhoReacted};
 use super::rich::{ChatResolve, NameIndex, RelativeClock, physical};
 use super::shell::ServerShell;
@@ -86,7 +87,14 @@ pub(crate) struct RowContext {
     pub(crate) pressed_link: Rc<RefCell<Option<PressedLink>>>,
     /// How the list draws its rows now.
     pub(crate) look: Rc<Cell<RowLook>>,
+    /// Reply quotes by the text quoted, as one line.
+    pub(crate) quotes: Quotes,
+    /// Embed plans by the message's parsed text.
+    pub(crate) plans: super::links::Plans,
 }
+
+/// A quoted text as one line, its mentions not yet named.
+pub(crate) type Quotes = Memo<String, Rc<str>>;
 
 /// A link that was right-clicked.
 #[derive(Debug, Clone)]
@@ -151,8 +159,15 @@ fn day_text(label: DayLabel) -> SharedString {
 
 /// `content` (markup) as one line of words, with mentions by name.
 pub(super) fn plain_text(content: &str, names: &NameIndex) -> String {
-    let line = plain_line(content, &Text::new(Key::NoticeSpoiler).resolve());
-    named_mentions(&line, |token| names.token_name(token)).0
+    named(&one_line(content), names)
+}
+
+fn one_line(content: &str) -> String {
+    plain_line(content, &Text::new(Key::NoticeSpoiler).resolve())
+}
+
+fn named(line: &str, names: &NameIndex) -> String {
+    named_mentions(line, |token| names.token_name(token)).0
 }
 
 /// The colour of the author's name: the member's role colour, an imported
@@ -166,9 +181,17 @@ fn author_color(row: &MessageRow, names: &NameIndex, cx: &App) -> Option<Hsla> {
     Theme::name_color(raw, cx)
 }
 
-fn live_quote(author: &str, byline: &Byline, text: &str, names: &NameIndex) -> ReplyQuote {
-    let line = super::sticker::quoted(text)
-        .map_or_else(|| plain_text(text, names).to_string(), |s| s.to_string());
+fn live_quote(
+    author: &str,
+    byline: &Byline,
+    text: &str,
+    names: &NameIndex,
+    quotes: &Quotes,
+) -> ReplyQuote {
+    let line = super::sticker::quoted(text).map_or_else(
+        || named(&quotes.get(text, |_| true, || one_line(text).into()), names),
+        |s| s.to_string(),
+    );
     let line = line.trim();
     ReplyQuote::Live {
         author: UserText::new(author.to_string()),
@@ -181,7 +204,12 @@ fn live_quote(author: &str, byline: &Byline, text: &str, names: &NameIndex) -> R
 /// and its text on one line, or "deleted" when it is gone or not loaded. A
 /// reply that came without the server's snippet (a local echo, a replayed
 /// frame) quotes the original from the open window when it is loaded there.
-fn reply_quote(row: &MessageRow, window: &MessageWindow, names: &NameIndex) -> Option<ReplyQuote> {
+fn reply_quote(
+    row: &MessageRow,
+    window: &MessageWindow,
+    names: &NameIndex,
+    quotes: &Quotes,
+) -> Option<ReplyQuote> {
     let reply = row.reply.as_ref()?;
     Some(match &reply.snippet {
         Some(ReplySnippet::Live {
@@ -191,12 +219,13 @@ fn reply_quote(row: &MessageRow, window: &MessageWindow, names: &NameIndex) -> O
             text,
             ..
         }) => match author.and_then(|id| names.member_name(id)) {
-            Some(name) => live_quote(&name, byline, text, names),
-            None => live_quote(author_name, byline, text, names),
+            Some(name) => live_quote(&name, byline, text, names, quotes),
+            None => live_quote(author_name, byline, text, names, quotes),
         },
         Some(ReplySnippet::Deleted) => ReplyQuote::Deleted,
         None => window.row_by_id(reply.id).map_or(ReplyQuote::Deleted, |p| {
-            live_quote(&p.row.author_name, &p.row.byline, &p.row.content, names)
+            let p = &p.row;
+            live_quote(&p.author_name, &p.byline, &p.content, names, quotes)
         }),
     })
 }
@@ -270,7 +299,7 @@ fn reactions(
                     message,
                     emoji: Arc::clone(&r.emoji),
                     count: r.count,
-                    mine: r.me,
+                    reactions: Arc::clone(&tip_list),
                 });
                 match target {
                     Some(target) => WhoReacted::build(&tip.shell, names, target, cx),
@@ -637,6 +666,7 @@ fn row(
         ix,
         &r.row,
         link_cards,
+        &ctx.plans,
         &ctx.shell,
         &opener,
         window,
@@ -736,8 +766,13 @@ fn row(
                 .highlight(ctx.names.borrow().mentions_viewer(&r.row.mentions))
                 .tag(AuthorTag::of(&r.row.byline, ("author-tag", ix)))
                 .reply(
-                    reply_quote(&r.row, ctx.window.read(cx), &ctx.names.borrow())
-                        .map(|q| own_click(reply_line(q, &r.row, (ix, look), &ctx.shell))),
+                    reply_quote(
+                        &r.row,
+                        ctx.window.read(cx),
+                        &ctx.names.borrow(),
+                        &ctx.quotes,
+                    )
+                    .map(|q| own_click(reply_line(q, &r.row, (ix, look), &ctx.shell))),
                 )
                 .toolbar(
                     ElementId::NamedInteger("message-actions".into(), ix as u64),
@@ -1318,7 +1353,7 @@ mod tests {
         });
         let mut reply = (*rows[2]).clone();
         let names = super::NameIndex::default();
-        let quoted = |reply: &_| super::reply_quote(reply, &w, &names);
+        let quoted = |reply: &_| super::reply_quote(reply, &w, &names, &Default::default());
         let quote = |reply: &owncord_client::types::MessageRow| match quoted(reply) {
             Some(ReplyQuote::Live { author, .. }) => Some(author.0.to_string()),
             Some(ReplyQuote::Deleted) => Some("deleted".into()),
@@ -1359,7 +1394,7 @@ mod tests {
                     has_attachments: false,
                 }),
             }));
-            match super::reply_quote(&reply, &w, &names) {
+            match super::reply_quote(&reply, &w, &names, &Default::default()) {
                 Some(ReplyQuote::Live { author, text, .. }) => {
                     (author.0.to_string(), text.map(|t| t.0.to_string()))
                 }

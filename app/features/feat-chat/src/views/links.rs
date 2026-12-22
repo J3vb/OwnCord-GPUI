@@ -8,6 +8,7 @@
 //! and video cards are filled from the site itself through the broker
 //! (D-211), behind the same Load button.
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
@@ -17,15 +18,18 @@ use gpui::{
     Window, div, img, px,
 };
 use owncord_client::images::{ExternalFailure, ImageFailure, ImageState, PreviewState};
-use owncord_client::types::{ImageHash, LinkPreviewImage, MessageRow, SessionId};
+use owncord_client::types::{ImageHash, LinkPreview, LinkPreviewImage, MessageRow, SessionId};
+use owncord_ui::RichText;
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
 use owncord_viewmodel::embeds::{
-    CardImage, Embed, SitePicture, YOUTUBE_STILL, embeds as plan, site_card, site_video_title,
+    CardImage, Embed, EmbedKinds, SitePicture, YOUTUBE_STILL, embeds as plan, site_card,
+    site_video_title,
 };
 use owncord_viewmodel::media_layout::MAX_WIDTH;
 
 use super::external::{external_image, load_button};
+use super::memo::Memo;
 use super::shell::ServerShell;
 use super::viewer::Opener;
 use crate::ExternalContent;
@@ -37,6 +41,43 @@ const SIDE: f32 = 80.;
 const BAR: f32 = 4.;
 /// Horizontal padding inside a card.
 const PAD: f32 = 12.;
+
+/// A message's embed plan, with what it was made from.
+#[derive(Clone)]
+pub(crate) struct Planned {
+    rich: Arc<RichText>,
+    cards: Arc<[LinkPreview]>,
+    server_builds: bool,
+    kinds: EmbedKinds,
+    embeds: Rc<[Embed]>,
+}
+
+/// Plans by the address of the parsed text they hold, so that the address
+/// cannot be another text's while it is kept.
+pub(crate) type Plans = Memo<usize, Planned>;
+
+fn planned(
+    plans: &Plans,
+    message: &MessageRow,
+    server_builds: bool,
+    kinds: EmbedKinds,
+) -> Rc<[Embed]> {
+    let (rich, cards) = (&message.rich, &message.link_cards.cards);
+    let good = |p: &Planned| {
+        Arc::ptr_eq(&p.cards, cards) && (p.server_builds, p.kinds) == (server_builds, kinds)
+    };
+    let make = || Planned {
+        rich: Arc::clone(rich),
+        cards: Arc::clone(cards),
+        server_builds,
+        kinds,
+        embeds: plan(rich, cards, server_builds, kinds).into(),
+    };
+    let key = Arc::as_ptr(rich).addr();
+    let kept = plans.get(&key, good, make);
+    debug_assert!(Arc::ptr_eq(&kept.rich, rich));
+    kept.embeds
+}
 
 /// The embeds under a row, or `None` when it has none. `server_builds` is
 /// the session's link-card policy; `server` gives its saved server's key,
@@ -50,25 +91,21 @@ pub(crate) fn embeds(
     row: usize,
     message: &MessageRow,
     server_builds: bool,
+    plans: &Plans,
     shell: &WeakEntity<ServerShell>,
     opener: &dyn Fn() -> Opener,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
     let kinds = crate::shown_embeds(cx);
-    let list = plan(
-        &message.rich,
-        &message.link_cards.cards,
-        server_builds,
-        kinds,
-    );
+    let list = planned(plans, message, server_builds, kinds);
     if list.is_empty() {
         return None;
     }
     let scale = window.scale_factor();
     let mut key: Option<Option<Arc<str>>> = None;
     let mut items: Vec<AnyElement> = Vec::new();
-    for (ix, e) in list.into_iter().enumerate() {
+    for (ix, e) in list.iter().cloned().enumerate() {
         let at = (row, ix);
         let item = match e {
             Embed::Card {

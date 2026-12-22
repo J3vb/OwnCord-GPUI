@@ -35,6 +35,7 @@ mod keys;
 pub(crate) mod kind_row;
 pub(crate) mod links;
 pub(crate) mod member_rows;
+pub(crate) mod memo;
 pub mod message_actions;
 pub(crate) mod message_box;
 pub mod messages;

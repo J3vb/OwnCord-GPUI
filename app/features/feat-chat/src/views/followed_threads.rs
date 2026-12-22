@@ -113,9 +113,11 @@ impl MenuSource {
                     thread,
                     follow: false,
                 };
-                chat.thread_action(session, action, cx).detach();
+                let answer = chat.thread_action(session, action, cx);
+                super::rename_thread::report(answer, cx);
             })
-            .icon(IconName::BellOff),
+            .icon(IconName::BellOff)
+            .disabled(super::offline::is_offline(&self.models, cx)),
         ]
     }
 }

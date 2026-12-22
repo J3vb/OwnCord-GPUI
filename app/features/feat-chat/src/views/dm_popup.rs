@@ -78,6 +78,9 @@ impl DirectDock {
     /// draft and tells the others the viewer types.
     pub(super) fn composer_changed(&mut self, cx: &mut Context<Self>) {
         let text = self.composer.value(cx);
+        if self.message_box.read(cx).restored(&text) {
+            self.own_typing.put(&text);
+        }
         if self.own_typing.edited(&text)
             && let Some(open) = &self.popup
         {
@@ -124,6 +127,8 @@ impl DirectDock {
             clock: super::rich::RelativeClock::default(),
             session,
             look: Rc::clone(&look),
+            quotes: Default::default(),
+            plans: Default::default(),
             window: entity.clone(),
             pressed_link: Rc::default(),
         });

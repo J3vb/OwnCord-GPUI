@@ -197,6 +197,8 @@ pub enum Key {
     SearchScopeServer,
     /// Scope: the current channel.
     SearchScopeChannel,
+    /// Scope: the current direct message, "{name}".
+    SearchScopeDm,
     /// Sort: newest first.
     SearchSortNewest,
     /// Sort: best match first.
@@ -2067,6 +2069,14 @@ pub enum Key {
     ToastDeleteFailed,
     /// "Couldn't edit the message".
     ToastEditFailed,
+    /// No save dialog can be opened.
+    SaveUnavailable,
+    /// An edit got no answer and the reader has moved on.
+    ToastEditUnconfirmed,
+    /// The message being edited was deleted.
+    ToastEditDeleted,
+    /// The row of the message being edited was let go.
+    ToastEditRowGone,
     /// "This message has reached the reaction limit (20)".
     ReactionLimit,
     /// "Slow down! Please wait before reacting again."
@@ -2808,6 +2818,8 @@ pub enum Key {
     EditTooLong,
     /// Under the edit field: the server did not take the edit.
     EditFailed,
+    /// Under the edit field: no answer to the edit came.
+    EditUnconfirmed,
     /// The hover bar's Pin.
     ActionPin,
     /// The hover bar's Unpin.
@@ -2914,6 +2926,10 @@ pub enum Key {
     ComposerBusy,
     /// Over the message box: its server is signed out.
     ComposerNoSession,
+    /// Over the message box: the outbox is full.
+    ComposerOutboxFull,
+    /// Under the message box: the message was refused.
+    ComposerNotSent,
     /// "Message {channel}": a voice channel's chat.
     ComposerPlaceholderVoice,
     /// The second line of a DM tab while someone types.
@@ -3399,6 +3415,7 @@ fn english(key: Key) -> &'static str {
         Key::SearchResultsTitle => "Search results",
         Key::SearchScopeServer => "Whole server",
         Key::SearchScopeChannel => "in #{channel}",
+        Key::SearchScopeDm => "in {name}",
         Key::SearchSortNewest => "Newest",
         Key::SearchSortBest => "Best",
         Key::SearchRemoveFilter => "Remove filter",
@@ -4538,6 +4555,14 @@ fn english(key: Key) -> &'static str {
         Key::ToastUnpinFailed => "Failed to unpin message",
         Key::ToastDeleteFailed => "Couldn't delete the message",
         Key::ToastEditFailed => "Couldn't edit the message",
+        Key::SaveUnavailable => "This system has no save dialog, so the file was not saved",
+        Key::ToastEditUnconfirmed => {
+            "Your edit was not confirmed. Edit the message again to check it."
+        }
+        Key::ToastEditDeleted => "The message you were editing was deleted",
+        Key::ToastEditRowGone => {
+            "The message you were editing is no longer shown. Your text is kept."
+        }
         Key::ReactionLimit => "This message has reached the reaction limit (20)",
         Key::ReactionSlowDown => "Slow down! Please wait before reacting again.",
         Key::ReactionFailed => "Couldn't change your reaction",
@@ -4953,6 +4978,7 @@ fn english(key: Key) -> &'static str {
         Key::EditEnterTo => "enter to",
         Key::EditSave => "save",
         Key::EditFailed => "Couldn't edit the message. Your text is still here.",
+        Key::EditUnconfirmed => "The edit was not confirmed. Your text is still here.",
         Key::EditTooLong => "Messages are limited to {max} characters",
         Key::ActionPin => "Pin",
         Key::ActionUnpin => "Unpin",
@@ -5007,6 +5033,10 @@ fn english(key: Key) -> &'static str {
         Key::ComposerPlaceholderGroup => "Message {name}",
         Key::ComposerBusy => "You're sending too fast. Try again in a moment.",
         Key::ComposerNoSession => "Not sent: you are not signed in to this server.",
+        Key::ComposerNotSent => "The message could not be sent. Your text is still here.",
+        Key::ComposerOutboxFull => {
+            "Too many unsent messages. Retry or delete the failed ones first."
+        }
         Key::ComposerPlaceholderVoice => "Message {channel}",
         Key::DmTyping => "typing…",
         Key::DmEmpty => "No direct messages yet",

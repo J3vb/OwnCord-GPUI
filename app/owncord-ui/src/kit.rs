@@ -649,6 +649,11 @@ impl ComposerEditor {
         self.state.update(cx, |s, cx| s.focus(window, cx));
     }
 
+    /// The field's focus.
+    pub fn focus_handle(&self, cx: &App) -> gpui::FocusHandle {
+        gpui::Focusable::focus_handle(self.state.read(cx), cx)
+    }
+
     /// Whether the composer has keyboard focus.
     pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
         gpui::Focusable::focus_handle(self.state.read(cx), cx).is_focused(window)
