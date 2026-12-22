@@ -1279,7 +1279,18 @@ struct AttemptCtx {
     /// `auth_ok` named a replay source this build does not know: a `ready`
     /// that comes anyway starts a new seq epoch.
     source_unknown: bool,
+    /// The `last_seq` of this attempt's `auth`.
+    asked_from: u64,
+    /// The server replayed what came after `asked_from`.
+    replayed: bool,
+    /// The newest voice frame applied on this attempt, per user.
+    voice_seqs: HashMap<UserId, u64>,
 }
+
+/// The shortest and the longest a server's `Retry-After` holds the next
+/// dial.
+const MIN_BUSY_WAIT: Duration = Duration::from_secs(5);
+const MAX_BUSY_WAIT: Duration = Duration::from_secs(60);
 
 /// How long an announced drop may be late before the announcement no longer
 /// counts: the restart was given up, or the frame was a replayed old one.
@@ -1306,6 +1317,8 @@ struct Task {
     alert_memory: AlertMemory,
     voice_tx: mpsc::Sender<VoiceSignal>,
     voice_resync_owed: bool,
+    /// The app's last word on whether the user is away from the PC.
+    user_away: bool,
     /// A signal a roster cannot rebuild was dropped: the owed resync says
     /// so.
     voice_lost: bool,
@@ -1453,6 +1466,7 @@ impl Task {
             alert_memory: AlertMemory::default(),
             voice_tx: p.voice,
             voice_resync_owed: false,
+            user_away: false,
             voice_lost: false,
             voice_resync_after: false,
             voice_lost_after: false,
@@ -1713,6 +1727,14 @@ impl Task {
                     wait = Wait::Now;
                     continue;
                 }
+                Err(TransportError::Busy { retry_after }) => {
+                    // Full: everyone refused was told the same wait.
+                    let spread = Duration::from_millis(self.rng.u64(0..=5_000));
+                    let d = retry_after.clamp(MIN_BUSY_WAIT, MAX_BUSY_WAIT) + spread;
+                    self.extend_first_auth(d);
+                    wait = Wait::Busy(d);
+                    continue;
+                }
                 Err(_) => {
                     wait = Wait::For(self.backoff.fail(&mut self.rng));
                     continue;
@@ -1818,6 +1840,14 @@ impl Task {
                         self.wake_next_dial = true;
                         return true;
                     }
+                    Some(SessionCommand::Away(away)) => {
+                        // Back at the PC: do not sit out the wait.
+                        let back = self.user_away && !away;
+                        self.handle_command(SessionCommand::Away(away), None);
+                        if back && shortenable {
+                            return true;
+                        }
+                    }
                     Some(c) => self.handle_command(c, None),
                     None => return false,
                 },
@@ -1878,6 +1908,9 @@ impl Task {
             last_tick_wall: self.clock.now_ms(),
             expect_ready: false,
             source_unknown: false,
+            asked_from: self.seq.last_seq(),
+            replayed: false,
+            voice_seqs: HashMap::new(),
         };
         let mut tasks = JoinSet::new();
         tasks.spawn(reader_task(
@@ -1906,7 +1939,7 @@ impl Task {
         // auth: last_seq is the applied watermark (D-30).
         let auth = Auth {
             token: self.token.clone(),
-            last_seq: self.seq.last_seq(),
+            last_seq: ctx.asked_from,
             epoch: PROTOCOL_EPOCH,
             active_channel_id: self.subs.panes().main_channel,
             full_state: self.full_state_owed,
@@ -2278,7 +2311,8 @@ impl Task {
                 self.full_state_owed = true;
                 self.arm_gap(ctx);
             }
-            if self.seq.check(seq) == SeqVerdict::Duplicate {
+            let late = late_voice_frame(&env, seq, ctx);
+            if self.seq.check(seq) == SeqVerdict::Duplicate && !late {
                 bump(&self.counters.duplicates);
                 return None;
             }
@@ -2349,12 +2383,7 @@ impl Task {
                             .retry_after_ms
                             .unwrap_or_else(|| self.rng.u64(2_500..=5_000));
                         let wait = Duration::from_millis(ms.min(30_000));
-                        if let Some((start, deadline)) = self.first_auth.as_mut() {
-                            // Each refusal restarts the 20 s deadline, up to
-                            // 70 s after the first attempt.
-                            let total = *start + self.cfg.first_auth_total;
-                            *deadline = (Instant::now() + wait + self.cfg.first_auth).min(total);
-                        }
+                        self.extend_first_auth(wait);
                         Some(AttemptEnd::Busy(wait))
                     }
                     Some(WsErrorCode::SessionReplaced) => {
@@ -2365,6 +2394,15 @@ impl Task {
                 }
             }
             _ => None,
+        }
+    }
+
+    /// The server is busy for `wait`: each such refusal restarts the 20 s
+    /// deadline of a first sign-in, up to 70 s after its first attempt.
+    fn extend_first_auth(&mut self, wait: Duration) {
+        if let Some((start, deadline)) = self.first_auth.as_mut() {
+            let total = *start + self.cfg.first_auth_total;
+            *deadline = (Instant::now() + wait + self.cfg.first_auth).min(total);
         }
     }
 
@@ -2386,6 +2424,7 @@ impl Task {
         self.emit(d);
         ctx.expect_ready = ok.replay_source == ReplaySource::None;
         ctx.source_unknown = ok.replay_source == ReplaySource::Unknown;
+        ctx.replayed = !ctx.expect_ready && !ctx.source_unknown;
         self.replay.auth_ok(!ctx.expect_ready, self.clock.now_ms());
         if ctx.expect_ready {
             // A new seq epoch: watermark 0, duplicate filter cleared.
@@ -3029,6 +3068,7 @@ impl Task {
                 }
             }
             SessionCommand::Away(away) => {
+                self.user_away = away;
                 if self.presence.away(away) {
                     self.show_own_status();
                     if let Some(l) = live {
@@ -3313,7 +3353,7 @@ impl Task {
         for (channel_id, id) in self.domain.take_marks(Instant::now()) {
             let sent = write(
                 live,
-                None,
+                Some(new_request_id()),
                 &MarkRead {
                     channel_id,
                     message_id: Some(id),
@@ -3331,7 +3371,7 @@ impl Task {
                 if let Some(l) = live {
                     let _ = write(
                         l,
-                        None,
+                        Some(new_request_id()),
                         &ChannelFocus {
                             channel_id: c,
                             read: false,
@@ -3341,7 +3381,7 @@ impl Task {
             }
             SubAction::FocusThread(t) => {
                 if let Some(l) = live {
-                    let _ = write(l, None, &ThreadFocus { thread_id: t });
+                    let _ = write(l, Some(new_request_id()), &ThreadFocus { thread_id: t });
                 }
             }
             SubAction::MarkStale(w) => {
@@ -3653,6 +3693,25 @@ fn decode<T: ServerPayload>(env: &Envelope<'_>) -> Result<T, owncord_proto::Deco
 
 /// Serialises and queues a frame without waiting. `false` when the writer
 /// queue is full or gone.
+/// Whether `env` is a voice change the server replayed out of order: after a
+/// resume it sends those of the user's own room last, under their old `seq`.
+/// One is news when it came after what this attempt asked from and after the
+/// last voice frame of the same user. Notes every voice frame it sees.
+fn late_voice_frame(env: &Envelope<'_>, seq: u64, ctx: &mut AttemptCtx) -> bool {
+    let user = match env.server_type() {
+        Some(ServerMsgType::VoiceState) => env.decode().map(|s: VoiceStateFrame| s.0.user_id),
+        Some(ServerMsgType::VoiceLeave) => env.decode().map(|l: VoiceLeft| l.user_id),
+        _ => return false,
+    };
+    let Ok(user) = user else {
+        return false;
+    };
+    let last = ctx.voice_seqs.entry(user).or_insert(ctx.asked_from);
+    let newer = seq > *last;
+    *last = seq.max(*last);
+    ctx.replayed && newer
+}
+
 fn write<T: ClientPayload>(live: &Live, id: Option<RequestId>, payload: &T) -> bool {
     let Ok(text) = ClientFrame::new(id, payload).to_json() else {
         return false;

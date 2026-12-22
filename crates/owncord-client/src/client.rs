@@ -83,7 +83,7 @@ pub struct ClientTimings {
     /// How long `connect` waits for the UI to acknowledge the previous
     /// session's `SessionEnded` barrier (5 s).
     pub barrier: Duration,
-    /// Step 4 of a sign-out: the logout call (2 s).
+    /// Step 4 of a sign-out or forget: the logout call (2 s).
     pub logout: Duration,
     /// Process shutdown step 2 as a whole: every teardown, then the voice
     /// engine closed and joined (3 s, section 3.6).
@@ -1906,8 +1906,8 @@ async fn teardown_steps(
     report
 }
 
-/// Removes the account's keychain entries and directories, then (sign-out)
-/// asks the server to end the sign-in with the session's token.
+/// Removes the account's keychain entries and directories, then asks the
+/// server to end the sign-in with the session's token.
 async fn remove_account(
     timings: &ClientTimings,
     kind: TeardownKind,
@@ -1942,13 +1942,11 @@ async fn remove_account(
     .await
     .unwrap_or(false);
     report.cleanup_failed |= !removed;
-    if kind == TeardownKind::SignOut {
-        let logout = account.api.logout(token);
-        report.logout_failed = !matches!(
-            tokio::time::timeout(timings.logout, logout).await,
-            Ok(Ok(()))
-        );
-    }
+    let logout = account.api.logout(token);
+    report.logout_failed = !matches!(
+        tokio::time::timeout(timings.logout, logout).await,
+        Ok(Ok(()))
+    );
 }
 
 /// Opens the account's blob cache off the async threads; a cache that does

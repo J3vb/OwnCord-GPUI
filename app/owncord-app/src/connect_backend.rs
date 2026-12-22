@@ -554,8 +554,8 @@ impl ConnectBackend for ClientConnect {
                 Keep::Nothing
             };
             this.with(|s| {
+                s.who = Some((target.address().to_owned(), request.username.clone()));
                 s.target = Some(target);
-                s.who = Some((request.address.trim().to_owned(), request.username.clone()));
                 s.keep = keep;
                 s.saved_from = saved_from;
             });
@@ -634,7 +634,10 @@ impl ConnectBackend for ClientConnect {
         let this = self.clone();
         spawn_tokio(cx, async move {
             for session in sessions {
-                this.client.teardown(session, TeardownKind::Forget).await;
+                let report = this.client.teardown(session, TeardownKind::Forget).await;
+                if report.cleanup_failed || report.logout_failed {
+                    tracing::warn!(?report, "a removed server was not signed out of in full");
+                }
             }
             let mut accounts = server.accounts.clone();
             if let Some(u) = server.remembered.filter(|u| !accounts.contains(u)) {

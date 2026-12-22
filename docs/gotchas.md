@@ -1795,3 +1795,10 @@ Neutral, factual wording only: this repository is public.
 - Fix: `ComposerEditor` keeps the lock itself, gives it to the element at every render, and lifts it for its own insert.
 - Date: 2026-12-22; Status: resolved (2026-12-22).
 - Refs: `app/owncord-ui/src/kit.rs` (`set_locked`).
+
+### G-624 Two worktrees with one target folder reuse each other's builds
+- Symptom: a crate does not compile because a name of its own dependency "does not exist", or tests pass without the change they are for.
+- Cause: with a shared `CARGO_TARGET_DIR`, Cargo keeps one build per workspace crate for all worktrees and judges it by file times. A file checked out before the other worktree built counts as unchanged.
+- Fix: give each worktree its own target folder, or `touch` the sources when switching worktrees.
+- Date: 2026-12-22; Status: accepted (Cargo behaviour).
+- Refs: none.

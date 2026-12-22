@@ -90,6 +90,9 @@ pub struct Script {
     pub drop_send_ok: bool,
     /// Swallow `chat_send` entirely (no store, no ack).
     pub swallow_sends: bool,
+    /// Replay voice changes last, under their own `seq`, as the server does
+    /// for a voice room the user cannot read.
+    pub voice_replayed_last: bool,
     /// Refuse the next auth with `protocol_epoch_unsupported`.
     pub refuse_epoch: bool,
     /// Answer the next resume from the buffer even when it asks for
@@ -1203,12 +1206,15 @@ impl State {
         let ok = patched(rows::auth_ok(&user, source), patch);
         self.push(conn, frame("auth_ok", ok, None, None, None));
         if replay {
-            let missed: Vec<(u64, String, Value)> = self
+            let mut missed: Vec<(u64, String, Value)> = self
                 .ring
                 .iter()
                 .filter(|(s, _, _)| *s > last_seq)
                 .cloned()
                 .collect();
+            if self.script.voice_replayed_last {
+                missed.sort_by_key(|(_, kind, _)| kind.starts_with("voice_"));
+            }
             for (s, k, v) in missed {
                 self.push_seq(conn, s, &k, &v);
             }

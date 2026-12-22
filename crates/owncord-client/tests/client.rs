@@ -1354,9 +1354,8 @@ async fn stored(keychain: &Keychain) -> Vec<AccountKind> {
 /// Sign-out asks the server to end the sign-in with the session's token,
 /// then removes the account's token, password and outbox key from the
 /// keychain and its directories, picture cache included; the identity key
-/// stays. Forget removes
-/// the identity key too and makes no logout call. A server switch removes
-/// nothing.
+/// stays. Forget does the same and removes the identity key too. A server
+/// switch removes nothing.
 #[tokio::test]
 async fn sign_out_and_forget_remove_the_account_data() {
     let server = server();
@@ -1452,7 +1451,10 @@ async fn sign_out_and_forget_remove_the_account_data() {
 
     assert!(!forget.1.exists());
     assert!(forget.2.is_empty());
-    assert_eq!(forget.3, 1, "forget makes no logout call");
+    assert_eq!(
+        forget.3, 2,
+        "forget ends the sign-in on the server too (KEY-6)"
+    );
     h.shutdown().await;
     let _ = std::fs::remove_dir_all(&tmp);
 }

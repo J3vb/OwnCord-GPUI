@@ -604,7 +604,8 @@ Rules:
   `ConnectionState::Reconnecting` carries the next dial time (the offline
   banner's countdown, UI-07) and whether Retry now may cut the wait short;
   `Client::retry_now` sends the same signal as the network coming back, so
-  it never shortens a `server_restart` or `SERVER_BUSY` wait.
+  it never shortens a `server_restart` or `SERVER_BUSY` wait. The user coming
+  back to the PC counts as such a signal (D-269).
 - **`server_restart`**: with `delay_seconds > 0`, stay `Connected` with
   `restart_at` set and show a countdown (D-266); first redial at `delay_seconds` plus a uniform offset in
   `[0, reconnect_spread_ms]` (a network-return signal does not shorten it);
@@ -827,7 +828,8 @@ has 44 client-to-server and 78 server-to-client types.
   decode failure, the others are used (D-260).
 - Every server time is RFC 3339 once decoded; the server also writes the
   database's `YYYY-MM-DD HH:MM:SS`, UTC (D-261, G-620).
-- Limits: WS message and frame 2 MiB; REST JSON 4 MiB default with per-route
+- Limits: WS message and frame 2 MiB, `ready` and `auth_ok` 32 MiB (D-267);
+  REST JSON 4 MiB default with per-route
   caps; serde recursion limit on.
 - Outbound frames are built from typed structs only (`ClientFrame<T>`).
 - `voice_e2ee_announce` always carries `identity_public_key`, `key_slots`,
@@ -1017,10 +1019,11 @@ Requirements with stable IDs; PRs and tests cite them.
 
 - **NET-1** `ServerAddr` accepts `host`, `host:port`, `https://host[:port][/]`;
   rejects userinfo, other schemes, empty host, any path other than `/`,
-  control characters and whitespace. Hosts are keyed in punycode.
+  control characters and whitespace. Hosts are keyed in punycode. What a user
+  typed or pasted goes through `ServerAddr::parse_typed` first (D-268).
 - **NET-2** Plain HTTP only to loopback IP literals behind a developer setting,
   marked unencrypted in the UI.
-- **NET-3** Byte caps: WS 2 MiB; REST per route, read by streaming
+- **NET-3** Byte caps: WS 2 MiB (`ready` and `auth_ok` 32 MiB); REST per route, read by streaming
   (`Content-Length` then a counting reader).
 - **NET-4** Bounded queues everywhere (section 3.3).
 - **NET-5** Checked or saturating arithmetic on every wire counter.
@@ -1998,6 +2001,9 @@ period with no open crash-class defects.
 | D-264 | The outbox writes in turns (`Outbox::next_due`): at most 5 `chat_send` a second over all channels, in order per channel; messages queued while offline also wait out the slow mode of a channel that holds the viewer to it (up to 60 s; under a longer one the server's refusal is the answer), and a waiting channel holds up no other. A re-send of a message already written does not wait: the server answers it from its receipt, or never got it. An entry waits as "sending", and its 15 s for an answer start when it is written. The fake server has the same two limits | The server takes 10 a second and refuses the rest, so a full queue after a reconnect came back as failures; half the limit stays under it when the network bunches two seconds together |
 | D-265 | The viewer's status has one owner, core's `PresenceOut`. A pick here is written into the viewer's member row at once, where every view reads it, and holds until the server has answered it; after that each status the server reports (`auth_ok.user.status`, `presence`) is the account's, another device's choice included; `ready` counts only when `auth_ok` named none, because it has the status of all the viewer's devices together, which hides an Idle. After a reconnect only a frame without an answer goes again, and an automatic status never goes out over one chosen on another device. An Idle gets no answer while another device is active, so silence counts as taken after one window. An Idle found at sign-in that was not chosen here is an automatic one of some device and ends when the user is there; "chosen here" is one flag in the account's `snapshot.json` | The current client's `statusAgreement.ts` and `statusTimer.ts`. The server keeps one status per account and does not say who set it or why, so the client has to remember only what the server cannot tell |
 | D-266 | An announced restart does not end the connection: the state stays `Connected { restart_at }`, the offline banner counts down, and everything works until the drop. The announcement ends when the server takes it back or 30 s after the drop was due. One that arrives within 5 s of a resume may be a replayed old frame (it has no time of its own), so it is not shown; it still counts for the redial if the drop follows | The current client's banner; a state of its own closed voice joins and showed "Reconnecting" while the server was still up |
+| D-267 | A frame over 2 MiB is read only when it is a `ready` or an `auth_ok`, up to 32 MiB; the socket's reader decides, so another one never reaches the session's queue and ends the connection as before | `ready` names every member, role and channel, so it grows with the server; the current client leaves the same two out of its cap |
+| D-268 | A reply that is a web page is never a result: a REST call or media load answered with `text/html` or XHTML fails as `TransportError::WebPage`, which may be tried again. A stored file that is a web page is told apart by the server's `Content-Disposition`. A typed address loses its spaces, its path and `http://` (always `https` in its place, NET-2 aside), and a bare IPv6 address gets its brackets; what is left is also what gets stored, and `ServerAddr::parse` stays strict for stored addresses. Forgetting a server ends its sign-ins on the server too, the ones with only a stored token included (KEY-6) | A login or block page of a proxy comes with status 200, so a call that reads no body took it for success. The current client's `gatewayBlock.ts` and `hostNormalize.ts` |
+| D-269 | A full server (503 with `Retry-After` to the upgrade) is the `ServerBusy` state with that wait, at most 60 s plus up to 5 s of spread, and counts as no failure. A wait after a failure ends when the user comes back from away. `mark_read`, `channel_focus` and `thread_focus` carry a request id, so their refusal is never read as the answer to a voice join. After a resume the voice changes the server sends last under older `seq`s still count, per user in `seq` order | The server says how long it stays full. An error without an id is taken for a join refusal (older servers). The server replays the voice changes of a room the user cannot read after everything else |
 | D-270 | The viewer's own typing: a composer calls `ChatActions::typing` on each change of its text that the view did not make itself (`views/own_typing.rs` compares with the last text it put there, so a draft that comes back, a send or an emptied box says nothing), and core sends `typing_start` at most once per 3 s and channel (`TypingOut`), only on a live connection and never where the channel's `can_send` is false. Nothing is queued: what was typed offline is not sent after a reconnect | The server drops a second frame within 3 s without an answer, so spacing in core saves the frames for every composer at once; a late typing line would be wrong |
 
 ### 15.2 Maintainer decisions (2026-12-16)

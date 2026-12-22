@@ -94,6 +94,18 @@ impl Harness {
         edit_panes: impl FnOnce(&mut VisiblePanes),
         voice_cap: usize,
     ) -> Self {
+        Self::with_first(server, connector, history, edit_panes, voice_cap, false)
+    }
+
+    /// `first`: the first sign-in, which gives up at its deadline.
+    fn with_first(
+        server: FakeServer,
+        connector: Arc<dyn Connector>,
+        history: Arc<dyn HistorySource>,
+        edit_panes: impl FnOnce(&mut VisiblePanes),
+        voice_cap: usize,
+        first: bool,
+    ) -> Self {
         let sid = SessionId::new(1).unwrap();
         let acc = Arc::new(SharedAccumulator::new(|| {}));
         let (voice_tx, voice) = mpsc::channel(voice_cap);
@@ -124,7 +136,7 @@ impl Harness {
             alerts: None,
             voice: voice_tx,
             panes: panes_rx,
-            first_sign_in: false,
+            first_sign_in: first,
             leave_owed: false,
             rng_seed: Some(42),
             parent: CancellationToken::new(),
@@ -996,6 +1008,147 @@ async fn retry_now_cuts_a_backoff_wait_short() {
         "dialled before the wait ended"
     );
     h.connected().await;
+    h.finish().await;
+}
+
+/// Coming back to the PC does not sit out a long wait.
+#[tokio::test(start_paused = true)]
+async fn the_users_return_cuts_a_backoff_wait_short() {
+    let server = server();
+    let conn = MemConnector::new(server.clone());
+    conn.fail_next_dials(4);
+    let mut h = Harness::with(server.clone(), Arc::new(conn.clone()), server.history());
+    h.conn = Some(conn);
+    let mut waiting = None;
+    h.until("a long backoff wait", Duration::from_secs(60), |h| {
+        if let ConnectionState::Reconnecting {
+            failures: 3..,
+            retry_at,
+            ..
+        } = h.state()
+        {
+            waiting = Some((retry_at, h.conn().dials()));
+        }
+        waiting.is_some()
+    })
+    .await;
+    let (retry_at, dials) = waiting.unwrap();
+    for away in [false, true] {
+        h.handle.command(SessionCommand::Away(away)).unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert_eq!(h.conn().dials(), dials, "only a return dials");
+    }
+    h.handle.command(SessionCommand::Away(false)).unwrap();
+    h.until("redial", Duration::from_millis(50), |h| {
+        h.conn().dials() > dials
+    })
+    .await;
+    assert!(Instant::now().into_std() < retry_at);
+    h.connected().await;
+    h.finish().await;
+}
+
+/// A full server names its wait: the session shows it as busy, keeps to the
+/// wait and counts no failure, on a first sign-in too.
+#[tokio::test(start_paused = true)]
+async fn a_full_server_is_busy_and_its_wait_is_kept() {
+    let server = server();
+    let conn = MemConnector::new(server.clone());
+    conn.refuse_next_dial_full(Duration::from_secs(30));
+    let dial = Arc::new(conn.clone());
+    let history = server.history();
+    let mut h = Harness::with_first(server, dial, history, |_| {}, 256, true);
+    h.conn = Some(conn);
+    h.until("busy", Duration::from_secs(5), |h| {
+        h.state() == ConnectionState::ServerBusy
+    })
+    .await;
+    h.handle.command(SessionCommand::NetworkUp).unwrap();
+    h.connected().await;
+    let t = h.conn().dial_times();
+    let wait = t[1] - t[0];
+    assert!(
+        (30..=36).contains(&wait.as_secs()),
+        "waited {wait:?}, and Retry now did not cut it short"
+    );
+    h.finish().await;
+}
+
+/// The server replays the voice changes of a room the user cannot read last,
+/// under their old `seq`: they still count, in their own order.
+#[tokio::test(start_paused = true)]
+async fn voice_changes_replayed_last_reach_the_roster() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    let row = |user: i64| {
+        serde_json::from_str::<Value>(&voice_state(user, 10)).unwrap()["payload"].clone()
+    };
+    h.server.broadcast("voice_state", row(2));
+    let voices = |h: &mut Harness| -> Vec<i64> {
+        h.pump();
+        h.view.voice.iter().map(|r| r.user_id.get()).collect()
+    };
+    h.until("the first voice", Duration::from_secs(5), |h| {
+        voices(h) == [2]
+    })
+    .await;
+    h.server.script(|s| s.voice_replayed_last = true);
+    h.conn().fail_next_dials(1);
+    h.server.cut_all();
+    h.server
+        .broadcast("voice_leave", json!({"channel_id": 10, "user_id": 2}));
+    h.server.broadcast("voice_state", row(3));
+    let missed = h.server.post(1, 3, "missed");
+    h.window(1, &[missed]).await;
+    h.until("the roster", Duration::from_secs(5), |h| voices(h) == [3])
+        .await;
+    assert_eq!(h.auths().len(), 2);
+    assert_eq!(h.auths()[1]["payload"]["last_seq"], 1, "a resume");
+    // An older change of the same user than the one applied is no news.
+    let mut old: Value = json!({"type": "voice_leave", "seq": 2});
+    old["payload"] = json!({"channel_id": 10, "user_id": 3});
+    h.server.inject(&old.to_string());
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(voices(&mut h), [3]);
+    h.finish().await;
+}
+
+/// What the server answers to a focus or a read mark names that frame, so
+/// it is never taken for the answer to a waiting voice join.
+#[tokio::test(start_paused = true)]
+async fn focus_and_read_marks_carry_an_id() {
+    let mut h = Harness::mem_opts(server(), |p| p.thread = Some(ch(2)), 256);
+    h.connected().await;
+    let a = h.server.post(1, 2, "a");
+    h.window(1, &[a]).await;
+    for kind in ["channel_focus", "thread_focus", "mark_read"] {
+        h.until(kind, Duration::from_secs(10), |h| {
+            !h.server.client_frames(kind).is_empty()
+        })
+        .await;
+        assert!(h.server.client_frames(kind)[0]["id"].is_string(), "{kind}");
+    }
+    h.finish().await;
+}
+
+/// A server with very many members: its `ready` is over the cap of every
+/// other frame.
+#[tokio::test]
+async fn a_large_ready_signs_in_over_tls() {
+    let s = server();
+    let pad = "x".repeat(owncord_proto::MAX_WS_MESSAGE_BYTES);
+    s.script(|s| s.ready_patches.push_back(json!({ "pad": pad })));
+    let fake = TlsFake::start(s).await.unwrap();
+    let a = fake.server.post(1, 2, "over tls");
+    let (transport, _pins) = fake.transport(&fake.fingerprint()).unwrap();
+    let mut h = Harness::with(
+        fake.server.clone(),
+        Arc::new(TransportConnector::new(transport)),
+        fake.server.history(),
+    );
+    h.connected().await;
+    h.window(1, &[a]).await;
+    assert_eq!(h.auths().len(), 1);
     h.finish().await;
 }
 
