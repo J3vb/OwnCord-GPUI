@@ -1550,7 +1550,7 @@ Features never import each other.
 
 ### 10.9 Design decisions (look, not structure)
 
-Decided screens are in [`design.md`](design.md) (UI-01 to UI-34, UI-53): sign-in and
+Decided screens are in [`design.md`](design.md) (UI-01 to UI-34, UI-53, UI-54): sign-in and
 saved servers, two-factor step, certificate prompts, icons (Lucide), fonts
 (Inter and JetBrains Mono, bundled), times and dates, loading, empty and
 offline states, server tab overflow, the search field, narrow-window folding,

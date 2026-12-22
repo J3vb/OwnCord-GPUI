@@ -246,6 +246,7 @@ Picks by @J3vb on 2026-12-22, same way:
 | ID | Screen | Decision |
 | --- | --- | --- |
 | UI-53 | Chats list | Pinned and Recent headings, low rows |
+| UI-54 | DM header | Two lines: the name, below it the status or the members |
 
 ## UI-15 Settings window
 
@@ -481,3 +482,14 @@ The Direct panel's Chats tab (UI-12, D-371).
   or asks to leave a group; Shift+click leaves without asking.
 - The right-click menu starts with Pin Conversation or Unpin Conversation,
   when the server keeps pins. A refusal shows as a notice.
+
+## UI-54 DM header
+
+![UI-54](design/54B-dm-header-two-lines.png)
+
+- Above a DM's messages, in the main pane and in the popup: a 34 px picture
+  and two lines. A channel keeps "#", its name and its topic.
+- One person: the presence dot on the picture; below the name the status and,
+  in green, what they play or listen to: "Online · Playing Stardew Valley".
+- A group: two faces; below the name "5 members: You, Kai, Tessa, …", cut at
+  the end of the line. A click on the name opens Rename Group.

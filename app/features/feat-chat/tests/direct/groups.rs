@@ -106,7 +106,7 @@ impl Rig {
             .read_with(&self.vcx, |s, _| s.group_notice().map(str::to_owned))
     }
 
-    fn rename(&mut self) -> Option<(String, Option<String>)> {
+    pub(super) fn rename(&mut self) -> Option<(String, Option<String>)> {
         self.shell.read_with(&self.vcx, |s, cx| s.rename_dialog(cx))
     }
 

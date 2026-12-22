@@ -965,6 +965,8 @@ pub enum Key {
     GroupIcon,
     /// "{author} removed the group icon".
     GroupIconRemoved,
+    /// Above a group's messages, "{n} members: {names}".
+    DmHeadingMembers,
     /// The member panel's accessible name: "Group members".
     GroupPanelLabel,
     /// The member panel's heading, "Members: {count}".
@@ -1626,6 +1628,7 @@ fn english(key: Key) -> &'static str {
         Key::GroupRenameCleared => "{author} removed the group name",
         Key::GroupIcon => "{author} changed the group icon",
         Key::GroupIconRemoved => "{author} removed the group icon",
+        Key::DmHeadingMembers => "{n} members: {names}",
         Key::GroupPanelLabel => "Group members",
         Key::GroupMembersHeading => "Members: {count}",
         Key::GroupAddPeople => "Add People",

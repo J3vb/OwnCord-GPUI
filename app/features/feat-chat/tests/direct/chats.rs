@@ -18,7 +18,7 @@ const GROUP: i64 = 200;
 
 /// Three conversations, most recent first: ann with a spoiler, the group
 /// Trip (fox and heron) and bo with only a file.
-fn rows() -> Vec<Arc<DmRow>> {
+pub(super) fn rows() -> Vec<Arc<DmRow>> {
     let mut ann = (*fixtures::dm(DM, "ann", 2, "it ends with ||a **dragon**||")).clone();
     if let Some(p) = Arc::make_mut(&mut ann.peers).first_mut() {
         p.display_name = Arc::from("Annie Vale");
@@ -30,7 +30,7 @@ fn rows() -> Vec<Arc<DmRow>> {
     ]
 }
 
-fn apply(r: &mut Rig, rev: u64, kinds: Vec<DeltaKind>) {
+pub(super) fn apply(r: &mut Rig, rev: u64, kinds: Vec<DeltaKind>) {
     let models = r.models.clone();
     r.vcx.update(|_, cx| {
         models.update(cx, |m, cx| {

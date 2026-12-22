@@ -6,6 +6,7 @@ pub(crate) mod create_thread;
 pub mod direct;
 pub mod dm_bar;
 pub mod dm_data;
+mod dm_heading;
 pub mod dm_panel;
 pub mod dm_people;
 pub mod dm_popup;

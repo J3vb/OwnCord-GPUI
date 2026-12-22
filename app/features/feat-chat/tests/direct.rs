@@ -743,6 +743,8 @@ fn the_popup_reports_that_it_is_at_the_bottom(cx: &mut TestAppContext) {
 mod chats;
 #[path = "direct/groups.rs"]
 mod groups;
+#[path = "direct/heading.rs"]
+mod heading;
 #[path = "direct/new_message.rs"]
 mod new_message;
 #[path = "direct/people.rs"]
