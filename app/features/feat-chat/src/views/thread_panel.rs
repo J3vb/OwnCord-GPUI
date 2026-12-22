@@ -15,7 +15,8 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{
-    ChannelId, MessageRow, SessionId, ThreadAction, ThreadRow, WindowKey, message_too_long,
+    ChannelId, MessageRow, SavedDraft, SessionId, ThreadAction, ThreadRow, WindowKey,
+    message_too_long,
 };
 use owncord_ui::components::Avatar;
 use owncord_ui::kit::{ButtonKind, IconName, icon};
@@ -23,7 +24,7 @@ use owncord_ui::{
     Button, ComposerEditor, ComposerEvent, Key, MessageList, MessageListEvent, Text, Theme,
     UserText,
 };
-use owncord_viewmodel::{Date, DraftKey, ViewModels, now_unix, parse_rfc3339};
+use owncord_viewmodel::{Date, Draft, DraftKey, ViewModels, now_unix, parse_rfc3339};
 
 use super::messages::{Names, Revealed, RowContext, row_renderer};
 use super::own_typing::OwnTyping;
@@ -81,7 +82,7 @@ impl ThreadPanel {
         let subs = vec![
             composer.subscribe(window, cx, |this, ev, window, cx| match ev {
                 ComposerEvent::Submit => this.send(window, cx),
-                ComposerEvent::Changed => this.tell_typing(cx),
+                ComposerEvent::Changed => this.composer_changed(cx),
             }),
             cx.observe_in(&navigator, window, |this, _, window, cx| {
                 this.sync(window, cx)
@@ -168,19 +169,24 @@ impl ThreadPanel {
             channel: open.thread,
         };
         let drafts = self.models.read(cx).drafts.clone();
-        drafts.update(cx, |d, _| d.set(key, text));
+        drafts.update(cx, |d, _| d.set(key, text.into()));
         self.composer.set_value("", window, cx);
         self.own_typing.put("");
     }
 
-    /// Tells the others the viewer types in the thread, when a change of the
-    /// composer's text is theirs.
-    fn tell_typing(&mut self, cx: &mut Context<Self>) {
+    /// The composer's text changed. An edit by the viewer is kept as the
+    /// draft and tells the others the viewer types.
+    fn composer_changed(&mut self, cx: &mut Context<Self>) {
         let text = self.composer.value(cx);
-        if self.own_typing.typed(&text)
+        if self.own_typing.edited(&text)
             && let Some(open) = &self.open
         {
-            self.chat.typing(open.session, open.thread, cx);
+            let (session, channel) = (open.session, open.thread);
+            if !text.is_empty() {
+                self.chat.typing(session, channel, cx);
+            }
+            let draft = Draft::from(text.to_string()).into();
+            self.chat.keep_draft(session, channel, draft, cx);
         }
     }
 
@@ -263,9 +269,9 @@ impl ThreadPanel {
                 channel: thread,
             })
         });
-        if !draft.is_empty() {
-            self.composer.insert(&draft, window, cx);
-            self.own_typing.put(&draft);
+        if !draft.text.is_empty() {
+            self.composer.insert(&draft.text, window, cx);
+            self.own_typing.put(&draft.text);
         }
         self.update_placeholder(window, cx);
         self.composer.focus(window, cx);
@@ -292,17 +298,16 @@ impl ThreadPanel {
         let Some(open) = self.open.as_ref() else {
             return;
         };
+        let (session, thread) = (open.session, open.thread);
         let text = self.composer.value(cx).to_string();
         if text.trim().is_empty() || message_too_long(&text) {
             return;
         }
-        if self
-            .chat
-            .send_message(open.session, open.thread, text, cx)
-            .is_ok()
-        {
+        if self.chat.send_message(session, thread, text, cx).is_ok() {
             self.composer.set_value("", window, cx);
             self.own_typing.put("");
+            self.chat
+                .keep_draft(session, thread, SavedDraft::default(), cx);
         }
     }
 

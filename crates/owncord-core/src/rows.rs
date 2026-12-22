@@ -112,6 +112,8 @@ pub enum FailReason {
     /// The server refused it with this code (`None`: a code this build does
     /// not know).
     Refused(Option<WsErrorCode>),
+    /// Left from the last run of the app: never sent again by itself.
+    Recovered,
     /// The id is older than the retry window: it is never re-minted, so the
     /// text can only be copied or discarded.
     Expired,
@@ -312,18 +314,16 @@ impl ReplyRef {
                 if r.deleted {
                     return ReplySnippet::Deleted;
                 }
-                let name = r
-                    .imported_author
+                let shown = r
+                    .webhook_author
                     .as_ref()
-                    .map(|i| i.name.as_str())
+                    .map(|w| w.name.as_str())
+                    .or_else(|| r.imported_author.as_ref().map(|i| i.name.as_str()));
+                let name = shown
                     .or_else(|| r.user.as_ref().map(|u| u.username.as_str()))
                     .unwrap_or_default();
                 ReplySnippet::Live {
-                    author: r
-                        .user
-                        .as_ref()
-                        .filter(|_| r.imported_author.is_none())
-                        .map(|u| u.id),
+                    author: r.user.as_ref().filter(|_| shown.is_none()).map(|u| u.id),
                     author_name: Arc::from(name),
                     text: Arc::from(r.content.as_str()),
                     has_attachments: r.has_attachments,
@@ -1216,6 +1216,33 @@ mod tests {
     }
 
     #[test]
+    fn a_reply_quotes_the_shown_author() {
+        let quote = |author: &str| {
+            let r = row(&format!(
+                r#","reply_to":3,"referenced_message":{{"id":3,"user":{{"id":9,"username":"hidden"}},
+                    "content":"hi"{author}}}"#
+            ));
+            match r.reply.as_ref().unwrap().snippet.clone().unwrap() {
+                ReplySnippet::Live {
+                    author,
+                    author_name,
+                    ..
+                } => (author, author_name.to_string()),
+                ReplySnippet::Deleted => panic!("the parent is live"),
+            }
+        };
+        assert_eq!(quote(""), (UserId::new(9), "hidden".to_owned()));
+        assert_eq!(
+            quote(r#","webhook_author":{"webhook_id":4,"name":"CI"}"#),
+            (None, "CI".to_owned())
+        );
+        assert_eq!(
+            quote(r#","imported_author":{"name":"Old"}"#),
+            (None, "Old".to_owned())
+        );
+    }
+
+    #[test]
     fn any_kind_is_a_server_row() {
         assert!(!row("").is_server_row());
         let pin = row(r#","kind":"pin_add""#);
@@ -1235,7 +1262,7 @@ mod tests {
         ));
         assert_eq!(r.attachments.len(), 1);
         assert_eq!(r.attachments[0].width, Some(2));
-        assert_eq!(&*r.link_cards.version, "2026-11-13 10:15:31");
+        assert_eq!(&*r.link_cards.version, "2026-11-13T10:15:31Z");
         assert_eq!(r.link_cards.cards[0].title.as_deref(), Some("T"));
         assert_eq!(&*row("").link_cards.version, "t");
         assert!(row("").link_cards.cards.is_empty());

@@ -27,10 +27,12 @@ use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinSet;
 
 use crate::mem::{MemFrame, MemServerEnd};
+use crate::shape::Shapes;
 
 mod actions;
 mod groups;
 mod requests;
+mod rows;
 mod threads;
 
 /// Events kept for replay (the server's in-memory ring).
@@ -88,11 +90,18 @@ pub struct Script {
     pub drop_send_ok: bool,
     /// Swallow `chat_send` entirely (no store, no ack).
     pub swallow_sends: bool,
+    /// Refuse every `chat_send` with this error code (nothing is stored).
+    pub refuse_sends: Option<&'static str>,
     /// Refuse the next auth with `protocol_epoch_unsupported`.
     pub refuse_epoch: bool,
     /// Answer the next resume from the buffer even when it asks for
     /// `full_state`.
     pub ignore_full_state: bool,
+    /// Replace these keys of the next `auth_ok` (a server this build does
+    /// not fully understand).
+    pub auth_ok_patch: Option<Value>,
+    /// Replace these keys of the next `ready`s, one entry each.
+    pub ready_patches: VecDeque<Value>,
     /// Hold `voice_token` replies until
     /// [`FakeServer::release_voice_tokens`] (a token in flight).
     pub hold_voice_tokens: bool,
@@ -155,6 +164,8 @@ struct State {
     presence_at: HashMap<i64, tokio::time::Instant>,
     /// Open DM summaries by channel id (one viewer's seat; every account
     /// sees the same list).
+    /// The shapes of the REST replies given, by route.
+    replies: Shapes,
     dms: BTreeMap<i64, Value>,
     /// The next DM channel id.
     next_dm: i64,
@@ -251,6 +262,16 @@ fn frame(
     f.to_string()
 }
 
+/// `payload` with the keys of `patch` replaced.
+fn patched(mut payload: Value, patch: Option<Value>) -> Value {
+    if let Some(Value::Object(patch)) = patch {
+        for (k, v) in patch {
+            payload[k] = v;
+        }
+    }
+    payload
+}
+
 impl Default for FakeServer {
     fn default() -> Self {
         Self::new()
@@ -261,12 +282,9 @@ impl FakeServer {
     /// A server with channels 1 `general`, 2 `random` (text) and 10 `Voice`.
     pub fn new() -> Self {
         let channels = vec![
-            json!({"id": 1, "name": "general", "type": "text", "position": 0, "category_id": 0,
-                "unread_count": 0, "mention_count": 0, "last_message_id": 0, "last_read_message_id": 0}),
-            json!({"id": 2, "name": "random", "type": "text", "position": 1, "category_id": 0,
-                "unread_count": 0, "mention_count": 0, "last_message_id": 0, "last_read_message_id": 0}),
-            json!({"id": 10, "name": "Voice", "type": "voice", "position": 2, "category_id": 0,
-                "unread_count": 0, "mention_count": 0, "last_message_id": 0, "last_read_message_id": 0}),
+            rows::channel(1, "general", "text", 0),
+            rows::channel(2, "random", "text", 1),
+            rows::channel(10, "Voice", "voice", 2),
         ];
         Self {
             inner: Arc::new(Inner {
@@ -285,6 +303,7 @@ impl FakeServer {
                     held_tokens: Vec::new(),
                     auths: 0,
                     presence_at: HashMap::new(),
+                    replies: Shapes::default(),
                     dms: BTreeMap::new(),
                     next_dm: 1_000,
                     dm_list_failures: 0,
@@ -328,6 +347,22 @@ impl FakeServer {
 
     fn lock(&self) -> MutexGuard<'_, State> {
         self.inner.st.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Answers a REST route as the client reads it, and keeps the shape for
+    /// [`FakeServer::reply_shapes`].
+    fn reply<T: serde::de::DeserializeOwned>(
+        &self,
+        route: &str,
+        body: Value,
+    ) -> Result<T, ApiError> {
+        self.lock().replies.observe(route, &body);
+        serde_json::from_value(body).map_err(|_| ApiError::BadReply)
+    }
+
+    /// The shapes of the REST replies given so far.
+    pub fn reply_shapes(&self) -> Shapes {
+        self.lock().replies.clone()
     }
 
     fn touched(&self) {
@@ -515,11 +550,7 @@ impl FakeServer {
         let mut st = self.lock();
         let id = st.next_msg;
         st.next_msg += 1;
-        let msg = json!({
-            "id": id, "channel_id": channel,
-            "user": {"id": author, "username": format!("user{author}")},
-            "content": text, "timestamp": "2026-12-16T00:00:00Z"
-        });
+        let msg = rows::message(id, channel, author, &format!("user{author}"), text);
         st.messages
             .entry(channel)
             .or_default()
@@ -714,11 +745,7 @@ impl FakeServer {
         let mut st = self.lock();
         let id = st.next_msg;
         st.next_msg += 1;
-        let msg = json!({
-            "id": id, "channel_id": channel,
-            "user": {"id": author, "username": format!("user{author}")},
-            "content": text, "timestamp": "2026-12-16T00:00:00Z"
-        });
+        let msg = rows::message(id, channel, author, &format!("user{author}"), text);
         st.messages
             .entry(channel)
             .or_default()
@@ -726,6 +753,7 @@ impl FakeServer {
         if let Some(dm) = st.dms.get_mut(&channel) {
             dm["last_message_id"] = json!(id);
             dm["last_message"] = json!(text);
+            dm["last_message_at"] = json!(rows::WRITTEN);
         }
         st.broadcast("chat_message", msg, None);
         drop(st);
@@ -920,18 +948,25 @@ impl State {
             .values()
             .filter_map(|c| {
                 let a = c.account.as_ref()?;
-                c.call.map(|ch| json!({"channel_id": ch, "user_id": a.id}))
+                c.call.map(|ch| rows::listed_voice_state(ch, a.id, &a.name))
             })
             .collect();
-        json!({
-            "capabilities": {"message_retry_window_seconds": 86400},
-            "channels": self.channels,
-            "voice_states": voice,
-            "server_name": "fake",
-            "dm_channels": self.dms.values().cloned()
-                .chain(viewer.into_iter().flat_map(|v| self.group_summaries(v)))
-                .collect::<Vec<_>>(),
-        })
+        let mut ready = rows::ready();
+        ready["channels"] = json!(self.channels);
+        ready["voice_states"] = json!(voice);
+        ready["dm_channels"] = self
+            .dms
+            .values()
+            .cloned()
+            .map(rows::listed_dm)
+            .chain(viewer.into_iter().flat_map(|v| self.group_summaries(v)))
+            .collect();
+        ready["threads"] = viewer
+            .map(|v| self.followed(v))
+            .into_iter()
+            .flatten()
+            .collect();
+        ready
     }
 
     fn handle(&mut self, conn: u64, f: &Value) {
@@ -1093,18 +1128,11 @@ impl State {
             || std::mem::take(&mut self.script.force_full);
         let oldest = self.ring.front().map_or(self.seq + 1, |(s, _, _)| *s);
         let replay = last_seq > 0 && !full && last_seq <= self.seq && last_seq + 1 >= oldest;
-        let user = json!({"id": account.id, "username": account.name});
+        let user = rows::member(account.id, &account.name);
         let source = if replay { "buffer" } else { "none" };
-        self.push(
-            conn,
-            frame(
-                "auth_ok",
-                json!({"user": user, "server_name": "fake", "replay_source": source}),
-                None,
-                None,
-                None,
-            ),
-        );
+        let patch = self.script.auth_ok_patch.take();
+        let ok = patched(rows::auth_ok(&user, source), patch);
+        self.push(conn, frame("auth_ok", ok, None, None, None));
         if replay {
             let missed: Vec<(u64, String, Value)> = self
                 .ring
@@ -1116,16 +1144,27 @@ impl State {
                 self.push_seq(conn, s, &k, &v);
             }
         } else {
-            let mut ready = self.ready(self.author(conn));
-            if let Some(user) = self.author(conn) {
-                ready["threads"] = json!(self.followed(user));
-            }
+            let patch = self.script.ready_patches.pop_front();
+            let ready = patched(self.ready(self.author(conn)), patch);
             self.push(conn, frame("ready", ready, None, None, None));
         }
     }
 
     fn chat_send(&mut self, conn: u64, p: &Value, id: Option<&str>) {
         if self.script.swallow_sends {
+            return;
+        }
+        if let Some(code) = self.script.refuse_sends {
+            self.push(
+                conn,
+                frame(
+                    "error",
+                    json!({"code": code, "message": "refused"}),
+                    None,
+                    None,
+                    id,
+                ),
+            );
             return;
         }
         let Some(account) = self.conns.get(&conn).and_then(|c| c.account.clone()) else {
@@ -1150,12 +1189,9 @@ impl State {
         }
         let mid = self.next_msg;
         self.next_msg += 1;
-        let ts = "2026-12-16T00:00:00Z".to_owned();
-        let mut msg = json!({
-            "id": mid, "channel_id": channel,
-            "user": {"id": account.id, "username": account.name},
-            "content": p["content"], "timestamp": ts
-        });
+        let ts = rows::WRITTEN.to_owned();
+        let text = p["content"].as_str().unwrap_or_default();
+        let mut msg = rows::message(mid, channel, account.id, &account.name, text);
         if let Some(parent) = p["reply_to"].as_i64() {
             msg["reply_to"] = json!(parent);
             if let Some((_, m)) = self.find(parent) {
@@ -1166,7 +1202,7 @@ impl State {
                     .take(100)
                     .collect();
                 msg["referenced_message"] = json!({
-                    "id": parent, "user": m["user"], "content": text,
+                    "id": parent, "user": rows::author(&m["user"]), "content": text,
                     "deleted": false, "has_attachments": false
                 });
             }
@@ -1269,7 +1305,8 @@ impl State {
         }
         let token = frame(
             "voice_token",
-            json!({"channel_id": channel, "token": "lk-token", "url": "/livekit", "is_key_holder": true}),
+            json!({"channel_id": channel, "token": "lk-token", "url": "/livekit",
+                "direct_url": "", "is_key_holder": true}),
             None,
             None,
             id,
@@ -1281,7 +1318,7 @@ impl State {
         }
         self.broadcast(
             "voice_state",
-            json!({"channel_id": channel, "user_id": account.id, "username": account.name}),
+            rows::voice_state(channel, account.id, &account.name),
             None,
         );
         if let Some(bitrate) = self.script.voice_bitrate {
@@ -1457,13 +1494,12 @@ impl VirtualDevice {
 }
 
 pub(super) fn dm_summary(channel: i64, user: i64, unread: u32) -> Value {
-    let peer = json!({"id": user, "username": format!("user{user}"), "display_name": "",
-        "avatar": "", "status": "online"});
+    let peer = rows::dm_user(user);
     json!({
         "channel_id": channel, "name": "", "is_group": false, "icon": "",
         "recipient": peer.clone(), "recipients": [peer],
         "last_message_id": null, "last_message": "", "last_message_at": "",
-        "unread_count": unread, "mention_count": 0, "last_read_message_id": 0
+        "unread_count": unread, "mention_count": 0
     })
 }
 
@@ -1704,7 +1740,7 @@ impl HistorySource for FakeHistory {
             };
             let msgs = server.with_reactions(msgs, viewer);
             let page = json!({"messages": msgs, "has_more": has_more});
-            serde_json::from_value(page).map_err(|_| ApiError::BadReply)
+            server.reply("GET messages", page)
         })
     }
 
@@ -1725,7 +1761,7 @@ impl HistorySource for FakeHistory {
             let msgs = server.pinned(channel.get());
             let msgs = server.with_reactions(msgs, viewer);
             let page = json!({"messages": msgs, "has_more": false});
-            serde_json::from_value(page).map_err(|_| ApiError::BadReply)
+            server.reply("GET pins", page)
         })
     }
 
@@ -1775,7 +1811,7 @@ impl HistorySource for FakeHistory {
             };
             let msgs = server.with_reactions(msgs, viewer);
             let reply = json!({"messages": msgs, "has_more_before": has_before, "has_more_after": has_after});
-            serde_json::from_value(reply).map_err(|_| ApiError::BadReply)
+            server.reply("GET messages around", reply)
         })
     }
 
@@ -1786,9 +1822,10 @@ impl HistorySource for FakeHistory {
         emoji: &str,
     ) -> BoxFuture<'static, Result<owncord_proto::payloads::ReactionUsers, ApiError>> {
         let users = self.server.reaction_users(message.get(), emoji);
-        Box::pin(async move {
-            serde_json::from_value(json!({"users": users})).map_err(|_| ApiError::BadReply)
-        })
+        let reply = self
+            .server
+            .reply("GET reaction users", json!({"users": users}));
+        Box::pin(async move { reply })
     }
 
     fn threads(
@@ -1800,7 +1837,7 @@ impl HistorySource for FakeHistory {
         Box::pin(async move {
             let list = server.thread_list(channel.get(), query.archived);
             let page = json!({"threads": list, "has_more": false, "next_before": ""});
-            serde_json::from_value(page).map_err(|_| ApiError::BadReply)
+            server.reply("GET threads", page)
         })
     }
 
@@ -1811,7 +1848,7 @@ impl HistorySource for FakeHistory {
         let server = self.server.clone();
         Box::pin(async move {
             let info = server.thread_by_id(id.get()).ok_or(ApiError::BadReply)?;
-            serde_json::from_value(info).map_err(|_| ApiError::BadReply)
+            server.reply("GET thread", info)
         })
     }
 }
@@ -1843,7 +1880,7 @@ impl SearchSource for FakeSearch {
                 }
                 st.search(&request)
             };
-            serde_json::from_value(reply).map_err(|_| ApiError::BadReply)
+            server.reply("GET search", reply)
         })
     }
 }
@@ -1919,7 +1956,7 @@ impl State {
                 let channel = v["channel_id"].as_i64().unwrap_or(0);
                 json!({
                     "message_id": id, "channel_id": channel, "channel_name": name_of(channel),
-                    "user": v["user"], "content": v["content"], "timestamp": v["timestamp"],
+                    "user": rows::author(&v["user"]), "content": v["content"], "timestamp": v["timestamp"],
                     "mentions": [], "mentions_everyone": false,
                 })
             })

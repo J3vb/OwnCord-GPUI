@@ -101,6 +101,8 @@ pub enum Key {
     OfflineRestart,
     /// "The server is busy. Reconnecting soon".
     OfflineBusy,
+    /// "This version of OwnCord cannot read ... Trying again in {seconds} s".
+    OfflineUnreadable,
     /// "Retry now".
     OfflineRetryNow,
     /// "Message waits until you are back online" (the composer offline).
@@ -165,6 +167,32 @@ pub enum Key {
     SearchBadFilter,
     /// Under the list when a further page failed.
     SearchMoreFailed,
+    /// Above the members a filter takes: "from: members".
+    SuggestMembers,
+    /// The same while a name is typed.
+    SuggestMembersMatching,
+    /// Above the channels `in:` takes.
+    SuggestChannels,
+    /// The same while a name is typed.
+    SuggestChannelsMatching,
+    /// Above the fixed values of `has:` and `pinned:`.
+    SuggestValues,
+    /// In place of values: how a date is typed.
+    SuggestDate,
+    /// Above the filter words.
+    SuggestAddFilter,
+    /// Beside `from:` and `mentions:`.
+    SuggestHintMember,
+    /// Beside `in:`.
+    SuggestHintChannel,
+    /// Beside `has:`.
+    SuggestHintHas,
+    /// Beside `before:`, `after:` and `during:`.
+    SuggestHintDate,
+    /// Beside `pinned:`.
+    SuggestHintPinned,
+    /// The key hint under the filter list.
+    SuggestKeys,
     /// "Member List".
     MemberListToggle,
     /// "Direct".
@@ -809,6 +837,40 @@ pub enum Key {
     ThreadPlaceholder,
     /// After an edited message's text.
     MessageEdited,
+    /// The line under a message that was not sent: "Not sent. {why}".
+    SendNotSent,
+    /// Not sent: slow mode.
+    SendFailSlowMode,
+    /// Not sent: too many at once.
+    SendFailRateLimited,
+    /// Not sent: no right to post here.
+    SendFailForbidden,
+    /// Not sent: a moderator's timeout runs.
+    SendFailTimedOut,
+    /// Not sent: the server's wait for new members runs.
+    SendFailNewMember,
+    /// Not sent: too many mentions.
+    SendFailMentions,
+    /// Not sent: refused for another reason.
+    SendFailRejected,
+    /// Not sent, as far as known: the server never answered.
+    SendFailUnconfirmed,
+    /// Not sent before the app closed.
+    SendFailRecovered,
+    /// Not sent, and too old to send again.
+    SendFailExpired,
+    /// Sends the message again.
+    SendRetry,
+    /// The label beside a webhook's name.
+    TagWebhook,
+    /// Its tooltip.
+    TagWebhookTitle,
+    /// The label beside the name of an imported message's author.
+    TagImported,
+    /// Its tooltip.
+    TagImportedTitle,
+    /// Drops the message that was not sent.
+    SendDelete,
     /// The message menu's Create Thread (UI-31).
     MenuCreateThread,
     /// The Create Thread dialog's title.
@@ -1260,6 +1322,9 @@ fn english(key: Key) -> &'static str {
         Key::OfflineReconnecting => "Connection lost. Reconnecting…",
         Key::OfflineRestart => "The server is restarting. Retrying in {seconds} s",
         Key::OfflineBusy => "The server is busy. Reconnecting soon",
+        Key::OfflineUnreadable => {
+            "This version of OwnCord cannot read what the server sent. Trying again in {seconds} s"
+        }
         Key::OfflineRetryNow => "Retry now",
         Key::ComposerOffline => "Message waits until you are back online",
         Key::ChannelWelcome => "Welcome to #{channel}",
@@ -1294,6 +1359,19 @@ fn english(key: Key) -> &'static str {
         }
         Key::SearchBadFilter => "That filter isn't valid yet. Finish or remove it.",
         Key::SearchMoreFailed => "Could not load more results.",
+        Key::SuggestMembers => "{key}: members",
+        Key::SuggestMembersMatching => "{key}: members matching \"{query}\"",
+        Key::SuggestChannels => "{key}: channels",
+        Key::SuggestChannelsMatching => "{key}: channels matching \"{query}\"",
+        Key::SuggestValues => "{key}: one of",
+        Key::SuggestDate => "{key}: a date, year-month-day",
+        Key::SuggestAddFilter => "Add a filter",
+        Key::SuggestHintMember => "a member",
+        Key::SuggestHintChannel => "a channel",
+        Key::SuggestHintHas => "link, image, file, video, sound",
+        Key::SuggestHintDate => "a date, like 2026-03-14",
+        Key::SuggestHintPinned => "true or false",
+        Key::SuggestKeys => "Tab completes \u{b7} Enter searches",
         Key::MemberListToggle => "Member List",
         Key::Direct => "Direct",
         Key::Connected => "Connected",
@@ -1625,6 +1703,23 @@ fn english(key: Key) -> &'static str {
         Key::ThreadLast => "last {when}",
         Key::ThreadPlaceholder => "Message {name}",
         Key::MessageEdited => "(edited)",
+        Key::SendNotSent => "Not sent. {why}",
+        Key::SendFailSlowMode => "Slow mode: wait before sending again",
+        Key::SendFailRateLimited => "You're sending too fast: try again in a moment",
+        Key::SendFailForbidden => "You don't have permission to post here",
+        Key::SendFailTimedOut => "You're timed out and can't post right now",
+        Key::SendFailNewMember => "New members wait a few minutes before they can post",
+        Key::SendFailMentions => "Too many mentions: wait a moment",
+        Key::SendFailRejected => "The server rejected this message",
+        Key::SendFailUnconfirmed => "Connection problem: delivery not confirmed",
+        Key::SendFailRecovered => "Kept from last time: retry when you're ready",
+        Key::SendFailExpired => "Too old to send again: copy the text to a new message",
+        Key::SendRetry => "Retry",
+        Key::TagWebhook => "BOT",
+        Key::TagWebhookTitle => "Posted by a webhook",
+        Key::TagImported => "IMPORTED",
+        Key::TagImportedTitle => "Imported from Discord",
+        Key::SendDelete => "Delete",
         Key::MenuCreateThread => "Create Thread",
         Key::ThreadCreateTitle => "Create thread",
         Key::ThreadNameLabel => "Thread name",

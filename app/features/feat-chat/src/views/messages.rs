@@ -16,7 +16,7 @@ use owncord_client::types::{
     ChannelId, MessageKey, MessageRow, ReplySnippet, RowState, SessionId, UserId,
 };
 use owncord_ui::components::{
-    Chip, Delivery, MessageRowView, ReactionChips, ReplyLine, ReplyQuote, first_line,
+    AuthorTag, Chip, Delivery, MessageRowView, ReactionChips, ReplyLine, ReplyQuote, first_line,
 };
 use owncord_ui::{
     Key, LinkOpen, RenderRow, RichAction, RichText, RichTextView, Text, Theme, UserText,
@@ -30,6 +30,9 @@ use owncord_viewmodel::{
 use super::reactors::{ChipTarget, WhoReacted};
 use super::rich::{ChatResolve, NameIndex};
 use super::shell::ServerShell;
+
+/// How far the text of a message that was not sent fades (UI-50).
+const FAILED_OPACITY: f32 = 0.55;
 
 fn delivery(state: &RowState) -> Delivery {
     match state {
@@ -320,9 +323,11 @@ fn row(
         Some(field) => field,
         None => body.into_any_element(),
     };
+    let failed = super::failed_send::failed_line(&r.row, ix, ctx.session, &ctx.shell, cx);
     let body = div()
         .flex()
         .flex_col()
+        .when(failed.is_some(), |d| d.opacity(FAILED_OPACITY))
         .child(body)
         .when_some(pictures, ParentElement::child)
         .when_some(files, ParentElement::child)
@@ -357,6 +362,7 @@ fn row(
                 r.starts_group,
             )
             .day(day)
+            .tag(AuthorTag::of(&r.row.byline, ("author-tag", ix)))
             .reply(
                 reply_quote(&r.row, ctx.window.read(cx))
                     .map(|q| ReplyLine::new(q).into_any_element()),
@@ -365,7 +371,7 @@ fn row(
                 ElementId::NamedInteger("message-actions".into(), ix as u64),
                 toolbar,
             )
-            .footer(reactions(&r.row, ix, gates.react, ctx))
+            .footer(failed.or_else(|| reactions(&r.row, ix, gates.react, ctx)))
             .when_some(r.local_time, |v, local| {
                 v.time_detail(
                     ElementId::NamedInteger("message-time".into(), ix as u64),

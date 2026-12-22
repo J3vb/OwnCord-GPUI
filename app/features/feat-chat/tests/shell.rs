@@ -19,10 +19,15 @@ use gpui::{
     App, AppContext as _, Bounds, Entity, Pixels, Size, TestAppContext, VisualTestContext, px, size,
 };
 use owncord_client::types::{
-    ChannelId, MessageAction, MessageId, ReplyTo, SEARCH_PAGE, SearchFailure, SearchPage,
-    SearchRequest, SearchSort, SessionId, UserStatus, WindowKey,
+    ChannelId, ClientMessageId, MessageAction, MessageId, ReplyTo, SEARCH_PAGE, SearchFailure,
+    SearchPage, SearchRequest, SearchSort, SessionId, UserStatus, WindowKey,
 };
 use owncord_viewmodel::{TimeZone, ViewModels, VoiceControl, fixtures};
+
+thread_local! {
+    /// Developer mode, off as each test starts (each runs on its own thread).
+    static DEVELOPER_MODE: Cell<bool> = const { Cell::new(false) };
+}
 
 #[derive(Default)]
 struct Sent(
@@ -61,8 +66,10 @@ struct Sent(
     RefCell<VecDeque<(Duration, Result<SearchPage, SearchFailure>)>>,
     /// Jumps asked, in order.
     RefCell<Vec<(SessionId, WindowKey, MessageId)>>,
-    /// Developer mode.
-    Cell<bool>,
+    /// Retry and Delete presses on failed messages, in order.
+    RefCell<Vec<(&'static str, ClientMessageId)>>,
+    /// Drafts handed over to keep, in order.
+    RefCell<Vec<(ChannelId, owncord_client::types::SavedDraft)>>,
 );
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,7 +83,7 @@ struct Chat(Rc<Sent>);
 
 impl ChatActions for Chat {
     fn developer_mode(&self) -> bool {
-        self.0.20.get()
+        DEVELOPER_MODE.get()
     }
     fn send_message(
         &self,
@@ -101,6 +108,21 @@ impl ChatActions for Chat {
     ) -> Result<(), SendRejected> {
         self.0.9.borrow_mut().push((channel, text, to));
         Ok(())
+    }
+    fn retry_message(&self, _: SessionId, id: ClientMessageId, _: &mut App) {
+        self.0.20.borrow_mut().push(("retry", id));
+    }
+    fn discard_message(&self, _: SessionId, id: ClientMessageId, _: &mut App) {
+        self.0.20.borrow_mut().push(("delete", id));
+    }
+    fn keep_draft(
+        &self,
+        _: SessionId,
+        channel: ChannelId,
+        draft: owncord_client::types::SavedDraft,
+        _: &mut App,
+    ) {
+        self.0.21.borrow_mut().push((channel, draft));
     }
     fn typing(&self, _: SessionId, channel: ChannelId, _: &mut App) {
         self.0.16.borrow_mut().push(channel);
@@ -349,7 +371,14 @@ fn only_the_viewers_own_changes_say_they_type(cx: &mut TestAppContext) {
     assert_eq!(composer_text(&shell, &mut vcx), "c", "the draft came back");
     assert_eq!(sent.16.borrow().as_slice(), [ch(1), ch(1), ch(1)]);
 
+    let kept = |sent: &Sent| {
+        let all = sent.21.borrow();
+        all.last().map(|(c, d)| (*c, d.text.clone()))
+    };
+    assert_eq!(sent.21.borrow().len(), 4, "a, ab, sent, c");
+    assert_eq!(kept(&sent), Some((ch(1), "c".into())), "a switch keeps it");
     vcx.simulate_keystrokes("backspace");
+    assert_eq!(kept(&sent), Some((ch(1), String::new())));
     assert_eq!(composer_text(&shell, &mut vcx), "");
     assert_eq!(sent.16.borrow().len(), 3, "an emptied box is not typing");
 }
@@ -1312,6 +1341,49 @@ fn a_draft_stays_with_its_channel(cx: &mut TestAppContext) {
     vcx.simulate_keystrokes("alt-up");
     assert_eq!(composer_text(&shell, &mut vcx), "half a thought");
     assert!(sent.0.borrow().is_empty());
+}
+
+/// A draft keeps its picked mention and its reply through a channel switch,
+/// each change is handed over to be kept, and the send hands over nothing.
+#[gpui::test]
+fn a_draft_keeps_its_mention_and_reply_until_it_is_sent(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    let reply = ReplyTo {
+        id: row_id(9),
+        ping: true,
+    };
+    hover(&mut vcx, "message-row-9");
+    click(&mut vcx, "hover-reply-9");
+    vcx.simulate_input("hey @fo");
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("tab");
+    vcx.run_until_parked();
+    {
+        let kept = sent.21.borrow();
+        let (channel, draft) = kept.last().expect("handed over");
+        assert_eq!((*channel, draft.text.as_str()), (ch(1), "hey @fox "));
+        assert_eq!(draft.mentions, [("@fox".to_owned(), "<@2>".to_owned())]);
+        assert_eq!(draft.reply.as_ref().map(|r| r.0), Some(reply));
+    }
+    let handed = sent.21.borrow().len();
+    vcx.simulate_keystrokes("alt-down");
+    assert!(
+        vcx.debug_bounds("reply-bar").is_none(),
+        "not in this channel"
+    );
+    vcx.simulate_keystrokes("alt-up");
+    assert!(vcx.debug_bounds("reply-bar").is_some());
+    assert_eq!(composer_text(&shell, &mut vcx), "hey @fox ");
+    assert_eq!(sent.21.borrow().len(), handed, "a switch changes nothing");
+
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(
+        sent.9.borrow().as_slice(),
+        [(ch(1), "hey <@2> ".to_owned(), reply)]
+    );
+    let last = sent.21.borrow().last().cloned();
+    assert_eq!(last, Some((ch(1), Default::default())), "nothing left");
 }
 
 /// An input method composes, then commits; the composed text is sent with
@@ -3009,9 +3081,9 @@ fn a_refused_create_says_why_and_a_lost_race_opens_the_winner(cx: &mut TestAppCo
 /// Developer mode adds Copy Message ID, last in the menu.
 #[gpui::test]
 fn developer_mode_offers_the_message_id(cx: &mut TestAppContext) {
-    let (shell, sent, mut vcx, _) = open_with_models(cx, size(px(1280.), px(720.)));
+    let (shell, _, mut vcx, _) = open_with_models(cx, size(px(1280.), px(720.)));
     assert!(!has(&message_menu(&shell, &mut vcx, 3), "Copy Message ID"));
-    sent.20.set(true);
+    DEVELOPER_MODE.set(true);
     let menu = message_menu(&shell, &mut vcx, 3);
     assert_eq!(menu.last().unwrap().label(), "Copy Message ID");
     pick(&mut vcx, &menu, "Copy Message ID");
@@ -3023,12 +3095,12 @@ fn developer_mode_offers_the_message_id(cx: &mut TestAppContext) {
 /// on offers the entry too.
 #[gpui::test]
 fn a_row_drawn_before_developer_mode_offers_the_message_id(cx: &mut TestAppContext) {
-    let (_, sent, mut vcx, _) = open_with_models(cx, size(px(1280.), px(720.)));
+    let (_, _, mut vcx, _) = open_with_models(cx, size(px(1280.), px(720.)));
     let row = (0..40)
         .rev()
         .find_map(|ix| vcx.debug_bounds(format!("message-row-{ix}").leak()))
         .unwrap();
-    sent.20.set(true);
+    DEVELOPER_MODE.set(true);
     vcx.simulate_mouse_down(
         row.center(),
         gpui::MouseButton::Right,
@@ -3160,6 +3232,120 @@ fn a_click_keeps_the_jump_search_over_open_results(cx: &mut TestAppContext) {
     click(&mut vcx, "search");
     bounds(&mut vcx, "jump-results");
     assert_eq!(vcx.read_entity(&shell, |s, cx| s.search_text(cx)), "gen");
+}
+
+fn filter_rows(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> Vec<String> {
+    vcx.read_entity(shell, |s, _| s.filter_rows())
+        .unwrap_or_default()
+}
+
+fn field(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> String {
+    vcx.read_entity(shell, |s, cx| s.search_text(cx))
+        .to_string()
+}
+
+/// An input method that starts composing while the list shows keeps its keys:
+/// Tab and the arrows do not reach the list.
+#[gpui::test]
+fn the_filter_list_leaves_a_composition_alone(cx: &mut TestAppContext) {
+    let (shell, _, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    vcx.simulate_keystrokes("ctrl-f");
+    vcx.simulate_input("in:gen");
+    vcx.run_until_parked();
+    bounds(&mut vcx, "filter-list");
+    vcx.update(|window, cx| {
+        shell.update(cx, |s, cx| {
+            s.search_field().simulate_preedit("か", 1, window, cx);
+        });
+    });
+    vcx.simulate_keystrokes("down");
+    vcx.run_until_parked();
+    let pick = vcx.read_entity(&shell, |s, _| s.filter_pick());
+    assert_eq!(pick, Some(0), "the pick did not move");
+    vcx.simulate_keystrokes("tab");
+    assert_eq!(field(&shell, &mut vcx), "in:genか", "nothing completed");
+}
+
+/// UI-33: the list under the field offers what fits the filter being typed;
+/// Tab completes it, Enter searches and closes the list.
+#[gpui::test]
+fn the_filter_list_completes_what_is_typed(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    script(&sent, 0, Ok(three_hits()));
+    vcx.simulate_keystrokes("ctrl-f");
+    vcx.run_until_parked();
+    bounds(&mut vcx, "filter-list");
+    assert_eq!(filter_rows(&shell, &mut vcx).len(), 8, "the filter words");
+
+    vcx.simulate_input("lobby in:gen");
+    vcx.run_until_parked();
+    assert_eq!(filter_rows(&shell, &mut vcx)[0], "lobby in:general ");
+    vcx.simulate_keystrokes("tab");
+    vcx.run_until_parked();
+    assert_eq!(field(&shell, &mut vcx), "lobby in:general ");
+    assert!(searches(&sent).is_empty(), "Tab does not search");
+
+    // Down and Up move the pick, around the ends too.
+    vcx.simulate_keystrokes("down down up up up tab");
+    vcx.run_until_parked();
+    assert_eq!(field(&shell, &mut vcx), "lobby in:general pinned:");
+    vcx.simulate_keystrokes("tab enter");
+    vcx.run_until_parked();
+    assert_eq!(searches(&sent)[0].query, "lobby in:general pinned:true");
+    assert!(vcx.debug_bounds("filter-list").is_none());
+    assert_eq!(hit_ids(&shell, &mut vcx).len(), 3);
+
+    // The keys belong to the results now.
+    vcx.simulate_keystrokes("down");
+    assert_eq!(vcx.read_entity(&shell, |s, _| s.search_pick()), Some(1));
+}
+
+/// A click completes a row at the caret and keeps the words after it; a
+/// caret that moved since the list was drawn types nothing.
+#[gpui::test]
+fn a_clicked_filter_row_lands_at_the_caret(cx: &mut TestAppContext) {
+    let (shell, _sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    vcx.simulate_keystrokes("ctrl-f");
+    vcx.simulate_input("has:");
+    vcx.run_until_parked();
+    let list = bounds(&mut vcx, "filter-list");
+    let row = bounds(&mut vcx, "filter-row-1");
+    assert!(row.left() >= list.left() && row.right() <= list.right());
+    click(&mut vcx, "filter-row-1");
+    vcx.run_until_parked();
+    assert_eq!(field(&shell, &mut vcx), "has:image ");
+
+    vcx.simulate_input("fr");
+    vcx.simulate_keystrokes("left");
+    vcx.simulate_keystrokes("tab");
+    vcx.run_until_parked();
+    assert_eq!(field(&shell, &mut vcx), "has:image fr", "the caret moved");
+    vcx.simulate_keystrokes("tab");
+    vcx.run_until_parked();
+    assert_eq!(field(&shell, &mut vcx), "has:image from:r");
+
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("filter-list").is_none());
+}
+
+/// The jump search has no filter list, and a small window still shows the
+/// whole of it.
+#[gpui::test]
+fn the_filter_list_fits_a_small_window(cx: &mut TestAppContext) {
+    let (_shell, _sent, mut vcx) = open(cx, size(px(640.), px(480.)));
+    vcx.simulate_keystrokes("ctrl-f");
+    vcx.simulate_input("from:");
+    vcx.run_until_parked();
+    let list = bounds(&mut vcx, "filter-list");
+    assert!(
+        list.left() >= px(0.) && list.right() <= px(640.) && list.bottom() <= px(480.),
+        "{list:?}"
+    );
+    vcx.simulate_keystrokes("ctrl-k");
+    vcx.simulate_input("from:");
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("filter-list").is_none());
 }
 
 /// A click into the field keeps the words of a message search, while they
@@ -3888,3 +4074,71 @@ fn an_image_link_steps_with_the_attachments_and_opens_in_the_browser(cx: &mut Te
         Some("https://i.example.net/cat.png")
     );
 }
+
+/// A message that was not sent says why under it, with Retry and Delete;
+/// one too old to send again has only Delete (UI-50).
+#[gpui::test]
+fn a_failed_message_says_why_and_can_be_retried_or_deleted(cx: &mut TestAppContext) {
+    use owncord_client::types::{
+        DeltaGroup, DeltaKind, FailReason, MessageKey, Rev, RowState, WindowKey, WsErrorCode,
+    };
+    let (_shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let id = |n: u8| ClientMessageId::new(1_800_000_000_000, [n; 16]).expect("a valid message id");
+    let echo = |n: u8, state: RowState| {
+        let mut row = (*fixtures::messages(fixtures::GENERAL, 12)[3]).clone();
+        row.key = MessageKey::Local(id(n));
+        row.client_message_id = Some(id(n));
+        row.state = state;
+        Arc::new(row)
+    };
+    let apply = |vcx: &mut VisualTestContext, rev: u64, kind: DeltaKind| {
+        vcx.update(|_, cx| {
+            models.update(cx, |m, cx| {
+                m.apply_group(DeltaGroup::new(session(), Rev(rev), vec![kind]), cx);
+            });
+        });
+        vcx.run_until_parked();
+    };
+    let window = WindowKey(ch(fixtures::GENERAL));
+    let slow = RowState::Failed(FailReason::Refused(Some(WsErrorCode::SlowMode)));
+    apply(
+        &mut vcx,
+        2,
+        DeltaKind::MessagesAppended {
+            window,
+            rows: vec![
+                echo(1, slow),
+                echo(2, RowState::Failed(FailReason::Expired)),
+            ],
+        },
+    );
+    assert!(vcx.debug_bounds("send-failed-11").is_none(), "a sent one");
+    let (first, second) = (
+        bounds(&mut vcx, "message-row-12"),
+        bounds(&mut vcx, "message-row-13"),
+    );
+    assert!(bounds(&mut vcx, "send-failed-12").bottom() <= first.bottom());
+    assert!(
+        first.bottom() <= second.top(),
+        "the taller row was measured"
+    );
+
+    click(&mut vcx, "send-retry-12");
+    assert_eq!(sent.20.borrow().as_slice(), [("retry", id(1))]);
+    apply(
+        &mut vcx,
+        3,
+        DeltaKind::MessageReplaced {
+            window,
+            row: echo(1, RowState::Pending),
+        },
+    );
+    assert!(vcx.debug_bounds("send-failed-12").is_none(), "on its way");
+
+    assert!(vcx.debug_bounds("send-retry-13").is_none(), "too old");
+    click(&mut vcx, "send-delete-13");
+    assert_eq!(sent.20.borrow().last(), Some(&("delete", id(2))));
+}
+
+#[path = "shell/rows.rs"]
+mod rows;

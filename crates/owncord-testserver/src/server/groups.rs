@@ -16,7 +16,7 @@ use owncord_proto::payloads::{DmList, DmSummary, OpenDmReply};
 use owncord_proto::{ChannelId, UserId};
 use serde_json::{Value, json};
 
-use super::{FakeServer, State, frame};
+use super::{FakeServer, State, frame, rows};
 
 /// A group holds at most this many members.
 const MAX_MEMBERS: usize = 10;
@@ -41,29 +41,24 @@ fn refusal(status: u16, code: Option<&'static str>) -> ApiError {
     ApiError::Transport(owncord_transport::TransportError::Http { status, api_code })
 }
 
-fn user_json(id: i64) -> Value {
-    json!({"id": id, "username": format!("user{id}"), "display_name": "",
-        "avatar": "", "status": "online"})
-}
-
 impl State {
-    /// The group's summary as `viewer` sees it (everyone but them).
+    /// The group's summary as `viewer` sees it (everyone but them): like
+    /// the server's outside a list, without the last message.
     pub(super) fn group_summary(&self, channel: i64, viewer: i64) -> Option<Value> {
         let g = self.groups.get(&channel)?;
         let others: Vec<Value> = g
             .members
             .iter()
             .filter(|m| **m != viewer)
-            .map(|m| user_json(*m))
+            .map(|m| rows::dm_user(*m))
             .collect();
         Some(json!({
             "channel_id": channel, "name": g.name, "is_group": true,
             "owner_id": g.owner, "icon": g.icon,
-            "recipient": others.first().cloned().unwrap_or(Value::Null),
+            "recipient": others.first().cloned().unwrap_or_else(rows::nobody),
             "recipients": others,
-            "last_message_id": g.last_message_id, "last_message": g.last_message,
-            "last_message_at": "", "unread_count": 0, "mention_count": 0,
-            "last_read_message_id": 0
+            "last_message_id": null, "last_message": "", "last_message_at": "",
+            "unread_count": 0, "mention_count": 0
         }))
     }
 
@@ -72,7 +67,15 @@ impl State {
         self.groups
             .iter()
             .filter(|(_, g)| g.members.contains(&viewer))
-            .filter_map(|(c, _)| self.group_summary(*c, viewer))
+            .filter_map(|(c, g)| {
+                let mut s = rows::listed_dm(self.group_summary(*c, viewer)?);
+                if let Some(id) = g.last_message_id {
+                    s["last_message_id"] = json!(id);
+                    s["last_message"] = json!(g.last_message);
+                    s["last_message_at"] = json!(rows::LATER);
+                }
+                Some(s)
+            })
             .collect()
     }
 
@@ -110,12 +113,11 @@ impl State {
     ) {
         let mid = self.next_msg;
         self.next_msg += 1;
-        let msg = json!({
-            "id": mid, "channel_id": channel,
-            "user": {"id": author, "username": format!("user{author}")},
-            "content": text, "timestamp": "2026-12-19T00:00:00Z",
-            "kind": kind, "group_event": event
-        });
+        let name = format!("user{author}");
+        let mut msg = rows::message(mid, channel, author, &name, &text);
+        msg["timestamp"] = json!(rows::LATER);
+        msg["kind"] = json!(kind);
+        msg["group_event"] = event.clone();
         self.messages
             .entry(channel)
             .or_default()
@@ -475,9 +477,7 @@ impl FakeServer {
                 return Ok(None);
             }
         }
-        serde_json::from_value(summary)
-            .map(Some)
-            .map_err(|_| ApiError::BadReply)
+        self.reply("PATCH dms", summary).map(Some)
     }
 }
 
@@ -510,13 +510,19 @@ impl DmSource for super::FakeDms {
                         },
                     ));
                 }
-                let mut all: Vec<Value> = st.dms.values().rev().cloned().collect();
+                let mut all: Vec<Value> = st
+                    .dms
+                    .values()
+                    .rev()
+                    .cloned()
+                    .map(rows::listed_dm)
+                    .collect();
                 if let Some(v) = viewer {
                     all.extend(st.group_summaries(v));
                 }
                 all
             };
-            serde_json::from_value(json!({ "dm_channels": list })).map_err(|_| ApiError::BadReply)
+            server.reply("GET dms", json!({ "dm_channels": list }))
         })
     }
 
@@ -540,8 +546,12 @@ impl DmSource for super::FakeDms {
                     (c, true)
                 }
             };
-            serde_json::from_value(json!({"channel_id": channel, "created": created}))
-                .map_err(|_| ApiError::BadReply)
+            drop(st);
+            let recipient = rows::dm_user(user.get());
+            server.reply(
+                "POST dms",
+                json!({"channel_id": channel, "created": created, "recipient": recipient}),
+            )
         })
     }
 
@@ -580,7 +590,7 @@ impl DmSource for super::FakeDms {
         Box::pin(async move {
             let ids: Vec<i64> = recipients.iter().map(|u| u.get()).collect();
             let s = this.run(|st, v| st.create_group(v, &ids, &name))?;
-            serde_json::from_value(s).map_err(|_| ApiError::BadReply)
+            this.server.reply("POST dms/group", s)
         })
     }
 
