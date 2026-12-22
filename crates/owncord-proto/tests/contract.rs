@@ -14,20 +14,22 @@
 )]
 
 use owncord_proto::payloads::{
-    AppealStatus, Auth, AuthError, AuthOk, ChannelActivity, ChannelCategories, ChannelCreate,
-    ChannelDelete, ChannelUpdate, ChatBulkDeleted, ChatDelete, ChatDeleted, ChatEdit, ChatEdited,
-    ChatMessage, ChatPinned, ChatSend, ChatSendOk, CommandReply, DmChannelClose, DmChannelOpen,
-    DmRequest, EmojiUpdate, ErrorFrame, GameActivityPolicy, JoinAlarm, MemberBan, MemberJoin,
-    MemberTimeouts, MemberUpdate, MemberUpdateBatch, MentionCount, MessageLinkPreviews, ModAction,
-    ModQueue, NotificationDefault, NsfwAck, Ping, PluginBroadcast, PollCreateOk, PollEndOk,
-    PollUpdate, PollVoteOk, Pong, Presence, PresenceBatch, ReactionAdd, ReactionRemove,
-    ReactionTarget, ReactionUpdate, ReadState, Ready, RolesUpdate, ServerPayload, ServerRestart,
-    ServerSettingsUpdate, SidebarPinOk, SidebarPinsUpdate, StickerUpdate, ThreadChanged,
-    ThreadCreateOk, ThreadDeleted, ThreadFollowOk, ThreadFollowUpdate, ThreadUpdateOk, Typing,
-    UploadPolicyUpdate, UserUpdate, VideoBitrateCap, VoiceConfig, VoiceDeafen, VoiceDisconnected,
+    AppealStatus, Auth, AuthError, AuthOk, CallDecline, CallDeclined, CallIncoming, CallRing,
+    ChannelActivity, ChannelCategories, ChannelCreate, ChannelDelete, ChannelUpdate,
+    ChatBulkDeleted, ChatDelete, ChatDeleted, ChatEdit, ChatEdited, ChatMessage, ChatPinned,
+    ChatSend, ChatSendOk, CommandReply, DmChannelClose, DmChannelOpen, DmRequest, EmojiUpdate,
+    ErrorFrame, GameActivityPolicy, JoinAlarm, MemberBan, MemberJoin, MemberTimeouts, MemberUpdate,
+    MemberUpdateBatch, MentionCount, MessageLinkPreviews, ModAction, ModQueue, NotificationDefault,
+    NsfwAck, Ping, PluginBroadcast, PollCreateOk, PollEndOk, PollUpdate, PollVoteOk, Pong,
+    Presence, PresenceBatch, ReactionAdd, ReactionRemove, ReactionTarget, ReactionUpdate,
+    ReadState, Ready, RolesUpdate, ServerPayload, ServerRestart, ServerSettingsUpdate,
+    SidebarPinOk, SidebarPinsUpdate, StickerUpdate, ThreadChanged, ThreadCreateOk, ThreadDeleted,
+    ThreadFollowOk, ThreadFollowUpdate, ThreadUpdateOk, Typing, UploadPolicyUpdate, UserUpdate,
+    VideoBitrateCap, VoiceChannelSession, VoiceConfig, VoiceDeafen, VoiceDisconnected,
     VoiceE2eeAnnounceIn, VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest,
-    VoiceLeft, VoiceMoved, VoiceMute, VoiceRosterFrame, VoiceSpeak, VoiceSpeaking, VoiceStateFrame,
-    VoiceTextChat, VoiceTokenFrame, VoiceTokenRefresh, VoiceWatch,
+    VoiceLeft, VoiceModDeafen, VoiceModKick, VoiceModMove, VoiceModMute, VoiceMoved, VoiceMute,
+    VoiceRoomWarning, VoiceRosterFrame, VoiceSpeak, VoiceSpeaking, VoiceStateFrame, VoiceTextChat,
+    VoiceTokenFrame, VoiceTokenRefresh, VoiceWatch,
 };
 use owncord_proto::{
     ChannelId, ClientFrame, ClientMsgType, Envelope, MessageId, OWNCORD_COMMIT, PROTOCOL_EPOCH,
@@ -177,6 +179,10 @@ fn decoder(kind: &str) -> Option<Decoder> {
         // No fixture journey declares the voice_roster feature; its shape is
         // checked by the payload's unit test.
         "voice_roster" => d::<VoiceRosterFrame>,
+        "voice_channel_session" => d::<VoiceChannelSession>,
+        "voice_room_warning" => d::<VoiceRoomWarning>,
+        "call_incoming" => d::<CallIncoming>,
+        "call_declined" => d::<CallDeclined>,
         "member_join" => d::<MemberJoin>,
         "member_update" => d::<MemberUpdate>,
         "member_update_batch" => d::<MemberUpdateBatch>,
@@ -295,6 +301,9 @@ const BASELINE: &[&str] = &[
     "voice_config",
     "voice_e2ee_announce",
     "voice_e2ee_offer",
+    "voice_channel_session",
+    "call_incoming",
+    "call_declined",
     "member_join",
     "member_update",
     "user_update",
@@ -325,6 +334,7 @@ const BASELINE: &[&str] = &[
 /// Modelled types no epoch-2 fixture journey carries: each has a doc-sample
 /// decode test next to its payload instead.
 const MODELLED_WITHOUT_FIXTURE: &[&str] = &[
+    "voice_room_warning",
     "member_update_batch",
     "message_link_previews",
     "sidebar_pins_update",
@@ -490,6 +500,47 @@ fn ours(kind: &str, fixture: &Value) -> Option<String> {
             };
             ClientFrame::new(id, &offer).to_json().unwrap()
         }
+        "call_ring" => {
+            let ring = CallRing {
+                channel_id: ChannelId::new(p["channel_id"].as_i64().unwrap()).unwrap(),
+            };
+            ClientFrame::new(id, &ring).to_json().unwrap()
+        }
+        "call_decline" => {
+            let decline = CallDecline {
+                channel_id: ChannelId::new(p["channel_id"].as_i64().unwrap()).unwrap(),
+            };
+            ClientFrame::new(id, &decline).to_json().unwrap()
+        }
+        "voice_mod_mute" => {
+            let mute = VoiceModMute {
+                channel_id: ChannelId::new(p["channel_id"].as_i64().unwrap()).unwrap(),
+                user_id: UserId::new(p["user_id"].as_i64().unwrap()).unwrap(),
+                muted: p["muted"].as_bool().unwrap(),
+            };
+            ClientFrame::new(id, &mute).to_json().unwrap()
+        }
+        "voice_mod_deafen" => {
+            let deafen = VoiceModDeafen {
+                channel_id: ChannelId::new(p["channel_id"].as_i64().unwrap()).unwrap(),
+                user_id: UserId::new(p["user_id"].as_i64().unwrap()).unwrap(),
+                deafened: p["deafened"].as_bool().unwrap(),
+            };
+            ClientFrame::new(id, &deafen).to_json().unwrap()
+        }
+        "voice_mod_move" => {
+            let mv = VoiceModMove {
+                user_id: UserId::new(p["user_id"].as_i64().unwrap()).unwrap(),
+                to_channel_id: ChannelId::new(p["to_channel_id"].as_i64().unwrap()).unwrap(),
+            };
+            ClientFrame::new(id, &mv).to_json().unwrap()
+        }
+        "voice_mod_kick" => {
+            let kick = VoiceModKick {
+                user_id: UserId::new(p["user_id"].as_i64().unwrap()).unwrap(),
+            };
+            ClientFrame::new(id, &kick).to_json().unwrap()
+        }
         "voice_mute" => ClientFrame::new(
             id,
             &VoiceMute {
@@ -572,6 +623,12 @@ fn c2s_frames_we_build_match_fixture_key_sets() {
         "voice_deafen",
         "voice_speak",
         "voice_watch",
+        "call_ring",
+        "call_decline",
+        "voice_mod_mute",
+        "voice_mod_deafen",
+        "voice_mod_move",
+        "voice_mod_kick",
     ] {
         assert!(seen.contains(kind), "no fixture exercised {kind}");
     }
@@ -705,6 +762,7 @@ const FIELDS: &[(&str, &str, Keys)] = &[
             ("channels", true),
             ("categories", false),
             ("voice_states", false),
+            ("voice_channel_sessions", false),
             ("server_time_ms", false),
             ("server_name", false),
             ("motd", false),
@@ -735,6 +793,10 @@ const FIELDS: &[(&str, &str, Keys)] = &[
             ("can_delete_others", false),
             ("can_pin", false),
             ("can_react", false),
+            ("can_moderate_voice", false),
+            ("can_move_voice", false),
+            ("voice_max_users", false),
+            ("afk", false),
             ("unread_count", false),
             ("mention_count", false),
             ("last_message_id", false),

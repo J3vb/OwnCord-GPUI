@@ -64,6 +64,7 @@ use crate::unsent::{SavedDraft, UnsentStore};
 use crate::uploads::Uploads;
 use crate::voice::{OwnershipMap, VoiceNotice, VoiceOrchestrator};
 use crate::voice_identity::{IdentityError, LoadedIdentity, PeerPinStore, load_identity};
+use crate::voice_trust::{self, KeyChange, TrustedKey};
 
 /// The answer of [`ClientHandle::load_pins`]: the pinned messages as rows.
 pub type PinsReply =
@@ -394,6 +395,8 @@ struct Inner {
     teardown_done: Notify,
     /// Peer pins for voice; until set, no call gets security.
     peer_pins: Mutex<Option<Arc<PeerPinStore>>>,
+    /// The DM calls being started, that have not rung yet.
+    calling: Mutex<std::collections::HashSet<(SessionId, ChannelId)>>,
     /// The saved call volumes; for this run only until set.
     peer_volumes: Mutex<Arc<PeerVolumeStore>>,
     /// The diagnostic event log; in memory and off until the app sets one.
@@ -526,6 +529,7 @@ impl Client {
             shutting_down: AtomicBool::new(false),
             teardowns: AtomicUsize::new(0),
             teardown_done: Notify::new(),
+            calling: Mutex::default(),
             peer_pins: Mutex::new(None),
             peer_volumes: Mutex::default(),
             events: Arc::clone(&events),
@@ -819,6 +823,12 @@ impl ClientHandle {
     /// UI thread.
     pub fn audio_devices(&self) -> Vec<owncord_voice_api::DeviceInfo> {
         self.inner.engine.devices()
+    }
+
+    /// Opens or closes the microphone for push-to-talk, in this call and
+    /// later ones; a mute stays a mute. Takes effect at once. Any thread.
+    pub fn set_talk(&self, gate: owncord_voice_api::TalkGate) {
+        self.inner.engine.set_talk(gate);
     }
 
     /// Keeps the microphone open for its level until the result is dropped,
@@ -1174,6 +1184,13 @@ impl ClientHandle {
             .collect();
         all.sort_by_key(|(id, _)| *id);
         all
+    }
+
+    /// The joins of DM calls being started (see `calls`).
+    pub(crate) fn calling(
+        &self,
+    ) -> MutexGuard<'_, std::collections::HashSet<(SessionId, ChannelId)>> {
+        lock(&self.inner.calling)
     }
 
     /// Publishes what the user sees (section 4.7). Latest value wins.
@@ -1758,9 +1775,8 @@ impl ClientHandle {
     }
 
     /// Blocks the sender of a waiting message request and drops the
-    /// request. The block list is read on demand
-    /// ([`Client::blocked_users`]), so a block that failed half way is seen
-    /// there, not guessed here.
+    /// request. The session reads its block list again after it, so a block
+    /// that failed half way is seen there, not guessed here.
     ///
     /// # Errors
     ///
@@ -1897,6 +1913,19 @@ impl ClientHandle {
             PrivacyReply::Blocks(v) => Ok(v),
             _ => Err(PrivacyError::Failed),
         }
+    }
+
+    /// Blocks `user` (`PUT /blocks/{id}`). Blocking someone already blocked
+    /// succeeds. When this answers, the session's block list
+    /// ([`owncord_core::DeltaKind::BlocksChanged`]) holds them.
+    ///
+    /// # Errors
+    ///
+    /// [`PrivacyError`].
+    pub async fn block(&self, session: SessionId, user: UserId) -> Result<(), PrivacyError> {
+        self.privacy_call(session, PrivacyCall::Block(user))
+            .await
+            .map(|_| ())
     }
 
     /// Unblocks `user` (`DELETE /blocks/{id}`). Unblocking someone who is
@@ -2091,6 +2120,12 @@ impl ClientHandle {
         self.inner.voice.set_deafened(deafened);
     }
 
+    /// Volumes were imported into the store of [`Self::set_peer_volumes`]:
+    /// the held call plays at them at once.
+    pub fn peer_volumes_imported(&self) {
+        self.inner.voice.volumes_imported();
+    }
+
     /// Sets the playback volume of `user` on `session`'s server, for the
     /// held call and every later call on that server; a mute on this
     /// device ends with it.
@@ -2135,6 +2170,64 @@ impl ClientHandle {
     /// How this device plays `user` on `session`'s server.
     pub fn peer_sound(&self, session: SessionId, user: UserId) -> PeerSound {
         self.inner.voice.peer_sound(session, user)
+    }
+
+    /// The keys trusted for `user` on `session`'s server, newest first;
+    /// `None` when they cannot be read.
+    pub fn trusted_keys(&self, session: SessionId, user: UserId) -> Option<Vec<TrustedKey>> {
+        voice_trust::trusted_keys(&*self.inner.voice.pins(session)?, user)
+    }
+
+    /// Trusts exactly `key` for `user`, whose safety number the user was
+    /// shown and compared. A call held on `session` uses it at once; the
+    /// future ends when the file is written.
+    pub fn confirm_peer_key(
+        &self,
+        session: SessionId,
+        user: UserId,
+        key: &str,
+    ) -> impl Future<Output = KeyChange> + Send + 'static {
+        let change = match self.inner.voice.pins(session) {
+            Some(pins) => voice_trust::confirm(&*pins, user, key),
+            None => KeyChange::Failed,
+        };
+        if change == KeyChange::Done {
+            self.inner.voice.pins_changed(session, user);
+        }
+        self.pins_saved(change)
+    }
+
+    /// Forgets an older key of `user`; the one they use in the call now and
+    /// their only one stay ([`KeyChange::Kept`]). The future ends when the
+    /// file is written.
+    pub fn forget_peer_key(
+        &self,
+        session: SessionId,
+        user: UserId,
+        key: &str,
+    ) -> impl Future<Output = KeyChange> + Send + 'static {
+        let in_call = self.inner.voice.key_in_call(session, user);
+        let change = match self.inner.voice.pins(session) {
+            Some(pins) => voice_trust::forget(&*pins, user, key, in_call.as_deref()),
+            None => KeyChange::Failed,
+        };
+        // What is known here of the call can be behind the engine: when it
+        // was the key in use after all, the call takes it as a new one.
+        if change == KeyChange::Done {
+            self.inner.voice.pins_changed(session, user);
+        }
+        self.pins_saved(change)
+    }
+
+    /// `change` once it is on disk.
+    fn pins_saved(&self, change: KeyChange) -> impl Future<Output = KeyChange> + Send + 'static {
+        let store = lock(&self.inner.peer_pins).clone();
+        async move {
+            match store.filter(|_| change == KeyChange::Done) {
+                Some(store) if store.flush().await.is_err() => KeyChange::NotSaved,
+                _ => change,
+            }
+        }
     }
 
     /// What the user has to be told about voice; `None` when taken before.

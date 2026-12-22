@@ -1,6 +1,7 @@
 //! One-time, read-only import from the current client (section 11.4, O-03,
 //! D-180, D-183): its saved servers, certificate pins, voice peer pins and
-//! the preferences that have a setting here.
+//! the preferences that have a setting here, with the notification choices
+//! per server and the volumes per person.
 //!
 //! [`ImportSource::read`] reads the current client's own files in its app
 //! data folder and never writes there. Its keychain entries (passwords,
@@ -17,13 +18,14 @@ use owncord_parse::pins::{
     cert_store_key, identity_pin_key, is_valid_cert_fingerprint, merge_identity_pin_slots,
 };
 use owncord_persist::{
-    MAX_DOCUMENT_BYTES, MAX_IDENTITY_PIN_KEY_BYTES, MAX_PIN_KEY_BYTES, NotifyChoicesFile, WebStore,
-    read_capped, read_web_store,
+    MAX_DOCUMENT_BYTES, MAX_IDENTITY_PIN_KEY_BYTES, MAX_PIN_KEY_BYTES, NotifyChoicesFile,
+    PeerVolumeFile, WebStore, read_capped, read_web_store,
 };
 use owncord_transport::{AddrPolicy, PinImport, PinSnapshot, PinStore, ServerAddr};
 use serde_json::{Map, Value};
 
 use crate::notify_choices::{self, NotifyChoices};
+use crate::peer_volumes::{self, PeerVolumeStore};
 use crate::persistence::{LoadIssue, Persistence, SavedDoc};
 use crate::profiles::{ProfileImport, ProfileStore, SavedServer};
 use crate::settings::{SettingValue, SettingsStore, registry};
@@ -82,6 +84,8 @@ pub struct Found {
     pub settings: Vec<(&'static str, SettingValue)>,
     /// Notification levels and mutes per server.
     pub notify: NotifyChoicesFile,
+    /// Volumes and mutes per person, per server.
+    pub volumes: PeerVolumeFile,
     /// Entries left out: malformed, or two spellings of one server with
     /// different certificate pins.
     pub dropped: usize,
@@ -98,6 +102,7 @@ impl Found {
             && self.peer_pins.is_empty()
             && self.settings.is_empty()
             && self.notify.servers.is_empty()
+            && self.volumes.servers.is_empty()
     }
 }
 
@@ -213,14 +218,18 @@ impl ImportSource {
     #[must_use]
     pub fn read(&self) -> Found {
         let mut found = Found::default();
+        let mut close_to_tray = None;
         match read_map(&self.dir.join(SETTINGS_FILE)) {
-            Ok(settings) => match read_servers(settings.get(PROFILES_KEY)) {
-                Ok((servers, dropped)) => {
-                    found.servers = servers;
-                    found.dropped += dropped;
+            Ok(settings) => {
+                close_to_tray = settings.get(CLOSE_TO_TRAY_KEY).and_then(Value::as_bool);
+                match read_servers(settings.get(PROFILES_KEY)) {
+                    Ok((servers, dropped)) => {
+                        found.servers = servers;
+                        found.dropped += dropped;
+                    }
+                    Err(issue) => found.issues.push((ImportPart::Servers, issue)),
                 }
-                Err(issue) => found.issues.push((ImportPart::Servers, issue)),
-            },
+            }
             Err(issue) => found.issues.push((ImportPart::Servers, issue)),
         }
         match read_map(&self.dir.join(CERTS_FILE)) {
@@ -278,6 +287,11 @@ impl ImportSource {
             |host| server_key(host).map(|(key, _)| key),
             jiff::Timestamp::now().as_millisecond(),
         );
+        found.volumes =
+            peer_volumes::from_current_client(&parsed, |host| server_key(host).map(|(key, _)| key));
+        found
+            .settings
+            .extend(close_to_tray.map(|on| (registry::CLOSE_TO_TRAY, SettingValue::Bool(on))));
         found
     }
 }
@@ -298,11 +312,13 @@ pub struct ImportTarget {
     peer_pins: Arc<PeerPinStore>,
     state: Arc<ImportState>,
     notify: Arc<NotifyChoices>,
+    volumes: Arc<PeerVolumeStore>,
     settings: Option<Arc<SettingsStore>>,
     servers_blocked: bool,
     pins_blocked: bool,
     settings_blocked: bool,
     notify_blocked: bool,
+    volumes_blocked: bool,
 }
 
 impl ImportTarget {
@@ -320,11 +336,13 @@ impl ImportTarget {
             peer_pins: Arc::clone(&persistence.peer_pins),
             state: Arc::clone(&persistence.import_state),
             notify: Arc::clone(&persistence.notify_choices),
+            volumes: Arc::clone(&persistence.peer_volumes),
             settings: None,
             servers_blocked: blocked(SavedDoc::Servers),
             pins_blocked: blocked(SavedDoc::Pins),
             settings_blocked: blocked(SavedDoc::Settings),
             notify_blocked: persistence.notify_blocked,
+            volumes_blocked: persistence.volumes_blocked,
         }
     }
 
@@ -394,10 +412,17 @@ impl ImportTarget {
             }
         }
         // Counted with the settings: to the user they are.
+        let part = (ImportPart::Settings, ImportIssue::NotSaved);
         if !found.notify.servers.is_empty() {
-            let part = (ImportPart::Settings, ImportIssue::NotSaved);
             if !self.notify_blocked {
                 report.settings += self.notify.import(&found.notify);
+            } else if !report.issues.contains(&part) {
+                report.issues.push(part);
+            }
+        }
+        if !found.volumes.servers.is_empty() {
+            if !self.volumes_blocked {
+                report.settings += self.volumes.import(&found.volumes);
             } else if !report.issues.contains(&part) {
                 report.issues.push(part);
             }
@@ -429,6 +454,8 @@ const PREFS_PREFIX: &str = "owncord:";
 const PREF: &str = "owncord:settings:";
 /// The chosen theme, stored as plain text.
 const THEME_KEY: &str = "owncord:theme:active";
+/// Close to tray, which the native side keeps in [`SETTINGS_FILE`].
+const CLOSE_TO_TRAY_KEY: &str = "owncord:window:minimizeToTray";
 
 /// Sets the settings the user has not set here; returns how many.
 fn import_settings(store: &SettingsStore, settings: &[(&'static str, SettingValue)]) -> usize {
@@ -476,6 +503,29 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         reason = "clamped to a small range and rounded"
     )]
     let int = |n: f64| SettingValue::Int(n as i64);
+    // A key that can go with Ctrl+Shift here too; its codes are the same.
+    let shortcut_key = |name: &str| {
+        let vk = i32::try_from(pref(name)?.as_i64()?).ok()?;
+        let key = owncord_platform::global_keys::KeyCode::shortcut(vk)?;
+        Some(SettingValue::Int(i64::from(key.vk())))
+    };
+    // Its other combinations have no place here.
+    let leave_key = pref("keybinds").and_then(|v| {
+        let combo = v.get("bindings")?.get("disconnect")?;
+        let on = |name: &str| combo.get(name).and_then(|m| m.as_bool()) == Some(true);
+        let vk = i32::try_from(combo.get("vk")?.as_i64()?).ok()?;
+        let key = owncord_platform::global_keys::KeyCode::shortcut(vk)?;
+        (on("ctrl") && on("shift") && !on("alt")).then(|| SettingValue::Int(i64::from(key.vk())))
+    });
+    // A saved key without a saved mode means push-to-talk there.
+    let talk_key = pref("pttVk")
+        .and_then(|v| i32::try_from(v.as_i64()?).ok())
+        .and_then(owncord_platform::global_keys::KeyCode::push_to_talk);
+    let input_mode = match pref("inputMode").as_ref().and_then(|v| v.as_str()) {
+        Some("vad") => Some(registry::VOICE_ACTIVITY),
+        Some("ptt") => Some(registry::PUSH_TO_TALK),
+        _ => talk_key.map(|_| registry::PUSH_TO_TALK),
+    };
     let text = |v: &str| SettingValue::Text(Arc::from(v));
     let theme = prefs
         .get(THEME_KEY)
@@ -550,6 +600,7 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         ("text_images.link_previews", flag("showLinkPreviews")),
         ("text_images.embeds", flag("showEmbeds")),
         ("text_images.inline_media", flag("inlineMedia")),
+        ("text_images.animate_gifs", flag("animateGifs")),
         (
             "voice.input_volume",
             number("inputVolume", 0.0, 200.0).map(int),
@@ -567,6 +618,18 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
             flag("enhancedNoiseSuppression"),
         ),
         ("voice.auto_gain", flag("autoGainControl")),
+        ("voice.input_mode", input_mode.map(text)),
+        (
+            "voice.push_to_talk_key",
+            talk_key.map(|k| SettingValue::Int(i64::from(k.vk()))),
+        ),
+        (
+            "voice.push_to_talk_release_ms",
+            number("pttReleaseDelayMs", 0.0, 2000.0).map(int),
+        ),
+        ("voice.mute_key", shortcut_key("globalMuteVk")),
+        ("voice.deafen_key", shortcut_key("globalDeafenVk")),
+        ("voice.disconnect_key", leave_key),
         ("notifications.desktop", flag("desktopNotifications")),
         (
             "notifications.level",
@@ -589,6 +652,11 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
             "notifications.sound_mention",
             sound("notificationSounds", "soundMention"),
         ),
+        ("notifications.sound_ring", sound("callSounds", "soundRing")),
+        (
+            "notifications.sound_ringback",
+            sound("callSounds", "soundRingback"),
+        ),
         (
             "notifications.sound_join_leave",
             sound("voiceSounds", "soundJoinLeave"),
@@ -596,6 +664,10 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         (
             "notifications.sound_mute_deafen",
             sound("voiceSounds", "soundMuteDeafen"),
+        ),
+        (
+            "notifications.sound_push_to_talk",
+            sound("voiceSounds", "soundPtt"),
         ),
         (
             "notifications.sound_connection",
@@ -609,6 +681,7 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         ),
         ("logs.show", name("logs_filter_level").as_deref().map(text)),
         ("logs.events", flag("diagnosticEventLog")),
+        ("app.developer_mode", flag("developerMode")),
     ];
     candidates
         .into_iter()
@@ -1097,6 +1170,38 @@ mod tests {
         );
         p.stop().await;
     }
+
+    /// Edge case: a volumes file from a newer version takes nothing over and
+    /// stays as it is.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn imported_volumes_are_saved_unless_the_file_is_newer() {
+        let ours = Scratch::new("volumes-ours");
+        let root = PersistRoot::At(ours.path().to_owned());
+        let prefs = BTreeMap::from([("userVolume_7:chat.example".into(), serde_json::json!(40))]);
+        let found = Found {
+            volumes: peer_volumes::from_current_client(&prefs, |h| Some(h.to_owned())),
+            ..Found::default()
+        };
+        assert!(!found.is_empty());
+        let p = Persistence::open(&root);
+        assert_eq!(apply(&found, &p).settings, 1);
+        p.stop().await;
+        let file = owncord_persist::AppPaths::from_root(ours.path()).peer_volumes_file();
+        assert_eq!(PeerVolumeFile::load(&file).unwrap().value, found.volumes);
+
+        let newer = r#"{"version":99,"servers":{}}"#;
+        std::fs::write(&file, newer).unwrap();
+        let p = Persistence::open(&root);
+        let report = apply(&found, &p);
+        assert_eq!(report.settings, 0);
+        assert_eq!(
+            report.issues,
+            vec![(ImportPart::Settings, ImportIssue::NotSaved)]
+        );
+        p.stop().await;
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), newer);
+    }
+
     /// The answer is kept across runs, so the first-run offer shows once:
     /// an import counts, and so does Not now.
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
@@ -1215,6 +1320,25 @@ mod tests {
         assert!(!found.cert_pins.certs.is_empty());
     }
 
+    /// Close to tray is in the settings file, not with the preferences.
+    #[test]
+    fn close_to_tray_comes_from_the_settings_file() {
+        for (value, expected) in [
+            (serde_json::json!(false), Some(SettingValue::Bool(false))),
+            (serde_json::json!("no"), None),
+        ] {
+            let dir = Scratch::new("close-to-tray");
+            let settings = serde_json::json!({ CLOSE_TO_TRAY_KEY: value });
+            dir.write(SETTINGS_FILE, &settings.to_string());
+            let found = ImportSource::at(dir.path().to_path_buf()).read();
+            let mut got = found.settings.into_iter().map(|(key, v)| {
+                assert_eq!(key, registry::CLOSE_TO_TRAY);
+                v
+            });
+            assert_eq!(got.next_back(), expected);
+        }
+    }
+
     /// Values are clamped like the current client clamps them; values our
     /// registry refuses and device ids are left out.
     #[test]
@@ -1230,9 +1354,18 @@ mod tests {
             ("owncord:settings:inputVolume", "250"),
             ("owncord:settings:compactMode", "false"),
             ("owncord:settings:unreadBadge", "\"yes\""),
+            ("owncord:settings:developerMode", "true"),
             ("owncord:settings:showEmbeds", "false"),
             ("owncord:settings:inlineMedia", "1"),
             ("owncord:settings:audioInputDevice", "\"abc123\""),
+            ("owncord:settings:pttVk", "5"),
+            ("owncord:settings:pttReleaseDelayMs", "9000"),
+            ("owncord:settings:globalMuteVk", "27"),
+            ("owncord:settings:globalDeafenVk", "119"),
+            (
+                "owncord:settings:keybinds",
+                r#"{"v":1,"bindings":{"disconnect":{"vk":76,"ctrl":true,"shift":true,"alt":false}}}"#,
+            ),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
@@ -1245,6 +1378,15 @@ mod tests {
                 ("appearance.large_font", SettingValue::Bool(true)),
                 ("text_images.embeds", SettingValue::Bool(false)),
                 ("voice.input_volume", SettingValue::Int(200)),
+                (
+                    "voice.input_mode",
+                    SettingValue::Text(Arc::from("push_to_talk"))
+                ),
+                ("voice.push_to_talk_key", SettingValue::Int(5)),
+                ("voice.push_to_talk_release_ms", SettingValue::Int(2000)),
+                ("voice.deafen_key", SettingValue::Int(119)),
+                ("voice.disconnect_key", SettingValue::Int(76)),
+                ("app.developer_mode", SettingValue::Bool(true)),
             ]
         );
         let zoom = BTreeMap::from([(format!("{PREF}zoomLevel"), "125".to_owned())]);

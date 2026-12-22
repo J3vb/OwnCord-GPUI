@@ -30,6 +30,7 @@ use crate::mem::{MemFrame, MemServerEnd};
 use crate::shape::Shapes;
 
 mod actions;
+mod calls;
 mod groups;
 mod pins;
 mod populate;
@@ -128,6 +129,16 @@ pub struct Script {
     pub swallow_joins: bool,
     /// End a call without the `voice_leave` broadcast, as if it is late.
     pub silent_leaves: bool,
+    /// Refuse a `call_ring` in these DMs with this error code.
+    pub refuse_rings: Vec<(i64, &'static str)>,
+    /// Refuse every voice moderation command with this error code.
+    pub refuse_moderation: Option<&'static str>,
+    /// The person to move is reconnecting: they are taken out of voice and
+    /// the move is refused.
+    pub movers_reconnect: bool,
+    /// Keep a session per server voice channel in use, started at this
+    /// server time (`None`: a server without them).
+    pub voice_sessions_from_ms: Option<i64>,
     /// `voice_config.bitrate` sent to a joiner (`None`: no `voice_config`).
     pub voice_bitrate: Option<u32>,
     /// Answer the next search with this HTTP status instead of results.
@@ -225,7 +236,10 @@ struct State {
     dm_privacy: DmPrivacy,
     /// The blocked user ids, in the order the server lists them.
     blocked: Vec<i64>,
-    /// The next privacy calls (any of the four) to refuse: HTTP status and
+    /// How many block list reads to park, and how many are parked.
+    block_hold: u32,
+    block_parked: u32,
+    /// The next privacy calls (any) to refuse: HTTP status and
     /// error code.
     privacy_failures: VecDeque<(u16, Option<owncord_proto::RestErrorCode>)>,
     /// Every privacy call that reached the store, as `METHOD path`.
@@ -248,6 +262,14 @@ struct State {
     population: populate::Population,
     /// Emoji list reads so far.
     emoji_reads: u32,
+    /// The last accepted `call_ring` per user.
+    rings_at: HashMap<i64, tokio::time::Instant>,
+    /// What moderators did, by user.
+    moderated: HashMap<i64, calls::Moderated>,
+    /// The running voice channel sessions by channel id.
+    voice_sessions: BTreeMap<i64, Value>,
+    /// The `rev` of the last voice channel session frame.
+    voice_rev: u64,
     uploads: uploads::Uploads,
 }
 
@@ -260,6 +282,8 @@ struct Inner {
     gate: tokio::sync::watch::Sender<bool>,
     /// `true` while inbox reads are held.
     request_gate: tokio::sync::watch::Sender<bool>,
+    /// True while parked block list reads must wait.
+    block_gate: tokio::sync::watch::Sender<bool>,
     /// Counts the releases of held uploads.
     upload_gate: tokio::sync::watch::Sender<u64>,
 }
@@ -358,6 +382,8 @@ impl FakeServer {
                         message_requests: true,
                     },
                     blocked: Vec::new(),
+                    block_hold: 0,
+                    block_parked: 0,
                     privacy_failures: VecDeque::new(),
                     privacy_calls: Vec::new(),
                     reactions: BTreeMap::new(),
@@ -370,12 +396,17 @@ impl FakeServer {
                     stickers: Vec::new(),
                     population: populate::Population::default(),
                     emoji_reads: 0,
+                    rings_at: HashMap::new(),
+                    moderated: HashMap::new(),
+                    voice_sessions: BTreeMap::new(),
+                    voice_rev: 0,
                     uploads: uploads::Uploads::default(),
                 }),
                 tasks: Mutex::new(JoinSet::new()),
                 changed: Notify::new(),
                 gate: tokio::sync::watch::channel(false).0,
                 request_gate: tokio::sync::watch::channel(false).0,
+                block_gate: tokio::sync::watch::channel(false).0,
                 upload_gate: tokio::sync::watch::channel(0).0,
             }),
         }
@@ -890,6 +921,23 @@ impl FakeServer {
         self.lock().blocked = users.iter().map(|u| u.get()).collect();
     }
 
+    /// Parks the next `times` block list reads after the server took their
+    /// snapshot, until [`FakeServer::release_block_reads`].
+    pub fn hold_next_block_reads(&self, times: u32) {
+        self.lock().block_hold = times;
+        self.inner.block_gate.send_replace(true);
+    }
+
+    /// How many block list reads wait on the hold now.
+    pub fn block_reads_waiting(&self) -> u32 {
+        self.lock().block_parked
+    }
+
+    /// Lets the parked block list reads answer (with their old snapshots).
+    pub fn release_block_reads(&self) {
+        self.inner.block_gate.send_replace(false);
+    }
+
     /// The blocked users, in list order.
     pub fn blocked(&self) -> Vec<UserId> {
         self.lock()
@@ -1003,7 +1051,8 @@ impl State {
             .values()
             .filter_map(|c| {
                 let a = c.account.as_ref()?;
-                c.call.map(|ch| rows::listed_voice_state(ch, a.id, &a.name))
+                c.call
+                    .map(|ch| rows::listed_voice_state(self.voice_row(ch, a.id, &a.name)))
             })
             .collect();
         let mut ready = rows::ready();
@@ -1011,6 +1060,12 @@ impl State {
         ready["members"] = json!(self.population.members);
         ready["roles"] = json!(self.population.roles);
         ready["voice_states"] = json!(voice);
+        ready["voice_channel_sessions"] = self
+            .voice_sessions
+            .iter()
+            .filter(|(ch, _)| self.conns.values().any(|c| c.call == Some(**ch)))
+            .map(|(_, s)| s.clone())
+            .collect();
         ready["dm_channels"] = self
             .dms
             .values()
@@ -1047,6 +1102,7 @@ impl State {
             }
             "chat_send" => self.chat_send(conn, p, id),
             "chat_edit" => self.chat_edit(conn, p, id),
+            "mark_unread" => self.mark_unread(conn, p, id),
             "chat_delete" => self.chat_delete(conn, p, id),
             "reaction_add" => self.reaction(conn, p, id, true),
             "reaction_remove" => self.reaction(conn, p, id, false),
@@ -1058,6 +1114,12 @@ impl State {
             "voice_join" => self.voice_join(conn, p, id),
             "voice_leave" => self.voice_leave(conn),
             "voice_token_refresh" => self.voice_token_refresh(conn),
+            "voice_mod_mute" | "voice_mod_deafen" | "voice_mod_move" | "voice_mod_kick" => {
+                self.voice_moderate(kind, conn, p, id);
+            }
+            "voice_status_set" => self.voice_status_set(conn, p, id),
+            "call_ring" => self.call_ring(conn, p, id),
+            "call_decline" => self.call_decline(conn, p, id),
             "presence_update" => self.presence_update(conn, p, id),
             _ => {}
         }
@@ -1459,24 +1521,24 @@ impl State {
         if let Some(c) = self.conns.get_mut(&conn) {
             c.call = Some(channel);
         }
+        // Like the real one, it does not name the join it answers.
         let token = frame(
             "voice_token",
             json!({"channel_id": channel, "token": "lk-token", "url": "/livekit",
                 "direct_url": "", "is_key_holder": true}),
             None,
             None,
-            id,
+            None,
         );
         if self.script.hold_voice_tokens {
             self.held_tokens.push((conn, token));
         } else {
             self.push(conn, token);
         }
-        self.broadcast(
-            "voice_state",
-            rows::voice_state(channel, account.id, &account.name),
-            None,
-        );
+        self.voice_sessions_left();
+        let row = self.voice_row(channel, account.id, &account.name);
+        self.broadcast("voice_state", row, None);
+        self.voice_session_joined(channel);
         if let Some(bitrate) = self.script.voice_bitrate {
             let config = json!({"channel_id": channel, "quality": "high", "bitrate": bitrate,
                 "max_users": 0});
@@ -1532,6 +1594,7 @@ impl State {
         let (Some(ch), Some(a)) = (c.call.take(), c.account.clone()) else {
             return;
         };
+        self.voice_sessions_left();
         if self.script.silent_leaves {
             return;
         }
@@ -1827,8 +1890,32 @@ impl PrivacySource for FakePrivacy {
     }
 
     fn list_blocks(&self) -> BoxFuture<'static, Result<Vec<UserId>, ApiError>> {
-        self.call("GET /api/v1/blocks".into(), |st| {
-            st.blocked.iter().filter_map(|&u| UserId::new(u)).collect()
+        let server = self.server.clone();
+        let read = self.call("GET /api/v1/blocks".into(), |st| {
+            let parked = st.block_hold > 0;
+            if parked {
+                st.block_hold -= 1;
+                st.block_parked += 1;
+            }
+            let list = st.blocked.iter().filter_map(|&u| UserId::new(u)).collect();
+            (list, parked)
+        });
+        Box::pin(async move {
+            let (list, parked) = read.await?;
+            if parked {
+                let mut gate = server.inner.block_gate.subscribe();
+                let _ = gate.wait_for(|held| !*held).await;
+                server.lock().block_parked -= 1;
+            }
+            Ok(list)
+        })
+    }
+
+    fn block(&self, user: UserId) -> BoxFuture<'static, Result<(), ApiError>> {
+        self.call(format!("PUT /api/v1/blocks/{user}"), move |st| {
+            if !st.blocked.contains(&user.get()) {
+                st.blocked.push(user.get());
+            }
         })
     }
 

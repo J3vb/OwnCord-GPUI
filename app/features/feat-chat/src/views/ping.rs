@@ -7,7 +7,7 @@
 //! (`createSignalIcon`).
 
 use gpui::{
-    App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    App, Context, Entity, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Render,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
     prelude::FluentBuilder as _, px,
 };
@@ -16,6 +16,17 @@ use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::{CallPing, CallQuality, ViewModels};
 
 use super::shell::{Fold, ServerShell};
+
+/// The colour of `quality` and its word.
+pub(super) fn quality_look(quality: CallQuality, cx: &App) -> (Hsla, Key) {
+    let c = Theme::of(cx).colors;
+    match quality {
+        CallQuality::Good => (c.green, Key::QualityGood),
+        CallQuality::Fair => (c.text_warning, Key::QualityFair),
+        CallQuality::Poor => (c.text_danger, Key::QualityPoor),
+        CallQuality::Bad => (c.text_danger, Key::QualityBad),
+    }
+}
 
 /// The ping view.
 pub struct PingView {
@@ -54,12 +65,13 @@ impl Render for PingView {
         };
         let t = *Theme::of(cx);
         let c = t.colors;
-        let (lit, color, word) = match ping.quality {
-            CallQuality::Good => (4, c.green, Key::QualityGood),
-            CallQuality::Fair => (3, c.text_warning, Key::QualityFair),
-            CallQuality::Poor => (2, c.text_danger, Key::QualityPoor),
-            CallQuality::Bad => (1, c.text_danger, Key::QualityBad),
+        let lit = match ping.quality {
+            CallQuality::Good => 4,
+            CallQuality::Fair => 3,
+            CallQuality::Poor => 2,
+            CallQuality::Bad => 1,
         };
+        let (color, word) = quality_look(ping.quality, cx);
         let ms = ping.ms.to_string();
         let bars = (0..4_u8).map(|n| {
             div()

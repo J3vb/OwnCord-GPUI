@@ -23,10 +23,13 @@ use owncord_client::notify::{
 use owncord_client::platform::{NoNotifier, NoticeWords, Notifier};
 use owncord_client::sounds::AppSound;
 use owncord_client::types::{
-    ChannelId, LiveAlert, MessageId, MessageKey, RoleId, SessionId, UserId, WindowKey, rich_of,
+    CallEvent, ChannelId, LiveAlert, MessageId, MessageKey, RoleId, SessionId, UserId, WindowKey,
+    rich_of,
 };
 use owncord_ui::text::{Key, Text};
 use owncord_viewmodel::{ViewModels, title_of};
+
+use crate::call_alerts::CallNotices;
 
 /// The notification state of the app: one policy per signed-in session, the
 /// words, the notifier and the timer for pending mention rises.
@@ -34,6 +37,7 @@ pub struct Alerts {
     policies: HashMap<SessionId, AlertPolicy>,
     words: NoticeWords,
     notifier: Arc<dyn Notifier>,
+    calls: CallNotices,
     /// The earliest due time the timer waits for, and the task that waits.
     timer: Option<(Instant, Task<()>)>,
 }
@@ -59,6 +63,9 @@ pub fn notice_words() -> NoticeWords {
         streamer_body: raw(Key::NoticeStreamerBody),
         webhook_tagged: raw(Key::NoticeWebhookTagged),
         webhook_unknown: raw(Key::NoticeWebhookUnknown),
+        calling: raw(Key::NoticeCalling),
+        missed_call: raw(Key::NoticeMissedCall),
+        voice_call: raw(Key::CallVoiceCall),
     }
 }
 
@@ -74,6 +81,7 @@ pub fn install(notifier: Arc<dyn Notifier>, cx: &mut App) {
         policies: HashMap::new(),
         words: notice_words(),
         notifier,
+        calls: CallNotices::default(),
         timer: None,
     });
 }
@@ -114,7 +122,14 @@ pub fn drain_at(queue: &AlertQueue, models: &Entity<ViewModels>, now: Instant, c
     let batch = queue.take_all();
     cx.update_global::<Alerts, _>(|alerts, cx| {
         alerts.forget_ended(models, cx);
+        alerts
+            .calls
+            .withdraw_ended(alerts.notifier.as_ref(), models.read(cx), cx);
         for (session, alert) in batch {
+            alerts.handle(session, &alert, models, now, cx);
+        }
+        for (session, call) in alerts.calls.arrived(models.read(cx), now, cx) {
+            let alert = LiveAlert::Call(CallEvent::Ringing(call));
             alerts.handle(session, &alert, models, now, cx);
         }
         alerts.rearm(models, cx);
@@ -214,6 +229,16 @@ impl Alerts {
                 policy.on_mention_count(*channel, *previous, *count, &view, now);
                 Vec::new()
             }
+            LiveAlert::Call(event) => {
+                let notifier = self.notifier.as_ref();
+                let told = self.calls.on_event(event, &view, &self.words, notifier);
+                told.deliver(cx);
+                return;
+            }
+            LiveAlert::VoiceRoomWarning(w) => {
+                crate::call_alerts::room_warning(session, w, models, cx);
+                return;
+            }
         };
         for alert in planned {
             deliver(self.notifier.as_ref(), alert, models, cx);
@@ -246,7 +271,7 @@ impl Alerts {
 }
 
 /// What the policy asks of one session, answered from the view models.
-struct ModelView<'a> {
+pub(crate) struct ModelView<'a> {
     cx: &'a App,
     models: &'a ViewModels,
     session: SessionId,
@@ -282,6 +307,20 @@ impl<'a> ModelView<'a> {
 
     fn member(&self, user: UserId) -> Option<&'a owncord_viewmodel::Member> {
         self.members?.members().iter().find(|m| m.user == user)
+    }
+
+    /// Whether the call in the DM `channel` rings here.
+    pub(crate) fn rings(&self, channel: ChannelId) -> bool {
+        let calls = self.models.calls.read(self.cx);
+        (calls.of(self.session).and_then(|c| c.incoming.as_ref()))
+            .is_some_and(|c| c.channel == channel)
+    }
+
+    /// The name of `channel` when it is a group DM.
+    pub(crate) fn group_name(&self, channel: ChannelId) -> Option<String> {
+        let direct = self.models.direct.read(self.cx);
+        let dm = direct.entry(self.session, channel)?;
+        dm.row.is_group.then(|| title_of(&dm.row).to_string())
     }
 
     fn navigator(&self) -> &'a owncord_viewmodel::Navigator {
@@ -353,7 +392,7 @@ impl AlertView for ModelView<'_> {
     }
 
     fn dnd(&self) -> bool {
-        crate::sounds::own_dnd(self.models, self.cx)
+        crate::sounds::dnd_at(self.models, self.session, self.cx)
     }
 
     fn window_focused(&self) -> bool {

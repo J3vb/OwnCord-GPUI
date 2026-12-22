@@ -180,3 +180,22 @@ fn an_ended_call_and_a_lost_device_are_said(cx: &mut TestAppContext) {
         assert_eq!(said(&notice, &models, cx), want, "{notice:?}");
     }
 }
+
+/// A key not seen before is said with the username, not the nickname.
+#[gpui::test]
+fn a_new_key_names_the_person_by_their_username(cx: &mut TestAppContext) {
+    let models = open(cx);
+    let notice = |user| VoiceNotice::PeerKeyChanged {
+        session: session(1),
+        user: UserId::new(user).unwrap(),
+    };
+    let username = cx.update(|cx| {
+        let user = UserId::new(2).unwrap();
+        models.read(cx).username(session(1), user, cx).unwrap()
+    });
+    let (kind, text) = said(&notice(2), &models, cx).unwrap();
+    assert_eq!(kind, ToastKind::Warning);
+    assert!(text.starts_with(&format!("{username} is using a key")));
+    let (_, text) = said(&notice(999), &models, cx).unwrap();
+    assert!(!text.contains("{name}"), "{text}");
+}

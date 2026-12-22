@@ -39,7 +39,7 @@ pub use types::{
     AudioProcessing, CallOwnership, CallSecurity, DeviceId, DeviceInfo, DeviceKind, DeviceReport,
     DeviceSelection, DeviceStatus, DisconnectReason, E2eeFailure, EngineState, IdentitySecret,
     JoinAttempt, KeyRole, MicLevel, OutboundSignal, PeerAnnounce, PeerOffer, PeerSecurity,
-    PeerTrust, PeerVolume, PinBook, PinRead, PinWrite, Sensitivity, VoiceDirective, VoiceError,
-    VoiceInbound, VoiceInboundEvent, VoiceOutput, VoiceOutputKind, VoiceOwner, VoiceParticipant,
-    VoiceStats, VoiceToken,
+    PeerTrust, PeerVolume, PinBook, PinRead, PinWrite, Sensitivity, TalkGate, Traffic,
+    VoiceDirective, VoiceError, VoiceInbound, VoiceInboundEvent, VoiceOutput, VoiceOutputKind,
+    VoiceOwner, VoiceParticipant, VoiceStats, VoiceToken,
 };

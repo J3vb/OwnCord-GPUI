@@ -19,8 +19,8 @@ use owncord_app::{alerts, notifications, sounds};
 use owncord_client::settings::registry;
 use owncord_client::sounds::{AppSound, Playback, SoundOut, SoundStyle};
 use owncord_client::types::{
-    AlertSink as _, CallStatus, DeltaGroup, DeltaKind, LiveAlert, PresenceRow, Rev, SessionId,
-    UserId, UserStatus,
+    AlertSink as _, CallStatus, CallsView, DeltaGroup, DeltaKind, LiveAlert, PresenceRow, Rev,
+    SessionId, UserId, UserStatus,
 };
 use owncord_client::{AlertQueue, SettingValue, SettingsStore};
 use owncord_viewmodel::voice_sounds::LEAVE_GRACE;
@@ -152,14 +152,22 @@ impl Rig {
         cx.run_until_parked();
     }
 
+    /// The user's own status, in both places the session puts it.
     fn status(&self, status: UserStatus, cx: &mut TestAppContext) {
+        let calls = Arc::new(CallsView {
+            dnd: status == UserStatus::Dnd,
+            ..CallsView::default()
+        });
         let group = DeltaGroup::new(
             session(),
             Rev(90),
-            vec![DeltaKind::PresenceChanged {
-                user: UserId::new(1).unwrap(),
-                presence: Arc::new(PresenceRow::new(status)),
-            }],
+            vec![
+                DeltaKind::PresenceChanged {
+                    user: UserId::new(1).unwrap(),
+                    presence: Arc::new(PresenceRow::new(status)),
+                },
+                DeltaKind::CallsChanged { calls },
+            ],
         );
         self.models.update(cx, |m, cx| {
             m.apply_group(group, cx);
@@ -195,7 +203,7 @@ fn a_message_chimes_as_the_settings_say_on_the_chosen_device(cx: &mut TestAppCon
     // At no volume nothing is started at all, a preview included.
     rig.set(registry::SOUND_VOLUME, SettingValue::Int(0));
     rig.message(13, true, cx);
-    assert_eq!(cx.update(|cx| sounds::preview(AppSound::Join, cx)), None);
+    assert_eq!(cx.update(|cx| sounds::play(AppSound::Join, cx)), None);
     assert!(rig.heard().is_empty());
 }
 
@@ -227,10 +235,7 @@ fn do_not_disturb_and_a_deafen_are_quiet(cx: &mut TestAppContext) {
     rig.message(10, true, cx);
     rig.join(cx);
     assert!(rig.heard().is_empty());
-    assert!(
-        cx.update(|cx| sounds::preview(AppSound::Join, cx))
-            .is_some()
-    );
+    assert!(cx.update(|cx| sounds::play(AppSound::Join, cx)).is_some());
     rig.heard();
 
     rig.status(UserStatus::Online, cx);
@@ -261,9 +266,7 @@ fn a_sign_out_makes_no_leave_sound(cx: &mut TestAppContext) {
     });
     assert!(rig.heard().is_empty());
 
-    let (id, length) = cx
-        .update(|cx| sounds::preview(AppSound::Mention, cx))
-        .unwrap();
+    let (id, length) = cx.update(|cx| sounds::play(AppSound::Mention, cx)).unwrap();
     assert!(length > Duration::ZERO);
     cx.update(|cx| sounds::stop(id, cx));
     assert_eq!(*rig.out.stopped.lock().unwrap(), [id]);

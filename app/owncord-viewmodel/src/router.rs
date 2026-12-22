@@ -15,11 +15,13 @@ use owncord_client::notify_choices::{AdminLevels, Mute};
 use owncord_client::platform::deep_link::InviteInput;
 use owncord_client::platform::server_key_for;
 use owncord_client::types::{
-    CallStatus, ChannelId, ChannelKind, ChannelRow, DeltaGroup, DeltaKind, ServerPolicies,
-    SessionId, SharedAccumulator, UserId, WindowKey,
+    CallStatus, ChannelId, ChannelKind, ChannelRow, DeltaGroup, DeltaKind, EmojiRow,
+    ServerPolicies, SessionId, SharedAccumulator, UserId, VoiceRoom, WindowKey,
 };
 
 use crate::activity::{Activity, Quiet, UnreadCounts};
+use crate::blocks::Blocks;
+use crate::calls::{DmCallView, DmCalls};
 use crate::channel_tree::ChannelTree;
 use crate::composer_draft::ComposerDrafts;
 use crate::direct::DirectMessages;
@@ -31,12 +33,14 @@ use crate::navigator::{GonePlace, Navigator, OnConnect};
 use crate::notify_levels::NotifyLevels;
 use crate::pins::PinChanges;
 use crate::requests::DmRequests;
+use crate::room_info::{RoomInfo, room_info};
 use crate::server_list::ServerList;
 use crate::sidebar_pins::SidebarPins;
 use crate::source::AccumulatorSource;
 use crate::threads::ThreadList;
 use crate::time_formats::TimeFormats;
 use crate::voice::{Moderation, VoiceCall, VoiceControl, VoiceRoster};
+use crate::voice_channel::{VoiceModeration, voice_moderation};
 
 /// Most ended sessions remembered (their late groups are dropped). Session
 /// ids only grow, so older ones are covered by [`ViewModels::floor`].
@@ -57,6 +61,8 @@ pub struct Applied {
     pub dms: bool,
     /// The waiting message requests changed.
     pub requests: bool,
+    /// The blocked users changed.
+    pub blocks: bool,
     /// Message windows that changed.
     pub windows: usize,
     /// The group ended its session.
@@ -90,12 +96,16 @@ pub struct ViewModels {
     pub direct: Entity<DirectMessages>,
     /// The waiting DM message requests, by session (D-136).
     pub requests: Entity<DmRequests>,
+    /// The users the viewer has blocked, by session (D-174).
+    pub blocks: Entity<Blocks>,
     /// Navigation.
     pub navigator: Entity<Navigator>,
     /// Unsent composer text per conversation (no observers).
     pub drafts: Entity<ComposerDrafts>,
     /// The call and the user's own mute and deafen (voice panel, user bar).
     pub voice: Entity<VoiceCall>,
+    /// DM calls: what rings, the user's own ring, by session.
+    pub calls: Entity<DmCalls>,
     /// Pin changes per channel (the pins list).
     pub pins: Entity<PinChanges>,
     /// The channels and DMs pinned in the sidebar, by session (D-370).
@@ -112,8 +122,12 @@ pub struct ViewModels {
     rosters: HashMap<SessionId, VoiceRoster>,
     /// Each session's channels: the tree holds only the one on screen.
     channels: HashMap<SessionId, Arc<[Arc<ChannelRow>]>>,
+    /// The running session of each voice channel in use, per session.
+    rooms: HashMap<SessionId, Arc<[VoiceRoom]>>,
     /// Each session's server policies (link cards, upload limits).
     policies: HashMap<SessionId, Arc<ServerPolicies>>,
+    /// Each session's custom emoji.
+    emoji: HashMap<SessionId, Arc<[Arc<EmojiRow>]>>,
     /// The message windows of [`ViewModels::held`] only: a server that is
     /// not shown keeps no messages (section 4.9).
     windows: HashMap<WindowKey, Entity<MessageWindow>>,
@@ -163,9 +177,11 @@ impl ViewModels {
             activity: cx.new(|_| Activity::new()),
             direct: cx.new(|_| DirectMessages::new()),
             requests: cx.new(|_| DmRequests::new()),
+            blocks: cx.new(|_| Blocks::new()),
             navigator,
             drafts: cx.new(|_| ComposerDrafts::new()),
             voice: cx.new(|_| VoiceCall::new()),
+            calls: cx.new(|_| DmCalls::new()),
             pins: cx.new(|_| PinChanges::new()),
             sidebar_pins: cx.new(|_| SidebarPins::new()),
             threads: cx.new(|_| ThreadList::new()),
@@ -174,7 +190,9 @@ impl ViewModels {
             recent_emoji: cx.new(|_| RecentEmoji::new()),
             rosters: HashMap::new(),
             channels: HashMap::new(),
+            rooms: HashMap::new(),
             policies: HashMap::new(),
+            emoji: HashMap::new(),
             windows: HashMap::new(),
             held: None,
             shown: None,
@@ -353,10 +371,45 @@ impl ViewModels {
         self.policies.get(&session).is_some_and(|p| p.threads)
     }
 
+    /// Whether `session`'s server scales big pictures. Until its policies are
+    /// known it counts as one that does, so a warm start finds the previews
+    /// it kept on disk.
+    pub fn picture_previews(&self, session: SessionId) -> bool {
+        (self.policies.get(&session)).is_none_or(|p| p.upload.thumbnails)
+    }
+
     /// Whether `session`'s server builds link cards (read per drawn row,
     /// so no allocation).
     pub fn link_cards(&self, session: SessionId) -> bool {
         self.policies.get(&session).is_some_and(|p| p.link_cards)
+    }
+
+    /// The custom emoji of `session`'s server; empty until they are read.
+    pub fn emoji(&self, session: SessionId) -> &[Arc<EmojiRow>] {
+        self.emoji.get(&session).map_or(&[], |e| &**e)
+    }
+
+    /// Whether the server's own emoji are known: before, a `:shortcode:`
+    /// may be one of them.
+    pub fn emoji_known(&self, session: SessionId) -> bool {
+        self.emoji.contains_key(&session)
+    }
+
+    /// `text` as it is sent to `session`: typed `:joy:` shortcodes become
+    /// their emoji in the chosen skin tone, except the server's own, which are sent as typed.
+    pub fn with_emoji(&self, session: SessionId, text: &str, cx: &App) -> String {
+        if !self.emoji_known(session) {
+            return text.to_owned();
+        }
+        let own = self.emoji(session);
+        let catalog = crate::EmojiCatalog::get();
+        let tone = self.recent_emoji.read(cx).tone();
+        owncord_text::shortcodes::replace_shortcodes(text, |name| {
+            if own.iter().any(|e| *e.shortcode == *name) {
+                return None;
+            }
+            catalog.by_name(name).map(|ch| tone.apply(ch))
+        })
     }
 
     /// Another server is shown: its channels and members take the place of
@@ -528,6 +581,8 @@ impl ViewModels {
         let mut voice = false;
         let mut names = false;
         let mut pins = false;
+        let mut calls = false;
+        let mut emoji_set = false;
         let mut sidebar = false;
         for delta in &group.deltas {
             match &delta.kind {
@@ -536,6 +591,15 @@ impl ViewModels {
                     known.set(session, Arc::clone(roster));
                     known.set_resyncs(*resyncs);
                     voice = true;
+                    // Who is in a DM's call is part of what the DM shows.
+                    calls = true;
+                }
+                DeltaKind::VoiceRoomsChanged { rooms } => {
+                    self.rooms.insert(session, Arc::clone(rooms));
+                    voice = true;
+                }
+                DeltaKind::CallsChanged { .. } => {
+                    calls |= self.calls.update(cx, |c, _| c.apply(delta));
                 }
                 DeltaKind::ChannelTreeChanged { .. } | DeltaKind::ChannelRemoved { .. } => {
                     voice = true;
@@ -582,6 +646,7 @@ impl ViewModels {
                         t.set(session, Arc::clone(threads));
                         cx.notify();
                     });
+                    out.activity |= self.activity.update(cx, |a, _| a.apply(delta));
                 }
                 DeltaKind::PoliciesChanged { policies } => {
                     let cards = self.link_cards(session) != policies.link_cards;
@@ -610,6 +675,18 @@ impl ViewModels {
                         }
                     }
                 }
+                DeltaKind::EmojiChanged { emoji } => {
+                    self.emoji.insert(session, Arc::clone(emoji));
+                    emoji_set = true;
+                    // A shortcode in a message or a reaction turns into its
+                    // picture, or back into text.
+                    for (key, w) in &self.windows {
+                        w.update(cx, |w, _| w.redraw_all());
+                        if !touched.contains(key) {
+                            touched.push(*key);
+                        }
+                    }
+                }
                 DeltaKind::SidebarPinsChanged { .. } => {
                     sidebar |= self.sidebar_pins.update(cx, |p, _| p.apply(delta));
                 }
@@ -626,8 +703,11 @@ impl ViewModels {
                         cx.notify();
                     });
                     self.policies.remove(&session);
+                    self.emoji.remove(&session);
                     self.channels.remove(&session);
                     voice |= self.rosters.remove(&session).is_some();
+                    voice |= self.rooms.remove(&session).is_some();
+                    calls |= self.calls.update(cx, |c, _| c.apply(delta));
                     self.voice.update(cx, |v, _| v.session_ended(session));
                     if holds {
                         self.held = None;
@@ -638,6 +718,7 @@ impl ViewModels {
                     out.activity |= self.activity.update(cx, |a, _| a.apply(delta));
                     out.dms |= self.direct.update(cx, |d, _| d.apply(delta));
                     out.requests |= self.requests.update(cx, |r, _| r.apply(delta));
+                    out.blocks |= self.blocks.update(cx, |b, _| b.apply(delta));
                     for (key, w) in self.windows.iter().filter(|_| holds) {
                         if w.update(cx, |w, _| w.apply(delta)) && !touched.contains(key) {
                             touched.push(*key);
@@ -668,6 +749,9 @@ impl ViewModels {
                 DeltaKind::DmRequestsChanged { .. } | DeltaKind::DmInboxChanged { .. } => {
                     out.requests |= self.requests.update(cx, |r, _| r.apply(delta));
                 }
+                DeltaKind::BlocksChanged { .. } => {
+                    out.blocks |= self.blocks.update(cx, |b, _| b.apply(delta));
+                }
                 kind => {
                     if let Some(key) = kind.window().filter(|_| holds) {
                         let w = self.window(key, cx);
@@ -681,6 +765,10 @@ impl ViewModels {
         if names {
             self.set_channel_names(session, cx);
         }
+        if calls {
+            self.check_failed_ring(cx);
+            self.calls.update(cx, |_, cx| cx.notify());
+        }
         if pins {
             self.pins.update(cx, |_, cx| cx.notify());
         }
@@ -691,7 +779,8 @@ impl ViewModels {
             out.tree |= self.refresh_voice(cx);
             self.refresh_call(cx);
         }
-        if out.tree {
+        // The tree's observers index the names rows show, emoji included.
+        if out.tree || emoji_set {
             self.tree.update(cx, |_, cx| cx.notify());
         }
         if out.members {
@@ -702,6 +791,9 @@ impl ViewModels {
         }
         if out.requests {
             self.requests.update(cx, |_, cx| cx.notify());
+        }
+        if out.blocks {
+            self.blocks.update(cx, |_, cx| cx.notify());
         }
         if (out.dms || out.activity) && !out.ended {
             self.observe_dms(session, cx);
@@ -790,14 +882,24 @@ impl ViewModels {
                         .map(|m| Arc::clone(&m.name))
                 };
                 let speaking = self.voice.read(cx).speaking(session);
-                roster.participants(name, &speaking)
+                let mut people = roster.participants(name, &speaking);
+                let identity = self.voice.read(cx).identity(session);
+                let me = self.me(session, cx);
+                if let Some(here) = identity.channel().and_then(|c| people.get_mut(&c)) {
+                    for p in here {
+                        p.shield = identity.shield(p.user, me);
+                    }
+                }
+                people
             }
             None => HashMap::new(),
         };
-        self.tree.update(cx, |t, _| t.set_voice(people))
+        let rooms = self.rooms.get(&session).cloned().unwrap_or_default();
+        self.tree
+            .update(cx, |t, _| t.set_voice(people) | t.set_voice_rooms(rooms))
     }
 
-    /// Keeps `session`'s voice channel names for the panel.
+    /// Keeps `session`'s voice channel names and AFK channels for the panel.
     fn set_channel_names(&mut self, session: SessionId, cx: &mut App) {
         let Some(tree) = self.tree_of(session, cx) else {
             return;
@@ -809,8 +911,15 @@ impl ViewModels {
             .filter(|c| c.kind == ChannelKind::Voice)
             .map(|c| (c.id, Arc::clone(&c.name)))
             .collect();
+        let afk = tree
+            .groups()
+            .iter()
+            .flat_map(|g| g.channels.iter())
+            .filter(|c| c.kind == ChannelKind::Voice && c.voice.afk)
+            .map(|c| c.id)
+            .collect();
         self.voice.update(cx, |v, cx| {
-            if v.set_channel_names(session, names) {
+            if v.set_channel_names(session, names) | v.set_afk_channels(session, afk) {
                 cx.notify();
             }
         });
@@ -866,20 +975,98 @@ impl ViewModels {
     /// speaking rings follow it. The tree is rebuilt only when a ring
     /// changes.
     pub fn set_call_status(&mut self, status: CallStatus, now: Instant, cx: &mut App) {
-        let ring = |m: &Self, cx: &App| {
-            m.tree
-                .read(cx)
-                .session()
-                .map(|s| m.voice.read(cx).speaking(s))
+        // The rings and shields of the channel tree.
+        let marks = |m: &Self, cx: &App| {
+            let voice = m.voice.read(cx);
+            (m.tree.read(cx).session()).map(|s| (voice.speaking(s), voice.identity(s)))
         };
-        let before = ring(self, cx);
+        let before = marks(self, cx);
         if self.voice.update(cx, |v, _| v.set_status(status, now)) {
             self.voice.update(cx, |_, cx| cx.notify());
         }
-        if ring(self, cx) != before && self.refresh_voice(cx) {
+        self.check_failed_ring(cx);
+        if marks(self, cx) != before && self.refresh_voice(cx) {
             self.tree.update(cx, |_, cx| cx.notify());
         }
         self.refresh_call(cx);
+    }
+
+    /// Forgets a ring that never went out once the user left that call or
+    /// somebody came.
+    fn check_failed_ring(&self, cx: &mut App) {
+        let Some((session, dm)) = self.calls.read(cx).failed() else {
+            return;
+        };
+        let alone = matches!(
+            self.dm_call(session, dm, cx),
+            DmCallView::Unanswered(_) | DmCallView::Outgoing { .. }
+        );
+        if !alone {
+            self.calls.update(cx, |c, _| c.forget_failed());
+        }
+    }
+
+    /// What the DM `channel` of `session` shows of its call.
+    pub fn dm_call(&self, session: SessionId, channel: ChannelId, cx: &App) -> DmCallView {
+        let direct = self.direct.read(cx);
+        let Some(dm) = direct.entry(session, channel) else {
+            return DmCallView::None;
+        };
+        self.calls.read(cx).view(
+            session,
+            &dm.row,
+            self.me(session, cx),
+            self.rosters.get(&session),
+            self.voice.read(cx).status(),
+        )
+    }
+
+    /// `user`'s row in the voice channels of `session`.
+    pub fn voice_row(
+        &self,
+        session: SessionId,
+        user: UserId,
+    ) -> Option<&owncord_client::types::VoiceStateRow> {
+        self.rosters.get(&session)?.row(user)
+    }
+
+    /// The username of `user` on `session`'s server: unique there, unlike
+    /// a nickname, which can be anybody's.
+    pub fn username(&self, session: SessionId, user: UserId, cx: &App) -> Option<Arc<str>> {
+        let members = self.members.read(cx);
+        let member = (members.session() == Some(session))
+            .then(|| members.members().iter().find(|m| m.user == user))
+            .flatten()
+            .map(|m| Arc::clone(&m.row.username));
+        member.or_else(|| {
+            self.direct
+                .read(cx)
+                .entries(session)
+                .iter()
+                .flat_map(|e| e.row.peers.iter())
+                .find(|p| p.id == user)
+                .map(|p| Arc::clone(&p.username))
+        })
+    }
+
+    /// The Room Info block: the voice channel the user is in, while the tree
+    /// shows its server.
+    pub fn room_info(&self, cx: &App) -> Option<RoomInfo> {
+        let voice = self.voice.read(cx);
+        let session = voice.place()?.0;
+        let roster = self.rosters.get(&session)?;
+        room_info(self.tree.read(cx), roster, voice, self.me(session, cx))
+    }
+
+    /// What the user may do to `user` in the voice channel they are in on
+    /// the server whose tree shows.
+    pub fn voice_moderation(&self, user: UserId, cx: &App) -> VoiceModeration {
+        let tree = self.tree.read(cx);
+        tree.session()
+            .and_then(|s| self.rosters.get(&s))
+            .and_then(|r| r.row(user))
+            .map(|row| voice_moderation(tree, row))
+            .unwrap_or_default()
     }
 
     /// A moderator's mute or deafen of the user in the held call, from the
@@ -889,11 +1076,12 @@ impl ViewModels {
     }
 
     /// The user bar's mic button at `now`: the controls to send, in order.
-    /// A press over the toggle budget does nothing.
+    /// A press over the toggle budget, or on a microphone that is not the
+    /// user's to open, does nothing.
     pub fn toggle_mute(&mut self, now: Instant, cx: &mut App) -> Vec<VoiceControl> {
         self.voice.update(cx, |v, cx| {
             let moderation = v.moderation();
-            if moderation.muted || !v.allow_toggle(now) {
+            if v.own_mic().locked() || !v.allow_toggle(now) {
                 return Vec::new();
             }
             let out = v.controls_mut().toggle_mute(moderation);

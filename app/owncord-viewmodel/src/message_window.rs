@@ -12,7 +12,7 @@
 //! changed in place is a [`ListChange::Changed`], never a one-row splice:
 //! a splice over the list's scroll anchor would move the reader (G-220).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -20,8 +20,8 @@ use jiff::Timestamp;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 use owncord_client::types::{
-    Byline, Delta, DeltaKind, HistoryEdge, MessageId, MessageKey, MessageRow, Rev, SessionId,
-    UserId, WindowKey,
+    Byline, Delta, DeltaKind, HistoryEdge, JumpLanding, MessageId, MessageKey, MessageRow, Rev,
+    SessionId, UserId, WindowKey,
 };
 
 /// Rows closer than this (and by the same author) form one group.
@@ -55,8 +55,8 @@ pub enum ListChange {
 pub struct JumpTo {
     /// The message.
     pub message: MessageId,
-    /// Whether the window holds it.
-    pub found: bool,
+    /// How it ended.
+    pub landing: JumpLanding,
 }
 
 /// A row and its presentation data.
@@ -90,9 +90,12 @@ pub struct MessageWindow {
     jump: Option<JumpTo>,
     /// The message a jump landed on, marked until the view clears it.
     highlight: Option<MessageId>,
+    /// Messages deleted while the window was open (a row can also leave
+    /// because history was released, which is no deletion).
+    deleted: HashSet<MessageId>,
 }
 
-fn parse_ms(ts: &str) -> Option<i64> {
+pub(crate) fn parse_ms(ts: &str) -> Option<i64> {
     ts.parse::<Timestamp>().ok().map(Timestamp::as_millisecond)
 }
 
@@ -143,6 +146,7 @@ impl MessageWindow {
             changes: Vec::new(),
             jump: None,
             highlight: None,
+            deleted: HashSet::new(),
         }
     }
 
@@ -217,6 +221,11 @@ impl MessageWindow {
     /// Takes the jump answered since the last call.
     pub fn take_jump(&mut self) -> Option<JumpTo> {
         self.jump.take()
+    }
+
+    /// Whether `message` was deleted while the window was open.
+    pub fn was_deleted(&self, message: MessageId) -> bool {
+        self.deleted.contains(&message)
     }
 
     /// The message a jump landed on, while it is marked.
@@ -453,6 +462,9 @@ impl MessageWindow {
             }
             DeltaKind::MessageRemoved { key, .. } => match self.position(key) {
                 Some(i) => {
+                    if let MessageKey::Server(id) = key {
+                        self.deleted.insert(*id);
+                    }
                     self.rows.remove(i);
                     self.changes.push(ListChange::Splice {
                         range: i..i + 1,
@@ -473,12 +485,14 @@ impl MessageWindow {
                 self.stale = *stale;
                 changed
             }
-            DeltaKind::JumpTarget { message, found, .. } => {
+            DeltaKind::JumpTarget {
+                message, landing, ..
+            } => {
                 self.jump = Some(JumpTo {
                     message: *message,
-                    found: *found,
+                    landing: *landing,
                 });
-                self.highlight = found.then_some(*message);
+                self.highlight = (*landing == JumpLanding::Found).then_some(*message);
                 true
             }
             _ => false,
@@ -532,6 +546,8 @@ mod tests {
             pinned: false,
             thread: None,
             group_event: None,
+            call: None,
+            sticker: None,
             state: RowState::Delivered,
         })
     }

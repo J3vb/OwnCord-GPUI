@@ -6,7 +6,7 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnchoredPositionMode, AppContext as _, Context, FocusHandle, FontWeight,
+    AnchoredPositionMode, AppContext as _, Context, DismissEvent, Entity, FocusHandle, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, anchored,
     deferred, div, px, relative,
@@ -17,6 +17,7 @@ use owncord_ui::components::Avatar;
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Key, SliderField, Text, Theme, Toggle};
 
+use super::moderator_lines::ModeratorLines;
 use super::shell::ServerShell;
 use crate::ChatActions;
 
@@ -35,10 +36,12 @@ pub(crate) struct VolumeMenu {
     status: UserStatus,
     at: Point<Pixels>,
     slider: SliderField,
+    /// What a moderator can do to them (UI-64).
+    lines: Entity<ModeratorLines>,
     focus: FocusHandle,
     /// What had the focus before.
     back: Option<FocusHandle>,
-    _moves: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 impl VolumeMenu {
@@ -107,8 +110,17 @@ impl ServerShell {
             None => window.focused(cx),
         };
         let (shell, chat) = (cx.entity().downgrade(), Rc::clone(&self.chat));
+        let models = self.models.clone();
         let volume = i64::from(chat.peer_sound(session, user, cx).volume.percent());
         let slider = SliderField::new(0, MAX_PERCENT, STEP, volume, cx);
+        let lines = {
+            let chat = Rc::clone(&chat);
+            cx.new(|cx| ModeratorLines::new(models, chat, session, user, cx))
+        };
+        // From here and not from the menu, which cannot close itself.
+        let picked = cx.subscribe_in(&lines, window, |shell, _, _: &DismissEvent, window, cx| {
+            shell.close_volume_menu(window, cx);
+        });
         let menu = cx.new(|cx| {
             let moves = slider.subscribe(window, cx, |this: &mut VolumeMenu, v, _, cx| {
                 this.set(v, cx);
@@ -116,6 +128,7 @@ impl ServerShell {
             VolumeMenu {
                 shell,
                 chat,
+                lines,
                 session,
                 user,
                 name,
@@ -124,7 +137,7 @@ impl ServerShell {
                 slider,
                 focus: cx.focus_handle(),
                 back,
-                _moves: moves,
+                _subscriptions: [moves, picked],
             }
         });
         window.focus(&menu.read(cx).focus.clone(), cx);
@@ -171,7 +184,7 @@ impl Render for VolumeMenu {
                 .child(div().flex_1().child(Text::new(label).resolve()))
         };
         let me = cx.entity().downgrade();
-        let shell = self.shell.clone();
+        let (shell, lines) = (self.shell.clone(), self.lines.clone());
         let marks = div()
             .mt(px(2.))
             .flex()
@@ -193,7 +206,10 @@ impl Render for VolumeMenu {
             .shadow_lg()
             .text_size(t.text.sm)
             .text_color(c.text_normal)
-            .on_mouse_down_out(move |_, window, cx| {
+            .on_mouse_down_out(move |ev, window, cx| {
+                if lines.read(cx).covers(ev.position) {
+                    return;
+                }
                 drop(shell.update(cx, |s, cx| s.close_volume_menu(window, cx)));
             })
             .child(
@@ -262,7 +278,8 @@ impl Render for VolumeMenu {
                         drop(me.update(cx, |m, cx| m.mute(on, window, cx)));
                     }),
                 ),
-            ));
+            ))
+            .child(self.lines.clone());
         deferred(
             anchored()
                 .position_mode(AnchoredPositionMode::Window)

@@ -15,10 +15,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::{Fake, SOUND_LENGTH, bounds, click, open, open_now, open_tab, press, reveal, session};
-use feat_settings::advanced::{ClearState, RESULT_SHOWN};
+use feat_settings::advanced::{CONFIRM_SHOWN, Clear, ClearState, RESULT_SHOWN};
 use feat_settings::{SettingsWindow, notifications};
 use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext, px, size};
 use owncord_client::notify::Level;
+use owncord_client::platform::global_keys::Backend;
 use owncord_client::settings::registry;
 use owncord_client::sounds::AppSound;
 use owncord_client::types::{
@@ -283,6 +284,7 @@ fn the_text_and_images_page_works(cx: &mut TestAppContext) {
         ("settings-link_previews-off", registry::LINK_PREVIEWS),
         ("settings-embeds-off", registry::EMBEDS),
         ("settings-inline_media-off", registry::INLINE_MEDIA),
+        ("settings-animate_gifs-off", registry::ANIMATE_GIFS),
     ] {
         assert_eq!(fake.store.get(key), Some(SettingValue::Bool(true)));
         click(&mut vcx, name);
@@ -1027,7 +1029,9 @@ fn advanced_offers_the_import_only_when_there_is_one(cx: &mut TestAppContext) {
 #[gpui::test]
 fn clear_image_cache_runs_once_at_a_time_and_says_how_it_went(cx: &mut TestAppContext) {
     let (view, fake, mut vcx, models) = open(cx);
-    let state = |vcx: &mut VisualTestContext| vcx.read_entity(&view, |v, _| v.advanced().clear());
+    let state = |vcx: &mut VisualTestContext| {
+        vcx.read_entity(&view, |v, _| v.advanced().clear(Clear::Images))
+    };
     let wait = |vcx: &mut VisualTestContext, time| {
         vcx.executor().advance_clock(time);
         vcx.run_until_parked();
@@ -1046,6 +1050,58 @@ fn clear_image_cache_runs_once_at_a_time_and_says_how_it_went(cx: &mut TestAppCo
     click(&mut vcx, "settings-clear-images");
     wait(&mut vcx, std::time::Duration::from_secs(1));
     assert_eq!(state(&mut vcx), ClearState::Failed);
+}
+
+/// Edge case: one click on Clear & restart clears nothing, and the ask goes
+/// away by itself.
+#[gpui::test]
+fn clear_and_restart_needs_a_second_click(cx: &mut TestAppContext) {
+    let (view, fake, mut vcx, models) = open(cx);
+    let state =
+        |vcx: &mut VisualTestContext| vcx.read_entity(&view, |v, _| v.advanced().clear(Clear::All));
+    let wait = |vcx: &mut VisualTestContext, time| {
+        vcx.executor().advance_clock(time);
+        vcx.run_until_parked();
+    };
+    open_tab(&mut vcx, &models, SettingsTab::Advanced);
+    click(&mut vcx, "settings-clear-all");
+    assert_eq!(state(&mut vcx), ClearState::Confirm);
+    wait(&mut vcx, CONFIRM_SHOWN);
+    assert_eq!(state(&mut vcx), ClearState::Ready);
+    assert_eq!(fake.all_clears.get(), 0);
+
+    fake.clear_fails.set(true);
+    click(&mut vcx, "settings-clear-all");
+    click(&mut vcx, "settings-clear-all");
+    assert_eq!(fake.all_clears.get(), 1);
+    assert_eq!(state(&mut vcx), ClearState::Failed);
+    wait(&mut vcx, CONFIRM_SHOWN);
+    assert_eq!(state(&mut vcx), ClearState::Ready);
+
+    fake.clear_fails.set(false);
+    click(&mut vcx, "settings-clear-all");
+    click(&mut vcx, "settings-clear-all");
+    assert_eq!(state(&mut vcx), ClearState::Cleared);
+
+    click(&mut vcx, "settings-clear-logs");
+    assert_eq!(fake.log_clears.get(), 1);
+}
+
+#[gpui::test]
+fn the_advanced_switches_save_at_once(cx: &mut TestAppContext) {
+    let (_, fake, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::Advanced);
+    click(&mut vcx, "settings-developer_mode-on");
+    click(&mut vcx, "settings-close_to_tray-off");
+    let get = |key| fake.store.get(key);
+    assert_eq!(
+        get(registry::DEVELOPER_MODE),
+        Some(SettingValue::Bool(true))
+    );
+    assert_eq!(
+        get(registry::CLOSE_TO_TRAY),
+        Some(SettingValue::Bool(false))
+    );
 }
 
 /// UI-60: the microphone is watched only while its page shows; the bar is
@@ -1093,6 +1149,53 @@ fn the_level_bar_follows_the_microphone_while_its_page_shows(cx: &mut TestAppCon
     vcx.simulate_keystrokes("escape");
     vcx.run_until_parked();
     assert_eq!(watchers(), 0, "the window is closed");
+}
+
+/// Push-to-talk takes the place of the sensitivity once its key works; till
+/// then the page says why it does not.
+#[gpui::test]
+fn the_input_mode_shows_what_opens_the_microphone(cx: &mut TestAppContext) {
+    let (_, fake, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::VoiceVideo);
+    let mode = || fake.store.get(registry::INPUT_MODE);
+    let manual = "settings-sensitivity-manual";
+    assert!(vcx.debug_bounds(manual).is_some());
+    click(&mut vcx, "settings-input_mode-key");
+    assert_eq!(
+        mode(),
+        Some(SettingValue::Text(registry::PUSH_TO_TALK.into()))
+    );
+    bounds(&mut vcx, "mic-mode-problem");
+    assert!(
+        vcx.debug_bounds(manual).is_some(),
+        "no key: it still counts"
+    );
+    fake.store
+        .set(registry::PUSH_TO_TALK_KEY, SettingValue::Int(5))
+        .unwrap();
+    let keys = Rc::clone(fake.keys.get().unwrap());
+    let backend = |backend, vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            keys.now.update(cx, |n, cx| {
+                n.status.backend = backend;
+                cx.notify();
+            });
+        });
+        vcx.run_until_parked();
+    };
+    backend(Backend::Polling, &mut vcx);
+    assert!(vcx.debug_bounds("mic-mode-problem").is_none());
+    assert!(vcx.debug_bounds(manual).is_none());
+    assert!(vcx.debug_bounds("mic-handle").is_none());
+    bounds(&mut vcx, "mic-bar");
+    backend(Backend::None, &mut vcx);
+    bounds(&mut vcx, "mic-mode-problem");
+    click(&mut vcx, "settings-input_mode-voice");
+    assert_eq!(
+        mode(),
+        Some(SettingValue::Text(registry::VOICE_ACTIVITY.into()))
+    );
+    assert!(vcx.debug_bounds("mic-mode-problem").is_none());
 }
 
 /// UI-60: the handle sets a manual sensitivity (left sends everything) and

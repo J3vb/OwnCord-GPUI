@@ -52,6 +52,38 @@ pub struct ErrorFile {
     pub max: u64,
 }
 
+/// Starts this program again, as a new process without arguments. Call it
+/// once the instance lock is free.
+///
+/// # Errors
+///
+/// When the program did not start.
+pub fn start_again() -> std::io::Result<()> {
+    let exe = std::env::current_exe()?;
+    #[cfg(target_os = "linux")]
+    let exe = crate::scheme::launcher(&exe);
+    std::process::Command::new(exe).spawn().map(drop)
+}
+
+impl ErrorFile {
+    /// Deletes what was written so far; writing goes on in the same file.
+    ///
+    /// # Errors
+    ///
+    /// The first of the two files that could not be emptied; the other is
+    /// done all the same.
+    pub fn clear(&self) -> std::io::Result<()> {
+        let there = |r: std::io::Result<()>| match r {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            r => r,
+        };
+        let older = there(std::fs::remove_file(&self.older));
+        // Standard error appends, so it goes on at the new end.
+        let current = std::fs::OpenOptions::new().write(true).open(&self.path);
+        there(current.and_then(|f| f.set_len(0))).and(older)
+    }
+}
+
 /// Linux only: a Windows program without a console has no error output that
 /// a library's C runtime would follow.
 #[cfg(target_os = "linux")]

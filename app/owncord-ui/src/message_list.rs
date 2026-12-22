@@ -26,7 +26,7 @@ use gpui::{
     ListState, ParentElement as _, Pixels, Render, Styled as _, Subscription, Window, canvas, div,
     list, px,
 };
-use owncord_client::types::{HistoryEdge, MessageId, MessageKey};
+use owncord_client::types::{HistoryEdge, JumpLanding, MessageId, MessageKey};
 use owncord_viewmodel::{ListChange, MessageWindow, WindowRow};
 
 /// Rows from an end of the held rows at which the next page is asked for.
@@ -59,13 +59,13 @@ pub enum MessageListEvent {
     AtLiveEdge,
     /// Whether the reader is at the live edge changed (read state).
     AtBottom(bool),
-    /// A jump was answered: the list scrolled to the message (`found`), or
-    /// the message could not be shown.
+    /// A jump was answered: the list scrolled to the message, or
+    /// `landing` says why not.
     Jumped {
         /// The message.
         message: MessageId,
-        /// Whether the list shows it.
-        found: bool,
+        /// How it ended.
+        landing: JumpLanding,
     },
 }
 
@@ -308,7 +308,7 @@ impl MessageList {
         if let Some(jump) = self.window.update(cx, |w, _| w.take_jump()) {
             let key = MessageKey::Server(jump.message);
             let at = self.keys.iter().position(|k| *k == key);
-            if let (true, Some(ix)) = (jump.found, at) {
+            if let (true, Some(ix)) = (jump.landing == JumpLanding::Found, at) {
                 self.list.scroll_to(ListOffset {
                     item_ix: ix.saturating_sub(JUMP_CONTEXT_ROWS),
                     offset_in_item: px(0.),
@@ -316,7 +316,11 @@ impl MessageList {
             }
             cx.emit(MessageListEvent::Jumped {
                 message: jump.message,
-                found: jump.found && at.is_some(),
+                // Found, but deleted before the list drew it.
+                landing: match jump.landing {
+                    JumpLanding::Found if at.is_none() => JumpLanding::Gone,
+                    landing => landing,
+                },
             });
         }
         let view = self.viewport();

@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use owncord_proto::payloads::{ActivityEntry, ChatMessage, ReadState, ReadyChannel};
+use owncord_proto::payloads::{ActivityEntry, ChatMessage, ReadState, ReadyChannel, ReadyThread};
 use owncord_proto::{ChannelId, MessageId, UserId};
 use serde_json::json;
 use tokio::time::Instant;
@@ -47,7 +47,7 @@ fn row(t: &ReadTracker, ch: i64) -> UnreadRow {
 fn panes(main: Option<i64>, reading: bool) -> ReadPanes {
     let main = main.map(c);
     ReadPanes {
-        reading: [main.filter(|_| reading), None],
+        reading: [main.filter(|_| reading), None, None],
         live: [main, None, None],
     }
 }
@@ -220,6 +220,54 @@ fn mention_count_and_read_state_respect_the_channel_being_read() {
     assert!(t.read_state(&rs(3, 1, 1, 1)).is_empty());
 }
 
+/// Edge case: a channel marked unread while it is on screen stays unread
+/// until the reader was away and sees a new message, or leaves it.
+#[test]
+fn a_channel_marked_unread_is_held_until_the_reader_comes_back() {
+    let mut t = ReadTracker::new();
+    t.ready(&[channel(1, 1, 0, 12, 13)]);
+    t.set_panes(panes(Some(1), true));
+    sync(&mut t, mid(13));
+    t.hold(c(1));
+    assert_eq!(t.next_mark_at(), None, "the mark not sent yet is dropped");
+    t.requeue(c(1), MessageId::new(13).unwrap());
+    assert_eq!(t.next_mark_at(), None);
+    t.read_state(&ReadState {
+        channel_id: c(1),
+        last_read_message_id: 11,
+        unread_count: 2,
+        mention_count: 1,
+    });
+    assert_eq!((row(&t, 1).unread, row(&t, 1).mentions), (2, 1));
+    assert!(
+        sync(&mut t, mid(13)).is_none(),
+        "looking at it reads nothing"
+    );
+    // Never away: a new message counts too.
+    t.message(&message(14, 1, 2, json!({})), Some(me()));
+    assert_eq!(row(&t, 1).unread, 3);
+    // Away and back is not enough, a message that then arrives is.
+    t.set_panes(panes(Some(1), false));
+    t.set_panes(panes(Some(1), true));
+    assert!(sync(&mut t, mid(14)).is_none());
+    t.message(&message(15, 1, 2, json!({})), Some(me()));
+    sync(&mut t, mid(15));
+    assert_eq!((row(&t, 1).unread, row(&t, 1).last_read), (0, mid(15)));
+
+    // Leaving ends it: coming back reads the channel.
+    t.hold(c(1));
+    t.set_panes(panes(Some(2), true));
+    t.set_panes(panes(Some(1), true));
+    assert!(t.is_reading(c(1)));
+    // So does sending, and a mark that did not happen.
+    t.hold(c(1));
+    t.message(&message(16, 1, 1, json!({})), Some(me()));
+    assert!(t.is_reading(c(1)));
+    t.hold(c(1));
+    t.release(c(1));
+    assert!(t.is_reading(c(1)));
+}
+
 #[test]
 fn activity_counts_once_per_new_message_and_skips_live_channels() {
     let mut t = ReadTracker::new();
@@ -287,7 +335,7 @@ fn the_main_pane_and_the_dm_popup_are_read_together() {
     let mut t = ReadTracker::new();
     t.ready(&[channel(1, 2, 0, 10, 12), channel(2, 1, 0, 0, 7)]);
     t.set_panes(ReadPanes {
-        reading: [Some(c(1)), Some(c(2))],
+        reading: [Some(c(1)), Some(c(2)), None],
         live: [Some(c(1)), None, Some(c(2))],
     });
     t.sync(c(1), mid(12));
@@ -296,12 +344,80 @@ fn the_main_pane_and_the_dm_popup_are_read_together() {
     t.message(&message(8, 2, 3, json!({})), Some(me()));
     assert_eq!(row(&t, 2).unread, 0);
     t.set_panes(ReadPanes {
-        reading: [Some(c(1)), None],
+        reading: [Some(c(1)), None, None],
         live: [Some(c(1)), None, Some(c(2))],
     });
     t.message(&message(9, 2, 3, json!({})), Some(me()));
     assert_eq!(row(&t, 2).unread, 1);
     assert!(t.sync(c(2), mid(9)).is_none());
+}
+
+fn thread(id: i64, unread: u32, mentions: u32, last: i64) -> ReadyThread {
+    serde_json::from_value(json!({
+        "thread": {
+            "id": id, "parent_id": 1, "name": "t", "owner_id": 1,
+            "starter_message_id": 5, "archived": false, "locked": false,
+            "auto_archive_minutes": 1440, "message_count": 0,
+            "last_message_at": null, "created_at": "2026-12-19T00:00:00Z"
+        },
+        "unread_count": unread, "mention_count": mentions,
+        "last_read_message_id": 0, "last_message_id": last
+    }))
+    .unwrap()
+}
+
+/// Edge case: the channels of a `ready` say nothing about threads, so they
+/// leave a followed thread's counters alone; only the thread list, an
+/// unfollow or the thread's end drops them.
+#[test]
+fn followed_threads_keep_counters_of_their_own() {
+    let mut t = ReadTracker::new();
+    t.ready(&[channel(1, 0, 0, 10, 10)]);
+    t.ready_threads(&[thread(50, 2, 1, 20), thread(51, 200, 0, 30)]);
+    assert_eq!((row(&t, 50).unread, row(&t, 50).mentions), (2, 1));
+    assert_eq!(row(&t, 51).unread, UNREAD_CAP);
+    assert!(t.ready(&[channel(1, 0, 0, 10, 10)]).is_empty());
+    assert_eq!(row(&t, 50).unread, 2);
+
+    let hint = |id, ch| -> ActivityEntry {
+        serde_json::from_value(json!({
+            "channel_id": ch, "message_id": id, "author_id": 9,
+            "mentions_you": false, "mentions_everyone": false
+        }))
+        .unwrap()
+    };
+    assert_eq!(t.activity(&[hint(21, 50), hint(22, 60)]).len(), 1);
+    assert_eq!(row(&t, 50).unread, 3);
+    assert!(t.get(c(60)).is_none(), "a thread nobody follows");
+
+    // Followed again: what was counted stays.
+    assert!(t.follow(c(50)).is_none());
+    assert_eq!(row(&t, 50).unread, 3);
+    let gone = t.unfollow(c(50));
+    assert!(matches!(gone, Some(DeltaKind::UnreadChanged { unread, .. })
+        if unread == UnreadRow::default()));
+    assert!(t.get(c(50)).is_none() && t.unfollow(c(50)).is_none());
+
+    t.ready_threads(&[]);
+    assert!(t.get(c(51)).is_none());
+}
+
+/// The open thread is read beside the main pane.
+#[test]
+fn the_open_thread_is_read_to_its_newest_reply() {
+    let mut t = ReadTracker::new();
+    t.ready(&[channel(1, 0, 0, 10, 10)]);
+    t.ready_threads(&[thread(50, 2, 1, 20)]);
+    t.set_panes(ReadPanes {
+        reading: [Some(c(1)), None, Some(c(50))],
+        live: [Some(c(1)), Some(c(50)), None],
+    });
+    t.sync(c(50), mid(20));
+    assert_eq!((row(&t, 50).unread, row(&t, 50).mentions), (0, 0));
+    assert_eq!(
+        t.take_marks(Instant::now()),
+        [(c(50), MessageId::new(20).unwrap())]
+    );
 }
 
 /// Marking as read clears counts that stayed behind too, and tells the

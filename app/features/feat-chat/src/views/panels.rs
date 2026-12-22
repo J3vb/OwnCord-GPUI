@@ -6,7 +6,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
     px,
 };
-use owncord_client::types::{ChannelKind, SessionId};
+use owncord_client::types::{ChannelKind, ChannelRow, SessionId};
 use owncord_ui::components::{
     CategoryHeader, ChannelGlyph, ChannelRowView, MemberRowView, ParticipantMark,
     VoiceParticipantRow, section_label,
@@ -20,12 +20,13 @@ use owncord_viewmodel::{ChannelGroup, FoldedRow, GroupKey, ModeratorAct, Silence
 
 use super::server_menu::server_items;
 use super::shell::ServerShell;
+use super::voice_rooms;
 
-fn glyph(kind: ChannelKind) -> ChannelGlyph {
-    if kind == ChannelKind::Voice {
-        ChannelGlyph::Voice
-    } else {
-        ChannelGlyph::Text
+fn glyph(row: &ChannelRow) -> ChannelGlyph {
+    match row.kind {
+        ChannelKind::Voice if row.voice.afk => ChannelGlyph::Afk,
+        ChannelKind::Voice => ChannelGlyph::Voice,
+        _ => ChannelGlyph::Text,
     }
 }
 
@@ -83,19 +84,20 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
             let mut row = ChannelRowView::new(
                 ("channel", id.get().unsigned_abs()),
                 UserText::new(ch.name.to_string()),
-                glyph(ch.kind),
+                glyph(ch),
             )
             .active(open == Some(id))
             .unread(unread, mentions)
             .muted(muted);
+            let join = me.clone();
             row = if is_text {
                 row.on_click(move |_, cx| {
-                    me.update(cx, |s, cx| s.select_channel(id, cx)).ok();
+                    join.update(cx, |s, cx| s.select_channel(id, cx)).ok();
                 })
             } else {
                 // A voice channel's row joins it (D-27).
-                row.on_click(move |_, cx| {
-                    me.update(cx, |s, cx| s.click_voice_channel(id, cx)).ok();
+                voice_rooms::row_marks(shell, session, ch, row, cx).on_click(move |_, cx| {
+                    join.update(cx, |s, cx| s.click_voice_channel(id, cx)).ok();
                 })
             };
             let el = div()
@@ -104,13 +106,22 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
                 .child(row);
             // Without pins, a voice row that shows no mention offers nothing.
             let offers = is_text || may_pin || mentions > 0;
-            rows.push(match session.filter(|_| offers) {
+            let row = match session.filter(|_| offers) {
                 Some(s) => {
                     let menu = shell.menu_source(s);
                     context_menu(el, move |cx| menu.channel(id, cx)).into_any_element()
                 }
                 None => el.into_any_element(),
-            });
+            };
+            if is_text {
+                rows.push(row);
+                if let Some(s) = session.filter(|_| !folded) {
+                    rows.extend(super::followed_threads::rows(shell, s, id, muted, cx));
+                }
+                continue;
+            }
+            let mut parts = vec![row];
+            parts.extend(voice_rooms::status_line(shell, session, ch, &me, cx));
             for p in tree.voice_participants(id) {
                 let name = if p.name.is_empty() {
                     Text::new(Key::VoiceUnknownMember).resolve()
@@ -119,7 +130,7 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
                 };
                 let mut row = VoiceParticipantRow::new(
                     ("participant", p.user.get().unsigned_abs()),
-                    UserText::new(name),
+                    UserText::new(name.clone()),
                     p.speaking,
                 );
                 if let Some(silence) = p.silence {
@@ -140,8 +151,18 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
                         }));
                     });
                 }
-                rows.push(row.into_any_element());
+                if let (Some(session), Some(shield)) = (session, &p.shield) {
+                    let (size, shell) = (16., &shell_weak);
+                    row = row.end(super::identity::shield_mark(
+                        shell, session, p.user, shield, size, cx,
+                    ));
+                }
+                let row = row.into_any_element();
+                parts.push(voice_rooms::draggable(
+                    shell, session, id, p.user, name, row, cx,
+                ));
             }
+            rows.push(voice_rooms::room(id, parts, me, cx));
         }
     }
 
@@ -364,15 +385,11 @@ pub fn member_list(shell: &ServerShell, cx: &mut Context<ServerShell>) -> AnyEle
         }
     }
     let empty = rows.is_empty();
-    div()
+    let list = div()
         .id("member-list")
-        .debug_selector(|| "member-list".into())
-        .w(t.layout.member_list_width)
-        .flex_none()
-        .rounded(t.radius.lg)
-        .bg(c.bg_secondary)
-        .border_1()
-        .border_color(c.border)
+        .debug_selector(|| "member-rows".into())
+        .flex_1()
+        .min_h_0()
         .overflow_y_scroll()
         .pb(t.space.s2)
         .children(rows)
@@ -385,7 +402,19 @@ pub fn member_list(shell: &ServerShell, cx: &mut Context<ServerShell>) -> AnyEle
                         .text_color(c.text_muted)
                         .child(Text::new(Key::MembersEmpty).resolve()),
                 )
-        })
+        });
+    div()
+        .debug_selector(|| "member-list".into())
+        .w(t.layout.member_list_width)
+        .flex_none()
+        .flex()
+        .flex_col()
+        .rounded(t.radius.lg)
+        .bg(c.bg_secondary)
+        .border_1()
+        .border_color(c.border)
+        .child(list)
+        .child(shell.room_info.clone())
         .into_any_element()
 }
 

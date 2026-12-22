@@ -27,6 +27,10 @@ futures-util.workspace = true
 # The tray (tray/linux.rs): used directly, on async-io so zbus 5 keeps one
 # runtime backend (G-263).
 ksni = { version = "=0.3.9", default-features = false, features = ["async-io", "ayatana"] }
+# The GlobalShortcuts portal and the X11 keyboard (global_keys/); GPUI brings
+# both at these versions.
+ashpd = { version = "=0.13.13", default-features = false, features = ["async-io", "global_shortcuts"] }
+x11rb = { version = "=0.13.2", default-features = false, features = ["xinput"] }
 
 # Open flags (O_NOFOLLOW, O_NONBLOCK) for owner-only permissions on Unix.
 [target.'cfg(unix)'.dependencies]

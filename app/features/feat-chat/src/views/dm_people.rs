@@ -1,7 +1,7 @@
 //! The Direct panel's "People" tab (design UI-12): the session's members
 //! except the viewer, chips that filter them and carry their counts, and a
-//! search box. A row opens or creates the DM; "Join" joins the voice channel
-//! the person is in.
+//! search box. A row opens or creates the DM; the phone calls the person and
+//! "Join" joins the voice channel they are in.
 
 use gpui::{
     AnyElement, App, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -11,8 +11,8 @@ use gpui::{
 use owncord_client::types::{ChannelId, SessionId, UserId, UserStatus};
 use owncord_ui::components::Avatar;
 use owncord_ui::kit::{IconName, icon};
-use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
-use owncord_viewmodel::{Member, ViewModels};
+use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
+use owncord_viewmodel::{ConnectionBadge, Member, ViewModels};
 
 use super::direct::DirectDock;
 use super::dm_data::activity_line;
@@ -80,6 +80,8 @@ pub(super) struct Person {
     /// The custom status, else the game or song with its icon.
     line: Option<(Option<IconName>, SharedString)>,
     voice: Option<Voice>,
+    /// This device is in a call with them.
+    called: bool,
 }
 
 fn line(m: &Member) -> Option<(Option<IconName>, SharedString)> {
@@ -104,6 +106,12 @@ pub(super) fn people(m: &ViewModels, session: SessionId, cx: &App) -> Vec<Person
         return Vec::new();
     }
     let me = m.servers.read(cx).user(session);
+    let called = m.voice.read(cx).place().filter(|(s, _)| *s == session);
+    let called = called
+        .and_then(|(_, dm)| m.direct.read(cx).entry(session, dm))
+        .filter(|dm| !dm.row.is_group)
+        .and_then(|dm| dm.row.peers.first())
+        .map(|p| p.id);
     let tree = m.tree.read(cx);
     let places = tree.voice_places();
     let mine = me.and_then(|me| places.get(&me));
@@ -130,6 +138,7 @@ pub(super) fn people(m: &ViewModels, session: SessionId, cx: &App) -> Vec<Person
             playing: x.presence.activity.is_some(),
             line: line(x),
             voice: voice(x.user),
+            called: called == Some(x.user),
         })
         .collect()
 }
@@ -175,6 +184,42 @@ impl DirectDock {
             return;
         };
         self.chat.open_dm(session, user, cx);
+    }
+
+    /// The call button on a row.
+    pub(super) fn call_person(&mut self, user: UserId, cx: &mut Context<Self>) {
+        let Some(session) = self.models.read(cx).navigator.read(cx).session() else {
+            return;
+        };
+        self.chat.call_person(session, user, cx);
+    }
+
+    /// The call button on the row `i` of `p`; off without a connection and
+    /// while the user is in a call with them.
+    fn person_call(&self, i: usize, p: &Person, cx: &mut Context<Self>) -> AnyElement {
+        let m = self.models.read(cx);
+        let connected = (m.navigator.read(cx).session())
+            .and_then(|s| m.servers.read(cx).entry(s))
+            .is_some_and(|e| e.badge == ConnectionBadge::Connected);
+        let (dock, user) = (cx.entity().downgrade(), p.user);
+        let name = UserText::new(p.name.to_string()).0;
+        div()
+            .debug_selector(move || format!("dm-person-call-{i}"))
+            .flex_none()
+            .child(
+                Button::icon(
+                    SharedString::from(format!("dm-person-call-{user}")),
+                    IconName::Phone,
+                    Text::new(Key::DmPeopleCall).arg("name", name),
+                )
+                .small()
+                .disabled(!connected || p.called)
+                .on_click(move |_, cx| {
+                    cx.stop_propagation();
+                    dock.update(cx, |d, cx| d.call_person(user, cx)).ok();
+                }),
+            )
+            .into_any_element()
     }
 
     /// "Join" on a row, as a click on that voice channel's row.
@@ -250,7 +295,7 @@ impl DirectDock {
                 .flex_none()
                 .child(
                     Button::new(
-                        ("dm-person-join", i),
+                        SharedString::from(format!("dm-person-join-{user}")),
                         ButtonKind::Primary,
                         Text::new(Key::DmPeopleJoin),
                     )
@@ -262,7 +307,8 @@ impl DirectDock {
                 )
         });
         div()
-            .id(("dm-person", i))
+            // By person: the rows move while somebody comes or goes.
+            .id(SharedString::from(format!("dm-person-{user}")))
             .debug_selector(move || format!("dm-person-{i}"))
             .flex_none()
             .min_h(px(52.))
@@ -298,6 +344,7 @@ impl DirectDock {
                         )
                     }),
             )
+            .child(self.person_call(i, p, cx))
             .children(join)
             .child(
                 div()
@@ -305,7 +352,7 @@ impl DirectDock {
                     .flex_none()
                     .child(
                         Button::new(
-                            ("dm-person-message", i),
+                            SharedString::from(format!("dm-person-message-{user}")),
                             ButtonKind::Secondary,
                             Text::new(Key::DmMessage),
                         )
@@ -397,6 +444,7 @@ mod tests {
             playing: false,
             line: None,
             voice: None,
+            called: false,
         }
     }
 

@@ -9,6 +9,7 @@
 
 mod account;
 mod actions;
+mod calls;
 mod channels;
 mod chat;
 mod connection;
@@ -38,11 +39,15 @@ pub use actions::{
     ChatBulkDeleted, ChatDelete, ChatEdit, ChatPinned, MAX_REACTION_CHARS, ReactionAction,
     ReactionAdd, ReactionCount, ReactionRemove, ReactionTarget, ReactionUpdate, reaction_is_valid,
 };
+pub use calls::{
+    CallDecline, CallDeclined, CallIncoming, CallRing, MAX_VOICE_STATUS_CHARS, VoiceChannelSession,
+    VoiceModDeafen, VoiceModKick, VoiceModMove, VoiceModMute, VoiceRoomWarning, VoiceStatusSet,
+};
 pub use channels::{ChannelCreate, ChannelDelete, ChannelUpdate};
 pub use chat::{
-    Attachment, ChannelFocus, ChatDeleted, ChatEdited, ChatMessage, ChatSend, ChatSendOk,
-    GroupEvent, ImportedAuthor, MAX_MESSAGE_CHARS, MessageAuthor, MessageKind, ReferencedAuthor,
-    ReferencedMessage, ThreadFocus, Timestamp, WebhookAuthor, message_too_long,
+    Attachment, CallLog, ChannelFocus, ChatDeleted, ChatEdited, ChatMessage, ChatSend, ChatSendOk,
+    GroupEvent, ImportedAuthor, MAX_MESSAGE_CHARS, MessageAuthor, MessageKind, MessageSticker,
+    ReferencedAuthor, ReferencedMessage, ThreadFocus, Timestamp, WebhookAuthor, message_too_long,
 };
 pub use connection::{
     Auth, AuthError, AuthOk, ErrorFrame, GameActivityPolicy, MAX_IDENTITY_KEY_LEN,
@@ -74,7 +79,9 @@ pub use presence::{
     Presence, PresenceBatch, PresenceUpdate, ReadyActivity, ReadyListening, Typing, TypingStart,
     UserStatus, WireActivity, WireListening,
 };
-pub use read_state::{ActivityEntry, ChannelActivity, MarkRead, MentionCount, ReadState};
+pub use read_state::{
+    ActivityEntry, ChannelActivity, MarkRead, MarkUnread, MentionCount, ReadState,
+};
 pub use ready::{
     Capabilities, ChannelKind, Ready, ReadyCategory, ReadyChannel, ReadyThread, VoiceStateRow,
 };
@@ -98,8 +105,8 @@ pub use threads::{
 pub use voice::{
     VoiceConfig, VoiceDeafen, VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut,
     VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceMoved,
-    VoiceMute, VoiceRosterFrame, VoiceSpeak, VoiceSpeaking, VoiceStateFrame, VoiceTokenFrame,
-    VoiceTokenRefresh, VoiceWatch, VoiceWatching,
+    VoiceMute, VoiceQuality, VoiceRosterFrame, VoiceSpeak, VoiceSpeaking, VoiceStateFrame,
+    VoiceTokenFrame, VoiceTokenRefresh, VoiceWatch, VoiceWatching,
 };
 pub use wire::Entries;
 

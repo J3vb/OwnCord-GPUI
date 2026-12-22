@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 use owncord_proto::UserId;
 use owncord_voice_api::{
     AudioProcessing, DeviceId, DeviceInfo, DeviceKind, DeviceReport, DeviceSelection, DeviceStatus,
-    MicLevel, PeerVolume,
+    MicLevel, PeerVolume, TalkGate,
 };
 use tokio::sync::mpsc;
 
@@ -343,6 +343,10 @@ impl AudioIo for SystemAudio {
 
     fn mic_level(&self) -> Option<MicLevel> {
         self.shared.capture.processing.take_level()
+    }
+
+    fn set_talk(&self, gate: TalkGate) {
+        self.shared.capture.processing.set_talk(gate);
     }
 
     fn set_muted(&self, muted: bool) {

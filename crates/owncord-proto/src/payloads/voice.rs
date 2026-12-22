@@ -62,6 +62,25 @@ pub struct VoiceConfig {
     pub channel_id: ChannelId,
     /// Bit rate to send the microphone with, bit/s.
     pub bitrate: u32,
+    /// The server's name for that sound.
+    #[serde(default)]
+    pub quality: VoiceQuality,
+}
+
+/// How a server names the sound of its voice channels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum VoiceQuality {
+    /// The least data.
+    Low,
+    /// The default.
+    Medium,
+    /// The best sound.
+    High,
+    /// A name this client does not know, or none.
+    #[default]
+    #[serde(other)]
+    Other,
 }
 
 impl ServerPayload for VoiceConfig {

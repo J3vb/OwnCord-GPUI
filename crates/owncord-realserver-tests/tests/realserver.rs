@@ -815,8 +815,8 @@ async fn account_security() {
 }
 
 /// The calls of Settings > My uploads against the real server: the reply
-/// shapes decode, every query is accepted, and a file that is not there
-/// reads as gone.
+/// shapes decode, every query is accepted, an uploaded file is listed and can
+/// be removed, and a file that is not there reads as gone.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "needs the pinned OwnCord server: scripts/realserver.sh test"]
 async fn my_uploads() {
@@ -825,10 +825,10 @@ async fn my_uploads() {
     };
 
     let server = Server::start().await;
-    server.seed().await;
+    let seeded = server.seed().await;
     let t = server.transport(server.port).await;
     let token = password_sign_in(&t, "alice").await;
-    let files = MyUploads::new(t, token);
+    let files = MyUploads::new(t.clone(), token);
 
     assert_eq!(files.usage().await.unwrap().used_bytes, 0);
     for sort in [UploadSort::Newest, UploadSort::Largest] {
@@ -843,6 +843,30 @@ async fn my_uploads() {
             assert_eq!(page.next_cursor, None);
         }
     }
+    let bytes = silent_wav();
+    let mut alice = RawClient::connect(&t, "alice").await;
+    let id = alice.upload("tone.wav", "audio/wav", &bytes).await;
+    let general = seeded.general.get();
+    alice
+        .say(general, "listen", json!({"attachments": [id.clone()]}))
+        .await;
+    let size = u64::try_from(bytes.len()).unwrap();
+    assert_eq!(files.usage().await.unwrap().used_bytes, size);
+    let query = UploadQuery {
+        sort: UploadSort::Largest,
+        name: "TONE".into(),
+        cursor: None,
+    };
+    let page = files.list(query.clone()).await.unwrap();
+    assert_eq!(page.items.len(), 1);
+    let row = &page.items[0];
+    assert_eq!(&*row.attachment.filename, "tone.wav");
+    assert_eq!(row.channel_id, Some(seeded.general));
+    assert!(row.removable);
+    files.remove(id).await.unwrap();
+    assert!(files.list(query).await.unwrap().items.is_empty());
+    assert_eq!(files.usage().await.unwrap().used_bytes, 0);
+
     assert_eq!(
         files
             .remove("00000000-0000-4000-8000-000000000000".into())

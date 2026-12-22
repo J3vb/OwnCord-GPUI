@@ -23,6 +23,7 @@ pub mod profile;
 pub mod search;
 pub mod sign_in_notice;
 pub mod text_images;
+pub mod voice_keys;
 pub mod window;
 
 use std::future::Future;
@@ -45,6 +46,7 @@ use owncord_viewmodel::{RouteKind, ViewModels};
 pub use kept_secret::KeptSecret;
 pub use microphone::MicMeter;
 pub use sign_in_notice::SignInNotice;
+pub use voice_keys::{KeysNow, VoiceKeysApi};
 pub use window::SettingsWindow;
 
 /// Hears the steps of a connection test, on any thread.
@@ -137,6 +139,14 @@ pub trait SettingsActions: 'static {
     /// when a file could not be removed.
     fn clear_image_cache(&self, cx: &mut App) -> Task<bool>;
 
+    /// Deletes the log files. `false` when one could not be deleted.
+    fn clear_logs(&self, cx: &mut App) -> Task<bool>;
+
+    /// Both clears, then most settings go back to their defaults and the app
+    /// starts again. `false` when a file could not be removed: then no
+    /// setting changes and the app goes on.
+    fn clear_all(&self, cx: &mut App) -> Task<bool>;
+
     /// The account calls of the user signed in on `session`.
     fn account(&self, session: SessionId, cx: &mut App) -> Option<Arc<dyn AccountApi>>;
 
@@ -182,6 +192,9 @@ pub trait SettingsActions: 'static {
     /// The report for asking for help, as JSON, with the results of the
     /// last connection test.
     fn diagnostics_report(&self, tests: &[StageResult]) -> String;
+
+    /// The voice keys; `None` where the app has none.
+    fn voice_keys(&self, cx: &mut App) -> Option<Rc<dyn VoiceKeysApi>>;
 
     /// The app version shown in the nav and on About.
     fn version(&self) -> SharedString;

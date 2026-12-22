@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use feat_chat::Pictures;
 use feat_connect::ConnectBackend as _;
-use feat_settings::{MicMeter, SettingsActions, StepHeard};
+use feat_settings::{MicMeter, SettingsActions, StepHeard, VoiceKeysApi};
 use gpui::{App, RenderImage, SharedString, Subscription, Task, WeakEntity};
 use owncord_bridge::spawn_tokio;
 use owncord_client::account::{AccountApi, BoxFuture};
@@ -138,7 +138,7 @@ impl SettingsActions for ClientSettings {
     }
 
     fn play_sound(&self, sound: AppSound, cx: &mut App) -> Option<(u64, Duration)> {
-        crate::sounds::preview(sound, cx)
+        crate::sounds::play(sound, cx)
     }
 
     fn stop_sound(&self, id: u64, cx: &mut App) {
@@ -157,6 +157,23 @@ impl SettingsActions for ClientSettings {
         self.1.clear_image_cache(cx)
     }
 
+    fn clear_logs(&self, cx: &mut App) -> Task<bool> {
+        let (logs, events) = (self.3.clone(), self.0.event_log());
+        cx.background_executor().spawn(async move {
+            let events = events.clear(crate::logging::FLUSH);
+            logs.clear() && events
+        })
+    }
+
+    fn clear_all(&self, cx: &mut App) -> Task<bool> {
+        let clear = |cx: &mut App| {
+            let (images, logs) = (self.clear_image_cache(cx), self.clear_logs(cx));
+            cx.background_executor()
+                .spawn(async move { images.await & logs.await })
+        };
+        crate::restart::clear_and_restart(self.store(), clear, cx)
+    }
+
     fn account(&self, session: SessionId, _: &mut App) -> Option<Arc<dyn AccountApi>> {
         let hooks = self.1.account_hooks(session)?;
         Some(Arc::new(self.0.account(session, hooks)?))
@@ -173,7 +190,7 @@ impl SettingsActions for ClientSettings {
         (width, height): (u32, u32),
         cx: &App,
     ) -> Option<Arc<RenderImage>> {
-        match Pictures::attachment(session, id, width, height, cx) {
+        match Pictures::attachment(session, id, false, (width, height), cx) {
             ImageState::Ready(picture) => Some(picture),
             ImageState::Loading | ImageState::Failed(_) => None,
         }
@@ -236,6 +253,10 @@ impl SettingsActions for ClientSettings {
             memory_mib: memory_mib(),
         };
         diagnostics::report(&self.0, app, tests)
+    }
+
+    fn voice_keys(&self, cx: &mut App) -> Option<Rc<dyn VoiceKeysApi>> {
+        crate::voice_keys::AppVoiceKeys::of(cx)
     }
 
     fn version(&self) -> SharedString {

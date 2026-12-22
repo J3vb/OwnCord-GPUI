@@ -424,6 +424,23 @@ pub struct MicLevel {
     pub open: bool,
 }
 
+/// Push-to-talk: whether the microphone sends
+/// ([`crate::VoiceEngine::set_talk`]). It never lifts a mute.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TalkGate {
+    /// Not in use: the sensitivity decides.
+    #[default]
+    Off,
+    /// The key is down: everything is sent.
+    Held,
+    /// The key is up: nothing is sent.
+    Released {
+        /// How long a microphone the key held open goes on sending, so the
+        /// tail of a word is not cut.
+        delay_ms: u16,
+    },
+}
+
 /// What the client tells the engine. Each names the owner it is for; the
 /// engine ignores directives for an owner other than its current one.
 #[derive(Debug, Clone)]
@@ -596,6 +613,20 @@ pub enum EngineState {
     Disconnected(DisconnectReason),
 }
 
+/// What one direction of a call's media carries: sound, camera and screen
+/// together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Traffic {
+    /// Media bytes in one second, over the time since the last statistics.
+    pub bytes_per_sec: u32,
+    /// Media packets of the streams that run now, each since it started; a
+    /// stream that ends takes its packets with it.
+    pub packets: u64,
+    /// Every byte on the wire over the network path that carried the most;
+    /// starts over when the room is connected again.
+    pub total_bytes: u64,
+}
+
 /// Periodic call statistics, sent every two seconds while in the room.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct VoiceStats {
@@ -605,6 +636,13 @@ pub struct VoiceStats {
     /// Recent audio packet loss, per mille: the worse of what this client
     /// receives and what the media server receives from it.
     pub packet_loss_permille: u16,
+    /// Worst jitter of an audio stream that carried packets since the last
+    /// statistics, ms, in either direction.
+    pub jitter_ms: u16,
+    /// From this client to the media server.
+    pub sent: Traffic,
+    /// From the media server to this client.
+    pub received: Traffic,
     /// Outbound audio bitrate, bit/s.
     pub audio_send_bps: u32,
     /// Sound from someone else in the call was decoded since the statistics
@@ -674,6 +712,9 @@ pub struct PeerSecurity {
     /// The safety number (`"AB12 CD34 ..."`) of the key the peer announced
     /// with, when it parsed (for `Blocked`, the new key to compare).
     pub safety_number: Option<Arc<str>>,
+    /// The public identity key (base64) `safety_number` belongs to: what a
+    /// user who compared the number confirms. Set exactly when it is.
+    pub key: Option<Arc<str>>,
 }
 
 /// What kind of E2EE failure happened (mirrors `owncord-crypto`'s error
@@ -734,6 +775,9 @@ pub enum VoiceOutputKind {
     Error(VoiceError),
     /// A peer's E2EE standing changed.
     Peer(PeerSecurity),
+    /// A peer that had a standing left the call. It has none until the next
+    /// [`Self::Peer`], also when it is back at once.
+    PeerGone(UserId),
     /// Everyone who speaks in the call now, this user included, by user id;
     /// sent when it changes. A client drops it when the call leaves
     /// [`EngineState::Connected`].

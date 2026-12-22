@@ -25,7 +25,7 @@ use owncord_crypto::{
 use owncord_proto::UserId;
 use owncord_voice_api::{
     CallSecurity, E2eeFailure, KeyRole, OutboundSignal, PeerAnnounce, PeerOffer, PeerSecurity,
-    PeerTrust, PinBook,
+    PinBook,
 };
 use zeroize::Zeroizing;
 
@@ -151,6 +151,9 @@ pub enum Action {
     Secured,
     /// A peer's standing changed.
     Peer(PeerSecurity),
+    /// A peer that had a standing left; it has none until it is checked
+    /// again.
+    PeerGone(UserId),
     /// An offer was refused (diagnostics only; the call goes on).
     Refused {
         /// The claimed sender.
@@ -196,7 +199,7 @@ struct Join {
     snapshot_seen: bool,
     roster: BTreeSet<UserId>,
     announces: BTreeMap<UserId, PeerAnnounce>,
-    trust: BTreeMap<UserId, (PeerTrust, Option<Arc<str>>)>,
+    trust: BTreeMap<UserId, PeerSecurity>,
     peers: BTreeMap<UserId, Peer>,
     retired: VecDeque<(UserId, Arc<str>)>,
     room: Option<Room>,
@@ -314,7 +317,7 @@ impl<K: KeySource> E2eeMachine<K> {
             }
             Input::PeerLeft(user) => {
                 if user != self.me {
-                    let had_key = self.forget(user);
+                    let had_key = self.forget(user, out);
                     self.with_join(|j| j.roster.remove(&user));
                     self.derive_role(now, had_key, out);
                 }
@@ -457,7 +460,7 @@ impl<K: KeySource> E2eeMachine<K> {
         };
         let mut had_key = false;
         for user in gone {
-            had_key |= self.forget(user);
+            had_key |= self.forget(user, out);
         }
         self.with_join(|j| {
             j.roster = next;
@@ -467,12 +470,14 @@ impl<K: KeySource> E2eeMachine<K> {
     }
 
     /// Drops everything held for a departed peer; true if it held a key.
-    fn forget(&mut self, user: UserId) -> bool {
+    fn forget(&mut self, user: UserId, out: &mut Vec<Action>) -> bool {
         let Some(j) = self.join.as_mut() else {
             return false;
         };
         j.announces.remove(&user);
-        j.trust.remove(&user);
+        if j.trust.remove(&user).is_some() {
+            out.push(Action::PeerGone(user));
+        }
         j.queue.retain(|q| q.target != user);
         match j.peers.remove(&user) {
             Some(peer) => {
@@ -533,14 +538,15 @@ impl<K: KeySource> E2eeMachine<K> {
             return;
         };
         let checked = trust::check(self.pins.as_ref(), &a);
-        let shown = (checked.trust, checked.safety_number.clone());
+        let shown = PeerSecurity {
+            user,
+            trust: checked.trust,
+            safety_number: checked.safety_number,
+            key: checked.key,
+        };
         if j.trust.get(&user) != Some(&shown) {
-            j.trust.insert(user, shown);
-            out.push(Action::Peer(PeerSecurity {
-                user,
-                trust: checked.trust,
-                safety_number: checked.safety_number,
-            }));
+            j.trust.insert(user, shown.clone());
+            out.push(Action::Peer(shown));
         }
         let Some(verified) = checked.peer else {
             // Fail closed: no key goes to or comes from this peer now, and

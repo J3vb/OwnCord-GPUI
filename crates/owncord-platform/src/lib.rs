@@ -19,6 +19,7 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
+pub mod global_keys;
 pub mod idle;
 pub mod instance;
 pub mod keychain;

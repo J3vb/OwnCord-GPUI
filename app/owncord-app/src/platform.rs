@@ -6,6 +6,7 @@
 use std::time::{Duration, Instant};
 
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{AnyWindowHandle, App, Entity, Subscription, Task, WeakEntity, WindowId};
 use owncord_bridge::{Quit, QuitPhase};
@@ -14,7 +15,9 @@ use owncord_client::platform::{
     APP_ID, BadgeUpdate, DeepLink, InstanceServer, NativeWindow, PlatformEvent, PlatformEvents,
     SystemTray, TaskbarBadge, TrayCommand, TrayModel, TrayText, TrayUpdate, server_key_for,
 };
+use owncord_client::settings::registry;
 use owncord_client::types::{ChannelId, SessionId};
+use owncord_client::{SettingGroup, SettingsStore};
 use owncord_viewmodel::{ServerList, ViewModels};
 
 /// The main window, once open, and whether one is being opened (so a
@@ -33,7 +36,7 @@ impl MainWindow {
 
     /// The main window opened as `handle`, or failed to (`None`). A
     /// window closed before this runs counts as not open. With no window
-    /// and no live tray left, the app quits.
+    /// left the app quits, unless it stays in the tray.
     pub fn opened(handle: Option<AnyWindowHandle>, cx: &mut App) {
         let handle = handle.filter(|h| cx.windows().iter().any(|w| w.window_id() == h.window_id()));
         cx.set_global(Self {
@@ -41,9 +44,10 @@ impl MainWindow {
             opening: false,
         });
         if handle.is_some() {
+            cx.set_global(HiddenToTray(false));
             push_badge(cx);
         }
-        if handle.is_none() && cx.windows().is_empty() && !(running(cx) && tray_live(cx)) {
+        if handle.is_none() && cx.windows().is_empty() && !stays_in_tray(cx) {
             quit(cx);
         }
     }
@@ -270,18 +274,60 @@ pub fn tray_live(cx: &App) -> bool {
         .is_some_and(|t| t.present && t.shown == Some(true))
 }
 
+/// Whether a quit would lose a recovery secret nobody saved yet; the window
+/// that shows it comes forward then. True once for each secret.
+pub fn held_for_secret(cx: &mut App) -> bool {
+    let held = running(cx) && feat_settings::KeptSecret::holds_quit(cx);
+    if held {
+        bring_forward(cx);
+    }
+    held
+}
+
 /// Whether no quit has started.
 pub fn running(cx: &App) -> bool {
     Quit::phase(cx).is_none_or(|p| p == QuitPhase::Running)
 }
 
+/// The settings the window rules read.
+struct WindowSettings(Arc<SettingsStore>);
+
+impl gpui::Global for WindowSettings {}
+
+/// Reads Close to tray from `store` from now on.
+pub fn follow_settings(store: Arc<SettingsStore>, cx: &mut App) {
+    cx.set_global(WindowSettings(store));
+}
+
+/// Whether closing the last window keeps the app in its tray; on before
+/// [`follow_settings`].
+fn close_to_tray(cx: &App) -> bool {
+    cx.try_global::<WindowSettings>()
+        .is_none_or(|WindowSettings(store)| {
+            store.group(SettingGroup::App).bool(registry::CLOSE_TO_TRAY)
+        })
+}
+
+/// The window went away through the tray's Show/Hide, which keeps the app
+/// whatever Close to tray says.
+struct HiddenToTray(bool);
+
+impl gpui::Global for HiddenToTray {}
+
+/// Whether the app goes on without a window: a live tray can bring it
+/// back, and the user hid it there or has Close to tray on (D-42, D-185).
+fn stays_in_tray(cx: &App) -> bool {
+    let hidden = cx.try_global::<HiddenToTray>().is_some_and(|h| h.0);
+    running(cx) && tray_live(cx) && (hidden || close_to_tray(cx))
+}
+
 /// A window closed: forget it if it was the main window; with none left,
-/// quit unless a live tray keeps the app (D-42).
+/// quit unless Close to tray is on and a live tray keeps the app (D-42).
 pub fn window_closed(cx: &mut App, id: WindowId) {
     if main_window(cx).is_some_and(|w| w.window_id() == id) {
         MainWindow::opened(None, cx);
     }
-    if cx.windows().is_empty() && !(running(cx) && tray_live(cx)) {
+    if cx.windows().is_empty() && !stays_in_tray(cx) {
         // Later: the closed window lets go of what it showed first.
         cx.defer(|cx| {
             if cx.windows().is_empty() {
@@ -317,8 +363,7 @@ impl gpui::Global for InstanceListener {}
 ///
 /// A new recovery secret that waits to be saved is shown first, once.
 pub fn quit(cx: &mut App) {
-    if running(cx) && feat_settings::KeptSecret::holds_quit(cx) {
-        bring_forward(cx);
+    if held_for_secret(cx) {
         return;
     }
     // The tray goes first: nothing may reopen a window now.
@@ -395,6 +440,7 @@ pub fn apply(event: PlatformEvent, models: &Entity<ViewModels>, cx: &mut App) {
                     .update(cx, |_, window, _| window.is_window_active())
                     .unwrap_or(false)
             {
+                cx.set_global(HiddenToTray(true));
                 let _ = window.update(cx, |_, window, _| window.remove_window());
                 return;
             }

@@ -1,15 +1,15 @@
 //! Call statistics from the room's `WebRTC` counters.
 //!
 //! The rules are those of J3vb/OwnCord `Client/src/lib/voice/connectionStats.ts`
-//! (AGPL-3.0): the smallest round trip any candidate pair measured, and the
-//! audio packet loss over the most recent stretch that carried enough
+//! (AGPL-3.0): the smallest round trip any candidate pair measured, the bytes
+//! of the busiest pair, and the audio packet loss over the most recent stretch that carried enough
 //! packets to judge, the worse of both directions.
 
 use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
 use livekit::webrtc::stats::RtcStats;
-use owncord_voice_api::VoiceStats;
+use owncord_voice_api::{Traffic, VoiceStats};
 use tokio::time::Instant;
 
 /// Fewest audio packets a loss is judged over, so that one lost packet of a
@@ -24,6 +24,18 @@ const LOSS_HISTORY_POLLS: usize = 5;
 pub(crate) struct Packets {
     pub(crate) lost: u64,
     pub(crate) arrived: u64,
+    /// The latest estimate; it stays when the stream goes silent.
+    pub(crate) jitter_ms: u16,
+}
+
+/// One direction of the room's media since it was joined.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Flow {
+    /// Of the media streams alone.
+    pub(crate) bytes: u64,
+    pub(crate) packets: u64,
+    /// Everything the connection carried.
+    pub(crate) wire_bytes: u64,
 }
 
 /// What was decoded of one incoming audio stream since it started.
@@ -45,6 +57,10 @@ pub(crate) struct RoomCounters {
     pub(crate) rtt_ms: Option<u32>,
     /// Audio bytes sent since the room was joined.
     pub(crate) audio_bytes_sent: u64,
+    /// Every stream this client sends.
+    pub(crate) sent: Flow,
+    /// Every stream this client receives.
+    pub(crate) received: Flow,
     /// What this client receives.
     pub(crate) inbound: Streams,
     /// What the media server receives from this client.
@@ -65,17 +81,31 @@ pub(crate) fn read(reports: &[RtcStats]) -> RoomCounters {
                 if ms > 0.0 && rtt.is_none_or(|best| ms < best) {
                     rtt = Some(ms);
                 }
+                let wire = &mut out.sent.wire_bytes;
+                *wire = (*wire).max(pair.candidate_pair.bytes_sent);
+                let wire = &mut out.received.wire_bytes;
+                *wire = (*wire).max(pair.candidate_pair.bytes_received);
             }
-            RtcStats::OutboundRtp(s) if s.stream.kind == "audio" => {
-                out.audio_bytes_sent += s.sent.bytes_sent;
-                sent.insert(&s.rtc.id, s.sent.packets_sent);
+            RtcStats::OutboundRtp(s) => {
+                out.sent.bytes += s.sent.bytes_sent;
+                out.sent.packets += s.sent.packets_sent;
+                if s.stream.kind == "audio" {
+                    out.audio_bytes_sent += s.sent.bytes_sent;
+                    sent.insert(&s.rtc.id, s.sent.packets_sent);
+                }
             }
-            RtcStats::InboundRtp(s) if s.stream.kind == "audio" => {
+            RtcStats::InboundRtp(s) => {
+                out.received.bytes += s.inbound.bytes_received;
+                out.received.packets += s.received.packets_received;
+                if s.stream.kind != "audio" {
+                    continue;
+                }
                 out.inbound.insert(
                     s.rtc.id.clone(),
                     Packets {
                         lost: u64::try_from(s.received.packets_lost).unwrap_or(0),
                         arrived: s.received.packets_received,
+                        jitter_ms: whole_ms(s.received.jitter),
                     },
                 );
                 out.decoded.insert(
@@ -102,6 +132,7 @@ pub(crate) fn read(reports: &[RtcStats]) -> RoomCounters {
                 Packets {
                     lost,
                     arrived: sent.saturating_sub(lost),
+                    jitter_ms: whole_ms(s.received.jitter),
                 },
             );
         }
@@ -117,11 +148,23 @@ pub(crate) fn read(reports: &[RtcStats]) -> RoomCounters {
     out
 }
 
+/// `seconds` in ms.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a float cast saturates, and jitter is not negative"
+)]
+fn whole_ms(seconds: f64) -> u16 {
+    (seconds * 1000.0).round() as u16
+}
+
 /// Turns the counters of one room into statistics, poll by poll.
 #[derive(Debug)]
 pub(crate) struct StatsMeter {
-    /// When the last poll was counted, and its bytes sent.
-    last: (Instant, u64),
+    /// When the last poll was counted.
+    at: Instant,
+    /// Its bytes: audio sent, all media sent, all media received.
+    bytes: [u64; 3],
     /// The streams of the last polls, oldest first; starts with none, so a
     /// stream seen for the first time counts from zero.
     history: VecDeque<(Streams, Streams)>,
@@ -133,7 +176,8 @@ impl StatsMeter {
     /// A meter of a room joined at `now`.
     pub(crate) fn new(now: Instant) -> Self {
         Self {
-            last: (now, 0),
+            at: now,
+            bytes: [0; 3],
             history: VecDeque::from([Default::default()]),
             decoded: HashMap::new(),
         }
@@ -141,12 +185,28 @@ impl StatsMeter {
 
     /// The statistics at `now`.
     pub(crate) fn next(&mut self, counters: RoomCounters, now: Instant) -> VoiceStats {
-        let (at, bytes) = self.last;
-        let audio_send_bps = rate_bps(
-            counters.audio_bytes_sent.saturating_sub(bytes),
-            now.saturating_duration_since(at),
+        let over = now.saturating_duration_since(self.at);
+        let bytes = [
+            counters.audio_bytes_sent,
+            counters.sent.bytes,
+            counters.received.bytes,
+        ];
+        let [audio, sent, received] =
+            std::array::from_fn(|i| per_second(bytes[i].saturating_sub(self.bytes[i]), over));
+        (self.at, self.bytes) = (now, bytes);
+        let traffic = |flow: Flow, bytes_per_sec| Traffic {
+            bytes_per_sec: u32::try_from(bytes_per_sec).unwrap_or(u32::MAX),
+            packets: flow.packets,
+            total_bytes: flow.wire_bytes,
+        };
+        let (sent, received) = (
+            traffic(counters.sent, sent),
+            traffic(counters.received, received),
         );
-        self.last = (now, counters.audio_bytes_sent);
+        let jitter_ms = self.history.back().map_or(0, |last| {
+            active_jitter(&last.0, &counters.inbound)
+                .max(active_jitter(&last.1, &counters.outbound))
+        });
         let loss = recent_loss(self.history.iter().map(|h| &h.0), &counters.inbound).max(
             recent_loss(self.history.iter().map(|h| &h.1), &counters.outbound),
         );
@@ -164,16 +224,30 @@ impl StatsMeter {
         VoiceStats {
             rtt_ms: counters.rtt_ms,
             packet_loss_permille: loss,
-            audio_send_bps,
+            jitter_ms,
+            sent,
+            received,
+            audio_send_bps: u32::try_from(audio.saturating_mul(8)).unwrap_or(u32::MAX),
             audio_heard,
         }
     }
 }
 
-fn rate_bps(bytes: u64, over: Duration) -> u32 {
+fn per_second(bytes: u64, over: Duration) -> u64 {
     let ms = u64::try_from(over.as_millis()).unwrap_or(u64::MAX);
-    let bps = bytes.saturating_mul(8_000).checked_div(ms).unwrap_or(0);
-    u32::try_from(bps).unwrap_or(u32::MAX)
+    bytes.saturating_mul(1_000).checked_div(ms).unwrap_or(0)
+}
+
+/// The worst jitter among the streams that carried packets since `before`.
+fn active_jitter(before: &Streams, now: &Streams) -> u16 {
+    now.iter()
+        .filter(|(id, p)| {
+            let then = before.get(*id).copied().unwrap_or_default();
+            p.lost + p.arrived > then.lost + then.arrived
+        })
+        .map(|(_, p)| p.jitter_ms)
+        .max()
+        .unwrap_or(0)
 }
 
 /// Loss per mille over the most recent stretch of `history` that spans at
@@ -203,7 +277,14 @@ mod tests {
     };
 
     fn streams(lost: u64, arrived: u64) -> Streams {
-        HashMap::from([("a".to_owned(), Packets { lost, arrived })])
+        HashMap::from([(
+            "a".to_owned(),
+            Packets {
+                lost,
+                arrived,
+                jitter_ms: 0,
+            },
+        )])
     }
 
     #[test]
@@ -211,6 +292,8 @@ mod tests {
         let pair = |rtt: f64| {
             let mut p = CandidatePairStats::default();
             p.candidate_pair.current_round_trip_time = rtt;
+            p.candidate_pair.bytes_sent = 1_500;
+            p.candidate_pair.bytes_received = 700;
             RtcStats::CandidatePair(p)
         };
         let mut sent = OutboundRtpStats::default();
@@ -230,6 +313,8 @@ mod tests {
         heard.stream.kind = "audio".into();
         heard.received.packets_received = 50;
         heard.received.packets_lost = -2;
+        heard.received.jitter = 0.0124;
+        heard.inbound.bytes_received = 600;
         heard.inbound.total_samples_received = 480;
         heard.inbound.concealed_samples = 80;
         heard.inbound.total_audio_energy = 0.5;
@@ -244,9 +329,20 @@ mod tests {
         ]);
         assert_eq!(got.rtt_ms, Some(24));
         assert_eq!(got.audio_bytes_sent, 900);
-        let packets = |lost, arrived| Packets { lost, arrived };
-        assert_eq!(got.outbound["far"], packets(10, 90));
-        assert_eq!(got.inbound["in"], packets(0, 50));
+        let packets = |lost, arrived, jitter_ms| Packets {
+            lost,
+            arrived,
+            jitter_ms,
+        };
+        assert_eq!(got.outbound["far"], packets(10, 90, 0));
+        assert_eq!(got.inbound["in"], packets(0, 50, 12));
+        let flow = |bytes, packets, wire_bytes| Flow {
+            bytes,
+            packets,
+            wire_bytes,
+        };
+        assert_eq!(got.sent, flow(1_800, 200, 1_500), "video too");
+        assert_eq!(got.received, flow(600, 50, 700), "of the busiest pair");
         assert_eq!(got.decoded["in"].samples, 400, "without the filled gaps");
         assert_eq!(read(&[pair(0.0)]).rtt_ms, None, "not measured yet");
     }
@@ -268,6 +364,57 @@ mod tests {
         assert!(!poll(300, 2.0), "silence");
         assert!(!poll(300, 3.0), "only filled gaps");
         assert!(poll(400, 4.0));
+    }
+
+    #[test]
+    fn traffic_is_a_rate_since_the_last_poll_and_totals_since_the_join() {
+        let t0 = Instant::now();
+        let mut m = StatsMeter::new(t0);
+        let mut poll = |n: u32, bytes, wire_bytes| {
+            let counters = RoomCounters {
+                sent: Flow {
+                    bytes,
+                    packets: 7,
+                    wire_bytes,
+                },
+                ..RoomCounters::default()
+            };
+            m.next(counters, t0 + Duration::from_secs(2) * n)
+        };
+        let s = poll(1, 16_000, 20_000);
+        assert_eq!(
+            s.sent,
+            Traffic {
+                bytes_per_sec: 8_000,
+                packets: 7,
+                total_bytes: 20_000
+            }
+        );
+        assert_eq!(s.received, Traffic::default());
+        assert_eq!(poll(2, 18_000, 23_000).sent.bytes_per_sec, 1_000);
+        // A connection that was built again counts from zero.
+        assert_eq!(poll(3, 500, 600).sent.bytes_per_sec, 0);
+    }
+
+    #[test]
+    fn jitter_of_a_stream_that_went_silent_does_not_linger() {
+        let t0 = Instant::now();
+        let mut m = StatsMeter::new(t0);
+        let mut poll = |arrived, jitter_ms| {
+            let p = Packets {
+                lost: 0,
+                arrived,
+                jitter_ms,
+            };
+            let counters = RoomCounters {
+                outbound: HashMap::from([("far".to_owned(), p)]),
+                ..RoomCounters::default()
+            };
+            m.next(counters, t0).jitter_ms
+        };
+        assert_eq!(poll(10, 30), 30);
+        assert_eq!(poll(20, 35), 35);
+        assert_eq!(poll(20, 35), 0);
     }
 
     #[test]

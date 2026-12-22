@@ -1,8 +1,8 @@
 //! The privacy routes a session calls (api.md "GET/PUT /api/v1/users/me/privacy",
-//! "GET /api/v1/blocks", "DELETE /api/v1/blocks/{userId}"). The session asks a
+//! "GET /api/v1/blocks", "PUT/DELETE /api/v1/blocks/{userId}"). The session asks a
 //! [`PrivacySource`]; production calls the server over the pinned transport,
-//! tests use the fake server's store. The server owns the values: nothing
-//! here is kept between calls.
+//! tests use the fake server's store. The server owns the values; the
+//! session keeps only the block list ([`crate::blocks`]).
 
 use std::sync::Arc;
 
@@ -77,6 +77,10 @@ pub trait PrivacySource: Send + Sync + 'static {
     /// blocked, in the server's order.
     fn list_blocks(&self) -> BoxFuture<'static, Result<Vec<UserId>, ApiError>>;
 
+    /// `PUT /api/v1/blocks/{userId}`. Blocking someone already blocked
+    /// succeeds.
+    fn block(&self, user: UserId) -> BoxFuture<'static, Result<(), ApiError>>;
+
     /// `DELETE /api/v1/blocks/{userId}`. Unblocking someone who is not
     /// blocked is a no-op the server answers 200.
     fn unblock(&self, user: UserId) -> BoxFuture<'static, Result<(), ApiError>>;
@@ -91,6 +95,8 @@ pub enum PrivacyCall {
     SetDmPrivacy(DmPrivacy),
     /// [`PrivacySource::list_blocks`].
     ListBlocks,
+    /// [`PrivacySource::block`].
+    Block(UserId),
     /// [`PrivacySource::unblock`].
     Unblock(UserId),
 }
@@ -102,7 +108,7 @@ pub enum PrivacyReply {
     DmPrivacy(DmPrivacy),
     /// The blocked users.
     Blocks(Vec<UserId>),
-    /// The call has no data (an unblock).
+    /// The call has no data (a block or an unblock).
     Done,
 }
 
@@ -113,6 +119,7 @@ impl PrivacyCall {
             Self::GetDmPrivacy => source.get_dm_privacy().await.map(PrivacyReply::DmPrivacy),
             Self::SetDmPrivacy(v) => source.set_dm_privacy(v).await.map(PrivacyReply::DmPrivacy),
             Self::ListBlocks => source.list_blocks().await.map(PrivacyReply::Blocks),
+            Self::Block(u) => source.block(u).await.map(|()| PrivacyReply::Done),
             Self::Unblock(u) => source.unblock(u).await.map(|()| PrivacyReply::Done),
         }
     }
@@ -133,6 +140,10 @@ impl PrivacySource for NoPrivacy {
     }
 
     fn list_blocks(&self) -> BoxFuture<'static, Result<Vec<UserId>, ApiError>> {
+        Box::pin(async { Err(ApiError::Unavailable) })
+    }
+
+    fn block(&self, _user: UserId) -> BoxFuture<'static, Result<(), ApiError>> {
         Box::pin(async { Err(ApiError::Unavailable) })
     }
 
@@ -202,6 +213,22 @@ impl PrivacySource for RestPrivacy {
                 .get("/api/v1/blocks", Some(&this.token), Some(PRIVACY_BODY_CAP))
                 .await?;
             blocks_from_body(&body)
+        })
+    }
+
+    fn block(&self, user: UserId) -> BoxFuture<'static, Result<(), ApiError>> {
+        let this = self.clone();
+        Box::pin(async move {
+            // The route takes no fields.
+            this.transport
+                .put_json(
+                    &format!("/api/v1/blocks/{user}"),
+                    &json!({}),
+                    Some(&this.token),
+                    Some(PRIVACY_BODY_CAP),
+                )
+                .await?;
+            Ok(())
         })
     }
 

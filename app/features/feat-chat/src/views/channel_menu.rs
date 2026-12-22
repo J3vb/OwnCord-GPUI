@@ -125,7 +125,7 @@ impl MenuSource {
         })
     }
 
-    fn mark_read(&self, label: Key, channels: Vec<ChannelId>) -> MenuItem {
+    pub(super) fn mark_read(&self, label: Key, channels: Vec<ChannelId>) -> MenuItem {
         let (chat, session) = (Rc::clone(&self.chat), self.session);
         let none = channels.is_empty();
         MenuItem::new(Text::new(label), move |_, cx| {

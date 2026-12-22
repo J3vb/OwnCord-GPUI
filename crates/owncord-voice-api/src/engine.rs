@@ -1,6 +1,6 @@
 //! The engine trait and its output queue (sections 3.3 and 9.2).
 
-use crate::types::{DeviceInfo, MicLevel, VoiceDirective, VoiceOutput};
+use crate::types::{DeviceInfo, MicLevel, TalkGate, VoiceDirective, VoiceOutput};
 use std::future::Future;
 use std::pin::Pin;
 use tokio::sync::mpsc;
@@ -42,6 +42,12 @@ pub trait VoiceEngine: Send + Sync + 'static {
     fn mic_level(&self) -> Option<MicLevel> {
         None
     }
+
+    /// Opens or closes the microphone for push-to-talk, now and in later
+    /// calls. Takes effect at once and never fails: a release that waited
+    /// in a queue, or was refused, would go on sending. Quick; may be called
+    /// on any thread.
+    fn set_talk(&self, _gate: TalkGate) {}
 
     /// Leaves any room, closes devices, zeroizes key material, and ends and
     /// **joins** every engine task and SDK callback before the returned

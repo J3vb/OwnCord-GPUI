@@ -110,17 +110,20 @@ pub enum SettingGroup {
     Network,
     /// The client's log and event log.
     Logs,
+    /// How the app itself behaves: closing, developer tools.
+    App,
 }
 
 impl SettingGroup {
     /// Every group, in screen order.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Appearance,
         Self::Voice,
         Self::TextImages,
         Self::Notifications,
         Self::Network,
         Self::Logs,
+        Self::App,
     ];
 
     /// Position in [`Self::ALL`].
@@ -133,6 +136,7 @@ impl SettingGroup {
             Self::Notifications => 3,
             Self::Network => 4,
             Self::Logs => 5,
+            Self::App => 6,
         }
     }
 }
@@ -271,6 +275,30 @@ pub const LINK_PREVIEWS: &str = "text_images.link_previews";
 pub const EMBEDS: &str = "text_images.embeds";
 /// `text_images.inline_media`: linked images drawn in the chat.
 pub const INLINE_MEDIA: &str = "text_images.inline_media";
+/// `voice.input_mode`: when the microphone sends, [`VOICE_ACTIVITY`] or
+/// [`PUSH_TO_TALK`].
+pub const INPUT_MODE: &str = "voice.input_mode";
+/// [`INPUT_MODE`]: while the user speaks.
+pub const VOICE_ACTIVITY: &str = "voice_activity";
+/// [`INPUT_MODE`]: while the push-to-talk key is down.
+pub const PUSH_TO_TALK: &str = "push_to_talk";
+/// `voice.push_to_talk_key`, as a Windows virtual-key code; 0 is no key.
+pub const PUSH_TO_TALK_KEY: &str = "voice.push_to_talk_key";
+/// `voice.push_to_talk_release_ms`: how long the microphone keeps sending
+/// after the key goes up.
+pub const PUSH_TO_TALK_RELEASE_MS: &str = "voice.push_to_talk_release_ms";
+/// `voice.mute_key`: with Ctrl+Shift, as a Windows virtual-key code.
+pub const MUTE_KEY: &str = "voice.mute_key";
+/// `voice.deafen_key`: as [`MUTE_KEY`].
+pub const DEAFEN_KEY: &str = "voice.deafen_key";
+/// `voice.disconnect_key`: as [`MUTE_KEY`], in our own window only; 0 is
+/// no key.
+pub const DISCONNECT_KEY: &str = "voice.disconnect_key";
+/// `voice.keys_bound`: the desktop's portal holds the voice keys, so the
+/// next start asks for them again. No page shows it.
+pub const KEYS_BOUND: &str = "voice.keys_bound";
+/// `text_images.animate_gifs`: GIFs and stickers play by themselves.
+pub const ANIMATE_GIFS: &str = "text_images.animate_gifs";
 /// `notifications.desktop`.
 pub const DESKTOP_NOTIFICATIONS: &str = "notifications.desktop";
 /// `notifications.suppress_everyone`: `@everyone` and `@here` do not alert.
@@ -286,10 +314,18 @@ pub const SOUND_STYLE: &str = "notifications.sound_style";
 pub const SOUND_MESSAGE: &str = "notifications.sound_message";
 /// `notifications.sound_mention`: the chime of a mention.
 pub const SOUND_MENTION: &str = "notifications.sound_mention";
+/// `notifications.sound_ring`: somebody calls the user.
+pub const SOUND_RING: &str = "notifications.sound_ring";
+/// `notifications.sound_ringback`: the user's own call rings at the others,
+/// or ends without an answer.
+pub const SOUND_RINGBACK: &str = "notifications.sound_ringback";
 /// `notifications.sound_join_leave`: joins, leaves and moves in a call.
 pub const SOUND_JOIN_LEAVE: &str = "notifications.sound_join_leave";
 /// `notifications.sound_mute_deafen`: the user's own mute and deafen.
 pub const SOUND_MUTE_DEAFEN: &str = "notifications.sound_mute_deafen";
+/// `notifications.sound_push_to_talk`: the push-to-talk key opening and
+/// closing the microphone; off at first.
+pub const SOUND_TALK: &str = "notifications.sound_push_to_talk";
 /// `notifications.sound_connection`: the call dropping and coming back.
 pub const SOUND_CONNECTION: &str = "notifications.sound_connection";
 /// `notifications.flash_taskbar`.
@@ -298,6 +334,10 @@ pub const FLASH_TASKBAR: &str = "notifications.flash_taskbar";
 pub const UNREAD_BADGE: &str = "notifications.unread_badge";
 /// `network.allow_plain_loopback` (developer setting NET-2).
 pub const ALLOW_PLAIN_LOOPBACK: &str = "network.allow_plain_loopback";
+/// Whether closing the window keeps the app in the tray.
+pub const CLOSE_TO_TRAY: &str = "app.close_to_tray";
+/// Whether menus offer to copy ids.
+pub const DEVELOPER_MODE: &str = "app.developer_mode";
 
 /// `logs.min_level`: the least serious lines the log takes.
 pub const LOG_MIN_LEVEL: &str = "logs.min_level";
@@ -333,7 +373,7 @@ fn text(s: &'static str) -> SettingValue {
 /// Every setting, in screen order.
 #[must_use]
 pub fn all() -> &'static [SettingDef] {
-    use SettingGroup::{Appearance, Logs, Network, Notifications, TextImages, Voice};
+    use SettingGroup::{App, Appearance, Logs, Network, Notifications, TextImages, Voice};
     use SettingKind::{Bool, Choice, Color, Device, Int, Level};
     static ALL: std::sync::OnceLock<Vec<SettingDef>> = std::sync::OnceLock::new();
     ALL.get_or_init(|| {
@@ -563,6 +603,70 @@ pub fn all() -> &'static [SettingDef] {
                 &["pictures", "photos", "gif"],
             ),
             def(
+                ANIMATE_GIFS,
+                TextImages,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.animate_gifs",
+                &["animation", "stickers", "motion", "autoplay"],
+            ),
+            def(
+                INPUT_MODE,
+                Voice,
+                Choice(&[VOICE_ACTIVITY, PUSH_TO_TALK]),
+                text(VOICE_ACTIVITY),
+                "settings.input_mode",
+                &["push to talk", "ptt", "voice activity"],
+            ),
+            def(
+                PUSH_TO_TALK_KEY,
+                Voice,
+                Int { min: 0, max: 255 },
+                SettingValue::Int(0),
+                "settings.push_to_talk_key",
+                &["ptt", "shortcut", "hotkey", "keybind"],
+            ),
+            def(
+                PUSH_TO_TALK_RELEASE_MS,
+                Voice,
+                Int { min: 0, max: 2000 },
+                SettingValue::Int(20),
+                "settings.push_to_talk_release",
+                &["ptt", "delay"],
+            ),
+            def(
+                MUTE_KEY,
+                Voice,
+                Int { min: 1, max: 255 },
+                SettingValue::Int(0x4D),
+                "settings.mute_key",
+                &["shortcut", "hotkey", "keybind"],
+            ),
+            def(
+                DEAFEN_KEY,
+                Voice,
+                Int { min: 1, max: 255 },
+                SettingValue::Int(0x44),
+                "settings.deafen_key",
+                &["shortcut", "hotkey", "keybind"],
+            ),
+            def(
+                DISCONNECT_KEY,
+                Voice,
+                Int { min: 0, max: 255 },
+                SettingValue::Int(0),
+                "settings.disconnect_key",
+                &["shortcut", "hotkey", "hang up", "leave"],
+            ),
+            def(
+                KEYS_BOUND,
+                Voice,
+                Bool,
+                SettingValue::Bool(false),
+                "settings.keys_bound",
+                &[],
+            ),
+            def(
                 DESKTOP_NOTIFICATIONS,
                 Notifications,
                 Bool,
@@ -635,6 +739,22 @@ pub fn all() -> &'static [SettingDef] {
                 &["ping", "chime"],
             ),
             def(
+                SOUND_RING,
+                Notifications,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.sound_ring",
+                &["call", "ringtone", "phone"],
+            ),
+            def(
+                SOUND_RINGBACK,
+                Notifications,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.sound_ringback",
+                &["call", "calling", "phone"],
+            ),
+            def(
                 SOUND_JOIN_LEAVE,
                 Notifications,
                 Bool,
@@ -649,6 +769,14 @@ pub fn all() -> &'static [SettingDef] {
                 SettingValue::Bool(true),
                 "settings.sound_mute_deafen",
                 &["voice", "microphone"],
+            ),
+            def(
+                SOUND_TALK,
+                Notifications,
+                Bool,
+                SettingValue::Bool(false),
+                "settings.sound_push_to_talk",
+                &["ptt", "voice", "microphone"],
             ),
             def(
                 SOUND_CONNECTION,
@@ -690,6 +818,22 @@ pub fn all() -> &'static [SettingDef] {
                 "settings.event_log",
                 &["diagnostics", "record", "history"],
             ),
+            def(
+                CLOSE_TO_TRAY,
+                App,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.close_to_tray",
+                &["minimize", "quit", "background"],
+            ),
+            def(
+                DEVELOPER_MODE,
+                App,
+                Bool,
+                SettingValue::Bool(false),
+                "settings.developer_mode",
+                &["copy id", "debug"],
+            ),
         ]
     })
 }
@@ -716,6 +860,7 @@ mod tests {
                 SettingGroup::Notifications => "notifications.",
                 SettingGroup::Network => "network.",
                 SettingGroup::Logs => "logs.",
+                SettingGroup::App => "app.",
             };
             assert!(d.key.starts_with(prefix), "{} is not in its group", d.key);
             assert!(

@@ -22,8 +22,8 @@ use owncord_proto::payloads::{
     ThreadFocus, ThreadFollowOk, ThreadFollowUpdate, ThreadUpdateOk, Typing, TypingStart,
     UserUpdate, VoiceConfig, VoiceDeafen, VoiceDisconnected, VoiceE2eeAnnounceIn,
     VoiceE2eeAnnounceOut, VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest,
-    VoiceLeft, VoiceMoved, VoiceMute, VoiceRosterFrame, VoiceSpeak, VoiceSpeaking, VoiceStateFrame,
-    VoiceStateRow, VoiceTokenFrame, VoiceTokenRefresh, VoiceWatch,
+    VoiceLeft, VoiceMoved, VoiceMute, VoiceQuality, VoiceRosterFrame, VoiceSpeak, VoiceSpeaking,
+    VoiceStateFrame, VoiceStateRow, VoiceTokenFrame, VoiceTokenRefresh, VoiceWatch,
 };
 use owncord_proto::{
     ChannelId, ClientFrame, ClientMessageId, DmRequestId, Envelope, MessageId, PROTOCOL_EPOCH,
@@ -84,6 +84,8 @@ const MAX_PINGS: usize = 4;
 /// After the graceful deadline of [`ServerSession::finish`], how long the
 /// task has to abort and join the tasks it owns.
 const KILL_GRACE: Duration = Duration::from_millis(250);
+/// The longest wait before a refused `thread_focus` goes out again.
+const MAX_THREAD_FOCUS_WAIT: Duration = Duration::from_secs(10);
 /// Room for the `auth` frame around its token and identity key, so it is
 /// serialised into one buffer without reallocating.
 const AUTH_FRAME_ROOM: usize = 4096;
@@ -241,6 +243,8 @@ pub enum VoiceSignal {
         channel: ChannelId,
         /// Bit rate to send the microphone with, bit/s.
         bitrate: u32,
+        /// The server's name for that sound.
+        quality: VoiceQuality,
     },
     /// `voice_speaking`: the ring a member of this user's voice channel
     /// reports for itself (`None`: no verdict). Dropped when the queue is
@@ -330,10 +334,15 @@ impl std::fmt::Debug for VoiceSignal {
                 .debug_struct("Offer")
                 .field("from", &o.from_user_id)
                 .finish_non_exhaustive(),
-            Self::Config { channel, bitrate } => f
+            Self::Config {
+                channel,
+                bitrate,
+                quality,
+            } => f
                 .debug_struct("Config")
                 .field("channel", channel)
                 .field("bitrate", bitrate)
+                .field("quality", quality)
                 .finish(),
             Self::Speaking { user, speaking } => f
                 .debug_struct("Speaking")
@@ -603,6 +612,23 @@ pub enum SessionCommand {
         /// How it ended.
         reply: oneshot::Sender<ActionOutcome>,
     },
+    /// A DM call or voice moderation command (see
+    /// [`crate::actions::CallAction`]).
+    CallAct {
+        /// The envelope id of the frame.
+        request: RequestId,
+        /// What to do.
+        action: crate::actions::CallAction,
+        /// How it ended.
+        reply: oneshot::Sender<ActionOutcome>,
+    },
+    /// Whether the user is in the voice channel `channel` with nobody else.
+    AloneIn {
+        /// The voice channel.
+        channel: ChannelId,
+        /// The answer.
+        reply: oneshot::Sender<bool>,
+    },
     /// Creates, changes, deletes or follows a thread.
     ThreadAct {
         /// The envelope id of the frame.
@@ -695,6 +721,8 @@ impl std::fmt::Debug for SessionCommand {
             Self::Act { .. } => "Act",
             Self::LoadPins { .. } => "LoadPins",
             Self::LoadReactionUsers { .. } => "LoadReactionUsers",
+            Self::CallAct { .. } => "CallAct",
+            Self::AloneIn { .. } => "AloneIn",
             Self::ThreadAct { .. } => "ThreadAct",
             Self::SetSidebarPin { .. } => "SetSidebarPin",
             Self::LoadThreads { .. } => "LoadThreads",
@@ -1339,6 +1367,8 @@ enum DmDone {
     Group(Box<GroupDone>),
     RequestRead(Box<dm_requests::RequestsRead>),
     RequestDecided(Box<dm_requests::RequestDecided>),
+    BlocksRead(Box<blocks::BlocksRead>),
+    BlockWritten(Box<blocks::BlockWritten>),
 }
 
 /// A group DM route answered.
@@ -1465,6 +1495,10 @@ struct Task {
     unreadable: bool,
     wake_next_dial: bool,
     leave_owed: bool,
+    /// The request of the newest `thread_focus`, and when to send it again
+    /// after the server had no budget for it.
+    thread_focus_sent: Option<RequestId>,
+    thread_focus_at: Option<Instant>,
     /// `voice_leave` frames queued to a writer and not yet written.
     leaves_unwritten: Arc<AtomicUsize>,
     restart: Option<RestartPlan>,
@@ -1473,6 +1507,7 @@ struct Task {
     gap_streak: u32,
     last_gap: Option<Instant>,
     outstanding_join: Option<(RequestId, ChannelId)>,
+    desk: call_frames::CallDesk,
     presence: crate::presence::PresenceOut,
     typing_out: crate::typing::TypingOut,
     /// [`SessionCommand::Ping`]s waiting for a `pong`.
@@ -1612,12 +1647,15 @@ impl Task {
             unreadable: false,
             wake_next_dial: false,
             leave_owed: p.leave_owed,
+            thread_focus_sent: None,
+            thread_focus_at: None,
             leaves_unwritten: Arc::new(AtomicUsize::new(0)),
             restart: None,
             restart_recovery: false,
             gap_streak: 0,
             last_gap: None,
             outstanding_join: None,
+            desk: call_frames::CallDesk::default(),
             presence: crate::presence::PresenceOut::new(idle_chosen),
             typing_out: crate::typing::TypingOut::default(),
             pings: Vec::new(),
@@ -1952,6 +1990,7 @@ impl Task {
             // A clone, so the `reserve` arm does not borrow `self`.
             let voice_room = self.voice_tx.clone();
             let backlog = self.voice_backlog();
+            let calls_at = self.calls_due();
             // Cancel safety: every arm is cancel-safe (token, sleep,
             // mpsc/watch receive, `Sender::reserve`, which only loses its
             // place in the queue); sends happen in the arm bodies only.
@@ -1959,6 +1998,9 @@ impl Task {
                 biased;
                 () = self.stop.cancelled() => return false,
                 () = sleep_until(until) => return true,
+                () = sleep_until(calls_at.unwrap_or(until)), if calls_at.is_some() => {
+                    self.calls_tick(None);
+                }
                 cmd = self.commands.recv() => match cmd {
                     Some(SessionCommand::NetworkUp) if shortenable => {
                         self.wake_next_dial = true;
@@ -1991,12 +2033,16 @@ impl Task {
             // A clone, so the `reserve` arm does not borrow `self`.
             let voice_room = self.voice_tx.clone();
             let backlog = self.voice_backlog();
-            // Cancel safety: every arm is cancel-safe (token, mpsc/watch
-            // receive, `Sender::reserve`, which only loses its place in the
-            // queue); sends happen in the arm bodies only.
+            let calls_at = self.calls_due();
+            // Cancel safety: every arm is cancel-safe (token, sleep,
+            // mpsc/watch receive, `Sender::reserve`, which only loses its
+            // place in the queue); sends happen in the arm bodies only.
             tokio::select! {
                 biased;
                 () = self.stop.cancelled() => return false,
+                () = sleep_until(calls_at.unwrap_or_else(Instant::now)), if calls_at.is_some() => {
+                    self.calls_tick(None);
+                }
                 cmd = self.commands.recv() => match cmd {
                     Some(SessionCommand::ResumeAfterCert) => return true,
                     Some(c) => self.handle_command(c, None),
@@ -2104,7 +2150,9 @@ impl Task {
             let typing_at = self.domain.next_typing_expiry();
             let action_at = self.actions.next_deadline();
             let mark_at = self.domain.next_mark_at().filter(|_| !self.marks_held);
+            let calls_at = self.calls_due();
             let presence_at = self.presence.due_at(Instant::now());
+            let focus_at = self.thread_focus_at;
             let restart_ends = self.restart.as_ref().map(|r| r.drop_at + RESTART_GRACE);
             let outbox_at = connected
                 .then(|| self.domain.outbox_due(Instant::now()))
@@ -2193,9 +2241,17 @@ impl Task {
                 () = sleep_until(mark_at.unwrap_or(far)), if mark_at.is_some() => {
                     self.send_marks(&live);
                 }
+                () = sleep_until(calls_at.unwrap_or(far)), if calls_at.is_some() => {
+                    self.calls_tick(connected.then_some(&live));
+                }
                 // The viewer's waiting status change, once the budget allows.
                 () = sleep_until(presence_at.unwrap_or(far)), if connected && presence_at.is_some() => {
                     self.flush_presence(&live);
+                }
+                // A `thread_focus` the server had no budget for.
+                () = sleep_until(focus_at.unwrap_or(far)), if connected && focus_at.is_some() => {
+                    let thread = self.subs.panes().thread;
+                    self.sub_action(SubAction::FocusThread(thread), Some(&live));
                 }
                 // The announced drop did not come.
                 () = sleep_until(restart_ends.unwrap_or(far)), if restart_ends.is_some() => {
@@ -2230,9 +2286,11 @@ impl Task {
             && let Some(e) = self.drain_inbound(&mut in_rx, &live, &mut ctx)
         {
             self.presence.connection_lost(Instant::now());
+            self.calls_disconnected();
             return (e, live);
         }
         self.presence.connection_lost(Instant::now());
+        self.calls_disconnected();
         (end, live)
     }
 
@@ -2586,6 +2644,7 @@ impl Task {
             // A resume gets no `ready`, and a `dm_request` missed while
             // away is not replayed: only the inbox has it (D-135).
             self.start_request_read();
+            self.start_block_read();
         }
     }
 
@@ -2710,10 +2769,12 @@ impl Task {
                     self.presence.heard(status, Instant::now());
                 }
                 self.show_own_status();
+                self.ready_rooms(&r.voice_channel_sessions);
                 self.warm_next
                     .get_or_insert_with(|| Instant::now() + crate::warm::WARM_SAVE_EVERY);
                 self.start_list_read();
                 self.start_request_read();
+                self.start_block_read();
                 self.marks_held = false;
                 self.send_marks(live);
                 // Windows of visible panes survive a ready; repaint them.
@@ -2746,13 +2807,16 @@ impl Task {
                 self.emit(d);
                 self.settle_file_sends(&skipped);
                 self.send_marks(live);
+                self.call_message(m.channel_id, m.user.id);
                 if !replay {
                     self.alert(LiveAlert::Message(Arc::new(m)));
                 }
             }),
             ServerMsgType::ReadState => decode(env).map(|r: ReadState| {
-                let d = self.domain.apply_read_state(&r);
-                self.emit(d);
+                if self.actions.read_moved(r.channel_id, r.last_read()) {
+                    let d = self.domain.apply_read_state(&r);
+                    self.emit(d);
+                }
             }),
             ServerMsgType::MentionCount => decode(env).map(|m: MentionCount| {
                 let c = m.channel_id;
@@ -2874,6 +2938,7 @@ impl Task {
             ServerMsgType::DmChannelClose => decode(env).map(|c: DmChannelClose| {
                 let d = self.domain.apply_dm_close(c.channel_id);
                 self.emit(d);
+                self.call_dm_closed(c.channel_id);
             }),
             ServerMsgType::ChannelDelete => decode(env).map(|c: ChannelDelete| {
                 let d = self.domain.apply_channel_delete(c.id);
@@ -2897,16 +2962,16 @@ impl Task {
             }),
             ServerMsgType::VoiceState => decode(env).map(|s: VoiceStateFrame| {
                 if self.domain.apply_voice_state(&s.0) {
-                    let d = vec![self.domain.voice_roster_changed()];
-                    self.emit(d);
+                    self.roster_changed();
                 }
+                self.actions.voice_state_shown(&s.0);
                 self.voice(VoiceSignal::State(s.0));
             }),
             ServerMsgType::VoiceLeave => decode(env).map(|l: VoiceLeft| {
                 if self.domain.apply_voice_left(l.channel_id, l.user_id) {
-                    let d = vec![self.domain.voice_roster_changed()];
-                    self.emit(d);
+                    self.roster_changed();
                 }
+                self.actions.voice_left(l.user_id);
                 self.voice(VoiceSignal::Left {
                     channel: l.channel_id,
                     user: l.user_id,
@@ -2932,8 +2997,7 @@ impl Task {
                 }
                 if changed {
                     self.domain.voice_resynced();
-                    let d = vec![self.domain.voice_roster_changed()];
-                    self.emit(d);
+                    self.roster_changed();
                 }
                 for a in r.keys {
                     self.voice_announce(a);
@@ -2956,6 +3020,7 @@ impl Task {
                 self.voice(VoiceSignal::Config {
                     channel: c.channel_id,
                     bitrate: c.bitrate,
+                    quality: c.quality,
                 });
             }),
             ServerMsgType::VoiceDisconnected => decode(env).map(|d: VoiceDisconnected| {
@@ -3024,6 +3089,7 @@ impl Task {
                 let d = self.domain.members_mut().set_timeouts(&t.timeouts);
                 self.emit(d);
             }),
+            k if call_frames::handles(k) => self.dispatch_call_frame(k, env),
             k if server_frames::handles(k) => self.dispatch_server_frame(k, env),
             ServerMsgType::ServerRestart => decode(env).map(|r: ServerRestart| {
                 let plan = (r.delay_seconds > 0).then(|| {
@@ -3078,6 +3144,15 @@ impl Task {
                 self.show_own_status();
                 return None;
             }
+            if self.thread_focus_sent == Some(req) {
+                // Threads opened faster than the server allows: without the
+                // focus the newest one gets no messages, so it asks again.
+                if code == Some(WsErrorCode::RateLimited) {
+                    let wait = Duration::from_millis(e.retry_after_ms.unwrap_or(1_000));
+                    self.thread_focus_at = Some(Instant::now() + wait.min(MAX_THREAD_FOCUS_WAIT));
+                }
+                return None;
+            }
             if let Some((id, channel)) = self.domain.refuse_send(req, code) {
                 if code == Some(WsErrorCode::AttachmentsUnavailable)
                     && self.file_sends.contains_key(&id)
@@ -3098,6 +3173,9 @@ impl Task {
                     && let Some(t) = e.thread_id
                 {
                     self.thread_exists(t);
+                }
+                if let crate::actions::Waits::Ring(channel) = waits {
+                    self.ring_refused(channel, code);
                 }
                 self.undo_refused(waits);
                 return None;
@@ -3164,6 +3242,7 @@ impl Task {
             let d = self.domain.members_mut().set_presence(me, row);
             self.emit(d);
         }
+        self.calls_changed(Vec::new(), Vec::new());
     }
 
     fn set_connected(&mut self, live: &Live) {
@@ -3214,12 +3293,7 @@ impl Task {
                     let _ = reply.send(source.update_profile(edit).await);
                 });
             }
-            SessionCommand::Privacy { call, reply } => {
-                let source = Arc::clone(&self.privacy_source);
-                self.aux.spawn(async move {
-                    let _ = reply.send(call.run(source.as_ref()).await);
-                });
-            }
+            SessionCommand::Privacy { call, reply } => self.start_privacy(call, reply),
             SessionCommand::SetPresence(update) => {
                 self.presence.set(update);
                 self.show_own_status();
@@ -3435,6 +3509,14 @@ impl Task {
                 emoji,
                 reply,
             } => self.load_reaction_users(channel, message, &emoji, reply),
+            SessionCommand::CallAct {
+                request,
+                action,
+                reply,
+            } => self.call_act(live, request, action, reply),
+            SessionCommand::AloneIn { channel, reply } => {
+                let _ = reply.send(self.alone_in(channel));
+            }
             SessionCommand::ThreadAct {
                 request,
                 action,
@@ -3584,7 +3666,7 @@ impl Task {
             self.domain.close_windows();
             let p = self.subs.panes();
             let read = ReadPanes {
-                reading: [None, None],
+                reading: [None, None, None],
                 live: [p.main_channel, p.thread, p.open_dm],
             };
             let d = self.domain.set_read_panes(read);
@@ -3601,6 +3683,7 @@ impl Task {
             reading: [
                 panes.main_channel.filter(|_| panes.main_at_bottom),
                 panes.open_dm.filter(|_| panes.dm_at_bottom),
+                panes.thread.filter(|_| panes.thread_at_bottom),
             ]
             .map(|c| c.filter(|_| panes.window_focused)),
             live: [panes.main_channel, panes.thread, panes.open_dm],
@@ -3647,8 +3730,11 @@ impl Task {
                 }
             }
             SubAction::FocusThread(t) => {
+                self.thread_focus_at = None;
                 if let Some(l) = live {
-                    let _ = write(l, Some(new_request_id()), &ThreadFocus { thread_id: t });
+                    let id = new_request_id();
+                    self.thread_focus_sent = Some(id);
+                    let _ = write(l, Some(id), &ThreadFocus { thread_id: t });
                 }
             }
             SubAction::MarkStale(w) => {
@@ -3769,6 +3855,8 @@ impl Task {
             DmDone::Opened(opened) => self.finish_open_dm(opened),
             DmDone::RequestRead(r) => self.finish_request_read(*r),
             DmDone::RequestDecided(r) => self.finish_request_decided(*r),
+            DmDone::BlocksRead(r) => self.finish_block_read(*r),
+            DmDone::BlockWritten(w) => self.finish_block_written(*w),
             DmDone::Group(g) => {
                 if let Some(summary) = &g.summary {
                     let d = self.domain.apply_dm_reply(summary, g.marks);
@@ -3930,10 +4018,10 @@ impl Task {
                 // reconnect's revalidation reads around it again.
                 self.domain.park_around(ticket);
             }
-            Err(_) if ticket.anchor.is_some() => {
-                // The jump is answered as not found; the window reads its
+            Err(e) if ticket.anchor.is_some() => {
+                // The jump is answered; the window reads its
                 // newest page instead, so it is not left stale.
-                if let Some(d) = self.domain.fail_around(ticket) {
+                if let Some(d) = self.domain.fail_around(ticket, e.status() == Some(404)) {
                     self.emit(d);
                     if online {
                         self.start_fetch(ticket.window);
@@ -4156,6 +4244,8 @@ fn auth_text(auth: &Auth) -> Option<Zeroizing<String>> {
     }
 }
 
+mod blocks;
+mod call_frames;
 mod dm_requests;
 mod server_frames;
 mod warm_save;
