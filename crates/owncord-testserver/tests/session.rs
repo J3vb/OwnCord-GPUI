@@ -230,6 +230,71 @@ async fn fresh_connect_applies_ready_and_opens_the_window() {
     h.finish().await;
 }
 
+/// The viewer's typing goes out once an interval per channel, never where
+/// they may not send, and what was typed while offline is not sent later.
+#[tokio::test(start_paused = true)]
+async fn typing_is_spaced_per_channel_and_never_sent_late() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    h.server.inject(
+        &json!({"type": "channel_create", "payload": {"id": 40, "name": "news",
+            "type": "text", "position": 9, "can_send": false}})
+        .to_string(),
+    );
+    h.until("the read-only channel", Duration::from_secs(5), |h| {
+        h.pump();
+        h.view.channels.len() == 4
+    })
+    .await;
+    let typed = |h: &Harness| -> Vec<i64> {
+        h.server
+            .client_frames("typing_start")
+            .iter()
+            .map(|f| f["payload"]["channel_id"].as_i64().unwrap())
+            .collect()
+    };
+    let say = |h: &Harness, channel: i64| {
+        h.handle
+            .command(SessionCommand::Typing {
+                channel: ch(channel),
+            })
+            .unwrap();
+    };
+    for _ in 0..5 {
+        say(&h, 1);
+    }
+    say(&h, 40);
+    say(&h, 2);
+    h.until("both channels", Duration::from_secs(1), |h| {
+        typed(h) == [1, 2]
+    })
+    .await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    say(&h, 1);
+    h.until("the next interval", Duration::from_secs(1), |h| {
+        typed(h) == [1, 2, 1]
+    })
+    .await;
+
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    h.conn().fail_next_dials(1);
+    h.server.cut_all();
+    h.until("offline", Duration::from_secs(5), |h| {
+        !matches!(h.state(), ConnectionState::Connected { .. })
+    })
+    .await;
+    say(&h, 1);
+    h.connected().await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(typed(&h), [1, 2, 1], "nothing typed offline goes out");
+    say(&h, 1);
+    h.until("typing again", Duration::from_secs(1), |h| {
+        typed(h) == [1, 2, 1, 1]
+    })
+    .await;
+    h.finish().await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn resume_replays_missed_events_from_the_buffer() {
     let mut h = Harness::mem(server());

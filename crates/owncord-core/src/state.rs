@@ -1919,6 +1919,12 @@ impl DomainState {
         Some((id, channel))
     }
 
+    /// The channel as the server lists it; `None` for a DM, a thread or a
+    /// channel the viewer does not see.
+    pub fn channel_row(&self, channel: ChannelId) -> Option<&ChannelRow> {
+        self.channels.get(&channel).map(|c| &**c)
+    }
+
     /// The channel of an outbox entry.
     pub fn outbox_channel(&self, id: ClientMessageId) -> Option<ChannelId> {
         let me = self.me.as_ref()?;

@@ -50,6 +50,8 @@ struct Sent(
     /// Thread actions, in order, and the answer to give (`None`: done).
     RefCell<Vec<owncord_client::types::ThreadAction>>,
     Cell<Option<owncord_client::types::ActionOutcome>>,
+    /// Typing signals asked for, in order.
+    RefCell<Vec<ChannelId>>,
 );
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,6 +87,9 @@ impl ChatActions for Chat {
     ) -> Result<(), SendRejected> {
         self.0.9.borrow_mut().push((channel, text, to));
         Ok(())
+    }
+    fn typing(&self, _: SessionId, channel: ChannelId, _: &mut App) {
+        self.0.16.borrow_mut().push(channel);
     }
     fn thread_action(
         &self,
@@ -288,6 +293,27 @@ fn the_keyboard_path_sends_and_moves_between_channels(cx: &mut TestAppContext) {
     vcx.simulate_input("x");
     vcx.simulate_keystrokes("enter");
     assert_eq!(sent.0.borrow().last().map(|s| s.1), Some(ch(4)));
+}
+
+/// Each change the viewer makes to the text tells the client they type;
+/// sending, switching channels and a draft that comes back do not.
+#[gpui::test]
+fn only_the_viewers_own_changes_say_they_type(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    vcx.simulate_input("ab");
+    assert_eq!(sent.16.borrow().as_slice(), [ch(1), ch(1)]);
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(sent.16.borrow().len(), 2, "sending is not typing");
+
+    vcx.simulate_input("c");
+    vcx.simulate_keystrokes("alt-down");
+    vcx.simulate_keystrokes("alt-up");
+    assert_eq!(composer_text(&shell, &mut vcx), "c", "the draft came back");
+    assert_eq!(sent.16.borrow().as_slice(), [ch(1), ch(1), ch(1)]);
+
+    vcx.simulate_keystrokes("backspace");
+    assert_eq!(composer_text(&shell, &mut vcx), "");
+    assert_eq!(sent.16.borrow().len(), 3, "an emptied box is not typing");
 }
 
 fn bounds(vcx: &mut VisualTestContext, name: &'static str) -> Bounds<Pixels> {
@@ -2637,6 +2663,7 @@ fn a_thread_chip_opens_the_thread_which_follows_and_sends_to_it(cx: &mut TestApp
     ));
 
     vcx.simulate_input("gg");
+    assert_eq!(sent.16.borrow().as_slice(), [ch(50), ch(50)]);
     vcx.simulate_keystrokes("enter");
     assert_eq!(
         sent.0.borrow().last().cloned(),

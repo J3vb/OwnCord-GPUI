@@ -19,10 +19,11 @@ use owncord_proto::payloads::{
     MemberJoin, MemberTimeouts, MemberUpdate, MemberUpdateBatch, MentionCount, MessageLinkPreviews,
     MessagePage, Ping, Presence, PresenceBatch, ReactionUpdate, ReadState, Ready, ReplaySource,
     RolesUpdate, ServerPayload, ServerRestart, ThreadChanged, ThreadCreateOk, ThreadDeleted,
-    ThreadFocus, ThreadFollowOk, ThreadFollowUpdate, ThreadUpdateOk, Typing, UserUpdate,
-    VoiceDeafen, VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn,
-    VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceMoved, VoiceMute,
-    VoiceRosterFrame, VoiceSpeak, VoiceStateFrame, VoiceStateRow, VoiceTokenFrame, VoiceWatch,
+    ThreadFocus, ThreadFollowOk, ThreadFollowUpdate, ThreadUpdateOk, Typing, TypingStart,
+    UserUpdate, VoiceDeafen, VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut,
+    VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceMoved,
+    VoiceMute, VoiceRosterFrame, VoiceSpeak, VoiceStateFrame, VoiceStateRow, VoiceTokenFrame,
+    VoiceWatch,
 };
 use owncord_proto::{
     ChannelId, ClientFrame, ClientMessageId, DmRequestId, Envelope, MessageId, PROTOCOL_EPOCH,
@@ -356,6 +357,13 @@ pub enum SessionCommand {
         /// The message.
         id: ClientMessageId,
     },
+    /// The viewer types in a channel: a `typing_start` goes out at most once
+    /// per [`crate::typing::TYPING_SEND_INTERVAL`] and channel. Dropped
+    /// while offline and where the viewer may not send.
+    Typing {
+        /// The channel, DM or thread.
+        channel: ChannelId,
+    },
     /// `voice_join` (the orchestrator decides `user_initiated`).
     VoiceJoin {
         /// The envelope id.
@@ -542,6 +550,7 @@ impl std::fmt::Debug for SessionCommand {
             Self::Send { .. } => "Send",
             Self::Retry { .. } => "Retry",
             Self::Discard { .. } => "Discard",
+            Self::Typing { .. } => "Typing",
             Self::VoiceJoin { .. } => "VoiceJoin",
             Self::VoiceLeave { .. } => "VoiceLeave",
             Self::VoiceResync => "VoiceResync",
@@ -1252,6 +1261,7 @@ struct Task {
     last_gap: Option<Instant>,
     outstanding_join: Option<(RequestId, ChannelId)>,
     presence: crate::presence::PresenceOut,
+    typing_out: crate::typing::TypingOut,
     terminal: Option<TerminalReason>,
     close_reply: Option<oneshot::Sender<()>>,
     history_tx: mpsc::Sender<FetchResult>,
@@ -1379,6 +1389,7 @@ impl Task {
             last_gap: None,
             outstanding_join: None,
             presence: crate::presence::PresenceOut::default(),
+            typing_out: crate::typing::TypingOut::default(),
             terminal: None,
             close_reply: None,
             history_tx,
@@ -2828,6 +2839,26 @@ impl Task {
                         window: WindowKey(c),
                         key: MessageKey::Local(id),
                     }]);
+                }
+            }
+            SessionCommand::Typing { channel } => {
+                let now = Instant::now();
+                let refused = self
+                    .domain
+                    .channel_row(channel)
+                    .is_some_and(|c| c.can_send == Some(false));
+                if let Some(l) = live
+                    && !refused
+                    && self.typing_out.due(channel, now)
+                    && write(
+                        l,
+                        None,
+                        &TypingStart {
+                            channel_id: channel,
+                        },
+                    )
+                {
+                    self.typing_out.sent(channel, now);
                 }
             }
             SessionCommand::VoiceJoin {

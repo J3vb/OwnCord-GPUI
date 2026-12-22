@@ -26,6 +26,7 @@ use owncord_ui::{
 use owncord_viewmodel::{Date, DraftKey, ViewModels, now_unix, parse_rfc3339};
 
 use super::messages::{Names, Revealed, RowContext, row_renderer};
+use super::own_typing::OwnTyping;
 use super::rich::relative_text;
 use super::shell::ServerShell;
 use crate::ChatActions;
@@ -48,6 +49,7 @@ pub struct ThreadPanel {
     chat: Rc<dyn ChatActions>,
     shell: WeakEntity<ServerShell>,
     composer: ComposerEditor,
+    own_typing: OwnTyping,
     open: Option<OpenThread>,
     today: Rc<Cell<Date>>,
     names: Names,
@@ -77,10 +79,9 @@ impl ThreadPanel {
             m.tree.clone(),
         );
         let subs = vec![
-            composer.subscribe(window, cx, |this, ev, window, cx| {
-                if ev == ComposerEvent::Submit {
-                    this.send(window, cx);
-                }
+            composer.subscribe(window, cx, |this, ev, window, cx| match ev {
+                ComposerEvent::Submit => this.send(window, cx),
+                ComposerEvent::Changed => this.tell_typing(cx),
             }),
             cx.observe_in(&navigator, window, |this, _, window, cx| {
                 this.sync(window, cx)
@@ -98,6 +99,7 @@ impl ThreadPanel {
             chat,
             shell,
             composer,
+            own_typing: OwnTyping::default(),
             open: None,
             today,
             names,
@@ -168,6 +170,18 @@ impl ThreadPanel {
         let drafts = self.models.read(cx).drafts.clone();
         drafts.update(cx, |d, _| d.set(key, text));
         self.composer.set_value("", window, cx);
+        self.own_typing.put("");
+    }
+
+    /// Tells the others the viewer types in the thread, when a change of the
+    /// composer's text is theirs.
+    fn tell_typing(&mut self, cx: &mut Context<Self>) {
+        let text = self.composer.value(cx);
+        if self.own_typing.typed(&text)
+            && let Some(open) = &self.open
+        {
+            self.chat.typing(open.session, open.thread, cx);
+        }
     }
 
     fn show(
@@ -250,6 +264,7 @@ impl ThreadPanel {
         });
         if !draft.is_empty() {
             self.composer.insert(&draft, window, cx);
+            self.own_typing.put(&draft);
         }
         self.update_placeholder(window, cx);
         self.composer.focus(window, cx);
@@ -286,6 +301,7 @@ impl ThreadPanel {
             .is_ok()
         {
             self.composer.set_value("", window, cx);
+            self.own_typing.put("");
         }
     }
 
