@@ -1,12 +1,14 @@
 //! A message's pictures (UI-18): one picture or a mosaic, the box reserved
 //! from the server's size while it loads, a dashed "Image unavailable" box
-//! with Retry image when it fails.
+//! with Retry image when it fails. A click opens the viewer (UI-22).
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Div, ElementId, IntoElement as _, ObjectFit, ParentElement as _, RenderImage,
-    Styled as _, StyledImage as _, Window, div, img, px, relative,
+    AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement as _, MouseButton,
+    ObjectFit, ParentElement as _, RenderImage, StatefulInteractiveElement as _, Styled as _,
+    StyledImage as _, Window, div, img, px, relative,
 };
 use owncord_client::images::ImageState;
 use owncord_client::types::{Attachment, SessionId};
@@ -14,13 +16,19 @@ use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
 use owncord_viewmodel::media_layout::{self, MAX_WIDTH, Mosaic, Tile};
 
+use super::viewer::{Opener, Target};
 use crate::Pictures;
 
-/// The picture blocks of a row, or `None` when it has no pictures.
+/// What a click on a picture does: opens the viewer on it.
+pub(super) type OnOpen = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// The picture blocks of a row, or `None` when it has no pictures. `opener`
+/// gives what opens the viewer, asked only when the row has pictures.
 pub(crate) fn blocks(
     session: SessionId,
     row: usize,
     attachments: &Arc<[Attachment]>,
+    opener: &dyn Fn() -> Opener,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
@@ -33,6 +41,7 @@ pub(crate) fn blocks(
     }
     let sizes: Vec<Option<(u32, u32)>> = pictures.iter().map(|a| a.width.zip(a.height)).collect();
     let scale = window.scale_factor();
+    let opener = opener();
     let mut out = div()
         .flex()
         .flex_col()
@@ -56,7 +65,14 @@ pub(crate) fn blocks(
         for (t, tile) in mosaic.tiles.iter().enumerate() {
             let Some((a, size)) = next.next() else { break };
             let id = (row, b, t);
-            block = block.child(picture(session, a, *size, tile, &mosaic, scale, id, cx));
+            let open = {
+                let (opener, target) =
+                    (opener.clone(), Target::Attachment(Arc::from(a.id.as_str())));
+                Rc::new(move |w: &mut Window, cx: &mut App| opener.open(&target, w, cx)) as OnOpen
+            };
+            block = block.child(picture(
+                session, a, *size, tile, &mosaic, scale, id, open, cx,
+            ));
         }
         out = out.child(block);
     }
@@ -78,6 +94,19 @@ fn decode_box(size: Option<(u32, u32)>, tile: &Tile, cover: bool, scale: f32) ->
     (px(w), px(h))
 }
 
+/// The boxes `blocks` decodes pictures of `sizes` for, in order.
+pub(super) fn decode_boxes(sizes: &[Option<(u32, u32)>], scale: f32) -> Vec<(u32, u32)> {
+    let mut next = sizes.iter();
+    let mut out = Vec::with_capacity(sizes.len());
+    for mosaic in media_layout::layout(sizes, MAX_WIDTH) {
+        for tile in &mosaic.tiles {
+            let Some(size) = next.next() else { break };
+            out.push(decode_box(*size, tile, mosaic.cover, scale));
+        }
+    }
+    out
+}
+
 /// A tile's place in its block as fractions of the block: left, top,
 /// width, height.
 fn fractions(tile: &Tile, mosaic: &Mosaic) -> [f32; 4] {
@@ -94,6 +123,7 @@ fn picture(
     mosaic: &Mosaic,
     scale: f32,
     (row, block, ix): (usize, usize, usize),
+    open: OnOpen,
     cx: &mut App,
 ) -> AnyElement {
     let (w, h) = decode_box(size, tile, mosaic.cover, scale);
@@ -116,37 +146,55 @@ fn picture(
         fit,
         ElementId::NamedInteger(format!("retry-image-{block}-{ix}").into(), row as u64),
         move |cx| Pictures::retry(session, &id, w, h, cx),
+        Some((
+            ElementId::NamedInteger(format!("open-image-{block}-{ix}").into(), row as u64),
+            format!("picture-{row}-{}", block * media_layout::MAX_TILES + ix),
+            open,
+        )),
         cx,
     )
 }
 
 /// What a picture's box shows for `state`: the picture, a box with an image
 /// icon while it loads, or a dashed "Image unavailable" box whose Retry
-/// image (`retry`) calls `on_retry`.
+/// image (`retry`) calls `on_retry`. With `open` (its element id, debug
+/// selector and handler), a click on a picture shown or loading calls it.
 pub(super) fn picture_box(
     place: Div,
     state: ImageState<Arc<RenderImage>>,
     fit: ObjectFit,
     retry: ElementId,
     on_retry: impl Fn(&mut App) + 'static,
+    open: Option<(ElementId, String, OnOpen)>,
     cx: &App,
 ) -> AnyElement {
     let colors = Theme::of(cx).colors;
+    let clickable = |place: Div| match open {
+        Some((id, selector, open)) => place
+            .id(id)
+            .debug_selector(move || selector)
+            .cursor_pointer()
+            // The focus stays where it was, so the viewer gives it back
+            // there: the shell would take it on the press.
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .on_click(move |_, window, cx| open(window, cx))
+            .into_any_element(),
+        None => place.into_any_element(),
+    };
     match state {
-        ImageState::Ready(image) => place
-            .child(img(image).size_full().object_fit(fit))
-            .into_any_element(),
-        ImageState::Loading => place
-            .bg(colors.bg_tertiary)
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(
-                icon(IconName::Image)
-                    .size(px(24.))
-                    .text_color(colors.text_micro),
-            )
-            .into_any_element(),
+        ImageState::Ready(image) => clickable(place.child(img(image).size_full().object_fit(fit))),
+        ImageState::Loading => clickable(
+            place
+                .bg(colors.bg_tertiary)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    icon(IconName::Image)
+                        .size(px(24.))
+                        .text_color(colors.text_micro),
+                ),
+        ),
         ImageState::Failed(_) => place
             .border_1()
             .border_dashed()
