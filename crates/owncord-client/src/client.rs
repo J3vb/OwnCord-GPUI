@@ -36,7 +36,9 @@ use owncord_core::{
 use owncord_persist::BlobCache;
 use owncord_platform::{AccountKind, Keychain, KeychainAccount};
 use owncord_proto::payloads::UserStatus;
-use owncord_proto::{ChannelId, DmRequestId, MessageId, RequestId, SessionId, UserId};
+use owncord_proto::{
+    ChannelId, ClientMessageId, DmRequestId, MessageId, RequestId, SessionId, UserId,
+};
 use owncord_transport::{
     Broker, Failure, ImageRef, MediaKind, MediaReply, ServerAddr, Transport, TransportError,
 };
@@ -942,6 +944,38 @@ impl ClientHandle {
         Ok(self
             .session_handle(session)?
             .send_reply(channel, content, Some(to))?)
+    }
+
+    /// Sends the failed message `id` again under the same id. Its row turns
+    /// pending at once; while offline it waits for the connection.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn retry_message(
+        &self,
+        session: SessionId,
+        id: ClientMessageId,
+    ) -> Result<(), ClientError> {
+        let (reply, _) = oneshot::channel();
+        Ok(self
+            .session_handle(session)?
+            .command(SessionCommand::Retry { id, reply })?)
+    }
+
+    /// Drops the failed message `id`; its row goes.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn discard_message(
+        &self,
+        session: SessionId,
+        id: ClientMessageId,
+    ) -> Result<(), ClientError> {
+        Ok(self
+            .session_handle(session)?
+            .command(SessionCommand::Discard { id })?)
     }
 
     /// The viewer types in `channel`: the others see it, at most one signal

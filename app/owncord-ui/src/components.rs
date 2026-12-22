@@ -340,7 +340,7 @@ pub enum Delivery {
     Delivered,
     /// Waiting for the server (dimmed).
     Pending,
-    /// Failed (danger colour).
+    /// Failed: the row fades the body and says why under it (UI-50).
     Failed,
 }
 
@@ -348,9 +348,8 @@ impl Delivery {
     /// The body text colour for this state.
     pub fn body_color(self, c: &crate::theme::Colors) -> Hsla {
         match self {
-            Self::Delivered => c.text_normal,
+            Self::Delivered | Self::Failed => c.text_normal,
             Self::Pending => c.text_muted,
-            Self::Failed => c.text_danger,
         }
     }
 }

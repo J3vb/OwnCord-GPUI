@@ -17,7 +17,7 @@ use gpui::{
     App, AppContext as _, Bounds, Entity, Pixels, Size, TestAppContext, VisualTestContext, px, size,
 };
 use owncord_client::types::{
-    ChannelId, MessageAction, MessageId, ReplyTo, SessionId, UserStatus, WindowKey,
+    ChannelId, ClientMessageId, MessageAction, MessageId, ReplyTo, SessionId, UserStatus, WindowKey,
 };
 use owncord_viewmodel::{TimeZone, ViewModels, VoiceControl, fixtures};
 
@@ -52,6 +52,8 @@ struct Sent(
     Cell<Option<owncord_client::types::ActionOutcome>>,
     /// Typing signals asked for, in order.
     RefCell<Vec<ChannelId>>,
+    /// Retry and Delete presses on failed messages, in order.
+    RefCell<Vec<(&'static str, ClientMessageId)>>,
 );
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,6 +89,12 @@ impl ChatActions for Chat {
     ) -> Result<(), SendRejected> {
         self.0.9.borrow_mut().push((channel, text, to));
         Ok(())
+    }
+    fn retry_message(&self, _: SessionId, id: ClientMessageId, _: &mut App) {
+        self.0.17.borrow_mut().push(("retry", id));
+    }
+    fn discard_message(&self, _: SessionId, id: ClientMessageId, _: &mut App) {
+        self.0.17.borrow_mut().push(("delete", id));
     }
     fn typing(&self, _: SessionId, channel: ChannelId, _: &mut App) {
         self.0.16.borrow_mut().push(channel);
@@ -2937,4 +2945,69 @@ fn a_refused_create_says_why_and_a_lost_race_opens_the_winner(cx: &mut TestAppCo
         Some(ch(50)),
         "the winner opens"
     );
+}
+
+/// A message that was not sent says why under it, with Retry and Delete;
+/// one too old to send again has only Delete (UI-50).
+#[gpui::test]
+fn a_failed_message_says_why_and_can_be_retried_or_deleted(cx: &mut TestAppContext) {
+    use owncord_client::types::{
+        DeltaGroup, DeltaKind, FailReason, MessageKey, Rev, RowState, WindowKey, WsErrorCode,
+    };
+    let (_shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let id = |n: u8| ClientMessageId::new(1_800_000_000_000, [n; 16]).expect("a valid message id");
+    let echo = |n: u8, state: RowState| {
+        let mut row = (*fixtures::messages(fixtures::GENERAL, 12)[3]).clone();
+        row.key = MessageKey::Local(id(n));
+        row.client_message_id = Some(id(n));
+        row.state = state;
+        Arc::new(row)
+    };
+    let apply = |vcx: &mut VisualTestContext, rev: u64, kind: DeltaKind| {
+        vcx.update(|_, cx| {
+            models.update(cx, |m, cx| {
+                m.apply_group(DeltaGroup::new(session(), Rev(rev), vec![kind]), cx);
+            });
+        });
+        vcx.run_until_parked();
+    };
+    let window = WindowKey(ch(fixtures::GENERAL));
+    let slow = RowState::Failed(FailReason::Refused(Some(WsErrorCode::SlowMode)));
+    apply(
+        &mut vcx,
+        2,
+        DeltaKind::MessagesAppended {
+            window,
+            rows: vec![
+                echo(1, slow),
+                echo(2, RowState::Failed(FailReason::Expired)),
+            ],
+        },
+    );
+    assert!(vcx.debug_bounds("send-failed-11").is_none(), "a sent one");
+    let (first, second) = (
+        bounds(&mut vcx, "message-row-12"),
+        bounds(&mut vcx, "message-row-13"),
+    );
+    assert!(bounds(&mut vcx, "send-failed-12").bottom() <= first.bottom());
+    assert!(
+        first.bottom() <= second.top(),
+        "the taller row was measured"
+    );
+
+    click(&mut vcx, "send-retry-12");
+    assert_eq!(sent.17.borrow().as_slice(), [("retry", id(1))]);
+    apply(
+        &mut vcx,
+        3,
+        DeltaKind::MessageReplaced {
+            window,
+            row: echo(1, RowState::Pending),
+        },
+    );
+    assert!(vcx.debug_bounds("send-failed-12").is_none(), "on its way");
+
+    assert!(vcx.debug_bounds("send-retry-13").is_none(), "too old");
+    click(&mut vcx, "send-delete-13");
+    assert_eq!(sent.17.borrow().last(), Some(&("delete", id(2))));
 }

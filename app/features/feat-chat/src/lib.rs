@@ -18,8 +18,8 @@ use std::rc::Rc;
 use gpui::{App, AppContext as _, Entity};
 use owncord_client::DmError;
 use owncord_client::types::{
-    ChannelId, DmRequestId, MessageAction, MessageId, ReplyTo, SessionId, UserId, UserStatus,
-    WindowKey,
+    ChannelId, ClientMessageId, DmRequestId, MessageAction, MessageId, ReplyTo, SessionId, UserId,
+    UserStatus, WindowKey,
 };
 use owncord_ui::DestinationRegistry;
 use owncord_viewmodel::{RouteKind, ViewModels, VoiceControl};
@@ -135,6 +135,13 @@ pub trait ChatActions: 'static {
         to: ReplyTo,
         cx: &mut App,
     ) -> Result<(), SendRejected>;
+
+    /// Sends the message `id`, which failed, again: the same message, so a
+    /// server that did get it answers without storing it twice.
+    fn retry_message(&self, session: SessionId, id: ClientMessageId, cx: &mut App);
+
+    /// Drops the message `id`, which failed.
+    fn discard_message(&self, session: SessionId, id: ClientMessageId, cx: &mut App);
 
     /// The viewer changed the text they write in `channel`: the others see
     /// them typing. Called per change; the client spaces the signals.

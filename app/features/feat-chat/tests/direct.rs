@@ -116,6 +116,20 @@ impl ChatActions for Chat {
     ) -> gpui::Task<Option<Vec<std::sync::Arc<owncord_client::types::MessageRow>>>> {
         gpui::Task::ready(None)
     }
+    fn retry_message(
+        &self,
+        _: SessionId,
+        _: owncord_client::types::ClientMessageId,
+        _: &mut gpui::App,
+    ) {
+    }
+    fn discard_message(
+        &self,
+        _: SessionId,
+        _: owncord_client::types::ClientMessageId,
+        _: &mut gpui::App,
+    ) {
+    }
     fn typing(&self, _: SessionId, channel: ChannelId, _: &mut App) {
         self.0.10.borrow_mut().push(channel);
     }
