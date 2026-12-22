@@ -259,6 +259,7 @@ async fn block_drops_the_request_and_blocks_the_sender() {
     me.h.block_dm_request(me.sid, rid(r)).await.unwrap();
     assert_eq!(server.dm_request_state(r), Some("blocked"));
     assert_eq!(me.requests(), Vec::<i64>::new());
+    assert_eq!(me.view.blocks, vec![uid(21)], "the session's own list");
     assert_eq!(me.h.blocked_users(me.sid).await.unwrap(), vec![uid(21)]);
     assert!(me.dm_ids().is_empty());
 }

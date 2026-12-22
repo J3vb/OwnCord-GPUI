@@ -149,6 +149,8 @@ pub enum Key {
     SearchGroupHeader,
     /// The line of a hit in a thread.
     SearchInThread,
+    /// Stands for the words of a hit from a blocked user.
+    BlockedMessage,
     /// Loads the next page of hits.
     SearchLoadMore,
     /// Nothing matched.
@@ -1302,6 +1304,7 @@ fn english(key: Key) -> &'static str {
         Key::SearchCountMore => "{count}+ results",
         Key::SearchGroupHeader => "# {name} \u{b7} {count}",
         Key::SearchInThread => "in thread {name}",
+        Key::BlockedMessage => "Blocked message",
         Key::SearchLoadMore => "Load more",
         Key::SearchNone => "No results found",
         Key::SearchNoneHint => "Try fewer words or remove a filter.",

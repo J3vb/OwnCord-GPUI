@@ -16,6 +16,7 @@ use owncord_client::types::{
 };
 
 use crate::activity::Activity;
+use crate::blocks::Blocks;
 use crate::channel_tree::ChannelTree;
 use crate::composer_draft::ComposerDrafts;
 use crate::direct::DirectMessages;
@@ -49,6 +50,8 @@ pub struct Applied {
     pub dms: bool,
     /// The waiting message requests changed.
     pub requests: bool,
+    /// The blocked users changed.
+    pub blocks: bool,
     /// Message windows that changed.
     pub windows: usize,
     /// The group ended its session.
@@ -73,6 +76,8 @@ pub struct ViewModels {
     pub direct: Entity<DirectMessages>,
     /// The waiting DM message requests, by session (D-136).
     pub requests: Entity<DmRequests>,
+    /// The users the viewer has blocked, by session (D-174).
+    pub blocks: Entity<Blocks>,
     /// Navigation.
     pub navigator: Entity<Navigator>,
     /// Unsent composer text per conversation (no observers).
@@ -116,6 +121,7 @@ impl ViewModels {
             activity: cx.new(|_| Activity::new()),
             direct: cx.new(|_| DirectMessages::new()),
             requests: cx.new(|_| DmRequests::new()),
+            blocks: cx.new(|_| Blocks::new()),
             navigator: cx.new(|_| Navigator::new()),
             drafts: cx.new(|_| ComposerDrafts::new()),
             voice: cx.new(|_| VoiceCall::new()),
@@ -280,6 +286,7 @@ impl ViewModels {
                     out.activity |= self.activity.update(cx, |a, _| a.apply(delta));
                     out.dms |= self.direct.update(cx, |d, _| d.apply(delta));
                     out.requests |= self.requests.update(cx, |r, _| r.apply(delta));
+                    out.blocks |= self.blocks.update(cx, |b, _| b.apply(delta));
                     for (key, w) in &self.windows {
                         if w.update(cx, |w, _| w.apply(delta)) && !touched.contains(key) {
                             touched.push(*key);
@@ -305,6 +312,9 @@ impl ViewModels {
                 }
                 DeltaKind::DmRequestsChanged { .. } => {
                     out.requests |= self.requests.update(cx, |r, _| r.apply(delta));
+                }
+                DeltaKind::BlocksChanged { .. } => {
+                    out.blocks |= self.blocks.update(cx, |b, _| b.apply(delta));
                 }
                 kind => {
                     if let Some(key) = kind.window() {
@@ -337,6 +347,9 @@ impl ViewModels {
         }
         if out.requests {
             self.requests.update(cx, |_, cx| cx.notify());
+        }
+        if out.blocks {
+            self.blocks.update(cx, |_, cx| cx.notify());
         }
         if (out.dms || out.activity) && !out.ended {
             self.observe_dms(session, cx);

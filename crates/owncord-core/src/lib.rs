@@ -14,6 +14,7 @@ pub mod accumulator;
 pub mod actions;
 pub mod alerts;
 pub mod asset_api;
+pub mod blocks;
 pub mod connection;
 pub mod delta;
 pub mod dm_api;
@@ -42,6 +43,7 @@ pub use accumulator::{
 };
 pub use alerts::{AlertMemory, AlertSink, LiveAlert, ReplayGate};
 pub use asset_api::{AssetSource, NoAssets, RestAssets};
+pub use blocks::{BlockRead, BlockState};
 pub use connection::{
     Backoff, Connector, FrameReader, FrameWriter, SessionConfig, Socket, SystemClock,
     TransportConnector, WallClock,

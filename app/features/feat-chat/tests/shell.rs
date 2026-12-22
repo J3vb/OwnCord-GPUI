@@ -3430,6 +3430,37 @@ fn a_failed_search_offers_retry(cx: &mut TestAppContext) {
     assert_eq!(searches(&sent)[0], searches(&sent)[1], "the same search");
 }
 
+/// The words of a hit from a blocked user are replaced, and come back when
+/// the user is unblocked while the results are open.
+#[gpui::test]
+fn a_hit_from_a_blocked_user_hides_its_words(cx: &mut TestAppContext) {
+    let (_, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    script(&sent, 0, Ok(three_hits()));
+    search_for(&mut vcx, "lobby");
+    let hidden = |vcx: &mut VisualTestContext| {
+        [
+            "search-hit-blocked-0",
+            "search-hit-blocked-1",
+            "search-hit-blocked-2",
+        ]
+        .map(|s| vcx.debug_bounds(s).is_some())
+    };
+    assert_eq!(hidden(&mut vcx), [false; 3]);
+    vcx.update(|_, cx| {
+        fixtures::set_blocks(
+            &models,
+            session(),
+            vec![owncord_client::types::UserId::new(3).unwrap()],
+            cx,
+        );
+    });
+    vcx.run_until_parked();
+    assert_eq!(hidden(&mut vcx).iter().filter(|h| **h).count(), 1);
+    vcx.update(|_, cx| fixtures::set_blocks(&models, session(), vec![], cx));
+    vcx.run_until_parked();
+    assert_eq!(hidden(&mut vcx), [false; 3]);
+}
+
 /// 32S: no results, too many searches, an unfinished filter, too broad.
 #[gpui::test]
 fn the_other_states_read_as_designed(cx: &mut TestAppContext) {

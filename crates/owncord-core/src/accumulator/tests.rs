@@ -547,6 +547,26 @@ fn dm_requests_are_last_write_wins_and_the_session_end_clears_them() {
     assert!(view.dm_requests.is_empty());
 }
 
+#[test]
+fn blocks_are_last_write_wins_and_the_session_end_clears_them() {
+    let with = |ids: &[i64]| DeltaKind::BlocksChanged {
+        users: ids
+            .iter()
+            .map(|i| owncord_proto::UserId::new(*i).unwrap())
+            .collect(),
+    };
+    let mut a = DeltaAccumulator::new();
+    a.push(group(1, 1, vec![with(&[1, 2])]));
+    a.push(group(1, 2, vec![with(&[2])]));
+    let all = a.take_all();
+    assert_eq!(all.iter().map(|g| g.deltas.len()).sum::<usize>(), 1);
+    let mut view = DeltaView::default();
+    view.apply_all(all.iter());
+    assert_eq!(view.blocks.len(), 1);
+    view.apply_group(&group(1, 3, vec![DeltaKind::SessionEnded]));
+    assert!(view.blocks.is_empty());
+}
+
 // ---- property test -------------------------------------------------------
 
 #[derive(Debug, Clone)]

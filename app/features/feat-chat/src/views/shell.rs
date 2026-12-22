@@ -191,6 +191,7 @@ impl ServerShell {
             m.activity.clone(),
             m.direct.clone(),
         );
+        let blocks = m.blocks.clone();
         let pins = m.pins.clone();
         let threads = m.threads.clone();
         let tz = m.tz().clone();
@@ -383,6 +384,7 @@ impl ServerShell {
             super::chrome::voice_buttons(v.controls(), v.moderation())
         };
         let unread_rev = activity.read(cx).unread_rev();
+        subs.push(cx.observe(&blocks, |_, _, cx| cx.notify()));
         subs.push(cx.observe(&members, |this, _, cx| {
             this.remeasure_on_new_names(cx);
             cx.notify();

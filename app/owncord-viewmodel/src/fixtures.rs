@@ -453,6 +453,25 @@ pub fn set_requests(
     });
 }
 
+/// Replaces the users blocked in `session` as core does.
+pub fn set_blocks(
+    models: &Entity<ViewModels>,
+    session: SessionId,
+    users: Vec<UserId>,
+    cx: &mut App,
+) {
+    let group = DeltaGroup::new(
+        session,
+        Rev(101),
+        vec![DeltaKind::BlocksChanged {
+            users: users.into(),
+        }],
+    );
+    models.update(cx, |m, cx| {
+        m.apply_group(group, cx);
+    });
+}
+
 /// Sets `channel`'s unread and mention counters in `session`.
 pub fn set_unread(
     models: &Entity<ViewModels>,

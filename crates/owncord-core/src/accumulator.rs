@@ -509,6 +509,8 @@ pub struct DeltaView {
     pub dms: Vec<Arc<crate::rows::DmRow>>,
     /// The waiting DM message requests, newest first.
     pub dm_requests: Vec<Arc<crate::dm_requests::RequestRow>>,
+    /// The users the viewer has blocked, by id.
+    pub blocks: Vec<owncord_proto::UserId>,
     /// The server's policies.
     pub policies: Option<Arc<ServerPolicies>>,
     /// Sidebar pins.
@@ -660,6 +662,9 @@ impl DeltaView {
             }
             DeltaKind::DmRequestsChanged { requests } => {
                 self.dm_requests = requests.to_vec();
+            }
+            DeltaKind::BlocksChanged { users } => {
+                self.blocks = users.to_vec();
             }
             DeltaKind::PoliciesChanged { policies } => {
                 self.policies = Some(Arc::clone(policies));

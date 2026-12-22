@@ -223,6 +223,12 @@ pub enum DeltaKind {
         /// Every waiting request.
         requests: Arc<[Arc<crate::dm_requests::RequestRow>]>,
     },
+    /// The users the viewer has blocked, by id (the whole list; last write
+    /// wins).
+    BlocksChanged {
+        /// Every blocked user.
+        users: Arc<[UserId]>,
+    },
     /// The server's policies (upload limits, member activity, video cap,
     /// notification default, voice text chat). Last write wins.
     PoliciesChanged {
@@ -325,6 +331,7 @@ impl DeltaKind {
                 | Self::TimeoutsChanged { .. }
                 | Self::VoiceRosterChanged { .. }
                 | Self::DmRequestsChanged { .. }
+                | Self::BlocksChanged { .. }
         )
     }
 

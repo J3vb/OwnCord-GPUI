@@ -14,6 +14,7 @@
 
 pub mod activity;
 pub mod autocomplete;
+pub mod blocks;
 pub mod channel_tree;
 pub mod composer_draft;
 pub mod direct;
@@ -43,6 +44,7 @@ pub mod time;
 pub mod voice;
 
 pub use activity::Activity;
+pub use blocks::Blocks;
 pub use channel_tree::{ChannelGroup, ChannelTree, GroupKey, VoiceParticipant, group_channels};
 pub use composer_draft::{ComposerDrafts, DraftKey};
 pub use direct::{DirectMessages, DmEntry, title_of};

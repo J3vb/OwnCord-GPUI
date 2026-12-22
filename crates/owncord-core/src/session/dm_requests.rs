@@ -5,8 +5,8 @@
 
 use std::sync::Arc;
 
-use owncord_proto::payloads::{DmList, DmRequest, DmRequestList};
-use owncord_proto::{ChannelId, DecodeError, DmRequestId, Envelope};
+use owncord_proto::payloads::{DmList, DmRequest, DmRequestList, DmRequestState};
+use owncord_proto::{ChannelId, DecodeError, DmRequestId, Envelope, UserId};
 use tokio::sync::oneshot;
 
 use super::server_frames::with_retries;
@@ -29,6 +29,8 @@ pub(super) struct RequestDecided {
     id: DmRequestId,
     /// The DM an accept opens.
     channel: Option<ChannelId>,
+    /// The decision blocks the sender (`None` inside: not held any more).
+    block: Option<Option<UserId>>,
     /// The DM close count when the route was called.
     closes: u64,
     result: Result<(), ApiError>,
@@ -75,6 +77,10 @@ impl Task {
     /// `dm_request`.
     pub(super) fn dispatch_dm_request(&mut self, env: &Envelope<'_>) -> Result<(), DecodeError> {
         let r: DmRequest = decode(env)?;
+        // Blocked from the inbox of another device: the list moved.
+        if r.state == DmRequestState::Blocked {
+            self.start_block_read();
+        }
         let d = self.domain.apply_dm_request(&r);
         self.emit(d);
         Ok(())
@@ -89,7 +95,9 @@ impl Task {
         decision: RequestDecision,
         reply: DecisionReply,
     ) {
-        let channel = self.domain.request(id).map(|r| r.channel);
+        let held = self.domain.request(id);
+        let channel = held.as_ref().map(|r| r.channel);
+        let sender = held.map(|r| r.sender.id);
         if decision == RequestDecision::Accept && channel.is_none() {
             let gone = owncord_transport::TransportError::Http {
                 status: 404,
@@ -113,6 +121,7 @@ impl Task {
             let done = RequestDecided {
                 id,
                 channel: channel.filter(|_| decision == RequestDecision::Accept),
+                block: (decision == RequestDecision::Block).then_some(sender),
                 closes,
                 result,
                 dms,
@@ -123,6 +132,16 @@ impl Task {
     }
 
     pub(super) fn finish_request_decided(&mut self, done: RequestDecided) {
+        match done.block {
+            Some(Some(sender)) if done.result.is_ok() => {
+                let d = self.domain.apply_block(sender, true);
+                self.emit(d);
+            }
+            // The server blocks before it marks the request, so the block
+            // may stand after a failure.
+            Some(_) => self.start_block_read(),
+            None => {}
+        }
         match done.result {
             Ok(()) => {
                 // The server's 200 is the word: the request leaves at once,

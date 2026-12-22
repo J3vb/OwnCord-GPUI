@@ -841,6 +841,7 @@ fn hit_list(
     let c = t.colors;
     let known = authors(shell, cx);
     let tz = shell.models.read(cx).tz().clone();
+    let blocks = shell.models.read(cx).blocks.read(cx).clone();
     let hits = panel.results.hits();
     let terms = panel.results.terms();
     let mut out: Vec<AnyElement> = Vec::new();
@@ -881,11 +882,17 @@ fn hit_list(
             };
             let (name, color) = author_of(hit, &known);
             let when = hit_time(hit, &tz).map(|l| time_text(time_label(l, shell.today)));
-            let content = if hit.content.is_empty() {
+            let hidden = blocks.is_blocked(panel.session, hit.user.id);
+            let blocked = hidden.then(|| Text::new(Key::BlockedMessage).resolve());
+            let content = if let Some(words) = &blocked {
+                words.as_ref()
+            } else if hit.content.is_empty() {
                 hit.sticker.as_ref().map_or("", |s| s.name.as_str())
             } else {
                 hit.content.as_str()
             };
+            // No mark in the stand-in: its words are not the hit's.
+            let terms = if hidden { &[] } else { terms };
             let preview = hit_preview(content, terms, &Text::new(Key::NoticeSpoiler).resolve());
             let mark = HighlightStyle {
                 background_color: Some(c.yellow.opacity(0.28)),
@@ -977,9 +984,12 @@ fn hit_list(
                             })
                             .child(
                                 div()
+                                    .when(hidden, |d| {
+                                        d.debug_selector(move || format!("search-hit-blocked-{i}"))
+                                    })
                                     .line_clamp(3)
                                     .text_size(t.text.sm)
-                                    .text_color(c.text_normal)
+                                    .text_color(if hidden { c.text_muted } else { c.text_normal })
                                     .child(text),
                             ),
                     )
