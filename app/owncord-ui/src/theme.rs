@@ -90,6 +90,8 @@ pub struct Colors {
     pub yellow: Hsla,
     /// Do not disturb, unread badges.
     pub red: Hsla,
+    /// The fill of a button that joins or accepts (`--success-fill`).
+    pub success_fill: Hsla,
     /// Destructive button fill.
     pub danger_fill: Hsla,
     /// Destructive button hovered.

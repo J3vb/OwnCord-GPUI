@@ -5,7 +5,7 @@
 //! composer); right member list; bottom bar (user bar, DM tabs, Direct).
 
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -86,6 +86,8 @@ pub struct ServerShell {
     own_typing: OwnTyping,
     /// The ring in the composer: slow mode and the length limit (UI-52).
     pub(crate) ring: Entity<ComposerRing>,
+    /// The "joined" rows the viewer waved at, since signing in.
+    waved: HashSet<(SessionId, MessageId)>,
     pub(crate) open: Option<OpenWindow>,
     pub(crate) today: Date,
     /// `today` for the row renderer, which outlives a borrow of the shell.
@@ -403,6 +405,7 @@ impl ServerShell {
             composer,
             own_typing: OwnTyping::default(),
             ring,
+            waved: HashSet::new(),
             open: None,
             today,
             today_cell,
@@ -899,6 +902,41 @@ impl ServerShell {
             self.autocomplete_reset();
             self.cancel_reply(cx);
             self.keep_draft(cx);
+        }
+    }
+
+    /// Whether the viewer waved at the "joined" row `message`.
+    pub(crate) fn has_waved(&self, message: MessageId) -> bool {
+        self.open
+            .as_ref()
+            .is_some_and(|o| self.waved.contains(&(o.session, message)))
+    }
+
+    /// Waves at the new member of the "joined" row `message`: an ordinary
+    /// message that replies to it, once per row.
+    pub(crate) fn wave(
+        &mut self,
+        channel: ChannelId,
+        message: MessageId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self.open.as_ref().map(|o| o.session) else {
+            return;
+        };
+        if self.has_waved(message) {
+            return;
+        }
+        let to = ReplyTo {
+            id: message,
+            ping: true,
+        };
+        let sent = self
+            .chat
+            .send_reply(session, channel, "\u{1F44B}".to_owned(), to, cx);
+        if sent.is_ok() {
+            self.waved.insert((session, message));
+            window.refresh();
         }
     }
 

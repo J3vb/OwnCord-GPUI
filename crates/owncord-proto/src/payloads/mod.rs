@@ -32,7 +32,7 @@ pub use actions::{
 };
 pub use channels::{ChannelCreate, ChannelDelete, ChannelUpdate};
 pub use chat::{
-    Attachment, ChannelFocus, ChatDeleted, ChatEdited, ChatMessage, ChatSend, ChatSendOk,
+    Attachment, CallInfo, ChannelFocus, ChatDeleted, ChatEdited, ChatMessage, ChatSend, ChatSendOk,
     GroupEvent, ImportedAuthor, MAX_MESSAGE_CHARS, MessageAuthor, MessageKind, ReferencedAuthor,
     ReferencedMessage, ThreadFocus, Timestamp, WebhookAuthor, message_too_long,
 };

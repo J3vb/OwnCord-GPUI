@@ -19,9 +19,10 @@ use std::time::Duration;
 
 use owncord_core::presence::PresenceChange;
 use owncord_core::{
-    ConnectionState, Connector, DeltaView, FailReason, HistorySource, MessageKey, RowState,
-    ServerSession, SessionCommand, SessionConfig, SessionHandle, SessionParams, SharedAccumulator,
-    TerminalReason, TransportConnector, VisiblePanes, VoiceFrame, VoiceSignal, WindowKey,
+    ConnectionState, Connector, DeltaView, FailReason, HistoryEdge, HistorySource, MessageKey,
+    RowState, ServerSession, SessionCommand, SessionConfig, SessionHandle, SessionParams,
+    SharedAccumulator, TerminalReason, TransportConnector, VisiblePanes, VoiceFrame, VoiceSignal,
+    WindowKey,
 };
 use owncord_proto::payloads::{UserStatus, VoiceSpeak};
 use owncord_proto::{ChannelId, ClientMessageId, SessionId, WsErrorCode};
@@ -1186,11 +1187,12 @@ async fn a_failed_fetch_is_retried() {
 }
 
 /// A revalidation refused with a 4xx (here a deleted channel) is not tried
-/// again: the window stays stale until the next connection.
+/// again by itself: the window says so, and is read when the reader asks
+/// again or on the next connection.
 #[tokio::test(start_paused = true)]
 async fn a_refused_fetch_is_not_retried() {
     let server = server();
-    server.post(1, 2, "a");
+    let a = server.post(1, 2, "a");
     let conn = MemConnector::new(server.clone());
     let history = HeldHistory::new(server.history());
     history.fail_status.store(404, Ordering::SeqCst);
@@ -1206,6 +1208,14 @@ async fn a_refused_fetch_is_not_retried() {
     tokio::time::sleep(Duration::from_secs(10)).await;
     assert_eq!(history.calls.load(Ordering::SeqCst), calls, "no retry");
     assert!(h.ids(1).is_empty());
+    let window = WindowKey(ch(1));
+    assert_eq!(h.view.history[&window].0, HistoryEdge::Failed);
+    // The reader asks again: the newest page is read, not an older one.
+    h.handle
+        .command(SessionCommand::LoadOlder { window })
+        .unwrap();
+    h.window(1, &[a]).await;
+    assert_eq!(h.view.history[&window].0, HistoryEdge::End);
     h.finish().await;
 }
 

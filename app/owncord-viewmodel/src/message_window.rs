@@ -537,6 +537,7 @@ mod tests {
             pinned: false,
             thread: None,
             group_event: None,
+            call: None,
             state: RowState::Delivered,
         })
     }

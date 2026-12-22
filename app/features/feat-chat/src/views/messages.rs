@@ -211,7 +211,61 @@ pub(crate) fn kind_line(
         author: &row.author_name,
         name_of: &name_of,
     };
-    super::kind_row::group_line(row, &who).or_else(|| super::kind_row::pin_line(row, &who))
+    use super::kind_row::{call_line, fallback_line, group_line, pin_line, welcome_line};
+    Some(
+        group_line(row, &who)
+            .or_else(|| pin_line(row, &who))
+            .or_else(|| call_line(row, &who))
+            .or_else(|| welcome_line(row, &who))
+            .unwrap_or_else(|| fallback_line(row)),
+    )
+}
+
+/// The button of the kind row `row`, `None` where the viewer cannot use it.
+fn kind_button(
+    offer: super::kind_row::Offer,
+    row: &MessageRow,
+    ix: usize,
+    ctx: &RowContext,
+    cx: &App,
+) -> Option<AnyElement> {
+    use super::kind_row::{Offer, offer_button};
+    let channel = row.channel;
+    let shell = ctx.shell.clone();
+    let m = ctx.models.read(cx);
+    match offer {
+        // Not while the viewer is in this call.
+        Offer::Join => m
+            .voice
+            .read(cx)
+            .joins_on_click(ctx.session, channel, true)
+            .then(|| {
+                let join = Rc::new(move |_: &mut Window, cx: &mut App| {
+                    shell
+                        .update(cx, |s, cx| s.click_voice_channel(channel, cx))
+                        .ok();
+                });
+                let label = Text::new(Key::CallRowJoin);
+                offer_button(ix, "call-join", offer, label, Some(join), cx)
+            }),
+        Offer::Wave => {
+            let message = row.server_id()?;
+            let may_send = m.tree.read(cx).channel(channel)?.can_send == Some(true);
+            if !may_send {
+                return None;
+            }
+            let waved = ctx.shell.upgrade()?.read(cx).has_waved(message);
+            let wave = (!waved).then(|| -> super::kind_row::OnClick {
+                Rc::new(move |window, cx| {
+                    shell
+                        .update(cx, |s, cx| s.wave(channel, message, window, cx))
+                        .ok();
+                })
+            });
+            let label = Text::new(if waved { Key::Waved } else { Key::Wave });
+            Some(offer_button(ix, "welcome-wave", offer, label, wave, cx))
+        }
+    }
 }
 
 fn row(
@@ -243,7 +297,10 @@ fn row(
                 shell.update(cx, |s, cx| s.open_pins(cx)).ok();
             })
         });
-        return super::kind_row::kind_row(ix, line, time, (day, new_line), open_pins, cx);
+        let button = line
+            .offer
+            .and_then(|offer| kind_button(offer, &r.row, ix, ctx, cx));
+        return super::kind_row::kind_row(ix, line, time, (day, new_line), open_pins, button, cx);
     }
     let key = r.row.key;
     let revealed = ctx.revealed.borrow().get(&key).cloned().unwrap_or_default();

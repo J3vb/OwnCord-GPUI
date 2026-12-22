@@ -295,6 +295,23 @@ pub struct ChatMessage {
     /// malformed block reads as absent.
     #[serde(default, deserialize_with = "lenient")]
     pub group_event: Option<GroupEvent>,
+    /// The call a `call` row records. A malformed block reads as absent.
+    #[serde(default, deserialize_with = "lenient")]
+    pub call: Option<CallInfo>,
+}
+
+/// The `call` block of a DM's call log row (protocol.md): the server sends
+/// it when the call starts and once more, on `chat_edited`, when it ended.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct CallInfo {
+    /// When the call started.
+    pub started_at: Timestamp,
+    /// When the last person left; `None` while the call is live.
+    #[serde(default)]
+    pub ended_at: Option<Timestamp>,
+    /// Who was in the call at any point.
+    #[serde(default)]
+    pub participants: Vec<UserId>,
 }
 
 /// The `group_event` block of a group DM row (api.md "Group DMs",
@@ -334,6 +351,7 @@ impl fmt::Debug for ChatMessage {
             .field("imported", &self.imported_author.is_some())
             .field("link_previews", &self.link_previews.len())
             .field("group_event", &self.group_event.is_some())
+            .field("call", &self.call.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -393,6 +411,9 @@ pub struct ChatEdited {
     /// Mentioned users (replaces the stored set).
     #[serde(default)]
     pub mentions: Vec<UserId>,
+    /// The finished call, when a call log row's call ended.
+    #[serde(default, deserialize_with = "lenient")]
+    pub call: Option<CallInfo>,
 }
 
 impl ServerPayload for ChatEdited {
@@ -574,6 +595,26 @@ mod tests {
         let leave = group_event_of(r#""kind":"group_leave","group_event":{}"#).unwrap();
         assert_eq!(leave, GroupEvent::default());
         assert_eq!(group_event_of(r#""kind":"call""#), None);
+    }
+
+    #[test]
+    fn a_call_row_carries_its_call_live_and_ended() {
+        let live = authors_of(
+            r#""kind":"call","call":{"started_at":"2026-12-22T10:00:00Z","ended_at":null,"participants":[7]}"#,
+        );
+        let call = live.call.unwrap();
+        assert_eq!((call.ended_at, call.participants.len()), (None, 1));
+        assert_eq!(
+            authors_of(r#""kind":"call","call":{"ended_at":5}"#).call,
+            None
+        );
+        let end: ChatEdited = serde_json::from_str(
+            r#"{"message_id":1,"channel_id":2,"content":"x","edited_at":null,"kind":"call",
+                "call":{"started_at":"2026-12-22T10:00:00Z","ended_at":"2026-12-22T10:05:00Z","participants":[7,8]},
+                "mentions":[]}"#,
+        )
+        .unwrap();
+        assert_eq!(end.call.unwrap().participants.len(), 2);
     }
 
     #[test]

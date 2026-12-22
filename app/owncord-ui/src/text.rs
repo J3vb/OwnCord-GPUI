@@ -1063,6 +1063,40 @@ pub enum Key {
     GroupIcon,
     /// "{author} removed the group icon".
     GroupIconRemoved,
+    /// A live call's row: "{name} started a call".
+    CallRowLive,
+    /// The live row's Join button.
+    CallRowJoin,
+    /// "{name} started a call that lasted {count} minutes".
+    CallRowMinutes,
+    /// [`Key::CallRowMinutes`] for one minute.
+    CallRowMinute,
+    /// "{name} started a call that lasted a few seconds".
+    CallRowSeconds,
+    /// "You missed a call from {name} that lasted {count} minutes".
+    CallRowMissedMinutes,
+    /// [`Key::CallRowMissedMinutes`] for one minute.
+    CallRowMissedMinute,
+    /// "You missed a call from {name} that lasted a few seconds".
+    CallRowMissedSeconds,
+    /// A welcome row's greetings, one per row by its id.
+    Welcome0,
+    /// The second greeting.
+    Welcome1,
+    /// The third greeting.
+    Welcome2,
+    /// The fourth greeting.
+    Welcome3,
+    /// The fifth greeting.
+    Welcome4,
+    /// A welcome row's button.
+    Wave,
+    /// The button once the viewer waved.
+    Waved,
+    /// History that could not be read.
+    MessagesLoadFailed,
+    /// Reads it again.
+    MessagesRetry,
     /// The member panel's accessible name: "Group members".
     GroupPanelLabel,
     /// The member panel's heading, "Members: {count}".
@@ -1775,6 +1809,23 @@ fn english(key: Key) -> &'static str {
         Key::GroupRenameCleared => "{author} removed the group name",
         Key::GroupIcon => "{author} changed the group icon",
         Key::GroupIconRemoved => "{author} removed the group icon",
+        Key::CallRowLive => "{name} started a call",
+        Key::CallRowJoin => "Join",
+        Key::CallRowMinutes => "{name} started a call that lasted {count} minutes",
+        Key::CallRowMinute => "{name} started a call that lasted 1 minute",
+        Key::CallRowSeconds => "{name} started a call that lasted a few seconds",
+        Key::CallRowMissedMinutes => "You missed a call from {name} that lasted {count} minutes",
+        Key::CallRowMissedMinute => "You missed a call from {name} that lasted 1 minute",
+        Key::CallRowMissedSeconds => "You missed a call from {name} that lasted a few seconds",
+        Key::Welcome0 => "{name} just joined. Say hi!",
+        Key::Welcome1 => "Welcome, {name}. We hope you brought snacks.",
+        Key::Welcome2 => "{name} just showed up.",
+        Key::Welcome3 => "Everyone welcome {name}!",
+        Key::Welcome4 => "Glad you're here, {name}.",
+        Key::Wave => "👋 Wave to say hi!",
+        Key::Waved => "👋 Waved",
+        Key::MessagesLoadFailed => "Couldn't load messages",
+        Key::MessagesRetry => "Retry",
         Key::GroupPanelLabel => "Group members",
         Key::GroupMembersHeading => "Members: {count}",
         Key::GroupAddPeople => "Add People",

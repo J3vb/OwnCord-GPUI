@@ -18,7 +18,7 @@ pub use owncord_core::{
     SEARCH_PAGE, SearchFailure, SearchRequest, SearchSort, SharedAccumulator, UnreadRow,
     VisiblePanes, WindowKey, rich_of,
 };
-pub use owncord_core::{LinkCards, ServerPolicies};
+pub use owncord_core::{CallRow, LinkCards, ServerPolicies};
 pub use owncord_persist::AppPaths;
 pub use owncord_proto::RequestId;
 pub use owncord_proto::payloads::{

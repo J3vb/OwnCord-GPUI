@@ -471,3 +471,84 @@ fn a_jump_scrolls_to_the_message(cx: &mut TestAppContext) {
         found: false
     }));
 }
+
+/// A read that failed says so over the rows, with a Retry that asks for the
+/// same end; the first read says it in the middle.
+#[gpui::test]
+fn failed_reads_say_so_and_retry_asks_again(cx: &mut TestAppContext) {
+    let mut o = open(cx);
+    let ends = |o: &mut Open, older, newer| {
+        o.window.update(&mut o.vcx, |win, cx| {
+            win.apply(&delta(
+                2,
+                DeltaKind::HistoryChanged {
+                    window: w(),
+                    older,
+                    newer,
+                },
+            ));
+            cx.notify();
+        });
+        o.vcx.run_until_parked();
+    };
+    let retry = |o: &mut Open| {
+        o.events.borrow_mut().clear();
+        let at = o.vcx.debug_bounds("messages-retry").unwrap().center();
+        o.vcx.simulate_click(at, gpui::Modifiers::default());
+        o.events.borrow().clone()
+    };
+    // Far from the oldest row nothing is said.
+    ends(&mut o, HistoryEdge::Failed, HistoryEdge::End);
+    assert!(o.vcx.debug_bounds("messages-older-failed").is_none());
+    o.scroll_to(0, 0.);
+    let first = o.vcx.debug_bounds("row-101").unwrap();
+    assert!(o.vcx.debug_bounds("messages-older-failed").is_some());
+    assert!(retry(&mut o).contains(&MessageListEvent::NeedOlder));
+
+    ends(&mut o, HistoryEdge::Loading, HistoryEdge::End);
+    assert!(o.vcx.debug_bounds("messages-older-failed").is_none());
+    assert!(o.vcx.debug_bounds("messages-older-loading").is_some());
+    assert_eq!(
+        o.vcx.debug_bounds("row-101").unwrap(),
+        first,
+        "no row moved"
+    );
+
+    o.scroll_to(195, 0.);
+    ends(&mut o, HistoryEdge::More, HistoryEdge::Failed);
+    assert!(o.vcx.debug_bounds("messages-newer-failed").is_some());
+    assert!(retry(&mut o).contains(&MessageListEvent::NeedNewer));
+
+    // Few rows, all in view while the list follows its end.
+    o.window.update(&mut o.vcx, |win, cx| {
+        win.apply(&delta(
+            3,
+            DeltaKind::WindowSnapshot {
+                window: w(),
+                rev: Rev(3),
+                rows: fixtures::messages(CH, 5),
+                stale: false,
+            },
+        ));
+        cx.notify();
+    });
+    ends(&mut o, HistoryEdge::Loading, HistoryEdge::End);
+    assert!(o.vcx.debug_bounds("messages-older-loading").is_some());
+
+    // No rows at all: the first read failed.
+    o.window.update(&mut o.vcx, |win, cx| {
+        win.apply(&delta(
+            4,
+            DeltaKind::WindowSnapshot {
+                window: w(),
+                rev: Rev(4),
+                rows: Arc::from(Vec::new()),
+                stale: false,
+            },
+        ));
+        cx.notify();
+    });
+    ends(&mut o, HistoryEdge::Failed, HistoryEdge::End);
+    assert!(o.vcx.debug_bounds("message-skeleton").is_none());
+    assert_eq!(retry(&mut o), [MessageListEvent::NeedOlder]);
+}

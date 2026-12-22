@@ -134,6 +134,7 @@ pub fn messages_with(channel: i64, texts: &[impl AsRef<str>]) -> Arc<[Arc<Messag
                 pinned: false,
                 thread: None,
                 group_event: None,
+                call: None,
                 state: RowState::Delivered,
             })
         })
@@ -383,6 +384,7 @@ pub fn group_row(
         pinned: false,
         thread: None,
         group_event: Some(event),
+        call: None,
         state: RowState::Delivered,
     })
 }

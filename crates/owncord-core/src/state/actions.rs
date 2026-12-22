@@ -653,6 +653,7 @@ mod tests {
             content: long,
             edited_at: None,
             attachments: None,
+            call: None,
             mentions: Vec::new(),
         });
         assert_eq!(d.len(), 2, "the parent and its reply change");
@@ -752,6 +753,7 @@ mod tests {
             content: "new".into(),
             edited_at: None,
             attachments: None,
+            call: None,
             mentions: Vec::new(),
         };
         let delete = |id| ChatDeleted {

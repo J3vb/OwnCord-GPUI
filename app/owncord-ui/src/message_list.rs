@@ -11,6 +11,8 @@
 //! - History paging requests as [`MessageListEvent`]s when the reader nears
 //!   either end of what the window holds; the feature turns them into
 //!   client commands (this crate never calls the client).
+//! - A wheel while older history loads and a "Couldn't load messages" note
+//!   with Retry where a read failed, both over the rows, so none moves.
 //! - Its empty states (UI-07): placeholder rows while the first rows load,
 //!   and the owner's start view once the window holds the whole, empty,
 //!   history.
@@ -19,12 +21,16 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Context, Entity, EventEmitter, IntoElement, ListAlignment, ListOffset,
-    ListState, ParentElement as _, Pixels, Render, Styled as _, Subscription, Window, canvas, div,
-    list, px,
+    AnyElement, App, Context, Div, Entity, EventEmitter, InteractiveElement as _, IntoElement,
+    ListAlignment, ListOffset, ListState, ParentElement as _, Pixels, Render,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, div, list, px,
 };
 use owncord_client::types::{HistoryEdge, MessageId, MessageKey};
 use owncord_viewmodel::{ListChange, MessageWindow, WindowRow};
+
+use crate::kit::spinner;
+use crate::text::{Key, Text};
+use crate::theme::Theme;
 
 /// Rows from an end of the held rows at which the next page is asked for.
 /// A page is 100 rows, so the reader never reaches the end of a loaded page
@@ -39,6 +45,10 @@ const RETRY_FAILED_AFTER: Duration = Duration::from_secs(2);
 /// How far beyond the viewport rows are laid out, so a fast fling does not
 /// show blank space.
 const OVERDRAW: Pixels = px(800.);
+
+/// What the older end says shows this close to the oldest held row: a page
+/// is asked for well ahead, and most readers never see it load.
+const NEAR_OLDEST: Pixels = px(400.);
 
 /// How far above the end the reader counts as away from it.
 const AWAY: Pixels = px(100.);
@@ -84,9 +94,10 @@ pub type RenderStart = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 /// What an empty list shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EmptyState {
-    /// Rows are on their way (or the first page failed and is retried):
-    /// placeholder rows.
+    /// Rows are on their way: placeholder rows.
     Loading,
+    /// The first rows could not be read: a note with Retry.
+    Failed,
     /// The conversation has no message at all: the start view.
     Start,
 }
@@ -96,6 +107,7 @@ pub fn empty_state(w: &MessageWindow) -> Option<EmptyState> {
     match (w.is_empty(), w.older()) {
         (false, _) => None,
         (true, HistoryEdge::End) => Some(EmptyState::Start),
+        (true, HistoryEdge::Failed) => Some(EmptyState::Failed),
         (true, _) => Some(EmptyState::Loading),
     }
 }
@@ -484,6 +496,17 @@ impl Render for MessageList {
                     .child(crate::components::MessageSkeleton)
                     .into_any_element();
             }
+            Some(EmptyState::Failed) => {
+                return div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(12.))
+                    .children(failed_note(&MessageListEvent::NeedOlder, cx))
+                    .into_any_element();
+            }
             Some(EmptyState::Start) => {
                 let start = self
                     .render_start
@@ -525,9 +548,123 @@ impl Render for MessageList {
         .size_full()
         .pb(self.bottom_padding);
         div()
+            .relative()
             .size_full()
             .child(rows)
             .child(laid_out)
+            .children(self.end_notes(cx))
             .into_any_element()
     }
+}
+
+impl MessageList {
+    /// Whether the reader is within [`NEAR_OLDEST`] of the oldest held row.
+    /// In pixels: a list that follows its tail names the end as its top row,
+    /// even when all its rows are in view. Rows not laid out yet count as
+    /// nothing, but then the [`OVERDRAW`] below them does.
+    fn near_oldest(&self) -> bool {
+        -self.list.scroll_px_offset_for_scrollbar().y < NEAR_OLDEST
+    }
+
+    /// What is said over the rows about the pages at either end, while the
+    /// reader is near that end.
+    fn end_notes(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let (older, newer) = {
+            let w = self.window.read(cx);
+            (w.older(), w.newer())
+        };
+        if !matches!(older, HistoryEdge::Loading | HistoryEdge::Failed)
+            && newer != HistoryEdge::Failed
+        {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        if older == HistoryEdge::Loading && self.near_oldest() {
+            let color = Theme::of(cx).colors.text_muted;
+            out.push(
+                div()
+                    .debug_selector(|| "messages-older-loading".into())
+                    .absolute()
+                    .top(px(8.))
+                    .left_0()
+                    .right_0()
+                    .flex()
+                    .justify_center()
+                    .text_color(color)
+                    .child(spinner())
+                    .into_any_element(),
+            );
+        }
+        if older == HistoryEdge::Failed && self.near_oldest() {
+            let note = failed_banner("messages-older-failed", MessageListEvent::NeedOlder, cx);
+            out.push(note.top(px(8.)).into_any_element());
+        }
+        if newer == HistoryEdge::Failed && self.viewport().near_end {
+            let note = failed_banner("messages-newer-failed", MessageListEvent::NeedNewer, cx);
+            // Above the owner's "Jump to Present".
+            out.push(note.bottom(px(52.)).into_any_element());
+        }
+        out
+    }
+}
+
+/// "Couldn't load messages" and its Retry, which asks the owner for `again`.
+fn failed_note(again: &MessageListEvent, cx: &mut Context<MessageList>) -> [AnyElement; 2] {
+    let t = Theme::of(cx);
+    let c = t.colors;
+    let again = *again;
+    [
+        div()
+            .text_size(t.text.sm)
+            .text_color(c.text_muted)
+            .child(Text::new(Key::MessagesLoadFailed).resolve())
+            .into_any_element(),
+        div()
+            .id("messages-retry")
+            .debug_selector(|| "messages-retry".into())
+            .px(px(16.))
+            .py(px(4.))
+            .rounded(t.radius.sm)
+            .border_1()
+            .border_color(c.text_muted)
+            .text_size(t.text.sm)
+            .text_color(c.text_muted)
+            .cursor_pointer()
+            .hover(move |s| s.bg(c.bg_hover).text_color(c.text_normal))
+            .child(Text::new(Key::MessagesRetry).resolve())
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(again)))
+            .into_any_element(),
+    ]
+}
+
+/// The note as a small banner in the middle of an end of the list; the
+/// caller says which end.
+fn failed_banner(
+    name: &'static str,
+    again: MessageListEvent,
+    cx: &mut Context<MessageList>,
+) -> Div {
+    let [text, retry] = failed_note(&again, cx);
+    let t = Theme::of(cx);
+    div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .flex()
+        .justify_center()
+        .child(
+            div()
+                .debug_selector(move || name.into())
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .px(px(12.))
+                .py(px(6.))
+                .rounded(t.radius.md)
+                .bg(t.colors.bg_secondary)
+                .shadow_md()
+                .occlude()
+                .child(text)
+                .child(retry),
+        )
 }

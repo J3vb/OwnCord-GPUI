@@ -7,8 +7,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use owncord_proto::payloads::{
-    Attachment, ChannelKind, ChatMessage, GroupEvent, LinkPreview, MessageKind, NotificationLevel,
-    ReactionAction, ReadyChannel, UploadPolicy, UserStatus, WireCategory, WireEmoji, WireSticker,
+    Attachment, CallInfo, ChannelKind, ChatMessage, GroupEvent, LinkPreview, MessageKind,
+    NotificationLevel, ReactionAction, ReadyChannel, UploadPolicy, UserStatus, WireCategory,
+    WireEmoji, WireSticker,
 };
 use owncord_proto::{
     CategoryId, ChannelId, ClientMessageId, MessageId, RoleId, UserId, WsErrorCode,
@@ -228,8 +229,32 @@ pub struct MessageRow {
     /// What a group DM row records (who was added, the new name, ...);
     /// `Some` only on the `group_*` kinds. Data, not text: the views word it.
     pub group_event: Option<GroupEvent>,
+    /// The call a DM's call log row records.
+    pub call: Option<Arc<CallRow>>,
     /// Delivery state.
     pub state: RowState,
+}
+
+/// The call a DM's call log row records.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallRow {
+    /// When it started (RFC 3339 text).
+    pub started_at: Arc<str>,
+    /// When the last person left; `None` while it is live.
+    pub ended_at: Option<Arc<str>>,
+    /// Who was in it at any point.
+    pub participants: Arc<[UserId]>,
+}
+
+impl CallRow {
+    /// The call as the server sent it.
+    pub fn from_wire(c: &CallInfo) -> Self {
+        Self {
+            started_at: Arc::from(c.started_at.0.as_str()),
+            ended_at: c.ended_at.as_ref().map(|t| Arc::from(t.0.as_str())),
+            participants: c.participants.as_slice().into(),
+        }
+    }
 }
 
 /// The server cuts a reply snippet to this many characters.
@@ -490,6 +515,7 @@ impl MessageRow {
             pinned: m.pinned,
             thread: m.thread.as_ref().map(|t| t.id),
             group_event: m.group_event.clone(),
+            call: m.call.as_ref().map(|c| Arc::new(CallRow::from_wire(c))),
             state: RowState::Delivered,
         }
     }

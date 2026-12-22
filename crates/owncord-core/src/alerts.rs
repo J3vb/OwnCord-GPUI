@@ -194,6 +194,7 @@ mod tests {
             imported_author: None,
             link_previews: Vec::new(),
             group_event: None,
+            call: None,
         }
     }
 

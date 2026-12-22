@@ -2931,7 +2931,11 @@ impl Task {
             SessionCommand::VoiceResync => self.owe_voice_resync(),
             // Offline, pages wait: the reconnect revalidates every window.
             SessionCommand::LoadOlder { window } if live.is_some() => {
-                self.start_page(window, PageDir::Older);
+                if self.domain.first_read_failed(window) {
+                    self.start_fetch(window);
+                } else {
+                    self.start_page(window, PageDir::Older);
+                }
             }
             SessionCommand::LoadNewer { window } if live.is_some() => {
                 self.start_page(window, PageDir::Newer);
@@ -3418,7 +3422,10 @@ impl Task {
                     }
                 }
             }
-            Err(_) => self.domain.fail_fetch(ticket),
+            Err(_) => {
+                let d = self.domain.fail_fetch(ticket, online);
+                self.emit(d.into_iter().collect());
+            }
         }
         // Reap finished and aborted fetch tasks so the set stays small.
         while self.aux.try_join_next().is_some() {}

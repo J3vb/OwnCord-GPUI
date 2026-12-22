@@ -1752,3 +1752,17 @@ Neutral, factual wording only: this repository is public.
 - Fix: a throwaway example in `feat-chat` that opens `ServerShell` over the `fixtures` session with a stub `ChatActions` needs none of it. Run it under Xvfb with `VK_ICD_FILENAMES` set to lavapipe (G-080) and capture the root window.
 - Date: 2026-12-22; Status: resolved (2026-12-22).
 - Refs: `app/features/feat-chat`, `app/owncord-app/examples/measure.rs`.
+
+### G-632 A list that follows its end names the end as its top row
+- Symptom: the wheel for older history never showed in a channel with a few messages, though its first row was in view.
+- Cause: while a GPUI `ListState` with `FollowMode::Tail` follows, `logical_scroll_top` is the item count, and `bounds_for_item` answers `None` for every row.
+- Fix: ask in pixels (`scroll_px_offset_for_scrollbar`), as `MessageList::near_oldest` does. Rows not laid out yet count as no height, but the overdraw below them does.
+- Date: 2026-12-22; Status: resolved (2026-12-22).
+- Refs: `app/owncord-ui/src/message_list.rs`, gpui 0.3.0 `elements/list.rs`.
+
+### G-633 `the_user_bar_mutes_and_deafens` fails on a very busy machine
+- Symptom: `feat-chat`'s shell test fails with "over the budget" when several test programs run at once; alone it passes.
+- Cause: the mute buttons' budget runs on real time (`Voice::allow_toggle` takes an `Instant`), so slow clicks no longer land in one budget window.
+- Fix: none yet; run the test programs one after another.
+- Date: 2026-12-22; Status: open.
+- Refs: `app/features/feat-chat/tests/shell.rs`, `app/owncord-viewmodel/src/voice.rs`.

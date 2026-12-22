@@ -3965,3 +3965,6 @@ mod limits;
 
 #[path = "shell/rows.rs"]
 mod rows;
+
+#[path = "shell/kinds.rs"]
+mod kinds;

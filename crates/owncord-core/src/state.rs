@@ -25,7 +25,8 @@ use crate::members::{Members, ReadyMembers};
 use crate::outbox::{Ack, Outbox};
 use crate::read_state::{ReadPanes, ReadTracker};
 use crate::rows::{
-    Byline, CardOffer, ChannelRow, DmRow, MessageKey, MessageRow, ReplyRef, RowState, UnreadRow,
+    Byline, CallRow, CardOffer, ChannelRow, DmRow, MessageKey, MessageRow, ReplyRef, RowState,
+    UnreadRow,
 };
 use crate::server_state::ServerState;
 use crate::typing::TypingState;
@@ -280,6 +281,9 @@ fn edit_row(row: &mut MessageRow, e: &ChatEdited) {
     row.edited_at = e.edited_at.as_ref().map(|t| Arc::from(t.0.as_str()));
     if let Some(list) = &e.attachments {
         row.attachments = list.as_slice().into();
+    }
+    if let Some(call) = &e.call {
+        row.call = Some(Arc::new(CallRow::from_wire(call)));
     }
 }
 
@@ -1163,7 +1167,8 @@ impl DomainState {
         win.page_gen = self.page_seq;
         win.cursor_older = None;
         win.cursor_newer = None;
-        if win.older == HistoryEdge::Loading {
+        let failed = win.rows.is_empty() && win.older == HistoryEdge::Failed;
+        if win.older == HistoryEdge::Loading || failed {
             win.older = HistoryEdge::More;
         }
         if win.newer == HistoryEdge::Loading {
@@ -1565,12 +1570,26 @@ impl DomainState {
     }
 
     /// The fetch failed: the window stays as it is (stale when not live).
-    pub fn fail_fetch(&mut self, ticket: FetchTicket) {
-        if let Some(win) = self.windows.get_mut(&ticket.window)
-            && win.fetch_gen == ticket.generation
-        {
-            win.fetching = false;
+    /// While `online`, a window without rows says so at its older end, where
+    /// the reader can ask again; offline, the reconnect reads it.
+    pub fn fail_fetch(&mut self, ticket: FetchTicket, online: bool) -> Option<DeltaKind> {
+        let win = self
+            .windows
+            .get_mut(&ticket.window)
+            .filter(|win| win.fetch_gen == ticket.generation)?;
+        win.fetching = false;
+        if !online || !win.rows.is_empty() {
+            return None;
         }
+        win.older = HistoryEdge::Failed;
+        Some(win.edges(ticket.window))
+    }
+
+    /// Whether `w` holds nothing because its first read failed.
+    pub fn first_read_failed(&self, w: WindowKey) -> bool {
+        self.windows
+            .get(&w)
+            .is_some_and(|win| win.rows.is_empty() && win.older == HistoryEdge::Failed)
     }
 
     /// The whole window as a snapshot delta, outbox echoes last.
@@ -1774,6 +1793,7 @@ impl DomainState {
             pinned: false,
             thread: None,
             group_event: None,
+            call: None,
             state: RowState::Delivered,
         });
         let unloaded = match Self::insert_row(win, w, Arc::clone(&row), ok.message_id) {
@@ -2038,6 +2058,31 @@ mod tests {
             s.apply_chat_edited(&e).as_slice(),
             [DeltaKind::MessageReplaced { .. }]
         ));
+    }
+
+    #[test]
+    fn the_end_of_a_call_reaches_its_row_without_an_edited_mark() {
+        let mut s = state();
+        let row: ChatMessage = serde_json::from_value(serde_json::json!({
+            "id": 10, "channel_id": 5, "user": {"id": 2, "username": "u2"},
+            "content": "started a call.", "timestamp": "t", "kind": "call",
+            "call": {"started_at": "a", "ended_at": null, "participants": [2]}
+        }))
+        .unwrap();
+        s.apply_chat_message(&row, Rev(1));
+        let end: ChatEdited = serde_json::from_value(serde_json::json!({
+            "message_id": 10, "channel_id": 5, "content": "x", "edited_at": null,
+            "kind": "call", "mentions": [],
+            "call": {"started_at": "a", "ended_at": "b", "participants": [2, 1]}
+        }))
+        .unwrap();
+        s.apply_chat_edited(&end);
+        let win = s.window(WindowKey(ChannelId::new(5).unwrap())).unwrap();
+        let row = win.rows().next().unwrap();
+        let call = row.call.as_ref().unwrap();
+        assert_eq!(call.ended_at.as_deref(), Some("b"));
+        assert_eq!(call.participants.len(), 2);
+        assert_eq!(row.edited_at, None);
     }
 
     #[test]
