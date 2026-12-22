@@ -10,6 +10,7 @@
 //! first call or device list (section 9.2).
 
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use owncord_client::connection_test::{MicrophoneFound, MicrophoneProbe};
 use owncord_client::types::{DeviceId, PinStore, ServerAddr, SessionId};
@@ -81,8 +82,8 @@ impl owncord_client::clips::AudioOut for ClipDevice {
 pub struct Microphone;
 
 impl MicrophoneProbe for Microphone {
-    fn probe(&self, chosen: Option<&DeviceId>) -> MicrophoneFound {
-        match probe_microphone(chosen) {
+    fn probe(&self, chosen: Option<&DeviceId>, stop: &AtomicBool) -> MicrophoneFound {
+        match probe_microphone(chosen, stop) {
             MicProbe::Heard { default_instead } => MicrophoneFound::Heard { default_instead },
             MicProbe::Silent => MicrophoneFound::Silent,
             MicProbe::Missing => MicrophoneFound::Missing,

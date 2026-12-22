@@ -17,7 +17,7 @@ pub const CLIENT_LOG: &str = "client";
 
 /// Lines kept in memory.
 const KEPT_LINES: usize = 1_000;
-/// The longest line kept in memory, in characters; the file has it whole.
+/// The longest text of a line, in characters.
 const LINE_CHARS: usize = 2_000;
 
 /// The log folder under `root`; `None` when the system names no home.
@@ -89,11 +89,9 @@ pub struct LogRing {
 }
 
 impl LogRing {
-    /// Adds a line; the oldest goes when there are too many.
-    pub fn push(&self, mut line: LogLine) {
-        if let Some((cut, _)) = line.text.char_indices().nth(LINE_CHARS) {
-            line.text = format!("{}…", &line.text[..cut]).into();
-        }
+    /// Adds a line; the oldest goes when there are too many. Its text comes
+    /// from [`one_line`].
+    pub fn push(&self, line: LogLine) {
         let mut lines = self.lock();
         if lines.len() >= KEPT_LINES {
             lines.pop_front();
@@ -123,6 +121,24 @@ impl LogRing {
     fn lock(&self) -> std::sync::MutexGuard<'_, VecDeque<LogLine>> {
         self.lines.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// `text` as one line of the log (LOG-4): what would start another line or
+/// turn the reading direction becomes a space, and a very long text is cut.
+#[must_use]
+pub fn one_line(text: &str) -> String {
+    let breaks = |c: char| {
+        c.is_control()
+            || matches!(c, '\u{2028}' | '\u{2029}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    };
+    let mut chars = text.chars();
+    let mut line: String = (chars.by_ref().take(LINE_CHARS))
+        .map(|c| if breaks(c) { ' ' } else { c })
+        .collect();
+    if chars.next().is_some() {
+        line.push('…');
+    }
+    line
 }
 
 /// The part of the client a tracing target names: the module under one of
@@ -169,12 +185,13 @@ mod tests {
     }
 
     #[test]
-    fn a_very_long_line_is_cut_between_characters() {
-        let ring = LogRing::default();
-        ring.push(line(&"é".repeat(LINE_CHARS + 5)));
-        let kept = ring.lines().remove(0).text;
-        assert_eq!(kept.chars().count(), LINE_CHARS + 1);
-        assert!(kept.ends_with('…'));
+    fn a_text_stays_one_line_and_is_cut_between_characters() {
+        let cut = one_line(&"é".repeat(LINE_CHARS + 5));
+        assert_eq!(cut.chars().count(), LINE_CHARS + 1);
+        assert!(cut.ends_with('…'));
+        let whole = "é".repeat(LINE_CHARS);
+        assert_eq!(one_line(&whole), whole);
+        assert_eq!(one_line("a\r\nb\u{2028}c\u{202e}d"), "a  b c d");
     }
 
     #[test]

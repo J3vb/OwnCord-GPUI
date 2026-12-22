@@ -6,6 +6,7 @@
 //! `Client/src/features/connection/connectionDiagnostics.ts` (AGPL-3.0).
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use owncord_proto::SessionId;
@@ -182,8 +183,10 @@ pub enum MicrophoneFound {
 /// Opens the microphone for a moment. Implemented over the voice crate by
 /// the app.
 pub trait MicrophoneProbe: Send + Sync + 'static {
-    /// Checks `chosen`, or the default one. Blocks for a few seconds.
-    fn probe(&self, chosen: Option<&DeviceId>) -> MicrophoneFound;
+    /// Checks `chosen`, or the default one. Blocks for a few seconds, and
+    /// closes the microphone soon after `stop` is set; the answer counts for
+    /// nothing then.
+    fn probe(&self, chosen: Option<&DeviceId>, stop: &AtomicBool) -> MicrophoneFound;
 }
 
 /// The checks over a session's transport and socket.
@@ -230,8 +233,17 @@ impl ServerChecks for SessionServer {
     }
 }
 
-/// One run of the test. Dropping [`Self::run`]'s future stops it; the
-/// microphone, once opened, closes by itself.
+/// Closes the microphone when the step ends in any way.
+struct StopOnDrop(Arc<AtomicBool>);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
+/// One run of the test. Dropping [`Self::run`]'s future stops it and closes
+/// the microphone.
 pub struct ConnectionTest {
     server: Option<Arc<dyn ServerChecks>>,
     microphone: Option<Arc<dyn MicrophoneProbe>>,
@@ -337,8 +349,21 @@ impl ConnectionTest {
             return (StageStatus::NotTested, StageDetail::MicrophoneInCall);
         }
         let chosen = self.chosen_input.clone();
-        let probe = tokio::task::spawn_blocking(move || microphone.probe(chosen.as_ref()));
-        match tokio::time::timeout(MICROPHONE_WAIT, probe).await {
+        let stop = StopOnDrop(Arc::default());
+        let seen = Arc::clone(&stop.0);
+        let probe = tokio::task::spawn_blocking(move || microphone.probe(chosen.as_ref(), &seen));
+        let mut call = self.call.clone();
+        let joined = async {
+            if call.wait_for(|c| *c != CallStatus::Idle).await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        };
+        let probed = tokio::select! {
+            // The call needs it now.
+            () = joined => return (StageStatus::NotTested, StageDetail::MicrophoneInCall),
+            probed = tokio::time::timeout(MICROPHONE_WAIT, probe) => probed,
+        };
+        match probed {
             Err(_) => (StageStatus::Failed, StageDetail::MicrophoneTimeout),
             Ok(Err(_)) => (StageStatus::Failed, StageDetail::MicrophoneFailed),
             Ok(Ok(found)) => match found {
@@ -441,7 +466,7 @@ mod tests {
     struct Mic(MicrophoneFound);
 
     impl MicrophoneProbe for Mic {
-        fn probe(&self, chosen: Option<&DeviceId>) -> MicrophoneFound {
+        fn probe(&self, chosen: Option<&DeviceId>, _: &AtomicBool) -> MicrophoneFound {
             assert_eq!(chosen.map(|d| &*d.0), Some("headset"));
             self.0
         }
@@ -543,6 +568,36 @@ mod tests {
                 StageDetail::MediaNoVoice,
             ]
         );
+    }
+
+    /// A microphone that stays silent until it is told to stop.
+    struct Quiet(std::sync::mpsc::SyncSender<()>);
+
+    impl MicrophoneProbe for Quiet {
+        fn probe(&self, _: Option<&DeviceId>, stop: &AtomicBool) -> MicrophoneFound {
+            while !stop.load(Ordering::Acquire) {
+                std::thread::yield_now();
+            }
+            let _ = self.0.try_send(());
+            MicrophoneFound::Silent
+        }
+    }
+
+    // Edge case: a call starts while the microphone is open for the test.
+    #[tokio::test]
+    async fn a_call_that_starts_takes_the_microphone_from_the_test() {
+        let (tx, call) = watch::channel(CallStatus::Idle);
+        let (closed, was_closed) = std::sync::mpsc::sync_channel(1);
+        let join = async {
+            tokio::task::yield_now().await;
+            tx.send_replace(held(1, EngineState::Reconnecting, 0));
+        };
+        let test = run(None, Some(Arc::new(Quiet(closed))), call);
+        let (got, ()) = tokio::join!(test, join);
+        assert_eq!(got[3].detail, StageDetail::MicrophoneInCall);
+        assert_eq!(got[3].status, StageStatus::NotTested);
+        let wait = Duration::from_secs(10);
+        assert!(was_closed.recv_timeout(wait).is_ok(), "it is closed");
     }
 
     #[tokio::test(start_paused = true)]

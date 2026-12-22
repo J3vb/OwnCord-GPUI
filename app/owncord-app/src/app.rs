@@ -6,7 +6,6 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
 
 use feat_settings::{KeptSecret, SettingsActions, SignInNotice};
 use gpui::{
@@ -161,7 +160,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             version: env!("CARGO_PKG_VERSION"),
             os: std::env::consts::OS,
         });
-        let health = crate::health::start(Arc::clone(&history), cx);
+        let health = crate::health::start(Arc::clone(&history), logs.errors.clone(), cx);
         Tokio::init(cx, slot);
         feat_chat::init_pictures(handle.media_fetch(), cx);
         feat_chat::init_downloads(handle.file_saver(), cx);
@@ -206,7 +205,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         );
         Quit::on_start(cx, move || {
             history.record(Event::Quit);
-            history.flush(LOG_FLUSH);
+            history.flush(crate::logging::FLUSH);
         });
         if let Some((lock, rt)) = serving {
             let _enter = rt.enter();
@@ -234,9 +233,6 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
     drop(client);
     Ok(())
 }
-
-/// How long the end of the app waits for the disk.
-const LOG_FLUSH: Duration = Duration::from_millis(200);
 
 /// Follows `logs.events` in `store`: off stops the event log and deletes it.
 fn follow_event_switch(store: &SettingsStore, events: Arc<EventLog>, cx: &mut App) {
@@ -479,7 +475,7 @@ fn serve_later_launches(lock: &InstanceLock, events: os::PlatformEventSender, cx
 fn exit_after_hang() {
     tracing::error!("shutdown did not finish in time; exiting");
     // The log has its own writer thread.
-    std::thread::park_timeout(LOG_FLUSH);
+    std::thread::park_timeout(crate::logging::FLUSH);
     std::process::exit(1);
 }
 

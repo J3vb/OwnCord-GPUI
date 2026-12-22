@@ -1,7 +1,8 @@
 //! Whether the window still answers, and how much memory the app uses
 //! (DIAG): a beat on the UI thread every second, and a thread that notes
 //! when it stops. Freezes, a computer that slept and the memory go into the
-//! log and the event log as numbers.
+//! log and the event log as numbers. The thread also keeps the file with
+//! other libraries' error output small.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -10,7 +11,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::{App, Context, Global, Task, Window};
 use owncord_client::event_log::{Event, EventLog};
-use owncord_client::platform::memory_mib;
+use owncord_client::platform::{ErrorFile, memory_mib};
 
 /// How often the UI thread says that it runs.
 const BEAT: Duration = Duration::from_secs(1);
@@ -19,10 +20,13 @@ const LOOK: Duration = Duration::from_millis(500);
 /// Without a beat for this long, the window hangs.
 const FROZEN: Duration = Duration::from_secs(3);
 /// When this much time of day passed between two looks, the computer slept.
-/// Not the steady clock: on Linux it stands still meanwhile.
+/// Not the steady clock: on Linux it stands still meanwhile. A clock that is
+/// set by hand reads as sleep too.
 const SLEPT: Duration = Duration::from_secs(10);
 /// How often the memory is noted.
 const MEMORY_EVERY: Duration = Duration::from_secs(10 * 60);
+/// How often the size of the error file is checked.
+const ERRORS_EVERY: Duration = Duration::from_secs(10);
 
 /// What a look found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,6 +54,11 @@ impl Pulse {
     fn look(&mut self, now: Duration, beat: Duration, clock: Duration) -> Option<Finding> {
         let gap = clock.saturating_sub(self.looked.unwrap_or(clock));
         self.looked = Some(clock);
+        if beat.is_zero() {
+            // Still starting: nothing answered yet.
+            self.from = now;
+            return None;
+        }
         if gap >= SLEPT {
             self.from = now;
             self.frozen_since = None;
@@ -87,7 +96,7 @@ impl Global for Events {}
 
 /// Starts the beat and its watcher; both end when the returned task is
 /// dropped.
-pub fn start(events: Arc<EventLog>, cx: &mut App) -> Task<()> {
+pub fn start(events: Arc<EventLog>, errors: Option<ErrorFile>, cx: &mut App) -> Task<()> {
     cx.set_global(Events(Arc::clone(&events)));
     let start = Instant::now();
     let beat = Arc::new(AtomicU64::new(0));
@@ -99,11 +108,17 @@ pub fn start(events: Arc<EventLog>, cx: &mut App) -> Task<()> {
         .spawn(move || {
             let mut pulse = Pulse::default();
             let mut memory_at = Duration::ZERO;
+            let mut errors_at = Duration::ZERO;
             while gone.recv_timeout(LOOK) == Err(RecvTimeoutError::Timeout) {
                 let now = start.elapsed();
                 let beat = Duration::from_millis(seen.load(Ordering::Relaxed));
                 if let Some(found) = pulse.look(now, beat, time_of_day()) {
                     note(found, &events);
+                }
+                if let Some(errors) = errors.as_ref().filter(|_| now >= errors_at) {
+                    errors_at = now + ERRORS_EVERY;
+                    // Tried again next time; a warning each time helps nobody.
+                    let _ = errors.check_size();
                 }
                 if now >= memory_at {
                     memory_at = now + MEMORY_EVERY;
@@ -120,7 +135,7 @@ pub fn start(events: Arc<EventLog>, cx: &mut App) -> Task<()> {
     cx.spawn(async move |cx| {
         let _alive = alive;
         loop {
-            beat.store(millis(start.elapsed()), Ordering::Relaxed);
+            beat.store(millis(start.elapsed()).max(1), Ordering::Relaxed);
             cx.background_executor().timer(BEAT).await;
         }
     })
@@ -166,7 +181,11 @@ mod tests {
     fn a_freeze_is_noted_once_and_when_it_ends() {
         let mut p = Pulse::default();
         let mut look = |now, beat| p.look(ms(now), ms(beat), ms(now));
-        assert_eq!(look(500, 0), None);
+        for now in [500, 4_000, 8_000] {
+            assert_eq!(look(now, 0), None, "a slow start is no freeze");
+        }
+        let mut p = Pulse::default();
+        let mut look = |now, beat| p.look(ms(now), ms(beat), ms(now));
         assert_eq!(look(1_500, 1_000), None);
         for now in [2_000, 3_000, 3_900] {
             assert_eq!(look(now, 1_000), None);
@@ -191,10 +210,10 @@ mod tests {
                 };
                 p.look(ms(now), ms(beat), ms(clock))
             };
-            assert_eq!(look(500, 0), None);
+            assert_eq!(look(500, 1), None);
             let woke = 1_000 + ran_on;
-            assert_eq!(look(woke, 0), Some(Finding::Slept(ms(60_500))));
-            assert_eq!(look(woke + 500, 0), None, "the beat gets its time");
+            assert_eq!(look(woke, 1), Some(Finding::Slept(ms(60_500))));
+            assert_eq!(look(woke + 500, 1), None, "the beat gets its time");
             assert_eq!(look(woke + 1_000, woke + 700), None);
             // It does hang after it woke up.
             assert_eq!(look(woke + 3_800, woke + 700), Some(Finding::Froze));

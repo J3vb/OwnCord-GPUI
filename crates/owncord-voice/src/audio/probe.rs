@@ -2,6 +2,7 @@
 //! outside any call and says whether sound arrives. Nothing is kept or sent.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::sync_channel;
 use std::time::{Duration, Instant};
 
@@ -35,13 +36,19 @@ pub enum MicProbe {
 }
 
 /// Checks `chosen`, or the default microphone when it is `None` or gone.
-/// Blocks for up to two seconds plus the time the device takes to open.
+/// Blocks for up to two seconds plus the time the device takes to open; ends
+/// early, without a result that counts, once `stop` is set.
 #[must_use]
-pub fn probe_microphone(chosen: Option<&DeviceId>) -> MicProbe {
-    probe_on(&mut CpalHost::new(), chosen, LISTEN)
+pub fn probe_microphone(chosen: Option<&DeviceId>, stop: &AtomicBool) -> MicProbe {
+    probe_on(&mut CpalHost::new(), chosen, LISTEN, stop)
 }
 
-fn probe_on(host: &mut dyn Backend, chosen: Option<&DeviceId>, listen: Duration) -> MicProbe {
+fn probe_on(
+    host: &mut dyn Backend,
+    chosen: Option<&DeviceId>,
+    listen: Duration,
+    stop: &AtomicBool,
+) -> MicProbe {
     let devices = match host.list(Direction::Input) {
         Ok(devices) => devices,
         Err(e) => {
@@ -54,6 +61,9 @@ fn probe_on(host: &mut dyn Backend, chosen: Option<&DeviceId>, listen: Duration)
     };
     let found = chosen.and_then(|id| devices.iter().find(|d| d.id == *id));
     let default_instead = chosen.is_some() && found.is_none();
+    if stop.load(Ordering::Acquire) {
+        return MicProbe::Silent;
+    }
     let (sound, heard) = sync_channel(1);
     let health = Arc::new(StreamHealth::default());
     let stream = host.open_input(
@@ -84,7 +94,7 @@ fn probe_on(host: &mut dyn Backend, chosen: Option<&DeviceId>, listen: Duration)
         if health.failed() {
             return MicProbe::Failed;
         }
-        if Instant::now() >= until {
+        if stop.load(Ordering::Acquire) || Instant::now() >= until {
             return MicProbe::Silent;
         }
     }
@@ -159,7 +169,12 @@ mod tests {
 
     fn probe(host: &mut Host, chosen: Option<&str>) -> MicProbe {
         let chosen = chosen.map(|id| DeviceId(Arc::from(id)));
-        probe_on(host, chosen.as_ref(), Duration::from_millis(30))
+        probe_on(
+            host,
+            chosen.as_ref(),
+            Duration::from_millis(30),
+            &AtomicBool::new(false),
+        )
     }
 
     #[test]
@@ -185,5 +200,21 @@ mod tests {
         assert_eq!(probe(&mut host, None), MicProbe::Failed);
         host.inputs.clear();
         assert_eq!(probe(&mut host, None), MicProbe::Missing);
+    }
+
+    #[test]
+    fn a_stopped_check_leaves_the_microphone_alone() {
+        let mut host = Host::default();
+        let long = Duration::from_secs(600);
+        let stop = AtomicBool::new(true);
+        assert_eq!(probe_on(&mut host, None, long, &stop), MicProbe::Silent);
+        assert!(host.opened.is_empty());
+        host.samples = [0.0; 4];
+        stop.store(false, Ordering::Release);
+        std::thread::scope(|s| {
+            let check = s.spawn(|| probe_on(&mut host, None, long, &stop));
+            stop.store(true, Ordering::Release);
+            assert_eq!(check.join().unwrap(), MicProbe::Silent, "ends early");
+        });
     }
 }

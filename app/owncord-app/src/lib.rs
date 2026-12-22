@@ -20,6 +20,7 @@ pub mod idle;
 pub mod logging;
 pub mod metrics;
 pub mod notifications;
+pub mod panics;
 pub mod platform;
 pub mod settings;
 pub mod shell;

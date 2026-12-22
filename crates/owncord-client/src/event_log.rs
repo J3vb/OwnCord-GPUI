@@ -9,8 +9,9 @@
 use std::collections::{HashMap, VecDeque};
 use std::io::Write;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use owncord_core::ConnectionState;
@@ -286,7 +287,9 @@ struct Rate {
 }
 
 enum Disk {
-    Line(String),
+    /// A line of the given period between two clears.
+    Line(u64, String),
+    /// Makes the writer look at the count of clears.
     Clear,
     /// Answered once everything before it is written.
     Flush(SyncSender<()>),
@@ -305,6 +308,9 @@ struct State {
 pub struct EventLog {
     state: Mutex<State>,
     disk: Option<SyncSender<Disk>>,
+    /// How often the log was cleared. The writer empties the files when it
+    /// changed and drops the lines from before.
+    clears: Arc<AtomicU64>,
 }
 
 impl std::fmt::Debug for EventLog {
@@ -323,11 +329,13 @@ impl EventLog {
                 .map_err(|e| tracing::warn!(error = %e, "the event log is not kept on disk"))
                 .ok()
         });
+        let clears = Arc::new(AtomicU64::new(0));
+        let seen = Arc::clone(&clears);
         let disk = file.and_then(|file| {
             let (tx, rx) = sync_channel(QUEUE);
             std::thread::Builder::new()
                 .name("oc-events".into())
-                .spawn(move || write_out(file, &rx))
+                .spawn(move || write_out(file, &rx, &seen))
                 .map_err(|e| tracing::warn!(error = %e, "the event log is not kept on disk"))
                 .ok()
                 .map(|_| tx)
@@ -335,6 +343,7 @@ impl EventLog {
         Self {
             state: Mutex::default(),
             disk,
+            clears,
         }
     }
 
@@ -349,9 +358,10 @@ impl EventLog {
         if !on {
             state.lines.clear();
             state.rates.clear();
+            self.clears.fetch_add(1, Ordering::Release);
             if let Some(disk) = &self.disk {
-                // Waits for room: a missed one would leave the files.
-                let _ = disk.send(Disk::Clear);
+                // Only wakes the writer; a full queue wakes it as well.
+                let _ = disk.try_send(Disk::Clear);
             }
         }
     }
@@ -400,7 +410,10 @@ impl EventLog {
             return;
         };
         if let Some(disk) = &self.disk {
-            let _ = disk.try_send(Disk::Line(line.clone()));
+            let _ = disk.try_send(Disk::Line(
+                self.clears.load(Ordering::Acquire),
+                line.clone(),
+            ));
         }
         if state.lines.len() >= KEPT {
             state.lines.pop_front();
@@ -430,11 +443,19 @@ impl EventLog {
     }
 }
 
-fn write_out(mut file: RollingLog, rx: &Receiver<Disk>) {
+fn write_out(mut file: RollingLog, rx: &Receiver<Disk>, clears: &AtomicU64) {
+    let mut cleared = 0;
     while let Ok(what) = rx.recv() {
+        let now = clears.load(Ordering::Acquire);
+        if now != cleared {
+            cleared = now;
+            if let Err(e) = file.clear() {
+                tracing::warn!(error = %e, "the event log could not be deleted");
+            }
+        }
         let done = match what {
-            Disk::Line(line) => file.write_all(format!("{line}\n").as_bytes()),
-            Disk::Clear => file.clear(),
+            Disk::Line(at, line) if at == cleared => file.write_all(format!("{line}\n").as_bytes()),
+            Disk::Line(..) | Disk::Clear => Ok(()),
             Disk::Flush(done) => {
                 let _ = done.try_send(());
                 Ok(())
@@ -487,6 +508,32 @@ mod tests {
         assert!(log.lines().iter().any(|l| l.contains(r#""count":12"#)));
     }
 
+    // Edge case: the disk hangs with a full queue. The switch does not wait
+    // for it, and what was waiting is not written after the files are empty.
+    #[test]
+    fn off_does_not_wait_for_a_slow_disk() {
+        let dir = std::env::temp_dir().join(format!("oc-events-slow-{}", std::process::id()));
+        let (tx, rx) = sync_channel(2);
+        let log = EventLog {
+            state: Mutex::default(),
+            disk: Some(tx),
+            clears: Arc::default(),
+        };
+        log.set_on(true);
+        for _ in 0..5 {
+            log.record(Event::Quit);
+        }
+        log.set_on(false);
+        log.set_on(true);
+        let clears = Arc::clone(&log.clears);
+        drop(log);
+        let mut file = RollingLog::open(&dir, "events", FILES, FILE_BYTES).unwrap();
+        file.write_all(b"from before\n").unwrap();
+        write_out(file, &rx, &clears);
+        assert_eq!(std::fs::metadata(dir.join("events.log")).unwrap().len(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn off_deletes_what_was_kept_also_from_an_earlier_run() {
         let dir = std::env::temp_dir().join(format!("oc-events-{}", std::process::id()));
@@ -507,6 +554,14 @@ mod tests {
         assert!(log.lines().is_empty());
         log.record(Event::Quit);
         assert!(log.lines().is_empty(), "nothing is recorded while off");
+        log.set_on(true);
+        log.record(Event::Window { active: true });
+        log.set_on(false);
+        log.set_on(true);
+        log.record(Event::Quit);
+        log.flush(wait);
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("app.quit") && !text.contains("app.window"));
         drop(log);
         let _ = std::fs::remove_dir_all(&dir);
     }

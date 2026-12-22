@@ -13,16 +13,18 @@
 //! so a slow one never blocks a caller. The least serious level taken
 //! follows `logs.min_level`, unless `OWNCORD_LOG` is set.
 
-use std::fmt::{Debug, Write as _};
+use std::fmt::{self as text, Debug, Write as _};
 use std::io::{self, IsTerminal as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::App;
 use owncord_client::logs::{
-    CLIENT_LOG, LOG_FILE_BYTES, LOG_FILES, LogLevel, LogLine, LogRing, RollingLog, part_of,
+    CLIENT_LOG, LOG_FILE_BYTES, LOG_FILES, LogLevel, LogLine, LogRing, RollingLog, one_line,
+    part_of,
 };
+use owncord_client::platform::ErrorFile;
 use owncord_client::settings::registry;
 use owncord_client::{SettingGroup, SettingsStore};
 use tracing::field::{Field, Visit};
@@ -30,7 +32,9 @@ use tracing::level_filters::LevelFilter;
 use tracing_appender::non_blocking::{NonBlocking, NonBlockingBuilder, WorkerGuard};
 use tracing_log::NormalizeEvent as _;
 use tracing_subscriber::filter::{EnvFilter, Targets};
-use tracing_subscriber::fmt::MakeWriter;
+use tracing_subscriber::fmt::format::Writer;
+use tracing_subscriber::fmt::time::{FormatTime as _, SystemTime as Now};
+use tracing_subscriber::fmt::{FmtContext, FormatEvent, MakeWriter};
 use tracing_subscriber::layer::{Context, Filter, Layer, SubscriberExt};
 use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::reload;
@@ -41,6 +45,8 @@ use tracing_subscriber::{Registry, fmt};
 pub const LOG_ENV: &str = "OWNCORD_LOG";
 /// Environment variable that lifts the media cap on development builds.
 pub const LOG_MEDIA_ENV: &str = "OWNCORD_LOG_MEDIA";
+/// How long the end of the app waits for the writer threads.
+pub const FLUSH: Duration = Duration::from_millis(200);
 /// Directive used when `OWNCORD_LOG` is unset or empty (release level).
 pub const DEFAULT_DIRECTIVE: &str = "info";
 
@@ -120,8 +126,8 @@ pub enum LogInitError {
     AlreadyInitialised(String),
 }
 
-impl std::fmt::Display for LogInitError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl text::Display for LogInitError {
+    fn fmt(&self, f: &mut text::Formatter<'_>) -> text::Result {
         match self {
             Self::BadDirective(reason) => write!(f, "invalid {LOG_ENV} directive: {reason}"),
             Self::AlreadyInitialised(reason) => write!(f, "logging already initialised: {reason}"),
@@ -171,10 +177,7 @@ where
     W: for<'w> MakeWriter<'w> + Send + Sync + 'static,
 {
     let filter = filter::<S>(settings)?;
-    Ok(fmt::layer()
-        .with_ansi(false)
-        .with_writer(writer)
-        .with_filter(filter))
+    Ok(lines_to(writer).with_filter(filter))
 }
 
 /// The directive for the setting's `level`: details come from this app only,
@@ -188,6 +191,41 @@ const fn directive_for(level: LogLevel) -> &'static str {
     }
 }
 
+/// Writes each event as one line to `writer`.
+fn lines_to<S, W>(writer: W) -> impl Layer<S>
+where
+    S: tracing::Subscriber + for<'a> LookupSpan<'a>,
+    W: for<'w> MakeWriter<'w> + Send + Sync + 'static,
+{
+    fmt::layer()
+        .with_ansi(false)
+        .with_writer(writer)
+        .event_format(Lines)
+}
+
+/// The format of the file and the terminal: the time, the level, where it
+/// is from and the text, always on one line (LOG-4).
+struct Lines;
+
+impl<S, N> FormatEvent<S, N> for Lines
+where
+    S: tracing::Subscriber + for<'a> LookupSpan<'a>,
+    N: for<'a> fmt::FormatFields<'a> + 'static,
+{
+    fn format_event(
+        &self,
+        _: &FmtContext<'_, S, N>,
+        mut out: Writer<'_>,
+        event: &tracing::Event<'_>,
+    ) -> text::Result {
+        let bridged = event.normalized_metadata();
+        let meta = bridged.as_ref().unwrap_or_else(|| event.metadata());
+        Now.format_time(&mut out)?;
+        let (level, target) = (meta.level(), meta.target());
+        writeln!(out, " {level:>5} {target}: {}", LineText::of(event))
+    }
+}
+
 /// Keeps each line for the settings page.
 struct Kept(Arc<LogRing>);
 
@@ -196,6 +234,14 @@ struct Kept(Arc<LogRing>);
 struct LineText {
     message: String,
     values: String,
+}
+
+impl LineText {
+    fn of(event: &tracing::Event<'_>) -> String {
+        let mut text = Self::default();
+        event.record(&mut text);
+        one_line(&format!("{}{}", text.message, text.values))
+    }
 }
 
 impl Visit for LineText {
@@ -214,8 +260,6 @@ impl<S: tracing::Subscriber> Layer<S> for Kept {
     fn on_event(&self, event: &tracing::Event<'_>, _: Context<'_, S>) {
         let bridged = event.normalized_metadata();
         let meta = bridged.as_ref().unwrap_or_else(|| event.metadata());
-        let mut text = LineText::default();
-        event.record(&mut text);
         let at = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default();
@@ -228,9 +272,7 @@ impl<S: tracing::Subscriber> Layer<S> for Kept {
                 _ => LogLevel::Debug,
             },
             part: part_of(meta.target()).into(),
-            text: format!("{}{}", text.message, text.values)
-                .replace(char::is_control, " ")
-                .into(),
+            text: LineText::of(event).into(),
         });
     }
 }
@@ -240,8 +282,12 @@ impl<S: tracing::Subscriber> Layer<S> for Kept {
 pub struct Logs {
     /// The newest lines.
     pub kept: Arc<LogRing>,
-    /// The log folder; `None` when nothing is written.
+    /// The log folder.
     pub dir: Option<PathBuf>,
+    /// Whether the log file in it is written.
+    pub written: bool,
+    /// The file other libraries' error output goes to.
+    pub errors: Option<ErrorFile>,
     level: Option<reload::Handle<EnvFilter, Registry>>,
 }
 
@@ -310,7 +356,7 @@ pub fn init(
     let mut guards = Vec::new();
     let mut behind = |(writer, guard): (NonBlocking, WorkerGuard)| {
         guards.push(guard);
-        fmt::layer().with_ansi(false).with_writer(writer)
+        lines_to(writer)
     };
     let builder = |name| NonBlockingBuilder::default().lossy(true).thread_name(name);
     let file = file.map(|f| behind(builder("oc-log").finish(f)));
@@ -327,7 +373,9 @@ pub fn init(
     }
     let logs = Logs {
         kept,
-        dir: dir.filter(|_| written).map(Path::to_path_buf),
+        dir: dir.map(Path::to_path_buf),
+        written,
+        errors: None,
         level: (!settings.from_env).then_some(level),
     };
     Ok((logs, guards))
@@ -517,6 +565,8 @@ mod tests {
         let logs = Logs {
             kept: Arc::clone(&kept),
             dir: None,
+            written: false,
+            errors: None,
             level: Some(level),
         };
         let subscriber =

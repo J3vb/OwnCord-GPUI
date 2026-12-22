@@ -88,8 +88,9 @@ impl RollingLog {
     }
 
     /// Closes the file in use and starts the next one. When the names cannot
-    /// be moved up (another program holds one), the file in use is emptied
-    /// instead, so the log never grows past its size.
+    /// be moved up (another program holds one) or the next file does not
+    /// open, the file in use is emptied instead, so the log never grows past
+    /// its size.
     fn roll(&mut self) -> io::Result<()> {
         let moved = (1..self.files).rev().try_for_each(|n| {
             match std::fs::rename(
@@ -100,10 +101,12 @@ impl RollingLog {
                 other => other,
             }
         });
-        if self.files > 1 && moved.is_ok() {
-            self.file = open_append(&path_of(&self.dir, self.name, 0)).map_err(io::Error::other)?;
-        } else {
-            self.file.set_len(0)?;
+        let next = (self.files > 1 && moved.is_ok())
+            .then(|| open_append(&path_of(&self.dir, self.name, 0)).ok())
+            .flatten();
+        match next {
+            Some(file) => self.file = file,
+            None => self.file.set_len(0)?,
         }
         self.size = 0;
         Ok(())

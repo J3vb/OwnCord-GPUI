@@ -1,7 +1,7 @@
 //! This process: the memory it uses, where its error output goes, and a
 //! message shown without a window of our own (a start that failed).
 
-use std::path::Path;
+use std::path::PathBuf;
 
 /// The memory this process uses, in MiB: what is in RAM on Linux, the
 /// private bytes on Windows. `None` when the system does not say.
@@ -40,48 +40,119 @@ fn memory_bytes() -> Option<u64> {
         .flatten()
 }
 
-/// Sends what this process and the libraries in it write to standard error
-/// into the file `path`, which is emptied first, unless a terminal shows
-/// it. Returns whether it goes there now.
-///
+/// Where standard error goes when no terminal shows it: a file, and the one
+/// before it. A small file with only its owner's access.
+#[derive(Debug, Clone)]
+pub struct ErrorFile {
+    /// The file written now.
+    pub path: PathBuf,
+    /// Its content from before: the last run's, or what was too much.
+    pub older: PathBuf,
+    /// The size it is closed at.
+    pub max: u64,
+}
+
 /// Linux only: a Windows program without a console has no error output that
 /// a library's C runtime would follow.
-///
-/// # Errors
-///
-/// When the file cannot be opened, kept to its owner or put in place.
 #[cfg(target_os = "linux")]
-pub fn errors_to_file(path: &Path) -> std::io::Result<bool> {
-    use std::io::IsTerminal as _;
-    use std::os::fd::AsRawFd as _;
-    use std::os::unix::fs::OpenOptionsExt as _;
+impl ErrorFile {
+    /// Sends what this process and the libraries in it write to standard
+    /// error into a new file, unless a terminal shows it. Returns whether it
+    /// goes there now.
+    ///
+    /// # Errors
+    ///
+    /// When the file cannot be opened, kept to its owner or put in place.
+    pub fn start(&self) -> std::io::Result<bool> {
+        use std::io::IsTerminal as _;
 
-    if std::io::stderr().is_terminal() {
-        return Ok(false);
+        if std::io::stderr().is_terminal() {
+            return Ok(false);
+        }
+        self.next()?;
+        Ok(true)
     }
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(path)?;
-    crate::restrict_to_owner(path)?;
-    // SAFETY: both are open descriptors of this process; dup2 replaces
-    // standard error in one step and `file` closes only its own number.
-    if unsafe { libc::dup2(file.as_raw_fd(), libc::STDERR_FILENO) } < 0 {
-        return Err(std::io::Error::last_os_error());
+
+    /// Goes on in a new file when the one in use is too large. Call it now
+    /// and then after [`Self::start`] returned true.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::start`].
+    pub fn check_size(&self) -> std::io::Result<()> {
+        use std::os::fd::AsFd as _;
+
+        // Asks the file that is written, not its name: a user may have
+        // deleted that.
+        let written = std::fs::File::from(std::io::stderr().as_fd().try_clone_to_owned()?);
+        if written.metadata()?.len() > self.max {
+            self.next()?;
+        }
+        Ok(())
     }
-    Ok(true)
+
+    fn next(&self) -> std::io::Result<()> {
+        use std::os::fd::AsRawFd as _;
+
+        let file = self.open_next()?;
+        // SAFETY: both are open descriptors of this process; dup2 replaces
+        // standard error in one step and `file` closes only its own number.
+        if unsafe { libc::dup2(file.as_raw_fd(), libc::STDERR_FILENO) } < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    fn open_next(&self) -> std::io::Result<std::fs::File> {
+        use std::os::unix::fs::OpenOptionsExt as _;
+
+        let full = std::fs::metadata(&self.path).is_ok_and(|m| m.len() > 0);
+        let moved = !full || std::fs::rename(&self.path, &self.older).is_ok();
+        // Appends: programs started from here write to it too.
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .mode(0o600)
+            .open(&self.path)?;
+        crate::restrict_to_owner(&self.path)?;
+        if !moved {
+            file.set_len(0)?;
+        }
+        Ok(file)
+    }
 }
 
 /// See the Linux one; here the error output stays as it is.
-///
-/// # Errors
-///
-/// None.
 #[cfg(not(target_os = "linux"))]
-pub fn errors_to_file(_: &Path) -> std::io::Result<bool> {
-    Ok(false)
+impl ErrorFile {
+    /// Does nothing.
+    ///
+    /// # Errors
+    ///
+    /// None.
+    pub fn start(&self) -> std::io::Result<bool> {
+        Ok(false)
+    }
+
+    /// Does nothing.
+    ///
+    /// # Errors
+    ///
+    /// None.
+    pub fn check_size(&self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Whether the system has a program that opens files and folders in the
+/// user's own apps. GPUI starts it and only logs that it is missing.
+#[must_use]
+pub fn can_open_files() -> bool {
+    if !cfg!(target_os = "linux") {
+        return true;
+    }
+    std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|d| d.join("xdg-open").is_file()))
 }
 
 /// Shows `text` under `title` in a plain system message and waits until it
@@ -153,5 +224,31 @@ mod tests {
     fn the_memory_in_use_is_a_sane_number() {
         let mib = memory_mib().unwrap();
         assert!((1..100_000).contains(&mib), "{mib}");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_last_error_file_is_kept_when_a_new_one_starts() {
+        use std::io::Write as _;
+
+        let dir = std::env::temp_dir().join(format!("oc-errors-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let errors = ErrorFile {
+            path: dir.join("libraries.log"),
+            older: dir.join("libraries.1.log"),
+            max: 10,
+        };
+        let text = |p: &PathBuf| std::fs::read_to_string(p).unwrap();
+        errors.open_next().unwrap().write_all(b"first").unwrap();
+        errors.open_next().unwrap().write_all(b"second").unwrap();
+        assert_eq!(text(&errors.older), "first");
+        assert_eq!(text(&errors.path), "second");
+        // An empty one takes nothing's place.
+        drop(errors.open_next().unwrap());
+        drop(errors.open_next().unwrap());
+        assert_eq!(text(&errors.older), "second");
+        assert!(crate::is_owner_only(&errors.path).unwrap());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

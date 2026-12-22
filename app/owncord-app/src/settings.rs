@@ -15,7 +15,7 @@ use owncord_client::event_log::Event;
 use owncord_client::images::ImageState;
 use owncord_client::logs::LogRing;
 use owncord_client::my_uploads::UploadsApi;
-use owncord_client::platform::memory_mib;
+use owncord_client::platform::{can_open_files, memory_mib};
 use owncord_client::types::{DeviceInfo, SessionId, UserId};
 use owncord_client::{
     ClientError, ClientHandle, DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError,
@@ -167,7 +167,7 @@ impl SettingsActions for ClientSettings {
     }
 
     fn open_log_folder(&self, cx: &mut App) -> bool {
-        let Some(dir) = self.3.dir.as_deref() else {
+        let Some(dir) = self.3.dir.as_deref().filter(|_| can_open_files()) else {
             return false;
         };
         cx.open_with_system(dir);
