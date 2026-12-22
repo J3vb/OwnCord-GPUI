@@ -199,7 +199,7 @@ impl Alerts {
                     let entry = ActivityEntry {
                         channel: e.channel_id,
                         message: e.message_id,
-                        author: Some(e.author_id),
+                        author: e.author_id,
                         mentions_you: e.mentions_you,
                         mentions_everyone: e.mentions_everyone,
                     };

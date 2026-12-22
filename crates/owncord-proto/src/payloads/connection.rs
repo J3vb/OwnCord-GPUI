@@ -85,6 +85,8 @@ pub enum ReplaySource {
     Buffer,
     /// Missed events replay from the persistent events table.
     Db,
+    /// A source a newer server names. A `ready` may or may not follow.
+    Unknown,
 }
 
 impl<'de> Deserialize<'de> for ReplaySource {
@@ -94,7 +96,7 @@ impl<'de> Deserialize<'de> for ReplaySource {
             "none" => Ok(Self::None),
             "buffer" => Ok(Self::Buffer),
             "db" => Ok(Self::Db),
-            _ => Err(serde::de::Error::custom("unknown replay_source")),
+            _ => Ok(Self::Unknown),
         }
     }
 }
@@ -186,8 +188,18 @@ impl<'de> Deserialize<'de> for NotificationLevel {
 /// `auth_ok.notification_default` and the `notification_default` frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 pub struct NotificationDefault {
-    /// The admin's default level.
+    /// The admin's default level; one this build does not know reads as
+    /// unset.
+    #[serde(deserialize_with = "known_level")]
     pub level: NotificationLevel,
+}
+
+fn known_level<'de, D: Deserializer<'de>>(d: D) -> Result<NotificationLevel, D::Error> {
+    let raw = String::deserialize(d)?;
+    let known = NotificationLevel::deserialize(serde::de::value::StrDeserializer::<
+        serde::de::value::Error,
+    >::new(&raw));
+    Ok(known.unwrap_or(NotificationLevel::Unset))
 }
 
 /// `auth_ok.voice_text_chat` and the `voice_text_chat` frame.
@@ -337,9 +349,9 @@ impl ServerPayload for Pong {
 /// `server_restart` (server to client, sequenced broadcast).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 pub struct ServerRestart {
-    /// Why the server restarts.
+    /// Why the server restarts; `None` for a reason a newer server names.
     #[serde(deserialize_with = "restart_reason")]
-    pub reason: ServerRestartReason,
+    pub reason: Option<ServerRestartReason>,
     /// Seconds until the drop; `0` cancels an earlier announcement.
     pub delay_seconds: u32,
     /// Upper bound of the random redial offset; older servers omit it (0).
@@ -351,10 +363,11 @@ impl ServerPayload for ServerRestart {
     const TYPE: ServerMsgType = ServerMsgType::ServerRestart;
 }
 
-fn restart_reason<'de, D: Deserializer<'de>>(d: D) -> Result<ServerRestartReason, D::Error> {
+fn restart_reason<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<Option<ServerRestartReason>, D::Error> {
     let raw = <std::borrow::Cow<'de, str>>::deserialize(d)?;
-    ServerRestartReason::from_wire(&raw)
-        .ok_or_else(|| serde::de::Error::custom("unknown server_restart reason"))
+    Ok(ServerRestartReason::from_wire(&raw))
 }
 
 #[cfg(test)]
@@ -414,8 +427,24 @@ mod tests {
     }
 
     #[test]
-    fn replay_source_and_levels_are_closed_sets() {
-        assert!(serde_json::from_str::<ReplaySource>(r#""bogus""#).is_err());
+    fn a_newer_servers_values_never_fail_the_frame() {
+        assert_eq!(
+            serde_json::from_str::<ReplaySource>(r#""archive""#).unwrap(),
+            ReplaySource::Unknown
+        );
+        let level = |v: &str| {
+            serde_json::from_str::<NotificationDefault>(&format!(r#"{{"level":"{v}"}}"#))
+                .unwrap()
+                .level
+        };
+        assert_eq!(level("friends"), NotificationLevel::Unset);
+        assert_eq!(level("mentions"), NotificationLevel::Mentions);
+        let settings: ServerSettings =
+            serde_json::from_str(r#"{"default_notification_level":"friends"}"#).unwrap();
+        assert_eq!(settings.default_notification_level, None);
+        let restart: ServerRestart =
+            serde_json::from_str(r#"{"reason":"moving","delay_seconds":30}"#).unwrap();
+        assert_eq!((restart.reason, restart.delay_seconds), (None, 30));
         assert_eq!(
             serde_json::from_str::<ReplaySource>(r#""db""#).unwrap(),
             ReplaySource::Db

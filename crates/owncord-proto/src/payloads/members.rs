@@ -56,7 +56,7 @@ pub struct WireMember {
     #[serde(default)]
     pub about: Option<String>,
     /// Account creation time (RFC 3339 UTC).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::wire::opt_time")]
     pub created_at: Option<String>,
     /// Custom status line (`ready` only), `null` when unset.
     #[serde(default)]
@@ -124,6 +124,7 @@ pub struct WireTimeout {
     /// The member.
     pub user_id: UserId,
     /// When it ends (RFC 3339 UTC).
+    #[serde(deserialize_with = "super::wire::time")]
     pub expires_at: String,
 }
 
