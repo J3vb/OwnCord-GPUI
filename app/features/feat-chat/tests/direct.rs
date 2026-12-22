@@ -47,6 +47,8 @@ struct Sent(
     RefCell<Vec<DmDone>>,
     /// Typing signals asked for, in order.
     RefCell<Vec<ChannelId>>,
+    /// The messages replied to, in order.
+    RefCell<Vec<(ChannelId, MessageId)>>,
 );
 
 struct Chat(Rc<Sent>);
@@ -94,9 +96,10 @@ impl ChatActions for Chat {
         session: SessionId,
         channel: ChannelId,
         text: String,
-        _: ReplyTo,
+        to: ReplyTo,
         _: &mut App,
     ) -> Result<(), SendRejected> {
+        self.0.11.borrow_mut().push((channel, to.id));
         self.0.0.borrow_mut().push((session, channel, text));
         Ok(())
     }
@@ -430,23 +433,11 @@ fn the_popup_rows_act_in_the_dm(cx: &mut TestAppContext) {
         });
     });
     r.vcx.run_until_parked();
-    // The hover bar acts in the DM too, and offers no Reply: replies are
-    // written in the main composer.
+    // The hover bar acts in the DM too.
     let chip = r.bounds("reaction-chip-0");
     r.vcx
         .simulate_mouse_move(chip.center(), None, gpui::Modifiers::none());
     r.vcx.run_until_parked();
-    let (dm_row, general_row) = (
-        fixtures::messages(DM, 1)[0].clone(),
-        fixtures::messages(fixtures::GENERAL, 1)[0].clone(),
-    );
-    let (in_dm, in_main) = r.shell.read_with(&r.vcx, |s, cx| {
-        (
-            s.affordances_for(&dm_row, cx).reply,
-            s.affordances_for(&general_row, cx).reply,
-        )
-    });
-    assert!(!in_dm && in_main, "Reply only in the main pane's channel");
     r.click("hover-pin-0");
     r.click("reaction-chip-0");
     assert_eq!(
@@ -463,6 +454,118 @@ fn the_popup_rows_act_in_the_dm(cx: &mut TestAppContext) {
             ),
         ]
     );
+}
+
+/// Reply, the lists and edit in place work in the popup's own message box:
+/// Escape ends the reply or the edit before it minimises the popup, and
+/// minimising drops them.
+#[gpui::test]
+fn the_popup_replies_completes_and_edits_in_place(cx: &mut TestAppContext) {
+    use std::sync::Arc;
+
+    use owncord_client::types::{DeltaGroup, DeltaKind, MessageKey, Rev};
+
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    r.open_tab(0);
+    let me = r
+        .vcx
+        .read_entity(&r.models, |m, cx| m.servers.read(cx).user(session()))
+        .unwrap();
+    let id = |n: i64| MessageId::new(n).unwrap();
+    let row = |n: i64, author: UserId| {
+        let mut row = (*fixtures::messages(DM, 1)[0]).clone();
+        (row.key, row.author) = (MessageKey::Server(id(n)), author);
+        Arc::new(row)
+    };
+    let other = UserId::new(2).unwrap();
+    assert_ne!(me, other);
+    let (theirs, mine) = (row(901, other), row(902, me));
+    let models = r.models.clone();
+    r.vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(2),
+                    vec![DeltaKind::MessagesAppended {
+                        window: WindowKey(ch(DM)),
+                        rows: vec![Arc::clone(&theirs), Arc::clone(&mine)],
+                    }],
+                ),
+                cx,
+            );
+        });
+    });
+    r.vcx.run_until_parked();
+    let shell = r.shell.clone();
+    let reply = |r: &mut Rig| {
+        r.vcx
+            .update(|window, cx| shell.update(cx, |s, cx| s.start_reply(&theirs, window, cx)));
+        r.vcx.run_until_parked();
+    };
+    let gates = |r: &mut Rig| {
+        r.vcx.read_entity(&shell, |s, cx| {
+            let g = s.affordances_for(&theirs, cx);
+            (g.reply, s.affordances_for(&mine, cx).edit)
+        })
+    };
+    assert_eq!(gates(&mut r), (true, true));
+
+    reply(&mut r);
+    let (bar, popup) = (r.bounds("reply-bar"), r.bounds("dm-popup"));
+    assert!(popup.contains(&bar.center()), "{bar:?} in {popup:?}");
+    r.vcx.simulate_keystrokes("escape");
+    assert!(!r.drawn("reply-bar"));
+    assert!(r.drawn("dm-popup"), "Escape ends the reply first");
+
+    reply(&mut r);
+    r.vcx.simulate_input(":thumbsu");
+    r.vcx.run_until_parked();
+    let list = r.bounds("autocomplete-0");
+    assert!(popup.contains(&list.center()), "{list:?} in {popup:?}");
+    r.vcx.simulate_keystrokes("escape");
+    assert!(!r.drawn("autocomplete-0") && r.drawn("reply-bar"));
+    r.vcx.simulate_input("p");
+    r.vcx.simulate_keystrokes("backspace");
+    r.vcx.simulate_input(" :tad");
+    r.vcx.run_until_parked();
+    r.vcx.simulate_keystrokes("tab");
+    r.vcx.run_until_parked();
+    r.vcx.simulate_keystrokes("enter");
+    r.vcx.run_until_parked();
+    assert_eq!(
+        r.sent.11.borrow().as_slice(),
+        [(ch(DM), id(901))],
+        "sent as a reply in the DM"
+    );
+    let text = r.sent.0.borrow().last().unwrap().2.clone();
+    assert!(text.trim_end().ends_with('\u{1F389}'), "{text}");
+    assert!(!r.drawn("reply-bar"));
+
+    // Up edits the newest own message here, not the main pane's.
+    r.vcx.simulate_keystrokes("up");
+    r.vcx.run_until_parked();
+    let field = r.bounds("edit-field");
+    assert!(popup.contains(&field.center()), "{field:?} in {popup:?}");
+    r.vcx.simulate_keystrokes("escape");
+    assert!(!r.drawn("edit-field") && r.drawn("dm-popup"));
+    r.vcx.simulate_keystrokes("up");
+    r.vcx.simulate_input("!");
+    r.vcx.simulate_keystrokes("enter");
+    r.vcx.run_until_parked();
+    let content = format!("{}!", mine.content);
+    assert_eq!(
+        r.sent.1.borrow().last().cloned(),
+        Some((ch(DM), id(902), MessageAction::Edit { content }))
+    );
+
+    r.vcx.simulate_keystrokes("up");
+    r.vcx.run_until_parked();
+    assert!(r.drawn("edit-field"));
+    r.click("dm-popup-minimise");
+    let editing = r.vcx.read_entity(&shell, |s, _| s.editing());
+    assert_eq!(editing, None, "minimising drops the edit");
+    assert_eq!(gates(&mut r), (false, false), "no box shows the DM");
 }
 
 /// A dialog opened from the popup covers the window: a press on it outside

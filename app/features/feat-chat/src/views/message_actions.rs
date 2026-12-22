@@ -85,9 +85,8 @@ impl ServerShell {
         };
         // A thread has no verdicts of its own: its parent's hold in it.
         let threads = m.threads.read(cx);
-        let authority = threads
-            .get(open.session, row.channel)
-            .map_or(row.channel, |t| t.parent);
+        let thread = threads.get(open.session, row.channel);
+        let authority = thread.map_or(row.channel, |t| t.parent);
         let channel = m.tree.read(cx).channel(authority).cloned();
         let mut gates = affordances(row, channel.as_deref(), me);
         // Only a DM lets everyone pin; a channel nobody knows does not.
@@ -96,6 +95,14 @@ impl ServerShell {
         let shown = self.shown(row.channel, cx).is_some();
         gates.reply &= shown;
         gates.edit &= shown;
+        // A thread that is closed to the viewer keeps its messages as they
+        // are; taking one out stays possible.
+        if thread.is_some_and(|t| !t.may_write(t.rights(channel.as_deref(), Some(me)))) {
+            gates.react = false;
+            gates.reply = false;
+            gates.edit = false;
+            gates.pin = false;
+        }
         gates.create_thread &= row.channel == open.channel && m.threads_enabled(open.session);
         gates
     }
@@ -140,6 +147,11 @@ impl ServerShell {
     /// The reply being written in the main message box, if any.
     pub fn replying(&self, cx: &App) -> Option<Replying> {
         self.message_box.read(cx).replying().cloned()
+    }
+
+    /// The main pane's message box (its list and reply).
+    pub fn message_box(&self) -> &Entity<MessageBox> {
+        &self.message_box
     }
 
     /// Whether the reply being written is to `row`.
@@ -222,11 +234,11 @@ impl ServerShell {
         let old = self.editing.take().map(|e| Arc::clone(&e.row));
         let field = ComposerEditor::new(Text::new(Key::EditLabel), window, cx);
         field.focus(window, cx);
-        let (shown, picks) = {
+        let (text, picks) = {
             let names = self.names.borrow();
             readable_mentions(content, |token| names.token_name(token))
         };
-        field.insert(&shown, window, cx);
+        field.insert(&text, window, cx);
         let events = field.subscribe(window, cx, |this, ev, window, cx| match ev {
             ComposerEvent::Submit => this.save_edit(window, cx),
             ComposerEvent::Changed => {
@@ -236,6 +248,7 @@ impl ServerShell {
                 this.remeasure_edited(cx);
             }
         });
+        self.sent_edit = None;
         self.editing = Some(Editing {
             row: Arc::clone(row),
             field,
@@ -249,7 +262,9 @@ impl ServerShell {
         self.remeasure_edited(cx);
         // Up may pick a row above the fold: the field must be on screen.
         let key = row.key;
-        (shown.list).update(cx, |l: &mut MessageList, cx| l.reveal_key(key, cx));
+        shown
+            .list
+            .update(cx, |l: &mut MessageList, cx| l.reveal_key(key, cx));
         cx.notify();
     }
 
@@ -319,6 +334,9 @@ impl ServerShell {
             return;
         };
         let session = open.session;
+        self.edits_sent = self.edits_sent.wrapping_add(1);
+        let this_edit = Some((self.edits_sent, row.channel));
+        self.sent_edit = this_edit;
         let answer = self.chat.message_action(
             open.session,
             row.channel,
@@ -344,7 +362,7 @@ impl ServerShell {
                         let window = p.list.read(cx).window();
                         window.read(cx).row_by_id(message).is_some()
                     });
-                let Some(shown) = shown.filter(|_| s.editing.is_none()) else {
+                let Some(shown) = shown.filter(|_| s.sent_edit == this_edit) else {
                     return;
                 };
                 // Text being written keeps the focus.
@@ -367,6 +385,7 @@ impl ServerShell {
 
     /// Drops the edit of a message in `channel`, which is no longer shown.
     pub(crate) fn drop_edit_in(&mut self, channel: ChannelId, cx: &mut Context<Self>) {
+        self.sent_edit = self.sent_edit.filter(|(_, at)| *at != channel);
         if self
             .editing
             .as_ref()

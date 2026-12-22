@@ -15,8 +15,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{
-    ChannelId, ChannelKind, MessageRow, SessionId, ThreadAction, ThreadRights, ThreadRow,
-    WindowKey,
+    ChannelId, ChannelKind, MessageRow, SessionId, ThreadAction, ThreadRights, ThreadRow, WindowKey,
 };
 use owncord_ui::components::Avatar;
 use owncord_ui::kit::{ButtonKind, IconName, MenuItem, icon};

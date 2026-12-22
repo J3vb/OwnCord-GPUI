@@ -687,7 +687,7 @@ fn only_the_hovered_row_builds_a_bar_and_its_menu_keeps_it(cx: &mut TestAppConte
     // entry is Reply.
     vcx.simulate_keystrokes("down down enter");
     vcx.run_until_parked();
-    let replying = vcx.read_entity(&shell, |s, _| s.replying().map(|r| r.message));
+    let replying = vcx.read_entity(&shell, |s, cx| s.replying(cx).map(|r| r.message));
     assert_eq!(replying, Some(row_id(9)));
     assert!(!drawn(&mut vcx, "hover-bar"), "the menu closed");
 }
@@ -1023,6 +1023,27 @@ fn a_refused_edit_opens_again_with_its_text(cx: &mut TestAppContext) {
     });
     vcx.run_until_parked();
     assert_eq!(text(&mut vcx), None);
+
+    // Saved, then another edit begun and closed before the answer is read.
+    vcx.update(|window, cx| {
+        shell.update(cx, |s, cx| s.select_channel(ch(fixtures::GENERAL), cx));
+        window.refresh();
+    });
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("up");
+    vcx.simulate_input(" once more");
+    let row = fixtures::messages(fixtures::GENERAL, 12)[11].clone();
+    let sends = sent.7.borrow().len();
+    vcx.update(|window, cx| {
+        shell.update(cx, |s, cx| {
+            s.save_edit(window, cx);
+            s.start_edit(&row, window, cx);
+            s.cancel_edit(window, cx);
+        });
+    });
+    vcx.run_until_parked();
+    assert_eq!(sent.7.borrow().len(), sends + 1);
+    assert_eq!(text(&mut vcx), None, "the newer edit ends the older one");
 }
 
 /// The edit field shows a mention by its name, and saving stores the id
@@ -2825,7 +2846,7 @@ fn a_single_picture_row_is_as_tall_as_its_picture(cx: &mut TestAppContext) {
 }
 
 fn rows(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> Option<Vec<String>> {
-    vcx.read_entity(shell, |s, _| s.autocomplete_rows())
+    vcx.read_entity(shell, |s, cx| s.message_box().read(cx).autocomplete_rows())
 }
 
 /// `@` lists members; Tab puts the pick in place of the token, and the send
@@ -2860,7 +2881,7 @@ fn the_list_moves_closes_and_completes_channels(cx: &mut TestAppContext) {
     assert_eq!(rows(&shell, &mut vcx).map(|r| r.len()), Some(5));
     vcx.simulate_keystrokes("down down up");
     assert_eq!(
-        vcx.read_entity(&shell, |s, _| s.autocomplete_pick()),
+        vcx.read_entity(&shell, |s, cx| s.message_box().read(cx).autocomplete_pick()),
         Some(1)
     );
     vcx.simulate_keystrokes("escape");
@@ -2930,7 +2951,7 @@ fn the_list_follows_the_channel_and_leaves_ime_keys(cx: &mut TestAppContext) {
     preedit(&shell, &mut vcx, "ｘ", 1);
     vcx.simulate_keystrokes("down");
     assert_eq!(
-        vcx.read_entity(&shell, |s, _| s.autocomplete_pick()),
+        vcx.read_entity(&shell, |s, cx| s.message_box().read(cx).autocomplete_pick()),
         Some(0)
     );
 }
@@ -3676,6 +3697,91 @@ fn the_thread_panel_says_archived_and_deleted_starter(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("thread-archived-note").is_some());
     assert!(vcx.debug_bounds("thread-starter-deleted").is_some());
     assert!(vcx.debug_bounds("thread-starter").is_none());
+}
+
+/// Reply, the lists and edit in place work in the thread's own message box.
+/// Closing the thread drops them and keeps picked mentions with its draft;
+/// a thread closed to the viewer offers none of it.
+#[gpui::test]
+fn the_thread_replies_completes_and_edits_in_place(cx: &mut TestAppContext) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, MessageKey, Rev};
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    thread_delta(&models, &mut vcx, 2, vec![map_vote(true)]);
+    click(&mut vcx, "thread-chip-3");
+    let me = vcx.read_entity(&models, |m, cx| m.servers.read(cx).user(session()));
+    let row = |own: bool, n: i64| {
+        let rows = fixtures::messages(50, 12);
+        let row = rows.iter().find(|r| (Some(r.author) == me) == own).unwrap();
+        let mut row = (**row).clone();
+        row.key = MessageKey::Server(owncord_client::types::MessageId::new(n).unwrap());
+        Arc::new(row)
+    };
+    let (theirs, mine) = (row(false, 901), row(true, 902));
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(3),
+                    vec![DeltaKind::MessagesAppended {
+                        window: WindowKey(ch(50)),
+                        rows: vec![Arc::clone(&theirs), Arc::clone(&mine)],
+                    }],
+                ),
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
+    let gates = |vcx: &mut VisualTestContext| {
+        vcx.read_entity(&shell, |s, cx| {
+            let (a, b) = (s.affordances_for(&theirs, cx), s.affordances_for(&mine, cx));
+            (a.reply, a.react, b.edit)
+        })
+    };
+    assert_eq!(gates(&mut vcx), (true, true, true));
+
+    let panel = bounds(&mut vcx, "thread-panel");
+    vcx.update(|window, cx| shell.update(cx, |s, cx| s.start_reply(&theirs, window, cx)));
+    vcx.simulate_input("hey @fo");
+    vcx.run_until_parked();
+    for part in ["reply-bar", "autocomplete-0"] {
+        let b = bounds(&mut vcx, part);
+        assert!(panel.contains(&b.center()), "{part}: {b:?} in {panel:?}");
+    }
+    vcx.simulate_keystrokes("tab");
+    vcx.simulate_input("you");
+    // Another pane's Escape order: the reply goes, then the thread.
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("reply-bar").is_none());
+    assert_eq!(thread_shown(&shell, &mut vcx), Some(ch(50)));
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert_eq!(thread_shown(&shell, &mut vcx), None);
+
+    click(&mut vcx, "thread-chip-3");
+    vcx.update(|window, cx| shell.update(cx, |s, cx| s.start_reply(&theirs, window, cx)));
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    let last = sent.9.borrow().last().cloned().unwrap();
+    assert_eq!(last.1, "hey <@2> you", "the pick came back with the draft");
+    assert_eq!(Some(last.2.id), theirs.server_id());
+
+    vcx.simulate_keystrokes("up");
+    vcx.run_until_parked();
+    let field = bounds(&mut vcx, "edit-field");
+    assert!(panel.contains(&field.center()), "{field:?} in {panel:?}");
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("edit-field").is_none());
+    assert_eq!(thread_shown(&shell, &mut vcx), Some(ch(50)));
+
+    moderate(&models, &mut vcx, 4, false);
+    let mut locked = map_vote(true);
+    locked.locked = true;
+    thread_delta(&models, &mut vcx, 5, vec![locked]);
+    assert_eq!(gates(&mut vcx), (false, false, false), "locked");
 }
 
 /// A message in a thread follows the parent channel's verdicts: Pin and

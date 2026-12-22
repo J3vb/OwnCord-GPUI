@@ -250,12 +250,6 @@ impl MessageBox {
         cx.notify();
         true
     }
-
-    /// The mentions picked in the composer's text.
-    #[cfg(test)]
-    pub(crate) fn picks(&self) -> &[owncord_viewmodel::autocomplete::PickedMention] {
-        &self.autocomplete.picks
-    }
 }
 
 impl Render for MessageBox {

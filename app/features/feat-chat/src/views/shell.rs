@@ -12,7 +12,7 @@ use std::time::Duration;
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, Styled as _, Subscription, Task, Window, div,
-    prelude::FluentBuilder as _,
+    prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{
     ChannelId, MessageAction, MessageId, ReactionAction, SessionId, WindowKey,
@@ -113,6 +113,12 @@ pub struct ServerShell {
     pub(crate) message_box: Entity<MessageBox>,
     /// The message being edited in place (UI-28).
     pub(crate) editing: Option<super::message_actions::Editing>,
+    /// The newest edit that was sent and where, until another edit begins
+    /// or that conversation is left: only this one opens again when the
+    /// server refuses it.
+    pub(crate) sent_edit: Option<(u64, ChannelId)>,
+    /// How many edits were sent.
+    pub(crate) edits_sent: u64,
     /// The Escape being handled was an input method's (set before the
     /// field ends the composition, read by the Escape listener).
     pub(crate) escape_ends_composition: bool,
@@ -355,6 +361,8 @@ impl ServerShell {
             message_box,
             group: super::group_dm::GroupState::default(),
             editing: None,
+            sent_edit: None,
+            edits_sent: 0,
             escape_ends_composition: false,
             pins: None,
             pins_ticket: 0,
@@ -1074,7 +1082,7 @@ impl Render for ServerShell {
                     .when(fold != Fold::Narrow, |d| {
                         d.child(super::panels::sidebar(self, cx))
                     })
-                    .child(super::messages::main_pane(self, window, cx))
+                    .child(super::messages::main_pane(self, cx))
                     .when(members_in_layout, |d| {
                         d.child(super::panels::member_list(self, cx))
                     })

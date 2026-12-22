@@ -795,11 +795,7 @@ pub(crate) fn start_view(
 }
 
 /// The main pane card.
-pub fn main_pane(
-    shell: &ServerShell,
-    window: &mut Window,
-    cx: &mut Context<ServerShell>,
-) -> impl IntoElement + use<> {
+pub fn main_pane(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoElement + use<> {
     let t = *Theme::of(cx);
     let c = t.colors;
     let channel = shell

@@ -126,6 +126,12 @@ impl AppPaths {
         self.config.join("import.json")
     }
 
+    /// `<config>/peer_volumes.json`: the volume set for each person.
+    #[must_use]
+    pub fn peer_volumes_file(&self) -> PathBuf {
+        self.config.join("peer_volumes.json")
+    }
+
     /// `<data>/pins.json` (TLS-12).
     #[must_use]
     pub fn pins_file(&self) -> PathBuf {
