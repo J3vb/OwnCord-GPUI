@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{App, AppContext as _, Entity, Task, WeakEntity};
+use gpui::{App, AppContext as _, Entity, Subscription, Task, WeakEntity};
 use jiff::tz::TimeZone;
 use owncord_bridge::{EventPump, PumpBudget, Wake};
 use owncord_client::notify::Level;
@@ -17,7 +17,7 @@ use owncord_client::types::{
     SessionId, SharedAccumulator, UserId, WindowKey,
 };
 
-use crate::activity::Activity;
+use crate::activity::{Activity, Quiet, UnreadCounts};
 use crate::channel_tree::ChannelTree;
 use crate::composer_draft::ComposerDrafts;
 use crate::direct::DirectMessages;
@@ -25,7 +25,7 @@ use crate::emoji_catalog::RecentEmoji;
 use crate::layout::Layout;
 use crate::member_list::MemberList;
 use crate::message_window::MessageWindow;
-use crate::navigator::Navigator;
+use crate::navigator::{GonePlace, Navigator};
 use crate::notify_levels::NotifyLevels;
 use crate::pins::PinChanges;
 use crate::requests::DmRequests;
@@ -204,6 +204,46 @@ impl ViewModels {
         self.notify_levels.read(cx).muted(key, channel)
     }
 
+    /// `session`'s unread state as the user's mutes and levels leave it.
+    pub fn unread_counts(&self, session: SessionId, cx: &App) -> UnreadCounts {
+        self.activity.read(cx).counts(session, |channel| Quiet {
+            muted: self.muted(session, channel, cx).is_some(),
+            nothing: self.notify_level(session, channel, cx) == Level::Nothing,
+        })
+    }
+
+    /// Puts [`Self::unread_counts`] on `session`'s server tab. The deltas and
+    /// the choices call it; sign-in does too, since a session's first deltas
+    /// may come before its tab.
+    pub fn refresh_unread(&self, session: SessionId, cx: &mut App) {
+        let counts = self.unread_counts(session, cx);
+        self.servers.update(cx, |s, cx| {
+            if s.set_unread(session, counts.unread, counts.mentions)
+                | s.set_direct(session, counts.direct)
+            {
+                cx.notify();
+            }
+        });
+    }
+
+    /// Counts every session's unread state again whenever the user's mutes
+    /// or levels change, while the subscription lives.
+    pub fn follow_levels(models: &Entity<Self>, cx: &mut App) -> Subscription {
+        let (levels, weak) = (models.read(cx).notify_levels.clone(), models.downgrade());
+        cx.observe(&levels, move |_, cx| {
+            let Some(models) = weak.upgrade() else {
+                return;
+            };
+            models.update(cx, |m, cx| {
+                let entries = m.servers.read(cx).entries();
+                let sessions: Vec<_> = entries.iter().filter_map(|e| e.session).collect();
+                for session in sessions {
+                    m.refresh_unread(session, cx);
+                }
+            });
+        })
+    }
+
     /// The server key of `session`: what saved choices are kept under.
     pub fn server_key<'a>(&self, session: SessionId, cx: &'a App) -> Option<&'a Arc<str>> {
         self.servers.read(cx).entry(session).map(|e| &e.key)
@@ -315,10 +355,15 @@ impl ViewModels {
                         self.drafts
                             .update(cx, |d, _| d.channel_removed(session, *channel));
                         out.activity |= self.activity.update(cx, |a, _| a.apply(delta));
+                        let gone = match self.direct.read(cx).entry(session, *channel) {
+                            Some(dm) if dm.row.is_group => GonePlace::Group,
+                            Some(_) => GonePlace::Dm,
+                            None => GonePlace::Channel,
+                        };
                         // Leave the channel before observers of the tree
                         // look for it (the shell then opens the first one).
                         self.navigator.update(cx, |n, cx| {
-                            if n.channel_removed(session, *channel) {
+                            if n.channel_removed(session, *channel, gone) {
                                 cx.notify();
                             }
                         });
@@ -429,13 +474,11 @@ impl ViewModels {
             self.observe_dms(session, cx);
         }
         if out.activity {
-            let (unread, mentions) = self.activity.read(cx).totals(session);
             self.activity.update(cx, |_, cx| cx.notify());
-            self.servers.update(cx, |s, cx| {
-                if s.set_unread(session, unread, mentions) {
-                    cx.notify();
-                }
-            });
+        }
+        // A channel's own default level may have changed with its row.
+        if (out.activity || names) && !out.ended {
+            self.refresh_unread(session, cx);
         }
         for key in &touched {
             if let Some(w) = self.windows.get(key) {

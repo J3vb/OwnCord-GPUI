@@ -689,7 +689,7 @@ impl ConnectBackend for ClientConnect {
             .clone()?;
         let before: Vec<String> = self.profiles.list().into_iter().map(|s| s.key).collect();
         let report = target.apply(&found);
-        crate::notifications::choices_imported(cx);
+        crate::notifications::levels_changed(cx);
         let mut done = import_rows(&found.servers, &before, &report.servers.added_keys);
         done.pins_missed = pins_missed(&report.issues);
         done.settings = report.settings;

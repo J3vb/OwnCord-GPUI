@@ -174,6 +174,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             cx.notify();
         });
         watchers.push(crate::notifications::end_mutes(&levels, cx));
+        watchers.push(ViewModels::follow_levels(&models, cx));
         watch_call(&handle, &models, cx);
         watchers.push(crate::sounds::install(
             Arc::new(crate::voice::SoundDevice::default()),
@@ -200,7 +201,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         watchers.push(pending);
         if with_tray {
             // Before the tray starts: its icon shows the count this keeps.
-            watchers.extend(crate::platform::watch_unread(&models, tray_text(), cx));
+            watchers.push(crate::platform::watch_unread(&models, tray_text(), cx));
         }
         let (idle_poll, idle_keys) = crate::idle::start(handle.clone(), cx);
         watchers.push(idle_keys);
@@ -569,10 +570,10 @@ fn tray_text() -> os::TrayText {
         open: Text::new(Key::TrayShowHide).resolve().to_string(),
         quit: Text::new(Key::TrayQuit).resolve().to_string(),
         tooltip: Text::new(Key::TrayTooltip).resolve().to_string(),
-        tooltip_unread: Arc::new(|count, more| match (count, more) {
-            (1, false) => Text::new(Key::TrayTooltipUnreadOne).resolve().to_string(),
-            (n, more) => Text::new(Key::TrayTooltipUnread)
-                .arg("count", format!("{n}{}", if more { "+" } else { "" }))
+        tooltip_unread: Arc::new(|count| match count {
+            1 => Text::new(Key::TrayTooltipUnreadOne).resolve().to_string(),
+            n => Text::new(Key::TrayTooltipUnread)
+                .arg("count", n.to_string())
                 .resolve()
                 .to_string(),
         }),

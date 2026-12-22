@@ -21,7 +21,10 @@ use feat_connect::{
 use gpui::{
     App, AppContext as _, Entity, SharedString, Task, TestAppContext, VisualTestContext, px, size,
 };
-use owncord_client::types::{ExposeSecret, FailureKind, SecretString, SessionId};
+use owncord_client::types::{
+    ChannelId, ChannelKind, ChannelRow, DeltaGroup, DeltaKind, ExposeSecret, FailureKind, Rev,
+    SecretString, SessionId, UnreadRow,
+};
 use owncord_client::{ProfileError, SavedServer, ServerHealth};
 use owncord_viewmodel::{Route, TimeZone, ViewModels};
 
@@ -717,6 +720,59 @@ fn a_remembered_server_signs_in_without_typing(cx: &mut TestAppContext) {
         vcx.read_entity(&view, |v, _| v.login_choices()),
         (false, false)
     );
+}
+
+/// Edge case: the session's first deltas come before its server tab. The
+/// tab shows their mentions as soon as it is there.
+#[gpui::test]
+fn mentions_that_came_before_the_tab_show_on_it(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake::default());
+    fake.servers
+        .borrow_mut()
+        .push(remembered("home", "Home", "alice", false));
+    fake.replies.borrow_mut().push_back(Ok(connected()));
+    let (view, models, mut vcx) = open(cx, Rc::clone(&fake));
+    let channel = ChannelId::new(1).unwrap();
+    let row = ChannelRow {
+        id: channel,
+        name: "general".into(),
+        kind: ChannelKind::Text,
+        category_id: None,
+        category: None,
+        category_position: 0,
+        position: 1,
+        topic: None,
+        can_send: None,
+        can_delete_others: None,
+        can_pin: None,
+        can_react: None,
+        nsfw: false,
+        private: false,
+        nsfw_acknowledged: false,
+        notification_default: owncord_client::types::NotificationLevel::Unset,
+    };
+    let mut unread = UnreadRow::default();
+    unread.unread = 3;
+    unread.mentions = 2;
+    let first = vec![
+        DeltaKind::ChannelTreeChanged {
+            channels: vec![std::sync::Arc::new(row)].into(),
+        },
+        DeltaKind::UnreadChanged { channel, unread },
+    ];
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(DeltaGroup::new(session(), Rev(1), first), cx)
+        });
+    });
+    vcx.update(|w, cx| view.update(cx, |v, cx| v.pick_server("home", w, cx)));
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    let tab = vcx.update(|_, cx| {
+        let e = models.read(cx).servers.read(cx).entry(session()).cloned();
+        e.map(|e| (e.unread, e.mentions))
+    });
+    assert_eq!(tab, Some((true, 2)));
 }
 
 /// UI-01: typing a different username, or a password, stops the saved

@@ -22,11 +22,11 @@ use owncord_client::types::{
 const JUMP_FLASH: Duration = Duration::from_millis(1500);
 use owncord_ui::{
     ComposerEditor, ComposerEvent, FieldEvent, Key, MessageList, MessageListEvent, OverlayHost,
-    Text, TextField, Theme,
+    Text, TextField, Theme, Toast, ToastKind,
 };
 use owncord_viewmodel::autocomplete::apply_picked_mentions;
 use owncord_viewmodel::{
-    ConnectionBadge, Date, DraftKey, TimeZone, ViewModels, today, until_tomorrow,
+    ConnectionBadge, Date, DraftKey, GonePlace, TimeZone, ViewModels, today, until_tomorrow,
 };
 
 use super::messages::{Names, Revealed};
@@ -504,6 +504,15 @@ impl ServerShell {
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let m = self.models.read(cx);
         let (navigator, tree) = (m.navigator.clone(), m.tree.clone());
+        if let Some(gone) = navigator.update(cx, |n, _| n.take_gone()) {
+            // The view moves on by itself; say why.
+            let why = match gone {
+                GonePlace::Channel => Key::ChatChannelGone,
+                GonePlace::Dm => Key::DmClosedElsewhere,
+                GonePlace::Group => Key::DmGroupLeft,
+            };
+            Toast::new(ToastKind::Info, Text::new(why)).show(cx);
+        }
         let nav = navigator.read(cx);
         let (session, mut channel) = (nav.session(), nav.main_channel());
         if let (Some(session), None) = (session, channel) {

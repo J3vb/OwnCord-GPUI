@@ -464,7 +464,8 @@ impl Render for DirectDock {
                 .iter()
                 .map(|e| chat_line(m, session, e, now, cx))
                 .collect();
-            unread = m.activity.read(cx).dm_totals(session);
+            let counts = m.unread_counts(session, cx);
+            unread = (counts.dm_unread, counts.dm_mentions);
             visible = shown_ids
                 .iter()
                 .filter_map(|id| self.line(session, *id, now, cx))

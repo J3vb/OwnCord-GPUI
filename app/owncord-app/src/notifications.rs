@@ -14,14 +14,18 @@ struct NotificationSettings(Arc<SettingsStore>);
 
 impl Global for NotificationSettings {}
 
-/// Reads the switches from `store` from now on and redraws the taskbar
-/// badge when they change.
+/// Reads the switches from `store` from now on; when they change, the unread
+/// state is counted again and the badges are drawn again.
 pub fn follow(store: Arc<SettingsStore>, cx: &mut App) {
     let mut rx = store.subscribe(SettingGroup::Notifications);
     cx.set_global(NotificationSettings(store));
     cx.spawn(async move |cx| {
         while rx.changed().await.is_ok() {
-            cx.update(crate::platform::push_badge);
+            cx.update(|cx| {
+                // The level for every server is one of them.
+                levels_changed(cx);
+                crate::platform::recount(cx);
+            });
         }
     })
     .detach();
@@ -47,9 +51,9 @@ struct SavedLevels(WeakEntity<NotifyLevels>);
 
 impl Global for SavedLevels {}
 
-/// Tells what draws or times the notification choices that an import changed
-/// them underneath.
-pub fn choices_imported(cx: &mut App) {
+/// Tells what counts, draws or times by the notification choices that they
+/// changed underneath: an import, or the level for every server.
+pub fn levels_changed(cx: &mut App) {
     if let Some(SavedLevels(levels)) = cx.try_global::<SavedLevels>() {
         let levels = levels.clone();
         levels.update(cx, |_, cx| cx.notify()).ok();
@@ -90,7 +94,7 @@ pub fn prefs(cx: &App) -> AlertPrefs {
     prefs
 }
 
-/// Whether the taskbar shows the unread count; on before [`follow`].
+/// Whether the taskbar and the tray show the unread count; on before [`follow`].
 pub fn badge_on(cx: &App) -> bool {
     cx.try_global::<NotificationSettings>()
         .is_none_or(|NotificationSettings(store)| {

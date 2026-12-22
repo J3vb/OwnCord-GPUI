@@ -1255,6 +1255,12 @@ fn a_removed_open_channel_opens_the_first_one(cx: &mut TestAppContext) {
     });
     vcx.run_until_parked();
     assert_eq!(open_channel(&shell, &mut vcx), Some(ch(fixtures::GENERAL)));
+    let said = vcx.update(|_, cx| owncord_ui::toast::shown(cx));
+    assert_eq!(said.len(), 1);
+    assert_eq!(
+        said[0].message,
+        "You no longer have access to this channel, or it was deleted"
+    );
 }
 
 fn composer_text(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> String {

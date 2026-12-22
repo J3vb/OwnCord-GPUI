@@ -95,11 +95,12 @@ impl MenuSource {
         .disabled(none)
     }
 
-    fn mute(&self, channel: ChannelId, cx: &App) -> MenuItem {
+    /// Mute with its lengths, or Unmute; `words` are the two labels.
+    fn mute(&self, channel: ChannelId, words: (Key, Key), cx: &App) -> MenuItem {
         let m = self.models.read(cx);
         if let Some(mute) = m.muted(self.session, channel, cx) {
             return self
-                .choice(Text::new(Key::MenuUnmute), move |l, key, cx| {
+                .choice(Text::new(words.1), move |l, key, cx| {
                     l.unmute(key, channel, cx);
                 })
                 .icon(IconName::Bell)
@@ -116,7 +117,7 @@ impl MenuSource {
                 l.mute(key, channel, None, cx);
             })
             .icon(IconName::BellOff);
-        MenuItem::submenu(Text::new(Key::MenuMute), timed.chain([forever]).collect())
+        MenuItem::submenu(Text::new(words.0), timed.chain([forever]).collect())
             .icon(IconName::BellOff)
     }
 
@@ -189,12 +190,21 @@ impl MenuSource {
         ];
         if !voice {
             items.extend([
-                self.mute(channel, cx),
+                self.mute(channel, (Key::MenuMute, Key::MenuUnmute), cx),
                 self.levels(channel, cx),
                 self.copy_link(channel, cx),
             ]);
         }
         items
+    }
+
+    /// What a DM's menu offers before its own entries: Mark As Read while it
+    /// is unread, and the mute.
+    pub(super) fn dm(&self, dm: ChannelId, cx: &App) -> Vec<MenuItem> {
+        let unread = has_badge(self.models.read(cx), self.session, dm, cx);
+        let read = unread.then(|| self.mark_read(Key::DmMarkRead, vec![dm]));
+        let mute = self.mute(dm, (Key::DmMute, Key::DmUnmute), cx);
+        read.into_iter().chain([mute]).collect()
     }
 
     /// The menu of the category header `key`.

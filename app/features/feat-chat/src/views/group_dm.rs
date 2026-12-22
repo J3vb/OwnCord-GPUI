@@ -449,10 +449,17 @@ impl ServerShell {
         cx: &mut Context<Self>,
     ) {
         let navigator = self.models.read(cx).navigator.clone();
+        let closing = match action {
+            DmAction::Close { channel } => Some(channel),
+            _ => None,
+        };
         self.chat.dm_action(
             session,
             action,
             Box::new(move |result, cx| {
+                if let (Some(channel), Err(_)) = (closing, &result) {
+                    navigator.update(cx, |n, _| n.end_closing(session, channel));
+                }
                 // An answer for a server that is no longer on screen says
                 // nothing here.
                 if let Err(e) = result
@@ -518,6 +525,9 @@ impl ServerShell {
         let Some(session) = self.session(cx) else {
             return;
         };
+        self.models.read(cx).navigator.clone().update(cx, |n, _| {
+            n.begin_closing(session, channel);
+        });
         self.send_with_toast(session, DmAction::Close { channel }, Op::Leave, cx);
     }
 
@@ -570,7 +580,9 @@ pub(crate) fn dm_menu_items(
     let Some(entry) = m.direct.read(cx).entry(session, channel) else {
         return Vec::new();
     };
-    if entry.row.is_group {
+    let source = shell.read_with(cx, |s, _| s.menu_source(session));
+    let shared = source.map(|s| s.dm(channel, cx)).unwrap_or_default();
+    let rest = if entry.row.is_group {
         let (rename, leave) = (shell.clone(), shell.clone());
         vec![
             MenuItem::new(Text::new(Key::DmRenameGroup), move |window, cx| {
@@ -589,7 +601,8 @@ pub(crate) fn dm_menu_items(
             })
             .danger(),
         ]
-    }
+    };
+    shared.into_iter().chain(rest).collect()
 }
 
 impl super::direct::DirectDock {

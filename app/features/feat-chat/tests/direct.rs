@@ -47,6 +47,8 @@ struct Sent(
     RefCell<Vec<DmDone>>,
     /// Typing signals asked for, in order.
     RefCell<Vec<ChannelId>>,
+    /// Marks as read, in order.
+    RefCell<Vec<Vec<ChannelId>>>,
 );
 
 struct Chat(Rc<Sent>);
@@ -126,7 +128,9 @@ impl ChatActions for Chat {
     ) -> gpui::Task<Option<Vec<std::sync::Arc<owncord_client::types::MessageRow>>>> {
         gpui::Task::ready(None)
     }
-    fn mark_read(&self, _: SessionId, _: Vec<ChannelId>, _: &mut App) {}
+    fn mark_read(&self, _: SessionId, channels: Vec<ChannelId>, _: &mut App) {
+        self.0.11.borrow_mut().push(channels);
+    }
     fn typing(&self, _: SessionId, channel: ChannelId, _: &mut App) {
         self.0.10.borrow_mut().push(channel);
     }

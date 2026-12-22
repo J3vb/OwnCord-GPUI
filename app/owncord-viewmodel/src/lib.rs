@@ -44,7 +44,7 @@ pub mod time;
 pub mod voice;
 pub mod voice_sounds;
 
-pub use activity::Activity;
+pub use activity::{Activity, Quiet, UnreadCounts};
 pub use channel_tree::{ChannelGroup, ChannelTree, GroupKey, VoiceParticipant, group_channels};
 pub use composer_draft::{ComposerDrafts, DraftKey};
 pub use direct::{DirectMessages, DmEntry, title_of};
@@ -56,7 +56,7 @@ pub use media_layout::{Mosaic, Tile, is_picture};
 pub use member_groups::{GroupEntry, GroupKind, MemberGroup};
 pub use member_list::{Member, MemberList};
 pub use message_window::{GROUP_THRESHOLD_MS, JumpTo, ListChange, MessageWindow, WindowRow};
-pub use navigator::{Navigator, Route, RouteKind, SidePanel};
+pub use navigator::{GonePlace, Navigator, Route, RouteKind, SidePanel};
 pub use notify_levels::NotifyLevels;
 pub use owncord_client::types::VisiblePanes;
 pub use pins::PinChanges;

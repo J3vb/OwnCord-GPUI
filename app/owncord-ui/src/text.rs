@@ -589,6 +589,20 @@ pub enum Key {
     ToastUserIdCopied,
     /// "Failed to create DM".
     DmCreateFailed,
+    /// "You can't message this user right now."
+    DmRefused,
+    /// "You no longer have access to this channel, or it was deleted"
+    ChatChannelGone,
+    /// "This conversation was closed"
+    DmClosedElsewhere,
+    /// "You're no longer in this group conversation"
+    DmGroupLeft,
+    /// "Mark As Read" (a DM's menu).
+    DmMarkRead,
+    /// "Mute Conversation"
+    DmMute,
+    /// "Unmute Conversation"
+    DmUnmute,
     /// "Show/Hide" (tray menu).
     TrayShowHide,
     /// "Quit" (tray menu).
@@ -597,7 +611,7 @@ pub enum Key {
     TrayTooltip,
     /// "OwnCord — 1 unread mention".
     TrayTooltipUnreadOne,
-    /// "OwnCord — {count} unread mentions"; `{count}` may end in `+`.
+    /// "OwnCord — {count} unread mentions".
     TrayTooltipUnread,
     /// "{author} in {place}" (notification title).
     NoticeInPlace,
@@ -1588,6 +1602,13 @@ fn english(key: Key) -> &'static str {
         Key::ToastCopied => "Copied",
         Key::ToastUserIdCopied => "User ID copied",
         Key::DmCreateFailed => "Failed to create DM",
+        Key::DmRefused => "You can't message this user right now.",
+        Key::ChatChannelGone => "You no longer have access to this channel, or it was deleted",
+        Key::DmClosedElsewhere => "This conversation was closed",
+        Key::DmGroupLeft => "You're no longer in this group conversation",
+        Key::DmMarkRead => "Mark As Read",
+        Key::DmMute => "Mute Conversation",
+        Key::DmUnmute => "Unmute Conversation",
         Key::TrayShowHide => "Show/Hide",
         Key::TrayQuit => "Quit",
         Key::TrayTooltip => "OwnCord",

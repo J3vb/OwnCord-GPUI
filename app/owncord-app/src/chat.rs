@@ -268,6 +268,7 @@ impl ChatActions for ClientChat {
                     tracing::warn!(error = %e, "direct message not opened");
                     let failed = match e {
                         DmError::RateLimited => Key::ErrorRateLimited,
+                        DmError::Refused => Key::DmRefused,
                         _ => Key::DmCreateFailed,
                     };
                     cx.update(|cx| {
