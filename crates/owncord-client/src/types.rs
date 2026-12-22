@@ -3,6 +3,7 @@
 //! (section 2.4, "client (types)").
 
 pub use crate::flow::FailureKind;
+pub use crate::unsent::SavedDraft;
 pub use crate::voice::{CallMedia, CallStatus, VoiceNotice};
 pub use owncord_core::ThreadQuery;
 pub use owncord_core::actions::{ActionOutcome, Affordances, MessageAction, affordances};

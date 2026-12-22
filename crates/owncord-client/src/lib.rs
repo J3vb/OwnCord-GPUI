@@ -33,6 +33,7 @@ pub mod sounds;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 pub mod types;
+mod unsent;
 pub mod voice;
 pub mod voice_identity;
 pub mod warm;
@@ -66,6 +67,7 @@ pub use settings::{
     SettingsStore,
 };
 pub use signin::{SignInApi, SignInStep, SignOutApi, SignedIn, TotpChallenge, sign_in};
+pub use unsent::SavedDraft;
 pub use voice::{
     CallMedia, CallStatus, JOIN_ANSWER_WAIT, LOST_SETTLE, OwnershipMap, REFRESH_EVERY, REFRESH_GAP,
     VoiceCounters, VoiceNotice, VoiceOrchestrator,

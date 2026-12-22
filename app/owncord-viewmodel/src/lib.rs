@@ -47,7 +47,7 @@ pub mod voice_sounds;
 
 pub use activity::{Activity, Quiet, UnreadCounts};
 pub use channel_tree::{ChannelGroup, ChannelTree, GroupKey, VoiceParticipant, group_channels};
-pub use composer_draft::{ComposerDrafts, DraftKey};
+pub use composer_draft::{ComposerDrafts, Draft, DraftKey, DraftReply};
 pub use direct::{DirectMessages, DmEntry, title_of};
 pub use dm_tabs::{DmTabs, MAX_OPEN_TABS};
 pub use dm_view::{DirectTab, DmView};
