@@ -1020,6 +1020,27 @@ fn a_refused_edit_opens_again_with_its_text(cx: &mut TestAppContext) {
     });
     vcx.run_until_parked();
     assert_eq!(text(&mut vcx), None);
+
+    // Saved, then another edit begun and closed before the answer is read.
+    vcx.update(|window, cx| {
+        shell.update(cx, |s, cx| s.select_channel(ch(fixtures::GENERAL), cx));
+        window.refresh();
+    });
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("up");
+    vcx.simulate_input(" once more");
+    let row = fixtures::messages(fixtures::GENERAL, 12)[11].clone();
+    let sends = sent.7.borrow().len();
+    vcx.update(|window, cx| {
+        shell.update(cx, |s, cx| {
+            s.save_edit(window, cx);
+            s.start_edit(&row, window, cx);
+            s.cancel_edit(window, cx);
+        });
+    });
+    vcx.run_until_parked();
+    assert_eq!(sent.7.borrow().len(), sends + 1);
+    assert_eq!(text(&mut vcx), None, "the newer edit ends the older one");
 }
 
 /// The edit field shows a mention by its name, and saving stores the id

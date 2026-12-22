@@ -115,6 +115,9 @@ pub struct ServerShell {
     pub(crate) replying: Option<super::message_actions::Replying>,
     /// The message being edited in place (UI-28).
     pub(crate) editing: Option<super::message_actions::Editing>,
+    /// Goes up when an edit begins or the channel changes: an older edit
+    /// that is refused after that does not open again.
+    pub(crate) edit_turn: u64,
     /// The Escape being handled was an input method's (set before the
     /// field ends the composition, read by the Escape listener).
     pub(crate) escape_ends_composition: bool,
@@ -383,6 +386,7 @@ impl ServerShell {
             replying: None,
             group: super::group_dm::GroupState::default(),
             editing: None,
+            edit_turn: 0,
             escape_ends_composition: false,
             pins: None,
             pins_ticket: 0,
@@ -587,6 +591,7 @@ impl ServerShell {
         // started in.
         self.replying = None;
         self.editing = None;
+        self.edit_turn = self.edit_turn.wrapping_add(1);
         self.reaction_picker = None;
         let Some((session, channel)) = target else {
             return;

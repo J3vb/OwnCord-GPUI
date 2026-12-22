@@ -12,8 +12,9 @@
 //! Step 1 ships [`paths`], [`atomic`] writes, versioned [`document`]s, the
 //! [`writer`] task, the [`pins`] file document (section 11, TLS-12), the
 //! voice [`identity_pins`] document, the saved-server [`profiles`]
-//! document (section 4.9), the [`settings`] document (section 10.6) and
-//! the warm-start [`snapshot`] (O-08).
+//! document (section 4.9), the [`settings`] document (section 10.6), the
+//! saved call volumes ([`peer_volumes`]) and the warm-start [`snapshot`]
+//! (O-08).
 
 pub mod atomic;
 pub mod blobs;
@@ -23,6 +24,7 @@ pub mod identity_pins;
 pub mod import_state;
 pub mod part_file;
 pub mod paths;
+pub mod peer_volumes;
 pub mod pins;
 pub mod profiles;
 pub mod settings;
@@ -34,7 +36,10 @@ pub use atomic::{
     MAX_DOCUMENT_BYTES, StagedWrite, read_capped, remove_account_dirs, remove_dir_if_present,
     remove_stale_temps, write_atomic,
 };
-pub use blobs::{BlobCache, DEFAULT_BLOB_CACHE_BYTES, MAX_BLOB_BYTES, valid_blob_key};
+pub use blobs::{
+    BLOBS_DIR, BlobCache, DEFAULT_BLOB_CACHE_BYTES, MAX_BLOB_BYTES, clear_blob_folders,
+    valid_blob_key,
+};
 pub use document::{Access, DocFile, Document, Migration, MigrationError};
 pub use error::PersistError;
 pub use identity_pins::{
@@ -45,6 +50,10 @@ pub use import_state::ImportStateFile;
 pub use part_file::PartFile;
 pub use paths::{
     AppPaths, CURRENT_CLIENT_ID, current_client_data_dir, downloads_dir, server_key_hash,
+};
+pub use peer_volumes::{
+    MAX_VOLUME_SERVER_KEY_BYTES, MAX_VOLUME_SERVERS, MAX_VOLUMES_PER_SERVER, PeerVolumeFile,
+    SavedVolume,
 };
 pub use pins::{MAX_PIN_ENTRIES, MAX_PIN_KEY_BYTES, MAX_PIN_VALUE_BYTES, PinFile};
 pub use profiles::{

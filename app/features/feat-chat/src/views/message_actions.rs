@@ -193,6 +193,7 @@ impl ServerShell {
                 this.remeasure_edited(cx);
             }
         });
+        self.edit_turn = self.edit_turn.wrapping_add(1);
         self.editing = Some(Editing {
             row: Arc::clone(row),
             field,
@@ -267,7 +268,7 @@ impl ServerShell {
         let Some(open) = self.open.as_ref() else {
             return;
         };
-        let place = (open.session, open.channel);
+        let turn = self.edit_turn;
         let answer = self.chat.message_action(
             open.session,
             row.channel,
@@ -287,7 +288,7 @@ impl ServerShell {
             }
             let done = this.update_in(cx, |s, window, cx| {
                 let here = s.open.as_ref().is_some_and(|o| {
-                    (o.session, o.channel) == place
+                    s.edit_turn == turn
                         && o.list
                             .read(cx)
                             .window()
@@ -295,7 +296,7 @@ impl ServerShell {
                             .row_by_id(message)
                             .is_some()
                 });
-                if !here || s.editing.is_some() {
+                if !here {
                     return;
                 }
                 // Text being written keeps the focus.

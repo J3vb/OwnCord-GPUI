@@ -19,7 +19,9 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use owncord_proto::UserId;
-use owncord_voice_api::{DeviceId, DeviceInfo, DeviceKind, DeviceSelection, PeerVolume};
+use owncord_voice_api::{
+    DeviceId, DeviceInfo, DeviceKind, DeviceReport, DeviceSelection, DeviceStatus, PeerVolume,
+};
 use tokio::sync::mpsc;
 
 use super::backend::{
@@ -45,8 +47,7 @@ enum Cmd {
 /// [`BREAK_WINDOW`] is given up for the call: the thread falls back.
 pub(crate) const MAX_BREAKS: usize = 5;
 
-/// The window [`MAX_BREAKS`] counts in; a stream that runs this long
-/// without breaking also clears its direction's failure report.
+/// The window [`MAX_BREAKS`] counts in.
 pub(crate) const BREAK_WINDOW: Duration = Duration::from_secs(60);
 
 /// Reopening after the n-th break waits `CHECK_EVERY * 2^(n-1)`.
@@ -63,6 +64,14 @@ pub(crate) const REFUSE_EXPIRY: Duration = if cfg!(test) {
     Duration::from_secs(1)
 } else {
     Duration::from_secs(15)
+};
+
+/// A stream that runs this long after its direction was reported failed is
+/// reported working (short in tests).
+pub(crate) const SETTLE: Duration = if cfg!(test) {
+    Duration::from_millis(300)
+} else {
+    Duration::from_secs(3)
 };
 
 /// The most often one direction logs a warning (a device that will not
@@ -105,6 +114,13 @@ impl Shared {
 
     fn control(&self) -> MutexGuard<'_, MixerControl> {
         self.control.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Tells the engine; never waits.
+    fn report(&self, kind: DeviceKind, status: DeviceStatus) {
+        let _ = self
+            .events
+            .try_send(AudioEvent::Device(DeviceReport { kind, status }));
     }
 }
 
@@ -228,12 +244,12 @@ impl SystemAudio {
     }
 
     /// The device thread is gone (it could not start, or it ended): no
-    /// stream opens any more. Reported to the engine once.
+    /// stream opens any more. Reported to the engine once per call.
     fn report_lost(&self) {
         if !self.lost.swap(true, Ordering::AcqRel) {
             tracing::warn!(target: "owncord_voice", "audio device thread is not running");
             for kind in [DeviceKind::AudioOutput, DeviceKind::AudioInput] {
-                let _ = self.shared.events.try_send(AudioEvent::DeviceFailed(kind));
+                self.shared.report(kind, DeviceStatus::Failed);
             }
         }
     }
@@ -310,6 +326,8 @@ impl AudioIo for SystemAudio {
     fn start_call(&self) {
         self.muted.store(false, Ordering::Release);
         self.shared.capture.set_muted(false);
+        // Reported again for this call when the thread is gone.
+        self.lost.store(false, Ordering::Release);
         self.update(|w| w.call = true);
     }
 
@@ -418,9 +436,12 @@ struct Lane {
     breaks: Vec<Instant>,
     /// No reopen before this (after a break).
     retry_at: Option<Instant>,
-    /// A failure was reported to the engine and no stream has run cleanly
-    /// for [`BREAK_WINDOW`] since.
+    /// A failure was reported to the engine and no stream has run for
+    /// [`SETTLE`] since.
     reported: bool,
+    /// The device whose stream was lost: opening another one tells the
+    /// engine that this lane switched.
+    lost: Option<DeviceId>,
     warn: Throttle,
     glitch_note: Throttle,
 }
@@ -434,6 +455,14 @@ impl Lane {
         self.breaks.clear();
         self.retry_at = None;
         self.reported = false;
+        self.lost = None;
+    }
+}
+
+fn kind_of(direction: Direction) -> DeviceKind {
+    match direction {
+        Direction::Input => DeviceKind::AudioInput,
+        Direction::Output => DeviceKind::AudioOutput,
     }
 }
 
@@ -605,7 +634,7 @@ impl DeviceThread {
     /// Closes a stream the host reported broken. It is reopened (on its
     /// device or the fallback) after a delay that doubles with each break;
     /// a device that breaks [`MAX_BREAKS`] times within [`BREAK_WINDOW`] is
-    /// given up and reported once.
+    /// given up.
     fn recover(&mut self, now: Instant) {
         let mut broke = false;
         for direction in [Direction::Input, Direction::Output] {
@@ -619,6 +648,7 @@ impl DeviceThread {
                 continue;
             };
             lane.open = None;
+            lane.lost = Some(device.clone());
             if lane.broke_on.as_ref() != Some(&device) {
                 lane.broke_on = Some(device.clone());
                 lane.breaks.clear();
@@ -635,7 +665,6 @@ impl DeviceThread {
                 lane.broke_on = None;
                 lane.breaks.clear();
                 lane.retry_at = None;
-                self.report(direction);
             } else {
                 if lane.warn.ready(now) {
                     tracing::info!(target: "owncord_voice", ?direction, breaks, "audio stream stopped; reopening");
@@ -649,8 +678,8 @@ impl DeviceThread {
         }
     }
 
-    /// Logs glitches (at most once a minute per direction) and clears the
-    /// failure report of a stream that has run cleanly for a while.
+    /// Logs glitches (at most once a minute per direction) and reports a
+    /// failed direction working once its stream has run for [`SETTLE`].
     fn watch(&mut self, now: Instant) {
         for direction in [Direction::Input, Direction::Output] {
             let lane = self.lane(direction);
@@ -667,25 +696,29 @@ impl DeviceThread {
                 );
                 open.glitches = glitches;
             }
-            if now.duration_since(open.since) >= BREAK_WINDOW {
-                lane.reported = false;
+            let ran = now.duration_since(open.since);
+            if ran >= BREAK_WINDOW {
                 lane.breaks.clear();
+            }
+            if ran >= SETTLE && std::mem::take(&mut lane.reported) {
+                self.shared
+                    .report(kind_of(direction), DeviceStatus::Working);
             }
         }
     }
 
     /// Tells the engine once that `direction` has no working device.
-    fn report(&mut self, direction: Direction) {
-        let lane = self.lane(direction);
-        if lane.reported {
-            return;
-        }
-        lane.reported = true;
-        let kind = match direction {
-            Direction::Input => DeviceKind::AudioInput,
-            Direction::Output => DeviceKind::AudioOutput,
+    fn report_failed(&mut self, direction: Direction) {
+        let status = match direction {
+            Direction::Input if self.inputs.is_empty() => DeviceStatus::Missing,
+            Direction::Output if self.outputs.is_empty() => DeviceStatus::Missing,
+            _ => DeviceStatus::Failed,
         };
-        let _ = self.shared.events.try_send(AudioEvent::DeviceFailed(kind));
+        let lane = self.lane(direction);
+        lane.lost = None;
+        if !std::mem::replace(&mut lane.reported, true) {
+            self.shared.report(kind_of(direction), status);
+        }
     }
 
     /// Opens `direction` on the device it should be on, then on the next
@@ -731,6 +764,10 @@ impl DeviceThread {
                     let lane = self.lane(direction);
                     lane.open = Some(open);
                     lane.expire_at = None;
+                    if lane.lost.take().is_some_and(|d| d != device) && !lane.reported {
+                        self.shared
+                            .report(kind_of(direction), DeviceStatus::Switched);
+                    }
                     return;
                 }
                 Err(e) => {
@@ -747,7 +784,7 @@ impl DeviceThread {
             if lane.expire_at.is_none() {
                 lane.expire_at = Some(now + REFUSE_EXPIRY);
             }
-            self.report(direction);
+            self.report_failed(direction);
         }
     }
 
