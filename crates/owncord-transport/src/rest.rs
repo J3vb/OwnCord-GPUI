@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use owncord_proto::payloads::{
     LoginOutcome, LoginReply, LoginRequest, RecoverRequest, RegisterOutcome, RegisterReply,
-    RegisterRequest, RestError, ServerInfo, VerifyTotpRequest,
+    RegisterRequest, RestError, RestUser, ServerInfo, VerifyTotpRequest,
 };
 use owncord_proto::{DecodeError, DecodeErrorKind, decode_json};
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue};
@@ -26,6 +26,10 @@ pub const DEFAULT_MAX_BODY_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Cap for an error body read only for its `error` code.
 const MAX_ERROR_BODY_BYTES: u64 = 64 * 1024;
+
+/// How the server and its device lists name this client. The product token is
+/// the current client's, which those lists show as the desktop app.
+const USER_AGENT: &str = concat!("OwnCord-Client/", env!("CARGO_PKG_VERSION"), " (native)");
 
 /// Timeouts and caps for one server's connections (NET-7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,7 +103,7 @@ impl Transport {
             .referer(false)
             .connect_timeout(options.connect_timeout)
             .timeout(options.request_timeout)
-            .user_agent(concat!("owncord-native/", env!("CARGO_PKG_VERSION")))
+            .user_agent(USER_AGENT)
             .build()
             .map_err(|_| TransportError::Tls)?;
         Ok(Self {
@@ -305,6 +309,21 @@ impl Transport {
         login_outcome(&body)
     }
 
+    /// `GET /api/v1/auth/me`: whose session `token` is, while the server
+    /// still accepts it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Transport::login`].
+    pub async fn current_user(&self, token: &SecretString) -> Result<RestUser, SignInError> {
+        let url = self.addr.resolve("/api/v1/auth/me")?;
+        let request = self.http.get(url);
+        let body = self
+            .execute_with_refusal(request, Some(token), Some(MAX_ERROR_BODY_BYTES))
+            .await?;
+        Ok(decode_json("current user", utf8("current user", &body)?)?)
+    }
+
     /// `GET /api/v1/server-info`, sent without a token.
     ///
     /// # Errors
@@ -382,6 +401,7 @@ impl Transport {
             return Err(TransportError::Redirect.into());
         }
         if !status.is_success() {
+            let retry_after = retry_after(response.headers());
             let said = read_capped(&mut response, MAX_ERROR_BODY_BYTES)
                 .await
                 .ok()
@@ -392,10 +412,17 @@ impl Transport {
                     status: status.as_u16(),
                     api_code: said.as_ref().and_then(RestError::code),
                 },
-                refusal: Box::new(said.map_or_else(Refusal::default, |e| Refusal {
-                    message: e.message,
-                    appeal_contact: e.appeal_contact,
-                })),
+                refusal: Box::new(match said {
+                    Some(e) => Refusal {
+                        message: e.message,
+                        appeal_contact: e.appeal_contact,
+                        retry_after,
+                    },
+                    None => Refusal {
+                        retry_after,
+                        ..Refusal::default()
+                    },
+                }),
             });
         }
         Ok(read_capped(&mut response, cap.unwrap_or(self.options.max_body_bytes)).await?)
@@ -424,6 +451,18 @@ pub(crate) async fn read_capped(
         body.extend_from_slice(&chunk);
     }
     Ok(body)
+}
+
+/// A `Retry-After` header in its seconds form, at most an hour.
+fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
+    let secs: u64 = headers
+        .get(reqwest::header::RETRY_AFTER)?
+        .to_str()
+        .ok()?
+        .trim()
+        .parse()
+        .ok()?;
+    Some(Duration::from_secs(secs.min(3600)))
 }
 
 fn utf8<'a>(what: &'static str, body: &'a [u8]) -> Result<&'a str, DecodeError> {

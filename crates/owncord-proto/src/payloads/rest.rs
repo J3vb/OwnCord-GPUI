@@ -301,9 +301,9 @@ pub struct ServerInfo {
     /// Who may create an account.
     #[serde(default)]
     pub registration_mode: RegistrationMode,
-    /// Message retention.
+    /// Message retention; absent when the server does not say.
     #[serde(default)]
-    pub retention: ServerRetention,
+    pub retention: Option<ServerRetention>,
     /// The server icon's content hash as sent; empty when there is none. Use
     /// [`ServerInfo::icon_hash`].
     #[serde(default)]
@@ -500,7 +500,7 @@ mod tests {
         assert!(!format!("{info:?}").contains("Friends"), "LOG-3");
         assert_eq!(info.registration_mode, RegistrationMode::Open);
         assert!(!info.registration_mode.needs_invite());
-        assert_eq!(info.retention.messages_days, 30);
+        assert_eq!(info.retention.map(|r| r.messages_days), Some(30));
         assert_eq!(info.icon_hash(), Some("0123456789abcdef"));
 
         let newer: ServerInfo =
@@ -508,6 +508,7 @@ mod tests {
         assert_eq!(newer.registration_mode, RegistrationMode::Unknown);
         assert!(newer.registration_mode.needs_invite());
         assert_eq!(newer.icon_hash(), None);
+        assert_eq!(newer.retention, None, "not said is not \"for good\"");
         let older: ServerInfo = serde_json::from_str("{}").unwrap();
         assert!(older.registration_mode.needs_invite());
         assert_eq!((older.protocol_epoch, older.icon_hash()), (None, None));

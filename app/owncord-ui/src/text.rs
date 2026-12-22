@@ -187,6 +187,102 @@ pub enum Key {
     UsernameRequired,
     /// The password is empty.
     PasswordRequired,
+    /// "Need an account? Register".
+    RegisterLink,
+    /// "Create an account".
+    RegisterTitle,
+    /// "Register".
+    RegisterSubmit,
+    /// "Registering…".
+    Registering,
+    /// "Invite Code".
+    InviteCodeLabel,
+    /// "Invite code is required for registration.".
+    InviteRequired,
+    /// The rules of a new username (`{min}`, `{max}`).
+    UsernameHint,
+    /// The username is too short or too long (`{min}`, `{max}`).
+    UsernameLength,
+    /// "Username is reserved.".
+    UsernameReserved,
+    /// The username holds an invisible character.
+    UsernameInvisible,
+    /// The username starts with something else.
+    UsernameStart,
+    /// The username holds another character.
+    UsernameChars,
+    /// A combining mark without a letter.
+    UsernameMarkPlacement,
+    /// Too many combining marks (`{max}`).
+    UsernameMarkStack,
+    /// The new password is too short (`{min}`).
+    PasswordTooShort,
+    /// "At least {min} characters.".
+    PasswordHint,
+    /// "Registration closed" (the button).
+    RegistrationClosed,
+    /// The server takes no registrations.
+    RegistrationClosedNotice,
+    /// An admin must approve a new account.
+    RegistrationApprovalNotice,
+    /// The registration waits for an admin.
+    RegistrationReceived,
+    /// How long the server keeps messages: for good.
+    RetentionKept,
+    /// How long the server keeps messages: one day.
+    RetentionDay,
+    /// How long the server keeps messages (`{days}`).
+    RetentionDays,
+    /// The link to account recovery.
+    RecoverLink,
+    /// "Account recovery".
+    RecoverTitle,
+    /// What a recovery does.
+    RecoverDescription,
+    /// The kit secret or credential field.
+    RecoverSecretLabel,
+    /// Placeholder of the recovery secret field.
+    RecoverSecretPlaceholder,
+    /// "New password".
+    RecoverPasswordLabel,
+    /// "Recover account".
+    RecoverSubmit,
+    /// "Recovering…".
+    Recovering,
+    /// The secret field is empty.
+    RecoverSecretRequired,
+    /// "Recovery failed.".
+    RecoverFailed,
+    /// "Server busy, retrying…".
+    ServerBusyRetrying,
+    /// The server has no room for another sign-in now.
+    ErrorAuthBusy,
+    /// "Your account has been suspended.".
+    ErrorBanned,
+    /// Where to appeal (`{contact}`).
+    ErrorBannedAppeal,
+    /// Too many failed sign-ins for this account.
+    ErrorAccountLocked,
+    /// Too many failed recoveries.
+    ErrorRecoveryLocked,
+    /// "Too many failed attempts. Try again later.".
+    ErrorTooManyAttempts,
+    /// Too many registrations wait for an admin.
+    ErrorRegistrationQueueFull,
+    /// Too many registrations from this network.
+    ErrorRegistrationRateLimited,
+    /// "Registration failed. Please try again.".
+    ErrorRegistrationFailed,
+    /// The server takes no new members now.
+    ErrorRegistrationPaused,
+    /// The account exists; signing in failed.
+    ErrorRegisteredSignInFailed,
+    /// The recovery worked; signing in failed.
+    ErrorRecoveredSignInFailed,
+    /// The answer to a registration was lost.
+    ErrorRegisterUnconfirmed,
+    /// The answer to a recovery was lost.
+    ErrorRecoverUnconfirmed,
     /// The TOTP code has the wrong shape.
     TotpInvalidCode,
     /// The member list heading.
@@ -1295,6 +1391,90 @@ fn english(key: Key) -> &'static str {
         }
         Key::UsernameRequired => "Username is required.",
         Key::PasswordRequired => "Password is required.",
+        Key::RegisterLink => "Need an account? Register",
+        Key::RegisterTitle => "Create an account",
+        Key::RegisterSubmit => "Register",
+        Key::Registering => "Registering…",
+        Key::InviteCodeLabel => "Invite Code",
+        Key::InviteRequired => "Invite code is required for registration.",
+        Key::UsernameHint => {
+            "{min}–{max} characters: letters, digits, _ . and -. Start with a letter or digit."
+        }
+        Key::UsernameLength => "Username must be {min}–{max} characters.",
+        Key::UsernameReserved => "Username is reserved.",
+        Key::UsernameInvisible => "Username must not contain invisible characters.",
+        Key::UsernameStart => "Username must start with a letter or digit.",
+        Key::UsernameChars => "Username may only contain letters, digits, '_', '.' and '-'.",
+        Key::UsernameMarkPlacement => {
+            "Username has a combining mark that does not follow a letter."
+        }
+        Key::UsernameMarkStack => "Username must not stack more than {max} combining marks.",
+        Key::PasswordTooShort => "Password must be at least {min} characters.",
+        Key::PasswordHint => "At least {min} characters.",
+        Key::RegistrationClosed => "Registration closed",
+        Key::RegistrationClosedNotice => "Registration is closed on this server.",
+        Key::RegistrationApprovalNotice => {
+            "Registration requires admin approval. You can register now, but an admin must approve your account before you can sign in."
+        }
+        Key::RegistrationReceived => {
+            "Registration received. An admin has to approve your account before you can sign in."
+        }
+        Key::RetentionKept => {
+            "By default this server keeps messages until they are deleted; attachments are removed with their messages."
+        }
+        Key::RetentionDay => {
+            "By default this server deletes messages after 1 day; attachments are removed with their messages."
+        }
+        Key::RetentionDays => {
+            "By default this server deletes messages after {days} days; attachments are removed with their messages."
+        }
+        Key::RecoverLink => "Lost your password or 2FA device? Recover your account",
+        Key::RecoverTitle => "Account recovery",
+        Key::RecoverDescription => {
+            "Sign back in without your password or two-factor device. This sets a new password and signs out every other device."
+        }
+        Key::RecoverSecretLabel => {
+            "Recovery kit secret, or a recovery credential from your server owner"
+        }
+        Key::RecoverSecretPlaceholder => "Secret or credential",
+        Key::RecoverPasswordLabel => "New password",
+        Key::RecoverSubmit => "Recover account",
+        Key::Recovering => "Recovering…",
+        Key::RecoverSecretRequired => "Enter your recovery kit secret or recovery credential.",
+        Key::RecoverFailed => "Recovery failed.",
+        Key::ServerBusyRetrying => "Server busy, retrying…",
+        Key::ErrorAuthBusy => "The server is busy right now. Try again in a moment.",
+        Key::ErrorBanned => "Your account has been suspended.",
+        Key::ErrorBannedAppeal => "To appeal, contact the server owner: {contact}",
+        Key::ErrorAccountLocked => {
+            "Your account is temporarily locked after too many failed sign-in attempts. Try again later."
+        }
+        Key::ErrorRecoveryLocked => {
+            "Account recovery is temporarily locked after too many failed attempts. Try again later."
+        }
+        Key::ErrorTooManyAttempts => "Too many failed attempts. Try again later.",
+        Key::ErrorRegistrationQueueFull => {
+            "This server is not accepting new applications right now. Try again later."
+        }
+        Key::ErrorRegistrationRateLimited => {
+            "Too many accounts have been created from this network. Try again later."
+        }
+        Key::ErrorRegistrationFailed => "Registration failed. Please try again.",
+        Key::ErrorRegistrationPaused => {
+            "This server isn't taking new members right now. Try again later."
+        }
+        Key::ErrorRegisteredSignInFailed => {
+            "Your account was created, but signing in failed. Sign in to continue."
+        }
+        Key::ErrorRecoveredSignInFailed => {
+            "Your new password is set, but signing in failed. Sign in with the new password."
+        }
+        Key::ErrorRegisterUnconfirmed => {
+            "The server's answer did not arrive, so it is not sure that your account was created. Try signing in. If that fails, register again."
+        }
+        Key::ErrorRecoverUnconfirmed => {
+            "The server's answer did not arrive, so it is not sure that your new password is set. Try signing in with it. If that fails, recover again."
+        }
         Key::TotpInvalidCode => "Enter a 6-digit code or an 11-character recovery code.",
         Key::MembersHeading => "MEMBERS",
         Key::MembersRoleGroup => "{role} \u{2014} {count}",

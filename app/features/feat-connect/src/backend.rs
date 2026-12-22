@@ -3,9 +3,13 @@
 //! The backend keeps the secrets between steps (the TOTP challenge, the
 //! pending certificate, the signed-in token); the view never holds them.
 
+use std::time::Duration;
+
 use gpui::{App, SharedString, Task};
-use owncord_client::types::{ChannelId, FailureKind, SecretString, SessionId, UserId};
-use owncord_client::{ProfileError, SavedServer, ServerHealth};
+use owncord_client::types::{
+    ChannelId, FailureKind, RegistrationMode, SecretString, SessionId, UserId,
+};
+use owncord_client::{ProfileError, RefusalText, SavedServer, ServerHealth};
 pub use owncord_ui::import_card::{ImportDone, ImportRowState, ImportServer};
 
 /// What the form submits.
@@ -24,6 +28,57 @@ pub struct SignInRequest {
     pub remember: bool,
     /// Sign in at launch from now on (Auto connect); needs `remember`.
     pub auto_login: bool,
+}
+
+/// What the register dialog submits.
+#[derive(Debug)]
+pub struct RegisterForm {
+    /// Server address as typed.
+    pub address: String,
+    /// The username asked for.
+    pub username: String,
+    /// The password.
+    pub password: SecretString,
+    /// The invite code, where the server asks for one.
+    pub invite: Option<SecretString>,
+}
+
+/// What the account recovery dialog submits.
+#[derive(Debug)]
+pub struct RecoverForm {
+    /// Server address as typed.
+    pub address: String,
+    /// Username.
+    pub username: String,
+    /// The recovery kit secret, or a credential from the server owner.
+    pub secret: SecretString,
+    /// The password the account gets.
+    pub new_password: SecretString,
+}
+
+/// How a server takes registrations, asked before the form is sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Registrations {
+    /// Who may register; unknown (an older server, a failed read) asks for
+    /// an invite.
+    pub mode: RegistrationMode,
+    /// Days messages are kept, `0` for good; `None` when not known.
+    pub retention_days: Option<u32>,
+}
+
+/// Why a step failed, with the server's words when it gave any.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StepFailure {
+    /// The class of failure.
+    pub kind: FailureKind,
+    /// What the server said.
+    pub said: Option<RefusalText>,
+}
+
+impl From<FailureKind> for StepFailure {
+    fn from(kind: FailureKind) -> Self {
+        Self { kind, said: None }
+    }
 }
 
 /// A certificate waiting for the user's decision (TLS-2, TLS-5).
@@ -66,6 +121,14 @@ pub enum BackendStep {
     /// A sign-out of the same profile still runs (`connect` returned
     /// `BarrierPending`); call [`ConnectBackend::retry_connect`].
     SigningOut,
+    /// The server has no room for the password check now. The step stays
+    /// pending; call [`ConnectBackend::retry_connect`] after a wait of at
+    /// least this long.
+    Busy(Option<Duration>),
+    /// How the server takes registrations ([`ConnectBackend::look_up`]).
+    Registrations(Registrations),
+    /// The account exists and waits for an admin; there is no session.
+    PendingApproval,
     /// The password (and code) were accepted but the session did not
     /// start. Nothing stays pending: the sign-in starts over from the form.
     NotConnected(FailureKind),
@@ -98,7 +161,7 @@ impl SavedFileNotice {
 }
 
 /// The result of a step.
-pub type StepTask = Task<Result<BackendStep, FailureKind>>;
+pub type StepTask = Task<Result<BackendStep, StepFailure>>;
 
 /// Sign-in operations, each resolving on the UI thread.
 pub trait ConnectBackend: 'static {
@@ -106,10 +169,21 @@ pub trait ConnectBackend: 'static {
     fn sign_in(&self, request: SignInRequest, cx: &mut App) -> StepTask;
     /// The TOTP step (then connect).
     fn verify_totp(&self, code: SecretString, cx: &mut App) -> StepTask;
+    /// Asks the server at `address` how it takes registrations, with a
+    /// certificate prompt when it is not trusted yet.
+    fn look_up(&self, address: &str, cx: &mut App) -> StepTask;
+    /// The same without a prompt or an error, while the address is typed:
+    /// `None` when the server is not trusted yet or did not answer.
+    fn registrations(&self, address: &str, cx: &mut App) -> Task<Option<Registrations>>;
+    /// Creates an account (then connects, unless an admin must approve).
+    fn register(&self, form: RegisterForm, cx: &mut App) -> StepTask;
+    /// Recovers an account (then connects).
+    fn recover(&self, form: RecoverForm, cx: &mut App) -> StepTask;
     /// Pins the pending certificate, when it is the one with `fingerprint`
     /// (the one the user saw), and resumes the step it stopped.
     fn trust_certificate(&self, fingerprint: SharedString, cx: &mut App) -> StepTask;
-    /// Tries `connect` again after [`BackendStep::SigningOut`].
+    /// Tries again after [`BackendStep::SigningOut`] (`connect`) or
+    /// [`BackendStep::Busy`] (the password step).
     fn retry_connect(&self, cx: &mut App) -> StepTask;
     /// Forgets every pending step (cancel, certificate refused).
     fn abandon(&self);

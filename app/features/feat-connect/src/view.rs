@@ -6,7 +6,9 @@
 //! follow `docs/design.md` UI-01, the code step UI-02 and the certificate
 //! prompt UI-03.
 
+use std::hash::{BuildHasher as _, Hasher as _};
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _,
@@ -28,11 +30,13 @@ use owncord_ui::{
 use owncord_viewmodel::{RouteKind, ViewModels};
 
 use crate::backend::{
-    ConnectBackend, ImportRowState, ImportServer, SavedFileNotice, SignInRequest, SignedInfo,
-    StepTask,
+    BackendStep, ConnectBackend, ImportRowState, ImportServer, RecoverForm, RegisterForm,
+    SavedFileNotice, SignInRequest, SignedInfo, StepFailure, StepTask,
 };
 use crate::cert::CertificateCard;
-use crate::flow::{ConnectFlow, Next, Stage};
+use crate::flow::{ConnectFlow, Job, Next, Stage, normalized_code};
+use crate::recover::RecoverDialog;
+use crate::register::RegisterDialog;
 use crate::servers::{AddServerDialog, RemoveServerDialog};
 
 actions!(
@@ -51,6 +55,13 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("escape", CancelTotp, Some(CONNECT_CONTEXT))]);
 }
 
+/// The dialog over the form that runs steps of its own.
+#[derive(Clone)]
+enum Dialog {
+    Register(Entity<RegisterDialog>),
+    Recover(Entity<RecoverDialog>),
+}
+
 /// The sign-in screen.
 pub struct ConnectView {
     flow: ConnectFlow,
@@ -62,6 +73,12 @@ pub struct ConnectView {
     models: Entity<ViewModels>,
     overlay: Entity<OverlayHost>,
     cert: Option<Entity<CertificateCard>>,
+    dialog: Option<Dialog>,
+    /// The address and username a registration or recovery was sent with; the
+    /// dialog's fields may have changed since.
+    sent: (SharedString, SharedString),
+    /// The address [`ConnectBackend::look_up`] last asked.
+    looked_up: String,
     servers: Vec<SavedServer>,
     selected: Option<String>,
     /// The Remember password and Auto connect tick boxes.
@@ -80,6 +97,10 @@ pub struct ConnectView {
     _import_read: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
+
+/// The most a wait for a busy server is stretched, so clients refused
+/// together do not come back together.
+const BUSY_JITTER_MS: u64 = 1000;
 
 /// Health checks every 15 s for the first minute, then every minute (as
 /// the current client's `healthSchedule.ts`).
@@ -143,6 +164,9 @@ impl ConnectView {
             models,
             overlay: cx.new(OverlayHost::new),
             cert: None,
+            dialog: None,
+            sent: Default::default(),
+            looked_up: String::new(),
             servers,
             selected: None,
             remember: false,
@@ -526,6 +550,168 @@ impl ConnectView {
         cx.notify();
     }
 
+    /// The client, for a dialog's own questions.
+    pub(crate) fn backend(&self) -> &Rc<dyn ConnectBackend> {
+        &self.backend
+    }
+
+    /// The register dialog shown, if any (tests).
+    pub fn register_dialog(&self) -> Option<Entity<RegisterDialog>> {
+        match &self.dialog {
+            Some(Dialog::Register(d)) => Some(d.clone()),
+            _ => None,
+        }
+    }
+
+    /// The account recovery dialog shown, if any (tests).
+    pub fn recover_dialog(&self) -> Option<Entity<RecoverDialog>> {
+        match &self.dialog {
+            Some(Dialog::Recover(d)) => Some(d.clone()),
+            _ => None,
+        }
+    }
+
+    /// The link under the form: the register dialog (UI-44).
+    pub fn open_register(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.flow.stage() != &Stage::Form || self.dialog.is_some() || self.sign_in_blocked() {
+            return;
+        }
+        let (me, host) = (cx.entity(), self.host.value(cx));
+        let dialog = cx.new(|cx| RegisterDialog::new(&me, &host, window, cx));
+        self.open_dialog(Dialog::Register(dialog), window, cx);
+    }
+
+    /// The link under the form: the account recovery dialog (UI-45), for
+    /// the server the form names.
+    pub fn open_recover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.flow.stage() != &Stage::Form || self.dialog.is_some() || self.sign_in_blocked() {
+            return;
+        }
+        let host = SharedString::from(self.host.value(cx).trim().to_owned());
+        if host.is_empty() {
+            self.flow.show_error(Key::HostRequired);
+            self.host.focus(window, cx);
+            cx.notify();
+            return;
+        }
+        let (me, username) = (cx.entity(), self.username.value(cx));
+        let dialog = cx.new(|cx| RecoverDialog::new(&me, host, username.trim(), window, cx));
+        self.open_dialog(Dialog::Recover(dialog), window, cx);
+    }
+
+    fn open_dialog(&mut self, dialog: Dialog, window: &mut Window, cx: &mut Context<Self>) {
+        self.flow.clear_error();
+        let view = match &dialog {
+            Dialog::Register(d) => d.clone().into(),
+            Dialog::Recover(d) => d.clone().into(),
+        };
+        let me = cx.entity().downgrade();
+        let on_dismiss = Box::new(move |window: &mut Window, cx: &mut App| {
+            me.update(cx, |v, cx| v.dialog_gone(window, cx)).ok();
+        });
+        self.overlay
+            .update(cx, |o, cx| o.push(view, Some(on_dismiss), window, cx));
+        self.dialog = Some(dialog);
+        self.refocus(window, cx);
+        cx.notify();
+    }
+
+    /// The focus goes to the dialog, or to the form without one.
+    fn refocus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let field = match &self.dialog {
+            Some(Dialog::Register(d)) => d.read(cx).first_field(cx),
+            Some(Dialog::Recover(d)) => d.read(cx).first_field(cx),
+            None => self.host.clone(),
+        };
+        field.focus(window, cx);
+    }
+
+    /// Closes what lies over the dialog, or over the form without one.
+    fn close_prompts(&self, cx: &mut Context<Self>) {
+        let base = usize::from(self.dialog.is_some());
+        self.overlay.update(cx, |o, cx| {
+            while o.depth() > base {
+                o.close_top(cx);
+            }
+        });
+    }
+
+    /// The dialog's Cancel.
+    pub(crate) fn cancel_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.flow.is_busy() {
+            self.dialog_gone(window, cx);
+        }
+    }
+
+    /// The dialog closed (Cancel, Escape, a click beside it): what it typed
+    /// goes with it.
+    fn dialog_gone(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dialog = None;
+        self.close_prompts(cx);
+        self.backend.abandon();
+        self.flow.clear_error();
+        self.refocus(window, cx);
+        cx.notify();
+    }
+
+    /// Closes the dialog and signs in from the form instead, to `host` as
+    /// `username`. The flow's error, if any, shows there.
+    pub(crate) fn sign_in_instead(
+        &mut self,
+        host: &SharedString,
+        username: &SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.dialog = None;
+        self.close_prompts(cx);
+        self.host.set_value(host.clone(), window, cx);
+        self.username.set_value(username.clone(), window, cx);
+        self.password.set_value("", window, cx);
+        // A password saved before may not be the account's any more.
+        self.selected = None;
+        self.password.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Asks the server at `address` how it takes registrations, before the
+    /// register form goes out.
+    pub(crate) fn look_up(&mut self, address: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.flow.start(Job::Register) {
+            address.clone_into(&mut self.looked_up);
+            let task = self.backend.look_up(address, cx);
+            self.run(task, window, cx);
+        }
+    }
+
+    /// Sends the register form.
+    pub(crate) fn register(
+        &mut self,
+        form: RegisterForm,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.flow.start(Job::Register) {
+            self.sent = (form.address.clone().into(), form.username.clone().into());
+            let task = self.backend.register(form, cx);
+            self.run(task, window, cx);
+        }
+    }
+
+    /// Sends the account recovery form.
+    pub(crate) fn recover(
+        &mut self,
+        form: RecoverForm,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.flow.start(Job::Recover) {
+            self.sent = (form.address.clone().into(), form.username.clone().into());
+            let task = self.backend.recover(form, cx);
+            self.run(task, window, cx);
+        }
+    }
+
     /// Replaces the code field's text (tests).
     pub fn set_code_for_test(&mut self, code: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.code.set_value(code.to_owned(), window, cx);
@@ -565,13 +751,12 @@ impl ConnectView {
 
     fn submit_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let code = self.code.value(cx);
+        let sent = normalized_code(&code).unwrap_or_default();
         if !self.flow.submit_totp(&code) {
             cx.notify();
             return;
         }
-        let task = self
-            .backend
-            .verify_totp(SecretString::from(code.trim().to_owned()), cx);
+        let task = self.backend.verify_totp(SecretString::from(sent), cx);
         self.run(task, window, cx);
     }
 
@@ -589,6 +774,18 @@ impl ConnectView {
             self.code.set_value("", window, cx);
             self.password.focus(window, cx);
             cx.notify();
+        } else if self.flow.stage() == &Stage::Busy {
+            self.cancel_busy(window, cx);
+        }
+    }
+
+    /// Stops waiting for a busy server.
+    pub fn cancel_busy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.flow.stage() == &Stage::Busy && self.flow.back_to_form() {
+            self.step = None;
+            self.backend.abandon();
+            self.password.focus(window, cx);
+            cx.notify();
         }
     }
 
@@ -603,7 +800,8 @@ impl ConnectView {
         }
         if let Some(fingerprint) = self.flow.trust() {
             self.cert = None;
-            self.overlay.update(cx, |o, cx| o.clear(cx));
+            self.close_prompts(cx);
+            self.refocus(window, cx);
             let task = self.backend.trust_certificate(fingerprint, cx);
             self.run(task, window, cx);
         }
@@ -614,13 +812,21 @@ impl ConnectView {
         if self.flow.back_to_form() {
             self.cert = None;
             self.backend.abandon();
-            self.overlay.update(cx, |o, cx| o.clear(cx));
-            self.host.focus(window, cx);
+            self.close_prompts(cx);
+            self.refocus(window, cx);
             cx.notify();
         }
     }
 
+    /// A dialog stays open while its step runs: closing it would hide how a
+    /// step that cannot be taken back ended.
+    fn hold_dialog(&self, cx: &mut Context<Self>) {
+        let held = self.dialog.is_some() && self.flow.is_busy();
+        self.overlay.update(cx, |o, _| o.hold(held));
+    }
+
     fn run(&mut self, task: StepTask, window: &mut Window, cx: &mut Context<Self>) {
+        self.hold_dialog(cx);
         cx.notify();
         // Replacing the task drops (cancels) any older step.
         self.step = Some(cx.spawn_in(window, async move |this, cx| {
@@ -632,7 +838,7 @@ impl ConnectView {
 
     fn finish(
         &mut self,
-        result: Result<crate::backend::BackendStep, owncord_client::types::FailureKind>,
+        result: Result<BackendStep, StepFailure>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -647,8 +853,27 @@ impl ConnectView {
                 let task = self.backend.retry_connect(cx);
                 self.run(task, window, cx);
             }
+            Next::RetryAfter(wait) => self.retry_after(wait, window, cx),
             Next::Connected(info) => self.connected(info, window, cx),
-            Next::GaveUp => self.backend.abandon(),
+            Next::GaveUp => {
+                self.backend.abandon();
+                self.leave_dialog(window, cx);
+            }
+            Next::SignInInstead => self.leave_dialog(window, cx),
+            Next::Registrations(found) => {
+                if let Some(Dialog::Register(dialog)) = self.dialog.clone() {
+                    let host = self.looked_up.clone();
+                    // After this update: the dialog calls back into the screen.
+                    window.defer(cx, move |window, cx| {
+                        dialog.update(cx, |d, cx| d.looked_up(&host, found, window, cx));
+                    });
+                }
+            }
+            Next::PendingApproval => {
+                if let Some(Dialog::Register(dialog)) = &self.dialog {
+                    dialog.update(cx, |d, cx| d.received(window, cx));
+                }
+            }
             Next::Show => {
                 if self.flow.stage() == &Stage::Form {
                     // A failed sign-in may have forgotten a saved password.
@@ -657,7 +882,32 @@ impl ConnectView {
                 self.show_stage(window, cx);
             }
         }
+        self.hold_dialog(cx);
         cx.notify();
+    }
+
+    /// The account changed, or may have, without a session: on with the
+    /// sign-in form, filled in with what the dialog sent.
+    fn leave_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dialog.is_some() {
+            let (host, username) = std::mem::take(&mut self.sent);
+            self.sign_in_instead(&host, &username, window, cx);
+        }
+    }
+
+    /// Sends the password step again once a busy server may have room.
+    fn retry_after(&mut self, wait: Duration, window: &mut Window, cx: &mut Context<Self>) {
+        let jitter = std::hash::RandomState::new().build_hasher().finish() % BUSY_JITTER_MS;
+        let wait = wait + Duration::from_millis(jitter);
+        self.step = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            this.update_in(cx, |this, window, cx| {
+                this.flow.retrying();
+                let task = this.backend.retry_connect(cx);
+                this.run(task, window, cx);
+            })
+            .ok();
+        }));
     }
 
     fn show_stage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -681,6 +931,8 @@ impl ConnectView {
     }
 
     fn connected(&mut self, info: SignedInfo, window: &mut Window, cx: &mut Context<Self>) {
+        self.dialog = None;
+        self.close_prompts(cx);
         self.password.set_value("", window, cx);
         self.servers = self.backend.saved_servers();
         self.selected = Some(info.server.to_string());
@@ -758,7 +1010,11 @@ impl ConnectView {
     }
 
     fn error_banner(&self, cx: &App) -> Option<AnyElement> {
-        let key = self.flow.error()?;
+        let lines = self.flow.error_lines();
+        // An open dialog shows its own.
+        if lines.is_empty() || self.dialog.is_some() {
+            return None;
+        }
         let t = Theme::of(cx);
         Some(
             div()
@@ -770,7 +1026,10 @@ impl ConnectView {
                 .bg(t.colors.red.opacity(0.12))
                 .text_size(t.text.sm)
                 .text_color(t.colors.text_danger)
-                .child(Text::new(key).resolve())
+                .flex()
+                .flex_col()
+                .gap(t.space.s1)
+                .children(lines)
                 .into_any_element(),
         )
     }
@@ -1094,6 +1353,7 @@ impl ConnectView {
 
     fn sign_in_form(&self, cx: &mut Context<Self>) -> AnyElement {
         let label = match self.flow.stage() {
+            _ if self.flow.is_retrying() => Key::ServerBusyRetrying,
             Stage::SigningIn | Stage::Trusting => Key::SigningIn,
             Stage::SigningOut => Key::SigningOut,
             _ => Key::SignInTitle,
@@ -1121,7 +1381,53 @@ impl ConnectView {
                         }
                     }),
             )
+            .when(self.flow.is_retrying(), |d| {
+                let me = cx.entity().downgrade();
+                d.child(
+                    div().mt(Theme::of(cx).space.s2).child(
+                        Button::new("busy-cancel", ButtonKind::Ghost, Text::new(Key::Cancel))
+                            .full_width()
+                            .disabled(self.flow.stage() != &Stage::Busy)
+                            .on_click(move |window, cx| {
+                                me.update(cx, |v, cx| v.cancel_busy(window, cx)).ok();
+                            }),
+                    ),
+                )
+            })
+            .child(self.account_links(cx))
             .into_any_element()
+    }
+
+    /// The ways in without a password: register and recover. They stay in
+    /// place, dimmed, while a sign-in runs.
+    fn account_links(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let t = Theme::of(cx);
+        let off = self.flow.is_busy() || self.sign_in_blocked();
+        let link = |id: &'static str, key: Key| {
+            div()
+                .id(id)
+                .debug_selector(move || id.into())
+                .text_size(t.text.sm)
+                .text_color(t.colors.text_link)
+                .underline()
+                .when(!off, |d| d.cursor_pointer())
+                .child(Text::new(key).resolve())
+        };
+        div()
+            .mt(t.space.s4)
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(t.space.s2)
+            .when(off, |d| d.opacity(0.5))
+            .child(
+                link("register-link", Key::RegisterLink)
+                    .on_click(cx.listener(|v, _, window, cx| v.open_register(window, cx))),
+            )
+            .child(
+                link("recover-link", Key::RecoverLink)
+                    .on_click(cx.listener(|v, _, window, cx| v.open_recover(window, cx))),
+            )
     }
 
     fn login_choices_row(&self, busy: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {

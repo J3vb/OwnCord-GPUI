@@ -9,7 +9,7 @@ use owncord_proto::payloads::{
     LoginOutcome, LoginRequest, RecoverRequest, RegisterOutcome, RegisterRequest, RestUser,
     VerifyTotpRequest,
 };
-use owncord_proto::{DecodeError, DecodeErrorKind};
+use owncord_proto::{DecodeError, DecodeErrorKind, RestErrorCode, UserId};
 use owncord_transport::{Transport, TransportError};
 use secrecy::SecretString;
 
@@ -36,6 +36,8 @@ pub trait SignInApi: Send + Sync + 'static {
     ) -> BoxFuture<'_, Result<RegisterOutcome, SignInError>>;
     /// `POST /api/v1/auth/recover`.
     fn recover(&self, request: RecoverRequest) -> BoxFuture<'_, Result<LoginOutcome, SignInError>>;
+    /// `GET /api/v1/auth/me` with `token` as bearer.
+    fn current_user(&self, token: SecretString) -> BoxFuture<'_, Result<RestUser, SignInError>>;
 }
 
 impl SignInApi for Transport {
@@ -61,6 +63,10 @@ impl SignInApi for Transport {
     fn recover(&self, request: RecoverRequest) -> BoxFuture<'_, Result<LoginOutcome, SignInError>> {
         Box::pin(async move { Transport::recover(self, &request).await })
     }
+
+    fn current_user(&self, token: SecretString) -> BoxFuture<'_, Result<RestUser, SignInError>> {
+        Box::pin(async move { Transport::current_user(self, &token).await })
+    }
 }
 
 /// The REST call of a sign-out. [`Transport`] is the production
@@ -85,6 +91,9 @@ pub struct SignedIn {
     pub user: Option<RestUser>,
     /// How many recovery codes are left, when one was just used.
     pub recovery_codes_remaining: Option<u32>,
+    /// The token came from the keychain, so it is not written there again:
+    /// a sign-out that removed it meanwhile stays complete.
+    pub kept: bool,
 }
 
 impl std::fmt::Debug for SignedIn {
@@ -127,6 +136,7 @@ fn step(outcome: LoginOutcome, api: Arc<dyn SignInApi>) -> SignInStep {
             token,
             user,
             recovery_codes_remaining,
+            kept: false,
         }),
         LoginOutcome::NeedsTotp { partial_token } => {
             SignInStep::NeedsTotp(TotpChallenge { partial_token, api })
@@ -164,6 +174,52 @@ impl TotpChallenge {
             Ok(outcome) => Ok(step(outcome, Arc::clone(&self.api))),
             Err(e) => Err((self, e)),
         }
+    }
+}
+
+/// A session kept from an earlier sign-in, tried again.
+#[derive(Debug)]
+pub enum KeptSession {
+    /// The server still accepts it.
+    Live(SignedIn),
+    /// The server ended it (expired, signed out elsewhere, a new password),
+    /// or it is another account's.
+    Ended,
+    /// The account may not sign in now. Only the sign-in itself says why.
+    Refused,
+}
+
+/// Asks the server whether `token`, kept from an earlier sign-in of `user`,
+/// is still a session of that account.
+///
+/// # Errors
+///
+/// [`SignInError`] when the server gave no answer about the token itself: a
+/// failed connection, a server in trouble.
+pub async fn check_kept_session(
+    api: &dyn SignInApi,
+    token: SecretString,
+    user: UserId,
+) -> Result<KeptSession, SignInError> {
+    match api.current_user(token.clone()).await {
+        Ok(found) if found.id == user => Ok(KeptSession::Live(SignedIn {
+            token,
+            user: Some(found),
+            recovery_codes_remaining: None,
+            kept: true,
+        })),
+        Ok(_) => Ok(KeptSession::Ended),
+        Err(e) => match e.error {
+            TransportError::Http {
+                status: 401,
+                api_code: Some(RestErrorCode::Unauthorized),
+            } => Ok(KeptSession::Ended),
+            TransportError::Http {
+                status: 403,
+                api_code: Some(RestErrorCode::Forbidden),
+            } => Ok(KeptSession::Refused),
+            _ => Err(e),
+        },
     }
 }
 
@@ -217,6 +273,7 @@ pub async fn register(
             token,
             user,
             recovery_codes_remaining: None,
+            kept: false,
         }),
         RegisterOutcome::PendingApproval => RegisterStep::PendingApproval,
     })

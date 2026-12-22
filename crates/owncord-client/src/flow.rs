@@ -11,6 +11,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use owncord_core::Warm;
 use owncord_persist::AppPaths;
@@ -24,13 +25,13 @@ use owncord_transport::{
     AddrError, AddrPolicy, PendingCert, PinError, PinStore, Refusal, ServerAddr, ServerKey,
     Transport, TransportError, TransportOptions,
 };
-use secrecy::SecretString;
+use secrecy::{ExposeSecret as _, SecretString};
 
 use crate::client::{AccountData, ClientHandle, ConnectParams};
 use crate::error::{ClientError, SignInError};
 use crate::signin::{
-    RegisterStep, Registration, SignInApi, SignInStep, SignedIn, TotpChallenge, recover, register,
-    sign_in,
+    KeptSession, RegisterStep, Registration, SignInApi, SignInStep, SignedIn, TotpChallenge,
+    check_kept_session, recover, register, sign_in,
 };
 use crate::warm::WarmFiles;
 
@@ -54,7 +55,7 @@ pub enum FlowError {
         /// The refusal.
         error: TransportError,
         /// What the server said, ready to show.
-        said: RefusalText,
+        said: Box<RefusalText>,
     },
     /// A registration or recovery was sent but its answer never arrived:
     /// the server may have carried it out.
@@ -82,6 +83,8 @@ pub struct RefusalText {
     pub message: Option<String>,
     /// With a ban: where the owner takes appeals.
     pub appeal_contact: Option<String>,
+    /// How long the server asks to wait before the next try.
+    pub retry_after: Option<Duration>,
 }
 
 impl std::fmt::Debug for RefusalText {
@@ -92,6 +95,7 @@ impl std::fmt::Debug for RefusalText {
                 "appeal_contact_len",
                 &self.appeal_contact.as_ref().map(String::len),
             )
+            .field("retry_after", &self.retry_after)
             .finish()
     }
 }
@@ -111,6 +115,7 @@ impl From<Refusal> for RefusalText {
             appeal_contact: r
                 .appeal_contact
                 .and_then(|c| shown(&c, PlainTextLimits::NOTICE.max_chars)),
+            retry_after: r.retry_after,
         }
     }
 }
@@ -268,7 +273,10 @@ impl From<SignInError> for FlowError {
         let said = RefusalText::from(*e.refusal);
         match e.error {
             error @ TransportError::Http { .. } if said != RefusalText::default() => {
-                Self::Refused { error, said }
+                Self::Refused {
+                    error,
+                    said: Box::new(said),
+                }
             }
             error => error.into(),
         }
@@ -453,6 +461,30 @@ impl SignInFlow {
                 SavedPassword::Unreadable
             }
         }
+    }
+
+    /// The session kept in the keychain for `user` at `target`, when the
+    /// server still accepts it: signing in again needs no password and no
+    /// code, and the server lists no new device. A token the server ended is
+    /// removed; `None` then, and when none was kept.
+    ///
+    /// # Errors
+    ///
+    /// As [`SignInFlow::password`], when the server did not say whether the
+    /// session still runs. The token stays.
+    pub async fn kept_session(
+        &self,
+        target: &Target,
+        user: UserId,
+    ) -> Result<Option<SignedIn>, FlowError> {
+        let Some(keychain) = &self.keychain else {
+            return Ok(None);
+        };
+        let Ok(account) = KeychainAccount::new(AccountKind::Token, user, target.key().as_str())
+        else {
+            return Ok(None);
+        };
+        kept_session(keychain, &account, &*target.api(), user).await
     }
 
     /// Remembers `password` for `user` at the server `key` (read back
@@ -692,6 +724,8 @@ impl SignInFlow {
             }
             _ => None,
         };
+        let kept = signed.kept;
+        let account = account.filter(|_| !kept);
         let token = signed.token.clone();
         match connect_then_remember(client, self.keychain.as_ref(), params, account, token).await {
             Ok((session, token_saved)) => Ok(Connected {
@@ -699,7 +733,7 @@ impl SignInFlow {
                 server: key,
                 user,
                 user_name,
-                token_saved,
+                token_saved: token_saved || kept,
                 last_channel,
             }),
             Err(e) => Err(Box::new(Retry {
@@ -715,6 +749,39 @@ pub fn profile_key(server: &str, user: Option<UserId>) -> String {
     match user {
         Some(u) => format!("{server}#{}", u.get()),
         None => server.to_owned(),
+    }
+}
+
+/// [`SignInFlow::kept_session`] over the entry `account` of `keychain`.
+async fn kept_session(
+    keychain: &Keychain,
+    account: &KeychainAccount,
+    api: &dyn SignInApi,
+    user: UserId,
+) -> Result<Option<SignedIn>, FlowError> {
+    let token = match keychain.get(account).await {
+        Ok(Some(token)) => token,
+        Ok(None) => return Ok(None),
+        Err(e) => {
+            tracing::warn!(error = %e, "the kept session could not be read");
+            return Ok(None);
+        }
+    };
+    match check_kept_session(api, token.clone(), user).await? {
+        KeptSession::Live(signed) => Ok(Some(signed)),
+        KeptSession::Refused => Ok(None),
+        KeptSession::Ended => {
+            // Another window may have signed in and saved its token by now.
+            let now = keychain.get(account).await;
+            let same = |t: &SecretString| t.expose_secret() == token.expose_secret();
+            if !matches!(now, Ok(Some(t)) if same(&t)) {
+                return Ok(None);
+            }
+            if let Err(e) = keychain.delete(account).await {
+                tracing::warn!(error = %e, "an ended session's token was not removed");
+            }
+            Ok(None)
+        }
     }
 }
 
@@ -752,9 +819,9 @@ pub async fn connect_then_remember(
 )]
 mod tests {
     use owncord_platform::KeyringBackend;
-    use secrecy::ExposeSecret as _;
 
     use super::*;
+    use crate::test_support::{FAKE_TOKEN, FAKE_USER, FakeSignIn, SUSPENDED_TOKEN};
 
     #[tokio::test]
     async fn a_remembered_password_reads_back_until_dropped() {
@@ -792,6 +859,36 @@ mod tests {
             ),
             "no keychain is not the same as no entry"
         );
+    }
+
+    /// A kept token signs in while the server accepts it. One the server
+    /// ended, or another account's, is removed; that of an account that may
+    /// not sign in now stays, and the sign-in says why.
+    #[tokio::test]
+    async fn a_kept_session_lasts_until_the_server_ends_it() {
+        let keychain = Keychain::new(Arc::new(KeyringBackend::in_memory().unwrap()));
+        let other = UserId::new(8).unwrap();
+        let check = async |user: UserId, token: Option<&str>| {
+            let account = KeychainAccount::new(AccountKind::Token, user, "s:443").unwrap();
+            if let Some(token) = token {
+                keychain.set(&account, token.into()).await.unwrap();
+            }
+            let found = kept_session(&keychain, &account, &FakeSignIn::default(), user).await;
+            (found, keychain.get(&account).await.unwrap().is_some())
+        };
+        let (found, stays) = check(FAKE_USER, None).await;
+        assert!(matches!(found, Ok(None)) && !stays, "{found:?}");
+        let (found, stays) = check(FAKE_USER, Some(FAKE_TOKEN)).await;
+        let signed = found.unwrap().unwrap();
+        assert_eq!(signed.token.expose_secret(), FAKE_TOKEN);
+        assert_eq!(signed.user.unwrap().id, FAKE_USER);
+        assert!(signed.kept && stays);
+        let (found, stays) = check(FAKE_USER, Some(SUSPENDED_TOKEN)).await;
+        assert!(matches!(found, Ok(None)) && stays, "{found:?}");
+        let (found, stays) = check(FAKE_USER, Some("ended")).await;
+        assert!(matches!(found, Ok(None)) && !stays, "{found:?}");
+        let (found, stays) = check(other, Some(FAKE_TOKEN)).await;
+        assert!(matches!(found, Ok(None)) && !stays, "{found:?}");
     }
 
     /// Edge case: a server removed from the list with no live session (the
@@ -887,6 +984,7 @@ mod tests {
             refusal: Box::new(Refusal {
                 message: message.to_owned(),
                 appeal_contact: appeal.map(str::to_owned),
+                retry_after: None,
             }),
         })
     }

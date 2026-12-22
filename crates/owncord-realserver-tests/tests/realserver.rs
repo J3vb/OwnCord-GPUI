@@ -27,7 +27,8 @@ use harness::{
     until,
 };
 use owncord_client::{
-    RegisterStep, Registration, SignInError, SignInStep, TeardownKind, recover, register, sign_in,
+    KeptSession, RegisterStep, Registration, SignInError, SignInStep, TeardownKind,
+    check_kept_session, recover, register, sign_in,
 };
 use owncord_core::{ConnectionState, DeltaKind, WindowKey};
 use owncord_proto::RestErrorCode;
@@ -151,6 +152,12 @@ async fn register_then_recover() {
         back.user.as_ref().unwrap().id,
         nora.user.as_ref().unwrap().id
     );
+    // A recovery ends every session from before it.
+    let id = back.user.as_ref().unwrap().id;
+    let ended = check_kept_session(&*t, nora.token, id).await.unwrap();
+    assert!(matches!(ended, KeptSession::Ended), "{ended:?}");
+    let live = check_kept_session(&*t, back.token, id).await.unwrap();
+    assert!(matches!(live, KeptSession::Live(_)), "{live:?}");
     let spent = recover_with_kit().await.unwrap_err();
     assert!(
         matches!(spent.error, TransportError::Http { status: 401, .. }),

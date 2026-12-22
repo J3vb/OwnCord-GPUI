@@ -27,7 +27,7 @@ pub mod profiles;
 pub mod servers;
 pub mod settings;
 pub mod signin;
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 pub mod types;
 pub mod voice;
@@ -63,8 +63,8 @@ pub use settings::{
     SettingsStore,
 };
 pub use signin::{
-    RegisterStep, Registration, SignInApi, SignInStep, SignOutApi, SignedIn, TotpChallenge,
-    recover, register, sign_in,
+    KeptSession, RegisterStep, Registration, SignInApi, SignInStep, SignOutApi, SignedIn,
+    TotpChallenge, check_kept_session, recover, register, sign_in,
 };
 pub use voice::{
     CallMedia, CallStatus, JOIN_ANSWER_WAIT, LOST_SETTLE, OwnershipMap, REFRESH_EVERY, REFRESH_GAP,

@@ -4,6 +4,7 @@
 
 use std::error::Error as StdError;
 use std::io;
+use std::time::Duration;
 
 use owncord_proto::{DecodeError, RestErrorCode};
 
@@ -96,6 +97,8 @@ pub struct Refusal {
     pub message: String,
     /// With a ban: where the owner takes appeals, when they set it.
     pub appeal_contact: Option<String>,
+    /// How long the server asks to wait before the next try.
+    pub retry_after: Option<Duration>,
 }
 
 impl std::fmt::Debug for Refusal {
@@ -106,6 +109,7 @@ impl std::fmt::Debug for Refusal {
                 "appeal_contact_len",
                 &self.appeal_contact.as_ref().map(String::len),
             )
+            .field("retry_after", &self.retry_after)
             .finish()
     }
 }

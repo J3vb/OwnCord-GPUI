@@ -7,22 +7,31 @@ use std::sync::Arc;
 
 use crate::{SignInApi, SignInError, SignInStep, sign_in};
 use owncord_proto::payloads::{
-    LoginOutcome, LoginRequest, RecoverRequest, RegisterOutcome, RegisterRequest, VerifyTotpRequest,
+    LoginOutcome, LoginRequest, RecoverRequest, RegisterOutcome, RegisterRequest, RestUser,
+    VerifyTotpRequest,
 };
-use secrecy::SecretString;
+use owncord_proto::{RestErrorCode, UserId};
+use owncord_transport::TransportError;
+use secrecy::{ExposeSecret, SecretString};
 
 type Reply<'a, T = LoginOutcome> =
     Pin<Box<dyn Future<Output = Result<T, SignInError>> + Send + 'a>>;
 
 /// A sign-in endpoint that accepts every password and every code; with
 /// `totp` the password step asks for a code first.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct FakeSignIn {
     totp: bool,
 }
 
 /// The token every completed fake sign-in returns.
 pub const FAKE_TOKEN: &str = "device-a";
+
+/// The account [`FAKE_TOKEN`] belongs to.
+pub const FAKE_USER: UserId = UserId::new(7).unwrap();
+
+/// A token of a suspended account. Any other token is of an ended session.
+pub const SUSPENDED_TOKEN: &str = "suspended";
 
 impl FakeSignIn {
     /// The password step's result: [`SignInStep::NeedsTotp`] (any code
@@ -71,6 +80,26 @@ impl SignInApi for FakeSignIn {
                 token: SecretString::from(FAKE_TOKEN),
                 user: None,
             })
+        })
+    }
+
+    fn current_user(&self, token: SecretString) -> Reply<'_, RestUser> {
+        let totp_enabled = self.totp;
+        Box::pin(async move {
+            let (status, api_code) = match token.expose_secret() {
+                FAKE_TOKEN => {
+                    return Ok(RestUser {
+                        id: FAKE_USER,
+                        username: "me".to_owned(),
+                        display_name: None,
+                        avatar: None,
+                        totp_enabled,
+                    });
+                }
+                SUSPENDED_TOKEN => (403, Some(RestErrorCode::Forbidden)),
+                _ => (401, Some(RestErrorCode::Unauthorized)),
+            };
+            Err(TransportError::Http { status, api_code }.into())
         })
     }
 

@@ -31,7 +31,7 @@ use owncord_client::{
 use owncord_core::{ConnectionState, DeltaKind, SessionConfig, VisiblePanes, VoiceSignal};
 use owncord_platform::{AccountKind, Keychain, KeychainAccount, KeyringBackend};
 use owncord_proto::payloads::{
-    LoginOutcome, LoginRequest, RecoverRequest, RegisterOutcome, RegisterRequest,
+    LoginOutcome, LoginRequest, RecoverRequest, RegisterOutcome, RegisterRequest, RestUser,
     VerifyTotpRequest, VoiceStateRow,
 };
 use owncord_proto::{ChannelId, SessionId, UserId, WsErrorCode};
@@ -1740,6 +1740,13 @@ impl SignInApi for FakeApi {
                 Ok(RegisterOutcome::PendingApproval)
             }
         })
+    }
+
+    fn current_user(
+        &self,
+        _token: SecretString,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<RestUser, SignInError>> + Send + '_>> {
+        Box::pin(async { Err(TransportError::Connect.into()) })
     }
 
     fn recover(

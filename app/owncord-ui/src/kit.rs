@@ -156,6 +156,12 @@ fn map_theme(t: &ThemeTokens, k: &mut gpui_kit::component::Theme) {
     k.button_primary_hover = c.accent_hover;
     k.button_primary_active = c.accent_active;
     k.button_primary_foreground = c.on_accent;
+    // A button without a variant (`ButtonKind::Secondary`) has colours of
+    // its own (G-603).
+    k.button = c.bg_active;
+    k.button_hover = c.bg_hover;
+    k.button_active = c.bg_hover;
+    k.button_foreground = c.text_normal;
     k.secondary = c.bg_input;
     k.secondary_hover = c.bg_active;
     k.secondary_active = c.bg_active;
@@ -789,4 +795,23 @@ pub fn tooltip(text: SharedString) -> impl Fn(&mut Window, &mut App) -> gpui::An
 /// An icon element.
 pub fn icon(name: IconName) -> KitIcon {
     KitIcon::new(name)
+}
+
+#[cfg(test)]
+mod tests {
+
+    /// Every kind of button takes its colours from the theme, not the kit's
+    /// defaults (G-603).
+    #[gpui::test]
+    fn buttons_follow_the_theme(cx: &mut gpui::TestAppContext) {
+        crate::testing::init(cx);
+        cx.update(|cx| {
+            let c = crate::Theme::of(cx).colors;
+            let k = gpui_kit::component::Theme::global(cx);
+            assert_eq!(k.button, c.bg_active);
+            assert_eq!(k.button_foreground, c.text_normal);
+            assert_eq!(k.button_primary, c.accent);
+            assert_eq!(k.button_danger, c.danger_fill);
+        });
+    }
 }

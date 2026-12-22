@@ -511,6 +511,23 @@ async fn register_recover_and_server_info_use_their_routes_without_a_token() {
     );
 }
 
+/// A kept session is asked about with its token as the bearer, under the
+/// name the servers' device lists know.
+#[tokio::test]
+async fn the_current_user_is_asked_with_the_bearer() {
+    let body = r#"{"id":7,"username":"nora","display_name":null,"role_id":4}"#;
+    let (s, t) = pinned(http("200 OK", "", body)).await;
+    let user = t
+        .current_user(&SecretString::from("tok-123"))
+        .await
+        .unwrap();
+    assert_eq!((user.id.get(), user.username.as_str()), (7, "nora"));
+    let seen = s.last_request.lock().unwrap().to_ascii_lowercase();
+    assert!(seen.starts_with("get /api/v1/auth/me http/1.1"), "{seen}");
+    assert!(seen.contains("authorization: bearer tok-123"), "{seen}");
+    assert!(seen.contains("user-agent: owncord-client/"), "{seen}");
+}
+
 #[tokio::test]
 async fn foreign_origin_is_refused_before_connecting() {
     let (server, t) = pinned(login_ok()).await;

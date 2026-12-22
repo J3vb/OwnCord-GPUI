@@ -43,6 +43,8 @@ red `f23f43`, yellow `f0b232`, link `6cc4ff`.
   connect, Sign in (accent), the register and account-recovery links.
 - Picking a row fills the form. Removing a server confirms first and never
   touches the account on the server.
+- A remembered account signs in with its running session, without its password
+  or a two-factor code, until the server ends that session.
 - Add server opens a dialog for a name and an address, as the current client
   does. A server is also saved when a sign-in to it reaches a session.
 
