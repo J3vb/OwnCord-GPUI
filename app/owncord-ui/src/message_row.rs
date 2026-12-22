@@ -13,7 +13,9 @@ use gpui::{
     relative,
 };
 
-use crate::components::{AuthorTag, Avatar, HoverBar, HoverSlot};
+use owncord_client::types::Byline;
+
+use crate::components::{AuthorTag, Avatar, ClickHandler, HoverBar, HoverSlot};
 use crate::text::{Key, Text, UserText};
 use crate::theme::{Density, Theme, ThemeTokens};
 
@@ -477,6 +479,8 @@ pub enum ReplyQuote {
     Live {
         /// The original's author.
         author: UserText,
+        /// Whose name that is: anyone but a member gets a label.
+        byline: Byline,
         /// Its first line.
         text: Option<UserText>,
     },
@@ -490,6 +494,7 @@ pub enum ReplyQuote {
 pub struct ReplyLine {
     quote: ReplyQuote,
     look: RowLook,
+    on_click: Option<(ElementId, ClickHandler)>,
 }
 
 impl ReplyLine {
@@ -498,7 +503,19 @@ impl ReplyLine {
         Self {
             quote,
             look: RowLook::Cosy,
+            on_click: None,
         }
+    }
+
+    /// A click on the quote runs `f` (show the original).
+    #[must_use]
+    pub fn on_click(
+        mut self,
+        id: impl Into<ElementId>,
+        f: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_click = Some((id.into(), Box::new(f)));
+        self
     }
 
     /// The look of the row it is in; Log draws a bar instead of the
@@ -508,11 +525,6 @@ impl ReplyLine {
         self.look = look;
         self
     }
-}
-
-/// The reply line's first line: up to the first line break.
-pub fn first_line(text: &str) -> &str {
-    text.lines().next().unwrap_or_default()
 }
 
 impl RenderOnce for ReplyLine {
@@ -555,8 +567,12 @@ impl RenderOnce for ReplyLine {
                     .border_l_2()
                     .border_color(c.border_strong)
             });
-        match self.quote {
-            ReplyQuote::Live { author, text } => {
+        let line = match self.quote {
+            ReplyQuote::Live {
+                author,
+                byline,
+                text,
+            } => {
                 let text = match text {
                     Some(text) => div().truncate().child(text.0),
                     None => div()
@@ -571,11 +587,21 @@ impl RenderOnce for ReplyLine {
                             .text_color(c.text_normal)
                             .child(author.0),
                     )
+                    .children(AuthorTag::of(&byline, "reply-author-tag"))
                     .child(text.min_w_0())
             }
             ReplyQuote::Deleted => {
                 line.child(div().italic().child(Text::new(Key::ReplyDeleted).resolve()))
             }
+        };
+        match self.on_click {
+            Some((id, f)) => line
+                .id(id)
+                .cursor_pointer()
+                .hover(|s| s.text_color(c.text_normal))
+                .on_click(move |_, window, cx| f(window, cx))
+                .into_any_element(),
+            None => line.into_any_element(),
         }
     }
 }

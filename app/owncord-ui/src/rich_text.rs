@@ -16,18 +16,22 @@
 use std::collections::HashSet;
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, ClipboardItem, ElementId, FontStyle, FontWeight, Hsla,
-    InteractiveElement as _, InteractiveText, IntoElement, ParentElement as _, RenderOnce,
-    SharedString, StatefulInteractiveElement as _, StrikethroughStyle, Styled as _, StyledText,
-    TextRun, UnderlineStyle, Window, div, prelude::FluentBuilder as _, px, relative,
+    AnyElement, App, Bounds, ClipboardItem, Corners, ElementId, FontStyle, FontWeight, Hsla,
+    InteractiveElement as _, InteractiveText, IntoElement, MouseDownEvent, ParentElement as _,
+    RenderImage, RenderOnce, SharedString, StatefulInteractiveElement as _, StrikethroughStyle,
+    Styled as _, StyledText, TextLayout, TextRun, UnderlineStyle, Window, canvas, div, point,
+    prelude::FluentBuilder as _, px, relative, size,
 };
 use owncord_client::types::{ChannelId, Mentions, MessageId, RoleId, UserId};
 use owncord_text::deep_link::{InviteCode, InviteInput, LinkHost};
 use owncord_text::{
     BlockKind, HeadingLevel, ListMarker, RichText, Run, RunKind, Style, TimestampStyle,
 };
+
+use owncord_viewmodel::emoji_catalog::count_emoji;
 
 use crate::text::{Key, Text, UserText};
 use crate::theme::{MONO_FONT, Theme};
@@ -63,6 +67,86 @@ pub trait Resolve {
             None => Text::new(Key::InviteJoin).resolve(),
         }
     }
+    /// The server emoji `:shortcode:` names; `None` when it names none, or
+    /// its picture will not load, and the text shows as typed.
+    fn custom_emoji(&self, _shortcode: &str) -> Option<EmojiPicture> {
+        None
+    }
+}
+
+/// A server emoji's picture.
+#[derive(Clone)]
+pub enum EmojiPicture {
+    /// On its way: its place is kept empty.
+    Loading,
+    /// Ready to draw.
+    Ready(Arc<RenderImage>),
+}
+
+impl std::fmt::Debug for EmojiPicture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Loading => "Loading",
+            Self::Ready(_) => "Ready",
+        })
+    }
+}
+
+impl PartialEq for EmojiPicture {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Loading, Self::Loading) => true,
+            (Self::Ready(a), Self::Ready(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+}
+
+/// A server emoji's side in message text, in ems (22 px at 16 px text, as
+/// the current client's `.custom-emoji`).
+pub const EMOJI_EMS: f32 = 1.375;
+
+/// What holds a server emoji's place in a line: no-break spaces, so a wrap
+/// never splits it, then a thin space, after which a line may break. About
+/// [`EMOJI_EMS`] wide (G-469).
+const EMOJI_PLACE: &str = "\u{a0}\u{a0}\u{a0}\u{a0}\u{2009}";
+
+/// The text size of a message of nothing but emoji, and the side of its
+/// server emoji.
+pub const JUMBO: f32 = 48.;
+
+/// The most emoji a message may hold to be drawn large.
+const MAX_JUMBO: usize = 27;
+
+/// What holds a server emoji's place in a large message, where the picture
+/// is as wide as the text size: about 1.05 ems.
+const JUMBO_PLACE: &str = "\u{a0}\u{a0}\u{a0}\u{2009}";
+
+/// Whether `rich` is nothing but emoji, few enough to be drawn large, as
+/// the current client's `isEmojiOnlyMessage`. `server` tells which
+/// shortcodes are the server's emoji.
+pub fn is_jumbo(rich: &RichText, server: impl Fn(&str) -> bool) -> bool {
+    let mut n: usize = 0;
+    for b in rich.blocks() {
+        if b.quote_depth > 0 || b.kind != BlockKind::Paragraph {
+            return false;
+        }
+        for run in rich.block_runs(b) {
+            if run.style != Style::NONE || run.link.is_some() || run.spoiler.is_some() {
+                return false;
+            }
+            let here = match &run.kind {
+                RunKind::CustomEmoji { shortcode } => server(shortcode).then_some(1),
+                RunKind::Text => count_emoji(rich.run_text(run)),
+                _ => None,
+            };
+            let Some(here) = here else {
+                return false;
+            };
+            n = n.saturating_add(here);
+        }
+    }
+    (1..=MAX_JUMBO).contains(&n)
 }
 
 /// What a click on link `ix` of `rich` may do, by the link policy
@@ -192,6 +276,10 @@ pub struct Span {
     pub link: bool,
     /// The spoiler hiding it, if any.
     pub spoiler: Option<u32>,
+    /// The server emoji drawn over it.
+    pub emoji: Option<EmojiPicture>,
+    /// What hovering it says.
+    pub title: Option<SharedString>,
     /// What a click does once any spoiler over it is open.
     pub action: Option<RichAction>,
 }
@@ -229,12 +317,20 @@ pub fn lay_out(rich: &RichText, mentions: &Mentions, r: &dyn Resolve) -> Vec<Lai
             let mut text = String::new();
             let mut spans = Vec::new();
             for run in rich.block_runs(b) {
-                let (shown, chip, action) = resolve_run(rich, run, mentions, r);
+                let emoji = match &run.kind {
+                    RunKind::CustomEmoji { shortcode } => r.custom_emoji(shortcode),
+                    _ => None,
+                };
+                let (shown, chip, action) = match emoji {
+                    Some(_) => (EMOJI_PLACE.into(), None, None),
+                    None => resolve_run(rich, run, mentions, r),
+                };
                 if shown.is_empty() {
                     continue;
                 }
                 let start = text.len();
                 text.push_str(&shown);
+                let title = (emoji.is_some()).then(|| user_text(rich.run_text(run).to_owned()));
                 let action = action.or(run.link.map(RichAction::Link));
                 spans.push(Span {
                     range: start..text.len(),
@@ -242,6 +338,8 @@ pub fn lay_out(rich: &RichText, mentions: &Mentions, r: &dyn Resolve) -> Vec<Lai
                     chip,
                     link: run.link.is_some() && chip.is_none(),
                     spoiler: run.spoiler,
+                    emoji,
+                    title,
                     action,
                 });
             }
@@ -351,8 +449,7 @@ fn resolve_run(
         RunKind::Timestamp { unix, style } => {
             (r.timestamp(*unix, *style), Some(Chip::Timestamp), None)
         }
-        // Custom emoji resolve against the emoji store with images (phase
-        // 2); unresolved, a shortcode shows its text.
+        // A shortcode that names no server emoji shows its text.
         _ => (raw(), None, None),
     }
 }
@@ -364,6 +461,9 @@ fn user_text(s: String) -> SharedString {
 /// What a click on a run does.
 pub type OnAction = Rc<dyn Fn(RichAction, &mut Window, &mut App)>;
 
+/// Hears what a mouse press in a body lands on ([`RichTextView::on_press`]).
+pub type OnPress = Rc<dyn Fn(&RichAction, &MouseDownEvent, &mut App)>;
+
 /// A message body.
 #[derive(IntoElement)]
 pub struct RichTextView {
@@ -372,6 +472,8 @@ pub struct RichTextView {
     revealed: Rc<HashSet<u32>>,
     color: Option<Hsla>,
     on_action: Option<OnAction>,
+    on_press: Option<OnPress>,
+    jumbo: bool,
 }
 
 impl RichTextView {
@@ -394,14 +496,26 @@ impl RichTextView {
             revealed: Rc::default(),
             color: None,
             on_action: None,
+            on_press: None,
+            jumbo: false,
         }
+    }
+
+    /// Draws a message of nothing but emoji large ([`is_jumbo`]). Before
+    /// [`Self::edited`].
+    pub fn jumbo(mut self, jumbo: bool) -> Self {
+        if jumbo {
+            self.jumbo = true;
+            self.blocks = with_jumbo(&self.blocks).into();
+        }
+        self
     }
 
     /// Ends the body with a muted `label` ("(edited)"): after the last
     /// line when that is plain text outside a quote, else on a line of its
-    /// own, as the current client places it.
-    pub fn edited(mut self, label: impl Into<SharedString>) -> Self {
-        self.blocks = with_edited(&self.blocks, &label.into()).into();
+    /// own, as the current client places it. Hovering it shows `title`.
+    pub fn edited(mut self, label: impl Into<SharedString>, title: Option<SharedString>) -> Self {
+        self.blocks = with_edited(&self.blocks, &label.into(), title, self.jumbo).into();
         self
     }
 
@@ -422,6 +536,16 @@ impl RichTextView {
         self.on_action = Some(Rc::new(f));
         self
     }
+
+    /// Hears each mouse press (any button) on something a click acts on,
+    /// before the elements around the body do.
+    pub fn on_press(
+        mut self,
+        f: impl Fn(&RichAction, &MouseDownEvent, &mut App) + 'static,
+    ) -> Self {
+        self.on_press = Some(Rc::new(f));
+        self
+    }
 }
 
 impl RenderOnce for RichTextView {
@@ -431,6 +555,8 @@ impl RenderOnce for RichTextView {
             revealed: self.revealed,
             color: self.color,
             on_action: self.on_action,
+            on_press: self.on_press,
+            jumbo: self.jumbo,
         };
         let blocks = self.blocks;
         div()
@@ -445,6 +571,8 @@ struct Ctx {
     revealed: Rc<HashSet<u32>>,
     color: Option<Hsla>,
     on_action: Option<OnAction>,
+    on_press: Option<OnPress>,
+    jumbo: bool,
 }
 
 /// Draws `blocks` (all at `depth` or deeper): a run of deeper blocks goes in
@@ -543,9 +671,17 @@ fn block(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App)
                 .into_any_element()
         }
         BlockKind::CodeBlock { language } => code_block(ctx, b, ix, language.as_deref(), cx),
-        _ => div()
-            .child(inline(ctx, b, ix, window, cx))
-            .into_any_element(),
+        _ => {
+            let large = ctx.jumbo && !b.spans.iter().any(|s| s.chip == Some(Chip::Edited));
+            div()
+                .when(large, |d| {
+                    d.debug_selector(|| "jumbo".into())
+                        .text_size(px(JUMBO))
+                        .line_height(relative(1.15))
+                })
+                .child(inline(ctx, b, ix, window, cx))
+                .into_any_element()
+        }
     }
 }
 
@@ -703,32 +839,168 @@ fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App
         })
         .collect();
     let text = StyledText::new(b.text.clone()).with_runs(runs);
+    let layout = text.layout().clone();
+    let emoji = emoji_layer(ctx, b, layout.clone());
     let clickable: Vec<(Range<usize>, RichAction)> = b
         .spans
         .iter()
         .filter_map(|s| s.click(&ctx.revealed).map(|a| (s.range.clone(), a)))
         .collect();
-    let Some(on_action) = ctx.on_action.clone().filter(|_| !clickable.is_empty()) else {
-        return text.into_any_element();
-    };
+    // A closed spoiler does not tell what it hides.
+    let titles: Vec<(Range<usize>, SharedString)> = b
+        .spans
+        .iter()
+        .filter(|s| s.spoiler.is_none_or(|id| ctx.revealed.contains(&id)))
+        .filter_map(|s| s.title.clone().map(|title| (s.range.clone(), title)))
+        .collect();
+    let on_action = ctx.on_action.clone().filter(|_| !clickable.is_empty());
+    if on_action.is_none() && titles.is_empty() {
+        return with_layer(text, emoji);
+    }
+    let press = ctx.on_press.clone().map(|f| (f, clickable.clone()));
     let (ranges, actions): (Vec<_>, Vec<_>) = clickable.into_iter().unzip();
-    InteractiveText::new(
+    let text = InteractiveText::new(
         ElementId::NamedChild(
             std::sync::Arc::new(ctx.id.clone()),
             format!("text-{ix}").into(),
         ),
         text,
     )
-    .on_click(ranges, move |i, window, cx| {
-        if let Some(a) = actions.get(i) {
-            on_action(a.clone(), window, cx);
-        }
+    .when_some(on_action, |text, on_action| {
+        text.on_click(ranges, move |i, window, cx| {
+            if let Some(a) = actions.get(i) {
+                on_action(a.clone(), window, cx);
+            }
+        })
     })
-    .into_any_element()
+    .when(!titles.is_empty(), |text| {
+        text.tooltip(move |at, window, cx| {
+            let (_, title) = titles.iter().find(|(range, _)| range.contains(&at))?;
+            Some(crate::kit::tooltip(title.clone())(window, cx))
+        })
+    });
+    let Some((on_press, targets)) = press else {
+        return with_layer(text, emoji);
+    };
+    let text = div()
+        .on_any_mouse_down(move |ev, _, cx| {
+            let Ok(at) = layout.index_for_position(ev.position) else {
+                return;
+            };
+            if let Some((_, a)) = targets.iter().find(|(range, _)| range.contains(&at)) {
+                on_press(a, ev, cx);
+            }
+        })
+        .child(text);
+    with_layer(text, emoji)
 }
 
-/// `blocks` with `label` appended as an [`Chip::Edited`] span.
-pub fn with_edited(blocks: &[LaidBlock], label: &str) -> Vec<LaidBlock> {
+/// `text` with the emoji pictures over it.
+fn with_layer(text: impl IntoElement, layer: Option<AnyElement>) -> AnyElement {
+    match layer {
+        None => text.into_any_element(),
+        Some(layer) => div().relative().child(text).child(layer).into_any_element(),
+    }
+}
+
+/// The server emoji of `b`, painted where the laid-out text keeps their
+/// places; `None` when there is none to paint. A closed spoiler hides its
+/// emoji.
+fn emoji_layer(ctx: &Ctx, b: &LaidBlock, layout: TextLayout) -> Option<AnyElement> {
+    let ems = if ctx.jumbo { 1. } else { EMOJI_EMS };
+    let pictures: Vec<(Range<usize>, Arc<RenderImage>)> = b
+        .spans
+        .iter()
+        .filter(|s| s.spoiler.is_none_or(|id| ctx.revealed.contains(&id)))
+        .filter_map(|s| match &s.emoji {
+            Some(EmojiPicture::Ready(image)) => Some((s.range.clone(), Arc::clone(image))),
+            _ => None,
+        })
+        .collect();
+    if pictures.is_empty() {
+        return None;
+    }
+    let layer = canvas(
+        |_, _, _| (),
+        move |_, (), window, _| {
+            // The element's own text size: a heading's emoji are larger.
+            let side = window.text_style().font_size.to_pixels(window.rem_size()) * ems;
+            for (range, image) in pictures {
+                let (Some(from), Some(to)) = (
+                    layout.position_for_index(range.start),
+                    layout.position_for_index(range.end),
+                ) else {
+                    continue;
+                };
+                // A line that wraps right after it ends on the next one.
+                let width = if to.y == from.y { to.x - from.x } else { side };
+                let side = side.min(width);
+                let origin = point(
+                    from.x + (width - side) / 2.,
+                    from.y + (layout.line_height() - side) / 2.,
+                );
+                let place = Bounds::new(origin, size(side, side));
+                let bounds = contain(place, &image);
+                drop(window.paint_image(place, bounds, Corners::default(), image, 0, false));
+            }
+        },
+    )
+    .size_full();
+    Some(
+        div()
+            .debug_selector(|| "emoji-layer".into())
+            .absolute()
+            .inset_0()
+            .child(layer)
+            .into_any_element(),
+    )
+}
+
+/// `image` as large as fits in `place`, centred, its shape kept.
+fn contain(place: Bounds<gpui::Pixels>, image: &RenderImage) -> Bounds<gpui::Pixels> {
+    let natural = image.size(0);
+    #[allow(clippy::cast_precision_loss)]
+    let (w, h) = (
+        natural.width.0.max(1) as f32,
+        natural.height.0.max(1) as f32,
+    );
+    let scale = (f32::from(place.size.width) / w).min(f32::from(place.size.height) / h);
+    let drawn = size(px(w * scale), px(h * scale));
+    Bounds::new(
+        point(
+            place.origin.x + (place.size.width - drawn.width) / 2.,
+            place.origin.y + (place.size.height - drawn.height) / 2.,
+        ),
+        drawn,
+    )
+}
+
+/// `blocks` with the narrower place of a large server emoji.
+fn with_jumbo(blocks: &[LaidBlock]) -> Vec<LaidBlock> {
+    let mut out = blocks.to_vec();
+    for b in &mut out {
+        let mut text = String::new();
+        for s in &mut b.spans {
+            let start = text.len();
+            text.push_str(match s.emoji {
+                Some(_) => JUMBO_PLACE,
+                None => &b.text[s.range.clone()],
+            });
+            s.range = start..text.len();
+        }
+        b.text = text;
+    }
+    out
+}
+
+/// `blocks` with `label` appended as an [`Chip::Edited`] span, on a line of
+/// its own when `own_line`; hovering it shows `title`.
+pub fn with_edited(
+    blocks: &[LaidBlock],
+    label: &str,
+    title: Option<SharedString>,
+    own_line: bool,
+) -> Vec<LaidBlock> {
     let mut out = blocks.to_vec();
     let span = |range: Range<usize>| Span {
         range,
@@ -736,10 +1008,13 @@ pub fn with_edited(blocks: &[LaidBlock], label: &str) -> Vec<LaidBlock> {
         chip: Some(Chip::Edited),
         link: false,
         spoiler: None,
+        emoji: None,
+        title: title.clone(),
         action: None,
     };
     let inline = out.last_mut().filter(|b| {
-        b.quote_depth == 0
+        !own_line
+            && b.quote_depth == 0
             && !b.text.is_empty()
             && matches!(
                 b.kind,
@@ -778,6 +1053,54 @@ fn mix(a: Hsla, b: Hsla, p: f32) -> Hsla {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `:wave:` is a server emoji whose picture is on its way.
+    struct Emoji;
+
+    impl Resolve for Emoji {
+        fn user(&self, id: UserId) -> Option<SharedString> {
+            NoResolve.user(id)
+        }
+        fn user_by_name(&self, name: &str, among: &[UserId]) -> Option<(UserId, SharedString)> {
+            NoResolve.user_by_name(name, among)
+        }
+        fn is_me(&self, _: UserId) -> bool {
+            false
+        }
+        fn role(&self, _: RoleId) -> Option<(SharedString, Option<Hsla>)> {
+            None
+        }
+        fn holds_role(&self, _: RoleId) -> bool {
+            false
+        }
+        fn channel_by_name(&self, _: &str) -> Option<ChannelId> {
+            None
+        }
+        fn channel_label(&self, _: ChannelId) -> Option<SharedString> {
+            None
+        }
+        fn timestamp(&self, unix: i64, style: TimestampStyle) -> SharedString {
+            NoResolve.timestamp(unix, style)
+        }
+        fn custom_emoji(&self, shortcode: &str) -> Option<EmojiPicture> {
+            (shortcode == "wave").then_some(EmojiPicture::Loading)
+        }
+    }
+
+    #[test]
+    fn a_server_emoji_keeps_a_place_and_an_unknown_one_stays_text() {
+        let rich = owncord_text::parse("hi :wave: :nosuch:");
+        let blocks = lay_out(&rich, &Mentions::default(), &Emoji);
+        assert_eq!(blocks[0].text, format!("hi {EMOJI_PLACE} :nosuch:"));
+        let drawn: Vec<&Span> = blocks[0]
+            .spans
+            .iter()
+            .filter(|s| s.emoji.is_some())
+            .collect();
+        assert_eq!(drawn.len(), 1);
+        assert_eq!(&blocks[0].text[drawn[0].range.clone()], EMOJI_PLACE);
+        assert_eq!(drawn[0].action, None);
+    }
 
     struct Members;
 
@@ -842,14 +1165,14 @@ mod tests {
     fn the_edited_mark_follows_the_last_plain_line() {
         let lay =
             |text: &str| lay_out(&owncord_text::parse(text), &Mentions::default(), &NoResolve);
-        let after = with_edited(&lay("- one\n- two"), "(edited)");
+        let after = with_edited(&lay("- one\n- two"), "(edited)", None, false);
         let last = after.last().unwrap();
         assert_eq!(last.text, "two (edited)", "the last list item");
         assert!(spans_cover(last));
         assert_eq!(last.spans.last().unwrap().chip, Some(Chip::Edited));
         for text in ["> quoted", "```\ncode\n```", ""] {
             let before = lay(text);
-            let after = with_edited(&before, "(edited)");
+            let after = with_edited(&before, "(edited)", None, false);
             assert_eq!(after.len(), before.len() + 1, "{text:?}");
             assert_eq!(after.last().unwrap().text, "(edited)");
             assert_eq!(after.last().unwrap().quote_depth, 0);

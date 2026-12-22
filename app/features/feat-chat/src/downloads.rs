@@ -14,10 +14,17 @@ use std::time::Duration;
 use gpui::{App, AppContext as _, Entity, Global};
 use owncord_bridge::Tokio;
 use owncord_client::downloads::{
-    FileSaver, SaveError, clean_file_name, downloads_dir, fetch_for_opening, open_path,
+    FileSaver, SaveError, clean_file_name, downloads_dir, fetch_for_opening, image_file_name,
+    open_path, save_bytes,
 };
 use owncord_client::images::BoxFuture;
 use owncord_client::types::{Attachment, SessionId};
+
+use owncord_ui::{Toast, ToastKind};
+use owncord_viewmodel::media_layout::is_picture;
+
+use crate::Pictures;
+use crate::views::files::failure_text;
 
 /// How often a card redraws its progress while a download runs.
 const PROGRESS_EVERY: Duration = Duration::from_millis(250);
@@ -33,7 +40,7 @@ pub enum Download {
         size: u64,
     },
     /// The last try failed.
-    Failed,
+    Failed(SaveError),
 }
 
 impl Download {
@@ -45,9 +52,19 @@ impl Download {
                 let pct = done.saturating_mul(100).checked_div(*size).unwrap_or(0);
                 Some(u8::try_from(pct.min(100)).unwrap_or(100))
             }
-            Self::Failed => None,
+            Self::Failed(_) => None,
         }
     }
+}
+
+/// What follows the end of a download.
+enum After {
+    /// The card shows how it went.
+    Card,
+    /// A picture has no card: a notice says why it failed.
+    Tell,
+    /// Opens the file in the system's player.
+    Open(PathBuf),
 }
 
 type JobKey = (SessionId, Arc<str>);
@@ -80,6 +97,10 @@ pub fn init_downloads(saver: Arc<dyn FileSaver>, cx: &mut App) {
     cx.set_global(Downloads { saver, jobs });
 }
 
+fn tell(why: SaveError, cx: &mut App) {
+    Toast::new(ToastKind::Error, failure_text(why)).show(cx);
+}
+
 impl Downloads {
     /// The jobs to observe, if downloads run.
     pub fn jobs(cx: &App) -> Option<Entity<DownloadJobs>> {
@@ -101,10 +122,66 @@ impl Downloads {
         let name = clean_file_name(&attachment.filename);
         let chosen = cx.prompt_for_new_path(&downloads_dir(), Some(&name));
         let (id, size) = (attachment.id.clone(), attachment.size);
+        let picture = is_picture(attachment);
         cx.spawn(async move |cx| {
             if let Ok(Ok(Some(dest))) = chosen.await {
                 cx.update(|cx| {
-                    Self::save_to(session, &id, size, dest, cx);
+                    let after = if picture { After::Tell } else { After::Card };
+                    Self::save_then(session, &id, size, dest, after, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Fetches the image at `url` on another site through the broker, asks
+    /// where to save it (offering `name`), then writes it there. The caller
+    /// has the user's consent (UI-21). Its download goes by the URL.
+    pub fn save_external(session: SessionId, url: &Arc<str>, name: &str, cx: &mut App) {
+        let (Some(d), Some(fetch), Some(handle)) = (
+            cx.try_global::<Self>().cloned(),
+            Pictures::fetcher(cx),
+            cx.try_global::<Tokio>().and_then(|t| t.0.handle()),
+        ) else {
+            return;
+        };
+        if Self::running(session, url, cx) {
+            return;
+        }
+        let (url, name) = (Arc::clone(url), name.to_owned());
+        // A second click during the fetch does nothing.
+        d.jobs.update(cx, |j, cx| {
+            let (done, size) = (Arc::new(AtomicU64::new(0)), 0);
+            let fetching = Download::Running { done, size };
+            j.jobs.insert((session, Arc::clone(&url)), fetching);
+            cx.notify();
+        });
+        let bytes = {
+            let url = Arc::clone(&url);
+            handle.spawn(async move { fetch.external(session, url).await })
+        };
+        cx.spawn(async move |cx| {
+            let Ok(Ok(bytes)) = bytes.await else {
+                d.jobs.update(cx, |j, cx| {
+                    let failed = Download::Failed(SaveError::Network(None));
+                    j.jobs.insert((session, url), failed);
+                    cx.notify();
+                });
+                cx.update(|cx| tell(SaveError::Network(None), cx));
+                return;
+            };
+            d.jobs.update(cx, |j, cx| {
+                j.jobs.remove(&(session, Arc::clone(&url)));
+                cx.notify();
+            });
+            let name = image_file_name(&name, &bytes);
+            let chosen = cx.update(|cx| cx.prompt_for_new_path(&downloads_dir(), Some(&name)));
+            if let Ok(Ok(Some(dest))) = chosen.await {
+                cx.update(|cx| {
+                    let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+                    let done = Arc::new(AtomicU64::new(0));
+                    let job = save_bytes(bytes, dest, Arc::clone(&done));
+                    Self::run(&d, session, &url, size, done, job, After::Tell, cx);
                 });
             }
         })
@@ -119,6 +196,17 @@ impl Downloads {
     /// Returns false when that file is already downloading or downloads do
     /// not run.
     pub fn save_to(session: SessionId, id: &str, size: u64, dest: PathBuf, cx: &mut App) -> bool {
+        Self::save_then(session, id, size, dest, After::Card, cx)
+    }
+
+    fn save_then(
+        session: SessionId,
+        id: &str,
+        size: u64,
+        dest: PathBuf,
+        after: After,
+        cx: &mut App,
+    ) -> bool {
         let Some(d) = cx.try_global::<Self>().cloned() else {
             return false;
         };
@@ -129,7 +217,7 @@ impl Downloads {
         let job = d
             .saver
             .save(session, id.to_owned(), dest, Arc::clone(&done));
-        Self::run(&d, session, id, size, done, job, None, cx)
+        Self::run(&d, session, id, size, done, job, after, cx)
     }
 
     /// Opens video `attachment` in the system's player: from the account's
@@ -166,7 +254,16 @@ impl Downloads {
             size,
             Arc::clone(&done),
         );
-        Self::run(&d, session, &attachment.id, size, done, job, Some(dest), cx)
+        Self::run(
+            &d,
+            session,
+            &attachment.id,
+            size,
+            done,
+            job,
+            After::Open(dest),
+            cx,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -177,7 +274,7 @@ impl Downloads {
         size: u64,
         done: Arc<AtomicU64>,
         job: BoxFuture<'static, Result<u64, SaveError>>,
-        then_open: Option<PathBuf>,
+        after: After,
         cx: &mut App,
     ) -> bool {
         let Some(handle) = cx.try_global::<Tokio>().and_then(|t| t.0.handle()) else {
@@ -211,16 +308,23 @@ impl Downloads {
             }
         });
         cx.spawn(async move |cx| {
-            let ok = matches!(job.await, Ok(Ok(_)));
+            // The job's own end is not waited for without its runtime.
+            let done = job.await.unwrap_or(Err(SaveError::NoSession));
             drop(progress);
             drop(jobs.update(cx, |j, cx| {
-                if ok {
-                    j.jobs.remove(&key);
-                    if let Some(path) = &then_open {
-                        cx.open_with_system(path);
+                match done {
+                    Ok(_) => {
+                        j.jobs.remove(&key);
+                        if let After::Open(path) = &after {
+                            cx.open_with_system(path);
+                        }
                     }
-                } else {
-                    j.jobs.insert(key, Download::Failed);
+                    Err(why) => {
+                        j.jobs.insert(key, Download::Failed(why));
+                        if matches!(after, After::Tell) {
+                            tell(why, cx);
+                        }
+                    }
                 }
                 cx.notify();
             }));

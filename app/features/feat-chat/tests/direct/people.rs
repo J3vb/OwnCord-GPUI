@@ -82,7 +82,7 @@ fn the_people_tab_lists_filters_and_messages(cx: &mut TestAppContext) {
     assert!(r.drawn("direct-panel"));
     // The call button asks for a call, without another "Message".
     r.click("dm-person-call-0");
-    assert_eq!(r.sent.18.borrow().as_slice(), [UserId::new(5).unwrap()]);
+    assert_eq!(r.sent.19.borrow().as_slice(), [UserId::new(5).unwrap()]);
     assert_eq!(r.sent.2.borrow().len(), 1);
     r.click("dm-person-0");
     assert_eq!(r.sent.2.borrow().len(), 2, "the row asks the same");

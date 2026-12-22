@@ -36,6 +36,8 @@ pub struct ServerState {
     /// Bumped by every emoji frame and every list read started, so a list
     /// read only lands when nothing newer came meanwhile.
     emoji_epoch: u64,
+    /// A list was published, an empty one too.
+    emoji_published: bool,
     /// The same for stickers.
     sticker_epoch: u64,
 }
@@ -313,7 +315,13 @@ impl ServerState {
         let mut rows: Vec<EmojiRow> = list.iter().map(EmojiRow::from_wire).collect();
         rows.sort_by(|a, b| a.shortcode.cmp(&b.shortcode).then(a.id.cmp(&b.id)));
         rows.dedup_by(|a, b| a.shortcode == b.shortcode);
-        if self.emoji.len() == rows.len() && self.emoji.iter().zip(&rows).all(|(a, b)| **a == *b) {
+        // The first list counts even when it is empty: until then `:joy:`
+        // may be the server's own emoji.
+        let first = !std::mem::replace(&mut self.emoji_published, true);
+        if !first
+            && self.emoji.len() == rows.len()
+            && self.emoji.iter().zip(&rows).all(|(a, b)| **a == *b)
+        {
             return Vec::new();
         }
         self.emoji = rows.into_iter().map(Arc::new).collect();

@@ -47,6 +47,17 @@ pub enum HistoryEdge {
     End,
 }
 
+/// How a jump to a message ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JumpLanding {
+    /// The window holds the message.
+    Found,
+    /// The message no longer exists.
+    Gone,
+    /// The history around it could not be read.
+    Failed,
+}
+
 /// What changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -134,16 +145,16 @@ pub enum DeltaKind {
     /// The answer to a jump to a message (`ClientHandle::jump_to_message`):
     /// after the window's rows (a snapshot of the history around the
     /// message, or the rows it already held), the view scrolls to the
-    /// message and marks it. `found` is false when the message is gone or
-    /// could not be read; the window then shows what it holds. Last write
+    /// message and marks it. Unless `landing` is
+    /// [`JumpLanding::Found`] the window shows what it holds. Last write
     /// wins per window; a later snapshot of the window does not drop it.
     JumpTarget {
         /// The window.
         window: WindowKey,
         /// The message jumped to.
         message: MessageId,
-        /// Whether the window holds it.
-        found: bool,
+        /// How the jump ended.
+        landing: JumpLanding,
     },
     /// The channel tree changed; carries the whole sorted tree. Unchanged
     /// rows keep their `Arc` across `ready` diffs.
@@ -238,6 +249,12 @@ pub enum DeltaKind {
     DmRequestsChanged {
         /// Every waiting request.
         requests: Arc<[Arc<crate::dm_requests::RequestRow>]>,
+    },
+    /// The users the viewer has blocked, by id (the whole list; last write
+    /// wins).
+    BlocksChanged {
+        /// Every blocked user.
+        users: Arc<[UserId]>,
     },
     /// Where the message request list stands. Last write wins; a session
     /// starts at [`crate::dm_requests::InboxState::Reading`].
@@ -349,6 +366,7 @@ impl DeltaKind {
                 | Self::CallsChanged { .. }
                 | Self::VoiceRoomsChanged { .. }
                 | Self::DmRequestsChanged { .. }
+                | Self::BlocksChanged { .. }
                 | Self::DmInboxChanged { .. }
         )
     }

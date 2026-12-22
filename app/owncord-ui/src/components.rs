@@ -12,7 +12,7 @@ use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Edges, Element, ElementId, FontWeight,
     GlobalElementId, Hsla, InspectorElementId, InteractiveElement as _, IntoElement, LayoutId,
     MouseButton, ParentElement as _, Pixels, Point, Position, RenderOnce, SharedString,
-    StatefulInteractiveElement as _, Style, Styled as _, Window, div, point,
+    StatefulInteractiveElement as _, Style, Styled as _, StyledImage as _, Window, div, point,
     prelude::FluentBuilder as _, px, size,
 };
 
@@ -264,6 +264,9 @@ pub enum ChannelGlyph {
     Voice,
     /// A moon: the server moves idle people here.
     Afk,
+    /// Two speech bubbles: a followed thread, drawn smaller and indented
+    /// under its channel.
+    Thread,
 }
 
 /// One channel in the tree.
@@ -360,7 +363,11 @@ impl RenderOnce for ChannelRowView {
             ChannelGlyph::Text => div().child("#").into_any_element(),
             ChannelGlyph::Voice => icon(IconName::Volume2).size(px(16.)).into_any_element(),
             ChannelGlyph::Afk => icon(IconName::Moon).size(px(16.)).into_any_element(),
+            ChannelGlyph::Thread => icon(IconName::MessagesSquare)
+                .size(px(14.))
+                .into_any_element(),
         };
+        let thread = self.glyph == ChannelGlyph::Thread;
         let on_click = self.on_click;
         let lit = self.active || self.in_call;
         let bright = self.unread && !lit;
@@ -382,6 +389,7 @@ impl RenderOnce for ChannelRowView {
             .items_center()
             .gap(px(6.))
             .text_size(t.text.lg)
+            .when(thread, |d| d.ml(px(32.)).py(px(3.)).text_size(t.text.sm))
             .cursor_pointer()
             .map(|d| {
                 if lit {
@@ -395,7 +403,7 @@ impl RenderOnce for ChannelRowView {
                         .hover(move |s| s.bg(c.bg_hover).text_color(c.text_normal))
                 }
             })
-            .when(bright, |d| {
+            .when(bright && !thread, |d| {
                 d.child(
                     div()
                         .absolute()
@@ -778,10 +786,31 @@ pub fn section_label(text: SharedString, cx: &App) -> impl IntoElement + use<> {
 pub struct Chip {
     /// The emoji (a Unicode emoji or a custom `:shortcode:`).
     pub emoji: SharedString,
+    /// The picture of a custom emoji; without one the text shows.
+    pub picture: Option<crate::EmojiPicture>,
     /// How many reacted.
     pub count: u32,
     /// The viewer is one of them.
     pub mine: bool,
+}
+
+/// An emoji in a box of `side`: its picture (an empty box while it loads),
+/// or `text` when it has none.
+pub fn emoji_or_text(
+    picture: Option<crate::EmojiPicture>,
+    text: SharedString,
+    side: gpui::Pixels,
+) -> AnyElement {
+    match picture {
+        None => text.into_any_element(),
+        Some(crate::EmojiPicture::Loading) => div().flex_none().size(side).into_any_element(),
+        Some(crate::EmojiPicture::Ready(image)) => gpui::img(image)
+            .debug_selector(|| "emoji-picture".into())
+            .flex_none()
+            .size(side)
+            .object_fit(gpui::ObjectFit::Contain)
+            .into_any_element(),
+    }
 }
 
 /// Called with the index of the chip clicked.
@@ -871,7 +900,7 @@ impl RenderOnce for ReactionChips {
                                 .text_color(c.text_muted)
                         }
                     })
-                    .child(chip.emoji)
+                    .child(emoji_or_text(chip.picture, chip.emoji, px(18.)))
                     .child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
@@ -1035,21 +1064,23 @@ pub struct HoverButton {
 }
 
 enum HoverLook {
-    Emoji(SharedString, Text),
+    Emoji(SharedString, Option<crate::EmojiPicture>, Text),
     Icon(IconName, Text),
 }
 
 impl HoverButton {
-    /// A quick reaction with `emoji`, named `label` in its tooltip.
+    /// A quick reaction with `emoji` (`picture` when it is a server emoji),
+    /// named `label` in its tooltip.
     pub fn emoji(
         id: impl Into<ElementId>,
         emoji: SharedString,
+        picture: Option<crate::EmojiPicture>,
         label: Text,
         on_click: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
         Self {
             id: id.into(),
-            look: HoverLook::Emoji(emoji, label),
+            look: HoverLook::Emoji(emoji, picture, label),
             on_click: std::rc::Rc::new(on_click),
         }
     }
@@ -1106,6 +1137,8 @@ impl RenderOnce for HoverBar {
         let menu_open = self.menu_open;
         div()
             .debug_selector(|| "hover-bar".into())
+            // A press on the bar is not a click on the row.
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .flex()
             .items_center()
             .gap(px(2.))
@@ -1119,7 +1152,7 @@ impl RenderOnce for HoverBar {
                 let f = b.on_click;
                 let selector = format!("hover-{}", b.id);
                 match b.look {
-                    HoverLook::Emoji(emoji, label) => div()
+                    HoverLook::Emoji(emoji, picture, label) => div()
                         .debug_selector(move || selector.clone())
                         .id(b.id)
                         .size(px(28.))
@@ -1132,7 +1165,7 @@ impl RenderOnce for HoverBar {
                         .hover(move |s| s.bg(c.modifier_hover))
                         .tooltip(crate::kit::tooltip(label.resolve()))
                         .on_click(move |_, window, cx| f(window, cx))
-                        .child(emoji)
+                        .child(emoji_or_text(picture, emoji, px(20.)))
                         .into_any_element(),
                     HoverLook::Icon(icon, label) => div()
                         .debug_selector(move || selector.clone())

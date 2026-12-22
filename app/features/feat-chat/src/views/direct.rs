@@ -24,6 +24,8 @@ use super::dm_data::{ChatLine, GAP, NARROW_BELOW, PANEL_W, chat_line, tab_right,
 use super::dm_popup::PopupWindow;
 use super::dm_resize::{Drag, Handle, PopupSize};
 use super::dm_waiting::WaitingNotice;
+use super::message_actions::Shown;
+use super::message_box::MessageBox;
 use super::messages::{Names, TypingLine, TypingPane};
 use super::rich::NameIndex;
 use super::shell::ServerShell;
@@ -37,11 +39,10 @@ pub struct DirectDock {
     pub(super) shell: WeakEntity<ServerShell>,
     /// The popup's composer.
     pub(super) composer: owncord_ui::ComposerEditor,
+    /// Its autocomplete list and reply.
+    pub(super) message_box: Entity<MessageBox>,
     pub(super) posting: super::posting::PostingGate,
     pub(super) own_typing: super::own_typing::OwnTyping,
-    /// The mentions and the reply of the draft the popup took over from the
-    /// main chat, where the popup shows neither (its text is unused).
-    pub(super) carried: owncord_viewmodel::Draft,
     /// Its box with its files (UI-23).
     pub(super) tray: Entity<UploadTray>,
     /// The line above it naming who types.
@@ -110,6 +111,12 @@ impl DirectDock {
             window,
             cx,
         );
+        let message_box = {
+            let (models, chat) = (models.clone(), Rc::clone(&chat));
+            let (names, composer) = (Rc::clone(&names), composer.clone());
+            // The popup is short: a few rows, the rest by scrolling.
+            cx.new(|cx| MessageBox::new(models, chat, names, composer, px(180.), window, cx))
+        };
         let chat_search = TextField::new(Text::new(Key::DmFind), false, window, cx);
         let people_search = TextField::new(Text::new(Key::DmPeopleSearch), false, window, cx);
         let m = models.read(cx);
@@ -145,6 +152,7 @@ impl DirectDock {
             }),
             cx.observe(&activity, |_, _, cx| cx.notify()),
             cx.observe(&calls, |_, _, cx| cx.notify()),
+            cx.observe(&message_box, |_, _, cx| cx.notify()),
             cx.observe(&pins, |_, _, cx| cx.notify()),
             cx.observe_in(&members, window, |this, _, window, cx| {
                 this.names_moved(cx);
@@ -183,7 +191,8 @@ impl DirectDock {
         };
         let tray = {
             let (models, composer) = (models.clone(), composer.clone());
-            cx.new(|cx| UploadTray::new(models, composer, Pane::Dm, window, cx))
+            let shell = shell.clone();
+            cx.new(|cx| UploadTray::new(models, composer, shell, Pane::Dm, window, cx))
         };
         let mut dock = Self {
             models,
@@ -191,9 +200,9 @@ impl DirectDock {
             chat,
             shell,
             composer,
+            message_box,
             posting: super::posting::PostingGate::default(),
             own_typing: super::own_typing::OwnTyping::default(),
-            carried: owncord_viewmodel::Draft::default(),
             typing,
             waiting_notice,
             popup: None,
@@ -241,6 +250,20 @@ impl DirectDock {
     /// The popup's composer (tests).
     pub fn composer(&self) -> &owncord_ui::ComposerEditor {
         &self.composer
+    }
+
+    /// The popup's message box (list, reply).
+    pub fn message_box(&self) -> &Entity<MessageBox> {
+        &self.message_box
+    }
+
+    /// The message box and list, while the popup shows `channel`.
+    pub(super) fn shown(&self, channel: ChannelId) -> Option<Shown> {
+        let open = self.popup.as_ref().filter(|p| p.channel == channel)?;
+        Some(Shown {
+            message_box: self.message_box.clone(),
+            list: open.list.clone(),
+        })
     }
 
     /// The popup's files (tests).
@@ -513,6 +536,15 @@ impl DirectDock {
             || on(&self.more_bounds)
             || on(&self.panel_bounds)
             || on(&self.menu_bounds)
+        {
+            return;
+        }
+        // The emoji picker of the popup's message box is over it: a press
+        // there picks, and one elsewhere closes the picker only.
+        let shell = self.shell.clone();
+        if shell
+            .read_with(cx, |s, _| s.picker_takes_press(ev.position))
+            .unwrap_or(false)
         {
             return;
         }

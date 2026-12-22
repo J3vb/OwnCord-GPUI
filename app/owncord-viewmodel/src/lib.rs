@@ -14,6 +14,7 @@
 
 pub mod activity;
 pub mod autocomplete;
+pub mod blocks;
 pub mod call_link;
 pub mod calls;
 pub mod channel_tree;
@@ -55,6 +56,7 @@ pub mod voice_channel;
 pub mod voice_sounds;
 
 pub use activity::{Activity, Quiet, UnreadCounts};
+pub use blocks::Blocks;
 pub use call_link::CallLink;
 pub use calls::{CallMark, DmCallView, DmCalls, Unanswered, call_channel, call_minutes};
 pub use channel_tree::{
@@ -64,7 +66,7 @@ pub use composer_draft::{ComposerDrafts, Draft, DraftKey, DraftReply};
 pub use direct::{DirectMessages, DmEntry, title_of};
 pub use dm_tabs::{DmTabs, MAX_OPEN_TABS};
 pub use dm_view::{DirectTab, DmView};
-pub use emoji_catalog::{EmojiCatalog, EmojiGroup, RecentEmoji};
+pub use emoji_catalog::{EmojiCatalog, EmojiGroup, RecentEmoji, SkinTone};
 pub use identity::{CallIdentity, KeyLine, Shield, ShieldKind, ShieldOpens, key_lines};
 pub use layout::{FoldedRow, Layout};
 pub use media_layout::{Mosaic, Tile, is_picture};
@@ -81,7 +83,7 @@ pub use router::{Applied, InviteOutcome, OnSessionEnded, ViewModels, start_pump}
 pub use search::{
     FilterChip, HitGroup, MIN_QUERY_CHARS, Preview, SEARCH_DEBOUNCE, SEARCH_MIN_INTERVAL,
     SearchResults, SearchStatus, SearchTicket, filter_chips, hit_preview, hit_time, is_searchable,
-    remove_filter,
+    plain_line, remove_filter,
 };
 pub use server_list::{ConnectionBadge, Lost, ServerEntry, ServerList, SessionEnd};
 pub use settings_tab::{SettingsGroup, SettingsTab};

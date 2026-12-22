@@ -193,6 +193,7 @@ pub(super) fn chat_line(
             tz: m.tz(),
             times: m.times.read(cx),
             now,
+            emoji: None,
         };
         one_line(&entry.row.preview, &resolve)
     };

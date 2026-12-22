@@ -6,6 +6,7 @@
 //! client: the colour emoji fonts of Windows and Linux draw newer ones as
 //! empty boxes (O-09).
 
+use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
 use crate::autocomplete::{CatalogEmoji, unicode_rank};
@@ -52,6 +53,64 @@ impl EmojiGroup {
     }
 }
 
+/// The skin tone of the emoji that have one (hands, people).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SkinTone {
+    /// The yellow of the emoji as they are.
+    #[default]
+    Default,
+    /// Light.
+    Light,
+    /// Medium light.
+    MediumLight,
+    /// Medium.
+    Medium,
+    /// Medium dark.
+    MediumDark,
+    /// Dark.
+    Dark,
+}
+
+impl SkinTone {
+    /// Every tone, light to dark.
+    pub const ALL: [Self; 6] = [
+        Self::Default,
+        Self::Light,
+        Self::MediumLight,
+        Self::Medium,
+        Self::MediumDark,
+        Self::Dark,
+    ];
+
+    fn of_crate(self) -> emojis::SkinTone {
+        match self {
+            Self::Default => emojis::SkinTone::Default,
+            Self::Light => emojis::SkinTone::Light,
+            Self::MediumLight => emojis::SkinTone::MediumLight,
+            Self::Medium => emojis::SkinTone::Medium,
+            Self::MediumDark => emojis::SkinTone::MediumDark,
+            Self::Dark => emojis::SkinTone::Dark,
+        }
+    }
+
+    /// `ch` in this tone; `ch` itself when it has no tones.
+    #[must_use]
+    pub fn apply(self, ch: &'static str) -> &'static str {
+        if self == Self::Default {
+            return ch;
+        }
+        emojis::get(ch)
+            .and_then(|e| e.with_skin_tone(self.of_crate()))
+            .map_or(ch, emojis::Emoji::as_str)
+    }
+
+    /// The raised hand that stands for the tone on the picker's button.
+    #[must_use]
+    pub fn hand(self) -> &'static str {
+        self.apply("\u{270B}")
+    }
+}
+
 /// One emoji of the catalog.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CatalogEntry {
@@ -84,6 +143,9 @@ impl CatalogEntry {
 #[derive(Debug)]
 pub struct EmojiCatalog {
     groups: Vec<(EmojiGroup, Vec<CatalogEntry>)>,
+    /// Every name, and each name without its underscores where that is not
+    /// another emoji's name.
+    by_name: HashMap<String, &'static str>,
 }
 
 impl EmojiCatalog {
@@ -105,7 +167,20 @@ impl EmojiCatalog {
                 list.push(entry(e));
             }
         }
-        Self { groups }
+        let mut by_name = HashMap::new();
+        let mut loose = Vec::new();
+        for e in groups.iter().flat_map(|(_, list)| list) {
+            for n in &e.names {
+                by_name.entry((*n).to_owned()).or_insert(e.ch);
+                if n.contains('_') {
+                    loose.push((n.replace('_', ""), e.ch));
+                }
+            }
+        }
+        for (n, ch) in loose {
+            by_name.entry(n).or_insert(ch);
+        }
+        Self { groups, by_name }
     }
 
     /// The groups in picker order, each with its emoji.
@@ -143,6 +218,12 @@ impl EmojiCatalog {
         hits.into_iter().map(|(_, _, e)| e).collect()
     }
 
+    /// The emoji a typed `:name:` stands for (`thumbsup`, `+1`).
+    #[must_use]
+    pub fn by_name(&self, name: &str) -> Option<&'static str> {
+        self.by_name.get(name).copied()
+    }
+
     /// The catalog entry of `ch`, toned or not, qualified or not.
     #[must_use]
     pub fn find(&self, ch: &str) -> Option<&CatalogEntry> {
@@ -176,6 +257,32 @@ fn entry(e: &'static emojis::Emoji) -> CatalogEntry {
     }
 }
 
+/// The number of characters of the longest emoji, with room to spare.
+const LONGEST: usize = 12;
+
+/// How many emoji `text` is made of, spaces aside; `None` when it holds
+/// anything else.
+#[must_use]
+pub fn count_emoji(text: &str) -> Option<usize> {
+    let mut rest = text.trim_start();
+    let mut n: usize = 0;
+    while let Some(first) = rest.chars().next() {
+        if first.is_alphabetic() {
+            return None;
+        }
+        // The longest match: a family or a flag starts with an emoji too.
+        let len = rest
+            .char_indices()
+            .take(LONGEST)
+            .map(|(i, c)| i.saturating_add(c.len_utf8()))
+            .filter(|&end| rest.get(..end).is_some_and(|s| emojis::get(s).is_some()))
+            .last()?;
+        n = n.saturating_add(1);
+        rest = rest.get(len..).unwrap_or_default().trim_start();
+    }
+    Some(n)
+}
+
 /// How many emoji the recent list keeps.
 pub const MAX_RECENT: usize = 20;
 
@@ -187,6 +294,7 @@ pub const DEFAULT_QUICK: [&str; 3] = ["\u{1F44D}", "\u{2764}\u{FE0F}", "\u{1F602
 #[derive(Debug, Default)]
 pub struct RecentEmoji {
     list: Vec<Arc<str>>,
+    tone: SkinTone,
 }
 
 impl RecentEmoji {
@@ -202,6 +310,19 @@ impl RecentEmoji {
         &self.list
     }
 
+    /// The skin tone new picks get.
+    #[must_use]
+    pub fn tone(&self) -> SkinTone {
+        self.tone
+    }
+
+    /// Chooses the skin tone. Returns whether it changed.
+    pub fn set_tone(&mut self, tone: SkinTone) -> bool {
+        let changed = self.tone != tone;
+        self.tone = tone;
+        changed
+    }
+
     /// Puts `emoji` first, keeping [`MAX_RECENT`].
     pub fn used(&mut self, emoji: &str) {
         self.list.retain(|e| &**e != emoji);
@@ -209,11 +330,16 @@ impl RecentEmoji {
         self.list.truncate(MAX_RECENT);
     }
 
-    /// The `n` quick reactions: the newest picks, padded with
-    /// [`DEFAULT_QUICK`], never one twice.
+    /// The `n` quick reactions: the newest picks `usable` here (a server
+    /// emoji is not on another server), padded with [`DEFAULT_QUICK`],
+    /// never one twice.
     #[must_use]
-    pub fn quick(&self, n: usize) -> Vec<Arc<str>> {
-        let mut out: Vec<Arc<str>> = self.list.iter().take(n).cloned().collect();
+    pub fn quick(&self, n: usize, usable: impl Fn(&str) -> bool) -> Vec<Arc<str>> {
+        let mut out: Vec<Arc<str>> = (self.list.iter())
+            .filter(|e| usable(e))
+            .take(n)
+            .cloned()
+            .collect();
         for d in DEFAULT_QUICK {
             if out.len() >= n {
                 break;
@@ -267,20 +393,64 @@ mod tests {
         assert_eq!(c.find("\u{1F44D}\u{1F3FD}").unwrap().ch, "\u{1F44D}");
         assert_eq!(c.find("\u{2764}").unwrap().ch, "\u{2764}\u{FE0F}");
         assert_eq!(c.find("\u{1F440}").unwrap().name(), "eyes");
+        assert_eq!(c.by_name("eyes"), Some("\u{1F440}"));
+        assert_eq!(c.by_name("+1"), Some("\u{1F44D}"));
+        assert_eq!(c.by_name("stuck_out_tongue"), c.by_name("stuckouttongue"));
+        assert_eq!(c.by_name("notanemoji"), None);
+    }
+
+    #[test]
+    fn only_emoji_are_counted() {
+        assert_eq!(count_emoji(""), Some(0));
+        assert_eq!(count_emoji(" \u{1F602}\u{1F602} \n\u{2764}"), Some(3));
+        // A family, a toned thumb, a flag and a keycap are one each.
+        let one = [
+            "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}",
+            "\u{1F44D}\u{1F3FD}",
+            "\u{1F1E7}\u{1F1EA}",
+            "1\u{FE0F}\u{20E3}",
+        ];
+        for e in one {
+            assert_eq!(count_emoji(e), Some(1), "{e}");
+        }
+        for text in ["12", "\u{1F602}!", "lol \u{1F602}", ":)"] {
+            assert_eq!(count_emoji(text), None, "{text}");
+        }
+    }
+
+    /// Edge case: an emoji without tones, and one of two people, keep a
+    /// form the catalog knows.
+    #[test]
+    fn a_skin_tone_applies_where_there_is_one() {
+        assert_eq!(SkinTone::Medium.apply("\u{1F44D}"), "\u{1F44D}\u{1F3FD}");
+        assert_eq!(SkinTone::Medium.apply("\u{1F600}"), "\u{1F600}");
+        assert_eq!(SkinTone::Default.apply("\u{1F44D}"), "\u{1F44D}");
+        assert_eq!(SkinTone::Dark.hand(), "\u{270B}\u{1F3FF}");
+        let catalog = EmojiCatalog::get();
+        for e in catalog.search("") {
+            let toned = SkinTone::Light.apply(e.ch);
+            assert_eq!(catalog.find(toned).map(|f| f.ch), Some(e.ch));
+        }
     }
 
     #[test]
     fn recent_emoji_lead_the_quick_reactions() {
         let mut r = RecentEmoji::new();
         assert_eq!(
-            r.quick(3).iter().map(|e| &**e).collect::<Vec<_>>(),
+            r.quick(3, |_| true)
+                .iter()
+                .map(|e| &**e)
+                .collect::<Vec<_>>(),
             DEFAULT_QUICK
         );
         r.used("\u{1F440}");
         r.used("\u{1F44D}");
         r.used("\u{1F440}");
         assert_eq!(
-            r.quick(3).iter().map(|e| &**e).collect::<Vec<_>>(),
+            r.quick(3, |_| true)
+                .iter()
+                .map(|e| &**e)
+                .collect::<Vec<_>>(),
             ["\u{1F440}", "\u{1F44D}", "\u{2764}\u{FE0F}"],
             "newest first, padded, no repeats"
         );

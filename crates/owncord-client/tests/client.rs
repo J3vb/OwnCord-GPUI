@@ -2983,6 +2983,8 @@ async fn volumes_are_kept_for_the_server_across_sessions() {
     let server = server();
     let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
+    let store = Arc::new(owncord_client::PeerVolumeStore::default());
+    h.set_peer_volumes(Arc::clone(&store));
     let on = |host: &str| {
         let mut p = params(&server, A);
         p.server = Some(
@@ -3026,6 +3028,21 @@ async fn volumes_are_kept_for_the_server_across_sessions() {
     until("held", || connects(&engine) == 1).await;
     let owner = connect_owners(&engine)[0];
     assert!(controls_of(&engine, owner).contains(&"volumes 8=40".to_owned()));
+    // An import during the call is heard in it.
+    let theirs = owncord_persist::SavedVolume {
+        user: 12,
+        percent: 30,
+        muted: false,
+    };
+    let file = owncord_persist::PeerVolumeFile {
+        servers: [("a.example.org".to_owned(), vec![theirs])].into(),
+    };
+    assert_eq!(store.import(&file), 1);
+    h.peer_volumes_imported();
+    until("the imported volume", || {
+        controls_of(&engine, owner).contains(&"volumes 12=30 8=40".to_owned())
+    })
+    .await;
     let _ = h.teardown(sid, TeardownKind::SignOut).await;
     ack_ended(&h);
 

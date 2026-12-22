@@ -153,6 +153,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         owncord_ui::init(cx);
         crate::appearance::follow(handle.settings(), cx);
         crate::notifications::follow(handle.settings(), cx);
+        crate::platform::follow_settings(handle.settings(), cx);
         crate::logging::follow(logs.clone(), &handle.settings(), cx);
         follow_event_switch(&handle.settings(), Arc::clone(&history), cx);
         history.record(Event::Started {

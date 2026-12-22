@@ -6,9 +6,9 @@ use std::fmt;
 use std::sync::Arc;
 
 use owncord_proto::payloads::{
-    Attachment, CallLog, ChannelKind, ChatMessage, GroupEvent, LinkPreview, MessageKind,
-    NotificationLevel, ReactionAction, ReadyChannel, UploadPolicy, UserStatus, WireCategory,
-    WireEmoji, WireSticker,
+    Attachment, CallLog, ChannelKind, ChatMessage, GroupEvent, ImportedAuthor, LinkPreview,
+    MessageKind, MessageSticker, NotificationLevel, ReactionAction, ReadyChannel, UploadPolicy,
+    UserStatus, WebhookAuthor, WireCategory, WireEmoji, WireSticker,
 };
 use owncord_proto::{
     CategoryId, ChannelId, ClientMessageId, MessageId, RoleId, UserId, WsErrorCode,
@@ -267,6 +267,8 @@ pub struct MessageRow {
     pub group_event: Option<GroupEvent>,
     /// `Some` only on the `call` kind: a DM call log row.
     pub call: Option<Arc<CallLog>>,
+    /// The sticker of a sticker message; `content` is then only a fallback.
+    pub sticker: Option<MessageSticker>,
     /// Delivery state.
     pub state: RowState,
 }
@@ -298,6 +300,8 @@ pub enum ReplySnippet {
         /// The name to show: the imported name, else the handle (the view
         /// prefers the member's current display name when it knows them).
         author_name: Arc<str>,
+        /// Whose name that is.
+        byline: Byline,
         /// Its text, cut by the server to 100 characters (markup).
         text: Arc<str>,
         /// It has attachments (shown when the text is empty).
@@ -339,14 +343,31 @@ impl fmt::Debug for ReplyRef {
     }
 }
 
+/// The name to show for an author, and whose it is.
+fn shown_author<'a>(
+    webhook: Option<&'a WebhookAuthor>,
+    imported: Option<&'a ImportedAuthor>,
+    member: &'a str,
+) -> (&'a str, Byline) {
+    if let Some(w) = webhook {
+        let avatar_id = w.avatar_id.as_deref().map(Arc::from);
+        (w.name.as_str(), Byline::Webhook { avatar_id })
+    } else if let Some(i) = imported {
+        (i.name.as_str(), Byline::Imported { color: i.color })
+    } else {
+        (member, Byline::Member)
+    }
+}
+
 impl ReplyRef {
     /// A reference to `id`, with a snippet of `parent` when it is loaded.
     pub(crate) fn to(id: MessageId, parent: Option<&MessageRow>) -> Arc<Self> {
         Arc::new(Self {
             id,
             snippet: parent.map(|p| ReplySnippet::Live {
-                author: Some(p.author),
+                author: (p.byline == Byline::Member).then_some(p.author),
                 author_name: Arc::clone(&p.author_name),
+                byline: p.byline.clone(),
                 text: Arc::from(
                     p.content
                         .chars()
@@ -370,17 +391,16 @@ impl ReplyRef {
                 if r.deleted {
                     return ReplySnippet::Deleted;
                 }
-                let shown = r
-                    .webhook_author
-                    .as_ref()
-                    .map(|w| w.name.as_str())
-                    .or_else(|| r.imported_author.as_ref().map(|i| i.name.as_str()));
-                let name = shown
-                    .or_else(|| r.user.as_ref().map(|u| u.username.as_str()))
-                    .unwrap_or_default();
+                let member = r.user.as_ref();
+                let (name, byline) = shown_author(
+                    r.webhook_author.as_ref(),
+                    r.imported_author.as_ref(),
+                    member.map_or("", |u| u.username.as_str()),
+                );
                 ReplySnippet::Live {
-                    author: r.user.as_ref().filter(|_| shown.is_none()).map(|u| u.id),
+                    author: member.filter(|_| byline == Byline::Member).map(|u| u.id),
                     author_name: Arc::from(name),
+                    byline,
                     text: Arc::from(r.content.as_str()),
                     has_attachments: r.has_attachments,
                 }
@@ -482,14 +502,11 @@ impl MessageRow {
             .as_deref()
             .filter(|n| !n.is_empty())
             .unwrap_or(&m.user.username);
-        let (name, byline) = if let Some(w) = &m.webhook_author {
-            let avatar_id = w.avatar_id.as_deref().map(Arc::from);
-            (w.name.as_str(), Byline::Webhook { avatar_id })
-        } else if let Some(i) = &m.imported_author {
-            (i.name.as_str(), Byline::Imported { color: i.color })
-        } else {
-            (member, Byline::Member)
-        };
+        let (name, byline) = shown_author(
+            m.webhook_author.as_ref(),
+            m.imported_author.as_ref(),
+            member,
+        );
         Self {
             key: MessageKey::Server(m.id),
             channel: m.channel_id,
@@ -528,6 +545,7 @@ impl MessageRow {
             thread: m.thread.as_ref().map(|t| t.id),
             group_event: m.group_event.clone(),
             call: m.call.clone().map(Arc::new),
+            sticker: m.sticker.clone(),
             state: RowState::Delivered,
         }
     }
@@ -568,6 +586,7 @@ impl MessageRow {
         let Some(ReplySnippet::Live {
             author,
             author_name,
+            byline,
             text,
             has_attachments,
         }) = &r.snippet
@@ -586,6 +605,7 @@ impl MessageRow {
             snippet: Some(ReplySnippet::Live {
                 author: *author,
                 author_name: Arc::clone(author_name),
+                byline: byline.clone(),
                 text: Arc::from(cut),
                 has_attachments: *has_attachments,
             }),
@@ -1282,19 +1302,23 @@ mod tests {
                 ReplySnippet::Live {
                     author,
                     author_name,
+                    byline,
                     ..
-                } => (author, author_name.to_string()),
+                } => (author, author_name.to_string(), byline),
                 ReplySnippet::Deleted => panic!("the parent is live"),
             }
         };
-        assert_eq!(quote(""), (UserId::new(9), "hidden".to_owned()));
+        assert_eq!(
+            quote(""),
+            (UserId::new(9), "hidden".to_owned(), Byline::Member)
+        );
         assert_eq!(
             quote(r#","webhook_author":{"webhook_id":4,"name":"CI"}"#),
-            (None, "CI".to_owned())
+            (None, "CI".to_owned(), Byline::Webhook { avatar_id: None })
         );
         assert_eq!(
             quote(r#","imported_author":{"name":"Old"}"#),
-            (None, "Old".to_owned())
+            (None, "Old".to_owned(), Byline::Imported { color: None })
         );
     }
 

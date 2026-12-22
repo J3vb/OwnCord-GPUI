@@ -4,15 +4,16 @@ use feat_chat::{
     ChatActions, Dismissal, DmAction, DmDone, GroupCreated, RequestAccepted, SendRejected,
 };
 use feat_connect::ConnectBackend as _;
-use gpui::{App, WeakEntity};
+use gpui::{App, AppContext as _, WeakEntity};
 use owncord_bridge::spawn_tokio;
+use owncord_client::settings::registry;
 use owncord_client::types::{
     ActionOutcome, CallAction, ChannelId, ClientMessageId, DmCallOutcome, DmRequestId, KeyChange,
     MessageAction, MessageId, PeerVolume, PendingCert, ReplyTo, SavedDraft, SearchFailure,
     SearchPage, SearchRequest, SecretString, SessionId, TrustedKey, UserId, UserStatus, WindowKey,
     WsErrorCode,
 };
-use owncord_client::{ClientError, ClientHandle, DmError, PeerSound, SavedServer};
+use owncord_client::{ClientError, ClientHandle, DmError, PeerSound, SavedServer, SettingGroup};
 use owncord_ui::{Key, Text, Toast, ToastKind};
 use owncord_viewmodel::{DmCallView, ViewModels, VoiceControl, call_channel};
 
@@ -186,6 +187,13 @@ impl ClientChat {
 }
 
 impl ChatActions for ClientChat {
+    fn developer_mode(&self) -> bool {
+        self.0
+            .settings()
+            .group(SettingGroup::App)
+            .bool(registry::DEVELOPER_MODE)
+    }
+
     fn send_message(
         &self,
         session: SessionId,
@@ -276,11 +284,14 @@ impl ChatActions for ClientChat {
         message: MessageId,
         action: MessageAction,
         cx: &mut App,
-    ) {
+    ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
         crate::idle::note_activity(&self.0, cx);
-        // The outcome shows through the deltas (a refusal puts the row back).
-        if let Err(e) = self.0.message_action(session, channel, message, action) {
-            tracing::warn!(error = %e, "message action not sent");
+        match self.0.message_action(session, channel, message, action) {
+            Ok(rx) => cx.background_spawn(async move { rx.await.ok() }),
+            Err(e) => {
+                tracing::warn!(error = %e, "message action not sent");
+                gpui::Task::ready(Some(owncord_client::types::ActionOutcome::NotSent))
+            }
         }
     }
 
@@ -570,10 +581,12 @@ impl ChatActions for ClientChat {
         session: SessionId,
         window: WindowKey,
         message: MessageId,
-        _cx: &mut App,
+        cx: &mut App,
     ) {
         if let Err(e) = self.0.jump_to_message(session, window, message) {
             tracing::debug!(error = %e, "jump not asked for");
+            let why = Text::new(Key::JumpFailed);
+            Toast::new(ToastKind::Error, why).show(cx);
         }
     }
 

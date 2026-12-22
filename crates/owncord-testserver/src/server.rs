@@ -236,7 +236,10 @@ struct State {
     dm_privacy: DmPrivacy,
     /// The blocked user ids, in the order the server lists them.
     blocked: Vec<i64>,
-    /// The next privacy calls (any of the four) to refuse: HTTP status and
+    /// How many block list reads to park, and how many are parked.
+    block_hold: u32,
+    block_parked: u32,
+    /// The next privacy calls (any) to refuse: HTTP status and
     /// error code.
     privacy_failures: VecDeque<(u16, Option<owncord_proto::RestErrorCode>)>,
     /// Every privacy call that reached the store, as `METHOD path`.
@@ -279,6 +282,8 @@ struct Inner {
     gate: tokio::sync::watch::Sender<bool>,
     /// `true` while inbox reads are held.
     request_gate: tokio::sync::watch::Sender<bool>,
+    /// True while parked block list reads must wait.
+    block_gate: tokio::sync::watch::Sender<bool>,
     /// Counts the releases of held uploads.
     upload_gate: tokio::sync::watch::Sender<u64>,
 }
@@ -377,6 +382,8 @@ impl FakeServer {
                         message_requests: true,
                     },
                     blocked: Vec::new(),
+                    block_hold: 0,
+                    block_parked: 0,
                     privacy_failures: VecDeque::new(),
                     privacy_calls: Vec::new(),
                     reactions: BTreeMap::new(),
@@ -399,6 +406,7 @@ impl FakeServer {
                 changed: Notify::new(),
                 gate: tokio::sync::watch::channel(false).0,
                 request_gate: tokio::sync::watch::channel(false).0,
+                block_gate: tokio::sync::watch::channel(false).0,
                 upload_gate: tokio::sync::watch::channel(0).0,
             }),
         }
@@ -913,6 +921,23 @@ impl FakeServer {
         self.lock().blocked = users.iter().map(|u| u.get()).collect();
     }
 
+    /// Parks the next `times` block list reads after the server took their
+    /// snapshot, until [`FakeServer::release_block_reads`].
+    pub fn hold_next_block_reads(&self, times: u32) {
+        self.lock().block_hold = times;
+        self.inner.block_gate.send_replace(true);
+    }
+
+    /// How many block list reads wait on the hold now.
+    pub fn block_reads_waiting(&self) -> u32 {
+        self.lock().block_parked
+    }
+
+    /// Lets the parked block list reads answer (with their old snapshots).
+    pub fn release_block_reads(&self) {
+        self.inner.block_gate.send_replace(false);
+    }
+
     /// The blocked users, in list order.
     pub fn blocked(&self) -> Vec<UserId> {
         self.lock()
@@ -1077,6 +1102,7 @@ impl State {
             }
             "chat_send" => self.chat_send(conn, p, id),
             "chat_edit" => self.chat_edit(conn, p, id),
+            "mark_unread" => self.mark_unread(conn, p, id),
             "chat_delete" => self.chat_delete(conn, p, id),
             "reaction_add" => self.reaction(conn, p, id, true),
             "reaction_remove" => self.reaction(conn, p, id, false),
@@ -1864,8 +1890,32 @@ impl PrivacySource for FakePrivacy {
     }
 
     fn list_blocks(&self) -> BoxFuture<'static, Result<Vec<UserId>, ApiError>> {
-        self.call("GET /api/v1/blocks".into(), |st| {
-            st.blocked.iter().filter_map(|&u| UserId::new(u)).collect()
+        let server = self.server.clone();
+        let read = self.call("GET /api/v1/blocks".into(), |st| {
+            let parked = st.block_hold > 0;
+            if parked {
+                st.block_hold -= 1;
+                st.block_parked += 1;
+            }
+            let list = st.blocked.iter().filter_map(|&u| UserId::new(u)).collect();
+            (list, parked)
+        });
+        Box::pin(async move {
+            let (list, parked) = read.await?;
+            if parked {
+                let mut gate = server.inner.block_gate.subscribe();
+                let _ = gate.wait_for(|held| !*held).await;
+                server.lock().block_parked -= 1;
+            }
+            Ok(list)
+        })
+    }
+
+    fn block(&self, user: UserId) -> BoxFuture<'static, Result<(), ApiError>> {
+        self.call(format!("PUT /api/v1/blocks/{user}"), move |st| {
+            if !st.blocked.contains(&user.get()) {
+                st.blocked.push(user.get());
+            }
         })
     }
 

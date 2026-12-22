@@ -64,6 +64,8 @@ pub struct Fake {
     pub offer: RefCell<Vec<ImportServer>>,
     pub imports: std::cell::Cell<u32>,
     pub clears: std::cell::Cell<u32>,
+    pub log_clears: std::cell::Cell<u32>,
+    pub all_clears: std::cell::Cell<u32>,
     pub clear_fails: std::cell::Cell<bool>,
     pub account: Arc<FakeAccount>,
     pub uploads: Arc<FakeUploads>,
@@ -194,6 +196,14 @@ impl SettingsActions for Actions {
             ok
         })
     }
+    fn clear_logs(&self, _: &mut App) -> Task<bool> {
+        self.0.log_clears.set(self.0.log_clears.get() + 1);
+        Task::ready(true)
+    }
+    fn clear_all(&self, _: &mut App) -> Task<bool> {
+        self.0.all_clears.set(self.0.all_clears.get() + 1);
+        Task::ready(!self.0.clear_fails.get())
+    }
     fn account(&self, _: SessionId, _: &mut App) -> Option<Arc<dyn AccountApi>> {
         Some(Arc::clone(&self.0.account) as Arc<dyn AccountApi>)
     }
@@ -276,6 +286,8 @@ pub fn fake() -> Fake {
         offer: RefCell::default(),
         imports: std::cell::Cell::default(),
         clears: std::cell::Cell::default(),
+        log_clears: std::cell::Cell::default(),
+        all_clears: std::cell::Cell::default(),
         clear_fails: std::cell::Cell::default(),
         account: Arc::default(),
         uploads: Arc::default(),

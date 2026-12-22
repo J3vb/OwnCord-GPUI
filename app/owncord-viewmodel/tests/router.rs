@@ -82,6 +82,7 @@ fn msg(id: i64, chan: i64) -> Arc<MessageRow> {
         thread: None,
         group_event: None,
         call: None,
+        sticker: None,
         state: RowState::Delivered,
     })
 }

@@ -213,6 +213,8 @@ pub enum Key {
     SearchGroupHeader,
     /// The line of a hit in a thread.
     SearchInThread,
+    /// Stands for the words of a hit from a blocked user.
+    BlockedMessage,
     /// Loads the next page of hits.
     SearchLoadMore,
     /// Nothing matched.
@@ -715,6 +717,10 @@ pub enum Key {
     ImagesInline,
     /// Text & images settings.
     ImagesInlineDesc,
+    /// Text & images settings.
+    ImagesAnimate,
+    /// Text & images settings.
+    ImagesAnimateDesc,
     /// Text & images settings.
     ImagesReset,
     /// Text & images settings.
@@ -1833,6 +1839,12 @@ pub enum Key {
     ToastDismiss,
     /// "Copied" (a message's text).
     ToastCopied,
+    /// A jump to a channel that is gone or hidden.
+    JumpChannelGone,
+    /// A jump to a message that was deleted.
+    JumpGone,
+    /// A jump whose history could not be read.
+    JumpFailed,
     /// "User ID copied".
     ToastUserIdCopied,
     /// "Failed to create DM".
@@ -1895,6 +1907,40 @@ pub enum Key {
     Downloading,
     /// "Download failed".
     DownloadFailed,
+    /// "Download failed: server returned {status}".
+    DownloadFailedStatus,
+    /// "Download failed: no connection".
+    DownloadNoConnection,
+    /// "Download failed: the file is too large".
+    DownloadTooLarge,
+    /// "Download failed: the file could not be written".
+    DownloadNotWritten,
+    /// "Copy Image" (a picture's menu).
+    PictureCopy,
+    /// "Copy Link".
+    PictureCopyLink,
+    /// "Open Link".
+    PictureOpenLink,
+    /// "Save Image".
+    PictureSave,
+    /// Notice after Copy Image.
+    PictureCopied,
+    /// Notice when Copy Image did not work.
+    PictureCopyFailed,
+    /// Notice after Copy Link.
+    PictureLinkCopied,
+    /// "Spoiler": the cover of a picture marked as one.
+    PictureSpoiler,
+    /// "GIF": the mark on an animated picture.
+    GifMark,
+    /// "Play GIF".
+    GifPlay,
+    /// "Pause GIF".
+    GifPause,
+    /// "Deleted sticker: Wave": a sticker the server no longer has.
+    StickerDeleted,
+    /// "Sticker: Wave": a quote of a sticker message.
+    StickerQuote,
     /// "Play" (an audio clip).
     ClipPlay,
     /// "Pause" (an audio clip).
@@ -2144,6 +2190,16 @@ pub enum Key {
     ImportDone,
     /// The link under Add Server that brings the card back.
     ImportLink,
+    /// Advanced section.
+    AdvancedGeneral,
+    /// Row label.
+    DeveloperMode,
+    /// What Developer mode adds.
+    DeveloperModeDesc,
+    /// Row label.
+    CloseToTray,
+    /// What Close to tray does.
+    CloseToTrayDesc,
     /// Advanced section: the import.
     ImportHeading,
     /// What the import brings over.
@@ -2156,6 +2212,18 @@ pub enum Key {
     ClearImages,
     /// What Clear image cache does.
     ClearImagesDesc,
+    /// Row label.
+    ClearLogs,
+    /// What Clear log files does.
+    ClearLogsDesc,
+    /// Row label.
+    ClearAll,
+    /// What Clear all cache & restart does.
+    ClearAllDesc,
+    /// The button of Clear all cache & restart.
+    CacheClearRestart,
+    /// That button after the first click.
+    CacheClearConfirm,
     /// The clear button.
     CacheClear,
     /// The clear button while it runs.
@@ -2212,8 +2280,66 @@ pub enum Key {
     PinsTitle,
     /// The pins panel's close button.
     PinsClose,
+    /// The thread header's menu button.
+    ThreadMore,
+    /// "in #general", under a thread's name.
+    ThreadIn,
+    /// A thread's state words.
+    ThreadArchived,
+    /// Locked by a moderator.
+    ThreadLocked,
+    /// The thread menu's entries.
+    ThreadRename,
+    /// The thread menu's entry that opens the hide times.
+    ThreadHideAfter,
+    /// A hide time: an hour.
+    ThreadHideHour,
+    /// A hide time: a day.
+    ThreadHideDay,
+    /// A hide time: three days.
+    ThreadHideDays,
+    /// A hide time: a week.
+    ThreadHideWeek,
+    /// The thread menu's Unfollow in the sidebar.
+    ThreadUnfollow,
+    /// The rest of a channel's followed threads: `{n}` more.
+    ThreadMoreFollowed,
+    /// Folds that rest again.
+    ThreadFewerFollowed,
+    /// A thread's pin button.
+    ThreadPins,
+    /// Archive.
+    ThreadArchive,
+    /// Unarchive.
+    ThreadUnarchive,
+    /// Lock.
+    ThreadLock,
+    /// Unlock.
+    ThreadUnlock,
+    /// Delete.
+    ThreadDelete,
+    /// The delete dialog.
+    ThreadDeleteTitle,
+    /// Its text.
+    ThreadDeleteBody,
+    /// Its button.
+    ThreadDeleteConfirm,
+    /// In place of the composer of a locked thread.
+    ThreadComposerLocked,
+    /// Above the composer of an archived thread.
+    ThreadComposerArchived,
+    /// In place of a deleted starter message.
+    ThreadStarterDeleted,
+    /// Why a thread change did not go through.
+    ThreadEditForbidden,
+    /// The thread is gone.
+    ThreadEditGone,
+    /// Anything else.
+    ThreadEditFailed,
     /// A pin card's Unpin.
     PinsUnpin,
+    /// A pinned message's Jump button.
+    PinsJump,
     /// The thread panel's Follow button (UI-31).
     ThreadFollow,
     /// The same button while the viewer follows the thread.
@@ -2328,6 +2454,8 @@ pub enum Key {
     EmojiSymbols,
     /// Picker category "Flags".
     EmojiFlags,
+    /// "Server": the heading of the server's own emoji.
+    EmojiServer,
     /// Who reacted: "{names} reacted with {emoji}".
     Reacted,
     /// Who reacted, past the names shown: "{names} and 1 other reacted with {emoji}".
@@ -2394,6 +2522,8 @@ pub enum Key {
     EditSave,
     /// An edit over the length limit: "{max}".
     EditTooLong,
+    /// Under the edit field: the server did not take the edit.
+    EditFailed,
     /// The hover bar's Pin.
     ActionPin,
     /// The hover bar's Unpin.
@@ -2404,8 +2534,24 @@ pub enum Key {
     ActionMore,
     /// A quick reaction's tooltip.
     ActionReactWith,
+    /// The message menu's Copy Message ID (developer mode).
+    MenuCopyId,
     /// The message menu's Copy Text.
     MenuCopyText,
+    /// The emoji picker's skin tone button.
+    EmojiSkinTone,
+    /// A message box's emoji button.
+    ComposerEmoji,
+    /// Message menu: makes it and later messages unread again.
+    MenuMarkUnread,
+    /// Message menu: copies the message's link.
+    MenuCopyMessageLink,
+    /// The menu entry that copies the link under the pointer.
+    MenuCopyWebLink,
+    /// The menu entry that opens the link under the pointer.
+    MenuOpenLink,
+    /// The Delete key's name on a menu entry.
+    MenuKeyDelete,
     /// The channel menu's heading, before the channel's name.
     MenuChannel,
     /// The channel menu's entry that reads the channel.
@@ -2935,6 +3081,7 @@ fn english(key: Key) -> &'static str {
         Key::SearchCountMore => "{count}+ results",
         Key::SearchGroupHeader => "# {name} \u{b7} {count}",
         Key::SearchInThread => "in thread {name}",
+        Key::BlockedMessage => "Blocked message",
         Key::SearchLoadMore => "Load more",
         Key::SearchNone => "No results found",
         Key::SearchNoneHint => "Try fewer words or remove a filter.",
@@ -3206,6 +3353,10 @@ fn english(key: Key) -> &'static str {
         Key::ImagesEmbedsDesc => "Shows a video card for YouTube links",
         Key::ImagesInline => "Inline attachment preview",
         Key::ImagesInlineDesc => "Shows linked pictures and GIFs in the chat",
+        Key::ImagesAnimate => "Animate GIFs",
+        Key::ImagesAnimateDesc => {
+            "Plays GIFs and stickers while they are on screen. When off, they play while you point at them"
+        }
         Key::ImagesReset => "Reset external content consent",
         Key::ImagesResetDesc => {
             "Asks again before your computer loads link previews and pictures from other sites"
@@ -3923,6 +4074,9 @@ fn english(key: Key) -> &'static str {
         Key::Close => "Close",
         Key::ToastDismiss => "Dismiss notification",
         Key::ToastCopied => "Copied",
+        Key::JumpChannelGone => "That channel isn't available",
+        Key::JumpGone => "That message no longer exists",
+        Key::JumpFailed => "Couldn't jump to that message",
         Key::ToastUserIdCopied => "User ID copied",
         Key::DmCreateFailed => "Failed to create DM",
         Key::DmRefused => "You can't message this user right now.",
@@ -3953,6 +4107,23 @@ fn english(key: Key) -> &'static str {
         Key::Download => "Download",
         Key::Downloading => "Downloading {percent}%",
         Key::DownloadFailed => "Download failed",
+        Key::DownloadFailedStatus => "Download failed: server returned {status}",
+        Key::DownloadNoConnection => "Download failed: no connection",
+        Key::DownloadTooLarge => "Download failed: the file is too large",
+        Key::DownloadNotWritten => "Download failed: the file could not be written",
+        Key::PictureCopy => "Copy Image",
+        Key::PictureCopyLink => "Copy Link",
+        Key::PictureOpenLink => "Open Link",
+        Key::PictureSave => "Save Image",
+        Key::PictureCopied => "Image copied",
+        Key::PictureCopyFailed => "Couldn't copy the image",
+        Key::PictureLinkCopied => "Link copied",
+        Key::PictureSpoiler => "Spoiler",
+        Key::GifMark => "GIF",
+        Key::GifPlay => "Play GIF",
+        Key::GifPause => "Pause GIF",
+        Key::StickerDeleted => "Deleted sticker: {name}",
+        Key::StickerQuote => "Sticker: {name}",
         Key::ClipPlay => "Play",
         Key::ClipPause => "Pause",
         Key::ClipMute => "Mute clips",
@@ -4091,6 +4262,13 @@ fn english(key: Key) -> &'static str {
         Key::ImportDoneSettings => "Your theme and other settings came along too.",
         Key::ImportDone => "Done",
         Key::ImportLink => "Import from the OwnCord app",
+        Key::AdvancedGeneral => "General",
+        Key::DeveloperMode => "Developer mode",
+        Key::DeveloperModeDesc => "Add Copy Message ID to right-click menus",
+        Key::CloseToTray => "Close to tray",
+        Key::CloseToTrayDesc => {
+            "Closing the window keeps OwnCord running in the tray, if your desktop shows one. Quit from the tray menu."
+        }
         Key::ImportHeading => "Import",
         Key::ImportDesc => {
             "Bring over the saved servers, trusted certificates and settings of the OwnCord app on this PC."
@@ -4101,6 +4279,14 @@ fn english(key: Key) -> &'static str {
         Key::ClearImagesDesc => {
             "Remove cached images and link previews. They will be re-downloaded as needed."
         }
+        Key::ClearLogs => "Clear log files",
+        Key::ClearLogsDesc => "Remove the log files and the event log from this PC.",
+        Key::ClearAll => "Clear all cache & restart",
+        Key::ClearAllDesc => {
+            "Remove cached images and logs, and restart the app. Settings go back to their defaults. Your servers, sign-ins, drafts, theme, notification levels, muted channels and volumes per person are kept."
+        }
+        Key::CacheClearRestart => "Clear & restart",
+        Key::CacheClearConfirm => "Are you sure? Click again",
         Key::CacheClear => "Clear",
         Key::CacheClearing => "Clearing\u{2026}",
         Key::CacheCleared => "Cleared!",
@@ -4185,7 +4371,38 @@ fn english(key: Key) -> &'static str {
         }
         Key::ThreadCreateOffline => "Not connected",
         Key::ThreadCreateFailed => "Couldn't create the thread",
+        Key::ThreadMore => "Thread actions",
+        Key::ThreadIn => "in #{channel}",
+        Key::ThreadArchived => "Archived",
+        Key::ThreadLocked => "Locked",
+        Key::ThreadRename => "Rename thread",
+        Key::ThreadHideAfter => "Hide after inactivity",
+        Key::ThreadHideHour => "1 hour",
+        Key::ThreadHideDay => "24 hours",
+        Key::ThreadHideDays => "3 days",
+        Key::ThreadHideWeek => "1 week",
+        Key::ThreadUnfollow => "Unfollow Thread",
+        Key::ThreadMoreFollowed => "{n} more",
+        Key::ThreadFewerFollowed => "Show fewer",
+        Key::ThreadPins => "Pinned messages",
+        Key::ThreadArchive => "Archive thread",
+        Key::ThreadUnarchive => "Unarchive thread",
+        Key::ThreadLock => "Lock thread",
+        Key::ThreadUnlock => "Unlock thread",
+        Key::ThreadDelete => "Delete thread",
+        Key::ThreadDeleteTitle => "Delete thread?",
+        Key::ThreadDeleteBody => {
+            "\u{201c}{name}\u{201d} and all of its messages will be deleted. This can't be undone."
+        }
+        Key::ThreadDeleteConfirm => "Delete Thread",
+        Key::ThreadComposerLocked => "Thread locked",
+        Key::ThreadComposerArchived => "Archived. Sending reopens it.",
+        Key::ThreadStarterDeleted => "The original message was deleted",
+        Key::ThreadEditForbidden => "You can't change this thread",
+        Key::ThreadEditGone => "This thread no longer exists",
+        Key::ThreadEditFailed => "Couldn't change the thread",
         Key::PinsUnpin => "Unpin message",
+        Key::PinsJump => "Jump",
         Key::PinsEmpty => "This channel doesn't have any pinned messages\u{2026} yet!",
         Key::PinsLoadFailed => "Failed to load pinned messages",
         Key::ActionReact => "React",
@@ -4202,6 +4419,7 @@ fn english(key: Key) -> &'static str {
         Key::EmojiObjects => "Objects",
         Key::EmojiSymbols => "Symbols",
         Key::EmojiFlags => "Flags",
+        Key::EmojiServer => "Server",
         Key::Reacted => "{names} reacted with {emoji}",
         Key::ReactedOthersOne => "{names} and 1 other reacted with {emoji}",
         Key::ReactedOthers => "{names} and {n} others reacted with {emoji}",
@@ -4234,13 +4452,22 @@ fn english(key: Key) -> &'static str {
         Key::EditSeparator => "\u{2022}",
         Key::EditEnterTo => "enter to",
         Key::EditSave => "save",
+        Key::EditFailed => "Couldn't edit the message. Your text is still here.",
         Key::EditTooLong => "Messages are limited to {max} characters",
         Key::ActionPin => "Pin",
         Key::ActionUnpin => "Unpin",
         Key::ActionDelete => "Delete",
         Key::ActionMore => "More",
         Key::ActionReactWith => "React with {name}",
+        Key::MenuCopyId => "Copy Message ID",
         Key::MenuCopyText => "Copy Text",
+        Key::EmojiSkinTone => "Skin tone",
+        Key::ComposerEmoji => "Emoji",
+        Key::MenuMarkUnread => "Mark Unread",
+        Key::MenuCopyMessageLink => "Copy Message Link",
+        Key::MenuCopyWebLink => "Copy Link",
+        Key::MenuOpenLink => "Open Link",
+        Key::MenuKeyDelete => "Del",
         Key::MenuChannel => "Channel",
         Key::MenuMarkRead => "Mark as Read",
         Key::MenuMute => "Mute Channel",

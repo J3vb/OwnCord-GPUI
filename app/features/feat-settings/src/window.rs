@@ -2330,7 +2330,7 @@ impl SettingsWindow {
                 page.extend(keybinds_page(cx));
                 page
             }
-            SettingsTab::Advanced => self.advanced_page(cx),
+            SettingsTab::Advanced => self.advanced_page(window, cx),
             SettingsTab::MyUploads => self.uploads_page(window, cx),
             SettingsTab::Logs => self.diagnostics_page(window, cx),
             SettingsTab::Account => {

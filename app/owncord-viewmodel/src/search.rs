@@ -280,6 +280,12 @@ fn regroup(hits: &mut [SearchHit]) {
 /// its plain text cut to a window around the first matched word. Each
 /// spoiler reads as the word `spoiler`.
 pub fn hit_preview(content: &str, terms: &[String], spoiler: &str) -> Preview {
+    owncord_text::search::preview(&plain_line(content, spoiler), terms)
+}
+
+/// `content` (markup) as one line of words: no markup, a space for a line
+/// break, and the word `spoiler` for each spoiler. Mentions stay tokens.
+pub fn plain_line(content: &str, spoiler: &str) -> String {
     let rich = owncord_text::parse(content);
     let mut shown = String::new();
     let mut at = 0;
@@ -295,7 +301,7 @@ pub fn hit_preview(content: &str, terms: &[String], spoiler: &str) -> Preview {
     }
     shown.push_str(rich.text().get(at..).unwrap_or(""));
     // One line of words: a line break reads as a space.
-    let flat: String = shown
+    shown
         .chars()
         .map(|c| {
             if matches!(
@@ -307,8 +313,7 @@ pub fn hit_preview(content: &str, terms: &[String], spoiler: &str) -> Preview {
                 c
             }
         })
-        .collect();
-    owncord_text::search::preview(&flat, terms)
+        .collect()
 }
 
 /// When `hit` was sent, in `tz`; `None` when the server's time does not

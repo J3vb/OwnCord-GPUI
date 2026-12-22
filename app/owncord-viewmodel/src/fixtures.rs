@@ -140,6 +140,7 @@ pub fn messages_with(channel: i64, texts: &[impl AsRef<str>]) -> Arc<[Arc<Messag
                 thread: None,
                 group_event: None,
                 call: None,
+                sticker: None,
                 state: RowState::Delivered,
             })
         })
@@ -464,6 +465,7 @@ pub fn group_row(
         thread: None,
         group_event: Some(event),
         call: None,
+        sticker: None,
         state: RowState::Delivered,
     })
 }
@@ -587,6 +589,25 @@ pub fn set_requests(
         Rev(101),
         vec![DeltaKind::DmRequestsChanged {
             requests: requests.into(),
+        }],
+    );
+    models.update(cx, |m, cx| {
+        m.apply_group(group, cx);
+    });
+}
+
+/// Replaces the users blocked in `session` as core does.
+pub fn set_blocks(
+    models: &Entity<ViewModels>,
+    session: SessionId,
+    users: Vec<UserId>,
+    cx: &mut App,
+) {
+    let group = DeltaGroup::new(
+        session,
+        Rev(101),
+        vec![DeltaKind::BlocksChanged {
+            users: users.into(),
         }],
     );
     models.update(cx, |m, cx| {

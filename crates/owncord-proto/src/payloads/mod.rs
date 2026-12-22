@@ -46,8 +46,8 @@ pub use calls::{
 pub use channels::{ChannelCreate, ChannelDelete, ChannelUpdate};
 pub use chat::{
     Attachment, CallLog, ChannelFocus, ChatDeleted, ChatEdited, ChatMessage, ChatSend, ChatSendOk,
-    GroupEvent, ImportedAuthor, MAX_MESSAGE_CHARS, MessageAuthor, MessageKind, ReferencedAuthor,
-    ReferencedMessage, ThreadFocus, Timestamp, WebhookAuthor, message_too_long,
+    GroupEvent, ImportedAuthor, MAX_MESSAGE_CHARS, MessageAuthor, MessageKind, MessageSticker,
+    ReferencedAuthor, ReferencedMessage, ThreadFocus, Timestamp, WebhookAuthor, message_too_long,
 };
 pub use connection::{
     Auth, AuthError, AuthOk, ErrorFrame, GameActivityPolicy, MAX_IDENTITY_KEY_LEN,
@@ -79,7 +79,9 @@ pub use presence::{
     Presence, PresenceBatch, PresenceUpdate, ReadyActivity, ReadyListening, Typing, TypingStart,
     UserStatus, WireActivity, WireListening,
 };
-pub use read_state::{ActivityEntry, ChannelActivity, MarkRead, MentionCount, ReadState};
+pub use read_state::{
+    ActivityEntry, ChannelActivity, MarkRead, MarkUnread, MentionCount, ReadState,
+};
 pub use ready::{
     Capabilities, ChannelKind, Ready, ReadyCategory, ReadyChannel, ReadyThread, VoiceStateRow,
 };

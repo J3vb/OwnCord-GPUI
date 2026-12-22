@@ -284,6 +284,9 @@ pub struct Persistence {
     pub peer_volumes: Arc<PeerVolumeStore>,
     /// `None` when they are not saved this run.
     volumes_saver: Option<Arc<DebouncedSaver<PeerVolumeFile>>>,
+    /// Their file did not load or is from a newer version: changes last for
+    /// this run only.
+    pub volumes_blocked: bool,
     stop: Option<mpsc::Sender<oneshot::Sender<()>>>,
     disk: Option<(AppPaths, WriterHandle)>,
     problems: Vec<LoadProblem>,
@@ -314,6 +317,7 @@ impl Persistence {
             layout_saver: None,
             peer_volumes: Arc::default(),
             volumes_saver: None,
+            volumes_blocked: false,
             stop: None,
             disk: None,
             problems: Vec::new(),
@@ -385,6 +389,7 @@ impl Persistence {
             settings_saver,
             layout_saver,
             peer_volumes: Arc::new(peer_volumes),
+            volumes_blocked: volumes_saver.is_none(),
             volumes_saver,
             stop: Some(stop),
             disk: Some((paths, writer)),

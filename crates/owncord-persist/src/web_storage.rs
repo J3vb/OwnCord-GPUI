@@ -27,7 +27,7 @@ use crate::error::PersistError;
 use crate::paths::CURRENT_CLIENT_ID;
 
 /// Most entries kept from one store.
-pub const MAX_WEB_STORAGE_ENTRIES: usize = 512;
+pub const MAX_WEB_STORAGE_ENTRIES: usize = 8_192;
 /// Longest key or value kept, in bytes of UTF-8.
 pub const MAX_WEB_STORAGE_VALUE_BYTES: usize = 64 * 1024;
 /// Most bytes copied out of one store; a larger store is not read.

@@ -291,6 +291,8 @@ enum Disk {
     Line(u64, String),
     /// Makes the writer look at the count of clears.
     Clear,
+    /// The same; answered with whether the last clear deleted everything.
+    ClearNow(SyncSender<bool>),
     /// Answered once everything before it is written.
     Flush(SyncSender<()>),
 }
@@ -364,6 +366,22 @@ impl EventLog {
                 let _ = disk.try_send(Disk::Clear);
             }
         }
+    }
+
+    /// Forgets every event, on disk too, and goes on. Returns whether the
+    /// files went; waits for that at most `wait`.
+    pub fn clear(&self, wait: Duration) -> bool {
+        let (tx, rx) = sync_channel(1);
+        {
+            let mut state = self.lock();
+            state.lines.clear();
+            state.rates.clear();
+            self.clears.fetch_add(1, Ordering::Release);
+        }
+        let Some(disk) = &self.disk else {
+            return true;
+        };
+        disk.try_send(Disk::ClearNow(tx)).is_ok() && rx.recv_timeout(wait).unwrap_or(false)
     }
 
     /// Records `event` now.
@@ -445,17 +463,24 @@ impl EventLog {
 
 fn write_out(mut file: RollingLog, rx: &Receiver<Disk>, clears: &AtomicU64) {
     let mut cleared = 0;
+    let mut went = true;
     while let Ok(what) = rx.recv() {
         let now = clears.load(Ordering::Acquire);
         if now != cleared {
             cleared = now;
-            if let Err(e) = file.clear() {
+            let done = file.clear();
+            went = done.is_ok();
+            if let Err(e) = done {
                 tracing::warn!(error = %e, "the event log could not be deleted");
             }
         }
         let done = match what {
             Disk::Line(at, line) if at == cleared => file.write_all(format!("{line}\n").as_bytes()),
             Disk::Line(..) | Disk::Clear => Ok(()),
+            Disk::ClearNow(done) => {
+                let _ = done.try_send(went);
+                Ok(())
+            }
             Disk::Flush(done) => {
                 let _ = done.try_send(());
                 Ok(())
@@ -532,6 +557,36 @@ mod tests {
         write_out(file, &rx, &clears);
         assert_eq!(std::fs::metadata(dir.join("events.log")).unwrap().len(), 0);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // Edge case: a clear while the log is on leaves it on, and one that the
+    // disk does not take says so.
+    #[test]
+    fn a_clear_empties_the_file_and_goes_on() {
+        let dir = std::env::temp_dir().join(format!("oc-events-clear-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let wait = Duration::from_secs(10);
+        let log = EventLog::new(Some(&dir));
+        log.set_on(true);
+        log.record(Event::Window { active: true });
+        assert!(log.clear(wait));
+        assert!(log.lines().is_empty());
+        log.record(Event::Quit);
+        log.flush(wait);
+        let text = std::fs::read_to_string(dir.join("events.log")).unwrap();
+        assert!(text.contains("app.quit") && !text.contains("app.window"));
+        drop(log);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert!(on().clear(wait), "nothing on disk");
+        let (tx, _rx) = sync_channel(1);
+        let stuck = EventLog {
+            state: Mutex::default(),
+            disk: Some(tx),
+            clears: Arc::default(),
+        };
+        assert!(!stuck.clear(Duration::from_millis(1)));
     }
 
     #[test]

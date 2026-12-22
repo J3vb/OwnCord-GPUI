@@ -63,6 +63,20 @@ pub const SLIDERS: &[&str] = &[
     registry::OUTPUT_VOLUME,
 ];
 
+/// The Advanced page's switches: key, label and description.
+pub const ADVANCED_SWITCHES: [(&str, Key, Key); 2] = [
+    (
+        registry::DEVELOPER_MODE,
+        Key::DeveloperMode,
+        Key::DeveloperModeDesc,
+    ),
+    (
+        registry::CLOSE_TO_TRAY,
+        Key::CloseToTray,
+        Key::CloseToTrayDesc,
+    ),
+];
+
 /// The settings a page shows, with their labels: the search matches them.
 pub fn page_settings(tab: SettingsTab) -> &'static [(&'static str, Key)] {
     match tab {
@@ -93,7 +107,14 @@ pub fn page_settings(tab: SettingsTab) -> &'static [(&'static str, Key)] {
         ],
         SettingsTab::Keybinds => crate::voice_keys::SETTINGS,
         SettingsTab::Logs => crate::diagnostics::SEARCH_LABELS,
-        SettingsTab::Advanced => &[("", Key::StorageHeading), ("", Key::ClearImages)],
+        SettingsTab::Advanced => &[
+            (registry::DEVELOPER_MODE, Key::DeveloperMode),
+            (registry::CLOSE_TO_TRAY, Key::CloseToTray),
+            ("", Key::StorageHeading),
+            ("", Key::ClearImages),
+            ("", Key::ClearLogs),
+            ("", Key::ClearAll),
+        ],
         _ => &[],
     }
 }
@@ -157,6 +178,7 @@ pub fn page_texts(tab: SettingsTab) -> Vec<Key> {
             Key::ImagesLinkPreviewDesc,
             Key::ImagesEmbedsDesc,
             Key::ImagesInlineDesc,
+            Key::ImagesAnimateDesc,
             Key::ImagesResetDesc,
         ],
         SettingsTab::Keybinds => {
@@ -169,7 +191,14 @@ pub fn page_texts(tab: SettingsTab) -> Vec<Key> {
                 .chain(crate::voice_keys::TEXTS.iter().copied())
                 .collect();
         }
-        SettingsTab::Advanced => &[Key::ClearImagesDesc],
+        SettingsTab::Advanced => &[
+            Key::AdvancedGeneral,
+            Key::DeveloperModeDesc,
+            Key::CloseToTrayDesc,
+            Key::ClearImagesDesc,
+            Key::ClearLogsDesc,
+            Key::ClearAllDesc,
+        ],
         SettingsTab::Logs => &[
             Key::DiagIntro,
             Key::DiagLimits,

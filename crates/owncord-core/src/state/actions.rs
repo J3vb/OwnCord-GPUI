@@ -659,6 +659,9 @@ mod tests {
             attachments: None,
             mentions: Vec::new(),
             call: None,
+            mention_roles: Vec::new(),
+            mentions_everyone: false,
+            mentions_here: false,
         });
         assert_eq!(d.len(), 2, "the parent and its reply change");
         match &row(&s, 12).reply.as_ref().unwrap().snippet {
@@ -756,6 +759,9 @@ mod tests {
             attachments: None,
             mentions: Vec::new(),
             call,
+            mention_roles: Vec::new(),
+            mentions_everyone: false,
+            mentions_here: false,
         };
         let time = |t: &str| Timestamp(t.to_owned());
         let ended = CallLog {
@@ -785,6 +791,9 @@ mod tests {
             attachments: None,
             mentions: Vec::new(),
             call: None,
+            mention_roles: Vec::new(),
+            mentions_everyone: false,
+            mentions_here: false,
         };
         let delete = |id| ChatDeleted {
             message_id: mid(id),

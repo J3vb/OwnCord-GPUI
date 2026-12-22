@@ -112,6 +112,9 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
             };
             if is_text {
                 rows.push(row);
+                if let Some(s) = session.filter(|_| !folded) {
+                    rows.extend(super::followed_threads::rows(shell, s, id, muted, cx));
+                }
                 continue;
             }
             let mut parts = vec![row];

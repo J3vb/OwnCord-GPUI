@@ -11,7 +11,7 @@ use owncord_proto::MessageId;
 use owncord_proto::payloads::AroundPage;
 
 use super::{DomainState, FetchTicket};
-use crate::delta::{DeltaKind, HistoryEdge, Rev, WindowKey};
+use crate::delta::{DeltaKind, HistoryEdge, JumpLanding, Rev, WindowKey};
 use crate::rows::MessageRow;
 
 /// What [`DomainState::jump_to`] asks of the session.
@@ -65,7 +65,7 @@ impl DomainState {
             return JumpStart::Answered(vec![DeltaKind::JumpTarget {
                 window: w,
                 message,
-                found: true,
+                landing: JumpLanding::Found,
             }]);
         }
         win.anchor = Some(message);
@@ -225,16 +225,21 @@ impl DomainState {
             deltas.push(DeltaKind::JumpTarget {
                 window: w,
                 message: target,
-                found,
+                landing: if found {
+                    JumpLanding::Found
+                } else {
+                    JumpLanding::Gone
+                },
             });
         }
         AroundOutcome { deltas, revalidate }
     }
 
-    /// The read around a window's anchor failed: the jump is answered as
-    /// not found (when one is owed) and forgotten, and the window stays as
+    /// The read around a window's anchor failed: the jump is answered
+    /// (when one is owed) as [`JumpLanding::Gone`] when the server has no
+    /// such message, else as failed, and forgotten, and the window stays as
     /// it is. Returns `None` when the read was superseded.
-    pub fn fail_around(&mut self, ticket: FetchTicket) -> Option<Vec<DeltaKind>> {
+    pub fn fail_around(&mut self, ticket: FetchTicket, gone: bool) -> Option<Vec<DeltaKind>> {
         let target = ticket.anchor?;
         let win = self.windows.get_mut(&ticket.window)?;
         if win.fetch_gen != ticket.generation || !win.fetching || win.anchor != Some(target) {
@@ -250,7 +255,11 @@ impl DomainState {
         Some(vec![DeltaKind::JumpTarget {
             window: ticket.window,
             message: target,
-            found: false,
+            landing: if gone {
+                JumpLanding::Gone
+            } else {
+                JumpLanding::Failed
+            },
         }])
     }
 }

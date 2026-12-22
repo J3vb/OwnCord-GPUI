@@ -48,8 +48,42 @@ pub struct Mosaic {
     pub cover: bool,
 }
 
+/// Whether the attachment is a type only the server's preview can show
+/// (HEIC, HEIF, TIFF). A file it could not convert has no dimensions and
+/// stays a plain file.
+pub fn is_converted(a: &Attachment) -> bool {
+    let mime = a.mime_type.as_deref().unwrap_or_default();
+    a.width.is_some()
+        && a.height.is_some()
+        && matches!(
+            mime.to_ascii_lowercase().as_str(),
+            "image/heic" | "image/heif" | "image/tiff"
+        )
+}
+
+/// The side of the box the server's previews fit.
+const PREVIEW_SIDE: u32 = 800;
+/// The largest side a preview is drawn at: past it the picture would look
+/// soft, so the file itself is fetched.
+const PREVIEW_DRAWN: u32 = 1000;
+
+/// Whether a picture drawn `w` x `h` physical pixels large is fetched as the
+/// server's preview (`/thumb`) rather than the whole file. `previews`: the
+/// server scales pictures (`upload_policy.thumbnails`). The types are the
+/// ones it scales, as OwnCord `attachmentServerFetch.ts` lists them.
+pub fn takes_preview(a: &Attachment, previews: bool, (w, h): (u32, u32)) -> bool {
+    let mime = a.mime_type.as_deref().unwrap_or_default();
+    let scaled = matches!(
+        mime.to_ascii_lowercase().as_str(),
+        "image/jpeg" | "image/png" | "image/webp"
+    );
+    let big = (a.width.zip(a.height)).is_none_or(|(w, h)| w.max(h) > PREVIEW_SIDE);
+    is_converted(a) || (previews && scaled && big && w.max(h) <= PREVIEW_DRAWN)
+}
+
 /// Whether the attachment shows as a picture: a type the client decodes
-/// (IMG-1; the bytes are sniffed again before decoding).
+/// (IMG-1; the bytes are sniffed again before decoding), or one the server
+/// converts.
 pub fn is_picture(a: &Attachment) -> bool {
     let mime = a.mime_type.as_deref().unwrap_or_default();
     let ext = a
@@ -60,7 +94,8 @@ pub fn is_picture(a: &Attachment) -> bool {
     matches!(
         mime.to_ascii_lowercase().as_str(),
         "image/png" | "image/jpeg" | "image/jpg" | "image/gif" | "image/webp"
-    ) || (mime.is_empty() && matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp"))
+    ) || is_converted(a)
+        || (mime.is_empty() && matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp"))
 }
 
 /// The blocks for `sizes` (the server's width and height per picture, if
@@ -246,5 +281,42 @@ mod tests {
         assert!(!is_picture(&a(Some("image/svg+xml"), "x.svg")));
         assert!(!is_picture(&a(Some("application/pdf"), "x.png")));
         assert!(!is_picture(&a(None, "notes.txt")));
+    }
+
+    #[test]
+    fn big_pictures_come_as_the_servers_preview() {
+        let a = |mime: &str, size: Option<(u32, u32)>| Attachment {
+            id: "a".into(),
+            filename: "x".into(),
+            size: 1,
+            mime_type: Some(mime.into()),
+            url: None,
+            width: size.map(|s| s.0),
+            height: size.map(|s| s.1),
+        };
+        let row = (420, 320);
+        let big = Some((4032, 3024));
+        assert!(takes_preview(&a("image/jpeg", big), true, row));
+        assert!(
+            takes_preview(&a("image/webp", None), true, row),
+            "size unknown"
+        );
+        assert!(
+            !takes_preview(&a("image/jpeg", big), false, row),
+            "no previews"
+        );
+        assert!(
+            !takes_preview(&a("image/gif", big), true, row),
+            "never scaled"
+        );
+        assert!(!takes_preview(&a("image/png", Some((800, 600))), true, row));
+        assert!(
+            !takes_preview(&a("image/png", big), true, (1260, 960)),
+            "a preview would look soft"
+        );
+        // A type only the server can show: a picture when it converted it.
+        let heic = a("image/heic", big);
+        assert!(is_picture(&heic) && takes_preview(&heic, false, (4000, 3000)));
+        assert!(!is_picture(&a("image/heic", None)));
     }
 }
