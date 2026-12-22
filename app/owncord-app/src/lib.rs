@@ -27,6 +27,7 @@ pub mod notifications;
 pub mod panics;
 pub mod platform;
 pub mod restart;
+pub mod self_voice;
 mod server_faces;
 pub mod settings;
 pub mod shell;

@@ -6,7 +6,7 @@
 
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -35,8 +35,8 @@ const SMALLEST_SIDE: u32 = 2;
 /// The cameras of this computer. The calls may block, so each open camera
 /// lives on a thread of its own.
 pub trait Cameras: Send + Sync + 'static {
-    /// The cameras connected now; the last known ones while the system is
-    /// asked.
+    /// The cameras connected now; the last known ones when the system does
+    /// not answer in time. Off the UI thread.
     fn list(&self) -> Vec<DeviceInfo>;
     /// Opens one.
     ///
@@ -61,11 +61,30 @@ pub trait CameraReader {
     ) -> Result<bool, CameraError>;
 }
 
+/// How long the system is waited for.
+const LIST_WAIT: Duration = Duration::from_secs(3);
+
 /// The cameras the operating system knows.
 #[derive(Default)]
 pub struct SystemCameras {
-    known: Arc<Mutex<Vec<DeviceInfo>>>,
+    known: Arc<(Mutex<Vec<DeviceInfo>>, Condvar)>,
     asking: Arc<AtomicBool>,
+    /// The listing now asked for was already waited for in vain.
+    slow: AtomicBool,
+}
+
+/// Ends the listing, also one that panics.
+struct Asked {
+    known: Arc<(Mutex<Vec<DeviceInfo>>, Condvar)>,
+    asking: Arc<AtomicBool>,
+}
+
+impl Drop for Asked {
+    fn drop(&mut self) {
+        let _held = lock(&self.known.0);
+        self.asking.store(false, Ordering::Release);
+        self.known.1.notify_all();
+    }
 }
 
 impl fmt::Debug for SystemCameras {
@@ -77,20 +96,33 @@ impl fmt::Debug for SystemCameras {
 impl Cameras for SystemCameras {
     fn list(&self) -> Vec<DeviceInfo> {
         if !self.asking.swap(true, Ordering::AcqRel) {
-            let (known, asking) = (self.known.clone(), self.asking.clone());
+            self.slow.store(false, Ordering::Release);
+            let listing = Asked {
+                known: self.known.clone(),
+                asking: self.asking.clone(),
+            };
             let asked = std::thread::Builder::new()
                 .name("oc-cameras".into())
                 .spawn(move || {
                     if let Ok(found) = owncord_platform::camera::cameras() {
-                        *lock(&known) = infos(found);
+                        *lock(&listing.known.0) = infos(found);
                     }
-                    asking.store(false, Ordering::Release);
                 });
             if asked.is_err() {
                 self.asking.store(false, Ordering::Release);
             }
         }
-        lock(&self.known).clone()
+        let waited = self
+            .known
+            .1
+            .wait_timeout_while(lock(&self.known.0), LIST_WAIT, |_| {
+                self.asking.load(Ordering::Acquire) && !self.slow.load(Ordering::Acquire)
+            });
+        let (held, waited) = waited.unwrap_or_else(PoisonError::into_inner);
+        if waited.timed_out() {
+            self.slow.store(true, Ordering::Release);
+        }
+        held.clone()
     }
 
     fn open(&self, request: &CameraRequest) -> Result<Box<dyn CameraReader>, CameraError> {

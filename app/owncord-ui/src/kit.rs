@@ -25,7 +25,7 @@ use crate::text::{Key, Text, UserText};
 use crate::theme::{Theme, ThemeTokens};
 
 pub use gpui_kit::assets::IconName;
-pub use gpui_kit::base::Root;
+pub use gpui_kit::base::{FocusTrapElement, Root};
 
 gpui_kit::assets::icon_assets!(
     ExtraIcons,

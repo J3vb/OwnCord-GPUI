@@ -322,6 +322,13 @@ pub const DISCONNECT_KEY: &str = "voice.disconnect_key";
 /// `voice.keys_bound`: the desktop's portal holds the voice keys, so the
 /// next start asks for them again. No page shows it.
 pub const KEYS_BOUND: &str = "voice.keys_bound";
+/// `voice.self_muted`: the user's own mute, kept for the next start. No page
+/// shows it, nor the two below.
+pub const SELF_MUTED: &str = "voice.self_muted";
+/// `voice.self_deafened`: the user's own deafen.
+pub const SELF_DEAFENED: &str = "voice.self_deafened";
+/// `voice.muted_before_deafen`: undeafening keeps the mute.
+pub const MUTED_BEFORE_DEAFEN: &str = "voice.muted_before_deafen";
 /// `text_images.animate_gifs`: GIFs and stickers play by themselves.
 pub const ANIMATE_GIFS: &str = "text_images.animate_gifs";
 /// `notifications.desktop`.
@@ -780,6 +787,30 @@ pub fn all() -> &'static [SettingDef] {
                 Bool,
                 SettingValue::Bool(false),
                 "settings.keys_bound",
+                &[],
+            ),
+            def(
+                SELF_MUTED,
+                Voice,
+                Bool,
+                SettingValue::Bool(false),
+                "settings.self_muted",
+                &[],
+            ),
+            def(
+                SELF_DEAFENED,
+                Voice,
+                Bool,
+                SettingValue::Bool(false),
+                "settings.self_deafened",
+                &[],
+            ),
+            def(
+                MUTED_BEFORE_DEAFEN,
+                Voice,
+                Bool,
+                SettingValue::Bool(false),
+                "settings.muted_before_deafen",
                 &[],
             ),
             def(
