@@ -3657,7 +3657,10 @@ fn the_thread_menu_changes_the_thread_as_far_as_the_viewer_may(cx: &mut TestAppC
     let mut own = map_vote(true);
     own.owner = me;
     thread_delta(&models, &mut vcx, 4, vec![own.clone()]);
-    assert_eq!(labels(&mut vcx), ["Rename thread", "Archive thread"]);
+    assert_eq!(
+        labels(&mut vcx),
+        ["Rename thread", "Hide after inactivity", "Archive thread"]
+    );
     own.locked = true;
     thread_delta(&models, &mut vcx, 5, vec![own.clone()]);
     assert!(labels(&mut vcx).is_empty(), "locked is the moderators'");
@@ -3669,6 +3672,7 @@ fn the_thread_menu_changes_the_thread_as_far_as_the_viewer_may(cx: &mut TestAppC
         labels(&mut vcx),
         [
             "Rename thread",
+            "Hide after inactivity",
             "Archive thread",
             "Unlock thread",
             "Delete thread"
@@ -3706,6 +3710,231 @@ fn the_thread_menu_changes_the_thread_as_far_as_the_viewer_may(cx: &mut TestAppC
     let before = sent.14.borrow().len();
     pick(&mut vcx, &items, "Delete thread");
     assert_eq!(sent.14.borrow().len(), before, "asks first");
+}
+
+/// "Hide after inactivity" in the thread's menu marks the time it has now and sets
+/// another; who may not change the thread does not see it (UI-75).
+#[gpui::test]
+fn the_thread_menu_sets_the_hide_time(cx: &mut TestAppContext) {
+    use feat_chat::ThreadPanel;
+    use owncord_client::types::ThreadAction;
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    moderate(&models, &mut vcx, 2, true);
+    thread_delta(&models, &mut vcx, 3, vec![map_vote(true)]);
+    click(&mut vcx, "thread-chip-3");
+    let panel = vcx.read_entity(&shell, |s, _| s.thread_panel().clone());
+    let times = |vcx: &mut VisualTestContext| {
+        let menu = vcx.update(|_, cx| ThreadPanel::menu(&panel, cx));
+        let item = menu
+            .into_iter()
+            .find(|i| i.label() == "Hide after inactivity");
+        item.map(|i| i.items().to_vec()).unwrap_or_default()
+    };
+    let items = times(&mut vcx);
+    let labels: Vec<&str> = items.iter().map(|i| i.label()).collect();
+    assert_eq!(labels, ["1 hour", "24 hours", "3 days", "1 week"]);
+    let picked = |items: &[owncord_ui::kit::MenuItem]| -> Vec<bool> {
+        items.iter().map(|i| i.is_picked()).collect()
+    };
+    assert_eq!(picked(&items), [false, true, false, false]);
+    pick(&mut vcx, &items, "1 week");
+    assert!(matches!(
+        sent.14.borrow().last(),
+        Some(ThreadAction::Update {
+            auto_archive_minutes: Some(10080),
+            name: None,
+            archived: None,
+            locked: None,
+            ..
+        })
+    ));
+    let mut week = map_vote(true);
+    week.auto_archive_minutes = 10080;
+    thread_delta(&models, &mut vcx, 4, vec![week]);
+    assert_eq!(picked(&times(&mut vcx)), [false, false, false, true]);
+    moderate(&models, &mut vcx, 5, false);
+    assert!(times(&mut vcx).is_empty(), "a reader");
+}
+
+/// The thread's pin button drops its pinned messages over the thread, which
+/// stays open: Escape or a press beside them closes only the list, a jump
+/// closes it and goes to the message, Unpin asks for the thread's message.
+/// Another thread starts with the list closed (UI-76).
+#[gpui::test]
+fn a_threads_pins_drop_down_over_it(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let mut row = (*pinned(3)).clone();
+    row.channel = ch(50);
+    *sent.10.borrow_mut() = vec![Arc::new(row)];
+    thread_delta(&models, &mut vcx, 2, vec![map_vote(true)]);
+    click(&mut vcx, "thread-chip-3");
+    assert!(vcx.debug_bounds("thread-pins").is_none());
+
+    click(&mut vcx, "thread-pins-button");
+    let (panel, list) = (
+        bounds(&mut vcx, "thread-panel"),
+        bounds(&mut vcx, "thread-pins"),
+    );
+    assert!(
+        list.left() >= panel.left() && list.right() <= panel.right(),
+        "{list:?} in {panel:?}"
+    );
+    assert_eq!(sent.11.get(), 1, "read once");
+    assert!(vcx.debug_bounds("pins-panel").is_none());
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("thread-pins").is_none());
+    assert_eq!(thread_shown(&shell, &mut vcx), Some(ch(50)));
+
+    click(&mut vcx, "thread-pins-button");
+    click(&mut vcx, "pin-unpin-0");
+    assert_eq!(
+        *sent.7.borrow(),
+        [(ch(50), row_id(3), MessageAction::Pin { pinned: false })]
+    );
+    assert!(
+        vcx.debug_bounds("pin-card-0").is_some(),
+        "until the server says"
+    );
+    sent.10.borrow_mut().clear();
+    pins_changed(&models, &mut vcx, 50, 3);
+    assert!(vcx.debug_bounds("pins-empty").is_some());
+    let cover = bounds(&mut vcx, "thread-pins-cover");
+    vcx.simulate_click(
+        gpui::point(cover.center().x, cover.bottom() - px(8.)),
+        gpui::Modifiers::none(),
+    );
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("thread-pins").is_none());
+
+    let mut row = (*pinned(4)).clone();
+    row.channel = ch(50);
+    *sent.10.borrow_mut() = vec![Arc::new(row)];
+    click(&mut vcx, "thread-pins-button");
+    click(&mut vcx, "pin-jump-0");
+    assert_eq!(jumps(&sent), [(ch(50), row_id(4))]);
+    assert!(vcx.debug_bounds("thread-pins").is_none());
+    assert_eq!(thread_shown(&shell, &mut vcx), Some(ch(50)));
+
+    click(&mut vcx, "thread-pins-button");
+    click(&mut vcx, "thread-close");
+    click(&mut vcx, "thread-chip-3");
+    assert!(vcx.debug_bounds("thread-pins").is_none(), "closed with it");
+}
+
+/// The hand beside the picker's search field sets the skin tone: picks,
+/// typed shortcodes and the `:` list use it, emoji without tones stay as
+/// they are, and Escape closes the list before the picker (UI-77).
+#[gpui::test]
+fn the_skin_tone_applies_to_every_way_to_pick(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    set_emoji(&models, &mut vcx, 2, &[]);
+    click(&mut vcx, "emoji-button");
+    click(&mut vcx, "skin-tone-button");
+    assert!(vcx.debug_bounds("skin-tones").is_some());
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("skin-tones").is_none());
+    assert!(vcx.debug_bounds("emoji-picker").is_some());
+
+    click(&mut vcx, "skin-tone-button");
+    click(&mut vcx, "skin-tone-3");
+    assert!(vcx.debug_bounds("skin-tones").is_none());
+    vcx.simulate_input("thumbsup");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(composer_text(&shell, &mut vcx), "\u{1F44D}\u{1F3FD}");
+
+    vcx.simulate_input(" :thumbsup");
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("tab");
+    vcx.simulate_input(":eyes: :thumbsup:");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    let text = sent.0.borrow().last().map(|s| s.2.clone());
+    assert_eq!(
+        text.as_deref(),
+        Some("\u{1F44D}\u{1F3FD} \u{1F44D}\u{1F3FD} \u{1F440} \u{1F44D}\u{1F3FD}")
+    );
+}
+
+/// The threads the viewer follows stand under their channel, the newest
+/// reply first: five, then "N more" which unfolds the rest. A click opens
+/// one beside its channel; its menu marks it as read and unfollows it.
+/// Threads not followed or archived have no row (UI-78).
+#[gpui::test]
+fn followed_threads_stand_under_their_channel(cx: &mut TestAppContext) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev, ThreadAction, UnreadRow};
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let mut threads: Vec<_> = (0..7_i64)
+        .map(|n| {
+            let mut t = map_vote(true);
+            t.id = ch(50 + n);
+            t.name = Arc::from(format!("Thread {n}"));
+            t.last_message_at = Some(Arc::from(format!("2026-12-19T1{n}:00:00Z")));
+            t
+        })
+        .collect();
+    let (mut other, mut old) = (map_vote(false), map_vote(true));
+    (other.id, old.id, old.archived) = (ch(60), ch(61), true);
+    threads.extend([other, old]);
+    thread_delta(&models, &mut vcx, 2, threads.clone());
+
+    let (newest, fifth) = (
+        bounds(&mut vcx, "followed-thread-56"),
+        bounds(&mut vcx, "followed-thread-52"),
+    );
+    let channel = bounds(&mut vcx, "sidebar");
+    assert!(newest.top() < fifth.top(), "{newest:?} {fifth:?}");
+    assert!(newest.right() <= channel.right());
+    for hidden in [
+        "followed-thread-51",
+        "followed-thread-60",
+        "followed-thread-61",
+    ] {
+        assert!(vcx.debug_bounds(hidden).is_none(), "{hidden}");
+    }
+    click(&mut vcx, "more-threads-1");
+    assert!(vcx.debug_bounds("followed-thread-50").is_some());
+    click(&mut vcx, "more-threads-1");
+    assert!(vcx.debug_bounds("followed-thread-50").is_none());
+
+    vcx.simulate_keystrokes("alt-down");
+    vcx.run_until_parked();
+    assert_ne!(open_channel(&shell, &mut vcx), Some(ch(fixtures::GENERAL)));
+    click(&mut vcx, "followed-thread-56");
+    assert_eq!(open_channel(&shell, &mut vcx), Some(ch(fixtures::GENERAL)));
+    assert_eq!(thread_shown(&shell, &mut vcx), Some(ch(56)));
+
+    let mut unread = UnreadRow::default();
+    unread.unread = 3;
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            let kinds = vec![DeltaKind::UnreadChanged {
+                channel: ch(55),
+                unread,
+            }];
+            m.apply_group(DeltaGroup::new(session(), Rev(3), kinds), cx);
+        });
+    });
+    vcx.run_until_parked();
+    let menu = vcx.read_entity(&shell, |s, cx| s.followed_menu(ch(55), cx));
+    let labels: Vec<&str> = menu.iter().map(|i| i.label()).collect();
+    assert_eq!(labels, ["Mark as Read", "Unfollow Thread"]);
+    pick(&mut vcx, &menu, "Mark as Read");
+    assert_eq!(sent.20.borrow().last(), Some(&vec![ch(55)]));
+    pick(&mut vcx, &menu, "Unfollow Thread");
+    assert!(matches!(
+        sent.14.borrow().last(),
+        Some(ThreadAction::Follow { thread, follow: false }) if *thread == ch(55)
+    ));
+    let read = vcx.read_entity(&shell, |s, cx| s.followed_menu(ch(56), cx));
+    assert!(!read[0].is_enabled(), "nothing to read");
+    for t in &mut threads {
+        t.following = Some(false);
+    }
+    thread_delta(&models, &mut vcx, 4, threads);
+    assert!(vcx.debug_bounds("followed-thread-56").is_none());
 }
 
 /// An archived thread says that sending reopens it; a starter that was
@@ -5035,13 +5264,6 @@ fn choose(vcx: &mut VisualTestContext, items: &[owncord_ui::kit::MenuItem], path
     } else {
         choose(vcx, item.items(), rest);
     }
-}
-
-fn right_click(vcx: &mut VisualTestContext, name: &'static str) {
-    let at = bounds(vcx, name).center();
-    vcx.simulate_mouse_down(at, gpui::MouseButton::Right, gpui::Modifiers::none());
-    vcx.simulate_mouse_up(at, gpui::MouseButton::Right, gpui::Modifiers::none());
-    vcx.run_until_parked();
 }
 
 /// UI-36: the channel's menu reads it, mutes it, sets its level and copies

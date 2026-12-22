@@ -352,6 +352,12 @@ impl ReactionPicker {
                         .justify_center()
                         .rounded(t.radius.sm)
                         .cursor_pointer()
+                        .border_1()
+                        .border_color(if tone == now {
+                            c.accent
+                        } else {
+                            gpui::transparent_black()
+                        })
                         .when(tone == now, |d| d.bg(c.bg_active))
                         .hover(move |d| d.bg(c.bg_hover))
                         .child(hand(tone))

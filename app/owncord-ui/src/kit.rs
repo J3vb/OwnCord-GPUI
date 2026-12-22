@@ -784,6 +784,13 @@ impl Button {
         self
     }
 
+    /// Stays lit while what it opens is open.
+    #[must_use]
+    pub fn selected(mut self, selected: bool) -> Self {
+        self.inner = gpui_kit::component::Selectable::selected(self.inner, selected);
+        self
+    }
+
     /// The small size (a message's hover bar).
     #[must_use]
     pub fn small(mut self) -> Self {

@@ -762,7 +762,7 @@ fn the_dm_menu_reads_and_mutes(cx: &mut TestAppContext) {
     r.pick(&items, "Unmute Conversation");
     assert_eq!(direct(&mut r), 3);
     r.pick(&items, "Mark As Read");
-    assert_eq!(r.sent.11.borrow().as_slice(), [vec![ch(DM)]]);
+    assert_eq!(r.sent.12.borrow().as_slice(), [vec![ch(DM)]]);
 }
 
 /// Edge case: a DM that is open goes away. Closed on another device or a

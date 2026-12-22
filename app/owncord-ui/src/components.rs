@@ -280,7 +280,7 @@ impl RenderOnce for ChannelRowView {
                         .hover(move |s| s.bg(c.bg_hover).text_color(c.text_normal))
                 }
             })
-            .when(bright, |d| {
+            .when(bright && !thread, |d| {
                 d.child(
                     div()
                         .absolute()

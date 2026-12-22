@@ -132,7 +132,7 @@ impl ChatActions for Chat {
         gpui::Task::ready(None)
     }
     fn mark_read(&self, _: SessionId, channels: Vec<ChannelId>, _: &mut App) {
-        self.0.11.borrow_mut().push(channels);
+        self.0.12.borrow_mut().push(channels);
     }
     fn typing(&self, _: SessionId, channel: ChannelId, _: &mut App) {
         self.0.10.borrow_mut().push(channel);

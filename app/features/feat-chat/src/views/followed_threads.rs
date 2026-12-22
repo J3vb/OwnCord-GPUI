@@ -1,5 +1,5 @@
 //! The threads the viewer follows, under their channel in the sidebar
-//! (UI-41): the one with the newest reply first, a few at most, then
+//! (UI-78): the one with the newest reply first, a few at most, then
 //! "N more". A click opens the channel with the thread beside it; the
 //! right-click menu reads or unfollows the thread.
 //!

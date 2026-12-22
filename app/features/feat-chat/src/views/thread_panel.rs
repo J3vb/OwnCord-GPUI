@@ -648,6 +648,9 @@ impl Render for ThreadPanel {
         });
         let pins = {
             let shell = self.shell.clone();
+            let open = shell
+                .read_with(cx, |s, _| s.thread_pins_of.is_some())
+                .unwrap_or_default();
             div().debug_selector(|| "thread-pins-button".into()).child(
                 Button::icon(
                     "thread-pins-button",
@@ -655,6 +658,7 @@ impl Render for ThreadPanel {
                     Text::new(Key::ThreadPins),
                 )
                 .small()
+                .selected(open)
                 .on_click(move |_, cx| {
                     drop(shell.update(cx, |s, cx| s.toggle_thread_pins(cx)));
                 }),
