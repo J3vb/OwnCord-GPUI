@@ -94,11 +94,18 @@ fn the_search_finds_by_any_name(cx: &mut TestAppContext) {
 fn a_pin_moves_the_row_when_the_server_says_so(cx: &mut TestAppContext) {
     let mut r = open_panel(cx);
     let menu = r.dm_menu(DM);
-    assert_eq!(labels(&menu), ["Mute Conversation", "Close DM"], "a server without pins");
+    assert_eq!(
+        labels(&menu),
+        ["Mute Conversation", "Close DM"],
+        "a server without pins"
+    );
 
     apply(&mut r, 50, vec![support(), pins(&[])]);
     let menu = r.dm_menu(DM + 1);
-    assert_eq!(labels(&menu), ["Pin Conversation", "Mute Conversation", "Close DM"]);
+    assert_eq!(
+        labels(&menu),
+        ["Pin Conversation", "Mute Conversation", "Close DM"]
+    );
     r.sent.11.set(Some(ActionOutcome::Done));
     r.pick(&menu, "Pin Conversation");
     assert_eq!(*r.sent.10.borrow(), [(ch(DM + 1), true)]);
