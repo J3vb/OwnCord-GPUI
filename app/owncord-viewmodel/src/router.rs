@@ -303,19 +303,29 @@ impl ViewModels {
         });
     }
 
-    /// Shows the member list as the last run left it, and saves it and the
-    /// DM tabs as they change, while the subscription lives.
+    /// Shows the member list, the recent emoji and the skin tone as the last
+    /// run left them, and saves them and the DM tabs as they change, while
+    /// the subscription lives.
     pub fn follow_layout(models: &Entity<Self>, cx: &mut App) -> Subscription {
         let m = models.read(cx);
         let (navigator, layout) = (m.navigator.clone(), m.layout.clone());
-        let servers = m.servers.clone();
+        let (servers, recent) = (m.servers.clone(), m.recent_emoji.clone());
         let open = !layout.read(cx).members_hidden();
         navigator.update(cx, |n, cx| {
             if n.restore_members(open) {
                 cx.notify();
             }
         });
-        cx.observe(&navigator, move |navigator, cx| {
+        let kept = layout.read(cx).recent_emoji();
+        recent.update(cx, |r, cx| {
+            *r = kept;
+            cx.notify();
+        });
+        let emoji_layout = layout.clone();
+        let emoji = cx.observe(&recent, move |recent, cx| {
+            emoji_layout.update(cx, |l, cx| l.set_recent_emoji(recent.read(cx)));
+        });
+        let shown = cx.observe(&navigator, move |navigator, cx| {
             let nav = navigator.read(cx);
             let hidden = !nav.members_open();
             let tabs: Vec<_> = nav
@@ -332,7 +342,8 @@ impl ViewModels {
                     l.set_dm_tabs(&server, user, &tabs);
                 }
             });
-        })
+        });
+        Subscription::join(emoji, shown)
     }
 
     /// Puts [`Self::unread_counts`] on `session`'s server tab.

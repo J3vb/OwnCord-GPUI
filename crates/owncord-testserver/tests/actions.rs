@@ -19,9 +19,9 @@ use std::time::Duration;
 use owncord_core::actions::{ActionOutcome, MessageAction};
 use owncord_core::threads::{ThreadAction, ThreadRow};
 use owncord_core::{
-    ConnectionState, DeltaView, MessageRow, ReplySnippet, ReplyTo, ServerSession, SessionCommand,
-    SessionConfig, SessionHandle, SessionParams, SharedAccumulator, ThreadQuery, VisiblePanes,
-    WindowKey, new_request_id,
+    ConnectionState, DeltaView, JumpLanding, MessageRow, ReplySnippet, ReplyTo, ServerSession,
+    SessionCommand, SessionConfig, SessionHandle, SessionParams, SharedAccumulator, ThreadQuery,
+    VisiblePanes, WindowKey, new_request_id,
 };
 use owncord_proto::payloads::ReactionAction;
 use owncord_proto::{ChannelId, MessageId, SessionId, WsErrorCode};
@@ -223,6 +223,31 @@ async fn mark_unread_brings_the_count_back_and_a_refusal_does_not() {
         .await;
     tokio::time::sleep(Duration::from_secs(3)).await;
     assert_eq!(h.unread(), Some((2, MessageId::new(first))));
+    h.finish().await;
+}
+
+/// One message is read on its own; one that is gone is no error.
+#[tokio::test(start_paused = true)]
+async fn a_message_is_read_alone() {
+    let server = FakeServer::new();
+    server.add_account(TOKEN, ME, "me");
+    let id = server.post(1, OTHER, "start here");
+    server.post(1, OTHER, "later");
+    let h = Harness::connected(&server).await;
+    let read = async |id: i64| {
+        let (reply, rx) = oneshot::channel();
+        let (channel, message) = (ch(), MessageId::new(id).unwrap());
+        h.handle
+            .command(SessionCommand::LoadMessage {
+                channel,
+                message,
+                reply,
+            })
+            .unwrap();
+        rx.await.unwrap().unwrap()
+    };
+    assert_eq!(&*read(id).await.unwrap().content, "start here");
+    assert!(read(id + 100).await.is_none());
     h.finish().await;
 }
 
@@ -547,6 +572,18 @@ async fn a_thread_is_created_followed_changed_and_deleted_on_its_starter() {
     let page = rx.await.unwrap().unwrap();
     assert_eq!(page.threads.len(), 1);
     assert_eq!(page.threads[0].id, thread);
+
+    // Read alone it is known; one that is not there is gone.
+    let read = async |thread: ChannelId| {
+        let (reply, rx) = oneshot::channel();
+        h.handle
+            .command(SessionCommand::LoadThread { thread, reply })
+            .unwrap();
+        rx.await.unwrap()
+    };
+    assert_eq!(read(thread).await, JumpLanding::Found);
+    let other = ChannelId::new(tid + 100).unwrap();
+    assert_eq!(read(other).await, JumpLanding::Gone);
 
     assert_eq!(
         thread_act(&h, ThreadAction::Delete { thread }).await,

@@ -32,6 +32,15 @@ use owncord_ui::time_text;
 /// The results panel's width.
 pub const PANEL_WIDTH: f32 = 380.;
 
+/// A search hit in a thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ThreadHit {
+    session: SessionId,
+    parent: ChannelId,
+    thread: ChannelId,
+    message: MessageId,
+}
+
 /// What the top field does with what is typed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum SearchMode {
@@ -358,7 +367,8 @@ impl ServerShell {
     }
 
     /// Opens hit `index` (Enter or a click): the channel opens and the
-    /// list jumps to the message.
+    /// list jumps to the message. A hit in a thread opens the thread beside
+    /// its parent channel, in the results' place.
     pub(crate) fn open_hit(&mut self, index: usize, _: &mut Window, cx: &mut Context<Self>) {
         let Some(p) = self.search_panel.as_mut() else {
             return;
@@ -368,8 +378,8 @@ impl ServerShell {
         };
         p.pick = index;
         let session = p.session;
-        // A hit in a thread opens its parent channel and does not jump yet:
-        // threads are their own panel (another lane's work).
+        // A newer pick wins over one whose thread is still being read.
+        self.pending_hit = None;
         let channel = hit.thread_parent_id.unwrap_or(hit.channel_id);
         let m = self.models.read(cx);
         // Deleted or hidden since the search ran.
@@ -390,8 +400,61 @@ impl ServerShell {
         if hit.thread_parent_id.is_none() {
             self.chat
                 .jump_to_message(session, WindowKey(channel), hit.message_id, cx);
+        } else {
+            self.open_thread_hit(
+                ThreadHit {
+                    session,
+                    parent: channel,
+                    thread: hit.channel_id,
+                    message: hit.message_id,
+                },
+                cx,
+            );
         }
         cx.notify();
+    }
+
+    /// Opens the thread of `hit` at its message; a thread that is not known
+    /// (an old, archived one) is read first.
+    fn open_thread_hit(&mut self, hit: ThreadHit, cx: &mut Context<Self>) {
+        self.pending_hit = Some(hit);
+        self.open_pending_hit(cx);
+        if self.pending_hit.is_none() {
+            return;
+        }
+        let answer = self.chat.load_thread(hit.session, hit.thread, cx);
+        cx.spawn(async move |this, cx| {
+            let landing = answer.await;
+            let done = this.update(cx, |s, cx| {
+                if s.pending_hit != Some(hit) {
+                    return;
+                }
+                if landing != JumpLanding::Found {
+                    s.pending_hit = None;
+                    jump_notice(landing, cx);
+                }
+            });
+            drop(done);
+        })
+        .detach();
+    }
+
+    /// Opens the thread hit waited for, if its thread has arrived; drops the
+    /// wait when its channel is no longer shown.
+    pub(crate) fn open_pending_hit(&mut self, cx: &mut Context<Self>) {
+        let Some(hit) = self.pending_hit else {
+            return;
+        };
+        let m = self.models.read(cx);
+        let nav = m.navigator.read(cx);
+        if (nav.session(), nav.main_channel()) != (Some(hit.session), Some(hit.parent)) {
+            self.pending_hit = None;
+            return;
+        }
+        if m.threads.read(cx).get(hit.session, hit.thread).is_some() {
+            self.pending_hit = None;
+            self.jump_to(hit.thread, hit.message, cx);
+        }
     }
 
     /// Up, Down, Enter and Escape while the panel has the focus.

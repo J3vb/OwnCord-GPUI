@@ -952,6 +952,9 @@ pub struct ReactionChips {
     chips: Vec<Chip>,
     on_click: Option<OnChip>,
     on_add: Option<OnPress>,
+    /// Why the + chip does nothing now.
+    add_off: Option<SharedString>,
+    dimmed: bool,
     tooltip: Option<ChipTooltip>,
 }
 
@@ -963,6 +966,8 @@ impl ReactionChips {
             chips,
             on_click: None,
             on_add: None,
+            add_off: None,
+            dimmed: false,
             tooltip: None,
         }
     }
@@ -981,6 +986,20 @@ impl ReactionChips {
         self
     }
 
+    /// Greys the chips out: the viewer may not react now.
+    #[must_use]
+    pub fn dimmed(mut self) -> Self {
+        self.dimmed = true;
+        self
+    }
+
+    /// Adds the + chip greyed out, with `why` as its tooltip.
+    #[must_use]
+    pub fn add_off(mut self, why: SharedString) -> Self {
+        self.add_off = Some(why);
+        self
+    }
+
     /// Adds the + chip after the others ("Add Reaction"), which calls `f`.
     #[must_use]
     pub fn on_add(mut self, f: OnPress) -> Self {
@@ -995,6 +1014,40 @@ impl RenderOnce for ReactionChips {
         let c = t.colors;
         let mut tint = c.accent;
         tint.a = 0.15;
+        let dimmed = self.dimmed;
+        let add_id = ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "add".into());
+        let add_chip = move || {
+            div()
+                .debug_selector(|| "reaction-add".into())
+                .id(add_id)
+                .h(px(24.))
+                .px(t.space.s2)
+                .flex()
+                .items_center()
+                .rounded(t.radius.md)
+                .border_1()
+                .border_color(gpui::transparent_black())
+                .bg(c.bg_secondary)
+                .text_color(c.text_muted)
+                .child(crate::kit::icon(IconName::FaceSlightlySmilingPlus).size(px(16.)))
+        };
+        let add = match (self.add_off, self.on_add) {
+            (Some(why), _) => Some(
+                add_chip()
+                    .opacity(LOCKED_OPACITY)
+                    .tooltip(crate::kit::tooltip(why)),
+            ),
+            (None, Some(f)) => Some(
+                add_chip()
+                    .cursor_pointer()
+                    .hover(move |s| s.border_color(c.border_strong).text_color(c.text_normal))
+                    .tooltip(crate::kit::tooltip(
+                        Text::new(Key::MenuAddReaction).resolve(),
+                    ))
+                    .on_click(move |_, window, cx| f(window, cx)),
+            ),
+            (None, None) => None,
+        };
         div()
             .flex()
             .flex_wrap()
@@ -1015,6 +1068,7 @@ impl RenderOnce for ReactionChips {
                     .rounded(t.radius.md)
                     .border_1()
                     .text_size(t.text.sm)
+                    .when(dimmed, |d| d.opacity(LOCKED_OPACITY))
                     .map(|d| {
                         if chip.mine {
                             d.border_color(c.accent).bg(tint).text_color(c.accent_text)
@@ -1048,34 +1102,12 @@ impl RenderOnce for ReactionChips {
                     None => chip_el,
                 }
             }))
-            .when_some(self.on_add, |d, f| {
-                d.child(
-                    div()
-                        .debug_selector(|| "reaction-add".into())
-                        .id(ElementId::NamedChild(
-                            std::sync::Arc::new(self.id.clone()),
-                            "add".into(),
-                        ))
-                        .h(px(24.))
-                        .px(t.space.s2)
-                        .flex()
-                        .items_center()
-                        .rounded(t.radius.md)
-                        .border_1()
-                        .border_color(gpui::transparent_black())
-                        .bg(c.bg_secondary)
-                        .text_color(c.text_muted)
-                        .cursor_pointer()
-                        .hover(move |s| s.border_color(c.border_strong).text_color(c.text_normal))
-                        .tooltip(crate::kit::tooltip(
-                            Text::new(Key::MenuAddReaction).resolve(),
-                        ))
-                        .child(crate::kit::icon(IconName::FaceSlightlySmilingPlus).size(px(16.)))
-                        .on_click(move |_, window, cx| f(window, cx)),
-                )
-            })
+            .children(add)
     }
 }
+
+/// How an action looks while it cannot be used.
+const LOCKED_OPACITY: f32 = 0.5;
 
 type BuildBar = Box<dyn FnOnce(&mut App) -> Option<HoverBar>>;
 
@@ -1185,6 +1217,8 @@ pub struct HoverButton {
     id: ElementId,
     look: HoverLook,
     on_click: OnPress,
+    /// Why it does nothing now.
+    locked: Option<SharedString>,
 }
 
 enum HoverLook {
@@ -1206,6 +1240,7 @@ impl HoverButton {
             id: id.into(),
             look: HoverLook::Emoji(emoji, picture, label),
             on_click: std::rc::Rc::new(on_click),
+            locked: None,
         }
     }
 
@@ -1220,7 +1255,15 @@ impl HoverButton {
             id: id.into(),
             look: HoverLook::Icon(icon, label),
             on_click: std::rc::Rc::new(on_click),
+            locked: None,
         }
+    }
+
+    /// Greys it out with `why` as its tooltip, while there is a reason.
+    #[must_use]
+    pub fn locked(mut self, why: Option<SharedString>) -> Self {
+        self.locked = why;
+        self
     }
 }
 
@@ -1275,6 +1318,29 @@ impl RenderOnce for HoverBar {
             .children(self.buttons.into_iter().map(|b| {
                 let f = b.on_click;
                 let selector = format!("hover-{}", b.id);
+                if let Some(why) = b.locked {
+                    let inside = match b.look {
+                        HoverLook::Emoji(emoji, picture, _) => {
+                            emoji_or_text(picture, emoji, px(20.))
+                        }
+                        HoverLook::Icon(name, _) => crate::kit::icon(name)
+                            .size(px(16.))
+                            .text_color(c.interactive_muted)
+                            .into_any_element(),
+                    };
+                    return div()
+                        .debug_selector(move || selector.clone())
+                        .id(b.id)
+                        .size(px(28.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(t.text.lg)
+                        .opacity(LOCKED_OPACITY)
+                        .tooltip(crate::kit::tooltip(why))
+                        .child(inside)
+                        .into_any_element();
+                }
                 match b.look {
                     HoverLook::Emoji(emoji, picture, label) => div()
                         .debug_selector(move || selector.clone())

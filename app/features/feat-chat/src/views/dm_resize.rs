@@ -6,7 +6,7 @@
 //! its height, the left edge its width, and the top-left corner both.
 
 use gpui::{
-    AnyElement, Context, DispatchPhase, InteractiveElement as _, IntoElement, KeyDownEvent,
+    AnyElement, App, Context, DispatchPhase, InteractiveElement as _, IntoElement, KeyDownEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
     StatefulInteractiveElement as _, Styled as _, Window, canvas, div, px,
 };
@@ -24,7 +24,7 @@ pub(super) const STEP_BIG: f32 = 64.;
 /// The gap kept between the popup and the page's edges.
 pub(super) const MARGIN: f32 = 8.;
 /// The thickness of an edge handle, and the side of the corner handle.
-const EDGE: f32 = 6.;
+pub(super) const EDGE: f32 = 6.;
 const CORNER: f32 = 14.;
 
 /// A popup's width and height in pixels.
@@ -151,6 +151,33 @@ pub(super) fn size_after_drag(
         next.h -= dy;
     }
     clamp_size(next, max)
+}
+
+/// Follows a drag across the whole window: `moved` gets the pointer and
+/// whether the left button is still held, `released` runs when it comes up.
+pub(super) fn follow_pointer(
+    moved: impl Fn(Point<Pixels>, bool, &mut Window, &mut App) + 'static,
+    released: impl Fn(&mut App) + 'static,
+) -> AnyElement {
+    canvas(
+        |_, _, _| {},
+        move |_, (), window, _| {
+            window.on_mouse_event(move |ev: &MouseMoveEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture {
+                    let held = ev.pressed_button == Some(MouseButton::Left);
+                    moved(ev.position, held, window, cx);
+                }
+            });
+            window.on_mouse_event(move |ev: &MouseUpEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture && ev.button == MouseButton::Left {
+                    released(cx);
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
+    .into_any_element()
 }
 
 /// A drag in progress.
@@ -326,30 +353,11 @@ impl DirectDock {
             })
             .collect();
         if self.drag.is_some() {
-            out.push(
-                canvas(
-                    |_, _, _| {},
-                    move |_, (), window, _| {
-                        let (moving, ending) = (dock.clone(), dock.clone());
-                        window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
-                            if phase == DispatchPhase::Capture {
-                                let down = ev.pressed_button == Some(MouseButton::Left);
-                                moving
-                                    .update(cx, |d, cx| d.drag_to(ev.position, down, cx))
-                                    .ok();
-                            }
-                        });
-                        window.on_mouse_event(move |ev: &MouseUpEvent, phase, _, cx| {
-                            if phase == DispatchPhase::Capture && ev.button == MouseButton::Left {
-                                ending.update(cx, |d, cx| d.end_drag(cx)).ok();
-                            }
-                        });
-                    },
-                )
-                .absolute()
-                .size_0()
-                .into_any_element(),
-            );
+            let (moving, ending) = (dock.clone(), dock);
+            out.push(follow_pointer(
+                move |to, held, _, cx| drop(moving.update(cx, |d, cx| d.drag_to(to, held, cx))),
+                move |cx| drop(ending.update(cx, |d, cx| d.end_drag(cx))),
+            ));
         }
         out
     }

@@ -320,6 +320,50 @@ impl ChatActions for ClientChat {
         })
     }
 
+    fn load_message(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        message: MessageId,
+        cx: &mut App,
+    ) -> gpui::Task<Option<std::sync::Arc<owncord_client::types::MessageRow>>> {
+        let rx = match self.0.load_message(session, channel, message) {
+            Ok(rx) => rx,
+            Err(e) => {
+                tracing::warn!(error = %e, "message not read");
+                return gpui::Task::ready(None);
+            }
+        };
+        cx.background_executor().spawn(async move {
+            match rx.await {
+                Ok(Ok(row)) => row,
+                Ok(Err(e)) => {
+                    tracing::warn!(error = %e, "message not read");
+                    None
+                }
+                Err(_) => None,
+            }
+        })
+    }
+
+    fn load_thread(
+        &self,
+        session: SessionId,
+        thread: ChannelId,
+        cx: &mut App,
+    ) -> gpui::Task<owncord_client::types::JumpLanding> {
+        use owncord_client::types::JumpLanding;
+        let rx = match self.0.load_thread(session, thread) {
+            Ok(rx) => rx,
+            Err(e) => {
+                tracing::warn!(error = %e, "thread not read");
+                return gpui::Task::ready(JumpLanding::Failed);
+            }
+        };
+        cx.background_executor()
+            .spawn(async move { rx.await.unwrap_or(JumpLanding::Failed) })
+    }
+
     fn thread_action(
         &self,
         session: SessionId,

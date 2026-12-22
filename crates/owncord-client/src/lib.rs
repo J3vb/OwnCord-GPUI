@@ -53,8 +53,9 @@ pub use account::{Account, AccountApi, AccountError, AccountHooks};
 pub use alert_queue::{ALERT_QUEUE, AlertQueue};
 pub use calls::DmCallOutcome;
 pub use client::{
-    AccountData, Client, ClientHandle, ClientTimings, ConnectParams, MicWatch, PinsReply,
-    ReactionUsersReply, TeardownKind, TeardownReport, ThreadsReceiver, VOICE_SIGNAL_QUEUE,
+    AccountData, Client, ClientHandle, ClientTimings, ConnectParams, MessageReply, MicWatch,
+    PinsReply, ReactionUsersReply, TeardownKind, TeardownReport, ThreadsReceiver,
+    VOICE_SIGNAL_QUEUE,
 };
 pub use error::{
     ClientError, DmError, PrivacyError, ProfileEditError, ProfileFieldErrors, SignInError,

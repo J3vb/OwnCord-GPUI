@@ -13,6 +13,7 @@ use tokio::time::Instant;
 use super::msg_actions::ActResult;
 use super::{Live, Task, write};
 use crate::actions::{ActionOutcome, Waits};
+use crate::delta::JumpLanding;
 use crate::error::ApiError;
 use crate::history::ThreadQuery;
 use crate::threads::{ThreadAction, auto_archive_is_valid, thread_name_is_valid};
@@ -92,10 +93,18 @@ impl Task {
         }
     }
 
-    /// A thread create was refused because the message already has a
-    /// thread: that thread is read, so the caller finds it on the starter.
-    pub(super) fn thread_exists(&mut self, thread: ChannelId) {
+    /// Reads `thread` alone, so it joins the known set: a search hit may be
+    /// in one the session does not know, and a create is refused when the
+    /// message already has one (the caller finds it on the starter).
+    pub(super) fn read_thread(
+        &mut self,
+        thread: ChannelId,
+        reply: Option<oneshot::Sender<JumpLanding>>,
+    ) {
         let Ok(permit) = Arc::clone(&self.action_calls).try_acquire_owned() else {
+            if let Some(reply) = reply {
+                let _ = reply.send(JumpLanding::Failed);
+            }
             return;
         };
         let history = Arc::clone(&self.history);
@@ -104,10 +113,14 @@ impl Task {
         self.aux.spawn(async move {
             let result = history.thread(thread).await;
             drop(permit);
-            if let Ok(info) = result {
-                let info = Box::new(info);
-                let _ = tx.send(ActResult::Thread { info, since }).await;
-            }
+            let _ = tx
+                .send(ActResult::Thread {
+                    id: thread,
+                    result: result.map(Box::new),
+                    since,
+                    reply,
+                })
+                .await;
         });
     }
 
@@ -141,9 +154,29 @@ impl Task {
     }
 
     /// A thread read in the background: it joins the known set.
-    pub(super) fn on_thread_read(&mut self, info: &ThreadInfo, since: u64) {
-        let d = self.domain.apply_thread_read(info, since);
-        self.emit(d);
+    pub(super) fn on_thread_read(
+        &mut self,
+        id: ChannelId,
+        result: Result<Box<ThreadInfo>, ApiError>,
+        since: u64,
+        reply: Option<oneshot::Sender<JumpLanding>>,
+    ) {
+        let landing = match result {
+            Ok(info) => {
+                let d = self.domain.apply_thread_read(&info, since);
+                self.emit(d);
+                // Not learned: it was deleted while the read ran.
+                match self.domain.threads().get(id) {
+                    Some(_) => JumpLanding::Found,
+                    None => JumpLanding::Gone,
+                }
+            }
+            Err(e) if e.status() == Some(404) => JumpLanding::Gone,
+            Err(_) => JumpLanding::Failed,
+        };
+        if let Some(reply) = reply {
+            let _ = reply.send(landing);
+        }
     }
 
     /// A thread list page arrived.

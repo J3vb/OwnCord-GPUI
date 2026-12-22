@@ -337,6 +337,10 @@ fn tabs_and_the_member_list_come_back_at_the_next_start(cx: &mut TestAppContext)
                 n.toggle_side_panel();
                 cx.notify();
             });
+            m.recent_emoji.update(cx, |r, cx| {
+                r.used(":wave:");
+                cx.notify();
+            });
         });
     });
     cx.run_until_parked();
@@ -360,6 +364,8 @@ fn tabs_and_the_member_list_come_back_at_the_next_start(cx: &mut TestAppContext)
     let (models, _follow) = start(layout, cx);
     let open = cx.update(|cx| models.read(cx).navigator.read(cx).members_open());
     assert!(!open);
+    let recent = cx.update(|cx| models.read(cx).recent_emoji.read(cx).list().to_vec());
+    assert_eq!(recent, [Arc::from(":wave:")]);
     cx.update(|cx| models.update(cx, |m, cx| m.apply_group(dms(1, &[40, 42]), cx)));
     cx.run_until_parked();
     sign_in(&models, 7, cx);

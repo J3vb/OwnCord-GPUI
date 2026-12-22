@@ -70,6 +70,11 @@ use crate::voice_trust::{self, KeyChange, TrustedKey};
 pub type PinsReply =
     oneshot::Receiver<Result<Vec<Arc<owncord_core::MessageRow>>, owncord_core::ApiError>>;
 
+/// The answer of [`ClientHandle::load_message`]: the message as a row, `None`
+/// when it is not there.
+pub type MessageReply =
+    oneshot::Receiver<Result<Option<Arc<owncord_core::MessageRow>>, owncord_core::ApiError>>;
+
 /// The answer of [`ClientHandle::load_reaction_users`]: who reacted.
 pub type ReactionUsersReply =
     oneshot::Receiver<Result<Vec<owncord_proto::payloads::ReactionUser>, owncord_core::ApiError>>;
@@ -1438,6 +1443,23 @@ impl ClientHandle {
         Ok(rx)
     }
 
+    /// Reads `thread` alone, so it joins the known threads. The answer says
+    /// whether it did, or why not.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn load_thread(
+        &self,
+        session: SessionId,
+        thread: ChannelId,
+    ) -> Result<oneshot::Receiver<owncord_core::JumpLanding>, ClientError> {
+        let (reply, rx) = oneshot::channel();
+        self.session_handle(session)?
+            .command(SessionCommand::LoadThread { thread, reply })?;
+        Ok(rx)
+    }
+
     /// Reads the pins of `channel`, most recently pinned first.
     ///
     /// # Errors
@@ -1451,6 +1473,27 @@ impl ClientHandle {
         let (reply, rx) = oneshot::channel();
         self.session_handle(session)?
             .command(SessionCommand::LoadPins { channel, reply })?;
+        Ok(rx)
+    }
+
+    /// Reads `message` of `channel` alone (a thread's starter).
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn load_message(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        message: MessageId,
+    ) -> Result<MessageReply, ClientError> {
+        let (reply, rx) = oneshot::channel();
+        self.session_handle(session)?
+            .command(SessionCommand::LoadMessage {
+                channel,
+                message,
+                reply,
+            })?;
         Ok(rx)
     }
 

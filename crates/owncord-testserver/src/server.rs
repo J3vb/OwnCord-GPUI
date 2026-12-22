@@ -2090,7 +2090,12 @@ impl HistorySource for FakeHistory {
     ) -> BoxFuture<'static, Result<owncord_proto::payloads::ThreadInfo, ApiError>> {
         let server = self.server.clone();
         Box::pin(async move {
-            let info = server.thread_by_id(id.get()).ok_or(ApiError::BadReply)?;
+            let info = server.thread_by_id(id.get()).ok_or(ApiError::Transport(
+                owncord_transport::TransportError::Http {
+                    status: 404,
+                    api_code: None,
+                },
+            ))?;
             server.reply("GET thread", info)
         })
     }

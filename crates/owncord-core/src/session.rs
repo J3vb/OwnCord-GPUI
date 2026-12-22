@@ -683,12 +683,28 @@ pub enum SessionCommand {
         /// The page.
         reply: thread_actions::ThreadsReply,
     },
+    /// Read `thread` alone (REST); it joins the known set before the reply.
+    LoadThread {
+        /// The thread.
+        thread: ChannelId,
+        /// Whether it is known now, gone, or could not be read.
+        reply: oneshot::Sender<crate::delta::JumpLanding>,
+    },
     /// Read the pins of `channel` (REST), most recently pinned first.
     LoadPins {
         /// The channel or DM.
         channel: ChannelId,
         /// The pinned messages as rows.
         reply: oneshot::Sender<Result<Vec<Arc<MessageRow>>, crate::error::ApiError>>,
+    },
+    /// Read `message` of `channel` alone (REST).
+    LoadMessage {
+        /// The channel or DM.
+        channel: ChannelId,
+        /// The message.
+        message: MessageId,
+        /// The message as a row, `None` when it is not there.
+        reply: oneshot::Sender<Result<Option<Arc<MessageRow>>, crate::error::ApiError>>,
     },
     /// Read who reacted to `message` with `emoji` (REST), oldest first.
     LoadReactionUsers {
@@ -745,12 +761,14 @@ impl std::fmt::Debug for SessionCommand {
             Self::Privacy { .. } => "Privacy",
             Self::Act { .. } => "Act",
             Self::LoadPins { .. } => "LoadPins",
+            Self::LoadMessage { .. } => "LoadMessage",
             Self::LoadReactionUsers { .. } => "LoadReactionUsers",
             Self::CallAct { .. } => "CallAct",
             Self::AloneIn { .. } => "AloneIn",
             Self::ThreadAct { .. } => "ThreadAct",
             Self::SetSidebarPin { .. } => "SetSidebarPin",
             Self::LoadThreads { .. } => "LoadThreads",
+            Self::LoadThread { .. } => "LoadThread",
             Self::Close { .. } => "Close",
         };
         f.write_str(name)
@@ -3227,7 +3245,7 @@ impl Task {
                     && code == Some(WsErrorCode::ThreadExists)
                     && let Some(t) = e.thread_id
                 {
-                    self.thread_exists(t);
+                    self.read_thread(t, None);
                 }
                 if let crate::actions::Waits::Ring(channel) = waits {
                     self.ring_refused(channel, code);
@@ -3581,6 +3599,11 @@ impl Task {
                 reply,
             } => self.act(live, request, channel, message, action, reply),
             SessionCommand::LoadPins { channel, reply } => self.load_pins(channel, reply),
+            SessionCommand::LoadMessage {
+                channel,
+                message,
+                reply,
+            } => self.load_message(channel, message, reply),
             SessionCommand::LoadReactionUsers {
                 channel,
                 message,
@@ -3606,6 +3629,7 @@ impl Task {
                 pinned,
                 reply,
             } => self.set_sidebar_pin(live, request, channel, pinned, reply),
+            SessionCommand::LoadThread { thread, reply } => self.read_thread(thread, Some(reply)),
             SessionCommand::LoadThreads {
                 channel,
                 query,

@@ -24,7 +24,7 @@ use gpui::{
 use owncord_client::types::{ChannelId, MessageId, SessionId, WindowKey};
 use owncord_ui::components::emoji_or_text;
 use owncord_ui::kit::{Button, IconName, icon, tooltip};
-use owncord_ui::{ComposerEditor, FieldEvent, Key, Text, TextField, Theme};
+use owncord_ui::{ComposerEditor, FieldEvent, Key, Text, TextField, Theme, Toast, ToastKind};
 use owncord_viewmodel::{EmojiCatalog, EmojiGroup, SkinTone, ViewModels};
 
 use super::messages::{EMOJI_DECODE, Names};
@@ -550,6 +550,8 @@ impl ReactionPicker {
         drop(self.shell.update(cx, |s, cx| {
             if send {
                 s.toggle_reaction(channel, message, emoji, mine == Some(true), cx);
+            } else if full {
+                Toast::new(ToastKind::Error, Text::new(Key::ReactionLimit)).show(cx);
             }
             if !keep_open {
                 s.close_reaction_picker(window, cx);

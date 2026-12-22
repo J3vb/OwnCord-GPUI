@@ -42,6 +42,15 @@ fn lock_text(lock: PostingLock, now_ms: i64, until: impl Fn(i64) -> String) -> T
     }
 }
 
+/// The moment `ms` (Unix ms) as a message's time is written.
+pub(super) fn moment(m: &ViewModels, ms: i64, cx: &App) -> String {
+    let (tz, times) = (m.tz(), m.times.read(cx));
+    match local_time(ms.div_euclid(1000), tz).map(|t| times.time_label(t, today(tz))) {
+        Some(TimeLabel::Today(t) | TimeLabel::Yesterday(t) | TimeLabel::Other(t)) => t,
+        None => String::new(),
+    }
+}
+
 /// When the text of `lock` changes on its own: the countdown's next second,
 /// or the end of the timeout.
 fn next_look(lock: PostingLock, now_ms: i64) -> Option<Duration> {
@@ -82,15 +91,7 @@ impl PostingGate {
         let now_ms = now_unix_ms();
         let m = models.read(cx);
         let lock = target.and_then(|(s, c)| m.posting_lock(s, c, now_ms, cx));
-        let (tz, times) = (m.tz(), m.times.read(cx));
-        let reason = lock.map(|l| {
-            lock_text(l, now_ms, |ms| {
-                match local_time(ms.div_euclid(1000), tz).map(|t| times.time_label(t, today(tz))) {
-                    Some(TimeLabel::Today(t) | TimeLabel::Yesterday(t) | TimeLabel::Other(t)) => t,
-                    None => String::new(),
-                }
-            })
-        });
+        let reason = lock.map(|l| lock_text(l, now_ms, |ms| moment(m, ms, cx)));
         self.look_again = lock.and_then(|l| next_look(l, now_ms)).map(|wait| {
             cx.spawn_in(window, async move |this, cx| {
                 cx.background_executor().timer(wait).await;

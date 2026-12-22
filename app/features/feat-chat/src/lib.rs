@@ -191,6 +191,27 @@ pub trait ChatActions: 'static {
         cx: &mut App,
     ) -> gpui::Task<Option<Vec<std::sync::Arc<owncord_client::types::MessageRow>>>>;
 
+    /// Reads `message` of `channel` alone (the starter of a thread whose
+    /// channel does not have it loaded). `None` when it is not there or the
+    /// read failed.
+    fn load_message(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        message: MessageId,
+        cx: &mut App,
+    ) -> gpui::Task<Option<std::sync::Arc<owncord_client::types::MessageRow>>>;
+
+    /// Reads `thread` alone when it is not among the known ones (a search
+    /// hit in an old thread). `Found` when it is known now; the thread
+    /// itself arrives through the deltas, which can be after the answer.
+    fn load_thread(
+        &self,
+        session: SessionId,
+        thread: ChannelId,
+        cx: &mut App,
+    ) -> gpui::Task<owncord_client::types::JumpLanding>;
+
     /// Creates, changes, deletes or follows a thread (UI-31). The thread
     /// itself arrives through the deltas; `None` when it was not sent.
     fn thread_action(

@@ -56,8 +56,10 @@ pub(super) enum ActResult {
     },
     /// A thread read by id.
     Thread {
-        info: Box<owncord_proto::payloads::ThreadInfo>,
+        id: ChannelId,
+        result: Result<Box<owncord_proto::payloads::ThreadInfo>, ApiError>,
         since: u64,
+        reply: Option<oneshot::Sender<crate::delta::JumpLanding>>,
     },
     /// A page of a channel's threads.
     Threads {
@@ -250,6 +252,30 @@ impl Task {
         });
     }
 
+    pub(super) fn load_message(
+        &mut self,
+        channel: ChannelId,
+        message: MessageId,
+        reply: oneshot::Sender<Result<Option<Arc<MessageRow>>, ApiError>>,
+    ) {
+        let Ok(permit) = Arc::clone(&self.action_calls).try_acquire_owned() else {
+            let _ = reply.send(Err(ApiError::Transport(TransportError::Closed)));
+            return;
+        };
+        let query = HistoryQuery::Message(message);
+        let read = self.history.fetch(channel, query);
+        self.aux.spawn(async move {
+            let result = read.await;
+            drop(permit);
+            let row = result.map(|page| {
+                (page.messages.iter())
+                    .find(|m| m.channel_id == channel && m.id == message)
+                    .map(|m| Arc::new(MessageRow::from_wire(m)))
+            });
+            let _ = reply.send(row);
+        });
+    }
+
     pub(super) fn load_reaction_users(
         &mut self,
         channel: ChannelId,
@@ -301,7 +327,12 @@ impl Task {
                     self.recheck(t);
                 }
             }
-            ActResult::Thread { info, since } => self.on_thread_read(&info, since),
+            ActResult::Thread {
+                id,
+                result,
+                since,
+                reply,
+            } => self.on_thread_read(id, result, since, reply),
             ActResult::Threads {
                 result,
                 reply,

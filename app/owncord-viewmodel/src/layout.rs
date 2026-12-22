@@ -1,6 +1,7 @@
 //! `Layout`: how the user left the window (D-233): where it stood, whether
 //! the member list was hidden and, by server key, the folded sidebar groups
-//! and the open DM tabs. Saved at each change and read back at the next start.
+//! and the open DM tabs; the recent emoji, the skin tone and the thread
+//! panel's width too (D-385). Saved at each change and read back at the next start.
 //!
 //! What a folded group still shows is ported from J3vb/OwnCord
 //! `Client/src/features/channels/channelRowModel.ts`
@@ -12,6 +13,7 @@ use owncord_client::layout::{LayoutFile, LayoutSink, WindowPlace};
 use owncord_client::types::{ChannelId, ChannelKind, UserId};
 
 use crate::channel_tree::GroupKey;
+use crate::emoji_catalog::{RecentEmoji, SkinTone};
 
 /// The saved layout of every server.
 #[derive(Default)]
@@ -96,6 +98,39 @@ impl Layout {
         }
         let mut next = self.file.clone();
         next.members_hidden = hidden;
+        self.replace(next)
+    }
+
+    /// The emoji picked last and the skin tone, as they were kept.
+    #[must_use]
+    pub fn recent_emoji(&self) -> RecentEmoji {
+        let tone = SkinTone::ALL.get(usize::from(self.file.skin_tone));
+        RecentEmoji::kept(&self.file.recent_emoji, tone.copied().unwrap_or_default())
+    }
+
+    /// Keeps `recent` and its skin tone. Returns whether anything changed.
+    pub fn set_recent_emoji(&mut self, recent: &RecentEmoji) -> bool {
+        let tone = (SkinTone::ALL.iter()).position(|t| *t == recent.tone());
+        let mut next = self.file.clone();
+        next.skin_tone = tone.and_then(|t| u8::try_from(t).ok()).unwrap_or(0);
+        next.recent_emoji = recent.list().iter().map(ToString::to_string).collect();
+        self.replace(next)
+    }
+
+    /// The thread panel's width, once the user chose one.
+    #[must_use]
+    pub fn thread_width(&self) -> Option<u32> {
+        self.file.thread_width
+    }
+
+    /// The user chose the thread panel's width; `None` is the default
+    /// again. Returns whether anything changed.
+    pub fn set_thread_width(&mut self, width: Option<u32>) -> bool {
+        if self.file.thread_width == width {
+            return false;
+        }
+        let mut next = self.file.clone();
+        next.thread_width = width;
         self.replace(next)
     }
 
@@ -214,6 +249,24 @@ mod tests {
         assert!(again.set_folded(HOME, [&cat(1), &GroupKey::VoiceFallback], false));
         assert!(again.file.servers.is_empty(), "nothing is left behind");
         assert_eq!(saved.0.lock().unwrap().len(), 1);
+    }
+
+    /// Edge case: a skin tone this build does not know is none.
+    #[test]
+    fn the_emoji_picks_are_kept_as_they_were() {
+        let mut recent = RecentEmoji::new();
+        recent.used(":wave:");
+        recent.used("\u{1F440}");
+        recent.set_tone(SkinTone::Dark);
+        let mut l = Layout::default();
+        assert!(l.set_recent_emoji(&recent));
+        assert!(!l.set_recent_emoji(&recent), "nothing new to save");
+        let mut again = Layout::new(l.file.clone(), None);
+        let read = again.recent_emoji();
+        assert_eq!(read.list(), recent.list());
+        assert_eq!(read.tone(), SkinTone::Dark);
+        again.file.skin_tone = 9;
+        assert_eq!(again.recent_emoji().tone(), SkinTone::Default);
     }
 
     #[test]

@@ -61,6 +61,7 @@ pub mod status_menu;
 pub(crate) mod sticker;
 pub mod tabs;
 pub mod thread_panel;
+mod thread_resize;
 pub(crate) mod upload_strip;
 pub mod upload_tray;
 pub(crate) mod viewer;

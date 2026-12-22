@@ -12,7 +12,7 @@ use gpui::{
 };
 use owncord_client::types::{
     ActionOutcome, Affordances, ChannelId, MAX_MESSAGE_CHARS, MessageAction, MessageId, MessageRow,
-    SessionId, WindowKey, affordances, message_too_long,
+    RowState, SessionId, WindowKey, WsErrorCode, affordances, message_too_long,
 };
 use owncord_ui::components::{HoverBar, HoverButton, MenuSource};
 use owncord_ui::kit::{ButtonKind, IconName, MenuItem};
@@ -21,6 +21,7 @@ use owncord_ui::{
     ToastKind,
 };
 use owncord_viewmodel::autocomplete::{PickedMention, apply_picked_mentions, readable_mentions};
+use owncord_viewmodel::now_unix_ms;
 
 use super::message_box::MessageBox;
 use super::reaction_picker::MAX_DISTINCT_REACTIONS;
@@ -34,6 +35,64 @@ pub(crate) const QUICK_REACTIONS: usize = 3;
 pub(super) struct Shown {
     pub(super) message_box: Entity<MessageBox>,
     pub(super) list: Entity<MessageList>,
+}
+
+/// What a row offers, and why some of it does nothing right now: greyed
+/// out with the reason, as the current client does.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Gates {
+    /// What shows. `react` also where the channel takes no reactions.
+    pub(crate) can: Affordances,
+    /// Why the viewer cannot react now.
+    pub(crate) react_off: Option<SharedString>,
+    /// Why Delete and Create Thread do nothing now: no connection.
+    pub(crate) offline: Option<SharedString>,
+}
+
+/// Which action a toast speaks of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Acted {
+    Pin(bool),
+    Delete,
+    React,
+    MarkUnread,
+    Edit,
+}
+
+impl Acted {
+    fn of(action: &MessageAction) -> Self {
+        match action {
+            MessageAction::Edit { .. } => Self::Edit,
+            MessageAction::Delete => Self::Delete,
+            MessageAction::React { .. } => Self::React,
+            MessageAction::Pin { pinned } => Self::Pin(*pinned),
+            MessageAction::MarkUnread => Self::MarkUnread,
+        }
+    }
+}
+
+/// What to say about an action that ended with `outcome`, if anything: what
+/// the row shows by itself needs no words. A reaction without an answer
+/// says nothing either: the row is read again.
+fn outcome_toast(acted: Acted, outcome: ActionOutcome) -> Option<(ToastKind, Key)> {
+    use ActionOutcome::{Done, NotSent, Refused, Unconfirmed};
+    let limited = outcome == Refused(Some(WsErrorCode::RateLimited));
+    let failed = match (acted, outcome) {
+        (Acted::Pin(true), Done) => return Some((ToastKind::Success, Key::ToastPinned)),
+        (Acted::Pin(false), Done) => return Some((ToastKind::Success, Key::ToastUnpinned)),
+        (_, Done) | (Acted::Edit | Acted::React, Unconfirmed) => return None,
+        (Acted::Pin(true), _) => Key::ToastPinFailed,
+        (Acted::Pin(false), _) => Key::ToastUnpinFailed,
+        (Acted::Delete, _) => Key::ToastDeleteFailed,
+        (Acted::Edit, _) => Key::ToastEditFailed,
+        (Acted::React, _) if limited => Key::ReactionSlowDown,
+        (Acted::React, Refused(Some(WsErrorCode::ReactionLimit))) => Key::ReactionLimit,
+        (Acted::React, _) => Key::ReactionFailed,
+        (Acted::MarkUnread, _) if limited => Key::MarkUnreadSlowDown,
+        (Acted::MarkUnread, NotSent | Unconfirmed) => Key::MarkUnreadNotSent,
+        (Acted::MarkUnread, Refused(_)) => Key::MarkUnreadFailed,
+    };
+    Some((ToastKind::Error, failed))
 }
 
 /// The reply being written (the bar above the composer).
@@ -107,6 +166,58 @@ impl ServerShell {
         gates.create_thread &= row.channel == open.channel && m.threads_enabled(open.session);
         gates.copy_id = row.server_id().is_some() && self.chat.developer_mode();
         gates
+    }
+
+    /// [`Self::affordances_for`] with what is off right now.
+    pub(crate) fn gates_for(&self, row: &MessageRow, cx: &App) -> Gates {
+        let mut can = self.affordances_for(row, cx);
+        let react_off = self.react_off(row.channel, cx);
+        // Where the channel takes no reactions the buttons stay, greyed out.
+        can.react |= react_off.is_some()
+            && row.server_id().is_some()
+            && row.state == RowState::Delivered
+            && self.takes_actions(row.channel, cx);
+        let offline = super::offline::is_offline(&self.models, cx)
+            .then(|| Text::new(Key::Reconnecting).resolve());
+        Gates {
+            can,
+            react_off,
+            offline,
+        }
+    }
+
+    /// Whether `channel` is not a thread closed to the viewer.
+    fn takes_actions(&self, channel: ChannelId, cx: &App) -> bool {
+        let Some(open) = self.open.as_ref() else {
+            return false;
+        };
+        let m = self.models.read(cx);
+        let threads = m.threads.read(cx);
+        threads.get(open.session, channel).is_none_or(|t| {
+            let parent = m.tree.read(cx).channel(t.parent).cloned();
+            let me = m.servers.read(cx).user(open.session);
+            t.may_write(t.rights(parent.as_deref(), me))
+        })
+    }
+
+    /// Why the viewer cannot react in `channel` now: no connection, a
+    /// timeout, or a channel (a thread's parent) that takes no reactions.
+    pub(super) fn react_off(&self, channel: ChannelId, cx: &App) -> Option<SharedString> {
+        if super::offline::is_offline(&self.models, cx) {
+            return Some(Text::new(Key::Reconnecting).resolve());
+        }
+        let session = self.open.as_ref()?.session;
+        let m = self.models.read(cx);
+        let now_ms = now_unix_ms();
+        if let Some(until) = m.timed_out_until(session, now_ms, cx) {
+            let time = super::posting::moment(m, until, cx);
+            return Some(Text::new(Key::ReactionTimedOut).arg("time", time).resolve());
+        }
+        let threads = m.threads.read(cx);
+        let authority = threads.get(session, channel).map_or(channel, |t| t.parent);
+        let channel = m.tree.read(cx).channel(authority);
+        (channel.is_some_and(|c| c.can_react == Some(false)))
+            .then(|| Text::new(Key::ReactionChannelLocked).resolve())
     }
 
     /// The message box and list `channel` is shown with: the main pane's,
@@ -369,6 +480,10 @@ impl ServerShell {
                         window.read(cx).row_by_id(message).is_some()
                     });
                 let Some(shown) = shown.filter(|_| s.sent_edit == this_edit) else {
+                    // The reader moved on: the field stays closed.
+                    if s.open.as_ref().is_some_and(|o| o.session == session) {
+                        Toast::new(ToastKind::Error, Text::new(Key::ToastEditFailed)).show(cx);
+                    }
                     return;
                 };
                 // Text being written keeps the focus.
@@ -471,11 +586,11 @@ impl ServerShell {
         row: &Arc<MessageRow>,
         cx: &App,
     ) -> Vec<MenuItem> {
-        let gates = self.affordances_for(row, cx);
+        let gates = self.gates_for(row, cx);
         if row.is_server_row() {
-            server_row_menu(row, gates, shell)
+            server_row_menu(row, &gates, shell)
         } else {
-            menu_items(row, gates, shell)
+            menu_items(row, &gates, shell)
         }
     }
 
@@ -581,9 +696,23 @@ impl ServerShell {
         let Some(open) = self.open.as_ref() else {
             return;
         };
-        self.chat
-            .message_action(open.session, channel, message, action, cx)
-            .detach();
+        let (session, acted) = (open.session, Acted::of(&action));
+        let answer = self
+            .chat
+            .message_action(session, channel, message, action, cx);
+        cx.spawn(async move |this, cx| {
+            let Some((kind, key)) = answer.await.and_then(|o| outcome_toast(acted, o)) else {
+                return;
+            };
+            let said = this.update(cx, |s, cx| {
+                // An answer for a server no longer on screen says nothing here.
+                if s.open.as_ref().is_some_and(|o| o.session == session) {
+                    Toast::new(kind, Text::new(key)).show(cx);
+                }
+            });
+            drop(said);
+        })
+        .detach();
     }
 
     /// Asks before deleting `row` (UI-28): the dialog shows the message,
@@ -640,6 +769,7 @@ pub(super) fn link_items(link: super::messages::PressedLink) -> Vec<MenuItem> {
     let url = link.url;
     let copy = MenuItem::new(Text::new(Key::MenuCopyWebLink), move |_, cx| {
         cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
+        Toast::new(ToastKind::Success, Text::new(Key::ToastLinkCopied)).show(cx);
     })
     .icon(IconName::Link);
     let open = link.opens.map(|url| {
@@ -652,24 +782,42 @@ pub(super) fn link_items(link: super::messages::PressedLink) -> Vec<MenuItem> {
         .collect()
 }
 
+/// `item` with its key, or greyed out with the reason under its label.
+fn usable(item: MenuItem, off: Option<&SharedString>, key: Option<MenuKey>) -> MenuItem {
+    match (off, key) {
+        (Some(why), _) => item.disabled(true).detail(Some(why.clone())),
+        (None, Some(key)) => item.key(key),
+        (None, None) => item,
+    }
+}
+
+/// Why a new emoji cannot go on `row`: the viewer cannot react now, or the
+/// message has as many as it takes.
+pub(super) fn add_off(row: &MessageRow, gates: &Gates) -> Option<SharedString> {
+    let full = row.reactions.len() >= MAX_DISTINCT_REACTIONS;
+    (gates.react_off.clone()).or_else(|| full.then(|| Text::new(Key::ReactionLimit).resolve()))
+}
+
 /// The message menu for `row` (right click or More): today's order, with
-/// only what works and what the viewer may do.
+/// what the viewer may do; what does not work right now is greyed out.
 fn menu_items(
     row: &Arc<MessageRow>,
-    gates: Affordances,
+    gates: &Gates,
     shell: &WeakEntity<ServerShell>,
 ) -> Vec<MenuItem> {
+    let off = gates.offline.as_ref();
+    let react_off = add_off(row, gates);
+    let gates = gates.can;
     let mut items = Vec::new();
     if let Some(message) = row.server_id().filter(|_| gates.react) {
         let (shell, channel) = (shell.clone(), row.channel);
-        items.push(
-            MenuItem::new(Text::new(Key::MenuAddReaction), move |window, cx| {
-                drop(shell.update(cx, |s, cx| {
-                    s.open_reaction_picker(channel, message, window, cx);
-                }));
-            })
-            .icon(IconName::FaceSlightlySmilingPlus),
-        );
+        let add = MenuItem::new(Text::new(Key::MenuAddReaction), move |window, cx| {
+            drop(shell.update(cx, |s, cx| {
+                s.open_reaction_picker(channel, message, window, cx);
+            }));
+        })
+        .icon(IconName::FaceSlightlySmilingPlus);
+        items.push(usable(add, react_off.as_ref(), None));
     }
     if gates.reply {
         let (shell, row) = (shell.clone(), Arc::clone(row));
@@ -692,13 +840,11 @@ fn menu_items(
     }
     if gates.create_thread {
         let (shell, row) = (shell.clone(), Arc::clone(row));
-        items.push(
-            MenuItem::new(Text::new(Key::MenuCreateThread), move |window, cx| {
-                drop(shell.update(cx, |s, cx| s.open_create_thread(&row, window, cx)));
-            })
-            .icon(IconName::MessagesSquare)
-            .key(MenuKey::Letter('T')),
-        );
+        let create = MenuItem::new(Text::new(Key::MenuCreateThread), move |window, cx| {
+            drop(shell.update(cx, |s, cx| s.open_create_thread(&row, window, cx)));
+        })
+        .icon(IconName::MessagesSquare);
+        items.push(usable(create, off, Some(MenuKey::Letter('T'))));
     }
     let copy = (!row.content.is_empty()).then(|| {
         let text = row.content.to_string();
@@ -738,6 +884,7 @@ fn menu_items(
         let link = message_link(row.channel, message);
         MenuItem::new(Text::new(Key::MenuCopyMessageLink), move |_, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
+            Toast::new(ToastKind::Success, Text::new(Key::ToastMessageLinkCopied)).show(cx);
         })
         .icon(IconName::Link)
     });
@@ -750,15 +897,7 @@ fn menu_items(
     }
     if gates.delete {
         divide(&mut items);
-        let (shell, row) = (shell.clone(), Arc::clone(row));
-        items.push(
-            MenuItem::new(Text::new(Key::MenuDelete), move |window, cx| {
-                drop(shell.update(cx, |s, cx| s.ask_delete(&row, window, cx)));
-            })
-            .icon(IconName::Trash)
-            .key(MenuKey::Delete)
-            .danger(),
-        );
+        items.push(delete_item(row, off, shell));
     }
     if let Some(message) = row.server_id().filter(|_| gates.copy_id) {
         divide(&mut items);
@@ -770,6 +909,20 @@ fn menu_items(
         items.pop();
     }
     items
+}
+
+fn delete_item(
+    row: &Arc<MessageRow>,
+    off: Option<&SharedString>,
+    shell: &WeakEntity<ServerShell>,
+) -> MenuItem {
+    let (shell, row) = (shell.clone(), Arc::clone(row));
+    let delete = MenuItem::new(Text::new(Key::MenuDelete), move |window, cx| {
+        drop(shell.update(cx, |s, cx| s.ask_delete(&row, window, cx)));
+    })
+    .icon(IconName::Trash)
+    .danger();
+    usable(delete, off, Some(MenuKey::Delete))
 }
 
 /// Starts a new group in `items`, unless it is empty or one just started.
@@ -795,21 +948,13 @@ pub(crate) fn menu_source(row: &Arc<MessageRow>, shell: &WeakEntity<ServerShell>
 /// where the viewer may delete it.
 pub(crate) fn server_row_menu(
     row: &Arc<MessageRow>,
-    gates: Affordances,
+    gates: &Gates,
     shell: &WeakEntity<ServerShell>,
 ) -> Vec<MenuItem> {
-    if !gates.delete {
+    if !gates.can.delete {
         return Vec::new();
     }
-    let (shell, row) = (shell.clone(), Arc::clone(row));
-    vec![
-        MenuItem::new(Text::new(Key::MenuDelete), move |window, cx| {
-            drop(shell.update(cx, |s, cx| s.ask_delete(&row, window, cx)));
-        })
-        .icon(IconName::Trash)
-        .key(MenuKey::Delete)
-        .danger(),
-    ]
+    vec![delete_item(row, gates.offline.as_ref(), shell)]
 }
 
 /// The hover bar of `row` (UI-25): quick reactions, Edit (own messages)
@@ -817,13 +962,16 @@ pub(crate) fn server_row_menu(
 pub(crate) fn hover_bar(
     row: &Arc<MessageRow>,
     ix: usize,
-    gates: Affordances,
+    gates: &Gates,
     shell: &WeakEntity<ServerShell>,
     quick: &[(Arc<str>, Option<owncord_ui::EmojiPicture>)],
 ) -> Option<HoverBar> {
     let message = row.server_id()?;
     let channel = row.channel;
     let id = |name: &str| ElementId::NamedInteger(name.to_string().into(), ix as u64);
+    let all = gates.clone();
+    let (react_off, new_off) = (gates.react_off.clone(), add_off(row, gates));
+    let (offline, gates) = (gates.offline.clone(), gates.can);
     let mut buttons = Vec::new();
     if gates.react {
         let full = row.reactions.len() >= MAX_DISTINCT_REACTIONS;
@@ -835,29 +983,35 @@ pub(crate) fn hover_bar(
             }
             let mine = on.is_some_and(|r| r.me);
             let (shell, emoji) = (shell.clone(), Arc::clone(emoji));
-            buttons.push(HoverButton::emoji(
-                id(&format!("quick-{n}")),
-                SharedString::from(Arc::clone(&emoji)),
-                picture.clone(),
-                Text::new(Key::ActionReactWith).arg("name", emoji.to_string()),
-                move |_, cx| {
-                    drop(shell.update(cx, |s, cx| {
-                        s.toggle_reaction(channel, message, emoji.to_string(), mine, cx);
-                    }));
-                },
-            ));
+            buttons.push(
+                HoverButton::emoji(
+                    id(&format!("quick-{n}")),
+                    SharedString::from(Arc::clone(&emoji)),
+                    picture.clone(),
+                    Text::new(Key::ActionReactWith).arg("name", emoji.to_string()),
+                    move |_, cx| {
+                        drop(shell.update(cx, |s, cx| {
+                            s.toggle_reaction(channel, message, emoji.to_string(), mine, cx);
+                        }));
+                    },
+                )
+                .locked(react_off.clone()),
+            );
         }
         let shell = shell.clone();
-        buttons.push(HoverButton::icon(
-            id("react"),
-            IconName::FaceSlightlySmilingPlus,
-            Text::new(Key::ActionReact),
-            move |window, cx| {
-                drop(shell.update(cx, |s, cx| {
-                    s.open_reaction_picker(channel, message, window, cx);
-                }));
-            },
-        ));
+        buttons.push(
+            HoverButton::icon(
+                id("react"),
+                IconName::FaceSlightlySmilingPlus,
+                Text::new(Key::ActionReact),
+                move |window, cx| {
+                    drop(shell.update(cx, |s, cx| {
+                        s.open_reaction_picker(channel, message, window, cx);
+                    }));
+                },
+            )
+            .locked(new_off),
+        );
     }
     if gates.edit {
         let (shell, row) = (shell.clone(), Arc::clone(row));
@@ -898,17 +1052,20 @@ pub(crate) fn hover_bar(
     }
     if gates.delete {
         let (shell, row) = (shell.clone(), Arc::clone(row));
-        buttons.push(HoverButton::icon(
-            id("delete"),
-            IconName::Trash,
-            Text::new(Key::ActionDelete),
-            move |window, cx| {
-                drop(shell.update(cx, |s, cx| s.ask_delete(&row, window, cx)));
-            },
-        ));
+        buttons.push(
+            HoverButton::icon(
+                id("delete"),
+                IconName::Trash,
+                Text::new(Key::ActionDelete),
+                move |window, cx| {
+                    drop(shell.update(cx, |s, cx| s.ask_delete(&row, window, cx)));
+                },
+            )
+            .locked(offline),
+        );
     }
     let menu = menu_source(row, shell);
-    if buttons.is_empty() && menu_items(row, gates, shell).is_empty() {
+    if buttons.is_empty() && menu_items(row, &all, shell).is_empty() {
         return None;
     }
     Some(HoverBar::new(buttons).more(id("more"), menu))

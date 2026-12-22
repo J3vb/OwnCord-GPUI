@@ -86,6 +86,9 @@ struct Sent(
     Cell<Option<owncord_client::types::ActionOutcome>>,
     /// Conversations read as far as they were seen, in order.
     RefCell<Vec<(ChannelId, MessageId)>>,
+    /// Threads read alone, in order, and how such a read ends.
+    RefCell<Vec<ChannelId>>,
+    Cell<Option<owncord_client::types::JumpLanding>>,
 );
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -178,6 +181,36 @@ impl ChatActions for Chat {
     ) -> gpui::Task<Option<Vec<owncord_client::types::ReactionUser>>> {
         self.0.13.borrow_mut().push((message, emoji.to_owned()));
         gpui::Task::ready(Some(self.0.12.borrow().clone()))
+    }
+    fn load_thread(
+        &self,
+        _: SessionId,
+        thread: ChannelId,
+        _: &mut App,
+    ) -> gpui::Task<owncord_client::types::JumpLanding> {
+        self.0.30.borrow_mut().push(thread);
+        gpui::Task::ready(
+            self.0
+                .31
+                .get()
+                .unwrap_or(owncord_client::types::JumpLanding::Failed),
+        )
+    }
+    fn load_message(
+        &self,
+        _: SessionId,
+        _: ChannelId,
+        message: MessageId,
+        _: &mut App,
+    ) -> gpui::Task<Option<std::sync::Arc<owncord_client::types::MessageRow>>> {
+        let found = self
+            .0
+            .10
+            .borrow()
+            .iter()
+            .find(|r| r.server_id() == Some(message))
+            .cloned();
+        gpui::Task::ready(found)
     }
     fn load_pins(
         &self,
@@ -1025,39 +1058,50 @@ fn the_plus_chip_opens_the_picker_and_the_cap_holds(cx: &mut TestAppContext) {
     use owncord_client::types::ReactionAction::Remove;
     use owncord_client::types::{DeltaGroup, DeltaKind, Reaction, Rev, WindowKey};
     let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
-    let mut row = (*fixtures::messages(fixtures::GENERAL, 12)[9]).clone();
     let face = |n: u32| char::from_u32(0x1F600 + n).unwrap().to_string();
-    row.reactions = (0..20)
-        .map(|n| Reaction {
-            emoji: Arc::from(face(n)),
-            count: 1,
-            me: n == 0,
-        })
-        .collect();
-    vcx.update(|_, cx| {
-        models.update(cx, |m, cx| {
-            m.apply_group(
-                DeltaGroup::new(
-                    session(),
-                    Rev(2),
-                    vec![DeltaKind::MessageReplaced {
-                        window: WindowKey(ch(fixtures::GENERAL)),
-                        row: Arc::new(row),
-                    }],
-                ),
-                cx,
-            );
-        });
-    });
-    vcx.run_until_parked();
+    let mut rev = 1;
+    let mut with = |vcx: &mut VisualTestContext, reactions: u32| {
+        let mut row = (*fixtures::messages(fixtures::GENERAL, 12)[9]).clone();
+        row.reactions = (0..reactions)
+            .map(|n| Reaction {
+                emoji: Arc::from(face(n)),
+                count: 1,
+                me: n == 0,
+            })
+            .collect();
+        rev += 1;
+        let replaced = DeltaKind::MessageReplaced {
+            window: WindowKey(ch(fixtures::GENERAL)),
+            row: Arc::new(row),
+        };
+        let group = DeltaGroup::new(session(), Rev(rev), vec![replaced]);
+        vcx.update(|_, cx| models.update(cx, |m, cx| m.apply_group(group, cx)));
+        vcx.run_until_parked();
+    };
+    let picking =
+        |vcx: &mut VisualTestContext| vcx.read_entity(&shell, |s, _| s.reaction_picker().is_some());
+    with(&mut vcx, 20);
     click(&mut vcx, "reaction-add");
-    assert!(vcx.read_entity(&shell, |s, _| s.reaction_picker().is_some()));
+    assert!(!picking(&mut vcx), "greyed out at the cap");
+
+    // The 20th arrives while the picker is open: a new emoji is not sent.
+    with(&mut vcx, 19);
+    click(&mut vcx, "reaction-add");
+    assert!(picking(&mut vcx));
+    with(&mut vcx, 20);
     vcx.simulate_input("eyes");
     vcx.simulate_keystrokes("enter");
     vcx.run_until_parked();
     assert!(sent.7.borrow().is_empty(), "a 21st emoji is not sent");
+    let said = vcx.update(|_, cx| owncord_ui::toast::shown(cx));
+    assert_eq!(
+        said[0].message,
+        "This message has reached the reaction limit (20)"
+    );
 
+    with(&mut vcx, 19);
     click(&mut vcx, "reaction-add");
+    with(&mut vcx, 20);
     vcx.simulate_input(&face(0));
     vcx.simulate_keystrokes("enter");
     vcx.run_until_parked();
@@ -5441,17 +5485,13 @@ fn ctrl_f_searches_messages_into_a_grouped_panel(cx: &mut TestAppContext) {
 }
 
 /// A click and Enter open a hit: its channel opens and the window is asked
-/// to jump to the message. A hit in a thread opens the parent channel only.
+/// to jump to the message.
 #[gpui::test]
 fn a_hit_opens_its_channel_and_jumps(cx: &mut TestAppContext) {
     let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
-    let mut thread = hit(103, 5, "Map vote", 4, "lobby rules");
-    thread.thread_parent_id = Some(ch(3));
-    let mut page = three_hits();
-    page.results.push(thread);
-    script(&sent, 0, Ok(page));
+    script(&sent, 0, Ok(three_hits()));
     search_for(&mut vcx, "lobby");
-    assert_eq!(hit_ids(&shell, &mut vcx), [100, 102, 101, 103]);
+    assert_eq!(hit_ids(&shell, &mut vcx), [100, 102, 101]);
 
     // Click: the `games` hit is third in the list.
     click(&mut vcx, "search-hit-2");
@@ -5471,20 +5511,78 @@ fn a_hit_opens_its_channel_and_jumps(cx: &mut TestAppContext) {
         Some((WindowKey(ch(1)), msg(100)))
     );
 
-    vcx.simulate_keystrokes("ctrl-f down down down enter");
-    vcx.run_until_parked();
-    assert_eq!(vcx.read_entity(&shell, |s, _| s.search_pick()), Some(3));
-    assert_eq!(
-        open_channel(&shell, &mut vcx),
-        Some(ch(3)),
-        "the thread's parent"
-    );
-    assert_eq!(sent.19.borrow().len(), 2, "a thread hit does not jump");
     assert_eq!(
         searches(&sent).len(),
         1,
         "Enter on the same words does not search again"
     );
+}
+
+/// A hit in a thread opens the thread beside its parent channel, in the
+/// results' place, at the message.
+#[gpui::test]
+fn a_thread_hit_opens_the_thread_and_jumps(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    thread_delta(&models, &mut vcx, 2, vec![map_vote(true)]);
+    vcx.update(|_, cx| shell.update(cx, |s, cx| s.select_channel(ch(3), cx)));
+    script(&sent, 0, Ok(thread_hit()));
+    search_for(&mut vcx, "lobby");
+    click(&mut vcx, "search-hit-0");
+    vcx.run_until_parked();
+    assert_eq!(open_channel(&shell, &mut vcx), Some(ch(fixtures::GENERAL)));
+    assert_eq!(thread_shown(&shell, &mut vcx), Some(ch(50)));
+    assert!(vcx.debug_bounds("search-panel").is_none());
+    assert_eq!(
+        sent.19.borrow().as_slice(),
+        [(session(), WindowKey(ch(50)), msg(103))]
+    );
+    assert!(sent.30.borrow().is_empty(), "a known thread is not read");
+}
+
+/// A thread the client does not know is read first. One that is gone says
+/// so and the results stay; one that arrives after the viewer went to
+/// another channel does not open.
+#[gpui::test]
+fn a_hit_in_an_unknown_thread_reads_it_first(cx: &mut TestAppContext) {
+    use owncord_client::types::JumpLanding;
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    script(&sent, 0, Ok(thread_hit()));
+    search_for(&mut vcx, "lobby");
+
+    sent.31.set(Some(JumpLanding::Gone));
+    click(&mut vcx, "search-hit-0");
+    vcx.run_until_parked();
+    assert_eq!(sent.30.borrow().as_slice(), [ch(50)]);
+    bounds(&mut vcx, "search-panel");
+    thread_delta(&models, &mut vcx, 2, vec![]);
+    assert_eq!(thread_shown(&shell, &mut vcx), None);
+
+    // Read, but the viewer leaves before it arrives.
+    sent.31.set(Some(JumpLanding::Found));
+    click(&mut vcx, "search-hit-0");
+    vcx.update(|_, cx| shell.update(cx, |s, cx| s.select_channel(ch(3), cx)));
+    vcx.run_until_parked();
+    thread_delta(&models, &mut vcx, 3, vec![map_vote(false)]);
+    assert_eq!(open_channel(&shell, &mut vcx), Some(ch(3)));
+    assert_eq!(thread_shown(&shell, &mut vcx), None);
+    assert!(sent.19.borrow().is_empty());
+
+    // Read, and it arrives.
+    thread_delta(&models, &mut vcx, 4, vec![]);
+    click(&mut vcx, "search-hit-0");
+    vcx.run_until_parked();
+    thread_delta(&models, &mut vcx, 5, vec![map_vote(false)]);
+    assert_eq!(thread_shown(&shell, &mut vcx), Some(ch(50)));
+    assert_eq!(
+        sent.19.borrow().as_slice(),
+        [(session(), WindowKey(ch(50)), msg(103))]
+    );
+}
+
+fn thread_hit() -> SearchPage {
+    let mut hit = hit(103, 50, "Map vote", 4, "lobby rules");
+    hit.thread_parent_id = Some(ch(fixtures::GENERAL));
+    fixtures::search_page(vec![hit], None)
 }
 
 /// Changing the sort or the scope asks again with the right request; a
@@ -6419,6 +6517,8 @@ mod limits;
 mod call;
 #[path = "shell/ended.rs"]
 mod ended;
+#[path = "shell/outcomes.rs"]
+mod outcomes;
 #[path = "shell/pins.rs"]
 mod pins;
 #[path = "shell/rows.rs"]
