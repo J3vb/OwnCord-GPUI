@@ -10,8 +10,9 @@
 //! out").
 
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use owncord_core::Warm;
@@ -259,7 +260,9 @@ fn http_kind(status: u16, code: Option<RestErrorCode>) -> FailureKind {
         (_, Some(RestErrorCode::RecoveredSignInRequired)) => FailureKind::RecoveredSignInRequired,
         (400, Some(RestErrorCode::InvalidCredentials)) => FailureKind::RegistrationRejected,
         (400, _) => FailureKind::InvalidInput,
-        (401, _) => FailureKind::InvalidCredentials,
+        // Only the server's own answer: a bare 401 comes from something in
+        // front of it and says nothing about the password.
+        (401, Some(RestErrorCode::Unauthorized)) => FailureKind::InvalidCredentials,
         (403, Some(RestErrorCode::RegistrationPaused)) => FailureKind::RegistrationPaused,
         (403, _) => FailureKind::Refused,
         (429, Some(RestErrorCode::AuthBusy)) => FailureKind::Busy,
@@ -341,6 +344,8 @@ pub struct Connected {
     pub user_name: Option<String>,
     /// The token reached the keychain (and was read back).
     pub token_saved: bool,
+    /// The OS keychain opened: without it nothing outlives this run.
+    pub has_keychain: bool,
     /// The channel the last session of this account showed, from its warm
     /// start (D-194); already in the channel tree the session shows.
     pub last_channel: Option<ChannelId>,
@@ -353,7 +358,11 @@ pub struct Connected {
 #[derive(Clone)]
 pub struct SignInFlow {
     pins: Arc<PinStore>,
-    keychain: Option<Keychain>,
+    keychain: Arc<Mutex<Option<Keychain>>>,
+    /// Whether a keychain that did not open is asked again at a sign-in.
+    reopen: bool,
+    /// Tokens of accounts that are not remembered: kept for this run only.
+    session_tokens: Arc<Mutex<HashMap<(String, UserId), SecretString>>>,
     policy: AddrPolicy,
     options: TransportOptions,
     /// Where account folders live (warm start, D-194); `None` keeps
@@ -366,7 +375,7 @@ pub struct SignInFlow {
 impl std::fmt::Debug for SignInFlow {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SignInFlow")
-            .field("keychain", &self.keychain.is_some())
+            .field("keychain", &self.keychain().is_some())
             .field("policy", &self.policy)
             .finish_non_exhaustive()
     }
@@ -377,7 +386,9 @@ impl SignInFlow {
     pub fn new(pins: Arc<PinStore>, keychain: Option<Keychain>, policy: AddrPolicy) -> Self {
         Self {
             pins,
-            keychain,
+            keychain: Arc::new(Mutex::new(keychain)),
+            reopen: false,
+            session_tokens: Arc::default(),
             policy,
             options: TransportOptions::default(),
             paths: None,
@@ -415,7 +426,75 @@ impl SignInFlow {
                 None
             }
         };
-        Self::new(pins, keychain, AddrPolicy::default())
+        let mut flow = Self::new(pins, keychain, AddrPolicy::default());
+        flow.reopen = true;
+        flow
+    }
+
+    fn keychain(&self) -> Option<Keychain> {
+        let held = self.keychain.lock();
+        held.unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// The keychain, asked for again when it did not open before (a keyring
+    /// still locked at start).
+    async fn opened_keychain(&self) -> Option<Keychain> {
+        if let Some(open) = self.keychain() {
+            return Some(open);
+        }
+        if !self.reopen {
+            return None;
+        }
+        match Keychain::open_system().await {
+            Ok(k) => {
+                let held = self.keychain.lock();
+                *held.unwrap_or_else(PoisonError::into_inner) = Some(k.clone());
+                Some(k)
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "the OS keychain still does not open");
+                None
+            }
+        }
+    }
+
+    fn session_tokens(&self) -> MutexGuard<'_, HashMap<(String, UserId), SecretString>> {
+        let held = self.session_tokens.lock();
+        held.unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Drops the sign-in token of `user` at the server `key`, from memory
+    /// and the keychain. Returns whether it is gone.
+    pub async fn forget_token(&self, key: &str, user: UserId) -> bool {
+        self.session_tokens().remove(&(key.to_owned(), user));
+        let Some(keychain) = self.keychain() else {
+            return true;
+        };
+        match KeychainAccount::new(AccountKind::Token, user, key) {
+            Ok(account) => keychain.delete(&account).await.is_ok(),
+            Err(_) => false,
+        }
+    }
+
+    /// Removes what a log out takes from the keychain for `user` at the
+    /// server `key` (token, remembered password, outbox key). Returns whether
+    /// it all went; without a keychain nothing can be said, so `false`.
+    pub async fn remove_sign_in(&self, key: &str, user: UserId) -> bool {
+        let Some(keychain) = self.opened_keychain().await else {
+            return false;
+        };
+        let mut all = true;
+        for kind in [
+            AccountKind::Token,
+            AccountKind::Password,
+            AccountKind::OutboxKey,
+        ] {
+            all &= match KeychainAccount::new(kind, user, key) {
+                Ok(name) => keychain.delete(&name).await.is_ok(),
+                Err(_) => false,
+            };
+        }
+        all
     }
 
     /// Removes the folders and keychain entries of `users` at the server
@@ -439,10 +518,19 @@ impl SignInFlow {
         logout: impl Fn(SecretString) -> F,
     ) -> bool {
         let mut all = self.remove_account_dirs(key, users).await;
-        let Some(keychain) = &self.keychain else {
+        let mut tokens: Vec<SecretString> = {
+            let mut held = self.session_tokens();
+            users
+                .iter()
+                .filter_map(|&user| held.remove(&(key.to_owned(), user)))
+                .collect()
+        };
+        let Some(keychain) = self.keychain() else {
+            for token in tokens {
+                let _ = tokio::time::timeout(FORGET_LOGOUT, logout(token)).await;
+            }
             return all;
         };
-        let mut tokens = Vec::new();
         for &user in users {
             if let Ok(name) = KeychainAccount::new(AccountKind::Token, user, key)
                 && let Ok(Some(token)) = keychain.get(&name).await
@@ -491,7 +579,7 @@ impl SignInFlow {
     /// The password remembered for `user` at the server `key`, if the
     /// keychain holds one.
     pub async fn saved_password(&self, key: &str, user: UserId) -> SavedPassword {
-        let Some(keychain) = &self.keychain else {
+        let Some(keychain) = self.opened_keychain().await else {
             return SavedPassword::Unreadable;
         };
         let Ok(account) = KeychainAccount::new(AccountKind::Password, user, key) else {
@@ -507,10 +595,11 @@ impl SignInFlow {
         }
     }
 
-    /// The session kept in the keychain for `user` at `target`, when the
-    /// server still accepts it: signing in again needs no password and no
-    /// code, and the server lists no new device. A token the server ended is
-    /// removed; `None` then, and when none was kept.
+    /// The session kept for `user` at `target`, when the server still
+    /// accepts it: signing in again needs no password and no code, and the
+    /// server lists no new device. A token the server ended is removed;
+    /// `None` then, and when none was kept. The keychain's token counts
+    /// only for a `remembered` account; one found for another is removed.
     ///
     /// # Errors
     ///
@@ -520,22 +609,40 @@ impl SignInFlow {
         &self,
         target: &Target,
         user: UserId,
+        remembered: bool,
     ) -> Result<Option<SignedIn>, FlowError> {
-        let Some(keychain) = &self.keychain else {
+        let key = target.key().as_str();
+        let held = self.session_tokens().get(&(key.to_owned(), user)).cloned();
+        if let Some(token) = held {
+            return Ok(
+                match check_kept_session(&*target.api(), token, user).await? {
+                    KeptSession::Live(signed) => Some(signed),
+                    KeptSession::Refused => None,
+                    KeptSession::Ended => {
+                        self.session_tokens().remove(&(key.to_owned(), user));
+                        None
+                    }
+                },
+            );
+        }
+        if !remembered {
+            self.forget_token(key, user).await;
+            return Ok(None);
+        }
+        let Some(keychain) = self.opened_keychain().await else {
             return Ok(None);
         };
-        let Ok(account) = KeychainAccount::new(AccountKind::Token, user, target.key().as_str())
-        else {
+        let Ok(account) = KeychainAccount::new(AccountKind::Token, user, key) else {
             return Ok(None);
         };
-        kept_session(keychain, &account, &*target.api(), user).await
+        kept_session(&keychain, &account, &*target.api(), user).await
     }
 
     /// Remembers `password` for `user` at the server `key` (read back
     /// before it counts). Call only after `connect` returned `Ok` for that
     /// profile (section 3.5). Without a keychain nothing is saved.
     pub async fn save_password(&self, key: &str, user: UserId, password: SecretString) -> bool {
-        let Some(keychain) = &self.keychain else {
+        let Some(keychain) = self.keychain() else {
             return false;
         };
         let Ok(account) = KeychainAccount::new(AccountKind::Password, user, key) else {
@@ -553,7 +660,7 @@ impl SignInFlow {
     /// Forgets the password remembered for `user` at the server `key`.
     /// Absent counts as removed.
     pub async fn drop_password(&self, key: &str, user: UserId) -> bool {
-        let Some(keychain) = &self.keychain else {
+        let Some(keychain) = self.keychain() else {
             return true;
         };
         match KeychainAccount::new(AccountKind::Password, user, key) {
@@ -716,7 +823,9 @@ impl SignInFlow {
         Ok(self.pins.confirm(pending)?)
     }
 
-    /// Starts the session, then saves the token (in that order).
+    /// Starts the session, then keeps the token (in that order): in the
+    /// keychain when the account is `remembered`, else for this run only,
+    /// removing one saved before.
     ///
     /// # Errors
     ///
@@ -728,7 +837,9 @@ impl SignInFlow {
         client: &ClientHandle,
         target: &Target,
         signed: SignedIn,
+        remembered: bool,
     ) -> Result<Connected, Box<Retry<SignedIn>>> {
+        let keychain = self.opened_keychain().await;
         let user = signed.user.as_ref().map(|u| u.id);
         let user_name = signed.user.as_ref().map(|u| {
             u.display_name
@@ -745,7 +856,7 @@ impl SignInFlow {
         );
         params.first_sign_in = true;
         let mut last_channel = None;
-        let account = match (user, &self.keychain) {
+        let account = match (user, &keychain) {
             (Some(user), Some(keychain)) => {
                 let warm = match self.paths.clone() {
                     Some(paths) => {
@@ -789,18 +900,30 @@ impl SignInFlow {
             _ => None,
         };
         let kept = signed.kept;
-        let account = account.filter(|_| !kept);
+        let account = account.filter(|_| !kept && remembered);
         let token = signed.token.clone();
-        match connect_then_remember(client, self.keychain.as_ref(), params, account, token).await {
-            Ok((session, token_saved)) => Ok(Connected {
-                session,
-                server: key,
-                user,
-                user_name,
-                token_saved: token_saved || kept,
-                last_channel,
-                drafts: client.drafts(session),
-            }),
+        match connect_then_remember(client, keychain.as_ref(), params, account, token.clone()).await
+        {
+            Ok((session, token_saved)) => {
+                if let Some(user) = user {
+                    if remembered {
+                        self.session_tokens().remove(&(key.clone(), user));
+                    } else {
+                        self.forget_token(&key, user).await;
+                        self.session_tokens().insert((key.clone(), user), token);
+                    }
+                }
+                Ok(Connected {
+                    session,
+                    server: key,
+                    user,
+                    user_name,
+                    token_saved: token_saved || (kept && remembered),
+                    has_keychain: keychain.is_some(),
+                    last_channel,
+                    drafts: client.drafts(session),
+                })
+            }
             Err(e) => Err(Box::new(Retry {
                 state: signed,
                 error: e.into(),
@@ -949,6 +1072,26 @@ mod tests {
     /// A kept token signs in while the server accepts it. One the server
     /// ended, or another account's, is removed; that of an account that may
     /// not sign in now stays, and the sign-in says why.
+    /// Edge case: an earlier build left a token for an account that is not
+    /// remembered. It is removed, not used.
+    #[tokio::test]
+    async fn a_token_of_an_account_not_remembered_is_removed_unused() {
+        let keychain = Keychain::new(Arc::new(KeyringBackend::in_memory().unwrap()));
+        let flow = SignInFlow::new(
+            Arc::new(PinStore::new(None)),
+            Some(keychain.clone()),
+            AddrPolicy::default(),
+        );
+        let user = FAKE_USER;
+        let target = flow.target("chat.example").unwrap();
+        let account =
+            KeychainAccount::new(AccountKind::Token, user, target.key().as_str()).unwrap();
+        keychain.set(&account, FAKE_TOKEN.into()).await.unwrap();
+        let found = flow.kept_session(&target, user, false).await;
+        assert!(matches!(found, Ok(None)), "{found:?}");
+        assert!(keychain.get(&account).await.unwrap().is_none());
+    }
+
     #[tokio::test]
     async fn a_kept_session_lasts_until_the_server_ends_it() {
         let keychain = Keychain::new(Arc::new(KeyringBackend::in_memory().unwrap()));
@@ -1049,7 +1192,8 @@ mod tests {
                 api_code: None,
             })
         };
-        assert_eq!(http(401).kind(), FailureKind::InvalidCredentials);
+        // A bare 401 is not the server's word about the password.
+        assert_eq!(http(401).kind(), FailureKind::Server);
         assert_eq!(http(429).kind(), FailureKind::RateLimited);
         assert_eq!(http(500).kind(), FailureKind::Server);
         let coded = |status, code| http_kind(status, Some(code));
@@ -1150,7 +1294,7 @@ mod tests {
         assert_eq!(
             lost(TransportError::Http {
                 status: 401,
-                api_code: None
+                api_code: Some(RestErrorCode::Unauthorized)
             }),
             FailureKind::InvalidCredentials
         );

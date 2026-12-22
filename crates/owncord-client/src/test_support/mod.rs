@@ -22,7 +22,7 @@ pub fn unreachable_server() -> crate::FlowError {
 pub fn refused_password() -> crate::FlowError {
     crate::FlowError::from(owncord_transport::TransportError::Http {
         status: 401,
-        api_code: None,
+        api_code: Some(owncord_proto::RestErrorCode::Unauthorized),
     })
 }
 

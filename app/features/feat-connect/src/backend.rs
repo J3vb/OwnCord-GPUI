@@ -109,17 +109,29 @@ pub enum SignInNote {
     RecoveryCodesLeft(u32),
     /// The password was to be remembered and could not be saved.
     PasswordNotSaved,
+    /// The system keychain did not open.
+    NoKeychain,
+    /// A log out left something in the keychain or on disk.
+    LogOutNotRemoved,
+    /// The server did not get the log out.
+    LogOutNotTold,
+    /// A removed server left something behind on this PC.
+    ServerNotCleared,
 }
 
 impl SignInNote {
     /// The note about the server shown as `server`, until it is closed.
-    pub(crate) fn toast(self, server: &str) -> Toast {
+    pub fn toast(self, server: &str) -> Toast {
         let text = match self {
             Self::RecoveryCodesLeft(0) => Text::new(Key::RecoveryCodesNone),
             Self::RecoveryCodesLeft(n) => {
                 Text::new(Key::RecoveryCodesLeft).arg("count", n.to_string())
             }
             Self::PasswordNotSaved => Text::new(Key::PasswordNotSaved),
+            Self::NoKeychain => Text::new(Key::NoKeychain),
+            Self::LogOutNotRemoved => Text::new(Key::LogOutNotRemoved),
+            Self::LogOutNotTold => Text::new(Key::LogOutNotTold),
+            Self::ServerNotCleared => Text::new(Key::ServerNotCleared),
         };
         Toast::new(ToastKind::Warning, text.arg("server", server.to_owned())).sticky()
     }
@@ -234,6 +246,9 @@ pub trait ConnectBackend: 'static {
     /// The saved server to sign in to at launch: `Some` at most once per
     /// app run, so a later sign-in screen does not sign in by itself.
     fn take_auto_connect(&self) -> Option<String>;
+    /// The launch sign-in did not get through before its screen closed: the
+    /// next one may try.
+    fn return_auto_connect(&self) {}
     /// Reads the current client's saved servers off the UI thread (UI-34);
     /// empty when it is not on this PC or has none.
     fn import_offer(&self, _cx: &mut App) -> Task<Vec<ImportServer>> {

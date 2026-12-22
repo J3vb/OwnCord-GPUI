@@ -43,6 +43,8 @@ struct Fake {
     /// (use_saved, remember, auto_login) of each sign-in.
     choices: RefCell<Vec<(bool, bool, bool)>>,
     auto: RefCell<Option<String>>,
+    /// How often the launch sign-in was given back.
+    returned: std::cell::Cell<u32>,
     /// The current client's servers the import offers.
     offer: RefCell<Vec<ImportServer>>,
     answered: std::cell::Cell<bool>,
@@ -190,6 +192,9 @@ impl ConnectBackend for Shared {
     fn take_auto_connect(&self) -> Option<String> {
         self.0.auto.borrow_mut().take()
     }
+    fn return_auto_connect(&self) {
+        self.0.returned.set(self.0.returned.get() + 1);
+    }
     fn import_offer(&self, _cx: &mut App) -> Task<Vec<ImportServer>> {
         Task::ready(self.0.offer.borrow().clone())
     }
@@ -241,6 +246,7 @@ fn saved(key: &str, name: &str, username: &str) -> SavedServer {
         username: username.into(),
         last_connected: None,
         accounts: Vec::new(),
+        unremoved: Vec::new(),
         remembered: None,
         auto_login: false,
         external_content: None,
@@ -1693,4 +1699,54 @@ fn a_sign_in_note_stays_until_it_is_closed(cx: &mut TestAppContext) {
     let said: Vec<_> = said.iter().map(|t| t.message.clone()).collect();
     assert_eq!(said.len(), 2, "{said:?}");
     assert!(said.iter().all(|t| t.contains("chat.example")), "{said:?}");
+}
+
+/// Edge case: the window closes to the tray while a sign-in is under way. It
+/// goes on, and the session gets its tab.
+#[gpui::test]
+fn a_sign_in_outlives_its_window(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake {
+        retry_delay: Duration::from_secs(1),
+        ..Fake::default()
+    });
+    fake.replies.borrow_mut().push_back(Ok(connected()));
+    let (view, models, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.simulate_input("chat.example:8443");
+    vcx.simulate_keystrokes("tab");
+    vcx.simulate_input("alice");
+    vcx.simulate_keystrokes("tab");
+    vcx.simulate_input("hunter2");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    vcx.update(|window, _| window.remove_window());
+    drop(view);
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.run_until_parked();
+    let active = cx.read_entity(&models, |m, cx| {
+        m.servers.read(cx).active().and_then(|e| e.session)
+    });
+    assert_eq!(active, Some(session()));
+}
+
+/// Auto connect that did not get through before the window closed is handed
+/// to the next sign-in screen.
+#[gpui::test]
+fn an_unfinished_auto_connect_is_tried_again(cx: &mut TestAppContext) {
+    let fake = Rc::new(Fake {
+        retry_delay: Duration::from_secs(1),
+        servers: RefCell::new(vec![remembered("chat.example:8443", "Chat", "alice", true)]),
+        auto: RefCell::new(Some("chat.example:8443".into())),
+        ..Fake::default()
+    });
+    fake.replies
+        .borrow_mut()
+        .push_back(Err(FailureKind::Unreachable.into()));
+    let (view, _models, mut vcx) = open(cx, Rc::clone(&fake));
+    vcx.run_until_parked();
+    assert_eq!(fake.calls.borrow().len(), 1, "auto connect started");
+    vcx.update(|window, _| window.remove_window());
+    drop(view);
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.run_until_parked();
+    assert_eq!(fake.returned.get(), 1);
 }

@@ -86,7 +86,12 @@ pub struct ConnectView {
     remember: bool,
     auto_login: bool,
     notices: Vec<SavedFileNotice>,
+    /// The wait before the next try at a busy server.
     step: Option<Task<()>>,
+    /// Counts the steps started: only the newest one's answer is shown.
+    job: u64,
+    /// The running sign-in is the one Auto connect started.
+    auto: bool,
     /// Sends six typed digits once no more is typed.
     code_wait: Option<Task<()>>,
     /// The last health answer per saved server key (UI-01).
@@ -161,8 +166,16 @@ impl ConnectView {
             cx.defer_in(window, move |this: &mut Self, window, cx| {
                 this.pick_server(&key, window, cx);
                 this.submit(window, cx);
+                this.auto = this.flow.is_busy();
             });
         }
+        // Closed with its window while Auto connect waits for the user: the
+        // next screen tries again. A step still running decides for itself.
+        subs.push(cx.on_release(|this: &mut Self, _| {
+            if this.auto && (this.step.is_some() || !this.flow.is_busy()) {
+                this.backend.return_auto_connect();
+            }
+        }));
         Self {
             flow: ConnectFlow::new(),
             host,
@@ -182,6 +195,8 @@ impl ConnectView {
             auto_login: false,
             notices,
             step: None,
+            job: 0,
+            auto: false,
             health: std::collections::HashMap::new(),
             code_wait: None,
             _health_checks: Self::check_health_now_and_then(cx),
@@ -199,11 +214,14 @@ impl ConnectView {
         cx.spawn(async move |this, cx| {
             let mut waited = std::time::Duration::ZERO;
             loop {
-                let Ok(servers) = this.update(cx, |v, _| {
-                    v.servers
-                        .iter()
-                        .map(|s| (s.key.clone(), s.address.clone()))
-                        .collect::<Vec<_>>()
+                let Ok(Some(servers)) = this.update(cx, |v, _| {
+                    // Behind a server's chat nobody sees the answers.
+                    v.shown.then(|| {
+                        v.servers
+                            .iter()
+                            .map(|s| (s.key.clone(), s.address.clone()))
+                            .collect::<Vec<_>>()
+                    })
                 }) else {
                     return;
                 };
@@ -329,15 +347,8 @@ impl ConnectView {
         // Settings read the current client again, and an import takes what
         // was read last: the card must list the same servers.
         self._import_read = Self::read_import_offer(cx);
-        let unasked: Vec<(String, String)> = self
-            .servers
-            .iter()
-            .filter(|s| !self.health.contains_key(&s.key))
-            .map(|s| (s.key.clone(), s.address.clone()))
-            .collect();
-        for (key, address) in unasked {
-            self.check_one(key, address, cx);
-        }
+        // The checks stopped while the screen was not shown.
+        self._health_checks = Self::check_health_now_and_then(cx);
         cx.notify();
     }
 
@@ -856,6 +867,7 @@ impl ConnectView {
         if self.sign_in_blocked() {
             return;
         }
+        self.auto = false;
         let host = self.host.value(cx);
         let key = server_key_of(&host);
         if self.show_open_server(key.as_ref().map(|k| k.as_str()), cx) {
@@ -931,6 +943,7 @@ impl ConnectView {
     pub fn cancel_busy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.flow.stage() == &Stage::Busy && self.flow.back_to_form() {
             self.step = None;
+            self.job += 1;
             self.backend.abandon();
             self.password.focus(window, cx);
             cx.notify();
@@ -976,12 +989,35 @@ impl ConnectView {
     fn run(&mut self, task: StepTask, window: &mut Window, cx: &mut Context<Self>) {
         self.hold_dialog(cx);
         cx.notify();
-        // Replacing the task drops (cancels) any older step.
-        self.step = Some(cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            this.update_in(cx, |this, window, cx| this.finish(result, window, cx))
-                .ok();
-        }));
+        self.step = None;
+        self.job += 1;
+        let job = self.job;
+        let auto = self.auto;
+        let models = self.models.clone();
+        let backend = Rc::clone(&self.backend);
+        let handle = window.window_handle();
+        // Detached: a sign-in under way goes on when the window closes to
+        // the tray, and its session still gets its tab.
+        cx.spawn(async move |this, cx| {
+            let mut result = Some(task.await);
+            let _ = handle.update(cx, |_, window, cx| {
+                this.update(cx, |this, cx| {
+                    if this.job == job
+                        && let Some(result) = result.take()
+                    {
+                        this.finish(result, window, cx);
+                    }
+                })
+            });
+            match result {
+                Some(Ok(BackendStep::Connected(info))) => {
+                    cx.update(|cx| apply_signed_in(info, &models, &backend.saved_servers(), cx));
+                }
+                Some(_) if auto && this.upgrade().is_none() => backend.return_auto_connect(),
+                _ => {}
+            }
+        })
+        .detach();
     }
 
     fn finish(
@@ -1088,70 +1124,14 @@ impl ConnectView {
     }
 
     fn connected(&mut self, info: SignedInfo, window: &mut Window, cx: &mut Context<Self>) {
+        self.auto = false;
         self.dialog = None;
         self.close_prompts(cx);
         self.password.set_value("", window, cx);
         self.servers = self.backend.saved_servers();
         self.selected = Some(info.server.to_string());
         self.code.set_value("", window, cx);
-        let models = self.models.read(cx);
-        let (servers, navigator) = (models.servers.clone(), models.navigator.clone());
-        // Before the navigator opens a channel, whose composer takes its
-        // draft back.
-        let drafts = models.drafts.clone();
-        drafts.update(cx, |d, _| {
-            for (channel, draft) in info.drafts {
-                let key = DraftKey {
-                    session: info.session,
-                    channel,
-                };
-                d.set(key, draft.into());
-            }
-        });
-        let models = self.models.read(cx);
-        // The last channel is in the warm start the session showed first;
-        // once the tree holds this session and the channel is gone (a
-        // `ready` already removed it), the server opens instead.
-        let tree = models.tree_of(info.session, cx);
-        let last_channel = info
-            .last_channel
-            .filter(|c| tree.is_none_or(|t| t.session().is_none() || t.channel(*c).is_some()));
-        let name = self
-            .servers
-            .iter()
-            .find(|s| s.key == *info.server)
-            .map_or(&*info.server, SavedServer::shown_name);
-        servers.update(cx, |s, cx| {
-            let mut changed = s.signed_in(&info.server, name, info.session);
-            if let Some(name) = &info.user_name {
-                changed |= s.set_user_name(info.session, name);
-            }
-            if let Some(user) = info.user {
-                changed |= s.set_user(info.session, user);
-            }
-            if changed {
-                cx.notify();
-            }
-        });
-        self.models
-            .update(cx, |m, cx| m.signed_in(info.session, cx));
-        for note in info.notes {
-            note.toast(name).show(cx);
-        }
-        navigator.update(cx, |n, cx| {
-            // The user asked for something else here meanwhile: the new
-            // server waits in its tab.
-            if n.main() == Route::Connect && n.is_wanted_on_connect() {
-                return;
-            }
-            let opened = match last_channel {
-                Some(channel) => n.open_channel(info.session, channel),
-                None => n.open_server(info.session),
-            };
-            if opened {
-                cx.notify();
-            }
-        });
+        apply_signed_in(info, &self.models, &self.servers, cx);
     }
 
     fn field(
@@ -1780,6 +1760,71 @@ impl ConnectView {
             )
             .into_any_element()
     }
+}
+
+/// Puts a finished sign-in into the app: its drafts, its tab and, when the
+/// sign-in screen is still shown, its place. Needs no window.
+fn apply_signed_in(
+    info: SignedInfo,
+    models: &Entity<ViewModels>,
+    saved: &[SavedServer],
+    cx: &mut App,
+) {
+    let m = models.read(cx);
+    let (servers, navigator) = (m.servers.clone(), m.navigator.clone());
+    // Before the navigator opens a channel, whose composer takes its
+    // draft back.
+    let drafts = m.drafts.clone();
+    drafts.update(cx, |d, _| {
+        for (channel, draft) in info.drafts {
+            let key = DraftKey {
+                session: info.session,
+                channel,
+            };
+            d.set(key, draft.into());
+        }
+    });
+    // The last channel is in the warm start the session showed first;
+    // once the tree holds this session and the channel is gone (a
+    // `ready` already removed it), the server opens instead.
+    let tree = models.read(cx).tree_of(info.session, cx);
+    let last_channel = info
+        .last_channel
+        .filter(|c| tree.is_none_or(|t| t.session().is_none() || t.channel(*c).is_some()));
+    let name = saved
+        .iter()
+        .find(|s| s.key == *info.server)
+        .map_or(&*info.server, SavedServer::shown_name);
+    servers.update(cx, |s, cx| {
+        let mut changed = s.signed_in(&info.server, name, info.session);
+        if let Some(name) = &info.user_name {
+            changed |= s.set_user_name(info.session, name);
+        }
+        if let Some(user) = info.user {
+            changed |= s.set_user(info.session, user);
+        }
+        if changed {
+            cx.notify();
+        }
+    });
+    models.update(cx, |m, cx| m.signed_in(info.session, cx));
+    for note in info.notes {
+        note.toast(name).show(cx);
+    }
+    navigator.update(cx, |n, cx| {
+        // The user asked for something else here meanwhile: the new
+        // server waits in its tab.
+        if n.main() == Route::Connect && n.is_wanted_on_connect() {
+            return;
+        }
+        let opened = match last_channel {
+            Some(channel) => n.open_channel(info.session, channel),
+            None => n.open_server(info.session),
+        };
+        if opened {
+            cx.notify();
+        }
+    });
 }
 
 /// Who signed in last on a saved server and when: "alder · 22 Dec, 18:02".

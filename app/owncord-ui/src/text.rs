@@ -2366,6 +2366,14 @@ pub enum Key {
     RecoveryCodesLeft,
     /// Remember password was ticked and nothing could be saved.
     PasswordNotSaved,
+    /// The system keychain did not open.
+    NoKeychain,
+    /// A log out left something behind on this PC.
+    LogOutNotRemoved,
+    /// The server did not get the log out.
+    LogOutNotTold,
+    /// A removed server left something behind on this PC.
+    ServerNotCleared,
     /// A saved server's row: "{user} \u{b7} {when}".
     ServerLastUser,
     /// A saved server never connected to.
@@ -4647,6 +4655,18 @@ fn english(key: Key) -> &'static str {
         }
         Key::PasswordNotSaved => {
             "Your password for {server} could not be saved on this PC. You will need it at the next sign-in."
+        }
+        Key::NoKeychain => {
+            "Your system keychain is not available, so nothing about {server} is kept after you quit: sign-ins and drafts. Voice calls need it too. Unlock it and sign in again."
+        }
+        Key::LogOutNotRemoved => {
+            "You are logged out of {server}, but what this PC saved for the account could not all be removed. OwnCord tries again at the next start."
+        }
+        Key::LogOutNotTold => {
+            "You are logged out on this PC, but {server} did not get the message. The sign-in stays valid there until it expires."
+        }
+        Key::ServerNotCleared => {
+            "{server} was removed, but not everything saved for it could be removed or signed out."
         }
         Key::ServerLastUser => "{user} \u{b7} {when}",
         Key::ServerNever => "Never",

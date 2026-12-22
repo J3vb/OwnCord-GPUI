@@ -325,6 +325,7 @@ fn destinations(
     let mut registry = DestinationRegistry::new();
     let servers = models.read(cx).servers.clone();
     let connect = connect.naming(&servers);
+    connect.retry_removals(cx);
     connect.show_kept_icons(cx);
     ask_faces(&connect, &servers, cx);
     feat_connect::register(&mut registry, models.clone(), Rc::new(connect.clone()), cx);

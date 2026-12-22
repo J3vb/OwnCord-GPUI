@@ -117,7 +117,7 @@ fn refused(route: Route, e: &TransportError) -> AccountError {
         (_, 403, Some(Code::LoginSessionRequired)) => AccountError::Failed,
         (Route::Password, 403, _) => AccountError::WrongPassword,
         (Route::Password, 400, _) => AccountError::NewPassword,
-        (Route::TotpConfirm, 401, _) => AccountError::WrongCode,
+        (Route::TotpConfirm, 401, Some(Code::Unauthorized)) => AccountError::WrongCode,
         (Route::TotpConfirm, 400, Some(Code::BadRequest)) => AccountError::SetupExpired,
         (Route::TotpEnable | Route::Codes, 409, _) => AccountError::TotpChanged,
         (Route::TotpDisable, 403, _) => AccountError::TotpRequired,
@@ -261,7 +261,13 @@ impl Account {
     /// Whether the server says it does not know this sign-in any more.
     async fn sign_in_gone(&self) -> bool {
         let me = self.transport.get(ME, Some(&self.token), None).await;
-        matches!(me, Err(TransportError::Http { status: 401, .. }))
+        matches!(
+            me,
+            Err(TransportError::Http {
+                status: 401,
+                api_code: Some(owncord_proto::RestErrorCode::Unauthorized),
+            })
+        )
     }
 
     async fn read(&self, path: &str) -> AccountResult<Vec<u8>> {

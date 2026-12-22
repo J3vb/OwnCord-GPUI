@@ -1931,10 +1931,9 @@ impl Task {
             self.set_state(ConnectionState::Connecting { attempt });
             // Cancel safety: dropping the dial future closes the half-open
             // connection; nothing is lost.
-            let dialled = tokio::select! {
-                biased;
-                () = self.stop.cancelled() => return self.drain(None).await,
-                r = self.connector.connect() => r,
+            let connector = Arc::clone(&self.connector);
+            let Some((dialled, network_up)) = self.serve_dial(connector.connect()).await else {
+                return self.drain(None).await;
             };
             let socket = match dialled {
                 Ok(s) => s,
@@ -1955,7 +1954,10 @@ impl Task {
                     continue;
                 }
                 Err(_) => {
-                    wait = Wait::For(self.backoff.fail(&mut self.rng));
+                    let d = self.backoff.fail(&mut self.rng);
+                    // The network came back while this dial ran: it says
+                    // nothing about the next one.
+                    wait = if network_up { Wait::Now } else { Wait::For(d) };
                     continue;
                 }
             };
@@ -2073,6 +2075,43 @@ impl Task {
                     }
                     Some(c) => self.handle_command(c, None),
                     None => return false,
+                },
+                changed = self.panes.changed(), if self.panes_open => self.on_panes(changed, None),
+                Some((ticket, result)) = self.history_rx.recv() => self.finish_fetch(ticket, result, false),
+                Some((ticket, result)) = self.page_rx.recv() => self.finish_page(ticket, result),
+                Some(done) = self.dm_rx.recv() => self.finish_dm(done),
+                Some(read) = self.lists_rx.recv() => self.finish_list_read(read),
+                Some(r) = self.act_rx.recv() => self.on_act_result(r),
+                permit = voice_room.reserve(), if backlog => self.on_voice_room(permit),
+            }
+        }
+    }
+
+    /// Runs `dial` while commands, pane changes and answers are served as
+    /// between dials: it may take as long as the connection limits allow.
+    /// Returns its result and whether the network came up meanwhile; `None`
+    /// when the session is to stop.
+    async fn serve_dial<T>(&mut self, dial: impl Future<Output = T>) -> Option<(T, bool)> {
+        tokio::pin!(dial);
+        let mut network_up = false;
+        loop {
+            // A clone, so the `reserve` arm does not borrow `self`.
+            let voice_room = self.voice_tx.clone();
+            let backlog = self.voice_backlog();
+            let calls_at = self.calls_due();
+            // Cancel safety: `dial` is pinned across turns; every other arm
+            // is cancel-safe as in `wait_before_dial`.
+            tokio::select! {
+                biased;
+                () = self.stop.cancelled() => return None,
+                r = &mut dial => return Some((r, network_up)),
+                () = sleep_until(calls_at.unwrap_or_else(Instant::now)), if calls_at.is_some() => {
+                    self.calls_tick(None);
+                }
+                cmd = self.commands.recv() => match cmd {
+                    Some(SessionCommand::NetworkUp) => network_up = true,
+                    Some(c) => self.handle_command(c, None),
+                    None => return None,
                 },
                 changed = self.panes.changed(), if self.panes_open => self.on_panes(changed, None),
                 Some((ticket, result)) = self.history_rx.recv() => self.finish_fetch(ticket, result, false),

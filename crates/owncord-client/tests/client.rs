@@ -30,7 +30,9 @@ use owncord_client::{
     TeardownKind, VoiceNotice, connect_then_remember, load_identity, recover, register, sign_in,
 };
 use owncord_core::{ConnectionState, DeltaKind, SessionConfig, VisiblePanes, VoiceSignal};
-use owncord_platform::{AccountKind, Keychain, KeychainAccount, KeyringBackend};
+use owncord_platform::{
+    AccountKind, Keychain, KeychainAccount, KeyringBackend, PlatformError, SecretBackend,
+};
 use owncord_proto::payloads::{
     LoginOutcome, LoginRequest, RecoverRequest, RegisterOutcome, RegisterRequest, RestUser,
     VerifyTotpRequest, VoiceQuality, VoiceStateRow,
@@ -1581,6 +1583,72 @@ async fn a_sign_in_waits_for_a_sign_out_in_progress() {
     connected(&h, next).await;
     h.shutdown().await;
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A keychain whose deletes each take a while, over an in-memory one, and
+/// which counts the ones that finished.
+struct SlowDeletes(KeyringBackend, Arc<AtomicUsize>);
+
+impl SecretBackend for SlowDeletes {
+    fn get(&self, account: &str) -> Result<Option<SecretString>, PlatformError> {
+        self.0.get(account)
+    }
+
+    fn set(&self, account: &str, secret: &str) -> Result<(), PlatformError> {
+        self.0.set(account, secret)
+    }
+
+    fn delete(&self, account: &str) -> Result<(), PlatformError> {
+        let (_tx, rx) = std::sync::mpsc::sync_channel::<()>(1);
+        let _ = rx.recv_timeout(Duration::from_millis(900));
+        let done = self.0.delete(account);
+        self.1.fetch_add(1, Ordering::SeqCst);
+        done
+    }
+}
+
+/// A keychain that takes its time does not hold the logout call back.
+#[tokio::test]
+async fn a_slow_keychain_does_not_delay_the_logout_call() {
+    let server = server();
+    let (client, _engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let deleted = Arc::new(AtomicUsize::new(0));
+    let backend = SlowDeletes(KeyringBackend::in_memory().unwrap(), Arc::clone(&deleted));
+    let keychain = Keychain::new(Arc::new(backend));
+    for k in KINDS {
+        keychain
+            .set(&entry(k), SecretString::from("secret"))
+            .await
+            .unwrap();
+    }
+    let logout = Arc::new(HeldLogout {
+        called: tokio::sync::Notify::new(),
+        release: tokio::sync::watch::Sender::new(false),
+    });
+    let mut data = account(&keychain);
+    data.api = logout.clone();
+    let mut p = params(&server, A);
+    p.account = Some(data);
+    let sid = h.connect(p).await.unwrap();
+    connected(&h, sid).await;
+    let called = logout.called.notified();
+    let teardown = tokio::spawn({
+        let h = h.clone();
+        async move { h.teardown(sid, TeardownKind::SignOut).await }
+    });
+    called.await;
+    assert!(
+        deleted.load(Ordering::SeqCst) < 3,
+        "the keychain is still busy"
+    );
+    logout.release.send_replace(true);
+    let report = teardown.await.unwrap();
+    assert!(
+        !report.logout_failed && !report.cleanup_failed,
+        "{report:?}"
+    );
+    h.shutdown().await;
 }
 
 /// The sign-in flow writes the token to the keychain only after `connect`

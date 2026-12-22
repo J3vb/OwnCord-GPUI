@@ -385,7 +385,8 @@ Teardown is ordered and the first step is synchronous:
 4. **Cache** (sign-out and forget only): delete caches, keychain entries and
    outbox for that (server, account), then call the logout endpoint
    (`POST /api/v1/auth/logout`, bounded 2 s) when signing out, so quitting
-   during the call leaves no local data behind. Sign-out removes the token,
+   during the call leaves no local data behind. A removal still waiting on
+   the keychain after 1 s no longer holds the call back. Sign-out removes the token,
    remembered password and outbox key entries and the account's data and
    cache directories, and keeps the identity key, so a later sign-in keeps
    the voice identity others have pinned; forget removes the identity key
