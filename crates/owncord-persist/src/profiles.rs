@@ -44,6 +44,23 @@ pub struct ProfileEntry {
     /// Sign in with the remembered password at launch (Auto connect).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub auto_login: bool,
+    /// Content from other sites on this server (UI-21): `"auto"`, `"ask"`,
+    /// or absent when the user has not chosen. A value that is not a short
+    /// string reads as absent.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "short_text"
+    )]
+    pub external_content: Option<String>,
+}
+
+/// A string of at most [`MAX_PROFILE_FIELD_BYTES`]; anything else is `None`.
+fn short_text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(match serde_json::Value::deserialize(d)? {
+        serde_json::Value::String(s) if s.len() <= MAX_PROFILE_FIELD_BYTES => Some(s),
+        _ => None,
+    })
 }
 
 /// The saved servers, in list order.
@@ -115,6 +132,7 @@ mod tests {
             accounts: vec![7],
             remembered: Some(7),
             auto_login: true,
+            external_content: Some("ask".into()),
         }
     }
 
@@ -131,6 +149,25 @@ mod tests {
         let raw = std::fs::read_to_string(&file).unwrap();
         assert!(raw.contains("\"later\""), "unknown keys are kept");
         assert!(owncord_platform::is_owner_only(&file).unwrap());
+    }
+
+    #[test]
+    fn an_odd_external_content_value_reads_as_absent() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("profiles.json");
+        let long = "a".repeat(MAX_PROFILE_FIELD_BYTES + 1);
+        let body = format!(
+            r#"{{"version":1,"servers":[{{"key":"a","address":"a","external_content":5}},{{"key":"b","address":"b","external_content":"{long}"}},{{"key":"c","address":"c","external_content":null}},{{"key":"d","address":"d","external_content":"ask"}}]}}"#
+        );
+        std::fs::write(&file, body).unwrap();
+        let doc = ProfileFile::load(&file).unwrap();
+        let read: Vec<_> = doc
+            .value
+            .servers
+            .iter()
+            .map(|e| e.external_content.as_deref())
+            .collect();
+        assert_eq!(read, [None, None, None, Some("ask")]);
     }
 
     #[test]

@@ -9,25 +9,29 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
 use owncord_proto::payloads::{
-    Capabilities, ChatDeleted, ChatEdited, ChatMessage, ChatSendOk, DmSummary, MessageLinkPreviews,
-    MessagePage, ReadyChannel, VoiceE2eeAnnounceIn, VoiceStateRow,
+    Capabilities, ChatDeleted, ChatEdited, ChatMessage, ChatSendOk, DmRequest, DmRequestList,
+    DmSummary, MessageLinkPreviews, MessagePage, ReadyChannel, VoiceE2eeAnnounceIn, VoiceStateRow,
 };
-use owncord_proto::{ChannelId, ClientMessageId, MessageId, RequestId, UserId, WsErrorCode};
+use owncord_proto::{
+    ChannelId, ClientMessageId, DmRequestId, MessageId, RequestId, UserId, WsErrorCode,
+};
 
 use tokio::time::Instant;
 
 use crate::delta::{DeltaKind, HistoryEdge, Rev, WindowKey};
+use crate::dm_requests::{RequestRead, RequestRow, RequestState};
 use crate::dms::DmState;
 use crate::members::{Members, ReadyMembers};
 use crate::outbox::{Ack, Outbox};
 use crate::read_state::{ReadPanes, ReadTracker};
 use crate::rows::{
-    Byline, ChannelRow, DmRow, MessageKey, MessageRow, ReplyRef, RowState, UnreadRow,
+    Byline, CardOffer, ChannelRow, DmRow, MessageKey, MessageRow, ReplyRef, RowState, UnreadRow,
 };
 use crate::server_state::ServerState;
 use crate::typing::TypingState;
 
 mod actions;
+mod thread_state;
 pub use actions::RecheckTicket;
 
 /// Rows kept per open window (section 8: 500 per open conversation).
@@ -136,6 +140,18 @@ pub struct PageTicket {
     pub dir: PageDir,
     /// The page starts past this id.
     pub from: MessageId,
+    /// The threads' live-change count when the read started.
+    pub threads_from: u64,
+}
+
+/// The DM close and `dm_channel_open` counts at one moment
+/// ([`DomainState::dm_marks`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DmMarks {
+    /// DM closes so far.
+    pub closes: u64,
+    /// `dm_channel_open` frames so far.
+    pub opens: u64,
 }
 
 /// What [`DomainState::finish_page`] asks of the session.
@@ -315,6 +331,8 @@ pub struct FetchTicket {
     /// Read the history around this message instead of the newest page
     /// (a jump, `messages/around`).
     pub anchor: Option<MessageId>,
+    /// The threads' live-change count when the fetch started.
+    pub threads_from: u64,
 }
 
 /// The per-session domain state.
@@ -330,9 +348,11 @@ pub struct DomainState {
     voice_keys: BTreeMap<UserId, (ChannelId, Arc<VoiceE2eeAnnounceIn>)>,
     members: Members,
     server: ServerState,
+    threads: crate::threads::Threads,
     typing: TypingState,
     read: ReadTracker,
     dms: DmState,
+    requests: RequestState,
     outbox: Outbox,
     visible_clock: u64,
     /// Source of page generations (see `Window::page_gen`).
@@ -455,16 +475,20 @@ impl DomainState {
         self.read_sync()
     }
 
-    /// Reads the channel being read up to the newest row its window shows,
-    /// once the window is live.
+    /// Reads each conversation being read up to the newest row its window
+    /// shows, once the window is live.
     fn read_sync(&mut self) -> Vec<DeltaKind> {
-        let shown = self.read.reading().and_then(|c| {
-            self.windows
+        let reading: Vec<ChannelId> = self.read.reading().collect();
+        let mut out = Vec::new();
+        for c in reading {
+            let shown = self
+                .windows
                 .get(&WindowKey(c))
                 .filter(|w| !w.stale && w.newer == HistoryEdge::End)
-                .and_then(|w| w.rows.keys().next_back().copied())
-        });
-        self.read.sync(shown).into_iter().collect()
+                .and_then(|w| w.rows.keys().next_back().copied());
+            out.extend(self.read.sync(c, shown));
+        }
+        out
     }
 
     /// A mark that could not be written goes back in the queue.
@@ -500,9 +524,9 @@ impl DomainState {
         self.read.take_marks(now)
     }
 
-    /// The channel whose counters the reader keeps at zero (it is read).
-    pub fn reading(&self) -> Option<ChannelId> {
-        self.read.reading()
+    /// Whether the reader keeps `channel`'s counters at zero (it is read).
+    pub fn is_reading(&self, channel: ChannelId) -> bool {
+        self.read.is_reading(channel)
     }
 
     /// A channel's unread counters.
@@ -619,6 +643,48 @@ impl DomainState {
     /// The channel tree.
     pub fn channel_tree(&self) -> Arc<[Arc<ChannelRow>]> {
         sorted_tree(&self.channels)
+    }
+
+    /// Shows a warm start before the first `ready` (D-194): its channels
+    /// and their counters. Ignored once the state holds channels.
+    pub fn seed_warm(&mut self, warm: &crate::warm::WarmStart) -> Vec<DeltaKind> {
+        if !self.channels.is_empty() || warm.channels.is_empty() {
+            return Vec::new();
+        }
+        for c in &warm.channels {
+            self.channels.insert(c.id, Arc::new(c.clone()));
+        }
+        let mut out = vec![DeltaKind::ChannelTreeChanged {
+            channels: self.channel_tree(),
+        }];
+        for (c, row) in &warm.unread {
+            if self.channels.contains_key(c) {
+                out.extend(self.read.seed(*c, *row));
+            }
+        }
+        out
+    }
+
+    /// The warm start to save: the tree (at most
+    /// [`owncord_persist::MAX_SNAPSHOT_CHANNELS`] rows), its counters, and
+    /// `last_channel` when it is still in the tree.
+    pub fn warm_start(&self, last_channel: Option<ChannelId>) -> crate::warm::WarmStart {
+        let channels: Vec<ChannelRow> = self
+            .channel_tree()
+            .iter()
+            .take(owncord_persist::MAX_SNAPSHOT_CHANNELS)
+            .map(|c| crate::warm::WarmStart::kept(c))
+            .collect();
+        let unread = channels
+            .iter()
+            .filter_map(|c| self.read.get(c.id).map(|u| (c.id, u)))
+            .collect();
+        let last_channel = last_channel.filter(|c| channels.iter().any(|r| r.id == *c));
+        crate::warm::WarmStart {
+            channels,
+            unread,
+            last_channel,
+        }
     }
 
     // ----- channels -------------------------------------------------------
@@ -779,6 +845,28 @@ impl DomainState {
         self.dms.closes()
     }
 
+    /// The close and `dm_channel_open` counts now: taken before a group
+    /// route is called, so [`DomainState::apply_dm_reply`] can tell what
+    /// the frames already said.
+    pub fn dm_marks(&self) -> DmMarks {
+        DmMarks {
+            closes: self.dms.closes(),
+            opens: self.dms.opens(),
+        }
+    }
+
+    /// The summary a group route answered with: applied like a
+    /// `dm_channel_open` (so the caller sees the change before the frame),
+    /// unless the group closed since `marks` (it must not come back) or a
+    /// `dm_channel_open` for it arrived since (the frame is at least as new
+    /// as the reply, and a reply that lost the race would undo it).
+    pub fn apply_dm_reply(&mut self, s: &DmSummary, marks: DmMarks) -> Vec<DeltaKind> {
+        if self.dms.opened_since(s.channel_id, marks.opens) {
+            return Vec::new();
+        }
+        self.apply_dm_list(std::slice::from_ref(s), marks.closes)
+    }
+
     /// `GET /api/v1/dms`, read while frames kept arriving: merged, not
     /// replaced. Each summary is applied like a `dm_channel_open` (a held
     /// DM keeps a newer last line and its live counters), a DM closed after
@@ -810,6 +898,7 @@ impl DomainState {
     /// counters; one already held keeps its live ones (the summary of an
     /// open DM carries no read pointer).
     pub fn apply_dm_open(&mut self, s: &DmSummary) -> Vec<DeltaKind> {
+        self.dms.note_frame(s.channel_id);
         let (changed, added) = self.dms.open(s);
         let mut out = Vec::new();
         if added || self.read.get(s.channel_id).is_none() {
@@ -834,6 +923,57 @@ impl DomainState {
             dms: self.dms.list(),
         });
         out
+    }
+
+    // ----- DM message requests ---------------------------------------------
+
+    /// The waiting message requests, newest first.
+    pub fn request_list(&self) -> Arc<[Arc<RequestRow>]> {
+        self.requests.list()
+    }
+
+    /// One waiting request.
+    pub fn request(&self, id: DmRequestId) -> Option<Arc<RequestRow>> {
+        self.requests.get(id).cloned()
+    }
+
+    /// Starts a `GET /dm-requests` read (every connection: the frame is
+    /// not replayed). It supersedes every read begun before it.
+    pub fn begin_request_read(&mut self) -> RequestRead {
+        self.requests.begin_read()
+    }
+
+    /// The inbox read finished: see [`RequestState::apply_list`].
+    pub fn apply_request_list(
+        &mut self,
+        read: RequestRead,
+        list: &DmRequestList,
+    ) -> Vec<DeltaKind> {
+        let changed = self.requests.apply_list(read, &list.requests);
+        self.requests_delta(changed)
+    }
+
+    /// A `dm_request` frame.
+    pub fn apply_dm_request(&mut self, f: &DmRequest) -> Vec<DeltaKind> {
+        let changed = self.requests.apply_frame(f);
+        self.requests_delta(changed)
+    }
+
+    /// The server took a decision on `id` (its 200): the request no longer
+    /// waits, whatever frame follows.
+    pub fn apply_request_decided(&mut self, id: DmRequestId) -> Vec<DeltaKind> {
+        let changed = self.requests.apply_decided(id);
+        self.requests_delta(changed)
+    }
+
+    fn requests_delta(&self, changed: bool) -> Vec<DeltaKind> {
+        if changed {
+            vec![DeltaKind::DmRequestsChanged {
+                requests: self.requests.list(),
+            }]
+        } else {
+            Vec::new()
+        }
     }
 
     /// `channel_create` or `channel_update`.
@@ -1028,6 +1168,7 @@ impl DomainState {
             window: w,
             generation: win.fetch_gen,
             anchor: win.anchor,
+            threads_from: self.threads.mark(),
         })
     }
 
@@ -1080,6 +1221,7 @@ impl DomainState {
         live: bool,
         rev: Rev,
     ) -> Vec<DeltaKind> {
+        let threads = &self.threads;
         let Some(win) = self.windows.get_mut(&ticket.window) else {
             return Vec::new();
         };
@@ -1125,6 +1267,7 @@ impl DomainState {
                 continue;
             }
             let mut row = win.with_edits_since(win.fetch_edits_from, MessageRow::from_wire(m));
+            row.thread = threads.starter_link(m.id, row.thread);
             // REST rows carry no `client_message_id`: a row the live path
             // already reconciled keeps its own.
             if row.client_message_id.is_none()
@@ -1227,6 +1370,7 @@ impl DomainState {
             generation: win.page_gen,
             dir,
             from,
+            threads_from: self.threads.mark(),
         };
         Some((ticket, vec![win.edges(w)]))
     }
@@ -1243,6 +1387,7 @@ impl DomainState {
         page: Result<&MessagePage, ()>,
     ) -> PageOutcome {
         let w = ticket.window;
+        let threads = &self.threads;
         let Some(win) = self.windows.get_mut(&w) else {
             return PageOutcome::default();
         };
@@ -1276,7 +1421,11 @@ impl DomainState {
                 (_, None) => true,
             })
             .filter(|m| !win.recent_deletes.contains(&m.id))
-            .map(|m| Arc::new(win.with_edits_since(win.page_edits_from, MessageRow::from_wire(m))))
+            .map(|m| {
+                let mut row = win.with_edits_since(win.page_edits_from, MessageRow::from_wire(m));
+                row.thread = threads.starter_link(m.id, row.thread);
+                Arc::new(row)
+            })
             .collect();
         fresh.sort_by_key(|r| r.server_id());
         fresh.dedup_by_key(|r| r.server_id());
@@ -1618,6 +1767,8 @@ impl DomainState {
             reply: reply.map(|id| ReplyRef::to(id, win.rows.get(&id).map(|r| &**r))),
             reactions: Arc::default(),
             pinned: false,
+            thread: None,
+            group_event: None,
             state: RowState::Delivered,
         });
         let unloaded = match Self::insert_row(win, w, Arc::clone(&row), ok.message_id) {
@@ -1656,6 +1807,7 @@ impl DomainState {
         let Some(win) = self.windows.get_mut(&w) else {
             return Vec::new();
         };
+        let pins_stale = win.maybe_pinned(e.message_id);
         win.remember(RecentChange::Edit(Arc::new(e.clone())));
         if let Some(held) = win.held_live.get_mut(&e.message_id) {
             let mut row = (**held).clone();
@@ -1674,6 +1826,11 @@ impl DomainState {
         }
         // Replies to it show the new text.
         out.extend(win.refresh_replies_to(w, e.message_id, &e.content));
+        if pins_stale {
+            out.push(DeltaKind::PinsChanged {
+                channel: e.channel_id,
+            });
+        }
         out
     }
 
@@ -1688,7 +1845,11 @@ impl DomainState {
         win.remember(RecentChange::Cards(Arc::new(f.clone())));
         if let Some(held) = win.held_live.get_mut(&f.message_id) {
             let mut row = (**held).clone();
-            if row.link_cards.offer(&f.content_version, &f.link_previews) {
+            if row
+                .link_cards
+                .offer(&f.content_version, &f.link_previews)
+                .stored()
+            {
                 *held = Arc::new(row);
             }
         }
@@ -1696,12 +1857,19 @@ impl DomainState {
             return Vec::new();
         };
         let mut row = (**old).clone();
-        if !row.link_cards.offer(&f.content_version, &f.link_previews) {
+        // A version-only change is stored without a redraw, so a late frame
+        // built for an older version cannot bring old cards back.
+        let offer = row.link_cards.offer(&f.content_version, &f.link_previews);
+        if !offer.stored() {
             return Vec::new();
         }
         let row = Arc::new(row);
         win.rows.insert(f.message_id, Arc::clone(&row));
-        vec![DeltaKind::MessageReplaced { window: w, row }]
+        if offer == CardOffer::Changed {
+            vec![DeltaKind::MessageReplaced { window: w, row }]
+        } else {
+            Vec::new()
+        }
     }
 
     /// `chat_deleted`.
@@ -1713,6 +1881,7 @@ impl DomainState {
         if win.fetching && win.deleted_during_fetch.len() < MAX_DELETES_DURING_FETCH {
             win.deleted_during_fetch.push_back(d.message_id);
         }
+        let pins_stale = win.maybe_pinned(d.message_id);
         win.remember_delete(d.message_id);
         win.held_live.remove(&d.message_id);
         let mut out = Vec::new();
@@ -1724,6 +1893,11 @@ impl DomainState {
         }
         // Replies to it now say the original was deleted.
         out.extend(win.redact_replies_to(w, d.message_id));
+        if pins_stale {
+            out.push(DeltaKind::PinsChanged {
+                channel: d.channel_id,
+            });
+        }
         out
     }
 
@@ -1939,6 +2113,55 @@ mod tests {
         assert!(!stale);
         // A result for an old generation is dropped.
         assert!(s.finish_fetch(ticket, &[], true, true, Rev(6)).is_empty());
+    }
+
+    #[test]
+    fn a_fetch_from_before_a_thread_change_keeps_the_live_link() {
+        let mut s = state();
+        let w = WindowKey(ChannelId::new(5).unwrap());
+        let thread: owncord_proto::payloads::ThreadInfo =
+            serde_json::from_value(serde_json::json!({
+                "id": 91, "parent_id": 5, "name": "t", "owner_id": 2,
+                "starter_message_id": 1, "archived": false, "locked": false,
+                "auto_archive_minutes": 1440, "message_count": 0,
+                "last_message_at": null, "created_at": "2026-12-19T00:00:00Z"
+            }))
+            .unwrap();
+        let mut started = msg(1, 5, 2, "x", None);
+        started.thread = Some(thread.clone());
+        s.apply_chat_message(&msg(1, 5, 2, "x", None), Rev(1));
+        s.apply_chat_message(&msg(2, 5, 2, "y", None), Rev(1));
+        let link = |s: &DomainState, id: i64| {
+            s.window(w)
+                .unwrap()
+                .rows()
+                .find(|r| r.server_id() == MessageId::new(id))
+                .and_then(|r| r.thread)
+        };
+
+        // The page was read before the thread was made: the row links.
+        let ticket = s.begin_fetch(w).unwrap();
+        s.apply_thread_created(&thread);
+        let page = MessagePage {
+            messages: vec![msg(1, 5, 2, "x", None), msg(2, 5, 2, "y", None)],
+            has_more: false,
+        };
+        s.finish_fetch(ticket, &[page], true, true, Rev(2));
+        assert_eq!(link(&s, 1), ChannelId::new(91));
+
+        // The page was read before the thread was deleted: no link comes back.
+        let ticket = s.begin_fetch(w).unwrap();
+        s.apply_thread_deleted(&owncord_proto::payloads::ThreadDeleted {
+            channel_id: w.0,
+            thread_id: ChannelId::new(91).unwrap(),
+        });
+        let page = MessagePage {
+            messages: vec![started, msg(2, 5, 2, "y", None)],
+            has_more: false,
+        };
+        s.finish_fetch(ticket, &[page], true, true, Rev(3));
+        assert_eq!(link(&s, 1), None);
+        assert!(s.threads().get(ChannelId::new(91).unwrap()).is_none());
     }
 
     fn echo_rows(s: &DomainState, w: WindowKey) -> Vec<MessageKey> {

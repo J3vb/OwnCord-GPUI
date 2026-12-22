@@ -31,18 +31,51 @@ pub fn tab_label(tab: SettingsTab) -> Key {
 
 /// The tabs whose page works, in nav order. A tab joins this list with
 /// its page (no dead UI).
-pub const BUILT: &[SettingsTab] = &[SettingsTab::VoiceVideo, SettingsTab::About];
+pub const BUILT: &[SettingsTab] = &[
+    SettingsTab::Account,
+    SettingsTab::PrivacySafety,
+    SettingsTab::Appearance,
+    SettingsTab::VoiceVideo,
+    SettingsTab::Notifications,
+    SettingsTab::Keybinds,
+    SettingsTab::About,
+];
 
 /// The tab the user bar's settings button opens.
-pub const FIRST: SettingsTab = SettingsTab::VoiceVideo;
+pub const FIRST: SettingsTab = SettingsTab::Account;
+
+/// The Notifications page's switches: key and label. Sounds and taskbar
+/// flash join once this client plays sounds and flashes (no dead UI).
+pub const NOTIFICATION_SWITCHES: &[(&str, Key)] = &[
+    (
+        registry::DESKTOP_NOTIFICATIONS,
+        Key::SettingsDesktopNotifications,
+    ),
+    (registry::UNREAD_BADGE, Key::SettingsUnreadBadge),
+];
 
 /// The settings a page shows, with their labels: the search matches them.
 pub fn page_settings(tab: SettingsTab) -> &'static [(&'static str, Key)] {
     match tab {
+        SettingsTab::Appearance => &[(registry::THEME, Key::SettingsTheme)],
+        SettingsTab::Account => &[
+            ("", Key::ProfileHeading),
+            ("", Key::ProfileDisplayName),
+            ("", Key::ProfileAbout),
+            ("", Key::ProfileBannerColour),
+        ],
+        SettingsTab::Notifications => NOTIFICATION_SWITCHES,
+        SettingsTab::PrivacySafety => &[
+            ("", Key::PrivacyDmHeading),
+            ("", Key::PrivacyAllowDms),
+            ("", Key::PrivacyRequests),
+            ("", Key::PrivacyBlockedHeading),
+        ],
         SettingsTab::VoiceVideo => &[
             (registry::INPUT_DEVICE, Key::SettingsInputDevice),
             (registry::OUTPUT_DEVICE, Key::SettingsOutputDevice),
         ],
+        SettingsTab::Keybinds => crate::keybinds::SEARCH_LABELS,
         _ => &[],
     }
 }
@@ -63,6 +96,17 @@ pub fn matches(tab: SettingsTab, query: &str) -> bool {
             || registry::find(key).is_some_and(|d| d.keywords.iter().any(|w| hit(w)))
     })
 }
+
+/// The theme tiles in the current client's order: each palette, then
+/// the one that follows the computer.
+pub const THEME_TILES: &[(&str, Key)] = &[
+    ("dark", Key::ThemeDark),
+    ("neon-glow", Key::ThemeNeonGlow),
+    ("midnight", Key::ThemeMidnight),
+    ("gunmetal", Key::ThemeGunmetal),
+    ("light", Key::ThemeLight),
+    ("system", Key::ThemeSystem),
+];
 
 /// A bordered section with a caps heading strip.
 pub fn section(title: Key, rows: impl IntoIterator<Item = AnyElement>, cx: &App) -> AnyElement {
@@ -99,6 +143,24 @@ pub fn section(title: Key, rows: impl IntoIterator<Item = AnyElement>, cx: &App)
                         .child(r)
                 })),
         )
+        .into_any_element()
+}
+
+/// A key chip, as the title bar's Esc chip.
+pub fn key_chip(text: impl Into<SharedString>, cx: &App) -> AnyElement {
+    let t = Theme::of(cx);
+    let c = t.colors;
+    div()
+        .flex_none()
+        .px(px(6.))
+        .py(px(1.))
+        .rounded(t.radius.sm)
+        .border_1()
+        .border_color(c.border)
+        .bg(c.bg_tertiary)
+        .text_size(t.text.xxs)
+        .text_color(c.text_muted)
+        .child(text.into())
         .into_any_element()
 }
 
@@ -157,6 +219,8 @@ mod tests {
         );
         assert!(!matches(SettingsTab::About, "headphones"));
         assert!(matches(SettingsTab::About, "about"));
+        assert!(matches(SettingsTab::Appearance, "theme"));
+        assert!(matches(SettingsTab::Keybinds, "channel"));
     }
 
     #[test]
@@ -167,5 +231,14 @@ mod tests {
             .collect();
         assert!(order.windows(2).all(|w| w[0] < w[1]));
         assert!(BUILT.contains(&FIRST));
+    }
+
+    #[test]
+    fn every_registry_theme_has_a_tile() {
+        let mut tiles: Vec<&str> = THEME_TILES.iter().map(|(v, _)| *v).collect();
+        let mut themes = registry::THEMES.to_vec();
+        tiles.sort_unstable();
+        themes.sort_unstable();
+        assert_eq!(tiles, themes);
     }
 }

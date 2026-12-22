@@ -3,7 +3,12 @@
 //! slot, read marking and notification suppression from `VisiblePanes`
 //! alone, so this is the only place that decides what the user sees.
 
+use std::collections::HashMap;
+
 use owncord_client::types::{ChannelId, SessionId, VisiblePanes};
+
+use crate::dm_tabs::DmTabs;
+use crate::dm_view::{DirectTab, DmView};
 
 /// What the main pane shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -55,6 +60,18 @@ pub enum SidePanel {
     /// The member list.
     #[default]
     Members,
+    /// The pinned messages of the channel the panel was opened for
+    /// (UI-29). It closes when the main pane leaves that channel.
+    Pins {
+        /// The channel.
+        channel: ChannelId,
+    },
+    /// A thread of the main pane's channel (UI-31). It closes when the
+    /// main pane leaves that channel.
+    Thread {
+        /// The thread.
+        thread: ChannelId,
+    },
 }
 
 /// Navigation state. Not a route: the side panel and DM popups are fields
@@ -63,11 +80,17 @@ pub enum SidePanel {
 pub struct Navigator {
     main: Route,
     side_panel: Option<SidePanel>,
-    dm_tabs: Vec<ChannelId>,
+    /// What the pins or thread panel covers, shown again when it closes.
+    under_pins: Option<SidePanel>,
+    /// Open DM tabs per session: switching servers keeps each one's tabs.
+    dm_tabs: HashMap<SessionId, DmTabs>,
+    /// The popup's size per session and the Direct panel's tab.
+    dm_view: DmView,
     open_dm: Option<ChannelId>,
     direct_open: bool,
     window_focused: bool,
     main_at_bottom: bool,
+    dm_at_bottom: bool,
     published: Option<VisiblePanes>,
     settings: Option<crate::SettingsTab>,
 }
@@ -77,11 +100,14 @@ impl Default for Navigator {
         Self {
             main: Route::Connect,
             side_panel: Some(SidePanel::Members),
-            dm_tabs: Vec::new(),
+            under_pins: None,
+            dm_tabs: HashMap::new(),
+            dm_view: DmView::default(),
             open_dm: None,
             direct_open: false,
             window_focused: false,
             main_at_bottom: true,
+            dm_at_bottom: true,
             published: None,
             settings: None,
         }
@@ -104,12 +130,23 @@ impl Navigator {
         self.side_panel
     }
 
-    /// Open DM tabs, bottom right.
+    /// The open DM tabs of the shown session, newest first.
     pub fn dm_tabs(&self) -> &[ChannelId] {
-        &self.dm_tabs
+        self.session()
+            .and_then(|s| self.dm_tabs.get(&s))
+            .map_or(&[], DmTabs::ids)
     }
 
-    /// The DM conversation popup.
+    /// The shown session's tabs that fit in `fit` places and the ones
+    /// behind the "+N" button.
+    pub fn dm_tab_split(&self, fit: usize) -> (&[ChannelId], &[ChannelId]) {
+        self.session()
+            .and_then(|s| self.dm_tabs.get(&s))
+            .map_or((&[], &[]), |t| t.split(fit))
+    }
+
+    /// The DM shown in the popup (expanded); `None` when every tab is
+    /// minimised.
     pub fn open_dm(&self) -> Option<ChannelId> {
         self.open_dm
     }
@@ -141,10 +178,9 @@ impl Navigator {
         if self.session() == Some(session) {
             return false;
         }
-        self.dm_tabs.clear();
-        self.open_dm = None;
-        self.direct_open = false;
+        self.close_dm_surfaces();
         self.main = Route::Server { session };
+        self.close_cover();
         self.main_at_bottom = true;
         true
     }
@@ -157,11 +193,15 @@ impl Navigator {
             return false;
         }
         if self.session() != Some(session) {
-            self.dm_tabs.clear();
+            self.close_dm_surfaces();
+        }
+        // One conversation shows in one place: a DM moving to the main
+        // pane leaves the popup.
+        if self.open_dm == Some(channel) {
             self.open_dm = None;
-            self.direct_open = false;
         }
         self.main = next;
+        self.close_cover();
         self.main_at_bottom = true;
         true
     }
@@ -176,12 +216,13 @@ impl Navigator {
         let mut changed = false;
         if self.main_channel() == Some(channel) {
             self.main = Route::Server { session };
+            self.close_cover();
             self.main_at_bottom = true;
             changed = true;
         }
-        let tabs = self.dm_tabs.len();
-        self.dm_tabs.retain(|c| *c != channel);
-        changed |= self.dm_tabs.len() != tabs;
+        if let Some(t) = self.dm_tabs.get_mut(&session) {
+            changed |= t.close(&[channel]);
+        }
         if self.open_dm == Some(channel) {
             self.open_dm = None;
             changed = true;
@@ -215,18 +256,241 @@ impl Navigator {
         }
         self.settings = None;
         self.main = Route::Connect;
-        self.dm_tabs.clear();
-        self.open_dm = None;
-        self.direct_open = false;
+        self.close_cover();
+        self.close_dm_surfaces();
         true
     }
 
-    /// Shows or hides the right panel (the top bar's member toggle).
-    pub fn toggle_side_panel(&mut self) {
-        self.side_panel = match self.side_panel {
-            Some(_) => None,
-            None => Some(SidePanel::Members),
+    /// `session` ended: its DM tabs go.
+    pub fn session_ended(&mut self, session: SessionId) -> bool {
+        self.dm_view.forget(session);
+        let had = self
+            .dm_tabs
+            .remove(&session)
+            .is_some_and(|t| !t.ids().is_empty());
+        if self.session() == Some(session) {
+            return self.show_connect() || had;
+        }
+        had
+    }
+
+    /// The popup and the Direct panel close (another server, sign-out);
+    /// the tabs stay with their session.
+    fn close_dm_surfaces(&mut self) {
+        self.open_dm = None;
+        self.direct_open = false;
+    }
+
+    /// Opens `channel` in the DM popup, at the bottom, giving it a tab (a
+    /// pick in the Direct panel or a DM's "Message" action). The Direct
+    /// panel closes. Returns whether anything changed.
+    pub fn open_dm_popup(&mut self, channel: ChannelId) -> bool {
+        let Some(session) = self.session() else {
+            return false;
         };
+        let tab = self.dm_tabs.entry(session).or_default().open(channel);
+        let shown = self.show_popup(channel);
+        tab | shown
+    }
+
+    /// A click on `channel`'s tab: shows its popup, or minimises it when
+    /// it is the one shown.
+    pub fn click_dm_tab(&mut self, channel: ChannelId) -> bool {
+        if !self.dm_tabs().contains(&channel) {
+            return false;
+        }
+        if self.open_dm == Some(channel) {
+            return self.minimise_dm();
+        }
+        self.show_popup(channel)
+    }
+
+    /// A pick in the "+N" menu: the tab becomes the newest, so it swaps
+    /// into the row, and its popup shows.
+    pub fn pick_hidden_dm_tab(&mut self, channel: ChannelId) -> bool {
+        let Some(t) = self.session().and_then(|s| self.dm_tabs.get_mut(&s)) else {
+            return false;
+        };
+        if !t.contains(channel) {
+            return false;
+        }
+        let moved = t.promote(channel);
+        let shown = self.show_popup(channel);
+        moved | shown
+    }
+
+    fn show_popup(&mut self, channel: ChannelId) -> bool {
+        // A DM the main pane shows already is not shown twice.
+        if self.main_channel() == Some(channel) {
+            return false;
+        }
+        let changed = self.open_dm != Some(channel) || self.direct_open;
+        if self.open_dm != Some(channel) {
+            self.dm_at_bottom = true;
+        }
+        self.open_dm = Some(channel);
+        self.direct_open = false;
+        changed
+    }
+
+    /// Minimises the popup (Esc, a click away, its "-" button); the tab
+    /// stays.
+    pub fn minimise_dm(&mut self) -> bool {
+        self.open_dm.take().is_some()
+    }
+
+    /// Closes the tabs of `channels` (a tab's x, "Close these tabs"); the
+    /// conversations stay in the Direct panel.
+    pub fn close_dm_tabs(&mut self, channels: &[ChannelId]) -> bool {
+        let Some(t) = self.session().and_then(|s| self.dm_tabs.get_mut(&s)) else {
+            return false;
+        };
+        let mut changed = t.close(channels);
+        if self.open_dm.is_some_and(|c| channels.contains(&c)) {
+            self.open_dm = None;
+            changed = true;
+        }
+        changed
+    }
+
+    /// The popup's "Open in the main chat": the DM moves to the main pane
+    /// and the popup minimises; its tab stays.
+    pub fn move_dm_to_main(&mut self, channel: ChannelId) -> bool {
+        let Some(session) = self.session() else {
+            return false;
+        };
+        let popup = if self.open_dm == Some(channel) {
+            self.minimise_dm()
+        } else {
+            false
+        };
+        self.open_channel(session, channel) | popup
+    }
+
+    /// The DM list of `session` changed (each DM with its unread plus
+    /// mentions): a DM whose count rose gets its tab back, and a DM that
+    /// left the list loses its tab and its popup.
+    pub fn observe_dms(&mut self, session: SessionId, list: &[(ChannelId, u32)]) -> bool {
+        let mut changed = self.dm_tabs.entry(session).or_default().observe(list);
+        if self.session() == Some(session)
+            && let Some(c) = self.open_dm
+            && !list.iter().any(|(id, _)| *id == c)
+        {
+            self.open_dm = None;
+            changed = true;
+        }
+        changed
+    }
+
+    /// Shows or hides the right panel (the top bar's member toggle). Over
+    /// the pins panel it shows the members.
+    pub fn toggle_side_panel(&mut self) {
+        self.under_pins = None;
+        self.side_panel = match self.side_panel {
+            Some(SidePanel::Members) => None,
+            Some(SidePanel::Pins { .. } | SidePanel::Thread { .. }) | None => {
+                Some(SidePanel::Members)
+            }
+        };
+    }
+
+    /// Opens the pinned messages of the main pane's channel in the right
+    /// panel, or closes them (the pin button). Closing shows again what
+    /// they covered. Returns whether anything changed.
+    pub fn toggle_pins(&mut self) -> bool {
+        if matches!(self.side_panel, Some(SidePanel::Pins { .. })) {
+            return self.close_pins();
+        }
+        let Some(channel) = self.main_channel() else {
+            return false;
+        };
+        if !matches!(self.side_panel, Some(SidePanel::Thread { .. })) {
+            self.under_pins = self.side_panel;
+        }
+        self.side_panel = Some(SidePanel::Pins { channel });
+        true
+    }
+
+    /// Opens `thread` in the right panel in place of what it shows.
+    /// Returns whether anything changed.
+    pub fn open_thread(&mut self, thread: ChannelId) -> bool {
+        if self.thread_panel() == Some(thread) || self.main_channel().is_none() {
+            return false;
+        }
+        if !matches!(
+            self.side_panel,
+            Some(SidePanel::Pins { .. } | SidePanel::Thread { .. })
+        ) {
+            self.under_pins = self.side_panel;
+        }
+        self.side_panel = Some(SidePanel::Thread { thread });
+        true
+    }
+
+    /// The thread the right panel shows, if it shows one.
+    pub fn thread_panel(&self) -> Option<ChannelId> {
+        match self.side_panel {
+            Some(SidePanel::Thread { thread }) => Some(thread),
+            _ => None,
+        }
+    }
+
+    /// Closes the thread panel (its close button, Escape, the thread
+    /// deleted). Returns whether it was open.
+    pub fn close_thread(&mut self) -> bool {
+        if !matches!(self.side_panel, Some(SidePanel::Thread { .. })) {
+            return false;
+        }
+        self.side_panel = self.under_pins.take();
+        true
+    }
+
+    /// Closes the pins or thread panel (the main pane left its channel).
+    fn close_cover(&mut self) {
+        if !self.close_pins() {
+            self.close_thread();
+        }
+    }
+
+    /// The channel whose pins the right panel shows, if it shows them.
+    pub fn pins_channel(&self) -> Option<ChannelId> {
+        match self.side_panel {
+            Some(SidePanel::Pins { channel }) => Some(channel),
+            _ => None,
+        }
+    }
+
+    /// Closes the pins panel (Escape, its close button, leaving its
+    /// channel). Returns whether it was open.
+    pub fn close_pins(&mut self) -> bool {
+        if !matches!(self.side_panel, Some(SidePanel::Pins { .. })) {
+            return false;
+        }
+        self.side_panel = self.under_pins.take();
+        true
+    }
+
+    /// The size the user gave the DM popup of the shown session, in whole
+    /// pixels; `None` while it has the default.
+    pub fn dm_popup_size(&self) -> Option<(u32, u32)> {
+        self.session().and_then(|s| self.dm_view.popup_size(s))
+    }
+
+    /// Remembers the DM popup's size on the shown session (`None` resets
+    /// it). Kept for the app run, not saved. Returns whether it changed.
+    pub fn set_dm_popup_size(&mut self, size: Option<(u32, u32)>) -> bool {
+        self.session()
+            .is_some_and(|s| self.dm_view.set_popup_size(s, size))
+    }
+
+    /// The Direct panel's tab: the last one chosen.
+    pub fn direct_tab(&self) -> DirectTab {
+        self.dm_view.direct_tab()
+    }
+
+    /// Chooses the Direct panel's tab. Returns whether it changed.
+    pub fn set_direct_tab(&mut self, tab: DirectTab) -> bool {
+        self.dm_view.set_direct_tab(tab)
     }
 
     /// Opens or closes the Direct popup.
@@ -251,6 +515,18 @@ impl Navigator {
         changed
     }
 
+    /// Whether the DM popup shows the newest messages.
+    pub fn dm_at_bottom(&self) -> bool {
+        self.dm_at_bottom
+    }
+
+    /// The DM popup is (or stopped being) scrolled to the bottom.
+    pub fn set_dm_at_bottom(&mut self, at_bottom: bool) -> bool {
+        let changed = self.dm_at_bottom != at_bottom;
+        self.dm_at_bottom = at_bottom;
+        changed
+    }
+
     /// The main pane is (or stopped being) scrolled to the bottom.
     pub fn set_main_at_bottom(&mut self, at_bottom: bool) -> bool {
         let changed = self.main_at_bottom != at_bottom;
@@ -263,13 +539,14 @@ impl Navigator {
         VisiblePanes {
             session_id: self.session(),
             main_channel: self.main_channel(),
-            thread: None,
+            thread: self.thread_panel(),
             open_dm: self.open_dm,
             window_focused: self.window_focused,
             // The settings window covers the channel: nothing is being read.
             main_at_bottom: self.main_at_bottom
                 && self.main_channel().is_some()
                 && self.settings.is_none(),
+            dm_at_bottom: self.dm_at_bottom && self.open_dm.is_some() && self.settings.is_none(),
         }
     }
 
@@ -357,6 +634,66 @@ mod tests {
     }
 
     #[test]
+    fn the_pins_panel_covers_the_members_and_closes_with_its_channel() {
+        let s = SessionId::new(1).unwrap();
+        let (a, b) = (ChannelId::new(1).unwrap(), ChannelId::new(2).unwrap());
+        let mut n = Navigator::new();
+        assert!(!n.toggle_pins(), "no channel open");
+        n.open_channel(s, a);
+        assert!(n.toggle_pins());
+        assert_eq!(n.pins_channel(), Some(a));
+        assert!(n.toggle_pins(), "a second press closes it");
+        assert_eq!(
+            n.side_panel(),
+            Some(SidePanel::Members),
+            "the members are back"
+        );
+
+        // Opened with the right panel hidden, it closes to nothing; leaving
+        // its channel closes it.
+        n.toggle_side_panel();
+        n.toggle_pins();
+        n.open_channel(s, b);
+        assert_eq!(n.pins_channel(), None);
+        assert_eq!(n.side_panel(), None);
+
+        // The member toggle over the pins shows the members.
+        n.toggle_pins();
+        n.toggle_side_panel();
+        assert_eq!(n.side_panel(), Some(SidePanel::Members));
+        assert!(!n.close_pins());
+    }
+
+    #[test]
+    fn a_thread_covers_the_panel_publishes_its_slot_and_closes_with_its_channel() {
+        let s = SessionId::new(1).unwrap();
+        let (a, b, t) = (
+            ChannelId::new(1).unwrap(),
+            ChannelId::new(2).unwrap(),
+            ChannelId::new(50).unwrap(),
+        );
+        let mut n = Navigator::new();
+        assert!(!n.open_thread(t), "no channel open");
+        n.open_channel(s, a);
+        assert!(n.open_thread(t));
+        assert!(!n.open_thread(t), "already open");
+        assert_eq!(n.thread_panel(), Some(t));
+        assert_eq!(n.visible_panes().thread, Some(t));
+        // The pins over a thread close back to the members.
+        assert!(n.toggle_pins());
+        assert!(n.toggle_pins());
+        assert_eq!(n.side_panel(), Some(SidePanel::Members));
+        n.open_thread(t);
+        assert!(n.close_thread());
+        assert_eq!(n.side_panel(), Some(SidePanel::Members));
+        assert_eq!(n.visible_panes().thread, None);
+        n.open_thread(t);
+        n.open_channel(s, b);
+        assert_eq!(n.thread_panel(), None);
+        assert_eq!(n.side_panel(), Some(SidePanel::Members));
+    }
+
+    #[test]
     fn a_server_without_a_channel_publishes_the_session_only() {
         let mut n = Navigator::new();
         assert_eq!(n.main().kind(), RouteKind::Connect);
@@ -371,6 +708,81 @@ mod tests {
         // Opening the server again does not drop the open channel.
         assert!(!n.open_server(s(1)));
         assert_eq!(n.main_channel(), Some(c(3)));
+    }
+
+    /// Edge case: a server switch keeps each server's tabs but closes the
+    /// popup, and a DM that leaves the list takes its tab and popup.
+    #[test]
+    fn dm_tabs_stay_per_server_and_a_gone_dm_closes_its_popup() {
+        let mut n = Navigator::new();
+        n.open_channel(s(1), c(5));
+        n.observe_dms(s(1), &[(c(40), 0), (c(41), 0)]);
+        n.toggle_direct();
+        assert!(n.open_dm_popup(c(40)));
+        assert!(!n.direct_open(), "a pick closes the Direct panel");
+        assert_eq!((n.dm_tabs(), n.open_dm()), (&[c(40)][..], Some(c(40))));
+        n.open_server(s(2));
+        assert!(n.dm_tabs().is_empty() && n.open_dm().is_none());
+        n.open_channel(s(1), c(5));
+        assert_eq!(n.dm_tabs(), [c(40)], "the first server's tabs are back");
+        assert_eq!(n.open_dm(), None);
+        n.open_dm_popup(c(40));
+        assert!(n.observe_dms(s(1), &[(c(41), 0)]));
+        assert!(n.dm_tabs().is_empty() && n.open_dm().is_none());
+        n.open_dm_popup(c(41));
+        assert!(n.session_ended(s(1)));
+        assert_eq!(n.main(), Route::Connect);
+        n.open_channel(s(1), c(5));
+        assert!(n.dm_tabs().is_empty(), "an ended session's tabs are gone");
+    }
+
+    /// Edge case: the popup is read only while it is open, at the bottom
+    /// and the window is focused (core reads `dm_at_bottom` with
+    /// `open_dm`); minimising keeps the tab, a hidden tab swaps in.
+    #[test]
+    fn popup_clicks_minimise_move_to_main_and_publish_its_bottom() {
+        let mut n = Navigator::new();
+        n.open_channel(s(1), c(5));
+        n.set_window_focused(true);
+        n.open_dm_popup(c(40));
+        let p = n.visible_panes();
+        assert_eq!((p.open_dm, p.dm_at_bottom), (Some(c(40)), true));
+        assert!(n.set_dm_at_bottom(false));
+        assert!(!n.visible_panes().dm_at_bottom);
+        assert!(n.click_dm_tab(c(40)), "clicking the shown tab minimises");
+        let p = n.visible_panes();
+        assert_eq!((p.open_dm, p.dm_at_bottom), (None, false));
+        assert_eq!(n.dm_tabs(), [c(40)]);
+        assert!(n.click_dm_tab(c(40)));
+        assert!(
+            n.visible_panes().dm_at_bottom,
+            "a reopened popup starts at the bottom"
+        );
+        assert!(!n.click_dm_tab(c(99)), "no tab, no popup");
+        n.open_dm_popup(c(41));
+        n.open_dm_popup(c(42));
+        assert!(n.pick_hidden_dm_tab(c(40)));
+        assert_eq!(n.dm_tabs(), [c(40), c(42), c(41)]);
+        assert!(n.move_dm_to_main(c(40)));
+        assert_eq!((n.main_channel(), n.open_dm()), (Some(c(40)), None));
+        assert_eq!(n.dm_tabs()[0], c(40), "the tab stays");
+        assert!(
+            !n.click_dm_tab(c(40)),
+            "a DM in the main pane gets no popup"
+        );
+        assert!(!n.open_dm_popup(c(40)));
+        assert_eq!(n.open_dm(), None);
+        n.open_dm_popup(c(41));
+        n.open_channel(s(1), c(41));
+        assert_eq!(
+            n.open_dm(),
+            None,
+            "opening it in the main pane leaves the popup"
+        );
+        n.open_channel(s(1), c(5));
+        n.open_dm_popup(c(42));
+        assert!(n.close_dm_tabs(&[c(42), c(41)]));
+        assert_eq!((n.dm_tabs(), n.open_dm()), (&[c(40)][..], None));
     }
 
     #[test]
@@ -403,5 +815,22 @@ mod tests {
         assert!(!n.take_publish().unwrap().main_at_bottom);
         n.close_settings();
         assert!(n.take_publish().unwrap().main_at_bottom);
+    }
+
+    /// The popup's size belongs to the shown server and goes with it.
+    #[test]
+    fn the_popup_size_is_kept_per_server_for_the_run() {
+        let mut n = Navigator::new();
+        assert!(!n.set_dm_popup_size(Some((500, 600))), "no server shown");
+        n.open_server(s(1));
+        assert!(n.set_dm_popup_size(Some((500, 600))));
+        assert_eq!(n.dm_popup_size(), Some((500, 600)));
+        n.open_server(s(2));
+        assert_eq!(n.dm_popup_size(), None, "another server has its own");
+        n.open_server(s(1));
+        assert_eq!(n.dm_popup_size(), Some((500, 600)));
+        n.session_ended(s(1));
+        n.open_server(s(1));
+        assert_eq!(n.dm_popup_size(), None, "an ended session's size is gone");
     }
 }

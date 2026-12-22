@@ -10,12 +10,15 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use feat_chat::{ChatActions, SendRejected, ServerShell};
 use gpui::{
     App, AppContext as _, Bounds, Entity, Pixels, Size, TestAppContext, VisualTestContext, px, size,
 };
-use owncord_client::types::{ChannelId, SessionId, UserStatus, WindowKey};
+use owncord_client::types::{
+    ChannelId, MessageAction, MessageId, ReplyTo, SessionId, UserStatus, WindowKey,
+};
 use owncord_viewmodel::{TimeZone, ViewModels, VoiceControl, fixtures};
 
 #[derive(Default)]
@@ -32,6 +35,21 @@ struct Sent(
     RefCell<Vec<VoiceAsk>>,
     /// Log outs, by session.
     RefCell<Vec<SessionId>>,
+    /// Message actions, in order.
+    RefCell<Vec<(ChannelId, MessageId, MessageAction)>>,
+    /// "Message" asks: (session, user).
+    RefCell<Vec<(SessionId, owncord_client::types::UserId)>>,
+    /// Replies sent, in order.
+    RefCell<Vec<(ChannelId, String, ReplyTo)>>,
+    /// The pins the server has, and how many times they were read.
+    RefCell<Vec<std::sync::Arc<owncord_client::types::MessageRow>>>,
+    Cell<usize>,
+    /// Who reacted, served for any emoji, and the reads: (message, emoji).
+    RefCell<Vec<owncord_client::types::ReactionUser>>,
+    RefCell<Vec<(MessageId, String)>>,
+    /// Thread actions, in order, and the answer to give (`None`: done).
+    RefCell<Vec<owncord_client::types::ThreadAction>>,
+    Cell<Option<owncord_client::types::ActionOutcome>>,
 );
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +74,59 @@ impl ChatActions for Chat {
         }
         self.0.0.borrow_mut().push((session, channel, text));
         Ok(())
+    }
+    fn send_reply(
+        &self,
+        _: SessionId,
+        channel: ChannelId,
+        text: String,
+        to: ReplyTo,
+        _: &mut App,
+    ) -> Result<(), SendRejected> {
+        self.0.9.borrow_mut().push((channel, text, to));
+        Ok(())
+    }
+    fn thread_action(
+        &self,
+        _: SessionId,
+        action: owncord_client::types::ThreadAction,
+        _: &mut App,
+    ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+        self.0.14.borrow_mut().push(action);
+        let outcome = self.0.15.get();
+        gpui::Task::ready(Some(
+            outcome.unwrap_or(owncord_client::types::ActionOutcome::Done),
+        ))
+    }
+    fn load_reaction_users(
+        &self,
+        _: SessionId,
+        _: ChannelId,
+        message: MessageId,
+        emoji: &str,
+        _: &mut App,
+    ) -> gpui::Task<Option<Vec<owncord_client::types::ReactionUser>>> {
+        self.0.13.borrow_mut().push((message, emoji.to_owned()));
+        gpui::Task::ready(Some(self.0.12.borrow().clone()))
+    }
+    fn load_pins(
+        &self,
+        _: SessionId,
+        _: ChannelId,
+        _: &mut App,
+    ) -> gpui::Task<Option<Vec<std::sync::Arc<owncord_client::types::MessageRow>>>> {
+        self.0.11.set(self.0.11.get() + 1);
+        gpui::Task::ready(Some(self.0.10.borrow().clone()))
+    }
+    fn message_action(
+        &self,
+        _: SessionId,
+        channel: ChannelId,
+        message: MessageId,
+        action: MessageAction,
+        _: &mut App,
+    ) {
+        self.0.7.borrow_mut().push((channel, message, action));
     }
     fn load_older(&self, _: SessionId, w: WindowKey, _: &mut App) {
         self.0.2.borrow_mut().push(("older", w.0));
@@ -90,6 +161,36 @@ impl ChatActions for Chat {
     }
     fn log_out(&self, session: SessionId, _: &mut App) {
         self.0.6.borrow_mut().push(session);
+    }
+    fn open_dm(&self, session: SessionId, user: owncord_client::types::UserId, _: &mut App) {
+        self.0.8.borrow_mut().push((session, user));
+    }
+    fn dm_action(&self, _: SessionId, _: feat_chat::DmAction, _: feat_chat::DmDone, _: &mut App) {}
+    fn create_group_dm(
+        &self,
+        _: SessionId,
+        _: Vec<owncord_client::types::UserId>,
+        _: String,
+        _: feat_chat::GroupCreated,
+        _: &mut App,
+    ) {
+    }
+    fn accept_request(
+        &self,
+        _: SessionId,
+        _: owncord_client::types::DmRequestId,
+        _: feat_chat::RequestAccepted,
+        _: &mut App,
+    ) {
+    }
+    fn dismiss_request(
+        &self,
+        _: SessionId,
+        _: owncord_client::types::DmRequestId,
+        _: feat_chat::Dismissal,
+        _: feat_chat::DmDone,
+        _: &mut App,
+    ) {
     }
 }
 
@@ -249,7 +350,9 @@ fn check_layout(cx: &mut TestAppContext, w: f32, h: f32) {
     assert_eq!((user.origin.x, user.size.width), (gap, px(240.)));
     assert_eq!(user.bottom(), h - gap);
     assert!(user.origin.y >= main.bottom());
-    assert!(vcx.debug_bounds("direct").is_none(), "no Direct before DMs");
+    // The Direct button sits to the right of the user bar (UI-12).
+    let direct = bounds(&mut vcx, "direct-button");
+    assert!(direct.origin.x >= user.right() && direct.bottom() <= h - gap + px(1.));
 }
 
 #[gpui::test]
@@ -371,6 +474,699 @@ fn an_appended_message_leaves_no_gap_above_it(cx: &mut TestAppContext) {
     assert_eq!(before.bottom(), newest.origin.y, "no gap between the rows");
     assert_eq!(before.size.height, last.size.height);
     assert_eq!(newest.bottom() + px(16.), typing.origin.y);
+}
+
+/// A reply shows the quote of its original above its head, and a click on
+/// a reaction chip adds the viewer's reaction (UI-26, UI-27).
+#[gpui::test]
+fn a_reply_quotes_its_original_and_a_chip_reacts(cx: &mut TestAppContext) {
+    use std::sync::Arc;
+
+    use owncord_client::types::{
+        DeltaGroup, DeltaKind, Reaction, ReactionAction, ReplyRef, ReplySnippet, Rev,
+    };
+
+    let (_, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    assert!(vcx.debug_bounds("reply-line").is_none());
+    let rows = fixtures::messages(fixtures::GENERAL, 13);
+    let parent = rows[11].server_id().unwrap();
+    let mut reply = (*rows[12]).clone();
+    reply.reply = Some(Arc::new(ReplyRef {
+        id: parent,
+        snippet: Some(ReplySnippet::Live {
+            author: Some(rows[11].author),
+            author_name: Arc::clone(&rows[11].author_name),
+            text: Arc::clone(&rows[11].content),
+            has_attachments: false,
+        }),
+    }));
+    reply.reactions = Arc::new([Reaction {
+        emoji: Arc::from("\u{1F44D}"),
+        count: 2,
+        me: false,
+    }]);
+    let message = reply.server_id().unwrap();
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(2),
+                    vec![DeltaKind::MessagesAppended {
+                        window: WindowKey(ch(fixtures::GENERAL)),
+                        rows: vec![Arc::new(reply)],
+                    }],
+                ),
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("reply-line").is_some());
+    click(&mut vcx, "reaction-chip-0");
+    assert_eq!(
+        *sent.7.borrow(),
+        [(
+            ch(fixtures::GENERAL),
+            message,
+            MessageAction::React {
+                emoji: "\u{1F44D}".into(),
+                action: ReactionAction::Add,
+            },
+        )]
+    );
+}
+
+fn hover(vcx: &mut VisualTestContext, name: &'static str) {
+    let b = bounds(vcx, name);
+    vcx.simulate_mouse_move(b.center(), None, gpui::Modifiers::none());
+    vcx.run_until_parked();
+}
+
+fn row_id(n: usize) -> MessageId {
+    fixtures::messages(fixtures::GENERAL, 12)[n]
+        .server_id()
+        .unwrap()
+}
+
+/// The hover bar's quick reaction reacts; Reply on someone else's message
+/// opens the reply bar, and Enter sends the reply with its target and
+/// closes the bar (UI-25, UI-26).
+#[gpui::test]
+fn the_hover_bar_reacts_and_replies(cx: &mut TestAppContext) {
+    let (_, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    hover(&mut vcx, "message-row-9");
+    click(&mut vcx, "hover-quick-0-9");
+    assert_eq!(
+        *sent.7.borrow(),
+        [(
+            ch(fixtures::GENERAL),
+            row_id(9),
+            MessageAction::React {
+                emoji: "\u{1F44D}".into(),
+                action: owncord_client::types::ReactionAction::Add,
+            },
+        )]
+    );
+    assert!(vcx.debug_bounds("reply-bar").is_none());
+    hover(&mut vcx, "message-row-9");
+    click(&mut vcx, "hover-reply-9");
+    assert!(vcx.debug_bounds("reply-bar").is_some());
+    // The ping toggle turns the mention off.
+    click(&mut vcx, "reply-ping");
+    vcx.simulate_input("sure");
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(
+        *sent.9.borrow(),
+        [(
+            ch(fixtures::GENERAL),
+            "sure".to_owned(),
+            ReplyTo {
+                id: row_id(9),
+                ping: false,
+            },
+        )]
+    );
+    assert!(sent.0.borrow().is_empty(), "sent as a reply only");
+    assert!(vcx.debug_bounds("reply-bar").is_none());
+}
+
+fn react(emoji: &str, action: owncord_client::types::ReactionAction) -> MessageAction {
+    MessageAction::React {
+        emoji: emoji.into(),
+        action,
+    }
+}
+
+/// React opens the picker (every category, no Recent yet); a search finds
+/// the emoji by name, a click reacts and closes the picker, and the pick
+/// then leads the Recent row and the quick reactions (UI-27).
+#[gpui::test]
+fn the_picker_reacts_and_remembers_the_pick(cx: &mut TestAppContext) {
+    use owncord_client::types::ReactionAction::Add;
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    hover(&mut vcx, "message-row-9");
+    click(&mut vcx, "hover-react-9");
+    let picker = vcx
+        .read_entity(&shell, |s, _| s.reaction_picker().cloned())
+        .unwrap();
+    assert_eq!(vcx.read_entity(&picker, |p, _| p.message()), row_id(9));
+    assert_eq!(
+        vcx.read_entity(&picker, |p, _| p.headings()),
+        [
+            "smileys",
+            "people",
+            "nature",
+            "food",
+            "travel",
+            "activities",
+            "objects",
+            "symbols",
+            "flags"
+        ]
+    );
+    assert!(vcx.debug_bounds("emoji-0").is_some());
+
+    vcx.simulate_input("eyes");
+    vcx.run_until_parked();
+    let shown = vcx.read_entity(&picker, |p, _| p.shown());
+    assert_eq!(&*shown[0], "\u{1F440}");
+    assert!(
+        vcx.read_entity(&picker, |p, _| p.headings()).is_empty(),
+        "hits only"
+    );
+    click(&mut vcx, "emoji-0");
+    assert_eq!(
+        *sent.7.borrow(),
+        [(ch(fixtures::GENERAL), row_id(9), react("\u{1F440}", Add))]
+    );
+    assert!(vcx.read_entity(&shell, |s, _| s.reaction_picker().is_none()));
+    assert!(vcx.debug_bounds("emoji-picker").is_none());
+
+    // The pick is first in Recent and among the quick reactions.
+    hover(&mut vcx, "message-row-7");
+    click(&mut vcx, "hover-quick-0-7");
+    assert_eq!(
+        sent.7.borrow()[1],
+        (ch(fixtures::GENERAL), row_id(7), react("\u{1F440}", Add))
+    );
+    hover(&mut vcx, "message-row-7");
+    click(&mut vcx, "hover-react-7");
+    let picker = vcx
+        .read_entity(&shell, |s, _| s.reaction_picker().cloned())
+        .unwrap();
+    assert_eq!(vcx.read_entity(&picker, |p, _| p.headings())[0], "recent");
+    assert_eq!(&*vcx.read_entity(&picker, |p, _| p.shown())[0], "\u{1F440}");
+}
+
+/// Escape closes the picker before anything else; Shift keeps it open for
+/// several picks, and Enter picks the first emoji shown.
+#[gpui::test]
+fn the_picker_closes_on_escape_and_shift_keeps_it_open(cx: &mut TestAppContext) {
+    use owncord_client::types::ReactionAction::Add;
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    hover(&mut vcx, "message-row-9");
+    click(&mut vcx, "hover-reply-9");
+    hover(&mut vcx, "message-row-9");
+    click(&mut vcx, "hover-react-9");
+    vcx.simulate_keystrokes("escape");
+    assert!(vcx.read_entity(&shell, |s, _| s.reaction_picker().is_none()));
+    assert!(
+        vcx.debug_bounds("reply-bar").is_some(),
+        "only the picker closed"
+    );
+    // The composer has the keys again: typing lands there, and a second
+    // Escape drops the reply.
+    vcx.simulate_input("x");
+    assert_eq!(composer_text(&shell, &mut vcx), "x");
+    vcx.simulate_keystrokes("escape");
+    assert!(vcx.debug_bounds("reply-bar").is_none());
+
+    hover(&mut vcx, "message-row-9");
+    click(&mut vcx, "hover-react-9");
+    let b = bounds(&mut vcx, "emoji-1");
+    vcx.simulate_click(b.center(), gpui::Modifiers::shift());
+    vcx.run_until_parked();
+    assert!(
+        vcx.read_entity(&shell, |s, _| s.reaction_picker().is_some()),
+        "kept open"
+    );
+    let picker = vcx
+        .read_entity(&shell, |s, _| s.reaction_picker().cloned())
+        .unwrap();
+    assert_eq!(
+        vcx.read_entity(&picker, |p, _| p.headings())[0],
+        "recent",
+        "the pick joins Recent at once"
+    );
+    vcx.simulate_input("thumbsup");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert!(vcx.read_entity(&shell, |s, _| s.reaction_picker().is_none()));
+    let got: Vec<_> = sent.7.borrow().iter().map(|a| a.2.clone()).collect();
+    assert_eq!(got, [react("\u{1F603}", Add), react("\u{1F44D}", Add)]);
+}
+
+/// The + chip after a message's reactions opens the picker; on a message
+/// at the server's 20-emoji cap a new emoji sends nothing, while one it
+/// already has still toggles.
+/// Hovering a chip names who reacted, the viewer first; the names are read
+/// once per count, and again when the count changes (UI-27).
+#[gpui::test]
+fn a_chip_tooltip_names_who_reacted(cx: &mut TestAppContext) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, Reaction, ReactionUser, Rev, UserId};
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let who = |id: i64, name: &str| ReactionUser {
+        id: UserId::new(id).unwrap(),
+        username: name.to_owned(),
+    };
+    *sent.12.borrow_mut() = vec![who(2, "fox-handle"), who(1, "owl-handle"), who(99, "gone")];
+    let set_count = |vcx: &mut VisualTestContext, count: u32, rev: u64| {
+        let mut row = (*fixtures::messages(fixtures::GENERAL, 12)[9]).clone();
+        row.reactions = Arc::from(vec![Reaction {
+            emoji: Arc::from("👍"),
+            count,
+            me: true,
+        }]);
+        vcx.update(|_, cx| {
+            models.update(cx, |m, cx| {
+                m.apply_group(
+                    DeltaGroup::new(
+                        session(),
+                        Rev(rev),
+                        vec![DeltaKind::MessageReplaced {
+                            window: WindowKey(ch(fixtures::GENERAL)),
+                            row: Arc::new(row),
+                        }],
+                    ),
+                    cx,
+                );
+            });
+        });
+        vcx.run_until_parked();
+    };
+    let show_tip = |vcx: &mut VisualTestContext| {
+        vcx.simulate_mouse_move(gpui::point(px(5.), px(5.)), None, gpui::Modifiers::none());
+        vcx.run_until_parked();
+        hover(vcx, "reaction-chip-0");
+        vcx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        vcx.run_until_parked();
+    };
+    set_count(&mut vcx, 3, 2);
+    show_tip(&mut vcx);
+    assert!(vcx.debug_bounds("reaction-tooltip").is_some());
+    assert_eq!(
+        vcx.read_entity(&shell, |s, cx| s.reaction_tooltip(cx))
+            .as_deref(),
+        Some("owl (you), fox and gone reacted with :+1:")
+    );
+    assert_eq!(*sent.13.borrow(), [(row_id(9), "👍".to_owned())]);
+
+    // The same count is not read again; a new one is.
+    show_tip(&mut vcx);
+    assert_eq!(sent.13.borrow().len(), 1);
+    set_count(&mut vcx, 4, 3);
+    show_tip(&mut vcx);
+    assert_eq!(sent.13.borrow().len(), 2);
+    assert_eq!(
+        vcx.read_entity(&shell, |s, cx| s.reaction_tooltip(cx))
+            .as_deref(),
+        Some("owl (you), fox, gone and 1 other reacted with :+1:")
+    );
+}
+
+#[gpui::test]
+fn the_plus_chip_opens_the_picker_and_the_cap_holds(cx: &mut TestAppContext) {
+    use owncord_client::types::ReactionAction::Remove;
+    use owncord_client::types::{DeltaGroup, DeltaKind, Reaction, Rev, WindowKey};
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let mut row = (*fixtures::messages(fixtures::GENERAL, 12)[9]).clone();
+    let face = |n: u32| char::from_u32(0x1F600 + n).unwrap().to_string();
+    row.reactions = (0..20)
+        .map(|n| Reaction {
+            emoji: Arc::from(face(n)),
+            count: 1,
+            me: n == 0,
+        })
+        .collect();
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(2),
+                    vec![DeltaKind::MessageReplaced {
+                        window: WindowKey(ch(fixtures::GENERAL)),
+                        row: Arc::new(row),
+                    }],
+                ),
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
+    click(&mut vcx, "reaction-add");
+    assert!(vcx.read_entity(&shell, |s, _| s.reaction_picker().is_some()));
+    vcx.simulate_input("eyes");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert!(sent.7.borrow().is_empty(), "a 21st emoji is not sent");
+
+    click(&mut vcx, "reaction-add");
+    vcx.simulate_input(&face(0));
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(
+        *sent.7.borrow(),
+        [(ch(fixtures::GENERAL), row_id(9), react(&face(0), Remove))]
+    );
+}
+
+/// Escape drops the reply; the viewer's own message offers no Reply in
+/// the bar, and its Delete asks first, then deletes (UI-28).
+#[gpui::test]
+fn escape_drops_a_reply_and_delete_asks_first(cx: &mut TestAppContext) {
+    let (_, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    hover(&mut vcx, "message-row-9");
+    click(&mut vcx, "hover-reply-9");
+    vcx.simulate_keystrokes("escape");
+    assert!(vcx.debug_bounds("reply-bar").is_none());
+
+    hover(&mut vcx, "message-row-11");
+    assert!(vcx.debug_bounds("hover-reply-11").is_none(), "own message");
+    click(&mut vcx, "hover-delete-11");
+    assert!(sent.7.borrow().is_empty(), "nothing before the confirm");
+    click(&mut vcx, "delete-message-confirm");
+    assert_eq!(
+        *sent.7.borrow(),
+        [(ch(fixtures::GENERAL), row_id(11), MessageAction::Delete)]
+    );
+}
+
+/// Up in the empty composer edits the viewer's last message in place;
+/// Enter saves the trimmed text, and unchanged text sends nothing. Up in a
+/// composer with text is the caret's (UI-28).
+#[gpui::test]
+fn up_in_the_empty_composer_edits_the_last_own_message(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    let editing = |vcx: &mut VisualTestContext| vcx.read_entity(&shell, |s, _| s.editing());
+    let original = fixtures::messages(fixtures::GENERAL, 12)[11]
+        .content
+        .to_string();
+
+    vcx.simulate_keystrokes("up");
+    assert_eq!(editing(&mut vcx), Some(row_id(11)));
+    assert!(vcx.debug_bounds("edit-field").is_some());
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(editing(&mut vcx), None, "Enter closes the field");
+    assert!(sent.7.borrow().is_empty(), "unchanged text sends nothing");
+
+    vcx.simulate_keystrokes("up");
+    vcx.simulate_input(" again  ");
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(
+        *sent.7.borrow(),
+        [(
+            ch(fixtures::GENERAL),
+            row_id(11),
+            MessageAction::Edit {
+                content: format!("{original} again"),
+            },
+        )]
+    );
+    assert!(vcx.debug_bounds("edit-field").is_none());
+    assert_eq!(
+        composer_text(&shell, &mut vcx),
+        "",
+        "the composer kept nothing"
+    );
+
+    vcx.simulate_input("x");
+    vcx.simulate_keystrokes("up");
+    assert_eq!(editing(&mut vcx), None, "Up with text moves the caret");
+}
+
+/// Up edits the last own message even when newer messages from others
+/// pushed it above the fold: the list scrolls the field into view.
+#[gpui::test]
+fn up_reveals_a_last_own_message_above_the_fold(cx: &mut TestAppContext) {
+    use std::sync::Arc;
+
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev};
+
+    let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let texts: Vec<String> = (0..52).map(|n| format!("line {n}")).collect();
+    let others: Vec<_> = fixtures::messages_with(fixtures::GENERAL, &texts)[12..]
+        .iter()
+        .map(|r| {
+            let mut r = (**r).clone();
+            r.author = fixtures::messages(fixtures::GENERAL, 12)[9].author;
+            Arc::new(r)
+        })
+        .collect();
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(2),
+                    vec![DeltaKind::MessagesAppended {
+                        window: WindowKey(ch(fixtures::GENERAL)),
+                        rows: others,
+                    }],
+                ),
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
+    assert!(
+        vcx.debug_bounds("message-row-11").is_none(),
+        "the own message is above the fold"
+    );
+    vcx.simulate_keystrokes("up");
+    assert_eq!(
+        vcx.read_entity(&shell, |s, _| s.editing()),
+        Some(row_id(11))
+    );
+    assert!(
+        vcx.debug_bounds("edit-field").is_some(),
+        "scrolled into view"
+    );
+}
+
+/// Escape and the cancel link close the edit without saving and give the
+/// composer the focus back; saving blank text asks to delete instead.
+#[gpui::test]
+fn escape_cancels_an_edit_and_blank_text_asks_to_delete(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    let editing = |vcx: &mut VisualTestContext| vcx.read_entity(&shell, |s, _| s.editing());
+    hover(&mut vcx, "message-row-9");
+    assert!(
+        vcx.debug_bounds("hover-edit-9").is_none(),
+        "not the viewer's"
+    );
+    hover(&mut vcx, "message-row-11");
+    click(&mut vcx, "hover-edit-11");
+    assert_eq!(editing(&mut vcx), Some(row_id(11)));
+    vcx.simulate_keystrokes("escape");
+    assert_eq!(editing(&mut vcx), None);
+    let focused = vcx.update(|window, cx| shell.read(cx).composer().is_focused(window, cx));
+    assert!(focused, "the composer has the focus back");
+
+    // An Escape that ends an input method's composition keeps the edit,
+    // and in the composer it keeps a reply.
+    hover(&mut vcx, "message-row-11");
+    click(&mut vcx, "hover-edit-11");
+    let field = vcx.read_entity(&shell, |s, _| s.edit_field().cloned().unwrap());
+    vcx.update(|window, cx| field.simulate_preedit("ka", 2, window, cx));
+    vcx.simulate_keystrokes("escape");
+    assert_eq!(editing(&mut vcx), Some(row_id(11)), "the composition only");
+    click(&mut vcx, "edit-cancel");
+    hover(&mut vcx, "message-row-9");
+    click(&mut vcx, "hover-reply-9");
+    preedit(&shell, &mut vcx, "ka", 2);
+    vcx.simulate_keystrokes("escape");
+    assert!(vcx.debug_bounds("reply-bar").is_some(), "the reply stays");
+    vcx.simulate_keystrokes("escape");
+    assert!(vcx.debug_bounds("reply-bar").is_none());
+    vcx.update(|window, cx| {
+        let composer = shell.read(cx).composer().clone();
+        composer.set_value("", window, cx);
+    });
+
+    hover(&mut vcx, "message-row-11");
+    click(&mut vcx, "hover-edit-11");
+    click(&mut vcx, "edit-cancel");
+    assert_eq!(editing(&mut vcx), None, "the cancel link");
+
+    hover(&mut vcx, "message-row-11");
+    click(&mut vcx, "hover-edit-11");
+    vcx.simulate_keystrokes("ctrl-a backspace");
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(editing(&mut vcx), None);
+    assert!(sent.7.borrow().is_empty(), "nothing before the confirm");
+    click(&mut vcx, "delete-message-confirm");
+    assert_eq!(
+        *sent.7.borrow(),
+        [(ch(fixtures::GENERAL), row_id(11), MessageAction::Delete)]
+    );
+}
+
+fn pinned(n: usize) -> std::sync::Arc<owncord_client::types::MessageRow> {
+    let mut r = (*fixtures::messages(fixtures::GENERAL, 12)[n]).clone();
+    r.pinned = true;
+    std::sync::Arc::new(r)
+}
+
+fn pins_changed(models: &Entity<ViewModels>, vcx: &mut VisualTestContext, channel: i64, rev: u64) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev};
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(rev),
+                    vec![DeltaKind::PinsChanged {
+                        channel: ch(channel),
+                    }],
+                ),
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
+}
+
+/// The pin button opens the channel's pins in place of the member list;
+/// Unpin sends the unpin and the card stays until the server's pin change
+/// arrives (a refused unpin leaves it); Escape closes the panel and the
+/// members come back (UI-29).
+#[gpui::test]
+fn the_pin_button_opens_the_pins_in_place_of_the_members(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    *sent.10.borrow_mut() = vec![pinned(3)];
+    assert!(vcx.debug_bounds("member-list").is_some());
+    click(&mut vcx, "toggle-pins");
+    assert!(vcx.debug_bounds("pins-panel").is_some());
+    assert!(vcx.debug_bounds("member-list").is_none(), "in its place");
+    assert!(vcx.debug_bounds("pin-card-0").is_some());
+    assert_eq!(sent.11.get(), 1, "read once");
+
+    let (panel, unpin) = (
+        bounds(&mut vcx, "pins-panel"),
+        bounds(&mut vcx, "pin-unpin-0"),
+    );
+    assert!(
+        unpin.right() <= panel.right(),
+        "the card fits the panel: {unpin:?} {panel:?}"
+    );
+    click(&mut vcx, "pin-unpin-0");
+    assert_eq!(
+        *sent.7.borrow(),
+        [(
+            ch(fixtures::GENERAL),
+            row_id(3),
+            MessageAction::Pin { pinned: false },
+        )]
+    );
+    assert!(
+        vcx.debug_bounds("pin-card-0").is_some(),
+        "kept until the server says"
+    );
+    sent.10.borrow_mut().clear();
+    pins_changed(&models, &mut vcx, fixtures::GENERAL, 2);
+    assert!(vcx.debug_bounds("pin-card-0").is_none());
+    assert!(vcx.debug_bounds("pins-empty").is_some());
+
+    vcx.simulate_keystrokes("escape");
+    assert!(vcx.debug_bounds("pins-panel").is_none());
+    assert!(
+        vcx.debug_bounds("member-list").is_some(),
+        "the members are back"
+    );
+    assert_eq!(vcx.read_entity(&shell, |s, _| s.pins()), None);
+}
+
+/// A "pinned a message" row is one line with the pin icon, never the
+/// server's fallback text; its "pinned messages" opens the pins panel.
+#[gpui::test]
+fn a_pin_row_says_who_pinned_and_opens_the_pins(cx: &mut TestAppContext) {
+    use owncord_client::types::{
+        ChatMessageKind, DeltaGroup, DeltaKind, GroupEvent, Rev, WindowKey,
+    };
+    let (_shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    *sent.10.borrow_mut() = vec![pinned(3)];
+    let row = fixtures::group_row(
+        fixtures::GENERAL,
+        500,
+        2,
+        ChatMessageKind::PinAdd,
+        GroupEvent::default(),
+    );
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(2),
+                    vec![DeltaKind::MessagesAppended {
+                        window: WindowKey(ch(fixtures::GENERAL)),
+                        rows: vec![row],
+                    }],
+                ),
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
+    let link = bounds(&mut vcx, "kind-row-pins-12");
+    assert!(vcx.debug_bounds("pins-panel").is_none());
+    vcx.simulate_click(
+        gpui::point(link.right() - px(20.), link.center().y),
+        gpui::Modifiers::none(),
+    );
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("pins-panel").is_some());
+    assert_eq!(sent.11.get(), 1, "read once");
+    // A second click leaves it open.
+    vcx.simulate_click(
+        gpui::point(link.right() - px(20.), link.center().y),
+        gpui::Modifiers::none(),
+    );
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("pins-panel").is_some());
+}
+
+/// In a folded window the pins and the member overlay take turns: opening
+/// one closes the other.
+#[gpui::test]
+fn folded_pins_and_members_take_turns(cx: &mut TestAppContext) {
+    let (_shell, sent, mut vcx) = open(cx, size(px(640.), px(480.)));
+    *sent.10.borrow_mut() = vec![pinned(3)];
+    vcx.dispatch_action(feat_chat::actions::ToggleMembers);
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("member-overlay").is_some());
+
+    click(&mut vcx, "toggle-pins");
+    assert!(vcx.debug_bounds("pins-overlay").is_some());
+    assert!(
+        vcx.debug_bounds("member-overlay").is_none(),
+        "the members do not cover the pins"
+    );
+
+    vcx.dispatch_action(feat_chat::actions::ToggleMembers);
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("member-overlay").is_some());
+    assert!(vcx.debug_bounds("pins-overlay").is_none());
+}
+
+/// A pin change in the panel's channel reads the pins again (one in
+/// another channel does not); leaving the channel closes the panel.
+#[gpui::test]
+fn a_pin_change_reads_the_pins_again_and_leaving_closes_them(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    *sent.10.borrow_mut() = vec![pinned(3)];
+    click(&mut vcx, "toggle-pins");
+    assert_eq!(sent.11.get(), 1);
+
+    *sent.10.borrow_mut() = vec![pinned(5), pinned(3)];
+    pins_changed(&models, &mut vcx, fixtures::GENERAL, 2);
+    assert_eq!(sent.11.get(), 2, "read again");
+    let shown = vcx.read_entity(&shell, |s, _| s.pins()).unwrap();
+    assert_eq!(shown.len(), 2);
+    assert!(vcx.debug_bounds("pin-card-1").is_some());
+
+    pins_changed(&models, &mut vcx, 2, 3);
+    assert_eq!(sent.11.get(), 2, "another channel's pins");
+
+    vcx.simulate_keystrokes("alt-down");
+    assert!(
+        vcx.debug_bounds("pins-panel").is_none(),
+        "its channel was left"
+    );
+    assert!(vcx.debug_bounds("member-list").is_some());
 }
 
 /// The open channel is removed: the shell opens the first text channel.
@@ -1154,4 +1950,649 @@ fn the_user_bar_gear_opens_settings(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     let open = vcx.update(|_, cx| models.read(cx).navigator.read(cx).settings());
     assert!(open.is_some());
+}
+
+/// The status menu's Edit profile opens Settings on Account (UI-16).
+#[gpui::test]
+fn edit_profile_in_the_status_menu_opens_account(cx: &mut TestAppContext) {
+    let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    for name in ["user-identity", "edit-profile"] {
+        let b = bounds(&mut vcx, name);
+        vcx.simulate_click(b.center(), gpui::Modifiers::none());
+        vcx.run_until_parked();
+    }
+    assert!(vcx.debug_bounds("status-menu").is_none());
+    let open = vcx.update(|_, cx| models.read(cx).navigator.read(cx).settings());
+    assert_eq!(open, Some(owncord_viewmodel::SettingsTab::Account));
+}
+
+/// Link previews the server built show under their message once the server
+/// says it builds them (UI-20): a page card and a YouTube card; a server
+/// that stops building them shows none.
+#[gpui::test]
+fn server_link_cards_show_under_their_message(cx: &mut TestAppContext) {
+    use std::sync::Arc;
+
+    use owncord_client::types::{
+        DeltaGroup, DeltaKind, ImageHash, LinkCards, LinkPreview, LinkPreviewImage, Rev,
+        ServerPolicies,
+    };
+
+    let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let mut texts = vec!["hello"; 12];
+    texts.push("look https://blog.example.org/a and https://youtu.be/abc123");
+    let rows = fixtures::messages_with(fixtures::GENERAL, &texts);
+    let mut row = (*rows[12]).clone();
+    let card = |url: &str, title: &str| LinkPreview {
+        url: url.into(),
+        title: Some(title.into()),
+        description: None,
+        site_name: None,
+        image: Some(LinkPreviewImage {
+            hash: ImageHash::parse(&"c".repeat(64)).unwrap(),
+            width: 640,
+            height: 360,
+        }),
+    };
+    row.link_cards = LinkCards {
+        version: Arc::from("t"),
+        cards: Arc::new([
+            card("https://blog.example.org/a", "A post"),
+            card("https://youtu.be/abc123", "A video"),
+        ]),
+    };
+    let policies = |on: bool| {
+        let mut p = ServerPolicies::default();
+        p.link_cards = on;
+        DeltaKind::PoliciesChanged {
+            policies: Arc::new(p),
+        }
+    };
+    let apply = |vcx: &mut VisualTestContext, rev: u64, deltas: Vec<DeltaKind>| {
+        vcx.update(|_, cx| {
+            models.update(cx, |m, cx| {
+                m.apply_group(DeltaGroup::new(session(), Rev(rev), deltas), cx);
+            });
+        });
+        vcx.run_until_parked();
+    };
+    apply(
+        &mut vcx,
+        2,
+        vec![DeltaKind::MessagesAppended {
+            window: WindowKey(ch(fixtures::GENERAL)),
+            rows: vec![Arc::new(row)],
+        }],
+    );
+    assert!(
+        vcx.debug_bounds("link-card-12-0").is_none(),
+        "no cards before the server says it builds them"
+    );
+    let plain = bounds(&mut vcx, "message-row-12").size.height;
+    apply(&mut vcx, 3, vec![policies(true)]);
+    let card = bounds(&mut vcx, "link-card-12-0");
+    let with_cards = bounds(&mut vcx, "message-row-12");
+    assert!(with_cards.size.height > plain, "the row is measured again");
+    assert!(
+        with_cards.contains(&card.origin),
+        "the card is inside its row"
+    );
+    assert!(vcx.debug_bounds("video-link-play-12-1").is_some());
+    apply(&mut vcx, 4, vec![policies(false)]);
+    assert!(vcx.debug_bounds("link-card-12-0").is_none());
+}
+
+/// Opens the shell with two messages that link images on another site
+/// (rows 12 and 13), and the server saved with no choice for such content.
+fn with_image_links(
+    cx: &mut TestAppContext,
+) -> (
+    Entity<ServerShell>,
+    VisualTestContext,
+    Arc<owncord_client::ProfileStore>,
+) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev};
+
+    let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let profiles = Arc::new(owncord_client::ProfileStore::new(None));
+    profiles
+        .remember("chat.example:8443", "chat.example:8443", "me", None, 0)
+        .unwrap();
+    let p = Arc::clone(&profiles);
+    vcx.update(|_, cx| feat_chat::init_external_content(p, cx));
+    let mut texts = vec!["hello"; 12];
+    texts.push("look https://i.example.net/cat.png");
+    texts.push("and https://i.example.net/dog.png");
+    let rows = fixtures::messages_with(fixtures::GENERAL, &texts);
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(2),
+                    vec![DeltaKind::MessagesAppended {
+                        window: WindowKey(ch(fixtures::GENERAL)),
+                        rows: vec![Arc::clone(&rows[12]), Arc::clone(&rows[13])],
+                    }],
+                ),
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
+    (shell, vcx, profiles)
+}
+
+/// A link to an image on another site shows only its Load button (UI-21).
+/// The first press asks how this server treats such content, with Cancel
+/// focused; Cancel loads nothing and asks again next time; "Ask each time"
+/// lets only that item load, and from then on each press loads its own item
+/// without asking.
+#[gpui::test]
+fn image_links_from_other_sites_wait_for_consent(cx: &mut TestAppContext) {
+    use owncord_client::ExternalChoice;
+
+    let (shell, mut vcx, profiles) = with_image_links(cx);
+    let key = "chat.example:8443";
+    assert!(vcx.debug_bounds("external-load-12-0").is_some());
+    assert!(vcx.debug_bounds("external-load-13-0").is_some());
+    assert!(vcx.debug_bounds("external-image-12-0").is_none());
+    assert!(vcx.debug_bounds("external-consent-dialog").is_none());
+
+    click(&mut vcx, "external-load-12-0");
+    assert!(vcx.debug_bounds("external-consent-dialog").is_some());
+    let focused = vcx.update(|w, cx| shell.read(cx).consent_cancel_focused(w, cx));
+    assert_eq!(focused, Some(true), "Cancel has the focus");
+    click(&mut vcx, "external-consent-cancel");
+    assert!(vcx.debug_bounds("external-consent-dialog").is_none());
+    assert!(vcx.debug_bounds("external-image-12-0").is_none());
+    assert_eq!(
+        profiles.external_content(key),
+        None,
+        "Cancel changes nothing"
+    );
+
+    click(&mut vcx, "external-load-12-0");
+    vcx.simulate_keystrokes("escape");
+    assert!(vcx.debug_bounds("external-consent-dialog").is_none());
+    assert!(vcx.debug_bounds("external-image-12-0").is_none());
+    assert_eq!(profiles.external_content(key), None, "Escape is Cancel");
+
+    click(&mut vcx, "external-load-12-0");
+    click(&mut vcx, "external-consent-ask");
+    assert!(vcx.debug_bounds("external-consent-dialog").is_none());
+    assert_eq!(profiles.external_content(key), Some(ExternalChoice::Ask));
+    assert!(vcx.debug_bounds("external-image-12-0").is_some());
+    assert!(vcx.debug_bounds("external-load-12-0").is_none());
+    assert!(
+        vcx.debug_bounds("external-load-13-0").is_some(),
+        "only the pressed item loads"
+    );
+
+    click(&mut vcx, "external-load-13-0");
+    assert!(
+        vcx.debug_bounds("external-consent-dialog").is_none(),
+        "the server's choice is made: no second question"
+    );
+    assert!(vcx.debug_bounds("external-image-13-0").is_some());
+}
+
+/// Edge case 2 for content from other sites (D-210): choosing "Load
+/// automatically" while several items are concealed redraws every row, so
+/// all of them load, not only the one whose button was pressed.
+#[gpui::test]
+fn choosing_auto_loads_every_concealed_item_on_the_server(cx: &mut TestAppContext) {
+    use owncord_client::ExternalChoice;
+
+    let (_, mut vcx, profiles) = with_image_links(cx);
+    click(&mut vcx, "external-load-12-0");
+    click(&mut vcx, "external-consent-auto");
+    assert_eq!(
+        profiles.external_content("chat.example:8443"),
+        Some(ExternalChoice::Auto)
+    );
+    assert!(vcx.debug_bounds("external-consent-dialog").is_none());
+    for (load, image) in [
+        ("external-load-12-0", "external-image-12-0"),
+        ("external-load-13-0", "external-image-13-0"),
+    ] {
+        assert!(vcx.debug_bounds(load).is_none(), "{load}");
+        assert!(vcx.debug_bounds(image).is_some(), "{image}");
+    }
+    let picture = bounds(&mut vcx, "external-image-13-0");
+    assert_eq!(
+        (picture.size.width, picture.size.height),
+        (px(320.), px(240.)),
+        "a picture of unknown size reserves 320 x 240 until it decodes"
+    );
+    let row = bounds(&mut vcx, "message-row-13");
+    assert!(
+        row.size.height < picture.size.height + px(80.),
+        "the row is as tall as its picture (G-454): {row:?}"
+    );
+}
+
+/// A single picture's row is measured as tall as the picture's box, not as
+/// a picture as wide as the column (G-454).
+#[gpui::test]
+fn a_single_picture_row_is_as_tall_as_its_picture(cx: &mut TestAppContext) {
+    use owncord_client::types::{Attachment, DeltaGroup, DeltaKind, Rev};
+
+    let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let mut texts = vec!["hello"; 12];
+    texts.push("a picture");
+    let rows = fixtures::messages_with(fixtures::GENERAL, &texts);
+    let mut row = (*rows[12]).clone();
+    row.attachments = Arc::from(vec![Attachment {
+        id: "a1".into(),
+        filename: "a.png".into(),
+        size: 5,
+        mime_type: Some("image/png".into()),
+        url: None,
+        width: Some(800),
+        height: Some(600),
+    }]);
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(2),
+                    vec![DeltaKind::MessagesAppended {
+                        window: WindowKey(ch(fixtures::GENERAL)),
+                        rows: vec![Arc::new(row)],
+                    }],
+                ),
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
+    let row = bounds(&mut vcx, "message-row-12");
+    // 800 x 600 fits 420 x 315; the text line and padding add under 80 px.
+    assert!(row.size.height < px(315. + 80.), "{row:?}");
+    assert!(row.size.height > px(315.), "{row:?}");
+}
+
+fn rows(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> Option<Vec<String>> {
+    vcx.read_entity(shell, |s, _| s.autocomplete_rows())
+}
+
+/// `@` lists members; Tab puts the pick in place of the token, and the send
+/// carries the member's id token (UI-30).
+#[gpui::test]
+fn the_at_list_picks_a_member_and_sends_its_id(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    vcx.run_until_parked();
+    vcx.simulate_input("hey @fo");
+    vcx.run_until_parked();
+    assert_eq!(rows(&shell, &mut vcx), Some(vec!["@fox".to_owned()]));
+    assert!(vcx.debug_bounds("autocomplete-0").is_some());
+    vcx.simulate_keystrokes("tab");
+    vcx.run_until_parked();
+    assert_eq!(composer_text(&shell, &mut vcx), "hey @fox ");
+    assert_eq!(rows(&shell, &mut vcx), None);
+    vcx.simulate_input("and @foxy");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    let last = sent.0.borrow().last().map(|(_, _, t)| t.clone());
+    assert_eq!(last.as_deref(), Some("hey <@2> and @foxy"));
+}
+
+/// Down moves the highlight, Escape closes the list until the token
+/// changes, and `#` lists channels; Enter picks rather than sends.
+#[gpui::test]
+fn the_list_moves_closes_and_completes_channels(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    vcx.run_until_parked();
+    vcx.simulate_input("@");
+    vcx.run_until_parked();
+    assert_eq!(rows(&shell, &mut vcx).map(|r| r.len()), Some(5));
+    vcx.simulate_keystrokes("down down up");
+    assert_eq!(
+        vcx.read_entity(&shell, |s, _| s.autocomplete_pick()),
+        Some(1)
+    );
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert_eq!(rows(&shell, &mut vcx), None);
+    vcx.simulate_input("o");
+    vcx.run_until_parked();
+    assert_eq!(rows(&shell, &mut vcx), None, "same token, still closed");
+    vcx.simulate_input(" #gen");
+    vcx.run_until_parked();
+    assert_eq!(rows(&shell, &mut vcx), Some(vec!["#general".to_owned()]));
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(composer_text(&shell, &mut vcx), "@o #general ");
+    assert!(sent.0.borrow().is_empty());
+}
+
+/// A pick after the caret left the token puts nothing in; `:` lists emoji.
+#[gpui::test]
+fn a_pick_away_from_the_token_does_nothing(cx: &mut TestAppContext) {
+    let (shell, _, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    vcx.run_until_parked();
+    vcx.simulate_input("hi @fo");
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("home");
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("tab");
+    vcx.run_until_parked();
+    assert_eq!(composer_text(&shell, &mut vcx), "hi @fo");
+    assert_eq!(rows(&shell, &mut vcx), None);
+
+    vcx.simulate_keystrokes("end");
+    vcx.simulate_input(" :thumbsu");
+    vcx.run_until_parked();
+    assert_eq!(
+        rows(&shell, &mut vcx)
+            .and_then(|r| r.first().cloned())
+            .as_deref(),
+        Some("👍")
+    );
+    vcx.simulate_keystrokes("tab");
+    vcx.run_until_parked();
+    assert_eq!(composer_text(&shell, &mut vcx), "hi @fo 👍 ");
+}
+
+/// A channel switch closes the list, and its draft's token opens it again
+/// on the way back; keys of a composing input method are left alone.
+#[gpui::test]
+fn the_list_follows_the_channel_and_leaves_ime_keys(cx: &mut TestAppContext) {
+    let (shell, _, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    vcx.run_until_parked();
+    vcx.simulate_input("hey @fo");
+    vcx.run_until_parked();
+    assert!(rows(&shell, &mut vcx).is_some());
+    vcx.update(|_, cx| shell.update(cx, |s, cx| s.select_channel(ch(3), cx)));
+    vcx.run_until_parked();
+    assert_eq!(rows(&shell, &mut vcx), None);
+    vcx.simulate_keystrokes("down");
+    vcx.update(|_, cx| shell.update(cx, |s, cx| s.select_channel(ch(fixtures::GENERAL), cx)));
+    vcx.run_until_parked();
+    assert_eq!(rows(&shell, &mut vcx), Some(vec!["@fox".to_owned()]));
+
+    // Keys of a composing input method do not move the list.
+    vcx.simulate_input(" @");
+    vcx.run_until_parked();
+    assert_eq!(rows(&shell, &mut vcx).map(|r| r.len()), Some(5));
+    preedit(&shell, &mut vcx, "ｘ", 1);
+    vcx.simulate_keystrokes("down");
+    assert_eq!(
+        vcx.read_entity(&shell, |s, _| s.autocomplete_pick()),
+        Some(0)
+    );
+}
+
+fn thread_delta(
+    models: &Entity<ViewModels>,
+    vcx: &mut VisualTestContext,
+    rev: u64,
+    threads: Vec<owncord_client::types::ThreadRow>,
+) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev, WindowKey};
+    let mut starter = (*fixtures::messages(fixtures::GENERAL, 12)[3]).clone();
+    starter.thread = threads.first().map(|t| t.id);
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(rev),
+                    vec![
+                        DeltaKind::MessageReplaced {
+                            window: WindowKey(ch(fixtures::GENERAL)),
+                            row: Arc::new(starter),
+                        },
+                        DeltaKind::ThreadsChanged {
+                            threads: threads.into_iter().map(Arc::new).collect(),
+                        },
+                    ],
+                ),
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
+}
+
+fn map_vote(following: bool) -> owncord_client::types::ThreadRow {
+    owncord_client::types::ThreadRow {
+        id: ch(50),
+        parent: ch(fixtures::GENERAL),
+        name: Arc::from("Map vote"),
+        owner: None,
+        starter: Some(row_id(3)),
+        archived: false,
+        locked: false,
+        auto_archive_minutes: 1440,
+        message_count: 12,
+        last_message_at: Some(Arc::from("2026-12-19T10:00:00Z")),
+        created_at: Arc::from("2026-12-19T09:00:00Z"),
+        following: Some(following),
+    }
+}
+
+fn thread_shown(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> Option<ChannelId> {
+    vcx.read_entity(shell, |s, cx| s.thread_panel().read(cx).thread())
+}
+
+/// The starter's chip opens the thread in place of the members: the
+/// starter and its reply count on top, Follow sends the follow, Enter
+/// sends to the thread and Escape closes it (UI-31).
+#[gpui::test]
+fn a_thread_chip_opens_the_thread_which_follows_and_sends_to_it(cx: &mut TestAppContext) {
+    use owncord_client::types::ThreadAction;
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    thread_delta(&models, &mut vcx, 2, vec![map_vote(false)]);
+    assert!(vcx.debug_bounds("thread-chip-3").is_some());
+    click(&mut vcx, "thread-chip-3");
+    assert_eq!(thread_shown(&shell, &mut vcx), Some(ch(50)));
+    assert!(vcx.debug_bounds("thread-panel").is_some());
+    assert!(vcx.debug_bounds("member-list").is_none(), "in its place");
+    assert!(vcx.debug_bounds("thread-starter").is_some());
+    assert!(vcx.debug_bounds("thread-count").is_some());
+
+    click(&mut vcx, "thread-follow");
+    assert!(matches!(
+        sent.14.borrow().as_slice(),
+        [ThreadAction::Follow { thread, follow: true }] if *thread == ch(50)
+    ));
+
+    vcx.simulate_input("gg");
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(
+        sent.0.borrow().last().cloned(),
+        Some((session(), ch(50), "gg".to_owned()))
+    );
+
+    let composer = vcx.read_entity(&shell, |s, cx| s.thread_panel().read(cx).composer().clone());
+    vcx.update(|window, cx| composer.simulate_preedit("ka", 2, window, cx));
+    vcx.simulate_keystrokes("escape");
+    assert_eq!(
+        thread_shown(&shell, &mut vcx),
+        Some(ch(50)),
+        "an input method's Escape only ends the composition"
+    );
+
+    vcx.simulate_keystrokes("escape");
+    assert_eq!(thread_shown(&shell, &mut vcx), None);
+    assert!(vcx.debug_bounds("thread-panel").is_none());
+    assert!(
+        vcx.debug_bounds("member-list").is_some(),
+        "the members are back"
+    );
+    vcx.simulate_input("x");
+    assert!(
+        composer_text(&shell, &mut vcx).ends_with('x'),
+        "the main composer has the focus back"
+    );
+}
+
+/// Leaving the channel closes the thread and keeps what was typed in it
+/// for the next time it opens; a thread deleted while open closes it.
+#[gpui::test]
+fn a_thread_closes_with_its_channel_keeps_its_draft_and_goes_when_deleted(cx: &mut TestAppContext) {
+    let (shell, _sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    thread_delta(&models, &mut vcx, 2, vec![map_vote(true)]);
+    click(&mut vcx, "thread-chip-3");
+    vcx.simulate_input("half");
+    vcx.simulate_keystrokes("alt-down");
+    assert_eq!(thread_shown(&shell, &mut vcx), None, "its channel was left");
+    assert!(vcx.debug_bounds("thread-panel").is_none());
+    let draft = vcx.read_entity(&models, |m, cx| {
+        m.drafts
+            .read(cx)
+            .get(owncord_viewmodel::DraftKey {
+                session: session(),
+                channel: ch(50),
+            })
+            .to_owned()
+    });
+    assert_eq!(draft, "half");
+
+    vcx.simulate_keystrokes("alt-up");
+    click(&mut vcx, "thread-chip-3");
+    let text = vcx.read_entity(&shell, |s, cx| {
+        s.thread_panel().read(cx).composer().value(cx).to_string()
+    });
+    assert_eq!(text, "half", "the draft came back");
+
+    thread_delta(&models, &mut vcx, 3, Vec::new());
+    assert_eq!(thread_shown(&shell, &mut vcx), None, "deleted");
+    assert!(vcx.debug_bounds("thread-chip-3").is_none());
+    assert!(vcx.debug_bounds("member-list").is_some());
+}
+
+fn threads_on(models: &Entity<ViewModels>, vcx: &mut VisualTestContext, rev: u64) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev, ServerPolicies};
+    let mut policies = ServerPolicies::default();
+    policies.threads = true;
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(rev),
+                    vec![DeltaKind::PoliciesChanged {
+                        policies: Arc::new(policies),
+                    }],
+                ),
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
+}
+
+fn message_menu(
+    shell: &Entity<ServerShell>,
+    vcx: &mut VisualTestContext,
+    n: usize,
+) -> Vec<owncord_ui::kit::MenuItem> {
+    let row = fixtures::messages(fixtures::GENERAL, 12)[n].clone();
+    let weak = shell.downgrade();
+    vcx.read_entity(shell, |s, cx| s.message_menu(&weak, &row, cx))
+}
+
+fn pick(vcx: &mut VisualTestContext, items: &[owncord_ui::kit::MenuItem], label: &str) {
+    let item = items
+        .iter()
+        .find(|i| i.label() == label)
+        .unwrap_or_else(|| panic!("no {label:?}"));
+    vcx.update(|window, cx| item.activate(window, cx));
+    vcx.run_until_parked();
+}
+
+fn has(items: &[owncord_ui::kit::MenuItem], label: &str) -> bool {
+    items.iter().any(|i| i.label() == label)
+}
+
+/// Create Thread is offered only where the server has threads; its dialog
+/// starts with the message's first line as the name, sends the create on
+/// Enter and opens the thread once it arrives, even when the answer comes
+/// first (UI-31).
+#[gpui::test]
+fn create_thread_names_it_from_the_message_and_opens_it(cx: &mut TestAppContext) {
+    use owncord_client::types::ThreadAction;
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    assert!(
+        !has(&message_menu(&shell, &mut vcx, 3), "Create Thread"),
+        "the server has no threads"
+    );
+    threads_on(&models, &mut vcx, 2);
+    let menu = message_menu(&shell, &mut vcx, 3);
+    pick(&mut vcx, &menu, "Create Thread");
+    assert!(vcx.debug_bounds("create-thread").is_some());
+
+    vcx.simulate_keystrokes("enter");
+    let first = fixtures::messages(fixtures::GENERAL, 12)[3]
+        .content
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap()
+        .trim()
+        .to_owned();
+    assert!(matches!(
+        sent.14.borrow().as_slice(),
+        [ThreadAction::Create { channel, message, name, auto_archive_minutes: None }]
+            if *channel == ch(fixtures::GENERAL) && *message == row_id(3) && *name == first
+    ));
+    assert!(
+        vcx.debug_bounds("create-thread").is_none(),
+        "closed on success"
+    );
+    assert_eq!(thread_shown(&shell, &mut vcx), None, "not here yet");
+
+    thread_delta(&models, &mut vcx, 3, vec![map_vote(false)]);
+    assert_eq!(
+        thread_shown(&shell, &mut vcx),
+        Some(ch(50)),
+        "opened on arrival"
+    );
+    let mut started = (*fixtures::messages(fixtures::GENERAL, 12)[3]).clone();
+    started.thread = Some(ch(50));
+    let (weak, started) = (shell.downgrade(), Arc::new(started));
+    let menu = vcx.read_entity(&shell, |s, cx| s.message_menu(&weak, &started, cx));
+    assert!(!has(&menu, "Create Thread"), "one thread per message");
+}
+
+/// A refused create keeps the dialog, the name and says why; an empty name
+/// is never sent; a thread someone else started first opens instead.
+#[gpui::test]
+fn a_refused_create_says_why_and_a_lost_race_opens_the_winner(cx: &mut TestAppContext) {
+    use owncord_client::types::{ActionOutcome, WsErrorCode};
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    threads_on(&models, &mut vcx, 2);
+    let menu = message_menu(&shell, &mut vcx, 3);
+    pick(&mut vcx, &menu, "Create Thread");
+    vcx.simulate_keystrokes("ctrl-a backspace");
+    click(&mut vcx, "create-thread-confirm");
+    assert!(vcx.debug_bounds("create-thread-error").is_some(), "no name");
+    assert!(sent.14.borrow().is_empty(), "nothing sent");
+
+    vcx.simulate_input("plans");
+    assert!(
+        vcx.debug_bounds("create-thread-error").is_none(),
+        "typing clears it"
+    );
+    sent.15
+        .set(Some(ActionOutcome::Refused(Some(WsErrorCode::Forbidden))));
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(sent.14.borrow().len(), 1);
+    assert!(vcx.debug_bounds("create-thread").is_some(), "kept open");
+    assert!(vcx.debug_bounds("create-thread-error").is_some());
+
+    sent.15.set(Some(ActionOutcome::Refused(Some(
+        WsErrorCode::ThreadExists,
+    ))));
+    vcx.simulate_keystrokes("enter");
+    assert!(vcx.debug_bounds("create-thread").is_none());
+    thread_delta(&models, &mut vcx, 3, vec![map_vote(false)]);
+    assert_eq!(
+        thread_shown(&shell, &mut vcx),
+        Some(ch(50)),
+        "the winner opens"
+    );
 }

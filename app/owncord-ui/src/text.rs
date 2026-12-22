@@ -201,6 +201,58 @@ pub enum Key {
     LogOutBody,
     /// What a log out forgets on this PC.
     LogOutForgets,
+    /// "Edit profile".
+    EditProfile,
+    /// "Profile".
+    ProfileHeading,
+    /// "Display name".
+    ProfileDisplayName,
+    /// "Shown instead of your username".
+    ProfileDisplayNamePlaceholder,
+    /// "About me".
+    ProfileAbout,
+    /// "A little about you".
+    ProfileAboutPlaceholder,
+    /// "Banner colour".
+    ProfileBannerColour,
+    /// "No colour".
+    ProfileBannerNone,
+    /// "Save profile".
+    ProfileSave,
+    /// "Saving...".
+    ProfileSaving,
+    /// "Profile saved.".
+    ProfileSaved,
+    /// "Failed to save profile.".
+    ProfileSaveFailed,
+    /// "You can't change your display name while you are timed out.".
+    ProfileTimedOut,
+    /// "Too many changes. Try again in a minute.".
+    ProfileRateLimited,
+    /// "The server did not accept this profile. Check the fields and try again.".
+    ProfileRejected,
+    /// "Your profile can't be saved until the connection is back.".
+    ProfileUnavailable,
+    /// "A display name can be at most 32 characters.".
+    ProfileNameTooLong,
+    /// "This display name has characters that aren't allowed.".
+    ProfileNameBadChars,
+    /// "About me can be at most 300 characters.".
+    ProfileAboutTooLong,
+    /// "{count} / {max}".
+    ProfileCounter,
+    /// "@{username}".
+    ProfileHandle,
+    /// "Leaving with unsaved changes asks first".
+    ProfileLeaveHint,
+    /// "Unsaved changes".
+    UnsavedTitle,
+    /// "Your profile has changes that are not saved yet.".
+    UnsavedBody,
+    /// "Keep editing".
+    KeepEditing,
+    /// "Discard".
+    Discard,
     /// The member list with nobody in it.
     MembersEmpty,
     /// A member's game line: "Playing {game}".
@@ -267,6 +319,70 @@ pub enum Key {
     TabAbout,
     /// Voice & video section.
     SettingsDevices,
+    /// "Theme".
+    SettingsTheme,
+    /// Notifications section heading.
+    SettingsNotificationsHeading,
+    /// Desktop notifications switch.
+    SettingsDesktopNotifications,
+    /// Its description.
+    SettingsDesktopNotificationsDesc,
+    /// Unread badge switch.
+    SettingsUnreadBadge,
+    /// Its description.
+    SettingsUnreadBadgeDesc,
+    /// A switch's on segment.
+    SettingOn,
+    /// Privacy & safety text.
+    PrivacyDmHeading,
+    /// Privacy & safety text.
+    PrivacyDmLoading,
+    /// Privacy & safety text.
+    PrivacyDmLoadFailed,
+    /// Privacy & safety text.
+    PrivacyRetry,
+    /// Privacy & safety text.
+    PrivacySaveFailed,
+    /// Privacy & safety text.
+    PrivacyRateLimited,
+    /// Privacy & safety text.
+    PrivacyAllowDms,
+    /// Privacy & safety text.
+    PrivacyAllowDmsDesc,
+    /// Privacy & safety text.
+    PrivacyRequests,
+    /// Privacy & safety text.
+    PrivacyRequestsDesc,
+    /// Privacy & safety text.
+    PrivacyRequestsDisabled,
+    /// Privacy & safety text.
+    PrivacyBlockedHeading,
+    /// Privacy & safety text.
+    PrivacyBlockedDesc,
+    /// Privacy & safety text.
+    PrivacyBlockedLoading,
+    /// Privacy & safety text.
+    PrivacyBlockedLoadFailed,
+    /// Privacy & safety text.
+    PrivacyBlockedEmpty,
+    /// Privacy & safety text.
+    PrivacyUnblock,
+    /// Privacy & safety text.
+    PrivacyUnknownUser,
+    /// A switch's off segment.
+    SettingOff,
+    /// "Dark".
+    ThemeDark,
+    /// "Neon glow".
+    ThemeNeonGlow,
+    /// "Midnight".
+    ThemeMidnight,
+    /// "Gunmetal".
+    ThemeGunmetal,
+    /// "Light".
+    ThemeLight,
+    /// "Match my computer".
+    ThemeSystem,
     /// "Input device".
     SettingsInputDevice,
     /// "Output device".
@@ -277,6 +393,20 @@ pub enum Key {
     SettingsDeviceMissing,
     /// When a device change takes effect.
     SettingsDevicesNextCall,
+    /// Keybinds group heading.
+    KeybindsNavigation,
+    /// Keybinds group heading.
+    KeybindsMessages,
+    /// Keybinds row.
+    KeybindsQuickSwitcher,
+    /// Keybinds row.
+    KeybindsNextChannel,
+    /// Keybinds row.
+    KeybindsCloseOverlay,
+    /// Keybinds row.
+    KeybindsEditLast,
+    /// When the edit-last key works.
+    KeybindsEditLastNote,
     /// About section.
     SettingsAboutApp,
     /// "Version".
@@ -359,6 +489,49 @@ pub enum Key {
     NoticeAttachmentOther,
     /// "OwnCord" (notification title in streamer mode).
     NoticeStreamerTitle,
+    /// "Image unavailable": a picture that did not load.
+    ImageUnavailable,
+    /// "Retry image": loads a failed picture again.
+    RetryImage,
+    /// "Download" (a file card's button and name, UI-19).
+    Download,
+    /// "Downloading {percent}%".
+    Downloading,
+    /// "Download failed".
+    DownloadFailed,
+    /// "Play" (an audio clip).
+    ClipPlay,
+    /// "Pause" (an audio clip).
+    ClipPause,
+    /// "Mute clips".
+    ClipMute,
+    /// "Unmute clips".
+    ClipUnmute,
+    /// "Can't play this file".
+    ClipFailed,
+    /// "Open in your video player".
+    VideoOpen,
+    /// "Opening {percent}%".
+    VideoOpening,
+    /// "Can't open this video".
+    VideoFailed,
+    /// "Play on YouTube".
+    YouTubePlay,
+    /// "Play on YouTube opens your browser".
+    YouTubeNote,
+    /// "YouTube Video" (a video card without a title).
+    YouTubeFallbackTitle,
+    /// "Load external content from {host}" (an item from another site that
+    /// has not loaded, UI-21).
+    ExternalLoad,
+    /// "Load external content on this server?"
+    ExternalConsentTitle,
+    /// The consent dialog's line about the IP address.
+    ExternalConsentBody,
+    /// "Load automatically on this server".
+    ExternalConsentAuto,
+    /// "Ask each time".
+    ExternalConsentAsk,
     /// "New message" (notification body in streamer mode).
     NoticeStreamerBody,
     /// "{name} (BOT)": a webhook's byline in a notification title.
@@ -461,6 +634,8 @@ pub enum Key {
     ImportDoneNote,
     /// The done state's warning when pins did not come along.
     ImportDonePinsMissed,
+    /// The done state's line when settings came along.
+    ImportDoneSettings,
     /// "Done" on the import card.
     ImportDone,
     /// The link under Add Server that brings the card back.
@@ -501,6 +676,400 @@ pub enum Key {
     BrandTagline,
     /// The server-tab overflow button, "+{count}" (UI-08).
     TabsMore,
+    /// A reply whose original is gone or not loaded (UI-26).
+    ReplyDeleted,
+    /// A reply to a message with attachments and no text, "Attachment" (UI-26).
+    ReplyAttachment,
+    /// The hover bar's Reply.
+    ActionReply,
+    /// The top bar's pin button (UI-29).
+    PinsToggle,
+    /// The pins panel's title.
+    PinsTitle,
+    /// The pins panel's close button.
+    PinsClose,
+    /// A pin card's Unpin.
+    PinsUnpin,
+    /// The thread panel's Follow button (UI-31).
+    ThreadFollow,
+    /// The same button while the viewer follows the thread.
+    ThreadFollowing,
+    /// The thread panel's close button.
+    ThreadClose,
+    /// A thread with one reply.
+    ThreadReplyOne,
+    /// A thread's reply count: "{n} replies".
+    ThreadReplies,
+    /// The starter chip's last reply: "last {when}".
+    ThreadLast,
+    /// The thread composer's placeholder.
+    ThreadPlaceholder,
+    /// After an edited message's text.
+    MessageEdited,
+    /// The message menu's Create Thread (UI-31).
+    MenuCreateThread,
+    /// The Create Thread dialog's title.
+    ThreadCreateTitle,
+    /// The dialog's name field label.
+    ThreadNameLabel,
+    /// The dialog's help line: whose message the thread starts from.
+    ThreadCreateHint,
+    /// The dialog's main button.
+    ThreadCreateSubmit,
+    /// The dialog with no usable name.
+    ThreadNameRequired,
+    /// Create refused: no right to start one here.
+    ThreadCreateForbidden,
+    /// Create refused: the message is gone.
+    ThreadCreateGone,
+    /// Create refused: too many.
+    ThreadCreateRateLimited,
+    /// Create refused: the name.
+    ThreadCreateBadRequest,
+    /// Create refused: the server timed out.
+    ThreadCreateTimedOut,
+    /// No answer came.
+    ThreadCreateUnconfirmed,
+    /// Not sent: offline.
+    ThreadCreateOffline,
+    /// Any other refusal.
+    ThreadCreateFailed,
+    /// The pins panel with no pins.
+    PinsEmpty,
+    /// The pins panel when the read failed.
+    PinsLoadFailed,
+    /// The hover bar's React button: "React".
+    ActionReact,
+    /// The menu's "Add Reaction", also the + chip's name.
+    MenuAddReaction,
+    /// The reaction picker's search placeholder.
+    EmojiSearch,
+    /// The reaction picker when nothing matches.
+    EmojiEmpty,
+    /// Picker category "Recent".
+    EmojiRecent,
+    /// Picker category "Smileys".
+    EmojiSmileys,
+    /// Picker category "People".
+    EmojiPeople,
+    /// Picker category "Nature".
+    EmojiNature,
+    /// Picker category "Food".
+    EmojiFood,
+    /// Picker category "Travel".
+    EmojiTravel,
+    /// Picker category "Activities".
+    EmojiActivities,
+    /// Picker category "Objects".
+    EmojiObjects,
+    /// Picker category "Symbols".
+    EmojiSymbols,
+    /// Picker category "Flags".
+    EmojiFlags,
+    /// Who reacted: "{names} reacted with {emoji}".
+    Reacted,
+    /// Who reacted, past the names shown: "{names} and 1 other reacted with {emoji}".
+    ReactedOthersOne,
+    /// Who reacted, past the names shown: "{names} and {n} others reacted with {emoji}".
+    ReactedOthers,
+    /// The last two names of a list: "{rest} and {last}".
+    ListAnd,
+    /// The viewer among the names: "{name} (you)".
+    ReactedYou,
+    /// The who-reacted tooltip while the names load.
+    ReactedLoading,
+    /// Autocomplete heading: "Members matching @{query}".
+    AcMembersMatching,
+    /// Autocomplete heading for a bare `@`: "Members".
+    AcMembers,
+    /// Autocomplete heading: "Roles".
+    AcRoles,
+    /// Autocomplete heading: "Channels matching #{query}".
+    AcChannelsMatching,
+    /// Autocomplete heading for a bare `#`: "Channels".
+    AcChannels,
+    /// Autocomplete heading: "Emoji matching :{query}".
+    AcEmojiMatching,
+    /// The `@everyone` row's note.
+    AcEveryone,
+    /// The `@here` row's note.
+    AcHere,
+    /// A role row's note: "1 member".
+    AcRoleMembersOne,
+    /// A role row's note: "{n} members".
+    AcRoleMembers,
+    /// The autocomplete footer.
+    AcHint,
+    /// A channel row's type: "Text".
+    KindText,
+    /// A channel row's type: "Voice".
+    KindVoice,
+    /// A channel row's type: "Announcement".
+    KindAnnouncement,
+    /// A channel row's type: "Forum".
+    KindForum,
+    /// A pin row: "{author} pinned {message} to this channel. See all {pins}."
+    PinRow,
+    /// A pin row's "a message".
+    PinRowMessage,
+    /// A pin row's "pinned messages", which opens the pins panel.
+    PinRowPins,
+    /// The hover bar's Edit (own messages).
+    ActionEdit,
+    /// The message menu's Edit Message.
+    MenuEdit,
+    /// The edit field's label (UI-28).
+    EditLabel,
+    /// The edit hint: "escape to" before the cancel link.
+    EditEscapeTo,
+    /// The edit hint's cancel link.
+    EditCancel,
+    /// The edit hint's separator.
+    EditSeparator,
+    /// The edit hint: "enter to" before the save link.
+    EditEnterTo,
+    /// The edit hint's save link.
+    EditSave,
+    /// An edit over the length limit: "{max}".
+    EditTooLong,
+    /// The hover bar's Pin.
+    ActionPin,
+    /// The hover bar's Unpin.
+    ActionUnpin,
+    /// The hover bar's Delete.
+    ActionDelete,
+    /// The hover bar's More (opens the message menu).
+    ActionMore,
+    /// A quick reaction's tooltip.
+    ActionReactWith,
+    /// The message menu's Copy Text.
+    MenuCopyText,
+    /// The message menu's Pin Message.
+    MenuPin,
+    /// The message menu's Unpin Message.
+    MenuUnpin,
+    /// The message menu's Delete Message.
+    MenuDelete,
+    /// The delete dialog's title (UI-28).
+    DeleteTitle,
+    /// The delete dialog's text.
+    DeleteBody,
+    /// The delete dialog's tip.
+    DeleteShiftTip,
+    /// The reply bar above the composer (UI-26).
+    ReplyingTo,
+    /// The reply bar's ping toggle, on.
+    ReplyPingOn,
+    /// The reply bar's ping toggle, off.
+    ReplyPingOff,
+    /// The ping toggle's tooltip.
+    ReplyPingLabel,
+    /// The reply bar's close button.
+    ReplyCancel,
+    /// The message the delete dialog asks about: "{author}: {text}".
+    DeletePreview,
+    /// The composer's placeholder in a DM, "Message @{name}" (UI-12).
+    ComposerPlaceholderDm,
+    /// The second line of a DM tab while someone types.
+    DmTyping,
+    /// The Direct panel with no conversation.
+    DmEmpty,
+    /// The Direct panel's list heading.
+    DmChats,
+    /// The preview of a DM nobody wrote in.
+    DmNoMessages,
+    /// The tooltip of a DM tab's x.
+    DmCloseTab,
+    /// The popup button that moves a DM to the main pane.
+    DmOpenMain,
+    /// The popup button that folds it to its tab.
+    DmMinimise,
+    /// The "+N" menu entry that closes every hidden tab.
+    DmCloseThese,
+    /// The tooltip of the "+N" button.
+    DmHiddenTabs,
+    /// What an empty DM shows.
+    DmStart,
+    /// A DM's last line is under a minute old.
+    DmAgoNow,
+    /// A DM's last line is minutes old.
+    DmAgoMinutes,
+    /// A DM's last line is hours old.
+    DmAgoHours,
+    /// A DM's last line is days old.
+    DmAgoDays,
+    /// A DM's last line is months old.
+    DmAgoMonths,
+    /// A DM's last line is years old.
+    DmAgoYears,
+    /// The Direct panel's "People" tab.
+    DmPeople,
+    /// The "Online" chip of the People tab, "Online {count}".
+    DmPeopleOnline,
+    /// The "All" chip of the People tab, "All {count}".
+    DmPeopleAll,
+    /// The People tab's search box.
+    DmPeopleSearch,
+    /// The People tab with nobody to list.
+    DmPeopleEmpty,
+    /// A person's "Message" button.
+    DmMessage,
+    /// The tooltip of the popup's resize handles.
+    DmResize,
+    /// The viewer's own name in a group row and the member panel: "You".
+    GroupYou,
+    /// A group row's person nobody knows: "Unknown user".
+    GroupUnknownUser,
+    /// "{author} added {target} to the group".
+    GroupAdd,
+    /// "{author} removed {target} from the group".
+    GroupRemove,
+    /// "{author} left the group".
+    GroupLeave,
+    /// "{author} changed the group name: {name}".
+    GroupRename,
+    /// "{author} removed the group name".
+    GroupRenameCleared,
+    /// "{author} changed the group icon".
+    GroupIcon,
+    /// "{author} removed the group icon".
+    GroupIconRemoved,
+    /// The member panel's accessible name: "Group members".
+    GroupPanelLabel,
+    /// The member panel's heading, "Members: {count}".
+    GroupMembersHeading,
+    /// The member panel's "Add People" button.
+    GroupAddPeople,
+    /// The viewer's row in the member panel, "{name} (you)".
+    GroupSelf,
+    /// The crown's tooltip, "Group owner".
+    GroupOwnerBadge,
+    /// The tooltip of a member's "…" button, "Actions for {name}".
+    GroupMoreActions,
+    /// The owner's menu entry that removes a member.
+    GroupRemoveMember,
+    /// The owner's menu entry that hands the group on.
+    GroupMakeOwner,
+    /// The remove dialog's title, "Remove {name} from the group?".
+    GroupRemoveTitle,
+    /// The remove dialog's text.
+    GroupRemoveBody,
+    /// The remove dialog's confirm button.
+    GroupRemoveConfirm,
+    /// The hand-on dialog's title, "Make {name} the group owner?".
+    GroupOwnerTitle,
+    /// The hand-on dialog's text.
+    GroupOwnerBody,
+    /// The hand-on dialog's confirm button.
+    GroupOwnerConfirm,
+    /// A full group refused an add.
+    GroupErrFull,
+    /// An add the server refused.
+    GroupErrCantAdd,
+    /// An add of someone the server does not know.
+    GroupErrCantAddMissing,
+    /// A remove or hand-on the server refused.
+    GroupErrNotOwner,
+    /// A remove or hand-on of someone no longer in the group.
+    GroupErrNotInGroup,
+    /// A change refused because the viewer is timed out.
+    GroupErrTimedOut,
+    /// Any other failed group change.
+    GroupErrGeneric,
+    /// The DM menu's "Rename Group" and the rename dialog's title.
+    DmRenameGroup,
+    /// The rename dialog's line under its title.
+    DmRenameHint,
+    /// The rename field's placeholder.
+    DmGroupNamePlaceholder,
+    /// The rename dialog's line when the server did not take the name.
+    DmRenameFailed,
+    /// The rename dialog's save button.
+    DmRenameSave,
+    /// The hint under a one-line field, "Up to {max} characters, on one line.".
+    LimitLineHint,
+    /// A group name over the limit.
+    LimitGroupNameTooLong,
+    /// The DM menu's entry that leaves a group.
+    DmLeaveGroup,
+    /// The DM menu's entry that closes a 1:1 DM.
+    DmCloseDm,
+    /// The leave dialog's title.
+    DmLeaveTitle,
+    /// The leave dialog's text for a group nobody owns.
+    DmLeaveBody,
+    /// The leave dialog's text for a group with an owner.
+    DmLeaveBodyRejoin,
+    /// The notice when leaving or closing was refused.
+    DmLeaveFailed,
+    /// The member picker's title when adding to a group.
+    PickerAddTitle,
+    /// The member picker's line, "Select up to {max} more people to add to this group".
+    PickerAddHint,
+    /// The member picker's add button.
+    PickerAdd,
+    /// The member picker's search box.
+    PickerSearch,
+    /// The member picker with nobody to list.
+    PickerNoMatches,
+    /// The Direct panel's "+" button (tooltip): "New DM".
+    DmNew,
+    /// The new message picker's title.
+    PickerTitle,
+    /// The new message picker's line, "Select one member for a DM, or up to {max} for a group".
+    PickerGroupHint,
+    /// The new message picker's group name field, shown with two picks.
+    PickerGroupNamePlaceholder,
+    /// The new message picker's button with one pick.
+    PickerCreate,
+    /// The new message picker's button with two or more picks, "Create Group DM ({count})".
+    PickerCreateGroup,
+    /// A group the server would not create for these people.
+    DmGroupRefused,
+    /// Any other failure to create a group.
+    DmCreateGroupFailed,
+    /// The Direct panel's "Requests" tab (UI-12, D-136).
+    DmRequestsTab,
+    /// The Requests tab's first line.
+    RequestsIntro,
+    /// The Requests tab with no waiting request.
+    RequestsEmpty,
+    /// A request whose held message has no text.
+    RequestNoText,
+    /// A request whose sender has no name.
+    RequestUnknownSender,
+    /// A request's Accept button.
+    RequestAccept,
+    /// A request's Ignore button.
+    RequestIgnore,
+    /// A request's Delete button (it asks first).
+    RequestDelete,
+    /// A request's Block button (it asks first).
+    RequestBlock,
+    /// Accept while its answer is awaited.
+    RequestAccepting,
+    /// Ignore while its answer is awaited.
+    RequestIgnoring,
+    /// Delete while its answer is awaited.
+    RequestDeleting,
+    /// Block while its answer is awaited.
+    RequestBlocking,
+    /// A decision on a request that was handled elsewhere, "{name}".
+    RequestStale,
+    /// A decision that did not go through, "{name}".
+    RequestFailed,
+    /// The Delete confirm's title.
+    RequestDeleteTitle,
+    /// The Delete confirm's text, "{name}".
+    RequestDeleteBody,
+    /// The Delete confirm's button.
+    RequestDeleteConfirm,
+    /// The Block confirm's title, "{name}".
+    RequestBlockTitle,
+    /// The Block confirm's text, "{name}".
+    RequestBlockBody,
+    /// The Block confirm's button.
+    RequestBlockConfirm,
 }
 
 fn english(key: Key) -> &'static str {
@@ -523,6 +1092,34 @@ fn english(key: Key) -> &'static str {
         Key::TotpVerifying => "Verifying…",
         Key::TotpFailed => "Verification failed.",
         Key::Cancel => "Cancel",
+        Key::EditProfile => "Edit profile",
+        Key::ProfileHeading => "Profile",
+        Key::ProfileDisplayName => "Display name",
+        Key::ProfileDisplayNamePlaceholder => "Shown instead of your username",
+        Key::ProfileAbout => "About me",
+        Key::ProfileAboutPlaceholder => "A little about you",
+        Key::ProfileBannerColour => "Banner colour",
+        Key::ProfileBannerNone => "No colour",
+        Key::ProfileSave => "Save profile",
+        Key::ProfileSaving => "Saving...",
+        Key::ProfileSaved => "Profile saved.",
+        Key::ProfileSaveFailed => "Failed to save profile.",
+        Key::ProfileTimedOut => "You can't change your display name while you are timed out.",
+        Key::ProfileRateLimited => "Too many changes. Try again in a minute.",
+        Key::ProfileRejected => {
+            "The server did not accept this profile. Check the fields and try again."
+        }
+        Key::ProfileUnavailable => "Your profile can't be saved until the connection is back.",
+        Key::ProfileNameTooLong => "A display name can be at most 32 characters.",
+        Key::ProfileNameBadChars => "This display name has characters that aren't allowed.",
+        Key::ProfileAboutTooLong => "About me can be at most 300 characters.",
+        Key::ProfileCounter => "{count} / {max}",
+        Key::ProfileHandle => "@{username}",
+        Key::ProfileLeaveHint => "Leaving with unsaved changes asks first",
+        Key::UnsavedTitle => "Unsaved changes",
+        Key::UnsavedBody => "Your profile has changes that are not saved yet.",
+        Key::KeepEditing => "Keep editing",
+        Key::Discard => "Discard",
         Key::CertFirstUseTitle => "New Server Certificate",
         Key::CertFirstUseHeading => "Confirm the certificate fingerprint",
         Key::CertFirstUseDescription => {
@@ -645,11 +1242,60 @@ fn english(key: Key) -> &'static str {
         Key::TabLogs => "Diagnostics & logs",
         Key::TabAbout => "About",
         Key::SettingsDevices => "Devices",
+        Key::SettingsTheme => "Theme",
+        Key::SettingsNotificationsHeading => "Alerts",
+        Key::SettingsDesktopNotifications => "Desktop notifications",
+        Key::SettingsDesktopNotificationsDesc => {
+            "A popup for messages and mentions while the app is not in front"
+        }
+        Key::SettingsUnreadBadge => "Unread badge",
+        Key::SettingsUnreadBadgeDesc => "The unread count on the taskbar button",
+        Key::SettingOn => "On",
+        Key::PrivacyDmHeading => "Direct messages",
+        Key::PrivacyDmLoading => "Loading your direct message settings...",
+        Key::PrivacyDmLoadFailed => "Couldn't load your direct message settings.",
+        Key::PrivacyRetry => "Retry",
+        Key::PrivacySaveFailed => "Couldn't save that change. Your settings are unchanged.",
+        Key::PrivacyRateLimited => "Too many changes in a minute. Try again shortly.",
+        Key::PrivacyAllowDms => "Allow direct messages from server members",
+        Key::PrivacyAllowDmsDesc => {
+            "When this is off, members you haven't accepted or messaged first can't start a direct message with you."
+        }
+        Key::PrivacyRequests => "Message requests",
+        Key::PrivacyRequestsDesc => {
+            "When this is off, a first message from someone you haven't accepted goes straight to your direct messages instead of Requests."
+        }
+        Key::PrivacyRequestsDisabled => {
+            "Turn on direct messages from server members to change this."
+        }
+        Key::PrivacyBlockedHeading => "Blocked users",
+        Key::PrivacyBlockedDesc => {
+            "People you've blocked can't message you and their messages are hidden. Unblock someone to hear from them again."
+        }
+        Key::PrivacyBlockedLoading => "Loading blocked users...",
+        Key::PrivacyBlockedLoadFailed => "Couldn't load your blocked users.",
+        Key::PrivacyBlockedEmpty => "You haven't blocked anyone.",
+        Key::PrivacyUnblock => "Unblock",
+        Key::PrivacyUnknownUser => "Unknown user",
+        Key::SettingOff => "Off",
+        Key::ThemeDark => "Dark",
+        Key::ThemeNeonGlow => "Neon glow",
+        Key::ThemeMidnight => "Midnight",
+        Key::ThemeGunmetal => "Gunmetal",
+        Key::ThemeLight => "Light",
+        Key::ThemeSystem => "Match my computer",
         Key::SettingsInputDevice => "Input device",
         Key::SettingsOutputDevice => "Output device",
         Key::SettingsDeviceDefault => "System default",
         Key::SettingsDeviceMissing => "{name} (not connected)",
         Key::SettingsDevicesNextCall => "A change applies from the next call you join.",
+        Key::KeybindsNavigation => "Navigation",
+        Key::KeybindsMessages => "Messages",
+        Key::KeybindsQuickSwitcher => "Quick switcher",
+        Key::KeybindsNextChannel => "Previous / next channel",
+        Key::KeybindsCloseOverlay => "Close overlay / cancel",
+        Key::KeybindsEditLast => "Edit last message",
+        Key::KeybindsEditLastNote => "In an empty message box.",
         Key::SettingsAboutApp => "OwnCord desktop",
         Key::SettingsAboutVersion => "Version",
         Key::SettingsAboutLicence => "Licence",
@@ -693,6 +1339,29 @@ fn english(key: Key) -> &'static str {
         Key::NoticeAttachmentOne => "sent an attachment",
         Key::NoticeAttachmentOther => "sent {count} attachments",
         Key::NoticeStreamerTitle => "OwnCord",
+        Key::ImageUnavailable => "Image unavailable",
+        Key::RetryImage => "Retry image",
+        Key::Download => "Download",
+        Key::Downloading => "Downloading {percent}%",
+        Key::DownloadFailed => "Download failed",
+        Key::ClipPlay => "Play",
+        Key::ClipPause => "Pause",
+        Key::ClipMute => "Mute clips",
+        Key::ClipUnmute => "Unmute clips",
+        Key::ClipFailed => "Can't play this file",
+        Key::VideoOpen => "Open in your video player",
+        Key::VideoOpening => "Opening {percent}%",
+        Key::VideoFailed => "Can't open this video",
+        Key::YouTubePlay => "Play on YouTube",
+        Key::YouTubeNote => "Play on YouTube opens your browser",
+        Key::YouTubeFallbackTitle => "YouTube Video",
+        Key::ExternalLoad => "Load external content from {host}",
+        Key::ExternalConsentTitle => "Load external content on this server?",
+        Key::ExternalConsentBody => {
+            "This content is fetched from your computer, so the site it comes from can see your IP address. Link previews built by your server never need this."
+        }
+        Key::ExternalConsentAuto => "Load automatically on this server",
+        Key::ExternalConsentAsk => "Ask each time",
         Key::NoticeStreamerBody => "New message",
         Key::NoticeWebhookTagged => "{name} (BOT)",
         Key::NoticeWebhookUnknown => "Webhook",
@@ -746,6 +1415,7 @@ fn english(key: Key) -> &'static str {
         Key::ImportDonePinsMissed => {
             "Some trusted certificates or voice keys could not be copied. You will be asked to confirm those servers again."
         }
+        Key::ImportDoneSettings => "Your theme and other settings came along too.",
         Key::ImportDone => "Done",
         Key::ImportLink => "Import from the OwnCord app",
         Key::ServersMenu => "Server options",
@@ -777,6 +1447,225 @@ fn english(key: Key) -> &'static str {
         Key::ServersAddDuplicate => "This server is already in your list.",
         Key::ServersAddFull => "The saved-server list is full. Remove a server first.",
         Key::TabsMore => "+{count}",
+        Key::ReplyDeleted => "Original message was deleted",
+        Key::ReplyAttachment => "Attachment",
+        Key::ActionReply => "Reply",
+        Key::PinsToggle => "Pinned messages",
+        Key::PinsTitle => "Pinned Messages",
+        Key::PinsClose => "Close pinned messages",
+        Key::ThreadFollow => "Follow",
+        Key::ThreadFollowing => "Following",
+        Key::ThreadClose => "Close thread",
+        Key::ThreadReplyOne => "1 reply",
+        Key::ThreadReplies => "{n} replies",
+        Key::ThreadLast => "last {when}",
+        Key::ThreadPlaceholder => "Message {name}",
+        Key::MessageEdited => "(edited)",
+        Key::MenuCreateThread => "Create Thread",
+        Key::ThreadCreateTitle => "Create thread",
+        Key::ThreadNameLabel => "Thread name",
+        Key::ThreadCreateHint => "Starts from {name}'s message. {max} characters max.",
+        Key::ThreadCreateSubmit => "Create thread",
+        Key::ThreadNameRequired => "Give the thread a name (up to {max} characters)",
+        Key::ThreadCreateForbidden => "You can't start a thread here",
+        Key::ThreadCreateGone => "That message is no longer available",
+        Key::ThreadCreateRateLimited => {
+            "You're creating threads too fast. Try again in a few minutes"
+        }
+        Key::ThreadCreateBadRequest => "Check the thread name, then try again",
+        Key::ThreadCreateTimedOut => "The server took too long. Try again in a moment",
+        Key::ThreadCreateUnconfirmed => {
+            "No answer from the server. Check your connection and try again"
+        }
+        Key::ThreadCreateOffline => "Not connected",
+        Key::ThreadCreateFailed => "Couldn't create the thread",
+        Key::PinsUnpin => "Unpin message",
+        Key::PinsEmpty => "This channel doesn't have any pinned messages\u{2026} yet!",
+        Key::PinsLoadFailed => "Failed to load pinned messages",
+        Key::ActionReact => "React",
+        Key::MenuAddReaction => "Add Reaction",
+        Key::EmojiSearch => "Search emoji...",
+        Key::EmojiEmpty => "No emoji found",
+        Key::EmojiRecent => "Recent",
+        Key::EmojiSmileys => "Smileys",
+        Key::EmojiPeople => "People",
+        Key::EmojiNature => "Nature",
+        Key::EmojiFood => "Food",
+        Key::EmojiTravel => "Travel",
+        Key::EmojiActivities => "Activities",
+        Key::EmojiObjects => "Objects",
+        Key::EmojiSymbols => "Symbols",
+        Key::EmojiFlags => "Flags",
+        Key::Reacted => "{names} reacted with {emoji}",
+        Key::ReactedOthersOne => "{names} and 1 other reacted with {emoji}",
+        Key::ReactedOthers => "{names} and {n} others reacted with {emoji}",
+        Key::ListAnd => "{rest} and {last}",
+        Key::ReactedYou => "{name} (you)",
+        Key::ReactedLoading => "Loading...",
+        Key::AcMembersMatching => "Members matching @{query}",
+        Key::AcMembers => "Members",
+        Key::AcRoles => "Roles",
+        Key::AcChannelsMatching => "Channels matching #{query}",
+        Key::AcChannels => "Channels",
+        Key::AcEmojiMatching => "Emoji matching :{query}",
+        Key::AcEveryone => "Notify everyone in this channel",
+        Key::AcHere => "Notify everyone online in this channel",
+        Key::AcRoleMembersOne => "1 member",
+        Key::AcRoleMembers => "{n} members",
+        Key::AcHint => "Tab or Enter to pick \u{b7} Up / Down to move \u{b7} Esc to close",
+        Key::KindText => "Text",
+        Key::KindVoice => "Voice",
+        Key::KindAnnouncement => "Announcement",
+        Key::KindForum => "Forum",
+        Key::PinRow => "{author} pinned {message} to this channel. See all {pins}.",
+        Key::PinRowMessage => "a message",
+        Key::PinRowPins => "pinned messages",
+        Key::ActionEdit => "Edit",
+        Key::MenuEdit => "Edit Message",
+        Key::EditLabel => "Edit message",
+        Key::EditEscapeTo => "escape to",
+        Key::EditCancel => "cancel",
+        Key::EditSeparator => "\u{2022}",
+        Key::EditEnterTo => "enter to",
+        Key::EditSave => "save",
+        Key::EditTooLong => "Messages are limited to {max} characters",
+        Key::ActionPin => "Pin",
+        Key::ActionUnpin => "Unpin",
+        Key::ActionDelete => "Delete",
+        Key::ActionMore => "More",
+        Key::ActionReactWith => "React with {name}",
+        Key::MenuCopyText => "Copy Text",
+        Key::MenuPin => "Pin Message",
+        Key::MenuUnpin => "Unpin Message",
+        Key::MenuDelete => "Delete Message",
+        Key::DeleteTitle => "Delete message?",
+        Key::DeleteBody => "This message will be permanently deleted for everyone.",
+        Key::DeleteShiftTip => "Tip: hold Shift when you click Delete to skip this.",
+        Key::ReplyingTo => "Replying to {username}",
+        Key::ReplyPingOn => "@ ON",
+        Key::ReplyPingOff => "@ OFF",
+        Key::ReplyPingLabel => "Mention the author of the message you reply to",
+        Key::ReplyCancel => "Cancel reply",
+        Key::DeletePreview => "{author}: {text}",
+        Key::ComposerPlaceholderDm => "Message @{name}",
+        Key::DmTyping => "typing…",
+        Key::DmEmpty => "No direct messages yet",
+        Key::DmChats => "Chats",
+        Key::DmNoMessages => "No messages yet",
+        Key::DmCloseTab => "Close chat",
+        Key::DmOpenMain => "Open in the main chat",
+        Key::DmMinimise => "Minimise",
+        Key::DmCloseThese => "Close these tabs",
+        Key::DmHiddenTabs => "More chats",
+        Key::DmStart => "This is the start of your conversation with {name}.",
+        Key::DmAgoNow => "now",
+        Key::DmAgoMinutes => "{n}m",
+        Key::DmAgoHours => "{n}h",
+        Key::DmAgoDays => "{n}d",
+        Key::DmAgoMonths => "{n}mo",
+        Key::DmAgoYears => "{n}y",
+        Key::DmPeople => "People",
+        Key::DmPeopleOnline => "Online {count}",
+        Key::DmPeopleAll => "All {count}",
+        Key::DmPeopleSearch => "Search people",
+        Key::DmPeopleEmpty => "No one to show",
+        Key::DmMessage => "Message",
+        Key::DmResize => "Resize chat",
+        Key::GroupYou => "You",
+        Key::GroupUnknownUser => "Unknown user",
+        Key::GroupAdd => "{author} added {target} to the group",
+        Key::GroupRemove => "{author} removed {target} from the group",
+        Key::GroupLeave => "{author} left the group",
+        Key::GroupRename => "{author} changed the group name: {name}",
+        Key::GroupRenameCleared => "{author} removed the group name",
+        Key::GroupIcon => "{author} changed the group icon",
+        Key::GroupIconRemoved => "{author} removed the group icon",
+        Key::GroupPanelLabel => "Group members",
+        Key::GroupMembersHeading => "Members: {count}",
+        Key::GroupAddPeople => "Add People",
+        Key::GroupSelf => "{name} (you)",
+        Key::GroupOwnerBadge => "Group owner",
+        Key::GroupMoreActions => "Actions for {name}",
+        Key::GroupRemoveMember => "Remove From Group",
+        Key::GroupMakeOwner => "Make Group Owner",
+        Key::GroupRemoveTitle => "Remove {name} from the group?",
+        Key::GroupRemoveBody => {
+            "{name} will be removed from {group} and won't be able to rejoin unless someone adds them back."
+        }
+        Key::GroupRemoveConfirm => "Remove",
+        Key::GroupOwnerTitle => "Make {name} the group owner?",
+        Key::GroupOwnerBody => {
+            "{name} will be able to remove people and hand the group on. You will no longer be the owner."
+        }
+        Key::GroupOwnerConfirm => "Make Owner",
+        Key::GroupErrFull => "This group is full",
+        Key::GroupErrCantAdd => "You can't add that person",
+        Key::GroupErrCantAddMissing => "That person can't be added",
+        Key::GroupErrNotOwner => "Only the group owner can do that",
+        Key::GroupErrNotInGroup => "That person isn't in this group anymore",
+        Key::GroupErrTimedOut => "You're timed out and can't change this group right now",
+        Key::GroupErrGeneric => "Something went wrong. Try again.",
+        Key::DmRenameGroup => "Rename Group",
+        Key::DmRenameHint => "Leave it empty to go back to listing the members.",
+        Key::DmGroupNamePlaceholder => "Group name",
+        Key::DmRenameFailed => "Failed to rename group",
+        Key::DmRenameSave => "Save",
+        Key::LimitLineHint => "Up to {max} characters, on one line.",
+        Key::LimitGroupNameTooLong => "Group name must be at most {max} characters.",
+        Key::DmLeaveGroup => "Leave Group",
+        Key::DmCloseDm => "Close DM",
+        Key::DmLeaveTitle => "Leave this group?",
+        Key::DmLeaveBody => "You leave {name}. You won't be able to rejoin this group.",
+        Key::DmLeaveBodyRejoin => {
+            "You leave {name}. You won't be able to rejoin unless someone adds you back."
+        }
+        Key::DmLeaveFailed => "Could not leave that conversation",
+        Key::PickerAddTitle => "Add People",
+        Key::PickerAddHint => "Select up to {max} more people to add to this group",
+        Key::PickerAdd => "Add",
+        Key::PickerSearch => "Search for people",
+        Key::PickerNoMatches => "No one matches",
+        Key::DmNew => "New DM",
+        Key::PickerTitle => "New Direct Message",
+        Key::PickerGroupHint => "Select one member for a DM, or up to {max} for a group",
+        Key::PickerGroupNamePlaceholder => "Group name (optional)",
+        Key::PickerCreate => "Create DM",
+        Key::PickerCreateGroup => "Create Group DM ({count})",
+        Key::DmGroupRefused => {
+            "One of these people can't be added right now. A pending message request can cause this."
+        }
+        Key::DmCreateGroupFailed => "Failed to create group DM",
+        Key::DmRequestsTab => "Requests",
+        Key::RequestsIntro => {
+            "First messages from people you haven't accepted yet. They are shown as plain text: links, images and attachments are not loaded."
+        }
+        Key::RequestsEmpty => "No pending message requests.",
+        Key::RequestNoText => "This message has no text to preview.",
+        Key::RequestUnknownSender => "Unknown user",
+        Key::RequestAccept => "Accept",
+        Key::RequestIgnore => "Ignore",
+        Key::RequestDelete => "Delete…",
+        Key::RequestBlock => "Block…",
+        Key::RequestAccepting => "Accepting…",
+        Key::RequestIgnoring => "Ignoring…",
+        Key::RequestDeleting => "Deleting…",
+        Key::RequestBlocking => "Blocking…",
+        Key::RequestStale => {
+            "{name}'s request was already handled, perhaps on another device. The list was refreshed."
+        }
+        Key::RequestFailed => {
+            "Your choice for {name}'s request didn't go through. Check your connection and try again."
+        }
+        Key::RequestDeleteTitle => "Delete this request?",
+        Key::RequestDeleteBody => {
+            "The request from {name} is removed from your inbox. {name} is not told."
+        }
+        Key::RequestDeleteConfirm => "Delete request",
+        Key::RequestBlockTitle => "Block {name}?",
+        Key::RequestBlockBody => {
+            "{name} can no longer message you on this server, and this request is removed. They are not told now, but if they message you again they will see it wasn't sent. You can unblock them later."
+        }
+        Key::RequestBlockConfirm => "Block",
         Key::BrandTagline => "Self-hosted chat \u{2014} Your server, your rules",
     }
 }

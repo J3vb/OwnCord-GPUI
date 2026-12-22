@@ -216,11 +216,25 @@ pub enum DeltaKind {
         /// Every open DM.
         dms: Arc<[Arc<DmRow>]>,
     },
+    /// The viewer's waiting DM message requests, newest first (the whole
+    /// list; last write wins). The Direct button's request count is the
+    /// list's length: only waiting requests are held.
+    DmRequestsChanged {
+        /// Every waiting request.
+        requests: Arc<[Arc<crate::dm_requests::RequestRow>]>,
+    },
     /// The server's policies (upload limits, member activity, video cap,
     /// notification default, voice text chat). Last write wins.
     PoliciesChanged {
         /// The whole set.
         policies: Arc<ServerPolicies>,
+    },
+    /// A pins list of `channel` is stale: a message was pinned or unpinned
+    /// (`chat_pinned`), whether or not a window holds it, or one that may
+    /// be pinned was edited or deleted (pinned, or not loaded).
+    PinsChanged {
+        /// The channel or DM.
+        channel: ChannelId,
     },
     /// The viewer's sidebar pins, oldest first. Last write wins.
     SidebarPinsChanged {
@@ -242,6 +256,11 @@ pub enum DeltaKind {
     StickersChanged {
         /// Every custom sticker.
         stickers: Arc<[Arc<StickerRow>]>,
+    },
+    /// The threads the session knows, by id. Last write wins.
+    ThreadsChanged {
+        /// Every known thread.
+        threads: Arc<[Arc<crate::threads::ThreadRow>]>,
     },
     /// Barrier: the session ended (section 3.5 step 5). Nothing for this
     /// session follows it.
@@ -271,6 +290,7 @@ impl DeltaKind {
     pub fn channel(&self) -> Option<ChannelId> {
         match self {
             Self::ChannelRemoved { channel }
+            | Self::PinsChanged { channel }
             | Self::TypingChanged { channel, .. }
             | Self::UnreadChanged { channel, .. } => Some(*channel),
             other => other.window().map(|w| w.0),
@@ -291,7 +311,7 @@ impl DeltaKind {
 
     /// Whether this delta carries a whole server-wide value of which only
     /// the newest pending one matters (policies, pins, categories, emoji,
-    /// stickers, roles, timeouts, the voice roster).
+    /// stickers, roles, timeouts, the voice roster, DM requests).
     pub fn is_whole_value(&self) -> bool {
         matches!(
             self,
@@ -300,9 +320,11 @@ impl DeltaKind {
                 | Self::CategoriesChanged { .. }
                 | Self::EmojiChanged { .. }
                 | Self::StickersChanged { .. }
+                | Self::ThreadsChanged { .. }
                 | Self::RolesChanged { .. }
                 | Self::TimeoutsChanged { .. }
                 | Self::VoiceRosterChanged { .. }
+                | Self::DmRequestsChanged { .. }
         )
     }
 

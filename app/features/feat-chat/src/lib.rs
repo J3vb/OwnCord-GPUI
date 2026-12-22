@@ -7,15 +7,27 @@
 //! `owncord-core` and `owncord-client`).
 
 pub mod actions;
+pub mod clips;
+pub mod downloads;
+pub mod external;
+pub mod pictures;
 pub mod views;
 
 use std::rc::Rc;
 
 use gpui::{App, AppContext as _, Entity};
-use owncord_client::types::{ChannelId, SessionId, UserStatus, WindowKey};
+use owncord_client::DmError;
+use owncord_client::types::{
+    ChannelId, DmRequestId, MessageAction, MessageId, ReplyTo, SessionId, UserId, UserStatus,
+    WindowKey,
+};
 use owncord_ui::DestinationRegistry;
 use owncord_viewmodel::{RouteKind, ViewModels, VoiceControl};
 
+pub use clips::{Clips, init_clips};
+pub use downloads::{Downloads, init_downloads};
+pub use external::{ExternalContent, init_external_content};
+pub use pictures::{Pictures, follow_reconnects, init_pictures};
 pub use views::shell::ServerShell;
 
 /// Why a message was not taken for sending. The composer keeps its text
@@ -26,6 +38,69 @@ pub enum SendRejected {
     Busy,
     /// The session is gone (signed out, or switching servers).
     NoSession,
+}
+
+/// A change to a DM that the group screens ask for (UI-12, D-133). Every one
+/// is checked by the server again; a refusal comes back as a [`DmError`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DmAction {
+    /// Sets (or, with `""`, clears) a group's name. Any member may.
+    Rename {
+        /// The group.
+        channel: ChannelId,
+        /// The new name, trimmed and at most 100 characters.
+        name: String,
+    },
+    /// Adds people to a group (it keeps at most 10 members).
+    AddMembers {
+        /// The group.
+        channel: ChannelId,
+        /// The people to add.
+        users: Vec<UserId>,
+    },
+    /// Removes a member from a group. Owner only.
+    RemoveMember {
+        /// The group.
+        channel: ChannelId,
+        /// The member.
+        user: UserId,
+    },
+    /// Hands a group to another member. Owner only.
+    TransferOwner {
+        /// The group.
+        channel: ChannelId,
+        /// The new owner.
+        user: UserId,
+    },
+    /// Closes a 1:1 DM, or leaves a group.
+    Close {
+        /// The DM.
+        channel: ChannelId,
+    },
+}
+
+/// What a [`ChatActions::dm_action`] answers with, on the UI thread.
+pub type DmDone = Box<dyn FnOnce(Result<(), DmError>, &mut App)>;
+
+/// What a [`ChatActions::create_group_dm`] answers with, on the UI thread:
+/// the new group, or why it was not made.
+pub type GroupCreated = Box<dyn FnOnce(Result<ChannelId, DmError>, &mut App)>;
+
+/// What a [`ChatActions::accept_request`] answers with, on the UI thread: the
+/// DM the request opened (already in the client's DM list), or why not.
+pub type RequestAccepted = Box<dyn FnOnce(Result<ChannelId, DmError>, &mut App)>;
+
+/// How a waiting message request is turned away (UI-12, D-136); accepting it
+/// is [`ChatActions::accept_request`], which answers a DM.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Dismissal {
+    /// Drops the request; the sender cannot tell.
+    Ignore,
+    /// Deletes the request (the same for the server; the held message
+    /// stays).
+    Delete,
+    /// Blocks the sender and drops the request.
+    Block,
 }
 
 /// What the shell asks of the client. The app implements it over
@@ -45,6 +120,62 @@ pub trait ChatActions: 'static {
         text: String,
         cx: &mut App,
     ) -> Result<(), SendRejected>;
+
+    /// Sends `text` to `channel` as a reply to `to` (the reply bar); as
+    /// [`ChatActions::send_message`] otherwise.
+    ///
+    /// # Errors
+    ///
+    /// [`SendRejected`] when the message was not queued.
+    fn send_reply(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        text: String,
+        to: ReplyTo,
+        cx: &mut App,
+    ) -> Result<(), SendRejected>;
+
+    /// Edits, deletes, reacts to or pins `message` in `channel`. A reaction
+    /// shows at once; the rest follows the server's broadcast. A refusal
+    /// leaves the row as the server has it.
+    fn message_action(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        message: MessageId,
+        action: MessageAction,
+        cx: &mut App,
+    );
+
+    /// Reads the pinned messages of `channel`, most recently pinned first
+    /// (the pins panel, UI-29). `None` when the read failed.
+    fn load_pins(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        cx: &mut App,
+    ) -> gpui::Task<Option<Vec<std::sync::Arc<owncord_client::types::MessageRow>>>>;
+
+    /// Creates, changes, deletes or follows a thread (UI-31). The thread
+    /// itself arrives through the deltas; `None` when it was not sent.
+    fn thread_action(
+        &self,
+        session: SessionId,
+        action: owncord_client::types::ThreadAction,
+        cx: &mut App,
+    ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>>;
+
+    /// Reads who reacted to `message` with `emoji`, oldest first, at most
+    /// 100 (the reaction tooltip, UI-27). `None` when the read failed.
+    fn load_reaction_users(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        message: owncord_client::types::MessageId,
+        emoji: &str,
+        cx: &mut App,
+    ) -> gpui::Task<Option<Vec<owncord_client::types::ReactionUser>>>;
 
     /// Reads one page of older history into `window` (the reader nears its
     /// oldest row).
@@ -91,6 +222,64 @@ pub trait ChatActions: 'static {
     /// PC are forgotten. The shell returns to sign-in when the session's
     /// end arrives.
     fn log_out(&self, session: SessionId, cx: &mut App);
+
+    /// Opens (or creates) the 1:1 DM with `user` in `session` (a person's
+    /// "Message" button in the Direct panel, UI-12). The answer is not
+    /// returned: when the client has the DM, the implementation shows its
+    /// popup (`Navigator::open_dm_popup`) on the UI thread. A refusal is
+    /// logged and shows nothing.
+    fn open_dm(&self, session: SessionId, user: UserId, cx: &mut App);
+
+    /// Does `action` to a DM of `session` and calls `done` on the UI thread
+    /// with the outcome (once, also when the session is gone). The DM list
+    /// follows through the deltas, not through this answer: `done` is for
+    /// the dialog that asked, which shows a refusal in place.
+    fn dm_action(&self, session: SessionId, action: DmAction, done: DmDone, cx: &mut App);
+
+    /// Creates a group DM of the viewer and `recipients` (2 to 9 others) in
+    /// `session`, `name` being `""` or a trimmed, space-collapsed line of at
+    /// most 100 characters, and calls `done` on the UI thread (once, also
+    /// when the session is gone) with the new group once the client's DM
+    /// list holds it, or the refusal. Unlike [`ChatActions::dm_action`] it
+    /// answers a channel, and unlike [`ChatActions::open_dm`] it leaves
+    /// showing the group to the caller: the picker that asked is the one that
+    /// knows whether the viewer is still on `session`.
+    fn create_group_dm(
+        &self,
+        session: SessionId,
+        recipients: Vec<UserId>,
+        name: String,
+        done: GroupCreated,
+        cx: &mut App,
+    );
+
+    /// Accepts the waiting message request `request` of `session` (the
+    /// Requests tab's Accept) and calls `done` on the UI thread (once, also
+    /// when the session is gone) with the DM it opened, which the client's
+    /// DM list already holds, or the refusal (`DmError::Stale` when the
+    /// request is no longer waiting). Like [`ChatActions::create_group_dm`]
+    /// it leaves showing the DM to the caller, which knows whether the
+    /// viewer is still on `session` and whether the window is narrow.
+    fn accept_request(
+        &self,
+        session: SessionId,
+        request: DmRequestId,
+        done: RequestAccepted,
+        cx: &mut App,
+    );
+
+    /// Ignores, deletes or blocks the waiting message request `request` of
+    /// `session` and calls `done` on the UI thread (once, also when the
+    /// session is gone) with the outcome. The request list follows through
+    /// the deltas, not through this answer.
+    fn dismiss_request(
+        &self,
+        session: SessionId,
+        request: DmRequestId,
+        how: Dismissal,
+        done: DmDone,
+        cx: &mut App,
+    );
 }
 
 /// Registers the server shell as the `Server` destination.

@@ -20,19 +20,26 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use owncord_core::ThreadQuery;
 use owncord_core::actions::{ActionOutcome, MessageAction};
 use owncord_core::presence::PresenceChange;
+use owncord_core::threads::ThreadAction;
 use owncord_core::{
-    ConnectionState, Connector, DeltaGroup, DeltaKind, DmSource, HistorySource, LeaveOutcome,
-    NoDms, NoSearch, ReplyTo, RestDms, RestHistory, RestSearch, Rev, SearchFailure, SearchRequest,
-    SearchSource, SendTicket, ServerSession, SessionCommand, SessionConfig, SessionHandle,
-    SessionParams, SharedAccumulator, SystemClock, TransportConnector, VisiblePanes, WallClock,
-    WindowKey, new_request_id,
+    AssetSource, ConnectionState, Connector, DeltaGroup, DeltaKind, DmPrivacy, DmSource, GroupDmOp,
+    HistorySource, LeaveOutcome, NoAssets, NoDms, NoPrivacy, NoProfile, NoSearch, PrivacyCall,
+    PrivacyReply, PrivacySource, ProfileChanges, ProfileSource, ReplyTo, RequestDecision,
+    RestAssets, RestDms, RestHistory, RestPrivacy, RestProfile, RestSearch, Rev, SearchFailure,
+    SearchRequest, SearchSource, SendTicket, ServerSession, SessionCommand, SessionConfig,
+    SessionHandle, SessionParams, SharedAccumulator, SystemClock, TransportConnector, VisiblePanes,
+    WallClock, Warm, WindowKey, new_request_id,
 };
+use owncord_persist::BlobCache;
 use owncord_platform::{AccountKind, Keychain, KeychainAccount};
 use owncord_proto::payloads::UserStatus;
-use owncord_proto::{ChannelId, MessageId, RequestId, SessionId, UserId};
-use owncord_transport::{MediaKind, MediaReply, ServerAddr, Transport, TransportError};
+use owncord_proto::{ChannelId, DmRequestId, MessageId, RequestId, SessionId, UserId};
+use owncord_transport::{
+    Broker, Failure, ImageRef, MediaKind, MediaReply, ServerAddr, Transport, TransportError,
+};
 use owncord_voice_api::{
     CallOwnership, CallSecurity, PeerVolume, VoiceEngine, VoiceOutputKind, VoiceOutputReceiver,
 };
@@ -43,16 +50,24 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::alert_queue::AlertQueue;
-
-/// The answer of [`ClientHandle::load_pins`]: the pinned messages as rows.
-pub type PinsReply =
-    oneshot::Receiver<Result<Vec<Arc<owncord_core::MessageRow>>, owncord_core::ApiError>>;
-use crate::error::{ClientError, DmError};
+use crate::error::{ClientError, DmError, PrivacyError, ProfileEditError, check_profile};
 use crate::servers::ServerMap;
 use crate::settings::SettingsStore;
 use crate::signin::SignOutApi;
 use crate::voice::{OwnershipMap, VoiceOrchestrator};
 use crate::voice_identity::{IdentityError, LoadedIdentity, PeerPinStore, load_identity};
+
+/// The answer of [`ClientHandle::load_pins`]: the pinned messages as rows.
+pub type PinsReply =
+    oneshot::Receiver<Result<Vec<Arc<owncord_core::MessageRow>>, owncord_core::ApiError>>;
+
+/// The answer of [`ClientHandle::load_reaction_users`]: who reacted.
+pub type ReactionUsersReply =
+    oneshot::Receiver<Result<Vec<owncord_proto::payloads::ReactionUser>, owncord_core::ApiError>>;
+
+/// The answer of [`ClientHandle::load_threads`]: one page of threads.
+pub type ThreadsReceiver =
+    oneshot::Receiver<Result<owncord_proto::payloads::ThreadPage, owncord_core::ApiError>>;
 
 /// Capacity of core -> orchestrator signals per session (section 3.3).
 pub const VOICE_SIGNAL_QUEUE: usize = 256;
@@ -110,6 +125,11 @@ pub struct AccountData {
     pub host: String,
     /// The account's directories (`AppPaths::account_dirs`).
     pub dirs: Vec<PathBuf>,
+    /// The account's blob cache directory (inside a cache directory of
+    /// `dirs`); `None` keeps no pictures on disk.
+    pub blobs: Option<PathBuf>,
+    /// The account's warm-start file, closed before the directories go.
+    pub warm: Option<crate::warm::WarmFile>,
 }
 
 impl std::fmt::Debug for AccountData {
@@ -132,8 +152,17 @@ pub struct ConnectParams {
     pub history: Arc<dyn HistorySource>,
     /// The DM routes ([`NoDms`] over a bare connector).
     pub dms: Arc<dyn DmSource>,
+    /// The custom emoji and sticker lists ([`NoAssets`] over a bare
+    /// connector).
+    pub assets: Arc<dyn AssetSource>,
+    /// The warm start (D-194); `None` keeps nothing on disk.
+    pub warm: Option<Warm>,
     /// Message search over REST.
     pub search: Arc<dyn SearchSource>,
+    /// The profile route ([`NoProfile`] over a bare connector).
+    pub profile_source: Arc<dyn ProfileSource>,
+    /// The privacy routes ([`NoPrivacy`] over a bare connector).
+    pub privacy_source: Arc<dyn PrivacySource>,
     /// Session timings.
     pub config: SessionConfig,
     /// The wall clock.
@@ -181,7 +210,11 @@ impl ConnectParams {
             connector,
             history,
             dms: Arc::new(NoDms),
+            assets: Arc::new(NoAssets),
+            warm: None,
             search: Arc::new(NoSearch),
+            profile_source: Arc::new(NoProfile),
+            privacy_source: Arc::new(NoPrivacy),
             config: SessionConfig::default(),
             clock: Arc::new(SystemClock),
             identity_public_key: None,
@@ -201,7 +234,11 @@ impl ConnectParams {
             media: Some(Arc::clone(&transport)),
             history: Arc::new(RestHistory::new(Arc::clone(&transport), token.clone())),
             dms: Arc::new(RestDms::new(Arc::clone(&transport), token.clone())),
+            assets: Arc::new(RestAssets::new(Arc::clone(&transport), token.clone())),
+            warm: None,
             search: Arc::new(RestSearch::new(Arc::clone(&transport), token.clone())),
+            profile_source: Arc::new(RestProfile::new(Arc::clone(&transport), token.clone())),
+            privacy_source: Arc::new(RestPrivacy::new(Arc::clone(&transport), token.clone())),
             connector: Arc::new(TransportConnector::new(transport)),
             token,
             config: SessionConfig::default(),
@@ -219,6 +256,21 @@ impl ConnectParams {
     #[must_use]
     pub fn with_search(mut self, search: Arc<dyn SearchSource>) -> Self {
         self.search = search;
+        self
+    }
+
+    /// The same parameters with the profile route served by `profile_source`.
+    #[must_use]
+    pub fn with_profile_source(mut self, profile_source: Arc<dyn ProfileSource>) -> Self {
+        self.profile_source = profile_source;
+        self
+    }
+
+    /// The same parameters with the privacy routes served by
+    /// `privacy_source`.
+    #[must_use]
+    pub fn with_privacy_source(mut self, privacy_source: Arc<dyn PrivacySource>) -> Self {
+        self.privacy_source = privacy_source;
         self
     }
 }
@@ -260,6 +312,7 @@ struct Entry {
     account: Option<AccountData>,
     media: Option<Arc<Transport>>,
     search: Arc<dyn SearchSource>,
+    blobs: Option<Arc<BlobCache>>,
 }
 
 #[derive(Default)]
@@ -299,6 +352,9 @@ struct Inner {
     peer_pins: Mutex<Option<Arc<PeerPinStore>>>,
     /// The server of every session in `registry`, for the voice engine.
     servers: Arc<ServerMap>,
+    /// Content from other sites (D-159): one partition per session in
+    /// `registry`, opened and ended with its entry.
+    broker: Arc<Broker>,
     /// Tests: runs right after a teardown's registry section.
     #[cfg(test)]
     after_removal: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
@@ -417,6 +473,7 @@ impl Client {
             teardown_done: Notify::new(),
             peer_pins: Mutex::new(None),
             servers,
+            broker: Arc::new(Broker::new()),
             #[cfg(test)]
             after_removal: Mutex::new(None),
         });
@@ -699,6 +756,7 @@ impl ClientHandle {
             .await
             .map_err(|_| ClientError::BarrierPending)?;
         let identity = self.load_identity_for(&mut params).await;
+        let blob_dir = params.account.as_ref().and_then(|a| a.blobs.clone());
         let (voice_tx, voice_rx) = mpsc::channel(VOICE_SIGNAL_QUEUE);
         let id = {
             // Checked and inserted in one critical section: two connects of
@@ -723,6 +781,10 @@ impl ClientHandle {
                 connector: params.connector,
                 history: params.history,
                 dms: params.dms,
+                assets: params.assets,
+                profile_source: params.profile_source,
+                privacy_source: params.privacy_source,
+                warm: params.warm,
                 clock: params.clock,
                 sink: Arc::clone(&inner.deltas) as _,
                 alerts: Some(Arc::clone(&inner.alerts) as _),
@@ -744,6 +806,7 @@ impl ClientHandle {
                 // Visible to the engine before any join can name the session.
                 inner.servers.insert(id, server);
             }
+            inner.broker.open_partition(&partition(id));
             reg.sessions.insert(
                 id,
                 Entry {
@@ -754,6 +817,7 @@ impl ClientHandle {
                     account: params.account,
                     media: params.media,
                     search: params.search,
+                    blobs: None,
                 },
             );
             if let Some(identity) = identity {
@@ -762,6 +826,16 @@ impl ClientHandle {
             }
             id
         };
+        // Opened only once the session holds its profile, so a refused
+        // connect never touches a folder a sign-out may be removing. A
+        // session torn down meanwhile is gone from the registry and gets
+        // no cache.
+        if let Some(blobs) = open_blobs(blob_dir).await {
+            let mut reg = lock(&inner.registry);
+            if let Some(entry) = reg.sessions.get_mut(&id) {
+                entry.blobs = Some(blobs);
+            }
+        }
         Ok(id)
     }
 
@@ -770,6 +844,24 @@ impl ClientHandle {
     /// automatic image loads. A session that ended or has no transport
     /// answers [`TransportError::Closed`](owncord_transport::TransportError).
     pub fn media_fetch(&self) -> Arc<dyn crate::images::MediaFetch> {
+        Arc::new(SessionMedia {
+            inner: Arc::downgrade(&self.inner),
+        })
+    }
+
+    /// The save seam for downloads the user asks for: the file streams with
+    /// the session's transport and token to the chosen path. A session that
+    /// ended or has no transport fails with
+    /// [`SaveError::NoSession`](crate::downloads::SaveError).
+    pub fn file_saver(&self) -> Arc<dyn crate::downloads::FileSaver> {
+        Arc::new(SessionMedia {
+            inner: Arc::downgrade(&self.inner),
+        })
+    }
+
+    /// The fetch seam for audio clips in messages: the whole file with the
+    /// session's transport and token, as an automatic audio load.
+    pub fn clip_fetch(&self) -> Arc<dyn crate::clips::ClipFetch> {
         Arc::new(SessionMedia {
             inner: Arc::downgrade(&self.inner),
         })
@@ -877,6 +969,51 @@ impl ClientHandle {
         Ok(rx)
     }
 
+    /// Creates, changes, deletes or follows a thread. The receiver answers
+    /// once the server applied or refused it; the thread itself arrives as
+    /// `DeltaKind::ThreadsChanged` (on a refused create because the
+    /// message already has a thread, that thread is read and arrives too).
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn thread_action(
+        &self,
+        session: SessionId,
+        action: ThreadAction,
+    ) -> Result<oneshot::Receiver<ActionOutcome>, ClientError> {
+        let (reply, rx) = oneshot::channel();
+        self.session_handle(session)?
+            .command(SessionCommand::ThreadAct {
+                request: new_request_id(),
+                action,
+                reply,
+            })?;
+        Ok(rx)
+    }
+
+    /// Reads a page of `channel`'s threads (open or archived, newest
+    /// activity first); they also join the known set.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn load_threads(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        query: ThreadQuery,
+    ) -> Result<ThreadsReceiver, ClientError> {
+        let (reply, rx) = oneshot::channel();
+        self.session_handle(session)?
+            .command(SessionCommand::LoadThreads {
+                channel,
+                query,
+                reply,
+            })?;
+        Ok(rx)
+    }
+
     /// Reads the pins of `channel`, most recently pinned first.
     ///
     /// # Errors
@@ -890,6 +1027,30 @@ impl ClientHandle {
         let (reply, rx) = oneshot::channel();
         self.session_handle(session)?
             .command(SessionCommand::LoadPins { channel, reply })?;
+        Ok(rx)
+    }
+
+    /// Reads who reacted to `message` with `emoji`, oldest first, at most
+    /// 100 (the reaction tooltip, UI-27).
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn load_reaction_users(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        message: MessageId,
+        emoji: &str,
+    ) -> Result<ReactionUsersReply, ClientError> {
+        let (reply, rx) = oneshot::channel();
+        self.session_handle(session)?
+            .command(SessionCommand::LoadReactionUsers {
+                channel,
+                message,
+                emoji: emoji.to_owned(),
+                reply,
+            })?;
         Ok(rx)
     }
 
@@ -984,6 +1145,312 @@ impl ClientHandle {
             Ok(result) => Ok(result?),
             Err(_) => Err(DmError::Client(ClientError::NoSession)),
         }
+    }
+
+    /// Creates a group DM of the viewer and 2 to 8 `recipients` in `session`
+    /// (`name` may be `""`). Answers the new group once the DM list holds
+    /// it (a `DmsChanged` delta went out first).
+    ///
+    /// # Errors
+    ///
+    /// As [`Client::open_dm`], and [`DmError::Rejected`] for a count or name
+    /// the server refuses.
+    pub async fn create_group_dm(
+        &self,
+        session: SessionId,
+        recipients: Vec<UserId>,
+        name: String,
+    ) -> Result<ChannelId, DmError> {
+        self.group_dm(session, GroupDmOp::Create { recipients, name })
+            .await
+    }
+
+    /// Sets or (with `""`) clears a group's name. Any member may.
+    ///
+    /// # Errors
+    ///
+    /// As [`Client::create_group_dm`].
+    pub async fn rename_group_dm(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        name: String,
+    ) -> Result<(), DmError> {
+        self.group_dm(session, GroupDmOp::Rename { channel, name })
+            .await
+            .map(drop)
+    }
+
+    /// Adds people to a group (up to 10 members in all).
+    ///
+    /// # Errors
+    ///
+    /// As [`Client::create_group_dm`]; [`DmError::Full`] when the group would
+    /// pass 10 members.
+    pub async fn add_group_members(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        users: Vec<UserId>,
+    ) -> Result<(), DmError> {
+        self.group_dm(session, GroupDmOp::AddMembers { channel, users })
+            .await
+            .map(drop)
+    }
+
+    /// Removes a member from a group. Owner only ([`DmError::Refused`]
+    /// otherwise); to leave, use [`Client::close_dm`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Client::create_group_dm`].
+    pub async fn remove_group_member(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        user: UserId,
+    ) -> Result<(), DmError> {
+        self.group_dm(session, GroupDmOp::RemoveMember { channel, user })
+            .await
+            .map(drop)
+    }
+
+    /// Hands a group to another member. Owner only.
+    ///
+    /// # Errors
+    ///
+    /// As [`Client::remove_group_member`].
+    pub async fn transfer_group_owner(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        user: UserId,
+    ) -> Result<(), DmError> {
+        self.group_dm(session, GroupDmOp::TransferOwner { channel, user })
+            .await
+            .map(drop)
+    }
+
+    /// Removes a group's icon. Any member may.
+    ///
+    /// # Errors
+    ///
+    /// As [`Client::create_group_dm`].
+    pub async fn remove_group_icon(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+    ) -> Result<(), DmError> {
+        self.group_dm(session, GroupDmOp::RemoveIcon { channel })
+            .await
+            .map(drop)
+    }
+
+    /// Accepts a waiting message request in `session`: the sender is
+    /// trusted and the conversation opens. Answers the DM once the
+    /// session's DM list holds it (the request left the list first, in the
+    /// same group of deltas).
+    ///
+    /// # Errors
+    ///
+    /// [`DmError::Stale`] when the request is no longer waiting (the list
+    /// is read again); otherwise as [`Client::open_dm`], including when the
+    /// accept went through but the DM list could not be read after it (the
+    /// request has left; the DM arrives with its frame or the next `ready`).
+    pub async fn accept_dm_request(
+        &self,
+        session: SessionId,
+        request: DmRequestId,
+    ) -> Result<ChannelId, DmError> {
+        self.decide_dm_request(session, request, RequestDecision::Accept)
+            .await?
+            .ok_or(DmError::Failed)
+    }
+
+    /// Ignores a waiting message request: it leaves the inbox and nothing
+    /// else changes. The sender cannot tell.
+    ///
+    /// # Errors
+    ///
+    /// As [`Client::accept_dm_request`].
+    pub async fn ignore_dm_request(
+        &self,
+        session: SessionId,
+        request: DmRequestId,
+    ) -> Result<(), DmError> {
+        self.decide_dm_request(session, request, RequestDecision::Ignore)
+            .await
+            .map(drop)
+    }
+
+    /// Deletes a waiting message request (the same as ignore for the
+    /// server; the held message stays in the channel).
+    ///
+    /// # Errors
+    ///
+    /// As [`Client::accept_dm_request`].
+    pub async fn delete_dm_request(
+        &self,
+        session: SessionId,
+        request: DmRequestId,
+    ) -> Result<(), DmError> {
+        self.decide_dm_request(session, request, RequestDecision::Delete)
+            .await
+            .map(drop)
+    }
+
+    /// Blocks the sender of a waiting message request and drops the
+    /// request. The block list is read on demand
+    /// ([`Client::blocked_users`]), so a block that failed half way is seen
+    /// there, not guessed here.
+    ///
+    /// # Errors
+    ///
+    /// As [`Client::accept_dm_request`].
+    pub async fn block_dm_request(
+        &self,
+        session: SessionId,
+        request: DmRequestId,
+    ) -> Result<(), DmError> {
+        self.decide_dm_request(session, request, RequestDecision::Block)
+            .await
+            .map(drop)
+    }
+
+    async fn decide_dm_request(
+        &self,
+        session: SessionId,
+        request: DmRequestId,
+        decision: RequestDecision,
+    ) -> Result<Option<ChannelId>, DmError> {
+        let rx = self
+            .session_handle(session)?
+            .decide_request(request, decision)
+            .map_err(ClientError::from)?;
+        match rx.await {
+            Ok(result) => result.map_err(DmError::from_request),
+            Err(_) => Err(DmError::Client(ClientError::NoSession)),
+        }
+    }
+
+    async fn group_dm(&self, session: SessionId, op: GroupDmOp) -> Result<ChannelId, DmError> {
+        let rx = self
+            .session_handle(session)?
+            .group_dm(op)
+            .map_err(ClientError::from)?;
+        match rx.await {
+            Ok(result) => Ok(result?),
+            Err(_) => Err(DmError::Client(ClientError::NoSession)),
+        }
+    }
+
+    /// Saves the signed-in user's display name, about text and banner
+    /// colour in `session` over REST. A field left `None` stays as it is;
+    /// an empty string clears it. Every field is checked first
+    /// ([`owncord_text::profile_input`]) and the whole save is refused,
+    /// with no request, when any is wrong. The username sent is the
+    /// user's own, never changed. Answers when the server has; the new
+    /// values reach the member row through its `user_update`.
+    ///
+    /// # Errors
+    ///
+    /// [`ProfileEditError`]: a field is invalid, the session is gone or
+    /// busy or has no member row for the user yet, or the server refused.
+    pub async fn update_profile(
+        &self,
+        session: SessionId,
+        changes: ProfileChanges,
+    ) -> Result<(), ProfileEditError> {
+        let changes = check_profile(changes)?;
+        if changes.is_empty() {
+            return Ok(());
+        }
+        let rx = self
+            .session_handle(session)?
+            .update_profile(changes)
+            .map_err(ClientError::from)?;
+        match rx.await {
+            Ok(result) => Ok(result?),
+            Err(_) => Err(ProfileEditError::Client(ClientError::NoSession)),
+        }
+    }
+
+    /// One privacy call on `session`'s server.
+    async fn privacy_call(
+        &self,
+        session: SessionId,
+        call: PrivacyCall,
+    ) -> Result<PrivacyReply, PrivacyError> {
+        let rx = self
+            .session_handle(session)?
+            .privacy(call)
+            .map_err(ClientError::from)?;
+        match rx.await {
+            Ok(result) => Ok(result?),
+            Err(_) => Err(PrivacyError::Client(ClientError::NoSession)),
+        }
+    }
+
+    /// Reads the signed-in user's direct message switches from the server
+    /// of `session` (`GET /users/me/privacy`). The server owns the values;
+    /// nothing is cached here.
+    ///
+    /// # Errors
+    ///
+    /// [`PrivacyError`].
+    pub async fn dm_privacy(&self, session: SessionId) -> Result<DmPrivacy, PrivacyError> {
+        match self
+            .privacy_call(session, PrivacyCall::GetDmPrivacy)
+            .await?
+        {
+            PrivacyReply::DmPrivacy(v) => Ok(v),
+            _ => Err(PrivacyError::Failed),
+        }
+    }
+
+    /// Replaces both direct message switches (`PUT /users/me/privacy`) and
+    /// returns the values the server stored. Ten saves a minute.
+    ///
+    /// # Errors
+    ///
+    /// [`PrivacyError`].
+    pub async fn set_dm_privacy(
+        &self,
+        session: SessionId,
+        value: DmPrivacy,
+    ) -> Result<DmPrivacy, PrivacyError> {
+        match self
+            .privacy_call(session, PrivacyCall::SetDmPrivacy(value))
+            .await?
+        {
+            PrivacyReply::DmPrivacy(v) => Ok(v),
+            _ => Err(PrivacyError::Failed),
+        }
+    }
+
+    /// The users the signed-in user has blocked (`GET /blocks`), in the
+    /// server's order. Names come from the member list.
+    ///
+    /// # Errors
+    ///
+    /// [`PrivacyError`].
+    pub async fn blocked_users(&self, session: SessionId) -> Result<Vec<UserId>, PrivacyError> {
+        match self.privacy_call(session, PrivacyCall::ListBlocks).await? {
+            PrivacyReply::Blocks(v) => Ok(v),
+            _ => Err(PrivacyError::Failed),
+        }
+    }
+
+    /// Unblocks `user` (`DELETE /blocks/{id}`). Unblocking someone who is
+    /// not blocked succeeds.
+    ///
+    /// # Errors
+    ///
+    /// [`PrivacyError`].
+    pub async fn unblock(&self, session: SessionId, user: UserId) -> Result<(), PrivacyError> {
+        self.privacy_call(session, PrivacyCall::Unblock(user))
+            .await
+            .map(|_| ())
     }
 
     /// Reads one page of older history into `window` (section 4.8).
@@ -1200,6 +1667,7 @@ impl ClientHandle {
                 return TeardownReport::default();
             };
             inner.servers.remove(session);
+            inner.broker.end_partition(&partition(session));
             reg.barriers.insert(entry.profile.clone(), session);
             (entry, Running::new(inner))
         };
@@ -1343,6 +1811,13 @@ async fn teardown_steps(
     // 4. Cache (sign-out and forget): the account's keychain entries and
     // directories first, then the logout call. The profile's barrier is
     // still set, so a new session of the profile waits for this step.
+    if let Some(blobs) = &entry.blobs {
+        // Closed on every teardown (closing keeps the files): before the
+        // directory goes, so no late write creates it again, and on a
+        // switch, so a later forget of this server finds no writer left.
+        let blobs = Arc::clone(blobs);
+        let _ = tokio::task::spawn_blocking(move || blobs.close()).await;
+    }
     if kind != TeardownKind::SwitchServer
         && let Some(account) = entry.account
     {
@@ -1384,9 +1859,13 @@ async fn remove_account(
         report.cleanup_failed |= !removed;
     }
     let dirs = account.dirs.clone();
+    let warm = account.warm.clone();
     let removed = tokio::task::spawn_blocking(move || {
-        dirs.iter()
-            .all(|d| owncord_persist::remove_dir_if_present(d).is_ok())
+        if let Some(w) = &warm {
+            w.close();
+        }
+        // Every folder is tried, even after one fails; emptied parents go too.
+        owncord_persist::remove_account_dirs(&dirs)
     })
     .await
     .unwrap_or(false);
@@ -1398,6 +1877,30 @@ async fn remove_account(
             Ok(Ok(()))
         );
     }
+}
+
+/// Opens the account's blob cache off the async threads; a cache that does
+/// not open keeps nothing on disk.
+async fn open_blobs(dir: Option<PathBuf>) -> Option<Arc<BlobCache>> {
+    let dir = dir?;
+    let opened = tokio::task::spawn_blocking(move || {
+        BlobCache::open(dir, owncord_persist::DEFAULT_BLOB_CACHE_BYTES)
+    })
+    .await;
+    match opened {
+        Ok(Ok(cache)) => Some(Arc::new(cache)),
+        Ok(Err(e)) => {
+            tracing::warn!(error = %e, "the picture cache did not open: pictures are not kept on disk");
+            None
+        }
+        Err(_) => None,
+    }
+}
+
+/// The broker partition of `session`: its own, so an ended session's
+/// fetches, cache entries and connections never serve the next one.
+fn partition(session: SessionId) -> String {
+    format!("session-{}", session.get())
 }
 
 /// [`ClientHandle::media_fetch`]: looks the session up when a fetch starts,
@@ -1423,6 +1926,85 @@ impl crate::images::MediaFetch for SessionMedia {
             let (transport, token) = found.ok_or(TransportError::Closed)?;
             transport
                 .get_media(&path, Some(&token), Some(MediaKind::Image), cap)
+                .await
+        })
+    }
+
+    fn blobs(&self, session: SessionId) -> Option<Arc<BlobCache>> {
+        let inner = self.inner.upgrade()?;
+        let reg = lock(&inner.registry);
+        reg.sessions.get(&session)?.blobs.clone()
+    }
+
+    fn external(
+        &self,
+        session: SessionId,
+        url: Arc<str>,
+    ) -> crate::images::store::BoxFuture<'_, Result<Arc<Vec<u8>>, Failure>> {
+        let broker = self.inner.upgrade().map(|inner| Arc::clone(&inner.broker));
+        Box::pin(async move {
+            let broker = broker.ok_or(Failure::Unavailable)?;
+            broker.image(&partition(session), ImageRef::Url(&url)).await
+        })
+    }
+}
+
+impl crate::downloads::FileSaver for SessionMedia {
+    fn save(
+        &self,
+        session: SessionId,
+        id: String,
+        dest: PathBuf,
+        progress: Arc<std::sync::atomic::AtomicU64>,
+    ) -> crate::images::store::BoxFuture<'static, Result<u64, crate::downloads::SaveError>> {
+        use crate::downloads::{MAX_DOWNLOAD_BYTES, SaveError, file_path, write_pieces};
+        let found = self.inner.upgrade().and_then(|inner| {
+            let reg = lock(&inner.registry);
+            let entry = reg.sessions.get(&session)?;
+            Some((Arc::clone(entry.media.as_ref()?), entry.token.clone()))
+        });
+        Box::pin(async move {
+            let path = file_path(&id)?;
+            let (transport, token) = found.ok_or(SaveError::NoSession)?;
+            let mut body = transport
+                .download_media(&path, Some(&token), MAX_DOWNLOAD_BYTES)
+                .await?;
+            write_pieces(&mut body, &dest, &progress).await
+        })
+    }
+
+    fn open_dir(&self, session: SessionId) -> Option<PathBuf> {
+        let inner = self.inner.upgrade()?;
+        let reg = lock(&inner.registry);
+        let blobs = reg
+            .sessions
+            .get(&session)?
+            .account
+            .as_ref()?
+            .blobs
+            .clone()?;
+        // The blob cache sits in the account's cache folder (D-153).
+        Some(blobs.parent()?.join("opened"))
+    }
+}
+
+impl crate::clips::ClipFetch for SessionMedia {
+    fn fetch_clip(
+        &self,
+        session: SessionId,
+        id: String,
+        cap: u64,
+    ) -> crate::images::store::BoxFuture<'static, Result<MediaReply, TransportError>> {
+        let found = self.inner.upgrade().and_then(|inner| {
+            let reg = lock(&inner.registry);
+            let entry = reg.sessions.get(&session)?;
+            Some((Arc::clone(entry.media.as_ref()?), entry.token.clone()))
+        });
+        Box::pin(async move {
+            let path = crate::downloads::file_path(&id).map_err(|_| TransportError::Closed)?;
+            let (transport, token) = found.ok_or(TransportError::Closed)?;
+            transport
+                .get_media(&path, Some(&token), Some(MediaKind::Audio), cap)
                 .await
         })
     }
@@ -1460,7 +2042,11 @@ mod tests {
                 connector: Arc::new(MemConnector::new(server.clone())),
                 history: server.history(),
                 dms: server.dms(),
+                assets: server.assets(),
+                warm: None,
                 search: server.search(),
+                profile_source: server.profile(),
+                privacy_source: server.privacy(),
                 config: SessionConfig::default(),
                 clock: Arc::new(ManualClock::new(1_800_000_000_000)),
                 identity_public_key: None,
@@ -1527,5 +2113,61 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, TransportError::Closed), "client gone");
+    }
+
+    /// Each session has its own broker partition for content from other
+    /// sites while it is registered: its fetches are checked (an address
+    /// the broker blocks is refused as such), and once it is torn down a
+    /// late fetch is refused before any check, so it never reaches the next
+    /// session's partition.
+    #[tokio::test]
+    async fn external_images_use_the_session_partition_until_teardown() {
+        let server = FakeServer::new();
+        server.add_account("device-a", 7, "me");
+        let (tx, rx) = output_channel();
+        let engine = Arc::new(FakeVoiceEngine::new(tx));
+        let client = Client::start(engine, rx, ClientTimings::default(), || {}).unwrap();
+        let h = client.handle();
+        let fetch = h.media_fetch();
+        let url: Arc<str> = Arc::from("https://127.0.0.1/cat.png");
+        let unknown = SessionId::new(99).unwrap();
+        assert_eq!(
+            fetch.external(unknown, Arc::clone(&url)).await,
+            Err(Failure::Unavailable),
+            "no partition for a session that never started"
+        );
+        let sid = h
+            .connect(ConnectParams {
+                profile: "fake/device-a".into(),
+                token: SecretString::from("device-a"),
+                connector: Arc::new(MemConnector::new(server.clone())),
+                history: server.history(),
+                dms: server.dms(),
+                assets: server.assets(),
+                warm: None,
+                search: server.search(),
+                profile_source: server.profile(),
+                privacy_source: server.privacy(),
+                config: SessionConfig::default(),
+                clock: Arc::new(ManualClock::new(1_800_000_000_000)),
+                identity_public_key: None,
+                first_sign_in: false,
+                leave_owed: false,
+                account: None,
+                server: None,
+                media: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            fetch.external(sid, Arc::clone(&url)).await,
+            Err(Failure::BlockedDestination)
+        );
+        h.teardown(sid, TeardownKind::SwitchServer).await;
+        assert_eq!(
+            fetch.external(sid, url).await,
+            Err(Failure::Unavailable),
+            "an ended session's partition is gone"
+        );
     }
 }

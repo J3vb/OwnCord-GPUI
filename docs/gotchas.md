@@ -321,6 +321,160 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-19; Status: resolved by design.
 - Refs: OwnCord `docs/api.md` "POST /api/v1/dms", `docs/protocol.md` "dm_channel_open".
 
+### G-401 A cloud container's disk fills with `target/`
+- Symptom: `cargo clippy` or `cargo test` fails with "No space left on device" while linking; `df` shows the disk full.
+- Cause: debug builds of the whole workspace (all targets, several merges of `main`) grew `target/` to about 57 GB, the container's whole allowance.
+- Fix: `cargo clean`, then build again (about 35 GB for clippy and tests of the workspace without the WebRTC crates).
+- Date: 2026-12-19; Status: workaround.
+
+### G-402 A press on the Direct button closed its panel and the click opened it again
+- Symptom: a second click on the Direct button, with its panel open, closed the panel and at once showed it again, so the button could not close it.
+- Cause: GPUI sends "mouse down outside" to the panel in the capture phase of the press, before the button's click handler runs. The press closed the panel as a click outside, and the button's click then toggled it back open.
+- Fix: the dock keeps the bounds the Direct and "+N" buttons were drawn at (an invisible canvas in each) and ignores a press that lands on the button that toggles the panel or menu. The test `the_direct_panel_lists_chats_and_opens_the_popup` presses the button twice.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/features/feat-chat/src/views/direct.rs` (`press_outside_panel`, `probe`).
+
+### G-403 A popup hidden by a narrow window kept being read
+- Symptom: none seen yet; found while building the popup. Shrinking the window under 800 px hides the tabs and the popup, but the navigator still held the open DM.
+- Cause: core marks the popup's DM read while `VisiblePanes::open_dm` is set and `dm_at_bottom` is true, whether or not the popup is drawn.
+- Fix: the dock minimises the popup in the frame a narrow window would hide it, so nothing is read unseen. The popup does not come back when the window widens again. The test `narrowing_the_window_folds_the_popup` covers it.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/features/feat-chat/src/views/direct.rs` (`render`).
+
+### G-404 A click on a tab's x also clicked the tab
+- Symptom: none in the shipped code; the x sits inside the tab, so without a guard a click on it would close the tab and then show or minimise its popup.
+- Cause: GPUI runs the click handlers of an element and of its parents; the x's handler runs first and the tab's after it.
+- Fix: the x's handler stops propagation, as the "+N" menu's row x does. The test `a_tabs_x_closes_it_without_touching_the_shown_popup` checks that the popup of another DM stays and that closing the shown tab closes its popup.
+- Date: 2026-12-19; Status: resolved by design.
+- Refs: `app/features/feat-chat/src/views/direct.rs` (`tab`, `more_menu`).
+
+### G-405 An absolutely placed probe started inside its parent's padding
+- Symptom: a press on the "+N" menu's top row counted as a click away from the popup, 1 px outside the bounds the menu had recorded.
+- Cause: the invisible canvas that records an element's bounds is `absolute().size_full()` with no offsets. GPUI places such a child at the parent's content origin, so a parent with a border or padding (the menu has both) records bounds shifted by them and smaller than itself.
+- Fix: the probes set `top_0()` and `left_0()`. The test `the_plus_n_button_and_menu_do_not_minimise_the_popup` presses the menu's first row.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/features/feat-chat/src/views/dm_bar.rs` (`probe`, `tab_probe`).
+
+### G-406 A simulated click is "outside" by where the pointer last moved
+- Symptom: a test press outside a popup did not reach its "mouse down outside" handler, although it ran for the same press in an earlier test.
+- Cause: GPUI judges "outside" with `Window::mouse_position()`, which only mouse-move events update. `simulate_click` sends a press and a release at the point without a move, so the position was still that of the previous click.
+- Fix: the DM tests move the pointer to the point first (`Rig::click_at`), as a person's pointer does.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/features/feat-chat/tests/direct.rs` (`click_at`).
+
+### G-407 A group route's reply could bring back a group the viewer had been removed from
+- Symptom: none seen in a shipped build; found while writing the group routes. A member's rename (or add, owner change, icon removal) was in flight when the owner removed them. The server's `dm_channel_close` reached the client first, then the reply, whose summary put the group back in the list with nothing to close it again.
+- Cause: the reply is applied to the DM list as soon as it arrives, and a plain upsert cannot tell that the group closed after the request began.
+- Fix: the session takes the DM close count before it calls the route and applies the reply through `DomainState::apply_dm_reply`, which merges it like a `GET /dms` read: a DM closed since stays closed (D-130). The test `a_member_removed_while_their_route_is_in_flight_never_sees_the_group_again` holds a reply on the fake server (`hold_group_replies`) and removes the member meanwhile; `a_group_route_reply_after_a_close_does_not_bring_the_group_back` covers the state.
+- Also: a `ready` holds the whole list, so it counts as a close of every DM; a reply or a `GET /dms` read begun before a reconnect's `ready` cannot bring back a group that `ready` left out (`a_group_route_reply_from_before_a_ready_does_not_bring_the_group_back`).
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-core/src/state.rs` (`apply_dm_reply`), `crates/owncord-core/src/session.rs` (`start_group_dm`).
+
+### G-408 A route's reply could undo a newer `dm_channel_open`
+- Symptom: none seen in a shipped build; found while writing the group routes. Two members renamed a group one after the other; the first one's reply arrived after the second one's `dm_channel_open`, so the list showed the older name until the next frame.
+- Cause: the reply is a snapshot taken when the server handled the request, and the frames after it are newer. The close count of G-407 does not see a frame that changes a group instead of closing it.
+- Fix: the DM state counts `dm_channel_open` frames the way it counts closes, and a reply is skipped when a frame for its group arrived since the request began: the frame is at least as new, and the caller's own change reaches it through that frame. A reply that finds no frame (a quiet route, a `204`) is applied. The test `a_group_route_reply_does_not_undo_a_newer_open_frame` covers it.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-core/src/dms.rs` (`note_frame`, `opened_since`).
+
+### G-409 The 200 group routes may answer 204 No Content
+- Symptom: none seen; the server's documentation says a rename, add, owner change or icon removal answers `204` when the change committed but the summary could not be read back.
+- Cause: a client that decodes every 200 body would call such a change a failure and show an error for a change that happened, and its events (`dm_channel_open`, the row) still arrive.
+- Fix: `DmSource` answers `Option<DmSummary>` for those routes (`None` for an empty body) and the session counts `None` as success, leaving the list to the frame. A body that is present but is not a summary is still a bad reply. Create answers its 201 body only: without it the new group could not be named. The test `a_204_answer_still_succeeds_and_the_list_catches_up_from_the_frame` has the fake server answer one call without a body; `an_empty_reply_is_no_summary_not_an_error` covers the REST decode.
+- Date: 2026-12-19; Status: resolved by design (2026-12-19).
+- Refs: `crates/owncord-core/src/dm_api.rs` (`summary_or_none`).
+
+### G-410 A kit menu's entries cannot be clicked by a test
+- Symptom: a test could draw a group member's "…" menu but not choose its entries: they have no element id or selector to click.
+- Cause: the menu is a popup built by the kit at the moment it opens (`PopupMenu`), outside the tree the test reads bounds from.
+- Fix: the tests build the same entries through the function the menu is built from (`group_member_menu`, `DirectDock::dm_menu`) and run one with `MenuItem::activate`, which calls the handler a click calls; the dialogs they open are ordinary overlays with selectors. Only the open-and-click path of the popup itself stays unchecked.
+- Date: 2026-12-19; Status: workaround.
+- Refs: `app/owncord-ui/src/kit.rs` (`MenuItem::label`, `activate`), `app/features/feat-chat/tests/direct/groups.rs`.
+
+### G-411 A dialog stayed open for a group that was gone, and its confirm could still send
+- Symptom: none seen in a shipped build; found while designing the group screens. The owner opened Remove From Group, then the group closed (they were removed) or someone else was made owner; the confirm stayed on screen and its button would have sent the change.
+- Cause: a dialog is an overlay of the shell and knows nothing of the DM list. The current client re-checks when the button is pressed; this client also closes the dialog as soon as the list says it no longer applies.
+- Fix: the shell keeps a `Guard` (session, group, the member an owner's action is about) while a group dialog is open and re-reads it on every DM list change and server switch: a group that is gone, an owner role that moved, or a member who left closes the overlay. Each confirm and each owner menu entry also checks again before it asks or sends. The tests `a_group_that_closes_takes_its_panel_and_dialogs_with_it` and `a_confirm_does_not_send_for_a_viewer_who_stopped_owning_the_group` fail without the guard.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/features/feat-chat/src/views/group_dm.rs` (`Guard`, `drop_stale_group_dialog`, `owner_view`).
+
+### G-412 A group event row joined the author group of the message before it
+- Symptom: none seen; found while placing the kind rows. A member's rename a minute after their own message grouped with it, and their next message lost its name and avatar.
+- Cause: grouping looks at author and time only, and a server-written row has an author like any message.
+- Fix: a row with a `kind` never groups with the row before it, and the row after it never groups with it. The test `a_row_written_from_a_kind_is_a_line_of_its_own` covers it.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/owncord-viewmodel/src/message_window.rs` (`groups_with`).
+
+### G-413 The answer of a request has no window to close a dialog with
+- Symptom: none seen; found while writing the Rename dialog. A dialog that closes when the server accepts the change needs a `Window` (to put the focus back), but the answer comes from a task, and in a test from inside a window update, where a nested window update fails.
+- Cause: `done` is called with an `App` only, from anywhere.
+- Fix: the dialog keeps its window handle and the focus it took the overlay from, and closes in a deferred step (`close_later`), which runs after the current update. A dialog that was closed meanwhile is gone, so its late answer finds no entity and does nothing; it cannot close a dialog opened after it.
+- Date: 2026-12-19; Status: resolved by design (2026-12-19).
+- Refs: `app/features/feat-chat/src/views/group_dialogs.rs` (`close_later`).
+
+### G-414 A created group opened on the server the viewer had switched to
+- Symptom: none seen; found while designing the new message picker. A group takes a moment to create; if the viewer clicked another server meanwhile, the answer would open the new group's popup (and tab) in the session they were looking at now, a channel that does not exist there.
+- Cause: `Navigator::open_dm_popup` acts on whichever session is shown, and the answer of a request knows nothing of what is on screen. `open_dm` already checks in the app; the picker's answer is handled in the view, so the check belongs there too.
+- Fix: the picker is bound to its session. It closes when the navigator leaves that session, its confirm checks again before it sends, and `DirectDock::show_created` shows the group only while the viewer is still on the session that asked, whether or not the picker is still open (a picker dismissed mid-flight still gets its group opened). The navigation runs in a deferred step (G-413). The tests `a_server_switch_closes_the_picker_and_a_late_reply_opens_nothing` and `a_double_confirm_sends_one_create` fail without these checks.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/features/feat-chat/src/views/new_message.rs`, `app/features/feat-chat/src/views/direct.rs` (`show_created`).
+
+### G-415 A message request's frame is never replayed and a resume has no `ready`
+- Symptom: none seen in a shipped build; found while designing the inbox. Reading `GET /dm-requests` only at `ready` would leave a request missed while offline out of the list until the next full resync, because a resumed reconnect (buffer replay) sends no `ready` and `dm_request` is not in the replay.
+- Cause: `dm_request` is unsequenced and its state is not in `ready` (protocol.md), so the inbox route is the only way to recover it, and a replay-resume skips `ready`.
+- Fix: the session reads the inbox at every `ready` and at every `auth_ok` that is a resume. A full resync reads once (at its `ready`), not twice. The tests `a_resumed_reconnect_reads_the_inbox_again` and `a_full_resync_reads_the_inbox_again` cover both; the first fails without the read in `on_auth_ok`.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-core/src/session.rs` (`on_auth_ok`, the `Ready` arm), `crates/owncord-core/src/session/dm_requests.rs`.
+
+### G-416 An older inbox read could undo a newer state
+- Symptom: none seen in a shipped build; found while writing the inbox state. A read taken before a reconnect and answered after the reconnect's own read, a frame that removed a request, or a decision's answer would bring a decided request back (or drop a new one).
+- Cause: the list is a snapshot taken when the server handled the read; everything after it is newer, and a plain replace cannot tell.
+- Fix: every read takes a sequence number and the frame revision when it starts. Only the newest read lands, and a request a frame or a decision touched since keeps that word (the snapshot's copy of it is skipped, and a row only the frame knew stays). Marks the landed read has seen are dropped. The tests `a_read_begun_before_a_reconnect_does_not_undo_the_newer_list`, `a_read_begun_before_a_frame_does_not_undo_it` and `a_read_begun_before_a_decision_does_not_bring_the_request_back` each fail without their part (the sequence check, the frame mark, the decision mark).
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-core/src/dm_requests.rs` (`begin_read`, `apply_list`, `apply_decided`).
+
+### G-417 A decision on a request that already left
+- Symptom: none seen in a shipped build; found while writing the decisions. Another device decided the request and this device's frame was missed (or arrived first, and a stale button was pressed): the server answers 409 (not pending) or 404, and a client that only shows an error keeps a row that can never be decided.
+- Cause: the server's answer says the request is gone, not that it was accepted; a request disappearing proves nothing, and an accept needs the row (the 200 does not name the DM).
+- Fix: a 409 or 404 reads the inbox again and answers `DmError::Stale` (new: "no longer waiting"); an accept of a request the session no longer holds is answered the same way with no call. The row is only ever removed by a frame, a 200 or a read. The tests `a_decision_on_a_request_decided_elsewhere_answers_stale_and_the_row_leaves` (fails without the re-read) and `a_decision_after_the_frame_removed_the_request_answers_cleanly` (fails without the no-call answer) cover them.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-core/src/session/dm_requests.rs` (`is_gone`, `start_decide_request`), `crates/owncord-client/src/error.rs` (`DmError::from_request`).
+
+### G-418 A reconnect test only resumes when the client already has a `last_seq`
+- Symptom: a test of the resume path passed even with the resume's read removed.
+- Cause: the fake server answers a full `ready` when the client's `last_seq` is 0, and `FakeServer::post` reaches only a connection that has the channel focused, so no sequenced frame had reached the client.
+- Fix: the test focuses a channel (`navigate`), posts one message, waits, and asserts the second `auth` carries a `last_seq` above 0 before it trusts the result. Mutation check: without the `auth_ok` read the test fails.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-client/tests/message_requests.rs` (`a_resumed_reconnect_reads_the_inbox_again`).
+
+### G-419 A decision's own frame hid a missing decision mark from the test
+- Symptom: the test that holds an inbox read, then decides the request, passed with the decision's mark removed.
+- Cause: the fake sent the `dm_request` frame to the deciding device too, and the frame's mark alone kept the stale snapshot out. The real server sends it to the recipient's other connections, so the deciding device may get none.
+- Fix: `FakeServer::silence_decision_frames` makes REST decisions send no frame; the test turns it on, so only the answer says the request left. The same switch backs `accepting_opens_the_dm_even_when_no_frame_follows`.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-testserver/src/server/requests.rs`, `crates/owncord-client/tests/message_requests.rs`.
+
+### G-560 A press on a dialog opened from the Direct panel closed the panel
+- Symptom: Cancel (or Delete request, or Block) in a request's confirm also made the Direct panel disappear, so the Requests tab and the other rows were gone behind the dialog.
+- Cause: the panel closes on any press outside its bounds (G-402 keeps the Direct button out of that rule), and the confirm is drawn in the shell's overlay, outside the panel, so a press on it is "outside" the panel.
+- Fix: `DirectDock::press_outside_panel` ignores presses while a request confirm is open (`request_confirm_open`). The New DM picker avoids the same problem by closing the panel first (D-134); a confirm that must return to the tab cannot, so it is the dock that waits. The test `each_action_calls_its_decision` cancels a confirm and then uses the tab again; it fails without the check.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/features/feat-chat/src/views/direct.rs` (`press_outside_panel`), `app/features/feat-chat/src/views/dm_requests.rs`.
+
+### G-561 A request row below the panel's fold is "outside" the panel for a simulated click
+- Symptom: a test that listed four requests failed with "request-delete-2 was not drawn" after one click on it; the button had a debug bound but the click closed the panel.
+- Cause: the panel is 320 x 420 and a request row is about 110 px (sender, up to three lines of the held message, four buttons), so the third row is clipped by the list's scroll area. A clipped button still reports bounds, and a click at its centre lands outside the panel (G-406), which closes it.
+- Fix: the tests keep at most two rows on screen (`each_action_calls_its_decision` runs one decision per rig with two requests). In the app the list scrolls, so nothing is lost.
+- Date: 2026-12-19; Status: resolved by design (2026-12-19).
+- Refs: `app/features/feat-chat/tests/direct/requests.rs`.
+
+### G-562 The current client has no Requests tab in a Direct panel to copy
+- Symptom: the design asks for a Requests tab "as the current client", but J3vb/OwnCord's Direct button only moves focus to the Direct folder, and its message requests live in the Message Requests view (`features/message-requests/Inbox.ts`), with its words in `i18n/messageRequests.ts`.
+- Cause: the current client's Deck has no Direct panel with tabs; the Chats, People and Requests tabs are this client's own layout (UI-12).
+- Fix: the tab carries the inbox's rows, actions, confirms and words unchanged (D-136): sender, held message as plain text, when, Accept, Ignore, Delete…, Block…. Left to the tab's size and the panel's habits: the inbox's "decisions help" line, its "Retry" and "Reconnecting" lines (core has no load-failed state, D-135) and the spoken "Accepted X's request" status, since the row leaves the list and an accepted DM opens.
+- Date: 2026-12-19; Status: resolved by design (2026-12-19).
+- Refs: J3vb/OwnCord `Client/src/features/message-requests/`, `app/features/feat-chat/src/views/dm_requests.rs`.
+
 ### G-076 Fixture placeholders reuse `<id:string>` for client message ids
 - Symptom: contract tests fail to decode `chat_send` and `chat_send_ok` fixtures after placeholder substitution.
 - Cause: the epoch-2 fixtures write `<id:string>` both for envelope ids (UUIDs) and for `client_message_id`, which has its own strict `<13-digit ms>:<uuid v4>` format.
@@ -870,6 +1024,34 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-17; Status: worked around.
 - Refs: `app/owncord-ui/src/kit.rs`.
 
+### G-444 A long file name fails on Windows where Linux takes it
+- Symptom: a test that saves a file with a 255-byte name passed on Linux and failed on the Windows runner at the rename.
+- Cause: without the long-path opt-in, Windows limits a whole path to 260 characters (`MAX_PATH`), and the runner's temp folder is already deep; Linux limits only each name to 255 bytes.
+- Fix: the test sizes its name to the folder on Windows. A real save goes where the save dialog allowed it, which applies the same limit.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-persist/src/part_file.rs`.
+
+### G-445 symphonia does not decode Opus, the voice message codec
+- Symptom: symphonia 0.6.1 reads Ogg and WebM files whose track is Opus (it names the codec and reports the encoder delay) but has no Opus decoder, so voice messages, which are Ogg or WebM Opus, would not play.
+- Cause: symphonia ships no Opus codec; its registry has none to make.
+- Fix: the clip decoder keeps symphonia for the container and decodes Opus packets with opus-pure, reading the channel count and output gain from the stream's `OpusHead` and trimming the encoder delay and padding the container marks on each packet (D-156). symphonia's Ogg reader marks them; its WebM reader does not, so a WebM clip keeps its few milliseconds of encoder delay, which nobody hears. Surround Opus (mapping family 1 and up) is not played.
+- Date: 2026-12-19; Status: worked around.
+- Refs: `crates/owncord-client/src/clips/decode.rs`.
+
+### G-446 symphonia's WAV reader can panic on a malformed header
+- Symptom: a WAV whose header names an impossible channel count (65,535) panicked with "attempt to multiply with overflow" inside symphonia-format-riff 0.6.1 (`wave/chunks.rs`). The release profile keeps overflow checks on, so it panics there too.
+- Cause: the reader multiplies header fields without checking them.
+- Fix: `decode_clip` runs the decode inside `catch_unwind` and reports a panic as a corrupt clip; `a_malformed_header_is_a_corrupt_clip_not_a_crash` covers it. Any other library that parses files from other users should be wrapped the same way.
+- Date: 2026-12-19; Status: worked around.
+- Refs: `crates/owncord-client/src/clips/decode.rs`.
+
+### G-447 A test that cancels a tokio task saw no cancelled fetch
+- Symptom: a feature test that started a clip load and then cancelled it expected the fake fetch to be dropped unfinished, and most runs saw nothing dropped.
+- Cause: the load's `async` block calls `fetch_clip` only when tokio first polls it. Cancelled before that, the fetch was never made, so there was nothing to drop. The code was right; the test raced the runtime.
+- Fix: the test waits until the fake fetch has started before it cancels.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/features/feat-chat/tests/clips.rs`.
+
 ### G-246 A submit-on-Enter textarea types a newline after the submit
 - Symptom: the composer sent "text\n" and kept a newline after sending.
 - Cause: gpui-base 1.0.0's Enter handler raises `PressEnter` and lets the action propagate; a key that nothing handles is then typed as text, so the Enter becomes "\n".
@@ -1041,6 +1223,20 @@ Neutral, factual wording only: this repository is public.
 - Fix: every clickable element in the bar is wrapped with `owncord_ui::chrome::TopBarControl::top_bar_control`, which stops left presses; empty bar still propagates and drags. `feat-chat` test `top_bar_controls_take_the_press` checks each control at the event dispatch level.
 - Date: 2026-12-19; Status: fixed.
 - Refs: gpui_platform_windows 0.3.0 `src/events.rs` (`handle_hit_test_msg`, `handle_nc_mouse_down_msg`), gpui-kit 1.0.0 `src/title_bar.rs`.
+
+### G-381 The B5 scroll gate trips on runner noise
+- Symptom: the Perf job's B5 gate (draw p99 <= 6 ms) failed on PRs that touch nothing on the scroll path: p99 7.32 then 6.47 ms on one PR, 5.41 to 6.05 ms on others, with p50 moving 2.8 to 4.3 ms together.
+- Cause: a shared GitHub runner under lavapipe has a few ms of run-to-run noise, which is close to the gate.
+- Fix: the job runs the fling up to three times and passes on the first run under the gate (`.github/workflows/perf.yml`). Noise only adds time, so a real regression still fails all three.
+- Date: 2026-12-19; Status: fixed.
+- Refs: `app/owncord-app/examples/scroll.rs` (`SCROLL_GATE_P99_MS`).
+
+### G-382 The mute and unmute capture test timed out on Windows
+- Symptom: `capture_sends_whole_mono_frames_and_a_mute_stops_them_at_once` timed out on a Windows runner waiting for the frame count after the unmute.
+- Cause: the device callback queued samples on the ring while muted, and the count after the unmute depended on when the sender thread drained them.
+- Fix: `CaptureFront::on_input` does not queue samples while muted (`crates/owncord-voice/src/audio/capture.rs`); test `samples_delivered_while_muted_are_not_sent_after_the_unmute`.
+- Date: 2026-12-19; Status: fixed.
+- Refs: `crates/owncord-voice/src/audio/tests.rs`.
 
 ## Real-server scenarios
 
@@ -1244,6 +1440,20 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-19; Status: resolved (2026-12-19).
 - Refs: gpui 0.3.0 `src/window.rs` (`Window::window_handle`, `impl HasWindowHandle for Window`), `app/owncord-app/src/platform.rs` (`native`).
 
+### G-523 Deltas a test reads late are already merged away
+- Symptom: a test that takes every delta group after the session connected finds the warm-start seed's tree but none of its unread counters in the first group.
+- Cause: the accumulator merges by its table (section 4.4) as groups arrive: a later `UnreadChanged` of a channel replaces the earlier one and `ChannelRemoved` drops every earlier delta of that channel, so by the time the test reads, the seed's counters are gone from their group.
+- Fix: read a state that must hold before `ready` from a session whose connector never answers (`tests/warm.rs`, `Unreachable`), and check the state after `ready` separately.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-core/src/accumulator.rs` (`add`), `crates/owncord-testserver/tests/warm.rs`.
+
+### G-524 A new struct field breaks code that only CI builds
+- Symptom: `missing field` errors in CI for `owncord-client` (lib) and `owncord-interop-tests` after a field was added to `AccountData`, although local clippy and tests passed.
+- Cause: `owncord-client`'s `test_support` module builds only with the `test-support` feature, and `tests/interop` needs the LiveKit WebRTC build, which does not build without clang 21; neither is in a plain local `cargo clippy -p ...` run.
+- Fix: run `cargo clippy --all-features -p owncord-client`, and `grep -rn "StructName {" --include=*.rs .` over the whole repository (not only `crates/` and `app/`) before adding a field.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-client/src/test_support/account.rs`, `tests/interop/src/bin/interop_peer.rs`.
+
 ## Markup and content
 
 ### G-280 A JavaScript `.` stops at `\r`, so a line ending in CR is not a block marker
@@ -1304,6 +1514,48 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-19; Status: resolved (2026-12-19).
 - Refs: `app/owncord-ui/src/confirm.rs`, `app/features/feat-chat/src/views/status_menu.rs`, `app/features/feat-settings/src/window.rs`.
 
+### G-422 A kit control's element id is not a test selector
+- Symptom: a settings test failed with "settings-profile-name was not drawn" although the field was on screen.
+- Cause: `TextField::render(id)`, `ComposerEditor::render_area(id)` and `Button::new(id, ..)` use the id as the GPUI element id only; `VisualTestContext::debug_bounds` finds elements by `debug_selector`, which the kit does not set.
+- Fix: wrap the control in a `div().debug_selector(..)` with the same name where a test needs to find it.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/features/feat-settings/src/window.rs`, `app/features/feat-settings/tests/window.rs`.
+
+### G-423 A JSON body's key order changes with the build
+- Symptom: `patch_json_sends_a_patch_with_the_body_and_the_bearer` passed in `cargo test -p owncord-transport` but failed in `cargo test --workspace`: the body came out as `{"username":"me","about":""}` instead of sorted keys.
+- Cause: another workspace crate turns on serde_json's `preserve_order`; Cargo unifies features, so a workspace build keeps insertion order while a single-crate build sorts keys.
+- Fix: tests compare a sent JSON body as a parsed `serde_json::Value`, never as text.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-transport/tests/tls_server.rs`.
+
+### G-424 `dm_privacy` is not a capability any more
+- Symptom: the plan was to show the DM switches only when `ready.capabilities.dm_privacy` is on, as the current client's older code did; `Capabilities` here has no such field and a real epoch 2 `ready` never carries it.
+- Cause: from epoch 2 the server stopped sending the flags of features every epoch 2 server has (`dm_privacy` among them); a client of this epoch assumes the feature is present (`docs/protocol.md`, `ready` capabilities).
+- Fix: no flag is read or invented. A server that lacks the routes answers 404 or 405, which `PrivacyError::Unavailable` reports, and the UI hides the switches then. A server of epoch 1 is refused at connect, so the flag is never needed.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-core/src/privacy_api.rs`, `crates/owncord-client/src/error.rs`.
+
+### G-425 Unblock answers 200 with a body, and for a user who is not blocked too
+- Symptom: the route notes say `DELETE /blocks/{userId}` has no body; the server answers `200 {"message":"user unblocked"}`, and the same for a user who was never blocked.
+- Cause: the handler always writes that JSON and the service treats a missing row as success.
+- Fix: `RestPrivacy::unblock` ignores the reply body and the client treats an unblock of a non-blocked user as success; the fake server does the same. Block and unblock share one rate budget on the server, so a 429 here is `PrivacyError::RateLimited`.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-core/src/privacy_api.rs`, `crates/owncord-client/tests/privacy.rs`.
+
+### G-426 A fake-server test hangs at "connected" without an account for its token
+- Symptom: a new client test waiting for `ConnectionState::Connected` timed out under paused time with no other error.
+- Cause: the fake server accepts only tokens it has an account for; `FakeServer::new()` has none, so the sign-in is refused and the state never reaches `Connected`.
+- Fix: call `server.add_account(token, id, name)` before connecting, as `tests/profile.rs` does.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-client/tests/privacy.rs`, `crates/owncord-testserver/src/server.rs`.
+
+
+### G-427 A voice capture test timed out once in a full local workspace run
+- Symptom: `audio::tests::capture_sends_whole_mono_frames_and_a_mute_stops_them_at_once` (owncord-voice) failed at its 10 s real-time wait during `cargo test --workspace --no-fail-fast` on a loaded container; it passed three runs out of three on its own.
+- Cause: not found yet; the test waits on the fake device thread in real time, and the full run starts many test binaries at once.
+- Fix: none yet; seen on a branch that does not touch owncord-voice. Re-run it alone before treating it as a regression.
+- Date: 2026-12-19; Status: open.
+- Refs: `crates/owncord-voice/src/audio/tests.rs`.
 ## Message actions (lane X)
 
 ### G-460 The local build folder fills the disk after a day of rebuilds
@@ -1319,3 +1571,142 @@ Neutral, factual wording only: this repository is public.
 - Fix: the turn is timed by a clock passed with `sleep` (`run_timed`); the app keeps the real clock, the test passes the paused one. A 10 ms real sleep inside the turn reproduced the failure before the fix and passes after it.
 - Date: 2026-12-19; Status: resolved (2026-12-19).
 - Refs: `app/owncord-bridge/src/pump.rs`.
+
+### G-462 A new edit field put its text before the caret
+- Symptom: typing in a freshly opened edit field (UI-28) put the text at the start of the message, not after it.
+- Cause: the kit's `set_value` on a textarea that has not been drawn yet leaves the caret at offset 0, though it moves it to the end once laid out.
+- Fix: `ComposerEditor::insert` puts the text at the caret through the input handler, so the caret ends after it; the edit field uses it after `focus`. `up_in_the_empty_composer_edits_the_last_own_message` types after the text.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/owncord-ui/src/kit.rs`, `app/features/feat-chat/src/views/message_actions.rs`.
+
+### G-463 A key listener on the shell cannot claim Up in the composer
+- Symptom: Up in the empty composer must edit the last own message, but the textarea's own Up (a caret move) acts first.
+- Cause: GPUI's `dispatch_key_event` matches key bindings before it calls `on_key_down` and `capture_key_down` listeners (read in gpui 0.3.0 `window.rs`); the textarea binds Up.
+- Fix: the shell registers `cx.intercept_keystrokes`, which runs before bindings, and stops the key only when it starts an edit (composer focused, empty, not composing).
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `gpui` `App::intercept_keystrokes`; `app/features/feat-chat/src/views/shell.rs`.
+
+### G-464 Scrolling a row into view did nothing at the live edge
+- Symptom: `ListState::scroll_to_reveal_item` on a row above the fold left the list at the bottom while it followed new messages.
+- Cause: in `FollowMode::Tail` the list snaps back to the end on its next layout while it is following.
+- Fix: `MessageList::reveal_key` calls `pause_following_tail` first; following comes back when the reader scrolls to the bottom. `up_reveals_a_last_own_message_above_the_fold` failed without it.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `gpui` `elements/list.rs`; `app/owncord-ui/src/message_list.rs`.
+
+### G-465 A pin card's Unpin was drawn outside the panel
+- Symptom: in the 240 px pins panel the Unpin button sat to the right of the panel and clicks missed it.
+- Cause: a flex row sizes its children to their content: the author name and the full date pushed the row wider than the panel, and nothing clipped it.
+- Fix: the name and date share a `flex_1().min_w_0()` column with `truncate()`, and the card is `w_full().min_w_0()`. `the_pin_button_opens_the_pins_in_place_of_the_members` checks the button lies inside the panel.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/features/feat-chat/src/views/pins.rs`.
+
+### G-466 The composer's `set_value` leaves the caret at the start and raises no change
+- Symptom: a draft restored on a channel switch had its caret before the text, so the autocomplete list found no token at the caret and typing went in front of the draft.
+- Cause: the kit's `TextareaState::set_value` replaces the text without moving the caret to its end and without an `InputEvent::Change`, so nothing listening on changes hears it.
+- Fix: the restore inserts the draft into the emptied composer (`ComposerEditor::insert`), which puts the caret after it and raises a change. Code that calls `set_value` resets any state it keeps from change events itself (the autocomplete list on send and on a switch). `the_list_follows_the_channel_and_leaves_ime_keys` covers it.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/owncord-ui/src/kit.rs`, `app/features/feat-chat/src/views/shell.rs`.
+
+### G-467 A message list's start view shows only while the conversation is empty
+- Symptom: the thread panel's starter message, set as the list's start view, did not show.
+- Cause: `MessageList::set_start_view` is what an empty conversation shows (the "start of #channel" block); a thread whose replies are not loaded yet, or that has replies, never draws it.
+- Fix: the thread panel draws the starter and the reply count in a fixed block above its list (D-166). `a_thread_chip_opens_the_thread_which_follows_and_sends_to_it` covers it.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/owncord-ui/src/message_list.rs`, `app/features/feat-chat/src/views/thread_panel.rs`.
+
+### G-468 The B5 scroll gate fails on whole runner hosts, not single runs
+- Symptom: from the evening of 2026-12-19 every Perf run of several branches failed all three B5 tries (p99 7 to 8.3 ms, mean layout about 0.8 ms against 0.43), whatever the diff, while the same commits passed on a re-run (about 5 ms).
+- Cause: `ubuntu-24.04` jobs land on two kinds of host. The job log's package mirror tells them apart: on `*.ec2.archive.ubuntu.com` hosts B5 measured 4.9 to 5.2 ms in every run; on `azure.archive.ubuntu.com` hosts 6.3 to 8.3 ms, nearly always over the 6 ms gate. The three tries of G-381 run on the same host, so they do not help.
+- Fix: open. Until the gate takes the host into account, a B5 failure on an Azure host says nothing about the change; check the mirror line before reading it as a regression.
+- Date: 2026-12-19; Status: open.
+- Refs: `.github/workflows/perf.yml`, G-381.
+
+## Rich content (lane R)
+
+### G-441 Feature crate tests do not link in a bare Linux container
+- Symptom: `cargo test -p feat-chat` fails to link with `unable to find library -lxkbcommon` and `-lxkbcommon-x11`, while `cargo check` passes.
+- Cause: GPUI's X11 backend links the system xkbcommon libraries; a container without the development packages has no `.so` to link test binaries against.
+- Fix: install `libxkbcommon-dev` and `libxkbcommon-x11-dev` (CI images have them).
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/features/feat-chat/tests/pictures.rs`.
+
+### G-442 A test that runs the image store trips GPUI's determinism check
+- Symptom: a GPUI test panics with "Detected activity on thread oc-rt ... Your test is not deterministic" once a picture finishes loading.
+- Cause: the store loads on the tokio runtime, and its completion wakes the redraw tick, a foreground task, from a runtime thread; the test scheduler refuses wakes from other threads.
+- Fix: such tests call `cx.executor().allow_parking()` and wait for the store in real time (as the quit tests do, G-131).
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/features/feat-chat/tests/pictures.rs`, `gpui_scheduler` `TestScheduler`.
+
+### G-443 An icon outside the bundled set draws nothing
+- Symptom: the failed-picture box showed its text but no image-off icon; no warning anywhere.
+- Cause: gpui-kit embeds only its 101 component icons; any other `IconName` must be listed in `ExtraIcons` (`owncord-ui/src/kit.rs`), or its SVG is never found and the icon renders empty.
+- Fix: list every icon the app uses outside the default set in `ExtraIcons` (`ImageOff`, `Download` and the file-type icons were added). The default set is `default-icons.txt` in the gpui-kit-assets crate.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/owncord-ui/src/kit.rs`.
+
+### G-454 A single picture's row was measured as tall as a column-wide picture
+- Symptom: a message with one 800 x 600 picture drew it at 420 x 315, but its row was about 560 px tall, with empty space under the picture; a link to an image did the same with its 320 x 240 box.
+- Cause: the picture block was `w_full()` with `max_w(px(width))` and an `aspect_ratio`. When the message list measures a row (width given, height min-content), taffy takes the block's height from the column's width through the aspect ratio before `max_w` narrows it; the paint pass then clamps the width, so the row's measured height and the picture's drawn height disagree.
+- Fix: the block sets its own width, `w(px(width))`, with `max_w(relative(1.))` so it still narrows in a narrow column; its height then follows the width it really has. Tests: `a_single_picture_row_is_as_tall_as_its_picture` and the row check in `choosing_auto_loads_every_concealed_item_on_the_server` (`feat-chat/tests/shell.rs`).
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `app/features/feat-chat/src/views/pictures.rs`, `app/features/feat-chat/src/views/external.rs`.
+
+## Import from the current client (lane I)
+
+### G-500 The current client's preferences live only in its webview storage
+- Symptom: the current client's `settings.json` holds saved servers, window state and per-user volumes, but none of the preferences (theme, font size, notifications, voice volumes).
+- Cause: its preference helpers write `localStorage` (`owncord:settings:<name>` as JSON, and the theme as plain text under `owncord:theme:active`); only the close-to-tray switches are mirrored into `settings.json`.
+- Fix: read the webview's own store (D-183). WebView2 keeps a Chromium LevelDB whose keys are `_<origin>\0<kind><key>` and values `<kind><text>`, kind 1 Latin-1 and kind 0 UTF-16LE; WebKitGTK keeps SQLite `ItemTable(key, value)` with UTF-16LE values. The test fixture is a store written by Chromium itself.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-persist/src/web_storage.rs`, `crates/owncord-persist/tests/fixtures/chromium-local-storage`.
+
+### G-501 A LevelDB fixture does not open on Windows CI
+- Symptom: the Chromium store tests pass on Linux and fail on Windows with `Corrupt { file: "Local Storage" }` (the store does not open).
+- Cause: Git on the Windows runner checks text files out with CRLF; the store's `CURRENT` file looks like text, so it became `MANIFEST-000001\r\n` and names a file that does not exist.
+- Fix: `.gitattributes` marks `crates/owncord-persist/tests/fixtures/**` as `-text`, so fixtures stay byte-exact. Real stores are written by the webview and are not affected.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `.gitattributes`, `crates/owncord-persist/tests/fixtures/chromium-local-storage`.
+
+## External content (D-159)
+
+### G-448 html5ever for the broker duplicates the line gpui-base uses
+- Symptom: after adding `html5ever` to `owncord-transport`, `Cargo.lock` holds two lines of html5ever (0.27 and 0.40), markup5ever (0.12 and 0.40), string_cache, string_cache_codegen, tendril and phf_codegen, which `cargo deny`'s `multiple-versions` check lists as duplicates.
+- Cause: the broker's Open Graph parser is ported from the current client on the html5ever 0.40 tokenizer API (`TokenSink::process_token(&self, ..)`, `BufferQueue` behind `&`), while the pinned `gpui-base` (D-01) still depends on html5ever 0.27, whose API differs.
+- Fix: depend on `html5ever = "0.40.1"` and accept the duplicates (`multiple-versions = "warn"`); only `owncord-transport` may name html5ever or markup5ever (`xtask/layers.toml`). Re-check on every gpui-kit bump, and drop the older line when gpui-base moves.
+- Date: 2026-12-19; Status: accepted (re-check per gpui-kit bump).
+- Refs: `Cargo.toml`, `crates/owncord-transport/src/broker.rs`, `xtask/layers.toml`.
+
+### G-449 `AtomicUsize::fetch_update` is deprecated on the pinned toolchain
+- Symptom: the ported byte budget fails `cargo clippy -- -D warnings` with "use of deprecated method `fetch_update`: renamed to `try_update`".
+- Cause: Rust 1.100 renamed the atomic `fetch_update` to `try_update`; the current client's code builds on an older toolchain.
+- Fix: call `try_update` with the same orderings and closure (as `owncord-testserver` already does).
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-transport/src/broker.rs` (`ByteBudget::try_reserve`).
+
+### G-450 `#[tokio::test(start_paused = true)]` does not build in owncord-transport
+- Symptom: the ported permit-deadline test fails to compile with "no method named `start_paused` found for struct `tokio::runtime::Builder`".
+- Cause: paused time needs tokio's `test-util` feature, which neither the crate's tokio nor its dev-dependency tokio enables.
+- Fix: the test uses a broker with a 200 ms image deadline in real time instead of adding a feature for one test.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-transport/src/broker/tests.rs` (`fetch_deadline_includes_the_wait_for_a_permit`).
+
+### G-451 Ignoring a lock guard in a tuple pattern is a compile error
+- Symptom: test code `let (_, generation) = broker.enter("p");` fails with "non-binding let on a synchronization lock".
+- Cause: `enter` returns the state `MutexGuard` with the generation; rustc's deny-by-default `let_underscore_lock` refuses dropping a guard through `_`, even in a tuple.
+- Fix: a test helper `live(&broker, partition)` returns `broker.enter(partition).1`, so the guard is a dropped temporary.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-transport/src/broker/tests.rs`.
+
+### G-452 A test cannot set proxy variables in its own process
+- Symptom: a test that proves the broker ignores `HTTP_PROXY`, `HTTPS_PROXY` and `ALL_PROXY` cannot set them: `std::env::set_var` does not compile.
+- Cause: `set_var` is `unsafe` in edition 2024 and the workspace forbids `unsafe_code`; even where allowed, the variables are process-wide and would race every other test in the binary.
+- Fix: `proxy_variables_are_ignored` runs the ignored `proxy_child` test in a child process of the same test binary with the variables set, and a counting listener stands in for the proxy. A control client that reads the environment shows the variables take effect.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-transport/src/broker/tests.rs`.
+
+### G-453 Removing a lowercase variable also removes the uppercase one on Windows
+- Symptom: `proxy_variables_are_ignored` passed on Linux but timed out on Windows: the control client never reached the stand-in proxy.
+- Cause: Windows environment names are case-insensitive, and so is `std::process::Command`'s env map there. The test set `HTTP_PROXY` and then called `env_remove("http_proxy")`, which removed the variable it had just set.
+- Fix: call every `env_remove` before the `env` calls that set the variables.
+- Date: 2026-12-19; Status: resolved (2026-12-19).
+- Refs: `crates/owncord-transport/src/broker/tests.rs`.

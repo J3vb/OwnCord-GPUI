@@ -27,6 +27,35 @@ pub fn current_client_data_dir() -> Option<PathBuf> {
     directories::BaseDirs::new().map(|base| base.data_dir().join(CURRENT_CLIENT_ID))
 }
 
+/// Where a save dialog opens: the user's Downloads folder, else the home
+/// folder, else the current folder.
+#[must_use]
+pub fn downloads_dir() -> PathBuf {
+    directories::UserDirs::new()
+        .and_then(|u| {
+            u.download_dir()
+                .map(Path::to_path_buf)
+                .or_else(|| Some(u.home_dir().to_path_buf()))
+        })
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// The directory name of a server key in `accounts/`: the lowercase hex
+/// SHA-256 of the key, so a host never shows in a path and every key is a
+/// safe name.
+#[must_use]
+pub fn server_key_hash(server_key: &str) -> String {
+    use sha2::Digest;
+    use std::fmt::Write;
+    sha2::Sha256::digest(server_key.as_bytes()).iter().fold(
+        String::with_capacity(64),
+        |mut out, b| {
+            let _ = write!(out, "{b:02x}");
+            out
+        },
+    )
+}
+
 /// The client's directories.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppPaths {
@@ -170,6 +199,19 @@ mod tests {
         for bad in ["", "..", "AB12", "a/b", "ab 12"] {
             assert!(p.account_dirs(bad, 7).is_none(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn server_key_hashes_are_sha256_hex_and_valid_account_dirs() {
+        assert_eq!(
+            server_key_hash("abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        let p = AppPaths::from_root(Path::new("/r"));
+        assert!(
+            p.account_dirs(&server_key_hash("chat.example.org:8443"), 7)
+                .is_some()
+        );
     }
 
     #[test]

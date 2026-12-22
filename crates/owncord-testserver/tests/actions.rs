@@ -17,10 +17,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use owncord_core::actions::{ActionOutcome, MessageAction};
+use owncord_core::threads::{ThreadAction, ThreadRow};
 use owncord_core::{
     ConnectionState, DeltaView, MessageRow, ReplySnippet, ReplyTo, ServerSession, SessionCommand,
-    SessionConfig, SessionHandle, SessionParams, SharedAccumulator, VisiblePanes, WindowKey,
-    new_request_id,
+    SessionConfig, SessionHandle, SessionParams, SharedAccumulator, ThreadQuery, VisiblePanes,
+    WindowKey, new_request_id,
 };
 use owncord_proto::payloads::ReactionAction;
 use owncord_proto::{ChannelId, MessageId, SessionId, WsErrorCode};
@@ -71,6 +72,10 @@ impl Harness {
             connector: Arc::new(MemConnector::new(server.clone())),
             history: server.history_for(ME),
             dms: server.dms(),
+            assets: server.assets(),
+            profile_source: server.profile(),
+            privacy_source: server.privacy(),
+            warm: None,
             clock: Arc::new(ManualClock::new(1_800_000_000_000)),
             sink: acc.clone(),
             alerts: None,
@@ -293,6 +298,41 @@ async fn a_pin_shows_on_the_row_and_in_the_pins_list() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_reaction_users_read_names_who_reacted_with_that_emoji() {
+    let server = FakeServer::new();
+    server.add_account(TOKEN, ME, "me");
+    let id = server.post(1, OTHER, "vote");
+    server.react(id, OTHER, "👍", true);
+    server.react(id, ME, "👍", true);
+    server.react(id, OTHER, "🎉", true);
+    let h = Harness::connected(&server).await;
+
+    let read = |emoji: &str| {
+        let (reply, rx) = oneshot::channel();
+        h.handle
+            .command(SessionCommand::LoadReactionUsers {
+                channel: ch(),
+                message: MessageId::new(id).unwrap(),
+                emoji: emoji.to_owned(),
+                reply,
+            })
+            .unwrap();
+        rx
+    };
+    let thumbs = read("👍").await.unwrap().unwrap();
+    let mut ids: Vec<i64> = thumbs.iter().map(|u| u.id.get()).collect();
+    ids.sort_unstable();
+    let mut want = vec![ME, OTHER];
+    want.sort_unstable();
+    assert_eq!(ids, want);
+    let party = read("🎉").await.unwrap().unwrap();
+    assert_eq!(party.len(), 1);
+    assert_eq!(party[0].username, format!("user{OTHER}"));
+    assert!(read("🙃").await.unwrap().unwrap().is_empty());
+    h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_reply_carries_its_parent_and_loses_the_snippet_when_it_is_deleted() {
     let server = FakeServer::new();
     server.add_account(TOKEN, ME, "me");
@@ -346,6 +386,139 @@ async fn a_reply_carries_its_parent_and_loses_the_snippet_when_it_is_deleted() {
         h.row(reply_id).is_some_and(|r| {
             r.reply.as_ref().and_then(|x| x.snippet.clone()) == Some(ReplySnippet::Deleted)
         })
+    })
+    .await;
+    h.finish().await;
+}
+
+fn thread_act(h: &Harness, action: ThreadAction) -> oneshot::Receiver<ActionOutcome> {
+    let (reply, rx) = oneshot::channel();
+    h.handle
+        .command(SessionCommand::ThreadAct {
+            request: new_request_id(),
+            action,
+            reply,
+        })
+        .unwrap();
+    rx
+}
+
+fn known_thread(h: &mut Harness, id: i64) -> Option<Arc<ThreadRow>> {
+    let groups = h.acc.take_all();
+    h.view.apply_all(groups.iter());
+    h.view.threads.iter().find(|t| t.id.get() == id).cloned()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_thread_is_created_followed_changed_and_deleted_on_its_starter() {
+    let server = FakeServer::new();
+    server.add_account(TOKEN, ME, "me");
+    let starter = server.post(1, OTHER, "plan this");
+    let taken = server.post(1, OTHER, "already discussed");
+    let theirs = server.add_thread(taken, OTHER, "older talk");
+    let mut h = Harness::connected(&server).await;
+    h.until("history", |h| h.row(taken).is_some()).await;
+    // The starter's thread arrives with history.
+    h.until("thread from history", |h| known_thread(h, theirs).is_some())
+        .await;
+    assert_eq!(
+        h.row(taken).unwrap().thread.map(ChannelId::get),
+        Some(theirs)
+    );
+
+    let create = |name: &str, message: i64| ThreadAction::Create {
+        channel: ch(),
+        message: MessageId::new(message).unwrap(),
+        name: name.to_owned(),
+        auto_archive_minutes: None,
+    };
+    assert_eq!(
+        thread_act(&h, create("   ", starter)).await,
+        Ok(ActionOutcome::NotSent),
+        "a blank name is not sent"
+    );
+    assert_eq!(
+        thread_act(&h, create("Release plan", starter)).await,
+        Ok(ActionOutcome::Done)
+    );
+    let mut tid = 0;
+    h.until("starter linked", |h| {
+        tid = h
+            .row(starter)
+            .and_then(|r| r.thread)
+            .map_or(0, ChannelId::get);
+        tid != 0
+    })
+    .await;
+    let t = known_thread(&mut h, tid).unwrap();
+    assert_eq!(&*t.name, "Release plan");
+    assert_eq!(t.following, Some(true));
+
+    // Someone else's thread on that message: refused, and that thread is
+    // read so the caller can open it.
+    assert_eq!(
+        thread_act(&h, create("Mine", taken)).await,
+        Ok(ActionOutcome::Refused(Some(WsErrorCode::ThreadExists)))
+    );
+
+    let thread = ChannelId::new(tid).unwrap();
+    assert_eq!(
+        thread_act(
+            &h,
+            ThreadAction::Follow {
+                thread,
+                follow: false
+            }
+        )
+        .await,
+        Ok(ActionOutcome::Done)
+    );
+    assert!(!server.follows(ME, tid));
+    h.until("unfollowed", |h| {
+        known_thread(h, tid).is_some_and(|t| t.following == Some(false))
+    })
+    .await;
+    assert_eq!(
+        thread_act(
+            &h,
+            ThreadAction::Update {
+                thread,
+                name: None,
+                archived: Some(true),
+                locked: None,
+                auto_archive_minutes: None,
+            }
+        )
+        .await,
+        Ok(ActionOutcome::Done)
+    );
+    h.until("archived", |h| {
+        known_thread(h, tid).is_some_and(|t| t.archived && t.following == Some(false))
+    })
+    .await;
+
+    // The list route finds it among the archived ones.
+    let (reply, rx) = oneshot::channel();
+    h.handle
+        .command(SessionCommand::LoadThreads {
+            channel: ch(),
+            query: ThreadQuery {
+                archived: true,
+                before: None,
+            },
+            reply,
+        })
+        .unwrap();
+    let page = rx.await.unwrap().unwrap();
+    assert_eq!(page.threads.len(), 1);
+    assert_eq!(page.threads[0].id, thread);
+
+    assert_eq!(
+        thread_act(&h, ThreadAction::Delete { thread }).await,
+        Ok(ActionOutcome::Done)
+    );
+    h.until("gone and unlinked", |h| {
+        known_thread(h, tid).is_none() && h.row(starter).is_some_and(|r| r.thread.is_none())
     })
     .await;
     h.finish().await;

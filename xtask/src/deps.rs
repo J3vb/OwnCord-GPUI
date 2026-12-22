@@ -626,6 +626,8 @@ mod tests {
             "tokio-rustls",
             "rustls",
             "livekit-net",
+            "html5ever",
+            "markup5ever",
         ] {
             assert_eq!(owner(dep), vec!["owncord-transport".to_owned()], "{dep}");
         }

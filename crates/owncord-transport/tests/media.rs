@@ -242,3 +242,51 @@ async fn bodies_over_the_cap_are_refused() {
         .unwrap_err();
     assert!(matches!(err, TransportError::BodyTooLarge { cap: 1024 }));
 }
+
+#[tokio::test]
+async fn a_download_reads_the_canonical_path_in_pieces() {
+    let (t, seen) = serve(|p| match p {
+        "/api/v1/files/f1" => ("200 OK", PNG, vec![7u8; 100_000]),
+        _ => ("404 Not Found", "Vary: *\r\n", Vec::new()),
+    })
+    .await;
+    let mut d = t
+        .download_media("/api/v1/files/f1", Some(&token()), 100_000)
+        .await
+        .unwrap();
+    assert_eq!(d.length(), Some(100_000));
+    let mut body = Vec::new();
+    while let Some(piece) = d.chunk().await.unwrap() {
+        body.extend_from_slice(&piece);
+    }
+    assert_eq!(body, vec![7u8; 100_000]);
+    assert_eq!(
+        seen.lock().unwrap().clone(),
+        [("/api/v1/files/f1".to_owned(), true)]
+    );
+}
+
+#[tokio::test]
+async fn a_download_is_refused_off_the_media_routes_or_over_the_cap() {
+    let (t, seen) = serve(|p| match p {
+        "/api/v1/files/big" => ("200 OK", PNG, vec![0u8; 4096]),
+        _ => ("404 Not Found", "Vary: *\r\n", Vec::new()),
+    })
+    .await;
+    let err = t
+        .download_media("/api/v1/users/me", Some(&token()), 1024)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, TransportError::ForeignOrigin), "{err:?}");
+    assert!(seen.lock().unwrap().is_empty());
+    let err = t
+        .download_media("/api/v1/files/big", Some(&token()), 1024)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, TransportError::BodyTooLarge { cap: 1024 }));
+    let err = t
+        .download_media("/api/v1/files/gone", Some(&token()), 1024)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, TransportError::Http { status: 404, .. }));
+}

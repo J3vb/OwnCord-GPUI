@@ -13,6 +13,8 @@
 
 pub mod alert_queue;
 pub mod client;
+pub mod clips;
+pub mod downloads;
 pub mod error;
 pub mod flow;
 pub mod images;
@@ -29,19 +31,28 @@ pub mod test_support;
 pub mod types;
 pub mod voice;
 pub mod voice_identity;
+pub mod warm;
 
 pub use alert_queue::{ALERT_QUEUE, AlertQueue};
 pub use client::{
-    AccountData, Client, ClientHandle, ClientTimings, ConnectParams, PinsReply, TeardownKind,
-    TeardownReport, VOICE_SIGNAL_QUEUE,
+    AccountData, Client, ClientHandle, ClientTimings, ConnectParams, PinsReply, ReactionUsersReply,
+    TeardownKind, TeardownReport, ThreadsReceiver, VOICE_SIGNAL_QUEUE,
 };
-pub use error::{ClientError, DmError, SignInError};
+pub use error::{
+    ClientError, DmError, PrivacyError, ProfileEditError, ProfileFieldErrors, SignInError,
+};
 pub use flow::{
     Connected, FlowError, Retry, SavedPassword, ServerHealth, SignInFlow, Target,
     connect_then_remember, profile_key,
 };
+pub use owncord_core::{DmPrivacy, ProfileChanges};
+pub use owncord_persist::AppPaths;
+/// The profile field checks (display name, about, banner colour).
+pub use owncord_text::profile_input;
 pub use persistence::{PersistRoot, Persistence};
-pub use profiles::{ProfileError, ProfileImport, ProfileSink, ProfileStore, SavedServer};
+pub use profiles::{
+    ExternalChoice, ProfileError, ProfileImport, ProfileSink, ProfileStore, SavedServer,
+};
 pub use servers::{ServerMap, register_voice_signalling};
 pub use settings::{
     GroupValues, NetworkSettings, SettingError, SettingGroup, SettingValue, SettingsSink,
@@ -53,8 +64,8 @@ pub use voice_identity::{
     IdentityError, LoadedIdentity, PeerPinImport, PeerPinStore, PinCounters, PinImportRefused,
     load_identity,
 };
+pub use warm::{WarmFile, WarmFiles};
 
 // Layer edges from docs/architecture.md section 2.4 not used yet; their
 // lanes replace these with real imports. `cargo xtask check-deps` keeps the
 // edges inside the table.
-use owncord_crypto as _;

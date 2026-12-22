@@ -14,7 +14,9 @@ use gpui::{
     ParentElement as _, Render, Styled as _, Subscription, Task, Window, div,
     prelude::FluentBuilder as _,
 };
-use owncord_client::types::{ChannelId, MessageId, SessionId, WindowKey, message_too_long};
+use owncord_client::types::{
+    ChannelId, MessageAction, MessageId, ReactionAction, SessionId, WindowKey, message_too_long,
+};
 
 /// How long a jumped-to message stays highlighted.
 const JUMP_FLASH: Duration = Duration::from_millis(1500);
@@ -22,6 +24,7 @@ use owncord_ui::{
     ComposerEditor, ComposerEvent, FieldEvent, Key, MessageList, MessageListEvent, OverlayHost,
     Text, TextField, Theme,
 };
+use owncord_viewmodel::autocomplete::apply_picked_mentions;
 use owncord_viewmodel::{
     ConnectionBadge, Date, DraftKey, TimeZone, ViewModels, today, until_tomorrow,
 };
@@ -37,6 +40,7 @@ pub(crate) struct OpenWindow {
     pub(crate) channel: ChannelId,
     pub(crate) list: Entity<MessageList>,
     _events: Subscription,
+    _media: Vec<Subscription>,
 }
 
 /// How much of the layout a window width keeps (`docs/design.md` UI-10).
@@ -73,7 +77,7 @@ pub struct ServerShell {
     pub(crate) open: Option<OpenWindow>,
     pub(crate) today: Date,
     /// `today` for the row renderer, which outlives a borrow of the shell.
-    today_cell: Rc<Cell<Date>>,
+    pub(crate) today_cell: Rc<Cell<Date>>,
     /// The server-tab area's width at the last frame (UI-08 fitting).
     pub(crate) tabs_width: Rc<Cell<f32>>,
     /// The top bar's search field and its picked result (UI-09).
@@ -81,7 +85,7 @@ pub struct ServerShell {
     pub(crate) search_pick: usize,
     /// Names the rows resolve, shared with the row renderer; rebuilt when
     /// its fingerprint moves.
-    names: Names,
+    pub(crate) names: Names,
     /// The member list open over the chat (folded layouts).
     pub(crate) members_overlay: bool,
     /// The sidebar open over the chat (narrow layout).
@@ -95,10 +99,31 @@ pub struct ServerShell {
     pub(crate) custom_status: TextField,
     /// Dialogs over the shell (Log out).
     pub(crate) overlay: Entity<OverlayHost>,
+    /// The group DM screens' state: the dialog that is open, the refusal
+    /// line (D-133).
+    pub(crate) group: super::group_dm::GroupState,
+    /// The reply being written (UI-26).
+    pub(crate) replying: Option<super::message_actions::Replying>,
+    /// The message being edited in place (UI-28).
+    pub(crate) editing: Option<super::message_actions::Editing>,
+    /// The Escape being handled was an input method's (set before the
+    /// field ends the composition, read by the Escape listener).
+    pub(crate) escape_ends_composition: bool,
+    /// The pins panel's list (UI-29), while it is open.
+    pub(crate) pins: Option<super::pins::PinsList>,
+    pub(crate) pins_ticket: u64,
+    /// The open reaction picker (UI-27).
+    pub(crate) reaction_picker: Option<super::reaction_picker::OpenPicker>,
+    /// The who-reacted reads (UI-27).
+    pub(crate) reactors: super::reactors::ReactorCache,
+    /// The composer's autocomplete list and picked mentions (UI-30).
+    pub(crate) autocomplete: super::autocomplete::Autocomplete,
     /// The confirm dialog last opened.
     pub(crate) confirm: Option<gpui::WeakEntity<owncord_ui::ConfirmDialog>>,
     /// The session the open confirm dialog is about.
     pub(crate) confirm_session: Option<SessionId>,
+    /// The external-content dialog last opened (UI-21).
+    pub(crate) consent: Option<gpui::WeakEntity<super::external::ConsentDialog>>,
     /// The typing line, its own view: typing is the chattiest change.
     pub(crate) typing: Entity<super::messages::TypingLine>,
     /// The offline banner, its own view: its countdown ticks each second.
@@ -106,6 +131,13 @@ pub struct ServerShell {
     /// Counts jump flashes per channel: only the newest one's timer ends
     /// a channel's flash.
     flash_seq: HashMap<ChannelId, u64>,
+    /// The DM tabs, the Direct button and the DM popup, their own view:
+    /// typing in a DM redraws them and not the shell.
+    pub(crate) dock: Entity<super::direct::DirectDock>,
+    /// A created thread to open once it arrives: (session, channel, starter).
+    pub(crate) pending_thread: Option<(SessionId, ChannelId, owncord_client::types::MessageId)>,
+    /// The thread panel (UI-31), its own view like the DM popup.
+    pub(crate) thread_panel: Entity<super::thread_panel::ThreadPanel>,
     /// The voice panel, its own view: its timer ticks each second.
     pub(crate) voice_panel: Entity<super::voice::VoicePanelView>,
     /// The user bar's voice buttons as last drawn: a call status change
@@ -138,20 +170,22 @@ impl ServerShell {
         let custom_status =
             TextField::new(Text::new(Key::StatusCustomPlaceholder), false, window, cx);
         let m = models.read(cx);
-        let (servers, tree, members, navigator, activity) = (
+        let (servers, tree, members, navigator, activity, direct) = (
             m.servers.clone(),
             m.tree.clone(),
             m.members.clone(),
             m.navigator.clone(),
             m.activity.clone(),
+            m.direct.clone(),
         );
+        let pins = m.pins.clone();
+        let threads = m.threads.clone();
         let tz = m.tz().clone();
         let today = today(&tz);
         let mut subs = vec![
-            composer.subscribe(window, cx, |this, ev, window, cx| {
-                if ev == ComposerEvent::Submit {
-                    this.send(window, cx);
-                }
+            composer.subscribe(window, cx, |this, ev, window, cx| match ev {
+                ComposerEvent::Submit => this.send(window, cx),
+                ComposerEvent::Changed => this.refresh_autocomplete(window, cx),
             }),
             search.subscribe(window, cx, |this, ev, window, cx| match ev {
                 FieldEvent::Submit => this.open_jump(this.search_pick, window, cx),
@@ -172,7 +206,67 @@ impl ServerShell {
                 this.sync(window, cx);
                 this.remeasure_on_new_names(cx);
             }),
+            cx.observe(&pins, |this, _, cx| this.sync_pins(cx)),
+            cx.observe(&threads, |this, _, cx| {
+                this.remeasure_thread_starters(cx);
+                this.open_pending_thread(cx);
+            }),
         ];
+        // Fields bind Up and Escape to their own actions, which run before
+        // any key listener (G-463), so the shell looks at these keys first.
+        // Up in the empty composer edits the viewer's last message. An
+        // Escape that ends an input method's composition is noted here,
+        // because the field ends the composition before the listener runs.
+        let me = cx.entity().downgrade();
+        subs.push(cx.intercept_keystrokes(move |ev, window, cx| {
+            let k = &ev.keystroke;
+            if k.modifiers.modified() {
+                return;
+            }
+            // The autocomplete list takes its keys first.
+            let list = me
+                .read_with(cx, |s, cx| {
+                    // An input method that is composing keeps its keys.
+                    s.autocomplete_open()
+                        && s.composer.is_focused(window, cx)
+                        && !s.composer.is_composing(cx)
+                })
+                .unwrap_or(false);
+            if list {
+                let took = match k.key.as_str() {
+                    "up" => me.update(cx, |s, cx| s.autocomplete_move(-1, cx)).is_ok(),
+                    "down" => me.update(cx, |s, cx| s.autocomplete_move(1, cx)).is_ok(),
+                    "tab" | "enter" => me
+                        .update(cx, |s, cx| {
+                            let ix = s.autocomplete_pick().unwrap_or(0);
+                            s.autocomplete_pick_row(ix, window, cx);
+                        })
+                        .is_ok(),
+                    "escape" => me.update(cx, |s, cx| s.autocomplete_dismiss(cx)).is_ok(),
+                    _ => false,
+                };
+                if took {
+                    cx.stop_propagation();
+                    return;
+                }
+            }
+            match k.key.as_str() {
+                "up" => {
+                    let began = me
+                        .update(cx, |s, cx| s.edit_last(window, cx))
+                        .unwrap_or(false);
+                    if began {
+                        cx.stop_propagation();
+                    }
+                }
+                "escape" => drop(me.update(cx, |s, cx| {
+                    s.escape_ends_composition = s.composer.is_composing(cx)
+                        || s.editing.as_ref().is_some_and(|e| e.composing(cx))
+                        || s.thread_panel.read(cx).composer().is_composing(cx);
+                })),
+                _ => {}
+            }
+        }));
         // The midnight timer runs on monotonic time, which stops while the
         // machine sleeps (G-035): a resume past midnight is caught when the
         // window becomes active again.
@@ -181,9 +275,22 @@ impl ServerShell {
                 this.refresh_today(cx);
             }
         }));
+        // A DM moved to the main pane is titled by the DM list, which may
+        // arrive after the pane opened.
+        subs.push(cx.observe_in(&direct, window, |this, _, window, cx| {
+            // A group that closed, or whose owner changed, under an open
+            // dialog closes the dialog.
+            this.drop_stale_group_dialog(cx);
+            if this.open_dm_title(cx).is_some() {
+                this.update_placeholder(window, cx);
+                cx.notify();
+            }
+        }));
         subs.push(cx.observe_in(&servers, window, |this, _, window, cx| {
             this.drop_stale_confirm(cx);
+            this.drop_stale_group_dialog(cx);
             this.update_placeholder(window, cx);
+            this.sync_pins(cx);
             cx.notify();
         }));
         subs.push(cx.observe(&activity, |this, activity, cx| {
@@ -199,7 +306,35 @@ impl ServerShell {
         };
         let typing = {
             let models = models.clone();
-            cx.new(|cx| super::messages::TypingLine::new(models, cx))
+            cx.new(|cx| {
+                super::messages::TypingLine::new(models, super::messages::TypingPane::Main, cx)
+            })
+        };
+        let today_cell = Rc::new(Cell::new(today));
+        let names = Names::default();
+        let dock = {
+            let (models, chat) = (models.clone(), Rc::clone(&chat));
+            let (shell, today_cell, names) = (
+                cx.entity().downgrade(),
+                Rc::clone(&today_cell),
+                Rc::clone(&names),
+            );
+            cx.new(|cx| {
+                super::direct::DirectDock::new(models, chat, shell, today_cell, names, window, cx)
+            })
+        };
+        let thread_panel = {
+            let (models, chat) = (models.clone(), Rc::clone(&chat));
+            let (shell, today_cell, names) = (
+                cx.entity().downgrade(),
+                Rc::clone(&today_cell),
+                Rc::clone(&names),
+            );
+            cx.new(|cx| {
+                super::thread_panel::ThreadPanel::new(
+                    models, chat, shell, today_cell, names, window, cx,
+                )
+            })
         };
         let voice_panel = {
             let (models, chat) = (models.clone(), Rc::clone(&chat));
@@ -228,14 +363,23 @@ impl ServerShell {
         let mut shell = Self {
             models,
             chat,
+            replying: None,
+            group: super::group_dm::GroupState::default(),
+            editing: None,
+            escape_ends_composition: false,
+            pins: None,
+            pins_ticket: 0,
+            reaction_picker: None,
+            reactors: super::reactors::ReactorCache::default(),
+            autocomplete: super::autocomplete::Autocomplete::default(),
             composer,
             open: None,
             today,
-            today_cell: Rc::new(Cell::new(today)),
+            today_cell,
             tabs_width: Rc::new(Cell::new(f32::INFINITY)),
             search,
             search_pick: 0,
-            names: Names::default(),
+            names,
             members_overlay: false,
             sidebar_overlay: false,
             status_menu: false,
@@ -243,10 +387,14 @@ impl ServerShell {
             custom_status,
             overlay: cx.new(OverlayHost::new),
             confirm: None,
+            consent: None,
             confirm_session: None,
             typing,
             offline,
             flash_seq: HashMap::new(),
+            dock,
+            thread_panel,
+            pending_thread: None,
             voice_panel,
             voice_buttons,
             clock: Rc::new(std::time::Instant::now),
@@ -308,12 +456,22 @@ impl ServerShell {
         self.typing.read(cx).text(cx)
     }
 
+    /// The thread panel (tests).
+    pub fn thread_panel(&self) -> &Entity<super::thread_panel::ThreadPanel> {
+        &self.thread_panel
+    }
+
+    /// The DM dock (tests).
+    pub fn dock(&self) -> &Entity<super::direct::DirectDock> {
+        &self.dock
+    }
+
     /// The composer (tests).
     pub fn composer(&self) -> &ComposerEditor {
         &self.composer
     }
 
-    fn session(&self, cx: &gpui::App) -> Option<SessionId> {
+    pub(crate) fn session(&self, cx: &gpui::App) -> Option<SessionId> {
         self.models.read(cx).navigator.read(cx).session()
     }
 
@@ -344,6 +502,8 @@ impl ServerShell {
             self.show_window(target, window, cx);
         }
         self.update_placeholder(window, cx);
+        self.open_pending_thread(cx);
+        self.sync_pins(cx);
         cx.notify();
     }
 
@@ -359,8 +519,13 @@ impl ServerShell {
             session: open.session,
             channel: open.channel,
         };
+        let picks = std::mem::take(&mut self.autocomplete.picks);
+        self.autocomplete_reset();
         let drafts = self.models.read(cx).drafts.clone();
-        drafts.update(cx, |d, _| d.set(key, text));
+        drafts.update(cx, |d, _| {
+            d.set(key, text);
+            d.set_picks(key, picks);
+        });
         self.composer.set_value("", window, cx);
     }
 
@@ -371,6 +536,11 @@ impl ServerShell {
         cx: &mut Context<Self>,
     ) {
         self.park_draft(window, cx);
+        // A reply, an edit or a picker belongs to the channel it was
+        // started in.
+        self.replying = None;
+        self.editing = None;
+        self.reaction_picker = None;
         let Some((session, channel)) = target else {
             return;
         };
@@ -382,11 +552,12 @@ impl ServerShell {
         *self.names.borrow_mut() = Rc::new(NameIndex::build(self.models.read(cx), cx));
         let render_row = super::messages::row_renderer(super::messages::RowContext {
             today: Rc::clone(&self.today_cell),
+            window: entity.clone(),
             models: self.models.clone(),
             shell: cx.entity().downgrade(),
             revealed: Revealed::default(),
             names: Rc::clone(&self.names),
-            window: entity.clone(),
+            session,
         });
         let padding = Theme::of(cx).space.s4;
         let models = self.models.clone();
@@ -399,6 +570,27 @@ impl ServerShell {
         let events = cx.subscribe(&list, move |this, _, ev: &MessageListEvent, cx| {
             this.on_list(channel, *ev, cx);
         });
+        // A picture that finished loading, a download's progress or a
+        // playing clip redraws the rows on screen.
+        let redraw = list.downgrade();
+        let mut media = Vec::new();
+        if let Some(tick) = crate::Pictures::tick(cx) {
+            let redraw = redraw.clone();
+            media.push(cx.observe(&tick, move |_, _, cx| {
+                drop(redraw.update(cx, |_, cx| cx.notify()));
+            }));
+        }
+        if let Some(jobs) = crate::Downloads::jobs(cx) {
+            let redraw = redraw.clone();
+            media.push(cx.observe(&jobs, move |_, _, cx| {
+                drop(redraw.update(cx, |_, cx| cx.notify()));
+            }));
+        }
+        if let Some(player) = crate::Clips::player(cx) {
+            media.push(cx.observe(&player, move |_, _, cx| {
+                drop(redraw.update(cx, |_, cx| cx.notify()));
+            }));
+        }
         // A new list opens at the live edge.
         self.set_main_at_bottom(true, cx);
         self.open = Some(OpenWindow {
@@ -406,13 +598,19 @@ impl ServerShell {
             channel,
             list,
             _events: events,
+            _media: media,
         });
         let drafts = self.models.read(cx).drafts.clone();
-        let draft = drafts.update(cx, |d, _| d.take(DraftKey { session, channel }));
+        let key = DraftKey { session, channel };
+        let (draft, picks) = drafts.update(cx, |d, _| (d.take(key), d.take_picks(key)));
+        // `set_value` leaves the caret at the start (G-466); the composer
+        // is empty here, so an insert puts the caret after the draft.
         if !draft.is_empty() {
-            self.composer.set_value(draft, window, cx);
+            self.composer.insert(&draft, window, cx);
         }
+        self.autocomplete.picks = picks;
         self.composer.focus(window, cx);
+        self.refresh_autocomplete(window, cx);
     }
 
     /// Turns the list's paging asks into client commands, and keeps the
@@ -491,11 +689,24 @@ impl ServerShell {
         });
     }
 
+    /// The title of the open conversation when it is a DM, which the
+    /// channel tree does not hold.
+    pub fn open_dm_title(&self, cx: &App) -> Option<gpui::SharedString> {
+        let open = self.open.as_ref()?;
+        super::dm_data::dm_title(self.models.read(cx), open.session, open.channel, cx)
+    }
+
+    /// Gives the main composer the keyboard focus (the DM popup folded).
+    pub(crate) fn focus_composer(&self, window: &mut Window, cx: &mut App) {
+        self.composer.focus(window, cx);
+    }
+
     fn update_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(channel) = self.open_channel() else {
             return;
         };
         let tree = self.models.read(cx).tree.clone();
+        let dm = self.open_dm_title(cx);
         let name = tree
             .read(cx)
             .channel(channel)
@@ -503,6 +714,8 @@ impl ServerShell {
             .unwrap_or_default();
         let text = if super::offline::shown_lost(&self.models, cx).is_some() {
             Text::new(Key::ComposerOffline)
+        } else if let Some(title) = dm {
+            Text::new(Key::ComposerPlaceholderDm).arg("name", title)
         } else {
             Text::new(Key::ComposerPlaceholder).arg("channel", name)
         };
@@ -523,15 +736,63 @@ impl ServerShell {
             return;
         };
         let (session, channel) = (open.session, open.channel);
-        let text = self.composer.value(cx).to_string();
+        // Picked mentions go out as their id tokens.
+        let text = apply_picked_mentions(&self.composer.value(cx), &self.autocomplete.picks);
         // Too long stays in the composer; the length hint is a design pick.
         if text.trim().is_empty() || message_too_long(&text) {
             return;
         }
         // A message that was not queued stays in the composer.
-        if self.chat.send_message(session, channel, text, cx).is_ok() {
+        let sent = match self.reply_target() {
+            Some(to) => self.chat.send_reply(session, channel, text, to, cx),
+            None => self.chat.send_message(session, channel, text, cx),
+        };
+        if sent.is_ok() {
             self.composer.set_value("", window, cx);
+            self.autocomplete.picks.clear();
+            self.autocomplete_reset();
+            self.cancel_reply(cx);
         }
+    }
+
+    /// Adds the viewer's reaction `emoji` to `message` in `channel` (the
+    /// message's own, which a DM popup's rows do not share with the main
+    /// pane), or takes it off when `mine` (a click on a reaction chip,
+    /// UI-27). Nothing happens where the channel refuses reactions.
+    pub fn toggle_reaction(
+        &mut self,
+        channel: ChannelId,
+        message: MessageId,
+        emoji: String,
+        mine: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let session = open.session;
+        let can_react = self
+            .models
+            .read(cx)
+            .tree
+            .read(cx)
+            .channel(channel)
+            .is_none_or(|c| c.can_react != Some(false));
+        if !can_react {
+            return;
+        }
+        let action = if mine {
+            ReactionAction::Remove
+        } else {
+            ReactionAction::Add
+        };
+        self.chat.message_action(
+            session,
+            channel,
+            message,
+            MessageAction::React { emoji, action },
+            cx,
+        );
     }
 
     fn step_channel(&mut self, step: isize, cx: &mut Context<Self>) {
@@ -624,6 +885,10 @@ impl ServerShell {
         if Self::fold(window) != Fold::Wide {
             self.members_overlay = !self.members_overlay;
             self.sidebar_overlay = false;
+            if self.members_overlay {
+                self.close_pins(cx);
+                self.close_thread(cx);
+            }
             cx.notify();
             return;
         }
@@ -643,16 +908,38 @@ impl ServerShell {
     }
 
     /// Escape closes an open overlay panel; other keys pass.
-    fn close_overlays(&mut self, ev: &gpui::KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if ev.keystroke.key == "escape"
-            && !ev.keystroke.modifiers.modified()
-            && (self.members_overlay || self.sidebar_overlay || self.status_menu)
-        {
+    fn close_overlays(
+        &mut self,
+        ev: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if ev.keystroke.key != "escape" || ev.keystroke.modifiers.modified() {
+            return;
+        }
+        if std::mem::take(&mut self.escape_ends_composition) {
+            // The input method's own Escape: it ended the composition only.
+            return;
+        }
+        if self.close_reaction_picker(window, cx) {
+            cx.stop_propagation();
+        } else if self.members_overlay || self.sidebar_overlay || self.status_menu {
             self.members_overlay = false;
             self.sidebar_overlay = false;
             self.status_menu = false;
             cx.stop_propagation();
             cx.notify();
+        } else if self.dock.update(cx, |d, cx| d.escape(window, cx)) {
+            // The "+N" menu, the Direct panel, or the DM popup closed.
+            cx.stop_propagation();
+        } else if self.editing.is_some() {
+            self.cancel_edit(window, cx);
+            cx.stop_propagation();
+        } else if self.replying.is_some() {
+            self.cancel_reply(cx);
+            cx.stop_propagation();
+        } else if self.close_pins(cx) || self.close_thread(cx) {
+            cx.stop_propagation();
         }
     }
 
@@ -689,7 +976,17 @@ impl Render for ServerShell {
             .read(cx)
             .side_panel()
             .is_some();
-        let members_in_layout = fold == Fold::Wide && side_panel;
+        let pins_panel = super::pins::pins_panel(self, cx).or_else(|| {
+            self.thread_panel
+                .read(cx)
+                .thread()
+                .map(|_| self.thread_panel.clone().into_any_element())
+        });
+        let members_in_layout = fold == Fold::Wide && side_panel && pins_panel.is_none();
+        let (pins_docked, pins_over) = match pins_panel {
+            Some(p) if fold == Fold::Wide => (Some(p), None),
+            p => (None, p),
+        };
         let overlay = |d: gpui::Div| {
             d.absolute()
                 .occlude()
@@ -732,6 +1029,15 @@ impl Render for ServerShell {
                     .when(members_in_layout, |d| {
                         d.child(super::panels::member_list(self, cx))
                     })
+                    .children(pins_docked)
+                    .when_some(pins_over, |d, p| {
+                        d.child(
+                            overlay(div())
+                                .debug_selector(|| "pins-overlay".into())
+                                .right(t.space.s2)
+                                .child(p),
+                        )
+                    })
                     .when(self.members_overlay, |d| {
                         d.child(
                             overlay(div())
@@ -750,6 +1056,8 @@ impl Render for ServerShell {
                     }),
             )
             .child(super::chrome::bottom_bar(self, cx))
+            .children(super::group_dm::notice(self, cx))
+            .children(self.reaction_picker().cloned())
             .child(self.overlay.clone())
     }
 }
@@ -773,6 +1081,51 @@ mod tests {
         ) -> Result<(), crate::SendRejected> {
             Ok(())
         }
+        fn send_reply(
+            &self,
+            _: SessionId,
+            _: ChannelId,
+            _: String,
+            _: owncord_client::types::ReplyTo,
+            _: &mut gpui::App,
+        ) -> Result<(), crate::SendRejected> {
+            Ok(())
+        }
+        fn thread_action(
+            &self,
+            _: SessionId,
+            _: owncord_client::types::ThreadAction,
+            _: &mut gpui::App,
+        ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+            gpui::Task::ready(None)
+        }
+        fn load_reaction_users(
+            &self,
+            _: SessionId,
+            _: ChannelId,
+            _: owncord_client::types::MessageId,
+            _: &str,
+            _: &mut gpui::App,
+        ) -> gpui::Task<Option<Vec<owncord_client::types::ReactionUser>>> {
+            gpui::Task::ready(None)
+        }
+        fn load_pins(
+            &self,
+            _: SessionId,
+            _: ChannelId,
+            _: &mut gpui::App,
+        ) -> gpui::Task<Option<Vec<std::sync::Arc<owncord_client::types::MessageRow>>>> {
+            gpui::Task::ready(None)
+        }
+        fn message_action(
+            &self,
+            _: SessionId,
+            _: ChannelId,
+            _: owncord_client::types::MessageId,
+            _: owncord_client::types::MessageAction,
+            _: &mut gpui::App,
+        ) {
+        }
         fn load_older(&self, _: SessionId, _: WindowKey, _: &mut gpui::App) {}
         fn load_newer(&self, _: SessionId, _: WindowKey, _: &mut gpui::App) {}
         fn release_history(&self, _: SessionId, _: WindowKey, _: &mut gpui::App) {}
@@ -790,6 +1143,35 @@ mod tests {
         fn leave_voice(&self, _: SessionId, _: &mut gpui::App) {}
         fn set_voice_control(&self, _: owncord_viewmodel::VoiceControl, _: &mut gpui::App) {}
         fn log_out(&self, _: SessionId, _: &mut gpui::App) {}
+        fn open_dm(&self, _: SessionId, _: owncord_client::types::UserId, _: &mut gpui::App) {}
+        fn dm_action(&self, _: SessionId, _: crate::DmAction, _: crate::DmDone, _: &mut gpui::App) {
+        }
+        fn create_group_dm(
+            &self,
+            _: SessionId,
+            _: Vec<owncord_client::types::UserId>,
+            _: String,
+            _: crate::GroupCreated,
+            _: &mut gpui::App,
+        ) {
+        }
+        fn accept_request(
+            &self,
+            _: SessionId,
+            _: owncord_client::types::DmRequestId,
+            _: crate::RequestAccepted,
+            _: &mut gpui::App,
+        ) {
+        }
+        fn dismiss_request(
+            &self,
+            _: SessionId,
+            _: owncord_client::types::DmRequestId,
+            _: crate::Dismissal,
+            _: crate::DmDone,
+            _: &mut gpui::App,
+        ) {
+        }
     }
 
     /// A day that passed while the machine slept (the midnight timer did

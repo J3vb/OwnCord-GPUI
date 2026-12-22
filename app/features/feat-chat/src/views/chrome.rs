@@ -1,8 +1,8 @@
 //! The top bar and the bottom bar of option D (section 10.1).
 //!
 //! The server tabs follow `docs/design.md` UI-08 (shrink to icons, then a
-//! `+N` menu); the search field is UI-09 (`super::search`). DM tabs and
-//! the Direct button keep their placeholder look until UI-12 is built.
+//! `+N` menu); the search field is UI-09 (`super::search`). The DM tabs and
+//! the Direct button are `super::direct` (UI-12).
 
 use std::rc::Rc;
 
@@ -384,6 +384,24 @@ pub fn top_bar(
                         .child(div().size(px(8.)).rounded_full().bg(dot))
                         .child(Text::new(badge_text(badge)).resolve()),
                 )
+                .when(shell.open.is_some(), |d| {
+                    let me = me.clone();
+                    d.child(
+                        div()
+                            .debug_selector(|| "toggle-pins".into())
+                            .top_bar_control()
+                            .child(
+                                Button::icon(
+                                    "toggle-pins",
+                                    IconName::Pin,
+                                    Text::new(Key::PinsToggle),
+                                )
+                                .on_click(move |_, cx| {
+                                    me.update(cx, |s, cx| s.toggle_pins(cx)).ok();
+                                }),
+                            ),
+                    )
+                })
                 .child(
                     div()
                         .debug_selector(|| "toggle-members".into())
@@ -407,8 +425,8 @@ pub fn top_bar(
         .child(bar)
 }
 
-/// The bottom bar: the user bar under the sidebar (DM tabs and the Direct
-/// button join it at the far right with the DM screens).
+/// The bottom bar: the user bar under the sidebar, then the DM tabs and the
+/// Direct button (`super::direct`).
 pub fn bottom_bar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoElement + use<> {
     let t = *Theme::of(cx);
     let c = t.colors;
@@ -521,8 +539,6 @@ pub fn bottom_bar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl In
                         }),
                     ),
                 )
-                // Direct (UI-12) is drawn once its screen exists, so no
-                // button shows that does nothing.
                 .child(
                     div().debug_selector(|| "user-settings".into()).child(
                         Button::icon(
@@ -536,6 +552,9 @@ pub fn bottom_bar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl In
                     ),
                 ),
         )
+        // The DM tabs and the Direct button fill the rest of the bar
+        // (UI-12); the popup and panels open upward from it.
+        .child(shell.dock().clone())
 }
 
 /// One of the user bar's voice buttons as drawn.

@@ -7,9 +7,36 @@ use owncord_proto::payloads::{
     ServerSettingsUpdate, SidebarPinOk, SidebarPinsUpdate, StickerUpdate, UploadPolicyUpdate,
     VideoBitrateCap, VoiceTextChat,
 };
+use owncord_proto::payloads::{WireEmoji, WireSticker};
 use owncord_proto::{DecodeError, Envelope, ServerMsgType};
 
-use super::{Task, decode};
+use super::{FETCH_RETRY_DELAYS, Task, decode};
+use crate::error::ApiError;
+use crate::server_state::ListRead;
+
+/// The emoji and sticker lists one `ready` asked for.
+pub(super) struct ListsRead {
+    read: ListRead,
+    emoji: Result<Vec<WireEmoji>, ApiError>,
+    stickers: Result<Vec<WireSticker>, ApiError>,
+}
+
+/// One list, retried like a history page while the error is retryable.
+pub(super) async fn with_retries<T, F, Fut>(mut call: F) -> Result<T, ApiError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<T, ApiError>>,
+{
+    let mut result = call().await;
+    for delay in FETCH_RETRY_DELAYS {
+        if !result.as_ref().is_err_and(ApiError::is_retryable) {
+            break;
+        }
+        tokio::time::sleep(delay).await;
+        result = call().await;
+    }
+    result
+}
 
 /// Whether [`Task::dispatch_server_frame`] reduces `kind`.
 pub(super) fn handles(kind: ServerMsgType) -> bool {
@@ -31,6 +58,43 @@ pub(super) fn handles(kind: ServerMsgType) -> bool {
 }
 
 impl Task {
+    /// Reads the emoji and sticker lists (neither set is in `ready`; the
+    /// frames carry later changes). A read from an earlier `ready`, or one
+    /// a frame overtook, does not land ([`ListRead`]).
+    pub(super) fn start_list_read(&mut self) {
+        let read = self.domain.server_mut().begin_list_read();
+        let assets = std::sync::Arc::clone(&self.assets);
+        let tx = self.lists_tx.clone();
+        self.aux.spawn(async move {
+            let (emoji, stickers) = tokio::join!(
+                with_retries(|| assets.emoji()),
+                with_retries(|| assets.stickers())
+            );
+            // A separate task may wait for room; the session never does.
+            let _ = tx
+                .send(ListsRead {
+                    read,
+                    emoji,
+                    stickers,
+                })
+                .await;
+        });
+    }
+
+    pub(super) fn finish_list_read(&mut self, lists: ListsRead) {
+        let server = self.domain.server_mut();
+        let mut d = Vec::new();
+        match &lists.emoji {
+            Ok(list) => d.extend(server.apply_emoji_list(lists.read, list)),
+            Err(e) => tracing::debug!(error = %e, "the emoji list was not read"),
+        }
+        match &lists.stickers {
+            Ok(list) => d.extend(server.apply_sticker_list(lists.read, list)),
+            Err(e) => tracing::debug!(error = %e, "the sticker list was not read"),
+        }
+        self.emit(d);
+    }
+
     /// Decodes and reduces one frame [`handles`] accepts.
     pub(super) fn dispatch_server_frame(
         &mut self,

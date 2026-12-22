@@ -18,6 +18,7 @@ tokio-util.workspace = true
 
 [dev-dependencies]
 jiff.workspace = true
+owncord-persist.workspace = true
 secrecy.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "sync", "time", "test-util"] }
 

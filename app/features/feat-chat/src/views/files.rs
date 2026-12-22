@@ -1,0 +1,376 @@
+//! A message's files (UI-19): a 420 px card per file with its type icon,
+//! the name (a click saves it), the size and a download button. An audio
+//! clip's card adds a player row: play or pause, the time, a seek bar and
+//! a mute toggle. A video shows as a 16:9 poster with a round play button
+//! that opens it in the system's player (O-05, D-157) and a name and size
+//! label; there is no decoder for a real frame before phase 4.
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui::prelude::FluentBuilder as _;
+use gpui::{
+    AnyElement, App, Bounds, ElementId, InteractiveElement as _, IntoElement as _, MouseButton,
+    MouseDownEvent, ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _,
+    Styled as _, canvas, div, px, relative,
+};
+use owncord_client::downloads::clean_file_name;
+use owncord_client::types::{Attachment, SessionId};
+use owncord_ui::kit::{IconName, icon};
+use owncord_ui::{Button, Key, Text, Theme, UserText};
+use owncord_viewmodel::files::{FileKind, clip_time, is_video, kind, plays_inline, size_text};
+use owncord_viewmodel::media_layout::{self, MAX_WIDTH};
+
+use crate::clips::{ClipView, Clips};
+use crate::downloads::{Download, Downloads};
+
+/// The file cards of a row, or `None` when it has only pictures or none.
+pub(crate) fn cards(
+    session: SessionId,
+    row: usize,
+    attachments: &Arc<[Attachment]>,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    let files: Vec<&Attachment> = attachments
+        .iter()
+        .filter(|a| !media_layout::is_picture(a))
+        .collect();
+    if files.is_empty() {
+        return None;
+    }
+    let mut out = div().flex().flex_col().gap(px(4.)).mt(px(4.));
+    for (ix, a) in files.into_iter().enumerate() {
+        out = out.child(if is_video(a) {
+            poster(session, a, (row, ix), cx)
+        } else {
+            card(session, a, (row, ix), cx)
+        });
+    }
+    Some(out.into_any_element())
+}
+
+fn kind_icon(k: FileKind) -> IconName {
+    match k {
+        FileKind::Archive => IconName::FileArchive,
+        FileKind::Document => IconName::FileText,
+        FileKind::Audio => IconName::Headphones,
+        FileKind::Video => IconName::FileVideoCamera,
+        FileKind::Image => IconName::FileImage,
+        FileKind::Code => IconName::FileCode,
+        FileKind::Other => IconName::File,
+    }
+}
+
+fn card(session: SessionId, a: &Attachment, (row, ix): (usize, usize), cx: &mut App) -> AnyElement {
+    let t = *Theme::of(cx);
+    let c = t.colors;
+    let state = Downloads::state(session, &a.id, cx);
+    let detail: SharedString = match &state {
+        Some(d @ Download::Running { .. }) => Text::new(Key::Downloading)
+            .arg("percent", d.percent().unwrap_or(0).to_string())
+            .resolve(),
+        Some(Download::Failed) => Text::new(Key::DownloadFailed).resolve(),
+        None => size_text(a.size).into(),
+    };
+    let failed = matches!(state, Some(Download::Failed));
+    let running = matches!(state, Some(Download::Running { .. }));
+    let id = |part: &str| ElementId::NamedInteger(format!("file-{part}-{ix}").into(), row as u64);
+    let on_name = a.clone();
+    let on_button = a.clone();
+    let head = div()
+        .w_full()
+        .flex()
+        .items_center()
+        .gap(t.space.s3)
+        .child(
+            icon(kind_icon(kind(a)))
+                .size(px(28.))
+                .text_color(c.text_link),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .id(id("name"))
+                        .debug_selector(move || format!("file-name-{row}-{ix}"))
+                        .truncate()
+                        .text_color(c.text_link)
+                        .cursor_pointer()
+                        .hover(|s| s.underline())
+                        .tooltip(owncord_ui::kit::tooltip(Text::new(Key::Download).resolve()))
+                        .on_click(move |_, _, cx| Downloads::save(session, &on_name, cx))
+                        .child(UserText::new(clean_file_name(&a.filename)).0),
+                )
+                .child(
+                    div()
+                        .text_size(t.text.xs)
+                        .text_color(if failed { c.text_danger } else { c.text_muted })
+                        .child(detail),
+                ),
+        )
+        .child(
+            Button::icon(id("download"), IconName::Download, Text::new(Key::Download))
+                .loading(running)
+                .on_click(move |_, cx| Downloads::save(session, &on_button, cx)),
+        );
+    let player = plays_inline(a).then(|| player(session, a, (row, ix), cx));
+    div()
+        .debug_selector(move || format!("file-card-{row}-{ix}"))
+        .w_full()
+        .max_w(px(MAX_WIDTH))
+        .flex()
+        .flex_col()
+        .gap(t.space.s2)
+        .px(t.space.s3)
+        .py(px(10.))
+        .bg(c.bg_secondary)
+        .border_1()
+        .border_color(c.border)
+        .rounded(t.radius.md)
+        .child(head)
+        .children(player)
+        .into_any_element()
+}
+
+/// A video's poster: the play button opens it in the system's player
+/// (downloading it into the account's cache first), a button at the top
+/// right saves it.
+fn poster(
+    session: SessionId,
+    a: &Attachment,
+    (row, ix): (usize, usize),
+    cx: &mut App,
+) -> AnyElement {
+    let t = *Theme::of(cx);
+    let c = t.colors;
+    let state = Downloads::state(session, &a.id, cx);
+    let id = |part: &str| ElementId::NamedInteger(format!("video-{part}-{ix}").into(), row as u64);
+    let center: AnyElement = match &state {
+        Some(d @ Download::Running { .. }) => div()
+            .text_size(t.text.sm)
+            .child(
+                Text::new(Key::VideoOpening)
+                    .arg("percent", d.percent().unwrap_or(0).to_string())
+                    .resolve(),
+            )
+            .into_any_element(),
+        _ => icon(IconName::Play).size(px(24.)).into_any_element(),
+    };
+    let label: SharedString =
+        format!("{} · {}", clean_file_name(&a.filename), size_text(a.size)).into();
+    let failed = matches!(state, Some(Download::Failed));
+    let on_play = a.clone();
+    let on_save = a.clone();
+    div()
+        .debug_selector(move || format!("video-poster-{row}-{ix}"))
+        .relative()
+        .w_full()
+        .max_w(px(MAX_WIDTH))
+        .aspect_ratio(16. / 9.)
+        .bg(c.bg_tertiary)
+        .border_1()
+        .border_color(c.border)
+        .rounded(t.radius.md)
+        .overflow_hidden()
+        .child(
+            div()
+                .absolute()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .id(id("play"))
+                        .debug_selector(move || format!("video-play-{row}-{ix}"))
+                        .size(px(56.))
+                        .rounded_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .bg(c.bg_overlay)
+                        .text_color(c.text_normal)
+                        .cursor_pointer()
+                        .hover(|s| s.bg(c.bg_active))
+                        .tooltip(owncord_ui::kit::tooltip(
+                            Text::new(Key::VideoOpen).resolve(),
+                        ))
+                        .on_click(move |_, _, cx| {
+                            Downloads::open(session, &on_play, cx);
+                        })
+                        .child(center),
+                ),
+        )
+        .child(
+            div().absolute().top(px(6.)).right(px(6.)).child(
+                Button::icon(id("save"), IconName::Download, Text::new(Key::Download))
+                    .on_click(move |_, cx| Downloads::save(session, &on_save, cx)),
+            ),
+        )
+        .child(
+            div()
+                .absolute()
+                .left(px(8.))
+                .bottom(px(8.))
+                .max_w(relative(0.8))
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .debug_selector(move || format!("video-label-{row}-{ix}"))
+                        .px(px(6.))
+                        .py(px(2.))
+                        .rounded(t.radius.sm)
+                        .bg(c.bg_overlay)
+                        .text_size(t.text.xs)
+                        .text_color(c.text_normal)
+                        .truncate()
+                        .child(UserText::new(label).0),
+                )
+                .when(failed, |d| {
+                    d.child(
+                        div()
+                            .px(px(6.))
+                            .py(px(2.))
+                            .rounded(t.radius.sm)
+                            .bg(c.bg_overlay)
+                            .text_size(t.text.xs)
+                            .text_color(c.text_danger)
+                            .child(Text::new(Key::VideoFailed).resolve()),
+                    )
+                }),
+        )
+        .into_any_element()
+}
+
+/// The player row of an audio clip's card.
+fn player(
+    session: SessionId,
+    a: &Attachment,
+    (row, ix): (usize, usize),
+    cx: &mut App,
+) -> AnyElement {
+    let t = *Theme::of(cx);
+    let c = t.colors;
+    let state = Clips::state(session, &a.id, cx);
+    let muted = Clips::muted(cx);
+    let id = |part: &str| ElementId::NamedInteger(format!("clip-{part}-{ix}").into(), row as u64);
+    let (playing, fraction, time): (bool, f32, SharedString) = match &state {
+        ClipView::Active { head, length } => (
+            head.is_playing(),
+            head.fraction(),
+            format!("{} / {}", clip_time(head.position()), clip_time(*length)).into(),
+        ),
+        ClipView::Failed => (false, 0., Text::new(Key::ClipFailed).resolve()),
+        ClipView::Idle | ClipView::Loading => (false, 0., "0:00".into()),
+    };
+    let (play_icon, play_label) = if playing {
+        (IconName::Pause, Key::ClipPause)
+    } else {
+        (IconName::Play, Key::ClipPlay)
+    };
+    let (mute_icon, mute_label) = if muted {
+        (IconName::VolumeX, Key::ClipUnmute)
+    } else {
+        (IconName::Volume2, Key::ClipMute)
+    };
+    let on_play = a.clone();
+    let active = matches!(state, ClipView::Active { .. });
+    let failed = matches!(state, ClipView::Failed);
+    div()
+        .debug_selector(move || format!("clip-player-{row}-{ix}"))
+        .flex()
+        .items_center()
+        .gap(t.space.s2)
+        .px(t.space.s2)
+        .py(px(4.))
+        .bg(c.bg_tertiary)
+        .rounded(t.radius.sm)
+        .child(
+            Button::icon(id("play"), play_icon, Text::new(play_label))
+                .loading(matches!(state, ClipView::Loading))
+                .on_click(move |_, cx| Clips::toggle(session, &on_play, cx)),
+        )
+        .child(
+            div()
+                .debug_selector(move || format!("clip-time-{row}-{ix}"))
+                .flex_none()
+                .text_size(t.text.xs)
+                .text_color(if failed { c.text_danger } else { c.text_muted })
+                .child(time),
+        )
+        .child(seek_bar(session, &a.id, active, fraction, (row, ix), cx))
+        .child(
+            Button::icon(id("mute"), mute_icon, Text::new(mute_label))
+                .on_click(move |_, cx| Clips::toggle_mute(cx)),
+        )
+        .into_any_element()
+}
+
+/// The seek bar: a click jumps there while the clip is loaded. Its bounds
+/// come from a canvas painted with it, since a click gives only the window
+/// position.
+fn seek_bar(
+    session: SessionId,
+    id: &str,
+    active: bool,
+    fraction: f32,
+    (row, ix): (usize, usize),
+    cx: &App,
+) -> AnyElement {
+    let t = *Theme::of(cx);
+    let c = t.colors;
+    let bounds: Rc<Cell<Bounds<Pixels>>> = Rc::default();
+    let painted = Rc::clone(&bounds);
+    let clip: Arc<str> = Arc::from(id);
+    div()
+        .id(ElementId::NamedInteger(
+            format!("clip-seek-{ix}").into(),
+            row as u64,
+        ))
+        .debug_selector(move || format!("clip-seek-{row}-{ix}"))
+        .flex_1()
+        .min_w(px(40.))
+        .h(px(16.))
+        .flex()
+        .items_center()
+        .when(active, |d| d.cursor_pointer())
+        .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, _, cx| {
+            let b = bounds.get();
+            if !active || b.size.width <= px(0.) {
+                return;
+            }
+            let f = (e.position.x - b.origin.x) / b.size.width;
+            Clips::seek(session, &clip, f, cx);
+        })
+        .child(
+            div()
+                .relative()
+                .w_full()
+                .h(px(4.))
+                .rounded(px(2.))
+                .bg(c.bg_active)
+                .child(
+                    canvas(move |b, _, _| painted.set(b), |_, (), _, _| {})
+                        .absolute()
+                        .size_full(),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top_0()
+                        .h_full()
+                        .w(relative(fraction.clamp(0., 1.)))
+                        .rounded(px(2.))
+                        .bg(c.accent),
+                ),
+        )
+        .into_any_element()
+}

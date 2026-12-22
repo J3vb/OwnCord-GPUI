@@ -1,6 +1,6 @@
 //! The main pane: channel header, the message list (`MessageList`) and the
-//! composer. Rich text, attachments and the hover toolbar arrive with
-//! lanes B and C.
+//! composer. Pictures are drawn by `pictures`; file cards and the hover
+//! toolbar arrive with their lanes.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -9,11 +9,15 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Context, ElementId, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, Styled as _, WeakEntity, Window, div,
-    prelude::FluentBuilder as _, px,
+    ParentElement, SharedString, Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _,
+    px,
 };
-use owncord_client::types::{ChannelId, MessageKey, RowState, UserId};
-use owncord_ui::components::{Delivery, MessageRowView};
+use owncord_client::types::{
+    ChannelId, MessageKey, MessageRow, ReplySnippet, RowState, SessionId, UserId,
+};
+use owncord_ui::components::{
+    Chip, Delivery, MessageRowView, ReactionChips, ReplyLine, ReplyQuote, first_line,
+};
 use owncord_ui::{
     Key, LinkOpen, RenderRow, RichAction, RichText, RichTextView, Text, Theme, UserText,
     link_to_open,
@@ -23,6 +27,7 @@ use owncord_viewmodel::{
     full_date_time, now_unix, time_label,
 };
 
+use super::reactors::{ChipTarget, WhoReacted};
 use super::rich::{ChatResolve, NameIndex};
 use super::shell::ServerShell;
 
@@ -52,18 +57,19 @@ pub(crate) type Names = Rc<RefCell<Rc<NameIndex>>>;
 /// and "Yesterday", `models` resolve mentions, `shell` acts on clicks.
 pub(crate) struct RowContext {
     pub(crate) today: Rc<Cell<Date>>,
+    /// The window the rows belong to (a reply's original is looked up here).
+    pub(crate) window: Entity<MessageWindow>,
     pub(crate) models: Entity<ViewModels>,
     pub(crate) shell: WeakEntity<ServerShell>,
     pub(crate) revealed: Revealed,
     pub(crate) names: Names,
-    /// The window drawn; its jump highlight flashes one row.
-    pub(crate) window: Entity<MessageWindow>,
+    pub(crate) session: SessionId,
 }
 
 /// Draws the main pane's rows.
 pub(crate) fn row_renderer(ctx: RowContext) -> RenderRow {
     let ctx = Rc::new(ctx);
-    Rc::new(move |r, ix, _, cx| row(r, ix, &ctx, cx))
+    Rc::new(move |r, ix, window, cx| row(r, ix, &ctx, window, cx))
 }
 
 fn day_text(label: DayLabel) -> SharedString {
@@ -74,7 +80,138 @@ fn day_text(label: DayLabel) -> SharedString {
     }
 }
 
-fn row(r: &WindowRow, ix: usize, ctx: &Rc<RowContext>, cx: &mut App) -> AnyElement {
+fn live_quote(author: &str, text: &str) -> ReplyQuote {
+    let line = first_line(text);
+    ReplyQuote::Live {
+        author: UserText::new(author.to_string()),
+        text: (!line.trim().is_empty()).then(|| UserText::new(line.to_string())),
+    }
+}
+
+/// The quote above a reply: the original's author and first line, or
+/// "deleted" when it is gone or not loaded. A reply that came without the
+/// server's snippet (a local echo, a replayed frame) quotes the original
+/// from the open window when it is loaded there.
+fn reply_quote(row: &MessageRow, window: &MessageWindow) -> Option<ReplyQuote> {
+    let reply = row.reply.as_ref()?;
+    Some(match &reply.snippet {
+        Some(ReplySnippet::Live {
+            author_name, text, ..
+        }) => live_quote(author_name, text),
+        Some(ReplySnippet::Deleted) => ReplyQuote::Deleted,
+        None => window.row_by_id(reply.id).map_or(ReplyQuote::Deleted, |p| {
+            live_quote(&p.row.author_name, &p.row.content)
+        }),
+    })
+}
+
+/// The reaction chips under `row`; a click toggles the viewer's reaction,
+/// and the + chip (when the viewer may react) opens the picker.
+fn reactions(row: &MessageRow, ix: usize, react: bool, ctx: &Rc<RowContext>) -> Option<AnyElement> {
+    if row.reactions.is_empty() {
+        return None;
+    }
+    let chips: Vec<Chip> = row
+        .reactions
+        .iter()
+        .map(|r| Chip {
+            emoji: r.emoji.to_string().into(),
+            count: r.count,
+            mine: r.me,
+        })
+        .collect();
+    let view = ReactionChips::new(
+        ElementId::NamedInteger("reactions".into(), ix as u64),
+        chips,
+    );
+    let view = match row.server_id() {
+        Some(message) if row.state == RowState::Delivered => {
+            let (ctx, list, channel) = (Rc::clone(ctx), Arc::clone(&row.reactions), row.channel);
+            let (add, tip, tip_list) = (Rc::clone(&ctx), Rc::clone(&ctx), Arc::clone(&list));
+            let view = view.tooltip(Rc::new(move |chip, _, cx| {
+                let names = Rc::clone(&tip.names.borrow());
+                let target = tip_list.get(chip).map(|r| ChipTarget {
+                    session: tip.session,
+                    channel,
+                    message,
+                    emoji: Arc::clone(&r.emoji),
+                    count: r.count,
+                    mine: r.me,
+                });
+                match target {
+                    Some(target) => WhoReacted::build(&tip.shell, names, target, cx),
+                    None => WhoReacted::blank(cx),
+                }
+            }));
+            let view = view.on_click(Rc::new(move |chip, _, cx| {
+                if let Some(r) = list.get(chip) {
+                    let (emoji, mine) = (r.emoji.to_string(), r.me);
+                    drop(ctx.shell.update(cx, |shell, cx| {
+                        shell.toggle_reaction(channel, message, emoji, mine, cx);
+                    }));
+                }
+            }));
+            if react {
+                view.on_add(Rc::new(move |window, cx| {
+                    drop(add.shell.update(cx, |shell, cx| {
+                        shell.open_reaction_picker(channel, message, window, cx);
+                    }));
+                }))
+            } else {
+                view
+            }
+        }
+        _ => view,
+    };
+    Some(view.into_any_element())
+}
+
+/// The line of a row the server wrote from its kind (D-133), `None` for a
+/// message. People are named from the DM's own members, then the server's.
+pub(crate) fn kind_line(
+    row: &MessageRow,
+    models: &Entity<ViewModels>,
+    session: SessionId,
+    cx: &App,
+) -> Option<super::kind_row::KindLine> {
+    row.kind?;
+    let m = models.read(cx);
+    let me = m.servers.read(cx).user(session);
+    let name_of = |user: UserId| -> Option<SharedString> {
+        let peer = m
+            .direct
+            .read(cx)
+            .entry(session, row.channel)
+            .and_then(|e| e.row.peers.iter().find(|p| p.id == user).cloned());
+        if let Some(p) = peer {
+            let name = if p.display_name.is_empty() {
+                &p.username
+            } else {
+                &p.display_name
+            };
+            return Some(SharedString::from(name.to_string()));
+        }
+        let members = m.members.read(cx);
+        (members.session() == Some(session))
+            .then(|| members.members().iter().find(|x| x.user == user))
+            .flatten()
+            .map(|x| SharedString::from(x.name.to_string()))
+    };
+    let who = super::kind_row::Who {
+        me,
+        author: &row.author_name,
+        name_of: &name_of,
+    };
+    super::kind_row::group_line(row, &who).or_else(|| super::kind_row::pin_line(row, &who))
+}
+
+fn row(
+    r: &WindowRow,
+    ix: usize,
+    ctx: &Rc<RowContext>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let today = ctx.today.get();
     let time = match (r.starts_group, r.local_time) {
         (true, Some(local)) => time_text(time_label(local, today)),
@@ -85,6 +222,17 @@ fn row(r: &WindowRow, ix: usize, ctx: &Rc<RowContext>, cx: &mut App) -> AnyEleme
         .local_time
         .filter(|_| r.starts_day)
         .map(|local| day_text(day_label(local.date(), today)));
+    if let Some(line) = kind_line(&r.row, &ctx.models, ctx.session, cx) {
+        // The pins panel is the main channel's; a DM popup's row has no link.
+        let main = ctx.models.read(cx).navigator.read(cx).main_channel() == Some(r.row.channel);
+        let shell = ctx.shell.clone();
+        let open_pins = main.then(|| -> super::kind_row::OpenPins {
+            Rc::new(move |_, cx| {
+                shell.update(cx, |s, cx| s.open_pins(cx)).ok();
+            })
+        });
+        return super::kind_row::kind_row(ix, line, time, day, open_pins, cx);
+    }
     let key = r.row.key;
     let revealed = ctx.revealed.borrow().get(&key).cloned().unwrap_or_default();
     let color = delivery(&r.row.state).body_color(&Theme::of(cx).colors);
@@ -95,12 +243,17 @@ fn row(r: &WindowRow, ix: usize, ctx: &Rc<RowContext>, cx: &mut App) -> AnyEleme
             tz: ctx.models.read(cx).tz(),
             now: now_unix(),
         };
-        RichTextView::new(
+        let view = RichTextView::new(
             ElementId::NamedInteger("message-body".into(), ix as u64),
             &r.row.rich,
             &r.row.mentions,
             &resolve,
-        )
+        );
+        if r.row.edited_at.is_some() {
+            view.edited(Text::new(Key::MessageEdited).resolve())
+        } else {
+            view
+        }
     };
     let on_ctx = Rc::clone(ctx);
     let rich = Arc::clone(&r.row.rich);
@@ -113,10 +266,66 @@ fn row(r: &WindowRow, ix: usize, ctx: &Rc<RowContext>, cx: &mut App) -> AnyEleme
         .server_id()
         .is_some_and(|id| ctx.window.read(cx).highlight() == Some(id));
     let yellow = Theme::of(cx).colors.yellow;
+    let gates = ctx
+        .shell
+        .upgrade()
+        .map(|s| s.read(cx).affordances_for(&r.row, cx))
+        .unwrap_or_default();
+    let quick = ctx
+        .models
+        .read(cx)
+        .recent_emoji
+        .read(cx)
+        .quick(super::message_actions::QUICK_REACTIONS);
+    let toolbar = super::message_actions::hover_bar(&r.row, ix, gates, &ctx.shell, &quick);
+    let menu = {
+        let (row, shell) = (Arc::clone(&r.row), ctx.shell.clone());
+        move |_: &App| super::message_actions::menu_items(&row, gates, &shell)
+    };
+    let pictures = super::pictures::blocks(ctx.session, ix, &r.row.attachments, window, cx);
+    let files = super::files::cards(ctx.session, ix, &r.row.attachments, cx);
+    let link_cards = ctx.models.read(cx).link_cards(ctx.session);
+    let server = ctx
+        .models
+        .read(cx)
+        .servers
+        .read(cx)
+        .entry(ctx.session)
+        .map(|e| Arc::clone(&e.key));
+    let links = super::links::embeds(
+        ctx.session,
+        server.as_ref(),
+        ix,
+        &r.row,
+        link_cards,
+        &ctx.shell,
+        window,
+        cx,
+    );
+    let editing = ctx
+        .shell
+        .upgrade()
+        .and_then(|s| super::message_actions::edit_view(s.read(cx), &r.row, &ctx.shell, cx));
+    let body = match editing {
+        Some(field) => field,
+        None => body.into_any_element(),
+    };
+    let body = div()
+        .flex()
+        .flex_col()
+        .child(body)
+        .when_some(pictures, ParentElement::child)
+        .when_some(files, ParentElement::child)
+        .when_some(links, ParentElement::child)
+        .when_some(
+            super::thread_panel::thread_chip(&r.row, ix, ctx.session, &ctx.models, cx),
+            ParentElement::child,
+        );
     // No per-row spacing that depends on the row's place: the list caches
     // each row's height, so the list itself carries the bottom padding. The
     // jump flash draws over the row and never changes its size.
-    div()
+    let el = div()
+        .id(ElementId::NamedInteger("message-row".into(), ix as u64))
         .debug_selector(move || format!("message-row-{ix}"))
         .when(flash, |d| {
             d.relative().bg(yellow.opacity(0.12)).child(
@@ -138,14 +347,20 @@ fn row(r: &WindowRow, ix: usize, ctx: &Rc<RowContext>, cx: &mut App) -> AnyEleme
                 r.starts_group,
             )
             .day(day)
+            .reply(
+                reply_quote(&r.row, ctx.window.read(cx))
+                    .map(|q| ReplyLine::new(q).into_any_element()),
+            )
+            .toolbar(toolbar)
+            .footer(reactions(&r.row, ix, gates.react, ctx))
             .when_some(r.local_time, |v, local| {
                 v.time_detail(
                     ElementId::NamedInteger("message-time".into(), ix as u64),
                     full_date_time(local).into(),
                 )
             }),
-        )
-        .into_any_element()
+        );
+    owncord_ui::kit::context_menu(el, menu).into_any_element()
 }
 
 fn on_action(
@@ -207,16 +422,26 @@ pub(crate) fn typing_text(users: &[UserId], members: &MemberList) -> Option<Shar
     Some(text.resolve())
 }
 
+/// Which conversation a typing line follows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TypingPane {
+    /// The main pane's channel.
+    Main,
+    /// The DM popup's conversation.
+    Dm,
+}
+
 /// The line above the composer naming who types in the open channel. Its
 /// own view, so a typing change redraws only this line.
 pub struct TypingLine {
     models: Entity<ViewModels>,
+    pane: TypingPane,
     _subscriptions: Vec<gpui::Subscription>,
 }
 
 impl TypingLine {
-    /// The line over `models`.
-    pub fn new(models: Entity<ViewModels>, cx: &mut Context<Self>) -> Self {
+    /// The line over `models`, following `pane`'s conversation.
+    pub fn new(models: Entity<ViewModels>, pane: TypingPane, cx: &mut Context<Self>) -> Self {
         let m = models.read(cx);
         let (activity, members, navigator, tree) = (
             m.activity.clone(),
@@ -232,6 +457,7 @@ impl TypingLine {
         ];
         Self {
             models,
+            pane,
             _subscriptions: subs,
         }
     }
@@ -240,7 +466,11 @@ impl TypingLine {
     pub fn text(&self, cx: &App) -> Option<SharedString> {
         let m = self.models.read(cx);
         let nav = m.navigator.read(cx);
-        let (session, channel) = (nav.session()?, nav.main_channel()?);
+        let channel = match self.pane {
+            TypingPane::Main => nav.main_channel(),
+            TypingPane::Dm => nav.open_dm(),
+        };
+        let (session, channel) = (nav.session()?, channel?);
         // The members are those of the tree's session; another session's
         // typists would get the wrong names.
         if m.tree.read(cx).session() != Some(session) {
@@ -279,13 +509,23 @@ pub(crate) fn start_view(
     move |_, cx| {
         let t = *Theme::of(cx);
         let c = t.colors;
-        let name = models
+        let m = models.read(cx);
+        let dm = m
+            .navigator
             .read(cx)
-            .tree
-            .read(cx)
-            .channel(channel)
-            .map(|ch| ch.name.to_string())
-            .unwrap_or_default();
+            .session()
+            .and_then(|session| super::dm_data::dm_title(m, session, channel, cx));
+        let is_dm = dm.is_some();
+        let name = dm.map_or_else(
+            || {
+                m.tree
+                    .read(cx)
+                    .channel(channel)
+                    .map(|ch| ch.name.to_string())
+                    .unwrap_or_default()
+            },
+            |title| title.to_string(),
+        );
         div()
             .debug_selector(|| "channel-start".into())
             .px(t.space.s4)
@@ -302,7 +542,7 @@ pub(crate) fn start_view(
                     .justify_center()
                     .text_size(t.text.display)
                     .text_color(c.header_primary)
-                    .child("#"),
+                    .child(if is_dm { "@" } else { "#" }),
             )
             .child(
                 div()
@@ -310,17 +550,23 @@ pub(crate) fn start_view(
                     .font_weight(FontWeight::BOLD)
                     .text_size(t.text.xxl)
                     .text_color(c.header_primary)
-                    .child(
+                    .child(if is_dm {
+                        SharedString::from(name.clone())
+                    } else {
                         Text::new(Key::ChannelWelcome)
-                            .arg("channel", name)
-                            .resolve(),
-                    ),
+                            .arg("channel", name.clone())
+                            .resolve()
+                    }),
             )
             .child(
                 div()
                     .text_size(t.text.md)
                     .text_color(c.text_muted)
-                    .child(Text::new(Key::ChannelWelcomeHint).resolve()),
+                    .child(if is_dm {
+                        Text::new(Key::DmStart).arg("name", name).resolve()
+                    } else {
+                        Text::new(Key::ChannelWelcomeHint).resolve()
+                    }),
             )
             .into_any_element()
     }
@@ -337,18 +583,20 @@ pub fn main_pane(
     let channel = shell
         .open_channel()
         .and_then(|id| shell.models.read(cx).tree.read(cx).channel(id).cloned());
-    let (name, topic): (SharedString, Option<SharedString>) = channel.map_or_else(
-        || (SharedString::default(), None),
-        |ch| {
-            (
-                ch.name.to_string().into(),
-                ch.topic
-                    .as_ref()
-                    .filter(|t| !t.is_empty())
-                    .map(|t| t.to_string().into()),
-            )
-        },
-    );
+    // A DM moved to the main pane is no channel of the tree: it shows the
+    // conversation's title with an "@".
+    let dm = shell.open_dm_title(cx);
+    let (name, topic): (SharedString, Option<SharedString>) = match (&dm, channel) {
+        (Some(title), _) => (title.clone(), None),
+        (None, Some(ch)) => (
+            ch.name.to_string().into(),
+            ch.topic
+                .as_ref()
+                .filter(|t| !t.is_empty())
+                .map(|t| t.to_string().into()),
+        ),
+        (None, None) => (SharedString::default(), None),
+    };
     // Offline, what is shown stays readable but dimmed (UI-07).
     let offline = super::offline::shown_lost(&shell.models, cx).is_some();
     let messages = div()
@@ -382,10 +630,11 @@ pub fn main_pane(
                     div()
                         .text_color(c.channel_icon)
                         .text_size(t.text.xl)
-                        .child("#"),
+                        .child(if dm.is_some() { "@" } else { "#" }),
                 )
                 .child(
                     div()
+                        .debug_selector(|| "main-title".into())
                         .font_weight(FontWeight::BOLD)
                         .text_size(t.text.lg)
                         .text_color(c.header_primary)
@@ -407,10 +656,13 @@ pub fn main_pane(
         .child(
             div()
                 .debug_selector(|| "composer".into())
+                .relative()
                 .flex_none()
                 .px(t.space.s4)
                 .pb(t.space.s4)
-                .child(shell.composer.render("composer".into())),
+                .children(super::message_actions::reply_bar(shell, cx))
+                .child(shell.composer.render("composer".into()))
+                .children(super::autocomplete::autocomplete_list(shell, cx)),
         )
 }
 
@@ -449,6 +701,44 @@ mod tests {
             },
         });
         l
+    }
+
+    #[test]
+    fn a_reply_without_a_snippet_quotes_its_loaded_original() {
+        use owncord_client::types::{ReplyRef, WindowKey};
+        use owncord_ui::components::ReplyQuote;
+        use owncord_viewmodel::{MessageWindow, TimeZone, fixtures};
+
+        let rows = fixtures::messages(fixtures::GENERAL, 3);
+        let key = WindowKey(owncord_client::types::ChannelId::new(fixtures::GENERAL).unwrap());
+        let mut w = MessageWindow::new(key, TimeZone::UTC);
+        w.apply(&Delta {
+            session_id: SessionId::new(1).unwrap(),
+            rev: Rev(1),
+            kind: DeltaKind::MessagesAppended {
+                window: key,
+                rows: rows[..2].to_vec(),
+            },
+        });
+        let mut reply = (*rows[2]).clone();
+        let quote = |reply: &owncord_client::types::MessageRow| match super::reply_quote(reply, &w)
+        {
+            Some(ReplyQuote::Live { author, .. }) => Some(author.0.to_string()),
+            Some(ReplyQuote::Deleted) => Some("deleted".into()),
+            None => None,
+        };
+        assert_eq!(quote(&reply), None, "not a reply");
+        reply.reply = Some(Arc::new(ReplyRef {
+            id: rows[0].server_id().unwrap(),
+            snippet: None,
+        }));
+        assert_eq!(quote(&reply).as_deref(), Some(&*rows[0].author_name));
+        // An original that is not loaded reads as deleted.
+        reply.reply = Some(Arc::new(ReplyRef {
+            id: owncord_client::types::MessageId::new(999_999).unwrap(),
+            snippet: None,
+        }));
+        assert_eq!(quote(&reply).as_deref(), Some("deleted"));
     }
 
     #[test]

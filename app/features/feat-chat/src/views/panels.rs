@@ -2,8 +2,9 @@
 //! voice panel slot) and the right member list.
 
 use gpui::{
-    Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
+    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
+    px,
 };
 use owncord_client::types::ChannelKind;
 use owncord_ui::components::{
@@ -162,7 +163,11 @@ pub(crate) fn member_line(m: &Member) -> Option<SharedString> {
 }
 
 /// The right member list card (design UI-13).
-pub fn member_list(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoElement + use<> {
+pub fn member_list(shell: &ServerShell, cx: &mut Context<ServerShell>) -> AnyElement {
+    // A group DM in the main pane has its own people (D-133).
+    if let Some(view) = shell.open_group(cx) {
+        return super::group_dm::group_panel(&view, cx);
+    }
     let t = *Theme::of(cx);
     let c = t.colors;
     let m = shell.models.read(cx);
@@ -211,6 +216,7 @@ pub fn member_list(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl I
                         .child(Text::new(Key::MembersEmpty).resolve()),
                 )
         })
+        .into_any_element()
 }
 
 #[cfg(test)]

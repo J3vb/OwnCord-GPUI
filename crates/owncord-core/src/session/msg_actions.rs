@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use owncord_proto::payloads::{
     ChatDelete, ChatEdit, ChatPinned, MessagePage, ReactionAction, ReactionAdd, ReactionRemove,
-    ReactionTarget, ReactionUpdate, message_too_long, reaction_is_valid,
+    ReactionTarget, ReactionUpdate, ReactionUser, message_too_long, reaction_is_valid,
 };
 use owncord_proto::{ChannelId, MessageId, RequestId};
 use owncord_transport::TransportError;
@@ -52,6 +52,17 @@ pub(super) enum ActResult {
     Recheck {
         ticket: RecheckTicket,
         result: Result<MessagePage, ApiError>,
+    },
+    /// A thread read by id.
+    Thread {
+        info: Box<owncord_proto::payloads::ThreadInfo>,
+        since: u64,
+    },
+    /// A page of a channel's threads.
+    Threads {
+        result: Result<owncord_proto::payloads::ThreadPage, ApiError>,
+        reply: super::thread_actions::ThreadsReply,
+        since: u64,
     },
 }
 
@@ -227,6 +238,25 @@ impl Task {
         });
     }
 
+    pub(super) fn load_reaction_users(
+        &mut self,
+        channel: ChannelId,
+        message: MessageId,
+        emoji: &str,
+        reply: oneshot::Sender<Result<Vec<ReactionUser>, ApiError>>,
+    ) {
+        let Ok(permit) = Arc::clone(&self.action_calls).try_acquire_owned() else {
+            let _ = reply.send(Err(ApiError::Transport(TransportError::Closed)));
+            return;
+        };
+        let read = self.history.reaction_users(channel, message, emoji);
+        self.aux.spawn(async move {
+            let result = read.await;
+            drop(permit);
+            let _ = reply.send(result.map(|r| r.users));
+        });
+    }
+
     pub(super) fn on_act_result(&mut self, r: ActResult) {
         match r {
             ActResult::Pinned {
@@ -259,6 +289,12 @@ impl Task {
                     self.recheck(t);
                 }
             }
+            ActResult::Thread { info, since } => self.on_thread_read(&info, since),
+            ActResult::Threads {
+                result,
+                reply,
+                since,
+            } => self.on_threads_read(result, reply, since),
         }
         while self.aux.try_join_next().is_some() {}
     }

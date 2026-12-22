@@ -12,7 +12,7 @@ use super::backend::{
     Backend, BackendError, Direction, Fault, InputCallback, InputFactory, OpenStream,
     OutputCallback, StreamHealth,
 };
-use super::capture::{CaptureStage, FrameSink};
+use super::capture::{CaptureShared, CaptureStage, FrameSink, PassThrough, Sender};
 use super::frames::{
     CHECK_EVERY, FOLLOW_EVERY, FRAME, Framer, MAX_QUEUED, PEER_RING, PRIME, TRIM_AFTER,
 };
@@ -533,6 +533,35 @@ fn capture_sends_whole_mono_frames_and_a_mute_stops_them_at_once() {
     wait_until("capture open again", || open_input(&rig).is_some());
     assert!(speak(&rig, FRAME, 0.25));
     wait_until("a frame after the unmute", || frames.count() == 3);
+}
+
+/// G-382: what the device delivers while muted is never queued, so a sender
+/// that drains its ring only after the unmute has nothing to send.
+#[test]
+fn samples_delivered_while_muted_are_not_sent_after_the_unmute() {
+    let (events, _keep) = tokio::sync::mpsc::channel(8);
+    // The sender builds its stage before its first drain: holding it there
+    // makes the sender drain only after the unmute, every run.
+    let hold = Arc::new(std::sync::Barrier::new(2));
+    let shared = Arc::new(CaptureShared::new(events, {
+        let hold = hold.clone();
+        Arc::new(move || {
+            hold.wait();
+            Box::new(PassThrough) as Box<dyn CaptureStage>
+        })
+    }));
+    let frames = Arc::new(Frames::default());
+    shared.set_sink(Some(frames.clone()));
+    shared.set_muted(true);
+    let (sender, mut front) = Sender::start(&shared, 48_000).unwrap();
+    front.on_input(&vec![0.25; FRAME * 2 * 3], 2);
+    shared.set_muted(false);
+    hold.wait();
+    // Unmuted audio still flows once the sender runs.
+    front.on_input(&vec![0.25; FRAME * 2], 2);
+    wait_until("the frame after the unmute", || frames.count() >= 1);
+    drop(sender);
+    assert_eq!(frames.count(), 1, "nothing from the mute was sent");
 }
 
 #[test]

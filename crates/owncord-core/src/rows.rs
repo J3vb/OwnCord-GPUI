@@ -6,7 +6,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use owncord_proto::payloads::{
-    Attachment, ChannelKind, ChatMessage, LinkPreview, MessageKind, NotificationLevel,
+    Attachment, ChannelKind, ChatMessage, GroupEvent, LinkPreview, MessageKind, NotificationLevel,
     ReactionAction, ReadyChannel, UploadPolicy, UserStatus, WireCategory, WireEmoji, WireSticker,
 };
 use owncord_proto::{
@@ -204,6 +204,11 @@ pub struct MessageRow {
     pub reactions: Arc<[Reaction]>,
     /// Pinned in its channel.
     pub pinned: bool,
+    /// The thread started on it (the starter message only).
+    pub thread: Option<ChannelId>,
+    /// What a group DM row records (who was added, the new name, ...);
+    /// `Some` only on the `group_*` kinds. Data, not text: the views word it.
+    pub group_event: Option<GroupEvent>,
     /// Delivery state.
     pub state: RowState,
 }
@@ -356,19 +361,44 @@ pub struct LinkCards {
 impl LinkCards {
     /// Takes `cards` built for `version` unless the cards held stand for a
     /// newer version; an equal version replaces (two edits in one second
-    /// share it, and the later frame is the newer state). Reports a change.
-    pub fn offer(&mut self, version: &str, cards: &[LinkPreview]) -> bool {
+    /// share it, and the later frame is the newer state).
+    pub fn offer(&mut self, version: &str, cards: &[LinkPreview]) -> CardOffer {
         if version < &*self.version {
-            return false;
+            return CardOffer::Refused;
         }
         let changed = *self.cards != *cards;
-        if &*self.version != version {
+        let newer = &*self.version != version;
+        if newer {
             self.version = Arc::from(version);
         }
         if changed {
             self.cards = cards.into();
+            CardOffer::Changed
+        } else if newer {
+            CardOffer::VersionOnly
+        } else {
+            CardOffer::Same
         }
-        changed
+    }
+}
+
+/// What [`LinkCards::offer`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CardOffer {
+    /// The cards held stand for a newer version: nothing changed.
+    Refused,
+    /// Same version and cards: nothing changed.
+    Same,
+    /// Only the version moved on: keep the row, the cards drawn stay.
+    VersionOnly,
+    /// The cards changed: keep the row and redraw it.
+    Changed,
+}
+
+impl CardOffer {
+    /// Whether the row changed and must be stored.
+    pub fn stored(self) -> bool {
+        matches!(self, Self::VersionOnly | Self::Changed)
     }
 }
 
@@ -439,6 +469,8 @@ impl MessageRow {
                 })
                 .collect(),
             pinned: m.pinned,
+            thread: m.thread.as_ref().map(|t| t.id),
+            group_event: m.group_event.clone(),
             state: RowState::Delivered,
         }
     }
@@ -912,7 +944,7 @@ pub struct DmRow {
 /// The most characters of a DM's last line kept for its preview.
 pub const DM_PREVIEW_CHARS: usize = 200;
 
-fn preview_of(text: &str) -> Arc<str> {
+pub(crate) fn preview_of(text: &str) -> Arc<str> {
     match text.char_indices().nth(DM_PREVIEW_CHARS) {
         Some((at, _)) => Arc::from(&text[..at]),
         None => Arc::from(text),
@@ -1084,6 +1116,13 @@ pub struct ServerPolicies {
     pub voice_text_chat: bool,
     /// Ask the media server for FlexFEC repair on received video.
     pub video_fec: bool,
+    /// The server builds link cards (`ready.capabilities.link_previews`):
+    /// a link without a card has none yet, and nothing is fetched from the
+    /// linked site.
+    pub link_cards: bool,
+    /// The server has threads (`ready.capabilities.threads`): only then
+    /// may a message start one.
+    pub threads: bool,
 }
 
 impl Default for ServerPolicies {
@@ -1101,6 +1140,8 @@ impl Default for ServerPolicies {
             notification_default: NotificationLevel::Unset,
             voice_text_chat: true,
             video_fec: false,
+            link_cards: false,
+            threads: false,
         }
     }
 }
@@ -1214,14 +1255,36 @@ mod tests {
             version: Arc::from("2026-01-01 00:00:02"),
             cards: Arc::from([]),
         };
-        assert!(!held.offer("2026-01-01 00:00:01", &[card("old")]));
+        assert_eq!(
+            held.offer("2026-01-01 00:00:01", &[card("old")]),
+            CardOffer::Refused
+        );
         assert!(held.cards.is_empty());
-        assert!(held.offer("2026-01-01 00:00:02", &[card("same")]));
-        assert!(held.offer("2026-01-01 00:00:02", &[card("later frame")]));
+        assert_eq!(
+            held.offer("2026-01-01 00:00:02", &[card("same")]),
+            CardOffer::Changed
+        );
+        assert_eq!(
+            held.offer("2026-01-01 00:00:02", &[card("later frame")]),
+            CardOffer::Changed
+        );
         assert_eq!(held.cards[0].title.as_deref(), Some("later frame"));
-        assert!(!held.offer("2026-01-01 00:00:02", &[card("later frame")]));
-        assert!(held.offer("2026-01-01 00:00:03", &[]));
+        assert_eq!(
+            held.offer("2026-01-01 00:00:02", &[card("later frame")]),
+            CardOffer::Same
+        );
+        assert_eq!(held.offer("2026-01-01 00:00:03", &[]), CardOffer::Changed);
         assert!(held.cards.is_empty());
         assert_eq!(&*held.version, "2026-01-01 00:00:03");
+        assert_eq!(
+            held.offer("2026-01-01 00:00:04", &[]),
+            CardOffer::VersionOnly
+        );
+        assert_eq!(&*held.version, "2026-01-01 00:00:04");
+        assert_eq!(
+            held.offer("2026-01-01 00:00:03", &[card("stale")]),
+            CardOffer::Refused
+        );
+        assert!(held.cards.is_empty());
     }
 }

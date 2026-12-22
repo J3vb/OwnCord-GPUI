@@ -16,14 +16,14 @@ impl State {
             .find_map(|(ch, m)| m.get(&id).map(|v| (*ch, v)))
     }
 
-    fn author(&self, conn: u64) -> Option<i64> {
+    pub(super) fn author(&self, conn: u64) -> Option<i64> {
         self.conns
             .get(&conn)
             .and_then(|c| c.account.as_ref())
             .map(|a| a.id)
     }
 
-    fn refuse(&mut self, conn: u64, id: Option<&str>, code: &str) {
+    pub(super) fn refuse(&mut self, conn: u64, id: Option<&str>, code: &str) {
         self.push(
             conn,
             frame(
@@ -222,6 +222,21 @@ impl FakeServer {
                     .rev()
                     .filter(|v| v["pinned"].as_bool() == Some(true))
                     .cloned()
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Who reacted to `mid` with `emoji`, in user id order.
+    pub(super) fn reaction_users(&self, mid: i64, emoji: &str) -> Vec<Value> {
+        let st = self.lock();
+        st.reactions
+            .get(&mid)
+            .and_then(|l| l.iter().find(|(e, _)| e == emoji))
+            .map(|(_, users)| {
+                users
+                    .iter()
+                    .map(|u| json!({"id": u, "username": format!("user{u}"), "avatar": ""}))
                     .collect()
             })
             .unwrap_or_default()

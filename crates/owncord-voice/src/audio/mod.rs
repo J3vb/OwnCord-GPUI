@@ -14,6 +14,7 @@
 
 mod backend;
 mod capture;
+mod clip;
 mod frames;
 mod host;
 mod mixer;
@@ -30,6 +31,7 @@ use owncord_voice_api::{DeviceInfo, DeviceKind, DeviceSelection, PeerVolume};
 use tokio::sync::mpsc;
 
 pub use capture::{CaptureStage, FrameSink, PassThrough};
+pub use clip::{ClipFill, ClipOutput};
 pub use frames::{FRAME, SAMPLE_RATE};
 #[cfg(feature = "test-support")]
 pub use mixer::PeerTap;

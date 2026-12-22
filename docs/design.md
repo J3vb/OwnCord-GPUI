@@ -167,8 +167,29 @@ Direct button; a tab or a pick in the Direct panel opens the conversation in a
 380 x 470 popup above the bottom bar with call, open in the main chat,
 minimise and close. One popup expanded at a time.
 
-Status: picked, not drawn yet. The Direct button appears with the DM screens
-(phase 2).
+Status: built as drawn: tabs, "+N" menu, Direct button, the panel with its
+Chats and People tabs (People: the server's members but you, "Online" and
+"All" chips with counts, a name search, a "Message" button that opens or
+creates the DM), the popup, a click away or Esc minimises it, and it can be
+resized (380 x 470 by default, from its top edge, left edge or top-left
+corner, or with the arrow keys on a focused edge; Home resets; kept per server
+for the app run). No call button until DM calls exist. The Requests tab (D-136, a port of the
+current client's message requests inbox) is the panel's third tab: the waiting
+requests with the sender, the held message as plain text and when, and Accept,
+Ignore, Delete… and Block… (the last two ask first); Accept opens the new DM as
+a pick does. Its count is on the tab, and the Direct button's number is the DM
+mentions plus the waiting requests (unread messages alone stay a dot). Below 800 px wide there are no tabs or popup: a pick opens
+the DM in the main chat.
+
+Groups (D-133, also a port of the current client): a group's events are one-line
+rows (icon, sentence, time); with a group in the main pane the right panel lists
+its people (you first, a crown on the owner, Add People, the owner's "…" menu
+per member); a right click on a tab or a Chats row offers Rename Group and Leave
+Group, or Close DM for a 1:1 DM. The popup has no member panel. A "+" in the
+Direct panel's header opens the new message picker (D-134): search, the
+server's members but you, one pick opens the DM, two to eight create a group
+(the name field and "Create Group DM (n)" appear with the second pick); a
+refusal shows in the dialog.
 
 ## UI-13 Member list
 

@@ -89,6 +89,9 @@ zeroize = "1.9.2"
 base64 = "0.22.1"
 uuid = { version = "1.19.0", default-features = false, features = ["std"] }
 url = "2.5.7"
+# Open Graph tags of external pages (EXT-3, D-159), only in owncord-transport:
+# the spec tokenizer, linear on hostile input. The current client's line.
+html5ever = "0.40.1"
 # Markup (owncord-text): finite-automata regexes (REN-1), host display.
 regex = "1.13.2"
 idna = "1.1.0"
@@ -113,13 +116,21 @@ livekit-net = { version = "=0.2.0", default-features = false }
 cpal = { version = "0.18.2", default-features = false, features = ["pulseaudio"] }
 # Wait-free SPSC rings for the audio callbacks (section 3.1, D-28).
 rtrb = "0.3.6"
+# Audio clips in messages (D-156): pure Rust decoders, owncord-client only.
+symphonia = { version = "=0.6.1", default-features = false, features = ["mp3", "ogg", "vorbis", "wav", "pcm", "mkv"] }
+opus-pure = "=0.2.6"
 # Capture at the device's own rate, resampled to 48 kHz off the callback
 # (D-57): the synchronous FFT resampler, no allocation while processing.
 rubato = { version = "5.1.1", default-features = false, features = ["fft_resampler"] }
 async-trait = "0.1.92"
+# The Unicode emoji set with groups, names and shortcodes (D-28), only in
+# owncord-viewmodel: the reaction picker and the composer's `:` list.
+emojis = "0.9.1"
 futures-util = { version = "0.3.31", default-features = false, features = ["std", "sink"] }
 # TLS and HTTP stack (D-05, D-06): rustls with aws-lc-rs installed by us.
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12", "logging"] }
+# Server key hashes for per-account folder names (section 11.1).
+sha2 = { version = "0.11.3", default-features = false }
 aws-lc-rs = { version = "1.15.0", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
 webpki-roots = "1.0.4"
 reqwest = { version = "=0.13.5", default-features = false, features = ["rustls-no-provider", "http2"] }
@@ -134,6 +145,10 @@ quick_cache = { version = "0.8.0", default-features = false }
 # Files (D-28).
 tempfile = "3.23.0"
 directories = "6.0.0"
+# Reading the current client's webview localStorage for the import (D-183):
+# Chromium LevelDB (WebView2) and SQLite (WebKitGTK).
+rusty-leveldb = "4.0.2"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 # OS keychain (D-16): keyring-core with one store crate per OS.
 keyring-core = "=1.1.0"
 # O_NOFOLLOW for owner-only permissions on Unix (owncord-platform only).

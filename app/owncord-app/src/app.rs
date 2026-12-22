@@ -137,8 +137,19 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
     let with_tray = serving.is_some();
     owncord_ui::kit::application().run(move |cx| {
         owncord_ui::init(cx);
+        crate::appearance::follow(handle.settings(), cx);
+        crate::notifications::follow(handle.settings(), cx);
         Tokio::init(cx, slot);
+        feat_chat::init_pictures(handle.media_fetch(), cx);
+        feat_chat::init_downloads(handle.file_saver(), cx);
+        feat_chat::init_external_content(Arc::clone(&persistence.profiles), cx);
+        feat_chat::init_clips(
+            handle.clip_fetch(),
+            std::sync::Arc::new(crate::voice::ClipDevice),
+            cx,
+        );
         let models = build_models(&handle, cx);
+        feat_chat::follow_reconnects(&models, cx);
         alerts::install_silent(cx);
         let (queue, weak) = (handle.alerts(), models.downgrade());
         // A queued alert wakes the pump too; draining after the turn finds
@@ -166,7 +177,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         watchers.push(pending);
         if with_tray {
             // Before the tray starts: its icon shows the count this keeps.
-            watchers.push(crate::platform::watch_unread(&models, tray_text(), cx));
+            watchers.extend(crate::platform::watch_unread(&models, tray_text(), cx));
         }
         let (idle_poll, idle_keys) = crate::idle::start(handle.clone(), cx);
         watchers.push(idle_keys);
@@ -188,7 +199,19 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
 fn build_models(client: &ClientHandle, cx: &mut App) -> Entity<ViewModels> {
     let ack = client.clone();
     let tz = TimeZone::try_system().unwrap_or(TimeZone::UTC);
-    cx.new(|cx| ViewModels::new(cx, tz, Rc::new(move |s| ack.ack_session_ended(s))))
+    let pictures = feat_chat::Pictures::session_ender(cx);
+    let clips = feat_chat::Clips::session_ender(cx);
+    cx.new(|cx| {
+        ViewModels::new(
+            cx,
+            tz,
+            Rc::new(move |s| {
+                pictures(s);
+                clips(s);
+                ack.ack_session_ended(s);
+            }),
+        )
+    })
 }
 
 fn destinations(
@@ -203,7 +226,11 @@ fn destinations(
     feat_chat::register(
         &mut registry,
         models.clone(),
-        Rc::new(ClientChat(client.clone(), connect.clone())),
+        Rc::new(ClientChat(
+            client.clone(),
+            connect.clone(),
+            models.downgrade(),
+        )),
         cx,
     );
     feat_settings::register(
@@ -463,6 +490,7 @@ fn open_shell(
     let (m, registry) = (models.clone(), Rc::clone(registry));
     owncord_ui::kit::open_window(options, cx, move |window, cx| {
         owncord_ui::chrome::request_client_decorations(window);
+        crate::appearance::follow_os(window);
         cx.new(|cx| AppShell::new(m, registry, window, cx))
     })
 }

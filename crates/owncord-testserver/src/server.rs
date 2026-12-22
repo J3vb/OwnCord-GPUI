@@ -16,9 +16,10 @@ use std::time::Duration;
 
 use owncord_core::connection::BoxFuture;
 use owncord_core::{
-    ApiError, DmSource, HistoryQuery, HistorySource, SearchRequest, SearchSort, SearchSource,
+    ApiError, AssetSource, DmPrivacy, DmSource, HistoryQuery, HistorySource, PrivacySource,
+    ProfileEdit, ProfileSource, SearchRequest, SearchSort, SearchSource,
 };
-use owncord_proto::payloads::{AroundPage, DmList, MessagePage, OpenDmReply, SearchPage};
+use owncord_proto::payloads::{AroundPage, MessagePage, SearchPage, WireEmoji, WireSticker};
 use owncord_proto::{ChannelId, MessageId, UserId};
 use owncord_transport::test_support::ServerWs;
 use serde_json::{Value, json};
@@ -28,6 +29,9 @@ use tokio::task::JoinSet;
 use crate::mem::{MemFrame, MemServerEnd};
 
 mod actions;
+mod groups;
+mod requests;
+mod threads;
 
 /// Events kept for replay (the server's in-memory ring).
 pub const RING: usize = 1_000;
@@ -145,12 +149,58 @@ struct State {
     next_dm: i64,
     /// DM list reads still to answer with a 503.
     dm_list_failures: u32,
+    /// Group DMs by channel id (they share `next_dm` with the 1:1 DMs).
+    groups: BTreeMap<i64, groups::Group>,
+    /// Summary-bearing group routes still to answer with a 204.
+    group_204: u32,
+    /// Group route replies waiting on the hold.
+    group_waiting: u32,
+    /// DM message requests by id.
+    dm_requests: BTreeMap<i64, requests::Request>,
+    /// The next request id.
+    next_request: i64,
+    /// Inbox reads still to park on the hold.
+    request_hold: u32,
+    /// Inbox reads parked on the hold now.
+    request_parked: u32,
+    /// Inbox reads so far.
+    request_reads: u32,
+    /// Decision calls so far, as `action id`.
+    request_calls: Vec<String>,
+    /// Decisions made over REST send no frame to the caller's connections.
+    request_frames_off: bool,
     /// Every search request's path, in order.
     searches: Vec<String>,
+    /// Every accepted profile save's request body, in order.
+    profile_saves: Vec<Value>,
+    /// The next profile saves to refuse: HTTP status and error code.
+    profile_failures: VecDeque<(u16, Option<owncord_proto::RestErrorCode>)>,
+    /// Each user's stored profile text: display name, about, banner colour.
+    profiles: HashMap<i64, Value>,
+    /// The signed-in user's stored DM switches (one viewer's seat, like
+    /// `dms`); both on until set.
+    dm_privacy: DmPrivacy,
+    /// The blocked user ids, in the order the server lists them.
+    blocked: Vec<i64>,
+    /// The next privacy calls (any of the four) to refuse: HTTP status and
+    /// error code.
+    privacy_failures: VecDeque<(u16, Option<owncord_proto::RestErrorCode>)>,
+    /// Every privacy call that reached the store, as `METHOD path`.
+    privacy_calls: Vec<String>,
     /// Reactions per message: each emoji with the users who chose it.
     reactions: BTreeMap<i64, Vec<(String, std::collections::BTreeSet<i64>)>>,
     /// Every around read (channel, message), in order.
     arounds: Vec<(i64, i64)>,
+    /// Threads by id (`ThreadInfo` as the server writes it).
+    threads: BTreeMap<i64, Value>,
+    next_thread: i64,
+    follows: threads::Follows,
+    /// The custom emoji `GET /emoji` answers with.
+    emoji: Vec<Value>,
+    /// The stickers `GET /stickers` answers with.
+    stickers: Vec<Value>,
+    /// Emoji list reads so far.
+    emoji_reads: u32,
 }
 
 #[derive(Debug)]
@@ -158,6 +208,10 @@ struct Inner {
     st: Mutex<State>,
     tasks: Mutex<JoinSet<()>>,
     changed: Notify,
+    /// `true` while group route replies are held.
+    gate: tokio::sync::watch::Sender<bool>,
+    /// `true` while inbox reads are held.
+    request_gate: tokio::sync::watch::Sender<bool>,
 }
 
 /// The fake server. Cheap to clone; tasks end when the last clone drops.
@@ -223,12 +277,40 @@ impl FakeServer {
                     dms: BTreeMap::new(),
                     next_dm: 1_000,
                     dm_list_failures: 0,
+                    groups: BTreeMap::new(),
+                    group_204: 0,
+                    group_waiting: 0,
+                    dm_requests: BTreeMap::new(),
+                    next_request: 5_000,
+                    request_hold: 0,
+                    request_parked: 0,
+                    request_reads: 0,
+                    request_calls: Vec::new(),
+                    request_frames_off: false,
                     searches: Vec::new(),
+                    profile_saves: Vec::new(),
+                    profile_failures: VecDeque::new(),
+                    profiles: HashMap::new(),
+                    dm_privacy: DmPrivacy {
+                        allow_member_dms: true,
+                        message_requests: true,
+                    },
+                    blocked: Vec::new(),
+                    privacy_failures: VecDeque::new(),
+                    privacy_calls: Vec::new(),
                     reactions: BTreeMap::new(),
                     arounds: Vec::new(),
+                    threads: BTreeMap::new(),
+                    next_thread: 9_000,
+                    follows: threads::Follows::new(),
+                    emoji: Vec::new(),
+                    stickers: Vec::new(),
+                    emoji_reads: 0,
                 }),
                 tasks: Mutex::new(JoinSet::new()),
                 changed: Notify::new(),
+                gate: tokio::sync::watch::channel(false).0,
+                request_gate: tokio::sync::watch::channel(false).0,
             }),
         }
     }
@@ -575,6 +657,26 @@ impl FakeServer {
         id
     }
 
+    /// The custom emoji and stickers the list routes answer with (not
+    /// announced: broadcast an `emoji_update` for that).
+    pub fn set_assets(&self, emoji: Vec<Value>, stickers: Vec<Value>) {
+        let mut st = self.lock();
+        st.emoji = emoji;
+        st.stickers = stickers;
+    }
+
+    /// How many times the emoji list was read.
+    pub fn emoji_reads(&self) -> u32 {
+        self.lock().emoji_reads
+    }
+
+    /// The emoji and sticker list routes over the held lists.
+    pub fn assets(&self) -> Arc<dyn AssetSource> {
+        Arc::new(FakeAssets {
+            server: self.clone(),
+        })
+    }
+
     /// Answers the next `times` DM list reads with a 503.
     pub fn fail_dm_list(&self, times: u32) {
         self.lock().dm_list_failures = times;
@@ -624,6 +726,7 @@ impl FakeServer {
     pub fn dms(&self) -> Arc<dyn DmSource> {
         Arc::new(FakeDms {
             server: self.clone(),
+            viewer: None,
         })
     }
 
@@ -654,6 +757,63 @@ impl FakeServer {
     /// Every around read (channel, message) so far.
     pub fn arounds(&self) -> Vec<(i64, i64)> {
         self.lock().arounds.clone()
+    }
+
+    /// The profile route (`PATCH /api/v1/users/me`): checks the body as the
+    /// server does, stores it and broadcasts the user's full `user_update`.
+    pub fn profile(&self) -> Arc<dyn ProfileSource> {
+        Arc::new(FakeProfile {
+            server: self.clone(),
+        })
+    }
+
+    /// Refuses the next profile save with `status` and error `code`.
+    pub fn fail_next_profile(&self, status: u16, code: Option<owncord_proto::RestErrorCode>) {
+        self.lock().profile_failures.push_back((status, code));
+    }
+
+    /// The privacy routes (`/users/me/privacy`, `/blocks`) over the
+    /// server's one-seat store.
+    pub fn privacy(&self) -> Arc<dyn PrivacySource> {
+        Arc::new(FakePrivacy {
+            server: self.clone(),
+        })
+    }
+
+    /// Refuses the next privacy call (any of the four) with `status` and
+    /// error `code`.
+    pub fn fail_next_privacy(&self, status: u16, code: Option<owncord_proto::RestErrorCode>) {
+        self.lock().privacy_failures.push_back((status, code));
+    }
+
+    /// The stored DM switches.
+    pub fn stored_dm_privacy(&self) -> DmPrivacy {
+        self.lock().dm_privacy
+    }
+
+    /// Replaces the blocked users.
+    pub fn set_blocked(&self, users: &[UserId]) {
+        self.lock().blocked = users.iter().map(|u| u.get()).collect();
+    }
+
+    /// The blocked users, in list order.
+    pub fn blocked(&self) -> Vec<UserId> {
+        self.lock()
+            .blocked
+            .iter()
+            .filter_map(|&u| UserId::new(u))
+            .collect()
+    }
+
+    /// Every privacy call the store answered (not the refused ones), as
+    /// `METHOD path`.
+    pub fn privacy_calls(&self) -> Vec<String> {
+        self.lock().privacy_calls.clone()
+    }
+
+    /// The body of every accepted profile save so far.
+    pub fn profile_saves(&self) -> Vec<Value> {
+        self.lock().profile_saves.clone()
     }
 
     /// The path of every search request so far.
@@ -743,7 +903,7 @@ impl State {
         }
     }
 
-    fn ready(&self) -> Value {
+    fn ready(&self, viewer: Option<i64>) -> Value {
         let voice: Vec<Value> = self
             .conns
             .values()
@@ -757,7 +917,9 @@ impl State {
             "channels": self.channels,
             "voice_states": voice,
             "server_name": "fake",
-            "dm_channels": self.dms.values().cloned().collect::<Vec<_>>(),
+            "dm_channels": self.dms.values().cloned()
+                .chain(viewer.into_iter().flat_map(|v| self.group_summaries(v)))
+                .collect::<Vec<_>>(),
         })
     }
 
@@ -785,6 +947,10 @@ impl State {
             "chat_delete" => self.chat_delete(conn, p, id),
             "reaction_add" => self.reaction(conn, p, id, true),
             "reaction_remove" => self.reaction(conn, p, id, false),
+            "thread_create" => self.thread_create(conn, p, id),
+            "thread_update" => self.thread_update(conn, p, id),
+            "thread_delete" => self.thread_delete(conn, p, id),
+            "thread_follow" => self.thread_follow(conn, p, id),
             "voice_join" => self.voice_join(conn, p, id),
             "voice_leave" => self.voice_leave(conn),
             "presence_update" => self.presence_update(conn, id),
@@ -938,7 +1104,10 @@ impl State {
                 self.push_seq(conn, s, &k, &v);
             }
         } else {
-            let ready = self.ready();
+            let mut ready = self.ready(self.author(conn));
+            if let Some(user) = self.author(conn) {
+                ready["threads"] = json!(self.followed(user));
+            }
             self.push(conn, frame("ready", ready, None, None, None));
         }
     }
@@ -1209,7 +1378,7 @@ impl VirtualDevice {
     }
 }
 
-fn dm_summary(channel: i64, user: i64, unread: u32) -> Value {
+pub(super) fn dm_summary(channel: i64, user: i64, unread: u32) -> Value {
     let peer = json!({"id": user, "username": format!("user{user}"), "display_name": "",
         "avatar": "", "status": "online"});
     json!({
@@ -1220,72 +1389,182 @@ fn dm_summary(channel: i64, user: i64, unread: u32) -> Value {
     })
 }
 
-struct FakeDms {
+struct FakeAssets {
     server: FakeServer,
 }
 
-impl DmSource for FakeDms {
-    fn list(&self) -> BoxFuture<'static, Result<DmList, ApiError>> {
+impl AssetSource for FakeAssets {
+    fn emoji(&self) -> BoxFuture<'static, Result<Vec<WireEmoji>, ApiError>> {
         let server = self.server.clone();
         Box::pin(async move {
-            let list: Vec<Value> = {
+            let list = {
                 let mut st = server.lock();
-                if st.dm_list_failures > 0 {
-                    st.dm_list_failures -= 1;
-                    return Err(ApiError::Transport(
-                        owncord_transport::TransportError::Http {
-                            status: 503,
-                            api_code: None,
-                        },
-                    ));
-                }
-                st.dms.values().rev().cloned().collect()
+                st.emoji_reads += 1;
+                st.emoji.clone()
             };
-            serde_json::from_value(json!({ "dm_channels": list })).map_err(|_| ApiError::BadReply)
+            serde_json::from_value(Value::Array(list)).map_err(|_| ApiError::BadReply)
         })
     }
 
-    /// Reopens the DM with `user`, or creates one; like the server, the
-    /// caller gets no frame either way.
-    fn open(&self, user: UserId) -> BoxFuture<'static, Result<OpenDmReply, ApiError>> {
+    fn stickers(&self) -> BoxFuture<'static, Result<Vec<WireSticker>, ApiError>> {
+        let server = self.server.clone();
+        Box::pin(async move {
+            let list = server.lock().stickers.clone();
+            serde_json::from_value(Value::Array(list)).map_err(|_| ApiError::BadReply)
+        })
+    }
+}
+
+/// The DM routes; `viewer` is the user who calls them (`None`: the shared
+/// one-viewer seat of [`FakeServer::dms`], with no group routes).
+#[derive(Clone)]
+struct FakeDms {
+    server: FakeServer,
+    viewer: Option<i64>,
+}
+
+struct FakeProfile {
+    server: FakeServer,
+}
+
+/// The server's rules for the profile text (api.md `PATCH /users/me`).
+fn profile_text_ok(body: &Value) -> bool {
+    let collapsed = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let name_ok = match body.get("display_name") {
+        None => true,
+        Some(v) => v
+            .as_str()
+            .is_some_and(|s| collapsed(s).chars().count() <= 32),
+    };
+    let about_ok = match body.get("about") {
+        None => true,
+        Some(v) => v.as_str().is_some_and(|s| s.chars().count() <= 300),
+    };
+    let color_ok = match body.get("banner_color") {
+        None => true,
+        Some(v) => v.as_str().is_some_and(|s| {
+            s.is_empty()
+                || s.strip_prefix('#').is_some_and(|d| {
+                    matches!(d.len(), 3 | 6) && d.bytes().all(|b| b.is_ascii_hexdigit())
+                })
+        }),
+    };
+    name_ok && about_ok && color_ok
+}
+
+impl ProfileSource for FakeProfile {
+    fn update_profile(&self, edit: ProfileEdit) -> BoxFuture<'static, Result<(), ApiError>> {
+        let server = self.server.clone();
+        Box::pin(async move {
+            let http = |status, api_code| {
+                ApiError::Transport(owncord_transport::TransportError::Http { status, api_code })
+            };
+            let mut body = serde_json::Map::new();
+            body.insert("username".into(), json!(edit.username));
+            for (key, v) in [
+                ("display_name", &edit.changes.display_name),
+                ("about", &edit.changes.about),
+                ("banner_color", &edit.changes.banner_color),
+            ] {
+                if let Some(v) = v {
+                    body.insert(key.into(), json!(v));
+                }
+            }
+            let body = Value::Object(body);
+            let mut st = server.lock();
+            if let Some((status, code)) = st.profile_failures.pop_front() {
+                return Err(http(status, code));
+            }
+            let Some(user) = st
+                .accounts
+                .values()
+                .find(|a| a.name == edit.username)
+                .map(|a| a.id)
+            else {
+                // Another username is a rename, which needs a login session.
+                return Err(http(400, None));
+            };
+            if !profile_text_ok(&body) {
+                return Err(http(400, None));
+            }
+            let held = st.profiles.entry(user).or_insert_with(|| json!({}));
+            for key in ["display_name", "about", "banner_color"] {
+                if let Some(v) = body.get(key) {
+                    held[key] = if v == "" {
+                        Value::Null
+                    } else if key == "banner_color" {
+                        json!(v.as_str().unwrap_or_default().to_ascii_lowercase())
+                    } else {
+                        v.clone()
+                    };
+                }
+            }
+            let held = held.clone();
+            st.profile_saves.push(body);
+            st.broadcast(
+                "user_update",
+                json!({
+                    "user_id": user, "username": edit.username, "avatar": null,
+                    "display_name": held.get("display_name").cloned().unwrap_or(Value::Null),
+                    "about": held.get("about").cloned().unwrap_or(Value::Null),
+                    "banner": null,
+                    "banner_color": held.get("banner_color").cloned().unwrap_or(Value::Null),
+                }),
+                None,
+            );
+            drop(st);
+            server.touched();
+            Ok(())
+        })
+    }
+}
+
+struct FakePrivacy {
+    server: FakeServer,
+}
+
+impl FakePrivacy {
+    /// Runs `f` on the state unless a refusal is queued.
+    fn call<T: Send + 'static>(
+        &self,
+        what: String,
+        f: impl FnOnce(&mut State) -> T + Send + 'static,
+    ) -> BoxFuture<'static, Result<T, ApiError>> {
         let server = self.server.clone();
         Box::pin(async move {
             let mut st = server.lock();
-            let held = st
-                .dms
-                .iter()
-                .find(|(_, v)| v["recipient"]["id"] == json!(user.get()))
-                .map(|(c, _)| *c);
-            let (channel, created) = match held {
-                Some(c) => (c, false),
-                None => {
-                    let c = st.next_dm;
-                    st.next_dm += 1;
-                    st.dms.insert(c, dm_summary(c, user.get(), 0));
-                    (c, true)
-                }
-            };
-            serde_json::from_value(json!({"channel_id": channel, "created": created}))
-                .map_err(|_| ApiError::BadReply)
+            if let Some((status, api_code)) = st.privacy_failures.pop_front() {
+                return Err(ApiError::Transport(
+                    owncord_transport::TransportError::Http { status, api_code },
+                ));
+            }
+            st.privacy_calls.push(what);
+            Ok(f(&mut st))
+        })
+    }
+}
+
+impl PrivacySource for FakePrivacy {
+    fn get_dm_privacy(&self) -> BoxFuture<'static, Result<DmPrivacy, ApiError>> {
+        self.call("GET /api/v1/users/me/privacy".into(), |st| st.dm_privacy)
+    }
+
+    fn set_dm_privacy(&self, value: DmPrivacy) -> BoxFuture<'static, Result<DmPrivacy, ApiError>> {
+        self.call("PUT /api/v1/users/me/privacy".into(), move |st| {
+            st.dm_privacy = value;
+            st.dm_privacy
         })
     }
 
-    /// Closes the DM and confirms with `dm_channel_close`.
-    fn close(&self, channel: ChannelId) -> BoxFuture<'static, Result<(), ApiError>> {
-        let server = self.server.clone();
-        Box::pin(async move {
-            let had = server.lock().dms.remove(&channel.get()).is_some();
-            if !had {
-                return Err(ApiError::BadReply);
-            }
-            server.inject(&frame(
-                "dm_channel_close",
-                json!({ "channel_id": channel.get() }),
-                None,
-                None,
-                None,
-            ));
-            Ok(())
+    fn list_blocks(&self) -> BoxFuture<'static, Result<Vec<UserId>, ApiError>> {
+        self.call("GET /api/v1/blocks".into(), |st| {
+            st.blocked.iter().filter_map(|&u| UserId::new(u)).collect()
+        })
+    }
+
+    fn unblock(&self, user: UserId) -> BoxFuture<'static, Result<(), ApiError>> {
+        self.call(format!("DELETE /api/v1/blocks/{user}"), move |st| {
+            st.blocked.retain(|&u| u != user.get());
         })
     }
 }
@@ -1419,6 +1698,42 @@ impl HistorySource for FakeHistory {
             let msgs = server.with_reactions(msgs, viewer);
             let reply = json!({"messages": msgs, "has_more_before": has_before, "has_more_after": has_after});
             serde_json::from_value(reply).map_err(|_| ApiError::BadReply)
+        })
+    }
+
+    fn reaction_users(
+        &self,
+        _channel: ChannelId,
+        message: MessageId,
+        emoji: &str,
+    ) -> BoxFuture<'static, Result<owncord_proto::payloads::ReactionUsers, ApiError>> {
+        let users = self.server.reaction_users(message.get(), emoji);
+        Box::pin(async move {
+            serde_json::from_value(json!({"users": users})).map_err(|_| ApiError::BadReply)
+        })
+    }
+
+    fn threads(
+        &self,
+        channel: ChannelId,
+        query: owncord_core::ThreadQuery,
+    ) -> BoxFuture<'static, Result<owncord_proto::payloads::ThreadPage, ApiError>> {
+        let server = self.server.clone();
+        Box::pin(async move {
+            let list = server.thread_list(channel.get(), query.archived);
+            let page = json!({"threads": list, "has_more": false, "next_before": ""});
+            serde_json::from_value(page).map_err(|_| ApiError::BadReply)
+        })
+    }
+
+    fn thread(
+        &self,
+        id: ChannelId,
+    ) -> BoxFuture<'static, Result<owncord_proto::payloads::ThreadInfo, ApiError>> {
+        let server = self.server.clone();
+        Box::pin(async move {
+            let info = server.thread_by_id(id.get()).ok_or(ApiError::BadReply)?;
+            serde_json::from_value(info).map_err(|_| ApiError::BadReply)
         })
     }
 }

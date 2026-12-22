@@ -19,8 +19,11 @@
 )]
 
 pub mod deep_link;
+pub mod embed_link;
+pub mod file_name;
 pub mod link;
 mod markup;
+pub mod profile_input;
 mod rich;
 mod sanitize;
 pub mod search;

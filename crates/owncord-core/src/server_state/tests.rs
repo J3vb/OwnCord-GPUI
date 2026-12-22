@@ -123,6 +123,31 @@ fn auth_ok_replaces_every_policy_and_settings_win() {
 }
 
 #[test]
+fn link_cards_come_from_ready_and_survive_the_next_auth_ok() {
+    let mut s = ServerState::new();
+    s.apply_auth_ok(&auth_ok(json!({})));
+    assert!(!s.policies().link_cards);
+    assert_eq!(s.apply_link_cards(true).len(), 1);
+    assert!(s.apply_link_cards(true).is_empty(), "unchanged: no delta");
+    // A reconnect's auth_ok keeps the answer until its ready says again.
+    assert!(s.apply_auth_ok(&auth_ok(json!({}))).is_empty());
+    assert!(s.policies().link_cards);
+    assert_eq!(s.apply_link_cards(false).len(), 1);
+    assert!(!s.policies().link_cards);
+}
+
+#[test]
+fn threads_come_from_ready_and_survive_the_next_auth_ok() {
+    let mut s = ServerState::new();
+    s.apply_auth_ok(&auth_ok(json!({})));
+    assert!(!s.policies().threads);
+    assert_eq!(s.apply_threads(true).len(), 1);
+    assert!(s.apply_threads(true).is_empty(), "unchanged: no delta");
+    assert!(s.apply_auth_ok(&auth_ok(json!({}))).is_empty());
+    assert!(s.policies().threads);
+}
+
+#[test]
 fn categories_sort_and_keep_unchanged_rows() {
     let mut s = ServerState::new();
     let cat = |id: i64, name: &str, position: i64| WireCategory {
@@ -173,4 +198,38 @@ fn emoji_and_stickers_replace_wholesale_and_look_up_by_shortcode() {
     let set = s.stickers();
     assert_eq!(&*set[0].name, "Party");
     assert_eq!(set[0].emoji, None, "an empty related emoji is none");
+}
+
+/// Edge case 1 of F5b: a list read that started before a live
+/// `emoji_update` must not undo it, and a read from an earlier `ready`
+/// (a reconnect superseded it) never lands after a newer one.
+#[test]
+fn a_list_read_older_than_a_frame_or_a_newer_read_does_not_land() {
+    let mut s = ServerState::new();
+    let e = |id: i64, code: &str| WireEmoji {
+        id,
+        shortcode: code.into(),
+        url: format!("/api/v1/emoji/{id}/image"),
+    };
+    let st = |id: i64| WireSticker {
+        id,
+        name: format!("s{id}"),
+        emoji: None,
+        url: format!("/api/v1/stickers/{id}/image"),
+    };
+    // A frame arrives while the read is out: the read's older list is dropped.
+    let read = s.begin_list_read();
+    s.apply_emoji(&[e(1, "new")]);
+    assert!(s.apply_emoji_list(read, &[e(2, "old")]).is_empty());
+    assert_eq!(&*s.emoji()[0].shortcode, "new");
+    // The stickers of that read had no frame meanwhile: they land.
+    assert_eq!(s.apply_sticker_list(read, &[st(1)]).len(), 1);
+
+    // A reconnect starts a second read; the first one answers last.
+    let first = s.begin_list_read();
+    let second = s.begin_list_read();
+    assert_eq!(s.apply_emoji_list(second, &[e(3, "fresh")]).len(), 1);
+    assert!(s.apply_emoji_list(first, &[e(4, "stale")]).is_empty());
+    assert!(s.apply_sticker_list(first, &[]).is_empty());
+    assert_eq!(&*s.emoji()[0].shortcode, "fresh");
 }

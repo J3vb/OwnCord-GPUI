@@ -14,7 +14,7 @@ use gpui::{
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox as KitCheckbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{Icon as KitIcon, Sizable as _};
 
 use crate::text::{Text, UserText};
@@ -45,9 +45,37 @@ gpui_kit::assets::icon_assets!(
         PhoneOff,
         Shield,
         Image,
+        ImageOff,
+        Download,
+        FileArchive,
+        FileCode,
+        FileImage,
+        FileVideoCamera,
         Keyboard,
         ScrollText,
-        LogOut
+        LogOut,
+        Reply,
+        Pin,
+        PinOff,
+        Trash,
+        Ellipsis,
+        Copy,
+        Pencil,
+        Clock,
+        FaceSlightlySmiling,
+        FaceSlightlySmilingPlus,
+        Hand,
+        Leaf,
+        Pizza,
+        Car,
+        Gamepad2,
+        Lightbulb,
+        Flag,
+        Play,
+        Pause,
+        VolumeX,
+        AtSign,
+        Megaphone
     ]
 );
 
@@ -280,6 +308,23 @@ impl ComposerEditor {
         Self { state }
     }
 
+    /// A plain multi-line field (About me): `min_rows` to `max_rows` high,
+    /// Enter types a new line. Draw it with [`Self::render_area`].
+    pub fn area(
+        placeholder: Text,
+        min_rows: usize,
+        max_rows: usize,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        let state = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(min_rows, max_rows)
+                .placeholder(placeholder.resolve())
+        });
+        Self { state }
+    }
+
     /// The current text, including any text an IME is still composing.
     pub fn value(&self, cx: &App) -> SharedString {
         self.state.read(cx).value()
@@ -312,11 +357,63 @@ impl ComposerEditor {
         });
     }
 
-    /// Replaces the text; the caret goes to the end.
+    /// Replaces the text. The caret is not moved to its end and no
+    /// change event is raised (G-466); [`Self::insert`] into an empty field
+    /// does both.
     pub fn set_value(&self, value: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
         let value = value.into();
         self.state
             .update(cx, |s, cx| s.set_value(value, window, cx));
+    }
+
+    /// The text before the caret; `None` while text is selected or an
+    /// input method is composing.
+    pub fn text_before_caret(&self, window: &mut Window, cx: &mut App) -> Option<String> {
+        self.state.update(cx, |s, cx| {
+            use gpui::EntityInputHandler as _;
+            if s.marked_text_range(window, cx).is_some() {
+                return None;
+            }
+            let sel = s.selected_text_range(false, window, cx)?;
+            if !sel.range.is_empty() {
+                return None;
+            }
+            let value = s.value();
+            Some(utf16_prefix(&value, sel.range.end).to_owned())
+        })
+    }
+
+    /// Replaces the text from byte `start` of the text before the caret up
+    /// to the caret with `with`; the caret then sits after it.
+    pub fn replace_before_caret(
+        &self,
+        start: usize,
+        with: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.state.update(cx, |s, cx| {
+            use gpui::EntityInputHandler as _;
+            let Some(sel) = s.selected_text_range(false, window, cx) else {
+                return;
+            };
+            let value = s.value();
+            let before = utf16_prefix(&value, sel.range.end);
+            let Some(head) = before.get(..start) else {
+                return;
+            };
+            let from = head.encode_utf16().count();
+            s.replace_text_in_range(Some(from..sel.range.end), with, window, cx);
+        });
+    }
+
+    /// Puts `value` at the caret, which then sits after it. A field made
+    /// with a text to change uses this: `set_value` before the first frame
+    /// leaves the caret at the start.
+    pub fn insert(&self, value: &str, window: &mut Window, cx: &mut App) {
+        self.state.update(cx, |s, cx| {
+            gpui::EntityInputHandler::replace_text_in_range(s, None, value, window, cx)
+        });
     }
 
     /// Replaces the placeholder.
@@ -398,6 +495,14 @@ impl ComposerEditor {
             })
             .child(Textarea::new(&self.state))
     }
+
+    /// The element of a field made with [`Self::area`].
+    pub fn render_area(&self, id: ElementId) -> impl IntoElement + use<> {
+        gpui::div()
+            .id(id)
+            .w_full()
+            .child(Textarea::new(&self.state))
+    }
 }
 
 /// How a button looks.
@@ -449,6 +554,13 @@ impl Button {
         Self { inner }
     }
 
+    /// Puts `icon` before the label.
+    #[must_use]
+    pub fn leading_icon(mut self, icon: IconName) -> Self {
+        self.inner = self.inner.icon(KitIcon::new(icon));
+        self
+    }
+
     /// Shows a busy spinner and ignores clicks.
     #[must_use]
     pub fn loading(mut self, loading: bool) -> Self {
@@ -460,6 +572,13 @@ impl Button {
     #[must_use]
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.inner = gpui_kit::component::Disableable::disabled(self.inner, disabled);
+        self
+    }
+
+    /// The small size (a message's hover bar).
+    #[must_use]
+    pub fn small(mut self) -> Self {
+        self.inner = self.inner.small();
         self
     }
 
@@ -509,6 +628,7 @@ type MenuHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 pub struct MenuItem {
     label: SharedString,
     danger: bool,
+    separator: bool,
     on_click: MenuHandler,
 }
 
@@ -527,7 +647,16 @@ impl MenuItem {
         Self {
             label,
             danger: false,
+            separator: false,
             on_click: Rc::new(on_click),
+        }
+    }
+
+    /// A line between groups of entries.
+    pub fn separator() -> Self {
+        Self {
+            separator: true,
+            ..Self::labelled(SharedString::default(), |_, _| {})
         }
     }
 
@@ -537,24 +666,65 @@ impl MenuItem {
         self.danger = true;
         self
     }
+
+    /// The entry's label ("" for a separator).
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+
+    /// Whether the entry is a separator line.
+    pub fn is_separator(&self) -> bool {
+        self.separator
+    }
+
+    /// Runs the entry as a click on it does: for callers that drive a menu
+    /// without a pointer (tests, keyboard shortcuts).
+    pub fn activate(&self, window: &mut Window, cx: &mut App) {
+        (self.on_click)(window, cx);
+    }
+}
+
+fn fill_menu(mut menu: PopupMenu, items: &[MenuItem]) -> PopupMenu {
+    for item in items {
+        if item.separator {
+            menu = menu.separator();
+            continue;
+        }
+        let f = Rc::clone(&item.on_click);
+        let mut entry = PopupMenuItem::new(item.label.clone()).on_click(move |_, w, cx| f(w, cx));
+        if item.danger {
+            entry = entry.danger();
+        }
+        menu = menu.item(entry);
+    }
+    menu
 }
 
 impl Button {
     /// Opens a menu of `items` under the button on click.
     pub fn with_menu(self, items: Vec<MenuItem>) -> impl IntoElement {
-        self.inner.dropdown_menu(move |mut menu, _, _| {
-            for item in &items {
-                let f = Rc::clone(&item.on_click);
-                let mut entry =
-                    PopupMenuItem::new(item.label.clone()).on_click(move |_, w, cx| f(w, cx));
-                if item.danger {
-                    entry = entry.danger();
-                }
-                menu = menu.item(entry);
-            }
-            menu
-        })
+        self.inner
+            .dropdown_menu(move |menu, _, _| fill_menu(menu, &items))
     }
+
+    /// Opens the menu `items` builds when clicked (built at each opening,
+    /// so it shows the state of that moment).
+    pub fn with_menu_from(
+        self,
+        items: impl Fn(&App) -> Vec<MenuItem> + 'static,
+    ) -> impl IntoElement {
+        self.inner
+            .dropdown_menu(move |menu, _, cx| fill_menu(menu, &items(cx)))
+    }
+}
+
+/// Opens the menu `items` builds on a right click (or Shift+F10) on `el`.
+pub fn context_menu(
+    el: gpui::Stateful<gpui::Div>,
+    items: impl Fn(&App) -> Vec<MenuItem> + 'static,
+) -> impl IntoElement {
+    use gpui_kit::component::menu::ContextMenuExt as _;
+    el.context_menu(move |menu, _, cx| fill_menu(menu, &items(cx)))
 }
 
 /// A tick box with a label.
@@ -593,6 +763,18 @@ impl IntoElement for CheckBox {
     fn into_element(self) -> Self::Element {
         self.inner.into_element()
     }
+}
+
+/// The start of `s` up to UTF-16 offset `end` (clamped, on a char edge).
+fn utf16_prefix(s: &str, end: usize) -> &str {
+    let mut units = 0;
+    for (at, c) in s.char_indices() {
+        if units >= end {
+            return &s[..at];
+        }
+        units += c.len_utf16();
+    }
+    s
 }
 
 /// A tooltip builder for `.tooltip(...)` on an element: shows `text`.

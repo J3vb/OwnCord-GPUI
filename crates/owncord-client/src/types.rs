@@ -4,20 +4,30 @@
 
 pub use crate::flow::FailureKind;
 pub use crate::voice::{CallMedia, CallStatus};
+pub use owncord_core::ThreadQuery;
+pub use owncord_core::actions::{ActionOutcome, Affordances, MessageAction, affordances};
+pub use owncord_core::threads::{
+    ThreadAction, ThreadRow, auto_archive_is_valid, thread_name_is_valid,
+};
 pub use owncord_core::{
     AlertSink, AttemptId, Byline, ChannelRow, ConnectionState, Delta, DeltaGroup, DeltaKind,
     DeltaSink, DmPeer, DmRow, FailReason, GameActivity, HistoryEdge, ListeningActivity, LiveAlert,
-    MemberRow, MemberTimeout, Mentions, MessageKey, MessageRow, PresenceRow, Rev, RoleRow,
-    RowState, SEARCH_PAGE, SearchFailure, SearchRequest, SearchSort, SharedAccumulator, UnreadRow,
+    MemberRow, MemberTimeout, Mentions, MessageKey, MessageRow, PresenceRow, Reaction, ReplyRef,
+    ReplySnippet, ReplyTo, RequestPreview, RequestRow, RequestSender, Rev, RoleRow, RowState,
+    SEARCH_PAGE, SearchFailure, SearchRequest, SearchSort, SharedAccumulator, UnreadRow,
     VisiblePanes, WindowKey, rich_of,
 };
+pub use owncord_core::{LinkCards, ServerPolicies};
+pub use owncord_persist::AppPaths;
 pub use owncord_proto::RequestId;
 pub use owncord_proto::payloads::{
-    ChannelKind, MAX_MESSAGE_CHARS, MessageKind, SearchHit, SearchPage, UserStatus, VoiceStateRow,
-    message_too_long,
+    Attachment, ChannelKind, GroupEvent, ImageHash, LinkPreview, LinkPreviewImage,
+    MAX_MESSAGE_CHARS, MAX_THREAD_NAME_CHARS, MessageKind, ReactionAction, ReactionUser, SearchHit,
+    SearchPage, ThreadInfo, UserStatus, VoiceStateRow, message_too_long,
 };
 pub use owncord_proto::{
-    CategoryId, ChannelId, ClientMessageId, MessageId, RoleId, SessionId, UserId,
+    CategoryId, ChannelId, ChatMessageKind, ClientMessageId, DmRequestId, MessageId, RoleId,
+    SessionId, UserId, WsErrorCode,
 };
 pub use owncord_transport::{AddrError, PendingCert, PinStore, ServerAddr, ServerKey};
 pub use owncord_voice_api::{

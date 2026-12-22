@@ -11,6 +11,7 @@ mod actions;
 mod channels;
 mod chat;
 mod connection;
+mod dm_requests;
 mod dms;
 mod link_preview;
 mod members;
@@ -22,6 +23,7 @@ mod ready;
 mod rest;
 mod search;
 mod server;
+mod threads;
 mod voice;
 
 pub use actions::{
@@ -31,7 +33,7 @@ pub use actions::{
 pub use channels::{ChannelCreate, ChannelDelete, ChannelUpdate};
 pub use chat::{
     Attachment, ChannelFocus, ChatDeleted, ChatEdited, ChatMessage, ChatSend, ChatSendOk,
-    ImportedAuthor, MAX_MESSAGE_CHARS, MessageAuthor, MessageKind, ReferencedAuthor,
+    GroupEvent, ImportedAuthor, MAX_MESSAGE_CHARS, MessageAuthor, MessageKind, ReferencedAuthor,
     ReferencedMessage, ThreadFocus, Timestamp, WebhookAuthor, message_too_long,
 };
 pub use connection::{
@@ -39,8 +41,12 @@ pub use connection::{
     NotificationDefault, NotificationLevel, Ping, Pong, ReplaySource, SelfUser, ServerRestart,
     ServerSettings, UploadPolicy, VideoBitrateCap, VoiceTextChat,
 };
+pub use dm_requests::{
+    DmRequest, DmRequestItem, DmRequestList, DmRequestPreview, DmRequestSender, DmRequestState,
+};
 pub use dms::{
-    DmChannelClose, DmChannelOpen, DmList, DmSummary, DmUser, OpenDmReply, OpenDmRequest,
+    AddGroupMembersRequest, CreateGroupDmRequest, DmChannelClose, DmChannelOpen, DmList, DmSummary,
+    DmUser, OpenDmReply, OpenDmRequest, RenameGroupDmRequest, TransferGroupOwnerRequest,
 };
 pub use link_preview::{
     ImageHash, LinkPreview, LinkPreviewImage, MAX_CARD_TEXT_BYTES, MAX_CARD_URL_BYTES,
@@ -62,13 +68,18 @@ pub use presence::{
 pub use read_state::{ActivityEntry, ChannelActivity, MarkRead, MentionCount, ReadState};
 pub use ready::{Capabilities, ChannelKind, Ready, ReadyCategory, ReadyChannel, VoiceStateRow};
 pub use rest::{
-    AroundPage, HealthReply, LoginOutcome, LoginReply, LoginRequest, MessagePage, RestError,
-    RestUser, VerifyTotpRequest,
+    AroundPage, HealthReply, LoginOutcome, LoginReply, LoginRequest, MessagePage, ReactionUser,
+    ReactionUsers, RestError, RestUser, VerifyTotpRequest,
 };
 pub use search::{SearchHit, SearchPage, SearchSticker, SearchUser};
 pub use server::{
     ChannelCategories, EmojiUpdate, NsfwAck, ServerSettingsUpdate, SidebarPinOk, SidebarPins,
     SidebarPinsUpdate, StickerUpdate, UploadPolicyUpdate, WireCategory, WireEmoji, WireSticker,
+};
+pub use threads::{
+    AUTO_ARCHIVE_MINUTES, MAX_THREAD_NAME_CHARS, ThreadChanged, ThreadCreate, ThreadCreateOk,
+    ThreadDelete, ThreadDeleted, ThreadFollow, ThreadFollowOk, ThreadFollowUpdate, ThreadInfo,
+    ThreadPage, ThreadUpdate, ThreadUpdateOk,
 };
 pub use voice::{
     VoiceDeafen, VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn,

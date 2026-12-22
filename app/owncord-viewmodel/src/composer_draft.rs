@@ -11,6 +11,8 @@ use std::collections::{HashMap, HashSet};
 
 use owncord_client::types::{ChannelId, SessionId};
 
+use crate::autocomplete::PickedMention;
+
 /// The conversation a draft belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DraftKey {
@@ -24,6 +26,8 @@ pub struct DraftKey {
 #[derive(Debug, Default)]
 pub struct ComposerDrafts {
     drafts: HashMap<DraftKey, String>,
+    /// The mentions picked in each draft (sent as id tokens).
+    picks: HashMap<DraftKey, Vec<PickedMention>>,
     /// Sessions that ended (ids are never reused): text parked for them
     /// after the end, by a view that has not caught up yet, is dropped.
     ended: HashSet<SessionId>,
@@ -51,9 +55,25 @@ impl ComposerDrafts {
             || self.removed.contains(&key)
         {
             self.drafts.remove(&key);
+            self.picks.remove(&key);
         } else {
             self.drafts.insert(key, text);
         }
+    }
+
+    /// Parks the mentions picked in the draft of `key`; kept only while the
+    /// draft is.
+    pub fn set_picks(&mut self, key: DraftKey, picks: Vec<PickedMention>) {
+        if picks.is_empty() || !self.drafts.contains_key(&key) {
+            self.picks.remove(&key);
+        } else {
+            self.picks.insert(key, picks);
+        }
+    }
+
+    /// Removes and returns the mentions picked in the draft of `key`.
+    pub fn take_picks(&mut self, key: DraftKey) -> Vec<PickedMention> {
+        self.picks.remove(&key).unwrap_or_default()
     }
 
     /// Removes and returns the draft of `key` (the composer takes it back).
@@ -68,6 +88,7 @@ impl ComposerDrafts {
         self.removed.retain(|k| k.session != session);
         let before = self.drafts.len();
         self.drafts.retain(|k, _| k.session != session);
+        self.picks.retain(|k, _| k.session != session);
         self.drafts.len() != before
     }
 
@@ -75,6 +96,7 @@ impl ComposerDrafts {
     pub fn channel_removed(&mut self, session: SessionId, channel: ChannelId) -> bool {
         let key = DraftKey { session, channel };
         self.removed.insert(key);
+        self.picks.remove(&key);
         self.drafts.remove(&key).is_some()
     }
 
@@ -108,6 +130,23 @@ mod tests {
         assert_eq!(d.take(key(1, 10)), "你好");
         assert_eq!(d.take(key(1, 10)), "");
         assert!(d.is_empty());
+    }
+
+    #[test]
+    fn picks_live_with_their_draft() {
+        let pick = PickedMention {
+            text: "@a".into(),
+            token: "<@1>".into(),
+        };
+        let mut d = ComposerDrafts::new();
+        d.set_picks(key(1, 10), vec![pick.clone()]);
+        assert!(d.take_picks(key(1, 10)).is_empty(), "no draft, no picks");
+        d.set(key(1, 10), "@a hi");
+        d.set_picks(key(1, 10), vec![pick.clone()]);
+        assert_eq!(d.take_picks(key(1, 10)), std::slice::from_ref(&pick));
+        d.set_picks(key(1, 10), vec![pick.clone()]);
+        d.session_ended(SessionId::new(1).unwrap());
+        assert!(d.take_picks(key(1, 10)).is_empty());
     }
 
     #[test]

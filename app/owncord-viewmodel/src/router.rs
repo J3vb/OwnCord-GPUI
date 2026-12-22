@@ -11,18 +11,23 @@ use gpui::{App, AppContext as _, Entity, Task, WeakEntity};
 use jiff::tz::TimeZone;
 use owncord_bridge::{EventPump, PumpBudget, Wake};
 use owncord_client::types::{
-    CallStatus, ChannelId, ChannelKind, DeltaGroup, DeltaKind, SessionId, SharedAccumulator,
-    UserId, WindowKey,
+    CallStatus, ChannelId, ChannelKind, DeltaGroup, DeltaKind, ServerPolicies, SessionId,
+    SharedAccumulator, UserId, WindowKey,
 };
 
 use crate::activity::Activity;
 use crate::channel_tree::ChannelTree;
 use crate::composer_draft::ComposerDrafts;
+use crate::direct::DirectMessages;
+use crate::emoji_catalog::RecentEmoji;
 use crate::member_list::MemberList;
 use crate::message_window::MessageWindow;
 use crate::navigator::Navigator;
+use crate::pins::PinChanges;
+use crate::requests::DmRequests;
 use crate::server_list::ServerList;
 use crate::source::AccumulatorSource;
+use crate::threads::ThreadList;
 use crate::voice::{Moderation, VoiceCall, VoiceControl, VoiceRoster};
 
 /// Most ended sessions remembered (their late groups are dropped). Session
@@ -40,6 +45,10 @@ pub struct Applied {
     pub members: bool,
     /// Unread counters or typing changed.
     pub activity: bool,
+    /// The DM list changed.
+    pub dms: bool,
+    /// The waiting message requests changed.
+    pub requests: bool,
     /// Message windows that changed.
     pub windows: usize,
     /// The group ended its session.
@@ -60,14 +69,26 @@ pub struct ViewModels {
     pub members: Entity<MemberList>,
     /// Unread counters and typing, by session.
     pub activity: Entity<Activity>,
+    /// The open DMs, by session.
+    pub direct: Entity<DirectMessages>,
+    /// The waiting DM message requests, by session (D-136).
+    pub requests: Entity<DmRequests>,
     /// Navigation.
     pub navigator: Entity<Navigator>,
     /// Unsent composer text per conversation (no observers).
     pub drafts: Entity<ComposerDrafts>,
     /// The call and the user's own mute and deafen (voice panel, user bar).
     pub voice: Entity<VoiceCall>,
+    /// Pin changes per channel (the pins list).
+    pub pins: Entity<PinChanges>,
+    /// The threads each session knows (chips, the thread panel).
+    pub threads: Entity<ThreadList>,
+    /// The emoji the viewer picked last (picker, quick reactions).
+    pub recent_emoji: Entity<RecentEmoji>,
     /// Who is in which voice channel, per session.
     rosters: HashMap<SessionId, VoiceRoster>,
+    /// Each session's server policies (link cards, upload limits).
+    policies: HashMap<SessionId, Arc<ServerPolicies>>,
     windows: HashMap<WindowKey, Entity<MessageWindow>>,
     tz: TimeZone,
     ended: Vec<SessionId>,
@@ -93,10 +114,16 @@ impl ViewModels {
             tree: cx.new(|_| ChannelTree::new()),
             members: cx.new(|_| MemberList::new()),
             activity: cx.new(|_| Activity::new()),
+            direct: cx.new(|_| DirectMessages::new()),
+            requests: cx.new(|_| DmRequests::new()),
             navigator: cx.new(|_| Navigator::new()),
             drafts: cx.new(|_| ComposerDrafts::new()),
             voice: cx.new(|_| VoiceCall::new()),
+            pins: cx.new(|_| PinChanges::new()),
+            threads: cx.new(|_| ThreadList::new()),
+            recent_emoji: cx.new(|_| RecentEmoji::new()),
             rosters: HashMap::new(),
+            policies: HashMap::new(),
             windows: HashMap::new(),
             tz,
             ended: Vec::new(),
@@ -105,9 +132,37 @@ impl ViewModels {
         }
     }
 
+    /// `session`'s server policies; the defaults until its `auth_ok`.
+    pub fn policies(&self, session: SessionId) -> Arc<ServerPolicies> {
+        self.policies.get(&session).cloned().unwrap_or_default()
+    }
+
+    /// Whether `session`'s server has threads (a message may start one).
+    pub fn threads_enabled(&self, session: SessionId) -> bool {
+        self.policies.get(&session).is_some_and(|p| p.threads)
+    }
+
+    /// Whether `session`'s server builds link cards (read per drawn row,
+    /// so no allocation).
+    pub fn link_cards(&self, session: SessionId) -> bool {
+        self.policies.get(&session).is_some_and(|p| p.link_cards)
+    }
+
     /// The time zone message times are shown in.
     pub fn tz(&self) -> &TimeZone {
         &self.tz
+    }
+
+    /// Every open window measures its rows again: something every row
+    /// draws by changed outside the deltas (the choice for content from
+    /// other sites, UI-21).
+    pub fn redraw_windows(&self, cx: &mut App) {
+        for w in self.windows.values() {
+            w.update(cx, |w, cx| {
+                w.redraw_all();
+                cx.notify();
+            });
+        }
     }
 
     /// The window entity for `key` if one exists; never creates one.
@@ -157,6 +212,7 @@ impl ViewModels {
         // tree or the names they show changed.
         let mut voice = false;
         let mut names = false;
+        let mut pins = false;
         for delta in &group.deltas {
             match &delta.kind {
                 DeltaKind::VoiceRosterChanged { roster } => {
@@ -186,13 +242,44 @@ impl ViewModels {
                         });
                     }
                 }
+                DeltaKind::ThreadsChanged { threads } => {
+                    self.threads.update(cx, |t, cx| {
+                        t.set(session, Arc::clone(threads));
+                        cx.notify();
+                    });
+                }
+                DeltaKind::PoliciesChanged { policies } => {
+                    let cards = self.link_cards(session) != policies.link_cards;
+                    self.policies.insert(session, Arc::clone(policies));
+                    // Embeds under messages follow the link-card switch.
+                    if cards {
+                        for (key, w) in &self.windows {
+                            w.update(cx, |w, _| w.redraw_all());
+                            if !touched.contains(key) {
+                                touched.push(*key);
+                            }
+                        }
+                    }
+                }
+                DeltaKind::PinsChanged { channel } => {
+                    self.pins.update(cx, |p, _| p.changed(session, *channel));
+                    pins = true;
+                }
                 DeltaKind::SessionEnded => {
                     out.ended = true;
+                    self.pins.update(cx, |p, _| p.session_ended(session));
+                    self.threads.update(cx, |t, cx| {
+                        t.session_ended(session);
+                        cx.notify();
+                    });
+                    self.policies.remove(&session);
                     voice |= self.rosters.remove(&session).is_some();
                     self.voice.update(cx, |v, _| v.session_ended(session));
                     out.tree |= self.tree.update(cx, |t, _| t.apply(delta));
                     out.members |= self.members.update(cx, |m, _| m.apply(delta));
                     out.activity |= self.activity.update(cx, |a, _| a.apply(delta));
+                    out.dms |= self.direct.update(cx, |d, _| d.apply(delta));
+                    out.requests |= self.requests.update(cx, |r, _| r.apply(delta));
                     for (key, w) in &self.windows {
                         if w.update(cx, |w, _| w.apply(delta)) && !touched.contains(key) {
                             touched.push(*key);
@@ -209,10 +296,15 @@ impl ViewModels {
                     out.members |= changed;
                     voice |= changed;
                 }
-                DeltaKind::UnreadChanged { .. }
-                | DeltaKind::TypingChanged { .. }
-                | DeltaKind::DmsChanged { .. } => {
+                DeltaKind::UnreadChanged { .. } | DeltaKind::TypingChanged { .. } => {
                     out.activity |= self.activity.update(cx, |a, _| a.apply(delta));
+                }
+                DeltaKind::DmsChanged { .. } => {
+                    out.activity |= self.activity.update(cx, |a, _| a.apply(delta));
+                    out.dms |= self.direct.update(cx, |d, _| d.apply(delta));
+                }
+                DeltaKind::DmRequestsChanged { .. } => {
+                    out.requests |= self.requests.update(cx, |r, _| r.apply(delta));
                 }
                 kind => {
                     if let Some(key) = kind.window() {
@@ -227,6 +319,9 @@ impl ViewModels {
         if names {
             self.refresh_channel_names(cx);
         }
+        if pins {
+            self.pins.update(cx, |_, cx| cx.notify());
+        }
         if voice {
             out.tree |= self.refresh_voice(cx);
             self.refresh_moderation(cx);
@@ -236,6 +331,15 @@ impl ViewModels {
         }
         if out.members {
             self.members.update(cx, |_, cx| cx.notify());
+        }
+        if out.dms {
+            self.direct.update(cx, |_, cx| cx.notify());
+        }
+        if out.requests {
+            self.requests.update(cx, |_, cx| cx.notify());
+        }
+        if (out.dms || out.activity) && !out.ended {
+            self.observe_dms(session, cx);
         }
         if out.activity {
             let (unread, mentions) = self.activity.read(cx).totals(session);
@@ -262,7 +366,7 @@ impl ViewModels {
                 }
             });
             self.navigator.update(cx, |n, cx| {
-                if n.session() == Some(session) && n.show_connect() {
+                if n.session_ended(session) {
                     cx.notify();
                 }
             });
@@ -273,6 +377,27 @@ impl ViewModels {
 }
 
 impl ViewModels {
+    /// Checks `session`'s DM list against its tabs: a DM whose unread or
+    /// mentions rose gets its tab back, a DM that left loses it.
+    fn observe_dms(&mut self, session: SessionId, cx: &mut App) {
+        let activity = self.activity.read(cx);
+        let list: Vec<(ChannelId, u32)> = self
+            .direct
+            .read(cx)
+            .entries(session)
+            .iter()
+            .map(|e| {
+                let (unread, mentions) = activity.unread(session, e.id());
+                (e.id(), unread.saturating_add(mentions))
+            })
+            .collect();
+        self.navigator.update(cx, |n, cx| {
+            if n.observe_dms(session, &list) {
+                cx.notify();
+            }
+        });
+    }
+
     /// Rebuilds the tree's voice participants from its session's roster,
     /// the member names and the user's own speaking ring; a session with no
     /// roster has nobody in voice. Returns whether the tree changed (the

@@ -6,15 +6,18 @@
 //! Tabs appear only once their page works (no dead UI).
 
 pub mod actions;
+pub mod keybinds;
 pub mod pages;
+pub mod privacy;
+pub mod profile;
 pub mod window;
 
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{App, AppContext as _, Entity, SharedString, Task};
-use owncord_client::SettingsStore;
-use owncord_client::types::{DeviceInfo, SessionId};
+use owncord_client::types::{DeviceInfo, SessionId, UserId};
+use owncord_client::{DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError, SettingsStore};
 use owncord_ui::DestinationRegistry;
 use owncord_viewmodel::{RouteKind, ViewModels};
 
@@ -30,6 +33,42 @@ pub trait SettingsActions: 'static {
 
     /// Logs out of `session` after the user confirmed (UI-17).
     fn log_out(&self, session: SessionId, cx: &mut App);
+
+    /// Saves the changed profile fields of the user signed in on
+    /// `session`.
+    fn update_profile(
+        &self,
+        session: SessionId,
+        changes: ProfileChanges,
+        cx: &mut App,
+    ) -> Task<Result<(), ProfileEditError>>;
+
+    /// Who may start a direct message with the user on `session`.
+    fn dm_privacy(&self, session: SessionId, cx: &mut App)
+    -> Task<Result<DmPrivacy, PrivacyError>>;
+
+    /// Sets them; answers with what the server stored.
+    fn set_dm_privacy(
+        &self,
+        session: SessionId,
+        value: DmPrivacy,
+        cx: &mut App,
+    ) -> Task<Result<DmPrivacy, PrivacyError>>;
+
+    /// The users the user on `session` has blocked.
+    fn blocked_users(
+        &self,
+        session: SessionId,
+        cx: &mut App,
+    ) -> Task<Result<Vec<UserId>, PrivacyError>>;
+
+    /// Unblocks `user`.
+    fn unblock(
+        &self,
+        session: SessionId,
+        user: UserId,
+        cx: &mut App,
+    ) -> Task<Result<(), PrivacyError>>;
 
     /// The app version shown in the nav and on About.
     fn version(&self) -> SharedString;

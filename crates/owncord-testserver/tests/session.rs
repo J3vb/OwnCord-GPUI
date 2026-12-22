@@ -115,6 +115,10 @@ impl Harness {
             connector,
             history,
             dms: server.dms(),
+            assets: server.assets(),
+            profile_source: server.profile(),
+            privacy_source: server.privacy(),
+            warm: None,
             clock: Arc::new(clock.clone()),
             sink: acc.clone(),
             alerts: None,
@@ -1816,5 +1820,42 @@ async fn server_wide_frames_reach_the_view_and_an_older_pin_list_is_ignored() {
         h.handle.counters().decode_failures.load(Ordering::SeqCst),
         0
     );
+    h.finish().await;
+}
+
+/// F5b: neither set is in `ready`, so each `ready` reads the emoji and
+/// sticker lists; a reconnect reads them again and an emoji added while
+/// the session was away shows.
+#[tokio::test]
+async fn each_ready_reads_the_emoji_and_sticker_lists() {
+    let emoji = |id: i64, code: &str| json!({"id": id, "shortcode": code, "url": format!("/api/v1/emoji/{id}/image")});
+    let s = server();
+    s.set_assets(
+        vec![emoji(3, "wave")],
+        vec![json!({"id": 1, "name": "Hello", "emoji": null, "url": "/api/v1/stickers/1/image"})],
+    );
+    let mut h = Harness::mem(s);
+    h.connected().await;
+    h.until("lists read", Duration::from_secs(10), |h| {
+        h.pump();
+        h.view.emoji.len() == 1 && h.view.stickers.len() == 1
+    })
+    .await;
+    assert_eq!(&*h.view.stickers[0].name, "Hello");
+
+    h.server
+        .set_assets(vec![emoji(3, "wave"), emoji(4, "blob")], Vec::new());
+    h.server.cut_all();
+    h.until(
+        "read again after the reconnect",
+        Duration::from_secs(20),
+        |h| {
+            h.pump();
+            h.view.emoji.len() == 2 && h.view.stickers.is_empty()
+        },
+    )
+    .await;
+    assert!(h.server.emoji_reads() >= 2);
+    assert_eq!(&*h.view.emoji[0].shortcode, "blob");
     h.finish().await;
 }

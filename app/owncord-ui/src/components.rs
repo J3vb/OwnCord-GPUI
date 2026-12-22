@@ -365,6 +365,9 @@ pub struct MessageRowView {
     starts_group: bool,
     day: Option<SharedString>,
     detail: Option<(ElementId, SharedString)>,
+    reply: Option<AnyElement>,
+    footer: Option<AnyElement>,
+    toolbar: Option<AnyElement>,
 }
 
 impl MessageRowView {
@@ -384,7 +387,30 @@ impl MessageRowView {
             starts_group,
             day: None,
             detail: None,
+            reply: None,
+            footer: None,
+            toolbar: None,
         }
+    }
+
+    /// The hover bar (a [`HoverBar`]) at the row's top right, shown while
+    /// the pointer is over the row.
+    pub fn toolbar(mut self, bar: Option<AnyElement>) -> Self {
+        self.toolbar = bar;
+        self
+    }
+
+    /// The quote of the message this row replies to, above its head (a
+    /// [`ReplyLine`]); a reply always starts a group.
+    pub fn reply(mut self, quote: Option<AnyElement>) -> Self {
+        self.reply = quote;
+        self
+    }
+
+    /// Content under the body (the [`ReactionChips`]).
+    pub fn footer(mut self, footer: Option<AnyElement>) -> Self {
+        self.footer = footer;
+        self
     }
 
     /// A day divider labelled `label` above the row.
@@ -403,7 +429,8 @@ impl MessageRowView {
 
 const ROW_GROUP: &str = "message-row";
 
-fn day_divider(label: SharedString, t: &ThemeTokens) -> impl IntoElement {
+/// The line with a day's name that opens a day in a message list.
+pub fn day_divider(label: SharedString, t: &ThemeTokens) -> impl IntoElement {
     let c = t.colors;
     let line = || div().flex_1().h(px(1.)).bg(c.border);
     div()
@@ -432,7 +459,8 @@ impl RenderOnce for MessageRowView {
         let body = div()
             .text_size(t.text.lg)
             .line_height(relative(1.45))
-            .child(self.body);
+            .child(self.body)
+            .children(self.footer);
         let detail = self.detail.clone();
         let time = move |d: gpui::Div| match detail.clone() {
             Some((id, full)) => d
@@ -448,7 +476,18 @@ impl RenderOnce for MessageRowView {
             .pl(l.message_content_left)
             .pr(l.message_content_right)
             .py(px(2.))
-            .hover(move |s| s.bg(c.modifier_hover));
+            .hover(move |s| s.bg(c.modifier_hover))
+            .when_some(self.toolbar, |row, bar| {
+                row.child(
+                    div()
+                        .absolute()
+                        .top(px(-16.))
+                        .right(t.space.s4)
+                        .invisible()
+                        .group_hover(ROW_GROUP, |s| s.visible())
+                        .child(bar),
+                )
+            });
         let row = if self.starts_group {
             row.mt(if self.day.is_some() {
                 t.space.s2
@@ -456,32 +495,37 @@ impl RenderOnce for MessageRowView {
                 l.message_group_spacing
             })
             .min_h(px(44.))
+            .children(self.reply)
             .child(
                 div()
-                    .absolute()
-                    .left(t.space.s4)
-                    .top(px(4.))
-                    .child(Avatar::new(self.author.clone(), l.avatar_size)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_baseline()
-                    .gap(t.space.s2)
+                    .relative()
                     .child(
                         div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(t.text.lg)
-                            .text_color(c.text_normal)
-                            .truncate()
-                            .child(self.author),
+                            .absolute()
+                            .left(t.space.s4 - l.message_content_left)
+                            .top(px(2.))
+                            .child(Avatar::new(self.author.clone(), l.avatar_size)),
                     )
-                    .child(time(
+                    .child(
                         div()
-                            .text_size(t.text.xs)
-                            .text_color(c.text_muted)
-                            .child(self.time.clone()),
-                    )),
+                            .flex()
+                            .items_baseline()
+                            .gap(t.space.s2)
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_size(t.text.lg)
+                                    .text_color(c.text_normal)
+                                    .truncate()
+                                    .child(self.author),
+                            )
+                            .child(time(
+                                div()
+                                    .text_size(t.text.xs)
+                                    .text_color(c.text_muted)
+                                    .child(self.time.clone()),
+                            )),
+                    ),
             )
             .child(body)
             .into_any_element()
@@ -692,4 +736,373 @@ pub fn section_label(text: SharedString, cx: &App) -> impl IntoElement + use<> {
         .font_weight(FontWeight::BOLD)
         .text_color(t.colors.text_faint)
         .child(text)
+}
+
+/// What a reply quotes (UI-26).
+pub enum ReplyQuote {
+    /// The original: its author and first line, or `None` text when it has
+    /// only attachments.
+    Live {
+        /// The original's author.
+        author: UserText,
+        /// Its first line.
+        text: Option<UserText>,
+    },
+    /// The original is deleted or not loaded.
+    Deleted,
+}
+
+/// The quote above a reply (UI-26): a curved connector from the avatar
+/// gutter, a 16 px avatar, the author and the original's first line.
+#[derive(IntoElement)]
+pub struct ReplyLine {
+    quote: ReplyQuote,
+}
+
+impl ReplyLine {
+    /// The quote of `quote`.
+    pub fn new(quote: ReplyQuote) -> Self {
+        Self { quote }
+    }
+}
+
+/// The reply line's first line: up to the first line break.
+pub fn first_line(text: &str) -> &str {
+    text.lines().next().unwrap_or_default()
+}
+
+impl RenderOnce for ReplyLine {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = Theme::of(cx);
+        let c = t.colors;
+        let l = t.layout;
+        // From the middle of the avatar column up and right to the quote.
+        let gutter = l.message_content_left - t.space.s4;
+        let connector = div()
+            .absolute()
+            .left(t.space.s4 + l.avatar_size / 2. - l.message_content_left)
+            .top(px(9.))
+            .w(gutter - l.avatar_size / 2. - px(4.))
+            .h(px(10.))
+            .border_l_2()
+            .border_t_2()
+            .rounded_tl(px(6.))
+            .border_color(c.border_strong);
+        let line = div()
+            .debug_selector(|| "reply-line".into())
+            .relative()
+            .h(px(18.))
+            .flex()
+            .items_center()
+            .gap(t.space.s1)
+            .text_size(t.text.sm)
+            .text_color(c.text_muted)
+            .child(connector);
+        match self.quote {
+            ReplyQuote::Live { author, text } => {
+                let text = match text {
+                    Some(text) => div().truncate().child(text.0),
+                    None => div()
+                        .italic()
+                        .child(Text::new(Key::ReplyAttachment).resolve()),
+                };
+                line.child(Avatar::new(author.0.clone(), px(16.)))
+                    .child(
+                        div()
+                            .flex_none()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(c.text_normal)
+                            .child(author.0),
+                    )
+                    .child(text.min_w_0())
+            }
+            ReplyQuote::Deleted => {
+                line.child(div().italic().child(Text::new(Key::ReplyDeleted).resolve()))
+            }
+        }
+    }
+}
+
+/// One reaction under a message.
+#[derive(Clone)]
+pub struct Chip {
+    /// The emoji (a Unicode emoji or a custom `:shortcode:`).
+    pub emoji: SharedString,
+    /// How many reacted.
+    pub count: u32,
+    /// The viewer is one of them.
+    pub mine: bool,
+}
+
+/// Called with the index of the chip clicked.
+pub type OnChip = std::rc::Rc<dyn Fn(usize, &mut Window, &mut App)>;
+
+/// Builds the hover tooltip of the chip at the index.
+pub type ChipTooltip = std::rc::Rc<dyn Fn(usize, &mut Window, &mut App) -> gpui::AnyView>;
+
+/// The reaction chips under a message (UI-27): emoji and count, the
+/// viewer's own outlined in the accent with a tinted fill. A click toggles
+/// the viewer's reaction.
+#[derive(IntoElement)]
+pub struct ReactionChips {
+    id: ElementId,
+    chips: Vec<Chip>,
+    on_click: Option<OnChip>,
+    on_add: Option<OnPress>,
+    tooltip: Option<ChipTooltip>,
+}
+
+impl ReactionChips {
+    /// The chips of one message; `id` must be unique in the list.
+    pub fn new(id: impl Into<ElementId>, chips: Vec<Chip>) -> Self {
+        Self {
+            id: id.into(),
+            chips,
+            on_click: None,
+            on_add: None,
+            tooltip: None,
+        }
+    }
+
+    /// Hovering a chip shows the view `f` builds (who reacted).
+    #[must_use]
+    pub fn tooltip(mut self, f: ChipTooltip) -> Self {
+        self.tooltip = Some(f);
+        self
+    }
+
+    /// Clicks toggle the viewer's reaction; without it the chips only show.
+    #[must_use]
+    pub fn on_click(mut self, f: OnChip) -> Self {
+        self.on_click = Some(f);
+        self
+    }
+
+    /// Adds the + chip after the others ("Add Reaction"), which calls `f`.
+    #[must_use]
+    pub fn on_add(mut self, f: OnPress) -> Self {
+        self.on_add = Some(f);
+        self
+    }
+}
+
+impl RenderOnce for ReactionChips {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = Theme::of(cx);
+        let c = t.colors;
+        let mut tint = c.accent;
+        tint.a = 0.15;
+        div()
+            .flex()
+            .flex_wrap()
+            .gap(t.space.s1)
+            .mt(t.space.s1)
+            .children(self.chips.into_iter().enumerate().map(|(ix, chip)| {
+                let chip_el = div()
+                    .debug_selector(move || format!("reaction-chip-{ix}"))
+                    .id(ElementId::NamedChild(
+                        std::sync::Arc::new(self.id.clone()),
+                        ix.to_string().into(),
+                    ))
+                    .h(px(24.))
+                    .px(t.space.s2)
+                    .flex()
+                    .items_center()
+                    .gap(t.space.s1)
+                    .rounded(t.radius.md)
+                    .border_1()
+                    .text_size(t.text.sm)
+                    .map(|d| {
+                        if chip.mine {
+                            d.border_color(c.accent).bg(tint).text_color(c.accent_text)
+                        } else {
+                            d.border_color(gpui::transparent_black())
+                                .bg(c.bg_secondary)
+                                .text_color(c.text_muted)
+                        }
+                    })
+                    .child(chip.emoji)
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(chip.count.to_string()),
+                    );
+                let chip_el = match &self.tooltip {
+                    Some(f) => {
+                        let f = std::rc::Rc::clone(f);
+                        chip_el.tooltip(move |window, cx| f(ix, window, cx))
+                    }
+                    None => chip_el,
+                };
+                match &self.on_click {
+                    Some(f) => {
+                        let f = std::rc::Rc::clone(f);
+                        chip_el
+                            .cursor_pointer()
+                            .hover(move |s| s.border_color(c.border_strong))
+                            .on_click(move |_, window, cx| f(ix, window, cx))
+                    }
+                    None => chip_el,
+                }
+            }))
+            .when_some(self.on_add, |d, f| {
+                d.child(
+                    div()
+                        .debug_selector(|| "reaction-add".into())
+                        .id(ElementId::NamedChild(
+                            std::sync::Arc::new(self.id.clone()),
+                            "add".into(),
+                        ))
+                        .h(px(24.))
+                        .px(t.space.s2)
+                        .flex()
+                        .items_center()
+                        .rounded(t.radius.md)
+                        .border_1()
+                        .border_color(gpui::transparent_black())
+                        .bg(c.bg_secondary)
+                        .text_color(c.text_muted)
+                        .cursor_pointer()
+                        .hover(move |s| s.border_color(c.border_strong).text_color(c.text_normal))
+                        .tooltip(crate::kit::tooltip(
+                            Text::new(Key::MenuAddReaction).resolve(),
+                        ))
+                        .child(crate::kit::icon(IconName::FaceSlightlySmilingPlus).size(px(16.)))
+                        .on_click(move |_, window, cx| f(window, cx)),
+                )
+            })
+    }
+}
+
+/// A hover bar button's handler.
+type OnPress = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// One button of a [`HoverBar`].
+pub struct HoverButton {
+    id: ElementId,
+    look: HoverLook,
+    on_click: OnPress,
+}
+
+enum HoverLook {
+    Emoji(SharedString, Text),
+    Icon(IconName, Text),
+}
+
+impl HoverButton {
+    /// A quick reaction with `emoji`, named `label` in its tooltip.
+    pub fn emoji(
+        id: impl Into<ElementId>,
+        emoji: SharedString,
+        label: Text,
+        on_click: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            look: HoverLook::Emoji(emoji, label),
+            on_click: std::rc::Rc::new(on_click),
+        }
+    }
+
+    /// An icon button named `label`.
+    pub fn icon(
+        id: impl Into<ElementId>,
+        icon: IconName,
+        label: Text,
+        on_click: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            look: HoverLook::Icon(icon, label),
+            on_click: std::rc::Rc::new(on_click),
+        }
+    }
+}
+
+/// The floating bar over a hovered message (UI-25): quick reactions and
+/// action icons, then More, which opens the message menu.
+#[derive(IntoElement)]
+pub struct HoverBar {
+    buttons: Vec<HoverButton>,
+    more: Option<(ElementId, MenuSource)>,
+}
+
+/// Builds the message menu when it opens.
+pub type MenuSource = std::rc::Rc<dyn Fn(&App) -> Vec<crate::kit::MenuItem>>;
+
+impl HoverBar {
+    /// A bar of `buttons`.
+    pub fn new(buttons: Vec<HoverButton>) -> Self {
+        Self {
+            buttons,
+            more: None,
+        }
+    }
+
+    /// Ends the bar with More, opening the menu `items` builds.
+    #[must_use]
+    pub fn more(mut self, id: impl Into<ElementId>, items: MenuSource) -> Self {
+        self.more = Some((id.into(), items));
+        self
+    }
+}
+
+impl RenderOnce for HoverBar {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = Theme::of(cx);
+        let c = t.colors;
+        div()
+            .debug_selector(|| "hover-bar".into())
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .p(px(2.))
+            .rounded(t.radius.md)
+            .bg(c.bg_secondary)
+            .border_1()
+            .border_color(c.border)
+            .shadow_md()
+            .children(self.buttons.into_iter().map(|b| {
+                let f = b.on_click;
+                let selector = format!("hover-{}", b.id);
+                match b.look {
+                    HoverLook::Emoji(emoji, label) => div()
+                        .debug_selector(move || selector.clone())
+                        .id(b.id)
+                        .size(px(28.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(t.radius.sm)
+                        .cursor_pointer()
+                        .text_size(t.text.lg)
+                        .hover(move |s| s.bg(c.modifier_hover))
+                        .tooltip(crate::kit::tooltip(label.resolve()))
+                        .on_click(move |_, window, cx| f(window, cx))
+                        .child(emoji)
+                        .into_any_element(),
+                    HoverLook::Icon(icon, label) => div()
+                        .debug_selector(move || selector.clone())
+                        .child(
+                            crate::kit::Button::icon(b.id, icon, label)
+                                .small()
+                                .on_click(move |window, cx| f(window, cx)),
+                        )
+                        .into_any_element(),
+                }
+            }))
+            .when_some(self.more, |d, (id, items)| {
+                d.child(
+                    div().debug_selector(|| "hover-more".into()).child(
+                        crate::kit::Button::icon(
+                            id,
+                            IconName::Ellipsis,
+                            Text::new(Key::ActionMore),
+                        )
+                        .small()
+                        .with_menu_from(move |cx| items(cx)),
+                    ),
+                )
+            })
+    }
 }

@@ -14,7 +14,7 @@ use owncord_client::platform::{
     SystemTray, TaskbarBadge, TrayCommand, TrayModel, TrayText, TrayUpdate, server_key_for,
 };
 use owncord_client::types::{ChannelId, SessionId};
-use owncord_viewmodel::{ServerList, ViewModels};
+use owncord_viewmodel::{Activity, ServerList, ViewModels};
 
 /// The main window, once open, and whether one is being opened (so a
 /// launch or click meanwhile does not open a second).
@@ -94,30 +94,55 @@ impl gpui::Global for TrayUnread {}
 /// The unread mentions over the signed-in servers. A signed-out server's
 /// count is not counted; the sum saturates.
 pub fn unread_mentions(servers: &ServerList) -> u32 {
+    unread_badge(servers, &Activity::new())
+}
+
+/// The badge count (the current client's `unreadBadge.ts`): each
+/// signed-in server's mentions plus the unread messages of its open DMs (a
+/// DM is a person writing to you, so each message counts). Saturates.
+pub fn unread_badge(servers: &ServerList, activity: &Activity) -> u32 {
     servers
         .entries()
         .iter()
-        .filter(|e| e.session.is_some())
-        .fold(0, |sum, e| sum.saturating_add(e.mentions))
+        .filter_map(|e| e.session.map(|s| (s, e.mentions)))
+        .fold(0, |sum, (s, mentions)| {
+            sum.saturating_add(mentions)
+                .saturating_add(activity.dm_unread(s))
+        })
 }
 
 /// Keeps the tray's and the taskbar's unread count in step with the
-/// server list for as long as the returned subscription lives. Call when
-/// the tray is started.
-pub fn watch_unread(models: &Entity<ViewModels>, text: TrayText, cx: &mut App) -> Subscription {
+/// server list and the DM counters for as long as the returned
+/// subscriptions live. Call when the tray is started.
+pub fn watch_unread(
+    models: &Entity<ViewModels>,
+    text: TrayText,
+    cx: &mut App,
+) -> [Subscription; 2] {
     cx.set_global(TrayUnread {
         model: TrayModel::default(),
         text,
     });
     cx.set_global(Taskbar(TaskbarBadge::new(APP_ID)));
-    let servers = models.read(cx).servers.clone();
-    cx.observe(&servers, |servers, cx| {
-        let unread = unread_mentions(servers.read(cx));
-        if cx.global_mut::<TrayUnread>().model.set_unread(unread) {
-            push_menu(cx);
-            push_badge(cx);
+    let (servers, activity) = {
+        let m = models.read(cx);
+        (m.servers.clone(), m.activity.clone())
+    };
+    let recount = {
+        let (servers, activity) = (servers.clone(), activity.clone());
+        move |cx: &mut App| {
+            let count = unread_badge(servers.read(cx), activity.read(cx));
+            if cx.global_mut::<TrayUnread>().model.set_unread(count) {
+                push_menu(cx);
+                push_badge(cx);
+            }
         }
-    })
+    };
+    let on_activity = recount.clone();
+    [
+        cx.observe(&servers, move |_, cx| recount(cx)),
+        cx.observe(&activity, move |_, cx| on_activity(cx)),
+    ]
 }
 
 /// The taskbar badge, beside the tray's count.
@@ -150,6 +175,12 @@ fn push_badge_on(window: Option<NativeWindow>, cx: &mut App) {
         .map(|t| (t.model.unread(), t.model.menu(&t.text).tooltip))
     else {
         return;
+    };
+    // Unread badge off: the taskbar shows none; the tray keeps its count.
+    let count = if crate::notifications::badge_on(cx) {
+        count
+    } else {
+        0
     };
     let Some(update) = cx
         .try_global::<Taskbar>()

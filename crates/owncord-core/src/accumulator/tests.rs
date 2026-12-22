@@ -43,6 +43,8 @@ fn row(id: i64, text: &str) -> Arc<MessageRow> {
         reply: None,
         reactions: Arc::default(),
         pinned: false,
+        thread: None,
+        group_event: None,
         state: RowState::Delivered,
     })
 }
@@ -509,6 +511,40 @@ fn roles_and_timeouts_are_last_write_wins() {
         .flat_map(|g| g.deltas.iter().map(|d| &d.kind))
         .collect();
     assert_eq!(kinds, vec![&role("b"), &none]);
+}
+
+#[test]
+fn dm_requests_are_last_write_wins_and_the_session_end_clears_them() {
+    fn item(id: i64) -> Arc<crate::dm_requests::RequestRow> {
+        let mut s = crate::dm_requests::RequestState::new();
+        let read = s.begin_read();
+        let item: owncord_proto::payloads::DmRequestItem =
+            serde_json::from_value(serde_json::json!({"id": id, "channel_id": id + 100,
+                "sender": {"id": 9, "username": "s"}}))
+            .unwrap();
+        s.apply_list(read, &[item]);
+        s.get(owncord_proto::DmRequestId::new(id).unwrap())
+            .unwrap()
+            .clone()
+    }
+    let with = |ids: &[i64]| DeltaKind::DmRequestsChanged {
+        requests: ids.iter().map(|i| item(*i)).collect(),
+    };
+    let mut a = DeltaAccumulator::new();
+    a.push(group(1, 1, vec![with(&[1, 2])]));
+    a.push(group(1, 2, vec![with(&[2])]));
+    let all = a.take_all();
+    let kinds: Vec<&DeltaKind> = all
+        .iter()
+        .flat_map(|g| g.deltas.iter().map(|d| &d.kind))
+        .collect();
+    assert_eq!(kinds, vec![&with(&[2])]);
+
+    let mut view = DeltaView::default();
+    view.apply_all(all.iter());
+    assert_eq!(view.dm_requests.len(), 1);
+    view.apply_group(&group(1, 3, vec![DeltaKind::SessionEnded]));
+    assert!(view.dm_requests.is_empty());
 }
 
 // ---- property test -------------------------------------------------------

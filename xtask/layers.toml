@@ -54,6 +54,12 @@ names = ["owncord-testutil", "owncord-testserver", "owncord-bench", "owncord-rea
 "rustls*" = ["owncord-transport"]
 "webpki-roots" = ["owncord-transport"]
 "livekit-net" = ["owncord-transport"]
+# External-content broker: Open Graph parsing (EXT-3, D-159).
+"html5ever" = ["owncord-transport"]
+"markup5ever" = ["owncord-transport"]
+# The current client's webview storage, read for the import: persist only (D-183).
+"rusty-leveldb" = ["owncord-persist"]
+"rusqlite" = ["owncord-persist"]
 # Media: owncord-voice only (D-13).
 "livekit*" = ["owncord-voice"]
 "libwebrtc" = ["owncord-voice"]
@@ -83,5 +89,8 @@ names = ["owncord-testutil", "owncord-testserver", "owncord-bench", "owncord-rea
 "gif" = ["owncord-client"]
 "jpeg-decoder" = ["owncord-client"]
 "quick_cache" = ["owncord-client"]
+# Audio clips (D-156): owncord-client only.
+"symphonia*" = ["owncord-client"]
+"opus-pure" = ["owncord-client"]
 # Crypto library (D-05, E2E-1).
 "aws-lc*" = ["owncord-transport", "owncord-crypto"]

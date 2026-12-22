@@ -166,6 +166,7 @@ impl ConnectBackend for Shared {
         Some(ImportDone {
             rows,
             pins_missed: false,
+            settings: 0,
         })
     }
     fn decline_import(&self) {
@@ -191,6 +192,7 @@ fn saved(key: &str, name: &str, username: &str) -> SavedServer {
         accounts: Vec::new(),
         remembered: None,
         auto_login: false,
+        external_content: None,
     }
 }
 
@@ -204,6 +206,7 @@ fn connected() -> BackendStep {
         server: "chat.example:8443".into(),
         user_name: Some("alice".into()),
         user: None,
+        last_channel: None,
     })
 }
 

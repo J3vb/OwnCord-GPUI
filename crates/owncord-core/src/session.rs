@@ -18,14 +18,15 @@ use owncord_proto::payloads::{
     ChatSendOk, ClientPayload, DmChannelClose, DmChannelOpen, ErrorFrame, MarkRead, MemberBan,
     MemberJoin, MemberTimeouts, MemberUpdate, MemberUpdateBatch, MentionCount, MessageLinkPreviews,
     MessagePage, Ping, Presence, PresenceBatch, ReactionUpdate, ReadState, Ready, ReplaySource,
-    RolesUpdate, ServerPayload, ServerRestart, ThreadFocus, Typing, UserUpdate, VoiceDeafen,
-    VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn,
+    RolesUpdate, ServerPayload, ServerRestart, ThreadChanged, ThreadCreateOk, ThreadDeleted,
+    ThreadFocus, ThreadFollowOk, ThreadFollowUpdate, ThreadUpdateOk, Typing, UserUpdate,
+    VoiceDeafen, VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn,
     VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceMoved, VoiceMute,
     VoiceRosterFrame, VoiceSpeak, VoiceStateFrame, VoiceStateRow, VoiceTokenFrame, VoiceWatch,
 };
 use owncord_proto::{
-    ChannelId, ClientFrame, ClientMessageId, Envelope, PROTOCOL_EPOCH, RequestId, ServerMsgType,
-    SessionId, UserId, WsErrorCode,
+    ChannelId, ClientFrame, ClientMessageId, DmRequestId, Envelope, MessageId, PROTOCOL_EPOCH,
+    RequestId, ServerMsgType, SessionId, UserId, WsErrorCode,
 };
 use owncord_transport::{PendingCert, TransportError, WsEvent};
 use secrecy::zeroize::Zeroizing;
@@ -39,6 +40,7 @@ use tokio_util::sync::CancellationToken;
 use crate::accumulator::DeltaSink;
 use crate::actions::{ActionOutcome, MessageAction, PendingActions};
 use crate::alerts::{AlertMemory, AlertSink, LiveAlert, ReplayGate};
+use crate::asset_api::AssetSource;
 use crate::connection::{
     Backoff, Connector, CseqTracker, FrameReader, FrameWriter, READER_QUEUE, SeqState, SeqVerdict,
     SessionConfig, Socket, WRITER_QUEUE, WallClock, gap_delay, jitter,
@@ -55,6 +57,7 @@ use crate::state::{DomainState, FetchTicket, JumpStart, Me, PageDir, PageTicket}
 use crate::subscriptions::{SubAction, Subscriptions, VisiblePanes};
 
 mod msg_actions;
+mod thread_actions;
 
 /// Capacity of the session command queue (UI -> client commands, 256).
 pub const COMMAND_QUEUE: usize = 256;
@@ -443,6 +446,48 @@ pub enum SessionCommand {
         /// Whether the server took it.
         reply: oneshot::Sender<Result<(), crate::error::ApiError>>,
     },
+    /// Decides a waiting DM message request over REST. The request leaves
+    /// the list when the server says yes; an accept also reads the DM list
+    /// and answers the DM it opened. A 409 or 404 reads the inbox again.
+    DmRequest {
+        /// The request.
+        id: DmRequestId,
+        /// What to do with it.
+        decision: crate::dm_api::RequestDecision,
+        /// The DM an accept opened (`None` for the other decisions), or
+        /// why the server refused.
+        reply: dm_requests::DecisionReply,
+    },
+    /// A group DM route (see [`GroupDmOp`]). A reply that carries the
+    /// summary is applied to the DM list at once, unless a close or a newer
+    /// `dm_channel_open` for the group already arrived; one without (a
+    /// `204`) leaves the list to the frame. Answered with the group.
+    GroupDm {
+        /// The route and its arguments.
+        op: GroupDmOp,
+        /// The group, or why the route failed.
+        reply: oneshot::Sender<Result<ChannelId, crate::error::ApiError>>,
+    },
+    /// Saves the signed-in user's profile over REST. The session adds the
+    /// user's own username (read from their member row) and answers when
+    /// the server has. The new values reach the member row through the
+    /// server's `user_update`.
+    UpdateProfile {
+        /// What to change.
+        changes: crate::profile_api::ProfileChanges,
+        /// Whether the server took it; [`crate::error::ApiError::Unavailable`]
+        /// when the user's member row is not known yet.
+        reply: oneshot::Sender<Result<(), crate::error::ApiError>>,
+    },
+    /// One call of the privacy routes ([`crate::privacy_api`]); the reply
+    /// answers when the server has.
+    Privacy {
+        /// What to ask.
+        call: crate::privacy_api::PrivacyCall,
+        /// The server's answer; [`crate::error::ApiError::Unavailable`]
+        /// while the session ends.
+        reply: oneshot::Sender<Result<crate::privacy_api::PrivacyReply, crate::error::ApiError>>,
+    },
     /// Edit, delete, react to or pin `message` in `channel` (see
     /// [`crate::actions`]).
     Act {
@@ -457,12 +502,43 @@ pub enum SessionCommand {
         /// How it ended.
         reply: oneshot::Sender<ActionOutcome>,
     },
+    /// Creates, changes, deletes or follows a thread.
+    ThreadAct {
+        /// The envelope id of the frame.
+        request: RequestId,
+        /// What to do.
+        action: crate::threads::ThreadAction,
+        /// How it ended.
+        reply: oneshot::Sender<ActionOutcome>,
+    },
+    /// Read a page of `channel`'s threads (REST); they join the known set.
+    LoadThreads {
+        /// The parent channel.
+        channel: ChannelId,
+        /// Open or archived, and the cursor.
+        query: crate::history::ThreadQuery,
+        /// The page.
+        reply: thread_actions::ThreadsReply,
+    },
     /// Read the pins of `channel` (REST), most recently pinned first.
     LoadPins {
         /// The channel or DM.
         channel: ChannelId,
         /// The pinned messages as rows.
         reply: oneshot::Sender<Result<Vec<Arc<MessageRow>>, crate::error::ApiError>>,
+    },
+    /// Read who reacted to `message` with `emoji` (REST), oldest first.
+    LoadReactionUsers {
+        /// The channel or DM.
+        channel: ChannelId,
+        /// The message.
+        message: MessageId,
+        /// The emoji as the reaction carries it.
+        emoji: String,
+        /// The users.
+        reply: oneshot::Sender<
+            Result<Vec<owncord_proto::payloads::ReactionUser>, crate::error::ApiError>,
+        >,
     },
     /// Graceful close (teardown step 3).
     Close {
@@ -492,8 +568,15 @@ impl std::fmt::Debug for SessionCommand {
             Self::ResumeAfterCert => "ResumeAfterCert",
             Self::OpenDm { .. } => "OpenDm",
             Self::CloseDm { .. } => "CloseDm",
+            Self::GroupDm { .. } => "GroupDm",
+            Self::DmRequest { .. } => "DmRequest",
+            Self::UpdateProfile { .. } => "UpdateProfile",
+            Self::Privacy { .. } => "Privacy",
             Self::Act { .. } => "Act",
             Self::LoadPins { .. } => "LoadPins",
+            Self::LoadReactionUsers { .. } => "LoadReactionUsers",
+            Self::ThreadAct { .. } => "ThreadAct",
+            Self::LoadThreads { .. } => "LoadThreads",
             Self::Close { .. } => "Close",
         };
         f.write_str(name)
@@ -576,6 +659,15 @@ pub struct SessionParams {
     pub history: Arc<dyn HistorySource>,
     /// The DM routes.
     pub dms: Arc<dyn DmSource>,
+    /// The custom emoji and sticker lists, read at each `ready`.
+    pub assets: Arc<dyn AssetSource>,
+    /// The profile route.
+    pub profile_source: Arc<dyn crate::profile_api::ProfileSource>,
+    /// The privacy routes.
+    pub privacy_source: Arc<dyn crate::privacy_api::PrivacySource>,
+    /// The warm start: shown first, saved while the session runs (D-194).
+    /// `None` keeps nothing on disk.
+    pub warm: Option<crate::warm::Warm>,
     /// Wall clock (wake detection, `client_message_id` time).
     pub clock: Arc<dyn WallClock>,
     /// Receives delta groups; never blocks.
@@ -757,6 +849,120 @@ impl SessionHandle {
         self.command(SessionCommand::CloseDm { channel, reply })?;
         Ok(result)
     }
+
+    /// Decides a waiting message request; the receiver answers with the DM
+    /// an accept opened (`None` for ignore, delete and block) once the
+    /// server has taken it.
+    ///
+    /// # Errors
+    ///
+    /// [`Busy`] when the command queue is full.
+    pub fn decide_request(
+        &self,
+        id: DmRequestId,
+        decision: crate::dm_api::RequestDecision,
+    ) -> Result<oneshot::Receiver<Result<Option<ChannelId>, crate::error::ApiError>>, Busy> {
+        let (reply, result) = oneshot::channel();
+        self.command(SessionCommand::DmRequest {
+            id,
+            decision,
+            reply,
+        })?;
+        Ok(result)
+    }
+
+    /// Saves the signed-in user's profile; the receiver answers when the
+    /// server has. The new values arrive as `user_update`.
+    ///
+    /// # Errors
+    ///
+    /// [`Busy`] when the command queue is full.
+    pub fn update_profile(
+        &self,
+        changes: crate::profile_api::ProfileChanges,
+    ) -> Result<oneshot::Receiver<Result<(), crate::error::ApiError>>, Busy> {
+        let (reply, result) = oneshot::channel();
+        self.command(SessionCommand::UpdateProfile { changes, reply })?;
+        Ok(result)
+    }
+
+    /// Makes one call of the privacy routes; the receiver answers when the
+    /// server has.
+    ///
+    /// # Errors
+    ///
+    /// [`Busy`] when the command queue is full.
+    pub fn privacy(
+        &self,
+        call: crate::privacy_api::PrivacyCall,
+    ) -> Result<
+        oneshot::Receiver<Result<crate::privacy_api::PrivacyReply, crate::error::ApiError>>,
+        Busy,
+    > {
+        let (reply, result) = oneshot::channel();
+        self.command(SessionCommand::Privacy { call, reply })?;
+        Ok(result)
+    }
+
+    /// Runs a group DM route; the receiver answers with the group (the new
+    /// one for a create) once the route succeeded.
+    ///
+    /// # Errors
+    ///
+    /// [`Busy`] when the command queue is full.
+    pub fn group_dm(
+        &self,
+        op: GroupDmOp,
+    ) -> Result<oneshot::Receiver<Result<ChannelId, crate::error::ApiError>>, Busy> {
+        let (reply, result) = oneshot::channel();
+        self.command(SessionCommand::GroupDm { op, reply })?;
+        Ok(result)
+    }
+}
+
+/// One group DM route with its arguments (api.md "Group DMs").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GroupDmOp {
+    /// `POST /dms/group`.
+    Create {
+        /// 2 to 8 other users.
+        recipients: Vec<UserId>,
+        /// The name, or `""`.
+        name: String,
+    },
+    /// `PATCH /dms/{id}`.
+    Rename {
+        /// The group.
+        channel: ChannelId,
+        /// The new name; `""` clears it.
+        name: String,
+    },
+    /// `POST /dms/{id}/members`.
+    AddMembers {
+        /// The group.
+        channel: ChannelId,
+        /// 1 to 9 users.
+        users: Vec<UserId>,
+    },
+    /// `DELETE /dms/{id}/members/{user}` (owner only).
+    RemoveMember {
+        /// The group.
+        channel: ChannelId,
+        /// The member to remove.
+        user: UserId,
+    },
+    /// `PUT /dms/{id}/owner` (owner only).
+    TransferOwner {
+        /// The group.
+        channel: ChannelId,
+        /// The new owner, a member.
+        user: UserId,
+    },
+    /// `DELETE /dms/{id}/icon`.
+    RemoveIcon {
+        /// The group.
+        channel: ChannelId,
+    },
 }
 
 /// A running session. Dropping it aborts the task; [`ServerSession::finish`]
@@ -949,6 +1155,24 @@ enum FetchReply {
 type FetchResult = (FetchTicket, Result<FetchReply, crate::error::ApiError>);
 
 /// What a history page task delivers.
+/// What a DM task delivers to the session.
+enum DmDone {
+    Opened(DmOpened),
+    Group(Box<GroupDone>),
+    RequestRead(Box<dm_requests::RequestsRead>),
+    RequestDecided(Box<dm_requests::RequestDecided>),
+}
+
+/// A group DM route answered.
+struct GroupDone {
+    channel: ChannelId,
+    /// The close and `dm_channel_open` counts when the route was called.
+    marks: crate::state::DmMarks,
+    /// The summary the route answered with; `None` for a `204`.
+    summary: Option<owncord_proto::payloads::DmSummary>,
+    reply: oneshot::Sender<Result<ChannelId, crate::error::ApiError>>,
+}
+
 /// A DM opened over REST and the list read after it.
 struct DmOpened {
     channel: ChannelId,
@@ -1053,8 +1277,24 @@ struct Task {
     history_tx: mpsc::Sender<FetchResult>,
     history_rx: mpsc::Receiver<FetchResult>,
     dms: Arc<dyn DmSource>,
-    dm_tx: mpsc::Sender<DmOpened>,
-    dm_rx: mpsc::Receiver<DmOpened>,
+    profile_source: Arc<dyn crate::profile_api::ProfileSource>,
+    privacy_source: Arc<dyn crate::privacy_api::PrivacySource>,
+    dm_tx: mpsc::Sender<DmDone>,
+    dm_rx: mpsc::Receiver<DmDone>,
+    assets: Arc<dyn AssetSource>,
+    lists_tx: mpsc::Sender<server_frames::ListsRead>,
+    lists_rx: mpsc::Receiver<server_frames::ListsRead>,
+    /// The warm start: the seed until `run` shows it, then where it saves.
+    warm_seed: Option<crate::warm::WarmStart>,
+    warm_sink: Option<Arc<dyn crate::warm::WarmSink>>,
+    /// The last warm start shown or handed to the sink.
+    warm_saved: Option<crate::warm::WarmStart>,
+    /// When the next save may run; `None` until the first `ready`.
+    warm_next: Option<Instant>,
+    /// The channel the main pane of this session showed last.
+    last_main: Option<ChannelId>,
+    /// A save failed: the next one runs even without a change.
+    warm_failed: Arc<AtomicBool>,
     page_tx: mpsc::Sender<PageResult>,
     page_rx: mpsc::Receiver<PageResult>,
     /// Results of message-action REST calls and row rechecks.
@@ -1093,6 +1333,7 @@ impl Task {
         let (history_tx, history_rx) = mpsc::channel(HISTORY_QUEUE);
         let (page_tx, page_rx) = mpsc::channel(HISTORY_QUEUE);
         let (dm_tx, dm_rx) = mpsc::channel(HISTORY_QUEUE);
+        let (lists_tx, lists_rx) = mpsc::channel(4);
         let (act_tx, act_rx) = mpsc::channel(HISTORY_QUEUE);
         let limits = msg_actions::call_limits();
         let now = Instant::now();
@@ -1108,8 +1349,19 @@ impl Task {
             connector: p.connector,
             history: p.history,
             dms: p.dms,
+            profile_source: p.profile_source,
+            privacy_source: p.privacy_source,
             dm_tx,
             dm_rx,
+            assets: p.assets,
+            lists_tx,
+            lists_rx,
+            warm_seed: p.warm.as_ref().and_then(|w| w.seed.clone()),
+            warm_sink: p.warm.map(|w| w.sink),
+            warm_saved: None,
+            warm_next: None,
+            last_main: None,
+            warm_failed: Arc::new(AtomicBool::new(false)),
             clock: p.clock,
             root: p.parent.clone(),
             sink: p.sink,
@@ -1335,6 +1587,7 @@ impl Task {
     // ----- main loop -------------------------------------------------------
 
     async fn run(mut self) -> SessionExit {
+        self.show_warm_seed();
         // Panes set before the session started.
         let panes = *self.panes.borrow_and_update();
         self.apply_panes(panes, None);
@@ -1469,7 +1722,8 @@ impl Task {
                 changed = self.panes.changed(), if self.panes_open => self.on_panes(changed, None),
                 Some((ticket, result)) = self.history_rx.recv() => self.finish_fetch(ticket, result, false),
                 Some((ticket, result)) = self.page_rx.recv() => self.finish_page(ticket, result),
-                Some(opened) = self.dm_rx.recv() => self.finish_open_dm(opened),
+                Some(done) = self.dm_rx.recv() => self.finish_dm(done),
+                Some(read) = self.lists_rx.recv() => self.finish_list_read(read),
                 Some(r) = self.act_rx.recv() => self.on_act_result(r),
                 permit = voice_room.reserve(), if backlog => self.on_voice_room(permit),
             }
@@ -1590,6 +1844,7 @@ impl Task {
             let action_at = self.actions.next_deadline();
             let mark_at = self.domain.next_mark_at();
             let presence_at = self.presence.due_at(Instant::now());
+            let warm_at = self.warm_next.filter(|_| self.warm_sink.is_some());
             // Cancel safety of every arm: CancellationToken::cancelled,
             // Notify::notified, mpsc and watch receives, Interval::tick,
             // sleep_until and Sender::reserve (which only loses its place in
@@ -1632,12 +1887,14 @@ impl Task {
                 }
                 Some((ticket, result)) = self.history_rx.recv() => self.finish_fetch(ticket, result, connected),
                 Some((ticket, result)) = self.page_rx.recv() => self.finish_page(ticket, result),
-                Some(opened) = self.dm_rx.recv() => self.finish_open_dm(opened),
+                Some(done) = self.dm_rx.recv() => self.finish_dm(done),
+                Some(read) = self.lists_rx.recv() => self.finish_list_read(read),
                 Some(r) = self.act_rx.recv() => self.on_act_result(r),
                 () = sleep_until(action_at.unwrap_or(far)), if action_at.is_some() => {
                     let late = self.actions.expire(Instant::now());
                     self.recheck_unanswered(late, true);
                 }
+                () = sleep_until(warm_at.unwrap_or(far)), if warm_at.is_some() => self.save_warm(),
                 permit = voice_room.reserve(), if backlog => self.on_voice_room(permit),
                 _ = heartbeat.tick() => {
                     let now = Instant::now();
@@ -1783,7 +2040,28 @@ impl Task {
                 SessionCommand::CloseDm { reply, .. } => {
                     let _ = reply.send(Err(crate::error::ApiError::Unavailable));
                 }
+                SessionCommand::GroupDm { reply, .. } => {
+                    let _ = reply.send(Err(crate::error::ApiError::Unavailable));
+                }
+                SessionCommand::DmRequest { reply, .. } => {
+                    let _ = reply.send(Err(crate::error::ApiError::Unavailable));
+                }
+                SessionCommand::UpdateProfile { reply, .. } => {
+                    let _ = reply.send(Err(crate::error::ApiError::Unavailable));
+                }
+                SessionCommand::Privacy { reply, .. } => {
+                    let _ = reply.send(Err(crate::error::ApiError::Unavailable));
+                }
                 other => self.handle_command(other, None),
+            }
+        }
+        if let Some(save) = self.final_warm_save() {
+            // Cancel safety: dropping the save leaves the sink's write to
+            // finish on its own.
+            tokio::select! {
+                biased;
+                () = kill.cancelled() => {}
+                _ = tokio::time::timeout(crate::warm::WARM_FINAL_SAVE, save) => {}
             }
         }
         if let Some(mut l) = live.take() {
@@ -1999,6 +2277,9 @@ impl Task {
         self.post_auth_resends(live, !ctx.expect_ready);
         if !ctx.expect_ready {
             self.revalidate_all(false);
+            // A resume gets no `ready`, and a `dm_request` missed while
+            // away is not replayed: only the inbox has it (D-135).
+            self.start_request_read();
         }
     }
 
@@ -2081,7 +2362,14 @@ impl Task {
                 let server = self.domain.server_mut();
                 d.extend(server.apply_categories(r.categories.as_deref().unwrap_or_default()));
                 d.extend(server.apply_ready_pins(r.sidebar_pins.as_ref()));
+                d.extend(server.apply_link_cards(r.capabilities.link_previews));
+                d.extend(server.apply_threads(r.capabilities.threads));
+                d.extend(self.domain.apply_ready_threads(r.threads.as_deref()));
                 self.emit(d);
+                self.warm_next
+                    .get_or_insert_with(|| Instant::now() + crate::warm::WARM_SAVE_EVERY);
+                self.start_list_read();
+                self.start_request_read();
                 self.send_marks(live);
                 // Windows of visible panes survive a ready; repaint them.
                 if let Some(me) = self.domain.me().map(|m| m.id) {
@@ -2116,7 +2404,7 @@ impl Task {
                 // The channel being read keeps no total; its frames are not
                 // rises.
                 let previous = match self.domain.unread(c) {
-                    _ if self.domain.reading() == Some(c) => None,
+                    _ if self.domain.is_reading(c) => None,
                     Some(row) => Some(row.mentions),
                     None => Some(self.alert_memory.untracked_mentions(c, m.count)),
                 };
@@ -2176,6 +2464,40 @@ impl Task {
             ServerMsgType::ReactionUpdate => {
                 decode(env).map(|r: ReactionUpdate| self.on_reaction_update(&r))
             }
+            ServerMsgType::ThreadChanged => decode(env).map(|t: ThreadChanged| {
+                let d = self.domain.apply_thread_changed(&t.thread);
+                self.emit(d);
+            }),
+            ServerMsgType::ThreadDeleted => decode(env).map(|t: ThreadDeleted| {
+                let d = self.domain.apply_thread_deleted(&t);
+                self.emit(d);
+                self.actions.thread_deleted(t.thread_id);
+            }),
+            ServerMsgType::ThreadCreateOk => decode(env).map(|ok: ThreadCreateOk| {
+                let d = self.domain.apply_thread_created(&ok.thread);
+                self.emit(d);
+                if let Some(r) = env.id {
+                    self.actions.answered(r);
+                }
+            }),
+            ServerMsgType::ThreadUpdateOk => decode(env).map(|_: ThreadUpdateOk| {
+                if let Some(r) = env.id {
+                    self.actions.answered(r);
+                }
+            }),
+            ServerMsgType::ThreadFollowOk => decode(env).map(|ok: ThreadFollowOk| {
+                let d = self
+                    .domain
+                    .apply_thread_following(ok.thread_id, ok.following);
+                self.emit(d);
+                if let Some(r) = env.id {
+                    self.actions.answered(r);
+                }
+            }),
+            ServerMsgType::ThreadFollowUpdate => decode(env).map(|u: ThreadFollowUpdate| {
+                let d = self.domain.apply_thread_follow(&u);
+                self.emit(d);
+            }),
             ServerMsgType::ChannelCreate => decode(env).map(|c: ChannelCreate| {
                 let d = self.domain.apply_channel_upsert(&c.0);
                 self.emit(d);
@@ -2189,6 +2511,7 @@ impl Task {
                 self.emit(d);
                 self.send_marks(live);
             }),
+            ServerMsgType::DmRequest => self.dispatch_dm_request(env),
             ServerMsgType::DmChannelClose => decode(env).map(|c: DmChannelClose| {
                 let d = self.domain.apply_dm_close(c.channel_id);
                 self.emit(d);
@@ -2374,6 +2697,12 @@ impl Task {
                 return None;
             }
             if let Some(waits) = self.actions.refused(req, code) {
+                if waits == crate::actions::Waits::ThreadCreate
+                    && code == Some(WsErrorCode::ThreadExists)
+                    && let Some(t) = e.thread_id
+                {
+                    self.thread_exists(t);
+                }
                 self.undo_refused(waits);
                 return None;
             }
@@ -2414,10 +2743,38 @@ impl Task {
     fn handle_command(&mut self, cmd: SessionCommand, live: Option<&Live>) {
         match cmd {
             SessionCommand::OpenDm { user, reply } => self.start_open_dm(user, reply),
+            SessionCommand::GroupDm { op, reply } => self.start_group_dm(op, reply),
+            SessionCommand::DmRequest {
+                id,
+                decision,
+                reply,
+            } => self.start_decide_request(id, decision, reply),
             SessionCommand::CloseDm { channel, reply } => {
                 let dms = Arc::clone(&self.dms);
                 self.aux.spawn(async move {
                     let _ = reply.send(dms.close(channel).await);
+                });
+            }
+            SessionCommand::UpdateProfile { changes, reply } => {
+                let username = self
+                    .domain
+                    .me()
+                    .and_then(|me| self.domain.members().get(me.id))
+                    .map(|row| row.username.to_string());
+                let Some(username) = username else {
+                    let _ = reply.send(Err(crate::error::ApiError::Unavailable));
+                    return;
+                };
+                let source = Arc::clone(&self.profile_source);
+                self.aux.spawn(async move {
+                    let edit = crate::profile_api::ProfileEdit { username, changes };
+                    let _ = reply.send(source.update_profile(edit).await);
+                });
+            }
+            SessionCommand::Privacy { call, reply } => {
+                let source = Arc::clone(&self.privacy_source);
+                self.aux.spawn(async move {
+                    let _ = reply.send(call.run(source.as_ref()).await);
                 });
             }
             SessionCommand::SetPresence(update) => {
@@ -2576,6 +2933,22 @@ impl Task {
                 reply,
             } => self.act(live, request, channel, message, action, reply),
             SessionCommand::LoadPins { channel, reply } => self.load_pins(channel, reply),
+            SessionCommand::LoadReactionUsers {
+                channel,
+                message,
+                emoji,
+                reply,
+            } => self.load_reaction_users(channel, message, &emoji, reply),
+            SessionCommand::ThreadAct {
+                request,
+                action,
+                reply,
+            } => self.thread_act(live, request, action, reply),
+            SessionCommand::LoadThreads {
+                channel,
+                query,
+                reply,
+            } => self.load_threads(channel, query, reply),
             SessionCommand::NetworkUp | SessionCommand::ResumeAfterCert => {}
             SessionCommand::Close { reply } => {
                 self.close_reply = Some(reply);
@@ -2628,15 +3001,29 @@ impl Task {
 
     fn apply_panes(&mut self, panes: VisiblePanes, live: Option<&Live>) {
         if panes.session_id.is_some_and(|s| s != self.id) {
+            // Another server is on screen: this one keeps its subscriptions
+            // but nothing of it is being read.
+            let p = self.subs.panes();
+            let read = ReadPanes {
+                reading: [None, None],
+                live: [p.main_channel, p.thread, p.open_dm],
+            };
+            let d = self.domain.set_read_panes(read);
+            self.emit(d);
             return;
+        }
+        if panes.session_id == Some(self.id) && panes.main_channel.is_some() {
+            self.last_main = panes.main_channel;
         }
         for a in self.subs.update(panes, live.is_some()) {
             self.sub_action(a, live);
         }
         let read = ReadPanes {
-            reading: panes
-                .main_channel
-                .filter(|_| panes.window_focused && panes.main_at_bottom),
+            reading: [
+                panes.main_channel.filter(|_| panes.main_at_bottom),
+                panes.open_dm.filter(|_| panes.dm_at_bottom),
+            ]
+            .map(|c| c.filter(|_| panes.window_focused)),
             live: [panes.main_channel, panes.thread, panes.open_dm],
         };
         let d = self.domain.set_read_panes(read);
@@ -2734,14 +3121,80 @@ impl Task {
             }
             // A separate task may wait for room; the session never does.
             let _ = tx
-                .send(DmOpened {
+                .send(DmDone::Opened(DmOpened {
                     channel,
                     list,
                     closes,
                     reply,
-                })
+                }))
                 .await;
         });
+    }
+
+    fn start_group_dm(
+        &mut self,
+        op: GroupDmOp,
+        reply: oneshot::Sender<Result<ChannelId, crate::error::ApiError>>,
+    ) {
+        let dms = Arc::clone(&self.dms);
+        let tx = self.dm_tx.clone();
+        let marks = self.domain.dm_marks();
+        self.aux.spawn(async move {
+            let done = match op {
+                GroupDmOp::Create { recipients, name } => dms
+                    .create_group(recipients, name)
+                    .await
+                    .map(|s| (s.channel_id, Some(s))),
+                GroupDmOp::Rename { channel, name } => {
+                    dms.rename_group(channel, name).await.map(|s| (channel, s))
+                }
+                GroupDmOp::AddMembers { channel, users } => {
+                    dms.add_members(channel, users).await.map(|s| (channel, s))
+                }
+                GroupDmOp::RemoveMember { channel, user } => dms
+                    .remove_member(channel, user)
+                    .await
+                    .map(|()| (channel, None)),
+                GroupDmOp::TransferOwner { channel, user } => dms
+                    .transfer_owner(channel, user)
+                    .await
+                    .map(|s| (channel, s)),
+                GroupDmOp::RemoveIcon { channel } => {
+                    dms.remove_icon(channel).await.map(|s| (channel, s))
+                }
+            };
+            match done {
+                Ok((channel, summary)) => {
+                    // A separate task may wait for room; the session never does.
+                    let _ = tx
+                        .send(DmDone::Group(Box::new(GroupDone {
+                            channel,
+                            marks,
+                            summary,
+                            reply,
+                        })))
+                        .await;
+                }
+                Err(e) => {
+                    let _ = reply.send(Err(e));
+                }
+            }
+        });
+    }
+
+    fn finish_dm(&mut self, done: DmDone) {
+        match done {
+            DmDone::Opened(opened) => self.finish_open_dm(opened),
+            DmDone::RequestRead(r) => self.finish_request_read(*r),
+            DmDone::RequestDecided(r) => self.finish_request_decided(*r),
+            DmDone::Group(g) => {
+                if let Some(summary) = &g.summary {
+                    let d = self.domain.apply_dm_reply(summary, g.marks);
+                    self.emit(d);
+                }
+                let _ = g.reply.send(Ok(g.channel));
+            }
+        }
     }
 
     fn finish_open_dm(&mut self, opened: DmOpened) {
@@ -2837,6 +3290,9 @@ impl Task {
         {
             self.pages.remove(&ticket.window);
         }
+        if let Ok(page) = &result {
+            self.learn_page_threads(page, ticket.threads_from);
+        }
         let out = self
             .domain
             .finish_page(ticket, result.as_ref().map_err(|_| ()));
@@ -2864,6 +3320,9 @@ impl Task {
         let live = self.subs.is_live(ticket.window) || self.domain.is_dm(ticket.window);
         match result {
             Ok(FetchReply::Tail(fetched)) => {
+                for page in &fetched.pages {
+                    self.learn_page_threads(page, ticket.threads_from);
+                }
                 let next = self.rev.next();
                 let d = self.domain.finish_fetch(
                     ticket,
@@ -3096,7 +3555,9 @@ fn auth_text(auth: &Auth) -> Option<Zeroizing<String>> {
     }
 }
 
+mod dm_requests;
 mod server_frames;
+mod warm_save;
 
 #[cfg(test)]
 mod tests {

@@ -287,6 +287,33 @@ pub struct ChatMessage {
     /// none and the cards follow in `message_link_previews`).
     #[serde(default, deserialize_with = "super::link_preview::cards")]
     pub link_previews: Vec<super::LinkPreview>,
+    /// The thread started on this message (the starter only; a live frame
+    /// for a new message never has one).
+    #[serde(default)]
+    pub thread: Option<super::ThreadInfo>,
+    /// What a group DM row records, present only on the `group_*` kinds. A
+    /// malformed block reads as absent.
+    #[serde(default, deserialize_with = "lenient")]
+    pub group_event: Option<GroupEvent>,
+}
+
+/// The `group_event` block of a group DM row (api.md "Group DMs",
+/// protocol.md): which of its fields are set depends on the row's kind.
+/// `group_add` and `group_remove` carry `target_user_id`, `group_rename` the
+/// new `name` (`""` when the name was removed), `group_icon`
+/// `icon_removed`, and `group_leave` nothing. A field of an unexpected
+/// type reads as absent, so a newer server's block never drops the row.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct GroupEvent {
+    /// The user added or removed.
+    #[serde(default, deserialize_with = "lenient")]
+    pub target_user_id: Option<UserId>,
+    /// A rename's new name.
+    #[serde(default, deserialize_with = "lenient")]
+    pub name: Option<String>,
+    /// An icon row: the icon was removed (`true`) or set (`false`).
+    #[serde(default, deserialize_with = "lenient")]
+    pub icon_removed: Option<bool>,
 }
 
 impl ServerPayload for ChatMessage {
@@ -306,6 +333,7 @@ impl fmt::Debug for ChatMessage {
             .field("webhook", &self.webhook_author.is_some())
             .field("imported", &self.imported_author.is_some())
             .field("link_previews", &self.link_previews.len())
+            .field("group_event", &self.group_event.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -521,5 +549,45 @@ mod tests {
             serde_json::to_string(&f).unwrap(),
             r#"{"channel_id":5,"read":false}"#
         );
+    }
+
+    fn group_event_of(raw: &str) -> Option<GroupEvent> {
+        authors_of(raw).group_event
+    }
+
+    #[test]
+    fn group_events_decode_the_doc_examples() {
+        let add = authors_of(r#""kind":"group_add","group_event":{"target_user_id":12}"#);
+        assert_eq!(
+            add.kind,
+            Some(MessageKind::Known(ChatMessageKind::GroupAdd))
+        );
+        assert_eq!(add.group_event.unwrap().target_user_id, UserId::new(12));
+        let rename =
+            group_event_of(r#""kind":"group_rename","group_event":{"name":"Raid night"}"#).unwrap();
+        assert_eq!(rename.name.as_deref(), Some("Raid night"));
+        let cleared = group_event_of(r#""kind":"group_rename","group_event":{"name":""}"#).unwrap();
+        assert_eq!(cleared.name.as_deref(), Some(""));
+        let icon =
+            group_event_of(r#""kind":"group_icon","group_event":{"icon_removed":false}"#).unwrap();
+        assert_eq!(icon.icon_removed, Some(false));
+        let leave = group_event_of(r#""kind":"group_leave","group_event":{}"#).unwrap();
+        assert_eq!(leave, GroupEvent::default());
+        assert_eq!(group_event_of(r#""kind":"call""#), None);
+    }
+
+    #[test]
+    fn a_malformed_group_event_never_drops_the_row() {
+        // A field of the wrong type reads as absent; a block that is not an
+        // object reads as absent; unknown fields are ignored.
+        let e = group_event_of(
+            r#""group_event":{"target_user_id":"x","name":5,"icon_removed":"no","future":1}"#,
+        )
+        .unwrap();
+        assert_eq!(e, GroupEvent::default());
+        assert_eq!(group_event_of(r#""group_event":"nope""#), None);
+        assert_eq!(group_event_of(r#""group_event":null"#), None);
+        let zero = group_event_of(r#""group_event":{"target_user_id":0}"#).unwrap();
+        assert_eq!(zero.target_user_id, None);
     }
 }

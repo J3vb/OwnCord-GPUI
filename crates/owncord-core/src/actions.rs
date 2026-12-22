@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use owncord_proto::payloads::ReactionAction;
+use owncord_proto::payloads::{ChannelKind, ReactionAction};
 use owncord_proto::{ChannelId, MessageId, RequestId, UserId, WsErrorCode};
 use tokio::sync::oneshot;
 use tokio::time::Instant;
@@ -101,6 +101,10 @@ pub struct Affordances {
     pub delete: bool,
     /// Pin or unpin it.
     pub pin: bool,
+    /// Start a thread on it: a user message of a text channel that has
+    /// none yet, where the viewer may post (whether the server has threads
+    /// at all is the caller's to check).
+    pub create_thread: bool,
 }
 
 /// The actions `row` offers `me`. `channel` is `None` for a DM, which
@@ -120,6 +124,10 @@ pub fn affordances(row: &MessageRow, channel: Option<&ChannelRow>, me: UserId) -
             edit: own,
             delete: own || allowed(c.can_delete_others),
             pin: user_row && allowed(c.can_pin),
+            create_thread: user_row
+                && allowed(c.can_send)
+                && c.kind == ChannelKind::Text
+                && row.thread.is_none(),
         },
         None => Affordances {
             reply: user_row,
@@ -127,6 +135,7 @@ pub fn affordances(row: &MessageRow, channel: Option<&ChannelRow>, me: UserId) -
             edit: own,
             delete: own,
             pin: user_row,
+            create_thread: false,
         },
     }
 }
@@ -144,6 +153,14 @@ pub(crate) enum Waits {
         /// The window's number for the optimistic change.
         mark: Option<u64>,
     },
+    /// A thread create: answered by `thread_create_ok` or an `error`
+    /// (`THREAD_EXISTS` names the thread that won).
+    ThreadCreate,
+    /// A thread update or follow: answered by its `thread_*_ok` or an
+    /// `error`, both carrying the request id.
+    ThreadReply,
+    /// A thread delete: answered by `thread_deleted`.
+    ThreadDelete(ChannelId),
 }
 
 #[derive(Debug)]
@@ -253,6 +270,23 @@ impl PendingActions {
             })
             .max_by_key(|(seq, _)| *seq)
             .map(|(_, a)| a)
+    }
+
+    /// The direct reply to `request` arrived: its action is done. Returns
+    /// whether it was one of ours.
+    pub(crate) fn answered(&mut self, request: RequestId) -> bool {
+        match self.by_request.remove(&request) {
+            Some(p) => {
+                let _ = p.reply.send(ActionOutcome::Done);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Thread `id` was deleted: its delete is done.
+    pub(crate) fn thread_deleted(&mut self, id: ChannelId) {
+        self.finish_all(ActionOutcome::Done, |w| *w == Waits::ThreadDelete(id));
     }
 
     /// A reaction change of `message` with `emoji` is still waiting.
@@ -423,10 +457,18 @@ mod tests {
         assert_eq!(none, Affordances::default());
         let all = affordances(&theirs, Some(&channel(None)), me);
         assert!(all.reply && all.react && all.delete && all.pin && !all.edit);
+        assert!(all.create_thread);
+        let mut started = row(2, "");
+        started.thread = ChannelId::new(50);
+        let started = affordances(&started, Some(&channel(None)), me);
+        assert!(!started.create_thread, "one thread per message");
+        let mut voice = channel(None);
+        voice.kind = ChannelKind::Voice;
+        assert!(!affordances(&theirs, Some(&voice), me).create_thread);
         let own = affordances(&row(1, ""), Some(&channel(Some(false))), me);
         assert!(own.edit && own.delete && !own.react && !own.pin);
         let dm = affordances(&theirs, None, me);
-        assert!(dm.react && dm.pin && !dm.delete && !dm.edit);
+        assert!(dm.react && dm.pin && !dm.delete && !dm.edit && !dm.create_thread);
         let server_row = affordances(&row(1, r#","kind":"pin_add""#), None, me);
         assert!(!server_row.edit && !server_row.reply && !server_row.delete);
         let mut echo = row(1, "");

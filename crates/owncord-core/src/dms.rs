@@ -39,6 +39,13 @@ pub struct DmState {
     /// Closes so far, and the count at each DM's latest close.
     closes: u64,
     closed_at: BTreeMap<ChannelId, u64>,
+    /// The close count at the latest whole list (`ready`): it stands in
+    /// for a close of every DM, since a read begun before it is older than
+    /// the list and may name a DM the list left out.
+    replaced_at: u64,
+    /// `dm_channel_open` frames so far, and the count at each DM's latest.
+    opens: u64,
+    opened_at: BTreeMap<ChannelId, u64>,
 }
 
 /// Most recent first: newest message id, then newest channel. A DM with no
@@ -74,6 +81,8 @@ impl DmState {
     /// Replaces the whole list (`ready`, `GET /dms`). Unchanged rows keep
     /// their `Arc`.
     pub fn replace(&mut self, list: &[DmSummary]) -> DmDiff {
+        self.closes += 1;
+        self.replaced_at = self.closes;
         let mut next = BTreeMap::new();
         for s in list {
             let row = DmRow::from_wire(s);
@@ -140,9 +149,27 @@ impl DmState {
         self.closes
     }
 
-    /// Whether `channel` closed after the close count was `before`.
+    /// Whether `channel` closed, or a whole list replaced every DM, after
+    /// the close count was `before`.
     pub fn closed_since(&self, channel: ChannelId, before: u64) -> bool {
-        self.closed_at.get(&channel).is_some_and(|at| *at > before)
+        self.replaced_at > before || self.closed_at.get(&channel).is_some_and(|at| *at > before)
+    }
+
+    /// A `dm_channel_open` frame arrived for `channel`.
+    pub fn note_frame(&mut self, channel: ChannelId) {
+        self.opens += 1;
+        self.opened_at.insert(channel, self.opens);
+    }
+
+    /// The number of `dm_channel_open` frames so far.
+    pub fn opens(&self) -> u64 {
+        self.opens
+    }
+
+    /// Whether a `dm_channel_open` for `channel` arrived after the frame
+    /// count was `before`.
+    pub fn opened_since(&self, channel: ChannelId, before: u64) -> bool {
+        self.opened_at.get(&channel).is_some_and(|at| *at > before)
     }
 
     /// A live message: a newer one becomes the DM's last line.
@@ -173,6 +200,7 @@ impl DmState {
     pub fn clear(&mut self) {
         self.rows.clear();
         self.closed_at.clear();
+        self.opened_at.clear();
     }
 }
 

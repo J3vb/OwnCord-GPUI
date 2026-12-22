@@ -368,7 +368,7 @@ pub enum EmojiSuggestion {
 /// name once underscores drop (`thumbsup`), an exact keyword, a keyword once
 /// underscores drop, the start of a keyword, anywhere in one. `None`: no
 /// match.
-fn unicode_rank(e: &CatalogEmoji<'_>, q: &str) -> Option<u8> {
+pub(crate) fn unicode_rank(e: &CatalogEmoji<'_>, q: &str) -> Option<u8> {
     let loose = |w: &str| w.replace('_', "") == q;
     let found = e
         .keywords
@@ -435,6 +435,107 @@ pub fn emoji_suggestions(
         );
     }
     out.truncate(MAX_EMOJI_SUGGESTIONS);
+    out
+}
+
+/// A mention picked from the list: the text it put in the draft
+/// (`@alice`, `@Night Owls`) and the token the server stores for it
+/// (`<@7>`, `<@&3>`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PickedMention {
+    /// The text in the draft.
+    pub text: String,
+    /// The id token sent in its place.
+    pub token: String,
+}
+
+impl PickedMention {
+    /// The pick of `suggestion`, `None` for `@everyone` and `@here`, which
+    /// are sent as typed.
+    pub fn of(suggestion: &MentionSuggestion) -> Option<Self> {
+        let token = match suggestion {
+            MentionSuggestion::User { id, .. } => format!("<@{id}>"),
+            MentionSuggestion::Role { id, .. } => format!("<@&{id}>"),
+            MentionSuggestion::Everyone | MentionSuggestion::Here => return None,
+        };
+        Some(Self {
+            text: format!("@{}", suggestion.token()),
+            token,
+        })
+    }
+}
+
+/// Whether a span ends at `end` of `content`: the next character does not
+/// carry the name on (a letter, digit, `_` or `@`, or dots and dashes
+/// followed by one of the first three).
+fn span_ends(content: &str, end: usize) -> bool {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut rest = content[end..].chars();
+    match rest.next() {
+        None => true,
+        Some(c) if word(c) || c == '@' => false,
+        Some('.' | '-') => {
+            let after = rest.find(|c| !matches!(c, '.' | '-'));
+            !after.is_some_and(word)
+        }
+        Some(_) => true,
+    }
+}
+
+/// Start offsets of `text` in `content` that stand alone as a whole span.
+fn span_starts(content: &str, text: &str) -> Vec<usize> {
+    content
+        .match_indices(text)
+        .map(|(at, _)| at)
+        .filter(|&at| {
+            let glued = content[..at]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '@');
+            !glued && span_ends(content, at + text.len())
+        })
+        .collect()
+}
+
+/// Rewrites the picked spans still whole in `content` to their id tokens,
+/// as the current client does (`Client/src/lib/text/pickedMentions.ts`). A
+/// span edited after the pick (`@alice` to `@alicia`) stays the text it now
+/// is, and so does a spelling two picks with different tokens share.
+pub fn apply_picked_mentions(content: &str, picks: &[PickedMention]) -> String {
+    let mut by_text: Vec<(&str, Option<&str>)> = Vec::new();
+    for pick in picks {
+        match by_text.iter_mut().find(|(t, _)| *t == pick.text) {
+            Some((_, token)) => {
+                if *token != Some(pick.token.as_str()) {
+                    *token = None;
+                }
+            }
+            None => by_text.push((&pick.text, Some(&pick.token))),
+        }
+    }
+    let mut hits: Vec<(usize, usize, &str)> = Vec::new();
+    for (text, token) in by_text {
+        let Some(token) = token else { continue };
+        if text.is_empty() {
+            continue;
+        }
+        for start in span_starts(content, text) {
+            hits.push((start, start + text.len(), token));
+        }
+    }
+    // Longer spans first where two start together ("@Night Owls" over "@Night").
+    hits.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
+    let mut out = String::with_capacity(content.len());
+    let mut last = 0;
+    for (start, end, token) in hits {
+        if start < last {
+            continue;
+        }
+        out.push_str(&content[last..start]);
+        out.push_str(token);
+        last = end;
+    }
+    out.push_str(&content[last..]);
     out
 }
 
