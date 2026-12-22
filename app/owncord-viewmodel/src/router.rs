@@ -575,7 +575,15 @@ impl ViewModels {
                         .map(|m| Arc::clone(&m.name))
                 };
                 let speaking = self.voice.read(cx).speaking(session);
-                roster.participants(name, &speaking)
+                let mut people = roster.participants(name, &speaking);
+                let identity = self.voice.read(cx).identity(session);
+                let me = self.me(session, cx);
+                if let Some(here) = identity.channel().and_then(|c| people.get_mut(&c)) {
+                    for p in here {
+                        p.shield = identity.shield(p.user, me);
+                    }
+                }
+                people
             }
             None => HashMap::new(),
         };
@@ -654,17 +662,16 @@ impl ViewModels {
     /// speaking rings follow it. The tree is rebuilt only when a ring
     /// changes.
     pub fn set_call_status(&mut self, status: CallStatus, now: Instant, cx: &mut App) {
-        let ring = |m: &Self, cx: &App| {
-            m.tree
-                .read(cx)
-                .session()
-                .map(|s| m.voice.read(cx).speaking(s))
+        // The rings and shields of the channel tree.
+        let marks = |m: &Self, cx: &App| {
+            let voice = m.voice.read(cx);
+            (m.tree.read(cx).session()).map(|s| (voice.speaking(s), voice.identity(s)))
         };
-        let before = ring(self, cx);
+        let before = marks(self, cx);
         if self.voice.update(cx, |v, _| v.set_status(status, now)) {
             self.voice.update(cx, |_, cx| cx.notify());
         }
-        if ring(self, cx) != before && self.refresh_voice(cx) {
+        if marks(self, cx) != before && self.refresh_voice(cx) {
             self.tree.update(cx, |_, cx| cx.notify());
         }
         self.refresh_call(cx);
@@ -692,6 +699,25 @@ impl ViewModels {
         user: UserId,
     ) -> Option<&owncord_client::types::VoiceStateRow> {
         self.rosters.get(&session)?.row(user)
+    }
+
+    /// The username of `user` on `session`'s server: unique there, unlike
+    /// a nickname, which can be anybody's.
+    pub fn username(&self, session: SessionId, user: UserId, cx: &App) -> Option<Arc<str>> {
+        let members = self.members.read(cx);
+        let member = (members.session() == Some(session))
+            .then(|| members.members().iter().find(|m| m.user == user))
+            .flatten()
+            .map(|m| Arc::clone(&m.row.username));
+        member.or_else(|| {
+            self.direct
+                .read(cx)
+                .entries(session)
+                .iter()
+                .flat_map(|e| e.row.peers.iter())
+                .find(|p| p.id == user)
+                .map(|p| Arc::clone(&p.username))
+        })
     }
 
     /// The Room Info block: the voice channel the user is in, while the tree

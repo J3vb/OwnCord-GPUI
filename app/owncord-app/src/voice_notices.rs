@@ -9,7 +9,7 @@ use owncord_client::types::{
     ChannelId, DeviceKind, DeviceReport, DeviceStatus, SessionId, UserId, VoiceError, VoiceNotice,
     WsErrorCode,
 };
-use owncord_ui::{Key, Text, Toast, ToastKind};
+use owncord_ui::{Key, Text, Toast, ToastKind, UserText};
 use owncord_viewmodel::ViewModels;
 
 /// Shows the client's voice notices until it stops.
@@ -46,6 +46,20 @@ pub fn show(notice: &VoiceNotice, models: &Entity<ViewModels>, cx: &mut App) {
         if in_dialog {
             return;
         }
+    }
+    if let VoiceNotice::PeerKeyChanged { session, user } = notice {
+        let name = models.read(cx).username(*session, *user, cx).map_or_else(
+            || Text::new(Key::VoiceUnknownMember).resolve(),
+            |n| UserText::new(n.to_string()).0,
+        );
+        // It stays until it is closed: the user may be away from the PC.
+        Toast::new(
+            ToastKind::Warning,
+            Text::new(Key::VoicePeerKeyChanged).arg("name", name),
+        )
+        .sticky()
+        .show(cx);
+        return;
     }
     if let Some((kind, text)) = message(notice, models, cx) {
         Toast::new(kind, text).show(cx);

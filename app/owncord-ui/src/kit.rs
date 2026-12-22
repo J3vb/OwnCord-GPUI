@@ -94,6 +94,7 @@ gpui_kit::assets::icon_assets!(
         CircleX,
         CircleDashed,
         ShieldAlert,
+        ShieldQuestionMark,
         LogIn,
         Square,
         CheckCheck,

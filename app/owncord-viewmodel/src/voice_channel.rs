@@ -195,6 +195,7 @@ mod tests {
                 name: Arc::from("x"),
                 speaking: false,
                 silence: None,
+                shield: None,
             })
             .collect();
         t.set_voice(HashMap::from([(ch(2), list)]));

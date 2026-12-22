@@ -57,8 +57,17 @@ impl RoomInfoView {
     }
 }
 
-/// How the call is secured, and its colour.
-fn security(phase: PanelPhase, cx: &App) -> (Hsla, SharedString) {
+/// How the call is secured, or whose key needs a look, and its colour.
+fn security(info: &RoomInfo, cx: &App) -> (Hsla, SharedString) {
+    let phase = info.phase;
+    let count = |key, n: usize| Text::new(key).arg("count", n.to_string()).resolve();
+    let c = Theme::of(cx).colors;
+    if phase == PanelPhase::Connected && info.blocked > 0 {
+        return (c.red, count(Key::RoomInfoBlocked, info.blocked));
+    }
+    if phase == PanelPhase::Connected && info.new_keys > 0 {
+        return (c.yellow, count(Key::RoomInfoNewKey, info.new_keys));
+    }
     let (key, tone) = match phase {
         PanelPhase::Failed(CallFailure::NotSecured) => {
             (Key::RoomInfoUnsecured, phase_text(phase).1)
@@ -178,7 +187,7 @@ impl Render for RoomInfoView {
         let t = *Theme::of(cx);
         let c = t.colors;
         let short = window.viewport_size().height <= SHORT;
-        let (secure_color, secure) = security(info.phase, cx);
+        let (secure_color, secure) = security(info, cx);
         let name = SharedString::from(info.name.to_uppercase());
         let title = match short {
             true => name,
@@ -305,6 +314,8 @@ mod tests {
             limit: 0,
             sound,
             phase: PanelPhase::Connected,
+            blocked: 0,
+            new_keys: 0,
             quality: None,
             ping_ms: None,
             loss_percent: 0,

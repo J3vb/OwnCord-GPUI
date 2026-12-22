@@ -140,6 +140,12 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
                         }));
                     });
                 }
+                if let (Some(session), Some(shield)) = (session, &p.shield) {
+                    let (size, shell) = (16., &shell_weak);
+                    row = row.end(super::identity::shield_mark(
+                        shell, session, p.user, shield, size, cx,
+                    ));
+                }
                 let row = row.into_any_element();
                 parts.push(voice_rooms::draggable(
                     shell, session, id, p.user, name, row, cx,

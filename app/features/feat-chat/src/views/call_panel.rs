@@ -24,11 +24,12 @@ use owncord_ui::components::Avatar;
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
 use owncord_viewmodel::{
-    ConnectionBadge, DmCallView, PanelPhase, Unanswered, ViewModels, call_channel,
+    ConnectionBadge, DmCallView, PanelPhase, Shield, Unanswered, ViewModels, call_channel,
     format_call_timer,
 };
 
 use super::chrome::{VoiceButton, VoiceButtons};
+use super::identity::shield_mark;
 use super::shell::ServerShell;
 use super::voice::{UNBUILT_BUTTONS, UnbuiltButtons, phase_text, secured_chip, tone_color};
 use crate::ChatActions;
@@ -76,6 +77,7 @@ struct Person {
     speaking: bool,
     muted: bool,
     deafened: bool,
+    shield: Option<Shield>,
 }
 
 impl Person {
@@ -265,6 +267,7 @@ fn shown(m: &ViewModels, place: CallPlace, cx: &App) -> Option<Shown> {
         voice.controls(),
         voice.moderation(),
     );
+    let identity = voice.identity(session);
     let person = |id: UserId, presence: Presence| {
         let row = m.voice_row(session, id);
         let mine = id == me;
@@ -296,6 +299,9 @@ fn shown(m: &ViewModels, place: CallPlace, cx: &App) -> Option<Shown> {
             speaking: here && !muted && speaking.contains(&id),
             muted: here && muted,
             deafened: here && deafened,
+            shield: (here && identity.channel() == Some(dm))
+                .then(|| identity.shield(id, Some(me)))
+                .flatten(),
         }
     };
     let people = (ringing.into_iter().map(|u| (u, Presence::Ringing)))
@@ -507,7 +513,14 @@ fn call_button(
 }
 
 /// An avatar with its ring and its mute or deafen mark, `surface` behind it.
-fn face(p: &Person, size: f32, surface: Hsla, cx: &App) -> AnyElement {
+/// Their shield is at the top right.
+fn face(
+    p: &Person,
+    size: f32,
+    surface: Hsla,
+    (shell, session): (&WeakEntity<ServerShell>, SessionId),
+    cx: &App,
+) -> AnyElement {
     let t = Theme::of(cx);
     let c = t.colors;
     let mark = if p.deafened {
@@ -544,6 +557,20 @@ fn face(p: &Person, size: f32, surface: Hsla, cx: &App) -> AnyElement {
                 .justify_center()
                 .text_color(c.text_danger)
                 .child(icon(glyph).size(px(badge * 0.7)))
+        }))
+        .children(p.shield.as_ref().map(|s| {
+            let side = badge * 0.7;
+            div()
+                .absolute()
+                .right(px(-2.))
+                .top(px(-2.))
+                .size(px(badge))
+                .rounded_full()
+                .bg(surface)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(shield_mark(shell, session, p.id, s, side, cx))
         }))
         .into_any_element()
 }
@@ -758,7 +785,7 @@ impl CallPanel {
                 (s.people.iter())
                     .take(if self.place == CallPlace::Popup { 2 } else { 6 })
                     .filter(|p| live || self.place == CallPlace::Main || p.name.is_some())
-                    .map(|p| face(p, 28., c.bg_tertiary, cx)),
+                    .map(|p| face(p, 28., c.bg_tertiary, (&self.shell, s.session), cx)),
             )
             .child(
                 div()
@@ -846,7 +873,7 @@ impl CallPanel {
             .when(folds, |d| d.child(self.fold_button(cx)))
     }
 
-    fn stage(s: &Shown, cx: &App) -> gpui::Div {
+    fn stage(s: &Shown, shell: &WeakEntity<ServerShell>, cx: &App) -> gpui::Div {
         let t = *Theme::of(cx);
         let c = t.colors;
         let size = if s.people.len() > BIG { 48. } else { 72. };
@@ -870,7 +897,7 @@ impl CallPanel {
                     .flex_col()
                     .items_center()
                     .gap(px(6.))
-                    .child(face(p, size, c.bg_tertiary, cx))
+                    .child(face(p, size, c.bg_tertiary, (shell, s.session), cx))
                     .child(
                         div()
                             .max_w_full()
@@ -1010,7 +1037,7 @@ impl Render for CallPanel {
         frame
             .h(px(height))
             .child(self.top(&s, timer, folds, cx))
-            .child(Self::stage(&s, cx))
+            .child(Self::stage(&s, &self.shell, cx))
             .children(caption.map(|[title, sub]| {
                 div()
                     .debug_selector(|| "call-caption".into())

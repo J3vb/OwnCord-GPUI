@@ -12,6 +12,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::identity::Shield;
 use owncord_client::types::{
     CategoryId, ChannelId, ChannelKind, ChannelRow, Delta, DeltaKind, SessionId, UserId, VoiceRoom,
 };
@@ -66,6 +67,8 @@ pub struct VoiceParticipant {
     pub speaking: bool,
     /// Muted or deafened; `None` for neither.
     pub silence: Option<Silence>,
+    /// How far their identity is trusted, in the user's own call.
+    pub shield: Option<Shield>,
 }
 
 /// A participant's mute or deafen as their row shows it (UI-56): one icon,
@@ -480,6 +483,7 @@ mod tests {
                 name: Arc::from("Mira"),
                 speaking: false,
                 silence: None,
+                shield: None,
             }],
         ));
         assert_eq!(t.voice_participants(v).len(), 1);

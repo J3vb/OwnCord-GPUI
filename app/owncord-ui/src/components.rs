@@ -475,6 +475,7 @@ pub struct VoiceParticipantRow {
     name: SharedString,
     speaking: bool,
     marks: Vec<ParticipantMark>,
+    end: Option<AnyElement>,
     menu: Option<OpenMenu>,
 }
 
@@ -489,6 +490,7 @@ impl VoiceParticipantRow {
             name: name.0,
             speaking,
             marks: Vec::new(),
+            end: None,
             menu: None,
         }
     }
@@ -497,6 +499,13 @@ impl VoiceParticipantRow {
     #[must_use]
     pub fn mark(mut self, mark: ParticipantMark) -> Self {
         self.marks.push(mark);
+        self
+    }
+
+    /// What stands at the far right, after the icons.
+    #[must_use]
+    pub fn end(mut self, end: AnyElement) -> Self {
+        self.end = Some(end);
         self
     }
 
@@ -553,6 +562,7 @@ impl RenderOnce for VoiceParticipantRow {
                         d.tooltip(crate::kit::tooltip(Text::new(key).resolve()))
                     })
             }))
+            .children(self.end)
     }
 }
 

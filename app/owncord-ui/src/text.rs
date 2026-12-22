@@ -1499,6 +1499,66 @@ pub enum Key {
     RoomInfoSecurity,
     /// The call has no end-to-end encryption.
     RoomInfoUnsecured,
+    /// People whose key is not trusted: `{count}`.
+    RoomInfoBlocked,
+    /// People with a new key: `{count}`.
+    RoomInfoNewKey,
+    /// The user's own shield (UI-67): `{number}`.
+    ShieldOwn,
+    /// The same key as before: `{number}`.
+    ShieldVerified,
+    /// The first key of somebody: `{number}`.
+    ShieldFirstSight,
+    /// A key not seen before: `{number}`.
+    ShieldChanged,
+    /// A key that waits for the user's trust.
+    ShieldBlocked,
+    /// No key, or one that does not check out.
+    ShieldUnverified,
+    /// The saved keys are not readable.
+    ShieldUnknown,
+    /// The dialog with a person's keys (UI-67): `{name}`.
+    TrustedKeysTitle,
+    /// Its explanation: `{name}`.
+    TrustedKeysHelp,
+    /// The key used in the call.
+    TrustedKeysInCall,
+    /// The key used in the call, not confirmed.
+    TrustedKeysInCallChanged,
+    /// A key not used in the call.
+    TrustedKeysOlder,
+    /// Confirms a key.
+    TrustedKeysConfirm,
+    /// Forgets a key.
+    TrustedKeysForget,
+    /// No keys: `{name}`.
+    TrustedKeysNone,
+    /// The keys could not be read.
+    TrustedKeysUnreadable,
+    /// Confirming failed.
+    TrustedKeysConfirmFailed,
+    /// Forgetting failed.
+    TrustedKeysForgetFailed,
+    /// A change to the keys is not on disk.
+    TrustedKeysNotSaved,
+    /// Closes the dialog.
+    TrustedKeysDone,
+    /// The warning about a blocked person.
+    IdentityTitle,
+    /// What it means.
+    IdentityHelp,
+    /// What trusting does.
+    IdentityNote,
+    /// The person's row.
+    IdentityPerson,
+    /// The new key's row.
+    IdentityNewKey,
+    /// Trusts the key.
+    IdentityTrust,
+    /// Trusting failed.
+    IdentityTrustFailed,
+    /// Somebody uses a new key: `{name}`.
+    VoicePeerKeyChanged,
     /// The row of the connection's quality.
     RoomInfoQuality,
     /// Lost audio: `{percent}`.
@@ -3195,6 +3255,60 @@ fn english(key: Key) -> &'static str {
         Key::RoomInfoNotKnown => "Not known",
         Key::RoomInfoSecurity => "Security",
         Key::RoomInfoUnsecured => "Unsecured",
+        Key::RoomInfoBlocked => "Blocked ({count})",
+        Key::RoomInfoNewKey => "New key ({count})",
+        Key::ShieldOwn => {
+            "Your safety number: {number} · Compare it with the number they see for you"
+        }
+        Key::ShieldVerified => {
+            "Same key as before · Safety number: {number} · Compare it with them to confirm it is them"
+        }
+        Key::ShieldFirstSight => {
+            "First key seen for them, now saved · Safety number: {number} · Compare it with them to confirm it is them"
+        }
+        Key::ShieldChanged => {
+            "Key changed, not yet confirmed · Safety number: {number} · Compare it with them to confirm it is them"
+        }
+        Key::ShieldBlocked => "Blocked: this key is new and not trusted yet. Click to review",
+        Key::ShieldUnverified => {
+            "Blocked: this participant's key is missing or its signature is invalid"
+        }
+        Key::ShieldUnknown => {
+            "Could not check this participant's identity: the saved keys can't be read, so they are blocked until that works again"
+        }
+        Key::TrustedKeysTitle => "Keys you trust for {name}",
+        Key::TrustedKeysHelp => {
+            "Compare the number with what {name} sees for themselves, in person or by phone."
+        }
+        Key::TrustedKeysInCall => "In this call",
+        Key::TrustedKeysInCallChanged => "In this call · changed, not confirmed",
+        Key::TrustedKeysOlder => "Older key",
+        Key::TrustedKeysConfirm => "Confirm",
+        Key::TrustedKeysForget => "Forget",
+        Key::TrustedKeysNone => "No saved keys for {name} yet.",
+        Key::TrustedKeysUnreadable => "Couldn't read the saved keys. Try again.",
+        Key::TrustedKeysConfirmFailed => "Couldn't confirm that key. Try again.",
+        Key::TrustedKeysForgetFailed => "Couldn't forget that key. Try again.",
+        Key::TrustedKeysNotSaved => {
+            "Your change to the keys works now, but it couldn't be saved. After a restart you are asked again."
+        }
+        Key::TrustedKeysDone => "Done",
+        Key::IdentityTitle => "Identity not verified",
+        Key::IdentityHelp => {
+            "This participant is blocked from the encrypted call: they use a key you haven't seen before, and there is no room for another. This can be a new device, but it can also mean that someone changed their key. Compare the number with them, in person or by phone, before you trust it."
+        }
+        Key::IdentityNote => {
+            "Trusting adds this key and forgets the oldest one. You can forget other keys from their shield."
+        }
+        Key::IdentityPerson => "Participant",
+        Key::IdentityNewKey => "New key",
+        Key::IdentityTrust => "Trust this key",
+        Key::IdentityTrustFailed => {
+            "Couldn't save the new security key, so the participant stays blocked. Try again."
+        }
+        Key::VoicePeerKeyChanged => {
+            "{name} is using a key you haven't seen before. The call continues. If you didn't expect this, compare safety numbers with them."
+        }
         Key::RoomInfoQuality => "Quality",
         Key::RoomInfoLoss => "{percent}% loss",
         Key::RoomInfoNotMeasured => "Not measured",

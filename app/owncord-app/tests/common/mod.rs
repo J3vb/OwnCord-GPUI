@@ -6,8 +6,8 @@ use std::rc::Rc;
 use feat_chat::ChatActions;
 use gpui::App;
 use owncord_client::types::{
-    CallAction, ChannelId, ClientMessageId, MessageId, SearchFailure, SearchPage, SearchRequest,
-    SessionId, WindowKey,
+    CallAction, ChannelId, ClientMessageId, KeyChange, MessageId, SearchFailure, SearchPage,
+    SearchRequest, SessionId, TrustedKey, UserId, WindowKey,
 };
 
 /// Answers nothing, and keeps the calls that were picked up or declined.
@@ -25,6 +25,31 @@ pub struct Chat {
     pub joined: Rc<RefCell<Vec<i64>>>,
     /// The messages sent.
     pub sent: Rc<RefCell<Vec<String>>>,
+    /// The keys trusted for everybody; `None`: they cannot be read.
+    pub keys: Rc<RefCell<Option<Vec<TrustedKey>>>>,
+    /// The keys confirmed (`true`) or forgotten.
+    pub key_asks: Rc<RefCell<Vec<(String, bool)>>>,
+    /// What those answer; [`KeyChange::Done`] without one.
+    pub key_answer: Rc<Cell<Option<KeyChange>>>,
+}
+
+impl Chat {
+    fn key_change(&self, key: &str, confirm: bool) -> gpui::Task<KeyChange> {
+        self.key_asks.borrow_mut().push((key.to_owned(), confirm));
+        let answer = self.key_answer.get().unwrap_or(KeyChange::Done);
+        if let Some(keys) = self.keys.borrow_mut().as_mut()
+            && matches!(answer, KeyChange::Done | KeyChange::NotSaved)
+        {
+            if confirm {
+                keys.iter_mut()
+                    .filter(|k| *k.key == *key)
+                    .for_each(|k| k.confirmed = true);
+            } else {
+                keys.retain(|k| *k.key != *key);
+            }
+        }
+        gpui::Task::ready(answer)
+    }
 }
 
 impl ChatActions for Chat {
@@ -73,6 +98,21 @@ impl ChatActions for Chat {
         _: &mut gpui::App,
     ) -> gpui::Task<Option<Vec<std::sync::Arc<owncord_client::types::MessageRow>>>> {
         gpui::Task::ready(None)
+    }
+    fn trusted_keys(&self, _: SessionId, _: UserId, _: &App) -> Option<Vec<TrustedKey>> {
+        self.keys.borrow().clone()
+    }
+    fn confirm_key(
+        &self,
+        _: SessionId,
+        _: UserId,
+        key: &str,
+        _: &mut App,
+    ) -> gpui::Task<KeyChange> {
+        self.key_change(key, true)
+    }
+    fn forget_key(&self, _: SessionId, _: UserId, key: &str, _: &mut App) -> gpui::Task<KeyChange> {
+        self.key_change(key, false)
     }
     fn retry_message(&self, _: SessionId, _: ClientMessageId, _: &mut App) {}
     fn discard_message(&self, _: SessionId, _: ClientMessageId, _: &mut App) {}

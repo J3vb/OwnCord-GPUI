@@ -9,6 +9,7 @@ use std::sync::Arc;
 use owncord_client::types::{ChannelKind, UserId, VoiceQuality};
 
 use crate::channel_tree::ChannelTree;
+use crate::identity::ShieldKind;
 use crate::voice::{CallQuality, PanelPhase, VoiceCall, VoiceRoster};
 
 /// What somebody shows besides their voice, in the order it is listed.
@@ -33,6 +34,10 @@ pub struct RoomInfo {
     pub sound: Option<(u32, VoiceQuality)>,
     /// How the call stands.
     pub phase: PanelPhase,
+    /// How many people have no sound because their key is not trusted.
+    pub blocked: usize,
+    /// How many use a new key the user has not confirmed.
+    pub new_keys: usize,
     /// The connection, once measured.
     pub quality: Option<CallQuality>,
     /// Round trip in ms.
@@ -59,9 +64,17 @@ pub(crate) fn room_info(
         .filter(|c| c.kind == ChannelKind::Voice)?;
     let link = voice.link();
     let mut streams: Vec<(StreamKind, Option<Arc<str>>)> = Vec::new();
-    let mut people = 0;
+    let identity = voice.identity(session);
+    let (mut people, mut blocked, mut new_keys) = (0, 0, 0);
     for r in roster.rows().iter().filter(|r| r.channel_id == channel) {
         people += 1;
+        match identity.shield(r.user_id, me).map(|s| s.kind) {
+            Some(ShieldKind::Changed) => new_keys += 1,
+            Some(ShieldKind::Blocked | ShieldKind::Unverified | ShieldKind::Unknown) => {
+                blocked += 1;
+            }
+            _ => {}
+        }
         let name = (Some(r.user_id) != me).then(|| {
             tree.participant_name(r.user_id)
                 .cloned()
@@ -88,6 +101,8 @@ pub(crate) fn room_info(
             .filter(|(bits, _)| *bits > 0)
             .map(|(bits, name)| ((bits + 500) / 1_000, name)),
         phase: voice.panel(std::time::Instant::now())?.phase,
+        blocked,
+        new_keys,
         quality: link.as_ref().and_then(|l| l.quality),
         ping_ms: link.as_ref().and_then(|l| l.ping_ms),
         loss_percent: link.map_or(0, |l| l.loss_percent),

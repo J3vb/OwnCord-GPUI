@@ -21,7 +21,8 @@ use gpui::{
 use owncord_app::call_keys;
 use owncord_app::shell::AppShell;
 use owncord_client::types::{
-    AnsweredCall, CallsView, ChannelId, ConnectionState, OutgoingCall, RingPhase, SessionId, UserId,
+    AnsweredCall, CallsView, ChannelId, ConnectionState, OutgoingCall, PeerTrust, RingPhase,
+    SessionId, UserId,
 };
 use owncord_ui::DestinationRegistry;
 use owncord_viewmodel::{SettingsTab, TimeZone, ViewModels, fixtures};
@@ -325,6 +326,19 @@ fn the_call_button_calls_or_joins(cx: &mut TestAppContext) {
     r.in_call(DM, &[2]);
     r.click("main-call");
     assert_eq!(r.chat.rings.borrow().len() + r.answers().len(), 3);
+}
+
+#[gpui::test]
+fn the_panel_shows_whose_key_was_checked(cx: &mut TestAppContext) {
+    let mut r = open(cx);
+    r.show(DM);
+    r.in_call(DM, &[2]);
+    assert!(!r.shown("shield-2"), "not checked yet");
+    let peers = [(2, PeerTrust::Blocked, Some("NEW"))];
+    r.with(|m, cx| fixtures::identities(m, &peers, cx));
+    assert!(r.shown("shield-1"), "the user's own number");
+    r.click("shield-2");
+    assert!(r.shown("identity-warning"));
 }
 
 /// Edge case: nobody picks up. The user stays in the call, and can ring

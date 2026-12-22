@@ -17,9 +17,9 @@ use std::rc::Rc;
 
 use gpui::{App, AppContext as _, Entity};
 use owncord_client::types::{
-    ChannelId, ClientMessageId, DmRequestId, MessageAction, MessageId, ReplyTo, SavedDraft,
-    SearchFailure, SearchPage, SearchRequest, SecretString, SessionId, UserId, UserStatus,
-    WindowKey,
+    ChannelId, ClientMessageId, DmRequestId, KeyChange, MessageAction, MessageId, ReplyTo,
+    SavedDraft, SearchFailure, SearchPage, SearchRequest, SecretString, SessionId, TrustedKey,
+    UserId, UserStatus, WindowKey,
 };
 use owncord_client::{DmError, PeerSound};
 use owncord_ui::DestinationRegistry;
@@ -255,6 +255,39 @@ pub trait ChatActions: 'static {
 
     /// Mutes `user` on this device only, or ends that.
     fn set_peer_muted(&self, _session: SessionId, _user: UserId, _muted: bool, _cx: &mut App) {}
+
+    /// The keys trusted for `user` on `session`'s server, newest first;
+    /// `None` when they cannot be read.
+    fn trusted_keys(
+        &self,
+        _session: SessionId,
+        _user: UserId,
+        _cx: &App,
+    ) -> Option<Vec<TrustedKey>> {
+        None
+    }
+
+    /// Trusts exactly `key` for `user`, whose number was shown.
+    fn confirm_key(
+        &self,
+        _session: SessionId,
+        _user: UserId,
+        _key: &str,
+        _cx: &mut App,
+    ) -> gpui::Task<KeyChange> {
+        gpui::Task::ready(KeyChange::Failed)
+    }
+
+    /// Forgets an older key of `user`.
+    fn forget_key(
+        &self,
+        _session: SessionId,
+        _user: UserId,
+        _key: &str,
+        _cx: &mut App,
+    ) -> gpui::Task<KeyChange> {
+        gpui::Task::ready(KeyChange::Failed)
+    }
 
     /// Does not pick up the call that rings in the DM `channel`.
     fn decline_call(&self, _session: SessionId, _channel: ChannelId, _cx: &mut App) {}

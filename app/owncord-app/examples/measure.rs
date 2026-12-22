@@ -39,7 +39,8 @@ use owncord_app::metrics;
 use owncord_app::{RunConfig, Started};
 use owncord_bridge::spawn_tokio;
 use owncord_client::types::{
-    AnsweredCall, CallsView, ChannelId, OutgoingCall, RingPhase, SecretString, SessionId, UserId,
+    AnsweredCall, CallsView, ChannelId, OutgoingCall, PeerTrust, RingPhase, SecretString,
+    SessionId, UserId,
 };
 use owncord_client::{ClientHandle, ConnectParams, SettingValue, SettingsStore};
 use owncord_testserver::{FakeServer, MemConnector};
@@ -401,6 +402,16 @@ fn main() {
                                 })
                                 .collect();
                             fixtures::measure(&started.models, &pings, cx);
+                            let new = "5C10 E8F7 2B9D 6630 91AC 04BE D7F2 8A15";
+                            let peers = [
+                                (
+                                    2,
+                                    PeerTrust::Verified,
+                                    Some("A3F2 91BC 07DE 44A1 66D0 3C8B 19F4 E052"),
+                                ),
+                                (3, PeerTrust::NewDevice, Some(new)),
+                            ];
+                            fixtures::identities(&started.models, &peers, cx);
                         }
                     }
                     if std::env::var("MEASURE_RING").is_ok() {

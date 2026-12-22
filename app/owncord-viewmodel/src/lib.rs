@@ -26,6 +26,7 @@ pub mod emoji_catalog;
 pub mod files;
 #[cfg(feature = "fixtures")]
 pub mod fixtures;
+pub mod identity;
 pub mod image_view;
 pub mod layout;
 pub mod media_layout;
@@ -62,6 +63,7 @@ pub use direct::{DirectMessages, DmEntry, title_of};
 pub use dm_tabs::{DmTabs, MAX_OPEN_TABS};
 pub use dm_view::{DirectTab, DmView};
 pub use emoji_catalog::{EmojiCatalog, EmojiGroup, RecentEmoji};
+pub use identity::{CallIdentity, KeyLine, Shield, ShieldKind, ShieldOpens, key_lines};
 pub use layout::{FoldedRow, Layout};
 pub use media_layout::{Mosaic, Tile, is_picture};
 pub use member_groups::{GroupEntry, GroupKind, MemberGroup};

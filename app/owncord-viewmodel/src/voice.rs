@@ -20,6 +20,7 @@ use owncord_client::types::{
 use crate::call_link::{CallLink, Pings};
 use crate::calls::call_channel;
 use crate::channel_tree::{ModeratorAct, Silence, VoiceParticipant};
+use crate::identity::CallIdentity;
 use crate::voice_sounds::CallView;
 
 /// One change of the user's own voice controls, sent to the client in
@@ -442,6 +443,11 @@ impl VoiceCall {
         call_channel(&self.status)
     }
 
+    /// Everybody's identity in the call, when it is `session`'s.
+    pub fn identity(&self, session: SessionId) -> CallIdentity {
+        CallIdentity::of(&self.status, session)
+    }
+
     /// The name of the call's channel, when its session's tree showed it.
     pub fn channel_name(&self) -> Option<Arc<str>> {
         let (session, channel) = call_channel(&self.status)?;
@@ -675,6 +681,7 @@ impl VoiceRoster {
                 name: name(r.user_id).unwrap_or_else(|| Arc::from("")),
                 speaking: speaking.contains(&r.user_id),
                 silence: silence(r),
+                shield: None,
             });
         }
         out

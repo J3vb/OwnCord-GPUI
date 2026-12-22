@@ -6,9 +6,9 @@ use feat_chat::{
 use gpui::{App, WeakEntity};
 use owncord_bridge::spawn_tokio;
 use owncord_client::types::{
-    CallAction, ChannelId, ClientMessageId, DmRequestId, MessageAction, MessageId, PeerVolume,
-    ReplyTo, SavedDraft, SearchFailure, SearchPage, SearchRequest, SecretString, SessionId, UserId,
-    UserStatus, WindowKey,
+    CallAction, ChannelId, ClientMessageId, DmRequestId, KeyChange, MessageAction, MessageId,
+    PeerVolume, ReplyTo, SavedDraft, SearchFailure, SearchPage, SearchRequest, SecretString,
+    SessionId, TrustedKey, UserId, UserStatus, WindowKey,
 };
 use owncord_client::{ClientError, ClientHandle, DmError, PeerSound};
 use owncord_ui::{Key, Text, Toast, ToastKind};
@@ -186,6 +186,32 @@ impl ChatActions for ClientChat {
                 Err(_) => None,
             }
         })
+    }
+
+    fn trusted_keys(&self, session: SessionId, user: UserId, _cx: &App) -> Option<Vec<TrustedKey>> {
+        self.0.trusted_keys(session, user)
+    }
+
+    fn confirm_key(
+        &self,
+        session: SessionId,
+        user: UserId,
+        key: &str,
+        cx: &mut App,
+    ) -> gpui::Task<KeyChange> {
+        let saved = self.0.confirm_peer_key(session, user, key);
+        cx.background_executor().spawn(saved)
+    }
+
+    fn forget_key(
+        &self,
+        session: SessionId,
+        user: UserId,
+        key: &str,
+        cx: &mut App,
+    ) -> gpui::Task<KeyChange> {
+        let saved = self.0.forget_peer_key(session, user, key);
+        cx.background_executor().spawn(saved)
     }
 
     fn load_older(&self, session: SessionId, window: WindowKey, _cx: &mut App) {
