@@ -379,6 +379,7 @@ fn the_voice_roster_reaches_the_tree_and_the_own_ring_follows_the_call(cx: &mut 
             speaking,
             ..CallMedia::default()
         },
+        moved: false,
     };
     let set = |cx: &mut TestAppContext, status: CallStatus| {
         cx.update(|cx| {
@@ -483,6 +484,7 @@ fn rosters_are_kept_per_session(cx: &mut TestAppContext) {
                 CallStatus::Held {
                     owner,
                     media: CallMedia::default(),
+                    moved: false,
                 },
                 std::time::Instant::now(),
                 cx,
@@ -554,6 +556,7 @@ fn only_a_ring_change_rebuilds_the_tree(cx: &mut TestAppContext) {
                             rtt_ms: Some(rtt),
                             ..CallMedia::default()
                         },
+                        moved: false,
                     },
                     std::time::Instant::now(),
                     cx,

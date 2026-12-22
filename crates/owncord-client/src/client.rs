@@ -705,6 +705,12 @@ impl ClientHandle {
         self.inner.voice.subscribe_call()
     }
 
+    /// Whether `session` still runs. `false` from the first step of its
+    /// teardown on, before its call ends and long before `SessionEnded`.
+    pub fn has_session(&self, session: SessionId) -> bool {
+        lock(&self.inner.registry).sessions.contains_key(&session)
+    }
+
     fn session_handle(&self, session: SessionId) -> Result<SessionHandle, ClientError> {
         lock(&self.inner.registry)
             .sessions

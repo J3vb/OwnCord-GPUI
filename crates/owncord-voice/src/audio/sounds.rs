@@ -9,7 +9,7 @@
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -25,6 +25,12 @@ pub const MAX_SOUNDS: usize = 8;
 const MAX_WAITING: usize = 16;
 /// How long past its end a sound's stream is kept, so the device drains it.
 const DRAIN: Duration = Duration::from_millis(300);
+/// A sound that waited longer than this for a slow device is dropped: it
+/// would be about something long past.
+const MAX_LATE: Duration = Duration::from_secs(1);
+/// How long the host is kept once nothing plays. A new one finds the sound
+/// server again after that was restarted.
+const HOST_KEPT: Duration = Duration::from_secs(30);
 
 /// Makes a sound's mono samples at [`SAMPLE_RATE`], on the sound thread.
 pub type SoundSamples = Box<dyn FnOnce() -> Arc<[f32]> + Send>;
@@ -37,6 +43,7 @@ enum Command {
         id: u64,
         samples: SoundSamples,
         device: Option<DeviceId>,
+        asked: Instant,
     },
     Stop(u64),
 }
@@ -51,7 +58,7 @@ enum Lazy {
     /// No sound played yet.
     Idle(HostFactory),
     Running(SyncSender<Command>),
-    /// The thread did not start.
+    /// The thread did not start, or ended.
     Failed,
 }
 
@@ -90,6 +97,7 @@ impl SoundOutput {
                 id,
                 samples,
                 device,
+                asked: Instant::now(),
             },
             true,
         );
@@ -110,7 +118,7 @@ impl SoundOutput {
             let (tx, rx) = sync_channel(MAX_WAITING);
             let spawned = std::thread::Builder::new()
                 .name("oc-sounds".into())
-                .spawn(move || Player::new(host).run(&rx));
+                .spawn(move || Player::new(host, HOST_KEPT).run(&rx));
             match spawned {
                 Ok(_) => *thread = Lazy::Running(tx),
                 Err(e) => {
@@ -121,8 +129,15 @@ impl SoundOutput {
         if let Lazy::Running(tx) = &*thread {
             // Full: a device takes its time to open. What nobody would hear
             // on time is dropped, as every sound is short.
-            if tx.try_send(command).is_err() {
-                tracing::debug!(target: "owncord_voice", "the sound thread is busy");
+            match tx.try_send(command) {
+                Ok(()) => {}
+                Err(TrySendError::Full(_)) => {
+                    tracing::debug!(target: "owncord_voice", "the sound thread is busy");
+                }
+                Err(TrySendError::Disconnected(_)) => {
+                    tracing::warn!(target: "owncord_voice", "the sound thread ended; app sounds are off");
+                    *thread = Lazy::Failed;
+                }
             }
         }
     }
@@ -137,14 +152,17 @@ struct Playing {
 struct Player {
     make: HostFactory,
     host: Option<Box<dyn Backend>>,
+    /// How long the host outlives the last sound.
+    kept: Duration,
     playing: VecDeque<Playing>,
 }
 
 impl Player {
-    fn new(make: HostFactory) -> Self {
+    fn new(make: HostFactory, kept: Duration) -> Self {
         Self {
             make,
             host: None,
+            kept,
             playing: VecDeque::new(),
         }
     }
@@ -153,15 +171,27 @@ impl Player {
         loop {
             let next = self.playing.iter().map(|p| p.until).min();
             let command = match next {
-                None => commands.recv().map_err(|_| RecvTimeoutError::Disconnected),
                 Some(at) => commands.recv_timeout(at.saturating_duration_since(Instant::now())),
+                None if self.host.is_some() => {
+                    let command = commands.recv_timeout(self.kept);
+                    if matches!(command, Err(RecvTimeoutError::Timeout)) {
+                        self.host = None;
+                    }
+                    command
+                }
+                None => commands.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
             match command {
                 Ok(Command::Play {
                     id,
                     samples,
                     device,
-                }) => self.play(id, &samples(), device.as_ref()),
+                    asked,
+                }) => {
+                    if asked.elapsed() < MAX_LATE {
+                        self.play(id, &samples(), device.as_ref());
+                    }
+                }
                 Ok(Command::Stop(id)) => self.playing.retain(|p| p.id != id),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
@@ -205,8 +235,11 @@ impl Player {
         let host = self.host.get_or_insert_with(|| (self.make)());
         let listed = host.list(Direction::Output)?;
         let chosen = device.and_then(|id| listed.iter().find(|d| d.id == *id));
+        let fallback = listed
+            .first()
+            .filter(|d| chosen.is_none_or(|c| c.id != d.id));
         let mut last = BackendError("no output device".into());
-        for d in chosen.into_iter().chain(listed.first()) {
+        for d in chosen.into_iter().chain(fallback) {
             let health = Arc::new(StreamHealth::default());
             match host.open_output(&d.id, once(Arc::clone(samples)), health) {
                 Ok(stream) => return Ok(stream),
@@ -246,6 +279,7 @@ mod tests {
         /// Opens that fail before one works.
         broken: usize,
         hosts: usize,
+        hosts_gone: usize,
         /// Devices opened, in order.
         opened: Vec<String>,
         /// The open streams' callbacks, by serial.
@@ -255,6 +289,13 @@ mod tests {
     type SharedRig = Arc<Mutex<Rig>>;
 
     struct FakeHost(SharedRig);
+
+    impl Drop for FakeHost {
+        fn drop(&mut self) {
+            self.0.lock().unwrap().hosts_gone += 1;
+        }
+    }
+
     struct Closes(SharedRig, usize);
 
     impl Drop for Closes {
@@ -383,5 +424,40 @@ mod tests {
         out.play(second(), None);
         out.play(second(), None);
         wait_until(&rig, "the next one", |r| r.streams.len() == 2);
+    }
+
+    /// Edge case: a device that took its time leaves old sounds behind, and
+    /// a host nobody used for a while is made anew.
+    #[test]
+    fn an_old_sound_is_dropped_and_an_idle_host_let_go() {
+        let rig = SharedRig::default();
+        rig.lock().unwrap().outputs = vec!["speakers"];
+        let host = Arc::clone(&rig);
+        let make: HostFactory = Box::new(move || {
+            host.lock().unwrap().hosts += 1;
+            Box::new(FakeHost(Arc::clone(&host)))
+        });
+        let (tx, rx) = sync_channel(MAX_WAITING);
+        let thread =
+            std::thread::spawn(move || Player::new(make, Duration::from_millis(1)).run(&rx));
+        let play = |device: &str, asked| {
+            tx.send(Command::Play {
+                id: 1,
+                samples: of(vec![0.5]),
+                device: self::device(device),
+                asked,
+            })
+            .unwrap();
+        };
+        let long_ago = Instant::now().checked_sub(MAX_LATE * 2).unwrap();
+        play("old", long_ago);
+        play("speakers", Instant::now());
+        wait_until(&rig, "the host to go", |r| r.hosts_gone == 1);
+        assert_eq!(rig.lock().unwrap().opened, ["speakers"]);
+        play("speakers", Instant::now());
+        wait_until(&rig, "a new host", |r| r.opened.len() == 2);
+        assert_eq!(rig.lock().unwrap().hosts, 2);
+        drop(tx);
+        thread.join().unwrap();
     }
 }

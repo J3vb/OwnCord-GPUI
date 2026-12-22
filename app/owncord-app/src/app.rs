@@ -165,6 +165,10 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         watchers.push(crate::sounds::install(
             Arc::new(crate::voice::SoundDevice::default()),
             handle.settings(),
+            {
+                let handle = handle.clone();
+                Rc::new(move |session| handle.has_session(session))
+            },
             &models,
             cx,
         ));

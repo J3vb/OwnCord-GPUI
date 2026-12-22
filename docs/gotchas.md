@@ -1710,3 +1710,17 @@ Neutral, factual wording only: this repository is public.
 - Fix: call every `env_remove` before the `env` calls that set the variables.
 - Date: 2026-12-19; Status: resolved (2026-12-19).
 - Refs: `crates/owncord-transport/src/broker/tests.rs`.
+
+### G-590 A focusable `div` with `on_click` and a key handler acts twice on Enter
+- Symptom: Enter or Space on a settings tile switched it on and off again at once; the test that sent `simulate_keystrokes("space")` still passed.
+- Cause: GPUI's `on_click` already fires for Enter and Space on a focused element, on the key release (as in G-340). An `on_key_down` for the same keys adds a second action on the press, and `simulate_keystrokes` never sends the release.
+- Fix: no key handler next to `on_click` for Enter and Space. Tests send a `KeyDownEvent` and then a `KeyUpEvent` (`press` in `app/features/feat-settings/tests/window.rs`).
+- Date: 2026-12-22; Status: resolved (2026-12-22).
+- Refs: `app/features/feat-settings/src/notifications.rs`; gpui 0.3.0 `src/elements/div.rs` (`pending_keyboard_down`).
+
+### G-591 `request_attention` does nothing on Wayland
+- Symptom: the Flash taskbar switch had no effect in a native Wayland session, while it worked under X11 and on Windows.
+- Cause: `request_attention` is an empty function in GPUI's Wayland window; the core protocol has no such request.
+- Fix: the row is not shown when `cx.compositor_name()` is `Wayland`.
+- Date: 2026-12-22; Status: resolved (2026-12-22).
+- Refs: `patches/gpui_platform_linux-0.3.0/src/linux/wayland/window.rs`; `app/features/feat-settings/src/notifications.rs` (`can_flash`).

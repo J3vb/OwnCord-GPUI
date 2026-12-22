@@ -472,6 +472,10 @@ async fn a_server_move_rejoins_the_new_channel_once() {
         || matches!(h.ownership(sid), CallOwnership::HeldHere(o) if o.channel == ch(12)),
     )
     .await;
+    assert!(matches!(
+        *h.call_status().borrow(),
+        CallStatus::Held { moved: true, .. }
+    ));
     let joins = server.client_frames_of(A, "voice_join");
     assert_eq!(joins.len(), 2);
     assert_eq!(joins[1]["payload"]["channel_id"], 12);
@@ -2644,7 +2648,7 @@ async fn the_call_status_follows_the_join_and_the_engine() {
         matches!(&*status.borrow(), CallStatus::Held { .. })
     })
     .await;
-    let CallStatus::Held { owner, media } = status.borrow().clone() else {
+    let CallStatus::Held { owner, media, .. } = status.borrow().clone() else {
         panic!("held")
     };
     assert_eq!(media, CallMedia::default(), "nothing reported yet");

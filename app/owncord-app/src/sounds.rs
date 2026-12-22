@@ -6,6 +6,7 @@
 //! The call's own sounds follow the voice view model here
 //! ([`VoiceSounds`] decides); a message's chime comes from `alerts`.
 
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -16,11 +17,16 @@ use owncord_client::types::{CallStatus, SessionId, UserStatus};
 use owncord_client::{SettingGroup, SettingsStore};
 use owncord_viewmodel::{ViewModels, VoiceSounds};
 
+/// Whether a session still runs, as the client knows it: the server list
+/// shows an ending one until its teardown is done.
+pub type SignedIn = Rc<dyn Fn(SessionId) -> bool>;
+
 /// The app's sounds: where they go, and what the call last looked like.
 struct Sounds {
     out: Arc<dyn SoundOut>,
     store: Arc<SettingsStore>,
     call: VoiceSounds,
+    signed_in: SignedIn,
     /// The earliest due time the timer waits for, and the task that waits.
     timer: Option<(Instant, Task<()>)>,
 }
@@ -32,6 +38,7 @@ impl Global for Sounds {}
 pub fn install(
     out: Arc<dyn SoundOut>,
     store: Arc<SettingsStore>,
+    signed_in: SignedIn,
     models: &Entity<ViewModels>,
     cx: &mut App,
 ) -> Subscription {
@@ -41,6 +48,7 @@ pub fn install(
         out,
         store,
         call,
+        signed_in,
         timer: None,
     });
     let models = models.downgrade();
@@ -97,18 +105,11 @@ impl Sounds {
 
 fn came_due(models: &Entity<ViewModels>, cx: &mut App) {
     // This run consumes the timer; what is still pending gets a new one.
-    let spent = cx.update_global::<Sounds, _>(|s, _| s.timer.take());
-    let signed_in: Vec<SessionId> = models
-        .read(cx)
-        .servers
-        .read(cx)
-        .entries()
-        .iter()
-        .filter_map(|e| e.session)
-        .collect();
+    let (spent, signed_in) =
+        cx.update_global::<Sounds, _>(|s, _| (s.timer.take(), Rc::clone(&s.signed_in)));
     let now = cx.background_executor().now();
     drive(models, cx, |call, play| {
-        call.poll(now, |s| signed_in.contains(&s), play);
+        call.poll(now, |s| signed_in(s), play);
     });
     // The task that runs this: dropped last.
     drop(spent);

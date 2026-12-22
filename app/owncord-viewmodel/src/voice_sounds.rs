@@ -30,7 +30,7 @@ type Place = (SessionId, ChannelId);
 pub struct CallView {
     /// The call's session and channel; `None` without a call.
     pub place: Option<Place>,
-    /// The call is being joined because a moderator moved the user there.
+    /// The user is there because a moderator moved them.
     pub moved: bool,
     /// The media connection is up.
     pub connected: bool,
@@ -150,14 +150,21 @@ impl VoiceSounds {
             }
             return None;
         };
+        if self.announced == Some(place) {
+            return None;
+        }
         if next.moved {
             self.moving = Some(place);
             self.leave = None;
+        } else if self.moving != Some(place) {
+            self.moving = None;
         }
-        if !next.connected || self.announced == Some(place) {
+        if !next.connected {
             return None;
         }
         self.announced = Some(place);
+        // The new channel is the sound, not the one left behind.
+        self.leave = None;
         Some(if self.moving.take() == Some(place) {
             AppSound::Moved
         } else {
@@ -298,6 +305,30 @@ mod tests {
         c.signed_in = false;
         assert!(c.to(CallView::default()).is_empty());
         assert!(c.wait(LEAVE_GRACE).is_empty());
+    }
+
+    /// Edge case: only the newest status reaches the UI, so the join of a
+    /// move may never show. And a move given up for another channel is over.
+    #[test]
+    fn a_move_is_heard_without_its_join_and_only_there() {
+        let moved = |view: CallView| CallView {
+            moved: true,
+            ..view
+        };
+        let mut c = Call::new(within(7, &[]));
+        assert!(c.to(CallView::default()).is_empty());
+        assert!(c.to(moved(joining(8))).is_empty());
+        assert_eq!(c.to(moved(within(8, &[]))), [AppSound::Moved]);
+        assert_eq!(c.rules.due(), None);
+        assert_eq!(c.to(moved(within(8, &[2]))), [AppSound::Join], "them");
+
+        assert!(c.to(CallView::default()).is_empty());
+        assert_eq!(c.to(within(7, &[])), [AppSound::Join]);
+        assert!(c.wait(LEAVE_GRACE).is_empty(), "one sound per switch");
+
+        assert!(c.to(moved(joining(8))).is_empty());
+        assert!(c.to(joining(9)).is_empty());
+        assert_eq!(c.to(within(8, &[])), [AppSound::Join]);
     }
 
     #[test]
