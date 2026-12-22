@@ -5,7 +5,8 @@
 #   scripts/measure.sh <measure binary> <output dir>
 #
 # Starts the binary against its in-process fake server, reads VmRSS at 30 s
-# and at the end of the run and VmHWM (peak) from /proc, and writes
+# and at the end of the run, RssAnon (the app's own memory, without program
+# files and libraries, G-743) and VmHWM (peak) from /proc, and writes
 # result.json, summary.md and the binary's own output to <output dir>.
 # Without a DISPLAY it starts Xvfb with Mesa lavapipe (software Vulkan,
 # G-080), so the numbers are a trend, not the GPU number.
@@ -71,6 +72,7 @@ sample 30
 rss30=$(kb VmRSS)
 sample "$secs"
 rss_end=$(kb VmRSS)
+anon=$(kb RssAnon)
 hwm=$(kb VmHWM)
 kill "$app_pid" 2>/dev/null || true
 wait "$app_pid" 2>/dev/null || true
@@ -97,7 +99,7 @@ if [ -n "${MEASURE_SERVERS:-}" ] && [ "$live" != "$MEASURE_SERVERS" ]; then
 fi
 
 cat >"$out/result.json" <<JSON
-{"os":"linux","renderer":"$renderer","secs":$secs,"servers":$(num "$live"),"b1_ms":$(num "$b1"),"b1c_ms":$(num "$b1c"),"b7_frames":$(num "$b7"),"b2_rss_30s_mb":$(mb "$rss30"),"b2_rss_end_mb":$(mb "$rss_end"),"b2_peak_mb":$(mb "$hwm")}
+{"os":"linux","renderer":"$renderer","secs":$secs,"servers":$(num "$live"),"b1_ms":$(num "$b1"),"b1c_ms":$(num "$b1c"),"b7_frames":$(num "$b7"),"b2_rss_30s_mb":$(mb "$rss30"),"b2_rss_end_mb":$(mb "$rss_end"),"b2_peak_mb":$(mb "$hwm"),"b2_anon_mb":$(mb "$anon")}
 JSON
 
 cat >"$out/summary.md" <<MD
@@ -107,7 +109,7 @@ cat >"$out/summary.md" <<MD
 | --- | --- | --- |
 | B1 | <= 500 ms / > 800 ms | $(num "$b1") ms |
 | B1c | <= 150 ms / > 300 ms | $(num "$b1c") ms |
-| B2 | <= 150 MB / > 220 MB | $(mb "$rss30") MB RSS at 30 s, $(mb "$rss_end") MB at ${secs} s (peak $(mb "$hwm") MB) |
+| B2 | <= 150 MB / > 220 MB | $(mb "$rss30") MB RSS at 30 s, $(mb "$rss_end") MB at ${secs} s ($(mb "$anon") MB of it the app's own memory, peak $(mb "$hwm") MB) |
 | B7 | 0 frames | $(num "$b7") frames while idle |
 MD
 cat "$out/summary.md"
