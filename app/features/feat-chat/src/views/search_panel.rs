@@ -22,11 +22,11 @@ use owncord_ui::theme::parse_hex;
 use owncord_ui::{Key, Text, Theme, UserText};
 use owncord_viewmodel::{
     FilterChip, HitGroup, SearchResults, SearchStatus, SearchTicket, filter_chips, hit_preview,
-    hit_time, is_searchable, remove_filter, time_label,
+    hit_time, is_searchable, remove_filter,
 };
 
-use super::messages::time_text;
 use super::shell::ServerShell;
+use owncord_ui::time_text;
 
 /// The results panel's width.
 pub const PANEL_WIDTH: f32 = 380.;
@@ -881,7 +881,16 @@ fn hit_list(
                 continue;
             };
             let (name, color) = author_of(hit, &known);
-            let when = hit_time(hit, &tz).map(|l| time_text(time_label(l, shell.today)));
+            let when = hit_time(hit, &tz).map(|l| {
+                time_text(
+                    shell
+                        .models
+                        .read(cx)
+                        .times
+                        .read(cx)
+                        .time_label(l, shell.today),
+                )
+            });
             let hidden = blocks.is_blocked(panel.session, hit.user.id);
             let blocked = hidden.then(|| Text::new(Key::BlockedMessage).resolve());
             let content = if let Some(words) = &blocked {

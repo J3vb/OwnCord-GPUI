@@ -10,7 +10,7 @@
 //! a sign-in still starting.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -79,6 +79,14 @@ impl WarmFile {
             .filter(|w| !w.channels.is_empty())
     }
 
+    /// Runs `f` on the account folder while the folder is open; `None` once
+    /// [`Self::close`] ran. The gate is held throughout, so close waits for
+    /// `f`. Blocking.
+    pub(crate) fn while_open<R>(&self, f: impl FnOnce(&Path) -> R) -> Option<R> {
+        let gate = self.gate();
+        (!gate.closed).then(|| f(&self.inner.dir))
+    }
+
     /// Ends saving: waits for a save already writing, and refuses every
     /// later one. Blocking.
     pub fn close(&self) {
@@ -107,9 +115,7 @@ impl WarmFile {
             return true;
         }
         let dir = &self.inner.dir;
-        let written = std::fs::create_dir_all(dir)
-            .and_then(|()| owncord_platform::restrict_to_owner(dir))
-            .map_err(|e| e.to_string())
+        let written = prepare_dir(dir)
             .and_then(|()| warm.to_file().encode().map_err(|e| e.to_string()))
             .and_then(|bytes| {
                 write_atomic(&SnapshotFile::path_in(dir), &bytes).map_err(|e| e.to_string())
@@ -125,6 +131,13 @@ impl WarmFile {
             }
         }
     }
+}
+
+/// Creates the account folder `dir`, owner-only. Blocking.
+pub(crate) fn prepare_dir(dir: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dir)
+        .and_then(|()| owncord_platform::restrict_to_owner(dir))
+        .map_err(|e| e.to_string())
 }
 
 /// The open warm-start files, one per account folder.
@@ -197,7 +210,7 @@ mod tests {
 
     use owncord_core::ChannelRow;
     use owncord_proto::ChannelId;
-    use owncord_proto::payloads::ChannelKind;
+    use owncord_proto::payloads::{ChannelKind, NotificationLevel};
 
     use super::*;
 
@@ -232,15 +245,21 @@ mod tests {
                 position: 0,
                 topic: None,
                 can_send: None,
+                can_attach: None,
+                can_bypass_slow_mode: None,
+                slow_mode: 0,
+                text_chat: None,
                 can_delete_others: None,
                 can_pin: None,
                 can_react: None,
                 nsfw: false,
                 private: false,
                 nsfw_acknowledged: false,
+                notification_default: NotificationLevel::Unset,
             }],
             unread: Vec::new(),
             last_channel: ChannelId::new(5),
+            idle_chosen: false,
         }
     }
 

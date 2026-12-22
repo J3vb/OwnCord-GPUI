@@ -41,7 +41,7 @@ fn the_list_is_most_recent_first_and_an_empty_dm_sorts_by_channel() {
     // A live message moves a DM to the top.
     assert!(s.message(&message(2, 120, "hello")));
     assert_eq!(ids(&s), vec![2, 3, 1]);
-    assert_eq!(&*s.get(c(2)).unwrap().preview, "hello");
+    assert_eq!(s.get(c(2)).unwrap().preview.text(), "hello");
 }
 
 #[test]
@@ -64,7 +64,7 @@ fn an_open_summary_older_than_a_live_message_keeps_the_newer_line() {
     // A membership change sends the summary built before the message.
     assert_eq!(s.open(&summary(1, 50, "a")), (false, false));
     assert_eq!(s.get(c(1)).unwrap().last_message, MessageId::new(60));
-    assert_eq!(&*s.get(c(1)).unwrap().preview, "newer");
+    assert_eq!(s.get(c(1)).unwrap().preview.text(), "newer");
     assert_eq!(s.open(&summary(4, 0, "")), (true, true));
     assert!(s.close(c(4)));
     assert!(!s.close(c(4)));
@@ -81,16 +81,13 @@ fn old_or_foreign_messages_and_edits_change_nothing() {
     };
     assert!(!s.edited(&edit(40, "x")));
     assert!(s.edited(&edit(50, "fixed")));
-    assert_eq!(&*s.get(c(1)).unwrap().preview, "fixed");
+    assert_eq!(s.get(c(1)).unwrap().preview.text(), "fixed");
 }
 
 #[test]
-fn a_long_last_line_is_cut_on_a_char_boundary() {
+fn a_long_last_line_keeps_its_spoiler_closed() {
     let mut s = DmState::new();
-    let long = "é".repeat(crate::rows::DM_PREVIEW_CHARS + 5);
+    let long = format!("it ends with ||{}||", "x".repeat(400));
     s.replace(&[summary(1, 50, &long)]);
-    assert_eq!(
-        s.get(c(1)).unwrap().preview.chars().count(),
-        crate::rows::DM_PREVIEW_CHARS
-    );
+    assert_eq!(s.get(c(1)).unwrap().preview.spoiler_count(), 1);
 }

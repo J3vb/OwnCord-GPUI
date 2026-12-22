@@ -15,20 +15,25 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{
-    ChannelId, MessageRow, SessionId, ThreadAction, ThreadRow, WindowKey, message_too_long,
+    ChannelId, ChannelKind, MessageRow, SessionId, ThreadAction, ThreadRights, ThreadRow, WindowKey,
 };
 use owncord_ui::components::Avatar;
-use owncord_ui::kit::{ButtonKind, IconName, icon};
+use owncord_ui::kit::{ButtonKind, IconName, MenuItem, icon};
+use owncord_ui::message_row::RowLook;
 use owncord_ui::{
-    Button, ComposerEditor, ComposerEvent, Key, MessageList, MessageListEvent, Text, Theme,
-    UserText,
+    Button, ComposerEditor, ComposerEvent, ConfirmDialog, Key, MessageList, MessageListEvent, Text,
+    Theme, UserText,
 };
 use owncord_viewmodel::{Date, DraftKey, ViewModels, now_unix, parse_rfc3339};
 
+use super::message_actions::Shown;
+use super::message_box::MessageBox;
 use super::messages::{Names, Revealed, RowContext, row_renderer};
 use super::own_typing::OwnTyping;
+use super::posting::PostingGate;
 use super::rich::relative_text;
 use super::shell::ServerShell;
+use super::upload_tray::{Pane, UploadTray};
 use crate::ChatActions;
 
 /// The panel's width.
@@ -49,12 +54,24 @@ pub struct ThreadPanel {
     chat: Rc<dyn ChatActions>,
     shell: WeakEntity<ServerShell>,
     composer: ComposerEditor,
+    message_box: Entity<MessageBox>,
     own_typing: OwnTyping,
+    /// Its box with its files (UI-23).
+    tray: Entity<UploadTray>,
+    posting: PostingGate,
     open: Option<OpenThread>,
     today: Rc<Cell<Date>>,
     names: Names,
     _subs: Vec<Subscription>,
 }
+
+/// The hide times the server takes, with their labels.
+const HIDE_TIMES: [(u32, Key); 4] = [
+    (60, Key::ThreadHideHour),
+    (1440, Key::ThreadHideDay),
+    (4320, Key::ThreadHideDays),
+    (10080, Key::ThreadHideWeek),
+];
 
 impl ThreadPanel {
     pub(crate) fn new(
@@ -71,17 +88,23 @@ impl ThreadPanel {
             window,
             cx,
         );
+        let message_box = {
+            let (models, chat) = (models.clone(), Rc::clone(&chat));
+            let (names, composer) = (Rc::clone(&names), composer.clone());
+            cx.new(|cx| MessageBox::new(models, chat, names, composer, px(320.), window, cx))
+        };
         let m = models.read(cx);
-        let (navigator, threads, members, tree) = (
+        let (navigator, threads, members, tree, times) = (
             m.navigator.clone(),
             m.threads.clone(),
             m.members.clone(),
             m.tree.clone(),
+            m.times.clone(),
         );
         let subs = vec![
             composer.subscribe(window, cx, |this, ev, window, cx| match ev {
                 ComposerEvent::Submit => this.send(window, cx),
-                ComposerEvent::Changed => this.tell_typing(cx),
+                ComposerEvent::Changed => this.composer_changed(cx),
             }),
             cx.observe_in(&navigator, window, |this, _, window, cx| {
                 this.sync(window, cx)
@@ -91,15 +114,34 @@ impl ThreadPanel {
                 this.update_placeholder(window, cx);
                 cx.notify();
             }),
-            cx.observe(&members, |this, _, cx| this.names_moved(cx)),
-            cx.observe(&tree, |this, _, cx| this.names_moved(cx)),
+            cx.observe(&message_box, |_, _, cx| cx.notify()),
+            cx.observe_in(&members, window, |this, _, window, cx| {
+                this.names_moved(cx);
+                this.update_placeholder(window, cx);
+            }),
+            cx.observe_in(&tree, window, |this, _, window, cx| {
+                this.names_moved(cx);
+                this.update_placeholder(window, cx);
+            }),
+            cx.observe_in(&times, window, |this, _, window, cx| {
+                this.names_moved(cx);
+                this.update_placeholder(window, cx);
+            }),
         ];
+        let tray = {
+            let (models, composer) = (models.clone(), composer.clone());
+            let shell = shell.clone();
+            cx.new(|cx| UploadTray::new(models, composer, shell, Pane::Thread, window, cx))
+        };
         Self {
             models,
+            tray,
             chat,
             shell,
             composer,
+            message_box,
             own_typing: OwnTyping::default(),
+            posting: PostingGate::default(),
             open: None,
             today,
             names,
@@ -115,6 +157,25 @@ impl ThreadPanel {
     /// The composer (tests).
     pub fn composer(&self) -> &ComposerEditor {
         &self.composer
+    }
+
+    /// The message box (list, reply).
+    pub fn message_box(&self) -> &Entity<MessageBox> {
+        &self.message_box
+    }
+
+    /// The message box and list, while `channel` is the thread shown.
+    pub(super) fn shown(&self, channel: ChannelId) -> Option<Shown> {
+        let open = self.open.as_ref().filter(|o| o.thread == channel)?;
+        Some(Shown {
+            message_box: self.message_box.clone(),
+            list: open.list.clone(),
+        })
+    }
+
+    /// The thread's files (tests).
+    pub fn tray(&self) -> &Entity<UploadTray> {
+        &self.tray
     }
 
     fn row(&self, cx: &App) -> Option<Arc<ThreadRow>> {
@@ -149,7 +210,8 @@ impl ThreadPanel {
         }
     }
 
-    /// Measures the rows again when a name they may show changed.
+    /// Measures the rows again when a name they may show changed, or how
+    /// times are written.
     fn names_moved(&mut self, cx: &mut Context<Self>) {
         if let Some(open) = &self.open {
             open.list.update(cx, MessageList::remeasure_all);
@@ -157,30 +219,32 @@ impl ThreadPanel {
         cx.notify();
     }
 
+    /// Leaves the thread: its text becomes its draft, and an edit in it is
+    /// dropped.
     fn park_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(open) = self.open.take() else {
-            return;
-        };
-        self.composer.end_composition(window, cx);
-        let text = self.composer.value(cx).to_string();
-        let key = DraftKey {
-            session: open.session,
-            channel: open.thread,
-        };
-        let drafts = self.models.read(cx).drafts.clone();
-        drafts.update(cx, |d, _| d.set(key, text));
-        self.composer.set_value("", window, cx);
+        self.message_box.update(cx, |b, cx| b.park(window, cx));
         self.own_typing.put("");
+        if let Some(open) = self.open.take() {
+            let shell = self.shell.clone();
+            cx.defer(move |cx| {
+                drop(shell.update(cx, |s, cx| s.drop_edit_in(open.thread, cx)));
+            });
+        }
+        self.tray.update(cx, |t, cx| t.show(None, window, cx));
     }
 
-    /// Tells the others the viewer types in the thread, when a change of the
-    /// composer's text is theirs.
-    fn tell_typing(&mut self, cx: &mut Context<Self>) {
+    /// The composer's text changed. An edit by the viewer is kept as the
+    /// draft and tells the others the viewer types.
+    fn composer_changed(&mut self, cx: &mut Context<Self>) {
         let text = self.composer.value(cx);
-        if self.own_typing.typed(&text)
+        if self.own_typing.edited(&text)
             && let Some(open) = &self.open
         {
-            self.chat.typing(open.session, open.thread, cx);
+            let (session, channel) = (open.session, open.thread);
+            if !text.is_empty() {
+                self.chat.typing(session, channel, cx);
+            }
+            self.message_box.update(cx, |b, cx| b.keep_draft(cx));
         }
     }
 
@@ -205,6 +269,7 @@ impl ThreadPanel {
         let entity = self
             .models
             .update(cx, |m, cx| m.window(WindowKey(thread), cx));
+        let look: Rc<Cell<RowLook>> = Rc::default();
         let render_row = row_renderer(RowContext {
             today: Rc::clone(&self.today),
             models: self.models.clone(),
@@ -212,11 +277,14 @@ impl ThreadPanel {
             revealed: Revealed::default(),
             names: Rc::clone(&self.names),
             session,
+            look: Rc::clone(&look),
             window: entity.clone(),
+            pressed_link: Rc::default(),
         });
         let padding = Theme::of(cx).space.s3;
         let list = cx.new(|cx| {
             let mut l = MessageList::new(entity.clone(), render_row, cx);
+            l.follow_density(look, false, cx);
             l.set_bottom_padding(padding, cx);
             l
         });
@@ -226,8 +294,13 @@ impl ThreadPanel {
                 MessageListEvent::NeedOlder => this.chat.load_older(session, w, cx),
                 MessageListEvent::NeedNewer => this.chat.load_newer(session, w, cx),
                 MessageListEvent::AtLiveEdge => this.chat.release_history(session, w, cx),
-                // Jumps open in the main pane.
-                MessageListEvent::AtBottom(_) | MessageListEvent::Jumped { .. } => {}
+                MessageListEvent::Jumped { message, found } => {
+                    let done = this
+                        .shell
+                        .update(cx, |s, cx| s.jumped(thread, message, found, cx));
+                    drop(done);
+                }
+                MessageListEvent::AtBottom(at) => this.set_at_bottom(at, cx),
             }
         });
         let redraw = list.downgrade();
@@ -249,6 +322,9 @@ impl ThreadPanel {
                 drop(redraw.update(cx, |_, cx| cx.notify()));
             }));
         }
+        // A new list opens at the live edge.
+        self.set_at_bottom(true, cx);
+        media.extend(crate::uploads::follow_rows(&list, cx));
         self.open = Some(OpenThread {
             session,
             thread,
@@ -256,52 +332,62 @@ impl ThreadPanel {
             _events: events,
             _media: media,
         });
-        let drafts = self.models.read(cx).drafts.clone();
-        let draft = drafts.update(cx, |d, _| {
-            d.take(DraftKey {
-                session,
-                channel: thread,
-            })
-        });
-        if !draft.is_empty() {
-            self.composer.insert(&draft, window, cx);
-            self.own_typing.put(&draft);
-        }
+        let key = DraftKey {
+            session,
+            channel: thread,
+        };
+        self.tray.update(cx, |t, cx| t.show(Some(key), window, cx));
+        let draft = (self.message_box).update(cx, |b, cx| b.enter(session, thread, window, cx));
+        self.own_typing.put(&draft);
         self.update_placeholder(window, cx);
         self.composer.focus(window, cx);
     }
 
+    /// Whether the panel shows the newest replies: they are read then.
+    fn set_at_bottom(&self, at: bool, cx: &mut Context<Self>) {
+        let navigator = self.models.read(cx).navigator.clone();
+        navigator.update(cx, |n, cx| {
+            if n.set_thread_at_bottom(at) {
+                cx.notify();
+            }
+        });
+    }
+
     /// "Message <thread>".
     fn update_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(row) = self.row(cx) else {
-            return;
-        };
-        self.composer.set_placeholder(
-            Text::new(Key::ThreadPlaceholder).arg("name", row.name.to_string()),
+        let target = self.open.as_ref().map(|o| (o.session, o.thread));
+        let was_locked = self.posting.locked();
+        let reason = self.posting.refresh(
+            &self.models,
+            target,
+            &self.composer,
+            Self::update_placeholder,
             window,
             cx,
         );
-    }
-
-    /// Sends the composer's text to the thread (Enter).
-    pub(crate) fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.composer.is_composing(cx) {
-            self.composer.end_composition(window, cx);
+        if let Some(reason) = reason {
+            if !was_locked {
+                self.message_box.update(cx, MessageBox::close_list);
+            }
+            self.composer.set_placeholder(reason, window, cx);
             return;
         }
-        let Some(open) = self.open.as_ref() else {
+        let Some(row) = self.row(cx) else {
             return;
         };
-        let text = self.composer.value(cx).to_string();
-        if text.trim().is_empty() || message_too_long(&text) {
+        let text = Text::new(Key::ThreadPlaceholder).arg("name", row.name.to_string());
+        self.tray
+            .update(cx, |t, cx| t.set_placeholder(text, window, cx));
+    }
+
+    /// Sends the composer's text to the thread (Enter), where the viewer
+    /// may write in it.
+    pub(crate) fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.posting.locked() || !self.may_write(cx) {
             return;
         }
-        if self
-            .chat
-            .send_message(open.session, open.thread, text, cx)
-            .is_ok()
-        {
-            self.composer.set_value("", window, cx);
+        let tray = self.tray.clone();
+        if (self.message_box).update(cx, |b, cx| b.send(&tray, window, cx)) {
             self.own_typing.put("");
         }
     }
@@ -321,6 +407,162 @@ impl ThreadPanel {
             cx,
         );
         task.detach();
+    }
+
+    fn rights(&self, cx: &App) -> ThreadRights {
+        let (Some(open), Some(row)) = (self.open.as_ref(), self.row(cx)) else {
+            return ThreadRights::default();
+        };
+        let m = self.models.read(cx);
+        let parent = m.tree.read(cx).channel(row.parent).cloned();
+        row.rights(parent.as_deref(), m.servers.read(cx).user(open.session))
+    }
+
+    fn may_write(&self, cx: &App) -> bool {
+        self.row(cx).is_some_and(|r| r.may_write(self.rights(cx)))
+    }
+
+    /// The header's menu: what the viewer may change about the thread.
+    pub fn menu(panel: &Entity<Self>, cx: &App) -> Vec<MenuItem> {
+        let p = panel.read(cx);
+        let Some(row) = p.row(cx) else {
+            return Vec::new();
+        };
+        let rights = p.rights(cx);
+        let weak = panel.downgrade();
+        let weak_panel = weak.clone();
+        let set = |label, name, archived, locked| {
+            let weak = weak.clone();
+            MenuItem::new(Text::new(label), move |_, cx| {
+                drop(weak.update(cx, |p, cx| p.change(archived, locked, None, cx)));
+            })
+            .icon(name)
+        };
+        let mut items = Vec::new();
+        if rights.manage {
+            let weak = weak.clone();
+            items.push(
+                MenuItem::new(Text::new(Key::ThreadRename), move |window, cx| {
+                    drop(weak.update(cx, |p, cx| p.rename(window, cx)));
+                })
+                .icon(IconName::Pencil),
+            );
+            items.push(Self::hide_times(&weak_panel, row.auto_archive_minutes));
+            items.push(MenuItem::separator());
+            let label = if row.archived {
+                Key::ThreadUnarchive
+            } else {
+                Key::ThreadArchive
+            };
+            items.push(set(label, IconName::Archive, Some(!row.archived), None));
+        }
+        if rights.moderate {
+            let (label, name) = if row.locked {
+                (Key::ThreadUnlock, IconName::LockOpen)
+            } else {
+                (Key::ThreadLock, IconName::Lock)
+            };
+            items.push(set(label, name, None, Some(!row.locked)));
+            items.push(MenuItem::separator());
+            items.push(
+                MenuItem::new(Text::new(Key::ThreadDelete), move |window, cx| {
+                    drop(weak.update(cx, |p, cx| p.ask_delete(window, cx)));
+                })
+                .icon(IconName::Trash)
+                .danger(),
+            );
+        }
+        items
+    }
+
+    /// The quiet times after which the thread is archived, `now` picked.
+    fn hide_times(panel: &WeakEntity<Self>, now: u32) -> MenuItem {
+        let items = HIDE_TIMES.into_iter().map(|(minutes, label)| {
+            let panel = panel.clone();
+            MenuItem::new(Text::new(label), move |_, cx| {
+                drop(panel.update(cx, |p, cx| p.change(None, None, Some(minutes), cx)));
+            })
+            .picked(minutes == now)
+        });
+        MenuItem::submenu(Text::new(Key::ThreadHideAfter), items.collect()).icon(IconName::Clock)
+    }
+
+    /// Archives, locks, or takes either back, or sets the hide time.
+    fn change(
+        &mut self,
+        archived: Option<bool>,
+        locked: Option<bool>,
+        auto_archive_minutes: Option<u32>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let action = ThreadAction::Update {
+            thread: open.thread,
+            name: None,
+            archived,
+            locked,
+            auto_archive_minutes,
+        };
+        self.chat.thread_action(open.session, action, cx).detach();
+    }
+
+    fn rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(open), Some(row), Some(shell)) =
+            (self.open.as_ref(), self.row(cx), self.shell.upgrade())
+        else {
+            return;
+        };
+        let session = open.session;
+        shell.update(cx, |s, cx| {
+            super::rename_thread::RenameThreadDialog::open(s, session, &row, window, cx);
+        });
+    }
+
+    /// Asks before deleting the thread and its messages.
+    fn ask_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(open), Some(row), Some(shell)) =
+            (self.open.as_ref(), self.row(cx), self.shell.upgrade())
+        else {
+            return;
+        };
+        let (chat, session, thread) = (Rc::clone(&self.chat), open.session, open.thread);
+        let host = shell.read(cx).overlay.clone();
+        ConfirmDialog::ask(
+            &host,
+            "delete-thread",
+            Text::new(Key::ThreadDeleteTitle),
+            vec![Text::new(Key::ThreadDeleteBody).arg("name", row.name.to_string())],
+            Text::new(Key::ThreadDeleteConfirm),
+            ButtonKind::Danger,
+            move |_, cx| {
+                chat.thread_action(session, ThreadAction::Delete { thread }, cx)
+                    .detach();
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// "in #general · Archived · Locked".
+    fn place(&self, row: &ThreadRow, cx: &App) -> SharedString {
+        let tree = self.models.read(cx).tree.read(cx);
+        let parent = tree.channel(row.parent).map(|c| {
+            Text::new(Key::ThreadIn)
+                .arg("channel", c.name.to_string())
+                .resolve()
+        });
+        let state = [
+            (row.archived, Key::ThreadArchived),
+            (row.locked, Key::ThreadLocked),
+        ];
+        let state = state
+            .into_iter()
+            .filter(|(on, _)| *on)
+            .map(|(_, key)| Text::new(key).resolve());
+        let parts: Vec<_> = parent.into_iter().chain(state).collect();
+        parts.join(" \u{b7} ").into()
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
@@ -356,6 +598,16 @@ fn starter_view(models: &Entity<ViewModels>, thread: Option<&ThreadRow>, cx: &Ap
         m.open_window(WindowKey(thread.parent))
             .and_then(|w| w.read(cx).row_by_id(id).map(|r| Arc::clone(&r.row)))
     });
+    // A forum post has no starter: its first message is in the list.
+    let forum =
+        (m.tree.read(cx).channel(thread.parent)).is_some_and(|c| c.kind == ChannelKind::Forum);
+    let deleted = !forum
+        && match thread.starter {
+            None => true,
+            Some(id) => m
+                .open_window(WindowKey(thread.parent))
+                .is_some_and(|w| w.read(cx).was_deleted(id)),
+        };
     div()
         .debug_selector(|| "thread-start".into())
         .flex()
@@ -364,6 +616,15 @@ fn starter_view(models: &Entity<ViewModels>, thread: Option<&ThreadRow>, cx: &Ap
         .flex_none()
         .px(t.space.s4)
         .py(t.space.s3)
+        .when(deleted, |d| {
+            d.child(
+                div()
+                    .debug_selector(|| "thread-starter-deleted".into())
+                    .italic()
+                    .text_color(c.text_muted)
+                    .child(Text::new(Key::ThreadStarterDeleted).resolve()),
+            )
+        })
         .when_some(starter, |d, row| {
             d.child(
                 div()
@@ -431,6 +692,43 @@ impl Render for ThreadPanel {
                     }),
             )
         };
+        let place = row
+            .as_deref()
+            .map(|r| self.place(r, cx))
+            .unwrap_or_default();
+        let panel = cx.entity();
+        let rights = self.rights(cx);
+        let more = (rights.manage || rights.moderate).then(|| {
+            div().debug_selector(|| "thread-more".into()).child(
+                Button::icon(
+                    "thread-more",
+                    IconName::Ellipsis,
+                    Text::new(Key::ThreadMore),
+                )
+                .small()
+                .with_menu_from(move |cx| Self::menu(&panel, cx)),
+            )
+        });
+        let pins = {
+            let shell = self.shell.clone();
+            let open = shell
+                .read_with(cx, |s, _| s.thread_pins_of.is_some())
+                .unwrap_or_default();
+            div().debug_selector(|| "thread-pins-button".into()).child(
+                Button::icon(
+                    "thread-pins-button",
+                    IconName::Pin,
+                    Text::new(Key::ThreadPins),
+                )
+                .small()
+                .selected(open)
+                .on_click(move |_, cx| {
+                    drop(shell.update(cx, |s, cx| s.toggle_thread_pins(cx)));
+                }),
+            )
+        };
+        let archived = row.as_ref().is_some_and(|r| r.archived);
+        let writable = self.may_write(cx);
         let close = div().debug_selector(|| "thread-close".into()).child(
             Button::icon("thread-close", IconName::X, Text::new(Key::ThreadClose))
                 .small()
@@ -441,6 +739,7 @@ impl Render for ThreadPanel {
         div()
             .id("thread-panel")
             .debug_selector(|| "thread-panel".into())
+            .relative()
             .w(px(PANEL_WIDTH))
             .h_full()
             .flex_none()
@@ -467,23 +766,60 @@ impl Render for ThreadPanel {
                             .debug_selector(|| "thread-title".into())
                             .flex_1()
                             .min_w_0()
-                            .truncate()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(c.header_primary)
-                            .child(UserText::new(name).0),
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(c.header_primary)
+                                    .child(UserText::new(name).0),
+                            )
+                            .child(
+                                div()
+                                    .debug_selector(|| "thread-place".into())
+                                    .truncate()
+                                    .text_size(t.text.xs)
+                                    .text_color(c.text_muted)
+                                    .child(place),
+                            ),
                     )
                     .child(follow)
+                    .child(pins)
+                    .children(more)
                     .child(close),
             )
             .child(starter_view(&self.models, row.as_deref(), cx))
             .child(div().flex_1().min_h_0().child(open.list.clone()))
-            .child(
-                div()
-                    .flex_none()
-                    .px(t.space.s3)
-                    .pb(t.space.s3)
-                    .child(self.composer.render("thread-composer".into())),
-            )
+            .child(div().flex_none().px(t.space.s3).pb(t.space.s3).map(|d| {
+                if writable {
+                    d.when(archived, |d| {
+                        d.child(
+                            div()
+                                .debug_selector(|| "thread-archived-note".into())
+                                .pb(t.space.s1)
+                                .text_size(t.text.xs)
+                                .text_color(c.text_muted)
+                                .child(Text::new(Key::ThreadComposerArchived).resolve()),
+                        )
+                    })
+                    .child(self.message_box.clone())
+                    .children(self.posting.line(&self.composer, cx))
+                    .child(self.tray.clone())
+                } else {
+                    d.child(
+                        div()
+                            .debug_selector(|| "thread-locked".into())
+                            .px(t.space.s3)
+                            .py(t.space.s2)
+                            .rounded(t.radius.md)
+                            .bg(c.bg_secondary)
+                            .text_color(c.text_muted)
+                            .child(Text::new(Key::ThreadComposerLocked).resolve()),
+                    )
+                }
+            }))
+            .when(writable, |d| d.child(self.tray.read(cx).zone()))
             .into_any_element()
     }
 }

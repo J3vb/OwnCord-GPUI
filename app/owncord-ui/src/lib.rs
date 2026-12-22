@@ -9,7 +9,9 @@
 //!
 //! Layer rules: `docs/architecture.md` section 2.3 and 2.4.
 
+pub mod certificate;
 pub mod chrome;
+pub mod color_field;
 pub mod components;
 pub mod confirm;
 pub mod destinations;
@@ -17,18 +19,24 @@ pub mod import_card;
 pub mod kit;
 pub mod logo;
 pub mod message_list;
+pub mod message_row;
 pub mod overlay;
+pub mod qr;
 pub mod rich_text;
-#[cfg(feature = "test-support")]
+pub mod server_icon;
+#[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 pub mod text;
 pub mod theme;
+pub mod toast;
 
-pub use confirm::ConfirmDialog;
+pub use certificate::{CertPrompt, CertificateCard};
+pub use components::file_icon;
+pub use confirm::{ConfirmDialog, OnChoice};
 pub use destinations::DestinationRegistry;
 pub use kit::{
     Button, ButtonKind, COMPOSER_MAX_ROWS, CheckBox, ComposerEditor, ComposerEvent, FieldEvent,
-    MenuItem, TextField,
+    MenuItem, MenuKey, SliderField, TextField, Toggle,
 };
 pub use logo::OcLogo;
 pub use message_list::{
@@ -37,15 +45,19 @@ pub use message_list::{
 pub use overlay::OverlayHost;
 pub use owncord_text::{RichText, TimestampStyle};
 pub use rich_text::{
-    LinkOpen, NoResolve, OnAction, Resolve, RichAction, RichTextView, link_to_open,
+    EMOJI_EMS, EmojiPicture, JUMBO, LinkOpen, NoResolve, OnAction, Resolve, RichAction,
+    RichTextView, is_jumbo, link_to_open, one_line,
 };
-pub use text::{Key, Text, UserText};
+pub use server_icon::{ServerIcon, ServerPictures};
+pub use text::{Key, Text, UserText, device_text, retention_text, time_text};
 pub use theme::{Theme, ThemeTokens, parse_hex};
+pub use toast::{Toast, ToastKind};
 
 /// Initialises the kit, the theme and the shared key bindings.
 pub fn init(cx: &mut gpui::App) {
     kit::init(cx);
     overlay::bind_keys(cx);
+    toast::init(cx);
 }
 
 // Layer edges from docs/architecture.md section 2.4 not used yet; their

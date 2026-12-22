@@ -3,8 +3,10 @@
 //! size and dimensions, and holds zoom, fit, copy, save, open original and
 //! close; arrows and a thumbnail strip step through the message's pictures
 //! (its picture attachments, then the image links the user let load).
-//! Wheel or +/- zoom, a drag pans, the arrow keys step, Escape closes and
-//! the focus goes back where it was.
+//! Wheel or +/- zoom, a click zooms to 300% there and back, a drag pans, the
+//! arrow keys step, Escape closes and the focus goes back where it was. A
+//! right click has the picture's menu. A picture marked as a spoiler is not
+//! among the others: once revealed it opens on its own.
 //!
 //! The picture is the message-size decode at first, then a decode for the
 //! window through the same image store. A message that goes away, or the
@@ -17,32 +19,35 @@ use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, ClipboardItem, Context, ElementId, Entity,
-    FocusHandle, FontWeight, Image, ImageFormat, InteractiveElement as _, IntoElement,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
-    ParentElement as _, Pixels, Point, Render, RenderImage, ScrollDelta, ScrollEvent, SharedString,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription, WeakEntity,
-    Window, canvas, div, img, px,
+    App, AppContext as _, Bounds, ClipboardItem, Context, Div, ElementId, Entity, FocusHandle,
+    FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement as _, Pixels, Point, Render,
+    RenderImage, ScrollDelta, ScrollEvent, SharedString, StatefulInteractiveElement as _,
+    Styled as _, StyledImage as _, Subscription, WeakEntity, Window, canvas, div, img, px,
 };
 use owncord_client::downloads::clean_file_name;
-use owncord_client::images::{ImageState, encode_png};
+use owncord_client::images::{ImageKey, ImageSource, ImageState};
 use owncord_client::types::{Attachment, MessageKey, MessageRow, SessionId};
+use owncord_client::uploads::is_spoiler_name;
 use owncord_ui::components::Avatar;
-use owncord_ui::kit::{IconName, icon};
-use owncord_ui::{Button, ButtonKind, Key, OverlayHost, Text, Theme, UserText};
+use owncord_ui::kit::{IconName, MenuItem, context_menu, icon};
+use owncord_ui::{Button, ButtonKind, Key, OverlayHost, Text, Theme, ToastKind, UserText};
 use owncord_viewmodel::embeds::{Embed, embeds as plan};
 use owncord_viewmodel::files::size_text;
 use owncord_viewmodel::image_view::{ZoomPan, step};
 use owncord_viewmodel::{MessageWindow, ViewModels, media_layout};
 
+use super::files::failure_text;
+use super::gif;
 use super::group_dialogs::present;
+use super::picture_menu;
 use super::shell::ServerShell;
 use crate::downloads::{Download, Downloads};
 use crate::{ExternalContent, Pictures};
 
 /// Whether the platform's clipboard takes images from GPUI: on Linux its
 /// X11 and Wayland clipboards write text only (G-455).
-const IMAGE_CLIPBOARD: bool = !cfg!(any(target_os = "linux", target_os = "freebsd"));
+pub(super) const IMAGE_CLIPBOARD: bool = !cfg!(any(target_os = "linux", target_os = "freebsd"));
 /// The top bar's height.
 const TOP: f32 = 64.;
 /// Room at each side for the arrows, with more than one picture.
@@ -54,6 +59,8 @@ const EDGE: f32 = 24.;
 /// The window-size decode's box is rounded up to this many physical
 /// pixels, so resizing the window starts a new decode only now and then.
 const QUANTUM: f32 = 512.;
+/// A press that moved further than this is a drag, not a click.
+const CLICK_SLOP: f32 = 4.;
 /// Pixels of a touchpad's scroll that count as one wheel notch.
 const PIXELS_PER_NOTCH: f32 = 40.;
 
@@ -94,6 +101,11 @@ impl Opener {
         }
     }
 
+    /// Names the message among all on show.
+    pub(super) fn owner(&self) -> String {
+        format!("{:?}-{:?}", self.source.entity_id(), self.key)
+    }
+
     /// Opens the viewer on `target`; nothing happens while one is open or
     /// when the picture is no longer in the message.
     pub(crate) fn open(&self, target: &Target, window: &mut Window, cx: &mut App) {
@@ -111,7 +123,8 @@ impl Opener {
         let Some(row) = find_row(&self.source, self.session, self.key, cx) else {
             return;
         };
-        let list = items(&row, &self.models, self.session, window.scale_factor(), cx);
+        let scale = window.scale_factor();
+        let list = items(&row, &self.models, self.session, scale, target, cx);
         let Some(at) = list.iter().position(|i| i.target == *target) else {
             return;
         };
@@ -124,6 +137,19 @@ impl Opener {
         });
         window.focus(&focus, cx);
         shell.update(cx, |s, _| s.viewer = Some(viewer.downgrade()));
+    }
+
+    /// The right-click menu of `target`, on a display of `scale`; empty when
+    /// the picture is no longer in the message.
+    pub(crate) fn menu(&self, target: &Target, scale: f32, cx: &App) -> Vec<MenuItem> {
+        find_row(&self.source, self.session, self.key, cx)
+            .and_then(|row| {
+                items(&row, &self.models, self.session, scale, target, cx)
+                    .into_iter()
+                    .find(|i| i.target == *target)
+            })
+            .map(|item| picture_menu::items(self.session, &item))
+            .unwrap_or_default()
     }
 }
 
@@ -146,30 +172,86 @@ fn find_row(
 
 /// One picture of the viewer.
 #[derive(Debug, Clone)]
-struct Item {
-    target: Target,
-    attachment: Option<Attachment>,
+pub(super) struct Item {
+    pub(super) target: Target,
+    pub(super) attachment: Option<Attachment>,
     /// The box the message row decodes it for, in physical pixels.
-    small: (u32, u32),
+    pub(super) small: (u32, u32),
+    /// The row decodes it from the server's preview.
+    pub(super) preview: bool,
 }
 
 impl Item {
-    fn state(
+    /// The picture decoded for its box in the message.
+    pub(super) fn small_state(&self, session: SessionId, cx: &App) -> ImageState<Arc<RenderImage>> {
+        match &self.target {
+            Target::Attachment(id) => {
+                Pictures::attachment(session, id, self.preview, self.small, cx)
+            }
+            Target::External(_) => self.state(session, self.small, cx),
+        }
+    }
+
+    /// Whether only the server's preview shows it.
+    fn converted(&self) -> bool {
+        (self.attachment.as_ref()).is_some_and(media_layout::is_converted)
+    }
+
+    /// The whole picture decoded for a box of `w` x `h` physical pixels.
+    pub(super) fn state(
         &self,
         session: SessionId,
         (w, h): (u32, u32),
         cx: &App,
     ) -> ImageState<Arc<RenderImage>> {
         match &self.target {
-            Target::Attachment(id) => Pictures::attachment(session, id, w, h, cx),
+            Target::Attachment(id) => {
+                Pictures::attachment(session, id, self.converted(), (w, h), cx)
+            }
             Target::External(url) => Pictures::external(session, url, w, h, cx),
         }
     }
 
-    fn retry(&self, session: SessionId, (w, h): (u32, u32), cx: &App) {
+    /// The key of its window-size decode, when that is there and an
+    /// animation.
+    fn animation(&self, session: SessionId, size: (u32, u32), cx: &App) -> Option<ImageKey> {
+        let source = match &self.target {
+            Target::Attachment(id) => ImageSource::attachment(id, self.converted()),
+            Target::External(url) => ImageSource::external(url),
+        };
+        Pictures::animation(session, source, size, cx)
+    }
+
+    /// Tries both decodes again, the row's and the one for `large`.
+    fn retry(&self, session: SessionId, large: (u32, u32), cx: &App) {
         match &self.target {
-            Target::Attachment(id) => Pictures::retry(session, id, w, h, cx),
-            Target::External(url) => Pictures::retry_external(session, url, w, h, cx),
+            Target::Attachment(id) => {
+                Pictures::retry(session, id, self.preview, self.small, cx);
+                Pictures::retry(session, id, self.converted(), large, cx);
+            }
+            Target::External(url) => {
+                for (w, h) in [self.small, large] {
+                    Pictures::retry_external(session, url, w, h, cx);
+                }
+            }
+        }
+    }
+
+    /// What its download goes by.
+    fn id(&self) -> &str {
+        match &self.target {
+            Target::Attachment(id) | Target::External(id) => id,
+        }
+    }
+
+    /// Asks where to save the picture's own file, and saves it.
+    pub(super) fn save(&self, session: SessionId, cx: &mut App) {
+        match (&self.attachment, &self.target) {
+            (Some(a), _) => Downloads::save(session, a, cx),
+            (None, Target::External(url)) => {
+                Downloads::save_external(session, url, url_name(url), cx);
+            }
+            (None, Target::Attachment(_)) => {}
         }
     }
 
@@ -184,12 +266,14 @@ impl Item {
 
 /// The pictures of `row` the viewer steps through: its picture attachments,
 /// then the image links the user let load, each with the box its row
-/// decodes it for.
+/// decodes it for. Pictures marked as spoilers are left out; `opened`, when
+/// it is one, is alone.
 fn items(
     row: &MessageRow,
     models: &Entity<ViewModels>,
     session: SessionId,
     scale: f32,
+    opened: &Target,
     cx: &App,
 ) -> Vec<Item> {
     let pictures: Vec<&Attachment> = row
@@ -198,6 +282,7 @@ fn items(
         .filter(|a| media_layout::is_picture(a))
         .collect();
     let sizes: Vec<Option<(u32, u32)>> = pictures.iter().map(|a| a.width.zip(a.height)).collect();
+    let previews = models.read(cx).picture_previews(session);
     let mut out: Vec<Item> = pictures
         .into_iter()
         .zip(super::pictures::decode_boxes(&sizes, scale))
@@ -205,8 +290,15 @@ fn items(
             target: Target::Attachment(Arc::from(a.id.as_str())),
             attachment: Some(a.clone()),
             small,
+            preview: media_layout::takes_preview(a, previews, small),
         })
         .collect();
+    let spoiler = |i: &Item| (i.attachment.as_ref()).is_some_and(|a| is_spoiler_name(&a.filename));
+    if out.iter().any(|i| i.target == *opened && spoiler(i)) {
+        out.retain(|i| i.target == *opened);
+        return out;
+    }
+    out.retain(|i| !spoiler(i));
     let m = models.read(cx);
     let Some(server) = m
         .servers
@@ -217,7 +309,13 @@ fn items(
         return out;
     };
     let small = super::external::decode_box(scale);
-    for embed in plan(&row.rich, &row.link_cards.cards, m.link_cards(session)) {
+    let kinds = crate::external::shown_embeds(cx);
+    for embed in plan(
+        &row.rich,
+        &row.link_cards.cards,
+        m.link_cards(session),
+        kinds,
+    ) {
         if let Embed::ExternalImage { url, .. } = embed
             && !ExternalContent::concealed(&server, &url, cx)
         {
@@ -225,6 +323,7 @@ fn items(
                 target: Target::External(url),
                 attachment: None,
                 small,
+                preview: false,
             });
         }
     }
@@ -258,7 +357,7 @@ fn large_box((w, h): (f32, f32), scale: f32) -> (u32, u32) {
 
 /// What Copy does.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum CopyAction {
+pub(super) enum CopyAction {
     /// The picture on show, as a PNG.
     Image,
     /// The image link's URL.
@@ -268,7 +367,7 @@ enum CopyAction {
 /// Copy for `target`: the image where the clipboard takes images, else the
 /// link of an image from another site, as the current client's image menu
 /// offers; nothing for an attachment then.
-fn copy_action(images: bool, target: &Target) -> Option<CopyAction> {
+pub(super) fn copy_action(images: bool, target: &Target) -> Option<CopyAction> {
     match (images, target) {
         (true, _) => Some(CopyAction::Image),
         (false, Target::External(url)) => Some(CopyAction::Link(Arc::clone(url))),
@@ -292,9 +391,13 @@ pub(crate) struct ImageViewer {
     author: SharedString,
     items: Vec<Item>,
     at: usize,
+    /// The picture the viewer was opened on.
+    opened: Target,
     view: ZoomPan,
     /// The pointer at the last step of a drag in progress.
     drag: Option<Point<Pixels>>,
+    /// Where the press under way began, while it may still be a click.
+    press: Option<Point<Pixels>>,
     /// The window-size decode's box at the last frame.
     large: (u32, u32),
     /// The stage's bounds at the last frame, for the wheel's pointer.
@@ -332,10 +435,12 @@ impl ImageViewer {
             session: opener.session,
             key: opener.key,
             author,
+            opened: items[at].target.clone(),
             items,
             at,
             view: ZoomPan::new(),
             drag: None,
+            press: None,
             large: (1, 1),
             stage: Rc::default(),
             back: None,
@@ -350,7 +455,10 @@ impl ImageViewer {
         let row = find_row(&self.source, self.session, self.key, cx);
         let list = row
             .as_ref()
-            .map(|r| items(r, &self.models, self.session, window.scale_factor(), cx))
+            .map(|r| {
+                let scale = window.scale_factor();
+                items(r, &self.models, self.session, scale, &self.opened, cx)
+            })
             .unwrap_or_default();
         let old: Vec<Target> = self.items.iter().map(|i| i.target.clone()).collect();
         let new: Vec<Target> = list.iter().map(|i| i.target.clone()).collect();
@@ -405,7 +513,7 @@ impl ImageViewer {
         let item = self.items.get(self.at)?;
         match (
             item.state(self.session, self.large, cx),
-            item.state(self.session, item.small, cx),
+            item.small_state(self.session, cx),
         ) {
             (ImageState::Ready(i), _) | (_, ImageState::Ready(i)) => Some(i),
             _ => None,
@@ -419,28 +527,9 @@ impl ImageViewer {
         match copy_action(IMAGE_CLIPBOARD, &item.target) {
             Some(CopyAction::Link(url)) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(url.to_string()));
+                picture_menu::say(ToastKind::Success, Key::PictureLinkCopied, cx);
             }
-            Some(CopyAction::Image) => {
-                let Some(image) = self.shown(cx) else {
-                    return;
-                };
-                let size = image.size(0);
-                let (Ok(w), Ok(h)) = (u32::try_from(size.width.0), u32::try_from(size.height.0))
-                else {
-                    return;
-                };
-                let Some(bgra) = image.as_bytes(0).map(<[u8]>::to_vec) else {
-                    return;
-                };
-                let png = cx.background_spawn(async move { encode_png(w, h, &bgra) });
-                cx.spawn(async move |_, cx| {
-                    if let Some(png) = png.await {
-                        let image = Image::from_bytes(ImageFormat::Png, png);
-                        cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_image(&image)));
-                    }
-                })
-                .detach();
-            }
+            Some(CopyAction::Image) => picture_menu::copy(self.session, item, cx),
             None => {}
         }
     }
@@ -461,6 +550,12 @@ impl ImageViewer {
         cx.stop_propagation();
     }
 
+    /// `at` from the stage's centre.
+    fn off_centre(&self, at: Point<Pixels>) -> (f32, f32) {
+        let d = at - self.stage.get().center();
+        (f32::from(d.x), f32::from(d.y))
+    }
+
     fn on_wheel(&mut self, ev: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
         let notches = match ev.delta {
             ScrollDelta::Lines(p) => p.y,
@@ -469,24 +564,26 @@ impl ImageViewer {
         if notches == 0.0 || !notches.is_finite() {
             return;
         }
-        let b = self.stage.get();
-        let centre = b.center();
-        let at = (
-            f32::from(ev.position.x - centre.x),
-            f32::from(ev.position.y - centre.y),
-        );
+        let at = self.off_centre(ev.position);
         self.zoom(|v| v.wheel(notches, at), cx);
         cx.stop_propagation();
     }
 
     fn on_press(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
+        self.press = Some(ev.position);
         if self.view.can_pan() {
             self.drag = Some(ev.position);
         }
     }
 
     fn on_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(from) = self.press {
+            let d = ev.position - from;
+            if f32::from(d.x).hypot(f32::from(d.y)) > CLICK_SLOP {
+                self.press = None;
+            }
+        }
         let Some(last) = self.drag else {
             return;
         };
@@ -499,8 +596,12 @@ impl ImageViewer {
         self.zoom(|v| v.pan_by(f32::from(d.x), f32::from(d.y)), cx);
     }
 
-    fn on_release(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
+    fn on_release(&mut self, ev: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         self.drag = None;
+        let at = self.off_centre(ev.position);
+        if self.press.take().is_some() && self.shown(cx).is_some() && self.view.covers(at) {
+            self.zoom(|v| v.click(at), cx);
+        }
     }
 
     /// The picture's place on the stage: the picture, a loading box, or
@@ -512,7 +613,7 @@ impl ImageViewer {
         stage: (f32, f32),
         failed: bool,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Div {
         let c = Theme::of(cx).colors;
         if let Some(image) = shown {
             let (w, h) = self.view.shown();
@@ -524,8 +625,7 @@ impl ImageViewer {
                 .top(px(stage.1 / 2. + y - h / 2.))
                 .w(px(w))
                 .h(px(h))
-                .child(img(image).size_full().object_fit(ObjectFit::Fill))
-                .into_any_element();
+                .child(img(image).size_full().object_fit(ObjectFit::Fill));
         }
         let place = div()
             .absolute()
@@ -537,9 +637,7 @@ impl ImageViewer {
             .justify_center()
             .text_color(c.text_muted);
         if !failed {
-            return place
-                .child(icon(IconName::Image).size(px(32.)))
-                .into_any_element();
+            return place.child(icon(IconName::Image).size(px(32.)));
         }
         let (item, session, large) = (item.clone(), self.session, self.large);
         place
@@ -553,12 +651,10 @@ impl ImageViewer {
                         Text::new(Key::RetryImage),
                     )
                     .on_click(move |_, cx| {
-                        item.retry(session, item.small, cx);
                         item.retry(session, large, cx);
                     }),
                 ),
             )
-            .into_any_element()
     }
 }
 
@@ -570,7 +666,7 @@ fn tool(
     enabled: bool,
     me: &WeakEntity<ImageViewer>,
     f: impl Fn(&mut ImageViewer, &mut Window, &mut Context<ImageViewer>) + 'static,
-) -> gpui::Div {
+) -> Div {
     let me = me.clone();
     div().debug_selector(move || id.into()).child(
         Button::icon(id, name, label)
@@ -608,7 +704,7 @@ impl Render for ImageViewer {
         let (side, bottom) = if many { (SIDE, BOTTOM) } else { (EDGE, EDGE) };
         let stage = ((vw - 2. * side).max(1.), (vh - TOP - bottom).max(1.));
         let large = item.state(self.session, self.large, cx);
-        let small = item.state(self.session, item.small, cx);
+        let small = item.small_state(self.session, cx);
         let shown = match (&large, &small) {
             (ImageState::Ready(i), _) | (_, ImageState::Ready(i)) => Some(Arc::clone(i)),
             _ => None,
@@ -647,8 +743,23 @@ impl Render for ImageViewer {
         let full_failed = shown.is_some() && matches!(large, ImageState::Failed(_));
         let me = cx.entity().downgrade();
 
+        // The neighbours load ahead, once the one on show is there.
+        if many && large_ready.is_some() {
+            for by in [1, -1] {
+                if let Some(i) = step(self.at, by, self.items.len()).and_then(|i| self.items.get(i))
+                {
+                    let _ = i.state(self.session, self.large, cx);
+                }
+            }
+        }
+
         let painted = Rc::clone(&self.stage);
-        let picture = self.picture(&item, shown.clone(), stage, failed_both, cx);
+        let playable = item.animation(self.session, self.large, cx);
+        let gif = gif::player(playable, "viewer", gif::Place::Viewer, window, cx);
+        let frame = gif.as_ref().and_then(|g| g.read(cx).frame());
+        let picture = self
+            .picture(&item, frame.or(shown.clone()), stage, failed_both, cx)
+            .children(gif.iter().flat_map(|g| gif::overlay(g, "viewer-gif", cx)));
         let stage_el = div()
             .id("image-viewer-stage")
             .absolute()
@@ -664,6 +775,9 @@ impl Render for ImageViewer {
                     .size_full(),
             )
             .child(picture);
+        let on_menu = item.clone();
+        let session = self.session;
+        let stage_el = context_menu(stage_el, move |_| picture_menu::items(session, &on_menu));
 
         let mut meta = vec![item.name()];
         let attachment = item.attachment.clone();
@@ -679,12 +793,12 @@ impl Render for ImageViewer {
                     .to_string(),
             );
         }
-        let download = attachment
-            .as_ref()
-            .and_then(|a| Downloads::state(self.session, &a.id, cx));
+        let download = Downloads::state(self.session, item.id(), cx);
         let saving = matches!(download, Some(Download::Running { .. }));
-        let save_failed = matches!(download, Some(Download::Failed));
-        let session = self.session;
+        let save_failed = match &download {
+            Some(Download::Failed(why)) => Some(failure_text(*why)),
+            _ => None,
+        };
         let copy = copy_action(IMAGE_CLIPBOARD, &item.target).map(|action| {
             let label = match action {
                 CopyAction::Image => Key::ViewerCopy,
@@ -700,17 +814,16 @@ impl Render for ImageViewer {
                 |v, _, cx| v.copy(cx),
             )
         });
-        let save = attachment.clone().map(|a| {
-            div().debug_selector(|| "image-viewer-save".into()).child(
-                Button::icon(
-                    "image-viewer-save",
-                    IconName::Download,
-                    Text::new(Key::ViewerSave),
-                )
-                .loading(saving)
-                .on_click(move |_, cx| Downloads::save(session, &a, cx)),
+        let on_save = item.clone();
+        let save = div().debug_selector(|| "image-viewer-save".into()).child(
+            Button::icon(
+                "image-viewer-save",
+                IconName::Download,
+                Text::new(Key::ViewerSave),
             )
-        });
+            .loading(saving)
+            .on_click(move |_, cx| on_save.save(session, cx)),
+        );
         let open = match &item.target {
             Target::External(url) => {
                 let url = Arc::clone(url);
@@ -763,12 +876,12 @@ impl Render for ImageViewer {
                             .child(UserText::new(meta.join(" \u{b7} ")).0),
                     ),
             )
-            .when(save_failed, |d| {
+            .when_some(save_failed, |d, why| {
                 d.child(
                     div()
                         .text_size(t.text.xs)
                         .text_color(c.text_danger)
-                        .child(Text::new(Key::DownloadFailed).resolve()),
+                        .child(why.resolve()),
                 )
             })
             .when(full_failed, |d| {
@@ -834,7 +947,7 @@ impl Render for ImageViewer {
             ))
             .child(div().mx(t.space.s1).w(px(1.)).h(px(24.)).bg(c.border))
             .children(copy)
-            .children(save)
+            .child(save)
             .children(open)
             .child(tool(
                 "image-viewer-close",
@@ -893,12 +1006,12 @@ impl Render for ImageViewer {
 
 impl ImageViewer {
     /// The thumbnail strip and "3 of 5".
-    fn strip(&self, me: &WeakEntity<Self>, cx: &mut Context<Self>) -> gpui::Div {
+    fn strip(&self, me: &WeakEntity<Self>, cx: &mut Context<Self>) -> Div {
         let t = *Theme::of(cx);
         let c = t.colors;
         let mut thumbs = div().flex().items_center().gap(t.space.s2);
         for (i, item) in self.items.iter().enumerate() {
-            let state = item.state(self.session, item.small, cx);
+            let state = item.small_state(self.session, cx);
             let me = me.clone();
             let mut thumb = div()
                 .id(ElementId::NamedInteger(

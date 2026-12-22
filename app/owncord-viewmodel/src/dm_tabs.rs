@@ -16,6 +16,9 @@ pub const MAX_OPEN_TABS: usize = 20;
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct DmTabs {
     ids: Vec<ChannelId>,
+    /// The saved tabs were taken over: from now on these are the ones to
+    /// save.
+    restored: bool,
     /// Each listed DM's unread plus mentions at the last check; `None`
     /// until the first list arrives.
     baseline: Option<HashMap<ChannelId, u32>>,
@@ -66,6 +69,33 @@ impl DmTabs {
         true
     }
 
+    /// Takes over the tabs saved at the last run, behind the ones opened
+    /// since. Those whose DM is gone close, now or with the first list.
+    /// Returns whether anything changed.
+    pub fn restore(&mut self, saved: &[ChannelId]) -> bool {
+        self.restored = true;
+        let before = self.ids.len();
+        for id in saved {
+            if !self.contains(*id) && self.listed(*id) {
+                self.ids.push(*id);
+            }
+        }
+        self.ids.truncate(MAX_OPEN_TABS);
+        self.ids.len() != before
+    }
+
+    /// Whether the saved tabs were taken over.
+    pub fn restored(&self) -> bool {
+        self.restored
+    }
+
+    /// Whether `channel` may be an open DM: no list says otherwise.
+    fn listed(&self, channel: ChannelId) -> bool {
+        self.baseline
+            .as_ref()
+            .is_none_or(|list| list.is_empty() || list.contains_key(&channel))
+    }
+
     /// Closes the tabs of `channels`; ids without a tab are ignored.
     pub fn close(&mut self, channels: &[ChannelId]) -> bool {
         let before = self.ids.len();
@@ -76,16 +106,18 @@ impl DmTabs {
     /// Checks the DM list (each DM with its unread plus mentions): a DM
     /// without a tab whose count rose gets one, and a tab whose DM left the
     /// list closes. The first list only sets the baseline, so what the
-    /// server reports at sign-in opens nothing; an empty baseline does the
+    /// server reports at sign-in opens nothing, and closes the saved tabs
+    /// whose DM went away while the app was closed; an empty baseline does the
     /// same, so a first DM that arrives with unread waits for its next
     /// message. Returns whether the tabs changed.
     pub fn observe(&mut self, list: &[(ChannelId, u32)]) -> bool {
         let next: HashMap<ChannelId, u32> = list.iter().copied().collect();
-        let Some(before) = self.baseline.replace(next.clone()) else {
-            return false;
-        };
+        let before = self.baseline.replace(next.clone()).unwrap_or_default();
         if before.is_empty() {
-            return false;
+            let had = self.ids.len();
+            let ids = std::mem::take(&mut self.ids);
+            self.ids = ids.into_iter().filter(|c| self.listed(*c)).collect();
+            return self.ids.len() != had;
         }
         let gone: Vec<ChannelId> = self
             .ids
@@ -174,5 +206,24 @@ mod tests {
         assert!(t.ids().is_empty());
         assert!(t.observe(&[(c(7), 2)]));
         assert_eq!(t.ids(), [c(7)]);
+    }
+
+    #[test]
+    fn saved_tabs_come_back_behind_new_ones_and_only_for_listed_dms() {
+        let mut t = DmTabs::new();
+        t.open(c(9));
+        assert!(!t.restored());
+        assert!(t.restore(&[c(1), c(9), c(2)]) && t.restored());
+        assert_eq!(t.ids(), [c(9), c(1), c(2)]);
+        // An empty list is no answer yet; the first real one is.
+        assert!(!t.observe(&[]));
+        assert!(t.observe(&[(c(1), 3), (c(9), 0), (c(4), 2)]));
+        assert_eq!(t.ids(), [c(9), c(1)]);
+
+        // The list was there first.
+        let mut t = DmTabs::new();
+        t.observe(&[(c(1), 0)]);
+        assert!(t.restore(&[c(1), c(2)]));
+        assert_eq!(t.ids(), [c(1)]);
     }
 }

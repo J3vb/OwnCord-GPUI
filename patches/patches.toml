@@ -5,11 +5,18 @@
 # `cargo xtask check-patches` and `patches/verify.sh` check all of this.
 
 [[crate]]
+name = "gpui"
+version = "0.3.0"
+sha256 = "92c8921628e3982138048a3f759d156040a440ca299c99977a8472e4c311035c"
+licence = "Apache-2.0"
+reason = "Zoom level: Window::set_content_zoom draws the content larger or smaller"
+
+[[crate]]
 name = "gpui_platform_linux"
 version = "0.3.0"
 sha256 = "661f1ddbc3dd778f083f4bdffc931dfc13ad02c6d4c1b6b434c4b85dbcf12f51"
 licence = "Apache-2.0"
-reason = "IME: caret inside a composition, IBus Escape, popup follows a moved window, text-input-v3 caret"
+reason = "IME: caret inside a composition, IBus Escape, popup follows a moved window, text-input-v3 caret. Wayland: a token from the desktop activates the window"
 
 [[crate]]
 name = "gpui-base"

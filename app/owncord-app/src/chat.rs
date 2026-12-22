@@ -3,13 +3,17 @@
 use feat_chat::{
     ChatActions, Dismissal, DmAction, DmDone, GroupCreated, RequestAccepted, SendRejected,
 };
-use gpui::{App, WeakEntity};
+use feat_connect::ConnectBackend as _;
+use gpui::{App, AppContext as _, WeakEntity};
 use owncord_bridge::spawn_tokio;
+use owncord_client::settings::registry;
 use owncord_client::types::{
-    ChannelId, DmRequestId, MessageAction, MessageId, ReplyTo, SearchFailure, SearchPage,
-    SearchRequest, SessionId, UserId, UserStatus, WindowKey,
+    ChannelId, ClientMessageId, DmRequestId, MessageAction, MessageId, PeerVolume, PendingCert,
+    ReplyTo, SavedDraft, SearchFailure, SearchPage, SearchRequest, SecretString, SessionId, UserId,
+    UserStatus, WindowKey,
 };
-use owncord_client::{ClientError, ClientHandle, DmError};
+use owncord_client::{ClientError, ClientHandle, DmError, PeerSound, SavedServer, SettingGroup};
+use owncord_ui::{Key, Text, Toast, ToastKind};
 use owncord_viewmodel::{ViewModels, VoiceControl};
 
 use crate::connect_backend::ClientConnect;
@@ -25,6 +29,13 @@ pub struct ClientChat(
 );
 
 impl ChatActions for ClientChat {
+    fn developer_mode(&self) -> bool {
+        self.0
+            .settings()
+            .group(SettingGroup::App)
+            .bool(registry::DEVELOPER_MODE)
+    }
+
     fn send_message(
         &self,
         session: SessionId,
@@ -68,9 +79,43 @@ impl ChatActions for ClientChat {
             })
     }
 
+    fn retry_message(&self, session: SessionId, id: ClientMessageId, cx: &mut App) {
+        crate::idle::note_activity(&self.0, cx);
+        if let Err(e) = self.0.retry_message(session, id) {
+            tracing::warn!(error = %e, "retry not queued");
+        }
+    }
+
+    fn discard_message(&self, session: SessionId, id: ClientMessageId, cx: &mut App) {
+        crate::idle::note_activity(&self.0, cx);
+        if let Err(e) = self.0.discard_message(session, id) {
+            tracing::warn!(error = %e, "delete of a failed message not queued");
+        }
+    }
+
+    fn keep_draft(&self, session: SessionId, channel: ChannelId, draft: SavedDraft, _: &mut App) {
+        // A session that ended keeps what it last had.
+        if let Err(e) = self.0.keep_draft(session, channel, draft) {
+            tracing::debug!(error = %e, "draft not kept");
+        }
+    }
+
     fn typing(&self, session: SessionId, channel: ChannelId, _cx: &mut App) {
         if let Err(e) = self.0.typing(session, channel) {
             tracing::debug!(error = %e, "typing not sent");
+        }
+    }
+
+    fn read_requests(&self, session: SessionId, _cx: &mut App) {
+        if let Err(e) = self.0.read_requests(session) {
+            tracing::debug!(error = %e, "message requests not read");
+        }
+    }
+
+    fn mark_read(&self, session: SessionId, channels: Vec<ChannelId>, cx: &mut App) {
+        crate::idle::note_activity(&self.0, cx);
+        if let Err(e) = self.0.mark_read(session, channels) {
+            tracing::warn!(error = %e, "channels not marked as read");
         }
     }
 
@@ -81,11 +126,14 @@ impl ChatActions for ClientChat {
         message: MessageId,
         action: MessageAction,
         cx: &mut App,
-    ) {
+    ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
         crate::idle::note_activity(&self.0, cx);
-        // The outcome shows through the deltas (a refusal puts the row back).
-        if let Err(e) = self.0.message_action(session, channel, message, action) {
-            tracing::warn!(error = %e, "message action not sent");
+        match self.0.message_action(session, channel, message, action) {
+            Ok(rx) => cx.background_spawn(async move { rx.await.ok() }),
+            Err(e) => {
+                tracing::warn!(error = %e, "message action not sent");
+                gpui::Task::ready(Some(owncord_client::types::ActionOutcome::NotSent))
+            }
         }
     }
 
@@ -125,6 +173,24 @@ impl ChatActions for ClientChat {
             Ok(rx) => rx,
             Err(e) => {
                 tracing::warn!(error = %e, "thread action not sent");
+                return gpui::Task::ready(None);
+            }
+        };
+        cx.background_executor().spawn(async move { rx.await.ok() })
+    }
+
+    fn set_sidebar_pin(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        pinned: bool,
+        cx: &mut App,
+    ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+        crate::idle::note_activity(&self.0, cx);
+        let rx = match self.0.set_sidebar_pin(session, channel, pinned) {
+            Ok(rx) => rx,
+            Err(e) => {
+                tracing::warn!(error = %e, "sidebar pin not sent");
                 return gpui::Task::ready(None);
             }
         };
@@ -188,6 +254,36 @@ impl ChatActions for ClientChat {
         }
     }
 
+    fn join_voice_with_password(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        password: SecretString,
+        _cx: &mut App,
+    ) -> bool {
+        self.0
+            .join_voice_with_password(session, channel, password)
+            .inspect_err(|e| tracing::warn!(error = %e, "voice join not sent"))
+            .is_ok()
+    }
+
+    fn peer_sound(&self, session: SessionId, user: UserId, _cx: &App) -> PeerSound {
+        self.0.peer_sound(session, user)
+    }
+
+    fn set_peer_volume(&self, session: SessionId, user: UserId, percent: u16, _cx: &mut App) {
+        let volume = PeerVolume::new(percent);
+        if let Err(e) = self.0.set_peer_volume(session, user, volume) {
+            tracing::debug!(error = %e, "volume not set");
+        }
+    }
+
+    fn set_peer_muted(&self, session: SessionId, user: UserId, muted: bool, _cx: &mut App) {
+        if let Err(e) = self.0.set_peer_muted(session, user, muted) {
+            tracing::debug!(error = %e, "mute not set");
+        }
+    }
+
     fn leave_voice(&self, session: SessionId, _cx: &mut App) {
         self.0.leave_voice(session);
     }
@@ -236,16 +332,37 @@ impl ChatActions for ClientChat {
         session: SessionId,
         status: Option<UserStatus>,
         custom_status: Option<String>,
-        current: UserStatus,
         _cx: &mut App,
     ) {
-        if let Err(e) = self.0.set_presence(session, status, custom_status, current) {
+        if let Err(e) = self.0.set_presence(session, status, custom_status) {
             tracing::warn!(error = %e, "status change not queued");
         }
     }
 
     fn log_out(&self, session: SessionId, cx: &mut App) {
         self.1.log_out(session, cx);
+    }
+
+    fn saved_servers(&self) -> Vec<SavedServer> {
+        self.1.saved_servers()
+    }
+
+    fn mark_server_read(&self, session: SessionId, _cx: &mut App) {
+        if let Err(e) = self.0.mark_server_read(session) {
+            tracing::warn!(error = %e, "server not marked as read");
+        }
+    }
+
+    fn close_server(&self, session: SessionId, cx: &mut App) {
+        self.1.close_server(session, cx);
+    }
+
+    fn remove_server(&self, session: SessionId, cx: &mut App) {
+        self.1.remove_server(session, cx);
+    }
+
+    fn trust_certificate(&self, session: SessionId, pending: PendingCert, cx: &mut App) {
+        self.1.trust_for_session(session, pending, cx);
     }
 
     fn open_dm(&self, session: SessionId, user: UserId, cx: &mut App) {
@@ -258,6 +375,19 @@ impl ChatActions for ClientChat {
                 Ok(Ok(channel)) => channel,
                 Ok(Err(e)) => {
                     tracing::warn!(error = %e, "direct message not opened");
+                    let failed = match e {
+                        DmError::RateLimited => Key::ErrorRateLimited,
+                        DmError::Refused => Key::DmRefused,
+                        _ => Key::DmCreateFailed,
+                    };
+                    cx.update(|cx| {
+                        let here = models.upgrade().is_some_and(|m| {
+                            m.read(cx).navigator.read(cx).session() == Some(session)
+                        });
+                        if here {
+                            Toast::new(ToastKind::Error, Text::new(failed)).show(cx);
+                        }
+                    });
                     return;
                 }
                 Err(_) => return,

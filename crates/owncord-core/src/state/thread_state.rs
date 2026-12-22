@@ -48,30 +48,51 @@ impl DomainState {
     /// `thread_create_ok`: the viewer's new thread.
     pub fn apply_thread_created(&mut self, t: &ThreadInfo) -> Vec<DeltaKind> {
         let mut out = self.threads.created(t);
+        out.extend(self.follow_counts(t.id));
         out.extend(self.link_starter(t));
         out
     }
 
     /// `ready.threads` (a full `ready` only).
     pub fn apply_ready_threads(&mut self, followed: Option<&[ReadyThread]>) -> Vec<DeltaKind> {
-        self.threads
-            .apply_ready(followed.map(|l| l.iter().map(|t| &t.thread)))
+        let mut out = self
+            .threads
+            .apply_ready(followed.map(|l| l.iter().map(|t| &t.thread)));
+        out.extend(self.read.ready_threads(followed.unwrap_or_default()));
+        out.extend(self.read_sync());
+        out
     }
 
     /// `thread_follow_update`.
     pub fn apply_thread_follow(&mut self, u: &ThreadFollowUpdate) -> Vec<DeltaKind> {
-        self.threads.apply_follow(u)
+        let mut out = self.threads.apply_follow(u);
+        out.extend(self.follow_counts(u.thread_id));
+        out
     }
 
     /// `thread_follow_ok`.
     pub fn apply_thread_following(&mut self, id: ChannelId, following: bool) -> Vec<DeltaKind> {
-        self.threads.set_following(id, following)
+        let mut out = self.threads.set_following(id, following);
+        out.extend(self.follow_counts(id));
+        out
+    }
+
+    /// Counters exist for the threads the viewer follows, and no others.
+    fn follow_counts(&mut self, id: ChannelId) -> Vec<DeltaKind> {
+        let followed = (self.threads.get(id)).is_some_and(|t| t.following == Some(true));
+        if !followed {
+            return self.read.unfollow(id).into_iter().collect();
+        }
+        let mut out: Vec<DeltaKind> = self.read.follow(id).into_iter().collect();
+        out.extend(self.read_sync());
+        out
     }
 
     /// `thread_deleted`: gone, and its starter row loses the link (the
     /// message may start a new one).
     pub fn apply_thread_deleted(&mut self, d: &ThreadDeleted) -> Vec<DeltaKind> {
         let (starter, mut out) = self.threads.delete(d.thread_id);
+        out.extend(self.read.unfollow(d.thread_id));
         if let Some(m) = starter {
             out.extend(self.set_row_thread(d.channel_id, m, d.thread_id, false));
         }

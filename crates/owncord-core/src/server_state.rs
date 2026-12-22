@@ -36,6 +36,8 @@ pub struct ServerState {
     /// Bumped by every emoji frame and every list read started, so a list
     /// read only lands when nothing newer came meanwhile.
     emoji_epoch: u64,
+    /// A list was published, an empty one too.
+    emoji_published: bool,
     /// The same for stickers.
     sticker_epoch: u64,
 }
@@ -132,6 +134,8 @@ impl ServerState {
             // Only `ready` says; a reconnect keeps the last answer until then.
             link_cards: self.policies.link_cards,
             threads: self.policies.threads,
+            sidebar_pins: self.policies.sidebar_pins,
+            new_member_wait_until_ms: self.policies.new_member_wait_until_ms,
         };
         if let Some(s) = &ok.server_settings {
             apply_settings(&mut p, s);
@@ -151,6 +155,21 @@ impl ServerState {
     pub fn apply_threads(&mut self, on: bool) -> Vec<DeltaKind> {
         let mut p = (*self.policies).clone();
         p.threads = on;
+        self.set_policies(p)
+    }
+
+    /// `ready.capabilities.sidebar_pins`: whether the server keeps them.
+    pub fn apply_pins_supported(&mut self, on: bool) -> Vec<DeltaKind> {
+        let mut p = (*self.policies).clone();
+        p.sidebar_pins = on;
+        self.set_policies(p)
+    }
+
+    /// `ready.new_member_wait_until` as Unix ms on this device's clock;
+    /// absent once the wait is over.
+    pub fn apply_new_member_wait(&mut self, until_ms: Option<i64>) -> Vec<DeltaKind> {
+        let mut p = (*self.policies).clone();
+        p.new_member_wait_until_ms = until_ms;
         self.set_policies(p)
     }
 
@@ -296,7 +315,13 @@ impl ServerState {
         let mut rows: Vec<EmojiRow> = list.iter().map(EmojiRow::from_wire).collect();
         rows.sort_by(|a, b| a.shortcode.cmp(&b.shortcode).then(a.id.cmp(&b.id)));
         rows.dedup_by(|a, b| a.shortcode == b.shortcode);
-        if self.emoji.len() == rows.len() && self.emoji.iter().zip(&rows).all(|(a, b)| **a == *b) {
+        // The first list counts even when it is empty: until then `:joy:`
+        // may be the server's own emoji.
+        let first = !std::mem::replace(&mut self.emoji_published, true);
+        if !first
+            && self.emoji.len() == rows.len()
+            && self.emoji.iter().zip(&rows).all(|(a, b)| **a == *b)
+        {
             return Vec::new();
         }
         self.emoji = rows.into_iter().map(Arc::new).collect();

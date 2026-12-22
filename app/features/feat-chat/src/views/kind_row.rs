@@ -13,22 +13,25 @@ use gpui::{
     div, px,
 };
 use owncord_client::types::{ChatMessageKind, GroupEvent, MessageKind, MessageRow, UserId};
-use owncord_ui::components::day_divider;
 use owncord_ui::kit::{IconName, icon};
+use owncord_ui::message_row::{RowLook, day_divider};
 use owncord_ui::{Key, Text, Theme};
 
-/// What a kind row says: its icon and its sentence, and the part of the
-/// sentence that opens the pins panel (a pin row's "pinned messages").
+/// What a kind row says: its icon and its sentence, and the parts of a pin
+/// row's sentence that show the pinned message ("a message") and open the
+/// pins panel ("pinned messages").
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct KindLine {
     pub(crate) icon: IconName,
     pub(crate) text: SharedString,
+    pub(crate) message_link: Option<Range<usize>>,
     pub(crate) pins_link: Option<Range<usize>>,
 }
 
-/// Stands in for a link while the sentence is worded, so a translation
+/// Stand in for the links while the sentence is worded, so a translation
 /// keeps its own word order.
-const LINK_MARK: char = '\u{E000}';
+const MESSAGE_MARK: char = '\u{E001}';
+const PINS_MARK: char = '\u{E000}';
 
 /// The names a kind row's sentence needs.
 pub(crate) struct Who<'a> {
@@ -107,6 +110,7 @@ pub(crate) fn group_line(row: &MessageRow, who: &Who<'_>) -> Option<KindLine> {
     Some(KindLine {
         icon,
         text: text.resolve(),
+        message_link: None,
         pins_link: None,
     })
 }
@@ -121,65 +125,100 @@ pub(crate) fn pin_line(row: &MessageRow, who: &Who<'_>) -> Option<KindLine> {
     let author: String = if Some(row.author) == who.me {
         Text::new(Key::GroupYou).resolve().to_string()
     } else {
-        who.author.replace(LINK_MARK, "")
+        who.author.replace([MESSAGE_MARK, PINS_MARK], "")
     };
     let sentence = Text::new(Key::PinRow)
         .arg("author", author)
-        .arg("message", Text::new(Key::PinRowMessage).resolve())
-        .arg("pins", LINK_MARK.to_string())
+        .arg("message", MESSAGE_MARK.to_string())
+        .arg("pins", PINS_MARK.to_string())
         .resolve();
-    let label = Text::new(Key::PinRowPins).resolve();
-    let at = sentence.find(LINK_MARK);
-    let text = sentence.replacen(LINK_MARK, &label, 1);
+    let (mut text, mut message_link, mut pins_link) = (String::new(), None, None);
+    for part in sentence.split_inclusive([MESSAGE_MARK, PINS_MARK]) {
+        let (words, key, link) = if let Some(words) = part.strip_suffix(MESSAGE_MARK) {
+            (words, Key::PinRowMessage, &mut message_link)
+        } else if let Some(words) = part.strip_suffix(PINS_MARK) {
+            (words, Key::PinRowPins, &mut pins_link)
+        } else {
+            text.push_str(part);
+            continue;
+        };
+        text.push_str(words);
+        let start = text.len();
+        text.push_str(&Text::new(key).resolve());
+        *link = Some(start..text.len());
+    }
     Some(KindLine {
         icon: IconName::Pin,
         text: text.into(),
-        pins_link: at.map(|at| at..at + label.len()),
+        message_link,
+        pins_link,
     })
 }
 
-/// Opens the pins panel from a kind row's link.
-pub(crate) type OpenPins = Rc<dyn Fn(&mut Window, &mut App)>;
+/// What a click on a kind row's link runs.
+pub(crate) type Open = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// A kind row's sentence; its pins link is a link only when `open_pins`
-/// is given (the main chat), else plain text.
-fn sentence(ix: usize, line: KindLine, open_pins: Option<OpenPins>, cx: &App) -> AnyElement {
-    let (Some(range), Some(open)) = (line.pins_link.clone(), open_pins) else {
+/// The links of a kind row that work where it is drawn; the others are
+/// plain text.
+#[derive(Default)]
+pub(crate) struct Opens {
+    /// Shows the pinned message.
+    pub(crate) message: Option<Open>,
+    /// Opens the pins panel (the main chat).
+    pub(crate) pins: Option<Open>,
+}
+
+/// A kind row's sentence with its links.
+fn sentence(ix: usize, line: KindLine, opens: Opens, cx: &App) -> AnyElement {
+    // In text order, as the highlights need them.
+    let mut links: Vec<(Range<usize>, Open)> = line
+        .message_link
+        .zip(opens.message)
+        .into_iter()
+        .chain(line.pins_link.zip(opens.pins))
+        .collect();
+    if links.is_empty() {
         return line.text.into_any_element();
+    }
+    links.sort_by_key(|(range, _)| range.start);
+    let color = Theme::of(cx).colors.text_link;
+    let style = HighlightStyle {
+        color: Some(color),
+        underline: Some(UnderlineStyle {
+            thickness: px(1.),
+            color: Some(color),
+            wavy: false,
+        }),
+        ..HighlightStyle::default()
     };
-    let link = Theme::of(cx).colors.text_link;
-    let text = StyledText::new(line.text).with_highlights([(
-        range.clone(),
-        HighlightStyle {
-            color: Some(link),
-            underline: Some(UnderlineStyle {
-                thickness: px(1.),
-                color: Some(link),
-                wavy: false,
-            }),
-            ..HighlightStyle::default()
-        },
-    )]);
-    // Sized to its text, so the link sits at its end.
+    let (ranges, opens): (Vec<_>, Vec<_>) = links.into_iter().unzip();
+    let text =
+        StyledText::new(line.text).with_highlights(ranges.iter().map(|r| (r.clone(), style)));
+    // Sized to its text, so a link sits where its words are.
     div()
         .flex()
         .min_w_0()
         .debug_selector(move || format!("kind-row-pins-{ix}"))
         .child(
             InteractiveText::new(ElementId::NamedInteger("kind-text".into(), ix as u64), text)
-                .on_click(vec![range], move |_, window, cx| open(window, cx)),
+                .on_click(ranges, move |at, window, cx| {
+                    if let Some(open) = opens.get(at) {
+                        open(window, cx);
+                    }
+                }),
         )
         .into_any_element()
 }
 
-/// Draws one kind row `ix` of a list: an optional day divider, then the
-/// icon, the sentence and the time.
+/// Draws one kind row `ix` of a list: an optional day divider in the
+/// list's look, then the icon, the sentence and the time (the same in
+/// every look).
 pub(crate) fn kind_row(
     ix: usize,
     line: KindLine,
     time: SharedString,
-    day: Option<SharedString>,
-    open_pins: Option<OpenPins>,
+    (day, look): (Option<SharedString>, RowLook),
+    opens: Opens,
     cx: &App,
 ) -> AnyElement {
     let t = Theme::of(cx);
@@ -203,12 +242,12 @@ pub(crate) fn kind_row(
                 .min_w_0()
                 .flex()
                 .text_size(t.text.md)
-                .child(sentence(ix, line, open_pins, cx)),
+                .child(sentence(ix, line, opens, cx)),
         )
         .child(div().flex_none().text_size(t.text.xs).child(time));
     match day {
         Some(label) => div()
-            .child(day_divider(label, t))
+            .child(day_divider(label, look, t))
             .child(row)
             .into_any_element(),
         None => row.into_any_element(),
@@ -345,6 +384,7 @@ mod tests {
             &*line.text,
             "fox pinned a message to this channel. See all pinned messages."
         );
+        assert_eq!(&line.text[line.message_link.unwrap()], "a message");
         assert_eq!(&line.text[line.pins_link.unwrap()], "pinned messages");
         let mine = pin_line(&pin, &who(2)).unwrap();
         assert!(mine.text.starts_with("You pinned"));

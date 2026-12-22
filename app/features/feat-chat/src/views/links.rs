@@ -52,10 +52,16 @@ pub(crate) fn embeds(
     server_builds: bool,
     shell: &WeakEntity<ServerShell>,
     opener: &dyn Fn() -> Opener,
-    window: &Window,
+    window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
-    let list = plan(&message.rich, &message.link_cards.cards, server_builds);
+    let kinds = crate::shown_embeds(cx);
+    let list = plan(
+        &message.rich,
+        &message.link_cards.cards,
+        server_builds,
+        kinds,
+    );
     if list.is_empty() {
         return None;
     }
@@ -89,7 +95,7 @@ pub(crate) fn embeds(
                     continue;
                 };
                 Some(external_image(
-                    session, &k, at, &url, &host, shell, opener, scale, cx,
+                    session, &k, at, &url, &host, shell, opener, window, cx,
                 ))
             }
             Embed::SitePage { url, host } => {

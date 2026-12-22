@@ -68,6 +68,9 @@ type Key = (SessionId, Arc<str>);
 
 struct Entry {
     state: PreviewState,
+    /// When its fetch started, by the clock: a fetch settles its own entry
+    /// only, never one started after a forget.
+    started: u64,
     used: u64,
 }
 
@@ -102,8 +105,8 @@ impl State {
     }
 
     /// Adds `key` as loading, first forgetting the least recently used
-    /// settled entries while the cache is full.
-    fn start(&mut self, key: Key, max: usize) {
+    /// settled entries while the cache is full; returns when it started.
+    fn start(&mut self, key: Key, max: usize) -> u64 {
         while self.entries.len() >= max {
             let oldest = self
                 .order
@@ -127,18 +130,22 @@ impl State {
             key,
             Entry {
                 state: PreviewState::Loading,
+                started: self.clock,
                 used: self.clock,
             },
         );
+        self.clock
     }
 
-    /// Settles a fetch of `key`, unless its session ended or the entry is
-    /// gone.
-    fn settle(&mut self, key: &Key, state: PreviewState) {
+    /// Settles the fetch of `key` started at `started`, unless its session
+    /// ended or the entry is gone.
+    fn settle(&mut self, (key, started): &(Key, u64), state: PreviewState) {
         if self.ended(key.0) {
             return;
         }
-        if let Some(e) = self.entries.get_mut(key) {
+        if let Some(e) = self.entries.get_mut(key)
+            && e.started == *started
+        {
             e.state = state;
         }
     }
@@ -178,7 +185,7 @@ impl Inner {
 /// loading.
 struct Pending {
     inner: Arc<Inner>,
-    key: Option<Key>,
+    key: Option<(Key, u64)>,
 }
 
 impl Pending {
@@ -254,7 +261,7 @@ impl SitePreviews {
         if st.ended(session) {
             return PreviewState::Failed(Failure::Unavailable);
         }
-        st.start(key.clone(), self.inner.max_entries);
+        let started = st.start(key.clone(), self.inner.max_entries);
         let live = st.sessions.entry(session).or_insert_with(|| Live {
             cancel: CancellationToken::new(),
             permits: Arc::new(Semaphore::new(PER_SESSION)),
@@ -265,7 +272,7 @@ impl SitePreviews {
         self.inner.runtime.spawn(async move {
             let pending = Pending {
                 inner: Arc::clone(&inner),
-                key: Some(key.clone()),
+                key: Some((key.clone(), started)),
             };
             let fetch = async {
                 let _permit = permits.acquire().await.ok()?;
@@ -323,6 +330,19 @@ impl SitePreviews {
             live.permits.close();
         }
         st.remove_where(|(s, _), _| *s == session);
+    }
+
+    /// Drops every preview and cancels the fetches: the user took the
+    /// consent back. They are fetched again once asked for again.
+    pub fn forget_all(&self) {
+        let mut st = self.inner.lock();
+        for (_, live) in st.sessions.drain() {
+            live.cancel.cancel();
+            live.permits.close();
+        }
+        st.remove_where(|_, _| true);
+        drop(st);
+        self.inner.tick();
     }
 }
 
@@ -415,7 +435,8 @@ mod tests {
         loop {
             match s.get(session, url) {
                 PreviewState::Loading => {
-                    tokio::time::timeout(Duration::from_secs(5), rx.changed())
+                    // Long: a panic under test first prints a backtrace, which reads all debug info.
+                    tokio::time::timeout(Duration::from_secs(30), rx.changed())
                         .await
                         .unwrap()
                         .unwrap();
@@ -497,7 +518,8 @@ mod tests {
         }
         s.end_session(session(1));
         fake.release();
-        tokio::time::timeout(Duration::from_secs(5), rx.changed())
+        // Long: a panic under test first prints a backtrace, which reads all debug info.
+        tokio::time::timeout(Duration::from_secs(30), rx.changed())
             .await
             .unwrap()
             .unwrap();
@@ -539,6 +561,33 @@ mod tests {
             PreviewState::Failed(Failure::BlockedDestination)
         );
         assert_eq!(fake.fetches.load(Ordering::SeqCst), 3);
+    }
+
+    /// Taking the consent back drops the previews and the answer of a fetch
+    /// still running; the same link asked for again gets a fetch of its own,
+    /// which the cancelled one never settles.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn forgetting_all_drops_late_answers() {
+        let page = |title: &str| SitePreview {
+            title: Some(title.into()),
+            ..SitePreview::default()
+        };
+        let fake = Fake::new(Ok(page("old")));
+        *fake.held.lock().unwrap() = true;
+        let s = previews(&fake);
+        assert_eq!(s.get(session(1), URL), PreviewState::Loading);
+        while fake.in_flight.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        s.forget_all();
+        assert_eq!(s.get(session(1), URL), PreviewState::Loading);
+        *fake.answer.lock().unwrap() = Ok(page("new"));
+        fake.release();
+        assert_eq!(
+            settled(&s, session(1), URL).await,
+            PreviewState::Ready(Arc::new(page("new")))
+        );
+        assert_eq!(fake.fetches.load(Ordering::SeqCst), 2);
     }
 
     /// A session's previews run one at a time, so a page that hangs holds

@@ -15,11 +15,11 @@ use gpui::{
     MouseDownEvent, ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _,
     Styled as _, canvas, div, px, relative,
 };
-use owncord_client::downloads::clean_file_name;
+use owncord_client::downloads::{SaveError, clean_file_name};
 use owncord_client::types::{Attachment, SessionId};
 use owncord_ui::kit::{IconName, icon};
-use owncord_ui::{Button, Key, Text, Theme, UserText};
-use owncord_viewmodel::files::{FileKind, clip_time, is_video, kind, plays_inline, size_text};
+use owncord_ui::{Button, Key, Text, Theme, UserText, file_icon};
+use owncord_viewmodel::files::{clip_time, is_video, kind, plays_inline, size_text};
 use owncord_viewmodel::media_layout::{self, MAX_WIDTH};
 
 use crate::clips::{ClipView, Clips};
@@ -50,15 +50,16 @@ pub(crate) fn cards(
     Some(out.into_any_element())
 }
 
-fn kind_icon(k: FileKind) -> IconName {
-    match k {
-        FileKind::Archive => IconName::FileArchive,
-        FileKind::Document => IconName::FileText,
-        FileKind::Audio => IconName::Headphones,
-        FileKind::Video => IconName::FileVideoCamera,
-        FileKind::Image => IconName::FileImage,
-        FileKind::Code => IconName::FileCode,
-        FileKind::Other => IconName::File,
+/// Why a download did not finish.
+pub(crate) fn failure_text(why: SaveError) -> Text {
+    match why {
+        SaveError::Network(Some(status)) => {
+            Text::new(Key::DownloadFailedStatus).arg("status", status.to_string())
+        }
+        SaveError::Network(None) | SaveError::NoSession => Text::new(Key::DownloadNoConnection),
+        SaveError::TooLarge => Text::new(Key::DownloadTooLarge),
+        SaveError::Disk => Text::new(Key::DownloadNotWritten),
+        SaveError::NotAFile => Text::new(Key::DownloadFailed),
     }
 }
 
@@ -70,10 +71,10 @@ fn card(session: SessionId, a: &Attachment, (row, ix): (usize, usize), cx: &mut 
         Some(d @ Download::Running { .. }) => Text::new(Key::Downloading)
             .arg("percent", d.percent().unwrap_or(0).to_string())
             .resolve(),
-        Some(Download::Failed) => Text::new(Key::DownloadFailed).resolve(),
+        Some(Download::Failed(why)) => failure_text(*why).resolve(),
         None => size_text(a.size).into(),
     };
-    let failed = matches!(state, Some(Download::Failed));
+    let failed = matches!(state, Some(Download::Failed(_)));
     let running = matches!(state, Some(Download::Running { .. }));
     let id = |part: &str| ElementId::NamedInteger(format!("file-{part}-{ix}").into(), row as u64);
     let on_name = a.clone();
@@ -84,7 +85,7 @@ fn card(session: SessionId, a: &Attachment, (row, ix): (usize, usize), cx: &mut 
         .items_center()
         .gap(t.space.s3)
         .child(
-            icon(kind_icon(kind(a)))
+            icon(file_icon(kind(a)))
                 .size(px(28.))
                 .text_color(c.text_link),
         )
@@ -163,7 +164,7 @@ fn poster(
     };
     let label: SharedString =
         format!("{} · {}", clean_file_name(&a.filename), size_text(a.size)).into();
-    let failed = matches!(state, Some(Download::Failed));
+    let failed = matches!(state, Some(Download::Failed(_)));
     let on_play = a.clone();
     let on_save = a.clone();
     div()

@@ -16,7 +16,7 @@ use std::sync::{Mutex, TryLockError};
 use owncord_proto::UserId;
 use rtrb::{Consumer, Producer, RingBuffer};
 
-use super::frames::{MAX_QUEUED, PEER_RING, PRIME, TRIM_AFTER};
+use super::frames::{MAX_QUEUED, PEER_RING, PLAYED_RING, PRIME, TRIM_AFTER, to_i16};
 
 /// The most remote audio tracks mixed at once (the E2EE machine's peer
 /// bound). A track past it is not played.
@@ -41,6 +41,8 @@ pub(crate) enum MixCmd {
     Remove(PeerKey),
     /// A peer's gain (applies to each of its tracks).
     Gain { user: UserId, gain: f32 },
+    /// The gain of everything played.
+    Master(f32),
     /// Deafen: play nothing, keep the rings empty.
     Deafen(bool),
 }
@@ -180,18 +182,27 @@ pub(crate) struct Mixer {
     commands: Consumer<MixCmd>,
     spent: Producer<Consumer<i16>>,
     lanes: Vec<Option<Lane>>,
+    master: f32,
     deafened: bool,
+    /// Where what is played goes, for the echo canceller.
+    played: Producer<i16>,
 }
 
 impl Mixer {
-    fn new(commands: Consumer<MixCmd>, spent: Producer<Consumer<i16>>) -> Self {
+    fn new(
+        commands: Consumer<MixCmd>,
+        spent: Producer<Consumer<i16>>,
+        played: Producer<i16>,
+    ) -> Self {
         let mut lanes = Vec::with_capacity(MAX_LANES);
         lanes.resize_with(MAX_LANES, || None);
         Self {
             commands,
             spent,
             lanes,
+            master: 1.0,
             deafened: false,
+            played,
         }
     }
 
@@ -239,6 +250,7 @@ impl Mixer {
                         }
                     }
                 }
+                MixCmd::Master(gain) => self.master = gain,
                 MixCmd::Deafen(on) => self.deafened = on,
             }
         }
@@ -256,7 +268,23 @@ impl Mixer {
         for lane in self.lanes.iter_mut().flatten() {
             lane.pull(out, channels, frames, deafened);
         }
-        out.iter_mut().for_each(|o| *o = o.clamp(-1.0, 1.0));
+        let master = self.master;
+        out.iter_mut()
+            .for_each(|o| *o = (*o * master).clamp(-1.0, 1.0));
+        self.note_played(out, channels, frames);
+    }
+
+    /// Queues what the device was handed, mixed to mono. What does not fit
+    /// (no microphone takes it) is dropped.
+    fn note_played(&mut self, out: &[f32], channels: usize, frames: usize) {
+        let fits = frames.min(self.played.slots());
+        if let Ok(chunk) = self.played.write_chunk_uninit(fits) {
+            // The front pair carries the same sound on both channels.
+            chunk.fill_from_iter(
+                out.chunks_exact(channels)
+                    .map(|f| to_i16(f.first().copied().unwrap_or(0.0))),
+            );
+        }
     }
 
     #[cfg(test)]
@@ -302,25 +330,29 @@ pub(crate) struct MixerControl {
     /// The users of the tracks added and not removed: a gain for anyone
     /// else is only kept (volumes saved for a whole server come at once).
     playing: HashMap<PeerKey, UserId>,
+    master: f32,
     deafened: bool,
     next: PeerKey,
 }
 
-/// A mixer and its control side.
-pub(crate) fn mixer() -> (SharedMixer, MixerControl) {
+/// A mixer, its control side and what the mixer plays (mono 48 kHz).
+pub(crate) fn mixer() -> (SharedMixer, MixerControl, Consumer<i16>) {
     let (commands, cmd_rx) = RingBuffer::new(COMMANDS);
     let (spent_tx, spent) = RingBuffer::new(MAX_LANES + COMMANDS);
+    let (played_tx, played) = RingBuffer::new(PLAYED_RING);
     (
-        SharedMixer(Mutex::new(Mixer::new(cmd_rx, spent_tx))),
+        SharedMixer(Mutex::new(Mixer::new(cmd_rx, spent_tx, played_tx))),
         MixerControl {
             commands,
             spent,
             pending: VecDeque::new(),
             gains: HashMap::new(),
             playing: HashMap::new(),
+            master: 1.0,
             deafened: false,
             next: 0,
         },
+        played,
     )
 }
 
@@ -368,6 +400,7 @@ impl MixerControl {
                 self.pending
                     .retain(|c| !matches!(c, MixCmd::Gain { user: u, .. } if *u == user));
             }
+            MixCmd::Master(_) => self.pending.retain(|c| !matches!(c, MixCmd::Master(_))),
             MixCmd::Deafen(_) => self.pending.retain(|c| !matches!(c, MixCmd::Deafen(_))),
             MixCmd::Remove(key) => {
                 let key = *key;
@@ -418,6 +451,16 @@ impl MixerControl {
         self.gains.insert(user, gain);
         if self.playing.values().any(|u| *u == user) {
             self.send(MixCmd::Gain { user, gain });
+        }
+    }
+
+    /// The gain of everything played, on top of each peer's own. Kept over
+    /// calls.
+    pub(crate) fn set_master(&mut self, gain: f32) {
+        #[expect(clippy::float_cmp, reason = "the same setting again")]
+        if self.master != gain {
+            self.master = gain;
+            self.send(MixCmd::Master(gain));
         }
     }
 

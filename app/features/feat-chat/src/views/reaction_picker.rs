@@ -1,27 +1,33 @@
-//! The reaction picker (UI-27): a search field, the category bar, the emoji
+//! The emoji picker (UI-27), for a reaction or for a message box: a search field, the category bar, the emoji
 //! in an 8-column grid with a heading per category, and the hovered emoji's
 //! name at the bottom. It opens from a message's + chip, the hover bar's
 //! React button and the menu's Add Reaction, where the pointer was. A pick
 //! reacts (or takes the viewer's reaction back) and closes the picker;
-//! Shift keeps it open. Enter picks the first emoji shown, Escape closes.
-//! Contents as the current client's `EmojiPicker.ts`; the server's own
-//! emoji join once they are drawn anywhere.
+//! Shift keeps it open. A message box's emoji button opens it above the
+//! button, and a pick is typed at the caret.
+//! Enter picks the first emoji shown, Escape closes.
+//! Contents as the current client's `EmojiPicker.ts`: the server's own emoji
+//! follow Recent.
 
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
-    Anchor, AnchoredPositionMode, App, AppContext as _, Context, ElementId, Entity, FocusHandle,
-    FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render,
-    ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    UniformListScrollHandle, WeakEntity, Window, anchored, deferred, div,
+    Anchor, AnchoredPositionMode, AnyElement, App, AppContext as _, Context, ElementId, Entity,
+    FocusHandle, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
+    Point, Render, ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, UniformListScrollHandle, WeakEntity, Window, anchored, deferred, div,
     prelude::FluentBuilder as _, px, uniform_list,
 };
-use owncord_client::types::{ChannelId, MessageId, WindowKey};
-use owncord_ui::kit::{IconName, icon, tooltip};
-use owncord_ui::{FieldEvent, Key, Text, TextField, Theme};
-use owncord_viewmodel::{EmojiCatalog, EmojiGroup, ViewModels};
+use owncord_client::types::{ChannelId, MessageId, SessionId, WindowKey};
+use owncord_ui::components::emoji_or_text;
+use owncord_ui::kit::{Button, IconName, icon, tooltip};
+use owncord_ui::{ComposerEditor, FieldEvent, Key, Text, TextField, Theme};
+use owncord_viewmodel::{EmojiCatalog, EmojiGroup, SkinTone, ViewModels};
 
+use super::messages::{EMOJI_DECODE, Names};
+use super::rich::NameIndex;
 use super::shell::ServerShell;
 
 /// Emoji per grid row.
@@ -35,6 +41,7 @@ const WIDTH: f32 = CELL * COLUMNS as f32 + 16.;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Section {
     Recent,
+    Server,
     Group(EmojiGroup),
 }
 
@@ -42,6 +49,7 @@ impl Section {
     fn key(self) -> Key {
         match self {
             Self::Recent => Key::EmojiRecent,
+            Self::Server => Key::EmojiServer,
             Self::Group(g) => match g {
                 EmojiGroup::Smileys => Key::EmojiSmileys,
                 EmojiGroup::People => Key::EmojiPeople,
@@ -59,6 +67,7 @@ impl Section {
     fn icon(self) -> IconName {
         match self {
             Self::Recent => IconName::Clock,
+            Self::Server => IconName::Server,
             Self::Group(g) => match g {
                 EmojiGroup::Smileys => IconName::FaceSlightlySmiling,
                 EmojiGroup::People => IconName::Hand,
@@ -76,6 +85,7 @@ impl Section {
     fn id(self) -> &'static str {
         match self {
             Self::Recent => "recent",
+            Self::Server => "server",
             Self::Group(g) => match g {
                 EmojiGroup::Smileys => "smileys",
                 EmojiGroup::People => "people",
@@ -106,15 +116,22 @@ struct Grid {
 }
 
 impl Grid {
-    /// The sections with headings, or the hits of `query` without any.
-    fn build(query: &str, recent: &[std::sync::Arc<str>]) -> Self {
+    /// The sections with headings, or the hits of `query` without any. The
+    /// server's emoji are `:shortcode:` cells.
+    fn build(query: &str, recent: &[Arc<str>], server: &[Arc<str>], tone: SkinTone) -> Self {
         let catalog = EmojiCatalog::get();
         let mut g = Self::default();
+        let server = server
+            .iter()
+            .map(|code| SharedString::from(format!(":{code}:")));
         if !query.trim().is_empty() {
-            let hits: Vec<SharedString> = catalog
-                .search(query)
-                .into_iter()
-                .map(|e| SharedString::new_static(e.ch))
+            let q = query.trim().to_lowercase();
+            let hits: Vec<SharedString> = server
+                .filter(|cell| cell.contains(&q))
+                .chain(
+                    (catalog.search(query).into_iter())
+                        .map(|e| SharedString::new_static(tone.apply(e.ch))),
+                )
                 .collect();
             g.push(None, hits);
             return g;
@@ -126,10 +143,11 @@ impl Grid {
                 .collect();
             g.push(Some(Section::Recent), list);
         }
+        g.push(Some(Section::Server), server.collect());
         for (group, list) in catalog.groups() {
             let cells = list
                 .iter()
-                .map(|e| SharedString::new_static(e.ch))
+                .map(|e| SharedString::new_static(tone.apply(e.ch)))
                 .collect();
             g.push(Some(Section::Group(group)), cells);
         }
@@ -161,18 +179,29 @@ impl Grid {
     }
 }
 
+/// What a pick is for.
+#[derive(Clone)]
+pub(crate) enum Target {
+    /// A reaction to a message.
+    Message(ChannelId, MessageId),
+    /// Text for a message box of a sign-in.
+    Field(ComposerEditor, SessionId),
+}
+
 /// The open picker.
 pub struct ReactionPicker {
     shell: WeakEntity<ServerShell>,
     models: Entity<ViewModels>,
-    channel: ChannelId,
-    message: MessageId,
+    names: Names,
+    target: Target,
     at: Point<Pixels>,
     search: TextField,
     grid: Rc<Grid>,
     hovered: Option<SharedString>,
+    /// The list of skin tones is open.
+    tones: bool,
     scroll: UniformListScrollHandle,
-    _typing: Subscription,
+    _subs: Vec<Subscription>,
 }
 
 /// The open picker as the shell keeps it: the view, its search field and
@@ -184,13 +213,13 @@ pub(crate) struct OpenPicker {
 }
 
 impl ReactionPicker {
-    /// Opens a picker for `message` at the window point `at`, its search
+    /// Opens a picker for `target` at the window point `at`, its search
     /// field focused.
     pub(crate) fn open(
         shell: WeakEntity<ServerShell>,
         models: Entity<ViewModels>,
-        channel: ChannelId,
-        message: MessageId,
+        names: Names,
+        target: Target,
         at: Point<Pixels>,
         window: &mut Window,
         cx: &mut App,
@@ -205,17 +234,22 @@ impl ReactionPicker {
                     }
                 }
             });
+            let mut subs = vec![typing];
+            if let Some(tick) = crate::Pictures::tick(cx) {
+                subs.push(cx.observe(&tick, |_, _, cx| cx.notify()));
+            }
             let mut p = Self {
                 shell,
                 models,
-                channel,
-                message,
+                names,
+                target,
                 at,
                 search: search.clone(),
                 grid: Rc::default(),
                 hovered: None,
+                tones: false,
                 scroll: UniformListScrollHandle::new(),
-                _typing: typing,
+                _subs: subs,
             };
             p.rebuild(true, cx);
             p
@@ -225,8 +259,20 @@ impl ReactionPicker {
     }
 
     /// The message it reacts to.
-    pub fn message(&self) -> MessageId {
-        self.message
+    pub fn message(&self) -> Option<MessageId> {
+        match self.target {
+            Target::Message(_, m) => Some(m),
+            Target::Field(..) => None,
+        }
+    }
+
+    /// Whether the names are those of the target's server: the message box
+    /// of a direct message may be another server's.
+    fn own_server(&self, names: &NameIndex) -> bool {
+        match self.target {
+            Target::Message(..) => true,
+            Target::Field(_, session) => names.session() == Some(session),
+        }
     }
 
     /// The emoji shown, in order (tests).
@@ -246,12 +292,138 @@ impl ReactionPicker {
             .collect()
     }
 
+    fn tone(&self, cx: &App) -> SkinTone {
+        self.models.read(cx).recent_emoji.read(cx).tone()
+    }
+
+    /// Chooses the skin tone of every emoji that has one; the search field
+    /// gets the focus back.
+    fn set_tone(&mut self, tone: SkinTone, window: &mut Window, cx: &mut Context<Self>) {
+        self.tones = false;
+        let recent = self.models.read(cx).recent_emoji.clone();
+        recent.update(cx, |r, cx| {
+            if r.set_tone(tone) {
+                cx.notify();
+            }
+        });
+        self.search.focus(window, cx);
+        self.hovered = None;
+        self.rebuild(false, cx);
+    }
+
+    /// Closes the list of skin tones. Returns whether it was open.
+    fn close_tones(&mut self, cx: &mut Context<Self>) -> bool {
+        let open = std::mem::take(&mut self.tones);
+        if open {
+            cx.notify();
+        }
+        open
+    }
+
+    /// The hand beside the search field, and under it the tones while they
+    /// are open (UI-77).
+    fn tone_button(&self, cx: &Context<Self>) -> AnyElement {
+        let t = *Theme::of(cx);
+        let c = t.colors;
+        let now = self.tone(cx);
+        let hand = |tone: SkinTone| div().text_size(px(20.)).child(tone.hand());
+        let list = self.tones.then(|| {
+            div()
+                .debug_selector(|| "skin-tones".into())
+                .absolute()
+                .top(px(38.))
+                .right_0()
+                .occlude()
+                .flex()
+                .flex_col()
+                .p(t.space.s1)
+                .rounded(t.radius.md)
+                .bg(c.bg_tertiary)
+                .border_1()
+                .border_color(c.border_strong)
+                .shadow_lg()
+                .children(SkinTone::ALL.into_iter().enumerate().map(|(ix, tone)| {
+                    div()
+                        .id(ElementId::NamedInteger("skin-tone".into(), ix as u64))
+                        .debug_selector(move || format!("skin-tone-{ix}"))
+                        .size(px(36.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(t.radius.sm)
+                        .cursor_pointer()
+                        .border_1()
+                        .border_color(if tone == now {
+                            c.accent
+                        } else {
+                            gpui::transparent_black()
+                        })
+                        .when(tone == now, |d| d.bg(c.bg_active))
+                        .hover(move |d| d.bg(c.bg_hover))
+                        .child(hand(tone))
+                        .on_click(cx.listener(move |p, _, window, cx| {
+                            p.set_tone(tone, window, cx);
+                        }))
+                }))
+        });
+        div()
+            .relative()
+            .flex_none()
+            .child(
+                div()
+                    .id("skin-tone-button")
+                    .debug_selector(|| "skin-tone-button".into())
+                    .size(px(34.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(t.radius.sm)
+                    .border_1()
+                    .border_color(if self.tones { c.accent } else { c.border })
+                    .cursor_pointer()
+                    .hover(move |d| d.bg(c.bg_hover))
+                    .tooltip(tooltip(Text::new(Key::EmojiSkinTone).resolve()))
+                    .child(hand(now))
+                    .on_click(cx.listener(|p, _, _, cx| {
+                        p.tones = !p.tones;
+                        cx.notify();
+                    })),
+            )
+            .children(list.map(|l| deferred(l).with_priority(3)))
+            .into_any_element()
+    }
+
+    /// The recent emoji this server has.
+    fn recent(&self, names: &NameIndex, cx: &App) -> Vec<Arc<str>> {
+        let models = self.models.read(cx);
+        let own = self.own_server(names);
+        (models.recent_emoji.read(cx).list().iter())
+            .filter(|e| names.has_emoji(e) && (own || !e.starts_with(':')))
+            .cloned()
+            .collect()
+    }
+
+    /// The server's own emoji that can be picked.
+    fn server<'a>(&self, names: &'a NameIndex) -> &'a [Arc<str>] {
+        if self.own_server(names) {
+            names.server_emoji()
+        } else {
+            &[]
+        }
+    }
+
     /// Builds the grid again (a new search, or a new Recent row); `to_top`
     /// scrolls back to the start, else the grid stays where it is.
     fn rebuild(&mut self, to_top: bool, cx: &mut Context<Self>) {
         let query = self.search.value(cx);
-        let recent = self.models.read(cx).recent_emoji.read(cx).list().to_vec();
-        self.grid = Rc::new(Grid::build(&query, &recent));
+        let names = Rc::clone(&self.names.borrow());
+        let recent = self.recent(&names, cx);
+        self.grid = Rc::new(Grid::build(
+            &query,
+            &recent,
+            self.server(&names),
+            self.tone(cx),
+        ));
         if to_top {
             self.hovered = None;
             self.scroll.scroll_to_item(0, ScrollStrategy::Top);
@@ -272,8 +444,8 @@ impl ReactionPicker {
         cx.notify();
     }
 
-    /// Reacts with `emoji` (or takes the viewer's reaction back) and closes,
-    /// unless `keep_open`.
+    /// Reacts with `emoji` (or takes the viewer's reaction back), or types
+    /// it, and closes, unless `keep_open`.
     fn pick(
         &mut self,
         emoji: SharedString,
@@ -281,7 +453,6 @@ impl ReactionPicker {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (channel, message) = (self.channel, self.message);
         let emoji = emoji.to_string();
         self.models.update(cx, |m, cx| {
             m.recent_emoji.update(cx, |r, cx| {
@@ -289,6 +460,22 @@ impl ReactionPicker {
                 cx.notify();
             });
         });
+        let (channel, message) = match self.target.clone() {
+            Target::Message(c, m) => (c, m),
+            Target::Field(field, _) => {
+                field.end_composition(window, cx);
+                field.insert(&emoji, window, cx);
+                if keep_open {
+                    self.rebuild(false, cx);
+                } else {
+                    drop(self.shell.update(cx, |s, cx| {
+                        s.close_reaction_picker(window, cx);
+                    }));
+                    field.focus(window, cx);
+                }
+                return;
+            }
+        };
         let row = self.models.update(cx, |m, cx| {
             let w = m.window(WindowKey(channel), cx);
             w.read(cx).row_by_id(message).map(|r| r.row.clone())
@@ -325,15 +512,34 @@ impl ReactionPicker {
     }
 }
 
+/// An emoji of the grid: a Unicode emoji as text, a server emoji as its
+/// picture in a box of `side`, or its shortcode when that did not load.
+fn cell(emoji: &SharedString, side: Pixels, names: &NameIndex, scale: f32, cx: &App) -> AnyElement {
+    let picture = names.picture_of(emoji, EMOJI_DECODE, scale, cx);
+    if picture.is_none() && emoji.len() > 2 && emoji.starts_with(':') {
+        return div()
+            .max_w(side)
+            .truncate()
+            .text_size(Theme::of(cx).text.xxs)
+            .child(emoji.clone())
+            .into_any_element();
+    }
+    emoji_or_text(picture, emoji.clone(), side)
+}
+
 impl Render for ReactionPicker {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
         let c = t.colors;
         let me = cx.entity().downgrade();
-        let has_recent = !self.models.read(cx).recent_emoji.read(cx).list().is_empty();
+        let names = Rc::clone(&self.names.borrow());
+        let scale = window.scale_factor();
+        let has_recent = !self.recent(&names, cx).is_empty();
+        let has_server = !self.server(&names).is_empty();
         let sections = has_recent
             .then_some(Section::Recent)
             .into_iter()
+            .chain(has_server.then_some(Section::Server))
             .chain(EmojiCatalog::get().groups().map(|(g, _)| Section::Group(g)));
         let bar = div()
             .flex()
@@ -375,6 +581,7 @@ impl Render for ReactionPicker {
                 .into_any_element()
         } else {
             let me = me.clone();
+            let names = Rc::clone(&names);
             uniform_list("emoji-grid", rows, move |range, _window, cx| {
                 let t = *Theme::of(cx);
                 let c = t.colors;
@@ -420,7 +627,8 @@ impl Render for ReactionPicker {
                                             p.pick(e_c.clone(), keep, window, cx);
                                         }));
                                     })
-                                    .child(emoji)
+                                    .overflow_hidden()
+                                    .child(cell(&emoji, px(28.), &names, scale, cx))
                             }))
                             .into_any_element(),
                     })
@@ -433,10 +641,11 @@ impl Render for ReactionPicker {
         };
 
         let preview = hovered.or_else(|| self.grid.cells.first().cloned());
-        let preview_name = preview
-            .as_ref()
-            .and_then(|e| EmojiCatalog::get().find(e))
-            .map(|e| SharedString::from(format!(":{}:", e.name())));
+        let preview_name = preview.as_ref().map(|e| match EmojiCatalog::get().find(e) {
+            Some(entry) => SharedString::from(format!(":{}:", entry.name())),
+            None => e.clone(),
+        });
+        let preview = preview.map(|e| cell(&e, px(24.), &names, scale, cx));
         let footer = div()
             .debug_selector(|| "emoji-preview".into())
             .h(px(40.))
@@ -454,7 +663,10 @@ impl Render for ReactionPicker {
         deferred(
             anchored()
                 .position_mode(AnchoredPositionMode::Window)
-                .anchor(Anchor::TopLeft)
+                .anchor(match self.target {
+                    Target::Message(..) => Anchor::TopLeft,
+                    Target::Field(..) => Anchor::BottomRight,
+                })
                 .position(self.at)
                 .snap_to_window_with_margin(px(8.))
                 .child(
@@ -471,18 +683,27 @@ impl Render for ReactionPicker {
                         .border_1()
                         .border_color(c.border)
                         .shadow_lg()
-                        .on_mouse_down_out(move |_, window, cx| {
+                        .on_mouse_down_out(move |ev, window, cx| {
                             drop(me.update(cx, |p, cx| {
-                                drop(
-                                    p.shell
-                                        .update(cx, |s, cx| s.close_reaction_picker(window, cx)),
-                                );
+                                drop(p.shell.update(cx, |s, cx| {
+                                    s.close_reaction_picker(window, cx);
+                                    s.picker_shut_at = Some(ev.position);
+                                }));
                             }));
                         })
                         .child(
                             div()
                                 .p(t.space.s2)
-                                .child(self.search.render("emoji-search".into())),
+                                .flex()
+                                .items_center()
+                                .gap(t.space.s2)
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child(self.search.render("emoji-search".into())),
+                                )
+                                .child(self.tone_button(cx)),
                         )
                         .child(bar)
                         .child(list)
@@ -491,6 +712,31 @@ impl Render for ReactionPicker {
         )
         .with_priority(2)
     }
+}
+
+/// The emoji button of the message box `field`.
+pub(crate) fn emoji_button(
+    shell: &WeakEntity<ServerShell>,
+    field: &ComposerEditor,
+    session: SessionId,
+    id: &'static str,
+) -> AnyElement {
+    let (shell, field) = (shell.clone(), field.clone());
+    div()
+        .debug_selector(move || id.into())
+        .child(
+            Button::icon(
+                id,
+                IconName::FaceSlightlySmiling,
+                Text::new(Key::ComposerEmoji),
+            )
+            .small()
+            .on_click(move |window, cx| {
+                let field = field.clone();
+                drop(shell.update(cx, |s, cx| s.open_emoji_picker(field, session, window, cx)));
+            }),
+        )
+        .into_any_element()
 }
 
 impl ServerShell {
@@ -504,12 +750,47 @@ impl ServerShell {
         cx: &mut Context<Self>,
     ) {
         let at = window.mouse_position();
+        self.open_picker(Target::Message(channel, message), at, window, cx);
+    }
+
+    /// Opens the picker for the message box `field` of `session`, above the
+    /// button that was pressed. A press on the button while it is open has
+    /// closed it already, and does not open it again.
+    pub(crate) fn open_emoji_picker(
+        &mut self,
+        field: ComposerEditor,
+        session: SessionId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut at = window.mouse_position();
+        if self.picker_shut_at.take() == Some(at) {
+            field.focus(window, cx);
+            return;
+        }
+        at.y -= px(20.);
+        self.open_picker(Target::Field(field, session), at, window, cx);
+    }
+
+    /// Whether a press at `at` is the picker's: it is open, or this press
+    /// just closed it.
+    pub(crate) fn picker_takes_press(&self, at: Point<Pixels>) -> bool {
+        self.reaction_picker.is_some() || self.picker_shut_at == Some(at)
+    }
+
+    fn open_picker(
+        &mut self,
+        target: Target,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let back = window.focused(cx);
         let view = ReactionPicker::open(
             cx.entity().downgrade(),
             self.models.clone(),
-            channel,
-            message,
+            Rc::clone(&self.names),
+            target,
             at,
             window,
             cx,
@@ -532,6 +813,12 @@ impl ServerShell {
         }
         cx.notify();
         true
+    }
+
+    /// Closes the picker's list of skin tones. Returns whether it was open.
+    pub(crate) fn close_skin_tones(&mut self, cx: &mut Context<Self>) -> bool {
+        (self.reaction_picker.as_ref())
+            .is_some_and(|open| open.view.clone().update(cx, |p, cx| p.close_tones(cx)))
     }
 
     /// The open picker (tests).

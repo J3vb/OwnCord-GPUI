@@ -8,8 +8,9 @@
 //! Never: imports another feature; keeps a secret in view state.
 
 pub mod backend;
-pub mod cert;
 pub mod flow;
+pub mod recover;
+pub mod register;
 pub mod servers;
 pub mod view;
 
@@ -20,10 +21,12 @@ use owncord_ui::DestinationRegistry;
 use owncord_viewmodel::{RouteKind, ViewModels};
 
 pub use backend::{
-    BackendStep, CertPrompt, ConnectBackend, ImportDone, ImportRowState, ImportServer,
-    SavedFileNotice, SignInRequest, SignedInfo, StepTask,
+    BackendStep, ConnectBackend, ImportDone, ImportRowState, ImportServer, RecoverForm,
+    RegisterForm, Registrations, SavedFileNotice, SignInNote, SignInRequest, SignedInfo,
+    StepFailure, StepTask,
 };
-pub use flow::{ConnectFlow, MAX_SIGN_OUT_WAITS, Next, Stage};
+pub use flow::{ConnectFlow, Job, MAX_SIGN_OUT_WAITS, Next, Stage};
+pub use owncord_ui::certificate::{self as cert, CertPrompt};
 pub use owncord_ui::import_card;
 pub use view::ConnectView;
 

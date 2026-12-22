@@ -11,6 +11,7 @@ on:
     - cron: "17 3 * * *"
   workflow_dispatch:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "app/owncord-ui/src/message_list.rs"
       - "app/owncord-ui/src/rich_text.rs"
@@ -38,6 +39,8 @@ env:
 jobs:
   scroll:
     name: B5 scroll (lavapipe)
+    # Drafts wait: runners are shared by every open PR.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:

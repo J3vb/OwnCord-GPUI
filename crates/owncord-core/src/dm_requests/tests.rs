@@ -41,7 +41,7 @@ fn a_read_fills_the_list_newest_first_and_drops_the_avatar() {
     let row = s.get(r(5)).unwrap();
     assert_eq!(&*row.sender.username, "s5");
     assert_eq!(row.channel.get(), 105);
-    assert_eq!(&*row.preview.as_ref().unwrap().content, "e");
+    assert_eq!(row.preview.as_ref().unwrap().content.text(), "e");
     // The row has nowhere to keep the avatar URL.
     assert!(!format!("{row:?}").contains("x.invalid"));
 }

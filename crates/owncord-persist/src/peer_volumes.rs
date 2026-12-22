@@ -25,6 +25,9 @@ pub struct SavedVolume {
     pub user: i64,
     /// In percent.
     pub percent: u16,
+    /// Muted on this device; the volume is kept for the unmute.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub muted: bool,
 }
 
 /// The volumes that differ from the default, by server key; in each list
@@ -83,11 +86,18 @@ mod tests {
         let file = dir.path().join("peer_volumes.json");
         let mut doc = PeerVolumeFile::load(&file).unwrap();
         assert!(doc.value.servers.is_empty());
-        let one = |user| SavedVolume { user, percent: 40 };
+        let one = |user| SavedVolume {
+            user,
+            percent: 40,
+            muted: user == 3,
+        };
         doc.value
             .servers
             .insert("chat.example.com".into(), vec![one(7), one(3)]);
         doc.save().unwrap();
+        // A file from before the mute was saved reads as not muted.
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(text.matches("muted").count(), 1, "{text}");
         let mut back = PeerVolumeFile::load(&file).unwrap();
         assert_eq!(back.value, doc.value);
         back.value

@@ -76,6 +76,7 @@ impl Harness {
             profile_source: server.profile(),
             privacy_source: server.privacy(),
             warm: None,
+            unsent: None,
             clock: Arc::new(ManualClock::new(1_800_000_000_000)),
             sink: acc.clone(),
             alerts: None,
@@ -113,6 +114,13 @@ impl Harness {
             .iter()
             .find(|r| r.server_id().map(MessageId::get) == Some(id))
             .cloned()
+    }
+
+    fn unread(&mut self) -> Option<(u32, Option<MessageId>)> {
+        let groups = self.acc.take_all();
+        self.view.apply_all(groups.iter());
+        let row = self.view.unread.get(&ch())?;
+        Some((row.unread, row.last_read))
     }
 
     fn chips(&mut self, id: i64) -> Vec<(String, u32, bool)> {
@@ -188,6 +196,33 @@ async fn own_messages_edit_and_delete_and_another_users_edit_is_refused() {
         Ok(ActionOutcome::Done)
     );
     h.until("row removed", |h| h.row(mine).is_none()).await;
+    h.finish().await;
+}
+
+/// Marked unread while it is on screen at the bottom, the channel keeps its
+/// count; a refused mark leaves it read.
+#[tokio::test(start_paused = true)]
+async fn mark_unread_brings_the_count_back_and_a_refusal_does_not() {
+    let server = FakeServer::new();
+    server.add_account(TOKEN, ME, "me");
+    let first = server.post(1, OTHER, "one");
+    let second = server.post(1, OTHER, "two");
+    server.post(1, OTHER, "three");
+    let mut h = Harness::connected(&server).await;
+    h.until("history", |h| h.row(second).is_some()).await;
+    assert_eq!(
+        h.act(second + 100, MessageAction::MarkUnread).await,
+        Ok(ActionOutcome::Refused(Some(WsErrorCode::NotFound)))
+    );
+    assert_eq!(h.unread().map(|(n, _)| n), Some(0));
+    assert_eq!(
+        h.act(second, MessageAction::MarkUnread).await,
+        Ok(ActionOutcome::Done)
+    );
+    h.until("unread", |h| h.unread() == Some((2, MessageId::new(first))))
+        .await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(h.unread(), Some((2, MessageId::new(first))));
     h.finish().await;
 }
 
@@ -521,5 +556,63 @@ async fn a_thread_is_created_followed_changed_and_deleted_on_its_starter() {
         known_thread(h, tid).is_none() && h.row(starter).is_some_and(|r| r.thread.is_none())
     })
     .await;
+    h.finish().await;
+}
+
+fn pin(h: &Harness, channel: i64, pinned: bool) -> oneshot::Receiver<ActionOutcome> {
+    let (reply, rx) = oneshot::channel();
+    h.handle
+        .command(SessionCommand::SetSidebarPin {
+            request: new_request_id(),
+            channel: ChannelId::new(channel).unwrap(),
+            pinned,
+            reply,
+        })
+        .unwrap();
+    rx
+}
+
+fn pinned(h: &mut Harness) -> Vec<i64> {
+    let groups = h.acc.take_all();
+    h.view.apply_all(groups.iter());
+    h.view.sidebar_pins.iter().map(|c| c.get()).collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_sidebar_pin_is_added_removed_and_refused() {
+    let server = FakeServer::new();
+    server.add_account(TOKEN, ME, "me");
+    server.keep_sidebar_pins(ME, &[2]);
+    let mut h = Harness::connected(&server).await;
+    h.until("the list of ready", |h| pinned(h) == [2]).await;
+    assert!(h.view.policies.as_ref().unwrap().sidebar_pins);
+
+    assert_eq!(pin(&h, 1, true).await, Ok(ActionOutcome::Done));
+    assert_eq!(pinned(&mut h), [2, 1], "the newest pin is last");
+    assert_eq!(
+        pin(&h, 1, true).await,
+        Ok(ActionOutcome::Done),
+        "a repeat changes nothing"
+    );
+    assert_eq!(pinned(&mut h), [2, 1]);
+    assert_eq!(pin(&h, 2, false).await, Ok(ActionOutcome::Done));
+    assert_eq!(pinned(&mut h), [1]);
+    assert_eq!(
+        pin(&h, 99, true).await,
+        Ok(ActionOutcome::Refused(Some(WsErrorCode::NotFound)))
+    );
+    assert_eq!(pinned(&mut h), [1], "a refusal changes nothing");
+    h.finish().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_pin_whose_answer_is_lost_shows_after_the_reconnect() {
+    let server = FakeServer::new();
+    server.add_account(TOKEN, ME, "me");
+    server.keep_sidebar_pins(ME, &[]);
+    let mut h = Harness::connected(&server).await;
+    server.lose_next_pin_answer();
+    assert_eq!(pin(&h, 2, true).await, Ok(ActionOutcome::Unconfirmed));
+    h.until("the server's list", |h| pinned(h) == [2]).await;
     h.finish().await;
 }

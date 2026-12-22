@@ -186,7 +186,7 @@ fn main() {
             run(rows, cx);
         })),
         instance: None,
-        persist: None,
+        ..RunConfig::default()
     };
     if let Err(e) = owncord_app::run(config) {
         println!("ERROR {e}");

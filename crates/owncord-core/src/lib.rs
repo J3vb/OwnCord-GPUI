@@ -24,6 +24,7 @@ pub mod error;
 pub mod history;
 pub mod members;
 pub mod outbox;
+pub mod posting;
 pub mod presence;
 pub mod privacy_api;
 pub mod profile_api;
@@ -36,6 +37,7 @@ pub mod state;
 pub mod subscriptions;
 pub mod threads;
 pub mod typing;
+pub mod upload_api;
 pub mod warm;
 
 pub use accumulator::{
@@ -50,30 +52,34 @@ pub use connection::{
 };
 pub use delta::{Delta, DeltaGroup, DeltaKind, HistoryEdge, Rev, WindowKey};
 pub use dm_api::{DmSource, NoDms, RequestDecision, RestDms};
-pub use dm_requests::{RequestPreview, RequestRead, RequestRow, RequestSender, RequestState};
+pub use dm_requests::{
+    InboxState, RequestPreview, RequestRead, RequestRow, RequestSender, RequestState,
+};
 pub use error::{ApiError, Busy, SessionError, TerminalReason};
 pub use history::{HistoryQuery, HistorySource, RestHistory, ThreadQuery};
-pub use outbox::{Outbox, OutboxError, ReplyTo};
+pub use outbox::{Delivery, Outbox, OutboxError, ReplyTo, StoredSend, Unsent, UnsentSink};
+pub use posting::{PostingFacts, PostingLock, posting_lock};
 pub use privacy_api::{
     DmPrivacy, NoPrivacy, PrivacyCall, PrivacyReply, PrivacySource, RestPrivacy,
 };
 pub use profile_api::{NoProfile, ProfileChanges, ProfileEdit, ProfileSource, RestProfile};
 pub use rows::{
-    Byline, CardOffer, CategoryRow, ChannelRow, DM_PREVIEW_CHARS, DmPeer, DmRow, EmojiRow,
-    FailReason, GameActivity, LinkCards, ListeningActivity, MemberRow, MemberTimeout, Mentions,
-    MessageKey, MessageRow, PresenceRow, Reaction, ReplyRef, ReplySnippet, RoleRow, RowState,
-    ServerPolicies, StickerRow, UnreadRow, rich_of, warm_markup,
+    Byline, CardOffer, CategoryRow, ChannelRow, DmPeer, DmRow, EmojiRow, FailReason, GameActivity,
+    LinkCards, ListeningActivity, MemberRow, MemberTimeout, Mentions, MessageKey, MessageRow,
+    PresenceRow, Reaction, ReplyRef, ReplySnippet, RoleRow, RowState, ServerPolicies, StickerRow,
+    UnreadRow, rich_of, warm_markup,
 };
 pub use search::{
     NoSearch, RestSearch, SEARCH_PAGE, SearchFailure, SearchRequest, SearchSort, SearchSource,
 };
 pub use server_state::{ListRead, ServerState, emoji_by_shortcode};
 pub use session::{
-    AttemptId, CommandRoom, ConnectionState, GroupDmOp, LeaveOutcome, SendTicket, ServerSession,
-    SessionCommand, SessionCounters, SessionExit, SessionHandle, SessionParams, VoiceFrame,
-    VoiceSignal, new_request_id,
+    AttemptId, CommandRoom, ConnectionState, GroupDmOp, HeldFiles, LeaveOutcome, SendTicket,
+    ServerSession, SessionCommand, SessionCounters, SessionExit, SessionHandle, SessionParams,
+    VoiceFrame, VoiceSignal, new_request_id,
 };
 pub use subscriptions::{SubAction, Subscriptions, VisiblePanes};
+pub use upload_api::{NoUploads, RestUploads, UploadSource};
 pub use warm::{WARM_FINAL_SAVE, WARM_SAVE_EVERY, Warm, WarmSink, WarmStart};
 
 // Layer edges from docs/architecture.md section 2.4 not used yet; their

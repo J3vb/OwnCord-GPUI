@@ -6,24 +6,35 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, ElementId, FontWeight, InteractiveElement as _,
+    AnyElement, App, ClipboardItem, Context, ElementId, Entity, InteractiveElement as _,
     IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
     Subscription, WeakEntity, Window, div, px,
 };
 use owncord_client::types::{
-    Affordances, ChannelId, MAX_MESSAGE_CHARS, MessageAction, MessageId, MessageRow, ReplyTo,
+    ActionOutcome, Affordances, ChannelId, MAX_MESSAGE_CHARS, MessageAction, MessageId, MessageRow,
     SessionId, WindowKey, affordances, message_too_long,
 };
-use owncord_ui::components::{HoverBar, HoverButton, first_line};
+use owncord_ui::components::{HoverBar, HoverButton, MenuSource};
 use owncord_ui::kit::{ButtonKind, IconName, MenuItem};
-use owncord_ui::{ComposerEditor, ComposerEvent, ConfirmDialog, Key, MessageList, Text, Theme};
+use owncord_ui::{
+    ComposerEditor, ComposerEvent, ConfirmDialog, Key, MenuKey, MessageList, Text, Theme, Toast,
+    ToastKind,
+};
+use owncord_viewmodel::autocomplete::{PickedMention, apply_picked_mentions, readable_mentions};
 
+use super::message_box::MessageBox;
 use super::reaction_picker::MAX_DISTINCT_REACTIONS;
 use super::shell::ServerShell;
 
 /// How many quick reactions the hover bar shows (the newest picks, padded
 /// with the current client's fixed ones).
 pub(crate) const QUICK_REACTIONS: usize = 3;
+
+/// Where a conversation is shown: its message box and its list.
+pub(super) struct Shown {
+    pub(super) message_box: Entity<MessageBox>,
+    pub(super) list: Entity<MessageList>,
+}
 
 /// The reply being written (the bar above the composer).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,6 +45,9 @@ pub struct Replying {
     pub name: SharedString,
     /// Mention its author (the @ ON / OFF toggle).
     pub ping: bool,
+    /// Its author can be mentioned: another member, not the viewer, a
+    /// webhook or an imported name. Without it the bar has no toggle.
+    pub mentionable: bool,
 }
 
 /// The message being edited in place (UI-28).
@@ -41,7 +55,9 @@ pub(crate) struct Editing {
     /// The row as it was when the edit began.
     row: Arc<MessageRow>,
     field: ComposerEditor,
-    /// The line under the field (too long).
+    /// The mentions shown by name, turned back into ids when saved.
+    picks: Vec<PickedMention>,
+    /// The line under the field (too long, or not taken by the server).
     error: Option<Text>,
     _events: Subscription,
 }
@@ -59,9 +75,7 @@ impl Editing {
 }
 
 impl ServerShell {
-    /// What the viewer may do with `row` in its own channel. A reply is
-    /// written in the main composer, so rows outside the main pane's
-    /// channel (a DM popup's) offer none.
+    /// What the viewer may do with `row` in its own channel.
     pub fn affordances_for(&self, row: &MessageRow, cx: &App) -> Affordances {
         let Some(open) = self.open.as_ref() else {
             return Affordances::default();
@@ -70,59 +84,119 @@ impl ServerShell {
         let Some(me) = m.servers.read(cx).user(open.session) else {
             return Affordances::default();
         };
-        let channel = m.tree.read(cx).channel(row.channel).cloned();
+        // A thread has no verdicts of its own: its parent's hold in it.
+        let threads = m.threads.read(cx);
+        let thread = threads.get(open.session, row.channel);
+        let authority = thread.map_or(row.channel, |t| t.parent);
+        let channel = m.tree.read(cx).channel(authority).cloned();
         let mut gates = affordances(row, channel.as_deref(), me);
-        // Replies and edits are written in the main pane.
-        let main = row.channel == open.channel;
-        gates.reply &= main;
-        gates.edit &= main;
-        gates.create_thread &= main && m.threads_enabled(open.session);
+        // Only a DM lets everyone pin; a channel nobody knows does not.
+        gates.pin &= channel.is_some() || m.direct.read(cx).is_dm(open.session, row.channel);
+        // A reply is written in the message box of the row's pane.
+        let shown = self.shown(row.channel, cx).is_some();
+        gates.reply &= shown;
+        gates.edit &= shown;
+        // A thread that is closed to the viewer keeps its messages as they
+        // are; taking one out stays possible.
+        if thread.is_some_and(|t| !t.may_write(t.rights(channel.as_deref(), Some(me)))) {
+            gates.react = false;
+            gates.reply = false;
+            gates.edit = false;
+            gates.pin = false;
+        }
+        gates.create_thread &= row.channel == open.channel && m.threads_enabled(open.session);
+        gates.copy_id = row.server_id().is_some() && self.chat.developer_mode();
         gates
     }
 
-    /// The reply being written, if any.
-    pub fn replying(&self) -> Option<&Replying> {
-        self.replying.as_ref()
+    /// The message box and list `channel` is shown with: the main pane's,
+    /// the thread panel's or the DM popup's.
+    pub(super) fn shown(&self, channel: ChannelId, cx: &App) -> Option<Shown> {
+        if let Some(open) = self.open.as_ref().filter(|o| o.channel == channel) {
+            return Some(Shown {
+                message_box: self.message_box.clone(),
+                list: open.list.clone(),
+            });
+        }
+        (self.thread_panel.read(cx).shown(channel)).or_else(|| self.dock.read(cx).shown(channel))
     }
 
-    /// Starts a reply to `row` (Reply): the bar shows above the composer,
-    /// which takes the focus.
-    pub fn start_reply(&mut self, row: &MessageRow, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(message) = row.server_id() else {
-            return;
+    /// Every message box.
+    fn boxes(&self, cx: &App) -> [Entity<MessageBox>; 3] {
+        [
+            self.message_box.clone(),
+            self.thread_panel.read(cx).message_box().clone(),
+            self.dock.read(cx).message_box().clone(),
+        ]
+    }
+
+    /// The message box the keyboard is in.
+    fn focused_box(&self, window: &Window, cx: &App) -> Option<Entity<MessageBox>> {
+        self.boxes(cx)
+            .into_iter()
+            .find(|b| b.read(cx).composer.is_focused(window, cx))
+    }
+
+    /// Whether an input method is composing in a message box or the edit
+    /// field.
+    pub(super) fn composing(&self, cx: &App) -> bool {
+        self.boxes(cx)
+            .iter()
+            .any(|b| b.read(cx).composer.is_composing(cx))
+            || self.editing.as_ref().is_some_and(|e| e.composing(cx))
+    }
+
+    /// The reply being written in the main message box, if any.
+    pub fn replying(&self, cx: &App) -> Option<Replying> {
+        self.message_box.read(cx).replying().cloned()
+    }
+
+    /// The main pane's message box (its list and reply).
+    pub fn message_box(&self) -> &Entity<MessageBox> {
+        &self.message_box
+    }
+
+    /// Whether the reply being written is to `row`.
+    pub(super) fn replies_to(&self, row: &MessageRow, cx: &App) -> bool {
+        let Some(id) = row.server_id() else {
+            return false;
         };
-        self.replying = Some(Replying {
-            message,
-            name: row.author_name.to_string().into(),
-            ping: true,
-        });
-        self.composer.focus(window, cx);
-        cx.notify();
-    }
-
-    /// Drops the reply (the bar's close button, Escape).
-    pub fn cancel_reply(&mut self, cx: &mut Context<Self>) {
-        if self.replying.take().is_some() {
-            cx.notify();
-        }
-    }
-
-    /// Turns the reply's mention of the author on or off. The composer
-    /// keeps the focus (G-421: a click on a part that takes none blurs it).
-    pub fn toggle_reply_ping(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(r) = self.replying.as_mut() {
-            r.ping = !r.ping;
-            cx.notify();
-        }
-        self.composer.focus(window, cx);
-    }
-
-    /// The reply target to send with, if any.
-    pub(crate) fn reply_target(&self) -> Option<ReplyTo> {
-        self.replying.as_ref().map(|r| ReplyTo {
-            id: r.message,
-            ping: r.ping,
+        self.shown(row.channel, cx).is_some_and(|p| {
+            let replying = p.message_box.read(cx).replying();
+            replying.is_some_and(|r| r.message == id)
         })
+    }
+
+    /// Starts a reply to `row` (Reply) in the message box of the pane it is
+    /// shown in, which takes the focus.
+    pub fn start_reply(&mut self, row: &MessageRow, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(p) = self.shown(row.channel, cx) {
+            p.message_box
+                .update(cx, |b, cx| b.start_reply(row, window, cx));
+            cx.notify();
+        }
+    }
+
+    /// Escape in a message box or the edit field: ends the edit or the
+    /// reply there. Returns whether there was one.
+    pub(super) fn escape_writing(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self
+            .editing
+            .as_ref()
+            .is_some_and(|e| e.field.is_focused(window, cx))
+        {
+            self.cancel_edit(window, cx);
+            return true;
+        }
+        let Some(b) = self.focused_box(window, cx) else {
+            return false;
+        };
+        if b.read(cx).replying().is_none() {
+            return false;
+        }
+        b.update(cx, |b, cx| b.cancel_reply(cx));
+        cx.notify();
+        true
     }
 
     /// The message being edited, if any.
@@ -135,21 +209,38 @@ impl ServerShell {
         self.editing.as_ref().map(|e| &e.field)
     }
 
-    /// Opens the edit field in place of `row`'s text, holding its text,
-    /// with the focus (Edit, or Up in an empty composer).
+    /// Opens the edit field in place of `row`'s text, holding its text with
+    /// mentions by name, with the focus (Edit, or Up in an empty composer).
     pub fn start_edit(
         &mut self,
         row: &Arc<MessageRow>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if row.server_id().is_none() {
+        self.open_edit(row, &row.content, window, cx);
+    }
+
+    fn open_edit(
+        &mut self,
+        row: &Arc<MessageRow>,
+        content: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(shown) = self
+            .shown(row.channel, cx)
+            .filter(|_| row.server_id().is_some())
+        else {
             return;
-        }
-        let old = self.editing.take().map(|e| e.row.key);
+        };
+        let old = self.editing.take().map(|e| Arc::clone(&e.row));
         let field = ComposerEditor::new(Text::new(Key::EditLabel), window, cx);
         field.focus(window, cx);
-        field.insert(&row.content, window, cx);
+        let (text, picks) = {
+            let names = self.names.borrow();
+            readable_mentions(content, |token| names.token_name(token))
+        };
+        field.insert(&text, window, cx);
         let events = field.subscribe(window, cx, |this, ev, window, cx| match ev {
             ComposerEvent::Submit => this.save_edit(window, cx),
             ComposerEvent::Changed => {
@@ -159,22 +250,23 @@ impl ServerShell {
                 this.remeasure_edited(cx);
             }
         });
+        self.sent_edit = None;
         self.editing = Some(Editing {
             row: Arc::clone(row),
             field,
+            picks,
             error: None,
             _events: events,
         });
-        if let Some(key) = old {
-            self.remeasure_row(key, cx);
+        if let Some(row) = old {
+            self.remeasure_row(&row, cx);
         }
         self.remeasure_edited(cx);
         // Up may pick a row above the fold: the field must be on screen.
         let key = row.key;
-        if let Some(open) = self.open.as_ref() {
-            open.list
-                .update(cx, |l: &mut MessageList, cx| l.reveal_key(key, cx));
-        }
+        shown
+            .list
+            .update(cx, |l: &mut MessageList, cx| l.reveal_key(key, cx));
         cx.notify();
     }
 
@@ -182,8 +274,11 @@ impl ServerShell {
     /// composer takes the focus back.
     pub fn cancel_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(e) = self.editing.take() {
-            self.remeasure_row(e.row.key, cx);
-            self.composer.focus(window, cx);
+            self.remeasure_row(&e.row, cx);
+            match self.shown(e.row.channel, cx) {
+                Some(p) => p.message_box.read(cx).composer.clone().focus(window, cx),
+                None => self.composer.focus(window, cx),
+            }
             cx.notify();
         }
     }
@@ -199,7 +294,18 @@ impl ServerShell {
             e.field.end_composition(window, cx);
             return;
         }
-        let text = e.field.value(cx).trim().to_string();
+        let typed = e.field.value(cx);
+        let mut text = apply_picked_mentions(typed.trim(), &e.picks);
+        // An untouched text is not an edit, shortcodes in it or not.
+        if text != *e.row.content
+            && let Some(open) = self.open.as_ref()
+        {
+            let typed = self
+                .models
+                .read(cx)
+                .with_emoji(open.session, typed.trim(), cx);
+            text = apply_picked_mentions(&typed, &e.picks);
+        }
         if message_too_long(&text) {
             e.error = Some(Text::new(Key::EditTooLong).arg("max", MAX_MESSAGE_CHARS.to_string()));
             self.remeasure_edited(cx);
@@ -214,30 +320,107 @@ impl ServerShell {
         if text.is_empty() {
             self.ask_delete(&row, window, cx);
         } else if text != *row.content {
-            self.act(
-                row.channel,
-                message,
-                MessageAction::Edit { content: text },
-                cx,
-            );
+            self.send_edit(row, message, text, window, cx);
         }
     }
 
-    /// Up in the empty main composer: edits the viewer's newest message
+    /// Sends an edit. When the server does not take it, the field opens
+    /// again with the text, unless the reader has moved on (another
+    /// channel, another edit, the message is gone).
+    fn send_edit(
+        &mut self,
+        row: Arc<MessageRow>,
+        message: MessageId,
+        content: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let session = open.session;
+        self.edits_sent = self.edits_sent.wrapping_add(1);
+        let this_edit = Some((self.edits_sent, row.channel));
+        self.sent_edit = this_edit;
+        let answer = self.chat.message_action(
+            open.session,
+            row.channel,
+            message,
+            MessageAction::Edit {
+                content: content.clone(),
+            },
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            let failed = matches!(
+                answer.await,
+                Some(ActionOutcome::Refused(_) | ActionOutcome::NotSent)
+            );
+            if !failed {
+                return;
+            }
+            let done = this.update_in(cx, |s, window, cx| {
+                let shown = s
+                    .shown(row.channel, cx)
+                    .filter(|_| s.open.as_ref().is_some_and(|o| o.session == session))
+                    .filter(|p| {
+                        let window = p.list.read(cx).window();
+                        window.read(cx).row_by_id(message).is_some()
+                    });
+                let Some(shown) = shown.filter(|_| s.sent_edit == this_edit) else {
+                    return;
+                };
+                // Text being written keeps the focus.
+                let composer = shown.message_box.read(cx).composer.clone();
+                let writing = !composer.value(cx).is_empty();
+                s.open_edit(&row, &content, window, cx);
+                if let Some(e) = s.editing.as_mut() {
+                    e.error = Some(Text::new(Key::EditFailed));
+                }
+                if writing {
+                    composer.focus(window, cx);
+                }
+                s.remeasure_edited(cx);
+                cx.notify();
+            });
+            drop(done);
+        })
+        .detach();
+    }
+
+    /// Drops the edit of a message in `channel`, which is no longer shown.
+    pub(crate) fn drop_edit_in(&mut self, channel: ChannelId, cx: &mut Context<Self>) {
+        self.sent_edit = self.sent_edit.filter(|(_, at)| *at != channel);
+        if self
+            .editing
+            .as_ref()
+            .is_some_and(|e| e.row.channel == channel)
+        {
+            self.editing = None;
+            cx.notify();
+        }
+    }
+
+    /// Up in an empty message box: edits the viewer's newest message there
     /// that can be edited. Returns whether it began an edit.
     pub(crate) fn edit_last(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.editing.is_some()
-            || !self.composer.is_focused(window, cx)
-            || self.composer.is_composing(cx)
-            || !self.composer.value(cx).is_empty()
-        {
+        if self.editing.is_some() {
             return false;
         }
-        let Some(open) = self.open.as_ref() else {
+        let Some(b) = self.focused_box(window, cx) else {
             return false;
         };
-        let window_rows = open.list.read(cx).window().clone();
-        let last = window_rows
+        let b = b.read(cx);
+        if b.composer.is_composing(cx) || !b.composer.value(cx).is_empty() {
+            return false;
+        }
+        let Some(shown) = b.place().and_then(|(_, channel)| self.shown(channel, cx)) else {
+            return false;
+        };
+        let last = shown
+            .list
+            .read(cx)
+            .window()
             .read(cx)
             .rows()
             .iter()
@@ -287,7 +470,12 @@ impl ServerShell {
         row: &Arc<MessageRow>,
         cx: &App,
     ) -> Vec<MenuItem> {
-        menu_items(row, self.affordances_for(row, cx), shell)
+        let gates = self.affordances_for(row, cx);
+        if row.is_server_row() {
+            server_row_menu(row, gates, shell)
+        } else {
+            menu_items(row, gates, shell)
+        }
     }
 
     /// Opens the Create Thread dialog for `row` (UI-31).
@@ -348,15 +536,15 @@ impl ServerShell {
     }
 
     fn remeasure_edited(&mut self, cx: &mut Context<Self>) {
-        if let Some(key) = self.editing.as_ref().map(|e| e.row.key) {
-            self.remeasure_row(key, cx);
+        if let Some(row) = self.editing.as_ref().map(|e| Arc::clone(&e.row)) {
+            self.remeasure_row(&row, cx);
         }
     }
 
-    fn remeasure_row(&mut self, key: owncord_client::types::MessageKey, cx: &mut Context<Self>) {
-        if let Some(open) = self.open.as_ref() {
-            open.list
-                .update(cx, |l: &mut MessageList, cx| l.remeasure_key(key, cx));
+    fn remeasure_row(&mut self, row: &MessageRow, cx: &mut Context<Self>) {
+        if let Some(p) = self.shown(row.channel, cx) {
+            p.list
+                .update(cx, |l: &mut MessageList, cx| l.remeasure_key(row.key, cx));
         }
     }
 
@@ -382,7 +570,7 @@ impl ServerShell {
         self.act(channel, message, MessageAction::Delete, cx);
     }
 
-    fn act(
+    pub(super) fn act(
         &mut self,
         channel: ChannelId,
         message: MessageId,
@@ -393,7 +581,8 @@ impl ServerShell {
             return;
         };
         self.chat
-            .message_action(open.session, channel, message, action, cx);
+            .message_action(open.session, channel, message, action, cx)
+            .detach();
     }
 
     /// Asks before deleting `row` (UI-28): the dialog shows the message,
@@ -408,18 +597,25 @@ impl ServerShell {
             return;
         }
         let shell = cx.entity().downgrade();
-        let preview = Text::new(Key::DeletePreview)
-            .arg("author", row.author_name.to_string())
-            .arg("text", first_line(&row.content).to_string());
+        // A server row's text is the server's fallback sentence, never
+        // shown: its dialog has no preview line.
+        let preview = (!row.is_server_row()).then(|| {
+            Text::new(Key::DeletePreview)
+                .arg("author", row.author_name.to_string())
+                .arg(
+                    "text",
+                    super::messages::plain_text(&row.content, &self.names.borrow()),
+                )
+        });
+        let body = std::iter::once(Text::new(Key::DeleteBody))
+            .chain(preview)
+            .chain(std::iter::once(Text::new(Key::DeleteShiftTip)))
+            .collect();
         ConfirmDialog::ask(
             &self.overlay,
             "delete-message",
             Text::new(Key::DeleteTitle),
-            vec![
-                Text::new(Key::DeleteBody),
-                preview,
-                Text::new(Key::DeleteShiftTip),
-            ],
+            body,
             Text::new(Key::ActionDelete),
             ButtonKind::Danger,
             move |_, cx| {
@@ -431,9 +627,33 @@ impl ServerShell {
     }
 }
 
+/// The link that names a message; pasted in a chat of its server it opens
+/// the message.
+fn message_link(channel: ChannelId, message: MessageId) -> String {
+    format!("owncord://message/{}/{}", channel.get(), message.get())
+}
+
+/// Copy Link and Open Link, first in the menu of a right-clicked link. Open
+/// Link stays out where a click on the link does nothing yet.
+pub(super) fn link_items(link: super::messages::PressedLink) -> Vec<MenuItem> {
+    let url = link.url;
+    let copy = MenuItem::new(Text::new(Key::MenuCopyWebLink), move |_, cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
+    })
+    .icon(IconName::Link);
+    let open = link.opens.map(|url| {
+        MenuItem::new(Text::new(Key::MenuOpenLink), move |_, cx| cx.open_url(&url))
+            .icon(IconName::ExternalLink)
+    });
+    std::iter::once(copy)
+        .chain(open)
+        .chain(std::iter::once(MenuItem::separator()))
+        .collect()
+}
+
 /// The message menu for `row` (right click or More): today's order, with
 /// only what works and what the viewer may do.
-pub(crate) fn menu_items(
+fn menu_items(
     row: &Arc<MessageRow>,
     gates: Affordances,
     shell: &WeakEntity<ServerShell>,
@@ -441,76 +661,154 @@ pub(crate) fn menu_items(
     let mut items = Vec::new();
     if let Some(message) = row.server_id().filter(|_| gates.react) {
         let (shell, channel) = (shell.clone(), row.channel);
-        items.push(MenuItem::new(
-            Text::new(Key::MenuAddReaction),
-            move |window, cx| {
+        items.push(
+            MenuItem::new(Text::new(Key::MenuAddReaction), move |window, cx| {
                 drop(shell.update(cx, |s, cx| {
                     s.open_reaction_picker(channel, message, window, cx);
                 }));
-            },
-        ));
-        items.push(MenuItem::separator());
+            })
+            .icon(IconName::FaceSlightlySmilingPlus),
+        );
     }
     if gates.reply {
         let (shell, row) = (shell.clone(), Arc::clone(row));
-        items.push(MenuItem::new(
-            Text::new(Key::ActionReply),
-            move |window, cx| {
+        items.push(
+            MenuItem::new(Text::new(Key::ActionReply), move |window, cx| {
                 drop(shell.update(cx, |s, cx| s.start_reply(&row, window, cx)));
-            },
-        ));
+            })
+            .icon(IconName::Reply)
+            .key(MenuKey::Letter('R')),
+        );
     }
     if gates.edit {
         let (shell, row) = (shell.clone(), Arc::clone(row));
-        items.push(MenuItem::new(
-            Text::new(Key::MenuEdit),
-            move |window, cx| {
+        items.push(
+            MenuItem::new(Text::new(Key::MenuEdit), move |window, cx| {
                 drop(shell.update(cx, |s, cx| s.start_edit(&row, window, cx)));
-            },
-        ));
+            })
+            .icon(IconName::Pencil),
+        );
     }
     if gates.create_thread {
         let (shell, row) = (shell.clone(), Arc::clone(row));
-        items.push(MenuItem::new(
-            Text::new(Key::MenuCreateThread),
-            move |window, cx| {
+        items.push(
+            MenuItem::new(Text::new(Key::MenuCreateThread), move |window, cx| {
                 drop(shell.update(cx, |s, cx| s.open_create_thread(&row, window, cx)));
-            },
-        ));
+            })
+            .icon(IconName::MessagesSquare)
+            .key(MenuKey::Letter('T')),
+        );
     }
     let copy = (!row.content.is_empty()).then(|| {
         let text = row.content.to_string();
         MenuItem::new(Text::new(Key::MenuCopyText), move |_, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+            Toast::new(ToastKind::Success, Text::new(Key::ToastCopied)).show(cx);
         })
+        .icon(IconName::Copy)
     });
     let pin = row.server_id().filter(|_| gates.pin).map(|message| {
         let (shell, pinned, channel) = (shell.clone(), row.pinned, row.channel);
-        let label = if pinned { Key::MenuUnpin } else { Key::MenuPin };
+        let (icon, label) = if pinned {
+            (IconName::PinOff, Key::MenuUnpin)
+        } else {
+            (IconName::Pin, Key::MenuPin)
+        };
         MenuItem::new(Text::new(label), move |_, cx| {
             drop(shell.update(cx, |s, cx| s.set_pinned(channel, message, !pinned, cx)));
         })
+        .icon(icon)
+        .key(MenuKey::Letter('P'))
     });
-    if copy.is_some() || pin.is_some() {
-        if !items.is_empty() {
-            items.push(MenuItem::separator());
-        }
+    let unread = row
+        .server_id()
+        .filter(|_| gates.mark_unread)
+        .map(|message| {
+            let (shell, channel) = (shell.clone(), row.channel);
+            MenuItem::new(Text::new(Key::MenuMarkUnread), move |_, cx| {
+                drop(shell.update(cx, |s, cx| {
+                    s.act(channel, message, MessageAction::MarkUnread, cx);
+                }));
+            })
+            .icon(IconName::Mail)
+            .key(MenuKey::Letter('U'))
+        });
+    let link = row.server_id().map(|message| {
+        let link = message_link(row.channel, message);
+        MenuItem::new(Text::new(Key::MenuCopyMessageLink), move |_, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
+        })
+        .icon(IconName::Link)
+    });
+    if copy.is_some() || pin.is_some() || link.is_some() {
+        divide(&mut items);
         items.extend(copy);
         items.extend(pin);
+        items.extend(unread);
+        items.extend(link);
     }
     if gates.delete {
-        if !items.is_empty() {
-            items.push(MenuItem::separator());
-        }
+        divide(&mut items);
         let (shell, row) = (shell.clone(), Arc::clone(row));
         items.push(
             MenuItem::new(Text::new(Key::MenuDelete), move |window, cx| {
                 drop(shell.update(cx, |s, cx| s.ask_delete(&row, window, cx)));
             })
+            .icon(IconName::Trash)
+            .key(MenuKey::Delete)
             .danger(),
         );
     }
+    if let Some(message) = row.server_id().filter(|_| gates.copy_id) {
+        divide(&mut items);
+        items.push(MenuItem::new(Text::new(Key::MenuCopyId), move |_, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(message.get().to_string()));
+        }));
+    }
+    if items.last().is_some_and(MenuItem::is_separator) {
+        items.pop();
+    }
     items
+}
+
+/// Starts a new group in `items`, unless it is empty or one just started.
+fn divide(items: &mut Vec<MenuItem>) {
+    if items.last().is_some_and(|i| !i.is_separator()) {
+        items.push(MenuItem::separator());
+    }
+}
+
+/// The menu of `row` as it is when it opens: a setting may have changed
+/// since the row was drawn.
+pub(crate) fn menu_source(row: &Arc<MessageRow>, shell: &WeakEntity<ServerShell>) -> MenuSource {
+    let (row, shell) = (Arc::clone(row), shell.clone());
+    Rc::new(move |cx| {
+        shell
+            .upgrade()
+            .map(|s| s.read(cx).message_menu(&shell, &row, cx))
+            .unwrap_or_default()
+    })
+}
+
+/// The menu of a server-written row (a pin line, a welcome): Delete only,
+/// where the viewer may delete it.
+pub(crate) fn server_row_menu(
+    row: &Arc<MessageRow>,
+    gates: Affordances,
+    shell: &WeakEntity<ServerShell>,
+) -> Vec<MenuItem> {
+    if !gates.delete {
+        return Vec::new();
+    }
+    let (shell, row) = (shell.clone(), Arc::clone(row));
+    vec![
+        MenuItem::new(Text::new(Key::MenuDelete), move |window, cx| {
+            drop(shell.update(cx, |s, cx| s.ask_delete(&row, window, cx)));
+        })
+        .icon(IconName::Trash)
+        .key(MenuKey::Delete)
+        .danger(),
+    ]
 }
 
 /// The hover bar of `row` (UI-25): quick reactions, Edit (own messages)
@@ -520,7 +818,7 @@ pub(crate) fn hover_bar(
     ix: usize,
     gates: Affordances,
     shell: &WeakEntity<ServerShell>,
-    quick: &[Arc<str>],
+    quick: &[(Arc<str>, Option<owncord_ui::EmojiPicture>)],
 ) -> Option<HoverBar> {
     let message = row.server_id()?;
     let channel = row.channel;
@@ -528,7 +826,7 @@ pub(crate) fn hover_bar(
     let mut buttons = Vec::new();
     if gates.react {
         let full = row.reactions.len() >= MAX_DISTINCT_REACTIONS;
-        for (n, emoji) in quick.iter().enumerate() {
+        for (n, (emoji, picture)) in quick.iter().enumerate() {
             let on = row.reactions.iter().find(|r| r.emoji == *emoji);
             // A new emoji on a message at the cap is left out.
             if full && on.is_none() {
@@ -539,6 +837,7 @@ pub(crate) fn hover_bar(
             buttons.push(HoverButton::emoji(
                 id(&format!("quick-{n}")),
                 SharedString::from(Arc::clone(&emoji)),
+                picture.clone(),
                 Text::new(Key::ActionReactWith).arg("name", emoji.to_string()),
                 move |_, cx| {
                     drop(shell.update(cx, |s, cx| {
@@ -607,82 +906,11 @@ pub(crate) fn hover_bar(
             },
         ));
     }
-    let menu = {
-        let (row, shell) = (Arc::clone(row), shell.clone());
-        let source: owncord_ui::components::MenuSource =
-            Rc::new(move |_| menu_items(&row, gates, &shell));
-        source
-    };
+    let menu = menu_source(row, shell);
     if buttons.is_empty() && menu_items(row, gates, shell).is_empty() {
         return None;
     }
     Some(HoverBar::new(buttons).more(id("more"), menu))
-}
-
-/// The bar above the composer while a reply is written (UI-26): "Replying
-/// to name", the @ ON / OFF toggle and the close button.
-pub(crate) fn reply_bar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> Option<AnyElement> {
-    let r = shell.replying()?;
-    let t = *Theme::of(cx);
-    let c = t.colors;
-    let me = cx.entity().downgrade();
-    let ping_label = if r.ping {
-        Key::ReplyPingOn
-    } else {
-        Key::ReplyPingOff
-    };
-    let toggle = {
-        let me = me.clone();
-        div()
-            .debug_selector(|| "reply-ping".into())
-            .id("reply-ping")
-            .px(t.space.s2)
-            .rounded(t.radius.sm)
-            .cursor_pointer()
-            .font_weight(FontWeight::BOLD)
-            .text_color(if r.ping { c.accent_text } else { c.text_muted })
-            .hover(move |s| s.bg(c.modifier_hover))
-            .tooltip(owncord_ui::kit::tooltip(
-                Text::new(Key::ReplyPingLabel).resolve(),
-            ))
-            .on_click(move |_, window, cx| {
-                drop(me.update(cx, |s, cx| s.toggle_reply_ping(window, cx)));
-            })
-            .child(Text::new(ping_label).resolve())
-    };
-    let close = div().debug_selector(|| "reply-cancel".into()).child(
-        owncord_ui::kit::Button::icon("reply-cancel", IconName::X, Text::new(Key::ReplyCancel))
-            .small()
-            .on_click(move |window, cx| {
-                drop(me.update(cx, |s, cx| {
-                    s.cancel_reply(cx);
-                    s.composer.focus(window, cx);
-                }));
-            }),
-    );
-    Some(
-        div()
-            .debug_selector(|| "reply-bar".into())
-            .flex()
-            .items_center()
-            .gap(t.space.s2)
-            .h(px(32.))
-            .px(t.space.s3)
-            .rounded_t(t.radius.lg)
-            .bg(c.bg_secondary)
-            .text_size(t.text.sm)
-            .text_color(c.text_muted)
-            .child(
-                div().flex_1().min_w_0().truncate().child(
-                    Text::new(Key::ReplyingTo)
-                        .arg("username", r.name.to_string())
-                        .resolve(),
-                ),
-            )
-            .child(toggle)
-            .child(close)
-            .into_any_element(),
-    )
 }
 
 /// The edit field in place of `row`'s text while it is edited (UI-28):

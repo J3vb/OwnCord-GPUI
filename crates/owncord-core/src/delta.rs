@@ -202,6 +202,10 @@ pub enum DeltaKind {
     VoiceRosterChanged {
         /// Every voice participant, by user id.
         roster: Arc<[VoiceStateRow]>,
+        /// How often the server sent the roster again as a whole: when it
+        /// moved, the difference to the roster before is no live join or
+        /// leave.
+        resyncs: u64,
     },
     /// The set of users typing in a channel.
     TypingChanged {
@@ -228,6 +232,12 @@ pub enum DeltaKind {
     BlocksChanged {
         /// Every blocked user.
         users: Arc<[UserId]>,
+    },
+    /// Where the message request list stands. Last write wins; a session
+    /// starts at [`crate::dm_requests::InboxState::Reading`].
+    DmInboxChanged {
+        /// The state.
+        state: crate::dm_requests::InboxState,
     },
     /// The server's policies (upload limits, member activity, video cap,
     /// notification default, voice text chat). Last write wins.
@@ -332,6 +342,7 @@ impl DeltaKind {
                 | Self::VoiceRosterChanged { .. }
                 | Self::DmRequestsChanged { .. }
                 | Self::BlocksChanged { .. }
+                | Self::DmInboxChanged { .. }
         )
     }
 

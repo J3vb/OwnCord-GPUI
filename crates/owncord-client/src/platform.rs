@@ -7,17 +7,21 @@ use std::path::Path;
 use std::sync::Arc;
 
 pub use owncord_desktop::{
-    AUTO_IDLE_AFTER, AwayWatch, BadgeUpdate, IDLE_POLL, MAX_BODY_CHARS, MAX_COUNTED_UNREAD,
-    MAX_TITLE_CHARS, NoNotifier, Notice, NoticeDraft, NoticePlace, NoticeTag, NoticeTarget,
-    NoticeWords, Notifier, NotifyOptions, PLATFORM_EVENT_QUEUE, PlatformEvent, PlatformEventSender,
-    PlatformEvents, SystemNotifier, SystemTray, TaskbarBadge, TrayCommand, TrayIcon, TrayItem,
-    TrayMenu, TrayModel, TrayStart, TrayText, TrayUpdate, plain_body, platform_events,
+    AUTO_IDLE_AFTER, AwayWatch, BadgeUpdate, IDLE_POLL, MAX_BODY_CHARS, MAX_TITLE_CHARS,
+    NoNotifier, Notice, NoticeDraft, NoticePlace, NoticeTag, NoticeTarget, NoticeWords, Notifier,
+    NotifyOptions, PLATFORM_EVENT_QUEUE, PlatformEvent, PlatformEventSender, PlatformEvents,
+    SystemNotifier, SystemTray, TaskbarBadge, TrayCommand, TrayIcon, TrayItem, TrayMenu, TrayModel,
+    TrayStart, TrayText, TrayUpdate, plain_body, platform_events,
 };
 pub use owncord_platform::idle::system_idle;
 pub use owncord_platform::instance::{
     self, InstanceError, InstanceLock, InstanceOptions, InstanceRequest, InstanceServer, Launch,
     Reply, ShutdownSwitch, Startup, launch_from_args,
 };
+pub use owncord_platform::process::{
+    ErrorFile, can_open_files, memory_mib, show_message, start_again,
+};
+pub use owncord_platform::region::region;
 pub use owncord_platform::scheme::Registration;
 pub use owncord_platform::taskbar::NativeWindow;
 pub use owncord_text::deep_link::{self, DeepLink, DeepLinkError, InviteCode, LinkHost};
@@ -38,6 +42,18 @@ pub fn set_process_app_id() {
         tracing::warn!(error = %e, "the app id was not set");
     }
 }
+
+/// Whether the system lets the app show notifications; `None` where it has
+/// no such switch, or does not say. Asks the OS: call it off the UI thread.
+pub fn notifications_allowed() -> Option<bool> {
+    #[cfg(windows)]
+    return owncord_platform::notify::allowed(APP_ID);
+    #[cfg(not(windows))]
+    None
+}
+
+/// The system page where the user allows them.
+pub const NOTIFICATION_SETTINGS_URL: &str = "ms-settings:notifications";
 
 /// This launch's request: the command line (DL-3) and the activation token
 /// the desktop gave it, if any (G-261).
@@ -67,9 +83,13 @@ pub fn event_for(launch: &Launch) -> PlatformEvent {
 }
 
 /// The handler the primary serves later launches with: each request
-/// becomes one queued event, answered busy when the queue is full.
+/// becomes one queued event, after its activation token if it had one,
+/// answered busy when the queue is full.
 pub fn instance_handler(events: PlatformEventSender) -> instance::RequestHandler {
     Arc::new(move |request: InstanceRequest| {
+        if let Some(token) = request.activation_token {
+            events.offer(PlatformEvent::FocusToken(token));
+        }
         if events.offer(event_for(&request.launch)) {
             Reply::Accepted
         } else {
@@ -104,6 +124,13 @@ pub async fn register_link_handler(exe: &Path) -> std::io::Result<Registration> 
 /// (DL-1).
 pub fn server_key_for(host: &LinkHost) -> Option<ServerKey> {
     ServerAddr::parse(host.as_str(), AddrPolicy::default())
+        .ok()
+        .map(|a| a.key().clone())
+}
+
+/// The server key of an address as typed, when it is a valid one.
+pub fn server_key_of(address: &str) -> Option<ServerKey> {
+    ServerAddr::parse(address.trim(), AddrPolicy::default())
         .ok()
         .map(|a| a.key().clone())
 }
