@@ -17,6 +17,7 @@ pub mod my_uploads;
 pub mod pages;
 pub mod privacy;
 pub mod profile;
+pub mod search;
 pub mod sign_in_notice;
 pub mod text_images;
 pub mod window;

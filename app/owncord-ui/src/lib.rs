@@ -10,6 +10,7 @@
 //! Layer rules: `docs/architecture.md` section 2.3 and 2.4.
 
 pub mod chrome;
+pub mod color_field;
 pub mod components;
 pub mod confirm;
 pub mod destinations;

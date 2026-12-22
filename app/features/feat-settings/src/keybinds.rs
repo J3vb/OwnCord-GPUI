@@ -79,15 +79,6 @@ pub const GROUPS: &[ShortcutGroup] = &[
     },
 ];
 
-/// The labels the settings search matches on this page.
-pub const SEARCH_LABELS: &[(&str, Key)] = &[
-    ("", Key::KeybindsQuickSwitcher),
-    ("", Key::KeybindsNextChannel),
-    ("", Key::KeybindsCloseOverlay),
-    ("", Key::KeybindsZoom),
-    ("", Key::KeybindsEditLast),
-];
-
 /// The key chips of `keys`: one per distinct key, in order. A bound row
 /// takes every single-keystroke binding of its actions; an action with no
 /// key adds none.

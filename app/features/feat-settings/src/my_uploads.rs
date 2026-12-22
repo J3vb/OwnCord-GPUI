@@ -26,6 +26,7 @@ use owncord_viewmodel::{ViewModels, files, media_layout, server_date};
 
 use crate::SettingsActions;
 use crate::pages::section;
+use crate::search::marked;
 
 /// Quiet time after the last typed letter before the names are searched.
 pub const SEARCH_DELAY: Duration = Duration::from_millis(300);
@@ -380,7 +381,7 @@ impl UploadsPage {
                     div()
                         .text_size(t.text.xs)
                         .text_color(c.text_muted)
-                        .child(Text::new(Key::UploadsIntro).resolve()),
+                        .child(marked(Text::new(Key::UploadsIntro).resolve(), cx)),
                 )
                 .children(self.usage.map(|u| usage_bar(u, cx)))
                 .child(

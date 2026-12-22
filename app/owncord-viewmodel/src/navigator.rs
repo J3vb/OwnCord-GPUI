@@ -93,6 +93,8 @@ pub struct Navigator {
     dm_at_bottom: bool,
     published: Option<VisiblePanes>,
     settings: Option<crate::SettingsTab>,
+    /// The tab the settings window showed last.
+    last_settings: crate::SettingsTab,
     /// The sign-in notice asked for the devices list.
     devices_requested: bool,
 }
@@ -112,6 +114,7 @@ impl Default for Navigator {
             dm_at_bottom: true,
             published: None,
             settings: None,
+            last_settings: crate::SettingsTab::ALL[0],
             devices_requested: false,
         }
     }
@@ -243,7 +246,14 @@ impl Navigator {
     pub fn open_settings(&mut self, tab: crate::SettingsTab) -> bool {
         let changed = self.settings != Some(tab);
         self.settings = Some(tab);
+        self.last_settings = tab;
         changed
+    }
+
+    /// Opens the settings window on the tab it showed last (the first one
+    /// at the start). Returns whether anything changed.
+    pub fn reopen_settings(&mut self) -> bool {
+        self.settings.is_none() && self.open_settings(self.last_settings)
     }
 
     /// The Account tab, once it shows, opens its devices list.
@@ -809,7 +819,9 @@ mod tests {
         assert_eq!(n.settings(), Some(SettingsTab::About));
         assert!(n.close_settings());
         assert!(!n.close_settings());
-        n.open_settings(SettingsTab::About);
+        assert!(n.reopen_settings());
+        assert_eq!(n.settings(), Some(SettingsTab::About), "the last tab");
+        assert!(!n.reopen_settings(), "open already");
         assert!(n.show_connect());
         assert_eq!(n.settings(), None);
     }

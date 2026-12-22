@@ -333,6 +333,16 @@ pub enum Key {
     AppearanceAccentTheme,
     /// Appearance settings.
     AppearanceAccentHex,
+    /// "Clear search".
+    SettingsSearchClear,
+    /// The colour field's button: "Mix a colour".
+    ColorMix,
+    /// "Hue".
+    ColorHue,
+    /// "Saturation".
+    ColorSaturation,
+    /// "Lightness".
+    ColorLightness,
     /// Appearance settings.
     AppearanceTextSize,
     /// Appearance settings.
@@ -1929,6 +1939,11 @@ fn english(key: Key) -> &'static str {
             "Where a colour would be hard to read, text and focus outlines keep the theme's own."
         }
         Key::AppearanceAccentTheme => "The theme's own colour",
+        Key::SettingsSearchClear => "Clear search",
+        Key::ColorMix => "Mix a colour",
+        Key::ColorHue => "Hue",
+        Key::ColorSaturation => "Saturation",
+        Key::ColorLightness => "Lightness",
         Key::AppearanceAccentHex => "Theme colour",
         Key::AppearanceTextSize => "Text & size",
         Key::AppearanceFontSize => "Font size",

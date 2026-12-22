@@ -246,8 +246,10 @@ time, so the current client is also the reference for any state not drawn.
 ![UI-15](design/15A-settings-deck-window.png)
 
 - A window over the app with a dimmed backdrop, at most 1280 x 960 px; below
-  900 px wide or 600 px tall it fills the app. Esc or the close button shuts it.
-- 42 px title bar: `SETTINGS / User|App · <tab>` breadcrumb, settings search,
+  900 px wide or 600 px tall it fills the app. Esc, the close button or a
+  click outside shuts it.
+- 42 px title bar: `SETTINGS / User|App · <tab>` breadcrumb, settings search
+  (Ctrl+F; marks its hits),
   an ESC key chip and close.
 - 224 px nav: avatar, name and an Edit profile link; USER SETTINGS (Account,
   Privacy & safety, My uploads) then APP SETTINGS (Appearance, Accessibility,

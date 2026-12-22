@@ -27,6 +27,7 @@ use owncord_viewmodel::{TimeZone, ViewModels, log_time};
 
 use crate::SettingsActions;
 use crate::pages::{row, section, section_with};
+use crate::search::marked;
 
 /// How often the log and the voice state are looked at while they show.
 pub const LOOK: Duration = Duration::from_millis(500);
@@ -474,7 +475,7 @@ impl DiagnosticsPage {
             .text_size(t.text.sm)
             .text_color(c.text_normal)
             .child(icon(arrow).size(px(14.)).text_color(c.text_muted))
-            .child(Text::new(label).resolve())
+            .child(marked(Text::new(label).resolve(), cx))
             .children(aside.map(|a| div().text_color(c.text_muted).child(a)))
             .on_click(cx.listener(move |this, _, _, cx| this.toggle(fold, cx)))
             .on_key_down(cx.listener(move |this, ev: &gpui::KeyDownEvent, _, cx| {
@@ -510,15 +511,15 @@ impl DiagnosticsPage {
             };
             self.button("diag-start", ButtonKind::Primary, label, Self::start, cx)
         };
-        let muted = |key| {
+        let muted = |key, cx: &App| {
             div()
                 .text_size(t.text.sm)
                 .text_color(c.text_muted)
-                .child(Text::new(key).resolve())
+                .child(marked(Text::new(key).resolve(), cx))
         };
         let mut body = div().py(px(10.)).flex().flex_col().gap(px(10.));
         if self.ended == Ended::Never && !running {
-            body = body.child(muted(Key::DiagIntro));
+            body = body.child(muted(Key::DiagIntro, cx));
         } else {
             body = body.child(self.answer(cx));
         }
@@ -557,7 +558,7 @@ impl DiagnosticsPage {
         let limits = div()
             .child(self.fold_line(Fold::Limits, Key::DiagLimits, None, window, cx))
             .when(self.is_open(Fold::Limits), |d| {
-                d.child(div().pb(px(10.)).child(muted(Key::DiagLimitsText)))
+                d.child(div().pb(px(10.)).child(muted(Key::DiagLimitsText, cx)))
             });
         let button = Some(button.into_any_element());
         let rows = [body.into_any_element(), limits.into_any_element()];
@@ -695,7 +696,7 @@ impl DiagnosticsPage {
             .py(px(10.))
             .text_size(t.text.sm)
             .text_color(c.text_muted)
-            .child(Text::new(Key::HelpNote).resolve())
+            .child(marked(Text::new(Key::HelpNote).resolve(), cx))
             .when(self.folder_failed, |d| {
                 d.child(
                     div()

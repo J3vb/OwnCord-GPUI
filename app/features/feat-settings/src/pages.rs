@@ -10,6 +10,8 @@ use owncord_client::settings::registry;
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::SettingsTab;
 
+use crate::search::{found_in, marked, normalized};
+
 /// A tab's label.
 pub fn tab_label(tab: SettingsTab) -> Key {
     match tab {
@@ -81,28 +83,104 @@ pub fn page_settings(tab: SettingsTab) -> &'static [(&'static str, Key)] {
             (registry::INPUT_DEVICE, Key::SettingsInputDevice),
             (registry::OUTPUT_DEVICE, Key::SettingsOutputDevice),
         ],
-        SettingsTab::Keybinds => crate::keybinds::SEARCH_LABELS,
         SettingsTab::Logs => crate::diagnostics::SEARCH_LABELS,
         SettingsTab::Advanced => &[("", Key::StorageHeading), ("", Key::ClearImages)],
         _ => &[],
     }
 }
 
-/// Whether `tab` matches the search `query` (its name, or the label or
-/// search words of a setting on its page). An empty query matches all.
+/// The headings, notes and other fixed lines a page shows beside the labels
+/// of [`page_settings`]: the search matches them too. What only shows in
+/// some state is left out.
+#[must_use]
+pub fn page_texts(tab: SettingsTab) -> Vec<Key> {
+    let texts: &[Key] = match tab {
+        SettingsTab::Account => &[
+            Key::AccountSecurityHeading,
+            Key::AccountDeleteHeading,
+            Key::AccountDeleteAbout,
+        ],
+        SettingsTab::PrivacySafety => &[
+            Key::PrivacyAllowDmsDesc,
+            Key::PrivacyRequestsDesc,
+            Key::PrivacyBlockedDesc,
+        ],
+        SettingsTab::Appearance => &[
+            Key::AppearancePreview,
+            Key::AppearanceAccentDesc,
+            Key::AppearanceTextSize,
+            Key::AppearanceZoomDesc,
+            Key::AppearanceDensityDesc,
+        ],
+        SettingsTab::Accessibility => &[
+            Key::AccessMotion,
+            Key::AccessReduceMotionDesc,
+            Key::AccessReadability,
+            Key::AccessHighContrastDesc,
+            Key::AccessLargeFontDesc,
+            Key::AccessTextSize,
+            Key::AccessTextSizeDesc,
+            Key::AccessUnderlineDesc,
+            Key::AccessColours,
+            Key::AccessSaturationDesc,
+            Key::AccessChat,
+            Key::AccessRoleColoursDesc,
+        ],
+        SettingsTab::VoiceVideo => &[Key::SettingsDevices, Key::SettingsDevicesNextCall],
+        SettingsTab::TextImages => &[
+            Key::ImagesMedia,
+            Key::ImagesLinkPreviewDesc,
+            Key::ImagesEmbedsDesc,
+            Key::ImagesInlineDesc,
+            Key::ImagesResetDesc,
+        ],
+        SettingsTab::Notifications => &[
+            Key::SettingsNotificationsHeading,
+            Key::SettingsDesktopNotificationsDesc,
+            Key::SettingsUnreadBadgeDesc,
+        ],
+        SettingsTab::Keybinds => {
+            return crate::keybinds::GROUPS
+                .iter()
+                .flat_map(|g| {
+                    let rows = g.rows.iter().flat_map(|r| [Some(r.label), r.note]);
+                    std::iter::once(g.title).chain(rows.flatten())
+                })
+                .collect();
+        }
+        SettingsTab::Advanced => &[Key::ClearImagesDesc],
+        SettingsTab::Logs => &[
+            Key::DiagIntro,
+            Key::DiagLimits,
+            Key::HelpTitle,
+            Key::HelpNote,
+            Key::EventLogDesc,
+            Key::LogsTechnical,
+        ],
+        SettingsTab::About => &[
+            Key::SettingsAboutApp,
+            Key::SettingsAboutVersion,
+            Key::SettingsAboutLicence,
+        ],
+        _ => &[],
+    };
+    texts.to_vec()
+}
+
+/// Whether `tab` matches the search `query`: its name, a text on its page,
+/// or a search word of a setting there. An empty query matches all.
 pub fn matches(tab: SettingsTab, query: &str) -> bool {
-    let q = query.trim().to_lowercase();
+    let q = normalized(query);
     if q.is_empty() {
         return true;
     }
-    let hit = |s: &str| s.to_lowercase().contains(&q);
-    if hit(&Text::new(tab_label(tab)).resolve()) {
-        return true;
-    }
-    page_settings(tab).iter().any(|(key, label)| {
-        hit(&Text::new(*label).resolve())
-            || registry::find(key).is_some_and(|d| d.keywords.iter().any(|w| hit(w)))
-    })
+    let hit = |key: Key| found_in(&Text::new(key).resolve(), &q);
+    hit(tab_label(tab))
+        || page_settings(tab).iter().any(|(key, label)| {
+            hit(*label)
+                || registry::find(key).is_some_and(|d| d.keywords.iter().any(|w| found_in(w, &q)))
+        })
+        || page_texts(tab).into_iter().any(hit)
 }
 
 /// The theme tiles in the current client's order: each palette, then
@@ -150,7 +228,7 @@ pub fn section_with(
                 .text_size(t.text.xxs)
                 .font_weight(FontWeight::BOLD)
                 .text_color(c.text_muted)
-                .child(Text::new(title).resolve().to_uppercase())
+                .child(marked(Text::new(title).resolve().to_uppercase().into(), cx))
                 .children(aside),
         )
         .child(
@@ -210,14 +288,14 @@ pub fn row(
                         .text_size(t.text.sm)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(c.text_normal)
-                        .child(Text::new(label).resolve()),
+                        .child(marked(Text::new(label).resolve(), cx)),
                 )
                 .children(description.map(|d| {
                     div()
                         .mt(px(2.))
                         .text_size(t.text.xs)
                         .text_color(c.text_muted)
-                        .child(d)
+                        .child(marked(d, cx))
                 })),
         )
         .child(div().flex_none().child(control))
@@ -245,6 +323,8 @@ mod tests {
         assert!(matches(SettingsTab::Account, "banner"));
         assert!(matches(SettingsTab::Account, "two-factor"));
         assert!(matches(SettingsTab::MyUploads, "your files"));
+        assert!(matches(SettingsTab::Keybinds, "message box"), "a note");
+        assert!(matches(SettingsTab::About, "licence"));
     }
 
     #[test]
