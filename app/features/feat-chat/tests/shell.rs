@@ -6298,10 +6298,23 @@ fn a_spoiler_picture_is_covered_and_opens_alone(cx: &mut TestAppContext) {
 
 /// A right click on a picture opens the picture's menu, in the message and
 /// in the viewer; next to it, the message's.
+#[allow(clippy::disallowed_methods)] // The decode runs in real time.
 #[gpui::test]
 fn a_right_click_on_a_picture_opens_its_menu(cx: &mut TestAppContext) {
     let (shell, mut vcx, _, _, _) = with_pictures(cx, "https://i.example.net/cat.png", &[], 0);
-    assert!(drawn_soon(&mut vcx, "external-open-12-0"));
+    // The box takes the picture's own size once it is there; a menu open at
+    // that moment would close (G-575).
+    let loaded = |vcx: &mut VisualTestContext| {
+        assert!(drawn_soon(vcx, "external-open-12-0"));
+        bounds(vcx, "external-open-12-0").size == size(px(64.), px(48.))
+    };
+    for _ in 0..300 {
+        if loaded(&mut vcx) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(loaded(&mut vcx));
     let right = |vcx: &mut VisualTestContext, at: gpui::Point<Pixels>| {
         vcx.simulate_mouse_down(at, gpui::MouseButton::Right, gpui::Modifiers::default());
         vcx.simulate_mouse_up(at, gpui::MouseButton::Right, gpui::Modifiers::default());
