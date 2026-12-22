@@ -127,7 +127,9 @@ impl ThemeTokens {
     /// message list and the side columns, else the normal text colour.
     fn readable_name(&self, raw: Hsla) -> Hsla {
         let k = &self.colors;
-        let raw = rgb8(raw);
+        // Less saturation changes how light a colour is, so it comes first and
+        // the check sees the colour that is drawn.
+        let raw = rgb8(self.vivid(raw));
         let main = rgb8(k.bg_primary);
         let side = rgb8(k.bg_secondary);
         let text = if self.adjust.high_contrast {
@@ -137,7 +139,7 @@ impl ThemeTokens {
         } else {
             clamp_text(raw, &[main, side, mix(main, rgb8(k.yellow), MENTION_TINT)])
         };
-        self.vivid(text.map_or(k.text_normal, from_rgb8))
+        text.map_or(k.text_normal, from_rgb8)
     }
 }
 
@@ -245,6 +247,31 @@ mod tests {
         });
         assert_eq!(t.readable_name(c(0x206694)), t.colors.text_normal);
         assert_eq!(rgb8(t.readable_name(c(0x57f287))), rgb8(c(0x57f287)));
+    }
+
+    #[test]
+    fn less_vivid_names_still_read_with_high_contrast() {
+        for name in NAMES {
+            let t = |saturation| {
+                ThemeTokens::by_name(name).unwrap().adjusted(Adjust {
+                    high_contrast: true,
+                    saturation,
+                    ..Adjust::default()
+                })
+            };
+            // 0x00bbf6 reads on the dark theme, but its grey does not.
+            for raw in [0x00bbf6, 0x57f287, 0xff0000] {
+                for saturation in [0, 50, 100] {
+                    let t = t(saturation);
+                    let k = &t.colors;
+                    let all = [k.bg_primary, k.bg_secondary, k.bg_tertiary, k.bg_input].map(rgb8);
+                    assert!(
+                        reads(rgb8(t.readable_name(c(raw))), &all),
+                        "{name}: {raw:06x} at {saturation}"
+                    );
+                }
+            }
+        }
     }
 
     #[gpui::test]
