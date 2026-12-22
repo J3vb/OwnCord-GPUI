@@ -138,11 +138,14 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: |
-          cargo build -v --locked -p owncord-crypto --tests > "$RUNNER_TEMP/v.log" 2>&1 || true
-          grep -E 'Dirty' "$RUNNER_TEMP/v.log" | cut -c1-600 | head -40
-          d=$(ls -d "$HOME"/.cargo/registry/src/*/aws-lc-sys-*)
-          stat -c '%y %n' "$d" "$d/builder" "$d/builder/main.rs" "$d/aws-lc"
-          find "$d/builder" "$d/aws-lc" -newermt 2020-01-01 | head -20
+          set +e +o pipefail
+          timeout 100 cargo test --no-run -v --locked --workspace > "$RUNNER_TEMP/v.log" 2>&1
+          grep -E 'Dirty|aws-lc-sys' "$RUNNER_TEMP/v.log" | cut -c1-500 | head -60
+          for d in "$HOME"/.cargo/registry/src/*/aws-lc-sys-*; do
+            stat -c '%y %n' "$d" "$d/builder" "$d/builder/main.rs" "$d/aws-lc"
+            find "$d/builder" "$d/aws-lc" -newermt 2020-01-01 | head -20
+          done
+          ls -d target/debug/build/aws-lc-sys-* target/debug/.fingerprint/aws-lc-sys-*
           exit 1
       - name: Clippy
         if: matrix.part != 'tests'
