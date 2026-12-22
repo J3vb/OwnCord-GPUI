@@ -1701,8 +1701,8 @@ Definition of done: pre-flight posted (affected files, state mutations, exactly
 two edge cases) and those cases tested; unit, property (parsers), contract,
 integration, UI interaction and layout tests as applicable; budgets respected
 with numbers for hot paths; input limits stated and tested; a gotchas entry
-for every surprise; a decision entry for design choices; `docs/parity.md`
-updated; no new untracked `#[allow]`/TODO; review findings fixed.
+for every surprise; a decision entry for design choices; the new `docs/parity.md` texts
+in the PR; no new untracked `#[allow]`/TODO; review findings fixed.
 
 ---
 
@@ -1866,6 +1866,9 @@ period with no open crash-class defects.
 
 ### 15.1 Decisions log
 
+New decisions are files, one each: `docs/decisions/D-NNN.md`. The rows below
+are edited in place; no new rows are added.
+
 | ID | Decision | Reason |
 | --- | --- | --- |
 | D-01 | `gpui =0.3.0` and `gpui_platform =0.3.0` from crates.io, used through `gpui-kit =1.0.0` (`default-features = false`); `gpui` may be a direct dependency of `app/` crates only at the same exact version (xtask check) | Maintained, native, GPU rendering; exact pins because both are pre-stable |
@@ -2023,8 +2026,9 @@ registered.
 
 ## 16. Gotchas policy
 
-`docs/gotchas.md` records every problem met during the work so nobody solves
-it twice. Format per entry:
+`docs/gotchas.md` and, since 2026-12-22, one file per entry in `docs/gotchas/`
+record every problem met during the work so nobody solves it twice. A new entry
+is `docs/gotchas/G-NNN.md` with a `#` title. Format per entry:
 
 ```
 ### G-NNN Short title

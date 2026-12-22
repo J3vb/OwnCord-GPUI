@@ -4,7 +4,7 @@ Picks by @J3vb on 2026-12-17, made from drawn mockup options (three per pick).
 Each section names the decision and the details a builder needs. The picture
 next to each one is the chosen mockup, drawn in the Gunmetal theme at 1x; it
 shows layout and content, not exact pixels. Where a picture and this text
-differ, the text wins.
+differ, the text wins. New screens are files of their own, `design/UI-NN.md`.
 
 Colours are the Gunmetal tokens (section 10.4 of `architecture.md`):
 background `0c0f13` / `12161b` / `181d24`, input `202731`, border `29313c`,
