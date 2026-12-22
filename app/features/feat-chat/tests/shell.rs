@@ -1963,6 +1963,83 @@ fn server_link_cards_show_under_their_message(cx: &mut TestAppContext) {
     assert!(vcx.debug_bounds("link-card-12-0").is_none());
 }
 
+/// A session with no saved server key still shows its server's cards: a
+/// link that needs consent (here one whose card holds only an image) is
+/// skipped on its own, not with every embed after it.
+#[gpui::test]
+fn a_session_without_a_server_key_keeps_its_server_cards(cx: &mut TestAppContext) {
+    use std::sync::Arc;
+
+    use owncord_client::types::{
+        DeltaGroup, DeltaKind, ImageHash, LinkCards, LinkPreview, LinkPreviewImage, Rev,
+        ServerPolicies,
+    };
+
+    let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let mut texts = vec!["hello"; 12];
+    texts.push("see https://pics.example/p and https://blog.example.org/a");
+    let rows = fixtures::messages_with(fixtures::GENERAL, &texts);
+    let mut row = (*rows[12]).clone();
+    let image = Some(LinkPreviewImage {
+        hash: ImageHash::parse(&"c".repeat(64)).unwrap(),
+        width: 640,
+        height: 360,
+    });
+    row.link_cards = LinkCards {
+        version: Arc::from("t"),
+        cards: Arc::new([
+            LinkPreview {
+                url: "https://pics.example/p".into(),
+                title: None,
+                description: None,
+                site_name: None,
+                image: image.clone(),
+            },
+            LinkPreview {
+                url: "https://blog.example.org/a".into(),
+                title: Some("A post".into()),
+                description: None,
+                site_name: None,
+                image,
+            },
+        ]),
+    };
+    let mut policies = ServerPolicies::default();
+    policies.link_cards = true;
+    vcx.update(|_, cx| {
+        let servers = models.read(cx).servers.clone();
+        servers.update(cx, |s, cx| {
+            s.session_ended(session());
+            cx.notify();
+        });
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(2),
+                    vec![
+                        DeltaKind::PoliciesChanged {
+                            policies: Arc::new(policies),
+                        },
+                        DeltaKind::MessagesAppended {
+                            window: WindowKey(ch(fixtures::GENERAL)),
+                            rows: vec![Arc::new(row)],
+                        },
+                    ],
+                ),
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("message-row-12").is_some());
+    assert!(vcx.debug_bounds("external-load-12-0").is_none(), "no key");
+    assert!(
+        vcx.debug_bounds("link-card-12-1").is_some(),
+        "the server card still shows"
+    );
+}
+
 /// Opens the shell with two messages that link images on another site
 /// (rows 12 and 13), and the server saved with no choice for such content.
 fn with_image_links(
@@ -2091,6 +2168,244 @@ fn choosing_auto_loads_every_concealed_item_on_the_server(cx: &mut TestAppContex
         row.size.height < picture.size.height + px(80.),
         "the row is as tall as its picture (G-454): {row:?}"
     );
+}
+
+/// A fake broker for links on a server without cards: a page with a
+/// title, a page with no usable metadata, a YouTube oEmbed answer, a site
+/// that is unreachable while `down`, and one the broker refuses.
+#[derive(Default)]
+struct Sites {
+    /// Preview fetches, by URL.
+    previews: std::sync::Mutex<Vec<String>>,
+    down: std::sync::atomic::AtomicBool,
+}
+
+impl Sites {
+    fn fetched(&self, host: &str) -> usize {
+        (self.previews.lock().unwrap().iter())
+            .filter(|u| u.contains(host))
+            .count()
+    }
+}
+
+impl owncord_client::images::MediaFetch for Sites {
+    fn fetch(
+        &self,
+        _: SessionId,
+        _: String,
+        _: u64,
+    ) -> owncord_client::images::BoxFuture<
+        '_,
+        Result<owncord_client::images::MediaReply, owncord_client::images::TransportError>,
+    > {
+        Box::pin(async { Err(owncord_client::images::TransportError::Closed) })
+    }
+
+    fn preview(
+        &self,
+        _: SessionId,
+        url: Arc<str>,
+    ) -> owncord_client::images::BoxFuture<
+        '_,
+        Result<owncord_client::images::SitePreview, owncord_client::images::ExternalFailure>,
+    > {
+        use owncord_client::images::{ExternalFailure, SitePreview};
+        self.previews.lock().unwrap().push(url.to_string());
+        let down = self.down.load(std::sync::atomic::Ordering::SeqCst);
+        if url.contains("blocked.example.org") {
+            return Box::pin(async { Err(ExternalFailure::BlockedDestination) });
+        }
+        if down && url.contains("down.example.org") {
+            return Box::pin(async { Err(ExternalFailure::Unavailable) });
+        }
+        let title = if url.contains("blog.example.org") || url.contains("down.example.org") {
+            Some("A post".to_owned())
+        } else if url.contains("/oembed?") {
+            Some("A video".to_owned())
+        } else {
+            None
+        };
+        Box::pin(async move {
+            Ok(SitePreview {
+                title,
+                ..SitePreview::default()
+            })
+        })
+    }
+}
+
+/// Waits, in real time (previews arrive from the runtime's threads), until
+/// `name` is drawn.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the previews load on real runtime threads, outside the test clock"
+)]
+fn drawn_soon(vcx: &mut VisualTestContext, name: &'static str) -> bool {
+    for _ in 0..300 {
+        vcx.run_until_parked();
+        if vcx.debug_bounds(name).is_some() {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    false
+}
+
+/// Opens the shell on a server without link cards, saved with no choice
+/// for content from other sites, with `texts` as rows 12 onwards and the
+/// [`Sites`] fake behind the broker.
+fn with_site_links(
+    cx: &mut TestAppContext,
+    texts: &[&str],
+) -> (
+    Arc<Sites>,
+    VisualTestContext,
+    Arc<owncord_client::ProfileStore>,
+) {
+    use owncord_bridge::{RuntimeSlot, Tokio};
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev};
+
+    let sites = Arc::new(Sites::default());
+    let fetch = Arc::clone(&sites) as Arc<dyn owncord_client::images::MediaFetch>;
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        Tokio::init(cx, RuntimeSlot::build().unwrap());
+        feat_chat::init_pictures(fetch, cx);
+    });
+    let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let profiles = Arc::new(owncord_client::ProfileStore::new(None));
+    profiles
+        .remember("chat.example:8443", "chat.example:8443", "me", None, 0)
+        .unwrap();
+    let p = Arc::clone(&profiles);
+    vcx.update(|_, cx| feat_chat::init_external_content(p, cx));
+    let mut all = vec!["hello"; 12];
+    all.extend_from_slice(texts);
+    let rows = fixtures::messages_with(fixtures::GENERAL, &all);
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(2),
+                    vec![DeltaKind::MessagesAppended {
+                        window: WindowKey(ch(fixtures::GENERAL)),
+                        rows: rows[12..].to_vec(),
+                    }],
+                ),
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
+    (sites, vcx, profiles)
+}
+
+/// On a server that builds no link cards (UI-20, UI-21, D-211), a page
+/// link, a page without metadata and a YouTube link each show only their
+/// Load button. Once admitted, the page shows its card from the site, the
+/// video its card with the oEmbed title; the empty page draws nothing,
+/// leaves no button, and is fetched once however often its row redraws.
+#[gpui::test]
+fn links_on_a_server_without_cards_wait_for_consent_then_show_their_cards(cx: &mut TestAppContext) {
+    use owncord_bridge::Tokio;
+    use owncord_client::ExternalChoice;
+
+    let texts = [
+        "read https://blog.example.org/a",
+        "and https://empty.example.org/",
+        "watch https://youtu.be/abc123",
+    ];
+    let (sites, mut vcx, profiles) = with_site_links(cx, &texts);
+    for row in 12..15 {
+        let name: &'static str = format!("external-load-{row}-0").leak();
+        assert!(vcx.debug_bounds(name).is_some(), "{name}");
+    }
+    assert!(vcx.debug_bounds("link-card-12-0").is_none());
+    assert!(sites.previews.lock().unwrap().is_empty(), "nothing fetched");
+
+    click(&mut vcx, "external-load-12-0");
+    click(&mut vcx, "external-consent-ask");
+    assert_eq!(
+        profiles.external_content("chat.example:8443"),
+        Some(ExternalChoice::Ask)
+    );
+    assert!(drawn_soon(&mut vcx, "link-card-12-0"), "the card shows");
+    assert!(vcx.debug_bounds("external-load-12-0").is_none());
+    assert!(
+        vcx.debug_bounds("external-load-13-0").is_some(),
+        "only the pressed link loads"
+    );
+
+    click(&mut vcx, "external-load-13-0");
+    assert!(!drawn_soon(&mut vcx, "link-card-13-0"), "nothing to show");
+    assert!(
+        vcx.debug_bounds("external-load-13-0").is_none(),
+        "no button"
+    );
+    assert_eq!(
+        sites.fetched("empty.example.org"),
+        1,
+        "fetched once, not on every frame"
+    );
+
+    click(&mut vcx, "external-load-14-0");
+    assert!(drawn_soon(&mut vcx, "video-link-14-0"));
+    assert!(vcx.debug_bounds("video-link-play-14-0").is_some());
+    assert!(
+        (sites.previews.lock().unwrap().iter()).any(|u| u
+            == "https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=abc123&format=json"),
+        "the title comes from YouTube's oEmbed answer"
+    );
+    assert_eq!(sites.fetched("empty.example.org"), 1);
+    vcx.update(|_, cx| {
+        Tokio::shutdown(cx, std::time::Duration::from_secs(1));
+    });
+}
+
+/// A page preview that failed shows as in the current client: the host,
+/// "Preview unavailable", and Retry only when the site could not be reached.
+/// The failure is not fetched again on redraws; Retry fetches it exactly
+/// once more, and the card shows.
+#[gpui::test]
+fn a_failed_site_preview_shows_its_host_and_retries_once(cx: &mut TestAppContext) {
+    use owncord_bridge::Tokio;
+    use std::sync::atomic::Ordering;
+
+    let texts = [
+        "see https://down.example.org/",
+        "and https://blocked.example.org/",
+    ];
+    let (sites, mut vcx, _) = with_site_links(cx, &texts);
+    sites.down.store(true, Ordering::SeqCst);
+    click(&mut vcx, "external-load-12-0");
+    click(&mut vcx, "external-consent-auto");
+    assert!(drawn_soon(&mut vcx, "link-failed-12-0"));
+    assert!(vcx.debug_bounds("link-retry-12-0").is_some());
+    assert!(drawn_soon(&mut vcx, "link-failed-13-0"));
+    assert!(
+        vcx.debug_bounds("link-retry-13-0").is_none(),
+        "a refusal is final"
+    );
+    for _ in 0..5 {
+        vcx.update(|w, _| w.refresh());
+        vcx.run_until_parked();
+    }
+    assert_eq!(sites.fetched("down.example.org"), 1, "no refetch loop");
+
+    sites.down.store(false, Ordering::SeqCst);
+    click(&mut vcx, "link-retry-12-0");
+    assert!(drawn_soon(&mut vcx, "link-card-12-0"));
+    assert!(vcx.debug_bounds("link-failed-12-0").is_none());
+    for _ in 0..5 {
+        vcx.update(|w, _| w.refresh());
+        vcx.run_until_parked();
+    }
+    assert_eq!(sites.fetched("down.example.org"), 2, "one more fetch");
+    assert_eq!(sites.fetched("blocked.example.org"), 1);
+    vcx.update(|_, cx| {
+        Tokio::shutdown(cx, std::time::Duration::from_secs(1));
+    });
 }
 
 /// A single picture's row is measured as tall as the picture's box, not as

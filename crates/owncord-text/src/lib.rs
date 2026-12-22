@@ -35,5 +35,6 @@ pub use rich::{
     TextRange, TimestampStyle,
 };
 pub use sanitize::{
-    ELLIPSIS, FSI, PDI, PlainTextLimits, is_bidi_control, is_zero_width, isolate, sanitize_plain,
+    ELLIPSIS, FSI, PDI, PlainTextLimits, is_bidi_control, is_blank, is_zero_width, isolate,
+    sanitize_plain,
 };
