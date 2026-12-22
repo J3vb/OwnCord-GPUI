@@ -48,6 +48,8 @@ struct Sent(
     /// The sidebar pins asked for, in order, and the answer to give.
     RefCell<Vec<(ChannelId, bool)>>,
     Cell<Option<owncord_client::types::ActionOutcome>>,
+    /// Typing signals asked for, in order.
+    RefCell<Vec<ChannelId>>,
 );
 
 struct Chat(Rc<Sent>);
@@ -126,6 +128,9 @@ impl ChatActions for Chat {
         _: &mut gpui::App,
     ) -> gpui::Task<Option<Vec<std::sync::Arc<owncord_client::types::MessageRow>>>> {
         gpui::Task::ready(None)
+    }
+    fn typing(&self, _: SessionId, channel: ChannelId, _: &mut App) {
+        self.0.12.borrow_mut().push(channel);
     }
     fn message_action(
         &self,
@@ -351,6 +356,8 @@ fn the_popup_is_anchored_to_its_tab_and_sends_to_the_dm(cx: &mut TestAppContext)
 
     // The popup's composer has the focus and sends to its DM.
     r.vcx.simulate_input("hi there");
+    let typed = r.sent.12.borrow().clone();
+    assert!(typed.len() == 8 && typed.iter().all(|c| *c == ch(DM)));
     r.vcx.simulate_keystrokes("enter");
     assert_eq!(
         r.sent.0.borrow().as_slice(),
