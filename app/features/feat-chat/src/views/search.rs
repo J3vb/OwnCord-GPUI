@@ -1,6 +1,7 @@
 //! The top bar's search field (`docs/design.md` UI-09): Ctrl+K focuses it,
 //! typing lists JUMP TO results (text channels of the open server, then
-//! servers), Up/Down pick, Enter opens, Escape leaves.
+//! servers), Up/Down pick, Enter opens, Escape leaves. Ctrl+F focuses it for
+//! message search instead (`search_panel`).
 
 use gpui::{
     AnchoredPositionMode, Context, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent,
@@ -13,6 +14,7 @@ use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{Key, Text, Theme, UserText};
 use owncord_viewmodel::{ChannelTree, ServerList};
 
+use super::search_panel::SearchMode;
 use super::shell::ServerShell;
 
 /// Most JUMP TO results shown.
@@ -122,6 +124,10 @@ impl ServerShell {
     /// Ctrl+K: the search field takes the focus; a fresh focus starts
     /// from an empty field.
     pub(crate) fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.search_mode != SearchMode::Jump {
+            self.set_search_mode(SearchMode::Jump, window, cx);
+            self.search.set_value("", window, cx);
+        }
         if !self.search.is_focused(window, cx) {
             self.search_pick = 0;
             self.search.set_value("", window, cx);
@@ -162,6 +168,17 @@ impl ServerShell {
         self.leave_search(window, cx);
     }
 
+    /// Escape in message-search mode: the focus goes back to the composer;
+    /// the words stay in the field and the panel stays open. With results
+    /// open the field stays for messages, so a click into it edits them.
+    fn leave_message_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.search_panel.is_none() {
+            self.set_search_mode(SearchMode::Jump, window, cx);
+        }
+        self.composer.focus(window, cx);
+        cx.notify();
+    }
+
     /// Clears the field and gives the focus back to the composer.
     pub(crate) fn leave_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search_pick = 0;
@@ -175,6 +192,20 @@ impl ServerShell {
     fn search_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &ev.keystroke;
         if k.modifiers.modified() {
+            return;
+        }
+        if self.search_mode == SearchMode::Messages {
+            match k.key.as_str() {
+                "down" if self.search_has_hits() => self.step_pick(1, cx),
+                "up" if self.search_has_hits() => self.step_pick(-1, cx),
+                "escape" => {
+                    self.members_overlay = false;
+                    self.sidebar_overlay = false;
+                    self.leave_message_search(window, cx);
+                }
+                _ => return,
+            }
+            cx.stop_propagation();
             return;
         }
         let count = self.jump_results(cx).len();
@@ -205,7 +236,16 @@ pub fn search_field(
     let focused = shell.search.is_focused(window, cx);
     // UI-10: below 900 px the field is an icon until it has the focus.
     let folded = !focused && ServerShell::fold(window) == super::shell::Fold::Narrow;
-    let results = if focused {
+    let jumping = shell.search_mode == SearchMode::Jump;
+    // A field that lost the focus with no results open is for jumping again.
+    if !focused && !jumping && shell.search_panel.is_none() {
+        cx.defer_in(window, |this, window, cx| {
+            if !this.search.is_focused(window, cx) && this.search_panel.is_none() {
+                this.set_search_mode(SearchMode::Jump, window, cx);
+            }
+        });
+    }
+    let results = if focused && jumping {
         shell.jump_results(cx)
     } else {
         Vec::new()
@@ -251,7 +291,7 @@ pub fn search_field(
     });
     let rows: Vec<_> = rows.collect();
     let empty = rows.is_empty();
-    let popup = (focused && typed).then(|| {
+    let popup = (focused && typed && jumping).then(|| {
         deferred(
             anchored()
                 .position_mode(AnchoredPositionMode::Local)
@@ -309,7 +349,14 @@ pub fn search_field(
                 d.w(px(360.)).flex_shrink(1.).min_w(px(120.)).pl(t.space.s3)
             }
         })
-        .on_click(cx.listener(|this, _, window, cx| this.focus_search(window, cx)))
+        .on_click(cx.listener(|this, _, window, cx| {
+            // A click into the words of a message search edits them.
+            if this.search_mode == SearchMode::Messages {
+                this.focus_message_search(window, cx);
+            } else {
+                this.focus_search(window, cx);
+            }
+        }))
         .h(px(28.))
         .flex()
         .items_center()

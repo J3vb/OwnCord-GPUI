@@ -23,7 +23,7 @@ pub use owncord_proto::RequestId;
 pub use owncord_proto::payloads::{
     Attachment, ChannelKind, GroupEvent, ImageHash, LinkPreview, LinkPreviewImage,
     MAX_MESSAGE_CHARS, MAX_THREAD_NAME_CHARS, MessageKind, ReactionAction, ReactionUser, SearchHit,
-    SearchPage, ThreadInfo, UserStatus, VoiceStateRow, message_too_long,
+    SearchPage, SearchUser, ThreadInfo, Timestamp, UserStatus, VoiceStateRow, message_too_long,
 };
 pub use owncord_proto::{
     CategoryId, ChannelId, ChatMessageKind, ClientMessageId, DmRequestId, MessageId, RoleId,
