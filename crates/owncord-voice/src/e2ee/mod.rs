@@ -484,21 +484,24 @@ impl<K: KeySource> E2eeMachine<K> {
     }
 
     /// Lowest user id of the roster, the verified announcers and this user
-    /// holds the key (an announce can come before its sender's state).
-    /// Promotion needs a full roster; a holder whose keyed peer left rotates
-    /// (membership forward secrecy).
+    /// takes the key over (an announce can come before its sender's state);
+    /// that needs a full roster. A holder stands down only for a lower id
+    /// whose announce verified: the roster also lists members who are away
+    /// for the moment, and they hand out no key. A holder whose keyed peer
+    /// left rotates (membership forward secrecy).
     fn derive_role(&mut self, now: Instant, keyed_peer_left: bool, out: &mut Vec<Action>) {
         let me = self.me;
         let Some(j) = self.join.as_mut() else { return };
-        let lowest = lowest_id(j, me);
-        match (j.role, lowest == me) {
-            (KeyRole::Member, true) if j.snapshot_seen => {
+        match j.role {
+            KeyRole::Member if j.snapshot_seen && lowest_id(j, me) == me => {
                 j.role = KeyRole::Holder;
                 self.rotate(now, out);
             }
-            (KeyRole::Holder, false) => stand_down(j),
-            (KeyRole::Holder, true) if keyed_peer_left => self.rotate(now, out),
-            _ => {}
+            KeyRole::Holder if j.peers.keys().next().is_some_and(|user| *user < me) => {
+                stand_down(j);
+            }
+            KeyRole::Holder if keyed_peer_left => self.rotate(now, out),
+            KeyRole::Member | KeyRole::Holder => {}
         }
     }
 

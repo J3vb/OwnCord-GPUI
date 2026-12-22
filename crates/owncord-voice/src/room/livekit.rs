@@ -7,12 +7,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use futures_util::{FutureExt, StreamExt};
-use livekit::DisconnectReason;
 use livekit::e2ee::key_provider::{KeyProvider, KeyProviderOptions};
 use livekit::e2ee::{E2eeOptions, EncryptionType};
-use livekit::options::TrackPublishOptions;
+use livekit::options::{AudioEncoding, TrackPublishOptions};
 use livekit::prelude::{
-    LocalAudioTrack, LocalTrack, RemoteTrack, Room, RoomEvent, RoomOptions, TrackSource,
+    LocalAudioTrack, LocalTrack, LocalTrackPublication, Participant, RemoteParticipant,
+    RemoteTrack, RemoteTrackPublication, Room, RoomEvent, RoomOptions, TrackSid, TrackSource,
 };
 use livekit::webrtc::audio_frame::AudioFrame;
 use livekit::webrtc::audio_source::native::NativeAudioSource;
@@ -178,6 +178,8 @@ async fn join(request: RoomRequest) -> Result<Joined, JoinFailed> {
 
     let mut options = RoomOptions::default();
     options.single_peer_connection = false;
+    // Only what this client plays is received (see `subscribe`).
+    options.auto_subscribe = false;
     // Frame E2EE only: `encryption` would also encrypt data channels, which
     // livekit-client's e2ee path does not speak (G-058).
     #[expect(deprecated, reason = "G-058: frame-only E2EE needs the `e2ee` field")]
@@ -194,6 +196,12 @@ async fn join(request: RoomRequest) -> Result<Joined, JoinFailed> {
     let room = Arc::new(room);
     let send = Arc::new(SendSlot::new(send));
     send.apply(None, |slot| use_slot(&room, &provider, slot));
+    let gate = MicGate::default();
+    // Read before the events: a change since then is one of them.
+    let mic_allowed = room
+        .local_participant()
+        .permission()
+        .is_none_or(|p| mic_allowed(p.can_publish, &p.can_publish_sources));
     let (tx, rx) = mpsc::channel(ROOM_EVENT_CAPACITY);
     let forward = tokio::spawn(forward(
         events,
@@ -201,26 +209,89 @@ async fn join(request: RoomRequest) -> Result<Joined, JoinFailed> {
         room.clone(),
         provider.clone(),
         send.clone(),
+        gate.clone(),
     ));
     Ok(Joined {
         room: Box::new(LiveKitRoom {
             room,
             provider,
             send,
+            gate,
             forward: Mutex::new(Some(forward)),
         }),
         events: rx,
+        mic_allowed,
     })
 }
 
+/// The publication captured frames may go to: the last one known to
+/// encrypt with the call's send slot (E2E-5). The SDK publishes the track
+/// again after a full reconnect, under a new id, so nothing reaches that
+/// new sender before it was checked too.
+#[derive(Clone, Default)]
+struct MicGate(Arc<Mutex<Option<TrackSid>>>);
+
+impl MicGate {
+    fn set(&self, publication: Option<TrackSid>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = publication;
+    }
+
+    fn is_open(&self, publication: &TrackSid) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            == Some(publication)
+    }
+}
+
+/// `MICROPHONE` of LiveKit's `TrackSource` (`livekit_models.proto`).
+const MICROPHONE_SOURCE: i32 = 2;
+
+/// Whether a participant with this permission may publish a microphone: an
+/// empty source list means every source (LiveKit's rule).
+fn mic_allowed(can_publish: bool, sources: &[i32]) -> bool {
+    can_publish && (sources.is_empty() || sources.contains(&MICROPHONE_SOURCE))
+}
+
+/// Asks for a published track when this client plays it: a microphone sent
+/// encrypted. Cameras, screens and music are not received. A microphone
+/// that is not encrypted is refused, with the signal that says so.
+fn subscribe(
+    participant: &RemoteParticipant,
+    publication: &RemoteTrackPublication,
+) -> Option<RoomSignal> {
+    if publication.source() != TrackSource::Microphone {
+        return None;
+    }
+    if publication.encryption_type() != EncryptionType::Gcm {
+        return Some(RoomSignal::RemoteAudioRefused {
+            user: identity_user(participant.identity().as_str()),
+        });
+    }
+    publication.set_subscribed(true);
+    None
+}
+
+/// Ends a publication of this client, bounded in time.
+async fn unpublish(room: &Room, publication: &LocalTrackPublication) {
+    let _ = tokio::time::timeout(
+        CLOSE_TIMEOUT,
+        room.local_participant().unpublish_track(&publication.sid()),
+    )
+    .await;
+}
+
 /// Hands the room's connection events and remote microphone tracks to the
-/// engine and keeps the send slot on tracks published later.
+/// engine, asks for the tracks this client plays, and keeps the send slot
+/// on tracks published later.
 async fn forward(
     mut events: tokio::sync::mpsc::UnboundedReceiver<RoomEvent>,
     tx: mpsc::Sender<RoomSignal>,
     room: Arc<Room>,
     provider: KeyProvider,
     send: Arc<SendSlot>,
+    gate: MicGate,
 ) {
     let mut flags = SpeakingFlags::default();
     while let Some(event) = events.recv().await {
@@ -230,11 +301,51 @@ async fn forward(
                 flags.reconnected(speaking(&room));
                 RoomSignal::Reconnected
             }
-            RoomEvent::Disconnected { reason } => classify(reason),
-            RoomEvent::LocalTrackPublished { .. } => {
-                send.apply(None, |slot| use_slot(&room, &provider, slot));
+            RoomEvent::Disconnected { reason } => {
+                tracing::info!(target: "owncord_voice", ?reason, "media connection ended");
+                RoomSignal::Lost
+            }
+            // Those here before this client; the first event of the room.
+            RoomEvent::Connected {
+                participants_with_tracks,
+            } => {
+                for (participant, publications) in participants_with_tracks {
+                    for signal in publications
+                        .iter()
+                        .filter_map(|p| subscribe(&participant, p))
+                    {
+                        if tx.send(signal).await.is_err() {
+                            return;
+                        }
+                    }
+                }
                 continue;
             }
+            RoomEvent::TrackPublished {
+                publication,
+                participant,
+            } => match subscribe(&participant, &publication) {
+                Some(refused) => refused,
+                None => continue,
+            },
+            RoomEvent::LocalTrackUnpublished { .. } => {
+                gate.set(None);
+                continue;
+            }
+            RoomEvent::LocalTrackPublished { publication, .. } => {
+                send.apply(None, |slot| use_slot(&room, &provider, slot));
+                if publication.encryption_type() != EncryptionType::None {
+                    gate.set(Some(publication.sid()));
+                    continue;
+                }
+                // Never send media the server took unencrypted.
+                unpublish(&room, &publication).await;
+                RoomSignal::MicWithdrawn
+            }
+            RoomEvent::ParticipantPermissionChanged {
+                participant: Participant::Local(_),
+                permission: Some(p),
+            } => RoomSignal::MicPermission(mic_allowed(p.can_publish, &p.can_publish_sources)),
             RoomEvent::TrackSubscribed {
                 track: RemoteTrack::Audio(track),
                 publication,
@@ -370,13 +481,10 @@ fn e2ee_state(state: EncryptionState) -> (bool, &'static str) {
 #[expect(clippy::cast_possible_wrap, reason = "48 000 fits i32")]
 const SAMPLE_RATE_I32: i32 = SAMPLE_RATE as i32;
 
-fn classify(reason: DisconnectReason) -> RoomSignal {
-    match reason {
-        DisconnectReason::DuplicateIdentity
-        | DisconnectReason::ParticipantRemoved
-        | DisconnectReason::RoomDeleted
-        | DisconnectReason::RoomClosed => RoomSignal::Removed,
-        _ => RoomSignal::Lost,
+/// The bit rate a microphone is sent with, inside what Opus takes.
+fn mic_encoding(bitrate: u32) -> AudioEncoding {
+    AudioEncoding {
+        max_bitrate: u64::from(bitrate.clamp(6_000, 510_000)),
     }
 }
 
@@ -384,6 +492,7 @@ struct LiveKitRoom {
     room: Arc<Room>,
     provider: KeyProvider,
     send: Arc<SendSlot>,
+    gate: MicGate,
     forward: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -407,8 +516,12 @@ impl MediaRoom for LiveKitRoom {
         });
     }
 
-    fn publish_microphone(&self) -> BoxFuture<Result<Box<dyn LocalMic>, PublishFailed>> {
+    fn publish_microphone(
+        &self,
+        bitrate: Option<u32>,
+    ) -> BoxFuture<Result<Box<dyn LocalMic>, PublishFailed>> {
         let (room, provider, send) = (self.room.clone(), self.provider.clone(), self.send.clone());
+        let gate = self.gate.clone();
         Box::pin(async move {
             // Unbuffered (queue 0): the sender hands over whole 10 ms frames
             // and `capture_frame` completes at once.
@@ -419,6 +532,8 @@ impl MediaRoom for LiveKitRoom {
             );
             let options = TrackPublishOptions {
                 source: TrackSource::Microphone,
+                // Without one: the SDK's own (48 kbit/s).
+                audio_encoding: bitrate.map(mic_encoding),
                 ..TrackPublishOptions::default()
             };
             let published = tokio::time::timeout(
@@ -436,16 +551,18 @@ impl MediaRoom for LiveKitRoom {
             send.apply(None, |slot| use_slot(&room, &provider, slot));
             if publication.encryption_type() == EncryptionType::None {
                 // Never send media the server took unencrypted.
-                let _ = tokio::time::timeout(
-                    CLOSE_TIMEOUT,
-                    room.local_participant().unpublish_track(&publication.sid()),
-                )
-                .await;
+                unpublish(&room, &publication).await;
                 return Err(PublishFailed);
             }
+            gate.set(Some(publication.sid()));
             Ok(Box::new(LiveKitMic {
-                track,
-                sink: Arc::new(SourceSink(source)),
+                room,
+                track: track.clone(),
+                sink: Arc::new(SourceSink {
+                    track,
+                    source,
+                    gate,
+                }),
             }) as Box<dyn LocalMic>)
         })
     }
@@ -478,6 +595,7 @@ impl MediaRoom for LiveKitRoom {
 
 /// The published microphone: its track and its source.
 struct LiveKitMic {
+    room: Arc<Room>,
     track: LocalAudioTrack,
     sink: Arc<SourceSink>,
 }
@@ -494,13 +612,35 @@ impl LocalMic for LiveKitMic {
             self.track.unmute();
         }
     }
+
+    fn is_published(&self) -> bool {
+        self.room
+            .local_participant()
+            .track_publications()
+            .contains_key(&self.track.sid())
+    }
+
+    fn withdraw(self: Box<Self>) -> BoxFuture<()> {
+        Box::pin(async move {
+            let sid = self.track.sid();
+            let gone = self.room.local_participant();
+            let _ = tokio::time::timeout(CLOSE_TIMEOUT, gone.unpublish_track(&sid)).await;
+        })
+    }
 }
 
-/// Feeds the microphone track's source.
-struct SourceSink(NativeAudioSource);
+/// Feeds the microphone track's source while the gate is open.
+struct SourceSink {
+    track: LocalAudioTrack,
+    source: NativeAudioSource,
+    gate: MicGate,
+}
 
 impl FrameSink for SourceSink {
     fn capture(&self, frame: &[i16; FRAME]) {
+        if !self.gate.is_open(&self.track.sid()) {
+            return;
+        }
         let frame = AudioFrame {
             data: frame.as_slice().into(),
             sample_rate: SAMPLE_RATE,
@@ -508,7 +648,7 @@ impl FrameSink for SourceSink {
             samples_per_channel: SAMPLES_PER_FRAME,
         };
         // Unbuffered source: the future is ready on its first poll.
-        if let Some(Err(e)) = self.0.capture_frame(&frame).now_or_never() {
+        if let Some(Err(e)) = self.source.capture_frame(&frame).now_or_never() {
             tracing::debug!(target: "owncord_voice", error = %e.message, "frame not captured");
         }
     }
@@ -532,6 +672,21 @@ impl Drop for LiveKitRoom {
 )]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_checked_publication_takes_captured_frames() {
+        let sid = |s: &str| TrackSid::try_from(s.to_owned()).unwrap();
+        let gate = MicGate::default();
+        assert!(!gate.is_open(&sid("TR_a")));
+        gate.set(Some(sid("TR_a")));
+        assert!(gate.is_open(&sid("TR_a")));
+        // Published again after a reconnect, not checked yet.
+        assert!(!gate.is_open(&sid("TR_b")));
+        gate.set(Some(sid("TR_b")));
+        assert!(gate.is_open(&sid("TR_b")) && !gate.is_open(&sid("TR_a")));
+        gate.set(None);
+        assert!(!gate.is_open(&sid("TR_b")));
+    }
 
     #[test]
     fn a_speaking_flag_from_before_a_reconnect_counts_once_named_again() {
@@ -633,6 +788,26 @@ mod policy_tests {
                 want,
                 "{encryption:?} cryptor={cryptor}"
             );
+        }
+    }
+
+    #[test]
+    fn a_microphone_needs_the_right_to_publish_that_source() {
+        for (publish, sources, want) in [
+            (true, &[][..], true),
+            (true, &[MICROPHONE_SOURCE][..], true),
+            (true, &[1, 3][..], false),
+            (false, &[][..], false),
+            (false, &[MICROPHONE_SOURCE][..], false),
+        ] {
+            assert_eq!(mic_allowed(publish, sources), want, "{publish} {sources:?}");
+        }
+    }
+
+    #[test]
+    fn the_microphone_s_bit_rate_stays_in_what_opus_takes() {
+        for (asked, sent) in [(0, 6_000), (64_000, 64_000), (900_000, 510_000)] {
+            assert_eq!(mic_encoding(asked).max_bitrate, sent);
         }
     }
 

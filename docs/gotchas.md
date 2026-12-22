@@ -196,6 +196,13 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-22; Status: workaround (re-check per LiveKit bump).
 - Refs: livekit 0.13.0 `src/room/mod.rs` (`handle_speakers_changed`), `crates/owncord-voice/src/room/livekit.rs`.
 
+### G-611 The SDK does not say that the media server withdrew a published track
+- Symptom: after a moderator's mute is lifted the user's microphone looks live and nobody hears it.
+- Cause: OwnCord takes the microphone source out of the participant's permission, which makes the media server drop the publication; livekit 0.13.0 has no handler for that message, so the local publication stays. A restored permission does not bring the track back.
+- Fix: follow `RoomEvent::ParticipantPermissionChanged` of the local participant (and its permission at the join): end the publication when the microphone source goes and publish a new one when it returns. A republish the SDK makes after a full reconnect can fail too, with only a log line; compare the track with `track_publications()` once the room is back.
+- Date: 2026-12-22; Status: workaround (re-check per LiveKit bump).
+- Refs: livekit 0.13.0 `src/rtc_engine/rtc_session.rs` (signal messages), `src/room/mod.rs` (`handle_restarted`), `crates/owncord-voice/src/engine/task.rs` (`mic_permission`, `check_microphone`).
+
 ### G-202 livekit-net's `has_ws_client()` is true for anyone's client
 - Symptom: a readiness check built on `has_ws_client() && has_http_client()` alone would pass after another crate in the process registered its own (unpinned) client first.
 - Cause: livekit-net 0.2.0 reports that some client is registered, not whose; and the first registration wins (G-012).
@@ -567,6 +574,13 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-16; Status: workaround.
 - Refs: webrtc-sys 0.4.0, webrtc-sys-build 0.3.22.
 
+### G-730 A local check without the WebRTC crates still builds webrtc-sys
+- Symptom: `cargo clippy --workspace --exclude owncord-voice --exclude owncord-app --exclude interop` stops in the `webrtc-sys` build script with the clang 21 message of G-051.
+- Cause: the folder is `tests/interop`, but the package is called `owncord-interop-tests`. Cargo only warns about an exclude that names no package.
+- Fix: `--exclude owncord-voice --exclude owncord-app --exclude owncord-interop-tests`. On a fresh container run `sudo apt-get update` before the GPUI packages, or apt cannot locate some of them.
+- Date: 2026-12-22; Status: resolved (2026-12-22).
+- Refs: `tests/interop/Cargo.toml`, G-051.
+
 ### G-052 gitleaks reports the pinned apt.llvm.org key fingerprint
 - Symptom: the secret scan reports `generic-api-key` in `.github/workflows/link-probe.yml`.
 - Cause: a 40-character hex value assigned to a variable whose name contains `KEY` matches the generic rule; it is the public signing-key fingerprint.
@@ -711,12 +725,12 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-17; Status: workaround (developer machines).
 - Refs: rustc 1.100.1, GNU ld.
 
-### G-730 A local check without the WebRTC crates still builds webrtc-sys
-- Symptom: `cargo clippy --workspace --exclude owncord-voice --exclude owncord-app --exclude interop` stops in the `webrtc-sys` build script with the clang 21 message of G-051.
-- Cause: the folder is `tests/interop`, but the package is called `owncord-interop-tests`. Cargo only warns about an exclude that names no package.
-- Fix: `--exclude owncord-voice --exclude owncord-app --exclude owncord-interop-tests`. On a fresh container run `sudo apt-get update` before the GPUI packages, or apt cannot locate some of them.
-- Date: 2026-12-22; Status: resolved (2026-12-22).
-- Refs: `tests/interop/Cargo.toml`, G-051.
+### G-612 Two worktrees with one `CARGO_TARGET_DIR` build each other's old code
+- Symptom: `cargo check` in a second git worktree reports fields and variants missing that are in its files.
+- Cause: cargo keys a workspace crate by its path inside the workspace and compares file times, so a build from the other worktree counts as up to date when it is newer than the last edit here.
+- Fix: a target directory per worktree, or `git ls-files '*.rs' | xargs touch` after switching.
+- Date: 2026-12-22; Status: workaround.
+- Refs: cargo's fingerprint check on `CARGO_TARGET_DIR`.
 
 ## Voice interop
 
@@ -1168,6 +1182,13 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-16; Status: resolved (2026-12-16).
 - Refs: gpui 0.3.0 `Task::detach`, async-task `Runnable`.
 
+### G-731 Secondary buttons were white in the dark theme
+- Symptom: Cancel, Add People and Message were white boxes on the dark window.
+- Cause: `owncord_ui::Button` left `ButtonKind::Secondary` without a variant. The kit's `Default` variant is not its `Secondary`: it takes `input_background` and `button`, which our theme does not map, so the kit's light colours stayed.
+- Fix: `ButtonKind::Secondary` calls `.secondary()`, whose colours the theme maps.
+- Date: 2026-12-22; Status: resolved (2026-12-22).
+- Refs: `app/owncord-ui/src/kit.rs` (`Button::styled`, `map_theme`); `gpui-component` `button.rs`.
+
 ### G-126 Editing the kit theme with `global_mut` leaves its derived tokens stale
 - Symptom: after mapping the Gunmetal colours onto gpui-kit's theme, kit buttons still drew with the kit's default palette (the primary button was dark).
 - Cause: gpui-kit 1.0.0 derives `tokens` from the theme colours when the theme is updated through its own entry point; writing fields through `cx.global_mut::<Theme>()` skips that step.
@@ -1251,13 +1272,6 @@ Neutral, factual wording only: this repository is public.
 - Fix: `CaptureFront::on_input` does not queue samples while muted (`crates/owncord-voice/src/audio/capture.rs`); test `samples_delivered_while_muted_are_not_sent_after_the_unmute`.
 - Date: 2026-12-19; Status: fixed.
 - Refs: `crates/owncord-voice/src/audio/tests.rs`.
-
-### G-731 Secondary buttons were white in the dark theme
-- Symptom: Cancel, Add People and Message were white boxes on the dark window.
-- Cause: `owncord_ui::Button` left `ButtonKind::Secondary` without a variant. The kit's `Default` variant is not its `Secondary`: it takes `input_background` and `button`, which our theme does not map, so the kit's light colours stayed.
-- Fix: `ButtonKind::Secondary` calls `.secondary()`, whose colours the theme maps.
-- Date: 2026-12-22; Status: resolved (2026-12-22).
-- Refs: `app/owncord-ui/src/kit.rs` (`Button::styled`, `map_theme`); `gpui-component` `button.rs`.
 
 ## Real-server scenarios
 
