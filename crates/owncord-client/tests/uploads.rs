@@ -74,6 +74,7 @@ async fn settle() {
 struct Rig {
     server: FakeServer,
     clock: ManualClock,
+    net: Arc<MemConnector>,
     _client: Client,
     h: ClientHandle,
     up: Uploads,
@@ -90,8 +91,10 @@ impl Rig {
         let engine = Arc::new(FakeVoiceEngine::new(tx));
         let client = Client::start(engine, rx, ClientTimings::default(), || {}).unwrap();
         let h = client.handle();
-        let sid = connect(&server, &clock, &h).await;
+        let net = Arc::new(MemConnector::new(server.clone()));
+        let sid = connect(&server, &net, &clock, &h).await;
         Self {
+            net,
             up: h.uploads(),
             server,
             clock,
@@ -172,12 +175,17 @@ impl Rig {
     }
 }
 
-async fn connect(server: &FakeServer, clock: &ManualClock, h: &ClientHandle) -> SessionId {
+async fn connect(
+    server: &FakeServer,
+    net: &Arc<MemConnector>,
+    clock: &ManualClock,
+    h: &ClientHandle,
+) -> SessionId {
     let sid = h
         .connect(ConnectParams {
             profile: format!("fake/{A}"),
             token: SecretString::from(A),
-            connector: Arc::new(MemConnector::new(server.clone())),
+            connector: Arc::clone(net) as _,
             history: server.history(),
             dms: server.dms(),
             assets: server.assets(),
@@ -416,7 +424,7 @@ async fn a_session_end_stops_its_uploads_and_the_next_has_none() {
 
     let old = r.sid;
     r.h.ack_session_ended(old);
-    r.sid = connect(&r.server, &r.clock, &r.h).await;
+    r.sid = connect(&r.server, &r.net, &r.clock, &r.h).await;
     r.server.release_uploads();
     r.up.retry(old, left);
     assert!(!r.up.retry_send(old, m));
@@ -461,6 +469,138 @@ async fn a_reconnect_does_not_store_a_message_with_files_twice() {
         .collect();
     assert_eq!(ids[0], ids[1]);
     assert!(r.server.withdrawn_uploads().is_empty());
+}
+
+/// Edge case (a): the server stored the message with its files and the
+/// connection drops before it could say so. Whether the client then resumes
+/// or starts over, there is one message with its files, none of them is back
+/// in the draft and none is withdrawn.
+#[tokio::test(start_paused = true)]
+async fn a_lost_acknowledgement_keeps_the_message_and_its_files() {
+    for full in [false, true] {
+        let mut r = Rig::new().await;
+        let before = r.server.message_ids(1).len();
+        r.add("a.png");
+        r.add("b.png");
+        r.uploaded().await;
+        r.server.script(|s| {
+            s.cut_before_ack = true;
+            s.force_full = full;
+        });
+        let m = r.send("hi").await;
+        until("sent again", || r.sent() == 2).await;
+        settle().await;
+        assert_eq!(r.sent(), 2, "full: {full}");
+        let _ = r.row(m);
+        let rows = &r.view.windows[&WindowKey(ch(1))];
+        let mine: Vec<_> = rows.iter().filter(|x| &*x.content == "hi").collect();
+        assert_eq!(mine.len(), 1, "full: {full}");
+        assert_eq!(mine[0].state, RowState::Delivered);
+        assert_eq!(mine[0].attachments.len(), 2);
+        let ids = r.server.message_ids(1);
+        assert_eq!(ids.len(), before + 1);
+        let stored = *ids.last().unwrap();
+        assert_eq!(r.server.attachment_ids(stored), ["upload-1", "upload-2"]);
+        assert!(r.draft().is_empty() && r.up.sending(r.sid, m).is_empty());
+        assert!(r.server.withdrawn_uploads().is_empty());
+    }
+}
+
+/// A message that never got onto the wire is not lost when its uploads grow
+/// old meanwhile: they go up again and it goes out.
+#[tokio::test(start_paused = true)]
+async fn a_message_never_sent_gets_new_uploads_when_its_own_lapse() {
+    let mut r = Rig::new().await;
+    r.add("a.png");
+    r.uploaded().await;
+    // Fill the writer's queue, so the message's frame has no place.
+    r.net.stall_writes(true);
+    for n in 0..300 {
+        r.h.navigate(VisiblePanes {
+            session_id: Some(r.sid),
+            main_channel: Some(ch(1 + n % 2)),
+            ..VisiblePanes::default()
+        });
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    let m = r.send("hi").await;
+    until("released", || r.up.sending(r.sid, m).is_empty()).await;
+    r.clock.jump(51 * MINUTE);
+    r.net.stall_writes(false);
+    r.server.cut_all();
+    r.delivery(m, RowState::Delivered).await;
+    let sends = r.server.client_frames("chat_send");
+    assert_eq!(sends.len(), 1);
+    assert_eq!(
+        sends[0]["payload"]["attachments"],
+        serde_json::json!(["upload-2"])
+    );
+    assert_eq!(r.server.withdrawn_uploads(), ["upload-1"]);
+}
+
+/// The server has no room for an upload for a while: the file waits without
+/// holding a place, and its message goes out once, with all of its files.
+#[tokio::test(start_paused = true)]
+async fn a_rate_limited_upload_waits_and_its_message_goes_out_whole() {
+    let mut r = Rig::new().await;
+    let busy = |s| {
+        UploadFault::Fail(UploadError::RateLimited {
+            retry_after: Some(Duration::from_secs(s)),
+        })
+    };
+    r.server.script_uploads([busy(30)]);
+    r.add("slow.png");
+    until("tried", || r.server.upload_names().len() == 1).await;
+    r.add("b.png");
+    let start = Instant::now();
+    let m = r.send("hi").await;
+    settle().await;
+    let states: Vec<_> =
+        r.up.sending(r.sid, m)
+            .into_iter()
+            .map(|i| i.state)
+            .collect();
+    assert_eq!(states, [UploadState::Waiting, UploadState::Done]);
+    assert_eq!((r.sent(), r.server.running_uploads().0), (0, 0));
+    let row = r.delivery(m, RowState::Delivered).await;
+    assert!(start.elapsed() >= Duration::from_secs(29));
+    assert_eq!(row.attachments.len(), 2);
+    settle().await;
+    assert_eq!(r.sent(), 1);
+
+    // A spoiler change waits too, however long the server says, and removing
+    // the file ends the wait.
+    let id = r.add("c.png");
+    r.uploaded().await;
+    r.server.script_uploads([busy(86_400), busy(30)]);
+    r.up.toggle_spoiler(r.sid, id);
+    until("waits", || r.server.upload_names().len() == 5).await;
+    settle().await;
+    assert_eq!(r.states(), [UploadState::Waiting]);
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert_eq!(r.server.upload_names().len(), 6);
+    r.up.remove(r.sid, id);
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert_eq!(r.server.upload_names().len(), 6);
+    assert!(r.server.staged_uploads().is_empty());
+}
+
+/// An old copy goes even when the upload that replaces it ends before it
+/// began.
+#[tokio::test(start_paused = true)]
+async fn an_old_copy_goes_when_its_replacement_never_starts() {
+    let mut r = Rig::new().await;
+    let path = std::env::temp_dir().join(format!("oc-upload-old-{}.png", std::process::id()));
+    std::fs::write(&path, [0; 10]).unwrap();
+    let on_disk = UploadFile::at(path.clone()).unwrap();
+    r.up.add(r.sid, ch(1), on_disk, &policy(), None).unwrap();
+    r.uploaded().await;
+    std::fs::remove_file(&path).unwrap();
+    r.clock.jump(51 * MINUTE);
+    let m = r.send("hi").await;
+    r.delivery(m, RowState::Failed(FailReason::UploadFailed))
+        .await;
+    until("withdrawn", || r.server.withdrawn_uploads() == ["upload-1"]).await;
 }
 
 /// A message whose files finish while the connection is down waits for it.
@@ -578,6 +718,24 @@ async fn the_spoiler_mark_uploads_the_file_under_its_new_name() {
         r.server.upload_names(),
         ["a.png", "SPOILER_a.png", "SPOILER_a.png", "a.png"]
     );
+    // Changing back before the new copy landed takes the old one up again.
+    r.server
+        .script_uploads([UploadFault::Fail(UploadError::Network)]);
+    r.up.toggle_spoiler(r.sid, id);
+    until("failed", || matches!(r.states()[0], UploadState::Failed(_))).await;
+    r.up.toggle_spoiler(r.sid, id);
+    assert_eq!(r.states(), [UploadState::Done]);
+    r.server.script_uploads([UploadFault::HoldReply]);
+    r.up.toggle_spoiler(r.sid, id);
+    until("stored", || r.server.staged_uploads().len() == 2).await;
+    r.up.toggle_spoiler(r.sid, id);
+    assert_eq!(r.states(), [UploadState::Done]);
+    r.server.release_uploads();
+    until("late copy gone", || {
+        r.server.staged_uploads() == ["upload-3"]
+    })
+    .await;
+    assert_eq!(r.draft()[0].name, "a.png");
     // Removed with an old copy still there: both go.
     r.server.script_uploads([UploadFault::HoldBody]);
     r.up.toggle_spoiler(r.sid, id);

@@ -55,7 +55,7 @@ the root fires even if the shutdown future is dropped.
 | Settings groups | `watch` per group | `SettingsStore` | consumers | latest wins |
 | Send result | `oneshot` | session task | `SendTicket` | single value |
 | Reducer -> UI | `SharedAccumulator` (merge table) | session task | `EventPump` | never blocks; per-window overflow becomes a `WindowSnapshot` |
-| Fate of a message with files (`Delivery`) | `oneshot` | session task | the message's task in `Uploads` | single value; dropped with the session |
+| Fate of a message with files (`Delivery`) | 2 | session task | the message's task in `Uploads` | `try_send`, never full: after a `Lapsed` the next one needs a new release or is the end; dropped with the session |
 | `Uploads` changes | `watch` | upload and message tasks | UI, message tasks | latest wins: a counter that says "look again" |
 | Media-rate signals | `Mailbox` slot | engine side | foreground | overwrite |
 

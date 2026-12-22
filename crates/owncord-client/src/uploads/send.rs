@@ -8,13 +8,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use owncord_core::{
-    ConnectionState, Delivery, FailReason, OutboxError, ReplyTo, SendTicket, SessionCommand,
+    Busy, ConnectionState, Delivery, FailReason, OutboxError, ReplyTo, SendTicket, SessionCommand,
 };
 use owncord_proto::payloads::{Attachment, message_too_long};
 use owncord_proto::{ChannelId, ClientMessageId, SessionId};
-use tokio::sync::{oneshot, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 
-use super::{Inner, Live, MAX_ATTACHMENTS, SendRefusal, Status, UploadFailure, UploadId, Uploads};
+use super::{
+    Inner, Item, Live, MAX_ATTACHMENTS, SendRefusal, Status, UploadFailure, UploadId, Uploads,
+};
 
 /// The next try after the session's command queue was full.
 const BUSY_WAIT: Duration = Duration::from_millis(250);
@@ -26,6 +28,8 @@ pub(super) struct Send {
     phase: Phase,
     /// The phase the session's row shows.
     told: Phase,
+    /// The session found its uploads too old: they go up again.
+    lapsed: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,19 +70,31 @@ impl Inner {
     /// have (any more). Whether there was one.
     fn refresh_send(self: &Arc<Self>, session: SessionId, live: &mut Live, send: u64) -> bool {
         let now = live.clock.now_ms();
-        let stale: Vec<(UploadId, Option<String>)> = live
+        self.upload_again(session, live, send, |i| !i.fresh(now))
+    }
+
+    /// Uploads again the files of `send` that `which` picks and that are not
+    /// on their way already. Whether there was one.
+    fn upload_again(
+        self: &Arc<Self>,
+        session: SessionId,
+        live: &mut Live,
+        send: u64,
+        which: impl Fn(&Item) -> bool,
+    ) -> bool {
+        let picked: Vec<(UploadId, Option<String>)> = live
             .of_send(send)
             .filter(|(_, i)| !matches!(i.status, Status::Waiting | Status::Uploading))
-            .filter(|(_, i)| !i.fresh(now))
+            .filter(|(_, i)| which(i))
             .map(|(id, i)| match &i.status {
                 Status::Done { reply, .. } => (id, Some(reply.id.clone())),
                 _ => (id, None),
             })
             .collect();
-        for (id, old) in &stale {
+        for (id, old) in &picked {
             self.start(session, live, *id, old.clone());
         }
-        !stale.is_empty()
+        !picked.is_empty()
     }
 
     /// Does what `send` is ready for. `true` asks for another call soon.
@@ -87,6 +103,24 @@ impl Inner {
         let Some(live) = sessions.get_mut(&session) else {
             return false;
         };
+        let mut changed = false;
+        let sent = self.advance(session, live, send, connected, &mut changed);
+        drop(sessions);
+        if changed {
+            self.tick();
+        }
+        sent.is_err()
+    }
+
+    /// The part of [`Inner::step`] under the lock.
+    fn advance(
+        self: &Arc<Self>,
+        session: SessionId,
+        live: &mut Live,
+        send: u64,
+        connected: bool,
+        changed: &mut bool,
+    ) -> Result<(), Busy> {
         let failed = live
             .of_send(send)
             .any(|(_, i)| matches!(i.status, Status::Failed(_)));
@@ -95,38 +129,43 @@ impl Inner {
             .get(&send)
             .and_then(|s| s.message.zip(Some(s.phase)))
         else {
-            return false;
+            return Ok(());
         };
         if phase == Phase::Uploading && failed {
             self.stop_send(live, send, FailReason::UploadFailed);
-            self.tick();
+            *changed = true;
         }
         let Some(s) = live.sends.get_mut(&send) else {
-            return false;
+            return Ok(());
         };
         if s.told != s.phase {
             let failed = match s.phase {
                 Phase::Stopped(why) => Some(why),
                 Phase::Uploading => None,
-                Phase::Released => return false,
+                Phase::Released => return Ok(()),
             };
-            let cmd = SessionCommand::FilesHeld {
+            live.session.command(SessionCommand::FilesHeld {
                 id: message,
                 failed,
-            };
-            if live.session.command(cmd).is_err() {
-                return true;
-            }
+            })?;
             s.told = s.phase;
         }
-        if s.phase != Phase::Uploading
-            || !connected
-            || live
-                .of_send(send)
-                .any(|(_, i)| !matches!(i.status, Status::Done { .. }))
-            || self.refresh_send(session, live, send)
-        {
-            return false;
+        if s.phase != Phase::Uploading || !connected {
+            return Ok(());
+        }
+        if std::mem::take(&mut s.lapsed) {
+            self.upload_again(session, live, send, |_| true);
+            *changed = true;
+        }
+        let missing = live
+            .of_send(send)
+            .any(|(_, i)| !matches!(i.status, Status::Done { .. }));
+        if missing {
+            return Ok(());
+        }
+        if self.refresh_send(session, live, send) {
+            *changed = true;
+            return Ok(());
         }
         let (mut files, mut until_ms) = (Vec::new(), u64::MAX);
         for (_, item) in live.of_send(send) {
@@ -135,21 +174,33 @@ impl Inner {
                 until_ms = until_ms.min(at_ms.saturating_add(item.trusted_ms));
             }
         }
-        let ready = SessionCommand::FilesReady {
+        live.session.command(SessionCommand::FilesReady {
             id: message,
             files: files.into(),
             until_ms,
-        };
-        if live.session.command(ready).is_err() {
-            return true;
-        }
+        })?;
         if let Some(s) = live.sends.get_mut(&send) {
             s.phase = Phase::Released;
             s.told = Phase::Released;
         }
+        *changed = true;
+        Ok(())
+    }
+
+    /// The session holds `send` again: its uploads grew old before it was
+    /// sent. They go up again once connected.
+    fn hold_again(&self, session: SessionId, send: u64) {
+        let mut sessions = self.lock();
+        let s = sessions
+            .get_mut(&session)
+            .and_then(|l| l.sends.get_mut(&send));
+        if let Some(s) = s {
+            s.phase = Phase::Uploading;
+            s.told = Phase::Uploading;
+            s.lapsed = true;
+        }
         drop(sessions);
         self.tick();
-        false
     }
 
     /// The message is off the outbox: its files go with it, back to the
@@ -203,7 +254,7 @@ async fn follow(
     session: SessionId,
     send: u64,
     ticket: SendTicket,
-    mut delivery: oneshot::Receiver<Delivery>,
+    mut delivery: mpsc::Receiver<Delivery>,
     mut state: watch::Receiver<ConnectionState>,
     answer: oneshot::Sender<Result<ClientMessageId, OutboxError>>,
 ) {
@@ -236,15 +287,13 @@ async fn follow(
             ConnectionState::Connected { .. }
         );
         let again = inner.step(session, send, connected);
-        // Cancel safety: a oneshot receiver, two watches and a sleep lose
-        // nothing.
+        // Cancel safety: a queue, two watches and a sleep lose nothing.
         tokio::select! {
-            end = &mut delivery => {
-                if let Ok(end) = end {
-                    inner.finish(session, send, End::Settled(end));
-                }
-                return;
-            }
+            end = delivery.recv() => match end {
+                Some(Delivery::Lapsed) => inner.hold_again(session, send),
+                Some(end) => return inner.finish(session, send, End::Settled(end)),
+                None => return,
+            },
             // `inner` holds the sender: this never fails.
             _ = changed.changed() => {}
             r = state.changed(), if state_open => state_open = r.is_ok(),
@@ -308,6 +357,7 @@ impl Uploads {
                 message: None,
                 phase: Phase::Uploading,
                 told: Phase::Uploading,
+                lapsed: false,
             },
         );
         for item in live.items.values_mut() {

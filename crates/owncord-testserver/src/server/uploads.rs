@@ -182,7 +182,7 @@ impl UploadSource for FakeUploads {
                 let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
                 let file = json!({
                     "id": id, "filename": name, "size": size,
-                    "mime_type": "image/png", "width": 4, "height": 3,
+                    "mime": "image/png", "width": 4, "height": 3,
                 });
                 st.uploads.staged.insert(id.clone(), (file, bytes));
                 UploadReply {

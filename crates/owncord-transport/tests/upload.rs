@@ -36,6 +36,8 @@ const BIG: usize = 24 * 1024 * 1024;
 enum Then {
     /// Reads the whole body, then answers.
     Answer(&'static str, &'static str),
+    /// Reads the whole body, then answers after a while.
+    Late(Duration, &'static str, &'static str),
     /// Answers without reading on.
     Refuse(&'static str, &'static str),
     /// Drops the connection.
@@ -65,7 +67,7 @@ async fn serve_one(mut tcp: TcpStream, then: Then) -> Vec<u8> {
         .lines()
         .find_map(|l| l.strip_prefix("content-length: "))
         .map_or(0, |v| v.trim().parse().unwrap());
-    if matches!(then, Then::Answer(..) | Then::Mute) {
+    if matches!(then, Then::Answer(..) | Then::Late(..) | Then::Mute) {
         while seen.len() < head + length {
             let n = tcp.read(&mut chunk).await.unwrap_or(0);
             if n == 0 {
@@ -74,8 +76,11 @@ async fn serve_one(mut tcp: TcpStream, then: Then) -> Vec<u8> {
             seen.extend_from_slice(&chunk[..n]);
         }
     }
+    if let Then::Late(wait, ..) = then {
+        tokio::time::sleep(wait).await;
+    }
     match then {
-        Then::Answer(status, body) | Then::Refuse(status, body) => {
+        Then::Answer(status, body) | Then::Late(_, status, body) | Then::Refuse(status, body) => {
             let out = format!(
                 "HTTP/1.1 {status}\r\nContent-Length: {}\r\nRetry-After: 7\r\n\r\n{body}",
                 body.len()
@@ -187,6 +192,15 @@ async fn a_server_that_stops_reading_or_never_answers_times_out() {
     assert_eq!(upload(&t, vec![1; BIG]).await, Err(UploadError::TimedOut));
     let (t, _seen) = serve(Then::Mute).await;
     assert_eq!(upload(&t, vec![1; 3]).await, Err(UploadError::TimedOut));
+}
+
+/// The stall limit alone would give up after 1.2 s; 64 KiB that may still be
+/// buffered add 4 s.
+#[tokio::test]
+async fn a_late_reply_is_awaited_while_bytes_may_be_buffered() {
+    let late = Then::Late(Duration::from_secs(2), "201 Created", REPLY);
+    let (t, _seen) = serve(late).await;
+    assert_eq!(upload(&t, vec![1; 64 * 1024]).await.unwrap(), "u-1");
 }
 
 #[tokio::test]

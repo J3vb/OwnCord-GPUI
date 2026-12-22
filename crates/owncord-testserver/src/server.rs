@@ -89,6 +89,9 @@ pub struct Script {
     pub skip_cseq: bool,
     /// Do not answer `chat_send` with `chat_send_ok` (broadcast still goes).
     pub drop_send_ok: bool,
+    /// Store the next `chat_send` and cut its connection before anything
+    /// about it goes out.
+    pub cut_before_ack: bool,
     /// Swallow `chat_send` entirely (no store, no ack).
     pub swallow_sends: bool,
     /// Refuse the next auth with `protocol_epoch_unsupported`.
@@ -1189,6 +1192,11 @@ impl State {
             self.receipts
                 .insert((account.id, c.clone()), (mid, ts.clone()));
             msg["client_message_id"] = json!(c);
+        }
+        if std::mem::take(&mut self.script.cut_before_ack)
+            && let Some(c) = self.conns.remove(&conn)
+        {
+            let _ = c.tx.try_send(Out::Cut);
         }
         if !self.script.drop_send_ok {
             let mut ok = json!({"message_id": mid, "timestamp": ts});

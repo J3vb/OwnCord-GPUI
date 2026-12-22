@@ -762,13 +762,19 @@ impl CommandRoom<'_> {
     }
 }
 
+/// Places in the queue of [`HeldFiles::settled`]. After a
+/// [`Delivery::Lapsed`] the next one needs a new release, or is the end, so
+/// two never wait behind another.
+const DELIVERY_QUEUE: usize = 2;
+
 /// The files of a message sent while they upload.
 #[derive(Debug)]
 pub struct HeldFiles {
     /// What its row shows meanwhile.
     pub shown: Arc<[Attachment]>,
-    /// Told what became of the message; dropped with the session.
-    pub settled: oneshot::Sender<Delivery>,
+    /// Told what becomes of the message (`DELIVERY_QUEUE` places); dropped
+    /// with the session.
+    pub settled: mpsc::Sender<Delivery>,
 }
 
 /// A queued send: its correlation id and the outbox's answer.
@@ -853,8 +859,9 @@ impl SessionHandle {
 
     /// Sends a chat message with files that are still uploading: its row
     /// shows at once, its frame goes out after
-    /// [`SessionCommand::FilesReady`]. The receiver answers once, when the
-    /// message is stored or discarded.
+    /// [`SessionCommand::FilesReady`]. The receiver answers when the message
+    /// is stored or discarded, and before that each time it needs new
+    /// uploads ([`Delivery::Lapsed`]).
     ///
     /// # Errors
     ///
@@ -865,8 +872,8 @@ impl SessionHandle {
         content: String,
         replying: Option<ReplyTo>,
         shown: Arc<[Attachment]>,
-    ) -> Result<(SendTicket, oneshot::Receiver<Delivery>), Busy> {
-        let (settled, delivery) = oneshot::channel();
+    ) -> Result<(SendTicket, mpsc::Receiver<Delivery>), Busy> {
+        let (settled, delivery) = mpsc::channel(DELIVERY_QUEUE);
         let files = Some(HeldFiles { shown, settled });
         Ok((self.send(channel, content, replying, files)?, delivery))
     }
@@ -1376,7 +1383,7 @@ struct Task {
     actions: PendingActions,
     /// The messages with files still in the outbox: who learns what became
     /// of them.
-    file_sends: HashMap<ClientMessageId, oneshot::Sender<Delivery>>,
+    file_sends: HashMap<ClientMessageId, mpsc::Sender<Delivery>>,
     aux: JoinSet<()>,
     /// Limit on pin calls and pin list reads.
     action_calls: Arc<tokio::sync::Semaphore>,
@@ -3093,7 +3100,9 @@ impl Task {
         let now = Instant::now();
         if let Some(frame) = self.domain.outbox_mut().frame_for(id, request, now) {
             // A full writer queue leaves the entry for the next auth_ok.
-            let _ = write(live, Some(request), &frame);
+            if write(live, Some(request), &frame) {
+                self.domain.outbox_mut().note_sent(id);
+            }
         }
     }
 
@@ -3127,7 +3136,7 @@ impl Task {
             }]);
         }
         if let Some(settled) = self.file_sends.remove(&id) {
-            let _ = settled.send(why);
+            let _ = settled.try_send(why);
         }
     }
 
@@ -3143,7 +3152,7 @@ impl Task {
             .collect();
         for id in done {
             if let Some(settled) = self.file_sends.remove(&id) {
-                let _ = settled.send(Delivery::Answered {
+                let _ = settled.try_send(Delivery::Answered {
                     skipped: skipped.to_vec(),
                 });
             }
@@ -3161,6 +3170,12 @@ impl Task {
         let changed = self.domain.outbox_mut().expire(now, now_ms, window);
         for id in changed {
             self.echo_changed(id);
+        }
+        for id in self.domain.outbox_mut().hold_lapsed(now_ms) {
+            self.echo_changed(id);
+            if let Some(settled) = self.file_sends.get(&id) {
+                let _ = settled.try_send(Delivery::Lapsed);
+            }
         }
     }
 

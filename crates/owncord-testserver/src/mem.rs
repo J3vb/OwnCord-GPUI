@@ -73,10 +73,10 @@ pub struct MemWriter {
 }
 
 impl MemWriter {
-    /// Never returns while the connector's writes are stalled.
+    /// Returns once the connector's writes are not stalled.
     async fn wait_unstalled(&self) {
-        if self.stalled.load(Ordering::SeqCst) {
-            std::future::pending::<()>().await;
+        while self.stalled.load(Ordering::SeqCst) {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
     }
 }
@@ -154,7 +154,7 @@ impl MemConnector {
     }
 
     /// While set, every write, ping and close on this connector's sockets
-    /// waits forever (a writer stuck on a dead peer).
+    /// waits (a writer stuck on a dead peer).
     pub fn stall_writes(&self, stalled: bool) {
         self.stalled.store(stalled, Ordering::SeqCst);
     }

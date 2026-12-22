@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use owncord_proto::payloads::UploadPolicy;
-use owncord_transport::{UploadBody, UploadError};
+use owncord_transport::{UploadBody, UploadError, upload_name};
 
 /// A file whose name starts with this is a spoiler: nothing else in the
 /// protocol says so.
@@ -62,10 +62,11 @@ pub struct UploadFile {
 }
 
 impl UploadFile {
-    /// The file at `path`, named as it is there; `None` for a path without
+    /// The file at `path`, named as it is there (normalised by
+    /// [`upload_name`]); `None` for a path without
     /// a file name.
     pub fn at(path: PathBuf) -> Option<Self> {
-        let name = path.file_name()?.to_string_lossy().into_owned();
+        let name = upload_name(&path.file_name()?.to_string_lossy());
         Some(Self {
             name,
             data: UploadData::Path(path),
@@ -167,5 +168,7 @@ mod tests {
         assert_eq!(f.name, "a.png");
         assert!(!format!("{f:?}").contains("secret"));
         assert!(UploadFile::at(PathBuf::from("/")).is_none());
+        let f = UploadFile::at(PathBuf::from("a\nb.png")).unwrap();
+        assert_eq!(f.name, "a_b.png");
     }
 }

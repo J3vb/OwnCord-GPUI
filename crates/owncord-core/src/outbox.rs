@@ -72,6 +72,9 @@ pub enum Delivery {
     },
     /// The user discarded it.
     Discarded,
+    /// Not the end: its uploads grew old before it was ever sent, so it is
+    /// held again until [`Outbox::release`] names new ones.
+    Lapsed,
 }
 
 /// The message a send replies to.
@@ -110,6 +113,8 @@ struct Entry {
     written_at: Option<Instant>,
     /// The one transport re-send after an `auth_ok` was used.
     resent: bool,
+    /// A frame of it was handed to a connection: the server may have it.
+    sent: bool,
 }
 
 impl Entry {
@@ -287,6 +292,7 @@ impl Outbox {
             request: None,
             written_at: None,
             resent: false,
+            sent: false,
         });
         Ok(id)
     }
@@ -316,6 +322,37 @@ impl Outbox {
         }
         e.state = failed.map_or(EntryState::Pending, EntryState::Failed);
         true
+    }
+
+    /// The frame of `id` was handed to a connection.
+    pub fn note_sent(&mut self, id: ClientMessageId) {
+        if let Some(e) = self.entries.iter_mut().find(|e| e.id == id) {
+            e.sent = true;
+        }
+    }
+
+    /// Holds again every released entry that was never sent and whose
+    /// uploads the server may have forgotten at `now_ms` (server-corrected
+    /// Unix ms). Returns their ids.
+    pub fn hold_lapsed(&mut self, now_ms: u64) -> Vec<ClientMessageId> {
+        let mut out = Vec::new();
+        for e in &mut self.entries {
+            let waiting = matches!(
+                e.state,
+                EntryState::Pending | EntryState::Failed(FailReason::Timeout)
+            );
+            if e.held || e.sent || !waiting || !e.files_gone(now_ms) {
+                continue;
+            }
+            e.held = true;
+            e.files_until = None;
+            e.state = EntryState::Pending;
+            e.request = None;
+            e.written_at = None;
+            e.resent = false;
+            out.push(e.id);
+        }
+        out
     }
 
     /// The upload ids `id` names.
@@ -357,7 +394,8 @@ impl Outbox {
     /// their one re-send (which this marks used). Entries that failed by
     /// refusal or expiry wait for the user, held ones for their uploads.
     /// An entry whose uploads the server may have forgotten by `now_ms` is
-    /// left to [`Outbox::expire`]: sent now, it could arrive without them.
+    /// left to [`Outbox::hold_lapsed`] or [`Outbox::expire`]: sent now, it
+    /// could arrive without them.
     pub fn after_auth_ok(&mut self, now_ms: u64) -> Vec<ClientMessageId> {
         let mut out = Vec::new();
         for e in &mut self.entries {
@@ -448,8 +486,9 @@ impl Outbox {
     }
 
     /// Fails written entries older than [`ACK_TIMEOUT`], and entries whose
-    /// id is older than `retry_window` or whose uploads the server may have
-    /// forgotten at `now_ms` (Unix ms, server corrected). Returns every entry whose state changed.
+    /// id is older than `retry_window` at `now_ms` (Unix ms, server
+    /// corrected), or that were sent and whose uploads the server may have
+    /// forgotten by then. Returns every entry whose state changed.
     pub fn expire(
         &mut self,
         now: Instant,
@@ -460,7 +499,8 @@ impl Outbox {
             u64::try_from(retry_window.min(MAX_RETRY_WINDOW).as_millis()).unwrap_or(u64::MAX);
         let mut changed = Vec::new();
         for e in &mut self.entries {
-            let expired = now_ms.saturating_sub(e.id.millis()) > window_ms || e.files_gone(now_ms);
+            let expired = now_ms.saturating_sub(e.id.millis()) > window_ms
+                || (e.sent && e.files_gone(now_ms));
             if expired && e.state != EntryState::Failed(FailReason::Expired) {
                 e.state = EntryState::Failed(FailReason::Expired);
                 changed.push(e.id);
@@ -769,9 +809,37 @@ mod tests {
             .unwrap();
         o.release(a, [file("u1")].into(), NOW_MS + 10);
         o.frame_for(a, req(1), t).unwrap();
+        o.note_sent(a);
         assert!(o.after_auth_ok(NOW_MS + 10).is_empty());
+        assert!(o.hold_lapsed(NOW_MS + 10).is_empty());
         assert_eq!(o.expire(t, NOW_MS + 10, MAX_RETRY_WINDOW), vec![a]);
         assert_eq!(o.retry(a), Err(OutboxError::Expired));
+    }
+
+    #[test]
+    fn a_message_never_sent_is_held_again_when_its_uploads_lapse() {
+        let t = Instant::now();
+        let mut o = Outbox::new();
+        let hold = |o: &mut Outbox, r| {
+            o.enqueue_held(ch(), "x", None, [file("")].into(), NOW_MS, [r; 16])
+                .unwrap()
+        };
+        let (a, b) = (hold(&mut o, 1), hold(&mut o, 2));
+        for id in [a, b] {
+            assert!(o.release(id, [file("u1")].into(), NOW_MS + 10));
+        }
+        // The writer queue was full: a frame was built and went nowhere.
+        o.frame_for(b, req(1), t).unwrap();
+        assert_eq!(o.expire(t + ACK_TIMEOUT, NOW_MS, MAX_RETRY_WINDOW), [b]);
+        assert!(o.hold_lapsed(NOW_MS + 9).is_empty());
+        assert!(o.expire(t, NOW_MS + 10, MAX_RETRY_WINDOW).is_empty());
+        assert_eq!(o.hold_lapsed(NOW_MS + 10), [a, b]);
+        assert!(o.after_auth_ok(NOW_MS + 10).is_empty());
+        for id in [a, b] {
+            assert!(o.release(id, [file("u2")].into(), NOW_MS + 99));
+        }
+        assert_eq!(o.after_auth_ok(NOW_MS + 11), [a, b]);
+        assert_eq!(o.frame_for(b, req(2), t).unwrap().attachments, ["u2"]);
     }
 
     #[test]

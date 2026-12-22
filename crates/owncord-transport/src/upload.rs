@@ -21,9 +21,17 @@ use tokio::time::Instant;
 use crate::error::{Phase, TransportError};
 use crate::rest::{MAX_ERROR_BODY_BYTES, Transport, bearer_value, read_capped};
 
-/// The wait for the reply, in stall limits, once the last piece was handed
-/// over: bytes the system still buffers have to reach the server first.
+/// The wait for the reply, in stall limits, once every byte reached the
+/// server. See [`reply_wait`].
 const REPLY_STALLS: u32 = 4;
+
+/// The most of a file that may still wait in this system's buffers after its
+/// last piece was handed over: twice the 4 MiB Linux gives one connection by
+/// default.
+const MAX_BUFFERED: u64 = 8 * 1024 * 1024;
+
+/// The slowest uplink the wait for the reply allows for, in bytes a second.
+const SLOW_UPLINK: u64 = 16 * 1024;
 
 /// The longest an upload may take in all.
 const UPLOAD_LIMIT: Duration = Duration::from_secs(6 * 60 * 60);
@@ -205,13 +213,21 @@ struct Moved {
     unreadable: bool,
 }
 
-/// Resolves once the body stood still for `limit`, or the reply did not
-/// come [`REPLY_STALLS`] times that after it.
-async fn stalled(mut moved: watch::Receiver<Moved>, limit: Duration) {
+/// The wait for the reply after the last piece of a `size`-byte file was
+/// handed over. Nothing tells when the buffered rest has left, and giving up
+/// before that would drop a file the server goes on to store, so the wait
+/// covers sending the rest over a slow uplink.
+fn reply_wait(size: u64, limit: Duration) -> Duration {
+    limit * REPLY_STALLS + Duration::from_millis(size.min(MAX_BUFFERED) * 1000 / SLOW_UPLINK)
+}
+
+/// Resolves once the body of `size` bytes stood still for `limit`, or the
+/// reply did not come within [`reply_wait`] after it.
+async fn stalled(mut moved: watch::Receiver<Moved>, size: u64, limit: Duration) {
     loop {
         let last = *moved.borrow_and_update();
         let wait = if last.whole {
-            limit * REPLY_STALLS
+            reply_wait(size, limit)
         } else {
             limit
         };
@@ -229,10 +245,15 @@ async fn stalled(mut moved: watch::Receiver<Moved>, limit: Duration) {
     }
 }
 
-/// The file name without any folder, as either platform writes one.
-fn base_name(name: &str) -> &str {
+/// The name a file goes up under: without any folder, as either platform
+/// writes one, and with `_` for each control character.
+#[must_use]
+pub fn upload_name(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or_default();
-    if base.is_empty() { "file" } else { base }
+    if base.is_empty() {
+        return "file".to_owned();
+    }
+    base.replace(char::is_control, "_")
 }
 
 fn is_upload_id(id: &str) -> bool {
@@ -284,7 +305,7 @@ impl Transport {
             }
         });
         let part = Part::stream_with_length(reqwest::Body::wrap_stream(pieces), size)
-            .file_name(base_name(name).to_owned());
+            .file_name(upload_name(name));
         let request = self
             .http()
             .post(url)
@@ -322,7 +343,7 @@ impl Transport {
         // ends the request.
         tokio::select! {
             reply = exchange => reply,
-            () = stalled(moved.clone(), self.options().upload_stall) => Err(UploadError::TimedOut),
+            () = stalled(moved.clone(), size, self.options().upload_stall) => Err(UploadError::TimedOut),
         }
     }
 
@@ -356,11 +377,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_the_base_name_is_sent() {
-        assert_eq!(base_name("/home/me/a b.png"), "a b.png");
-        assert_eq!(base_name(r"C:\Users\me\a.png"), "a.png");
-        assert_eq!(base_name("a.png"), "a.png");
-        assert_eq!(base_name("folder/"), "file");
+    fn the_reply_wait_covers_what_is_still_buffered() {
+        let limit = Duration::from_secs(30);
+        assert_eq!(reply_wait(0, limit), Duration::from_secs(120));
+        assert_eq!(reply_wait(1024 * 1024, limit), Duration::from_secs(184));
+        let most = Duration::from_secs(632);
+        assert_eq!(reply_wait(MAX_BUFFERED, limit), most);
+        assert_eq!(reply_wait(u64::MAX, limit), most);
+    }
+
+    #[test]
+    fn upload_names_are_normalised() {
+        assert_eq!(upload_name("/home/me/a b.png"), "a b.png");
+        assert_eq!(upload_name(r"C:\Users\me\a.png"), "a.png");
+        assert_eq!(upload_name("a.png"), "a.png");
+        assert_eq!(upload_name("folder/"), "file");
+        assert_eq!(upload_name("a\r\nb\0\u{7f}\u{85}.png"), "a__b___.png");
     }
 
     #[test]

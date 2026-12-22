@@ -30,6 +30,7 @@ mod send;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use owncord_core::{SessionHandle, UploadSource, WallClock};
 use owncord_proto::payloads::{UploadPolicy, UploadReply};
@@ -47,6 +48,14 @@ pub const MAX_ATTACHMENTS: usize = 10;
 
 /// Uploads one session runs at once (the server's limit per user).
 const MAX_PARALLEL: usize = 10;
+
+/// The wait before an upload the server had no room for starts again, when it
+/// named no time.
+const DEFAULT_PAUSE: Duration = Duration::from_secs(10);
+
+/// The shortest and the longest such wait, whatever the server named: it
+/// counts uploads over one minute.
+const PAUSE_BOUNDS: (Duration, Duration) = (Duration::from_secs(1), Duration::from_secs(60));
 
 /// One file of a draft or of a message on its way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -95,7 +104,7 @@ impl UploadFailure {
 /// How far a file is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UploadState {
-    /// Not started: other uploads go first.
+    /// Not started: other uploads go first, or the server asked to wait.
     Waiting,
     /// On its way.
     Uploading {
@@ -177,6 +186,13 @@ enum Status {
     Failed(UploadFailure),
 }
 
+/// A copy on the server under the name before a spoiler change.
+struct Copy {
+    name: String,
+    reply: UploadReply,
+    at_ms: u64,
+}
+
 struct Item {
     channel: ChannelId,
     /// The message it went with; `None` while it is in the draft.
@@ -190,9 +206,9 @@ struct Item {
     /// The run whose result counts; an older one's file is withdrawn.
     run: u64,
     cancel: CancellationToken,
-    /// An earlier copy on the server under another name, withdrawn once the
-    /// new one is there: a failed upload loses nothing.
-    replaces: Option<String>,
+    /// The last copy under another name, withdrawn once the new one is
+    /// there: a failed upload loses nothing, and changing back takes it up.
+    replaces: Option<Copy>,
 }
 
 impl Item {
@@ -223,7 +239,12 @@ impl Item {
     fn stop(&mut self) -> Vec<String> {
         self.cancel.cancel();
         self.run += 1;
-        let mut ids: Vec<String> = self.replaces.take().into_iter().collect();
+        let mut ids: Vec<String> = self
+            .replaces
+            .take()
+            .map(|c| c.reply.id)
+            .into_iter()
+            .collect();
         if let Status::Done { reply, .. } = &self.status {
             ids.push(reply.id.clone());
         }
@@ -348,15 +369,45 @@ struct Job {
 }
 
 impl Job {
-    async fn run(self, first: Option<String>) {
+    async fn run(self, mut first: Option<String>) {
+        loop {
+            let result = self.attempt(&mut first).await;
+            if let Some(id) = first.take() {
+                self.give_back(id);
+            }
+            let Some(result) = result else {
+                return;
+            };
+            let Err(UploadFailure::Upload(UploadError::RateLimited { retry_after })) = result
+            else {
+                return self.settle(result);
+            };
+            self.sent.store(0, Ordering::Relaxed);
+            self.update(|item| item.status = Status::Waiting);
+            let (least, most) = PAUSE_BOUNDS;
+            let pause = retry_after.unwrap_or(DEFAULT_PAUSE).clamp(least, most);
+            // Cancel safety: nothing of the file is on the server.
+            tokio::select! {
+                () = self.cancel.cancelled() => return,
+                () = tokio::time::sleep(pause) => {}
+            }
+        }
+    }
+
+    /// Uploads the file once; `None` when it was cancelled before the server
+    /// could have it. Takes `first` once that was withdrawn.
+    async fn attempt(
+        &self,
+        first: &mut Option<String>,
+    ) -> Option<Result<UploadReply, UploadFailure>> {
         // Cancel safety: nothing was sent yet; all of it may be dropped.
         let ready = tokio::select! {
-            () = self.cancel.cancelled() => return,
+            () = self.cancel.cancelled() => return None,
             r = self.prepare(first) => r,
         };
         let (body, _permit) = match ready {
             Ok(r) => r,
-            Err(f) => return self.settle(Err(f)),
+            Err(f) => return Some(Err(f)),
         };
         let total = body.size();
         self.update(|item| {
@@ -374,22 +425,22 @@ impl Job {
             r = &mut upload => r,
             () = self.cancel.cancelled() => {
                 if self.sent.load(Ordering::Relaxed) < total {
-                    return;
+                    return None;
                 }
                 tokio::select! {
-                    () = self.ended.cancelled() => return,
+                    () = self.ended.cancelled() => return None,
                     r = upload => r,
                 }
             }
         };
-        self.settle(result.map_err(UploadFailure::Upload));
+        Some(result.map_err(UploadFailure::Upload))
     }
 
     /// Opens the file, checks its size, frees the old copy's space and
     /// waits for a turn.
     async fn prepare(
         &self,
-        first: Option<String>,
+        first: &mut Option<String>,
     ) -> Result<
         (
             owncord_transport::UploadBody,
@@ -403,15 +454,23 @@ impl Job {
                 max: self.max_bytes,
             });
         }
-        if let Some(id) = first {
+        if let Some(id) = first.clone() {
             // Best effort, as every withdrawal.
             let _ = self.source.withdraw(id).await;
+            *first = None;
         }
         let permit = Arc::clone(&self.permits)
             .acquire_owned()
             .await
             .map_err(|_| UploadFailure::Cancelled)?;
         Ok((body, permit))
+    }
+
+    /// Withdraws the old copy when the upload ended before it did.
+    fn give_back(&self, id: String) {
+        if let Some(live) = self.inner.lock().get(&self.session) {
+            self.inner.withdraw(live, vec![id]);
+        }
     }
 
     /// Changes the item, if this run still counts.
@@ -438,7 +497,7 @@ impl Job {
         let withdraw = match (item, result) {
             (Some(item), Ok(reply)) => {
                 item.status = Status::Done { reply, at_ms };
-                item.replaces.take()
+                item.replaces.take().map(|c| c.reply.id)
             }
             (Some(item), Err(f)) => {
                 item.status = Status::Failed(f);
@@ -612,15 +671,30 @@ impl Uploads {
 
     /// Marks a file of a draft as a spoiler, or takes the mark off. The mark
     /// is part of the name (`SPOILER_`), so the file goes up again under the
-    /// new one; the old copy is withdrawn once that has landed.
+    /// new one; the old copy is withdrawn once that has landed. Changing back
+    /// before that takes the old copy up again.
     pub fn toggle_spoiler(&self, session: SessionId, id: UploadId) {
         self.with_draft_item(session, id, |inner, live| {
             let Some(item) = live.items.get_mut(&id) else {
                 return;
             };
-            item.file.name = toggled_spoiler_name(&item.file.name);
-            if let Status::Done { reply, .. } = &item.status {
-                item.replaces = Some(reply.id.clone());
+            let name = toggled_spoiler_name(&item.file.name);
+            let before = std::mem::replace(&mut item.file.name, name);
+            if let Some(old) = item.replaces.take_if(|c| c.name == item.file.name) {
+                item.cancel.cancel();
+                item.run += 1;
+                item.status = Status::Done {
+                    reply: old.reply,
+                    at_ms: old.at_ms,
+                };
+                return;
+            }
+            if let Status::Done { reply, at_ms } = &item.status {
+                item.replaces = Some(Copy {
+                    name: before,
+                    reply: reply.clone(),
+                    at_ms: *at_ms,
+                });
             }
             if !matches!(item.status, Status::Failed(_)) {
                 inner.start(session, live, id, None);
