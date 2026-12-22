@@ -131,6 +131,13 @@ pub enum ConnectionState {
     },
     /// `SERVER_BUSY`: waiting silently.
     ServerBusy,
+    /// The server answered, but this build could not read what it sent at
+    /// sign-in (`auth_ok` or `ready`), so there is nothing to show. Waiting
+    /// before the next dial, which asks for the full state again.
+    Unreadable {
+        /// When the next dial starts.
+        retry_at: std::time::Instant,
+    },
     /// `server_restart` announced the drop in this many seconds.
     RestartCountdown {
         /// Seconds announced.
@@ -159,6 +166,9 @@ pub enum VoiceSignal {
         /// announcement: the server no longer lists a call held here, and a
         /// [`VoiceSignal::Resumed`] with `after_restart` follows.
         after_restart: bool,
+        /// Every entry of the roster was read. When not, a call held here
+        /// that it does not list may still be the server's.
+        complete: bool,
     },
     /// The socket is authenticated again (after `ready` when there was a
     /// full resync, otherwise after `auth_ok`).
@@ -263,11 +273,13 @@ impl std::fmt::Debug for VoiceSignal {
                 me,
                 roster,
                 after_restart,
+                complete,
             } => f
                 .debug_struct("Ready")
                 .field("me", me)
                 .field("roster", &roster.len())
                 .field("after_restart", after_restart)
+                .field("complete", complete)
                 .finish(),
             Self::Resumed { me, after_restart } => f
                 .debug_struct("Resumed")
@@ -684,7 +696,8 @@ pub struct SessionCounters {
     pub duplicates: AtomicU64,
     /// Frames of a type this build does not know.
     pub unknown_types: AtomicU64,
-    /// Known sequenced frames that failed typed decode.
+    /// Known frames, and entries of `ready` and `channel_activity`, that
+    /// failed typed decode.
     pub decode_failures: AtomicU64,
     /// Attempts ended because the reducer queue was full.
     pub reader_overflows: AtomicU64,
@@ -1236,6 +1249,8 @@ enum Wait {
     Restart(Instant),
     /// `SERVER_BUSY`: wait at least this long.
     Busy(Duration),
+    /// The sign-in frames could not be read; may be cut short like `For`.
+    Unreadable(Duration),
 }
 
 enum AttemptEnd {
@@ -1246,6 +1261,8 @@ enum AttemptEnd {
     Busy(Duration),
     /// A `cseq` gap or unreadable frame: redial now with `last_seq`.
     GapResume,
+    /// `auth_ok` or `ready` did not decode: the connection is of no use.
+    Unreadable,
     /// A terminal outcome.
     Terminal(TerminalReason),
     /// Teardown began: the writer is kept for the final frames.
@@ -1330,6 +1347,9 @@ struct AttemptCtx {
     last_tick: Instant,
     last_tick_wall: u64,
     expect_ready: bool,
+    /// `auth_ok` named a replay source this build does not know: a `ready`
+    /// that comes anyway starts a new seq epoch.
+    source_unknown: bool,
 }
 
 struct RestartPlan {
@@ -1384,6 +1404,8 @@ struct Task {
     backoff: Backoff,
     attempts: u64,
     full_state_owed: bool,
+    /// The last attempt ended with a sign-in that could not be read.
+    unreadable: bool,
     wake_next_dial: bool,
     leave_owed: bool,
     /// `voice_leave` frames queued to a writer and not yet written.
@@ -1517,6 +1539,7 @@ impl Task {
             rev: Rev::default(),
             attempts: 0,
             full_state_owed: false,
+            unreadable: false,
             wake_next_dial: false,
             leave_owed: p.leave_owed,
             leaves_unwritten: Arc::new(AtomicUsize::new(0)),
@@ -1777,6 +1800,11 @@ impl Task {
                             Wait::Now
                         }
                         AttemptEnd::Busy(d) => Wait::Busy(d),
+                        AttemptEnd::Unreadable => {
+                            // Never a healthy connection: the wait grows.
+                            self.unreadable = true;
+                            Wait::Unreadable(self.backoff.fail(&mut self.rng))
+                        }
                         AttemptEnd::GapResume => Wait::Now,
                         AttemptEnd::Dropped { healthy } => self.after_drop(healthy),
                         AttemptEnd::Stopped => Wait::Now,
@@ -1824,6 +1852,13 @@ impl Task {
             Wait::Busy(d) => {
                 self.set_state(ConnectionState::ServerBusy);
                 (Instant::now() + d, false)
+            }
+            Wait::Unreadable(d) => {
+                let until = Instant::now() + d;
+                self.set_state(ConnectionState::Unreadable {
+                    retry_at: until.into_std(),
+                });
+                (until, true)
             }
             Wait::Restart(at) => {
                 self.set_state(ConnectionState::Reconnecting {
@@ -1909,6 +1944,7 @@ impl Task {
             last_tick: now,
             last_tick_wall: self.clock.now_ms(),
             expect_ready: false,
+            source_unknown: false,
         };
         let mut tasks = JoinSet::new();
         tasks.spawn(reader_task(
@@ -1937,7 +1973,7 @@ impl Task {
         // auth: last_seq is the applied watermark (D-30).
         let auth = Auth {
             token: self.token.clone(),
-            last_seq: self.seq.applied,
+            last_seq: self.seq.last_seq(),
             epoch: PROTOCOL_EPOCH,
             active_channel_id: self.subs.panes().main_channel,
             full_state: self.full_state_owed,
@@ -2332,7 +2368,14 @@ impl Task {
                     self.on_auth_ok(&ok, live, ctx);
                     None
                 }
-                Err(_) => Some(AttemptEnd::Dropped { healthy: None }),
+                Err(_) => {
+                    bump(&self.counters.decode_failures);
+                    // The server answered and took the account: the sign-in
+                    // did not time out.
+                    self.first_auth = None;
+                    self.full_state_owed = true;
+                    Some(AttemptEnd::Unreadable)
+                }
             },
             Some(ServerMsgType::AuthError) => {
                 let err = env.decode::<AuthError>().ok();
@@ -2392,15 +2435,21 @@ impl Task {
         let d = self.domain.server_mut().apply_auth_ok(ok);
         self.emit(d);
         ctx.expect_ready = ok.replay_source == ReplaySource::None;
+        ctx.source_unknown = ok.replay_source == ReplaySource::Unknown;
         self.replay.auth_ok(!ctx.expect_ready, self.clock.now_ms());
         if ctx.expect_ready {
-            // A new seq epoch: watermark 0, duplicate filter cleared. Only a
-            // full resync settles an owed `full_state`; a replay leaves it
-            // owed for the next auth.
+            // A new seq epoch: watermark 0, duplicate filter cleared.
             self.seq.new_epoch();
-            self.full_state_owed = false;
         }
-        self.set_state(ConnectionState::Connected { attempt: live.id });
+        // Only a `ready` that was read settles an owed `full_state`; a
+        // replay leaves it owed for the next auth.
+        self.full_state_owed |= ctx.expect_ready;
+        // After a sign-in that could not be read, this one counts once its
+        // `ready` was: the banner would blink away on every try.
+        self.unreadable &= ctx.expect_ready;
+        if !self.unreadable {
+            self.set_state(ConnectionState::Connected { attempt: live.id });
+        }
         // Step 5: a leave owed from while the socket was down, or queued to
         // the previous socket and never written, before ready.
         let unwritten = self.leaves_unwritten.swap(0, Ordering::AcqRel) > 0;
@@ -2432,6 +2481,10 @@ impl Task {
             self.signal_resumed();
         }
         let now_ms = self.server_now_ms();
+        // At the same moment as the check below: the `ready` that follows
+        // may correct the clock, and an entry skipped here would then
+        // neither be sent nor held.
+        self.hold_lapsed(now_ms);
         for id in self.domain.outbox_mut().after_auth_ok(now_ms) {
             self.write_outbox(id, new_request_id(), live);
         }
@@ -2473,6 +2526,18 @@ impl Task {
         let next = self.rev.next();
         let decoded = match kind {
             ServerMsgType::Ready => decode(env).map(|r: Ready| {
+                if std::mem::take(&mut ctx.source_unknown) {
+                    self.seq.new_epoch();
+                    ctx.expect_ready = true;
+                }
+                self.seq.settle();
+                self.full_state_owed = false;
+                if std::mem::take(&mut self.unreadable) {
+                    self.set_state(ConnectionState::Connected { attempt: live.id });
+                }
+                self.counters
+                    .decode_failures
+                    .fetch_add(u64::from(r.skipped()), Ordering::Relaxed);
                 let offset = r.server_time_ms.and_then(|t| {
                     i64::try_from(self.clock.now_ms())
                         .ok()
@@ -2510,8 +2575,9 @@ impl Task {
                 if let Some(me) = self.domain.me().map(|m| m.id) {
                     self.voice(VoiceSignal::Ready {
                         me,
-                        roster: r.voice_states.clone(),
+                        roster: r.voice_states.to_vec(),
                         after_restart: self.restart_recovery,
+                        complete: r.voice_states.skipped() == 0,
                     });
                 }
                 self.resignal_refilled(&fills);
@@ -2563,6 +2629,9 @@ impl Task {
                 }
             }),
             ServerMsgType::ChannelActivity => decode(env).map(|a: ChannelActivity| {
+                self.counters
+                    .decode_failures
+                    .fetch_add(u64::from(a.channels.skipped()), Ordering::Relaxed);
                 // Judged before the counters take the entries in: an entry
                 // at or below the channel's newest known message was seen.
                 let domain = &self.domain;
@@ -2829,6 +2898,12 @@ impl Task {
             // A known frame that fails typed decode: its seq is consumed by
             // the caller, full state is owed, and a gap resume is armed.
             bump(&self.counters.decode_failures);
+            if kind == ServerMsgType::Ready {
+                // Sent once and without a `seq`: nothing would bring it
+                // again on this socket.
+                self.full_state_owed = true;
+                return Some(AttemptEnd::Unreadable);
+            }
             if env.seq.is_some() {
                 self.full_state_owed = true;
                 self.arm_gap(ctx);
@@ -3238,6 +3313,11 @@ impl Task {
         for id in changed {
             self.echo_changed(id);
         }
+        self.hold_lapsed(now_ms);
+    }
+
+    /// Holds the entries whose uploads may be gone, and asks for new ones.
+    fn hold_lapsed(&mut self, now_ms: u64) {
         for id in self.domain.outbox_mut().hold_lapsed(now_ms) {
             self.echo_changed(id);
             if let Some(settled) = self.file_sends.get(&id) {

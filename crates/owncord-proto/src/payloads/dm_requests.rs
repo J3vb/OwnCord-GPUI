@@ -90,7 +90,7 @@ pub struct DmRequestPreview {
     #[serde(default)]
     pub content: String,
     /// When it was sent (RFC 3339).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::wire::time")]
     pub timestamp: String,
 }
 
@@ -121,10 +121,10 @@ pub struct DmRequest {
     #[serde(default)]
     pub preview: Option<DmRequestPreview>,
     /// When the request was staged (RFC 3339).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::wire::time")]
     pub created_at: String,
     /// When a decision landed; `null` while pending.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::wire::opt_time")]
     pub decided_at: Option<String>,
 }
 
@@ -146,7 +146,7 @@ pub struct DmRequestItem {
     #[serde(default)]
     pub preview: Option<DmRequestPreview>,
     /// When the request was staged (RFC 3339).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::wire::time")]
     pub created_at: String,
 }
 

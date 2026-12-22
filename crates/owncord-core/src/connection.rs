@@ -174,8 +174,11 @@ impl WallClock for SystemClock {
 pub struct SeqState {
     /// Seq epochs started (a full resync starts a new one).
     pub epoch: u64,
-    /// The highest seq applied in this epoch; sent as `auth.last_seq`.
+    /// The highest seq applied in this epoch.
     pub applied: u64,
+    /// The last epoch's watermark, while the `ready` that replaces its
+    /// state has not been read.
+    unsettled: Option<u64>,
 }
 
 /// What to do with a sequenced frame.
@@ -189,9 +192,23 @@ pub enum SeqVerdict {
 
 impl SeqState {
     /// `auth_ok` with `replay_source: "none"`: a new epoch, watermark 0.
+    /// [`SeqState::last_seq`] keeps the old one until [`SeqState::settle`].
     pub fn new_epoch(&mut self) {
+        self.unsettled.get_or_insert(self.applied);
         self.epoch = self.epoch.saturating_add(1);
         self.applied = 0;
+    }
+
+    /// The new epoch's `ready` was read.
+    pub fn settle(&mut self) {
+        self.unsettled = None;
+    }
+
+    /// The `auth.last_seq` of the next dial. Until a `ready` was read this
+    /// is still the last epoch's: the server takes 0 for a client that
+    /// starts afresh and ends the call its last connection held.
+    pub fn last_seq(&self) -> u64 {
+        self.unsettled.unwrap_or(self.applied)
     }
 
     /// Classifies `seq`.
@@ -332,6 +349,12 @@ mod tests {
             SeqVerdict::Apply,
             "a lower server seq is new in a new epoch"
         );
+        s.applied(2);
+        assert_eq!(s.last_seq(), 5, "no `ready` was read yet");
+        s.new_epoch();
+        assert_eq!(s.last_seq(), 5);
+        s.settle();
+        assert_eq!(s.last_seq(), 0);
     }
 
     #[test]

@@ -820,6 +820,11 @@ has 44 client-to-server and 78 server-to-client types.
   type-flip contract test).
 - `Debug` on envelopes and content-bearing payloads prints type, seq, cseq and
   size only (LOG-3).
+- The lists a frame carries once (`ready`, `channel_activity`, `GET /dms`) are
+  `Entries<T>`: an entry this build cannot read is left out and counted as a
+  decode failure, the others are used (D-260).
+- Every server time is RFC 3339 once decoded; the server also writes the
+  database's `YYYY-MM-DD HH:MM:SS`, UTC (D-261, G-620).
 - Limits: WS message and frame 2 MiB; REST JSON 4 MiB default with per-route
   caps; serde recursion limit on.
 - Outbound frames are built from typed structs only (`ClientFrame<T>`).
@@ -1671,7 +1676,7 @@ speaker and camera choices stay behind.
 | Concurrency | `loom` for the mailbox and the accumulator; fake-server interleaving tests | every PR |
 | Protocol contract | Fixture replay (decode, type flips, c2s key sets, coverage meter) | every PR |
 | Session | Scripted fake server through the real session: fresh connect, resume, replay with stalled reducer (500 sequenced frames, socket cut, every seq applied once; once with `replay_source: "buffer"` and once with `"none"` and a lower server seq), cseq gap and first cseq, `SERVER_BUSY`, `server_restart`, self-replace, auth failure, epoch refusal, wake, half-open, oversize frames, focus during reconnect, outbox across resync, teardown during in-flight `voice_token` | every PR |
-| Integration | Real OwnCord server built at the pinned commit, one per test (`owncord-realserver-tests`, `scripts/realserver.sh`, D-32): TLS pin flow, sign-in with TOTP, fan-out, resume after a cut, call ownership across devices, teardown with an in-flight `voice_token` | PR (Linux); nightly three passes at the pin plus one against OwnCord `dev` head |
+| Integration | Real OwnCord server built at the pinned commit, one per test (`owncord-realserver-tests`, `scripts/realserver.sh`, D-32): TLS pin flow, sign-in with TOTP, fan-out, resume after a cut, call ownership across devices, teardown with an in-flight `voice_token`, a used account and the recorded shapes the fake is held to (D-262) | PR (Linux); nightly three passes at the pin plus one against OwnCord `dev` head |
 | Voice | E2EE golden vectors (PR); local LiveKit join with synthetic audio (path-filtered); interop with the current client and call-move between the two clients, both ways, Linux and Windows (`tests/interop`, `.github/workflows/interop.yml`, D-58: path-filtered PR, nightly, manual gate) | as listed |
 | UI | `#[gpui::test]`: wiring, keyboard paths, layout bounds at 3 sizes, list virtualisation counters, VisiblePanes derivation | every PR |
 | Visual | Golden screenshots on lavapipe, perceptual diff | nightly, advisory until stable |

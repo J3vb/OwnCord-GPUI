@@ -15,6 +15,7 @@
 pub mod clock;
 pub mod mem;
 pub mod server;
+pub mod shape;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -33,6 +34,7 @@ pub use server::{
     AROUND_PAGE, FakeSearch, FakeServer, HISTORY_PAGE, MOVED, Script, ServerConn, UploadFault,
     VirtualDevice,
 };
+pub use shape::Shapes;
 
 /// Errors building the TLS fake.
 #[derive(Debug, thiserror::Error)]
