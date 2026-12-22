@@ -271,13 +271,16 @@ fn row(
         .upgrade()
         .map(|s| s.read(cx).affordances_for(&r.row, cx))
         .unwrap_or_default();
-    let quick = ctx
-        .models
-        .read(cx)
-        .recent_emoji
-        .read(cx)
-        .quick(super::message_actions::QUICK_REACTIONS);
-    let toolbar = super::message_actions::hover_bar(&r.row, ix, gates, &ctx.shell, &quick);
+    let toolbar = {
+        let (row, ctx) = (Arc::clone(&r.row), Rc::clone(ctx));
+        move |cx: &mut App| {
+            let recent = &ctx.models.read(cx).recent_emoji;
+            let quick = recent
+                .read(cx)
+                .quick(super::message_actions::QUICK_REACTIONS);
+            super::message_actions::hover_bar(&row, ix, gates, &ctx.shell, &quick)
+        }
+    };
     let menu = super::message_actions::menu_source(&r.row, &ctx.shell);
     let opener = || {
         super::viewer::Opener::new(
@@ -358,7 +361,10 @@ fn row(
                 reply_quote(&r.row, ctx.window.read(cx))
                     .map(|q| ReplyLine::new(q).into_any_element()),
             )
-            .toolbar(toolbar)
+            .toolbar(
+                ElementId::NamedInteger("message-actions".into(), ix as u64),
+                toolbar,
+            )
             .footer(reactions(&r.row, ix, gates.react, ctx))
             .when_some(r.local_time, |v, local| {
                 v.time_detail(
