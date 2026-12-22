@@ -493,6 +493,11 @@ impl DomainState {
         out
     }
 
+    /// The viewer marks `channel` as read (see [`crate::read_state`]).
+    pub fn mark_read(&mut self, channel: ChannelId) -> Option<DeltaKind> {
+        self.read.mark(channel)
+    }
+
     /// A mark that could not be written goes back in the queue.
     pub fn requeue_mark(&mut self, channel: ChannelId, id: owncord_proto::MessageId) {
         self.read.requeue(channel, id);

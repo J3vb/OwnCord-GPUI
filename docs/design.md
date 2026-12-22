@@ -241,6 +241,7 @@ time, so the current client is also the reference for any state not drawn.
 | UI-33 | Search filters | Typed in the field with suggestions |
 | UI-34 | First-run import | A card in the sign-in server list |
 | UI-35 | Short messages (toasts) | Cards with an icon in the bottom right corner |
+| UI-36 | Channel and category menus | A right-click menu with submenus |
 | UI-37 | Notifications settings: sounds | A tile per sound |
 
 ## UI-15 Settings window
@@ -471,6 +472,29 @@ time, so the current client is also the reference for any state not drawn.
 - The same toast again adds to a count. At most five show: the oldest that
   would leave by itself gives way first.
 - Optional: a second, quieter line and one button.
+
+## UI-36 Channel and category menus
+
+![UI-36](design/36A-channel-menu.png)
+
+- Right click on a channel: a heading ("CHANNEL #games"), then Mark as Read
+  (grey when there is nothing to read), Mute Channel, Notification Settings
+  and Copy Link.
+- Mute Channel opens the lengths beside the menu: 15 minutes, 1, 3, 8 and 24
+  hours, and Until I turn it back on. While muted the entry is Unmute Channel
+  with the end of a timed mute under it.
+- Notification Settings opens four radio entries: Use Server Default (with the
+  level that gives), All messages, Only @mentions, Nothing.
+- A voice channel's menu holds only Mark as Read, while its row shows a
+  mention.
+- A muted channel's row is dimmed and shows no plain unread; a mention still
+  brightens it.
+- Click on a category to fold it (its arrow turns right). Folded, it still
+  shows the open channel, channels with mentions, unread channels that are not
+  muted, and rooms with people in them. Folds are kept per server and survive
+  a restart; the next and previous channel keys pass over a folded category.
+- Right click on a category: Mark Category as Read, Expand or Collapse
+  Category, Collapse All Categories.
 
 ## UI-37 Notifications settings: sounds
 

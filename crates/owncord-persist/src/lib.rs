@@ -21,6 +21,7 @@ pub mod document;
 mod error;
 pub mod identity_pins;
 pub mod import_state;
+pub mod layout;
 pub mod notify_choices;
 pub mod part_file;
 pub mod paths;
@@ -43,6 +44,9 @@ pub use identity_pins::{
     MAX_IDENTITY_PIN_VALUE_BYTES,
 };
 pub use import_state::ImportStateFile;
+pub use layout::{
+    LayoutFile, MAX_LAYOUT_FIELD_BYTES, MAX_LAYOUT_GROUPS, MAX_LAYOUT_SERVERS, ServerLayout,
+};
 pub use notify_choices::{
     MAX_NOTIFY_CHANNELS, MAX_NOTIFY_FIELD_BYTES, MAX_NOTIFY_SERVERS, NotifyChoicesFile,
     NotifyServerEntry,

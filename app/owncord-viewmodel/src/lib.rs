@@ -24,6 +24,7 @@ pub mod emoji_catalog;
 pub mod files;
 #[cfg(feature = "fixtures")]
 pub mod fixtures;
+pub mod layout;
 pub mod media_layout;
 pub mod member_groups;
 pub mod member_list;
@@ -49,6 +50,7 @@ pub use direct::{DirectMessages, DmEntry, title_of};
 pub use dm_tabs::{DmTabs, MAX_OPEN_TABS};
 pub use dm_view::{DirectTab, DmView};
 pub use emoji_catalog::{EmojiCatalog, EmojiGroup, RecentEmoji};
+pub use layout::{FoldedRow, Layout};
 pub use media_layout::{Mosaic, Tile, is_picture};
 pub use member_groups::{GroupEntry, GroupKind, MemberGroup};
 pub use member_list::{Member, MemberList};

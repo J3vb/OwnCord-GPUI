@@ -32,6 +32,7 @@ use serde_json::{Map, Value};
 use tokio::sync::{Notify, mpsc, oneshot};
 
 use crate::import::{ImportState, ImportStateSink};
+use crate::layout::{LayoutFile, LayoutSink};
 use crate::notify_choices::{NotifyChoices, NotifyChoicesSink};
 use crate::profiles::{ProfileSink, ProfileStore, SavedServer};
 use crate::settings::{SettingsSink, SettingsStore};
@@ -107,6 +108,12 @@ impl ImportStateSink for DocSink<ImportStateFile> {
 
 impl NotifyChoicesSink for DocSink<NotifyChoicesFile> {
     fn choices_changed(&self, file: &NotifyChoicesFile) {
+        self.changed(file.clone());
+    }
+}
+
+impl LayoutSink for DocSink<LayoutFile> {
+    fn layout_changed(&self, file: &LayoutFile) {
         self.changed(file.clone());
     }
 }
@@ -235,6 +242,8 @@ pub struct Persistence {
     /// Its file did not load or is from a newer version: changes to the
     /// choices last for this run only.
     pub notify_blocked: bool,
+    /// The window layout as loaded, and where its changes are saved.
+    pub layout: (LayoutFile, Option<Arc<dyn LayoutSink>>),
     /// The loaded `settings.json` values, for [`Self::attach_settings`].
     settings: Map<String, Value>,
     /// `None` when settings are not saved this run.
@@ -263,6 +272,7 @@ impl Persistence {
             import_state: Arc::new(ImportState::new(None, None)),
             notify_choices: Arc::default(),
             notify_blocked: false,
+            layout: (LayoutFile::default(), None),
             settings: Map::new(),
             settings_saver: None,
             stop: None,
@@ -304,6 +314,7 @@ impl Persistence {
         let pins = load_pins(paths.pins_file(), &outbox, &mut problems);
         let profiles = load_profiles(paths.profiles_file(), &outbox, &mut problems);
         let import_state = Arc::new(load_import_state(paths.import_state_file(), &outbox));
+        let layout = load_layout(&paths.layout_file(), &outbox);
         let (notify_choices, notify_blocked) =
             load_notify_choices(&paths.notifications_file(), &outbox);
         let pins_path = paths.identity_pins_file();
@@ -329,6 +340,7 @@ impl Persistence {
             import_state,
             notify_choices: Arc::new(notify_choices),
             notify_blocked,
+            layout,
             settings,
             settings_saver,
             stop: Some(stop),
@@ -489,6 +501,29 @@ fn load_notify_choices(path: &std::path::Path, outbox: &Arc<Outbox>) -> (NotifyC
     });
     let blocked = sink.is_none();
     (NotifyChoices::new(file, sink), blocked)
+}
+
+/// The saved window layout. A file that does not load is left as it is and
+/// the window starts unfolded; changes last for this run only.
+fn load_layout(
+    path: &std::path::Path,
+    outbox: &Arc<Outbox>,
+) -> (LayoutFile, Option<Arc<dyn LayoutSink>>) {
+    let doc = match LayoutFile::load(path) {
+        Ok(doc) => doc,
+        Err(e) => {
+            tracing::warn!(error = %e, "window layout not loaded; the file is left as it is");
+            return (LayoutFile::default(), None);
+        }
+    };
+    let file = doc.value.clone();
+    let sink = (doc.access() == owncord_persist::Access::ReadWrite).then(|| {
+        Arc::new(DocSink {
+            doc: Mutex::new(doc),
+            outbox: Arc::clone(outbox),
+        }) as Arc<dyn LayoutSink>
+    });
+    (file, sink)
 }
 
 fn load_profiles(

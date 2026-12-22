@@ -120,6 +120,12 @@ impl AppPaths {
         self.config.join("notifications.json")
     }
 
+    /// The window layout.
+    #[must_use]
+    pub fn layout_file(&self) -> PathBuf {
+        self.config.join("layout.json")
+    }
+
     /// `<config>/profiles.json`.
     #[must_use]
     pub fn profiles_file(&self) -> PathBuf {

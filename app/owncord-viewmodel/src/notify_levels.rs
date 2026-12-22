@@ -46,6 +46,12 @@ impl NotifyLevels {
         self.choices.level(server, channel, self.global(), admin)
     }
 
+    /// The level a channel of `server` follows without one of its own.
+    #[must_use]
+    pub fn inherited(&self, server: &str, admin: AdminLevels) -> Level {
+        self.choices.inherited(server, self.global(), admin)
+    }
+
     /// The level a server's admin default gives, while it is what counts for
     /// someone without a choice of their own; `None` when the global level
     /// does (no default, or one louder than it).

@@ -936,6 +936,36 @@ pub enum Key {
     ActionReactWith,
     /// The message menu's Copy Text.
     MenuCopyText,
+    /// The channel menu's heading, before the channel's name.
+    MenuChannel,
+    /// The channel menu's entry that reads the channel.
+    MenuMarkRead,
+    /// The channel menu's entry that opens the mute lengths.
+    MenuMute,
+    /// The channel menu's entry that ends a mute.
+    MenuUnmute,
+    /// A mute length: `{count}` minutes.
+    MenuMuteMinutes,
+    /// A mute length: one hour.
+    MenuMuteHour,
+    /// A mute length: `{count}` hours.
+    MenuMuteHours,
+    /// A mute without an end.
+    MenuMuteForever,
+    /// The channel menu's entry that opens its notification levels.
+    MenuNotifySettings,
+    /// The channel follows the server; `{level}` is what that gives.
+    MenuNotifyDefault,
+    /// The channel menu's entry that copies a link to it.
+    MenuCopyLink,
+    /// The category menu's entry that reads its channels.
+    MenuMarkCategoryRead,
+    /// The category menu's entry that unfolds it.
+    MenuExpandCategory,
+    /// The category menu's entry that folds it.
+    MenuCollapseCategory,
+    /// The category menu's entry that folds every category.
+    MenuCollapseAll,
     /// The message menu's Pin Message.
     MenuPin,
     /// The message menu's Unpin Message.
@@ -1679,6 +1709,21 @@ fn english(key: Key) -> &'static str {
         Key::ActionMore => "More",
         Key::ActionReactWith => "React with {name}",
         Key::MenuCopyText => "Copy Text",
+        Key::MenuChannel => "Channel",
+        Key::MenuMarkRead => "Mark as Read",
+        Key::MenuMute => "Mute Channel",
+        Key::MenuUnmute => "Unmute Channel",
+        Key::MenuMuteMinutes => "For {count} Minutes",
+        Key::MenuMuteHour => "For 1 Hour",
+        Key::MenuMuteHours => "For {count} Hours",
+        Key::MenuMuteForever => "Until I turn it back on",
+        Key::MenuNotifySettings => "Notification Settings",
+        Key::MenuNotifyDefault => "Use Server Default ({level})",
+        Key::MenuCopyLink => "Copy Link",
+        Key::MenuMarkCategoryRead => "Mark Category as Read",
+        Key::MenuExpandCategory => "Expand Category",
+        Key::MenuCollapseCategory => "Collapse Category",
+        Key::MenuCollapseAll => "Collapse All Categories",
         Key::MenuPin => "Pin Message",
         Key::MenuUnpin => "Unpin Message",
         Key::MenuDelete => "Delete Message",

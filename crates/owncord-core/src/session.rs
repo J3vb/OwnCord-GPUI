@@ -364,6 +364,13 @@ pub enum SessionCommand {
         /// The channel, DM or thread.
         channel: ChannelId,
     },
+    /// Mark channels, DMs or threads as read without opening them: their
+    /// badges clear at once, the marks go out as the rate allows (kept
+    /// while offline).
+    MarkRead {
+        /// Which ones.
+        channels: Vec<ChannelId>,
+    },
     /// `voice_join` (the orchestrator decides `user_initiated`).
     VoiceJoin {
         /// The envelope id.
@@ -561,6 +568,7 @@ impl std::fmt::Debug for SessionCommand {
             Self::Send { .. } => "Send",
             Self::Retry { .. } => "Retry",
             Self::Discard { .. } => "Discard",
+            Self::MarkRead { .. } => "MarkRead",
             Self::Typing { .. } => "Typing",
             Self::VoiceJoin { .. } => "VoiceJoin",
             Self::VoiceLeave { .. } => "VoiceLeave",
@@ -2866,6 +2874,16 @@ impl Task {
                         window: WindowKey(c),
                         key: MessageKey::Local(id),
                     }]);
+                }
+            }
+            SessionCommand::MarkRead { channels } => {
+                let read = channels
+                    .into_iter()
+                    .filter_map(|c| self.domain.mark_read(c))
+                    .collect();
+                self.emit(read);
+                if let Some(l) = live {
+                    self.send_marks(l);
                 }
             }
             SessionCommand::Typing { channel } => {

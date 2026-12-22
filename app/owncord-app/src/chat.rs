@@ -75,6 +75,13 @@ impl ChatActions for ClientChat {
         }
     }
 
+    fn mark_read(&self, session: SessionId, channels: Vec<ChannelId>, cx: &mut App) {
+        crate::idle::note_activity(&self.0, cx);
+        if let Err(e) = self.0.mark_read(session, channels) {
+            tracing::warn!(error = %e, "channels not marked as read");
+        }
+    }
+
     fn message_action(
         &self,
         session: SessionId,

@@ -22,6 +22,7 @@ use crate::channel_tree::ChannelTree;
 use crate::composer_draft::ComposerDrafts;
 use crate::direct::DirectMessages;
 use crate::emoji_catalog::RecentEmoji;
+use crate::layout::Layout;
 use crate::member_list::MemberList;
 use crate::message_window::MessageWindow;
 use crate::navigator::Navigator;
@@ -88,6 +89,8 @@ pub struct ViewModels {
     pub threads: Entity<ThreadList>,
     /// The user's notification levels and mutes, by server.
     pub notify_levels: Entity<NotifyLevels>,
+    /// How the user left the window, by server.
+    pub layout: Entity<Layout>,
     /// The emoji the viewer picked last (picker, quick reactions).
     pub recent_emoji: Entity<RecentEmoji>,
     /// Who is in which voice channel, per session.
@@ -129,6 +132,7 @@ impl ViewModels {
             pins: cx.new(|_| PinChanges::new()),
             threads: cx.new(|_| ThreadList::new()),
             notify_levels: cx.new(|_| NotifyLevels::default()),
+            layout: cx.new(|_| Layout::default()),
             recent_emoji: cx.new(|_| RecentEmoji::new()),
             rosters: HashMap::new(),
             channels: HashMap::new(),
@@ -155,7 +159,20 @@ impl ViewModels {
     /// The notification level in force for `channel` of `session`: the
     /// user's choices, then the admin's defaults (D-232).
     pub fn notify_level(&self, session: SessionId, channel: ChannelId, cx: &App) -> Level {
-        let admin = AdminLevels {
+        self.level_of(session, cx, |levels, key| {
+            levels.level(key, channel, self.admin_levels(session, channel))
+        })
+    }
+
+    /// The level `channel` of `session` follows without one of its own.
+    pub fn inherited_level(&self, session: SessionId, channel: ChannelId, cx: &App) -> Level {
+        self.level_of(session, cx, |levels, key| {
+            levels.inherited(key, self.admin_levels(session, channel))
+        })
+    }
+
+    fn admin_levels(&self, session: SessionId, channel: ChannelId) -> AdminLevels {
+        AdminLevels {
             server: self
                 .policies
                 .get(&session)
@@ -165,10 +182,18 @@ impl ViewModels {
                 .channel(session, channel)
                 .map(|c| c.notification_default)
                 .unwrap_or_default(),
-        };
+        }
+    }
+
+    fn level_of(
+        &self,
+        session: SessionId,
+        cx: &App,
+        ask: impl FnOnce(&NotifyLevels, &str) -> Level,
+    ) -> Level {
         let levels = self.notify_levels.read(cx);
         match self.server_key(session, cx) {
-            Some(key) => levels.level(key, channel, admin),
+            Some(key) => ask(levels, key),
             None => levels.global(),
         }
     }
@@ -180,7 +205,7 @@ impl ViewModels {
     }
 
     /// The server key of `session`: what saved choices are kept under.
-    fn server_key<'a>(&self, session: SessionId, cx: &'a App) -> Option<&'a Arc<str>> {
+    pub fn server_key<'a>(&self, session: SessionId, cx: &'a App) -> Option<&'a Arc<str>> {
         self.servers.read(cx).entry(session).map(|e| &e.key)
     }
 

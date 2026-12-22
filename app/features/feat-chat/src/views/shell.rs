@@ -181,6 +181,7 @@ impl ServerShell {
         );
         let pins = m.pins.clone();
         let threads = m.threads.clone();
+        let (layout, levels) = (m.layout.clone(), m.notify_levels.clone());
         let tz = m.tz().clone();
         let today = today(&tz);
         let mut subs = vec![
@@ -211,6 +212,9 @@ impl ServerShell {
                 this.remeasure_on_new_names(cx);
             }),
             cx.observe(&pins, |this, _, cx| this.sync_pins(cx)),
+            // The sidebar's folds, and its muted channels.
+            cx.observe(&layout, |_, _, cx| cx.notify()),
+            cx.observe(&levels, |_, _, cx| cx.notify()),
             cx.observe(&threads, |this, _, cx| {
                 this.remeasure_thread_starters(cx);
                 this.open_pending_thread(cx);
@@ -816,12 +820,17 @@ impl ServerShell {
 
     fn step_channel(&mut self, step: isize, cx: &mut Context<Self>) {
         let m = self.models.read(cx);
-        let (navigator, tree) = (m.navigator.clone(), m.tree.clone());
+        let navigator = m.navigator.clone();
         let Some(session) = navigator.read(cx).session() else {
             return;
         };
         let from = navigator.read(cx).main_channel();
-        if let Some(next) = tree.read(cx).step_text_channel(from, step) {
+        let layout = m.layout.read(cx);
+        let folded = |key: &owncord_viewmodel::GroupKey| {
+            m.server_key(session, cx)
+                .is_some_and(|server| layout.folded(server, key))
+        };
+        if let Some(next) = m.tree.read(cx).step_text_channel(from, step, folded) {
             navigator.update(cx, |n, cx| {
                 if n.open_channel(session, next) {
                     cx.notify();
@@ -1136,6 +1145,7 @@ mod tests {
             gpui::Task::ready(None)
         }
         fn typing(&self, _: SessionId, _: ChannelId, _: &mut gpui::App) {}
+        fn mark_read(&self, _: SessionId, _: Vec<ChannelId>, _: &mut gpui::App) {}
         fn message_action(
             &self,
             _: SessionId,

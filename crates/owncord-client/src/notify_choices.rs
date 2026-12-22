@@ -184,7 +184,13 @@ impl NotifyChoices {
         admin: AdminLevels,
     ) -> Level {
         self.channel_level(server, channel)
-            .or_else(|| self.server_level(server))
+            .unwrap_or_else(|| self.inherited(server, global, admin))
+    }
+
+    /// The level a channel of `server` follows without one of its own.
+    #[must_use]
+    pub fn inherited(&self, server: &str, global: Level, admin: AdminLevels) -> Level {
+        self.server_level(server)
             .unwrap_or_else(|| default_level(global, admin))
     }
 

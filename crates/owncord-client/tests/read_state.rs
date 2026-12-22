@@ -145,6 +145,38 @@ async fn reading_a_hinted_channel_clears_it_and_marks_it_read() {
     h.shutdown().await;
 }
 
+/// Mark as Read clears the badge and marks the channel up to its newest
+/// message without looking at it.
+#[tokio::test(start_paused = true)]
+async fn a_channel_is_marked_read_from_its_menu() {
+    let server = FakeServer::new();
+    server.add_account(A, 7, "me");
+    let (_client, h, sid) = connect(&server).await;
+    let mut view = DeltaView::default();
+    view_until(&h, &mut view, "ready counters", |v| {
+        v.unread.contains_key(&cid(2))
+    })
+    .await;
+    let id = server.post(2, 9, "hi");
+    server.broadcast(
+        "channel_activity",
+        json!({"channels": [{"channel_id": 2, "message_id": id, "author_id": 9,
+                             "mentions_you": false, "mentions_everyone": false}]}),
+    );
+    view_until(&h, &mut view, "badge", |v| v.unread[&cid(2)].unread == 1).await;
+    h.mark_read(sid, vec![cid(1), cid(2)]).unwrap();
+    view_until(&h, &mut view, "cleared", |v| v.unread[&cid(2)].unread == 0).await;
+    until("mark_read", || {
+        !server.client_frames("mark_read").is_empty()
+    })
+    .await;
+    assert_eq!(
+        server.client_frames("mark_read"),
+        vec![json!({"type": "mark_read", "payload": {"channel_id": 2, "message_id": id}})]
+    );
+    h.shutdown().await;
+}
+
 /// Edge case 2: a `read_state` from another device replaces a channel's
 /// counters, and the channel being read ignores a `mention_count`.
 #[tokio::test(start_paused = true)]

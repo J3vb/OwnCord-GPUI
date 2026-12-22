@@ -19,6 +19,7 @@ pub mod error;
 pub mod flow;
 pub mod images;
 pub mod import;
+pub mod layout;
 pub mod notify;
 pub mod notify_choices;
 pub mod persistence;
@@ -47,6 +48,7 @@ pub use flow::{
     Connected, FlowError, Retry, SavedPassword, ServerHealth, SignInFlow, Target,
     connect_then_remember, profile_key,
 };
+pub use layout::{LayoutFile, LayoutSink};
 pub use notify_choices::NotifyChoices;
 pub use owncord_core::{DmPrivacy, ProfileChanges};
 pub use owncord_persist::AppPaths;

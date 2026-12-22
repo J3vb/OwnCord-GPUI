@@ -116,6 +116,7 @@ impl ChatActions for Chat {
     ) -> gpui::Task<Option<Vec<std::sync::Arc<owncord_client::types::MessageRow>>>> {
         gpui::Task::ready(None)
     }
+    fn mark_read(&self, _: SessionId, _: Vec<ChannelId>, _: &mut App) {}
     fn typing(&self, _: SessionId, channel: ChannelId, _: &mut App) {
         self.0.10.borrow_mut().push(channel);
     }

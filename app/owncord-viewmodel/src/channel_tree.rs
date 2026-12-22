@@ -8,6 +8,7 @@
 //! categories in order of their first channel. Inside a group channels are
 //! sorted by (position, id), text-like before voice.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -26,6 +27,20 @@ pub enum GroupKey {
     Category(CategoryId),
     /// A name-only category (servers that send no category ids).
     Named(Arc<str>),
+}
+
+impl GroupKey {
+    /// The id a folded group is saved under; `None` for the group without a
+    /// header, which does not fold.
+    #[must_use]
+    pub fn id(&self) -> Option<Cow<'static, str>> {
+        match self {
+            Self::Uncategorized => None,
+            Self::VoiceFallback => Some("voice".into()),
+            Self::Category(id) => Some(format!("cat:{id}").into()),
+            Self::Named(name) => Some(format!("name:{name}").into()),
+        }
+    }
 }
 
 /// One group of the tree.
@@ -62,6 +77,14 @@ pub struct ChannelTree {
 
 fn is_text_like(kind: ChannelKind) -> bool {
     matches!(kind, ChannelKind::Text | ChannelKind::Announcement)
+}
+
+fn text_ids<'a>(groups: impl Iterator<Item = &'a ChannelGroup>) -> Vec<ChannelId> {
+    groups
+        .flat_map(|g| g.channels.iter())
+        .filter(|c| is_text_like(c.kind))
+        .map(|c| c.id)
+        .collect()
 }
 
 fn shown(kind: ChannelKind) -> bool {
@@ -172,12 +195,7 @@ impl ChannelTree {
     /// Text-like channels in sidebar order (keyboard navigation and the
     /// channel opened after sign-in).
     pub fn text_channels(&self) -> Vec<ChannelId> {
-        self.groups
-            .iter()
-            .flat_map(|g| g.channels.iter())
-            .filter(|c| is_text_like(c.kind))
-            .map(|c| c.id)
-            .collect()
+        text_ids(self.groups.iter())
     }
 
     /// The first text-like channel in sidebar order.
@@ -186,9 +204,15 @@ impl ChannelTree {
     }
 
     /// The text channel `step` places after (or before, when negative)
-    /// `from` in sidebar order, wrapping around.
-    pub fn step_text_channel(&self, from: Option<ChannelId>, step: isize) -> Option<ChannelId> {
-        let list = self.text_channels();
+    /// `from` in sidebar order, wrapping around and passing over the groups
+    /// `folded` names. A `from` that is passed over steps from the edge.
+    pub fn step_text_channel(
+        &self,
+        from: Option<ChannelId>,
+        step: isize,
+        folded: impl Fn(&GroupKey) -> bool,
+    ) -> Option<ChannelId> {
+        let list = text_ids(self.groups.iter().filter(|g| !folded(&g.key)));
         let len = isize::try_from(list.len()).ok().filter(|l| *l > 0)?;
         let here = from
             .and_then(|f| list.iter().position(|c| *c == f))
@@ -387,9 +411,16 @@ mod tests {
         );
         assert_eq!(t.first_text_channel(), ChannelId::new(1));
         let c2 = ChannelId::new(2).unwrap();
-        assert_eq!(t.step_text_channel(ChannelId::new(1), 1), Some(c2));
-        assert_eq!(t.step_text_channel(Some(c2), 1), ChannelId::new(1), "wraps");
-        assert_eq!(t.step_text_channel(None, -1), Some(c2));
+        let open = |_: &GroupKey| false;
+        assert_eq!(t.step_text_channel(ChannelId::new(1), 1, open), Some(c2));
+        assert_eq!(
+            t.step_text_channel(Some(c2), 1, open),
+            ChannelId::new(1),
+            "wraps"
+        );
+        assert_eq!(t.step_text_channel(None, -1, open), Some(c2));
+        let shut = |k: &GroupKey| *k == GroupKey::Uncategorized;
+        assert_eq!(t.step_text_channel(Some(c2), 1, shut), None);
         let v = ChannelId::new(10).unwrap();
         assert!(t.set_voice_participants(
             v,

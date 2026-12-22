@@ -14,7 +14,7 @@ use owncord_client::platform::{self as os, InstanceLock, InstanceRequest, Platfo
 use owncord_client::types::{CallStatus, ConnectionState, SessionId};
 use owncord_client::{ClientHandle, PersistRoot, Persistence};
 use owncord_ui::DestinationRegistry;
-use owncord_viewmodel::{NotifyLevels, TimeZone, ViewModels, start_pump};
+use owncord_viewmodel::{Layout, NotifyLevels, TimeZone, ViewModels, start_pump};
 
 use crate::alerts;
 use crate::chat::ClientChat;
@@ -165,6 +165,12 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         let (choices, settings) = (Arc::clone(&persistence.notify_choices), handle.settings());
         levels.update(cx, |l, cx| {
             *l = NotifyLevels::new(choices, settings);
+            cx.notify();
+        });
+        let (file, sink) = persistence.layout.clone();
+        let layout = models.read(cx).layout.clone();
+        layout.update(cx, |l, cx| {
+            *l = Layout::new(file, sink);
             cx.notify();
         });
         watchers.push(crate::notifications::end_mutes(&levels, cx));

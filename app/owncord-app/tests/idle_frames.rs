@@ -67,6 +67,7 @@ impl ChatActions for NoChat {
         gpui::Task::ready(None)
     }
     fn typing(&self, _: SessionId, _: ChannelId, _: &mut gpui::App) {}
+    fn mark_read(&self, _: SessionId, _: Vec<ChannelId>, _: &mut gpui::App) {}
     fn message_action(
         &self,
         _: SessionId,

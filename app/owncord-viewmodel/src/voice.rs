@@ -306,6 +306,11 @@ impl VoiceCall {
         self.names.remove(&session);
     }
 
+    /// The session and channel of the call.
+    pub fn place(&self) -> Option<(SessionId, ChannelId)> {
+        call_place(&self.status)
+    }
+
     /// The name of the call's channel, when its session's tree showed it.
     pub fn channel_name(&self) -> Option<Arc<str>> {
         let (session, channel) = call_place(&self.status)?;

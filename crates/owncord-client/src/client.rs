@@ -962,6 +962,22 @@ impl ClientHandle {
             .command(SessionCommand::Typing { channel })?)
     }
 
+    /// Marks `channels` as read without opening them (channels, DMs or
+    /// threads); asked for while offline, the marks go out once connected.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn mark_read(
+        &self,
+        session: SessionId,
+        channels: Vec<ChannelId>,
+    ) -> Result<(), ClientError> {
+        Ok(self
+            .session_handle(session)?
+            .command(SessionCommand::MarkRead { channels })?)
+    }
+
     /// Edits, deletes, reacts to or pins `message` in `channel`. The
     /// receiver answers once the server applied or refused it (see
     /// [`owncord_core::actions`]); a reaction shows at once.
