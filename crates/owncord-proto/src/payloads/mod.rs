@@ -84,10 +84,10 @@ pub use threads::{
     ThreadPage, ThreadUpdate, ThreadUpdateOk,
 };
 pub use voice::{
-    VoiceDeafen, VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferIn,
-    VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceMoved, VoiceMute,
-    VoiceRosterFrame, VoiceSpeak, VoiceSpeaking, VoiceStateFrame, VoiceTokenFrame, VoiceWatch,
-    VoiceWatching,
+    VoiceConfig, VoiceDeafen, VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut,
+    VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceMoved,
+    VoiceMute, VoiceRosterFrame, VoiceSpeak, VoiceSpeaking, VoiceStateFrame, VoiceTokenFrame,
+    VoiceTokenRefresh, VoiceWatch, VoiceWatching,
 };
 
 use crate::{ClientMsgType, ServerMsgType};
@@ -110,6 +110,17 @@ pub trait ServerPayload: serde::de::DeserializeOwned {
 /// box for the wire; used through `#[serde(serialize_with)]`.
 pub(crate) fn expose_secret<S: Serializer>(secret: &SecretString, s: S) -> Result<S::Ok, S::Error> {
     s.serialize_str(secret.expose_secret())
+}
+
+/// [`expose_secret`] for a field left out when `None`.
+pub(crate) fn expose_secret_opt<S: Serializer>(
+    secret: &Option<SecretString>,
+    s: S,
+) -> Result<S::Ok, S::Error> {
+    match secret {
+        Some(secret) => expose_secret(secret, s),
+        None => s.serialize_none(),
+    }
 }
 
 /// `skip_serializing_if` for flags the protocol treats as absent when false.

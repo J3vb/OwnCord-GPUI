@@ -3,7 +3,7 @@
 use feat_chat::{
     ChatActions, Dismissal, DmAction, DmDone, GroupCreated, RequestAccepted, SendRejected,
 };
-use gpui::{App, WeakEntity};
+use gpui::{App, AppContext as _, WeakEntity};
 use owncord_bridge::spawn_tokio;
 use owncord_client::types::{
     ChannelId, DmRequestId, MessageAction, MessageId, ReplyTo, SearchFailure, SearchPage,

@@ -20,10 +20,10 @@ use owncord_proto::payloads::{
     MessagePage, Ping, Presence, PresenceBatch, ReactionUpdate, ReadState, Ready, ReplaySource,
     RolesUpdate, ServerPayload, ServerRestart, ThreadChanged, ThreadCreateOk, ThreadDeleted,
     ThreadFocus, ThreadFollowOk, ThreadFollowUpdate, ThreadUpdateOk, Typing, TypingStart,
-    UserUpdate, VoiceDeafen, VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut,
-    VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceMoved,
-    VoiceMute, VoiceRosterFrame, VoiceSpeak, VoiceSpeaking, VoiceStateFrame, VoiceStateRow,
-    VoiceTokenFrame, VoiceWatch,
+    UserUpdate, VoiceConfig, VoiceDeafen, VoiceDisconnected, VoiceE2eeAnnounceIn,
+    VoiceE2eeAnnounceOut, VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest,
+    VoiceLeft, VoiceMoved, VoiceMute, VoiceRosterFrame, VoiceSpeak, VoiceSpeaking, VoiceStateFrame,
+    VoiceStateRow, VoiceTokenFrame, VoiceTokenRefresh, VoiceWatch,
 };
 use owncord_proto::{
     ChannelId, ClientFrame, ClientMessageId, DmRequestId, Envelope, MessageId, PROTOCOL_EPOCH,
@@ -225,6 +225,13 @@ pub enum VoiceSignal {
     Announce(Arc<VoiceE2eeAnnounceIn>),
     /// `voice_e2ee_offer` relayed to this user.
     Offer(VoiceE2eeOfferIn),
+    /// `voice_config`: the audio settings of a voice channel just joined.
+    Config {
+        /// The channel.
+        channel: ChannelId,
+        /// Bit rate to send the microphone with, bit/s.
+        bitrate: u32,
+    },
     /// `voice_speaking`: the ring a member of this user's voice channel
     /// reports for itself (`None`: no verdict). Dropped when the queue is
     /// full: a lit ring is repeated every second.
@@ -311,6 +318,11 @@ impl std::fmt::Debug for VoiceSignal {
                 .debug_struct("Offer")
                 .field("from", &o.from_user_id)
                 .finish_non_exhaustive(),
+            Self::Config { channel, bitrate } => f
+                .debug_struct("Config")
+                .field("channel", channel)
+                .field("bitrate", bitrate)
+                .finish(),
             Self::Speaking { user, speaking } => f
                 .debug_struct("Speaking")
                 .field("user", user)
@@ -401,6 +413,8 @@ pub enum SessionCommand {
         channel: ChannelId,
         /// Only for a user click.
         user_initiated: bool,
+        /// The channel's password, when the user typed one.
+        password: Option<SecretString>,
     },
     /// `voice_leave`, sent only for a call held here.
     VoiceLeave {
@@ -637,6 +651,8 @@ pub enum VoiceFrame {
     Mute(VoiceMute),
     /// `voice_deafen`: the user's own deafen.
     Deafen(VoiceDeafen),
+    /// `voice_token_refresh`: a fresh access token for the call.
+    RefreshToken(VoiceTokenRefresh),
 }
 
 /// Counters for diagnostics and tests.
@@ -2639,6 +2655,12 @@ impl Task {
                     speaking: s.speaking,
                 });
             }),
+            ServerMsgType::VoiceConfig => decode(env).map(|c: VoiceConfig| {
+                self.voice(VoiceSignal::Config {
+                    channel: c.channel_id,
+                    bitrate: c.bitrate,
+                });
+            }),
             ServerMsgType::VoiceDisconnected => decode(env).map(|d: VoiceDisconnected| {
                 self.voice(VoiceSignal::Disconnected {
                     channel: d.channel_id,
@@ -2935,10 +2957,12 @@ impl Task {
                 request,
                 channel,
                 user_initiated,
+                password,
             } => {
                 let join = VoiceJoin {
                     channel_id: channel,
                     user_initiated,
+                    password,
                 };
                 if live.is_some_and(|l| write(l, Some(request), &join)) {
                     self.outstanding_join = Some((request, channel));
@@ -2995,6 +3019,7 @@ impl Task {
                     VoiceFrame::Watch(w) => write(l, Some(new_request_id()), w),
                     VoiceFrame::Mute(m) => write(l, Some(new_request_id()), m),
                     VoiceFrame::Deafen(d) => write(l, Some(new_request_id()), d),
+                    VoiceFrame::RefreshToken(r) => write(l, Some(new_request_id()), r),
                 });
                 if !sent {
                     bump(&self.counters.voice_frames_unsent);

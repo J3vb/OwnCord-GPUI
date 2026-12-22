@@ -19,7 +19,10 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use super::speakers::SPEAKER_HOLD;
-use super::task::{MAX_JOIN_TRIES, MAX_PUBLISH_TRIES, STABLE_AFTER, STATS_EVERY, retry_delay};
+use super::task::{
+    MAX_JOIN_TRIES, MAX_PUBLISH_TRIES, REJOIN_FOR, RESTORE_WAIT, STABLE_AFTER, STATS_EVERY,
+    rejoin_delay,
+};
 use super::{LiveKitEngine, SessionServers};
 use crate::audio::{AudioEvent, AudioIo, FRAME, FrameSink, NoAudio, PeerFeed, PeerKey};
 use crate::e2ee::{Action, E2eeMachine, Input, KEY_SWITCH_DELAY, ROTATION_INTERVAL, SystemKeys};
@@ -66,6 +69,10 @@ enum Log {
         room: u64,
         muted: bool,
     },
+    /// The microphone's publication was ended.
+    Withdraw {
+        room: u64,
+    },
     /// A captured frame reached the room's microphone source.
     Frame {
         room: u64,
@@ -108,6 +115,12 @@ struct Script {
     closes: Mutex<VecDeque<oneshot::Receiver<()>>>,
     publishes: Mutex<VecDeque<oneshot::Receiver<bool>>>,
     events: Mutex<HashMap<u64, mpsc::Sender<RoomSignal>>>,
+    /// The bit rate each publish asked for.
+    bitrates: Mutex<Vec<Option<u32>>>,
+    /// The rooms the user joins take no microphone from them.
+    mic_refused: AtomicBool,
+    /// The published microphone's publication is gone from its room.
+    mic_gone: AtomicBool,
     /// What the next readings of a room's counters answer.
     counters: Mutex<VecDeque<RoomCounters>>,
 }
@@ -218,6 +231,7 @@ impl RoomConnector for FakeConnector {
             let (tx, events) = mpsc::channel(ROOM_EVENT_CAPACITY);
             script.events.lock().unwrap().insert(room, tx);
             Ok(Joined {
+                mic_allowed: !script.mic_refused.load(Ordering::SeqCst),
                 room: Box::new(FakeRoom { room, script }),
                 events,
             })
@@ -247,8 +261,12 @@ impl MediaRoom for FakeRoom {
         });
     }
 
-    fn publish_microphone(&self) -> BoxFuture<Result<Box<dyn LocalMic>, PublishFailed>> {
+    fn publish_microphone(
+        &self,
+        bitrate: Option<u32>,
+    ) -> BoxFuture<Result<Box<dyn LocalMic>, PublishFailed>> {
         let (script, room) = (self.script.clone(), self.room);
+        script.bitrates.lock().unwrap().push(bitrate);
         script.push(Log::Publish { room });
         let gate = script.publishes.lock().unwrap().pop_front();
         Box::pin(async move {
@@ -298,6 +316,17 @@ impl LocalMic for FakeMic {
             room: self.room,
             muted,
         });
+    }
+
+    fn is_published(&self) -> bool {
+        !self.script.mic_gone.load(Ordering::SeqCst)
+    }
+
+    fn withdraw(self: Box<Self>) -> BoxFuture<()> {
+        Box::pin(async move {
+            self.script.push(Log::Withdraw { room: self.room });
+            self.script.mic_gone.store(false, Ordering::SeqCst);
+        })
     }
 }
 
@@ -1015,7 +1044,7 @@ mod flows {
             h.outputs(a).await,
             ["reconnecting", "connected:true", "reconnecting"]
         );
-        tokio::time::advance(retry_delay(1)).await;
+        tokio::time::advance(rejoin_delay(1)).await;
         assert_eq!(h.outputs(a).await, ["connected:true"]);
         let log = h.script.log();
         assert!(log.contains(&Log::Close { room: 1 }));
@@ -1028,51 +1057,107 @@ mod flows {
         assert_eq!(keys.len(), 1);
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn rejoins_stop_after_the_retry_budget() {
-        let mut h = Harness::new();
-        let a = owner(1);
-        h.start(a, KeyRole::Holder);
-        h.settle().await;
-        let _ = h.outputs(a).await;
-        for _ in 0..MAX_JOIN_TRIES {
-            h.script.plan(Plan::Fail);
-        }
-        h.script.signal(1, RoomSignal::Lost).await;
+    /// Runs until the call `owner` ends; what it told, and how long it took.
+    async fn until_ended(h: &mut Harness, owner: VoiceOwner) -> (Vec<String>, Duration) {
+        let start = tokio::time::Instant::now();
         let mut seen = Vec::new();
         loop {
-            let (text, _) = h.next(a).await;
+            let (text, _) = h.next(owner).await;
             let end = text.starts_with("disconnected");
             seen.push(text);
             if end {
-                break;
+                return (seen, start.elapsed());
             }
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_call_that_never_had_a_room_ends_after_its_tries() {
+        let mut h = Harness::new();
+        let a = owner(1);
+        for _ in 0..=MAX_JOIN_TRIES {
+            h.script.plan(Plan::Fail);
+        }
+        h.start(a, KeyRole::Holder);
+        let (seen, took) = until_ended(&mut h, a).await;
         assert_eq!(
             seen,
             [
-                "reconnecting",
-                "reconnecting",
-                "reconnecting",
+                "connecting",
+                "announce",
                 "error:Connect",
                 "disconnected:ConnectionLost"
             ]
         );
+        assert_eq!(took, Duration::from_secs(1 + 2 + 4));
         assert_eq!(h.script.joins().len(), MAX_JOIN_TRIES as usize);
     }
 
+    /// Whoever ended the room, it is joined again: quickly at first, then
+    /// every 15 s, for five minutes.
     #[tokio::test(start_paused = true)]
-    async fn removal_by_the_media_server_ends_the_call_without_a_rejoin() {
+    async fn a_lost_room_is_joined_again_for_five_minutes() {
         let mut h = Harness::new();
         let a = owner(1);
         h.start(a, KeyRole::Holder);
         h.settle().await;
         let _ = h.outputs(a).await;
-        h.script.signal(1, RoomSignal::Removed).await;
-        assert_eq!(h.outputs(a).await, ["disconnected:RemovedByServer"]);
-        tokio::time::advance(Duration::from_secs(60)).await;
+        for _ in 0..100 {
+            h.script.plan(Plan::Fail);
+        }
+        h.script.signal(1, RoomSignal::Lost).await;
+        h.settle().await;
+        let mut joins = Vec::new();
+        for second in 1..=60 {
+            tokio::time::advance(Duration::from_secs(1)).await;
+            h.settle().await;
+            if h.script.joins().len() - 1 > joins.len() {
+                joins.push(second);
+            }
+        }
+        assert_eq!(joins, [3, 9, 15, 21, 27, 42, 57]);
+        let (seen, took) = until_ended(&mut h, a).await;
+        let took = took + Duration::from_secs(60);
+        assert!(took <= REJOIN_FOR && took + rejoin_delay(9) > REJOIN_FOR);
+        assert!(seen.iter().filter(|s| *s == "reconnecting").count() > 15);
+        assert_eq!(
+            seen[seen.len() - 2..],
+            ["error:Connect", "disconnected:ConnectionLost"]
+        );
+    }
+
+    /// The SDK's own restoring of a connection has a bound; one it restores
+    /// in time keeps its room.
+    #[tokio::test(start_paused = true)]
+    async fn a_connection_the_sdk_does_not_restore_is_replaced() {
+        let mut h = Harness::new();
+        let a = owner(1);
+        h.start(a, KeyRole::Holder);
+        h.settle().await;
+        let _ = h.outputs(a).await;
+        h.script.signal(1, RoomSignal::Reconnecting).await;
+        h.settle().await;
+        tokio::time::advance(RESTORE_WAIT - Duration::from_secs(1)).await;
+        h.script.signal(1, RoomSignal::Reconnected).await;
+        h.settle().await;
+        tokio::time::advance(RESTORE_WAIT * 2).await;
         h.settle().await;
         assert_eq!(h.script.joins(), [1]);
+
+        h.script.signal(1, RoomSignal::Reconnecting).await;
+        h.settle().await;
+        // Told again on the way: the time runs from the first.
+        tokio::time::advance(RESTORE_WAIT / 2).await;
+        h.script.signal(1, RoomSignal::Reconnecting).await;
+        h.settle().await;
+        tokio::time::advance(RESTORE_WAIT / 2).await;
+        h.settle().await;
+        assert!(h.script.log().contains(&Log::Close { room: 1 }));
+        tokio::time::advance(rejoin_delay(1)).await;
+        h.settle().await;
+        assert_eq!(h.script.joins(), [1, 2]);
+        let seen = h.outputs(a).await;
+        assert_eq!(seen.last().map(String::as_str), Some("connected:true"));
     }
 
     #[tokio::test(start_paused = true)]
@@ -1203,52 +1288,49 @@ mod flows {
         h.engine.close().await;
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn a_room_that_drops_right_after_joining_uses_up_the_retry_budget() {
+    /// Loses room after room, each `up` after it was joined, until the call
+    /// ends or `rooms` were joined. Whether it ended, and after how long.
+    async fn lose_rooms(up: Duration, rooms: u64) -> (bool, Duration) {
         let mut h = Harness::new();
         let a = owner(1);
         h.start(a, KeyRole::Holder);
         h.settle().await;
         let _ = h.outputs(a).await;
-        let mut ended = false;
-        for room in 1..=u64::from(MAX_JOIN_TRIES) {
+        let start = tokio::time::Instant::now();
+        for room in 1..=rooms {
+            tokio::time::advance(up).await;
             h.script.signal(room, RoomSignal::Lost).await;
-            h.settle().await;
-            tokio::time::advance(Duration::from_secs(8)).await;
-            h.settle().await;
-            if h.outputs(a)
-                .await
-                .iter()
-                .any(|o| o.starts_with("disconnected"))
-            {
-                ended = true;
-                break;
+            for _ in 0..16 {
+                h.settle().await;
+                if h.script.joins().len() as u64 > room {
+                    break;
+                }
+                tokio::time::advance(Duration::from_secs(1)).await;
+            }
+            let seen = h.outputs(a).await;
+            if seen.iter().any(|o| o.starts_with("disconnected")) {
+                return (true, start.elapsed());
             }
         }
-        assert!(ended, "joins: {:?}", h.script.joins());
-        assert_eq!(h.script.joins().len(), MAX_JOIN_TRIES as usize);
+        (false, start.elapsed())
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_room_that_stayed_up_starts_a_fresh_retry_budget() {
-        let mut h = Harness::new();
-        let a = owner(1);
-        h.start(a, KeyRole::Holder);
-        h.settle().await;
-        let _ = h.outputs(a).await;
-        for room in 1..=u64::from(MAX_JOIN_TRIES) + 2 {
-            tokio::time::advance(STABLE_AFTER).await;
-            h.script.signal(room, RoomSignal::Lost).await;
-            h.settle().await;
-            tokio::time::advance(retry_delay(1)).await;
-            h.settle().await;
-        }
-        let seen = h.outputs(a).await;
+    async fn rooms_that_drop_right_after_joining_do_not_extend_the_rejoins() {
+        let (ended, took) = lose_rooms(Duration::ZERO, 100).await;
+        assert!(ended);
+        assert!(took <= REJOIN_FOR + Duration::from_secs(16), "{took:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_room_that_stayed_up_starts_a_fresh_rejoin_budget() {
+        let (ended, took) = lose_rooms(STABLE_AFTER, 20).await;
+        assert!(!ended);
+        assert!(took > REJOIN_FOR * 2);
         assert!(
-            !seen.iter().any(|o| o.starts_with("disconnected")),
-            "{seen:?}"
+            took <= (STABLE_AFTER + rejoin_delay(1)) * 20,
+            "each loss at the first delay: {took:?}"
         );
-        assert_eq!(h.script.joins().len(), MAX_JOIN_TRIES as usize + 3);
     }
 }
 
@@ -1473,6 +1555,194 @@ mod audio {
         h.engine.close().await;
     }
 
+    /// How the microphone's publication went, without the rest.
+    fn mic_log(script: &Script) -> Vec<Log> {
+        let mut log = script.log();
+        log.retain(|l| {
+            matches!(
+                l,
+                Log::Publish { .. } | Log::Attach | Log::Detach | Log::Withdraw { .. }
+            )
+        });
+        log
+    }
+
+    /// A moderator's mute takes the right to speak, and with it the
+    /// publication; giving it back brings a new one, with the bit rate the
+    /// server asked for.
+    #[tokio::test(start_paused = true)]
+    async fn a_microphone_the_server_withdrew_is_published_again_once_allowed() {
+        let script = Arc::new(Script::default());
+        let audio = FakeAudio::new(script.clone());
+        let mut h = Harness::with_script(script, audio);
+        let a = owner(1);
+        h.start(a, KeyRole::Holder);
+        h.settle().await;
+        let _ = h.outputs(a).await;
+        h.submit(VoiceDirective::SetMicBitrate {
+            owner: a,
+            bitrate: 96_000,
+        });
+        h.script.signal(1, RoomSignal::MicPermission(true)).await;
+        h.script.signal(1, RoomSignal::MicPermission(false)).await;
+        h.script.signal(1, RoomSignal::MicPermission(false)).await;
+        assert_eq!(h.outputs(a).await, ["ListenOnly(true)"]);
+        let first = [
+            Log::Publish { room: 1 },
+            Log::Attach,
+            Log::Detach,
+            Log::Withdraw { room: 1 },
+        ];
+        assert_eq!(mic_log(&h.script), first);
+        // Unmuting while it may not speak publishes nothing.
+        for muted in [true, false] {
+            h.submit(VoiceDirective::SetMuted { owner: a, muted });
+        }
+        tokio::time::advance(Duration::from_secs(60)).await;
+        h.settle().await;
+        assert_eq!(mic_log(&h.script), first);
+        let _ = h.outputs(a).await;
+
+        h.script.signal(1, RoomSignal::MicPermission(true)).await;
+        assert_eq!(h.outputs(a).await, ["ListenOnly(false)"]);
+        assert_eq!(
+            mic_log(&h.script)[first.len()..],
+            [Log::Publish { room: 1 }, Log::Attach]
+        );
+        assert_eq!(*h.script.bitrates.lock().unwrap(), [None, Some(96_000)]);
+        h.engine.close().await;
+    }
+
+    /// The right goes away while the microphone is being published, and
+    /// comes back: what that publish made is withdrawn, never fed, and a
+    /// refused one is no error to report.
+    #[tokio::test(start_paused = true)]
+    async fn losing_the_right_to_speak_during_a_publish_ends_that_publication() {
+        for taken in [true, false] {
+            let script = Arc::new(Script::default());
+            let audio = FakeAudio::new(script.clone());
+            let mut h = Harness::with_script(script, audio);
+            let publish = h.script.hold_publish();
+            let a = owner(1);
+            h.start(a, KeyRole::Holder);
+            h.settle().await;
+            let _ = h.outputs(a).await;
+            h.script.signal(1, RoomSignal::MicPermission(false)).await;
+            h.settle().await;
+            publish.send(taken).unwrap();
+            assert_eq!(h.outputs(a).await, ["ListenOnly(true)"]);
+            assert!(!h.script.log().contains(&Log::Attach));
+            assert_eq!(h.script.log().contains(&Log::Withdraw { room: 1 }), taken);
+            h.script.signal(1, RoomSignal::MicPermission(true)).await;
+            assert_eq!(h.outputs(a).await, ["ListenOnly(false)"]);
+            assert_eq!(mic_log(&h.script).last(), Some(&Log::Attach));
+            h.engine.close().await;
+        }
+    }
+
+    /// The right to speak goes away and is back before the publish returns:
+    /// the media server dropped that publication, so another one is made.
+    #[tokio::test(start_paused = true)]
+    async fn a_right_to_speak_restored_during_a_publish_publishes_again() {
+        let script = Arc::new(Script::default());
+        let audio = FakeAudio::new(script.clone());
+        let mut h = Harness::with_script(script, audio);
+        let publish = h.script.hold_publish();
+        let a = owner(1);
+        h.start(a, KeyRole::Holder);
+        h.settle().await;
+        let _ = h.outputs(a).await;
+        for allowed in [false, true] {
+            h.script.signal(1, RoomSignal::MicPermission(allowed)).await;
+            h.settle().await;
+        }
+        publish.send(true).unwrap();
+        h.settle().await;
+        assert_eq!(
+            h.outputs(a).await,
+            ["ListenOnly(true)", "ListenOnly(false)"]
+        );
+        assert_eq!(
+            mic_log(&h.script),
+            [
+                Log::Publish { room: 1 },
+                Log::Detach,
+                Log::Withdraw { room: 1 },
+                Log::Publish { room: 1 },
+                Log::Attach
+            ]
+        );
+        h.engine.close().await;
+    }
+
+    /// A user without the right to speak joins listen-only: nothing is
+    /// published or tried, and the client is told.
+    #[tokio::test(start_paused = true)]
+    async fn a_call_without_the_right_to_speak_publishes_nothing() {
+        let script = Arc::new(Script::default());
+        script.mic_refused.store(true, Ordering::SeqCst);
+        let audio = FakeAudio::new(script.clone());
+        let mut h = Harness::with_script(script, audio);
+        let a = owner(1);
+        h.start(a, KeyRole::Holder);
+        assert_eq!(
+            h.outputs(a).await,
+            [
+                "connecting",
+                "announce",
+                "connected:true",
+                "ListenOnly(true)"
+            ]
+        );
+        assert!(mic_log(&h.script).is_empty());
+        // The next room takes it.
+        h.script.mic_refused.store(false, Ordering::SeqCst);
+        h.script.signal(1, RoomSignal::Lost).await;
+        h.settle().await;
+        tokio::time::advance(rejoin_delay(1)).await;
+        assert_eq!(
+            h.outputs(a).await,
+            ["reconnecting", "connected:true", "ListenOnly(false)"]
+        );
+        assert_eq!(mic_log(&h.script), [Log::Publish { room: 2 }, Log::Attach]);
+        h.engine.close().await;
+    }
+
+    /// After a full reconnect the SDK publishes the microphone again. One
+    /// it could not, or that the room took back, is replaced.
+    #[tokio::test(start_paused = true)]
+    async fn a_microphone_lost_in_a_reconnect_is_replaced() {
+        for ended in [
+            &[RoomSignal::Reconnecting, RoomSignal::Reconnected][..],
+            &[RoomSignal::MicWithdrawn][..],
+        ] {
+            let script = Arc::new(Script::default());
+            let audio = FakeAudio::new(script.clone());
+            let h = Harness::with_script(script, audio);
+            let a = owner(1);
+            h.start(a, KeyRole::Holder);
+            h.settle().await;
+            for gone in [false, true] {
+                h.script.mic_gone.store(gone, Ordering::SeqCst);
+                for signal in ended {
+                    let signal = match signal {
+                        RoomSignal::Reconnecting => RoomSignal::Reconnecting,
+                        RoomSignal::Reconnected => RoomSignal::Reconnected,
+                        _ => RoomSignal::MicWithdrawn,
+                    };
+                    h.script.signal(1, signal).await;
+                }
+                h.settle().await;
+                let publishes = 1 + usize::from(gone);
+                let seen = mic_log(&h.script);
+                let count = |log: &Log| seen.iter().filter(|l| *l == log).count();
+                assert_eq!(count(&Log::Publish { room: 1 }), publishes);
+                assert_eq!(count(&Log::Attach), publishes);
+            }
+            h.engine.close().await;
+        }
+    }
+
     /// A publish fails and the microphone is muted before its retry: the
     /// retry time passes without waking the engine, nothing is published
     /// while muted, and the unmute publishes once.
@@ -1656,7 +1926,7 @@ mod audio {
         assert!(log.contains(&Log::Detach));
         assert!(pcm.is_closed(), "the old reader is stopped");
 
-        tokio::time::advance(retry_delay(1)).await;
+        tokio::time::advance(rejoin_delay(1)).await;
         h.settle().await;
         let (track, pcm) = remote_track("TR_a", 7);
         h.script.signal(2, track).await;
@@ -1839,7 +2109,7 @@ mod audio {
         assert_eq!(h.outputs(a).await, ["speaking:[7]"]);
         h.script.signal(1, RoomSignal::Lost).await;
         assert_eq!(h.outputs(a).await, ["reconnecting"]);
-        tokio::time::advance(retry_delay(1)).await;
+        tokio::time::advance(rejoin_delay(1)).await;
         assert_eq!(h.outputs(a).await, ["connected:true"]);
         h.script.signal(2, RoomSignal::Speakers(vec![uid(7)])).await;
         assert_eq!(h.outputs(a).await, ["speaking:[7]"]);

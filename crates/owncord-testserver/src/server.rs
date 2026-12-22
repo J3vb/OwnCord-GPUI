@@ -99,6 +99,17 @@ pub struct Script {
     /// Join-to-create hubs: a `voice_join` of the hub seats nobody and is
     /// answered with `voice_moved` (reason `temp_room`) naming the room.
     pub join_to_create: Vec<(i64, i64)>,
+    /// Refuse a `voice_join` of these channels with this error code; the
+    /// user's current call is untouched.
+    pub refuse_joins: Vec<(i64, &'static str)>,
+    /// Voice channels with a password: a `voice_join` needs it.
+    pub voice_passwords: Vec<(i64, &'static str)>,
+    /// Swallow `voice_join` entirely (no seat, no answer).
+    pub swallow_joins: bool,
+    /// End a call without the `voice_leave` broadcast, as if it is late.
+    pub silent_leaves: bool,
+    /// `voice_config.bitrate` sent to a joiner (`None`: no `voice_config`).
+    pub voice_bitrate: Option<u32>,
     /// Answer the next search with this HTTP status instead of results.
     pub search_status: Option<u16>,
     /// Refuse every `reaction_add` with `REACTION_LIMIT`.
@@ -954,6 +965,7 @@ impl State {
             "thread_follow" => self.thread_follow(conn, p, id),
             "voice_join" => self.voice_join(conn, p, id),
             "voice_leave" => self.voice_leave(conn),
+            "voice_token_refresh" => self.voice_token_refresh(conn),
             "presence_update" => self.presence_update(conn, id),
             _ => {}
         }
@@ -1183,7 +1195,16 @@ impl State {
         let Some(account) = self.conns.get(&conn).and_then(|c| c.account.clone()) else {
             return;
         };
+        if self.script.swallow_joins {
+            return;
+        }
         let channel = p["channel_id"].as_i64().unwrap_or(0);
+        let seat = self.conns.get(&conn).and_then(|c| c.call);
+        if let Some(code) = self.join_refusal(channel, seat, p["password"].as_str()) {
+            let refusal = json!({"code": code, "message": "refused"});
+            self.push(conn, frame("error", refusal, None, None, id));
+            return;
+        }
         if let Some((_, room)) = self
             .script
             .join_to_create
@@ -1236,6 +1257,14 @@ impl State {
                 );
             }
         }
+        if let Some(old) = seat {
+            // A switch: the server leaves the old channel itself.
+            self.broadcast(
+                "voice_leave",
+                json!({"channel_id": old, "user_id": account.id}),
+                None,
+            );
+        }
         if let Some(c) = self.conns.get_mut(&conn) {
             c.call = Some(channel);
         }
@@ -1256,6 +1285,52 @@ impl State {
             json!({"channel_id": channel, "user_id": account.id, "username": account.name}),
             None,
         );
+        if let Some(bitrate) = self.script.voice_bitrate {
+            let config = json!({"channel_id": channel, "quality": "high", "bitrate": bitrate,
+                "max_users": 0});
+            self.push(conn, frame("voice_config", config, None, None, None));
+        }
+    }
+
+    /// Why a `voice_join` of `channel` is refused, before anything changes.
+    fn join_refusal(
+        &self,
+        channel: i64,
+        seat: Option<i64>,
+        password: Option<&str>,
+    ) -> Option<&'static str> {
+        let listed = |list: &[(i64, &'static str)]| {
+            list.iter()
+                .find(|(c, _)| *c == channel)
+                .map(|(_, value)| *value)
+        };
+        if let Some(code) = listed(&self.script.refuse_joins) {
+            return Some(code);
+        }
+        match (listed(&self.script.voice_passwords), password) {
+            (Some(_), None) => return Some("PASSWORD_REQUIRED"),
+            (Some(wanted), Some(given)) if wanted != given => return Some("WRONG_PASSWORD"),
+            _ => {}
+        }
+        (seat == Some(channel)).then_some("ALREADY_JOINED")
+    }
+
+    /// A fresh token for the call this connection holds.
+    fn voice_token_refresh(&mut self, conn: u64) {
+        let Some(channel) = self.conns.get(&conn).and_then(|c| c.call) else {
+            return;
+        };
+        self.push(
+            conn,
+            frame(
+                "voice_token",
+                json!({"channel_id": channel, "token": "lk-token-2", "url": "/livekit",
+                    "is_key_holder": false}),
+                None,
+                None,
+                None,
+            ),
+        );
     }
 
     fn voice_leave(&mut self, conn: u64) {
@@ -1265,6 +1340,9 @@ impl State {
         let (Some(ch), Some(a)) = (c.call.take(), c.account.clone()) else {
             return;
         };
+        if self.script.silent_leaves {
+            return;
+        }
         self.broadcast(
             "voice_leave",
             json!({"channel_id": ch, "user_id": a.id}),
