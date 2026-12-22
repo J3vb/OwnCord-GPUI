@@ -33,6 +33,7 @@ pub struct DirectDock {
     pub(super) shell: WeakEntity<ServerShell>,
     /// The popup's composer.
     pub(super) composer: owncord_ui::ComposerEditor,
+    pub(super) own_typing: super::own_typing::OwnTyping,
     /// The line above it naming who types.
     pub(super) typing: Entity<TypingLine>,
     pub(super) popup: Option<PopupWindow>,
@@ -94,8 +95,9 @@ impl DirectDock {
         let chat_search = TextField::new(Text::new(Key::DmFind), false, window, cx);
         let people_search = TextField::new(Text::new(Key::DmPeopleSearch), false, window, cx);
         let m = models.read(cx);
-        let (navigator, direct, requests, pins, activity, members, tree) = (
+        let (navigator, servers, direct, requests, pins, activity, members, tree) = (
             m.navigator.clone(),
+            m.servers.clone(),
             m.direct.clone(),
             m.requests.clone(),
             m.sidebar_pins.clone(),
@@ -105,10 +107,9 @@ impl DirectDock {
         );
         let names_fp = NameIndex::fingerprint(m, cx);
         let subs = vec![
-            composer.subscribe(window, cx, |this, ev, window, cx| {
-                if ev == owncord_ui::ComposerEvent::Submit {
-                    this.send(window, cx);
-                }
+            composer.subscribe(window, cx, |this, ev, window, cx| match ev {
+                owncord_ui::ComposerEvent::Submit => this.send(window, cx),
+                owncord_ui::ComposerEvent::Changed => this.tell_typing(cx),
             }),
             cx.observe_in(&navigator, window, |this, _, window, cx| {
                 this.requests_moved(cx);
@@ -116,6 +117,8 @@ impl DirectDock {
                 this.sync(window, cx);
             }),
             cx.observe(&requests, |this, _, cx| this.requests_moved(cx)),
+            // The Requests tab says when the server is away.
+            cx.observe(&servers, |_, _, cx| cx.notify()),
             cx.observe_in(&direct, window, |this, _, window, cx| {
                 this.update_placeholder(window, cx);
                 cx.notify();
@@ -144,6 +147,7 @@ impl DirectDock {
             chat,
             shell,
             composer,
+            own_typing: super::own_typing::OwnTyping::default(),
             typing,
             popup: None,
             popup_focus: cx.focus_handle(),

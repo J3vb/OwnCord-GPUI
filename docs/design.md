@@ -173,10 +173,13 @@ Chats and People tabs (People: the server's members but you; "Online", "All",
 voice channel a person is in, in green, with a "Join" button unless you are in
 it; a click on the row or on "Message" opens or creates the DM), the popup, a click away or Esc minimises it, and it can be
 resized (380 x 470 by default, from its top edge, left edge or top-left
-corner, or with the arrow keys on a focused edge; Home resets; kept per server
+corner, or with the arrow keys on a focused edge; Home or a double click resets; kept per server
 for the app run). No call button until DM calls exist. The Requests tab (D-136, a port of the
 current client's message requests inbox) is the panel's third tab: the waiting
-requests with the sender, the held message as plain text and when, and Accept,
+requests with the sender, the held message as plain text and when, two lines on
+what a request is and what the choices do, a line while the list is read, could
+not be read (with Retry) or the server is away, a line on what the last decision
+did, and Accept,
 Ignore, Delete… and Block… (the last two ask first); Accept opens the new DM as
 a pick does. Its count is on the tab, and the Direct button's number is the DM
 mentions plus the waiting requests (unread messages alone stay a dot). Below 800 px wide there are no tabs or popup: a pick opens

@@ -1073,6 +1073,24 @@ pub enum Key {
     DmRequestsTab,
     /// The Requests tab's first line.
     RequestsIntro,
+    /// The Requests tab's second line: what the choices do.
+    RequestsHelp,
+    /// The Requests tab before the list was read.
+    RequestsLoading,
+    /// The Requests tab when the list could not be read.
+    RequestsUnavailable,
+    /// Reads the requests again.
+    RequestsRetry,
+    /// The Requests tab while the server is away.
+    RequestsReconnecting,
+    /// "Accepted {name}'s request. Opening your conversation…".
+    RequestAccepted,
+    /// "Ignored {name}'s request.".
+    RequestIgnored,
+    /// "Deleted {name}'s request.".
+    RequestDeleted,
+    /// "Blocked {name} and removed their request.".
+    RequestBlocked,
     /// The Requests tab with no waiting request.
     RequestsEmpty,
     /// A request whose held message has no text.
@@ -1697,6 +1715,19 @@ fn english(key: Key) -> &'static str {
         }
         Key::DmCreateGroupFailed => "Failed to create group DM",
         Key::DmRequestsTab => "Requests",
+        Key::RequestsHelp => {
+            "Accept trusts the sender on this server and opens your conversation with them. Ignore and Delete remove the request without telling the sender."
+        }
+        Key::RequestsLoading => "Loading message requests…",
+        Key::RequestsUnavailable => {
+            "Message requests couldn't be loaded. Try again, or they load again when you reconnect."
+        }
+        Key::RequestsRetry => "Retry",
+        Key::RequestsReconnecting => "Reconnecting. This list may be out of date.",
+        Key::RequestAccepted => "Accepted {name}'s request. Opening your conversation…",
+        Key::RequestIgnored => "Ignored {name}'s request.",
+        Key::RequestDeleted => "Deleted {name}'s request.",
+        Key::RequestBlocked => "Blocked {name} and removed their request.",
         Key::RequestsIntro => {
             "First messages from people you haven't accepted yet. They are shown as plain text: links, images and attachments are not loaded."
         }

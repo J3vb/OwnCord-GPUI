@@ -48,7 +48,9 @@ pub use connection::{
 };
 pub use delta::{Delta, DeltaGroup, DeltaKind, HistoryEdge, Rev, WindowKey};
 pub use dm_api::{DmSource, NoDms, RequestDecision, RestDms};
-pub use dm_requests::{RequestPreview, RequestRead, RequestRow, RequestSender, RequestState};
+pub use dm_requests::{
+    InboxState, RequestPreview, RequestRead, RequestRow, RequestSender, RequestState,
+};
 pub use error::{ApiError, Busy, SessionError, TerminalReason};
 pub use history::{HistoryQuery, HistorySource, RestHistory, ThreadQuery};
 pub use outbox::{Outbox, OutboxError, ReplyTo};

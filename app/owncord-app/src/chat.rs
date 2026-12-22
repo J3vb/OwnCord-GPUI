@@ -68,6 +68,18 @@ impl ChatActions for ClientChat {
             })
     }
 
+    fn typing(&self, session: SessionId, channel: ChannelId, _cx: &mut App) {
+        if let Err(e) = self.0.typing(session, channel) {
+            tracing::debug!(error = %e, "typing not sent");
+        }
+    }
+
+    fn read_requests(&self, session: SessionId, _cx: &mut App) {
+        if let Err(e) = self.0.read_requests(session) {
+            tracing::debug!(error = %e, "message requests not read");
+        }
+    }
+
     fn message_action(
         &self,
         session: SessionId,

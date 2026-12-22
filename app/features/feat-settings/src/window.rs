@@ -1605,15 +1605,30 @@ impl SettingsWindow {
         Some(section(Key::PrivacyDmHeading, rows, cx))
     }
 
-    fn blocked_name(&self, user: UserId, cx: &App) -> SharedString {
+    /// The name of `user` and, when a nickname hides it, "@username".
+    fn blocked_name(&self, user: UserId, cx: &App) -> (SharedString, Option<SharedString>) {
         let m = self.models.read(cx);
         let members = m.members.read(cx);
         members
             .members()
             .iter()
             .find(|x| x.user == user && members.session() == self.privacy.session)
-            .map(|x| SharedString::from(x.row.name.to_string()))
-            .unwrap_or_else(|| Text::new(Key::PrivacyUnknownUser).resolve())
+            .map_or_else(
+                || (Text::new(Key::PrivacyUnknownUser).resolve(), None),
+                |x| {
+                    let handle = (x.row.username != x.row.name)
+                        .then(|| SharedString::from(format!("@{}", x.row.username)));
+                    (SharedString::from(x.row.name.to_string()), handle)
+                },
+            )
+    }
+
+    /// The blocked users as listed: name and "@username" (tests).
+    pub fn blocked_names(&self, cx: &App) -> Vec<(SharedString, Option<SharedString>)> {
+        match &self.privacy.blocks {
+            Load::Ready(users) => users.iter().map(|u| self.blocked_name(*u, cx)).collect(),
+            _ => Vec::new(),
+        }
     }
 
     fn blocks_section(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1641,7 +1656,7 @@ impl SettingsWindow {
                 let mut rows: Vec<AnyElement> = users
                     .iter()
                     .map(|&user| {
-                        let name = self.blocked_name(user, cx);
+                        let (name, handle) = self.blocked_name(user, cx);
                         let busy = self.privacy.unblocking.contains(&user);
                         let me = cx.entity().downgrade();
                         let id = SharedString::from(format!("settings-unblock-{}", user.get()));
@@ -1670,9 +1685,24 @@ impl SettingsWindow {
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .truncate()
-                                    .text_color(c.text_normal)
-                                    .child(UserText::new(name).0),
+                                    .flex()
+                                    .items_baseline()
+                                    .gap(px(8.))
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_color(c.text_normal)
+                                            .child(UserText::new(name).0),
+                                    )
+                                    .children(handle.map(|h| {
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_size(t.text.xs)
+                                            .text_color(c.text_muted)
+                                            .child(UserText::new(h).0)
+                                    })),
                             )
                             .child(div().debug_selector(move || sel.clone()).child(button))
                             .into_any_element()

@@ -944,6 +944,30 @@ impl ClientHandle {
             .send_reply(channel, content, Some(to))?)
     }
 
+    /// The viewer types in `channel`: the others see it, at most one signal
+    /// per channel every 3 s. Nothing is sent while offline.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn typing(&self, session: SessionId, channel: ChannelId) -> Result<(), ClientError> {
+        Ok(self
+            .session_handle(session)?
+            .command(SessionCommand::Typing { channel })?)
+    }
+
+    /// Reads `session`'s message requests again after a read that failed;
+    /// the deltas say how it went.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn read_requests(&self, session: SessionId) -> Result<(), ClientError> {
+        Ok(self
+            .session_handle(session)?
+            .command(SessionCommand::ReadRequests)?)
+    }
+
     /// Edits, deletes, reacts to or pins `message` in `channel`. The
     /// receiver answers once the server applied or refused it (see
     /// [`owncord_core::actions`]); a reaction shows at once.

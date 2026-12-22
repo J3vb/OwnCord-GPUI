@@ -23,6 +23,7 @@ pub mod message_actions;
 pub mod messages;
 pub(crate) mod new_message;
 pub mod offline;
+pub(crate) mod own_typing;
 pub mod panels;
 mod people_pick;
 pub(crate) mod pictures;

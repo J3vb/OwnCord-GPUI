@@ -146,6 +146,18 @@ pub struct RequestRead {
     rev: u64,
 }
 
+/// Where the list stands.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum InboxState {
+    /// It was not read yet, or is read again after a failure.
+    #[default]
+    Reading,
+    /// It was read; frames keep it up to date.
+    Ready,
+    /// The last read failed. What the frames brought is still held.
+    Failed,
+}
+
 /// The waiting requests of one session.
 #[derive(Debug, Default)]
 pub struct RequestState {
@@ -156,6 +168,7 @@ pub struct RequestState {
     touched: BTreeMap<DmRequestId, u64>,
     /// Bumped by every read begun: only the newest one lands.
     read_seq: u64,
+    inbox: InboxState,
 }
 
 /// Newest first: ids only grow, so id order is creation order.
@@ -195,9 +208,25 @@ impl RequestState {
     /// frames from now on outrank what it brings.
     pub fn begin_read(&mut self) -> RequestRead {
         self.read_seq += 1;
+        // A list that is on screen stays there while it is read again.
+        if self.inbox == InboxState::Failed {
+            self.inbox = InboxState::Reading;
+        }
         RequestRead {
             seq: self.read_seq,
             rev: self.rev,
+        }
+    }
+
+    /// Where the list stands.
+    pub fn inbox(&self) -> InboxState {
+        self.inbox
+    }
+
+    /// An inbox read failed; only the newest one counts.
+    pub fn read_failed(&mut self, read: RequestRead) {
+        if read.seq == self.read_seq {
+            self.inbox = InboxState::Failed;
         }
     }
 
@@ -209,6 +238,7 @@ impl RequestState {
         if read.seq != self.read_seq {
             return false;
         }
+        self.inbox = InboxState::Ready;
         let newer = |touched: &BTreeMap<DmRequestId, u64>, id: DmRequestId| {
             touched.get(&id).is_some_and(|at| *at > read.rev)
         };

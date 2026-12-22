@@ -9,9 +9,9 @@ use jiff::Timestamp;
 use owncord_client::types::{
     AttemptId, Byline, CallMedia, CallStatus, CategoryId, ChannelId, ChannelKind, ChannelRow,
     ChatMessageKind, ConnectionState, DeltaGroup, DeltaKind, DmPeer, DmRequestId, DmRow,
-    EngineState, GroupEvent, JoinAttempt, MemberRow, MessageId, MessageKey, MessageKind,
-    MessageRow, PresenceRow, RequestId, RequestPreview, RequestRow, RequestSender, Rev, RowState,
-    SessionId, UnreadRow, UserId, UserStatus, VoiceOwner, VoiceStateRow, WindowKey,
+    EngineState, GroupEvent, InboxState, JoinAttempt, MemberRow, MessageId, MessageKey,
+    MessageKind, MessageRow, PresenceRow, RequestId, RequestPreview, RequestRow, RequestSender,
+    Rev, RowState, SessionId, UnreadRow, UserId, UserStatus, VoiceOwner, VoiceStateRow, WindowKey,
 };
 
 use crate::router::ViewModels;
@@ -201,6 +201,7 @@ pub fn load(models: &Entity<ViewModels>, session: SessionId, count: usize, cx: &
             n.open_server(session);
         });
         m.apply_group(ready(session, count), cx);
+        m.apply_group(inbox(session, InboxState::Ready), cx);
         m.servers.update(cx, |_, cx| cx.notify());
         m.navigator.update(cx, |_, cx| cx.notify());
     });
@@ -412,6 +413,17 @@ pub fn set_requests(
     );
     models.update(cx, |m, cx| {
         m.apply_group(group, cx);
+    });
+}
+
+fn inbox(session: SessionId, state: InboxState) -> DeltaGroup {
+    DeltaGroup::new(session, Rev(101), vec![DeltaKind::DmInboxChanged { state }])
+}
+
+/// Says where `session`'s message request list stands, as core does.
+pub fn set_inbox(models: &Entity<ViewModels>, session: SessionId, state: InboxState, cx: &mut App) {
+    models.update(cx, |m, cx| {
+        m.apply_group(inbox(session, state), cx);
     });
 }
 

@@ -313,7 +313,7 @@ impl ViewModels {
                     out.activity |= self.activity.update(cx, |a, _| a.apply(delta));
                     out.dms |= self.direct.update(cx, |d, _| d.apply(delta));
                 }
-                DeltaKind::DmRequestsChanged { .. } => {
+                DeltaKind::DmRequestsChanged { .. } | DeltaKind::DmInboxChanged { .. } => {
                     out.requests |= self.requests.update(cx, |r, _| r.apply(delta));
                 }
                 kind => {

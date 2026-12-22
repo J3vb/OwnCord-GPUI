@@ -162,6 +162,8 @@ struct State {
     next_request: i64,
     /// Inbox reads still to park on the hold.
     request_hold: u32,
+    /// How many of the next inbox reads fail.
+    request_fail: u32,
     /// Inbox reads parked on the hold now.
     request_parked: u32,
     /// Inbox reads so far.
@@ -286,6 +288,7 @@ impl FakeServer {
                     dm_requests: BTreeMap::new(),
                     next_request: 5_000,
                     request_hold: 0,
+                    request_fail: 0,
                     request_parked: 0,
                     request_reads: 0,
                     request_calls: Vec::new(),

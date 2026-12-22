@@ -136,6 +136,13 @@ pub trait ChatActions: 'static {
         cx: &mut App,
     ) -> Result<(), SendRejected>;
 
+    /// The viewer changed the text they write in `channel`: the others see
+    /// them typing. Called per change; the client spaces the signals.
+    fn typing(&self, session: SessionId, channel: ChannelId, cx: &mut App);
+
+    /// Reads the message requests again after a read that failed.
+    fn read_requests(&self, session: SessionId, cx: &mut App);
+
     /// Edits, deletes, reacts to or pins `message` in `channel`. A reaction
     /// shows at once; the rest follows the server's broadcast. A refusal
     /// leaves the row as the server has it.

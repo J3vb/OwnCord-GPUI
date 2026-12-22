@@ -199,7 +199,7 @@ async fn creating_a_group_lists_it_with_its_owner_for_every_member() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_group_needs_two_to_eight_others() {
+async fn a_group_needs_two_to_nine_others() {
     let server = FakeServer::new();
     let a = User::join(&server, 7).await;
     let one =
@@ -211,8 +211,8 @@ async fn a_group_needs_two_to_eight_others() {
         a.h.create_group_dm(a.sid, vec![uid(7), uid(8)], String::new())
             .await;
     assert_eq!(me, Err(DmError::Rejected));
-    let nine: Vec<UserId> = (20..29).map(uid).collect();
-    let many = a.h.create_group_dm(a.sid, nine, String::new()).await;
+    let ten: Vec<UserId> = (20..30).map(uid).collect();
+    let many = a.h.create_group_dm(a.sid, ten, String::new()).await;
     assert_eq!(many, Err(DmError::Rejected));
 }
 

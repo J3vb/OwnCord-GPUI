@@ -223,6 +223,12 @@ pub enum DeltaKind {
         /// Every waiting request.
         requests: Arc<[Arc<crate::dm_requests::RequestRow>]>,
     },
+    /// Where the message request list stands. Last write wins; a session
+    /// starts at [`crate::dm_requests::InboxState::Reading`].
+    DmInboxChanged {
+        /// The state.
+        state: crate::dm_requests::InboxState,
+    },
     /// The server's policies (upload limits, member activity, video cap,
     /// notification default, voice text chat). Last write wins.
     PoliciesChanged {
@@ -325,6 +331,7 @@ impl DeltaKind {
                 | Self::TimeoutsChanged { .. }
                 | Self::VoiceRosterChanged { .. }
                 | Self::DmRequestsChanged { .. }
+                | Self::DmInboxChanged { .. }
         )
     }
 
