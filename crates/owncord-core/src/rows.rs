@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use owncord_proto::payloads::{
     Attachment, ChannelKind, ChatMessage, GroupEvent, ImportedAuthor, LinkPreview, MessageKind,
-    NotificationLevel, ReactionAction, ReadyChannel, UploadPolicy, UserStatus, WebhookAuthor,
-    WireCategory, WireEmoji, WireSticker,
+    MessageSticker, NotificationLevel, ReactionAction, ReadyChannel, UploadPolicy, UserStatus,
+    WebhookAuthor, WireCategory, WireEmoji, WireSticker,
 };
 use owncord_proto::{
     CategoryId, ChannelId, ClientMessageId, MessageId, RoleId, UserId, WsErrorCode,
@@ -240,6 +240,8 @@ pub struct MessageRow {
     /// What a group DM row records (who was added, the new name, ...);
     /// `Some` only on the `group_*` kinds. Data, not text: the views word it.
     pub group_event: Option<GroupEvent>,
+    /// The sticker of a sticker message; `content` is then only a fallback.
+    pub sticker: Option<MessageSticker>,
     /// Delivery state.
     pub state: RowState,
 }
@@ -515,6 +517,7 @@ impl MessageRow {
             pinned: m.pinned,
             thread: m.thread.as_ref().map(|t| t.id),
             group_event: m.group_event.clone(),
+            sticker: m.sticker.clone(),
             state: RowState::Delivered,
         }
     }

@@ -173,7 +173,7 @@ impl SettingsActions for ClientSettings {
         (width, height): (u32, u32),
         cx: &App,
     ) -> Option<Arc<RenderImage>> {
-        match Pictures::attachment(session, id, width, height, cx) {
+        match Pictures::attachment(session, id, false, (width, height), cx) {
             ImageState::Ready(picture) => Some(picture),
             ImageState::Loading | ImageState::Failed(_) => None,
         }

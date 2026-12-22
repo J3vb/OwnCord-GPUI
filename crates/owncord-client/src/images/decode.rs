@@ -8,11 +8,13 @@
 //! never a crash (IMG-4). The output is BGRA, the order GPUI draws, scaled
 //! down to the size it is shown at.
 //!
-//! An animation decodes to its first frame here: the list shows a still
-//! frame by default (section 9.8).
+//! An animation decodes to its first frame in [`decode`]; `animate` hands
+//! out its frames one at a time (section 9.8), so only the few being shown
+//! are ever held.
 
 use std::io::Cursor;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::time::Duration;
 
 use image::codecs::bmp::BmpDecoder;
 use image::codecs::gif::GifDecoder;
@@ -20,7 +22,7 @@ use image::codecs::jpeg::JpegDecoder;
 use image::codecs::png::PngDecoder;
 use image::codecs::webp::WebPDecoder;
 use image::imageops::FilterType;
-use image::{DynamicImage, ImageDecoder, RgbaImage};
+use image::{AnimationDecoder, DynamicImage, ImageDecoder, RgbaImage};
 
 /// Largest input accepted, in bytes (IMG-3).
 pub const MAX_INPUT_BYTES: usize = 16 * 1024 * 1024;
@@ -30,6 +32,8 @@ pub const MAX_SIDE: u32 = 16_384;
 pub const MAX_STILL_PIXELS: u64 = 40_000_000;
 /// Most pixels of one animation frame (IMG-3).
 pub const MAX_FRAME_PIXELS: u64 = 16_000_000;
+/// Most frames of an animation played (IMG-3); it starts over after them.
+pub const MAX_FRAMES: usize = 1_000;
 /// Most bytes a decoder may allocate (IMG-3).
 pub const MAX_DECODED_BYTES: u64 = 256 * 1024 * 1024;
 
@@ -170,9 +174,12 @@ fn decode_inner(
             false,
         ),
         ImageFormat::Gif => {
-            // A GIF's frame count is only known by reading it; the list
-            // treats every GIF as possibly animated (play on demand).
-            (still(GifDecoder::new(cursor).map_err(fail)?, true)?, true)
+            let first = still(GifDecoder::new(cursor).map_err(fail)?, true)?;
+            // Only reading a second frame tells an animation from a still.
+            let mut again = GifDecoder::new(Cursor::new(bytes)).map_err(fail)?;
+            limit(&mut again, true)?;
+            let animated = matches!(again.into_frames().nth(1), Some(Ok(_)));
+            (first, animated)
         }
         ImageFormat::Webp => {
             let d = WebPDecoder::new(cursor).map_err(fail)?;
@@ -180,23 +187,96 @@ fn decode_inner(
             (still(d, animated)?, animated)
         }
     };
+    Ok(finished(image, format, animated, fit))
+}
+
+fn finished(
+    image: DynamicImage,
+    format: ImageFormat,
+    animated: bool,
+    fit: Option<Fit>,
+) -> DecodedImage {
     let (source_width, source_height) = (image.width(), image.height());
     let mut pixels = scaled(image, fit);
     for px in pixels.pixels_mut() {
         px.0.swap(0, 2);
     }
-    Ok(DecodedImage {
+    DecodedImage {
         format,
         source_width,
         source_height,
         animated,
         pixels,
-    })
+    }
 }
 
-/// Checks the header, sets the decoder's limits and decodes the first
-/// frame, oriented.
-fn still(mut decoder: impl ImageDecoder, animated: bool) -> Result<DynamicImage, DecodeFailure> {
+/// Decodes the animation `bytes` once through, handing each frame, scaled to
+/// `fit`, and the time it shows to `emit` until that returns `false`. Returns
+/// how many it handed out. Runs on a worker thread; never panics.
+///
+/// # Errors
+///
+/// [`DecodeFailure`] as [`decode`], also part way: frames already handed out
+/// stay good.
+pub fn animate(
+    bytes: &[u8],
+    fit: Fit,
+    mut emit: impl FnMut(DecodedImage, Duration) -> bool,
+) -> Result<usize, DecodeFailure> {
+    if bytes.len() > MAX_INPUT_BYTES {
+        return Err(DecodeFailure::TooLarge);
+    }
+    let format = sniff(bytes).ok_or(DecodeFailure::Unsupported)?;
+    catch_unwind(AssertUnwindSafe(|| {
+        let cursor = Cursor::new(bytes);
+        let frames = match format {
+            ImageFormat::Png => {
+                let mut d = PngDecoder::new(cursor).map_err(fail)?;
+                limit(&mut d, true)?;
+                d.apng().map_err(fail)?.into_frames()
+            }
+            ImageFormat::Gif => {
+                let mut d = GifDecoder::new(cursor).map_err(fail)?;
+                limit(&mut d, true)?;
+                d.into_frames()
+            }
+            ImageFormat::Webp => {
+                let mut d = WebPDecoder::new(cursor).map_err(fail)?;
+                limit(&mut d, true)?;
+                d.into_frames()
+            }
+            ImageFormat::Jpeg => return Err(DecodeFailure::Unsupported),
+        };
+        let mut count = 0;
+        for frame in frames.take(MAX_FRAMES) {
+            let frame = frame.map_err(fail)?;
+            let shown = shown_for(frame.delay().into());
+            let image = DynamicImage::ImageRgba8(frame.into_buffer());
+            count += 1;
+            if !emit(finished(image, format, true, Some(fit)), shown) {
+                break;
+            }
+        }
+        Ok(count)
+    }))
+    .unwrap_or(Err(DecodeFailure::Corrupt))
+}
+
+/// The longest a frame shows: a file may ask for hours.
+const MAX_FRAME_TIME: Duration = Duration::from_secs(60);
+
+/// How long a frame shows: browsers draw a delay of 10 ms or less as 100 ms,
+/// and files are made with that in mind.
+fn shown_for(delay: Duration) -> Duration {
+    if delay <= Duration::from_millis(10) {
+        Duration::from_millis(100)
+    } else {
+        delay.min(MAX_FRAME_TIME)
+    }
+}
+
+/// Checks the header and sets the decoder's limits (IMG-3).
+fn limit(decoder: &mut impl ImageDecoder, animated: bool) -> Result<(), DecodeFailure> {
     let (w, h) = decoder.dimensions();
     let pixels = u64::from(w) * u64::from(h);
     let cap = if animated {
@@ -217,7 +297,12 @@ fn still(mut decoder: impl ImageDecoder, animated: bool) -> Result<DynamicImage,
     limits.max_image_width = Some(MAX_SIDE);
     limits.max_image_height = Some(MAX_SIDE);
     limits.max_alloc = Some(MAX_DECODED_BYTES);
-    decoder.set_limits(limits).map_err(fail)?;
+    decoder.set_limits(limits).map_err(fail)
+}
+
+/// The first frame, oriented, decoded within the limits.
+fn still(mut decoder: impl ImageDecoder, animated: bool) -> Result<DynamicImage, DecodeFailure> {
+    limit(&mut decoder, animated)?;
     let orientation = decoder.orientation().ok();
     let mut image = DynamicImage::from_decoder(decoder).map_err(fail)?;
     if let Some(o) = orientation {
@@ -382,6 +467,65 @@ mod tests {
         b
     }
 
+    /// A 4 x 2 GIF of red, green and blue frames shown for `delays` ms.
+    fn gif(delays: &[u32]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut e = GifEncoder::new(&mut out);
+        for (i, &ms) in delays.iter().enumerate() {
+            let mut px = [0, 0, 0, 255];
+            px[i % 3] = 255;
+            let img = RgbaImage::from_pixel(4, 2, Rgba(px));
+            let delay = image::Delay::from_numer_denom_ms(ms, 1);
+            e.encode_frame(image::Frame::from_parts(img, 0, 0, delay))
+                .unwrap();
+        }
+        drop(e);
+        out
+    }
+
+    #[test]
+    fn an_animation_hands_out_its_frames_scaled_with_their_times() {
+        let fit = Fit {
+            width: 2,
+            height: 2,
+        };
+        let bytes = gif(&[50, 0, 2000]);
+        assert!(decode(&bytes, None).unwrap().animated);
+        let mut seen = Vec::new();
+        let n = animate(&bytes, fit, |f, d| {
+            // BGRA: the strongest channel names the colour.
+            let px = &f.bgra()[..3];
+            let top = (0..3).max_by_key(|&i| px[i]).unwrap();
+            seen.push((f.width(), f.height(), top, d.as_millis()));
+            true
+        });
+        assert_eq!(n, Ok(3));
+        assert_eq!(seen, [(2, 1, 2, 50), (2, 1, 1, 100), (2, 1, 0, 2000)]);
+        assert_eq!(animate(&bytes, fit, |_, _| false), Ok(1), "stops when told");
+    }
+
+    #[test]
+    fn a_still_does_not_animate_and_damage_ends_it() {
+        assert!(!decode(&gif(&[50]), None).unwrap().animated);
+        let fit = Fit {
+            width: 8,
+            height: 8,
+        };
+        for f in [ImageFormat::Png, ImageFormat::Jpeg] {
+            let frames = animate(&encoded(f, &red(4, 4)), fit, |_, _| true);
+            assert!(!matches!(frames, Ok(2..)), "{frames:?}");
+        }
+        let bytes = gif(&[50, 50, 50]);
+        let mut n = 0;
+        let cut = animate(&bytes[..bytes.len() * 3 / 5], fit, |_, _| {
+            n += 1;
+            true
+        });
+        assert!(n < 3 && cut != Ok(3));
+        let huge = animate(&gif_header(5000, 5000), fit, |_, _| true);
+        assert_eq!(huge, Err(DecodeFailure::TooLarge));
+    }
+
     #[test]
     fn every_format_decodes_by_its_magic_bytes_to_bgra() {
         for f in [
@@ -399,7 +543,7 @@ mod tests {
                 px[0] < 16 && px[1] < 16 && px[2] > 230 && px[3] == 255,
                 "{f:?}: {px:?}"
             );
-            assert_eq!(d.animated, f == ImageFormat::Gif);
+            assert!(!d.animated);
         }
     }
 

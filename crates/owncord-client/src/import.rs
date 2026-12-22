@@ -550,6 +550,7 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         ("text_images.link_previews", flag("showLinkPreviews")),
         ("text_images.embeds", flag("showEmbeds")),
         ("text_images.inline_media", flag("inlineMedia")),
+        ("text_images.animate_gifs", flag("animateGifs")),
         (
             "voice.input_volume",
             number("inputVolume", 0.0, 200.0).map(int),

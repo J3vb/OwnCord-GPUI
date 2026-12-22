@@ -4,12 +4,13 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use gpui::{App, AppContext as _, Entity, Global, RenderImage};
 use owncord_bridge::Tokio;
 use owncord_client::images::{
-    DecodedImage, Fit, ImageKey, ImageSource, ImageState, ImageStore, ImageStoreConfig, MediaFetch,
-    PreviewState, SitePreviews,
+    Animation, DecodedImage, Fit, ImageKey, ImageSource, ImageState, ImageStore, ImageStoreConfig,
+    MediaFetch, PreviewState, SitePreviews,
 };
 use owncord_client::types::{ImageHash, SessionId};
 use owncord_viewmodel::{ConnectionBadge, ViewModels};
@@ -21,15 +22,28 @@ pub struct PictureTick;
 #[derive(Clone)]
 pub struct Pictures {
     fetch: Arc<dyn MediaFetch>,
-    store: ImageStore<Arc<RenderImage>>,
+    store: ImageStore<Picture>,
     previews: SitePreviews,
     tick: Entity<PictureTick>,
+    /// Counts how often the consent for other sites was taken back.
+    round: Arc<AtomicU64>,
 }
 
 impl Global for Pictures {}
 
-fn prepare(d: DecodedImage) -> Arc<RenderImage> {
-    Arc::new(RenderImage::new(vec![d.into_frame()]))
+/// A picture as the store keeps it.
+#[derive(Clone)]
+pub(crate) struct Picture {
+    /// The picture; an animation's first frame, or one of its frames.
+    pub(crate) image: Arc<RenderImage>,
+    animated: bool,
+}
+
+fn prepare(d: DecodedImage) -> Picture {
+    Picture {
+        animated: d.animated,
+        image: Arc::new(RenderImage::new(vec![d.into_frame()])),
+    }
 }
 
 /// Starts the picture store; without a tokio runtime nothing loads.
@@ -61,6 +75,7 @@ pub fn init_pictures(fetch: Arc<dyn MediaFetch>, cx: &mut App) {
         store,
         previews,
         tick,
+        round: Arc::default(),
     });
 }
 
@@ -70,16 +85,22 @@ impl Pictures {
         cx.try_global::<Self>().map(|p| p.tick.clone())
     }
 
-    /// Attachment `id` of `session` decoded for a box of `width` x `height`
-    /// physical pixels; starts loading it if needed.
+    /// What the pictures are fetched with.
+    pub(crate) fn fetcher(cx: &App) -> Option<Arc<dyn MediaFetch>> {
+        cx.try_global::<Self>().map(|p| Arc::clone(&p.fetch))
+    }
+
+    /// Attachment `id` of `session` (the server's preview of it when
+    /// `thumb`) decoded for a box of `width` x `height` physical pixels;
+    /// starts loading it if needed.
     pub fn attachment(
         session: SessionId,
         id: &str,
-        width: u32,
-        height: u32,
+        thumb: bool,
+        (width, height): (u32, u32),
         cx: &App,
     ) -> ImageState<Arc<RenderImage>> {
-        Self::get(key(session, id, width, height), cx)
+        Self::get(key(session, id, thumb, (width, height)), cx)
     }
 
     /// The thumbnail of a server-built link card, decoded for a box of
@@ -185,18 +206,68 @@ impl Pictures {
         }
     }
 
+    /// The image of sticker `id`, decoded for a box of `side` x `side`
+    /// physical pixels; starts loading it if needed.
+    pub fn sticker(
+        session: SessionId,
+        id: i64,
+        side: u32,
+        cx: &App,
+    ) -> ImageState<Arc<RenderImage>> {
+        Self::get(sticker_key(session, id, side), cx)
+    }
+
+    /// Tries a failed sticker again.
+    pub fn retry_sticker(session: SessionId, id: i64, side: u32, cx: &App) {
+        if let (Some(p), Some(k)) = (cx.try_global::<Self>(), sticker_key(session, id, side)) {
+            p.store.retry(&k);
+        }
+    }
+
     fn get(key: Option<ImageKey>, cx: &App) -> ImageState<Arc<RenderImage>> {
         match (cx.try_global::<Self>(), key) {
-            (Some(p), Some(k)) => p.store.get(&k),
+            (Some(p), Some(k)) => match p.store.get(&k) {
+                ImageState::Ready(p) => ImageState::Ready(p.image),
+                ImageState::Loading => ImageState::Loading,
+                ImageState::Failed(f) => ImageState::Failed(f),
+            },
             _ => ImageState::Failed(owncord_client::images::ImageFailure::Unavailable),
         }
     }
 
+    /// The key of `source` in `session` decoded for a box of `width` x
+    /// `height` physical pixels, when it is there and an animation.
+    pub(crate) fn animation(
+        session: SessionId,
+        source: Option<ImageSource>,
+        (width, height): (u32, u32),
+        cx: &App,
+    ) -> Option<ImageKey> {
+        let key = ImageKey {
+            session,
+            source: source?,
+            fit: Fit { width, height },
+        };
+        let p = cx.try_global::<Self>()?;
+        (p.store.peek(&key)?.animated).then_some(key)
+    }
+
+    /// Plays the animation of `key`.
+    pub(crate) fn play(key: &ImageKey, cx: &App) -> Option<Animation<Picture>> {
+        cx.try_global::<Self>().map(|p| p.store.play(key))
+    }
+
     /// Tries a failed attachment again.
-    pub fn retry(session: SessionId, id: &str, width: u32, height: u32, cx: &App) {
-        if let (Some(p), Some(k)) = (cx.try_global::<Self>(), key(session, id, width, height)) {
+    pub fn retry(session: SessionId, id: &str, thumb: bool, size: (u32, u32), cx: &App) {
+        if let (Some(p), Some(k)) = (cx.try_global::<Self>(), key(session, id, thumb, size)) {
             p.store.retry(&k);
         }
+    }
+
+    /// How often the consent for other sites was taken back.
+    pub(crate) fn consent_round(cx: &App) -> u64 {
+        cx.try_global::<Self>()
+            .map_or(0, |p| p.round.load(Ordering::Relaxed))
     }
 
     /// Drops everything fetched from other sites and stops those fetches,
@@ -206,6 +277,7 @@ impl Pictures {
         if let Some(p) = cx.try_global::<Self>() {
             p.fetch.forget_external();
             p.store.forget_external();
+            p.round.fetch_add(1, Ordering::Relaxed);
             p.previews.forget_all();
         }
     }
@@ -259,6 +331,17 @@ fn card_key(session: SessionId, hash: &ImageHash, width: u32, height: u32) -> Im
     }
 }
 
+fn sticker_key(session: SessionId, id: i64, side: u32) -> Option<ImageKey> {
+    Some(ImageKey {
+        session,
+        source: ImageSource::sticker(id)?,
+        fit: Fit {
+            width: side,
+            height: side,
+        },
+    })
+}
+
 fn external_key(session: SessionId, url: &str, width: u32, height: u32) -> Option<ImageKey> {
     Some(ImageKey {
         session,
@@ -275,10 +358,10 @@ fn preview_key(session: SessionId, url: &str, width: u32, height: u32) -> Option
     })
 }
 
-fn key(session: SessionId, id: &str, width: u32, height: u32) -> Option<ImageKey> {
+fn key(session: SessionId, id: &str, thumb: bool, (width, height): (u32, u32)) -> Option<ImageKey> {
     Some(ImageKey {
         session,
-        source: ImageSource::attachment(id, false)?,
+        source: ImageSource::attachment(id, thumb)?,
         fit: Fit { width, height },
     })
 }

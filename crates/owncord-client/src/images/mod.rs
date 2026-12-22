@@ -8,12 +8,13 @@ pub mod previews;
 pub mod store;
 
 pub use decode::{
-    DecodeFailure, DecodedImage, Fit, ImageFormat, bmp_to_png, decode, encode_png, fit_size, sniff,
+    DecodeFailure, DecodedImage, Fit, ImageFormat, animate, bmp_to_png, decode, encode_png,
+    fit_size, sniff,
 };
 pub use owncord_transport::Failure as ExternalFailure;
 pub use owncord_transport::{MediaReply, TransportError};
 pub use previews::{PreviewState, SitePreview, SitePreviews};
 pub use store::{
-    BoxFuture, ImageFailure, ImageKey, ImageSource, ImageState, ImageStore, ImageStoreConfig,
-    MAX_EXTERNAL_URL_BYTES, MediaFetch,
+    Animation, BoxFuture, ImageFailure, ImageKey, ImageSource, ImageState, ImageStore,
+    ImageStoreConfig, MAX_EXTERNAL_URL_BYTES, MediaFetch,
 };

@@ -1481,7 +1481,7 @@ capabilities announced as today.
 - Inline video attachments: poster frame with "open externally" until O-05 is
   decided.
 - Animated GIF/WebP: lazy frame decoding a few frames ahead, caps per
-  animation, still frame by default in the list.
+  animation; plays while on screen, for ten seconds in a message (D-218).
 
 ---
 

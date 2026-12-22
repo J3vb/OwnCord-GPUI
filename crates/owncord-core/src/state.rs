@@ -1843,6 +1843,7 @@ impl DomainState {
             pinned: false,
             thread: None,
             group_event: None,
+            sticker: None,
             state: RowState::Delivered,
         });
         let unloaded = match Self::insert_row(win, w, Arc::clone(&row), ok.message_id) {

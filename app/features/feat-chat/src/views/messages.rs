@@ -47,6 +47,20 @@ fn delivery(state: &RowState) -> Delivery {
 /// Spoilers the reader opened, per message; one open window's worth.
 pub(crate) type Revealed = Rc<RefCell<HashMap<MessageKey, Rc<HashSet<u32>>>>>;
 
+/// Marks the ids of a message's pictures in [`Revealed`], apart from the
+/// spoilers in its text.
+const PICTURE_SPOILER: u32 = 1 << 31;
+
+/// Opens spoiler `id` of message `key`.
+fn reveal(ctx: &RowContext, key: MessageKey, id: u32, window: &mut Window) {
+    let mut map = ctx.revealed.borrow_mut();
+    let set = map.entry(key).or_default();
+    if !set.contains(&id) {
+        Rc::make_mut(set).insert(id);
+        window.refresh();
+    }
+}
+
 /// The side a server emoji's picture is decoded for, in points: a heading's
 /// (24 px text) is the largest a message draws.
 pub(super) const EMOJI_DECODE: f32 = 24. * owncord_ui::EMOJI_EMS;
@@ -150,7 +164,8 @@ fn author_color(row: &MessageRow, names: &NameIndex, cx: &App) -> Option<Hsla> {
 }
 
 fn live_quote(author: &str, byline: &Byline, text: &str, names: &NameIndex) -> ReplyQuote {
-    let line = plain_text(text, names);
+    let line = super::sticker::quoted(text)
+        .map_or_else(|| plain_text(text, names).to_string(), |s| s.to_string());
     let line = line.trim();
     ReplyQuote::Live {
         author: UserText::new(author.to_string()),
@@ -513,7 +528,26 @@ fn row(
     } else {
         Arc::clone(&r.row.attachments)
     };
-    let pictures = super::pictures::blocks(ctx.session, ix, &stored, &opener, window, cx);
+    let cover = |n: usize, a: &owncord_client::types::Attachment| {
+        let id = PICTURE_SPOILER | u32::try_from(n).unwrap_or(0);
+        let open = (ctx.revealed.borrow().get(&key)).is_some_and(|set| set.contains(&id));
+        (!open && owncord_client::uploads::is_spoiler_name(&a.filename)).then(|| {
+            let ctx = Rc::clone(ctx);
+            Rc::new(move |window: &mut Window, _: &mut App| reveal(&ctx, key, id, window))
+                as super::pictures::Reveal
+        })
+    };
+    let previews = ctx.models.read(cx).picture_previews(ctx.session);
+    let pictures = super::pictures::blocks(
+        ctx.session,
+        ix,
+        &stored,
+        previews,
+        &opener,
+        &cover,
+        window,
+        cx,
+    );
     let files = super::files::cards(ctx.session, ix, &stored, cx);
     let link_cards = ctx.models.read(cx).link_cards(ctx.session);
     let (models, session) = (&ctx.models, ctx.session);
@@ -537,9 +571,11 @@ fn row(
         .shell
         .upgrade()
         .and_then(|s| super::message_actions::edit_view(s.read(cx), &r.row, &ctx.shell, cx));
-    let body = match editing {
-        Some(field) => field,
-        None => body.into_any_element(),
+    let body = match (editing, &r.row.sticker) {
+        (Some(field), _) => field,
+        // The text of a sticker message is only a fallback.
+        (None, Some(s)) => super::sticker::body(ctx.session, ix, s, &opener().owner(), window, cx),
+        (None, None) => body.into_any_element(),
     };
     let failed =
         super::failed_send::failed_line(&r.row, ix, ctx.session, &ctx.shell, &ctx.models, cx);
@@ -659,14 +695,7 @@ fn on_action(
     cx: &mut App,
 ) {
     match action {
-        RichAction::Spoiler(id) => {
-            let mut map = ctx.revealed.borrow_mut();
-            let set = map.entry(key).or_default();
-            if !set.contains(&id) {
-                Rc::make_mut(set).insert(id);
-                window.refresh();
-            }
-        }
+        RichAction::Spoiler(id) => reveal(ctx, key, id, window),
         RichAction::Link(ix) => match link_to_open(rich, ix) {
             LinkOpen::Open(url) => cx.open_url(&url),
             // The ask before leaving for an untrusted host is a later

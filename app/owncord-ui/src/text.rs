@@ -610,6 +610,10 @@ pub enum Key {
     /// Text & images settings.
     ImagesInlineDesc,
     /// Text & images settings.
+    ImagesAnimate,
+    /// Text & images settings.
+    ImagesAnimateDesc,
+    /// Text & images settings.
     ImagesReset,
     /// Text & images settings.
     ImagesResetDesc,
@@ -1577,6 +1581,40 @@ pub enum Key {
     Downloading,
     /// "Download failed".
     DownloadFailed,
+    /// "Download failed: server returned {status}".
+    DownloadFailedStatus,
+    /// "Download failed: no connection".
+    DownloadNoConnection,
+    /// "Download failed: the file is too large".
+    DownloadTooLarge,
+    /// "Download failed: the file could not be written".
+    DownloadNotWritten,
+    /// "Copy Image" (a picture's menu).
+    PictureCopy,
+    /// "Copy Link".
+    PictureCopyLink,
+    /// "Open Link".
+    PictureOpenLink,
+    /// "Save Image".
+    PictureSave,
+    /// Notice after Copy Image.
+    PictureCopied,
+    /// Notice when Copy Image did not work.
+    PictureCopyFailed,
+    /// Notice after Copy Link.
+    PictureLinkCopied,
+    /// "Spoiler": the cover of a picture marked as one.
+    PictureSpoiler,
+    /// "GIF": the mark on an animated picture.
+    GifMark,
+    /// "Play GIF".
+    GifPlay,
+    /// "Pause GIF".
+    GifPause,
+    /// "Deleted sticker: Wave": a sticker the server no longer has.
+    StickerDeleted,
+    /// "Sticker: Wave": a quote of a sticker message.
+    StickerQuote,
     /// "Play" (an audio clip).
     ClipPlay,
     /// "Pause" (an audio clip).
@@ -2859,6 +2897,10 @@ fn english(key: Key) -> &'static str {
         Key::ImagesEmbedsDesc => "Shows a video card for YouTube links",
         Key::ImagesInline => "Inline attachment preview",
         Key::ImagesInlineDesc => "Shows linked pictures and GIFs in the chat",
+        Key::ImagesAnimate => "Animate GIFs",
+        Key::ImagesAnimateDesc => {
+            "Plays GIFs and stickers while they are on screen. When off, they play while you point at them"
+        }
         Key::ImagesReset => "Reset external content consent",
         Key::ImagesResetDesc => {
             "Asks again before your computer loads link previews and pictures from other sites"
@@ -3456,6 +3498,23 @@ fn english(key: Key) -> &'static str {
         Key::Download => "Download",
         Key::Downloading => "Downloading {percent}%",
         Key::DownloadFailed => "Download failed",
+        Key::DownloadFailedStatus => "Download failed: server returned {status}",
+        Key::DownloadNoConnection => "Download failed: no connection",
+        Key::DownloadTooLarge => "Download failed: the file is too large",
+        Key::DownloadNotWritten => "Download failed: the file could not be written",
+        Key::PictureCopy => "Copy Image",
+        Key::PictureCopyLink => "Copy Link",
+        Key::PictureOpenLink => "Open Link",
+        Key::PictureSave => "Save Image",
+        Key::PictureCopied => "Image copied",
+        Key::PictureCopyFailed => "Couldn't copy the image",
+        Key::PictureLinkCopied => "Link copied",
+        Key::PictureSpoiler => "Spoiler",
+        Key::GifMark => "GIF",
+        Key::GifPlay => "Play GIF",
+        Key::GifPause => "Pause GIF",
+        Key::StickerDeleted => "Deleted sticker: {name}",
+        Key::StickerQuote => "Sticker: {name}",
         Key::ClipPlay => "Play",
         Key::ClipPause => "Pause",
         Key::ClipMute => "Mute clips",

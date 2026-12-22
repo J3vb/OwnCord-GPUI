@@ -136,7 +136,7 @@ fn a_failed_download_shows_and_can_be_tried_again(cx: &mut TestAppContext) {
     saver.fail.store(true, Ordering::SeqCst);
     saver.release();
     assert!(save(cx));
-    assert!(matches!(settled(cx), Some(Download::Failed)));
+    assert!(matches!(settled(cx), Some(Download::Failed(_))));
     saver.fail.store(false, Ordering::SeqCst);
     assert!(save(cx), "a failed download can be tried again");
     assert!(settled(cx).is_none());

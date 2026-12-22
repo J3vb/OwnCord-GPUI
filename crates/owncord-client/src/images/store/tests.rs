@@ -232,6 +232,12 @@ fn sources_build_their_paths_from_checked_parts() {
     );
     let site = ImageSource::external("https://i.example.net/cat.png").unwrap();
     assert_eq!((site.path(), site.blob_key()), (None, None));
+    let sticker = ImageSource::sticker(3).unwrap();
+    assert_eq!(
+        (sticker.path().as_deref(), sticker.blob_key().as_deref()),
+        (Some("/api/v1/stickers/3/image"), Some("s-3"))
+    );
+    assert!(ImageSource::sticker(0).is_none() && ImageSource::sticker(-3).is_none());
     let long = format!("https://i.example.net/{}.png", "a".repeat(2048));
     for bad in ["http://i.example.net/cat.png", "file:///cat.png", &long] {
         assert!(ImageSource::external(bad).is_none(), "{bad}");
@@ -729,4 +735,101 @@ async fn bad_bytes_never_reach_the_disk_and_a_damaged_copy_is_fetched_again() {
     assert!(matches!(settled(&fresh, &k).await, ImageState::Ready(_)));
     assert_eq!(fake.fetches.load(Ordering::SeqCst), before + 1);
     assert!(on_disk(&disk, &k).await);
+}
+
+/// A GIF of a 4 x 2 and then, in the same canvas, another picture.
+fn gif() -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut e = image::codecs::gif::GifEncoder::new(&mut out);
+    for c in [0, 255] {
+        let img = image::RgbaImage::from_pixel(4, 2, image::Rgba([c, c, c, 255]));
+        let delay = image::Delay::from_numer_denom_ms(40, 1);
+        e.encode_frame(image::Frame::from_parts(img, 0, 0, delay))
+            .unwrap();
+    }
+    drop(e);
+    out
+}
+
+async fn next(a: &mut super::Animation<(u32, u32)>) -> Option<((u32, u32), Duration)> {
+    tokio::time::timeout(Duration::from_secs(5), a.next())
+        .await
+        .expect("a frame or the end")
+}
+
+#[tokio::test]
+async fn an_animation_plays_round_until_it_is_dropped() {
+    let fake = Fake::new(gif());
+    let config = ImageStoreConfig {
+        animations: 1,
+        ..ImageStoreConfig::default()
+    };
+    let s = store(&fake, config);
+    let mut a = s.play(&key(1, "a"));
+    for _ in 0..5 {
+        let frame = next(&mut a).await;
+        assert_eq!(frame, Some(((4, 2), Duration::from_millis(40))));
+    }
+    assert_eq!(fake.fetches.load(Ordering::SeqCst), 1, "fetched once");
+    // The only slot is taken until the first one goes.
+    let mut b = s.play(&key(1, "b"));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), b.next())
+            .await
+            .is_err()
+    );
+    drop(a);
+    assert!(next(&mut b).await.is_some());
+}
+
+/// Edge case: the session ends while an animation plays; what was decoded
+/// ahead may still come, then it is over, and nothing plays for it again.
+#[tokio::test]
+async fn an_animation_ends_with_its_session_or_when_it_cannot_be_read() {
+    let fake = Fake::new(gif());
+    let s = store(&fake, ImageStoreConfig::default());
+    let mut a = s.play(&key(1, "a"));
+    assert!(next(&mut a).await.is_some());
+    s.end_session(session(1));
+    let mut left = 0;
+    while next(&mut a).await.is_some() {
+        left += 1;
+    }
+    assert!(left <= 4, "{left}");
+    assert_eq!(next(&mut s.play(&key(1, "a"))).await, None);
+
+    // A still has nothing to play, and neither has a file that is gone.
+    *fake.body.lock().unwrap() = png(4, 2);
+    assert_eq!(next(&mut s.play(&key(2, "a"))).await, None);
+    *fake.fail.lock().unwrap() = true;
+    assert_eq!(next(&mut s.play(&key(2, "b"))).await, None);
+}
+
+/// Dropping a runtime waits for its blocking tasks, so an animation that
+/// waits for its reader may not be one (G-574).
+#[test]
+fn an_animation_does_not_hold_up_the_end_of_the_runtime() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let fake = Fake::new(gif());
+    let s = {
+        let _in = rt.enter();
+        store(&fake, ImageStoreConfig::default())
+    };
+    let (done, ended) = std::sync::mpsc::channel();
+    let (first, started) = std::sync::mpsc::channel();
+    rt.spawn(async move {
+        let mut a = s.play(&key(1, "a"));
+        let frame = next(&mut a).await;
+        first.send((a, frame)).unwrap();
+    });
+    let (a, frame) = started.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(frame.is_some());
+    std::thread::spawn(move || {
+        drop(rt);
+        done.send(()).unwrap();
+    });
+    ended
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the runtime ends while the animation is held");
+    drop(a);
 }

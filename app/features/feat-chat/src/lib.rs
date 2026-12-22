@@ -31,6 +31,7 @@ pub use downloads::{Downloads, init_downloads};
 pub use external::{ExternalContent, init_external_content, set_shown_embeds, shown_embeds};
 pub use pictures::{Pictures, follow_reconnects, init_pictures};
 pub use uploads::{UploadActions, init_uploads};
+pub use views::gif::set_animate_gifs;
 pub use views::message_box::MessageBox;
 pub use views::shell::ServerShell;
 pub use views::thread_panel::ThreadPanel;
