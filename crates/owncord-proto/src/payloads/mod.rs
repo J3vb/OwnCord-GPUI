@@ -80,7 +80,7 @@ pub use ready::{
 };
 pub use rest::{
     AroundPage, HealthReply, LoginOutcome, LoginReply, LoginRequest, MessagePage, ReactionUser,
-    ReactionUsers, RestError, RestUser, VerifyTotpRequest,
+    ReactionUsers, RestError, RestUser, UploadReply, VerifyTotpRequest,
 };
 pub use search::{SearchHit, SearchPage, SearchSticker, SearchUser};
 pub use server::{

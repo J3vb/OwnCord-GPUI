@@ -310,9 +310,15 @@ fn row(
             key,
         )
     };
-    let pictures =
-        super::pictures::blocks(ctx.session, ix, &r.row.attachments, &opener, window, cx);
-    let files = super::files::cards(ctx.session, ix, &r.row.attachments, cx);
+    // The files of a message still on its way show their upload instead.
+    let uploads = super::upload_strip::strip(&r.row, ix, ctx.session, cx);
+    let stored = if uploads.is_some() {
+        Arc::default()
+    } else {
+        Arc::clone(&r.row.attachments)
+    };
+    let pictures = super::pictures::blocks(ctx.session, ix, &stored, &opener, window, cx);
+    let files = super::files::cards(ctx.session, ix, &stored, cx);
     let link_cards = ctx.models.read(cx).link_cards(ctx.session);
     let (models, session) = (&ctx.models, ctx.session);
     let server = |cx: &App| {
@@ -339,7 +345,8 @@ fn row(
         Some(field) => field,
         None => body.into_any_element(),
     };
-    let failed = super::failed_send::failed_line(&r.row, ix, ctx.session, &ctx.shell, cx);
+    let failed =
+        super::failed_send::failed_line(&r.row, ix, ctx.session, &ctx.shell, &ctx.models, cx);
     let body = div()
         .flex()
         .flex_col()
@@ -347,6 +354,7 @@ fn row(
         .child(body)
         .when_some(pictures, ParentElement::child)
         .when_some(files, ParentElement::child)
+        .when_some(uploads, ParentElement::child)
         .when_some(links, ParentElement::child)
         .when_some(
             super::thread_panel::thread_chip(&r.row, ix, ctx.session, &ctx.models, cx),
@@ -648,6 +656,7 @@ pub fn main_pane(
         .when_some(shell.open.as_ref(), |d, open| d.child(open.list.clone()));
     div()
         .debug_selector(|| "main-pane".into())
+        .relative()
         .flex_1()
         .min_w_0()
         .flex()
@@ -704,9 +713,10 @@ pub fn main_pane(
                 .pb(t.space.s4)
                 .children(super::message_actions::reply_bar(shell, cx))
                 .children(shell.posting.line(&shell.composer, cx))
-                .child(shell.composer.render("composer".into()))
+                .child(shell.tray.clone())
                 .children(super::autocomplete::autocomplete_list(shell, cx)),
         )
+        .child(shell.tray.read(cx).zone())
 }
 
 #[cfg(test)]

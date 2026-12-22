@@ -39,6 +39,8 @@ pub mod shell;
 pub mod status_menu;
 pub mod tabs;
 pub mod thread_panel;
+pub(crate) mod upload_strip;
+pub mod upload_tray;
 pub(crate) mod viewer;
 pub mod voice;
 pub(crate) mod voice_password;

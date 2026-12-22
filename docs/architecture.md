@@ -193,7 +193,7 @@ tree), `feat-dms` (DM tabs, Direct popup), `feat-settings`. Later:
 | `owncord-desktop` | Safe logic over the platform adapters: game and media activity detection rules, push-to-talk state machine, tray menu model, unread badge model, autostart entry content, window preferences, notification text building and escaping, crash log formatting, external-open URL policy | `unsafe`, OS API crates, network |
 | `owncord-core` | Per-server `ServerSession`: connection state machine (auth, resume, replay, gap detection, liveness, backoff), typed REST API (batching, rate limiting), domain state and reducers producing `Delta`s, subscriptions and staleness, focus and read derivation from `VisiblePanes`, outbox, history windows, permissions, capabilities, server clock | GPUI, LiveKit, audio devices, OS calls |
 | `owncord-voice` | `VoiceEngine` implementation: LiveKit `Room` per join attempt, E2EE key-holder state machine and key provider glue, audio capture (cpal, APM, RNNoise) and playout mixer, camera and screen capture, app-audio share, remote video into latest-frame mailboxes, stats | Server WebSocket, UI |
-| `owncord-client` | `Client` facade: session registry keyed by `SessionId`, profile store, sign-in flows, secrets (via platform), `SettingsStore` (authoritative settings), consent and streamer-mode gates, voice orchestration and call ownership, `ImageStore` (fetch via transport, decode under limits, caches), notification policy, update checker; exposes `ClientHandle` commands and `ClientEvents`; `SlowAccount` and `FakeSignIn` behind a `test-support` feature | GPUI, LiveKit (it only knows `dyn VoiceEngine`) |
+| `owncord-client` | `Client` facade: session registry keyed by `SessionId`, profile store, sign-in flows, secrets (via platform), `SettingsStore` (authoritative settings), consent and streamer-mode gates, voice orchestration and call ownership, `Uploads` (files of unsent messages), `ImageStore` (fetch via transport, decode under limits, caches), notification policy, update checker; exposes `ClientHandle` commands and `ClientEvents`; `SlowAccount` and `FakeSignIn` behind a `test-support` feature | GPUI, LiveKit (it only knows `dyn VoiceEngine`) |
 | `owncord-bridge` | The tokio `Runtime` as a GPUI `Global` (`Option<Runtime>`), `spawn_tokio` returning GPUI tasks that abort on drop, the event pump and the coalescing mailbox, shutdown sequencing | Domain logic |
 | `owncord-viewmodel` | GPUI `Entity` per domain slice (section 4.7), applying `Delta`s; presentation-derived data per window (day dividers, author grouping, block filtering); `Navigator` and `VisiblePanes` | Widgets, layout |
 | `owncord-ui` | The only importer of `gpui-kit`; component facade, theme tokens and themes, i18n catalogs and `Text`, icons, overlay host, shared composite components (message list, rich text element, composer editor, avatar, member row), keymap and action registry | Talking to `owncord-client` commands (it renders view models and emits actions) |
@@ -646,8 +646,9 @@ Rules:
 - After a restart, persisted entries show as `Failed` with Retry; they are
   never sent automatically.
 - Limits: 64 messages, 128 KiB, age `min(24 h, message_retry_window_seconds)`,
-  per (server, account). Sends with attachments wait for upload ids, then post
-  one ordinary `chat_send`; expired upload ids are re-uploaded.
+  per (server, account). Sends with attachments wait in the outbox as
+  held entries for their upload ids, then post one ordinary `chat_send`;
+  expired upload ids are re-uploaded first (D-213).
 - Forum posts and other idempotent creates use the same mechanism.
 
 ### 4.7 View models, navigation and visible panes

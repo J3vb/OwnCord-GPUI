@@ -36,6 +36,7 @@ use super::messages::{Names, Revealed};
 use super::own_typing::OwnTyping;
 use super::rich::NameIndex;
 use super::search_panel::SearchMode;
+use super::upload_tray::{FileSend, Pane, UploadTray};
 use super::voice::CallLook;
 use super::voice_password::VoicePasswordDialog;
 use crate::ChatActions;
@@ -84,6 +85,8 @@ pub struct ServerShell {
     pub(crate) chat: Rc<dyn ChatActions>,
     pub(crate) composer: ComposerEditor,
     own_typing: OwnTyping,
+    /// The composer's box with its files (UI-23), its own view.
+    pub(crate) tray: Entity<UploadTray>,
     pub(crate) posting: super::posting::PostingGate,
     pub(crate) open: Option<OpenWindow>,
     pub(crate) today: Date,
@@ -433,8 +436,13 @@ impl ServerShell {
             cx.notify();
         }));
 
+        let tray = {
+            let (models, composer) = (models.clone(), composer.clone());
+            cx.new(|cx| UploadTray::new(models, composer, Pane::Main, window, cx))
+        };
         let mut shell = Self {
             models,
+            tray,
             chat,
             replying: None,
             group: super::group_dm::GroupState::default(),
@@ -550,6 +558,11 @@ impl ServerShell {
         &self.dock
     }
 
+    /// The composer's files (tests).
+    pub fn tray(&self) -> &Entity<UploadTray> {
+        &self.tray
+    }
+
     /// The composer (tests).
     pub fn composer(&self) -> &ComposerEditor {
         &self.composer
@@ -633,6 +646,7 @@ impl ServerShell {
         drafts.update(cx, |d, _| d.set(key, draft));
         self.composer.set_value("", window, cx);
         self.own_typing.put("");
+        self.tray.update(cx, |t, cx| t.show(None, window, cx));
     }
 
     /// The composer's text changed. An edit by the viewer is kept as the
@@ -738,6 +752,7 @@ impl ServerShell {
                 drop(redraw.update(cx, |_, cx| cx.notify()));
             }));
         }
+        media.extend(crate::uploads::follow_rows(&list, cx));
         // A new list opens at the live edge.
         self.set_main_at_bottom(true, cx);
         self.open = Some(OpenWindow {
@@ -762,6 +777,7 @@ impl ServerShell {
             name: r.name.into(),
             ping: r.to.ping,
         });
+        self.tray.update(cx, |t, cx| t.show(Some(key), window, cx));
         self.composer.focus(window, cx);
         self.refresh_autocomplete(window, cx);
     }
@@ -889,7 +905,8 @@ impl ServerShell {
         } else {
             Text::new(Key::ComposerPlaceholder).arg("channel", name)
         };
-        self.composer.set_placeholder(text, window, cx);
+        self.tray
+            .update(cx, |t, cx| t.set_placeholder(text, window, cx));
     }
 
     /// Sends the composer's text (Enter). Text is sent as typed; only a
@@ -912,15 +929,24 @@ impl ServerShell {
         // Picked mentions go out as their id tokens.
         let text = apply_picked_mentions(&self.composer.value(cx), &self.autocomplete.picks);
         // Too long stays in the composer; the length hint is a design pick.
-        if text.trim().is_empty() || message_too_long(&text) {
+        if message_too_long(&text) {
             return;
         }
+        let reply = self.reply_target();
+        let files = self
+            .tray
+            .update(cx, |t, cx| t.send(&text, reply, window, cx));
         // A message that was not queued stays in the composer.
-        let sent = match self.reply_target() {
-            Some(to) => self.chat.send_reply(session, channel, text, to, cx),
-            None => self.chat.send_message(session, channel, text, cx),
+        let sent = match (files, reply) {
+            (FileSend::Sent, _) => true,
+            (FileSend::Kept, _) => false,
+            (FileSend::NoFiles, _) if text.trim().is_empty() => false,
+            (FileSend::NoFiles, Some(to)) => {
+                self.chat.send_reply(session, channel, text, to, cx).is_ok()
+            }
+            (FileSend::NoFiles, None) => self.chat.send_message(session, channel, text, cx).is_ok(),
         };
-        if sent.is_ok() {
+        if sent {
             self.composer.set_value("", window, cx);
             self.own_typing.put("");
             self.autocomplete.picks.clear();

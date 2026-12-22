@@ -431,8 +431,13 @@ impl ViewModels {
                     let held = self.policies(session);
                     out.tree |= held.voice_text_chat != policies.voice_text_chat
                         || held.new_member_wait_until_ms != policies.new_member_wait_until_ms;
+                    let uploads = held.upload != policies.upload;
                     let level = held.notification_default;
                     self.policies.insert(session, Arc::clone(policies));
+                    // The composers follow the upload policy.
+                    if uploads {
+                        self.servers.update(cx, |_, cx| cx.notify());
+                    }
                     if level != policies.notification_default {
                         self.notify_levels.update(cx, |_, cx| cx.notify());
                     }

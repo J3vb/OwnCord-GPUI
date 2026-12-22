@@ -40,6 +40,7 @@ pub mod sounds;
 pub mod test_support;
 pub mod types;
 mod unsent;
+pub mod uploads;
 pub mod voice;
 pub mod voice_identity;
 pub mod warm;

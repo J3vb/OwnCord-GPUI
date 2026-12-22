@@ -24,7 +24,7 @@ use crate::tls::{PinStore, pinned_config};
 pub const DEFAULT_MAX_BODY_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Cap for an error body read only for its `error` code.
-const MAX_ERROR_BODY_BYTES: u64 = 64 * 1024;
+pub(crate) const MAX_ERROR_BODY_BYTES: u64 = 64 * 1024;
 
 /// Timeouts and caps for one server's connections (NET-7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +37,8 @@ pub struct TransportOptions {
     pub handshake_timeout: Duration,
     /// REST reply cap unless a call names its own.
     pub max_body_bytes: u64,
+    /// An upload that moves no byte for this long is given up.
+    pub upload_stall: Duration,
 }
 
 impl Default for TransportOptions {
@@ -46,6 +48,7 @@ impl Default for TransportOptions {
             request_timeout: Duration::from_secs(15),
             handshake_timeout: Duration::from_secs(10),
             max_body_bytes: DEFAULT_MAX_BODY_BYTES,
+            upload_stall: Duration::from_secs(30),
         }
     }
 }
@@ -328,10 +331,7 @@ impl Transport {
     ) -> Result<Vec<u8>, TransportError> {
         request = request.header(ACCEPT, HeaderValue::from_static("application/json"));
         if let Some(token) = bearer {
-            let mut value = HeaderValue::from_str(&format!("Bearer {}", token.expose_secret()))
-                .map_err(|_| TransportError::Io(std::io::ErrorKind::InvalidInput))?;
-            value.set_sensitive(true);
-            request = request.header(AUTHORIZATION, value);
+            request = request.header(AUTHORIZATION, bearer_value(token)?);
         }
         let mut response = request
             .send()
@@ -358,6 +358,14 @@ impl Transport {
         }
         read_capped(&mut response, cap.unwrap_or(self.options.max_body_bytes)).await
     }
+}
+
+/// The `Authorization` value of `token`, kept out of debug output.
+pub(crate) fn bearer_value(token: &SecretString) -> Result<HeaderValue, TransportError> {
+    let mut value = HeaderValue::from_str(&format!("Bearer {}", token.expose_secret()))
+        .map_err(|_| TransportError::Io(std::io::ErrorKind::InvalidInput))?;
+    value.set_sensitive(true);
+    Ok(value)
 }
 
 /// Whether a reply is a web page (the login or block page of a proxy).

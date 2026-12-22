@@ -44,6 +44,7 @@ fn channel(id: i64, name: &str) -> Arc<ChannelRow> {
         position: id,
         topic: None,
         can_send: None,
+        can_attach: None,
         can_bypass_slow_mode: None,
         slow_mode: 0,
         text_chat: None,

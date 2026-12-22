@@ -36,6 +36,8 @@ pub struct ChannelRow {
     pub topic: Option<Arc<str>>,
     /// The viewer may post; `None` when the server did not say.
     pub can_send: Option<bool>,
+    /// The viewer may attach files; `None` when the server did not say.
+    pub can_attach: Option<bool>,
     /// Slow mode does not hold the viewer; `None` when the server did not
     /// say.
     pub can_bypass_slow_mode: Option<bool>,
@@ -79,6 +81,7 @@ impl ChannelRow {
             position: c.position,
             topic: c.topic.as_deref().map(Arc::from),
             can_send: c.can_send,
+            can_attach: c.can_attach,
             can_bypass_slow_mode: c.can_bypass_slow_mode,
             slow_mode: c.slow_mode,
             text_chat: match c.text_chat.as_deref() {
@@ -103,6 +106,7 @@ impl ChannelRow {
     pub fn updated_by(&self, c: &ReadyChannel) -> Self {
         let mut next = Self::from_wire(c);
         next.can_send = next.can_send.or(self.can_send);
+        next.can_attach = next.can_attach.or(self.can_attach);
         next.can_bypass_slow_mode = next.can_bypass_slow_mode.or(self.can_bypass_slow_mode);
         next.can_delete_others = next.can_delete_others.or(self.can_delete_others);
         next.can_pin = next.can_pin.or(self.can_pin);
@@ -137,6 +141,10 @@ pub enum FailReason {
     /// The id is older than the retry window: it is never re-minted, so the
     /// text can only be copied or discarded.
     Expired,
+    /// A file of the message did not upload; nothing was sent.
+    UploadFailed,
+    /// The user cancelled the uploads of the message; nothing was sent.
+    UploadCancelled,
 }
 
 /// Delivery state of a row.
