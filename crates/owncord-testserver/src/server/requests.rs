@@ -27,10 +27,7 @@ use owncord_proto::DmRequestId;
 use owncord_proto::payloads::DmRequestList;
 use serde_json::{Value, json};
 
-use super::{FakeServer, State, dm_summary, frame};
-
-const STAMP: &str = "2026-12-19T10:00:00Z";
-const DECIDED: &str = "2026-12-19T11:00:00Z";
+use super::{FakeServer, State, dm_summary, frame, rows};
 
 /// One message request.
 #[derive(Debug, Clone)]
@@ -58,23 +55,23 @@ fn sender_json(id: i64) -> Value {
 impl Request {
     fn frame_payload(&self, id: i64, with_preview: bool) -> Value {
         let preview = if with_preview {
-            json!({"message_id": self.message, "content": self.text, "timestamp": STAMP})
+            json!({"message_id": self.message, "content": self.text, "timestamp": rows::LATER})
         } else {
             Value::Null
         };
         json!({
             "id": id, "state": self.state, "channel_id": self.channel,
             "sender": sender_json(self.sender), "preview": preview,
-            "created_at": STAMP,
-            "decided_at": if self.state == "pending" { Value::Null } else { json!(DECIDED) }
+            "created_at": rows::LATER,
+            "decided_at": if self.state == "pending" { Value::Null } else { json!(rows::DECIDED) }
         })
     }
 
     fn list_item(&self, id: i64) -> Value {
         json!({
             "id": id, "channel_id": self.channel, "sender": sender_json(self.sender),
-            "preview": {"message_id": self.message, "content": self.text, "timestamp": STAMP},
-            "created_at": STAMP
+            "preview": {"message_id": self.message, "content": self.text, "timestamp": rows::LATER},
+            "created_at": rows::LATER
         })
     }
 }
@@ -145,15 +142,16 @@ impl State {
             self.blocked.push(req.sender);
         }
         if decision == RequestDecision::Accept {
-            let mut dm = dm_summary(req.channel, req.sender, 0);
+            let opened = dm_summary(req.channel, req.sender, 0);
+            let mut dm = opened.clone();
             dm["last_message_id"] = json!(req.message);
             dm["last_message"] = json!(req.text);
-            dm["last_message_at"] = json!(STAMP);
-            self.dms.insert(req.channel, dm.clone());
+            dm["last_message_at"] = json!(rows::LATER);
+            self.dms.insert(req.channel, dm);
             if announce {
                 self.send_to(
                     &[recipient],
-                    &frame("dm_channel_open", dm, None, None, None),
+                    &frame("dm_channel_open", opened, None, None, None),
                 );
             }
         }
@@ -285,7 +283,7 @@ impl super::FakeDms {
                 let _ = gate.wait_for(|held| !*held).await;
                 server.lock().request_parked -= 1;
             }
-            serde_json::from_value(snapshot).map_err(|_| ApiError::BadReply)
+            server.reply("GET dm-requests", snapshot)
         })
     }
 
