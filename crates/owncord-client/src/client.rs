@@ -2013,6 +2013,12 @@ impl ClientHandle {
         self.inner.voice.set_deafened(deafened);
     }
 
+    /// Volumes were imported into the store of [`Self::set_peer_volumes`]:
+    /// the held call plays at them at once.
+    pub fn peer_volumes_imported(&self) {
+        self.inner.voice.volumes_imported();
+    }
+
     /// Sets the playback volume of `user` on `session`'s server, for the
     /// held call and every later call on that server; a mute on this
     /// device ends with it.

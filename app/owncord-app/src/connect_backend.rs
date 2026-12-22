@@ -724,6 +724,7 @@ impl ConnectBackend for ClientConnect {
         let before: Vec<String> = self.profiles.list().into_iter().map(|s| s.key).collect();
         let report = target.apply(&found);
         crate::notifications::levels_changed(cx);
+        self.client.peer_volumes_imported();
         let mut done = import_rows(&found.servers, &before, &report.servers.added_keys);
         done.pins_missed = pins_missed(&report.issues);
         done.settings = report.settings;

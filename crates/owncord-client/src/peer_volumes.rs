@@ -4,7 +4,11 @@
 //! The store's one lock is a leaf: nothing is locked, awaited or called back
 //! under it except the sink, which only leaves the newest file for the
 //! writer. The voice orchestrator uses it with its state lock held.
+//!
+//! [`from_current_client`] reads what J3vb/OwnCord (AGPL-3.0)
+//! `Client/src/lib/voice/audioVolumePrefs.ts` saves.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use owncord_persist::{
@@ -83,6 +87,38 @@ impl PeerVolumeStore {
         self.file.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Takes over how people play whom the user changed nothing for here;
+    /// they count as set before everyone who is here. Returns how many were
+    /// taken.
+    pub fn import(&self, from: &PeerVolumeFile) -> usize {
+        let mut file = self.lock();
+        let mut taken = 0;
+        for (key, theirs) in &from.servers {
+            let known = file.servers.contains_key(key);
+            if theirs.is_empty()
+                || (!known
+                    && (file.servers.len() >= MAX_VOLUME_SERVERS
+                        || key.len() > MAX_VOLUME_SERVER_KEY_BYTES))
+            {
+                continue;
+            }
+            let ours = file.servers.entry(key.clone()).or_default();
+            let room = MAX_VOLUMES_PER_SERVER.saturating_sub(ours.len());
+            let new: Vec<SavedVolume> = theirs
+                .iter()
+                .filter(|t| ours.iter().all(|o| o.user != t.user))
+                .take(room)
+                .copied()
+                .collect();
+            taken += new.len();
+            ours.splice(0..0, new);
+        }
+        if let (Some(sink), true) = (&self.sink, taken > 0) {
+            sink.volumes_changed(&file);
+        }
+        taken
+    }
+
     /// The volumes of the server with this key.
     #[must_use]
     pub fn server(self: &Arc<Self>, key: &str) -> ServerVolumes {
@@ -91,6 +127,74 @@ impl PeerVolumeStore {
             server: Arc::from(key),
         }
     }
+}
+
+/// The volumes and mutes per person the current client saved
+/// (`userVolume_<user>:<host>` and `userLocalMute_<user>:<host>`, `prefs` by
+/// key without its prefix) under our server keys; `key_of` names a host's.
+/// Left out: malformed entries, and those from before that client saved the
+/// host, as nothing says which server their user id is from.
+#[must_use]
+pub fn from_current_client(
+    prefs: &BTreeMap<String, serde_json::Value>,
+    key_of: impl Fn(&str) -> Option<String>,
+) -> PeerVolumeFile {
+    let mut found: BTreeMap<String, BTreeMap<i64, PeerSound>> = BTreeMap::new();
+    for (name, value) in prefs {
+        // The host may hold colons itself: a port, an IPv6 address.
+        let Some((what, host)) = name.split_once(':') else {
+            continue;
+        };
+        let Some((kind, user)) = what.split_once('_') else {
+            continue;
+        };
+        let volume = match kind {
+            "userVolume" => value.as_f64().map(percent),
+            _ => None,
+        };
+        let muted = kind == "userLocalMute" && value.as_bool() == Some(true);
+        if volume.is_none() && !muted {
+            continue;
+        }
+        let user = user.parse().ok().and_then(UserId::new);
+        let (Some(user), Some(key)) = (user, key_of(host)) else {
+            continue;
+        };
+        let person = found
+            .entry(key)
+            .or_default()
+            .entry(user.get())
+            .or_insert(PeerSound::DEFAULT);
+        person.volume = volume.unwrap_or(person.volume);
+        person.muted |= muted;
+    }
+    let servers = found
+        .into_iter()
+        .map(|(key, people)| {
+            let changed = people
+                .into_iter()
+                .filter(|(_, s)| *s != PeerSound::DEFAULT)
+                .map(|(user, s)| SavedVolume {
+                    user,
+                    percent: s.volume.percent(),
+                    muted: s.muted,
+                })
+                .collect::<Vec<_>>();
+            (key, changed)
+        })
+        .filter(|(_, people)| !people.is_empty())
+        .collect();
+    PeerVolumeFile { servers }
+}
+
+/// A saved volume, clamped like the current client clamps it.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "clamped to 0..=200"
+)]
+fn percent(v: f64) -> PeerVolume {
+    PeerVolume::new(v.clamp(0.0, 200.0).round() as u16)
 }
 
 fn sound(v: &SavedVolume) -> PeerSound {
@@ -210,6 +314,77 @@ mod tests {
         a.set(uid(7), PeerSound::DEFAULT);
         assert!(a.all().is_empty());
         assert!(store.lock().servers.is_empty(), "nothing left behind");
+    }
+
+    #[test]
+    fn the_current_clients_volumes_come_over_per_server() {
+        use serde_json::json;
+        let prefs = [
+            ("userVolume_7:a.example:8443", json!(40)),
+            ("userLocalMute_7:a.example:8443", json!(true)),
+            ("userVolume_8:a.example:8443", json!(250.4)),
+            ("userLocalMute_9:a.example:8443", json!(true)),
+            ("userVolume_7:[::1]:8443", json!(0)),
+            // As everyone plays, so nothing to keep.
+            ("userVolume_10:a.example:8443", json!(100)),
+            ("userLocalMute_10:a.example:8443", json!(false)),
+            // No server, no such person, not a volume, not ours.
+            ("userVolume_7", json!(20)),
+            ("userVolume_0:a.example:8443", json!(20)),
+            ("userVolume_x:a.example:8443", json!(20)),
+            ("userVolume_11:a.example:8443", json!("20")),
+            ("userMusicVolume_12:a.example:8443", json!(20)),
+            ("userVolume_7:bad host", json!(20)),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v))
+        .collect();
+        let found = from_current_client(&prefs, |h| (h != "bad host").then(|| h.to_owned()));
+        let one = |user, percent, muted| SavedVolume {
+            user,
+            percent,
+            muted,
+        };
+        assert_eq!(
+            found.servers,
+            BTreeMap::from([
+                ("[::1]:8443".to_owned(), vec![one(7, 0, false)]),
+                (
+                    "a.example:8443".to_owned(),
+                    vec![one(7, 40, true), one(8, 200, false), one(9, 100, true)]
+                ),
+            ])
+        );
+    }
+
+    /// Edge case: what the user set here stays, also in a full list.
+    #[test]
+    fn an_import_only_adds_people_not_set_here() {
+        let theirs = |users: std::ops::RangeInclusive<i64>| {
+            let list = users.map(|user| SavedVolume {
+                user,
+                percent: 20,
+                muted: false,
+            });
+            PeerVolumeFile {
+                servers: BTreeMap::from([("a".to_owned(), list.collect())]),
+            }
+        };
+        let store = Arc::new(PeerVolumeStore::default());
+        let a = store.server("a");
+        a.set(uid(2), at(60));
+        assert_eq!(store.import(&theirs(1..=3)), 2);
+        let heard = |user| a.get(uid(user)).volume.percent();
+        assert_eq!([heard(1), heard(2), heard(3)], [20, 60, 20]);
+        assert_eq!(store.import(&theirs(1..=3)), 0, "once");
+
+        let max = MAX_VOLUMES_PER_SERVER as i64;
+        assert_eq!(
+            store.import(&theirs(1..=2 * max)),
+            MAX_VOLUMES_PER_SERVER - 3
+        );
+        assert_eq!(heard(2), 60);
+        assert!(store.lock().within_bounds());
     }
 
     #[test]
