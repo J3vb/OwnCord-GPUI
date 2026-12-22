@@ -106,6 +106,9 @@ impl Task {
             let _ = reply.send(Err(ApiError::Transport(gone)));
             return;
         }
+        if let Some(sender) = sender.filter(|_| decision == RequestDecision::Block) {
+            self.domain.begin_block_write(sender);
+        }
         let dms = Arc::clone(&self.dms);
         let tx = self.dm_tx.clone();
         let closes = self.domain.dm_closes();
@@ -133,13 +136,13 @@ impl Task {
 
     pub(super) fn finish_request_decided(&mut self, done: RequestDecided) {
         match done.block {
-            Some(Some(sender)) if done.result.is_ok() => {
-                let d = self.domain.apply_block(sender, true);
-                self.emit(d);
-            }
             // The server blocks before it marks the request, so the block
-            // may stand after a failure.
-            Some(_) => self.start_block_read(),
+            // may stand after any failure.
+            Some(Some(sender)) => {
+                let took = done.result.is_ok();
+                self.settle_block_write(sender, true, took, !took);
+            }
+            Some(None) => self.start_block_read(),
             None => {}
         }
         match done.result {

@@ -249,6 +249,34 @@ async fn ignore_and_delete_drop_the_request_and_open_nothing() {
     assert!(server.blocked().is_empty());
 }
 
+/// A block from the inbox and an unblock of the same user, out at once, may
+/// reach the server in either order: the list is read again after both.
+#[tokio::test(start_paused = true)]
+async fn a_block_that_overlaps_an_unblock_reads_the_list_again() {
+    let server = FakeServer::new();
+    let r = server.stage_dm_request(ME, 21, "buy now");
+    // Without its frame, only the overlap asks for the read.
+    server.silence_decision_frames();
+    let mut me = User::join(&server, ME).await;
+    me.until_requests(&[r]).await;
+    settle().await;
+    let reads = || {
+        let calls = server.privacy_calls();
+        calls.iter().filter(|c| *c == "GET /api/v1/blocks").count()
+    };
+    let before = reads();
+    let (block, unblock) = tokio::join!(
+        me.h.block_dm_request(me.sid, rid(r)),
+        me.h.unblock(me.sid, uid(21))
+    );
+    block.unwrap();
+    unblock.unwrap();
+    settle().await;
+    assert_eq!(reads(), before + 1);
+    me.pump();
+    assert_eq!(me.view.blocks, server.blocked());
+}
+
 #[tokio::test(start_paused = true)]
 async fn block_drops_the_request_and_blocks_the_sender() {
     let server = FakeServer::new();

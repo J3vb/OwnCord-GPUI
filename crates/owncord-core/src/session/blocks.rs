@@ -99,17 +99,31 @@ impl Task {
     }
 
     pub(super) fn finish_block_written(&mut self, done: BlockWritten) {
-        let overlapped = self.domain.end_block_write(done.user);
-        if done.result.is_ok() {
-            let d = self.domain.apply_block(done.user, done.blocked);
+        // A call whose answer was lost may still have been taken.
+        let unsure = |e: &ApiError| !matches!(e.status(), Some(400..=499));
+        let unsure = done.result.as_ref().is_err_and(unsure);
+        self.settle_block_write(done.user, done.blocked, done.result.is_ok(), unsure);
+        let _ = done.reply.send(done.result.map(|()| PrivacyReply::Done));
+    }
+
+    /// A call that blocks or unblocks `user`, begun with `begin_block_write`,
+    /// was answered: moves the list when the server `took` it, and reads the
+    /// list again when the outcome is `unsure` or several calls were out at
+    /// once (the server may have taken them in either order).
+    pub(super) fn settle_block_write(
+        &mut self,
+        user: UserId,
+        blocked: bool,
+        took: bool,
+        unsure: bool,
+    ) {
+        let overlapped = self.domain.end_block_write(user);
+        if took {
+            let d = self.domain.apply_block(user, blocked);
             self.emit(d);
         }
-        // Two calls at once may have reached the server in either order, and
-        // one whose answer was lost may still have been taken.
-        let unsure = |e: &ApiError| !matches!(e.status(), Some(400..=499));
-        if overlapped || done.result.as_ref().is_err_and(unsure) {
+        if overlapped || unsure {
             self.start_block_read();
         }
-        let _ = done.reply.send(done.result.map(|()| PrivacyReply::Done));
     }
 }
