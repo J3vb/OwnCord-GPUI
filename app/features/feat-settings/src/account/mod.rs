@@ -862,20 +862,31 @@ impl AccountPage {
         self.load(Part::Devices, window, cx);
     }
 
+    /// The username. The server entry's name is the user bar's, which is
+    /// the display name when there is one.
     fn own_name(&self, cx: &gpui::App) -> String {
         let models = self.models.read(cx);
-        let servers = models.servers.read(cx);
-        (servers.entries().iter())
-            .find(|e| e.session.is_some() && e.session == self.session)
-            .and_then(|e| e.user_name.as_deref())
+        let entry = (models.servers.read(cx).entries().iter())
+            .find(|e| e.session.is_some() && e.session == self.session);
+        let username = entry.and_then(|e| models.username(e.session?, e.user?, cx));
+        username
+            .or_else(|| entry.and_then(|e| e.user_name.clone()))
+            .map(|n| n.to_string())
             .unwrap_or_default()
-            .to_owned()
+    }
+
+    /// Whether the user bar shows `username`, so follows a change of it.
+    fn bar_shows(&self, username: &str, cx: &gpui::App) -> bool {
+        (self.models.read(cx).servers.read(cx).entries().iter())
+            .find(|e| e.session.is_some() && e.session == self.session)
+            .is_some_and(|e| e.user_name.as_deref() == Some(username))
     }
 
     fn submit_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let typed = self.name.value(cx).trim().to_owned();
         let Some(session) = self.session else { return };
-        if typed == self.own_name(cx) {
+        let old = self.own_name(cx);
+        if typed == old {
             self.close_form(window, cx);
             return;
         }
@@ -886,12 +897,13 @@ impl AccountPage {
         if !self.begin(cx) {
             return;
         }
+        let follows = self.bar_shows(&old, cx);
         let sent = typed.clone();
         self.call(
             |api| async move { api.change_username(sent).await },
             move |this, answer, current, window, cx| {
                 // The name changed on the server, whatever shows now.
-                if answer.is_ok() {
+                if answer.is_ok() && follows {
                     let servers = this.models.read(cx).servers.clone();
                     servers.update(cx, |s, cx| {
                         if s.set_user_name(session, &typed) {

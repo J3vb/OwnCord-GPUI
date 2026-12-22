@@ -13,7 +13,7 @@ mod common;
 use std::rc::Rc;
 use std::time::Duration;
 
-use common::{Fake, bounds, click, open_now, open_tab};
+use common::{Fake, bounds, click, open_now, open_tab, session};
 use feat_settings::account::Hold;
 use feat_settings::{KeptSecret, SettingsWindow};
 use gpui::{Entity, TestAppContext, VisualTestContext, px};
@@ -279,6 +279,35 @@ fn a_username_change_lands_after_the_page_is_left(cx: &mut TestAppContext) {
         servers.active().and_then(|e| e.user_name.clone())
     });
     assert_eq!(name.as_deref(), Some("night.owl"));
+}
+
+/// The user bar shows the display name; the Account page is about the
+/// username, and a new one leaves the bar's name alone.
+#[gpui::test]
+fn a_display_name_is_not_taken_for_the_username(cx: &mut TestAppContext) {
+    let mut p = Page::open(cx, |_| ());
+    let models = p.models.clone();
+    p.vcx.update(|_, cx| {
+        let servers = models.read(cx).servers.clone();
+        servers.update(cx, |s, _| s.set_user_name(session(), "Barn Owl"));
+    });
+    p.click("account-name");
+    p.click("account-send");
+    assert_eq!(
+        p.calls(),
+        [] as [&str; 0],
+        "the form starts from the username"
+    );
+    p.click("account-name");
+    p.vcx.simulate_keystrokes("ctrl-a");
+    p.vcx.simulate_input("night.owl");
+    p.click("account-send");
+    assert_eq!(p.calls(), ["name night.owl"]);
+    let name = p.vcx.update(|_, cx| {
+        let servers = models.read(cx).servers.read(cx);
+        servers.active().and_then(|e| e.user_name.clone())
+    });
+    assert_eq!(name.as_deref(), Some("Barn Owl"));
 }
 
 #[gpui::test]
