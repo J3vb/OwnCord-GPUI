@@ -782,6 +782,22 @@ pub(super) fn link_items(link: super::messages::PressedLink) -> Vec<MenuItem> {
         .collect()
 }
 
+/// `items` with Copy for the `selected` part of the message, over Copy Text.
+pub(super) fn with_selection(mut items: Vec<MenuItem>, selected: Option<String>) -> Vec<MenuItem> {
+    let Some(selected) = selected else {
+        return items;
+    };
+    let copy = MenuItem::new(Text::new(Key::MenuCopySelection), move |_, cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string(selected.clone()));
+        Toast::new(ToastKind::Success, Text::new(Key::ToastCopied)).show(cx);
+    })
+    .icon(IconName::Copy);
+    let whole = Text::new(Key::MenuCopyText).resolve();
+    let at = items.iter().position(|i| i.label() == whole.as_ref());
+    items.insert(at.unwrap_or(0), copy);
+    items
+}
+
 /// `item` with its key, or greyed out with the reason under its label.
 fn usable(item: MenuItem, off: Option<&SharedString>, key: Option<MenuKey>) -> MenuItem {
     match (off, key) {

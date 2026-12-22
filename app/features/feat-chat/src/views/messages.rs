@@ -579,10 +579,11 @@ fn row(
     let menu = {
         let items = super::message_actions::menu_source(&r.row, &ctx.shell);
         let pressed = Rc::clone(&ctx.pressed_link);
-        move |cx: &App| {
+        move |window: &mut Window, cx: &mut App| {
             let link = pressed.borrow_mut().take().filter(|l| l.message == key);
             let mut all = link.map_or_else(Vec::new, super::message_actions::link_items);
-            all.extend(items(cx));
+            let selected = owncord_ui::selected_in(place_in_text(key, ix), window, cx);
+            all.extend(super::message_actions::with_selection(items(cx), selected));
             all
         }
     };
@@ -759,7 +760,7 @@ fn row(
                     )
                 }),
         );
-    owncord_ui::kit::context_menu(el, move |cx| menu(cx)).into_any_element()
+    owncord_ui::kit::context_menu_in(el, menu).into_any_element()
 }
 
 /// The author's name and username. A member's name is the one they have
