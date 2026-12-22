@@ -19,8 +19,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use owncord_crypto::{
-    CryptoError, EphemeralKey, Epoch, IdentityKey, KeySlot, OfferVersion, Placement, RoomKey,
-    VerifiedPeer, WrappedOffer,
+    CryptoError, EphemeralKey, EphemeralPublic, Epoch, IdentityKey, KeySlot, OfferVersion,
+    Placement, RoomKey, VerifiedPeer, WrappedOffer,
 };
 use owncord_proto::UserId;
 use owncord_voice_api::{
@@ -35,8 +35,12 @@ use slots::Slots;
 pub const MAX_PEERS: usize = 200;
 /// Most retired peer keys remembered against announce replay.
 pub const MAX_RETIRED_KEYS: usize = 1024;
+/// Most room keys of one join kept by digest.
+pub const MAX_MADE_KEYS: usize = 1024;
 /// Interval between the holder's periodic rotations.
 pub const ROTATION_INTERVAL: Duration = Duration::from_secs(5 * 60);
+/// A member that had no new key for this long announces again.
+pub const KEY_STALE_AFTER: Duration = Duration::from_secs(6 * 60);
 /// How long a staged key is received with before this client sends with it.
 pub const KEY_SWITCH_DELAY: Duration = Duration::from_secs(2);
 /// A member's first wait for the holder's offer, before it announces again.
@@ -202,6 +206,8 @@ struct Join {
     trust: BTreeMap<UserId, PeerSecurity>,
     peers: BTreeMap<UserId, Peer>,
     retired: VecDeque<(UserId, Arc<str>)>,
+    /// Digests of the room keys made in this join.
+    made: VecDeque<String>,
     room: Option<Room>,
     serial: u64,
     epoch: Epoch,
@@ -209,8 +215,11 @@ struct Join {
     queue: VecDeque<Queued>,
     sent: VecDeque<Instant>,
     rotation_due: Option<Instant>,
+    /// The last rotation as this holder; a next one waits for the switch.
+    rotated_at: Option<Instant>,
     wait: Option<Wait>,
     confirm: Option<(Instant, u64)>,
+    stale_at: Option<Instant>,
     secured: bool,
 }
 
@@ -276,6 +285,7 @@ impl<K: KeySource> E2eeMachine<K> {
             j.slots.switch_due(),
             j.wait.map(|w| w.due),
             j.confirm.map(|(due, _)| due),
+            j.stale_at.filter(|_| j.role == KeyRole::Member),
             pacing,
         ]
         .into_iter()
@@ -384,6 +394,7 @@ impl<K: KeySource> E2eeMachine<K> {
             trust: BTreeMap::new(),
             peers: BTreeMap::new(),
             retired: VecDeque::new(),
+            made: VecDeque::new(),
             room: None,
             serial: 0,
             epoch: Epoch::ZERO,
@@ -391,8 +402,10 @@ impl<K: KeySource> E2eeMachine<K> {
             queue: VecDeque::new(),
             sent: VecDeque::new(),
             rotation_due: None,
+            rotated_at: None,
             wait: None,
             confirm: None,
+            stale_at: None,
             secured: false,
         });
         // Nothing from before this attempt carries over: the roster and the
@@ -493,7 +506,8 @@ impl<K: KeySource> E2eeMachine<K> {
     /// that needs a full roster. A holder stands down only for a lower id
     /// whose announce verified: the roster also lists members who are away
     /// for the moment, and they hand out no key. A holder whose keyed peer
-    /// left rotates (membership forward secrecy).
+    /// left rotates (membership forward secrecy); a member then expects a
+    /// new key and announces again if none comes.
     fn derive_role(&mut self, now: Instant, keyed_peer_left: bool, out: &mut Vec<Action>) {
         let me = self.me;
         let Some(j) = self.join.as_mut() else { return };
@@ -506,15 +520,27 @@ impl<K: KeySource> E2eeMachine<K> {
                 stand_down(j);
             }
             KeyRole::Holder if keyed_peer_left => self.rotate(now, out),
+            KeyRole::Member if keyed_peer_left => {
+                // A check already waiting for this key keeps its time.
+                if let Some(room) = &j.room
+                    && j.confirm.is_none_or(|(_, serial)| serial != room.serial)
+                {
+                    j.confirm = Some((now + RESUME_CONFIRM_WAIT, room.serial));
+                }
+            }
             KeyRole::Member | KeyRole::Holder => {}
         }
     }
 
     // ── Announces (e2eeAnnounce.ts, e2eePeerState.ts) ───────────────────────
 
-    fn announce(&mut self, now: Instant, a: PeerAnnounce, out: &mut Vec<Action>) {
+    fn announce(&mut self, now: Instant, mut a: PeerAnnounce, out: &mut Vec<Action>) {
         if a.user == self.me {
             return;
+        }
+        // Kept in one spelling.
+        if let Ok(key) = EphemeralPublic::from_base64(&a.public_key) {
+            a.public_key = Arc::from(key.to_base64());
         }
         let Some(j) = self.join.as_mut() else { return };
         if j.retired
@@ -561,7 +587,7 @@ impl<K: KeySource> E2eeMachine<K> {
         let replaced = match j.peers.get_mut(&user) {
             Some(peer) if peer.public_key == a.public_key => {
                 peer.key_slots = a.key_slots;
-                peer.bound_offers = a.bound_offers;
+                peer.bound_offers |= a.bound_offers;
                 None
             }
             Some(peer) => Some(peer.public_key.clone()),
@@ -638,7 +664,9 @@ impl<K: KeySource> E2eeMachine<K> {
                 return;
             }
         };
-        if peer.high_water.is_some_and(|hw| opened.epoch < hw) {
+        if peer.high_water.is_some_and(|hw| opened.epoch < hw)
+            || j.made.contains(&digest(&opened.room_key))
+        {
             out.push(Action::Refused {
                 from,
                 why: E2eeFailure::EpochRollback,
@@ -691,6 +719,7 @@ impl<K: KeySource> E2eeMachine<K> {
             serial: j.serial,
         });
         j.wait = None;
+        j.stale_at = Some(now + KEY_STALE_AFTER);
         if !j.secured {
             j.secured = true;
             out.push(Action::Secured);
@@ -710,16 +739,28 @@ impl<K: KeySource> E2eeMachine<K> {
         self.with_join(|j| {
             j.epoch = next;
             j.rotation_due = Some(now + ROTATION_INTERVAL);
+            if j.made.len() >= MAX_MADE_KEYS {
+                j.made.pop_front();
+            }
+            j.made.push_back(digest(&key));
         });
         self.install(now, key, placement, out);
         true
     }
 
     /// Staged in the free slot when every peer has key slots, else slot 0
-    /// at once; then offered to every keyed peer.
+    /// at once; then offered to every keyed peer, those still waiting for
+    /// the previous key first. A rotation asked for before the last one's
+    /// switch is over runs when it is.
     fn rotate(&mut self, now: Instant, out: &mut Vec<Action>) {
-        let Some(j) = self.join.as_ref() else { return };
+        let Some(j) = self.join.as_mut() else { return };
         if j.role != KeyRole::Holder {
+            return;
+        }
+        if let Some(free) = j.rotated_at.map(|t| t + KEY_SWITCH_DELAY)
+            && now < free
+        {
+            j.rotation_due = Some(free);
             return;
         }
         let placement = if j.peers.is_empty() || j.peers.values().any(|p| !p.key_slots) {
@@ -734,9 +775,15 @@ impl<K: KeySource> E2eeMachine<K> {
             return;
         }
         self.with_join(|j| {
-            j.queue.clear();
-            let targets: Vec<UserId> = j.peers.keys().copied().collect();
-            for target in targets {
+            j.rotated_at = Some(now);
+            let waiting: Vec<UserId> = j.queue.drain(..).map(|q| q.target).collect();
+            let rest: Vec<UserId> = j
+                .peers
+                .keys()
+                .filter(|u| !waiting.contains(u))
+                .copied()
+                .collect();
+            for target in waiting.into_iter().chain(rest) {
                 enqueue(j, target, true);
             }
         });
@@ -756,6 +803,13 @@ impl<K: KeySource> E2eeMachine<K> {
             if unconfirmed {
                 self.send_announce(out);
             }
+        }
+        if let Some(j) = &mut self.join
+            && j.role == KeyRole::Member
+            && j.stale_at.is_some_and(|due| due <= now)
+        {
+            j.stale_at = Some(now + KEY_STALE_AFTER);
+            self.send_announce(out);
         }
         if let Some(wait) = self.join.as_ref().and_then(|j| j.wait)
             && wait.due <= now
@@ -850,7 +904,13 @@ fn lowest_id(j: &Join, me: UserId) -> UserId {
 fn stand_down(j: &mut Join) {
     j.role = KeyRole::Member;
     j.rotation_due = None;
+    j.rotated_at = None;
     j.queue.clear();
+}
+
+/// What is kept of a key to know it again.
+fn digest(key: &RoomKey) -> String {
+    owncord_crypto::sha256_hex(&key.frame_key_material())
 }
 
 fn enqueue(j: &mut Join, target: UserId, staged: bool) {

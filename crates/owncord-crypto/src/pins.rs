@@ -138,13 +138,14 @@ impl PinSet {
     }
 
     /// The user confirmed `key` after comparing safety numbers: it is added
-    /// if new (evicting the oldest key when the set is full, the one case a
-    /// key is evicted) and marked acknowledged.
+    /// if new and marked acknowledged. A full set makes room, the one case a
+    /// key is evicted: the oldest unconfirmed one, else the oldest.
     pub fn confirm(&mut self, key: &IdentityPublicKey) {
         if !self.contains(key) {
             if self.keys.len() >= MAX_PINS_PER_USER {
-                self.keys.remove(0);
-                self.unacknowledged.remove(0);
+                let i = self.unacknowledged.iter().position(|u| *u).unwrap_or(0);
+                self.keys.remove(i);
+                self.unacknowledged.remove(i);
             }
             self.keys.push(key.to_base64());
             self.unacknowledged.push(false);
@@ -203,10 +204,18 @@ mod tests {
         set.add_verified(&keys[2]);
         set.confirm(&keys[5]);
         assert!(set.contains(&keys[5]) && !set.is_unacknowledged(&keys[5]));
+        assert!(set.contains(&keys[0]) && set.contains(&keys[1]));
         assert!(
-            !set.contains(&keys[0]),
-            "a confirmed key past the cap evicts the oldest"
+            !set.contains(&keys[3]),
+            "a confirmed key past the cap evicts the oldest unconfirmed one"
         );
+        for k in [&keys[4], &keys[2]] {
+            set.confirm(k);
+        }
+        let extra = key();
+        set.confirm(&extra);
+        assert!(set.contains(&extra));
+        assert!(!set.contains(&keys[0]), "all confirmed: the oldest goes");
     }
 
     #[test]

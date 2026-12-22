@@ -102,7 +102,8 @@ pub enum DeltaKind {
         /// The row.
         key: MessageKey,
     },
-    /// A local echo became the server row, in place.
+    /// A local echo became the server row: in place, or below the server
+    /// rows with lower ids when it was confirmed after them.
     EchoReconciled {
         /// The window.
         window: WindowKey,
