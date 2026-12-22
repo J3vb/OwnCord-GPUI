@@ -20,7 +20,7 @@ pub use owncord_platform::instance::{
     Reply, ShutdownSwitch, Startup, launch_from_args,
 };
 pub use owncord_platform::process::{
-    ErrorFile, can_open_files, memory_mib, show_message, start_again,
+    ErrorFile, can_open_files, memory_mib, show_message, start_again, terminate_requested,
 };
 pub use owncord_platform::region::region;
 pub use owncord_platform::scheme::Registration;
@@ -75,7 +75,13 @@ pub fn event_for(launch: &Launch) -> PlatformEvent {
     match launch {
         Launch::Activate => PlatformEvent::Activate,
         Launch::OpenLink(raw) => match deep_link::parse(raw) {
-            Ok(link) => PlatformEvent::OpenLink(link),
+            Ok(link) => match deep_link::notice_token(raw) {
+                Some(token) => PlatformEvent::NoticeLink {
+                    token: token.to_owned(),
+                    link,
+                },
+                None => PlatformEvent::OpenLink(link),
+            },
             Err(e) => {
                 tracing::info!(error = %e, "ignoring a launch link");
                 PlatformEvent::Activate

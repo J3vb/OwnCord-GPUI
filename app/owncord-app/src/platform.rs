@@ -10,15 +10,16 @@ use std::sync::Arc;
 
 use gpui::{AnyWindowHandle, App, Entity, Subscription, Task, WeakEntity, WindowId};
 use owncord_bridge::{Quit, QuitPhase};
+use owncord_client::platform::NoticeTarget;
 use owncord_client::platform::deep_link::InviteInput;
 use owncord_client::platform::{
     APP_ID, BadgeUpdate, DeepLink, InstanceServer, NativeWindow, PlatformEvent, PlatformEvents,
     SystemTray, TaskbarBadge, TrayCommand, TrayModel, TrayText, TrayUpdate, server_key_for,
 };
 use owncord_client::settings::registry;
-use owncord_client::types::{ChannelId, SessionId};
+use owncord_client::types::{ChannelId, MessageId, SessionId};
 use owncord_client::{SettingGroup, SettingsStore};
-use owncord_viewmodel::{ServerList, ViewModels};
+use owncord_viewmodel::{Navigator, ServerList, ViewModels};
 
 /// The main window, once open, and whether one is being opened (so a
 /// launch or click meanwhile does not open a second).
@@ -67,10 +68,56 @@ pub fn flash(cx: &mut App) {
     }
 }
 
+/// How long after losing the focus the main window still counts as the one
+/// the user is in: clicking the tray icon or opening its menu takes it.
+const IN_USE_GRACE: Duration = Duration::from_secs(2);
+
+/// When the main window last lost the focus.
+struct FocusLost(Instant);
+
+impl gpui::Global for FocusLost {}
+
+/// Notes when `window`, the main one, loses the focus.
+pub fn watch_focus(window: &mut gpui::Window, cx: &mut gpui::Context<crate::shell::AppShell>) {
+    cx.observe_window_activation(window, |_, window, cx| {
+        if !window.is_window_active() {
+            note_focus_lost(cx);
+        }
+    })
+    .detach();
+}
+
+/// The main window lost the focus now.
+#[doc(hidden)]
+pub fn note_focus_lost(cx: &mut App) {
+    let now = cx.background_executor().now();
+    cx.set_global(FocusLost(now));
+}
+
+/// Whether the user is in `window`, or was a moment ago.
+fn in_use(window: AnyWindowHandle, cx: &mut App) -> bool {
+    let active = window
+        .update(cx, |_, window, _| window.is_window_active())
+        .unwrap_or(false);
+    let now = cx.background_executor().now();
+    active
+        || cx
+            .try_global::<FocusLost>()
+            .is_some_and(|lost| now.saturating_duration_since(lost.0) < IN_USE_GRACE)
+}
+
 /// Opens the main window again (after close-to-tray, D-42).
 pub struct ReopenMain(pub Rc<dyn Fn(&mut App)>);
 
 impl gpui::Global for ReopenMain {}
+
+/// What [`JumpTo`] calls.
+pub type Jump = Rc<dyn Fn(SessionId, ChannelId, MessageId, &mut App)>;
+
+/// Scrolls a conversation to a message (a notice click or a message link).
+pub struct JumpTo(pub Jump);
+
+impl gpui::Global for JumpTo {}
 
 /// The tray icon, once a tray host shows it, and whether the host is still
 /// there. Only a live tray keeps the app running without a window.
@@ -324,7 +371,9 @@ fn stays_in_tray(cx: &App) -> bool {
 pub fn window_closed(cx: &mut App, id: WindowId) {
     let main = main_window(cx).is_some_and(|w| w.window_id() == id);
     if main {
-        MainWindow::opened(None, cx);
+        // Not `MainWindow::opened`: only the step below may quit, so a
+        // recovery secret that holds it is asked about.
+        cx.set_global(MainWindow::default());
     }
     if main || cx.windows().is_empty() {
         // Later: the closed window lets go of what it showed first.
@@ -436,9 +485,7 @@ pub fn apply(event: PlatformEvent, models: &Entity<ViewModels>, cx: &mut App) {
             // Show/Hide: a window the user is looking at goes to the tray.
             if let Some(window) = main_window(cx)
                 && tray_live(cx)
-                && window
-                    .update(cx, |_, window, _| window.is_window_active())
-                    .unwrap_or(false)
+                && in_use(window, cx)
             {
                 cx.set_global(HiddenToTray(true));
                 let _ = window.update(cx, |_, window, _| window.remove_window());
@@ -459,25 +506,12 @@ pub fn apply(event: PlatformEvent, models: &Entity<ViewModels>, cx: &mut App) {
                 return;
             }
         }
-        PlatformEvent::OpenLink(link) => {
-            // The newest link wins over one still waiting.
-            cx.set_global(PendingLink(None));
-            if open_link(&link, models, cx) == Attempt::NotYet {
-                cx.set_global(PendingLink(Some((link, Instant::now()))));
-            }
-        }
-        PlatformEvent::NotificationActivated(target) => {
-            let known = models
-                .read(cx)
-                .servers
-                .read(cx)
-                .entries()
-                .iter()
-                .any(|e| e.session == Some(target.session));
-            if known {
-                _ = open_channel(target.session, target.channel, models, cx);
-            }
-        }
+        PlatformEvent::OpenLink(link) => follow_link(link, models, cx),
+        PlatformEvent::NoticeLink { token, link } => match crate::alerts::clicked(&token, cx) {
+            Some(target) => open_notice(&target, models, cx),
+            None => follow_link(link, models, cx),
+        },
+        PlatformEvent::NotificationActivated(target) => open_notice(&target, models, cx),
         PlatformEvent::Tray(TrayCommand::Quit) => {
             quit(cx);
             return;
@@ -485,6 +519,106 @@ pub fn apply(event: PlatformEvent, models: &Entity<ViewModels>, cx: &mut App) {
         _ => {}
     }
     bring_forward(cx);
+}
+
+/// Opens `link` now, or once its server's channels are loaded.
+fn follow_link(link: DeepLink, models: &Entity<ViewModels>, cx: &mut App) {
+    // The newest link wins over one still waiting.
+    cx.set_global(PendingLink(None));
+    if open_link(&link, models, cx) == Attempt::NotYet {
+        cx.set_global(PendingLink(Some((link, Instant::now()))));
+    }
+}
+
+/// How long a notice click waits for the settings window to close.
+const AFTER_SETTINGS: Duration = Duration::from_secs(60);
+
+/// The notice click waiting for the settings window to close.
+struct AfterSettings {
+    _watch: Option<Subscription>,
+}
+
+impl gpui::Global for AfterSettings {}
+
+/// Another server's settings may hold unsaved edits of this one: they close
+/// first, asking as usual, and only then does the server change.
+fn open_after_settings(
+    target: NoticeTarget,
+    models: Entity<ViewModels>,
+    navigator: &Entity<Navigator>,
+    cx: &mut App,
+) {
+    let asked = cx.background_executor().now();
+    let watch = cx.observe(navigator, move |navigator, cx| {
+        if navigator.read(cx).settings().is_some() {
+            return;
+        }
+        cx.set_global(AfterSettings { _watch: None });
+        if cx.background_executor().now().duration_since(asked) < AFTER_SETTINGS {
+            open_notice(&target, &models, cx);
+        }
+    });
+    cx.set_global(AfterSettings {
+        _watch: Some(watch),
+    });
+    navigator.update(cx, |n, cx| {
+        n.request_close_settings();
+        cx.notify();
+    });
+}
+
+/// A click on one of the app's own notices: shows its server, channel and
+/// message. Unlike a link, which anyone can write, it may switch servers.
+fn open_notice(target: &NoticeTarget, models: &Entity<ViewModels>, cx: &mut App) {
+    let NoticeTarget {
+        session, channel, ..
+    } = *target;
+    let m = models.read(cx);
+    let signed_in = (m.servers.read(cx).entries().iter()).any(|e| e.session == Some(session));
+    let known = m
+        .tree_of(session, cx)
+        .is_some_and(|t| t.channel(channel).is_some())
+        || m.direct.read(cx).is_dm(session, channel);
+    if !signed_in || !known {
+        tracing::info!("a notice names a conversation that is gone");
+        return;
+    }
+    let navigator = m.navigator.clone();
+    // Without a window the settings page holds nothing to ask about.
+    let window_open = main_window(cx).is_some();
+    let held = window_open && {
+        let n = navigator.read(cx);
+        n.settings().is_some() && n.session() != Some(session)
+    };
+    if held {
+        open_after_settings(target.clone(), models.clone(), &navigator, cx);
+        return;
+    }
+    navigator.update(cx, |n, cx| {
+        let in_popup = n.session() == Some(session) && n.open_dm() == Some(channel);
+        let moved = !in_popup && {
+            let opened = n.open_channel(session, channel);
+            // A call may have had this channel's chat turned off.
+            n.set_chat_hidden(false) || opened
+        };
+        let uncovered = if window_open {
+            n.request_close_settings()
+        } else {
+            n.close_settings()
+        };
+        if moved || uncovered {
+            cx.notify();
+        }
+    });
+    if let Some(message) = target.message {
+        jump(session, channel, message, cx);
+    }
+}
+
+fn jump(session: SessionId, channel: ChannelId, message: MessageId, cx: &mut App) {
+    if let Some(jump) = cx.try_global::<JumpTo>().map(|j| Rc::clone(&j.0)) {
+        jump(session, channel, message, cx);
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -501,10 +635,16 @@ enum Attempt {
 fn open_link(link: &DeepLink, models: &Entity<ViewModels>, cx: &mut App) -> Attempt {
     match link {
         DeepLink::Message { channel, host, .. } | DeepLink::Channel { channel, host } => {
-            match session_for(host.as_ref(), models, cx) {
-                Some(session) => open_channel(session, *channel, models, cx),
-                None => Attempt::NotYet,
+            let Some(session) = session_for(host.as_ref(), models, cx) else {
+                return Attempt::NotYet;
+            };
+            let attempt = open_channel(session, *channel, models, cx);
+            if attempt == Attempt::Done
+                && let DeepLink::Message { message, .. } = link
+            {
+                jump(session, *channel, *message, cx);
             }
+            attempt
         }
         DeepLink::Invite { code, host } => {
             let invite = InviteInput {
@@ -538,8 +678,9 @@ fn session_for(
     }
 }
 
-/// Opens `channel` only when it is in that session's channel tree, so a
-/// crafted id never reaches the server as a focus change.
+/// Opens `channel` only when it is in that session's channel tree or among
+/// its direct messages, so a crafted id never reaches the server as a focus
+/// change.
 fn open_channel(
     session: SessionId,
     channel: ChannelId,
@@ -558,7 +699,7 @@ fn open_channel(
         }
         Some(_) => {}
     }
-    if tree.channel(channel).is_none() {
+    if tree.channel(channel).is_none() && !m.direct.read(cx).is_dm(session, channel) {
         tracing::info!("a link names a channel this session does not show");
         return Attempt::Refused;
     }

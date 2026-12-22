@@ -248,6 +248,23 @@ pub fn show_message(title: &str, text: &str) {
     }
 }
 
+/// Resolves when the OS asks the process to end: `SIGTERM` on Linux, as at
+/// the end of a desktop session. Never resolves elsewhere. Runs on tokio.
+pub async fn terminate_requested() {
+    #[cfg(target_os = "linux")]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        match signal(SignalKind::terminate()) {
+            Ok(mut terminate) => {
+                terminate.recv().await;
+                return;
+            }
+            Err(e) => tracing::warn!(error = %e, "SIGTERM is not watched"),
+        }
+    }
+    std::future::pending().await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

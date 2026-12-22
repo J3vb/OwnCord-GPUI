@@ -120,6 +120,7 @@ pub struct Navigator {
     last_settings: crate::SettingsTab,
     /// The sign-in notice asked for the devices list.
     devices_requested: bool,
+    settings_close_requested: bool,
     /// DMs the user is closing here: their going away is no news.
     closing: Vec<(SessionId, ChannelId)>,
     /// The open conversation that went away, until the shell says so.
@@ -176,6 +177,7 @@ impl Default for Navigator {
             before: HashMap::new(),
             last_settings: crate::SettingsTab::ALL[0],
             devices_requested: false,
+            settings_close_requested: false,
             closing: Vec::new(),
             gone: None,
         }
@@ -435,7 +437,20 @@ impl Navigator {
 
     /// Closes the settings window. Returns whether it was open.
     pub fn close_settings(&mut self) -> bool {
+        self.settings_close_requested = false;
         self.settings.take().is_some()
+    }
+
+    /// Asks the settings window to close as its X does, which asks first
+    /// when something would be lost. Returns whether it is open.
+    pub fn request_close_settings(&mut self) -> bool {
+        self.settings_close_requested = self.settings.is_some();
+        self.settings_close_requested
+    }
+
+    /// Whether a close was asked for since the last call.
+    pub fn take_close_request(&mut self) -> bool {
+        std::mem::take(&mut self.settings_close_requested)
     }
 
     /// The user wants back on `to` once `session` ended: the connect screen

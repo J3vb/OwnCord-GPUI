@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use gpui::{App, BorrowAppContext as _, Entity, Global, Subscription, Task};
 use owncord_client::settings::registry;
 use owncord_client::sounds::{AppSound, Playback, SoundOut, SoundStyle, SoundSwitch};
-use owncord_client::types::{CallStatus, SessionId, UserStatus};
+use owncord_client::types::{CallStatus, SessionId};
 use owncord_client::{SettingGroup, SettingsStore};
 use owncord_viewmodel::{ViewModels, VoiceSounds};
 
@@ -27,6 +27,8 @@ struct Sounds {
     store: Arc<SettingsStore>,
     call: VoiceSounds,
     signed_in: SignedIn,
+    /// The server of the newest call, kept for the sounds after it ends.
+    call_session: Option<SessionId>,
     /// The earliest due time the timer waits for, and the task that waits.
     timer: Option<(Instant, Task<()>)>,
 }
@@ -49,6 +51,7 @@ pub fn install(
         store,
         call,
         signed_in,
+        call_session: None,
         timer: None,
     });
     let models = models.downgrade();
@@ -69,7 +72,13 @@ fn drive(
     cx: &mut App,
     step: impl FnOnce(&mut VoiceSounds, &mut dyn FnMut(AppSound) -> bool),
 ) {
-    let dnd = own_dnd(models.read(cx), cx);
+    let held = models.read(cx).voice.read(cx).place().map(|p| p.0);
+    let call = cx.update_global::<Sounds, _>(|s, _| {
+        s.call_session = held.or(s.call_session);
+        s.call_session
+    });
+    // Of the call's server, which need not be the one on screen.
+    let dnd = call.is_some_and(|session| dnd_at(models.read(cx), session, cx));
     cx.update_global::<Sounds, _>(|s, cx| {
         let (out, store) = (Arc::clone(&s.out), Arc::clone(&s.store));
         step(&mut s.call, &mut |sound| {
@@ -207,11 +216,4 @@ pub fn stop(id: u64, cx: &App) {
 /// says: the member list can hold another session's rows, or a few only.
 pub fn dnd_at(models: &ViewModels, session: SessionId, cx: &App) -> bool {
     (models.calls.read(cx).of(session)).is_some_and(|c| c.dnd)
-}
-
-/// The user is on Do Not Disturb, by the member list on screen.
-pub fn own_dnd(models: &ViewModels, cx: &App) -> bool {
-    models
-        .own_member(cx)
-        .is_some_and(|m| m.status() == UserStatus::Dnd)
 }

@@ -409,7 +409,7 @@ were accepted ends the sign-in: nothing stays pending and the form shows.
 
 ### 3.6 Process shutdown
 
-1. Quit is requested (window close with quit, tray Quit, OS session end)
+1. Quit is requested (window close with quit, tray Quit, `SIGTERM` on Linux)
    through `owncord-bridge`'s `Quit::request`. The windows close at once and
    the watchdog (step 6) is armed.
 2. A foreground task (not a blocking call) runs `ClientHandle::shutdown()`
@@ -433,10 +433,10 @@ were accepted ends the sign-in: nothing stays pending and the form shows.
    stuck keychain prompt or device call can never leave an invisible process
    holding the single-instance lock. It is disarmed when step 5 ends, so the
    final drops and the log flush after GPUI returns are never cut.
-7. Windows session end: the one place that may block the UI thread is the
-   `WM_QUERYENDSESSION`/`WM_ENDSESSION` handler in `owncord-app`, which runs
-   steps 2-3 with the same deadlines (Windows ends the process when the handler
-   returns).
+7. Windows session end (`WM_ENDSESSION`) is not handled yet. When it is, its
+   handler in `owncord-app` is the one place that may block the UI thread: it
+   runs steps 2-3 with the same deadlines, because Windows ends the process
+   when the handler returns.
 
 Every file write is atomic, so a crash at any point leaves files consistent.
 
@@ -1105,7 +1105,8 @@ Byte-compatible with the current client (section 9.4 has the protocol).
 - **IMG-2** Format from magic bytes; Content-Type and extension are hints.
 - **IMG-3** Header first: refuse side > 16,384, > 40 MP stills, > 16 MP per
   animation frame, > 1,000 frames, > 256 MiB decoded, > 16 MiB input; decoder
-  limits set too.
+  limits set too, for PNG when it is built (32 MiB until the pixels). A WebP
+  whose bitstream has another size than its container declares is refused.
 - **IMG-4** Decode on a bounded pool with a time budget and `catch_unwind`;
   failure is a placeholder.
 - **IMG-5** A helper-process decode sandbox is required before any C decoder.
