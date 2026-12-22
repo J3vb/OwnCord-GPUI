@@ -400,7 +400,7 @@ impl AddPeopleDialog {
     /// The people listed now, in order (tests).
     pub(crate) fn listed(&self, cx: &App) -> Vec<String> {
         let list = self.people.read(cx).listed(cx);
-        list.into_iter().map(|c| c.name.to_string()).collect()
+        list.iter().map(|c| c.name.to_string()).collect()
     }
 
     /// The people picked so far (tests).

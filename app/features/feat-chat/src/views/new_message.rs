@@ -178,7 +178,7 @@ impl NewMessageDialog {
         NewMessageView {
             listed: people
                 .listed(cx)
-                .into_iter()
+                .iter()
                 .map(|c| c.name.to_string())
                 .collect(),
             name_shown: picked.len() >= 2,

@@ -4,7 +4,8 @@
 //! `owncord_viewmodel::SearchResults`; the request runs through
 //! `ChatActions::search` and its reply comes back through the shell.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, FocusHandle, FontWeight, HighlightStyle, Hsla,
@@ -26,6 +27,7 @@ use owncord_viewmodel::{
     hit_time, is_searchable, remove_filter,
 };
 
+use super::memo::Memo;
 use super::shell::ServerShell;
 use owncord_ui::time_text;
 
@@ -62,6 +64,8 @@ pub(crate) struct SearchPanel {
     pick: usize,
     focus: FocusHandle,
     scroll: ScrollHandle,
+    /// Each hit's preview, by its text and the words searched for.
+    previews: Memo<(String, Vec<String>), Rc<owncord_viewmodel::Preview>>,
     /// The request on its way; replacing it gives the old one up.
     task: Option<Task<()>>,
 }
@@ -195,6 +199,7 @@ impl ServerShell {
             pick: 0,
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
+            previews: Memo::default(),
             task: None,
         });
         let mut request = owncord_client::types::SearchRequest::new(query);
@@ -562,12 +567,16 @@ struct Author {
     color: Option<Hsla>,
 }
 
-fn authors(shell: &ServerShell, cx: &App) -> HashMap<UserId, Author> {
+/// The members among the authors of `hits`, by their names of now.
+fn authors(shell: &ServerShell, hits: &[SearchHit], cx: &App) -> HashMap<UserId, Author> {
     let members = shell.models.read(cx).members.read(cx);
+    let wrote: HashSet<UserId> = hits.iter().map(|h| h.user.id).collect();
     let mut map = HashMap::new();
     for g in members.groups() {
         for e in &g.entries {
-            if let Some(m) = members.members().get(e.index) {
+            if let Some(m) = members.members().get(e.index)
+                && wrote.contains(&m.user)
+            {
                 map.insert(
                     m.user,
                     Author {
@@ -936,7 +945,7 @@ fn hit_list(
     t: &owncord_ui::theme::ThemeTokens,
 ) -> Vec<AnyElement> {
     let c = t.colors;
-    let known = authors(shell, cx);
+    let known = authors(shell, panel.results.hits(), cx);
     let tz = shell.models.read(cx).tz().clone();
     let blocks = shell.models.read(cx).blocks.read(cx).clone();
     let hits = panel.results.hits();
@@ -999,13 +1008,21 @@ fn hit_list(
             };
             // No mark in the stand-in: its words are not the hit's.
             let terms = if hidden { &[] } else { terms };
-            let preview = hit_preview(content, terms, &Text::new(Key::NoticeSpoiler).resolve());
+            let key = (content.to_owned(), terms.to_vec());
+            let preview = panel.previews.get(
+                &key,
+                |_| true,
+                || {
+                    let spoiler = Text::new(Key::NoticeSpoiler).resolve();
+                    Rc::new(hit_preview(content, terms, &spoiler))
+                },
+            );
             let mark = HighlightStyle {
                 background_color: Some(c.yellow.opacity(0.28)),
                 ..HighlightStyle::default()
             };
-            let text = StyledText::new(SharedString::from(preview.text))
-                .with_highlights(preview.hits.into_iter().map(|r| (r, mark)));
+            let text = StyledText::new(SharedString::from(preview.text.clone()))
+                .with_highlights(preview.hits.iter().map(|r| (r.clone(), mark)));
             let selected = i == panel.pick;
             out.push(
                 div()
