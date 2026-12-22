@@ -299,6 +299,22 @@ impl ClientPayload for VoiceSpeak {
     const TYPE: ClientMsgType = ClientMsgType::VoiceSpeak;
 }
 
+/// `voice_speaking` (server to client, unsequenced): the ring another member
+/// of this user's voice channel reports for itself; `None` hands it back to
+/// the media server's detection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct VoiceSpeaking {
+    /// The member, stamped by the server.
+    pub user_id: UserId,
+    /// Lit, dark, or no verdict (`null`).
+    #[serde(default)]
+    pub speaking: Option<bool>,
+}
+
+impl ServerPayload for VoiceSpeaking {
+    const TYPE: ServerMsgType = ServerMsgType::VoiceSpeaking;
+}
+
 /// `voice_mute` (client to server): this user's own microphone mute, sent
 /// while a call is held so the others see it (protocol.md
 /// "voice_mute / voice_deafen").

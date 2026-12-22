@@ -261,7 +261,7 @@ pub fn call(
     let media = CallMedia {
         state: Some(EngineState::Connected { secured: true }),
         was_connected: true,
-        speaking: true,
+        speaking: Arc::from([user(1)]),
         ..CallMedia::default()
     };
     let started = std::time::Instant::now()

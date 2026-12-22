@@ -26,8 +26,8 @@ use owncord_proto::payloads::{
     ThreadCreateOk, ThreadDeleted, ThreadFollowOk, ThreadFollowUpdate, ThreadUpdateOk, Typing,
     UploadPolicyUpdate, UserUpdate, VideoBitrateCap, VoiceDeafen, VoiceDisconnected,
     VoiceE2eeAnnounceIn, VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest,
-    VoiceLeft, VoiceMoved, VoiceMute, VoiceRosterFrame, VoiceSpeak, VoiceStateFrame, VoiceTextChat,
-    VoiceTokenFrame, VoiceWatch,
+    VoiceLeft, VoiceMoved, VoiceMute, VoiceRosterFrame, VoiceSpeak, VoiceSpeaking, VoiceStateFrame,
+    VoiceTextChat, VoiceTokenFrame, VoiceWatch,
 };
 use owncord_proto::{
     ChannelId, ClientFrame, ClientMsgType, Envelope, MessageId, OWNCORD_COMMIT, PROTOCOL_EPOCH,
@@ -165,6 +165,7 @@ fn decoder(kind: &str) -> Option<Decoder> {
         "voice_leave" => d::<VoiceLeft>,
         "voice_moved" => d::<VoiceMoved>,
         "voice_disconnected" => d::<VoiceDisconnected>,
+        "voice_speaking" => d::<VoiceSpeaking>,
         "voice_e2ee_announce" => d::<VoiceE2eeAnnounceIn>,
         "voice_e2ee_offer" => d::<VoiceE2eeOfferIn>,
         // No fixture journey declares the voice_roster feature; its shape is
@@ -281,6 +282,7 @@ const BASELINE: &[&str] = &[
     "voice_leave",
     "voice_moved",
     "voice_disconnected",
+    "voice_speaking",
     "voice_e2ee_announce",
     "voice_e2ee_offer",
     "member_join",
