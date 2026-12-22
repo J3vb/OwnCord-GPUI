@@ -261,10 +261,39 @@ the engine's, as it needs state.
   a new one if not (D-257).
 - Receiving (D-257): automatic subscribing is off. The room asks for each
   microphone when it is published (and for those already there when it is
-  joined), and only when it is published encrypted; cameras, screens and
-  music are not received.
+  joined), and only when it is published encrypted; cameras and screens
+  only while a view wants them (see "Video"). Music is not received.
 - libwebrtc starts with the first `Room::connect`; building the engine and
   `devices` never touch it.
+
+## Video (D-280, D-281)
+
+- `VideoViews` and `VideoStage` (`owncord-voice-api/src/video.rs`) are the two
+  ends of one shared state behind a short lock: open views with their size
+  and next picture, the feed of each source, refused sources. Sources are
+  keyed by session, since user ids are per server.
+- The engine task waits on `VideoStage::changed` next to its other inputs.
+  `engine/video.rs` compares what the views want with what the room was
+  asked for: more goes out at once, less after 500 ms. A new room starts
+  from nothing, so after a rejoin everything still wanted is asked for again.
+- `MediaRoom::receive_video` takes the whole wish. In the LiveKit room the
+  engine's call and the event forwarder (new publications, tracks that
+  arrive) apply it under one lock, so the last one applied is the latest.
+  Subscribing is the first step; the size and the pause go out once the
+  track arrives, both in one message (`update_video_dimensions` after
+  switching the track on or off). `set_enabled` is not used: it sends its own
+  message from a task of its own, which can overtake the size (G-641).
+- A source that arrived once stays subscribed until its publication ends:
+  closing its last view only pauses it. The SDK does not report a track
+  again that was unsubscribed and asked for anew (G-643).
+- A track that arrives is shown only when its publication is encrypted with
+  the call's scheme and the SDK has a cryptor for it, as for microphones.
+- One reader task per track moves decoded frames from the SDK's queue (one
+  frame) into the track's newest-frame slot; the `oc-video` thread, started
+  with the first track, makes the pictures and parks when no view is ready.
+  The engine's close stops and joins it.
+- A paused track drops its frames: the SDK turns what still comes from a
+  switched-off track black (G-642).
 
 ## Audio (D-57)
 
@@ -651,7 +680,11 @@ between the two clients. It supersedes the week-1 probe for that purpose;
   (`.github/workflows/interop.yml`: Linux and Windows at the pin on
   path-filtered PRs and nightly, Linux at OwnCord `dev` head nightly and on
   demand).
-- **Not covered.** Video and screen share; the web room's own view of a
+- **Video.** The web client turns its camera on in VP8 and in VP9; the peer
+  opens a 320x180 view (`watch`), which must get changing pictures of that
+  size, and wait again when the camera goes off.
+- **Not covered.** Screen share and H.264 (Playwright's Chromium cannot
+  encode it); the web room's own view of a
   remote publication's encryption type (the page does not expose its room;
   the E2EE worker counters stand in); the cpal device path (the unit
   tests of `audio/` and the `SystemAudio` measurements cover it); a wrong

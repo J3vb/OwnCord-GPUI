@@ -21,6 +21,7 @@ use livekit::webrtc::audio_stream::native::NativeAudioStream;
 use livekit::webrtc::native::frame_cryptor::EncryptionState;
 use owncord_crypto::KeySlot;
 use owncord_proto::UserId;
+use owncord_voice_api::VideoSource;
 use secrecy::ExposeSecret;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -28,7 +29,9 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     BoxFuture, JoinFailed, Joined, LocalMic, MediaRoom, PublishFailed, ROOM_EVENT_CAPACITY,
-    RemoteAudio, RoomConnector, RoomCounters, RoomRequest, RoomSignal, identity_user, stats,
+    RemoteAudio, RoomConnector, RoomCounters, RoomRequest, RoomSignal, VideoSignal, WantedVideo,
+    identity_user, stats,
+    video::{self, VideoReceiver},
 };
 use crate::audio::{FRAME, FrameSink, SAMPLE_RATE};
 
@@ -51,6 +54,10 @@ pub(crate) struct LiveKitConnector;
 impl RoomConnector for LiveKitConnector {
     fn clients_ready(&self) -> bool {
         owncord_transport::livekit_clients_ready()
+    }
+
+    fn video_formats(&self) -> BoxFuture<Vec<Arc<str>>> {
+        Box::pin(crate::video::decodable())
     }
 
     fn connect(
@@ -197,6 +204,7 @@ async fn join(request: RoomRequest) -> Result<Joined, JoinFailed> {
     let send = Arc::new(SendSlot::new(send));
     send.apply(None, |slot| use_slot(&room, &provider, slot));
     let gate = MicGate::default();
+    let video = Arc::new(VideoReceiver::default());
     // Read before the events: a change since then is one of them.
     let mic_allowed = room
         .local_participant()
@@ -210,6 +218,7 @@ async fn join(request: RoomRequest) -> Result<Joined, JoinFailed> {
         provider.clone(),
         send.clone(),
         gate.clone(),
+        video.clone(),
     ));
     Ok(Joined {
         room: Box::new(LiveKitRoom {
@@ -217,6 +226,7 @@ async fn join(request: RoomRequest) -> Result<Joined, JoinFailed> {
             provider,
             send,
             gate,
+            video,
             forward: Mutex::new(Some(forward)),
         }),
         events: rx,
@@ -254,13 +264,17 @@ fn mic_allowed(can_publish: bool, sources: &[i32]) -> bool {
     can_publish && (sources.is_empty() || sources.contains(&MICROPHONE_SOURCE))
 }
 
-/// Asks for a published track when this client plays it: a microphone sent
-/// encrypted. Cameras, screens and music are not received. A microphone
-/// that is not encrypted is refused, with the signal that says so.
+/// Asks for a published track when this client plays or shows it: a
+/// microphone, or a camera or screen it wants to see. Music is not received.
+/// One that is not encrypted is refused, with the signal that says so.
 fn subscribe(
     participant: &RemoteParticipant,
     publication: &RemoteTrackPublication,
+    video: &VideoReceiver,
 ) -> Option<RoomSignal> {
+    if let Some(source) = video::source(participant, publication) {
+        return video.meet(source, publication).map(RoomSignal::Video);
+    }
     if publication.source() != TrackSource::Microphone {
         return None;
     }
@@ -282,8 +296,7 @@ async fn unpublish(room: &Room, publication: &LocalTrackPublication) {
     .await;
 }
 
-/// Hands the room's connection events and remote microphone tracks to the
-/// engine, asks for the tracks this client plays, and keeps the send slot
+/// Hands the room's connection events and remote tracks to the engine, asks for the tracks this client plays, and keeps the send slot
 /// on tracks published later.
 async fn forward(
     mut events: tokio::sync::mpsc::UnboundedReceiver<RoomEvent>,
@@ -292,6 +305,7 @@ async fn forward(
     provider: KeyProvider,
     send: Arc<SendSlot>,
     gate: MicGate,
+    video: Arc<VideoReceiver>,
 ) {
     let mut flags = SpeakingFlags::default();
     while let Some(event) = events.recv().await {
@@ -312,7 +326,7 @@ async fn forward(
                 for (participant, publications) in participants_with_tracks {
                     for signal in publications
                         .iter()
-                        .filter_map(|p| subscribe(&participant, p))
+                        .filter_map(|p| subscribe(&participant, p, &video))
                     {
                         if tx.send(signal).await.is_err() {
                             return;
@@ -324,8 +338,15 @@ async fn forward(
             RoomEvent::TrackPublished {
                 publication,
                 participant,
-            } => match subscribe(&participant, &publication) {
+            } => match subscribe(&participant, &publication, &video) {
                 Some(refused) => refused,
+                None => continue,
+            },
+            RoomEvent::TrackUnpublished {
+                publication,
+                participant,
+            } => match video::source(&participant, &publication) {
+                Some(source) => RoomSignal::Video(VideoSignal::Gone(source)),
                 None => continue,
             },
             RoomEvent::LocalTrackUnpublished { .. } => {
@@ -377,6 +398,21 @@ async fn forward(
                     })
                 }
             }
+            RoomEvent::TrackSubscribed {
+                track: RemoteTrack::Video(track),
+                publication,
+                participant,
+            } => {
+                let Some(source) = video::source(&participant, &publication) else {
+                    publication.set_subscribed(false);
+                    continue;
+                };
+                let cryptor = room
+                    .e2ee_manager()
+                    .frame_cryptors()
+                    .contains_key(&(participant.identity(), publication.sid()));
+                RoomSignal::Video(video.arrived(source, &publication, &track, cryptor))
+            }
             // The event lists only the speakers of the update at hand, not
             // everyone still speaking (G-610): the participants know.
             RoomEvent::ActiveSpeakersChanged { speakers } => {
@@ -391,6 +427,13 @@ async fn forward(
                     state: name,
                 }
             }
+            RoomEvent::TrackUnsubscribed {
+                track: RemoteTrack::Video(_),
+                publication,
+                ..
+            } => RoomSignal::Video(VideoSignal::Ended {
+                sid: Arc::from(publication.sid().to_string()),
+            }),
             RoomEvent::TrackUnsubscribed { publication, .. } => RoomSignal::RemoteAudioEnded {
                 sid: Arc::from(publication.sid().to_string()),
             },
@@ -441,21 +484,21 @@ impl SpeakingFlags {
     }
 }
 
-/// What to do with a subscribed remote microphone track.
+/// What to do with a subscribed remote track.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Subscription {
+pub(super) enum Subscription {
     Play,
     Refuse,
 }
 
-/// Plays a remote microphone track only when the publisher encrypted it
+/// Plays (or shows) a remote track only when the publisher encrypted it
 /// with the scheme this room's key provider uses (`EncryptionType::Gcm`)
 /// and the SDK holds a receiver frame cryptor for it, which is what decrypts
 /// its frames (`cryptor`: the SDK's frame cryptor table has an entry for
 /// this participant and publication). A publication the server relays in
 /// the clear, one under another scheme, or one without a cryptor is left
 /// unsubscribed (E2E-5).
-fn classify_subscription(encryption: EncryptionType, cryptor: bool) -> Subscription {
+pub(super) fn classify_subscription(encryption: EncryptionType, cryptor: bool) -> Subscription {
     if encryption == EncryptionType::Gcm && cryptor {
         Subscription::Play
     } else {
@@ -493,6 +536,7 @@ struct LiveKitRoom {
     provider: KeyProvider,
     send: Arc<SendSlot>,
     gate: MicGate,
+    video: Arc<VideoReceiver>,
     forward: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -565,6 +609,10 @@ impl MediaRoom for LiveKitRoom {
                 }),
             }) as Box<dyn LocalMic>)
         })
+    }
+
+    fn receive_video(&self, wanted: WantedVideo) -> Vec<VideoSource> {
+        self.video.want(&self.room, wanted)
     }
 
     fn counters(&self) -> BoxFuture<Option<RoomCounters>> {

@@ -4,6 +4,7 @@
 mod livekit;
 mod stats;
 mod url;
+mod video;
 
 use std::fmt;
 use std::future::Future;
@@ -13,7 +14,7 @@ use std::sync::Arc;
 use futures_util::Stream;
 use owncord_crypto::KeySlot;
 use owncord_proto::UserId;
-use owncord_voice_api::VoiceToken;
+use owncord_voice_api::{VideoSource, VoiceToken};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
@@ -21,6 +22,7 @@ use zeroize::Zeroizing;
 pub(crate) use self::livekit::LiveKitConnector;
 pub(crate) use self::stats::{RoomCounters, StatsMeter};
 pub(crate) use self::url::signal_url;
+pub(crate) use self::video::{FrameStream, VideoSignal, WantedVideo};
 
 /// A boxed future the engine can hold in its task set.
 pub(crate) type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
@@ -80,6 +82,8 @@ pub(crate) enum RoomSignal {
         /// The track's id.
         sid: Arc<str>,
     },
+    /// Something about remote cameras and screens.
+    Video(VideoSignal),
     /// Everyone the media server hears speak now (the whole set, this
     /// client's user included).
     Speakers(Vec<UserId>),
@@ -160,6 +164,9 @@ pub(crate) trait RoomConnector: Send + Sync + 'static {
     /// join; a join is refused without them.
     fn clients_ready(&self) -> bool;
 
+    /// The video formats this client can show, for the call to announce.
+    fn video_formats(&self) -> BoxFuture<Vec<Arc<str>>>;
+
     /// Joins a room with E2EE on. The future is bounded in time and ends
     /// soon after `cancel` fires. A join that ends without returning its
     /// room waits a while for that room's close, which usually covers it
@@ -192,6 +199,12 @@ pub(crate) trait MediaRoom: Send + Sync + 'static {
         &self,
         bitrate: Option<u32>,
     ) -> BoxFuture<Result<Box<dyn LocalMic>, PublishFailed>>;
+
+    /// Receives exactly these cameras and screens from now on, whether they
+    /// are published already or later; what arrives comes as
+    /// [`RoomSignal::Video`]. The answer lists those that are refused
+    /// because they are not encrypted with the call's scheme.
+    fn receive_video(&self, wanted: WantedVideo) -> Vec<VideoSource>;
 
     /// The room's traffic counters now; `None` when they could not be read.
     /// Bounded in time.

@@ -10,6 +10,7 @@ mod speakers;
 mod task;
 #[cfg(test)]
 mod tests;
+mod video;
 
 use std::fmt;
 use std::future::Future;
@@ -19,8 +20,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use owncord_proto::SessionId;
 use owncord_transport::ServerAddr;
 use owncord_voice_api::{
-    DeviceInfo, EngineBusy, VOICE_QUEUE_CAPACITY, VoiceDirective, VoiceEngine, VoiceOutputReceiver,
-    output_channel,
+    DeviceInfo, EngineBusy, VOICE_QUEUE_CAPACITY, VideoViews, VoiceDirective, VoiceEngine,
+    VoiceOutputReceiver, output_channel, video_channel,
 };
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
@@ -43,6 +44,7 @@ pub trait SessionServers: fmt::Debug + Send + Sync + 'static {
 pub struct LiveKitEngine {
     directives: mpsc::Sender<VoiceDirective>,
     audio: Arc<dyn AudioIo>,
+    video: VideoViews,
     stop: CancellationToken,
     task: Mutex<Option<JoinHandle<()>>>,
     done: watch::Receiver<()>,
@@ -80,7 +82,15 @@ impl LiveKitEngine {
         let (directives, inbox) = mpsc::channel(VOICE_QUEUE_CAPACITY);
         let stop = CancellationToken::new();
         let (done_tx, done) = watch::channel(());
-        let task = EngineTask::new(outputs, connector, servers, audio.clone(), stop.clone());
+        let (video, stage) = video_channel();
+        let task = EngineTask::new(
+            outputs,
+            connector,
+            servers,
+            audio.clone(),
+            stage,
+            stop.clone(),
+        );
         let handle = runtime.spawn(async move {
             task.run(inbox).await;
             drop(done_tx);
@@ -88,6 +98,7 @@ impl LiveKitEngine {
         let engine = Arc::new(Self {
             directives,
             audio,
+            video,
             stop,
             task: Mutex::new(Some(handle)),
             done,
@@ -108,6 +119,10 @@ impl VoiceEngine for LiveKitEngine {
 
     fn devices(&self) -> Vec<DeviceInfo> {
         self.audio.devices()
+    }
+
+    fn video(&self) -> VideoViews {
+        self.video.clone()
     }
 
     fn close(&self) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {

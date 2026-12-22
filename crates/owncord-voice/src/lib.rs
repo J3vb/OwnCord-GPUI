@@ -19,6 +19,7 @@ pub mod e2ee;
 mod engine;
 mod room;
 mod unavailable;
+mod video;
 
 pub use engine::{LiveKitEngine, SessionServers};
 pub use unavailable::UnavailableEngine;

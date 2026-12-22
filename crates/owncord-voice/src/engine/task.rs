@@ -10,8 +10,8 @@ use owncord_crypto::KeySlot;
 use owncord_proto::UserId;
 use owncord_voice_api::{
     CallSecurity, DeviceSelection, DisconnectReason, E2eeFailure, EngineState, KeyRole,
-    OutboundSignal, VoiceDirective, VoiceError, VoiceInboundEvent, VoiceOutput, VoiceOutputKind,
-    VoiceOutputSender, VoiceOwner, VoiceToken,
+    OutboundSignal, VideoSource, VideoStage, VoiceDirective, VoiceError, VoiceInboundEvent,
+    VoiceOutput, VoiceOutputKind, VoiceOutputSender, VoiceOwner, VoiceToken,
 };
 use tokio::sync::mpsc;
 use tokio::task::{AbortHandle, JoinSet};
@@ -22,16 +22,14 @@ use zeroize::Zeroizing;
 use super::SessionServers;
 use super::ring::RingAnnouncer;
 use super::speakers::Speakers;
+use super::video::{LiveVideo, Video};
 use crate::audio::{AudioEvent, AudioIo, MediaEvent, PeerFeed, PeerKey};
 use crate::e2ee::{Action, E2eeMachine, FrameKey, Input};
 use crate::room::{
     BoxFuture, JoinFailed, Joined, LocalMic, MediaRoom, PcmStream, PublishFailed, RemoteAudio,
-    RoomConnector, RoomCounters, RoomRequest, RoomSignal, SlotKey, StatsMeter, signal_url,
+    RoomConnector, RoomCounters, RoomRequest, RoomSignal, SlotKey, StatsMeter, VideoSignal,
+    WantedVideo, signal_url,
 };
-
-/// Codecs this engine announces it decodes. It shows no video yet, but a
-/// codec left out here makes everyone else in the call send without it.
-const VIDEO_DECODE: &[&str] = &["vp8", "h264"];
 
 /// Joins of a call that may fail in a row before it ends, when no room was
 /// joined yet.
@@ -87,6 +85,7 @@ enum Media {
         events: mpsc::Receiver<RoomSignal>,
         since: Instant,
         audio: LiveAudio,
+        video: Box<LiveVideo>,
         stats: Box<LiveStats>,
         /// The SDK is restoring the connection, until this time at most.
         restoring: Option<Instant>,
@@ -206,6 +205,12 @@ impl LiveRoom {
         bitrate: Option<u32>,
     ) -> Option<BoxFuture<Result<Box<dyn LocalMic>, PublishFailed>>> {
         self.0.as_ref().map(|r| r.publish_microphone(bitrate))
+    }
+
+    fn receive_video(&self, wanted: WantedVideo) -> Vec<VideoSource> {
+        self.0
+            .as_ref()
+            .map_or_else(Vec::new, |r| r.receive_video(wanted))
     }
 
     fn counters(&self) -> Option<BoxFuture<Option<RoomCounters>>> {
@@ -344,7 +349,8 @@ pub(super) struct EngineTask {
     /// identity).
     closing: usize,
     next_room: u64,
-    /// Remote track readers (see [`read_track`]); aborted when their track
+    video: Video,
+    /// Remote track readers (see [`read_track`]), video ones too; aborted when their track
     /// ends or their room is left.
     readers: JoinSet<()>,
     /// What the audio side reports (gate verdicts, device failures).
@@ -361,6 +367,7 @@ impl EngineTask {
         connector: Arc<dyn RoomConnector>,
         servers: Arc<dyn SessionServers>,
         audio: Arc<dyn AudioIo>,
+        stage: VideoStage,
         stop: CancellationToken,
     ) -> Self {
         let audio_events = audio.take_events();
@@ -374,6 +381,7 @@ impl EngineTask {
             work: JoinSet::new(),
             closing: 0,
             next_room: 0,
+            video: Video::new(stage),
             readers: JoinSet::new(),
             audio_events,
         }
@@ -396,6 +404,7 @@ impl EngineTask {
                     }
                 }
                 signal = room_signal(&mut self.call) => self.room_signal(signal).await,
+                () = self.video.changed() => self.want_video(),
                 Some(event) = audio_event(&mut self.audio_events) => self.audio_event(event).await,
                 Some(_) = self.readers.join_next(), if !self.readers.is_empty() => {}
                 () = sleep_until(deadline) => self.tick().await,
@@ -543,7 +552,7 @@ impl EngineTask {
                 .failed(owner, VoiceError::Connect, DisconnectReason::ConnectionLost)
                 .await;
         };
-        let decode = VIDEO_DECODE.iter().map(|c| Arc::from(*c)).collect();
+        let decode = self.connector.video_formats().await;
         let machine = match E2eeMachine::new(security, decode, crate::e2ee::SystemKeys) {
             Ok(m) => m,
             Err(why) => {
@@ -803,8 +812,11 @@ impl EngineTask {
         drop(call.machine.handle(now(), Input::Ended));
         call.keys = [None, None];
         match std::mem::replace(&mut call.media, Media::Idle) {
-            Media::Live { room, audio, .. } => {
+            Media::Live {
+                room, audio, video, ..
+            } => {
                 audio.release(&*self.audio);
+                self.video.release(*video);
                 self.close_room(room);
             }
             Media::Joining { cancel, .. } => {
@@ -873,6 +885,7 @@ impl EngineTask {
             events,
             since: Instant::now(),
             audio: LiveAudio::default(),
+            video: Box::default(),
             stats: Box::new(LiveStats::new(&self.stop)),
             restoring: None,
         };
@@ -884,6 +897,7 @@ impl EngineTask {
             self.state(owner, EngineState::Connected { secured }).await;
             self.mic_permission(id, mic_allowed).await;
             self.publish_if_due(false);
+            self.want_video();
         } else {
             self.fail_closed(E2eeFailure::NoRoomKey).await;
         }
@@ -1141,6 +1155,38 @@ impl EngineTask {
         }
     }
 
+    // ── Video ───────────────────────────────────────────────────────────────
+
+    /// Asks the live room for the cameras and screens the views want, when
+    /// that changed.
+    fn want_video(&mut self) {
+        if let Some(Call {
+            owner,
+            media: Media::Live { room, video, .. },
+            ..
+        }) = self.call.as_mut()
+            && let Some(wanted) = self.video.plan(owner.session_id, video)
+        {
+            let refused = room.receive_video(wanted);
+            self.video.refused(owner.session_id, &refused);
+        }
+    }
+
+    fn video_signal(&mut self, id: u64, signal: VideoSignal) {
+        if let Some(Call {
+            owner,
+            media: Media::Live {
+                id: live, video, ..
+            },
+            ..
+        }) = self.call.as_mut()
+            && *live == id
+        {
+            self.video
+                .signal(owner.session_id, video, &mut self.readers, signal);
+        }
+    }
+
     // ── Statistics ──────────────────────────────────────────────────────────
 
     /// Starts reading the live room's counters when that is due.
@@ -1333,6 +1379,7 @@ impl EngineTask {
             Some(RoomSignal::RemoteAudioRefused { user }) => {
                 return self.remote_audio_refused(id, user);
             }
+            Some(RoomSignal::Video(signal)) => return self.video_signal(id, signal),
             Some(RoomSignal::E2ee { user, ok, state }) => {
                 return self.e2ee_state(id, user, ok, state);
             }
@@ -1386,6 +1433,7 @@ impl EngineTask {
                 | RoomSignal::RemoteAudio(_)
                 | RoomSignal::RemoteAudioEnded { .. }
                 | RoomSignal::RemoteAudioRefused { .. }
+                | RoomSignal::Video(_)
                 | RoomSignal::Speakers(_)
                 | RoomSignal::E2ee { .. },
             ) => {}
@@ -1399,7 +1447,11 @@ impl EngineTask {
             return;
         };
         if let Media::Live {
-            room, since, audio, ..
+            room,
+            since,
+            audio,
+            video,
+            ..
         } = std::mem::replace(&mut call.media, Media::Idle)
         {
             if since.elapsed() >= STABLE_AFTER {
@@ -1407,6 +1459,7 @@ impl EngineTask {
                 call.lost_at = None;
             }
             audio.release(&*self.audio);
+            self.video.release(*video);
             self.close_room(room);
         }
         self.join_failed().await;
@@ -1440,9 +1493,17 @@ impl EngineTask {
         };
         let live = match &call.media {
             Media::Live {
-                stats, restoring, ..
-            } => [stats.due, call.speakers.deadline(), *restoring],
-            _ => [None; 3],
+                stats,
+                restoring,
+                video,
+                ..
+            } => [
+                stats.due,
+                call.speakers.deadline(),
+                *restoring,
+                video.deadline(),
+            ],
+            _ => [None; 4],
         };
         machine
             .into_iter()
@@ -1491,6 +1552,7 @@ impl EngineTask {
         self.speaking().await;
         self.count_if_due();
         self.publish_if_due(false);
+        self.want_video();
     }
 
     // ── Shutdown ────────────────────────────────────────────────────────────
@@ -1510,6 +1572,7 @@ impl EngineTask {
             }
         }
         self.readers.shutdown().await;
+        self.video.close().await;
     }
 }
 

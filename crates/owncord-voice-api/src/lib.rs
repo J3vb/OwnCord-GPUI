@@ -2,7 +2,7 @@
 //!
 //! Owns: The `VoiceEngine` trait and its value types: `VoiceDirective`,
 //! `VoiceInbound`, `VoiceOutput`, `VoiceOwner`, `CallOwnership`, device and
-//! stats types; a `FakeVoiceEngine` behind a `test-support` feature.
+//! stats types; the views that carry pictures to the screen; a `FakeVoiceEngine` behind a `test-support` feature.
 //!
 //! Never: No implementation of the engine.
 //!
@@ -19,6 +19,7 @@
 //! core   -> client: VoiceInbound { session_id, event }       (ordered, lossless)
 //! client -> engine: VoiceDirective (VoiceEngine::submit)     (bounded, Busy when full)
 //! engine -> client: VoiceOutput { owner, kind }              (bounded, lossless)
+//! engine -> screen: Picture per VideoView                    (newest only, section 9.6)
 //! ```
 //!
 //! The client's router drops every inbound event and output that does not
@@ -28,6 +29,7 @@ mod engine;
 #[cfg(any(test, feature = "test-support"))]
 mod fake;
 mod types;
+mod video;
 
 pub use engine::{
     EngineBusy, OutputClosed, VOICE_QUEUE_CAPACITY, VoiceEngine, VoiceOutputReceiver,
@@ -41,4 +43,8 @@ pub use types::{
     OutboundSignal, PeerAnnounce, PeerOffer, PeerSecurity, PeerTrust, PeerVolume, PinBook, PinRead,
     PinWrite, VoiceDirective, VoiceError, VoiceInbound, VoiceInboundEvent, VoiceOutput,
     VoiceOutputKind, VoiceOwner, VoiceParticipant, VoiceStats, VoiceToken,
+};
+pub use video::{
+    Picture, PictureSize, VideoFeed, VideoKind, VideoSource, VideoStage, VideoState, VideoView,
+    VideoViews, video_channel,
 };

@@ -584,6 +584,75 @@ test("the call moves from our client to the web client and still decrypts", asyn
   expect((await peer.quit()).code).toBe(0);
 });
 
+/** The web client's camera, drawn by our client as a 320x180 tile: pictures
+ *  keep coming, in the tile's size, and show something. A frame that does not
+ *  decrypt never decodes, so a picture proves the whole path. */
+async function expectPeerSees(peer: Peer, what: string) {
+  let start: number | undefined;
+  await expect
+    .poll(
+      async () => {
+        const seen = (await peer.report()).pictures;
+        if (!seen || seen.state !== "Showing" || seen.shades < 10) return false;
+        start ??= seen.count as number;
+        return seen.count >= start + 20;
+      },
+      { timeout: 60_000, intervals: [300], message: `the peer never saw ${what}` },
+    )
+    .toBe(true);
+  const seen = (await peer.report()).pictures;
+  // Chromium's fake camera is 16:9 or 4:3; both fill the tile's height.
+  expect(seen.height).toBe(180);
+  expect([240, 320]).toContain(seen.width);
+}
+
+/** The formats of the video the page sends now. */
+const sentVideo = (page: Page) =>
+  page.evaluate(async () => {
+    const formats = new Set<string>();
+    for (const p of (window as any).__ocMedia.peers as RTCPeerConnection[]) {
+      if (p.connectionState === "closed") continue;
+      const stats = await p.getStats();
+      stats.forEach((s) => {
+        if (s.type === "outbound-rtp" && s.kind === "video" && s.framesSent > 0 && s.codecId)
+          formats.add(String(stats.get(s.codecId)?.mimeType).toLowerCase());
+      });
+    }
+    return [...formats];
+  });
+
+// The web client sends VP9 only while every other client in the call says it
+// can show it, so that case also proves what ours announces.
+for (const format of ["vp8", "vp9"])
+  test(`our client shows the web client's camera (${format})`, async ({ server, alice }) => {
+    const keys = watchKeyErrors(alice);
+    await setPrefs(alice, { ...PLAIN_MIC, videoCodec: format });
+    await joinVoice(alice);
+    const peer = runPeer(server, "bob", { tone: OURS_HZ, expect: WEB_HZ });
+    await peer.next("ready");
+    peer.send("join");
+    await peer.secured();
+    await expectWebHears(alice, OURS_HZ);
+    await alice.locator(".voice-widget button[aria-label='Camera']").click();
+
+    peer.send("watch 1");
+    await expectPeerSees(peer, "the camera");
+    expect(await sentVideo(alice)).toEqual([`video/${format}`]);
+    // Closed and opened again: received anew.
+    peer.send("unwatch");
+    await alice.waitForTimeout(1_500);
+    peer.send("watch 1");
+    await expectPeerSees(peer, "the camera again");
+    // The camera goes off: the view waits.
+    await alice.locator(".voice-widget button[aria-label='Camera']").click();
+    await until("the view waits", async () => (await peer.report()).pictures.state === "Waiting");
+
+    const heard = await expectPeerHears(peer, 1, WEB_HZ);
+    expectPeerClean(await peer.report(), heard.now_ms);
+    expect(keys.errors).toEqual([]);
+    expect((await peer.quit()).code).toBe(0);
+  });
+
 /** SHA-256 of the server's leaf certificate, colon hex (the peer's --pin). */
 function leafPin(port: number): Promise<string> {
   return new Promise((resolve, reject) => {
