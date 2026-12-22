@@ -77,7 +77,9 @@ gpui_kit::assets::icon_assets!(
         AtSign,
         Megaphone,
         Timer,
-        Funnel
+        Funnel,
+        ZoomIn,
+        ZoomOut
     ]
 );
 

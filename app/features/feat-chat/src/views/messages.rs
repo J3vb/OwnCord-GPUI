@@ -282,7 +282,17 @@ fn row(
         let (row, shell) = (Arc::clone(&r.row), ctx.shell.clone());
         move |_: &App| super::message_actions::menu_items(&row, gates, &shell)
     };
-    let pictures = super::pictures::blocks(ctx.session, ix, &r.row.attachments, window, cx);
+    let opener = || {
+        super::viewer::Opener::new(
+            ctx.shell.clone(),
+            ctx.models.clone(),
+            ctx.window.clone(),
+            ctx.session,
+            key,
+        )
+    };
+    let pictures =
+        super::pictures::blocks(ctx.session, ix, &r.row.attachments, &opener, window, cx);
     let files = super::files::cards(ctx.session, ix, &r.row.attachments, cx);
     let link_cards = ctx.models.read(cx).link_cards(ctx.session);
     let (models, session) = (&ctx.models, ctx.session);
@@ -298,6 +308,7 @@ fn row(
         &r.row,
         link_cards,
         &ctx.shell,
+        &opener,
         window,
         cx,
     );
