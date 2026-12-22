@@ -80,7 +80,10 @@ gpui_kit::assets::icon_assets!(
         Timer,
         Funnel,
         ZoomIn,
-        ZoomOut
+        ZoomOut,
+        TriangleAlert,
+        CircleCheck,
+        ShieldAlert
     ]
 );
 

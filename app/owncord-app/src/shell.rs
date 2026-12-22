@@ -20,6 +20,8 @@ pub struct AppShell {
     models: Entity<ViewModels>,
     registry: Rc<DestinationRegistry>,
     views: HashMap<RouteKind, AnyView>,
+    /// Drawn over everything: notices that belong to no screen.
+    notices: Option<AnyView>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -68,8 +70,16 @@ impl AppShell {
             models,
             registry,
             views: HashMap::new(),
+            notices: None,
             _subscriptions: subs,
         }
+    }
+
+    /// Draws `notices` over every screen.
+    #[must_use]
+    pub fn with_notices(mut self, notices: AnyView) -> Self {
+        self.notices = Some(notices);
+        self
     }
 
     fn view(
@@ -107,7 +117,8 @@ impl Render for AppShell {
                 .relative()
                 .size_full()
                 .children(content)
-                .children(settings.map(|v| div().absolute().inset_0().child(v))),
+                .children(settings.map(|v| div().absolute().inset_0().child(v)))
+                .children(self.notices.clone()),
         )
     }
 }

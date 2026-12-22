@@ -475,6 +475,238 @@ pub enum Key {
     SettingsUnreadBadgeDesc,
     /// A switch's on segment.
     SettingOn,
+    /// "Edit".
+    AccountNameEdit,
+    /// "Save".
+    AccountNameSave,
+    /// "New username".
+    AccountNameNew,
+    /// "2 to 32 characters: letters, digits, '_', '.' and '-'.".
+    AccountNameHint,
+    /// "Username must be 2 to 32 characters.".
+    AccountNameLength,
+    /// "Username is reserved.".
+    AccountNameReserved,
+    /// "Username must not contain invisible characters.".
+    AccountNameInvisible,
+    /// "Username must start with a letter or digit.".
+    AccountNameStart,
+    /// "Username may only contain letters, digits, '_', '.' and '-'.".
+    AccountNameChars,
+    /// "Username has a combining mark that does not follow a letter.".
+    AccountNameMark,
+    /// "Username must not stack more than 2 combining marks.".
+    AccountNameMarks,
+    /// "That username is already taken.".
+    AccountNameTaken,
+    /// "The server did not accept that username.".
+    AccountNameRefused,
+    /// "Username changed. Sign in with it from now on.".
+    AccountNameChanged,
+    /// "Security".
+    AccountSecurityHeading,
+    /// "1 recommended step".
+    AccountSecurityStep,
+    /// "{count} recommended steps".
+    AccountSecuritySteps,
+    /// "All set".
+    AccountSecurityAllSet,
+    /// "Checking...".
+    AccountSecurityLoading,
+    /// "Unknown".
+    AccountSecurityUnknown,
+    /// "Could not load this. Try again.".
+    AccountSecurityLoadFailed,
+    /// "Enter your password".
+    AccountSecurityOwnPassword,
+    /// "Submit".
+    AccountSecuritySubmit,
+    /// "Close".
+    AccountSecurityClose,
+    /// "Done".
+    AccountSecurityDone,
+    /// "Copied".
+    AccountSecurityCopied,
+    /// "That password is not right.".
+    AccountSecurityWrongPassword,
+    /// "Password is required.".
+    AccountSecurityPasswordNeeded,
+    /// "Too many attempts. Wait a while, then try again.".
+    AccountSecurityTooMany,
+    /// "That did not work. Check your connection and try again.".
+    AccountSecurityFailed,
+    /// Settings > Account text.
+    AccountSecurityOthersStay,
+    /// "Close without saving it?".
+    AccountSecretTitle,
+    /// Settings > Account text.
+    AccountSecretBody,
+    /// "Close anyway".
+    AccountSecretClose,
+    /// "Go back".
+    AccountSecretStay,
+    /// "Two-factor authentication".
+    AccountTwoFactorTitle,
+    /// "Enabled".
+    AccountTwoFactorOn,
+    /// "Disabled, anyone with your password can sign in".
+    AccountTwoFactorOff,
+    /// "Enable 2FA".
+    AccountTwoFactorEnable,
+    /// "Manage".
+    AccountTwoFactorManage,
+    /// "Add an extra layer of security to your account.".
+    AccountTwoFactorAbout,
+    /// "Scan this QR code with your authenticator app:".
+    AccountTwoFactorScan,
+    /// "Or enter this key by hand:".
+    AccountTwoFactorEnterKey,
+    /// "Copy key".
+    AccountTwoFactorCopyKey,
+    /// "Show setup link".
+    AccountTwoFactorShowLink,
+    /// "Save these backup codes now. You won't see them again:".
+    AccountTwoFactorBackup,
+    /// "Copy codes".
+    AccountTwoFactorCopyCodes,
+    /// "6-digit code".
+    AccountTwoFactorCode,
+    /// "Verify & activate".
+    AccountTwoFactorVerify,
+    /// "Please enter a valid 6-digit code.".
+    AccountTwoFactorCodeInvalid,
+    /// Settings > Account text.
+    AccountTwoFactorCodeWrong,
+    /// "This setup timed out. Cancel and start again.".
+    AccountTwoFactorExpired,
+    /// Settings > Account text.
+    AccountTwoFactorChanged,
+    /// "Your account is protected with 2FA.".
+    AccountTwoFactorProtected,
+    /// "Disable 2FA".
+    AccountTwoFactorDisable,
+    /// "2FA is required by this server and cannot be disabled.".
+    AccountTwoFactorRequired,
+    /// "Two-factor authentication enabled.".
+    AccountTwoFactorNowOn,
+    /// "Two-factor authentication disabled.".
+    AccountTwoFactorNowOff,
+    /// Settings > Account text.
+    AccountCodesAbout,
+    /// "Make new recovery codes".
+    AccountCodesNew,
+    /// "Save these recovery codes now. You won't see them again:".
+    AccountCodesSave,
+    /// "Recovery kit".
+    AccountKitTitle,
+    /// "Set up".
+    AccountKitReady,
+    /// "Used, you could be locked out if you lose your password".
+    AccountKitUsed,
+    /// Settings > Account text.
+    AccountKitMissing,
+    /// Settings > Account text.
+    AccountKitAbout,
+    /// "Create recovery kit".
+    AccountKitCreate,
+    /// "Replace recovery kit".
+    AccountKitReplace,
+    /// Settings > Account text.
+    AccountKitSave,
+    /// "Copy secret".
+    AccountKitCopy,
+    /// "Password".
+    AccountPasswordTitle,
+    /// "Set".
+    AccountPasswordSet,
+    /// "Change...".
+    AccountPasswordChange,
+    /// "Old password".
+    AccountPasswordOld,
+    /// "New password".
+    AccountPasswordNew,
+    /// "Confirm new password".
+    AccountPasswordConfirm,
+    /// "Change password".
+    AccountPasswordSubmit,
+    /// "Enter your current password.".
+    AccountPasswordEnterOld,
+    /// "New password must be at least 8 characters.".
+    AccountPasswordShort,
+    /// "Passwords do not match.".
+    AccountPasswordMismatch,
+    /// Settings > Account text.
+    AccountPasswordRefused,
+    /// "Password changed. Your other devices were signed out.".
+    AccountPasswordChanged,
+    /// Settings > Account text.
+    AccountPasswordTokens,
+    /// "Signed-in devices".
+    AccountSignedInTitle,
+    /// "1 device".
+    AccountSignedInOne,
+    /// "{count} devices".
+    AccountSignedInCount,
+    /// Settings > Account text.
+    AccountSignedInAbout,
+    /// "Could not load your devices.".
+    AccountSignedInFailed,
+    /// "This device".
+    AccountSignedInThis,
+    /// "{ip} · Last used {time}".
+    AccountSignedInDetail,
+    /// "Unknown IP".
+    AccountSignedInNoIp,
+    /// "OwnCord desktop".
+    AccountSignedInDesktop,
+    /// "{browser} on {os}".
+    AccountSignedInBrowser,
+    /// "Unknown device".
+    AccountSignedInUnknown,
+    /// "Sign out".
+    AccountSignedInEnd,
+    /// "Device signed out. It can no longer connect.".
+    AccountSignedInEnded,
+    /// "Failed to sign out the device.".
+    AccountSignedInEndFailed,
+    /// "Sign out everywhere".
+    AccountSignedInAll,
+    /// Settings > Account text.
+    AccountSignedInAllWarning,
+    /// "API tokens".
+    AccountTokensTitle,
+    /// Settings > Account text.
+    AccountTokensAbout,
+    /// "Created {created} · Last used {used}".
+    AccountTokensDetail,
+    /// "never".
+    AccountTokensNever,
+    /// "Revoke".
+    AccountTokensRevoke,
+    /// "API token revoked. It can no longer be used.".
+    AccountTokensRevoked,
+    /// "Failed to revoke the API token.".
+    AccountTokensRevokeFailed,
+    /// "Danger zone".
+    AccountDeleteHeading,
+    /// "Permanently delete your account and all associated data.".
+    AccountDeleteAbout,
+    /// "Delete account".
+    AccountDeleteTitle,
+    /// Settings > Account text.
+    AccountDeleteWarning,
+    /// "Confirm delete".
+    AccountDeleteConfirm,
+    /// Settings > Account text.
+    AccountDeleteLastAdmin,
+    /// "Account deleted.".
+    AccountDeleteDone,
+    /// "Unreviewed sign-in to your account".
+    AccountSignInNoticeTitle,
+    /// "{detail}, and {count} more".
+    AccountSignInNoticeMore,
+    /// "Review devices".
+    AccountSignInNoticeReview,
     /// Privacy & safety text.
     PrivacyDmHeading,
     /// Privacy & safety text.
@@ -1529,6 +1761,150 @@ fn english(key: Key) -> &'static str {
         Key::SettingsUnreadBadge => "Unread badge",
         Key::SettingsUnreadBadgeDesc => "The unread count on the taskbar button",
         Key::SettingOn => "On",
+        Key::AccountNameEdit => "Edit",
+        Key::AccountNameSave => "Save",
+        Key::AccountNameNew => "New username",
+        Key::AccountNameHint => "2 to 32 characters: letters, digits, '_', '.' and '-'.",
+        Key::AccountNameLength => "Username must be 2 to 32 characters.",
+        Key::AccountNameReserved => "Username is reserved.",
+        Key::AccountNameInvisible => "Username must not contain invisible characters.",
+        Key::AccountNameStart => "Username must start with a letter or digit.",
+        Key::AccountNameChars => "Username may only contain letters, digits, '_', '.' and '-'.",
+        Key::AccountNameMark => "Username has a combining mark that does not follow a letter.",
+        Key::AccountNameMarks => "Username must not stack more than 2 combining marks.",
+        Key::AccountNameTaken => "That username is already taken.",
+        Key::AccountNameRefused => "The server did not accept that username.",
+        Key::AccountNameChanged => "Username changed. Sign in with it from now on.",
+        Key::AccountSecurityHeading => "Security",
+        Key::AccountSecurityStep => "1 recommended step",
+        Key::AccountSecuritySteps => "{count} recommended steps",
+        Key::AccountSecurityAllSet => "All set",
+        Key::AccountSecurityLoading => "Checking...",
+        Key::AccountSecurityUnknown => "Unknown",
+        Key::AccountSecurityLoadFailed => "Could not load this. Try again.",
+        Key::AccountSecurityOwnPassword => "Enter your password",
+        Key::AccountSecuritySubmit => "Submit",
+        Key::AccountSecurityClose => "Close",
+        Key::AccountSecurityDone => "Done",
+        Key::AccountSecurityCopied => "Copied",
+        Key::AccountSecurityWrongPassword => "That password is not right.",
+        Key::AccountSecurityPasswordNeeded => "Password is required.",
+        Key::AccountSecurityTooMany => "Too many attempts. Wait a while, then try again.",
+        Key::AccountSecurityFailed => "That did not work. Check your connection and try again.",
+        Key::AccountSecurityOthersStay => {
+            "Changed, but your other devices or API tokens could not be signed out. Sign them out under Signed-in devices."
+        }
+        Key::AccountSecretTitle => "Close without saving it?",
+        Key::AccountSecretBody => {
+            "The recovery secret on screen is shown only once and cannot be shown again."
+        }
+        Key::AccountSecretClose => "Close anyway",
+        Key::AccountSecretStay => "Go back",
+        Key::AccountTwoFactorTitle => "Two-factor authentication",
+        Key::AccountTwoFactorOn => "Enabled",
+        Key::AccountTwoFactorOff => "Disabled, anyone with your password can sign in",
+        Key::AccountTwoFactorEnable => "Enable 2FA",
+        Key::AccountTwoFactorManage => "Manage",
+        Key::AccountTwoFactorAbout => "Add an extra layer of security to your account.",
+        Key::AccountTwoFactorScan => "Scan this QR code with your authenticator app:",
+        Key::AccountTwoFactorEnterKey => "Or enter this key by hand:",
+        Key::AccountTwoFactorCopyKey => "Copy key",
+        Key::AccountTwoFactorShowLink => "Show setup link",
+        Key::AccountTwoFactorBackup => "Save these backup codes now. You won't see them again:",
+        Key::AccountTwoFactorCopyCodes => "Copy codes",
+        Key::AccountTwoFactorCode => "6-digit code",
+        Key::AccountTwoFactorVerify => "Verify & activate",
+        Key::AccountTwoFactorCodeInvalid => "Please enter a valid 6-digit code.",
+        Key::AccountTwoFactorCodeWrong => {
+            "That code is not right. Check the time on your phone and try the next code."
+        }
+        Key::AccountTwoFactorExpired => "This setup timed out. Cancel and start again.",
+        Key::AccountTwoFactorChanged => {
+            "Two-factor authentication was changed on another device. This page shows it now."
+        }
+        Key::AccountTwoFactorProtected => "Your account is protected with 2FA.",
+        Key::AccountTwoFactorDisable => "Disable 2FA",
+        Key::AccountTwoFactorRequired => "2FA is required by this server and cannot be disabled.",
+        Key::AccountTwoFactorNowOn => "Two-factor authentication enabled.",
+        Key::AccountTwoFactorNowOff => "Two-factor authentication disabled.",
+        Key::AccountCodesAbout => {
+            "Emergency recovery codes let you sign in without your authenticator app. Making new ones ends the old ones."
+        }
+        Key::AccountCodesNew => "Make new recovery codes",
+        Key::AccountCodesSave => "Save these recovery codes now. You won't see them again:",
+        Key::AccountKitTitle => "Recovery kit",
+        Key::AccountKitReady => "Set up",
+        Key::AccountKitUsed => "Used, you could be locked out if you lose your password",
+        Key::AccountKitMissing => "Not set up, you could be locked out if you lose your password",
+        Key::AccountKitAbout => {
+            "A recovery kit signs you back in if you lose your password and your two-factor device. Keep it offline: anyone with it and your username can take over this account. Creating a new kit replaces the old one, and a kit works once."
+        }
+        Key::AccountKitCreate => "Create recovery kit",
+        Key::AccountKitReplace => "Replace recovery kit",
+        Key::AccountKitSave => {
+            "Save this recovery kit secret now. You won't see it again. Store it somewhere safe and offline:"
+        }
+        Key::AccountKitCopy => "Copy secret",
+        Key::AccountPasswordTitle => "Password",
+        Key::AccountPasswordSet => "Set",
+        Key::AccountPasswordChange => "Change...",
+        Key::AccountPasswordOld => "Old password",
+        Key::AccountPasswordNew => "New password",
+        Key::AccountPasswordConfirm => "Confirm new password",
+        Key::AccountPasswordSubmit => "Change password",
+        Key::AccountPasswordEnterOld => "Enter your current password.",
+        Key::AccountPasswordShort => "New password must be at least 8 characters.",
+        Key::AccountPasswordMismatch => "Passwords do not match.",
+        Key::AccountPasswordRefused => {
+            "The server did not accept the new password. Pick a different, stronger one."
+        }
+        Key::AccountPasswordChanged => "Password changed. Your other devices were signed out.",
+        Key::AccountPasswordTokens => {
+            "Also revoke my API tokens. Bots and scripts that use them stop working."
+        }
+        Key::AccountSignedInTitle => "Signed-in devices",
+        Key::AccountSignedInOne => "1 device",
+        Key::AccountSignedInCount => "{count} devices",
+        Key::AccountSignedInAbout => {
+            "Every device signed in to your account. A device you sign out can no longer connect."
+        }
+        Key::AccountSignedInFailed => "Could not load your devices.",
+        Key::AccountSignedInThis => "This device",
+        Key::AccountSignedInDetail => "{ip} · Last used {time}",
+        Key::AccountSignedInNoIp => "Unknown IP",
+        Key::AccountSignedInDesktop => "OwnCord desktop",
+        Key::AccountSignedInBrowser => "{browser} on {os}",
+        Key::AccountSignedInUnknown => "Unknown device",
+        Key::AccountSignedInEnd => "Sign out",
+        Key::AccountSignedInEnded => "Device signed out. It can no longer connect.",
+        Key::AccountSignedInEndFailed => "Failed to sign out the device.",
+        Key::AccountSignedInAll => "Sign out everywhere",
+        Key::AccountSignedInAllWarning => {
+            "This signs out every device, including this one. You will need to sign in again here."
+        }
+        Key::AccountTokensTitle => "API tokens",
+        Key::AccountTokensAbout => {
+            "Tokens that let bots and scripts act as you. Revoke any you no longer use or do not recognise."
+        }
+        Key::AccountTokensDetail => "Created {created} · Last used {used}",
+        Key::AccountTokensNever => "never",
+        Key::AccountTokensRevoke => "Revoke",
+        Key::AccountTokensRevoked => "API token revoked. It can no longer be used.",
+        Key::AccountTokensRevokeFailed => "Failed to revoke the API token.",
+        Key::AccountDeleteHeading => "Danger zone",
+        Key::AccountDeleteAbout => "Permanently delete your account and all associated data.",
+        Key::AccountDeleteTitle => "Delete account",
+        Key::AccountDeleteWarning => {
+            "Deletion is immediate and permanent: your account, messages and attachments are erased now and cannot be recovered. Server backups made before you delete keep a copy until they rotate out; if one is restored, your deletion is applied again. Images you shared may stay cached on other people's devices. Enter your password to confirm."
+        }
+        Key::AccountDeleteConfirm => "Confirm delete",
+        Key::AccountDeleteLastAdmin => {
+            "You are the last admin of this server, so this account cannot be deleted."
+        }
+        Key::AccountDeleteDone => "Account deleted.",
+        Key::AccountSignInNoticeTitle => "Unreviewed sign-in to your account",
+        Key::AccountSignInNoticeMore => "{detail}, and {count} more",
+        Key::AccountSignInNoticeReview => "Review devices",
         Key::PrivacyDmHeading => "Direct messages",
         Key::PrivacyDmLoading => "Loading your direct message settings...",
         Key::PrivacyDmLoadFailed => "Couldn't load your direct message settings.",
@@ -1982,6 +2358,33 @@ fn english(key: Key) -> &'static str {
 pub struct Text {
     key: Key,
     args: Vec<(&'static str, SharedString)>,
+}
+
+/// A time label in words ("Today at 14:34").
+pub fn time_text(label: owncord_viewmodel::TimeLabel) -> SharedString {
+    use owncord_viewmodel::TimeLabel;
+    match label {
+        TimeLabel::Today(time) => Text::new(Key::DateToday).arg("time", time).resolve(),
+        TimeLabel::Yesterday(time) => Text::new(Key::DateYesterday).arg("time", time).resolve(),
+        TimeLabel::Other(s) => s.into(),
+    }
+}
+
+/// A signed-in device's name ("Chrome on Windows").
+pub fn device_text(label: owncord_viewmodel::DeviceLabel) -> SharedString {
+    use owncord_viewmodel::DeviceLabel;
+    match label {
+        DeviceLabel::Desktop => Text::new(Key::AccountSignedInDesktop).resolve(),
+        DeviceLabel::Browser { browser, os: None } => browser.into(),
+        DeviceLabel::Browser {
+            browser,
+            os: Some(os),
+        } => Text::new(Key::AccountSignedInBrowser)
+            .arg("browser", browser)
+            .arg("os", os)
+            .resolve(),
+        DeviceLabel::Unknown => Text::new(Key::AccountSignedInUnknown).resolve(),
+    }
 }
 
 impl From<Key> for Text {

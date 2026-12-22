@@ -30,7 +30,7 @@ use owncord_core::{ConnectionState, DeltaKind, WindowKey};
 use owncord_transport::TransportError;
 use owncord_transport::test_support::TcpRelay;
 use owncord_voice_api::{CallOwnership, DisconnectReason, VoiceDirective};
-use secrecy::SecretString;
+use secrecy::{ExposeSecret, SecretString};
 
 /// Sign-in with a password, the TLS pin flow, and a connected session whose
 /// `ready` carries the seeded channels. A wrong password is refused.
@@ -513,4 +513,138 @@ async fn message_search() {
 
     alice.assert_protocol_clean();
     alice.shutdown().await;
+}
+
+/// Every account call of Settings > Account against the real server, in the
+/// order one user could make them: the reply shapes decode and the refusals
+/// map to what the page shows. Ends with the account deleted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs the pinned OwnCord server: scripts/realserver.sh test"]
+async fn account_security() {
+    use owncord_client::{Account, AccountApi, AccountError, AccountHooks};
+
+    struct NoHooks;
+    impl AccountHooks for NoHooks {}
+
+    let server = Server::start().await;
+    server.seed().await;
+    let t = server.transport(server.port).await;
+    let other_device = password_sign_in(&t, "alice").await;
+    let token = password_sign_in(&t, "alice").await;
+    let account = Account::new(t.clone(), token.clone(), std::sync::Arc::new(NoHooks));
+    let new_password = "a-Different-passw0rd!";
+
+    // Reads.
+    assert!(!account.totp_enabled().await.unwrap());
+    assert!(!account.recovery_kit().await.unwrap().enrolled);
+    assert!(account.api_tokens().await.unwrap().is_empty());
+    let devices = account.devices().await.unwrap();
+    assert_eq!(devices.iter().filter(|d| d.is_current).count(), 1);
+    assert!(devices.len() >= 2, "{devices:?}");
+
+    // Password: a wrong one is refused; a change signs the others out.
+    assert_eq!(
+        account
+            .change_password("not-the-password-1!".into(), new_password.into(), false)
+            .await
+            .unwrap_err(),
+        AccountError::WrongPassword
+    );
+    let changed = account
+        .change_password(PASSWORD.into(), new_password.into(), true)
+        .await
+        .unwrap();
+    assert!(!changed.others_stay);
+    assert!(
+        t.get("/api/v1/auth/me", Some(&other_device), None)
+            .await
+            .is_err()
+    );
+    let devices = account.devices().await.unwrap();
+    assert_eq!(devices.len(), 1);
+    assert!(devices[0].is_current);
+
+    // Recovery kit.
+    let kit = account.new_recovery_kit(new_password.into()).await.unwrap();
+    assert!(!kit.expose_secret().is_empty());
+    assert!(account.recovery_kit().await.unwrap().enrolled);
+
+    // Two-factor: set up, a wrong code, confirm, new codes, off.
+    assert_eq!(
+        account.start_totp(PASSWORD.into()).await.unwrap_err(),
+        AccountError::WrongPassword
+    );
+    let setup = account.start_totp(new_password.into()).await.unwrap();
+    assert!(!setup.backup_codes.is_empty());
+    let secret = setup
+        .uri
+        .expose_secret()
+        .split(['?', '&'])
+        .find_map(|p| p.strip_prefix("secret="))
+        .and_then(|s| {
+            data_encoding::BASE32_NOPAD
+                .decode(s.trim_end_matches('=').as_bytes())
+                .ok()
+        })
+        .expect("a secret in the setup link");
+    let code = totp(&secret, totp_step());
+    let wrong = format!("{:06}", (code.parse::<u32>().unwrap() + 1) % 1_000_000);
+    assert_eq!(
+        account
+            .confirm_totp(new_password.into(), wrong.into())
+            .await
+            .unwrap_err(),
+        AccountError::WrongCode
+    );
+    account
+        .confirm_totp(new_password.into(), code.into())
+        .await
+        .unwrap();
+    assert!(account.totp_enabled().await.unwrap());
+    let codes = account
+        .new_recovery_codes(new_password.into())
+        .await
+        .unwrap();
+    assert!(!codes.is_empty());
+    account.disable_totp(new_password.into()).await.unwrap();
+    assert!(!account.totp_enabled().await.unwrap());
+
+    // Username: taken, then free.
+    assert_eq!(
+        account.change_username("bob".into()).await.unwrap_err(),
+        AccountError::NameTaken
+    );
+    account.change_username("alicia".into()).await.unwrap();
+
+    // One device out, then a row that is gone already.
+    let step = sign_in(t.clone(), "alicia".into(), new_password.into())
+        .await
+        .unwrap();
+    assert!(matches!(step, SignInStep::SignedIn(_)), "{step:?}");
+    let devices = account.devices().await.unwrap();
+    let other = devices.iter().find(|d| !d.is_current).unwrap().id;
+    account.sign_out_device(other).await.unwrap();
+    assert_eq!(account.devices().await.unwrap().len(), 1);
+    assert_eq!(
+        account.sign_out_device(other).await.unwrap_err(),
+        AccountError::NotFound
+    );
+    assert_eq!(
+        account.revoke_api_token(1).await.unwrap_err(),
+        AccountError::NotFound
+    );
+
+    // Delete: a wrong password is refused; after it the sign-in is gone.
+    assert_eq!(
+        account.delete(PASSWORD.into()).await.unwrap_err(),
+        AccountError::WrongPassword
+    );
+    account.delete(new_password.into()).await.unwrap();
+    assert!(t.get("/api/v1/auth/me", Some(&token), None).await.is_err());
+
+    // Signing out everywhere takes this device too.
+    let t = server.transport(server.port).await;
+    let token = password_sign_in(&t, "bob").await;
+    let bob = Account::new(t, token, std::sync::Arc::new(NoHooks));
+    assert!(bob.sign_out_everywhere().await.unwrap());
 }

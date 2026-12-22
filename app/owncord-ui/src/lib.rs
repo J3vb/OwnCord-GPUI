@@ -19,6 +19,7 @@ pub mod logo;
 pub mod message_list;
 pub mod message_row;
 pub mod overlay;
+pub mod qr;
 pub mod rich_text;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
@@ -40,7 +41,7 @@ pub use owncord_text::{RichText, TimestampStyle};
 pub use rich_text::{
     LinkOpen, NoResolve, OnAction, Resolve, RichAction, RichTextView, link_to_open,
 };
-pub use text::{Key, Text, UserText};
+pub use text::{Key, Text, UserText, device_text, time_text};
 pub use theme::{Theme, ThemeTokens, parse_hex};
 
 /// Initialises the kit, the theme and the shared key bindings.

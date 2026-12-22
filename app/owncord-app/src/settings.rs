@@ -6,6 +6,7 @@ use feat_connect::ConnectBackend as _;
 use feat_settings::SettingsActions;
 use gpui::{App, SharedString, Task, WeakEntity};
 use owncord_bridge::spawn_tokio;
+use owncord_client::account::{AccountApi, BoxFuture};
 use owncord_client::types::{DeviceInfo, SessionId, UserId};
 use owncord_client::{
     ClientError, ClientHandle, DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError,
@@ -113,6 +114,19 @@ impl SettingsActions for ClientSettings {
 
     fn clear_image_cache(&self, cx: &mut App) -> Task<bool> {
         self.1.clear_image_cache(cx)
+    }
+
+    fn account(&self, session: SessionId, _: &mut App) -> Option<Arc<dyn AccountApi>> {
+        let hooks = self.1.account_hooks(session)?;
+        Some(Arc::new(self.0.account(session, hooks)?))
+    }
+
+    fn run(&self, work: BoxFuture<'static, ()>, cx: &mut App) -> Task<()> {
+        let task = spawn_tokio(cx, work);
+        cx.background_executor().spawn(async move {
+            // A runtime that is gone leaves the work without an answer.
+            let _ = task.await;
+        })
     }
 
     fn version(&self) -> SharedString {

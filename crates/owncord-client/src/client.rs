@@ -898,6 +898,22 @@ impl ClientHandle {
         })
     }
 
+    /// The security calls of `session`'s account; `None` when it ended or
+    /// has no transport. The calls outlive the session.
+    pub fn account(
+        &self,
+        session: SessionId,
+        hooks: Arc<dyn crate::account::AccountHooks>,
+    ) -> Option<crate::account::Account> {
+        let reg = lock(&self.inner.registry);
+        let entry = reg.sessions.get(&session)?;
+        Some(crate::account::Account::new(
+            Arc::clone(entry.media.as_ref()?),
+            entry.token.clone(),
+            hooks,
+        ))
+    }
+
     /// Loads the voice identity key of `params`' account when the peer pin
     /// store is set, waiting at most [`ClientTimings::identity`] so the
     /// session's `auth` carries the public key (E2E-3); a load still

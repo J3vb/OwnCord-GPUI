@@ -810,6 +810,26 @@ impl ConnectView {
             .collect()
     }
 
+    /// "Account deleted.", after the user deleted theirs.
+    fn deleted_banner(&self, cx: &App) -> Option<AnyElement> {
+        let t = Theme::of(cx);
+        self.backend.account_deleted().then(|| {
+            div()
+                .debug_selector(|| "account-deleted".into())
+                .mb(t.space.s4)
+                .px(px(14.))
+                .py(px(12.))
+                .rounded(t.radius.sm)
+                .bg(t.colors.green.opacity(0.12))
+                .border_l_4()
+                .border_color(t.colors.green)
+                .text_size(t.text.sm)
+                .text_color(t.colors.text_normal)
+                .child(Text::new(Key::AccountDeleteDone).resolve())
+                .into_any_element()
+        })
+    }
+
     fn logo(&self, cx: &App) -> impl IntoElement + use<> {
         let t = Theme::of(cx);
         div()
@@ -1103,6 +1123,7 @@ impl ConnectView {
             .id("sign-in-form")
             .child(self.logo(cx))
             .children(self.notice_banners(cx))
+            .children(self.deleted_banner(cx))
             .children(self.error_banner(cx))
             .child(self.field(Key::HostLabel, &self.host, "host", cx))
             .child(self.field(Key::UsernameLabel, &self.username, "username", cx))

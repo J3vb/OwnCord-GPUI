@@ -64,12 +64,7 @@ pub const SLIDERS: &[&str] = &[registry::FONT_SIZE, registry::SATURATION];
 pub fn page_settings(tab: SettingsTab) -> &'static [(&'static str, Key)] {
     match tab {
         SettingsTab::Appearance => crate::appearance::SETTINGS,
-        SettingsTab::Account => &[
-            ("", Key::ProfileHeading),
-            ("", Key::ProfileDisplayName),
-            ("", Key::ProfileAbout),
-            ("", Key::ProfileBannerColour),
-        ],
+        SettingsTab::Account => crate::account::SEARCH_LABELS,
         SettingsTab::Accessibility => crate::accessibility::SETTINGS,
         SettingsTab::TextImages => crate::text_images::SETTINGS,
         SettingsTab::Notifications => NOTIFICATION_SWITCHES,
@@ -119,6 +114,16 @@ pub const THEME_TILES: &[(&str, Key)] = &[
 
 /// A bordered section with a caps heading strip.
 pub fn section(title: Key, rows: impl IntoIterator<Item = AnyElement>, cx: &App) -> AnyElement {
+    section_with(title, None, rows, cx)
+}
+
+/// [`section`] with `aside` at the right end of its heading strip.
+pub fn section_with(
+    title: Key,
+    aside: Option<AnyElement>,
+    rows: impl IntoIterator<Item = AnyElement>,
+    cx: &App,
+) -> AnyElement {
     let t = Theme::of(cx);
     let c = t.colors;
     let rows: Vec<AnyElement> = rows.into_iter().collect();
@@ -135,12 +140,14 @@ pub fn section(title: Key, rows: impl IntoIterator<Item = AnyElement>, cx: &App)
                 .px(px(12.))
                 .flex()
                 .items_center()
+                .justify_between()
                 .border_b_1()
                 .border_color(c.border)
                 .text_size(t.text.xxs)
                 .font_weight(FontWeight::BOLD)
                 .text_color(c.text_muted)
-                .child(Text::new(title).resolve().to_uppercase()),
+                .child(Text::new(title).resolve().to_uppercase())
+                .children(aside),
         )
         .child(
             div()
@@ -231,6 +238,8 @@ mod tests {
         assert!(matches(SettingsTab::Appearance, "theme"));
         assert!(matches(SettingsTab::Keybinds, "channel"));
         assert!(matches(SettingsTab::Accessibility, "contrast"));
+        assert!(matches(SettingsTab::Account, "banner"));
+        assert!(matches(SettingsTab::Account, "two-factor"));
     }
 
     #[test]

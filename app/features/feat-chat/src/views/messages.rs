@@ -19,10 +19,10 @@ use owncord_ui::components::{Chip, Delivery, ReactionChips};
 use owncord_ui::message_row::{MessageRowView, ReplyLine, ReplyQuote, RowLook, first_line};
 use owncord_ui::{
     Key, LinkOpen, RenderRow, RichAction, RichText, RichTextView, Text, Theme, UserText,
-    link_to_open,
+    link_to_open, time_text,
 };
 use owncord_viewmodel::{
-    Date, DayLabel, MemberList, MessageWindow, TimeLabel, ViewModels, WindowRow, clock, day_label,
+    Date, DayLabel, MemberList, MessageWindow, ViewModels, WindowRow, clock, day_label,
     full_date_time, now_unix, time_label,
 };
 
@@ -35,14 +35,6 @@ fn delivery(state: &RowState) -> Delivery {
         RowState::Delivered => Delivery::Delivered,
         RowState::Pending => Delivery::Pending,
         RowState::Failed(_) => Delivery::Failed,
-    }
-}
-
-pub(crate) fn time_text(label: TimeLabel) -> SharedString {
-    match label {
-        TimeLabel::Today(time) => Text::new(Key::DateToday).arg("time", time).resolve(),
-        TimeLabel::Yesterday(time) => Text::new(Key::DateYesterday).arg("time", time).resolve(),
-        TimeLabel::Other(s) => s.into(),
     }
 }
 

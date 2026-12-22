@@ -1765,3 +1765,10 @@ Neutral, factual wording only: this repository is public.
 - Fix: map the `button` family to the same tokens. Look at a screenshot of the real app when a kit widget is used for the first time: a test does not see a colour the theme never set.
 - Date: 2026-12-22; Status: resolved (2026-12-22); re-check per gpui-kit bump.
 - Refs: `app/owncord-ui/src/kit.rs` (`map_theme`).
+
+### G-583 A frame asked for during prepaint is not drawn
+- Symptom: an opened form should scroll into view, but stayed below the fold until the mouse moved.
+- Cause: the scroll offset is set in a `canvas` prepaint, after the scroll area was laid out, so it needs one more frame. `window.on_next_frame` called while the window draws only runs with a next frame, it does not ask for one.
+- Fix: `window.defer(cx, |window, _| window.refresh())`, which runs after the draw.
+- Date: 2026-12-22; Status: resolved (2026-12-22); re-check per gpui bump.
+- Refs: `app/features/feat-settings/src/account/view.rs` (`revealed`).

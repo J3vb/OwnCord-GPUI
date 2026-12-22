@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use feat_settings::{SettingsActions, SignInNotice};
 use gpui::{
     App, AppContext as _, Bounds, Entity, Size, Task, WindowBounds, WindowOptions, px, size,
 };
@@ -166,7 +167,14 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         let pump = start_pump(&models, handle.deltas(), wake, drain, cx);
         let mut watchers = publish_navigation(&models, &handle, cx);
         watch_call(&handle, &models, cx);
-        let registry = Rc::new(destinations(&models, &handle, &persistence, cx));
+        let connect = ClientConnect::new(handle.clone(), &persistence);
+        let settings: Rc<dyn SettingsActions> = Rc::new(ClientSettings(
+            handle.clone(),
+            connect.clone(),
+            models.downgrade(),
+        ));
+        let notice = SignInNotice::start(models.clone(), Rc::clone(&settings), cx);
+        let registry = Rc::new(destinations(&models, &handle, connect, settings, cx));
         install_quit(
             handle.clone(),
             Box::pin(persistence.stop()),
@@ -189,7 +197,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         if let Some(first) = first_event.filter(|e| *e != PlatformEvent::Activate) {
             events_tx.offer(first);
         }
-        open_main_window(config, models, registry, handle, cx);
+        open_main_window(config, models, registry, notice.into(), handle, cx);
         if with_tray {
             start_tray(events_tx.clone(), cx);
             start_notifier(events_tx.clone(), cx);
@@ -221,28 +229,19 @@ fn build_models(client: &ClientHandle, cx: &mut App) -> Entity<ViewModels> {
 fn destinations(
     models: &Entity<ViewModels>,
     client: &ClientHandle,
-    persistence: &Persistence,
+    connect: ClientConnect,
+    settings: Rc<dyn SettingsActions>,
     cx: &mut App,
 ) -> DestinationRegistry {
     let mut registry = DestinationRegistry::new();
-    let connect = ClientConnect::new(client.clone(), persistence);
     feat_connect::register(&mut registry, models.clone(), Rc::new(connect.clone()), cx);
     feat_chat::register(
         &mut registry,
         models.clone(),
-        Rc::new(ClientChat(
-            client.clone(),
-            connect.clone(),
-            models.downgrade(),
-        )),
+        Rc::new(ClientChat(client.clone(), connect, models.downgrade())),
         cx,
     );
-    feat_settings::register(
-        &mut registry,
-        models.clone(),
-        Rc::new(ClientSettings(client.clone(), connect, models.downgrade())),
-        cx,
-    );
+    feat_settings::register(&mut registry, models.clone(), settings, cx);
     registry
 }
 
@@ -424,11 +423,12 @@ fn open_main_window(
     config: RunConfig,
     models: Entity<ViewModels>,
     registry: Rc<DestinationRegistry>,
+    notice: gpui::AnyView,
     client: ClientHandle,
     cx: &mut App,
 ) {
     let size = config.window_size;
-    let (m, r) = (models.clone(), Rc::clone(&registry));
+    let (m, r, n) = (models.clone(), Rc::clone(&registry), notice.clone());
     // Close-to-tray (D-42) closes the window; Open builds it again over the
     // same view models.
     cx.set_global(ReopenMain(Rc::new(move |cx| {
@@ -436,7 +436,7 @@ fn open_main_window(
             return;
         }
         MainWindow::opening(cx);
-        let opened = open_shell(&m, &r, size, cx);
+        let opened = open_shell(&m, &r, &n, size, cx);
         cx.spawn(async move |cx| {
             let opened = opened.await;
             if let Err(e) = &opened {
@@ -458,7 +458,7 @@ fn open_main_window(
     })));
     cx.set_global(MainWindow::default());
     MainWindow::opening(cx);
-    let opened = open_shell(&models, &registry, size, cx);
+    let opened = open_shell(&models, &registry, &notice, size, cx);
     let on_started = config.on_started;
     cx.spawn(async move |cx| {
         let opened = opened.await;
@@ -481,6 +481,7 @@ fn open_main_window(
 fn open_shell(
     models: &Entity<ViewModels>,
     registry: &Rc<DestinationRegistry>,
+    notice: &gpui::AnyView,
     size: Size<gpui::Pixels>,
     cx: &mut App,
 ) -> Task<gpui::Result<(gpui::AnyWindowHandle, Entity<AppShell>)>> {
@@ -491,12 +492,12 @@ fn open_shell(
         app_id: Some(os::APP_ID.to_owned()),
         ..owncord_ui::chrome::window_options()
     };
-    let (m, registry) = (models.clone(), Rc::clone(registry));
+    let (m, registry, notice) = (models.clone(), Rc::clone(registry), notice.clone());
     owncord_ui::kit::open_window(options, cx, move |window, cx| {
         owncord_ui::chrome::request_client_decorations(window);
         cx.new(|cx| {
             crate::appearance::follow_os(window, cx);
-            AppShell::new(m, registry, window, cx)
+            AppShell::new(m, registry, window, cx).with_notices(notice)
         })
     })
 }

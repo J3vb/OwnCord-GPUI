@@ -93,6 +93,8 @@ pub struct Navigator {
     dm_at_bottom: bool,
     published: Option<VisiblePanes>,
     settings: Option<crate::SettingsTab>,
+    /// The sign-in notice asked for the devices list.
+    devices_requested: bool,
 }
 
 impl Default for Navigator {
@@ -110,6 +112,7 @@ impl Default for Navigator {
             dm_at_bottom: true,
             published: None,
             settings: None,
+            devices_requested: false,
         }
     }
 }
@@ -241,6 +244,16 @@ impl Navigator {
         let changed = self.settings != Some(tab);
         self.settings = Some(tab);
         changed
+    }
+
+    /// The Account tab, once it shows, opens its devices list.
+    pub fn request_devices(&mut self) {
+        self.devices_requested = true;
+    }
+
+    /// Whether the devices list was asked for since the last call.
+    pub fn take_devices_request(&mut self) -> bool {
+        std::mem::take(&mut self.devices_requested)
     }
 
     /// Closes the settings window. Returns whether it was open.

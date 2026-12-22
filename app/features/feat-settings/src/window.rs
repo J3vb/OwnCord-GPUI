@@ -12,8 +12,8 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::SettingValue;
@@ -29,6 +29,7 @@ use owncord_ui::{
 use owncord_viewmodel::{SettingsGroup, SettingsTab, ViewModels};
 
 use crate::SettingsActions;
+use crate::account::{AccountPage, Hold};
 use crate::actions::{CloseSettings, FocusNext, FocusPrev, SETTINGS_CONTEXT};
 use crate::advanced::AdvancedState;
 use crate::keybinds;
@@ -116,6 +117,11 @@ pub struct SettingsWindow {
     block_focus: HashMap<UserId, FocusHandle>,
     /// Advanced.
     pub(crate) advanced: AdvancedState,
+    /// The page's scroll, back at the top when another tab shows.
+    scroll: ScrollHandle,
+    scrolled: Option<SettingsTab>,
+    /// Account > Security and the username.
+    account: Entity<AccountPage>,
     /// Account > Profile.
     profile: ProfileEditor,
     /// The banner swatches: "No colour", each swatch, then a current
@@ -143,6 +149,11 @@ impl SettingsWindow {
             (m.members.clone(), m.servers.clone())
         };
         let profile = ProfileEditor::new(window, cx);
+        let scroll = ScrollHandle::new();
+        let account = cx.new(|cx| {
+            let (models, actions) = (models.clone(), Rc::clone(&actions));
+            AccountPage::new(models, actions, scroll.clone(), window, cx)
+        });
         let mut subs = vec![
             profile
                 .name
@@ -162,6 +173,7 @@ impl SettingsWindow {
             cx.observe_in(&servers, window, |this, _, window, cx| {
                 this.sync_profile(window, cx);
                 this.load_privacy_if_shown(cx);
+                this.sync_account(window, cx);
             }),
             search.subscribe(window, cx, |_, _: FieldEvent, _, cx| cx.notify()),
             cx.observe_in(&navigator, window, |this, navigator, window, cx| {
@@ -172,9 +184,17 @@ impl SettingsWindow {
                     this.closed(window, cx);
                 }
                 this.was_open = open;
+                let shown = this.shown_tab(cx);
+                if this.scrolled != shown {
+                    this.scrolled = shown;
+                    this.scroll.set_offset(gpui::Point::default());
+                }
                 this.load_privacy_if_shown(cx);
+                this.sync_account(window, cx);
                 cx.notify();
             }),
+            // Its rows are drawn as part of this window's page.
+            cx.observe(&account, |_, _, cx| cx.notify()),
         ];
         let accent_hex = TextField::new(Text::new(Key::AppearanceAccentHex), false, window, cx);
         subs.push(
@@ -251,6 +271,9 @@ impl SettingsWindow {
             edit_profile_focus: cx.focus_handle().tab_stop(true),
             back: None,
             advanced: AdvancedState::default(),
+            scroll,
+            scrolled: None,
+            account,
             profile,
             was_open: false,
             _subscriptions: subs,
@@ -258,6 +281,7 @@ impl SettingsWindow {
         if navigator.read(cx).settings().is_some() {
             this.was_open = true;
             this.opened(window, cx);
+            this.sync_account(window, cx);
         }
         this
     }
@@ -331,32 +355,81 @@ impl SettingsWindow {
     }
 
     fn leave(&mut self, to: Leave, window: &mut Window, cx: &mut Context<Self>) {
-        let on_profile = self.shown_tab(cx) == Some(SettingsTab::Account);
-        if !on_profile || !self.profile.dirty(cx) {
+        let on_account = self.shown_tab(cx) == Some(SettingsTab::Account);
+        if !on_account {
             self.go(to, cx);
             return;
         }
         let me = cx.entity().downgrade();
-        let dialog = ConfirmDialog::ask(
-            &self.overlay,
-            "settings-unsaved",
-            Text::new(Key::UnsavedTitle),
-            vec![Text::new(Key::UnsavedBody)],
-            Text::new(Key::Discard),
-            ButtonKind::Danger,
-            move |window, cx| {
-                me.update(cx, |s, cx| {
-                    s.profile.discard(window, cx);
-                    s.go(to, cx);
-                })
-                .ok();
-            },
-            window,
-            cx,
-        );
-        dialog.update(cx, |d, cx| {
-            d.set_cancel_label(Text::new(Key::KeepEditing), cx);
-        });
+        // A secret shown once costs most, so it is asked about first.
+        let dialog = match self.account.read(cx).hold() {
+            Hold::Waiting => return,
+            Hold::Secret => {
+                let dialog = ConfirmDialog::ask(
+                    &self.overlay,
+                    "settings-secret",
+                    Text::new(Key::AccountSecretTitle),
+                    vec![Text::new(Key::AccountSecretBody)],
+                    Text::new(Key::AccountSecretClose),
+                    ButtonKind::Danger,
+                    move |window, cx| {
+                        me.update(cx, |s, cx| {
+                            s.account.update(cx, |a, cx| a.drop_secret(cx));
+                            s.leave(to, window, cx);
+                        })
+                        .ok();
+                    },
+                    window,
+                    cx,
+                );
+                (dialog, Key::AccountSecretStay)
+            }
+            Hold::Free if !self.profile.dirty(cx) => {
+                self.go(to, cx);
+                return;
+            }
+            Hold::Free => {
+                let dialog = ConfirmDialog::ask(
+                    &self.overlay,
+                    "settings-unsaved",
+                    Text::new(Key::UnsavedTitle),
+                    vec![Text::new(Key::UnsavedBody)],
+                    Text::new(Key::Discard),
+                    ButtonKind::Danger,
+                    move |window, cx| {
+                        me.update(cx, |s, cx| {
+                            s.profile.discard(window, cx);
+                            s.go(to, cx);
+                        })
+                        .ok();
+                    },
+                    window,
+                    cx,
+                );
+                (dialog, Key::KeepEditing)
+            }
+        };
+        let (dialog, stay) = dialog;
+        dialog.update(cx, |d, cx| d.set_cancel_label(Text::new(stay), cx));
+    }
+
+    /// The account page follows the active session while its tab shows.
+    fn sync_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let session = (self.shown_tab(cx) == Some(SettingsTab::Account))
+            .then(|| self.active_session_id(cx))
+            .flatten();
+        self.account.update(cx, |a, cx| a.show(session, window, cx));
+        let navigator = self.models.read(cx).navigator.clone();
+        if session.is_some() && navigator.update(cx, |n, _| n.take_devices_request()) {
+            self.account
+                .update(cx, |a, cx| a.review_devices(window, cx));
+        }
+    }
+
+    /// The account page (tests).
+    #[must_use]
+    pub fn account(&self) -> &Entity<AccountPage> {
+        &self.account
     }
 
     fn go(&mut self, to: Leave, cx: &mut Context<Self>) {
@@ -1343,7 +1416,11 @@ impl SettingsWindow {
             .child(fields)
             .child(self.profile_preview(cx))
             .into_any_element();
-        section(Key::ProfileHeading, [body], cx)
+        let mut rows = vec![body];
+        if self.active_session_id(cx).is_some() {
+            rows.push(self.account.update(cx, |a, cx| a.username_row(cx)));
+        }
+        section(Key::ProfileHeading, rows, cx)
     }
 
     /// Sets the on/off setting `key`.
@@ -1925,7 +2002,11 @@ impl SettingsWindow {
             SettingsTab::TextImages => text_images::page(self, window, cx),
             SettingsTab::Keybinds => keybinds_page(cx),
             SettingsTab::Advanced => self.advanced_page(cx),
-            SettingsTab::Account => vec![self.profile_page(window, cx)],
+            SettingsTab::Account => {
+                let mut page = vec![self.profile_page(window, cx)];
+                page.extend(self.account.update(cx, |a, cx| a.sections(cx)));
+                page
+            }
             SettingsTab::Appearance => appearance::page(self, window, cx),
             SettingsTab::VoiceVideo => {
                 let note = Some(Text::new(Key::SettingsDevicesNextCall).resolve());
@@ -2090,6 +2171,7 @@ impl Render for SettingsWindow {
                                             .flex_1()
                                             .min_h_0()
                                             .overflow_y_scroll()
+                                            .track_scroll(&self.scroll)
                                             .px(px(18.))
                                             .pb(px(24.))
                                             .children(page),

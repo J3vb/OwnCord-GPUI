@@ -123,6 +123,8 @@ opus-pure = "=0.2.6"
 # (D-57): the synchronous FFT resampler, no allocation while processing.
 rubato = { version = "5.1.1", default-features = false, features = ["fft_resampler"] }
 async-trait = "0.1.92"
+# QR codes for two-factor setup, matrix only (D-223), only in owncord-ui.
+qrcode = { version = "0.15.0", default-features = false }
 # The Unicode emoji set with groups, names and shortcodes (D-28), only in
 # owncord-viewmodel: the reaction picker and the composer's `:` list.
 emojis = "0.9.1"

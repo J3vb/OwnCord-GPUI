@@ -176,7 +176,7 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| Settings tab: Account | partial: Profile section (UI-16, see Own profile edit); password, two-step sign-in, sessions and account deletion not started |
+| Settings tab: Account | done: Profile section (UI-16, see Own profile edit), username, two-factor with QR code and recovery codes, recovery kit, password, signed-in devices, API tokens, sign out everywhere and account deletion (UI-41, D-223); a notice names a sign-in that was not reviewed yet |
 | Settings tab: Safety | partial: Privacy & safety with the two direct message switches (shown when the server has them; a refused change keeps the server's value) and the blocked users list with Unblock; reports, appeals and other safety panes not started |
 | Settings tab: My uploads | not started |
 | Settings tab: Appearance | partial: a sample chat on top that follows every change, theme tiles (Dark, Neon glow, Midnight, Gunmetal, Light, Match my computer) that apply at once and follow the OS mode, accent colour (presets or a typed hex), font size and chat density Cosy, Compact and Log (D-221); zoom, clock and date format and custom themes not started |

@@ -6,6 +6,7 @@
 //! Tabs appear only once their page works (no dead UI).
 
 pub mod accessibility;
+pub mod account;
 pub mod actions;
 pub mod advanced;
 pub mod appearance;
@@ -13,19 +14,23 @@ pub mod keybinds;
 pub mod pages;
 pub mod privacy;
 pub mod profile;
+pub mod sign_in_notice;
 pub mod text_images;
 pub mod window;
 
+use std::future::Future;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use gpui::{App, AppContext as _, Entity, SharedString, Task};
+use owncord_client::account::{AccountApi, AccountError, AccountResult, BoxFuture};
 use owncord_client::types::{DeviceInfo, SessionId, UserId};
 use owncord_client::{DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError, SettingsStore};
 use owncord_ui::DestinationRegistry;
 use owncord_ui::import_card::{ImportDone, ImportServer};
 use owncord_viewmodel::{RouteKind, ViewModels};
 
+pub use sign_in_notice::SignInNotice;
 pub use window::SettingsWindow;
 
 /// What the settings window asks of the app.
@@ -91,8 +96,39 @@ pub trait SettingsActions: 'static {
     /// when a file could not be removed.
     fn clear_image_cache(&self, cx: &mut App) -> Task<bool>;
 
+    /// The account calls of the user signed in on `session`.
+    fn account(&self, session: SessionId, cx: &mut App) -> Option<Arc<dyn AccountApi>>;
+
+    /// Runs `work` where the account calls can reach the network.
+    fn run(&self, work: BoxFuture<'static, ()>, cx: &mut App) -> Task<()>;
+
     /// The app version shown in the nav and on About.
     fn version(&self) -> SharedString;
+}
+
+/// Runs an account call through [`SettingsActions::run`] and brings its
+/// answer back to the UI thread; the call goes on when the task is dropped
+/// only if it is detached.
+pub(crate) fn ask<T: Send + 'static>(
+    actions: &dyn SettingsActions,
+    call: impl Future<Output = AccountResult<T>> + Send + 'static,
+    cx: &mut App,
+) -> Task<AccountResult<T>> {
+    let slot = Arc::new(Mutex::new(None));
+    let put = Arc::clone(&slot);
+    let work = actions.run(
+        Box::pin(async move {
+            let answer = call.await;
+            *put.lock().unwrap_or_else(PoisonError::into_inner) = Some(answer);
+        }),
+        cx,
+    );
+    cx.spawn(async move |_| {
+        work.await;
+        let answer = slot.lock().unwrap_or_else(PoisonError::into_inner).take();
+        // The runtime is gone.
+        answer.unwrap_or(Err(AccountError::Failed))
+    })
 }
 
 /// Registers the settings window as the `Settings` destination.

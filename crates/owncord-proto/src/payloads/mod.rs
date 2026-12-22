@@ -7,6 +7,7 @@
 //! [`secrecy::SecretString`] and content-bearing types have a hand-written
 //! `Debug` that prints ids and sizes only (LOG-3, KEY-5).
 
+mod account;
 mod actions;
 mod channels;
 mod chat;
@@ -26,6 +27,11 @@ mod server;
 mod threads;
 mod voice;
 
+pub use account::{
+    ApiToken, ApiTokens, ChangePasswordRequest, ConfirmTotpRequest, PartialChangeReply,
+    PasswordRequest, RecoveryCodesReply, RecoveryKitReply, RecoveryKitStatus,
+    SignOutEverywhereReply, SignedInDevice, SignedInDevices, TotpSetupReply,
+};
 pub use actions::{
     ChatBulkDeleted, ChatDelete, ChatEdit, ChatPinned, MAX_REACTION_CHARS, ReactionAction,
     ReactionAdd, ReactionCount, ReactionRemove, ReactionTarget, ReactionUpdate, reaction_is_valid,

@@ -36,6 +36,7 @@ pub mod router;
 pub mod search;
 pub mod server_list;
 pub mod settings_tab;
+pub mod sign_ins;
 pub mod source;
 pub mod threads;
 pub mod time;
@@ -64,6 +65,7 @@ pub use search::{
 };
 pub use server_list::{ConnectionBadge, Lost, ServerEntry, ServerList};
 pub use settings_tab::{SettingsGroup, SettingsTab};
+pub use sign_ins::{DeviceLabel, device_label, parse_server_time, server_time_label};
 pub use source::AccumulatorSource;
 pub use time::{
     DayLabel, RelUnit, TimeLabel, clock, day_label, full_date_time, local_time, now_unix,

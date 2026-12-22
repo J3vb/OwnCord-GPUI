@@ -237,6 +237,34 @@ impl Transport {
         self.execute(request, bearer, cap).await
     }
 
+    /// `DELETE` with a JSON body (the server asks for the password again);
+    /// returns the reply body. `timeout` replaces the usual request timeout
+    /// for a call the server takes long over.
+    ///
+    /// # Errors
+    ///
+    /// Any [`TransportError`].
+    pub async fn delete_json<B: Serialize + ?Sized>(
+        &self,
+        path: &str,
+        body: &B,
+        bearer: Option<&SecretString>,
+        timeout: Option<Duration>,
+    ) -> Result<Vec<u8>, TransportError> {
+        let url: Url = self.addr.resolve(path)?;
+        let bytes = serde_json::to_vec(body)
+            .map_err(|_| DecodeError::new(path, DecodeErrorKind::Encode, ""))?;
+        let mut request = self
+            .http
+            .delete(url)
+            .header(CONTENT_TYPE, HeaderValue::from_static("application/json"))
+            .body(bytes);
+        if let Some(limit) = timeout {
+            request = request.timeout(limit);
+        }
+        self.execute(request, bearer, None).await
+    }
+
     /// `POST /api/v1/auth/login`.
     ///
     /// # Errors

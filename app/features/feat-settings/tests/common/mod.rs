@@ -1,0 +1,232 @@
+//! The settings window over a fake app, for the tests of this crate.
+
+#![allow(
+    dead_code,
+    unreachable_pub,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "each test file uses its own part; G-071: helpers are not #[test] fns"
+)]
+
+mod fake_account;
+
+pub use fake_account::FakeAccount;
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use feat_settings::{SettingsActions, SettingsWindow};
+use gpui::{
+    App, AppContext as _, Bounds, Entity, Pixels, SharedString, Task, TestAppContext,
+    VisualTestContext, px, size,
+};
+use owncord_client::account::{AccountApi, BoxFuture};
+use owncord_client::types::{DeviceId, DeviceInfo, DeviceKind, SessionId, UserId};
+use owncord_client::{DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError, SettingsStore};
+use owncord_ui::import_card::{ImportDone, ImportRowState, ImportServer};
+use owncord_viewmodel::{SettingsTab, TimeZone, ViewModels, fixtures};
+
+pub struct Fake {
+    pub store: Arc<SettingsStore>,
+    pub log_outs: RefCell<Vec<SessionId>>,
+    pub resets: std::cell::Cell<usize>,
+    pub profile_saves: RefCell<Vec<ProfileChanges>>,
+    pub profile_fails: RefCell<Option<ProfileEditError>>,
+    pub profile_hold: std::cell::Cell<bool>,
+    pub dm: std::cell::Cell<DmPrivacy>,
+    pub dm_unavailable: std::cell::Cell<bool>,
+    pub blocked: RefCell<Vec<UserId>>,
+    pub privacy_fails: RefCell<Option<PrivacyError>>,
+    pub offer: RefCell<Vec<ImportServer>>,
+    pub imports: std::cell::Cell<u32>,
+    pub clears: std::cell::Cell<u32>,
+    pub clear_fails: std::cell::Cell<bool>,
+    pub account: Arc<FakeAccount>,
+}
+
+pub struct Actions(pub Rc<Fake>);
+
+impl SettingsActions for Actions {
+    fn store(&self) -> Arc<SettingsStore> {
+        Arc::clone(&self.0.store)
+    }
+    fn audio_devices(&self, _: &mut App) -> Task<Vec<DeviceInfo>> {
+        let device = |id: &str, name: &str, kind| DeviceInfo {
+            id: DeviceId(Arc::from(id)),
+            name: Arc::from(name),
+            kind,
+            is_default: false,
+        };
+        Task::ready(vec![
+            device("mic-1", "Desk mic", DeviceKind::AudioInput),
+            device("out-1", "Headset", DeviceKind::AudioOutput),
+        ])
+    }
+    fn reset_external_content(&self, _: &mut App) {
+        self.0.resets.set(self.0.resets.get() + 1);
+    }
+    fn log_out(&self, session: SessionId, _: &mut App) {
+        self.0.log_outs.borrow_mut().push(session);
+    }
+    fn update_profile(
+        &self,
+        _: SessionId,
+        changes: ProfileChanges,
+        cx: &mut App,
+    ) -> Task<Result<(), ProfileEditError>> {
+        self.0.profile_saves.borrow_mut().push(changes);
+        if self.0.profile_hold.get() {
+            return cx.background_executor().spawn(std::future::pending());
+        }
+        Task::ready(self.0.profile_fails.borrow_mut().take().map_or(Ok(()), Err))
+    }
+    fn dm_privacy(&self, _: SessionId, _: &mut App) -> Task<Result<DmPrivacy, PrivacyError>> {
+        if self.0.dm_unavailable.get() {
+            return Task::ready(Err(PrivacyError::Unavailable));
+        }
+        Task::ready(Ok(self.0.dm.get()))
+    }
+    fn set_dm_privacy(
+        &self,
+        _: SessionId,
+        value: DmPrivacy,
+        _: &mut App,
+    ) -> Task<Result<DmPrivacy, PrivacyError>> {
+        if let Some(e) = self.0.privacy_fails.borrow_mut().take() {
+            return Task::ready(Err(e));
+        }
+        self.0.dm.set(value);
+        Task::ready(Ok(value))
+    }
+    fn blocked_users(&self, _: SessionId, _: &mut App) -> Task<Result<Vec<UserId>, PrivacyError>> {
+        Task::ready(Ok(self.0.blocked.borrow().clone()))
+    }
+    fn unblock(&self, _: SessionId, user: UserId, _: &mut App) -> Task<Result<(), PrivacyError>> {
+        if let Some(e) = self.0.privacy_fails.borrow_mut().take() {
+            return Task::ready(Err(e));
+        }
+        self.0.blocked.borrow_mut().retain(|u| *u != user);
+        Task::ready(Ok(()))
+    }
+    fn import_offer(&self, _: &mut App) -> Task<Vec<ImportServer>> {
+        Task::ready(self.0.offer.borrow().clone())
+    }
+    fn import_now(&self) -> Option<ImportDone> {
+        self.0.imports.set(self.0.imports.get() + 1);
+        let offer = self.0.offer.borrow();
+        (!offer.is_empty()).then(|| ImportDone {
+            rows: offer
+                .iter()
+                .map(|s| (s.clone(), ImportRowState::Imported))
+                .collect(),
+            pins_missed: false,
+            settings: 0,
+        })
+    }
+    fn clear_image_cache(&self, cx: &mut App) -> Task<bool> {
+        self.0.clears.set(self.0.clears.get() + 1);
+        let ok = !self.0.clear_fails.get();
+        let timer = cx
+            .background_executor()
+            .timer(std::time::Duration::from_secs(1));
+        cx.background_executor().spawn(async move {
+            timer.await;
+            ok
+        })
+    }
+    fn account(&self, _: SessionId, _: &mut App) -> Option<Arc<dyn AccountApi>> {
+        Some(Arc::clone(&self.0.account) as Arc<dyn AccountApi>)
+    }
+    fn run(&self, work: BoxFuture<'static, ()>, cx: &mut App) -> Task<()> {
+        cx.background_executor().spawn(work)
+    }
+    fn version(&self) -> SharedString {
+        "9.9.9".into()
+    }
+}
+
+pub fn session() -> SessionId {
+    SessionId::new(3).unwrap()
+}
+
+/// The app: default settings, two blocked users, an account without
+/// two-factor or a recovery kit.
+pub fn fake() -> Fake {
+    Fake {
+        store: Arc::new(SettingsStore::new()),
+        log_outs: RefCell::default(),
+        resets: std::cell::Cell::default(),
+        profile_saves: RefCell::default(),
+        profile_fails: RefCell::default(),
+        profile_hold: std::cell::Cell::new(false),
+        dm: std::cell::Cell::new(DmPrivacy {
+            allow_member_dms: true,
+            message_requests: true,
+        }),
+        dm_unavailable: std::cell::Cell::new(false),
+        blocked: RefCell::new(vec![UserId::new(2).unwrap(), UserId::new(77).unwrap()]),
+        privacy_fails: RefCell::default(),
+        offer: RefCell::default(),
+        imports: std::cell::Cell::default(),
+        clears: std::cell::Cell::default(),
+        clear_fails: std::cell::Cell::default(),
+        account: Arc::default(),
+    }
+}
+
+pub fn open(
+    cx: &mut TestAppContext,
+) -> (
+    Entity<SettingsWindow>,
+    Rc<Fake>,
+    VisualTestContext,
+    Entity<ViewModels>,
+) {
+    owncord_ui::testing::init(cx);
+    cx.update(feat_settings::actions::bind_keys);
+    let models = cx.update(|cx| {
+        let m = cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {})));
+        fixtures::load(&m, session(), 12, cx);
+        m.update(cx, |m, cx| {
+            m.servers
+                .update(cx, |s, _| s.set_user(session(), UserId::new(1).unwrap()));
+        });
+        m
+    });
+    let fake = Rc::new(fake());
+    let (m, actions) = (models.clone(), Rc::clone(&fake));
+    let (view, _, vcx) =
+        owncord_ui::testing::open_window(cx, size(px(1280.), px(800.)), move |w, cx| {
+            cx.new(|cx| SettingsWindow::new(m, Rc::new(Actions(actions)), w, cx))
+        });
+    vcx.run_until_parked();
+    (view, fake, vcx, models)
+}
+
+pub fn open_tab(vcx: &mut VisualTestContext, models: &Entity<ViewModels>, tab: SettingsTab) {
+    vcx.update(|_, cx| {
+        let navigator = models.read(cx).navigator.clone();
+        navigator.update(cx, |n, cx| {
+            n.open_settings(tab);
+            cx.notify();
+        });
+    });
+    vcx.run_until_parked();
+}
+
+pub fn bounds(vcx: &mut VisualTestContext, name: &'static str) -> Bounds<Pixels> {
+    vcx.debug_bounds(name)
+        .unwrap_or_else(|| panic!("{name} was not drawn"))
+}
+
+pub fn click(vcx: &mut VisualTestContext, name: &'static str) {
+    let b = bounds(vcx, name);
+    vcx.simulate_click(b.center(), gpui::Modifiers::none());
+    vcx.run_until_parked();
+}
+
+pub fn open_now(vcx: &mut VisualTestContext, models: &Entity<ViewModels>) -> Option<SettingsTab> {
+    vcx.update(|_, cx| models.read(cx).navigator.read(cx).settings())
+}
