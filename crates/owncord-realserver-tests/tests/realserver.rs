@@ -648,3 +648,41 @@ async fn account_security() {
     let bob = Account::new(t, token, std::sync::Arc::new(NoHooks));
     assert!(bob.sign_out_everywhere().await.unwrap());
 }
+
+/// The calls of Settings > My uploads against the real server: the reply
+/// shapes decode, every query is accepted, and a file that is not there
+/// reads as gone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs the pinned OwnCord server: scripts/realserver.sh test"]
+async fn my_uploads() {
+    use owncord_client::my_uploads::{
+        MyUploads, UploadQuery, UploadSort, UploadsApi, UploadsError,
+    };
+
+    let server = Server::start().await;
+    server.seed().await;
+    let t = server.transport(server.port).await;
+    let token = password_sign_in(&t, "alice").await;
+    let files = MyUploads::new(t, token);
+
+    assert_eq!(files.usage().await.unwrap().used_bytes, 0);
+    for sort in [UploadSort::Newest, UploadSort::Largest] {
+        for name in ["", "a&b=c #é"] {
+            let query = UploadQuery {
+                sort,
+                name: name.into(),
+                cursor: None,
+            };
+            let page = files.list(query).await.unwrap();
+            assert!(page.items.is_empty());
+            assert_eq!(page.next_cursor, None);
+        }
+    }
+    assert_eq!(
+        files
+            .remove("00000000-0000-4000-8000-000000000000".into())
+            .await
+            .unwrap_err(),
+        UploadsError::Gone
+    );
+}

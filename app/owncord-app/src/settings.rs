@@ -1,12 +1,16 @@
 //! `SettingsActions` over `ClientHandle`.
 
+use std::rc::Rc;
 use std::sync::Arc;
 
+use feat_chat::Pictures;
 use feat_connect::ConnectBackend as _;
 use feat_settings::SettingsActions;
-use gpui::{App, SharedString, Task, WeakEntity};
+use gpui::{App, RenderImage, SharedString, Subscription, Task, WeakEntity};
 use owncord_bridge::spawn_tokio;
 use owncord_client::account::{AccountApi, BoxFuture};
+use owncord_client::images::ImageState;
+use owncord_client::my_uploads::UploadsApi;
 use owncord_client::types::{DeviceInfo, SessionId, UserId};
 use owncord_client::{
     ClientError, ClientHandle, DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError,
@@ -119,6 +123,27 @@ impl SettingsActions for ClientSettings {
     fn account(&self, session: SessionId, _: &mut App) -> Option<Arc<dyn AccountApi>> {
         let hooks = self.1.account_hooks(session)?;
         Some(Arc::new(self.0.account(session, hooks)?))
+    }
+
+    fn my_uploads(&self, session: SessionId, _: &mut App) -> Option<Arc<dyn UploadsApi>> {
+        Some(Arc::new(self.0.my_uploads(session)?))
+    }
+
+    fn picture(
+        &self,
+        session: SessionId,
+        id: &str,
+        (width, height): (u32, u32),
+        cx: &App,
+    ) -> Option<Arc<RenderImage>> {
+        match Pictures::attachment(session, id, width, height, cx) {
+            ImageState::Ready(picture) => Some(picture),
+            ImageState::Loading | ImageState::Failed(_) => None,
+        }
+    }
+
+    fn watch_pictures(&self, redraw: Rc<dyn Fn(&mut App)>, cx: &mut App) -> Option<Subscription> {
+        Some(cx.observe(&Pictures::tick(cx)?, move |_, cx| redraw(cx)))
     }
 
     fn run(&self, work: BoxFuture<'static, ()>, cx: &mut App) -> Task<()> {

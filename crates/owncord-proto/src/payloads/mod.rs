@@ -17,6 +17,7 @@ mod dms;
 mod link_preview;
 mod members;
 mod moderation;
+mod my_uploads;
 mod polls;
 mod presence;
 mod read_state;
@@ -66,6 +67,7 @@ pub use moderation::{
     AppealStatus, CommandReply, JoinAlarm, ModAction, ModActionKind, ModQueue, PluginBroadcast,
     QueueState,
 };
+pub use my_uploads::{StorageUsage, UploadState, UploadedFile, UploadsReply};
 pub use polls::{PollCount, PollCreateOk, PollEndOk, PollUpdate, PollVoteOk};
 pub use presence::{
     Presence, PresenceBatch, PresenceUpdate, ReadyActivity, ReadyListening, Typing, TypingStart,

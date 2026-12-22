@@ -34,6 +34,7 @@ pub fn tab_label(tab: SettingsTab) -> Key {
 pub const BUILT: &[SettingsTab] = &[
     SettingsTab::Account,
     SettingsTab::PrivacySafety,
+    SettingsTab::MyUploads,
     SettingsTab::Appearance,
     SettingsTab::Accessibility,
     SettingsTab::VoiceVideo,
@@ -65,6 +66,7 @@ pub fn page_settings(tab: SettingsTab) -> &'static [(&'static str, Key)] {
     match tab {
         SettingsTab::Appearance => crate::appearance::SETTINGS,
         SettingsTab::Account => crate::account::SEARCH_LABELS,
+        SettingsTab::MyUploads => crate::my_uploads::SEARCH_LABELS,
         SettingsTab::Accessibility => crate::accessibility::SETTINGS,
         SettingsTab::TextImages => crate::text_images::SETTINGS,
         SettingsTab::Notifications => NOTIFICATION_SWITCHES,
@@ -240,6 +242,7 @@ mod tests {
         assert!(matches(SettingsTab::Accessibility, "contrast"));
         assert!(matches(SettingsTab::Account, "banner"));
         assert!(matches(SettingsTab::Account, "two-factor"));
+        assert!(matches(SettingsTab::MyUploads, "your files"));
     }
 
     #[test]

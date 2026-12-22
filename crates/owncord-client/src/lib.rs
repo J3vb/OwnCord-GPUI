@@ -20,6 +20,7 @@ pub mod error;
 pub mod flow;
 pub mod images;
 pub mod import;
+pub mod my_uploads;
 pub mod notify;
 pub mod peer_volumes;
 pub mod persistence;

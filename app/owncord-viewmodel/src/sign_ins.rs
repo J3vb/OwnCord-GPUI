@@ -6,7 +6,7 @@
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 
-use crate::time::{TimeLabel, local_time, parse_rfc3339, time_label, today};
+use crate::time::{TimeLabel, local_time, parse_rfc3339, short_date, time_label, today};
 
 /// What a device signed in with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,6 +88,14 @@ pub fn parse_server_time(text: &str) -> Option<i64> {
 pub fn server_time_label(text: &str, tz: &TimeZone) -> Option<TimeLabel> {
     let local = local_time(parse_server_time(text)?, tz)?;
     Some(time_label(local, today(tz)))
+}
+
+/// The day of a server time in `tz` ("18 Dec 2026"); `None` as for
+/// [`server_time_label`].
+#[must_use]
+pub fn server_date(text: &str, tz: &TimeZone) -> Option<String> {
+    let local = local_time(parse_server_time(text)?, tz)?;
+    Some(short_date(local.date()))
 }
 
 #[cfg(test)]

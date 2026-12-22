@@ -445,6 +445,58 @@ pub enum Key {
     TabPrivacySafety,
     /// Settings tab.
     TabMyUploads,
+    /// The heading over the user's files.
+    UploadsHeading,
+    /// What the page is for.
+    UploadsIntro,
+    /// How much the files take.
+    UploadsUsed,
+    /// How much the files take on a server without a limit.
+    UploadsUsedNoLimit,
+    /// Sorts the files by date.
+    UploadsNewest,
+    /// Sorts the files by size.
+    UploadsLargest,
+    /// The search field's placeholder.
+    UploadsSearch,
+    /// A page is on its way.
+    UploadsLoading,
+    /// A page did not come.
+    UploadsLoadFailed,
+    /// Asks for the page again.
+    UploadsRetry,
+    /// Asks for the next page.
+    UploadsLoadMore,
+    /// The user has no files.
+    UploadsEmpty,
+    /// The search found no files.
+    UploadsNoMatch,
+    /// The file is in a direct message.
+    UploadsInDm,
+    /// The file is in a channel the user does not see.
+    UploadsNoChannel,
+    /// The file was never sent.
+    UploadsPending,
+    /// The file is the profile picture.
+    UploadsAvatar,
+    /// The file is the profile banner.
+    UploadsBanner,
+    /// The file is a group's icon.
+    UploadsGroupIcon,
+    /// The message with the file is deleted.
+    UploadsDeleted,
+    /// Removes the file.
+    UploadsRemove,
+    /// The file is being removed.
+    UploadsRemoving,
+    /// Title of the question before a file goes.
+    UploadsRemoveTitle,
+    /// What removing does.
+    UploadsRemoveBody,
+    /// The file was not removed.
+    UploadsRemoveFailed,
+    /// A picture in use cannot go.
+    UploadsInUse,
     /// Settings tab.
     TabAppearance,
     /// Settings tab.
@@ -1762,6 +1814,38 @@ fn english(key: Key) -> &'static str {
         Key::TabAccount => "Account",
         Key::TabPrivacySafety => "Privacy & safety",
         Key::TabMyUploads => "My uploads",
+        Key::UploadsHeading => "Your files",
+        Key::UploadsIntro => {
+            "Files you've uploaded across all channels and DMs. Remove one to free up space."
+        }
+        Key::UploadsUsed => "{used} used of {quota}",
+        Key::UploadsUsedNoLimit => "{used} used, no limit",
+        Key::UploadsNewest => "Newest",
+        Key::UploadsLargest => "Largest",
+        Key::UploadsSearch => "Search file names",
+        Key::UploadsLoading => "Loading your uploads…",
+        Key::UploadsLoadFailed => "Couldn't load your uploads.",
+        Key::UploadsRetry => "Retry",
+        Key::UploadsLoadMore => "Load more",
+        Key::UploadsEmpty => "You haven't uploaded any files yet.",
+        Key::UploadsNoMatch => "No uploads match your search.",
+        Key::UploadsInDm => "DM with {name}",
+        Key::UploadsNoChannel => "Unavailable channel",
+        Key::UploadsPending => "Not sent",
+        Key::UploadsAvatar => "Profile picture",
+        Key::UploadsBanner => "Profile banner",
+        Key::UploadsGroupIcon => "Group icon",
+        Key::UploadsDeleted => "Deleted message",
+        Key::UploadsRemove => "Remove",
+        Key::UploadsRemoving => "Removing…",
+        Key::UploadsRemoveTitle => "Remove this file?",
+        Key::UploadsRemoveBody => {
+            "{name} will be deleted for good and its {size} freed. If it was sent in a message, it disappears from that message for everyone."
+        }
+        Key::UploadsRemoveFailed => "Couldn't remove the file. Try again.",
+        Key::UploadsInUse => {
+            "This file is in use as a profile picture, banner or group icon. Change that first."
+        }
         Key::TabAppearance => "Appearance",
         Key::TabAccessibility => "Accessibility",
         Key::TabVoiceVideo => "Voice & video",

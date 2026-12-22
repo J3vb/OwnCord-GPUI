@@ -10,8 +10,10 @@
 )]
 
 mod fake_account;
+mod fake_uploads;
 
 pub use fake_account::FakeAccount;
+pub use fake_uploads::FakeUploads;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -19,10 +21,11 @@ use std::sync::Arc;
 
 use feat_settings::{SettingsActions, SettingsWindow};
 use gpui::{
-    App, AppContext as _, Bounds, Entity, Pixels, SharedString, Task, TestAppContext,
-    VisualTestContext, px, size,
+    App, AppContext as _, Bounds, Entity, Pixels, RenderImage, SharedString, Subscription, Task,
+    TestAppContext, VisualTestContext, px, size,
 };
 use owncord_client::account::{AccountApi, BoxFuture};
+use owncord_client::my_uploads::UploadsApi;
 use owncord_client::types::{DeviceId, DeviceInfo, DeviceKind, SessionId, UserId};
 use owncord_client::{DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError, SettingsStore};
 use owncord_ui::import_card::{ImportDone, ImportRowState, ImportServer};
@@ -44,6 +47,7 @@ pub struct Fake {
     pub clears: std::cell::Cell<u32>,
     pub clear_fails: std::cell::Cell<bool>,
     pub account: Arc<FakeAccount>,
+    pub uploads: Arc<FakeUploads>,
 }
 
 pub struct Actions(pub Rc<Fake>);
@@ -139,6 +143,15 @@ impl SettingsActions for Actions {
     fn account(&self, _: SessionId, _: &mut App) -> Option<Arc<dyn AccountApi>> {
         Some(Arc::clone(&self.0.account) as Arc<dyn AccountApi>)
     }
+    fn my_uploads(&self, _: SessionId, _: &mut App) -> Option<Arc<dyn UploadsApi>> {
+        Some(Arc::clone(&self.0.uploads) as Arc<dyn UploadsApi>)
+    }
+    fn picture(&self, _: SessionId, _: &str, _: (u32, u32), _: &App) -> Option<Arc<RenderImage>> {
+        None
+    }
+    fn watch_pictures(&self, _: Rc<dyn Fn(&mut App)>, _: &mut App) -> Option<Subscription> {
+        None
+    }
     fn run(&self, work: BoxFuture<'static, ()>, cx: &mut App) -> Task<()> {
         cx.background_executor().spawn(work)
     }
@@ -173,6 +186,7 @@ pub fn fake() -> Fake {
         clears: std::cell::Cell::default(),
         clear_fails: std::cell::Cell::default(),
         account: Arc::default(),
+        uploads: Arc::default(),
     }
 }
 

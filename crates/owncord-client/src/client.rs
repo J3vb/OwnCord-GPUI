@@ -914,6 +914,17 @@ impl ClientHandle {
         ))
     }
 
+    /// The calls about `session`'s own files; `None` as for
+    /// [`Self::account`].
+    pub fn my_uploads(&self, session: SessionId) -> Option<crate::my_uploads::MyUploads> {
+        let reg = lock(&self.inner.registry);
+        let entry = reg.sessions.get(&session)?;
+        Some(crate::my_uploads::MyUploads::new(
+            Arc::clone(entry.media.as_ref()?),
+            entry.token.clone(),
+        ))
+    }
+
     /// Loads the voice identity key of `params`' account when the peer pin
     /// store is set, waiting at most [`ClientTimings::identity`] so the
     /// session's `auth` carries the public key (E2E-3); a load still

@@ -65,11 +65,11 @@ pub use search::{
 };
 pub use server_list::{ConnectionBadge, Lost, ServerEntry, ServerList};
 pub use settings_tab::{SettingsGroup, SettingsTab};
-pub use sign_ins::{DeviceLabel, device_label, parse_server_time, server_time_label};
+pub use sign_ins::{DeviceLabel, device_label, parse_server_time, server_date, server_time_label};
 pub use source::AccumulatorSource;
 pub use time::{
     DayLabel, RelUnit, TimeLabel, clock, day_label, full_date_time, local_time, now_unix,
-    parse_rfc3339, relative, time_label, today, until_next_day, until_tomorrow,
+    parse_rfc3339, relative, short_date, time_label, today, until_next_day, until_tomorrow,
 };
 pub use voice::{
     CallFailure, Moderation, PanelPhase, SelfVoice, VoiceCall, VoiceControl, VoicePanel,

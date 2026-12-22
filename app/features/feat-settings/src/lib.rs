@@ -12,6 +12,7 @@ pub mod advanced;
 pub mod appearance;
 pub mod kept_secret;
 pub mod keybinds;
+pub mod my_uploads;
 pub mod pages;
 pub mod privacy;
 pub mod profile;
@@ -23,8 +24,9 @@ use std::future::Future;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use gpui::{App, AppContext as _, Entity, SharedString, Task};
+use gpui::{App, AppContext as _, Entity, RenderImage, SharedString, Subscription, Task};
 use owncord_client::account::{AccountApi, AccountError, AccountResult, BoxFuture};
+use owncord_client::my_uploads::UploadsApi;
 use owncord_client::types::{DeviceInfo, SessionId, UserId};
 use owncord_client::{DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError, SettingsStore};
 use owncord_ui::DestinationRegistry;
@@ -101,6 +103,23 @@ pub trait SettingsActions: 'static {
     /// The account calls of the user signed in on `session`.
     fn account(&self, session: SessionId, cx: &mut App) -> Option<Arc<dyn AccountApi>>;
 
+    /// The calls about the files of the user signed in on `session`.
+    fn my_uploads(&self, session: SessionId, cx: &mut App) -> Option<Arc<dyn UploadsApi>>;
+
+    /// The picture file `id` of `session` for a box of `size` physical
+    /// pixels; `None` while it loads or when it cannot be shown.
+    fn picture(
+        &self,
+        session: SessionId,
+        id: &str,
+        size: (u32, u32),
+        cx: &App,
+    ) -> Option<Arc<RenderImage>>;
+
+    /// Calls `redraw` when a picture finished loading, while the
+    /// subscription lives.
+    fn watch_pictures(&self, redraw: Rc<dyn Fn(&mut App)>, cx: &mut App) -> Option<Subscription>;
+
     /// Runs `work` where the account calls can reach the network.
     fn run(&self, work: BoxFuture<'static, ()>, cx: &mut App) -> Task<()>;
 
@@ -116,6 +135,17 @@ pub(crate) fn ask<T: Send + 'static>(
     call: impl Future<Output = AccountResult<T>> + Send + 'static,
     cx: &mut App,
 ) -> Task<AccountResult<T>> {
+    ask_or(actions, AccountError::Failed, call, cx)
+}
+
+/// [`ask`] for a call with its own error; `lost` stands in when the app is
+/// closing and no answer comes.
+pub(crate) fn ask_or<T: Send + 'static, E: Send + 'static>(
+    actions: &dyn SettingsActions,
+    lost: E,
+    call: impl Future<Output = Result<T, E>> + Send + 'static,
+    cx: &mut App,
+) -> Task<Result<T, E>> {
     let slot = Arc::new(Mutex::new(None));
     let put = Arc::clone(&slot);
     let work = actions.run(
@@ -128,8 +158,7 @@ pub(crate) fn ask<T: Send + 'static>(
     cx.spawn(async move |_| {
         work.await;
         let answer = slot.lock().unwrap_or_else(PoisonError::into_inner).take();
-        // The runtime is gone.
-        answer.unwrap_or(Err(AccountError::Failed))
+        answer.unwrap_or(Err(lost))
     })
 }
 

@@ -17,6 +17,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::SettingValue;
+use owncord_client::my_uploads::UploadSort;
 use owncord_client::settings::registry::{self, SettingKind};
 use owncord_client::types::{DeviceInfo, DeviceKind, SessionId, UserId};
 use owncord_ui::components::Avatar;
@@ -33,6 +34,7 @@ use crate::account::{AccountPage, Hold};
 use crate::actions::{CloseSettings, FocusNext, FocusPrev, SETTINGS_CONTEXT};
 use crate::advanced::AdvancedState;
 use crate::keybinds;
+use crate::my_uploads::UploadsPage;
 use crate::pages::{self, BUILT, row, section, tab_label};
 use crate::privacy::{self, DmSwitch, Load, PrivacyState};
 use crate::profile::{self, ProfileEditor, ProfileValues, SaveState};
@@ -145,6 +147,9 @@ pub struct SettingsWindow {
     scrolled: Option<SettingsTab>,
     /// Account > Security and the username.
     account: Entity<AccountPage>,
+    uploads: Entity<UploadsPage>,
+    /// Newest and Largest.
+    uploads_sort_focus: [FocusHandle; 2],
     /// Account > Profile.
     profile: ProfileEditor,
     /// The banner swatches: "No colour", each swatch, then a current
@@ -177,7 +182,13 @@ impl SettingsWindow {
             let (models, actions) = (models.clone(), Rc::clone(&actions));
             AccountPage::new(models, actions, scroll.clone(), window, cx)
         });
+        let overlay = cx.new(OverlayHost::new);
+        let uploads = cx.new(|cx| {
+            let (models, actions) = (models.clone(), Rc::clone(&actions));
+            UploadsPage::new(models, actions, overlay.clone(), window, cx)
+        });
         let mut subs = vec![
+            cx.observe(&uploads, |_, _, cx| cx.notify()),
             profile
                 .name
                 .subscribe(window, cx, |this: &mut Self, _: FieldEvent, _, cx| {
@@ -196,7 +207,7 @@ impl SettingsWindow {
             cx.observe_in(&servers, window, |this, _, window, cx| {
                 this.sync_profile(window, cx);
                 this.load_privacy_if_shown(cx);
-                this.sync_account(window, cx);
+                this.sync_pages(window, cx);
             }),
             search.subscribe(window, cx, |_, _: FieldEvent, _, cx| cx.notify()),
             cx.observe_in(&navigator, window, |this, navigator, window, cx| {
@@ -213,12 +224,12 @@ impl SettingsWindow {
                     this.scroll.set_offset(gpui::Point::default());
                 }
                 this.load_privacy_if_shown(cx);
-                this.sync_account(window, cx);
+                this.sync_pages(window, cx);
                 cx.notify();
             }),
             // Its rows are drawn as part of this window's page.
             cx.observe_in(&account, window, |this, _, window, cx| {
-                this.sync_account(window, cx);
+                this.sync_pages(window, cx);
                 cx.notify();
             }),
         ];
@@ -269,7 +280,7 @@ impl SettingsWindow {
             zoom_shown,
             search,
             focus: cx.focus_handle(),
-            overlay: cx.new(OverlayHost::new),
+            overlay,
             devices: Vec::new(),
             devices_read: false,
             tab_focus: SettingsTab::ALL
@@ -319,6 +330,8 @@ impl SettingsWindow {
             scroll,
             scrolled: None,
             account,
+            uploads,
+            uploads_sort_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             profile,
             was_open: false,
             _subscriptions: subs,
@@ -326,7 +339,7 @@ impl SettingsWindow {
         if navigator.read(cx).settings().is_some() {
             this.was_open = true;
             this.opened(window, cx);
-            this.sync_account(window, cx);
+            this.sync_pages(window, cx);
         }
         this
     }
@@ -459,11 +472,15 @@ impl SettingsWindow {
     }
 
     /// The account page follows the active session while its tab shows.
-    fn sync_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn sync_pages(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let session = (self.shown_tab(cx) == Some(SettingsTab::Account))
             .then(|| self.active_session_id(cx))
             .flatten();
         self.account.update(cx, |a, cx| a.show(session, window, cx));
+        let files = (self.shown_tab(cx) == Some(SettingsTab::MyUploads))
+            .then(|| self.active_session_id(cx))
+            .flatten();
+        self.uploads.update(cx, |u, cx| u.show(files, window, cx));
         let navigator = self.models.read(cx).navigator.clone();
         // A request the page cannot take now waits until it can.
         if session.is_some()
@@ -479,6 +496,22 @@ impl SettingsWindow {
     #[must_use]
     pub fn account(&self) -> &Entity<AccountPage> {
         &self.account
+    }
+
+    /// My uploads with its Newest | Largest control.
+    fn uploads_page(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let sort = self.uploads.read(cx).sort();
+        let options = [
+            (UploadSort::Newest, "newest", Key::UploadsNewest),
+            (UploadSort::Largest, "largest", Key::UploadsLargest),
+        ];
+        let at = options.iter().position(|(v, ..)| *v == sort);
+        let set: SetSegment<UploadSort> = Rc::new(|this, sort, cx| {
+            this.uploads.update(cx, |u, cx| u.set_sort(sort, cx));
+        });
+        let focus = &self.uploads_sort_focus;
+        let sort = self.segments("uploads", focus, &options, at, true, set, window, cx);
+        (self.uploads).update(cx, |u, cx| u.page(sort, window, cx))
     }
 
     fn go(&mut self, to: Leave, cx: &mut Context<Self>) {
@@ -2102,6 +2135,7 @@ impl SettingsWindow {
             SettingsTab::TextImages => text_images::page(self, window, cx),
             SettingsTab::Keybinds => keybinds_page(cx),
             SettingsTab::Advanced => self.advanced_page(cx),
+            SettingsTab::MyUploads => self.uploads_page(window, cx),
             SettingsTab::Account => {
                 let mut page = vec![self.profile_page(window, cx)];
                 page.extend(self.account.update(cx, |a, cx| a.sections(cx)));

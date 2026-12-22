@@ -26,6 +26,7 @@ pub mod testing;
 pub mod text;
 pub mod theme;
 
+pub use components::file_icon;
 pub use confirm::ConfirmDialog;
 pub use destinations::DestinationRegistry;
 pub use kit::{

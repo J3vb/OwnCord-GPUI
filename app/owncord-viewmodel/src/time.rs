@@ -155,6 +155,11 @@ pub fn full_date_time(local: DateTime) -> String {
     local.strftime("%A %-d %B %Y %H:%M").to_string()
 }
 
+/// A day in a list ("18 Dec 2026").
+pub fn short_date(date: Date) -> String {
+    date.strftime("%-d %b %Y").to_string()
+}
+
 /// The clock time alone ("18:14"), as follow-up lines show it on hover.
 pub fn clock(local: DateTime) -> String {
     format!("{:02}:{:02}", local.hour(), local.minute())

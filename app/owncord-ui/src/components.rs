@@ -12,6 +12,7 @@ use gpui::{
 };
 
 use owncord_client::types::UserStatus;
+use owncord_viewmodel::files::FileKind;
 
 use crate::kit::{IconName, icon};
 use crate::text::{Key, Text, UserText};
@@ -25,6 +26,19 @@ pub fn status_color(status: UserStatus, c: &Colors) -> Hsla {
         UserStatus::Idle => c.yellow,
         UserStatus::Dnd => c.red,
         UserStatus::Invisible | UserStatus::Offline => c.interactive_muted,
+    }
+}
+
+/// The icon of a kind of file (UI-19).
+pub fn file_icon(kind: FileKind) -> IconName {
+    match kind {
+        FileKind::Archive => IconName::FileArchive,
+        FileKind::Document => IconName::FileText,
+        FileKind::Audio => IconName::Headphones,
+        FileKind::Video => IconName::FileVideoCamera,
+        FileKind::Image => IconName::FileImage,
+        FileKind::Code => IconName::FileCode,
+        FileKind::Other => IconName::File,
     }
 }
 
