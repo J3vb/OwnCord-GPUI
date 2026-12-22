@@ -87,6 +87,13 @@ pub(crate) trait Backend {
     /// The devices of `direction` now, the default first and each once.
     fn list(&mut self, direction: Direction) -> Result<Vec<DeviceInfo>, BackendError>;
 
+    /// Whether the host's connection to the sound server was replaced since
+    /// the last call: every stream opened before that is dead, and a device
+    /// that failed may work again.
+    fn renewed(&mut self) -> bool {
+        false
+    }
+
     /// Opens a capture stream on `id` at the device's own rate (48 kHz when
     /// offered) and calls `data` with that rate for the callback. Stream
     /// errors are reported to `health`.
@@ -106,5 +113,6 @@ pub(crate) trait Backend {
     ) -> Result<OpenStream, BackendError>;
 }
 
-/// Builds the host on the device thread (cpal hosts may not move threads).
-pub(crate) type BackendFactory = Box<dyn FnOnce() -> Box<dyn Backend> + Send>;
+/// Builds the host on the device thread (cpal hosts may not move threads);
+/// called again when that thread has to be replaced.
+pub(crate) type BackendFactory = Arc<dyn Fn() -> Box<dyn Backend> + Send + Sync>;

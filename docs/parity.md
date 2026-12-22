@@ -114,7 +114,7 @@ Settings rows are the settings tabs of the current client.
 | Feature | Status |
 | --- | --- |
 | Own status | partial: the user bar's status menu (UI-14) sets Online, Idle, Do Not Disturb or Invisible and the custom status line, copies the user ID and opens Edit profile, logs out (UI-17: asks first, then forgets this account's saved password and Auto connect on this PC); changes wait for the server's one-per-10-s budget and a rate-limited one goes again; status durations, "clear after", a message when the server refuses a change and keeping the chosen status across launches not started |
-| Auto-idle | done: after ten minutes without input (system-wide on Windows, GNOME and KDE on X11; our own windows elsewhere) an Online becomes an automatic Idle, and the first keystroke, sent message or OS-seen input brings it back; Do Not Disturb, Invisible, a chosen Idle and a status another device set are never touched. Not yet: Wayland `ext-idle-notify-v1`, own speaking in a call as activity |
+| Auto-idle | done: after ten minutes without input (system-wide on Windows, GNOME and KDE on X11; our own windows elsewhere) an Online becomes an automatic Idle, and the first keystroke, sent message or OS-seen input brings it back; Do Not Disturb, Invisible, a chosen Idle and a status another device set are never touched. Speaking in a call counts as activity. Not yet: Wayland `ext-idle-notify-v1` |
 | Game activity | partial: core keeps game activity from `ready` and `presence`; the member list shows "Playing {game}" |
 | Music / listening activity | partial: core keeps listening activity from `ready` and `presence`; not drawn yet |
 | Typing, latency | partial: typing tracked and drawn (see Typing indicator); latency not started |
@@ -140,8 +140,8 @@ Settings rows are the settings tabs of the current client.
 | LiveKit transport | partial: audio over the LiveKit Rust SDK with our pinned TLS; video not started |
 | Mute / deafen | partial (a microphone the server took away is sent again once allowed): the user bar's mic and deafen buttons with the current client's rules (deafen also mutes, two presses a second), kept per process and sent to the server as `voice_mute` / `voice_deafen` during a call within its budget; a moderator's mute and deafen apply to the call and lock the buttons; keyboard shortcuts not started |
 | Roster, speaking rings | partial: participants listed under their voice channel in arrival order, per session; everyone's speaking ring (the media server's detection, or the ring a member reports for itself); the participants' mute and deafen icons in the tree not started |
-| Input processing | not started |
-| Output processing | partial: volume per person 0 to 200 %, saved per server on the device (no control for it yet); the output volume not started |
+| Input processing | partial: echo cancellation, noise suppression, enhanced suppression (RNNoise), automatic gain, the input volume and the voice gate with manual or automatic sensitivity run and are saved and imported; no controls in Settings yet. The current client's extra speech detector is not offered (D-258) |
+| Output processing | partial: volume per person 0 to 200 %, saved per server on the device, and the output volume (no controls for them yet) |
 | Device selection | partial: input and output pickers in Settings, the default followed, another device taken when the one in use goes away; what went wrong is reported to the app, not shown yet |
 | Push-to-talk, global mute/deafen keys | not started |
 | Voice E2EE | partial: room keys, verified announces, key switches and pinned peer keys as the current client; no screen for verifying a person |

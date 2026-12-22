@@ -293,8 +293,26 @@ the engine's, as it needs state.
   whose buffers are allocated when the stream opens), runs the
   `CaptureStage` hook and hands the frame to the attached `FrameSink`: the published track's `NativeAudioSource`
   (unbuffered, so `capture_frame` completes at once). The device callback
-  never calls into libwebrtc. APM, RNNoise and the voice gate are not
-  ported yet; they go into the `CaptureStage` hook (`PassThrough` now).
+  never calls into libwebrtc.
+- Processing (D-258, `audio/process.rs`, on the sender thread): one
+  `Processor` per capture stream. Echo cancellation first gets what the
+  output callback played since the last frame (a ring of its own; what
+  played while no microphone ran is thrown away), then the frame goes
+  through the APM, RNNoise, the input volume (a ramp over one frame) and
+  the gate. RNNoise always runs while a gate does, because the gate wants
+  its speech probability; its output is used only with the enhanced
+  suppression on. The gate opens on 3 voiced frames, closes after 50 quiet
+  ones and lets the first half second through; the voice runs 5 frames
+  behind it, so the attack does not clip a word. A closed gate sends
+  digital silence. Automatic sensitivity places the threshold between the
+  learned noise floor and the voice; the last value survives a device
+  change, a mute and the next call. A manual sensitivity of 100 runs no
+  gate. Changing a setting rebuilds only the part it moves.
+- Microphone level (settings): the sender thread leaves the loudest frame
+  since the last reading, the gate's threshold and its verdict behind a
+  small lock; a level older than 250 ms reads as no microphone. The client
+  counts the watchers (`MicWatch`, dropped with the screen), so an engine
+  that was busy still learns the last state.
 - Publish: once the room is live, keyed and secured and the microphone is
   not muted, the engine publishes it (`TrackSource::Microphone`, bounded at
   10 s, given up when the room goes). A publication the media server took
@@ -385,7 +403,14 @@ the engine's, as it needs state.
   stopping while another one took over is reported `Switched`; following a
   moved default, or going back to the chosen device, is not reported.
   Warnings are logged at most once a minute per direction.
-  PulseAudio monitor sources are not listed as microphones.
+  A chosen device that does not open while another one plays is reported
+  `Switched` once. A device thread that ended is started again with the
+  next call.
+- Sound-server restart (D-259): the 2 s listing notices that the
+  connection is gone (or that a better backend is up), connects anew and
+  opens both streams on it. A connection attempt that failed is not
+  repeated for five times as long as it took.
+- PulseAudio monitor sources are not listed as microphones.
 - Speaking: the voice gate's verdict (from the `CaptureStage`) reaches the
   engine as an `AudioEvent::Ring`; the engine reports the ring to the call
   as `OutboundSignal::Speak` with the current client's rules (on change,
@@ -415,11 +440,7 @@ the engine's, as it needs state.
   and ends with its room.
 - Not ported yet: the current client's capture-start timeout and stuck
   stream count (a start that hangs holds the device thread, never the
-  engine), its per-backend host pool and rebuild after a sound-server
-  restart (until then the cpal host is built once per `SystemAudio`; a
-  device skipped while the sound server was away is tried again when it
-  is listed anew, 15 s later while nothing plays for it, a new choice is
-  made or the next call starts), unsubscribing remote audio while deafened, screen-share and
+  engine), unsubscribing remote audio while deafened, screen-share and
   music audio tracks, the mic test and app sounds.
 
 ## App wiring (D-59)

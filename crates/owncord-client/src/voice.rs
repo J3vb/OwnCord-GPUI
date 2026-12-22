@@ -126,13 +126,15 @@ pub struct CallMedia {
     /// Everyone who speaks now, this user included, by user id; nobody
     /// while the call is not connected.
     pub speaking: Arc<[UserId]>,
+    /// This user is among them.
+    pub own_speaking: bool,
     /// The media server takes no microphone from this user now: they can
     /// only listen.
     pub listen_only: bool,
 }
 
 impl CallMedia {
-    fn note(&mut self, kind: &VoiceOutputKind) {
+    fn note(&mut self, kind: &VoiceOutputKind, me: Option<UserId>) {
         match kind {
             VoiceOutputKind::State(state) => {
                 if matches!(state, EngineState::Connected { .. }) {
@@ -141,6 +143,7 @@ impl CallMedia {
                 } else {
                     // Both were about the room that is gone.
                     self.speaking = Arc::default();
+                    self.own_speaking = false;
                     self.rtt_ms = None;
                 }
                 self.state = Some(state.clone());
@@ -153,6 +156,7 @@ impl CallMedia {
                 if matches!(self.state, Some(EngineState::Connected { .. })) =>
             {
                 self.speaking = users.clone();
+                self.own_speaking = me.is_some_and(|me| users.contains(&me));
             }
             VoiceOutputKind::ListenOnly(on) => self.listen_only = *on,
             _ => {}
@@ -1821,7 +1825,8 @@ impl VoiceOrchestrator {
             st.media_owner = Some(output.owner);
             st.media = CallMedia::default();
         }
-        st.media.note(&output.kind);
+        let me = st.sessions.get(&output.owner.session_id).and_then(|s| s.me);
+        st.media.note(&output.kind, me);
     }
 
     /// Sends a frame of the held call to its session. Dropped (and

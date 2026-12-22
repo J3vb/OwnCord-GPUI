@@ -189,7 +189,7 @@ impl AudioIo for SyntheticAudio {
         true
     }
 
-    fn start_call(&self) {}
+    fn start_call(&self, _call: u64) {}
 
     fn end_call(&self) {
         let mut st = lock(&self.state);

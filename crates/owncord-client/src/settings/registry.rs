@@ -208,6 +208,19 @@ pub const CAMERA_DEVICE: &str = "voice.camera_device";
 pub const INPUT_VOLUME: &str = "voice.input_volume";
 /// `voice.output_volume` (percent).
 pub const OUTPUT_VOLUME: &str = "voice.output_volume";
+/// `voice.auto_sensitivity`: the engine decides when the microphone opens.
+pub const AUTO_SENSITIVITY: &str = "voice.auto_sensitivity";
+/// `voice.sensitivity` (0 strictest, 100 no gate), used when
+/// [`AUTO_SENSITIVITY`] is off.
+pub const SENSITIVITY: &str = "voice.sensitivity";
+/// `voice.echo_cancellation`.
+pub const ECHO_CANCELLATION: &str = "voice.echo_cancellation";
+/// `voice.noise_suppression`.
+pub const NOISE_SUPPRESSION: &str = "voice.noise_suppression";
+/// `voice.enhanced_suppression` (works with [`NOISE_SUPPRESSION`] on).
+pub const ENHANCED_SUPPRESSION: &str = "voice.enhanced_suppression";
+/// `voice.auto_gain`.
+pub const AUTO_GAIN: &str = "voice.auto_gain";
 /// `notifications.desktop`.
 pub const DESKTOP_NOTIFICATIONS: &str = "notifications.desktop";
 /// `notifications.sounds`.
@@ -338,6 +351,54 @@ pub fn all() -> &'static [SettingDef] {
                 SettingValue::Int(100),
                 "settings.output_volume",
                 &["speakers", "loudness"],
+            ),
+            def(
+                AUTO_SENSITIVITY,
+                Voice,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.auto_sensitivity",
+                &["microphone", "gate", "threshold", "automatic"],
+            ),
+            def(
+                SENSITIVITY,
+                Voice,
+                Int { min: 0, max: 100 },
+                SettingValue::Int(50),
+                "settings.sensitivity",
+                &["microphone", "gate", "threshold"],
+            ),
+            def(
+                ECHO_CANCELLATION,
+                Voice,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.echo_cancellation",
+                &["microphone", "feedback"],
+            ),
+            def(
+                NOISE_SUPPRESSION,
+                Voice,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.noise_suppression",
+                &["microphone", "background"],
+            ),
+            def(
+                ENHANCED_SUPPRESSION,
+                Voice,
+                Bool,
+                SettingValue::Bool(false),
+                "settings.enhanced_suppression",
+                &["microphone", "noise", "keyboard", "pets"],
+            ),
+            def(
+                AUTO_GAIN,
+                Voice,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.auto_gain",
+                &["microphone", "volume", "automatic"],
             ),
             def(
                 DESKTOP_NOTIFICATIONS,

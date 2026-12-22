@@ -182,9 +182,9 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             // Before the tray starts: its icon shows the count this keeps.
             watchers.extend(crate::platform::watch_unread(&models, tray_text(), cx));
         }
-        let (idle_poll, idle_keys) = crate::idle::start(handle.clone(), cx);
+        let ([idle_poll, idle_voice], idle_keys) = crate::idle::start(handle.clone(), cx);
         watchers.push(idle_keys);
-        keep_for_app_lifetime(vec![pump, dispatch, idle_poll], watchers, cx);
+        keep_for_app_lifetime(vec![pump, dispatch, idle_poll, idle_voice], watchers, cx);
         if let Some(first) = first_event.filter(|e| *e != PlatformEvent::Activate) {
             events_tx.offer(first);
         }

@@ -1406,8 +1406,11 @@ livekit-net 0.2.0 offers a process-global hook (`set_ws_client`,
 ### 9.5 Audio
 
 - Capture: `cpal` (WASAPI; PulseAudio protocol with ALSA fallback) -> 10 ms
-  frames -> libwebrtc APM -> RNNoise (`nnnoiseless`) when enabled -> voice
-  gate -> `NativeAudioSource`.
+  frames -> libwebrtc APM (echo cancellation, noise suppression, gain
+  control) -> RNNoise (`nnnoiseless`: the enhanced suppression, and the
+  gate's speech probability) -> input volume -> voice gate ->
+  `NativeAudioSource` (D-258). What the output plays reaches the echo
+  canceller over a ring; no device callback calls libwebrtc.
 - Playout: one stream per remote audio track -> per-peer ring (prime 30 ms, cap
   200 ms, drop oldest back to prime, 2 s backlog trim) -> mixer with per-user
   volume and local mute -> `cpal` output at a 20 ms period (constants of the
@@ -1415,6 +1418,8 @@ livekit-net 0.2.0 offers a process-global hook (`set_ws_client`,
 - The SDK's device module is not used (per-track gain and a capture hook are
   needed). Callbacks use wait-free rings.
 - Hot-plug, default-device following, mic test and app sounds are ported.
+  A sound-server restart is survived: the backend connects anew and both
+  streams open again (D-259).
 
 ### 9.6 Video into GPUI
 
@@ -1983,6 +1988,8 @@ period with no open crash-class defects.
 | D-255 | A held call the server dropped while the socket was away is joined again once after 1 s, without `user_initiated`, unless a `voice_state` in that second shows the account in a call on another device. Replaces "a `ready` roster without the user ends the call" | The current client's behaviour; the server keeps a call 15 s, and a longer drop is still not the user leaving. A kick shows as a refused join or a `voice_disconnected`, so nobody stays in against a moderator; the second lets the state replayed after a resume arrive before the join, which would move the call |
 | D-256 | The engine joins a lost room again after 3 s, four times 6 s, then every 15 s, until 5 min after the loss, whatever reason the media server gave; a room the SDK does not restore in 10 s counts as lost; a first join keeps its four tries. The access token is refreshed every 4 min (`voice_token_refresh`), soon after a resumed socket, and again after 61 s without an answer | The current client's `livekitReconnect.ts`, `roomEventHandlers.ts` and `voiceTokenManager.ts`: long enough for a restart of the media server, bounded so the others do not see an absent user for longer; a token lives five minutes and the server takes one refresh a minute |
 | D-257 | The room receives only microphones (automatic subscribing off, each one asked for when it is published encrypted) and sends its own with the server's `voice_config` bitrate. The media server's permission decides whether a microphone is published: taking it away ends the publication here too, giving it back publishes a new one, and `VoiceOutputKind::ListenOnly` tells the client. After a full reconnect frames wait until the republished track is known to be encrypted with the call's send slot, and one that is missing is published anew. The engine announces `vp8` and `h264` | Nothing is downloaded that is not played; the SDK does not report a track the server withdrew (G-611); a codec left out of the announce lowers everyone else's video; the key-holder change in D-55 follows the current client (`e2eeAnnounce.ts`) |
+| D-258 | The microphone's processing runs on the capture's sender thread (`audio/process.rs`, `gate.rs`, `noise_floor.rs`): the APM, RNNoise, the input volume and the voice gate, in the current client's order and with its constants (its sensitivity scale, hold, attack and the learned noise floor of the automatic mode). RNNoise is `nnnoiseless 0.5` (BSD-3-Clause, pure Rust, the crate the current client uses), without its default features. `VoiceDirective::SetProcessing` carries all of it from the settings and applies during a call. The gate's verdict is the user's own speaking ring and counts as activity for the automatic Idle (D-191). The settings' level bar reads `VoiceEngine::mic_level`: the level the gate compares, its threshold and its verdict. While it is shown, `VoiceDirective::WatchMicrophone` keeps the microphone open outside a call, with no track to send to; in a call a mute still closes it. The current client's second speech detector ("let more soft speech through") is not offered: it belongs to that client's web audio path, and RNNoise already gives this gate a speech probability | A port keeps both clients sounding the same; a gate on level alone opens on every key press |
+| D-259 | A sound-server restart replaces the cpal host: when a listing fails because the connection is gone, or a better backend than the one in use is up, the device thread connects anew and opens both streams again. A connection that still works is never made anew on the same backend, and a lower backend never taken over | cpal's PulseAudio host keeps one connection that ends with the server; replacing a working one would leave it open behind |
 | D-270 | The viewer's own typing: a composer calls `ChatActions::typing` on each change of its text that the view did not make itself (`views/own_typing.rs` compares with the last text it put there, so a draft that comes back, a send or an emptied box says nothing), and core sends `typing_start` at most once per 3 s and channel (`TypingOut`), only on a live connection and never where the channel's `can_send` is false. Nothing is queued: what was typed offline is not sent after a reconnect | The server drops a second frame within 3 s without an answer, so spacing in core saves the frames for every composer at once; a late typing line would be wrong |
 
 ### 15.2 Maintainer decisions (2026-12-16)

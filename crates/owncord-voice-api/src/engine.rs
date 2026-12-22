@@ -1,6 +1,6 @@
 //! The engine trait and its output queue (sections 3.3 and 9.2).
 
-use crate::types::{DeviceInfo, VoiceDirective, VoiceOutput};
+use crate::types::{DeviceInfo, MicLevel, VoiceDirective, VoiceOutput};
 use std::future::Future;
 use std::pin::Pin;
 use tokio::sync::mpsc;
@@ -35,6 +35,13 @@ pub trait VoiceEngine: Send + Sync + 'static {
     /// The devices the engine can open now (a snapshot; hot-plug changes
     /// arrive as later calls returning a different list).
     fn devices(&self) -> Vec<DeviceInfo>;
+
+    /// The microphone's level since the last reading; `None` while it is
+    /// not open (see [`VoiceDirective::WatchMicrophone`]). Quick; meant to
+    /// be read some twenty times a second.
+    fn mic_level(&self) -> Option<MicLevel> {
+        None
+    }
 
     /// Leaves any room, closes devices, zeroizes key material, and ends and
     /// **joins** every engine task and SDK callback before the returned

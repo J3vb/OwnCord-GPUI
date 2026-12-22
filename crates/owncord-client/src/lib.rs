@@ -36,8 +36,8 @@ pub mod warm;
 
 pub use alert_queue::{ALERT_QUEUE, AlertQueue};
 pub use client::{
-    AccountData, Client, ClientHandle, ClientTimings, ConnectParams, PinsReply, ReactionUsersReply,
-    TeardownKind, TeardownReport, ThreadsReceiver, VOICE_SIGNAL_QUEUE,
+    AccountData, Client, ClientHandle, ClientTimings, ConnectParams, MicWatch, PinsReply,
+    ReactionUsersReply, TeardownKind, TeardownReport, ThreadsReceiver, VOICE_SIGNAL_QUEUE,
 };
 pub use error::{
     ClientError, DmError, PrivacyError, ProfileEditError, ProfileFieldErrors, SignInError,

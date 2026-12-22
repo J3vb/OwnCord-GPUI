@@ -79,6 +79,9 @@ enum Log {
     },
     /// The audio side: capture attached to a track, or detached.
     Attach,
+    /// The input volume it was told, in percent.
+    Processing(u16),
+    Watch(bool),
     Detach,
     AudioMuted(bool),
     /// The engine told the audio side what it learned about remote media.
@@ -362,7 +365,7 @@ impl std::fmt::Debug for FakeAudio {
 
 impl FakeAudio {
     fn new(script: Arc<Script>) -> Arc<Self> {
-        let (mixer, control) = crate::audio::new_mixer();
+        let (mixer, control, _) = crate::audio::new_mixer();
         let (events_tx, events) = mpsc::channel(16);
         Arc::new(Self {
             script,
@@ -387,6 +390,13 @@ impl AudioIo for FakeAudio {
         Vec::new()
     }
     fn select(&self, _: &DeviceSelection) {}
+    fn set_processing(&self, processing: &owncord_voice_api::AudioProcessing) {
+        self.script
+            .push(Log::Processing(processing.input_volume.percent()));
+    }
+    fn watch_microphone(&self, on: bool) {
+        self.script.push(Log::Watch(on));
+    }
     fn set_muted(&self, muted: bool) {
         self.script.push(Log::AudioMuted(muted));
     }
@@ -403,7 +413,7 @@ impl AudioIo for FakeAudio {
         self.asked.fetch_add(1, Ordering::SeqCst);
         true
     }
-    fn start_call(&self) {
+    fn start_call(&self, _: u64) {
         self.script.push(Log::StartCall);
     }
     fn end_call(&self) {
@@ -1158,6 +1168,23 @@ mod flows {
         assert_eq!(h.script.joins(), [1, 2]);
         let seen = h.outputs(a).await;
         assert_eq!(seen.last().map(String::as_str), Some("connected:true"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn audio_settings_and_the_watch_reach_the_audio_and_close_ends_it() {
+        let script = Arc::new(Script::default());
+        let h = Harness::with_script(script.clone(), FakeAudio::new(script));
+        h.submit(VoiceDirective::SetProcessing(
+            owncord_voice_api::AudioProcessing {
+                input_volume: owncord_voice_api::PeerVolume::new(40),
+                ..Default::default()
+            },
+        ));
+        h.submit(VoiceDirective::WatchMicrophone(true));
+        h.settle().await;
+        assert_eq!(h.script.log(), [Log::Processing(40), Log::Watch(true)]);
+        h.engine.close().await;
+        assert_eq!(h.script.log().last(), Some(&Log::Watch(false)));
     }
 
     #[tokio::test(start_paused = true)]
@@ -2045,18 +2072,25 @@ mod audio {
         assert_eq!(h.outputs(a).await, [speak(false), "speaking:[]".to_owned()]);
         tokio::time::advance(Duration::from_secs(3)).await;
         assert!(h.outputs(a).await.is_empty(), "silence is not repeated");
-        // A device that cannot open is reported to the call.
-        audio
-            .events_tx
-            .send(AudioEvent::Device(DeviceReport {
-                kind: DeviceKind::AudioInput,
-                status: DeviceStatus::Missing,
-            }))
-            .await
-            .unwrap();
+        // A device that cannot open is reported to the call, once; a late
+        // report of an earlier call is not.
+        for (call, status) in [
+            (0, DeviceStatus::Switched),
+            (1, DeviceStatus::Missing),
+            (1, DeviceStatus::Failed),
+            (1, DeviceStatus::Working),
+        ] {
+            let kind = DeviceKind::AudioInput;
+            let report = DeviceReport { kind, status };
+            let event = AudioEvent::Device { call, report };
+            audio.events_tx.send(event).await.unwrap();
+        }
         assert_eq!(
             h.outputs(a).await,
-            ["Device(DeviceReport { kind: AudioInput, status: Missing })"]
+            [
+                "Device(DeviceReport { kind: AudioInput, status: Missing })",
+                "Device(DeviceReport { kind: AudioInput, status: Working })"
+            ]
         );
         h.engine.close().await;
     }
