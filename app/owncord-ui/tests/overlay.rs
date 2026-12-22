@@ -100,3 +100,33 @@ fn an_overlay_without_a_dismiss_handler_stays(cx: &mut TestAppContext) {
     vcx.update(|_, cx| host.update(cx, |h, cx| h.close_top(cx)));
     assert_eq!(vcx.read_entity(&host, |h, _| h.depth()), 0);
 }
+
+#[gpui::test]
+fn close_view_closes_that_overlay_only(cx: &mut TestAppContext) {
+    let (host, mut vcx) = open(cx);
+    let dismissed = Rc::new(Cell::new(0));
+    let first = vcx.update(|window, cx| {
+        let card = cx.new(|_| Card);
+        let id = card.entity_id();
+        let on_dismiss = {
+            let d = Rc::clone(&dismissed);
+            Box::new(move |_: &mut Window, _: &mut gpui::App| d.set(d.get() + 1))
+                as Box<dyn FnOnce(&mut Window, &mut gpui::App)>
+        };
+        host.update(cx, |h, cx| {
+            h.push(card.into(), Some(on_dismiss), window, cx)
+        });
+        id
+    });
+    push(&host, None, &mut vcx);
+    let closed = vcx.update(|_, cx| host.update(cx, |h, cx| h.close_view(first, cx)));
+    assert!(closed);
+    assert_eq!(
+        vcx.read_entity(&host, |h, _| h.depth()),
+        1,
+        "the other stays"
+    );
+    assert_eq!(dismissed.get(), 0, "no dismiss handler");
+    let again = vcx.update(|_, cx| host.update(cx, |h, cx| h.close_view(first, cx)));
+    assert!(!again);
+}
