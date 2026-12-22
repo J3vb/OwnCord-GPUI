@@ -109,6 +109,8 @@ pub trait SignInSteps: Send + Sync + 'static {
     fn forget_token<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool>;
     /// See [`SignInFlow::keep_for_run`].
     fn keep_for_run<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, ()>;
+    /// See [`SignInFlow::end_run_sessions`].
+    fn end_run_sessions(&self) -> StepFuture<'_, ()>;
     /// See [`SignInFlow::end_session`].
     fn end_session<'a>(&'a self, target: &'a Target, signed: SignedIn) -> StepFuture<'a, ()>;
     /// See [`SignInFlow::remove_sign_in`].
@@ -217,6 +219,10 @@ impl SignInSteps for SignInFlow {
 
     fn keep_for_run<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, ()> {
         Box::pin(SignInFlow::keep_for_run(self, key, user))
+    }
+
+    fn end_run_sessions(&self) -> StepFuture<'_, ()> {
+        Box::pin(SignInFlow::end_run_sessions(self))
     }
 
     fn end_session<'a>(&'a self, target: &'a Target, signed: SignedIn) -> StepFuture<'a, ()> {
@@ -527,6 +533,13 @@ impl ClientConnect {
             async move { this.end_sign_in(session, &account).await },
             cx,
         );
+    }
+
+    /// Ends the sign-ins that are not to outlive this run (at quit).
+    pub async fn end_run_sessions(&self) {
+        if let Some(flow) = self.flow.get() {
+            flow.end_run_sessions().await;
+        }
     }
 
     /// Removes what earlier log outs could not, once per start.
@@ -1846,6 +1859,10 @@ mod tests {
         fn keep_for_run<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, ()> {
             let mut run_only = self.run_only.lock().unwrap();
             run_only.push((key.to_owned(), user.get()));
+            Box::pin(std::future::ready(()))
+        }
+
+        fn end_run_sessions(&self) -> StepFuture<'_, ()> {
             Box::pin(std::future::ready(()))
         }
 

@@ -254,9 +254,11 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
             SignInNotice::start(models.clone(), Rc::clone(&settings), cx).into(),
             KeptSecret::install(cx).into(),
         ]);
+        let quitting = connect.clone();
         let registry = Rc::new(destinations(&models, &handle, connect, settings, cx));
         install_quit(
             handle.clone(),
+            Box::pin(async move { quitting.end_run_sessions().await }),
             Box::pin(persistence.stop()),
             Box::new(exit_after_hang),
             cx,
@@ -579,13 +581,15 @@ fn exit_after_hang() {
 
 /// Wires the quit path (section 3.6): closing the last window without a
 /// live tray (D-42) quits through the bridge's shutdown sequence, which runs the client's shutdown
-/// (step 2), the persist stop (step 3: `persist`, which flushes the voice
+/// (step 2, then `sign_ins`, the log out of what was not to be remembered,
+/// in what is left of its budget), the persist stop (step 3: `persist`, which flushes the voice
 /// peer pins before it stops the writer) and the runtime's shutdown
 /// (step 5) before GPUI quits; `on_hang` is the watchdog's action (step 6).
 /// GPUI's own quit handlers get 200 ms (G-131), so the sequence runs before
 /// `App::quit`, not inside its handler.
 pub fn install_quit(
     client: ClientHandle,
+    sign_ins: owncord_bridge::StepFuture,
     persist: owncord_bridge::StepFuture,
     on_hang: Box<dyn FnOnce() + Send>,
     cx: &mut App,
@@ -596,9 +600,14 @@ pub fn install_quit(
         QuitSteps {
             client: Box::new(move |budget| {
                 Box::pin(async move {
+                    let start = tokio::time::Instant::now();
                     let report = client.shutdown_within(budget).await;
                     if report.aborted {
                         tracing::warn!(?report, "shutdown cut a teardown at its deadline");
+                    }
+                    let left = budget.saturating_sub(start.elapsed());
+                    if tokio::time::timeout(left, sign_ins).await.is_err() {
+                        tracing::warn!("a server did not answer the log out at quit");
                     }
                 })
             }),
