@@ -3390,6 +3390,128 @@ fn a_pin_row_can_be_deleted_from_its_menu(cx: &mut TestAppContext) {
     assert!(menu.is_empty(), "no menu on other server rows");
 }
 
+fn moderate(models: &Entity<ViewModels>, vcx: &mut VisualTestContext, rev: u64, on: bool) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev};
+    let channels = fixtures::channels()
+        .iter()
+        .map(|c| {
+            let mut c = (**c).clone();
+            c.can_delete_others = Some(on);
+            Arc::new(c)
+        })
+        .collect();
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(rev),
+                    vec![DeltaKind::ChannelTreeChanged { channels }],
+                ),
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
+}
+
+/// The thread's menu holds what the viewer may do: nothing for a reader,
+/// rename and archive for its starter while it is not locked, lock and
+/// delete too for a moderator. Rename keeps a refused name with the reason;
+/// delete asks first.
+#[gpui::test]
+fn the_thread_menu_changes_the_thread_as_far_as_the_viewer_may(cx: &mut TestAppContext) {
+    use feat_chat::ThreadPanel;
+    use owncord_client::types::{ActionOutcome, ThreadAction, WsErrorCode};
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let me = vcx.read_entity(&models, |m, cx| m.servers.read(cx).user(session()));
+    moderate(&models, &mut vcx, 2, false);
+    thread_delta(&models, &mut vcx, 3, vec![map_vote(true)]);
+    click(&mut vcx, "thread-chip-3");
+    let panel = vcx.read_entity(&shell, |s, _| s.thread_panel().clone());
+    let labels = |vcx: &mut VisualTestContext| -> Vec<String> {
+        vcx.update(|_, cx| {
+            ThreadPanel::menu(&panel, cx)
+                .iter()
+                .filter(|i| !i.is_separator())
+                .map(|i| i.label().to_owned())
+                .collect()
+        })
+    };
+    assert!(labels(&mut vcx).is_empty(), "a reader");
+    assert!(vcx.debug_bounds("thread-more").is_none());
+
+    let mut own = map_vote(true);
+    own.owner = me;
+    thread_delta(&models, &mut vcx, 4, vec![own.clone()]);
+    assert_eq!(labels(&mut vcx), ["Rename thread", "Archive thread"]);
+    own.locked = true;
+    thread_delta(&models, &mut vcx, 5, vec![own.clone()]);
+    assert!(labels(&mut vcx).is_empty(), "locked is the moderators'");
+    assert!(vcx.debug_bounds("thread-locked").is_some());
+
+    moderate(&models, &mut vcx, 6, true);
+    assert!(vcx.debug_bounds("thread-locked").is_none());
+    assert_eq!(
+        labels(&mut vcx),
+        [
+            "Rename thread",
+            "Archive thread",
+            "Unlock thread",
+            "Delete thread"
+        ]
+    );
+    let menu = |vcx: &mut VisualTestContext| vcx.update(|_, cx| ThreadPanel::menu(&panel, cx));
+    let items = menu(&mut vcx);
+    pick(&mut vcx, &items, "Unlock thread");
+    assert!(matches!(
+        sent.14.borrow().last(),
+        Some(ThreadAction::Update {
+            locked: Some(false),
+            archived: None,
+            name: None,
+            ..
+        })
+    ));
+
+    sent.15
+        .set(Some(ActionOutcome::Refused(Some(WsErrorCode::Forbidden))));
+    pick(&mut vcx, &items, "Rename thread");
+    vcx.simulate_input("!");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("rename-thread-error").is_some());
+    sent.15.set(None);
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("rename-thread").is_none());
+    assert!(matches!(
+        sent.14.borrow().last(),
+        Some(ThreadAction::Update { name: Some(name), .. }) if name == "Map vote!"
+    ));
+
+    let before = sent.14.borrow().len();
+    pick(&mut vcx, &items, "Delete thread");
+    assert_eq!(sent.14.borrow().len(), before, "asks first");
+}
+
+/// An archived thread says that sending reopens it; a starter that was
+/// deleted says so in its place.
+#[gpui::test]
+fn the_thread_panel_says_archived_and_deleted_starter(cx: &mut TestAppContext) {
+    let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    thread_delta(&models, &mut vcx, 2, vec![map_vote(true)]);
+    click(&mut vcx, "thread-chip-3");
+    assert!(vcx.debug_bounds("thread-archived-note").is_none());
+    assert!(vcx.debug_bounds("thread-starter-deleted").is_none());
+    let mut old = map_vote(true);
+    (old.archived, old.starter) = (true, None);
+    thread_delta(&models, &mut vcx, 3, vec![old]);
+    assert!(vcx.debug_bounds("thread-archived-note").is_some());
+    assert!(vcx.debug_bounds("thread-starter-deleted").is_some());
+    assert!(vcx.debug_bounds("thread-starter").is_none());
+}
+
 /// A message in a thread follows the parent channel's verdicts: Pin and
 /// Delete of another's message as the parent allows them, never the rules
 /// of a DM. Edit goes where the viewer may not post.

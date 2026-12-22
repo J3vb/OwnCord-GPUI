@@ -761,6 +761,44 @@ pub enum Key {
     PinsTitle,
     /// The pins panel's close button.
     PinsClose,
+    /// The thread header's menu button.
+    ThreadMore,
+    /// "in #general", under a thread's name.
+    ThreadIn,
+    /// A thread's state words.
+    ThreadArchived,
+    /// Locked by a moderator.
+    ThreadLocked,
+    /// The thread menu's entries.
+    ThreadRename,
+    /// Archive.
+    ThreadArchive,
+    /// Unarchive.
+    ThreadUnarchive,
+    /// Lock.
+    ThreadLock,
+    /// Unlock.
+    ThreadUnlock,
+    /// Delete.
+    ThreadDelete,
+    /// The delete dialog.
+    ThreadDeleteTitle,
+    /// Its text.
+    ThreadDeleteBody,
+    /// Its button.
+    ThreadDeleteConfirm,
+    /// In place of the composer of a locked thread.
+    ThreadComposerLocked,
+    /// Above the composer of an archived thread.
+    ThreadComposerArchived,
+    /// In place of a deleted starter message.
+    ThreadStarterDeleted,
+    /// Why a thread change did not go through.
+    ThreadEditForbidden,
+    /// The thread is gone.
+    ThreadEditGone,
+    /// Anything else.
+    ThreadEditFailed,
     /// A pin card's Unpin.
     PinsUnpin,
     /// A pinned message's Jump button.
@@ -1600,6 +1638,27 @@ fn english(key: Key) -> &'static str {
         }
         Key::ThreadCreateOffline => "Not connected",
         Key::ThreadCreateFailed => "Couldn't create the thread",
+        Key::ThreadMore => "Thread actions",
+        Key::ThreadIn => "in #{channel}",
+        Key::ThreadArchived => "Archived",
+        Key::ThreadLocked => "Locked",
+        Key::ThreadRename => "Rename thread",
+        Key::ThreadArchive => "Archive thread",
+        Key::ThreadUnarchive => "Unarchive thread",
+        Key::ThreadLock => "Lock thread",
+        Key::ThreadUnlock => "Unlock thread",
+        Key::ThreadDelete => "Delete thread",
+        Key::ThreadDeleteTitle => "Delete thread?",
+        Key::ThreadDeleteBody => {
+            "\u{201c}{name}\u{201d} and all of its messages will be deleted. This can't be undone."
+        }
+        Key::ThreadDeleteConfirm => "Delete Thread",
+        Key::ThreadComposerLocked => "Thread locked",
+        Key::ThreadComposerArchived => "Archived. Sending reopens it.",
+        Key::ThreadStarterDeleted => "The original message was deleted",
+        Key::ThreadEditForbidden => "You can't change this thread",
+        Key::ThreadEditGone => "This thread no longer exists",
+        Key::ThreadEditFailed => "Couldn't change the thread",
         Key::PinsUnpin => "Unpin message",
         Key::PinsJump => "Jump",
         Key::PinsEmpty => "This channel doesn't have any pinned messages\u{2026} yet!",

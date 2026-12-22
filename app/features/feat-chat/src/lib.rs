@@ -29,6 +29,7 @@ pub use downloads::{Downloads, init_downloads};
 pub use external::{ExternalContent, init_external_content};
 pub use pictures::{Pictures, follow_reconnects, init_pictures};
 pub use views::shell::ServerShell;
+pub use views::thread_panel::ThreadPanel;
 
 /// Why a message was not taken for sending. The composer keeps its text
 /// in every case, so nothing typed is lost.

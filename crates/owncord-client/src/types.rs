@@ -7,7 +7,7 @@ pub use crate::voice::{CallMedia, CallStatus};
 pub use owncord_core::ThreadQuery;
 pub use owncord_core::actions::{ActionOutcome, Affordances, MessageAction, affordances};
 pub use owncord_core::threads::{
-    ThreadAction, ThreadRow, auto_archive_is_valid, thread_name_is_valid,
+    ThreadAction, ThreadRights, ThreadRow, auto_archive_is_valid, thread_name_is_valid,
 };
 pub use owncord_core::{
     AlertSink, AttemptId, Byline, ChannelRow, ConnectionState, Delta, DeltaGroup, DeltaKind,

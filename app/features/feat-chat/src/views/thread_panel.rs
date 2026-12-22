@@ -15,13 +15,14 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{
-    ChannelId, MessageRow, SessionId, ThreadAction, ThreadRow, WindowKey, message_too_long,
+    ChannelId, ChannelKind, MessageRow, SessionId, ThreadAction, ThreadRights, ThreadRow,
+    WindowKey, message_too_long,
 };
 use owncord_ui::components::Avatar;
-use owncord_ui::kit::{ButtonKind, IconName, icon};
+use owncord_ui::kit::{ButtonKind, IconName, MenuItem, icon};
 use owncord_ui::{
-    Button, ComposerEditor, ComposerEvent, Key, MessageList, MessageListEvent, Text, Theme,
-    UserText,
+    Button, ComposerEditor, ComposerEvent, ConfirmDialog, Key, MessageList, MessageListEvent, Text,
+    Theme, UserText,
 };
 use owncord_viewmodel::{Date, DraftKey, ViewModels, now_unix, parse_rfc3339};
 
@@ -297,6 +298,9 @@ impl ThreadPanel {
         let Some(open) = self.open.as_ref() else {
             return;
         };
+        if !self.may_write(cx) {
+            return;
+        }
         let text = self.composer.value(cx).to_string();
         if text.trim().is_empty() || message_too_long(&text) {
             return;
@@ -326,6 +330,141 @@ impl ThreadPanel {
             cx,
         );
         task.detach();
+    }
+
+    fn rights(&self, cx: &App) -> ThreadRights {
+        let (Some(open), Some(row)) = (self.open.as_ref(), self.row(cx)) else {
+            return ThreadRights::default();
+        };
+        let m = self.models.read(cx);
+        let parent = m.tree.read(cx).channel(row.parent).cloned();
+        row.rights(parent.as_deref(), m.servers.read(cx).user(open.session))
+    }
+
+    fn may_write(&self, cx: &App) -> bool {
+        self.row(cx).is_some_and(|r| r.may_write(self.rights(cx)))
+    }
+
+    /// The header's menu: what the viewer may change about the thread.
+    pub fn menu(panel: &Entity<Self>, cx: &App) -> Vec<MenuItem> {
+        let p = panel.read(cx);
+        let Some(row) = p.row(cx) else {
+            return Vec::new();
+        };
+        let rights = p.rights(cx);
+        let weak = panel.downgrade();
+        let set = |label, name, archived, locked| {
+            let weak = weak.clone();
+            MenuItem::new(Text::new(label), move |_, cx| {
+                drop(weak.update(cx, |p, cx| p.change(archived, locked, cx)));
+            })
+            .icon(name)
+        };
+        let mut items = Vec::new();
+        if rights.manage {
+            let weak = weak.clone();
+            items.push(
+                MenuItem::new(Text::new(Key::ThreadRename), move |window, cx| {
+                    drop(weak.update(cx, |p, cx| p.rename(window, cx)));
+                })
+                .icon(IconName::Pencil),
+            );
+            let label = if row.archived {
+                Key::ThreadUnarchive
+            } else {
+                Key::ThreadArchive
+            };
+            items.push(set(label, IconName::Archive, Some(!row.archived), None));
+        }
+        if rights.moderate {
+            let (label, name) = if row.locked {
+                (Key::ThreadUnlock, IconName::LockOpen)
+            } else {
+                (Key::ThreadLock, IconName::Lock)
+            };
+            items.push(set(label, name, None, Some(!row.locked)));
+            items.push(MenuItem::separator());
+            items.push(
+                MenuItem::new(Text::new(Key::ThreadDelete), move |window, cx| {
+                    drop(weak.update(cx, |p, cx| p.ask_delete(window, cx)));
+                })
+                .icon(IconName::Trash)
+                .danger(),
+            );
+        }
+        items
+    }
+
+    /// Archives, locks, or takes either back.
+    fn change(&mut self, archived: Option<bool>, locked: Option<bool>, cx: &mut Context<Self>) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let action = ThreadAction::Update {
+            thread: open.thread,
+            name: None,
+            archived,
+            locked,
+            auto_archive_minutes: None,
+        };
+        self.chat.thread_action(open.session, action, cx).detach();
+    }
+
+    fn rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(open), Some(row), Some(shell)) =
+            (self.open.as_ref(), self.row(cx), self.shell.upgrade())
+        else {
+            return;
+        };
+        let session = open.session;
+        shell.update(cx, |s, cx| {
+            super::rename_thread::RenameThreadDialog::open(s, session, &row, window, cx);
+        });
+    }
+
+    /// Asks before deleting the thread and its messages.
+    fn ask_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(open), Some(row), Some(shell)) =
+            (self.open.as_ref(), self.row(cx), self.shell.upgrade())
+        else {
+            return;
+        };
+        let (chat, session, thread) = (Rc::clone(&self.chat), open.session, open.thread);
+        let host = shell.read(cx).overlay.clone();
+        ConfirmDialog::ask(
+            &host,
+            "delete-thread",
+            Text::new(Key::ThreadDeleteTitle),
+            vec![Text::new(Key::ThreadDeleteBody).arg("name", row.name.to_string())],
+            Text::new(Key::ThreadDeleteConfirm),
+            ButtonKind::Danger,
+            move |_, cx| {
+                chat.thread_action(session, ThreadAction::Delete { thread }, cx)
+                    .detach();
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// "in #general · Archived · Locked".
+    fn place(&self, row: &ThreadRow, cx: &App) -> SharedString {
+        let tree = self.models.read(cx).tree.read(cx);
+        let parent = tree.channel(row.parent).map(|c| {
+            Text::new(Key::ThreadIn)
+                .arg("channel", c.name.to_string())
+                .resolve()
+        });
+        let state = [
+            (row.archived, Key::ThreadArchived),
+            (row.locked, Key::ThreadLocked),
+        ];
+        let state = state
+            .into_iter()
+            .filter(|(on, _)| *on)
+            .map(|(_, key)| Text::new(key).resolve());
+        let parts: Vec<_> = parent.into_iter().chain(state).collect();
+        parts.join(" \u{b7} ").into()
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
@@ -361,6 +500,16 @@ fn starter_view(models: &Entity<ViewModels>, thread: Option<&ThreadRow>, cx: &Ap
         m.open_window(WindowKey(thread.parent))
             .and_then(|w| w.read(cx).row_by_id(id).map(|r| Arc::clone(&r.row)))
     });
+    // A forum post has no starter: its first message is in the list.
+    let forum =
+        (m.tree.read(cx).channel(thread.parent)).is_some_and(|c| c.kind == ChannelKind::Forum);
+    let deleted = !forum
+        && match thread.starter {
+            None => true,
+            Some(id) => m
+                .open_window(WindowKey(thread.parent))
+                .is_some_and(|w| w.read(cx).was_deleted(id)),
+        };
     div()
         .debug_selector(|| "thread-start".into())
         .flex()
@@ -369,6 +518,15 @@ fn starter_view(models: &Entity<ViewModels>, thread: Option<&ThreadRow>, cx: &Ap
         .flex_none()
         .px(t.space.s4)
         .py(t.space.s3)
+        .when(deleted, |d| {
+            d.child(
+                div()
+                    .debug_selector(|| "thread-starter-deleted".into())
+                    .italic()
+                    .text_color(c.text_muted)
+                    .child(Text::new(Key::ThreadStarterDeleted).resolve()),
+            )
+        })
         .when_some(starter, |d, row| {
             d.child(
                 div()
@@ -436,6 +594,25 @@ impl Render for ThreadPanel {
                     }),
             )
         };
+        let place = row
+            .as_deref()
+            .map(|r| self.place(r, cx))
+            .unwrap_or_default();
+        let panel = cx.entity();
+        let rights = self.rights(cx);
+        let more = (rights.manage || rights.moderate).then(|| {
+            div().debug_selector(|| "thread-more".into()).child(
+                Button::icon(
+                    "thread-more",
+                    IconName::Ellipsis,
+                    Text::new(Key::ThreadMore),
+                )
+                .small()
+                .with_menu_from(move |cx| Self::menu(&panel, cx)),
+            )
+        });
+        let archived = row.as_ref().is_some_and(|r| r.archived);
+        let writable = self.may_write(cx);
         let close = div().debug_selector(|| "thread-close".into()).child(
             Button::icon("thread-close", IconName::X, Text::new(Key::ThreadClose))
                 .small()
@@ -472,12 +649,26 @@ impl Render for ThreadPanel {
                             .debug_selector(|| "thread-title".into())
                             .flex_1()
                             .min_w_0()
-                            .truncate()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(c.header_primary)
-                            .child(UserText::new(name).0),
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(c.header_primary)
+                                    .child(UserText::new(name).0),
+                            )
+                            .child(
+                                div()
+                                    .debug_selector(|| "thread-place".into())
+                                    .truncate()
+                                    .text_size(t.text.xs)
+                                    .text_color(c.text_muted)
+                                    .child(place),
+                            ),
                     )
                     .child(follow)
+                    .children(more)
                     .child(close),
             )
             .child(starter_view(&self.models, row.as_deref(), cx))
@@ -487,7 +678,31 @@ impl Render for ThreadPanel {
                     .flex_none()
                     .px(t.space.s3)
                     .pb(t.space.s3)
-                    .child(self.composer.render("thread-composer".into())),
+                    .when(archived && writable, |d| {
+                        d.child(
+                            div()
+                                .debug_selector(|| "thread-archived-note".into())
+                                .pb(t.space.s1)
+                                .text_size(t.text.xs)
+                                .text_color(c.text_muted)
+                                .child(Text::new(Key::ThreadComposerArchived).resolve()),
+                        )
+                    })
+                    .child(if writable {
+                        self.composer
+                            .render("thread-composer".into())
+                            .into_any_element()
+                    } else {
+                        div()
+                            .debug_selector(|| "thread-locked".into())
+                            .px(t.space.s3)
+                            .py(t.space.s2)
+                            .rounded(t.radius.md)
+                            .bg(c.bg_secondary)
+                            .text_color(c.text_muted)
+                            .child(Text::new(Key::ThreadComposerLocked).resolve())
+                            .into_any_element()
+                    }),
             )
             .into_any_element()
     }

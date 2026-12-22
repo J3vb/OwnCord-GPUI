@@ -73,6 +73,8 @@ gpui_kit::assets::icon_assets!(
         Flag,
         Link,
         MessagesSquare,
+        Archive,
+        LockOpen,
         Play,
         Pause,
         VolumeX,
