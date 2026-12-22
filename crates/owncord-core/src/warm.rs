@@ -5,8 +5,8 @@
 //! The session seeds its state from a [`WarmStart`] when it starts and
 //! hands a fresh one to its [`WarmSink`] at most every
 //! [`WARM_SAVE_EVERY`] after its first `ready`, and once more when it ends.
-//! The rows hold no message bodies, no topic and no permissions: `ready`
-//! replaces all of them.
+//! The rows hold no message bodies, no topic, no permissions and no
+//! notification default: `ready` replaces all of them.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,7 +14,7 @@ use std::time::Duration;
 use owncord_persist::{
     MAX_SNAPSHOT_CHANNELS, MAX_SNAPSHOT_NAME_BYTES, SnapshotChannel, SnapshotFile, SnapshotUnread,
 };
-use owncord_proto::payloads::ChannelKind;
+use owncord_proto::payloads::{ChannelKind, NotificationLevel};
 use owncord_proto::{CategoryId, ChannelId, MessageId};
 
 use crate::connection::BoxFuture;
@@ -92,7 +92,8 @@ fn name_ok(name: &str) -> bool {
 }
 
 impl WarmStart {
-    /// The part of `row` that is kept: no topic and no permissions.
+    /// The part of `row` that is kept: no topic, no permissions and no
+    /// notification default.
     #[must_use]
     pub fn kept(row: &ChannelRow) -> ChannelRow {
         ChannelRow {
@@ -104,6 +105,7 @@ impl WarmStart {
             can_delete_others: None,
             can_pin: None,
             can_react: None,
+            notification_default: NotificationLevel::Unset,
             ..row.clone()
         }
     }
@@ -144,6 +146,7 @@ impl WarmStart {
                 nsfw: c.nsfw,
                 private: c.private,
                 nsfw_acknowledged: c.nsfw_acknowledged,
+                notification_default: NotificationLevel::Unset,
             });
         }
         channels.sort_by_key(|c| (c.category_position, c.category_id, c.position, c.id));
@@ -242,6 +245,7 @@ mod tests {
             nsfw: true,
             private: false,
             nsfw_acknowledged: true,
+            notification_default: NotificationLevel::Unset,
         }
     }
 

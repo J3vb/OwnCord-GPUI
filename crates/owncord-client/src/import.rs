@@ -17,12 +17,13 @@ use owncord_parse::pins::{
     cert_store_key, identity_pin_key, is_valid_cert_fingerprint, merge_identity_pin_slots,
 };
 use owncord_persist::{
-    MAX_DOCUMENT_BYTES, MAX_IDENTITY_PIN_KEY_BYTES, MAX_PIN_KEY_BYTES, WebStore, read_capped,
-    read_web_store,
+    MAX_DOCUMENT_BYTES, MAX_IDENTITY_PIN_KEY_BYTES, MAX_PIN_KEY_BYTES, NotifyChoicesFile, WebStore,
+    read_capped, read_web_store,
 };
 use owncord_transport::{AddrPolicy, PinImport, PinSnapshot, PinStore, ServerAddr};
 use serde_json::{Map, Value};
 
+use crate::notify_choices::{self, NotifyChoices};
 use crate::persistence::{LoadIssue, Persistence, SavedDoc};
 use crate::profiles::{ProfileImport, ProfileStore, SavedServer};
 use crate::settings::{SettingValue, SettingsStore, registry};
@@ -79,6 +80,8 @@ pub struct Found {
     pub peer_pins: BTreeMap<String, String>,
     /// Preferences mapped onto our settings, valid for the registry.
     pub settings: Vec<(&'static str, SettingValue)>,
+    /// Notification levels and mutes per server.
+    pub notify: NotifyChoicesFile,
     /// Entries left out: malformed, or two spellings of one server with
     /// different certificate pins.
     pub dropped: usize,
@@ -94,6 +97,7 @@ impl Found {
             && self.cert_pins.certs.is_empty()
             && self.peer_pins.is_empty()
             && self.settings.is_empty()
+            && self.notify.servers.is_empty()
     }
 }
 
@@ -262,6 +266,18 @@ impl ImportSource {
                 .push((ImportPart::Settings, ImportIssue::Unreadable));
         }
         found.settings = map_settings(&prefs);
+        let parsed = prefs
+            .iter()
+            .filter_map(|(k, v)| {
+                let name = k.strip_prefix(PREF)?;
+                Some((name.to_owned(), serde_json::from_str(v).ok()?))
+            })
+            .collect();
+        found.notify = notify_choices::from_current_client(
+            &parsed,
+            |host| server_key(host).map(|(key, _)| key),
+            jiff::Timestamp::now().as_millisecond(),
+        );
         found
     }
 }
@@ -281,10 +297,12 @@ pub struct ImportTarget {
     pins: Arc<PinStore>,
     peer_pins: Arc<PeerPinStore>,
     state: Arc<ImportState>,
+    notify: Arc<NotifyChoices>,
     settings: Option<Arc<SettingsStore>>,
     servers_blocked: bool,
     pins_blocked: bool,
     settings_blocked: bool,
+    notify_blocked: bool,
 }
 
 impl ImportTarget {
@@ -301,10 +319,12 @@ impl ImportTarget {
             pins: Arc::clone(&persistence.pins),
             peer_pins: Arc::clone(&persistence.peer_pins),
             state: Arc::clone(&persistence.import_state),
+            notify: Arc::clone(&persistence.notify_choices),
             settings: None,
             servers_blocked: blocked(SavedDoc::Servers),
             pins_blocked: blocked(SavedDoc::Pins),
             settings_blocked: blocked(SavedDoc::Settings),
+            notify_blocked: persistence.notify_blocked,
         }
     }
 
@@ -373,6 +393,15 @@ impl ImportTarget {
                 report.settings = import_settings(store, &found.settings);
             }
         }
+        // Counted with the settings: to the user they are.
+        if !found.notify.servers.is_empty() {
+            let part = (ImportPart::Settings, ImportIssue::NotSaved);
+            if !self.notify_blocked {
+                report.settings += self.notify.import(&found.notify);
+            } else if !report.issues.contains(&part) {
+                report.issues.push(part);
+            }
+        }
         // An import whose servers could not be kept is not an answer: the
         // offer comes back on the next start.
         let kept = !report
@@ -426,6 +455,15 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         serde_json::from_str(prefs.get(&format!("{PREF}{name}"))?).ok()
     };
     let flag = |name: &str| pref(name).and_then(|v| v.as_bool()).map(SettingValue::Bool);
+    // It played a sound when both its group's switch and its own were on.
+    let sound = |group: &str, own: &str| {
+        let (group, own) = (flag(group), flag(own));
+        if group == Some(SettingValue::Bool(false)) {
+            group
+        } else {
+            own
+        }
+    };
     // A finite number, clamped like the current client clamps it.
     let number = |name: &str, low: f64, high: f64| {
         pref(name)
@@ -468,6 +506,15 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         };
         Some(text(order))
     });
+    // The slider and its switch. A slider nobody moved follows the
+    // automatic mode, as the current client reads it.
+    let position = number("voiceSensitivity", 0.0, 100.0);
+    let auto = flag("autoInputSensitivity").or_else(|| {
+        #[expect(clippy::float_cmp, reason = "a rounded slider position")]
+        position.map(|p| SettingValue::Bool(p == 50.0))
+    });
+    let decibels = pref("voiceSensitivityScale").is_some_and(|v| v == "db");
+    let sensitivity = position.map(|p| if decibels { p } else { decibel_slider(p) });
     let candidates = [
         ("appearance.theme", theme.as_deref().map(text)),
         ("appearance.font_size", font.map(int)),
@@ -483,8 +530,49 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
             "voice.output_volume",
             number("outputVolume", 0.0, 200.0).map(int),
         ),
+        ("voice.auto_sensitivity", auto),
+        ("voice.sensitivity", sensitivity.map(int)),
+        ("voice.echo_cancellation", flag("echoCancellation")),
+        ("voice.noise_suppression", flag("noiseSuppression")),
+        (
+            "voice.enhanced_suppression",
+            flag("enhancedNoiseSuppression"),
+        ),
+        ("voice.auto_gain", flag("autoGainControl")),
         ("notifications.desktop", flag("desktopNotifications")),
-        ("notifications.sounds", flag("notificationSounds")),
+        (
+            "notifications.level",
+            pref("notificationLevel").and_then(|v| v.as_str().map(text)),
+        ),
+        ("notifications.suppress_everyone", flag("suppressEveryone")),
+        (
+            "notifications.sound_volume",
+            number("appSoundsVolume", 0.0, 100.0).map(int),
+        ),
+        (
+            "notifications.sound_style",
+            pref("soundStyle").and_then(|v| v.as_str().map(text)),
+        ),
+        (
+            "notifications.sound_message",
+            sound("notificationSounds", "soundMessage"),
+        ),
+        (
+            "notifications.sound_mention",
+            sound("notificationSounds", "soundMention"),
+        ),
+        (
+            "notifications.sound_join_leave",
+            sound("voiceSounds", "soundJoinLeave"),
+        ),
+        (
+            "notifications.sound_mute_deafen",
+            sound("voiceSounds", "soundMuteDeafen"),
+        ),
+        (
+            "notifications.sound_connection",
+            sound("voiceSounds", "soundConnection"),
+        ),
         ("notifications.flash_taskbar", flag("flashTaskbar")),
         ("notifications.unread_badge", flag("unreadBadge")),
     ];
@@ -495,6 +583,17 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
             Some((def.key, def.check(value?)?))
         })
         .collect()
+}
+
+/// A sensitivity from before the current client's slider was linear in
+/// decibels, as the position that opens the microphone at the same level
+/// (its `gateScale.ts`); 100 stays "no gate".
+fn decibel_slider(position: f64) -> f64 {
+    if position >= 100.0 {
+        return 100.0;
+    }
+    let level_db = 20.0 * ((100.0 - position) / 100.0 * 0.1).log10();
+    ((-10.0 - level_db) / 60.0 * 100.0).clamp(0.0, 99.0).round()
 }
 
 /// The JSON object in `path`; a missing file is an empty object.
@@ -936,6 +1035,32 @@ mod tests {
         p.stop().await;
         assert_eq!(std::fs::read(data.join("pins.json")).unwrap(), body);
     }
+    /// Our own notification choices are from a newer build: none are taken
+    /// over (they would be lost at quit), and the report says so.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn a_newer_own_choices_file_takes_no_choices() {
+        let ours = Scratch::new("choices-ours");
+        let root = PersistRoot::At(ours.path().to_owned());
+        let prefs = BTreeMap::from([("mutedChannels:chat.example".into(), serde_json::json!([3]))]);
+        let found = Found {
+            notify: notify_choices::from_current_client(&prefs, |h| Some(h.to_owned()), 0),
+            ..Found::default()
+        };
+        let p = Persistence::open(&root);
+        assert_eq!(apply(&found, &p).settings, 1);
+        p.stop().await;
+
+        let file = owncord_persist::AppPaths::from_root(ours.path()).notifications_file();
+        std::fs::write(&file, br#"{"version":99,"servers":{}}"#).unwrap();
+        let p = Persistence::open(&root);
+        let report = apply(&found, &p);
+        assert_eq!(report.settings, 0);
+        assert_eq!(
+            report.issues,
+            vec![(ImportPart::Settings, ImportIssue::NotSaved)]
+        );
+        p.stop().await;
+    }
     /// The answer is kept across runs, so the first-run offer shows once:
     /// an import counts, and so does Not now.
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
@@ -1014,16 +1139,16 @@ mod tests {
         let report = ImportTarget::new(&p)
             .with_settings(Arc::clone(&settings))
             .apply(&found);
-        assert_eq!(report.settings, 7);
+        assert_eq!(report.settings, 8);
         let text = |k: &str| settings.get(k).and_then(|v| v.as_text().map(str::to_owned));
         assert_eq!(text("appearance.theme").as_deref(), Some("midnight"));
         assert_eq!(text("appearance.density").as_deref(), Some("compact"));
         assert_eq!(text("appearance.time_format").as_deref(), Some("24h"));
         assert_eq!(text("appearance.date_order").as_deref(), Some("dmy"));
-        assert_eq!(
-            settings.get("notifications.sounds"),
-            Some(SettingValue::Bool(false))
-        );
+        // The one switch that is gone here turned both chimes off.
+        for chime in ["notifications.sound_message", "notifications.sound_mention"] {
+            assert_eq!(settings.get(chime), Some(SettingValue::Bool(false)));
+        }
         assert_eq!(
             settings.get("voice.output_volume"),
             Some(SettingValue::Int(150))
@@ -1088,5 +1213,41 @@ mod tests {
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
         .collect();
         assert!(map_settings(&log).is_empty());
+    }
+
+    /// The slider of a client from before the decibel scale keeps the level
+    /// it opened at; a newer one keeps its position.
+    #[test]
+    fn the_sensitivity_slider_keeps_its_level_on_either_scale() {
+        let read = |rest: &[(&str, &str)]| {
+            let prefs: BTreeMap<String, String> = rest
+                .iter()
+                .map(|(k, v)| (format!("{PREF}{k}"), (*v).to_owned()))
+                .collect();
+            map_settings(&prefs)
+        };
+        let (auto, manual) = ("voice.auto_sensitivity", "voice.sensitivity");
+        let old = [("voiceSensitivity", "90")];
+        assert_eq!(
+            read(&old),
+            vec![
+                (auto, SettingValue::Bool(false)),
+                (manual, SettingValue::Int(50))
+            ]
+        );
+        let new = [
+            ("voiceSensitivity", "90"),
+            ("voiceSensitivityScale", "\"db\""),
+            ("autoInputSensitivity", "true"),
+        ];
+        assert_eq!(
+            read(&new),
+            vec![
+                (auto, SettingValue::Bool(true)),
+                (manual, SettingValue::Int(90))
+            ]
+        );
+        assert!((decibel_slider(100.0) - 100.0).abs() < 0.1);
+        assert!((decibel_slider(0.0) - 17.0).abs() < 0.1);
     }
 }

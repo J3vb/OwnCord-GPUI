@@ -415,6 +415,13 @@ pub enum SessionCommand {
         /// The channel, DM or thread.
         channel: ChannelId,
     },
+    /// Mark channels, DMs or threads as read without opening them: their
+    /// badges clear at once, the marks go out as the rate allows (kept
+    /// while offline).
+    MarkRead {
+        /// Which ones.
+        channels: Vec<ChannelId>,
+    },
     /// `voice_join` (the orchestrator decides `user_initiated`).
     VoiceJoin {
         /// The envelope id.
@@ -614,6 +621,7 @@ impl std::fmt::Debug for SessionCommand {
             Self::Send { .. } => "Send",
             Self::Retry { .. } => "Retry",
             Self::Discard { .. } => "Discard",
+            Self::MarkRead { .. } => "MarkRead",
             Self::Typing { .. } => "Typing",
             Self::VoiceJoin { .. } => "VoiceJoin",
             Self::VoiceLeave { .. } => "VoiceLeave",
@@ -1388,6 +1396,9 @@ struct Task {
     warm_saved: Option<crate::warm::WarmStart>,
     /// When the next save may run; `None` until the first `ready`.
     warm_next: Option<Instant>,
+    /// `mark_read`s wait: this attempt has no `auth_ok` yet, or its `ready`
+    /// is still to come (its counters are read less the marks still queued).
+    marks_held: bool,
     /// The channel the main pane of this session showed last.
     last_main: Option<ChannelId>,
     /// A save failed: the next one runs even without a change.
@@ -1463,6 +1474,7 @@ impl Task {
             warm_sink: p.warm.map(|w| w.sink),
             warm_saved: None,
             warm_next: None,
+            marks_held: true,
             last_main: None,
             warm_failed: Arc::new(AtomicBool::new(false)),
             clock: p.clock,
@@ -1919,6 +1931,7 @@ impl Task {
             replayed: false,
             voice_seqs: HashMap::new(),
         };
+        self.marks_held = true;
         let mut tasks = JoinSet::new();
         tasks.spawn(reader_task(
             reader,
@@ -1985,7 +1998,7 @@ impl Task {
             let backlog = self.voice_backlog();
             let typing_at = self.domain.next_typing_expiry();
             let action_at = self.actions.next_deadline();
-            let mark_at = self.domain.next_mark_at();
+            let mark_at = self.domain.next_mark_at().filter(|_| !self.marks_held);
             let presence_at = self.presence.due_at(Instant::now());
             let restart_ends = self.restart.as_ref().map(|r| r.drop_at + RESTART_GRACE);
             let outbox_at = connected
@@ -2430,6 +2443,7 @@ impl Task {
         let d = self.domain.server_mut().apply_auth_ok(ok);
         self.emit(d);
         ctx.expect_ready = ok.replay_source == ReplaySource::None;
+        self.marks_held = ctx.expect_ready;
         ctx.source_unknown = ok.replay_source == ReplaySource::Unknown;
         ctx.replayed = !ctx.expect_ready && !ctx.source_unknown;
         self.replay.auth_ok(!ctx.expect_ready, self.clock.now_ms());
@@ -2588,6 +2602,7 @@ impl Task {
                     .get_or_insert_with(|| Instant::now() + crate::warm::WARM_SAVE_EVERY);
                 self.start_list_read();
                 self.start_request_read();
+                self.marks_held = false;
                 self.send_marks(live);
                 // Windows of visible panes survive a ready; repaint them.
                 if let Some(me) = self.domain.me().map(|m| m.id) {
@@ -2794,6 +2809,7 @@ impl Task {
                     self.voice(VoiceSignal::State(s));
                 }
                 if changed {
+                    self.domain.voice_resynced();
                     let d = vec![self.domain.voice_roster_changed()];
                     self.emit(d);
                 }
@@ -3141,6 +3157,16 @@ impl Task {
                     }]);
                 }
             }
+            SessionCommand::MarkRead { channels } => {
+                let read = channels
+                    .into_iter()
+                    .filter_map(|c| self.domain.mark_read(c))
+                    .collect();
+                self.emit(read);
+                if let Some(l) = live {
+                    self.send_marks(l);
+                }
+            }
             SessionCommand::Typing { channel } => {
                 let now = Instant::now();
                 let refused = self
@@ -3357,6 +3383,9 @@ impl Task {
 
     /// Sends the `mark_read`s that are due.
     fn send_marks(&mut self, live: &Live) {
+        if self.marks_held {
+            return;
+        }
         for (channel_id, id) in self.domain.take_marks(Instant::now()) {
             let sent = write(
                 live,

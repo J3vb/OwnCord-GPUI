@@ -49,6 +49,8 @@ struct Sent(
     RefCell<Vec<ChannelId>>,
     /// Draft texts handed over to keep, in order.
     RefCell<Vec<(ChannelId, String)>>,
+    /// Marks as read, in order.
+    RefCell<Vec<Vec<ChannelId>>>,
 );
 
 struct Chat(Rc<Sent>);
@@ -142,6 +144,9 @@ impl ChatActions for Chat {
         _: &mut App,
     ) {
         self.0.11.borrow_mut().push((channel, draft.text));
+    }
+    fn mark_read(&self, _: SessionId, channels: Vec<ChannelId>, _: &mut App) {
+        self.0.12.borrow_mut().push(channels);
     }
     fn typing(&self, _: SessionId, channel: ChannelId, _: &mut App) {
         self.0.10.borrow_mut().push(channel);

@@ -12,9 +12,6 @@ use owncord_platform::tray::{TrayAction, TrayEntry, TrayEvent, TrayHandler};
 
 use crate::event::{PlatformEvent, PlatformEventSender, TrayCommand};
 
-/// Most unread messages the tooltip counts exactly.
-pub const MAX_COUNTED_UNREAD: u32 = 99;
-
 /// The tray's text, from the app's UI text table (D-35); this crate holds
 /// no UI strings.
 #[derive(Clone)]
@@ -25,9 +22,8 @@ pub struct TrayText {
     pub quit: String,
     /// The tooltip with nothing unread.
     pub tooltip: String,
-    /// The tooltip for a count of unread messages (at most
-    /// [`MAX_COUNTED_UNREAD`]) and whether more are unread.
-    pub tooltip_unread: Arc<dyn Fn(u32, bool) -> String + Send + Sync>,
+    /// The tooltip for a count of unread messages.
+    pub tooltip_unread: Arc<dyn Fn(u32) -> String + Send + Sync>,
 }
 
 impl fmt::Debug for TrayText {
@@ -85,7 +81,7 @@ impl TrayModel {
     pub fn menu(&self, text: &TrayText) -> TrayMenu {
         let tooltip = match self.unread {
             0 => text.tooltip.clone(),
-            n => (text.tooltip_unread)(n.min(MAX_COUNTED_UNREAD), n > MAX_COUNTED_UNREAD),
+            n => (text.tooltip_unread)(n),
         };
         TrayMenu {
             items: vec![
@@ -296,9 +292,7 @@ mod tests {
             open: "Open".into(),
             quit: "Quit".into(),
             tooltip: "App".into(),
-            tooltip_unread: Arc::new(|n, more| {
-                format!("App: {n}{} unread", if more { "+" } else { "" })
-            }),
+            tooltip_unread: Arc::new(|n| format!("App: {n} unread")),
         }
     }
 
@@ -353,7 +347,7 @@ mod tests {
         assert!(!m.set_unread(3));
         assert_eq!(m.menu(&text()).tooltip, "App: 3 unread");
         m.set_unread(500);
-        assert_eq!(m.menu(&text()).tooltip, "App: 99+ unread");
+        assert_eq!(m.menu(&text()).tooltip, "App: 500 unread");
         let state = m.menu(&text()).state(&dotted);
         assert_eq!(state.icon, Some(dotted), "unread: the dot");
         assert_eq!(state.label.as_deref(), Some("9+"));

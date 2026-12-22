@@ -25,11 +25,13 @@ pub mod files;
 #[cfg(feature = "fixtures")]
 pub mod fixtures;
 pub mod image_view;
+pub mod layout;
 pub mod media_layout;
 pub mod member_groups;
 pub mod member_list;
 pub mod message_window;
 pub mod navigator;
+pub mod notify_levels;
 pub mod pins;
 mod posting;
 pub mod requests;
@@ -42,19 +44,22 @@ pub mod source;
 pub mod threads;
 pub mod time;
 pub mod voice;
+pub mod voice_sounds;
 
-pub use activity::Activity;
+pub use activity::{Activity, Quiet, UnreadCounts};
 pub use channel_tree::{ChannelGroup, ChannelTree, GroupKey, VoiceParticipant, group_channels};
 pub use composer_draft::{ComposerDrafts, Draft, DraftKey, DraftReply};
 pub use direct::{DirectMessages, DmEntry, title_of};
 pub use dm_tabs::{DmTabs, MAX_OPEN_TABS};
 pub use dm_view::{DirectTab, DmView};
 pub use emoji_catalog::{EmojiCatalog, EmojiGroup, RecentEmoji};
+pub use layout::{FoldedRow, Layout};
 pub use media_layout::{Mosaic, Tile, is_picture};
 pub use member_groups::{GroupEntry, GroupKind, MemberGroup};
 pub use member_list::{Member, MemberList};
 pub use message_window::{GROUP_THRESHOLD_MS, JumpTo, ListChange, MessageWindow, WindowRow};
-pub use navigator::{Navigator, Route, RouteKind, SidePanel};
+pub use navigator::{GonePlace, Navigator, Route, RouteKind, SidePanel};
+pub use notify_levels::NotifyLevels;
 pub use owncord_client::types::VisiblePanes;
 pub use pins::PinChanges;
 pub use requests::DmRequests;
@@ -69,12 +74,14 @@ pub use settings_tab::{SettingsGroup, SettingsTab};
 pub use source::AccumulatorSource;
 pub use time::{
     DayLabel, RelUnit, TimeLabel, clock, day_label, full_date_time, local_time, now_unix,
-    now_unix_ms, parse_rfc3339, relative, time_label, today, until_next_day, until_tomorrow,
+    now_unix_ms, parse_rfc3339, relative, time_and_day, time_label, today, until_next_day,
+    until_tomorrow,
 };
 pub use voice::{
     CallFailure, Moderation, PanelPhase, SelfVoice, VoiceCall, VoiceControl, VoicePanel,
     VoiceRoster, format_call_timer,
 };
+pub use voice_sounds::{CallView, VoiceSounds};
 
 /// Local date and time of a row, as the view models compute it.
 pub use jiff::civil::{Date, DateTime};
