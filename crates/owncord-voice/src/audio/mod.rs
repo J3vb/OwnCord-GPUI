@@ -104,6 +104,11 @@ pub trait AudioIo: fmt::Debug + Send + Sync + 'static {
     /// The devices that can be opened now (the last list; asking starts a
     /// new one, so a later call sees hot-plug changes).
     fn devices(&self) -> Vec<DeviceInfo>;
+    /// The devices connected now: waits for a new list, not for ever. Off
+    /// the UI thread.
+    fn listed_devices(&self) -> Vec<DeviceInfo> {
+        self.devices()
+    }
     /// The devices to use from now on (also between calls).
     fn select(&self, devices: &DeviceSelection);
     /// How the microphone is processed and how loud the call plays, from now

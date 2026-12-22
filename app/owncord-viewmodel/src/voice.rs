@@ -96,6 +96,21 @@ pub struct SelfVoice {
 }
 
 impl SelfVoice {
+    /// The controls an earlier run saved. A deafen mutes, as the deafen
+    /// button does.
+    pub fn saved(muted: bool, deafened: bool, muted_before_deafen: bool) -> Self {
+        Self {
+            muted: muted || deafened,
+            deafened,
+            muted_before_deafen,
+        }
+    }
+
+    /// Undeafening keeps the mute.
+    pub fn muted_before_deafen(&self) -> bool {
+        self.muted_before_deafen
+    }
+
     /// The microphone is muted (deafening mutes it too).
     pub fn muted(&self) -> bool {
         self.muted

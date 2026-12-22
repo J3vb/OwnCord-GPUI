@@ -1566,6 +1566,10 @@ struct Task {
     gap_streak: u32,
     last_gap: Option<Instant>,
     outstanding_join: Option<(RequestId, ChannelId)>,
+    /// The last `voice_join` written, until it is refused. Its refusal still
+    /// counts after a token of the channel: that one may have answered an
+    /// earlier join.
+    last_join: Option<RequestId>,
     desk: call_frames::CallDesk,
     /// The last `voice_camera` written.
     camera_frame: Option<RequestId>,
@@ -1722,6 +1726,7 @@ impl Task {
             gap_streak: 0,
             last_gap: None,
             outstanding_join: None,
+            last_join: None,
             desk: call_frames::CallDesk::default(),
             camera_frame: None,
             video_cap: 0,
@@ -3380,7 +3385,7 @@ impl Task {
                 self.undo_refused(waits);
                 return None;
             }
-            if self.outstanding_join.is_some_and(|(r, _)| r == req) {
+            if self.last_join.take_if(|r| *r == req).is_some() {
                 self.outstanding_join = None;
                 self.voice(VoiceSignal::JoinFailed { request: req, code });
             }
@@ -3639,6 +3644,7 @@ impl Task {
                 };
                 if live.is_some_and(|l| write(l, Some(request), &join)) {
                     self.outstanding_join = Some((request, channel));
+                    self.last_join = Some(request);
                 } else {
                     self.voice(VoiceSignal::JoinFailed {
                         request,

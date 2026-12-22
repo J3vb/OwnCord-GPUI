@@ -13,8 +13,9 @@ use owncord_client::settings::registry;
 use owncord_ui::chrome::TopBarControl as _;
 use owncord_ui::components::live_badge;
 use owncord_ui::kit::{IconName, icon, tooltip};
+use owncord_ui::voice::{phase_text, tone_color, voice_buttons};
 use owncord_ui::{Button, ButtonKind, Key, MenuItem, MenuSide, Text, Theme, UserText};
-use owncord_viewmodel::{CallGrid, CallViewChoices};
+use owncord_viewmodel::{CallGrid, CallViewChoices, PanelPhase};
 
 use crate::call_view::CallView;
 use crate::popout::movable;
@@ -323,7 +324,12 @@ impl CallView {
         let c = t.colors;
         let voice = self.models.read(cx).voice.read(cx);
         let (controls, moderation, held) = (voice.controls(), voice.moderation(), voice.held());
-        let secured = voice.panel(Instant::now()).is_some_and(|p| p.secured);
+        let panel = voice.panel(Instant::now());
+        let secured = panel.is_some_and(|p| p.secured);
+        // Anything but connected is said, as the voice panel does.
+        let trouble = panel
+            .map(|p| p.phase)
+            .filter(|p| *p != PanelPhase::Connected);
         let channel = voice.channel_name();
         let people = self.grid(cx).people().len();
         let strip = self.grid(cx).choices().strip;
@@ -331,30 +337,26 @@ impl CallView {
         let camera = camera_on(&self.models, cx);
         let compact = self.compact();
 
-        let mic = match (moderation.muted, controls.muted()) {
-            (true, _) => (
-                IconName::MicOff,
-                Key::Unmute,
-                Key::MutedByModerator,
-                Look::Off,
-            ),
-            (_, true) => (IconName::MicOff, Key::Unmute, Key::Unmute, Look::Off),
-            _ => (IconName::Mic, Key::Mute, Key::Mute, Look::Plain),
+        let buttons = voice_buttons(voice);
+        let mic_look = if buttons.mic.icon == IconName::MicOff {
+            Look::Off
+        } else {
+            Look::Plain
         };
-        let ears = match (moderation.deafened, controls.deafened()) {
-            (true, _) => (
-                IconName::HeadphoneOff,
-                Key::Undeafen,
-                Key::DeafenedByModerator,
-                Look::Off,
-            ),
-            (_, true) => (
-                IconName::HeadphoneOff,
-                Key::Undeafen,
-                Key::Undeafen,
-                Look::Off,
-            ),
-            _ => (IconName::Headphones, Key::Deafen, Key::Deafen, Look::Plain),
+        let mic_word = if moderation.muted || controls.muted() {
+            Key::Unmute
+        } else {
+            Key::Mute
+        };
+        let ears_look = if buttons.deafen.icon == IconName::HeadphoneOff {
+            Look::Off
+        } else {
+            Look::Plain
+        };
+        let ears_word = if moderation.deafened || controls.deafened() {
+            Key::Undeafen
+        } else {
+            Key::Deafen
         };
         let line = {
             let text = Text::new(Key::CallLine)
@@ -386,14 +388,30 @@ impl CallView {
             .border_1()
             .border_color(c.border)
             .child(
-                dock_button("call-mute", mic.0, mic.1, mic.2, mic.3, compact, cx)
-                    .when(moderation.muted, |d| d.opacity(0.5).cursor_default())
-                    .on_click(cx.listener(|this, _, _, cx| this.press_mute(cx))),
+                dock_button(
+                    "call-mute",
+                    buttons.mic.icon,
+                    mic_word,
+                    buttons.mic.label,
+                    mic_look,
+                    compact,
+                    cx,
+                )
+                .when(buttons.mic.disabled, |d| d.opacity(0.5).cursor_default())
+                .on_click(cx.listener(|this, _, _, cx| this.press_mute(cx))),
             )
             .child(
-                dock_button("call-deafen", ears.0, ears.1, ears.2, ears.3, compact, cx)
-                    .when(moderation.deafened, |d| d.opacity(0.5).cursor_default())
-                    .on_click(cx.listener(|this, _, _, cx| this.press_deafen(cx))),
+                dock_button(
+                    "call-deafen",
+                    buttons.deafen.icon,
+                    ears_word,
+                    buttons.deafen.label,
+                    ears_look,
+                    compact,
+                    cx,
+                )
+                .when(buttons.deafen.disabled, |d| d.opacity(0.5).cursor_default())
+                .on_click(cx.listener(|this, _, _, cx| this.press_deafen(cx))),
             )
             .child(div().w(px(1.)).h(px(30.)).bg(c.border))
             .child(self.camera_button(camera, held, cx))
@@ -419,11 +437,20 @@ impl CallView {
                     .debug_selector(|| "call-line".into())
                     .flex_1()
                     .min_w_0()
-                    .truncate()
-                    .text_center()
+                    .flex()
+                    .justify_center()
+                    .gap(t.space.s2)
                     .text_size(t.text.sm)
                     .text_color(c.text_muted)
-                    .child(line),
+                    .child(div().min_w_0().truncate().child(line))
+                    .children(trouble.map(|phase| {
+                        let (key, tone) = phase_text(phase);
+                        div()
+                            .debug_selector(|| "call-phase".into())
+                            .flex_none()
+                            .text_color(tone_color(tone, cx))
+                            .child(Text::new(key).resolve())
+                    })),
             )
             .child(
                 dock_button(

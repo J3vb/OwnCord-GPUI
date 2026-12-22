@@ -117,6 +117,8 @@ pub struct Script {
     /// Hold `voice_token` replies until
     /// [`FakeServer::release_voice_tokens`] (a token in flight).
     pub hold_voice_tokens: bool,
+    /// `voice_join` frames wait for [`TestServer::release_voice_joins`].
+    pub hold_voice_joins: bool,
     /// Join-to-create hubs: a `voice_join` of the hub seats nobody and is
     /// answered with `voice_moved` (reason `temp_room`) naming the room.
     pub join_to_create: Vec<(i64, i64)>,
@@ -183,6 +185,7 @@ struct State {
     script: Script,
     log: Vec<(Option<String>, Value)>,
     held_tokens: Vec<(u64, String)>,
+    held_joins: Vec<(u64, Value, Option<String>)>,
     auths: u64,
     /// The last accepted `presence_update` per user (one per 10 s).
     presence_at: HashMap<i64, tokio::time::Instant>,
@@ -353,6 +356,7 @@ impl FakeServer {
                     script: Script::default(),
                     log: Vec::new(),
                     held_tokens: Vec::new(),
+                    held_joins: Vec::new(),
                     auths: 0,
                     presence_at: HashMap::new(),
                     statuses: HashMap::new(),
@@ -567,6 +571,19 @@ impl FakeServer {
         let held = std::mem::take(&mut st.held_tokens);
         for (conn, text) in held {
             st.push(conn, text);
+        }
+        drop(st);
+        self.touched();
+    }
+
+    /// Answers the joins held back by [`Script::hold_voice_joins`], in
+    /// order, and stops holding.
+    pub fn release_voice_joins(&self) {
+        let mut st = self.lock();
+        st.script.hold_voice_joins = false;
+        let held = std::mem::take(&mut st.held_joins);
+        for (conn, p, id) in held {
+            st.voice_join(conn, &p, id.as_deref());
         }
         drop(st);
         self.touched();
@@ -1111,6 +1128,10 @@ impl State {
             "thread_delete" => self.thread_delete(conn, p, id),
             "thread_follow" => self.thread_follow(conn, p, id),
             "sidebar_pin" => self.sidebar_pin(conn, p, id),
+            "voice_join" if self.script.hold_voice_joins => {
+                self.held_joins
+                    .push((conn, p.clone(), id.map(str::to_owned)));
+            }
             "voice_join" => self.voice_join(conn, p, id),
             "voice_leave" => self.voice_leave(conn),
             "voice_token_refresh" => self.voice_token_refresh(conn),

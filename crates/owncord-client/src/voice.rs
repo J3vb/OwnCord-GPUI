@@ -438,6 +438,7 @@ pub struct VoiceCounters {
 }
 
 /// The fields of a [`VoiceSignal::Token`].
+#[derive(Debug)]
 struct TokenSignal {
     channel: ChannelId,
     request: Option<RequestId>,
@@ -483,6 +484,9 @@ struct Stay {
     /// When its `voice_leave` is no longer expected; set once a later join
     /// was granted.
     expires: Option<Instant>,
+    asked: Instant,
+    /// The server has answered it.
+    answered: bool,
 }
 
 /// The held call's access token.
@@ -527,6 +531,10 @@ struct SessionVoice {
     /// The stays the last joins asked for, oldest first, until their
     /// `voice_leave` or refusal.
     stays: VecDeque<Stay>,
+    /// The last token that answered a join a later one replaced, with that
+    /// join: the call, if the server answers the later join of its channel
+    /// `ALREADY_JOINED`.
+    spare: Option<(Option<RequestId>, TokenSignal)>,
     /// When the socket last resumed since the held call was granted.
     resumed_at: Option<Instant>,
     /// When the last `voice_token_refresh` was queued.
@@ -653,7 +661,36 @@ impl SessionVoice {
             request,
             channel,
             expires: None,
+            asked: Instant::now(),
+            answered: false,
         });
+    }
+
+    /// A `voice_token` names no join. The server answers one connection's
+    /// joins in order, so it answers the oldest one of its channel that
+    /// still waits; returns that join's request.
+    fn answers(&mut self, channel: ChannelId, now: Instant) -> Option<RequestId> {
+        let at = self.stays.iter().position(|s| {
+            s.channel == channel && !s.answered && now < s.asked + JOIN_ANSWER_WAIT
+        })?;
+        self.answered_up_to(at);
+        Some(self.stays[at].request)
+    }
+
+    /// The join at `at` has its answer, so every join asked before it has
+    /// had one too.
+    fn answered_up_to(&mut self, at: usize) {
+        for stay in self.stays.iter_mut().take(at + 1) {
+            stay.answered = true;
+        }
+    }
+
+    /// The join `request` was refused: it asked for no stay.
+    fn stay_refused(&mut self, request: RequestId) {
+        if let Some(at) = self.stays.iter().position(|s| s.request == request) {
+            self.answered_up_to(at);
+            self.stays.remove(at);
+        }
     }
 
     /// The join `request` was granted: every stay asked for before it ended
@@ -1396,6 +1433,7 @@ impl VoiceOrchestrator {
                 auth_identity: auth_identity.filter(|k| Auth::identity_key_is_valid(k)),
                 volumes,
                 stays: VecDeque::new(),
+                spare: None,
                 resumed_at: None,
                 refreshed_at: None,
                 video_cap: 0,
@@ -1809,6 +1847,14 @@ impl VoiceOrchestrator {
         {
             return Ok(owner.request_id);
         }
+        // A second click while the first still waits: the server would
+        // refuse the second join.
+        if let Some(out) = s
+            .outstanding
+            .filter(|o| o.channel == channel && o.why == JoinWhy::User && password.is_none())
+        {
+            return Ok(out.request);
+        }
         let handle = s.handle.clone();
         // Room for every command this join queues on the session (a pending
         // leave, then the join) is reserved before anything changes, so
@@ -2033,6 +2079,7 @@ impl VoiceOrchestrator {
             .command(room, SessionCommand::VoiceLeave { reply })
             .is_ok();
         s.leave_unsent = !queued;
+        s.spare = None;
         queued
     }
 
@@ -2227,8 +2274,11 @@ impl VoiceOrchestrator {
     /// One signal from `session`'s core, in order.
     pub fn on_signal(&self, session: SessionId, signal: VoiceSignal) {
         // Read before the state lock: no other lock is taken under it.
-        let devices =
-            matches!(signal, VoiceSignal::Token { .. }).then(|| self.devices.borrow().clone());
+        let devices = matches!(
+            signal,
+            VoiceSignal::Token { .. } | VoiceSignal::JoinFailed { .. }
+        )
+        .then(|| self.devices.borrow().clone());
         let mut st = self.lock();
         if !st.sessions.get(&session).is_some_and(|s| s.gate_open) {
             self.counters.gated.fetch_add(1, Ordering::Relaxed);
@@ -2310,6 +2360,7 @@ impl VoiceOrchestrator {
                     s.server_left = None;
                     // A new socket: no older `voice_leave` comes any more.
                     s.stays.clear();
+                    s.spare = None;
                 }
                 if let Some(owner) = held_here
                     && !after_restart
@@ -2563,19 +2614,31 @@ impl VoiceOrchestrator {
                 self.end_by_server(st, session, owner, reason, ownership);
             }
             VoiceSignal::JoinFailed { request, code } => {
-                let refused = st
-                    .sessions
-                    .get_mut(&session)
-                    .and_then(|s| s.outstanding.take_if(|o| o.request == request));
-                let Some(out) = refused else { return };
-                if let Some(s) = st.sessions.get_mut(&session) {
-                    s.stays.retain(|stay| stay.request != request);
-                    if out.leave_on_refusal {
-                        Self::queue_leave(s, None, None);
+                let attempt = st.attempt;
+                let Some(s) = st.sessions.get_mut(&session) else {
+                    return;
+                };
+                // Also for a join another replaced: no token is due for it.
+                s.stay_refused(request);
+                let Some(out) = s.outstanding.take_if(|o| o.request == request) else {
+                    return;
+                };
+                let back = held_here.is_some_and(|o| o.channel == out.channel);
+                let joined = code == Some(WsErrorCode::AlreadyJoined);
+                if joined && !back && out.attempt == attempt {
+                    let spare = s.spare.take_if(|(_, t)| t.channel == out.channel);
+                    if let Some((answered, token)) = spare {
+                        if let Some(answered) = answered {
+                            s.stay_granted(answered, Instant::now());
+                        }
+                        self.grant(st, session, out, token, devices);
+                        return;
                     }
                 }
-                let back = held_here.is_some_and(|o| o.channel == out.channel);
-                if back && code == Some(WsErrorCode::AlreadyJoined) {
+                if out.leave_on_refusal {
+                    Self::queue_leave(s, None, None);
+                }
+                if back && joined {
                     // Back to the call the user never left.
                     return;
                 }
@@ -2654,6 +2717,9 @@ impl VoiceOrchestrator {
             let held = held_here.map(|o| o.request_id);
             if me == Some(user) && s.leave_ends_earlier_stay(channel, held, now) {
                 return;
+            }
+            if me == Some(user) {
+                s.spare.take_if(|(_, t)| t.channel == channel);
             }
         }
         if let Some(owner) = held_here
@@ -2747,8 +2813,9 @@ impl VoiceOrchestrator {
         let Some(s) = st.sessions.get_mut(&session) else {
             return;
         };
+        let answered = t.request.or_else(|| s.answers(t.channel, now));
         let matches = s.outstanding.is_some_and(|o| {
-            o.attempt == attempt && t.request.map_or(o.channel == t.channel, |r| r == o.request)
+            o.attempt == attempt && answered.map_or(o.channel == t.channel, |r| r == o.request)
         });
         let Some(out) = s.outstanding.filter(|_| matches) else {
             if let Some(owner) = held.filter(|o| holds && o.channel == t.channel)
@@ -2767,6 +2834,7 @@ impl VoiceOrchestrator {
                 // The server joined for a join that one replaced. A leave
                 // now could end what it is granted.
                 newer.leave_on_refusal = true;
+                s.spare = Some((answered, t));
                 return;
             }
             let held = held.filter(|_| holds);
@@ -2788,7 +2856,26 @@ impl VoiceOrchestrator {
             return;
         };
         s.outstanding = None;
+        self.grant(st, session, out, t, devices);
+    }
+
+    /// The server has joined the user to the channel of `out`, with `t`.
+    fn grant(
+        &self,
+        st: &mut State,
+        session: SessionId,
+        out: Outstanding,
+        t: TokenSignal,
+        devices: DeviceSelection,
+    ) {
+        let now = Instant::now();
+        let held = st.held;
+        let holds = held.is_some_and(|o| o.session_id == session);
+        let Some(s) = st.sessions.get_mut(&session) else {
+            return;
+        };
         s.server_left = None;
+        s.spare = None;
         // Only a resume from here on replays what happened to this call.
         s.resumed_at = None;
         s.stay_granted(out.request, now);

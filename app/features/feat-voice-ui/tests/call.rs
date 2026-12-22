@@ -410,6 +410,31 @@ fn f_and_escape_and_a_double_click_switch_the_full_screen(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn something_that_takes_the_focus_ends_the_full_screen(cx: &mut TestAppContext) {
+    let mut c = Call::standard(cx);
+    c.vcx.update(|w, _| w.activate_window());
+    c.click("tile-camera-4");
+    c.vcx.simulate_keystrokes("f");
+    assert!(c.shown("call-full-screen"));
+
+    // Another program in front leaves it.
+    c.vcx.deactivate_window();
+    c.vcx.run_until_parked();
+    assert!(c.shown("call-full-screen"));
+    c.vcx.update(|w, _| w.activate_window());
+    c.vcx.run_until_parked();
+    assert!(c.shown("call-full-screen"));
+
+    // A dialog takes the focus.
+    c.vcx.update(|w, cx| {
+        let dialog = cx.focus_handle();
+        w.focus(&dialog, cx);
+    });
+    c.vcx.run_until_parked();
+    assert!(!c.shown("call-full-screen") && c.shown("call-dock"));
+}
+
+#[gpui::test]
 fn nobody_sees_the_camera_before_it_is_turned_on(cx: &mut TestAppContext) {
     let mut c = Call::open(cx, CameraState::Off, size(px(1200.), px(800.)));
     c.pictures.add_preview(HD, 10);
@@ -637,4 +662,33 @@ fn the_call_buttons_work_in_a_narrow_window_too(cx: &mut TestAppContext) {
     assert!(matches!(asked[0], Asked::Control(_)), "{asked:?}");
     c.click("call-leave");
     assert_eq!(c.asked(), [Asked::Leave(session())]);
+}
+
+/// The call view says when the call has no connection, in its own window too.
+#[gpui::test]
+fn a_call_that_reconnects_says_so(cx: &mut TestAppContext) {
+    let mut c = Call::standard(cx);
+    assert!(!c.shown("call-phase"));
+    let owner = VoiceOwner {
+        session_id: session(),
+        channel: ChannelId::new(5).unwrap(),
+        join_attempt: JoinAttempt(1),
+        request_id: RequestId::from_random_bytes([1; 16]),
+    };
+    let status = CallStatus::Held {
+        owner,
+        media: CallMedia {
+            state: Some(EngineState::Reconnecting),
+            was_connected: true,
+            ..CallMedia::default()
+        },
+        moved: false,
+    };
+    c.vcx.update(|_, cx| {
+        c.models.update(cx, |m, cx| {
+            m.set_call_status(status, std::time::Instant::now(), cx);
+        });
+    });
+    c.vcx.run_until_parked();
+    assert!(c.shown("call-phase"));
 }

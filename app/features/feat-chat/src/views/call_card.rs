@@ -15,7 +15,7 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{
     App, Bounds, Context, Entity, FontWeight, Global, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, Point, Render, SharedString, Styled as _, Subscription, Task,
-    Window, div, px,
+    Window, deferred, div, px,
 };
 use owncord_client::types::{ChannelId, IncomingCall, SessionId, UserStatus};
 use owncord_ui::components::Avatar;
@@ -268,7 +268,7 @@ impl Render for CallCard {
             avatar = avatar.status(status, c.bg_secondary);
         }
         let call = (session, ring.channel);
-        div()
+        let card = div()
             // Another call's card is another element: a press that began on
             // this one is no click there.
             .id(SharedString::from(format!(
@@ -365,7 +365,9 @@ impl Render for CallCard {
                         .w(gpui::relative(part))
                         .when(part > 0., |d| d.bg(c.green)),
                 ),
-            )
-            .into_any_element()
+            );
+        // Deferred: a video over the whole screen is too, and this comes
+        // after it.
+        deferred(card).into_any_element()
     }
 }
