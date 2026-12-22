@@ -1396,6 +1396,24 @@ pub enum Key {
     Downloading,
     /// "Download failed".
     DownloadFailed,
+    /// "Download failed: server returned {status}".
+    DownloadFailedStatus,
+    /// "Download failed: no connection".
+    DownloadNoConnection,
+    /// "Download failed: the file is too large".
+    DownloadTooLarge,
+    /// "Download failed: the file could not be written".
+    DownloadNotWritten,
+    /// "Copy Image" (a picture's menu).
+    PictureCopy,
+    /// "Copy Link".
+    PictureCopyLink,
+    /// "Open Link".
+    PictureOpenLink,
+    /// "Save Image".
+    PictureSave,
+    /// "Spoiler": the cover of a picture marked as one.
+    PictureSpoiler,
     /// "Play" (an audio clip).
     ClipPlay,
     /// "Pause" (an audio clip).
@@ -2975,6 +2993,15 @@ fn english(key: Key) -> &'static str {
         Key::Download => "Download",
         Key::Downloading => "Downloading {percent}%",
         Key::DownloadFailed => "Download failed",
+        Key::DownloadFailedStatus => "Download failed: server returned {status}",
+        Key::DownloadNoConnection => "Download failed: no connection",
+        Key::DownloadTooLarge => "Download failed: the file is too large",
+        Key::DownloadNotWritten => "Download failed: the file could not be written",
+        Key::PictureCopy => "Copy Image",
+        Key::PictureCopyLink => "Copy Link",
+        Key::PictureOpenLink => "Open Link",
+        Key::PictureSave => "Save Image",
+        Key::PictureSpoiler => "Spoiler",
         Key::ClipPlay => "Play",
         Key::ClipPause => "Pause",
         Key::ClipMute => "Mute clips",

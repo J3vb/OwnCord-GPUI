@@ -14,10 +14,13 @@ use std::time::Duration;
 use gpui::{App, AppContext as _, Entity, Global};
 use owncord_bridge::Tokio;
 use owncord_client::downloads::{
-    FileSaver, SaveError, clean_file_name, downloads_dir, fetch_for_opening, open_path,
+    FileSaver, SaveError, clean_file_name, downloads_dir, fetch_for_opening, image_file_name,
+    open_path, save_bytes,
 };
 use owncord_client::images::BoxFuture;
 use owncord_client::types::{Attachment, SessionId};
+
+use crate::Pictures;
 
 /// How often a card redraws its progress while a download runs.
 const PROGRESS_EVERY: Duration = Duration::from_millis(250);
@@ -33,7 +36,7 @@ pub enum Download {
         size: u64,
     },
     /// The last try failed.
-    Failed,
+    Failed(SaveError),
 }
 
 impl Download {
@@ -45,7 +48,7 @@ impl Download {
                 let pct = done.saturating_mul(100).checked_div(*size).unwrap_or(0);
                 Some(u8::try_from(pct.min(100)).unwrap_or(100))
             }
-            Self::Failed => None,
+            Self::Failed(_) => None,
         }
     }
 }
@@ -105,6 +108,48 @@ impl Downloads {
             if let Ok(Ok(Some(dest))) = chosen.await {
                 cx.update(|cx| {
                     Self::save_to(session, &id, size, dest, cx);
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Fetches the image at `url` on another site through the broker, asks
+    /// where to save it (offering `name`), then writes it there. The caller
+    /// has the user's consent (UI-21). Its download goes by the URL.
+    pub fn save_external(session: SessionId, url: &Arc<str>, name: &str, cx: &mut App) {
+        let (Some(d), Some(fetch), Some(handle)) = (
+            cx.try_global::<Self>().cloned(),
+            Pictures::fetcher(cx),
+            cx.try_global::<Tokio>().and_then(|t| t.0.handle()),
+        ) else {
+            return;
+        };
+        if Self::running(session, url, cx) {
+            return;
+        }
+        let (url, name) = (Arc::clone(url), name.to_owned());
+        let bytes = {
+            let url = Arc::clone(&url);
+            handle.spawn(async move { fetch.external(session, url).await })
+        };
+        cx.spawn(async move |cx| {
+            let Ok(Ok(bytes)) = bytes.await else {
+                d.jobs.update(cx, |j, cx| {
+                    let failed = Download::Failed(SaveError::Network(None));
+                    j.jobs.insert((session, url), failed);
+                    cx.notify();
+                });
+                return;
+            };
+            let name = image_file_name(&name, &bytes);
+            let chosen = cx.update(|cx| cx.prompt_for_new_path(&downloads_dir(), Some(&name)));
+            if let Ok(Ok(Some(dest))) = chosen.await {
+                cx.update(|cx| {
+                    let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+                    let done = Arc::new(AtomicU64::new(0));
+                    let job = save_bytes(bytes, dest, Arc::clone(&done));
+                    Self::run(&d, session, &url, size, done, job, None, cx);
                 });
             }
         })
@@ -211,16 +256,20 @@ impl Downloads {
             }
         });
         cx.spawn(async move |cx| {
-            let ok = matches!(job.await, Ok(Ok(_)));
+            // The job's own end is not waited for without its runtime.
+            let done = job.await.unwrap_or(Err(SaveError::NoSession));
             drop(progress);
             drop(jobs.update(cx, |j, cx| {
-                if ok {
-                    j.jobs.remove(&key);
-                    if let Some(path) = &then_open {
-                        cx.open_with_system(path);
+                match done {
+                    Ok(_) => {
+                        j.jobs.remove(&key);
+                        if let Some(path) = &then_open {
+                            cx.open_with_system(path);
+                        }
                     }
-                } else {
-                    j.jobs.insert(key, Download::Failed);
+                    Err(why) => {
+                        j.jobs.insert(key, Download::Failed(why));
+                    }
                 }
                 cx.notify();
             }));

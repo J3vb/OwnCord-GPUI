@@ -43,6 +43,20 @@ fn delivery(state: &RowState) -> Delivery {
 /// Spoilers the reader opened, per message; one open window's worth.
 pub(crate) type Revealed = Rc<RefCell<HashMap<MessageKey, Rc<HashSet<u32>>>>>;
 
+/// Marks the ids of a message's pictures in [`Revealed`], apart from the
+/// spoilers in its text.
+const PICTURE_SPOILER: u32 = 1 << 31;
+
+/// Opens spoiler `id` of message `key`.
+fn reveal(ctx: &RowContext, key: MessageKey, id: u32, window: &mut Window) {
+    let mut map = ctx.revealed.borrow_mut();
+    let set = map.entry(key).or_default();
+    if !set.contains(&id) {
+        Rc::make_mut(set).insert(id);
+        window.refresh();
+    }
+}
+
 /// The names rows resolve; the shell swaps in a new index when they change.
 pub(crate) type Names = Rc<RefCell<Rc<NameIndex>>>;
 
@@ -317,7 +331,16 @@ fn row(
     } else {
         Arc::clone(&r.row.attachments)
     };
-    let pictures = super::pictures::blocks(ctx.session, ix, &stored, &opener, window, cx);
+    let cover = |n: usize, a: &owncord_client::types::Attachment| {
+        let id = PICTURE_SPOILER | u32::try_from(n).unwrap_or(0);
+        let open = (ctx.revealed.borrow().get(&key)).is_some_and(|set| set.contains(&id));
+        (!open && owncord_client::uploads::is_spoiler_name(&a.filename)).then(|| {
+            let ctx = Rc::clone(ctx);
+            Rc::new(move |window: &mut Window, _: &mut App| reveal(&ctx, key, id, window))
+                as super::pictures::Reveal
+        })
+    };
+    let pictures = super::pictures::blocks(ctx.session, ix, &stored, &opener, &cover, window, cx);
     let files = super::files::cards(ctx.session, ix, &stored, cx);
     let link_cards = ctx.models.read(cx).link_cards(ctx.session);
     let (models, session) = (&ctx.models, ctx.session);
@@ -422,14 +445,7 @@ fn on_action(
     cx: &mut App,
 ) {
     match action {
-        RichAction::Spoiler(id) => {
-            let mut map = ctx.revealed.borrow_mut();
-            let set = map.entry(key).or_default();
-            if !set.contains(&id) {
-                Rc::make_mut(set).insert(id);
-                window.refresh();
-            }
-        }
+        RichAction::Spoiler(id) => reveal(ctx, key, id, window),
         RichAction::Link(ix) => match link_to_open(rich, ix) {
             LinkOpen::Open(url) => cx.open_url(&url),
             // The ask before leaving for an untrusted host is a later

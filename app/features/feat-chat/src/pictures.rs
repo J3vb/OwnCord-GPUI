@@ -70,6 +70,11 @@ impl Pictures {
         cx.try_global::<Self>().map(|p| p.tick.clone())
     }
 
+    /// What the pictures are fetched with.
+    pub(crate) fn fetcher(cx: &App) -> Option<Arc<dyn MediaFetch>> {
+        cx.try_global::<Self>().map(|p| Arc::clone(&p.fetch))
+    }
+
     /// Attachment `id` of `session` decoded for a box of `width` x `height`
     /// physical pixels; starts loading it if needed.
     pub fn attachment(

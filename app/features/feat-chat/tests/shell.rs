@@ -4571,7 +4571,7 @@ fn a_failed_full_size_decode_keeps_the_small_one_and_retries_once(cx: &mut TestA
 }
 
 /// An image link the user let load joins the message's pictures; it has
-/// Open original and no Save, and on Linux, whose clipboard takes no
+/// Open original and Save, and on Linux, whose clipboard takes no
 /// images (G-455), its Copy copies the link while an attachment has none.
 #[gpui::test]
 fn an_image_link_steps_with_the_attachments_and_opens_in_the_browser(cx: &mut TestAppContext) {
@@ -4583,7 +4583,7 @@ fn an_image_link_steps_with_the_attachments_and_opens_in_the_browser(cx: &mut Te
     click(&mut vcx, "external-open-12-0");
     assert_eq!(viewer(&shell, &mut vcx), Some((1, 2)));
     assert!(vcx.debug_bounds("image-viewer-open").is_some());
-    assert!(vcx.debug_bounds("image-viewer-save").is_none());
+    assert!(vcx.debug_bounds("image-viewer-save").is_some());
     if cfg!(target_os = "linux") {
         click(&mut vcx, "image-viewer-copy");
         let copied = vcx.read_from_clipboard().and_then(|c| c.text());
@@ -4842,3 +4842,82 @@ mod rows;
 
 #[path = "shell/uploads.rs"]
 mod uploads;
+
+/// A click on the picture in the viewer zooms to 300% and back; the end of
+/// a drag is no click.
+#[gpui::test]
+fn a_click_in_the_viewer_zooms_and_a_drag_does_not(cx: &mut TestAppContext) {
+    let (shell, mut vcx, _, _, _) = with_pictures(cx, "trip", &["p0", "p1"], 0);
+    click(&mut vcx, "picture-12-0");
+    assert!(drawn_soon(&mut vcx, "image-viewer-picture"));
+    let zoom = |vcx: &mut VisualTestContext| vcx.update(|_, cx| shell.read(cx).viewer_zoom(cx));
+    click(&mut vcx, "image-viewer-picture");
+    assert_eq!(zoom(&mut vcx), Some(300));
+    let from = gpui::point(px(640.), px(360.));
+    vcx.simulate_mouse_down(from, gpui::MouseButton::Left, gpui::Modifiers::default());
+    let to = from + gpui::point(px(30.), px(0.));
+    vcx.simulate_mouse_move(to, gpui::MouseButton::Left, gpui::Modifiers::default());
+    vcx.simulate_mouse_up(to, gpui::MouseButton::Left, gpui::Modifiers::default());
+    assert_eq!(zoom(&mut vcx), Some(300), "that was a drag");
+    vcx.simulate_click(from, gpui::Modifiers::default());
+    assert_eq!(zoom(&mut vcx), Some(100));
+}
+
+/// Edge case (a): a picture marked as a spoiler is covered and not loaded
+/// until its cover is clicked. The viewer leaves it out among the others,
+/// and shows it alone when opened on it.
+#[gpui::test]
+fn a_spoiler_picture_is_covered_and_opens_alone(cx: &mut TestAppContext) {
+    let (shell, mut vcx, _, _, _) = with_pictures(cx, "trip", &["p0", "SPOILER_p1", "p2"], 0);
+    assert!(vcx.debug_bounds("picture-spoiler-12-1").is_some());
+    assert!(vcx.debug_bounds("picture-12-1").is_none());
+    click(&mut vcx, "picture-12-2");
+    assert_eq!(viewer(&shell, &mut vcx), Some((1, 2)), "p0 and p2");
+    vcx.simulate_keystrokes("escape");
+
+    click(&mut vcx, "picture-spoiler-12-1");
+    assert_eq!(viewer(&shell, &mut vcx), None, "the first click reveals");
+    assert!(vcx.debug_bounds("picture-spoiler-12-1").is_none());
+    click(&mut vcx, "picture-12-1");
+    assert_eq!(viewer(&shell, &mut vcx), Some((0, 1)));
+}
+
+/// A right click on a picture opens the picture's menu, in the message and
+/// in the viewer; next to it, the message's.
+#[gpui::test]
+fn a_right_click_on_a_picture_opens_its_menu(cx: &mut TestAppContext) {
+    let (shell, mut vcx, _, _, _) = with_pictures(cx, "https://i.example.net/cat.png", &[], 0);
+    assert!(drawn_soon(&mut vcx, "external-open-12-0"));
+    let right = |vcx: &mut VisualTestContext, at: gpui::Point<Pixels>| {
+        vcx.simulate_mouse_down(at, gpui::MouseButton::Right, gpui::Modifiers::default());
+        vcx.simulate_mouse_up(at, gpui::MouseButton::Right, gpui::Modifiers::default());
+        vcx.run_until_parked();
+    };
+    let copy_link = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new())));
+        // Copy Image comes first where the clipboard takes images.
+        let presses = if cfg!(any(target_os = "linux", target_os = "freebsd")) {
+            1
+        } else {
+            2
+        };
+        for _ in 0..presses {
+            vcx.simulate_keystrokes("down");
+        }
+        vcx.simulate_keystrokes("enter");
+        vcx.run_until_parked();
+        vcx.update(|_, cx| cx.read_from_clipboard().and_then(|i| i.text()))
+    };
+    let at = bounds(&mut vcx, "external-open-12-0").center();
+    right(&mut vcx, at);
+    let url = Some("https://i.example.net/cat.png".to_owned());
+    assert_eq!(copy_link(&mut vcx), url);
+
+    click(&mut vcx, "external-open-12-0");
+    assert!(viewer(&shell, &mut vcx).is_some());
+    assert!(drawn_soon(&mut vcx, "image-viewer-picture"));
+    let at = bounds(&mut vcx, "image-viewer-picture").center();
+    right(&mut vcx, at);
+    assert_eq!(copy_link(&mut vcx), url);
+    assert!(viewer(&shell, &mut vcx).is_some(), "still open");
+}
