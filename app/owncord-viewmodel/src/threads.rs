@@ -7,6 +7,8 @@ use std::sync::Arc;
 
 use owncord_client::types::{ChannelId, MessageId, SessionId, ThreadRow};
 
+use crate::parse_rfc3339;
+
 /// The threads per session.
 #[derive(Debug, Default, Clone)]
 pub struct ThreadList {
@@ -35,6 +37,25 @@ impl ThreadList {
             .get(&session)?
             .iter()
             .find(|t| t.starter == Some(message))
+    }
+
+    /// The open threads of `parent` the viewer follows, the one with the
+    /// newest reply first.
+    pub fn followed(&self, session: SessionId, parent: ChannelId) -> Vec<Arc<ThreadRow>> {
+        let mut out: Vec<Arc<ThreadRow>> = self
+            .by_session
+            .get(&session)
+            .into_iter()
+            .flat_map(|l| l.iter())
+            .filter(|t| t.parent == parent && !t.archived && t.following == Some(true))
+            .cloned()
+            .collect();
+        let at = |t: &ThreadRow| {
+            let time = t.last_message_at.as_deref().unwrap_or(&t.created_at);
+            parse_rfc3339(time).unwrap_or_default()
+        };
+        out.sort_by(|a, b| at(b).cmp(&at(a)).then(b.id.cmp(&a.id)));
+        out
     }
 
     /// Forgets an ended session.

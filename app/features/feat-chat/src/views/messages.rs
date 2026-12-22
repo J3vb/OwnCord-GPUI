@@ -328,13 +328,22 @@ fn row(
         .filter(|_| r.starts_day)
         .map(|local| day_text(day_label(local.date(), today)));
     if let Some(line) = kind_line(&r.row, &ctx.models, ctx.session, cx) {
-        // The pins panel is the main channel's; a DM popup's row has no link
-        // to it.
-        let main = ctx.models.read(cx).navigator.read(cx).main_channel() == Some(r.row.channel);
+        // The pins panel is the main channel's, and an open thread has its
+        // own list; a DM popup's row has no link.
+        let nav = ctx.models.read(cx).navigator.read(cx);
+        let main = nav.main_channel() == Some(r.row.channel);
+        let thread = nav.thread_panel() == Some(r.row.channel);
         let shell = ctx.shell.clone();
-        let pins = main.then(|| -> super::kind_row::Open {
+        let pins = (main || thread).then(|| -> super::kind_row::Open {
             Rc::new(move |_, cx| {
-                shell.update(cx, |s, cx| s.open_pins(cx)).ok();
+                let open = |s: &mut ServerShell, cx: &mut gpui::Context<ServerShell>| {
+                    if main {
+                        s.open_pins(cx);
+                    } else {
+                        s.open_thread_pins(cx);
+                    }
+                };
+                shell.update(cx, open).ok();
             })
         });
         let message = r.row.reply.as_ref().map(|p| p.id).map(|message| {

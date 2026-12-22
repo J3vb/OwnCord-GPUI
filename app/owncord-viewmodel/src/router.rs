@@ -275,18 +275,19 @@ impl ViewModels {
     }
 
     /// `text` as it is sent to `session`: typed `:joy:` shortcodes become
-    /// their emoji, except the server's own, which are sent as typed.
-    pub fn with_emoji(&self, session: SessionId, text: &str) -> String {
+    /// their emoji in the chosen skin tone, except the server's own, which are sent as typed.
+    pub fn with_emoji(&self, session: SessionId, text: &str, cx: &App) -> String {
         if !self.emoji_known(session) {
             return text.to_owned();
         }
         let own = self.emoji(session);
         let catalog = crate::EmojiCatalog::get();
+        let tone = self.recent_emoji.read(cx).tone();
         owncord_text::shortcodes::replace_shortcodes(text, |name| {
             if own.iter().any(|e| *e.shortcode == *name) {
                 return None;
             }
-            catalog.by_name(name)
+            catalog.by_name(name).map(|ch| tone.apply(ch))
         })
     }
 
@@ -405,6 +406,7 @@ impl ViewModels {
                         t.set(session, Arc::clone(threads));
                         cx.notify();
                     });
+                    out.activity |= self.activity.update(cx, |a, _| a.apply(delta));
                 }
                 DeltaKind::PoliciesChanged { policies } => {
                     let cards = self.link_cards(session) != policies.link_cards;

@@ -59,6 +59,14 @@ pub struct ThreadPanel {
     _subs: Vec<Subscription>,
 }
 
+/// The hide times the server takes, with their labels.
+const HIDE_TIMES: [(u32, Key); 4] = [
+    (60, Key::ThreadHideHour),
+    (1440, Key::ThreadHideDay),
+    (4320, Key::ThreadHideDays),
+    (10080, Key::ThreadHideWeek),
+];
+
 impl ThreadPanel {
     pub(crate) fn new(
         models: Entity<ViewModels>,
@@ -359,10 +367,11 @@ impl ThreadPanel {
         };
         let rights = p.rights(cx);
         let weak = panel.downgrade();
+        let weak_panel = weak.clone();
         let set = |label, name, archived, locked| {
             let weak = weak.clone();
             MenuItem::new(Text::new(label), move |_, cx| {
-                drop(weak.update(cx, |p, cx| p.change(archived, locked, cx)));
+                drop(weak.update(cx, |p, cx| p.change(archived, locked, None, cx)));
             })
             .icon(name)
         };
@@ -375,6 +384,8 @@ impl ThreadPanel {
                 })
                 .icon(IconName::Pencil),
             );
+            items.push(Self::hide_times(&weak_panel, row.auto_archive_minutes));
+            items.push(MenuItem::separator());
             let label = if row.archived {
                 Key::ThreadUnarchive
             } else {
@@ -401,8 +412,26 @@ impl ThreadPanel {
         items
     }
 
-    /// Archives, locks, or takes either back.
-    fn change(&mut self, archived: Option<bool>, locked: Option<bool>, cx: &mut Context<Self>) {
+    /// The quiet times after which the thread is archived, `now` picked.
+    fn hide_times(panel: &WeakEntity<Self>, now: u32) -> MenuItem {
+        let items = HIDE_TIMES.into_iter().map(|(minutes, label)| {
+            let panel = panel.clone();
+            MenuItem::new(Text::new(label), move |_, cx| {
+                drop(panel.update(cx, |p, cx| p.change(None, None, Some(minutes), cx)));
+            })
+            .picked(minutes == now)
+        });
+        MenuItem::submenu(Text::new(Key::ThreadHideAfter), items.collect()).icon(IconName::Clock)
+    }
+
+    /// Archives, locks, or takes either back, or sets the hide time.
+    fn change(
+        &mut self,
+        archived: Option<bool>,
+        locked: Option<bool>,
+        auto_archive_minutes: Option<u32>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(open) = self.open.as_ref() else {
             return;
         };
@@ -411,7 +440,7 @@ impl ThreadPanel {
             name: None,
             archived,
             locked,
-            auto_archive_minutes: None,
+            auto_archive_minutes,
         };
         self.chat.thread_action(open.session, action, cx).detach();
     }
@@ -617,6 +646,20 @@ impl Render for ThreadPanel {
                 .with_menu_from(move |cx| Self::menu(&panel, cx)),
             )
         });
+        let pins = {
+            let shell = self.shell.clone();
+            div().debug_selector(|| "thread-pins-button".into()).child(
+                Button::icon(
+                    "thread-pins-button",
+                    IconName::Pin,
+                    Text::new(Key::ThreadPins),
+                )
+                .small()
+                .on_click(move |_, cx| {
+                    drop(shell.update(cx, |s, cx| s.toggle_thread_pins(cx)));
+                }),
+            )
+        };
         let archived = row.as_ref().is_some_and(|r| r.archived);
         let writable = self.may_write(cx);
         let close = div().debug_selector(|| "thread-close".into()).child(
@@ -674,6 +717,7 @@ impl Render for ThreadPanel {
                             ),
                     )
                     .child(follow)
+                    .child(pins)
                     .children(more)
                     .child(close),
             )

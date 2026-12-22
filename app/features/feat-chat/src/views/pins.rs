@@ -2,7 +2,8 @@
 //! member list, opened by the top bar's pin button for the main pane's
 //! channel. Each card shows the author, the date, Unpin (where the viewer
 //! may pin) and the text. The list is read when the panel opens, again on
-//! every pin change in the channel and after a reconnect.
+//! every pin change in the channel and after a reconnect. A thread's pinned
+//! messages drop down over the thread (UI-76), with the same cards.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -38,6 +39,15 @@ pub(crate) struct PinsList {
     _read: Task<()>,
 }
 
+/// Which list of pinned messages.
+#[derive(Debug, Clone, Copy)]
+enum Slot {
+    /// The right panel's, of the main pane's channel.
+    Channel,
+    /// The one over the open thread.
+    Thread,
+}
+
 impl ServerShell {
     /// Opens or closes the pins panel (the top bar's pin button).
     pub fn toggle_pins(&mut self, cx: &mut Context<Self>) {
@@ -71,6 +81,7 @@ impl ServerShell {
         if folded {
             self.close_pins(cx);
         }
+        self.close_thread_pins(cx);
         self.jump_to(channel, message, cx);
     }
 
@@ -104,41 +115,89 @@ impl ServerShell {
         self.pins.as_ref().and_then(|p| p.rows.clone())
     }
 
+    /// The pinned messages of the open thread, while their list is open and
+    /// read (tests).
+    pub fn thread_pins(&self) -> Option<Vec<Arc<MessageRow>>> {
+        self.thread_pins.as_ref().and_then(|p| p.rows.clone())
+    }
+
+    /// Opens or closes the open thread's pinned messages (its pin button).
+    pub(crate) fn toggle_thread_pins(&mut self, cx: &mut Context<Self>) {
+        if !self.close_thread_pins(cx) {
+            self.open_thread_pins(cx);
+        }
+    }
+
+    /// Opens them, or leaves them open (a pin row's link).
+    pub(crate) fn open_thread_pins(&mut self, cx: &mut Context<Self>) {
+        self.thread_pins_of = self.models.read(cx).navigator.read(cx).thread_panel();
+        self.sync_pins(cx);
+        cx.notify();
+    }
+
+    /// Closes them. Returns whether they were open.
+    pub(crate) fn close_thread_pins(&mut self, cx: &mut Context<Self>) -> bool {
+        let open = self.thread_pins_of.take().is_some();
+        self.thread_pins = None;
+        if open {
+            cx.notify();
+        }
+        open
+    }
+
+    fn slot(&mut self, slot: Slot) -> &mut Option<PinsList> {
+        match slot {
+            Slot::Channel => &mut self.pins,
+            Slot::Thread => &mut self.thread_pins,
+        }
+    }
+
     /// Follows the navigator, the pin changes and the connection: reads
-    /// the pins when the panel opens, when its channel's pins changed and
+    /// the pins when their list opens, when its channel's pins changed and
     /// when the session connects again.
     pub(crate) fn sync_pins(&mut self, cx: &mut Context<Self>) {
-        let m = self.models.read(cx);
-        let channel = m.navigator.read(cx).pins_channel();
+        let nav = self.models.read(cx).navigator.read(cx);
+        let (channel, thread) = (nav.pins_channel(), nav.thread_panel());
+        // Another thread, or none: the list of the last one is closed.
+        self.thread_pins_of = self.thread_pins_of.filter(|t| Some(*t) == thread);
+        let thread = self.thread_pins_of;
+        self.sync_slot(Slot::Channel, channel, cx);
+        self.sync_slot(Slot::Thread, thread, cx);
+    }
+
+    fn sync_slot(&mut self, slot: Slot, channel: Option<ChannelId>, cx: &mut Context<Self>) {
         let session = self.open.as_ref().map(|o| o.session);
         let (Some(channel), Some(session)) = (channel, session) else {
-            self.pins = None;
+            *self.slot(slot) = None;
             return;
         };
+        let m = self.models.read(cx);
         let count = m.pins.read(cx).count(session, channel);
         let connected = m
             .servers
             .read(cx)
             .entry(session)
             .is_some_and(|e| e.badge == ConnectionBadge::Connected);
-        let stale = match self.pins.as_mut() {
+        let list = self.slot(slot);
+        let stale = match list.as_mut() {
             Some(p) if p.session == session && p.channel == channel => {
                 let back = connected && !p.connected;
                 p.connected = connected;
                 p.seen != count || back
             }
             _ => {
-                self.pins = None;
+                *list = None;
                 true
             }
         };
         if stale {
-            self.read_pins(session, channel, count, connected, cx);
+            self.read_pins(slot, session, channel, count, connected, cx);
         }
     }
 
     fn read_pins(
         &mut self,
+        slot: Slot,
         session: SessionId,
         channel: ChannelId,
         seen: u64,
@@ -152,7 +211,7 @@ impl ServerShell {
             let rows = read.await;
             this.update(cx, |s, cx| {
                 // A read that a newer one replaced lands nowhere.
-                if let Some(p) = s.pins.as_mut().filter(|p| p.ticket == ticket) {
+                if let Some(p) = s.slot(slot).as_mut().filter(|p| p.ticket == ticket) {
                     p.failed = rows.is_none();
                     if rows.is_some() {
                         p.rows = rows;
@@ -162,12 +221,12 @@ impl ServerShell {
             })
             .ok();
         });
-        let rows = self
-            .pins
+        let list = self.slot(slot);
+        let rows = list
             .take()
             .filter(|p| p.session == session && p.channel == channel)
             .and_then(|p| p.rows);
-        self.pins = Some(PinsList {
+        *list = Some(PinsList {
             session,
             channel,
             rows,
@@ -182,12 +241,12 @@ impl ServerShell {
     /// Unpins `row` (a card's Unpin). The card stays until the server's
     /// pin broadcast reads the list again, so a refused unpin leaves it.
     fn unpin(&mut self, row: &MessageRow, cx: &mut Context<Self>) {
-        let (Some(p), Some(message)) = (self.pins.as_ref(), row.server_id()) else {
+        let (Some(open), Some(message)) = (self.open.as_ref(), row.server_id()) else {
             return;
         };
         self.chat
             .message_action(
-                p.session,
+                open.session,
                 row.channel,
                 message,
                 MessageAction::Pin { pinned: false },
@@ -238,26 +297,7 @@ pub(crate) fn pins_panel(
         )
         .child(div().flex_1())
         .child(close);
-    let note = |key: Key, id: &'static str| {
-        div()
-            .debug_selector(move || id.into())
-            .p(t.space.s4)
-            .text_align(gpui::TextAlign::Center)
-            .text_size(t.text.sm)
-            .text_color(c.text_muted)
-            .child(Text::new(key).resolve())
-            .into_any_element()
-    };
-    let body: Vec<AnyElement> = match &list.rows {
-        Some(rows) if !rows.is_empty() => rows
-            .iter()
-            .enumerate()
-            .map(|(ix, row)| card(shell, row, ix, scale, cx))
-            .collect(),
-        Some(_) => vec![note(Key::PinsEmpty, "pins-empty")],
-        None if list.failed => vec![note(Key::PinsLoadFailed, "pins-failed")],
-        None => Vec::new(),
-    };
+    let body = cards(shell, list, scale, cx);
     Some(
         div()
             .id("pins-panel")
@@ -281,6 +321,100 @@ pub(crate) fn pins_panel(
                     .flex()
                     .flex_col()
                     .gap(t.space.s2)
+                    .children(body),
+            )
+            .into_any_element(),
+    )
+}
+
+/// The cards of `list`, or the line that stands for them.
+fn cards(
+    shell: &ServerShell,
+    list: &PinsList,
+    scale: f32,
+    cx: &mut Context<ServerShell>,
+) -> Vec<AnyElement> {
+    let t = *Theme::of(cx);
+    let c = t.colors;
+    let note = |key: Key, id: &'static str| {
+        div()
+            .debug_selector(move || id.into())
+            .p(t.space.s4)
+            .text_align(gpui::TextAlign::Center)
+            .text_size(t.text.sm)
+            .text_color(c.text_muted)
+            .child(Text::new(key).resolve())
+            .into_any_element()
+    };
+    match &list.rows {
+        Some(rows) if !rows.is_empty() => rows
+            .iter()
+            .enumerate()
+            .map(|(ix, row)| card(shell, row, ix, scale, cx))
+            .collect(),
+        Some(_) => vec![note(Key::PinsEmpty, "pins-empty")],
+        None if list.failed => vec![note(Key::PinsLoadFailed, "pins-failed")],
+        None => Vec::new(),
+    }
+}
+
+/// The open thread's pinned messages, dropped down under its header over the
+/// messages, or `None` while they are closed. A press beside them closes them.
+pub(crate) fn thread_pins(
+    shell: &ServerShell,
+    scale: f32,
+    cx: &mut Context<ServerShell>,
+) -> Option<AnyElement> {
+    let list = shell.thread_pins.as_ref()?;
+    let t = *Theme::of(cx);
+    let c = t.colors;
+    let body = cards(shell, list, scale, cx);
+    let title = Text::new(Key::ThreadPins).resolve().to_uppercase();
+    Some(
+        div()
+            .id("thread-pins-cover")
+            .debug_selector(|| "thread-pins-cover".into())
+            .absolute()
+            .top(t.layout.header_height)
+            .bottom_0()
+            .left_0()
+            .right_0()
+            .occlude()
+            .p(t.space.s3)
+            .flex()
+            .flex_col()
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|s, _, _, cx| {
+                    s.close_thread_pins(cx);
+                }),
+            )
+            .child(
+                div()
+                    .id("thread-pins")
+                    .debug_selector(|| "thread-pins".into())
+                    .occlude()
+                    .max_h(px(440.))
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .p(t.space.s3)
+                    .flex()
+                    .flex_col()
+                    .gap(t.space.s2)
+                    .rounded(t.radius.md)
+                    .bg(c.bg_tertiary)
+                    .border_1()
+                    .border_color(c.border_strong)
+                    .shadow_lg()
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(t.text.xs)
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(c.text_muted)
+                            .child(title),
+                    )
                     .children(body),
             )
             .into_any_element(),

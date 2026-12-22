@@ -227,7 +227,7 @@ impl MessageBox {
             return false;
         };
         let typed = self.composer.value(cx);
-        let typed = self.models.read(cx).with_emoji(session, &typed);
+        let typed = self.models.read(cx).with_emoji(session, &typed, cx);
         let text = apply_picked_mentions(&typed, &self.autocomplete.picks);
         if text.trim().is_empty() || message_too_long(&text) {
             return false;

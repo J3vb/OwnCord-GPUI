@@ -53,6 +53,64 @@ impl EmojiGroup {
     }
 }
 
+/// The skin tone of the emoji that have one (hands, people).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SkinTone {
+    /// The yellow of the emoji as they are.
+    #[default]
+    Default,
+    /// Light.
+    Light,
+    /// Medium light.
+    MediumLight,
+    /// Medium.
+    Medium,
+    /// Medium dark.
+    MediumDark,
+    /// Dark.
+    Dark,
+}
+
+impl SkinTone {
+    /// Every tone, light to dark.
+    pub const ALL: [Self; 6] = [
+        Self::Default,
+        Self::Light,
+        Self::MediumLight,
+        Self::Medium,
+        Self::MediumDark,
+        Self::Dark,
+    ];
+
+    fn of_crate(self) -> emojis::SkinTone {
+        match self {
+            Self::Default => emojis::SkinTone::Default,
+            Self::Light => emojis::SkinTone::Light,
+            Self::MediumLight => emojis::SkinTone::MediumLight,
+            Self::Medium => emojis::SkinTone::Medium,
+            Self::MediumDark => emojis::SkinTone::MediumDark,
+            Self::Dark => emojis::SkinTone::Dark,
+        }
+    }
+
+    /// `ch` in this tone; `ch` itself when it has no tones.
+    #[must_use]
+    pub fn apply(self, ch: &'static str) -> &'static str {
+        if self == Self::Default {
+            return ch;
+        }
+        emojis::get(ch)
+            .and_then(|e| e.with_skin_tone(self.of_crate()))
+            .map_or(ch, emojis::Emoji::as_str)
+    }
+
+    /// The raised hand that stands for the tone on the picker's button.
+    #[must_use]
+    pub fn hand(self) -> &'static str {
+        self.apply("\u{270B}")
+    }
+}
+
 /// One emoji of the catalog.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CatalogEntry {
@@ -236,6 +294,7 @@ pub const DEFAULT_QUICK: [&str; 3] = ["\u{1F44D}", "\u{2764}\u{FE0F}", "\u{1F602
 #[derive(Debug, Default)]
 pub struct RecentEmoji {
     list: Vec<Arc<str>>,
+    tone: SkinTone,
 }
 
 impl RecentEmoji {
@@ -249,6 +308,19 @@ impl RecentEmoji {
     #[must_use]
     pub fn list(&self) -> &[Arc<str>] {
         &self.list
+    }
+
+    /// The skin tone new picks get.
+    #[must_use]
+    pub fn tone(&self) -> SkinTone {
+        self.tone
+    }
+
+    /// Chooses the skin tone. Returns whether it changed.
+    pub fn set_tone(&mut self, tone: SkinTone) -> bool {
+        let changed = self.tone != tone;
+        self.tone = tone;
+        changed
     }
 
     /// Puts `emoji` first, keeping [`MAX_RECENT`].
@@ -343,6 +415,21 @@ mod tests {
         }
         for text in ["12", "\u{1F602}!", "lol \u{1F602}", ":)"] {
             assert_eq!(count_emoji(text), None, "{text}");
+        }
+    }
+
+    /// Edge case: an emoji without tones, and one of two people, keep a
+    /// form the catalog knows.
+    #[test]
+    fn a_skin_tone_applies_where_there_is_one() {
+        assert_eq!(SkinTone::Medium.apply("\u{1F44D}"), "\u{1F44D}\u{1F3FD}");
+        assert_eq!(SkinTone::Medium.apply("\u{1F600}"), "\u{1F600}");
+        assert_eq!(SkinTone::Default.apply("\u{1F44D}"), "\u{1F44D}");
+        assert_eq!(SkinTone::Dark.hand(), "\u{270B}\u{1F3FF}");
+        let catalog = EmojiCatalog::get();
+        for e in catalog.search("") {
+            let toned = SkinTone::Light.apply(e.ch);
+            assert_eq!(catalog.find(toned).map(|f| f.ch), Some(e.ch));
         }
     }
 

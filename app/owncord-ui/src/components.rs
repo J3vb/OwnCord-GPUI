@@ -170,6 +170,9 @@ pub enum ChannelGlyph {
     Text,
     /// A speaker.
     Voice,
+    /// Two speech bubbles: a followed thread, drawn smaller and indented
+    /// under its channel.
+    Thread,
 }
 
 /// One channel in the tree.
@@ -238,7 +241,11 @@ impl RenderOnce for ChannelRowView {
         let glyph: AnyElement = match self.glyph {
             ChannelGlyph::Text => div().child("#").into_any_element(),
             ChannelGlyph::Voice => icon(IconName::Volume2).size(px(16.)).into_any_element(),
+            ChannelGlyph::Thread => icon(IconName::MessagesSquare)
+                .size(px(14.))
+                .into_any_element(),
         };
+        let thread = self.glyph == ChannelGlyph::Thread;
         let on_click = self.on_click;
         let bright = self.unread && !self.active;
         let quiet = if self.muted {
@@ -259,6 +266,7 @@ impl RenderOnce for ChannelRowView {
             .items_center()
             .gap(px(6.))
             .text_size(t.text.lg)
+            .when(thread, |d| d.ml(px(32.)).py(px(3.)).text_size(t.text.sm))
             .cursor_pointer()
             .map(|d| {
                 if self.active {

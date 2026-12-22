@@ -25,7 +25,7 @@ use owncord_ui::{
     Text, TextField, Theme, Toast, ToastKind,
 };
 use owncord_viewmodel::{
-    ConnectionBadge, Date, DraftKey, GonePlace, TimeZone, ViewModels, today, until_tomorrow,
+    ConnectionBadge, Date, GonePlace, TimeZone, ViewModels, today, until_tomorrow,
 };
 
 use super::message_box::MessageBox;
@@ -101,6 +101,8 @@ pub struct ServerShell {
     pub(crate) members_overlay: bool,
     /// The sidebar open over the chat (narrow layout).
     pub(crate) sidebar_overlay: bool,
+    /// Channels whose followed threads all show, past the first few.
+    pub(crate) all_threads: std::collections::HashSet<ChannelId>,
     /// The user bar's status menu is open (UI-14).
     pub(crate) status_menu: bool,
     /// The status picked in each session, shown before the server's echo.
@@ -127,6 +129,9 @@ pub struct ServerShell {
     pub(crate) escape_ends_composition: bool,
     /// The pins panel's list (UI-29), while it is open.
     pub(crate) pins: Option<super::pins::PinsList>,
+    /// The thread whose pinned messages are open, and their list (UI-76).
+    pub(crate) thread_pins_of: Option<ChannelId>,
+    pub(crate) thread_pins: Option<super::pins::PinsList>,
     pub(crate) pins_ticket: u64,
     /// The open reaction picker (UI-27).
     pub(crate) reaction_picker: Option<super::reaction_picker::OpenPicker>,
@@ -381,6 +386,8 @@ impl ServerShell {
             edits_sent: 0,
             escape_ends_composition: false,
             pins: None,
+            thread_pins_of: None,
+            thread_pins: None,
             pins_ticket: 0,
             reaction_picker: None,
             picker_shut_at: None,
@@ -399,6 +406,7 @@ impl ServerShell {
             search_suggest: None,
             members_overlay: false,
             sidebar_overlay: false,
+            all_threads: std::collections::HashSet::new(),
             status_menu: false,
             chosen_status: std::collections::HashMap::new(),
             custom_status,
@@ -991,7 +999,7 @@ impl ServerShell {
             return;
         }
         let search_overlay = self.search_panel.is_some() && Self::fold(window) != Fold::Wide;
-        if self.close_reaction_picker(window, cx) {
+        if self.close_skin_tones(cx) || self.close_reaction_picker(window, cx) {
             cx.stop_propagation();
         } else if self.members_overlay || self.sidebar_overlay || self.status_menu || search_overlay
         {
@@ -1014,7 +1022,7 @@ impl ServerShell {
         } else if self.message_box.read(cx).replying().is_some() {
             self.message_box.update(cx, |b, cx| b.cancel_reply(cx));
             cx.stop_propagation();
-        } else if self.close_pins(cx) || self.close_thread(cx) {
+        } else if self.close_thread_pins(cx) || self.close_pins(cx) || self.close_thread(cx) {
             cx.stop_propagation();
         }
     }
@@ -1045,6 +1053,7 @@ impl Render for ServerShell {
         if fold != Fold::Narrow {
             self.sidebar_overlay = false;
         }
+        let scale = window.scale_factor();
         let side_panel = self
             .models
             .read(cx)
@@ -1058,11 +1067,16 @@ impl Render for ServerShell {
         let right_panel = if searching {
             None
         } else {
-            super::pins::pins_panel(self, window.scale_factor(), cx).or_else(|| {
-                self.thread_panel
-                    .read(cx)
-                    .thread()
-                    .map(|_| self.thread_panel.clone().into_any_element())
+            super::pins::pins_panel(self, scale, cx).or_else(|| {
+                self.thread_panel.read(cx).thread().map(|_| {
+                    div()
+                        .relative()
+                        .h_full()
+                        .flex_none()
+                        .child(self.thread_panel.clone())
+                        .children(super::pins::thread_pins(self, scale, cx))
+                        .into_any_element()
+                })
             })
         };
         let search_in_layout = fold == Fold::Wide && searching;

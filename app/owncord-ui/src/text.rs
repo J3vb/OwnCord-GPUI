@@ -921,6 +921,24 @@ pub enum Key {
     ThreadLocked,
     /// The thread menu's entries.
     ThreadRename,
+    /// The thread menu's entry that opens the hide times.
+    ThreadHideAfter,
+    /// A hide time: an hour.
+    ThreadHideHour,
+    /// A hide time: a day.
+    ThreadHideDay,
+    /// A hide time: three days.
+    ThreadHideDays,
+    /// A hide time: a week.
+    ThreadHideWeek,
+    /// The thread menu's Unfollow in the sidebar.
+    ThreadUnfollow,
+    /// The rest of a channel's followed threads: `{n}` more.
+    ThreadMoreFollowed,
+    /// Folds that rest again.
+    ThreadFewerFollowed,
+    /// A thread's pin button.
+    ThreadPins,
     /// Archive.
     ThreadArchive,
     /// Unarchive.
@@ -1111,6 +1129,8 @@ pub enum Key {
     ActionReactWith,
     /// The message menu's Copy Text.
     MenuCopyText,
+    /// The emoji picker's skin tone button.
+    EmojiSkinTone,
     /// A message box's emoji button.
     ComposerEmoji,
     /// Message menu: makes it and later messages unread again.
@@ -1918,6 +1938,15 @@ fn english(key: Key) -> &'static str {
         Key::ThreadArchived => "Archived",
         Key::ThreadLocked => "Locked",
         Key::ThreadRename => "Rename thread",
+        Key::ThreadHideAfter => "Hide after inactivity",
+        Key::ThreadHideHour => "1 hour",
+        Key::ThreadHideDay => "24 hours",
+        Key::ThreadHideDays => "3 days",
+        Key::ThreadHideWeek => "1 week",
+        Key::ThreadUnfollow => "Unfollow Thread",
+        Key::ThreadMoreFollowed => "{n} more",
+        Key::ThreadFewerFollowed => "Show fewer",
+        Key::ThreadPins => "Pinned messages",
         Key::ThreadArchive => "Archive thread",
         Key::ThreadUnarchive => "Unarchive thread",
         Key::ThreadLock => "Lock thread",
@@ -1993,6 +2022,7 @@ fn english(key: Key) -> &'static str {
         Key::ActionMore => "More",
         Key::ActionReactWith => "React with {name}",
         Key::MenuCopyText => "Copy Text",
+        Key::EmojiSkinTone => "Skin tone",
         Key::ComposerEmoji => "Emoji",
         Key::MenuMarkUnread => "Mark Unread",
         Key::MenuCopyMessageLink => "Copy Message Link",

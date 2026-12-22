@@ -364,6 +364,19 @@ pub enum EmojiSuggestion {
     },
 }
 
+impl EmojiSuggestion {
+    /// The suggestion in skin tone `tone`.
+    #[must_use]
+    pub fn toned(mut self, tone: crate::SkinTone) -> Self {
+        if let Self::Unicode { ch, .. } = &mut self
+            && let Some(e) = crate::EmojiCatalog::get().find(ch)
+        {
+            *ch = Arc::from(tone.apply(e.ch));
+        }
+        self
+    }
+}
+
 /// How well `q` names `e` (lower is better): its main name, another name, a
 /// name once underscores drop (`thumbsup`), an exact keyword, a keyword once
 /// underscores drop, the start of a keyword, anywhere in one. `None`: no

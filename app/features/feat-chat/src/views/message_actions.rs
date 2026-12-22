@@ -299,7 +299,10 @@ impl ServerShell {
         if text != *e.row.content
             && let Some(open) = self.open.as_ref()
         {
-            let typed = self.models.read(cx).with_emoji(open.session, typed.trim());
+            let typed = self
+                .models
+                .read(cx)
+                .with_emoji(open.session, typed.trim(), cx);
             text = apply_picked_mentions(&typed, &e.picks);
         }
         if message_too_long(&text) {

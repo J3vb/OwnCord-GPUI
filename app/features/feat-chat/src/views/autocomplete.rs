@@ -216,9 +216,10 @@ impl MessageBox {
             Trigger::Emoji => {
                 let catalog = EmojiCatalog::get().ranked();
                 let names = Rc::clone(&self.names.borrow());
+                let tone = m.recent_emoji.read(cx).tone();
                 emoji_suggestions(&token.query, names.server_emoji(), &catalog)
                     .into_iter()
-                    .map(Item::Emoji)
+                    .map(|e| Item::Emoji(e.toned(tone)))
                     .collect()
             }
         };

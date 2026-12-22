@@ -24,7 +24,7 @@ use owncord_client::types::{ChannelId, MessageId, SessionId, WindowKey};
 use owncord_ui::components::emoji_or_text;
 use owncord_ui::kit::{Button, IconName, icon, tooltip};
 use owncord_ui::{ComposerEditor, FieldEvent, Key, Text, TextField, Theme};
-use owncord_viewmodel::{EmojiCatalog, EmojiGroup, ViewModels};
+use owncord_viewmodel::{EmojiCatalog, EmojiGroup, SkinTone, ViewModels};
 
 use super::messages::{EMOJI_DECODE, Names};
 use super::rich::NameIndex;
@@ -118,7 +118,7 @@ struct Grid {
 impl Grid {
     /// The sections with headings, or the hits of `query` without any. The
     /// server's emoji are `:shortcode:` cells.
-    fn build(query: &str, recent: &[Arc<str>], server: &[Arc<str>]) -> Self {
+    fn build(query: &str, recent: &[Arc<str>], server: &[Arc<str>], tone: SkinTone) -> Self {
         let catalog = EmojiCatalog::get();
         let mut g = Self::default();
         let server = server
@@ -128,7 +128,10 @@ impl Grid {
             let q = query.trim().to_lowercase();
             let hits: Vec<SharedString> = server
                 .filter(|cell| cell.contains(&q))
-                .chain((catalog.search(query).into_iter()).map(|e| SharedString::new_static(e.ch)))
+                .chain(
+                    (catalog.search(query).into_iter())
+                        .map(|e| SharedString::new_static(tone.apply(e.ch))),
+                )
                 .collect();
             g.push(None, hits);
             return g;
@@ -144,7 +147,7 @@ impl Grid {
         for (group, list) in catalog.groups() {
             let cells = list
                 .iter()
-                .map(|e| SharedString::new_static(e.ch))
+                .map(|e| SharedString::new_static(tone.apply(e.ch)))
                 .collect();
             g.push(Some(Section::Group(group)), cells);
         }
@@ -195,6 +198,8 @@ pub struct ReactionPicker {
     search: TextField,
     grid: Rc<Grid>,
     hovered: Option<SharedString>,
+    /// The list of skin tones is open.
+    tones: bool,
     scroll: UniformListScrollHandle,
     _subs: Vec<Subscription>,
 }
@@ -242,6 +247,7 @@ impl ReactionPicker {
                 search: search.clone(),
                 grid: Rc::default(),
                 hovered: None,
+                tones: false,
                 scroll: UniformListScrollHandle::new(),
                 _subs: subs,
             };
@@ -286,6 +292,101 @@ impl ReactionPicker {
             .collect()
     }
 
+    fn tone(&self, cx: &App) -> SkinTone {
+        self.models.read(cx).recent_emoji.read(cx).tone()
+    }
+
+    /// Chooses the skin tone of every emoji that has one; the search field
+    /// gets the focus back.
+    fn set_tone(&mut self, tone: SkinTone, window: &mut Window, cx: &mut Context<Self>) {
+        self.tones = false;
+        let recent = self.models.read(cx).recent_emoji.clone();
+        recent.update(cx, |r, cx| {
+            if r.set_tone(tone) {
+                cx.notify();
+            }
+        });
+        self.search.focus(window, cx);
+        self.hovered = None;
+        self.rebuild(false, cx);
+    }
+
+    /// Closes the list of skin tones. Returns whether it was open.
+    fn close_tones(&mut self, cx: &mut Context<Self>) -> bool {
+        let open = std::mem::take(&mut self.tones);
+        if open {
+            cx.notify();
+        }
+        open
+    }
+
+    /// The hand beside the search field, and under it the tones while they
+    /// are open (UI-77).
+    fn tone_button(&self, cx: &Context<Self>) -> AnyElement {
+        let t = *Theme::of(cx);
+        let c = t.colors;
+        let now = self.tone(cx);
+        let hand = |tone: SkinTone| div().text_size(px(20.)).child(tone.hand());
+        let list = self.tones.then(|| {
+            div()
+                .debug_selector(|| "skin-tones".into())
+                .absolute()
+                .top(px(38.))
+                .right_0()
+                .occlude()
+                .flex()
+                .flex_col()
+                .p(t.space.s1)
+                .rounded(t.radius.md)
+                .bg(c.bg_tertiary)
+                .border_1()
+                .border_color(c.border_strong)
+                .shadow_lg()
+                .children(SkinTone::ALL.into_iter().enumerate().map(|(ix, tone)| {
+                    div()
+                        .id(ElementId::NamedInteger("skin-tone".into(), ix as u64))
+                        .debug_selector(move || format!("skin-tone-{ix}"))
+                        .size(px(36.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(t.radius.sm)
+                        .cursor_pointer()
+                        .when(tone == now, |d| d.bg(c.bg_active))
+                        .hover(move |d| d.bg(c.bg_hover))
+                        .child(hand(tone))
+                        .on_click(cx.listener(move |p, _, window, cx| {
+                            p.set_tone(tone, window, cx);
+                        }))
+                }))
+        });
+        div()
+            .relative()
+            .flex_none()
+            .child(
+                div()
+                    .id("skin-tone-button")
+                    .debug_selector(|| "skin-tone-button".into())
+                    .size(px(34.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(t.radius.sm)
+                    .border_1()
+                    .border_color(if self.tones { c.accent } else { c.border })
+                    .cursor_pointer()
+                    .hover(move |d| d.bg(c.bg_hover))
+                    .tooltip(tooltip(Text::new(Key::EmojiSkinTone).resolve()))
+                    .child(hand(now))
+                    .on_click(cx.listener(|p, _, _, cx| {
+                        p.tones = !p.tones;
+                        cx.notify();
+                    })),
+            )
+            .children(list.map(|l| deferred(l).with_priority(3)))
+            .into_any_element()
+    }
+
     /// The recent emoji this server has.
     fn recent(&self, names: &NameIndex, cx: &App) -> Vec<Arc<str>> {
         let models = self.models.read(cx);
@@ -311,7 +412,12 @@ impl ReactionPicker {
         let query = self.search.value(cx);
         let names = Rc::clone(&self.names.borrow());
         let recent = self.recent(&names, cx);
-        self.grid = Rc::new(Grid::build(&query, &recent, self.server(&names)));
+        self.grid = Rc::new(Grid::build(
+            &query,
+            &recent,
+            self.server(&names),
+            self.tone(cx),
+        ));
         if to_top {
             self.hovered = None;
             self.scroll.scroll_to_item(0, ScrollStrategy::Top);
@@ -582,7 +688,16 @@ impl Render for ReactionPicker {
                         .child(
                             div()
                                 .p(t.space.s2)
-                                .child(self.search.render("emoji-search".into())),
+                                .flex()
+                                .items_center()
+                                .gap(t.space.s2)
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child(self.search.render("emoji-search".into())),
+                                )
+                                .child(self.tone_button(cx)),
                         )
                         .child(bar)
                         .child(list)
@@ -692,6 +807,12 @@ impl ServerShell {
         }
         cx.notify();
         true
+    }
+
+    /// Closes the picker's list of skin tones. Returns whether it was open.
+    pub(crate) fn close_skin_tones(&mut self, cx: &mut Context<Self>) -> bool {
+        (self.reaction_picker.as_ref())
+            .is_some_and(|open| open.view.clone().update(cx, |p, cx| p.close_tones(cx)))
     }
 
     /// The open picker (tests).

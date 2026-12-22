@@ -100,6 +100,9 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
                 }
                 None => el.into_any_element(),
             });
+            if let Some(s) = session.filter(|_| is_text && !folded) {
+                rows.extend(super::followed_threads::rows(shell, s, id, muted, cx));
+            }
             for p in tree.voice_participants(id) {
                 let name = if p.name.is_empty() {
                     Text::new(Key::VoiceUnknownMember).resolve()

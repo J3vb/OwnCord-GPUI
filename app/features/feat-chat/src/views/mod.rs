@@ -14,6 +14,7 @@ pub mod dm_requests;
 pub mod dm_resize;
 pub(crate) mod external;
 pub(crate) mod files;
+mod followed_threads;
 pub(crate) mod group_dialogs;
 pub(crate) mod group_dm;
 pub(crate) mod kind_row;
