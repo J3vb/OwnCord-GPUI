@@ -31,7 +31,7 @@ use owncord_client::types::{Attachment, MessageKey, MessageRow, SessionId};
 use owncord_client::uploads::is_spoiler_name;
 use owncord_ui::components::Avatar;
 use owncord_ui::kit::{IconName, MenuItem, context_menu, icon};
-use owncord_ui::{Button, ButtonKind, Key, OverlayHost, Text, Theme, UserText};
+use owncord_ui::{Button, ButtonKind, Key, OverlayHost, Text, Theme, ToastKind, UserText};
 use owncord_viewmodel::embeds::{Embed, embeds as plan};
 use owncord_viewmodel::files::size_text;
 use owncord_viewmodel::image_view::{ZoomPan, step};
@@ -527,6 +527,7 @@ impl ImageViewer {
         match copy_action(IMAGE_CLIPBOARD, &item.target) {
             Some(CopyAction::Link(url)) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(url.to_string()));
+                picture_menu::say(ToastKind::Success, Key::PictureLinkCopied, cx);
             }
             Some(CopyAction::Image) => picture_menu::copy(self.session, item, cx),
             None => {}

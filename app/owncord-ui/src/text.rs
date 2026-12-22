@@ -432,6 +432,10 @@ pub enum Key {
     /// Text & images settings.
     ImagesInlineDesc,
     /// Text & images settings.
+    ImagesAnimate,
+    /// Text & images settings.
+    ImagesAnimateDesc,
+    /// Text & images settings.
     ImagesReset,
     /// Text & images settings.
     ImagesResetDesc,
@@ -1412,6 +1416,12 @@ pub enum Key {
     PictureOpenLink,
     /// "Save Image".
     PictureSave,
+    /// Notice after Copy Image.
+    PictureCopied,
+    /// Notice when Copy Image did not work.
+    PictureCopyFailed,
+    /// Notice after Copy Link.
+    PictureLinkCopied,
     /// "Spoiler": the cover of a picture marked as one.
     PictureSpoiler,
     /// "GIF": the mark on an animated picture.
@@ -2407,6 +2417,10 @@ fn english(key: Key) -> &'static str {
         Key::ImagesEmbedsDesc => "Shows a video card for YouTube links",
         Key::ImagesInline => "Inline attachment preview",
         Key::ImagesInlineDesc => "Shows linked pictures and GIFs in the chat",
+        Key::ImagesAnimate => "Animate GIFs",
+        Key::ImagesAnimateDesc => {
+            "Plays GIFs and stickers while they are on screen. When off, they play while you point at them"
+        }
         Key::ImagesReset => "Reset external content consent",
         Key::ImagesResetDesc => {
             "Asks again before your computer loads link previews and pictures from other sites"
@@ -3011,6 +3025,9 @@ fn english(key: Key) -> &'static str {
         Key::PictureCopyLink => "Copy Link",
         Key::PictureOpenLink => "Open Link",
         Key::PictureSave => "Save Image",
+        Key::PictureCopied => "Image copied",
+        Key::PictureCopyFailed => "Couldn't copy the image",
+        Key::PictureLinkCopied => "Link copied",
         Key::PictureSpoiler => "Spoiler",
         Key::GifMark => "GIF",
         Key::GifPlay => "Play GIF",

@@ -269,6 +269,7 @@ fn the_text_and_images_page_works(cx: &mut TestAppContext) {
         ("settings-link_previews-off", registry::LINK_PREVIEWS),
         ("settings-embeds-off", registry::EMBEDS),
         ("settings-inline_media-off", registry::INLINE_MEDIA),
+        ("settings-animate_gifs-off", registry::ANIMATE_GIFS),
     ] {
         assert_eq!(fake.store.get(key), Some(SettingValue::Bool(true)));
         click(&mut vcx, name);

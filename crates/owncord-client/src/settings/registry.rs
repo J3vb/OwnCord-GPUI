@@ -271,6 +271,8 @@ pub const LINK_PREVIEWS: &str = "text_images.link_previews";
 pub const EMBEDS: &str = "text_images.embeds";
 /// `text_images.inline_media`: linked images drawn in the chat.
 pub const INLINE_MEDIA: &str = "text_images.inline_media";
+/// `text_images.animate_gifs`: GIFs and stickers play by themselves.
+pub const ANIMATE_GIFS: &str = "text_images.animate_gifs";
 /// `notifications.desktop`.
 pub const DESKTOP_NOTIFICATIONS: &str = "notifications.desktop";
 /// `notifications.suppress_everyone`: `@everyone` and `@here` do not alert.
@@ -561,6 +563,14 @@ pub fn all() -> &'static [SettingDef] {
                 SettingValue::Bool(true),
                 "settings.inline_media",
                 &["pictures", "photos", "gif"],
+            ),
+            def(
+                ANIMATE_GIFS,
+                TextImages,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.animate_gifs",
+                &["animation", "stickers", "motion", "autoplay"],
             ),
             def(
                 DESKTOP_NOTIFICATIONS,

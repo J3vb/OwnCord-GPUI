@@ -4946,6 +4946,9 @@ fn a_right_click_on_a_picture_opens_its_menu(cx: &mut TestAppContext) {
     right(&mut vcx, at);
     let url = Some("https://i.example.net/cat.png".to_owned());
     assert_eq!(copy_link(&mut vcx), url);
+    let said = vcx.update(|_, cx| owncord_ui::toast::shown(cx));
+    assert_eq!(said.len(), 1);
+    assert_eq!(said[0].message, "Link copied");
 
     click(&mut vcx, "external-open-12-0");
     assert!(viewer(&shell, &mut vcx).is_some());
@@ -5118,6 +5121,30 @@ fn reduced_motion_plays_a_gif_only_while_hovered(cx: &mut TestAppContext) {
     assert!(drawn_soon(&mut vcx, "picture-12-0-moving"));
     vcx.simulate_mouse_move(gpui::point(px(2.), px(2.)), None, gpui::Modifiers::none());
     assert!(drawn_soon(&mut vcx, "picture-12-0-still"));
+}
+
+/// With Animate GIFs off a GIF shows its first frame and plays while hovered.
+#[gpui::test]
+fn animate_gifs_off_plays_a_gif_only_while_hovered(cx: &mut TestAppContext) {
+    let (_, mut vcx, _, _, _) = with_pictures(cx, "look", &["gif0"], 0);
+    vcx.update(|window, cx| {
+        window.activate_window();
+        feat_chat::set_animate_gifs(false, cx);
+        window.refresh();
+    });
+    assert!(drawn_soon(&mut vcx, "picture-12-0-play"));
+    assert!(vcx.debug_bounds("picture-12-0-still").is_some());
+    let at = bounds(&mut vcx, "picture-12-0").center();
+    vcx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+    assert!(drawn_soon(&mut vcx, "picture-12-0-moving"));
+    vcx.simulate_mouse_move(gpui::point(px(2.), px(2.)), None, gpui::Modifiers::none());
+    assert!(drawn_soon(&mut vcx, "picture-12-0-still"));
+
+    vcx.update(|window, cx| {
+        feat_chat::set_animate_gifs(true, cx);
+        window.refresh();
+    });
+    assert!(drawn_soon(&mut vcx, "picture-12-0-moving"));
 }
 
 /// Edge case: a GIF scrolls off screen while it plays. It is not decoded any

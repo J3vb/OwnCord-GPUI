@@ -51,7 +51,7 @@ pub(crate) fn cards(
 }
 
 /// Why a download did not finish.
-pub(super) fn failure_text(why: SaveError) -> Text {
+pub(crate) fn failure_text(why: SaveError) -> Text {
     match why {
         SaveError::Network(Some(status)) => {
             Text::new(Key::DownloadFailedStatus).arg("status", status.to_string())

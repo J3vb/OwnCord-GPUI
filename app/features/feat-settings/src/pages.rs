@@ -148,6 +148,7 @@ pub fn page_texts(tab: SettingsTab) -> Vec<Key> {
             Key::ImagesLinkPreviewDesc,
             Key::ImagesEmbedsDesc,
             Key::ImagesInlineDesc,
+            Key::ImagesAnimateDesc,
             Key::ImagesResetDesc,
         ],
         SettingsTab::Keybinds => {

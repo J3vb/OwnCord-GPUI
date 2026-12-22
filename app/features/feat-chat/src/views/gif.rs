@@ -1,6 +1,6 @@
 //! Playing animations (UI-24): one plays while it is on screen and the
 //! window is active, for ten seconds, then shows a play button; with reduced
-//! motion it shows its first frame and plays while hovered. The rules follow
+//! motion or "Animate GIFs" off it shows its first frame and plays while hovered. The rules follow
 //! OwnCord `Client/src/features/messaging/content/mediaVisibility.ts`.
 //!
 //! A [`GifPlayer`] lives as long as its picture is drawn in consecutive
@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Context, ElementId, Entity, FontWeight, InteractiveElement as _,
+    AnyElement, App, Context, ElementId, Entity, FontWeight, Global, InteractiveElement as _,
     IntoElement as _, MouseButton, ParentElement as _, RenderImage,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, canvas, div, px,
 };
@@ -57,6 +57,21 @@ enum State {
     Playing(Cause),
     /// Played its time or paused by the reader; shows its last frame.
     Stopped,
+}
+
+struct AnimateGifs(bool);
+
+impl Global for AnimateGifs {}
+
+/// Sets whether GIFs and stickers play by themselves (Text & images); they
+/// do until set. The caller redraws the messages.
+pub fn set_animate_gifs(on: bool, cx: &mut App) {
+    cx.set_global(AnimateGifs(on));
+}
+
+/// Whether animations play without the pointer on them.
+fn plays_alone(cx: &App) -> bool {
+    !cx.reduce_motion() && cx.try_global::<AnimateGifs>().is_none_or(|a| a.0)
 }
 
 /// One animation on screen.
@@ -129,10 +144,10 @@ impl GifPlayer {
     /// The picture was painted on screen.
     fn on_screen(&mut self, cx: &mut Context<Self>) {
         match self.state {
-            State::Waiting if self.active && !cx.reduce_motion() => {
+            State::Waiting if self.active && plays_alone(cx) => {
                 self.start(Cause::OnScreen, cx);
             }
-            State::Playing(Cause::OnScreen) if cx.reduce_motion() => self.rest(cx),
+            State::Playing(Cause::OnScreen) if !plays_alone(cx) => self.rest(cx),
             _ => {}
         }
     }
@@ -141,9 +156,9 @@ impl GifPlayer {
         self.hovered = on;
         let playing = matches!(self.state, State::Playing(_));
         let again = self.place == Place::Sticker && self.state == State::Stopped;
-        if on && !playing && (cx.reduce_motion() || again) {
+        if on && !playing && (!plays_alone(cx) || again) {
             self.start(Cause::Hover, cx);
-        } else if !on && cx.reduce_motion() && self.state != State::Playing(Cause::Button) {
+        } else if !on && !plays_alone(cx) && self.state != State::Playing(Cause::Button) {
             self.rest(cx);
         }
         cx.notify();
@@ -290,7 +305,7 @@ pub(super) fn overlay(player: &Entity<GifPlayer>, name: &str, cx: &App) -> Vec<A
         State::Waiting | State::Stopped => false,
     };
     // Drawn before it is on screen and about to play: no button flashes up.
-    if p.state == State::Waiting && !cx.reduce_motion() {
+    if p.state == State::Waiting && plays_alone(cx) {
         return out;
     }
     let (side, glyph, label) = if playing {

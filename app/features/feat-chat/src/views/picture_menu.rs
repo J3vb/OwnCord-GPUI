@@ -10,7 +10,7 @@ use gpui::{App, AppContext as _, ClipboardItem, Image, ImageFormat, RenderImage}
 use owncord_client::images::{ImageState, encode_png};
 use owncord_client::types::SessionId;
 use owncord_ui::kit::MenuItem;
-use owncord_ui::{Key, Text};
+use owncord_ui::{Key, Text, Toast, ToastKind};
 
 use super::viewer::{CopyAction, IMAGE_CLIPBOARD, Item, Target, copy_action};
 
@@ -37,7 +37,10 @@ fn entries(images: bool, session: SessionId, item: &Item) -> Vec<MenuItem> {
         let (copied, opened) = (Arc::clone(url), Arc::clone(url));
         out.push(MenuItem::new(
             Text::new(Key::PictureCopyLink),
-            move |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(copied.to_string())),
+            move |_, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(copied.to_string()));
+                say(ToastKind::Success, Key::PictureLinkCopied, cx);
+            },
         ));
         out.push(MenuItem::new(
             Text::new(Key::PictureOpenLink),
@@ -76,16 +79,27 @@ pub(super) fn copy(session: SessionId, item: &Item, cx: &mut App) {
             ImageState::Ready(i) => Some(i),
             _ => None,
         });
-        let Some((w, h, bgra)) = image.as_deref().and_then(pixels) else {
-            return;
+        let png = match image.as_deref().and_then(pixels) {
+            Some((w, h, bgra)) => {
+                cx.background_spawn(async move { encode_png(w, h, &bgra) })
+                    .await
+            }
+            None => None,
         };
-        let png = cx.background_spawn(async move { encode_png(w, h, &bgra) });
-        if let Some(png) = png.await {
+        cx.update(|cx| {
+            let Some(png) = png else {
+                return say(ToastKind::Error, Key::PictureCopyFailed, cx);
+            };
             let image = Image::from_bytes(ImageFormat::Png, png);
-            cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_image(&image)));
-        }
+            cx.write_to_clipboard(ClipboardItem::new_image(&image));
+            say(ToastKind::Success, Key::PictureCopied, cx);
+        });
     })
     .detach();
+}
+
+pub(super) fn say(kind: ToastKind, what: Key, cx: &mut App) {
+    Toast::new(kind, Text::new(what)).show(cx);
 }
 
 fn pixels(image: &RenderImage) -> Option<(u32, u32, Vec<u8>)> {
