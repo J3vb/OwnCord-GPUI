@@ -29,6 +29,7 @@ pub mod signin;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 pub mod types;
+pub mod uploads;
 pub mod voice;
 pub mod voice_identity;
 pub mod warm;

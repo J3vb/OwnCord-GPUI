@@ -69,7 +69,7 @@ pub use read_state::{ActivityEntry, ChannelActivity, MarkRead, MentionCount, Rea
 pub use ready::{Capabilities, ChannelKind, Ready, ReadyCategory, ReadyChannel, VoiceStateRow};
 pub use rest::{
     AroundPage, HealthReply, LoginOutcome, LoginReply, LoginRequest, MessagePage, ReactionUser,
-    ReactionUsers, RestError, RestUser, VerifyTotpRequest,
+    ReactionUsers, RestError, RestUser, UploadReply, VerifyTotpRequest,
 };
 pub use search::{SearchHit, SearchPage, SearchSticker, SearchUser};
 pub use server::{

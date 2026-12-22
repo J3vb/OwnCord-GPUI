@@ -1728,6 +1728,7 @@ impl DomainState {
             content,
             rich,
             reply,
+            files,
         } = self
             .outbox
             .acknowledge(ok.client_message_id, request, ok.message_id)
@@ -1760,7 +1761,11 @@ impl DomainState {
             rich,
             timestamp: Arc::from(ok.timestamp.0.as_str()),
             edited_at: None,
-            attachments: Default::default(),
+            attachments: files
+                .iter()
+                .filter(|f| !ok.skipped_attachment_ids.contains(&f.id))
+                .cloned()
+                .collect(),
             link_cards: Default::default(),
             client_message_id: Some(local),
             mentions: Default::default(),

@@ -1,0 +1,171 @@
+//! What is uploaded, and the server's rules for it. Ported from the current
+//! client (J3vb/OwnCord, `Client/src/features/messaging/attachmentTtl.ts`,
+//! `spoilerAttachment.ts` and `composer/inputShared.ts`).
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use owncord_proto::payloads::UploadPolicy;
+use owncord_transport::{UploadBody, UploadError};
+
+/// A file whose name starts with this is a spoiler: nothing else in the
+/// protocol says so.
+const SPOILER_PREFIX: &str = "SPOILER_";
+
+/// How long an unsent upload is trusted when the server does not say: a
+/// margin under the hour after which an older server deletes it.
+const DEFAULT_TRUSTED_MS: u64 = 50 * 60 * 1000;
+
+/// The bytes of a file: on disk, or in memory (a pasted picture).
+#[derive(Clone, PartialEq, Eq)]
+pub enum UploadData {
+    /// Read in pieces while it uploads, never whole.
+    Path(PathBuf),
+    /// Held until the file is sent or removed.
+    Bytes(Arc<[u8]>),
+}
+
+impl std::fmt::Debug for UploadData {
+    /// Neither the path nor the bytes (LOG-1).
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Path(_) => f.write_str("Path"),
+            Self::Bytes(b) => write!(f, "Bytes({})", b.len()),
+        }
+    }
+}
+
+impl UploadData {
+    /// The size, when it takes no disk access to know.
+    pub(super) fn known_size(&self) -> Option<u64> {
+        match self {
+            Self::Path(_) => None,
+            Self::Bytes(b) => u64::try_from(b.len()).ok(),
+        }
+    }
+
+    pub(super) async fn open(&self) -> Result<UploadBody, UploadError> {
+        match self {
+            Self::Path(p) => UploadBody::open(p).await,
+            Self::Bytes(b) => Ok(UploadBody::bytes(Arc::clone(b))),
+        }
+    }
+}
+
+/// A file to attach.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UploadFile {
+    /// The name others see.
+    pub name: String,
+    /// Its bytes.
+    pub data: UploadData,
+}
+
+impl UploadFile {
+    /// The file at `path`, named as it is there; `None` for a path without
+    /// a file name.
+    pub fn at(path: PathBuf) -> Option<Self> {
+        let name = path.file_name()?.to_string_lossy().into_owned();
+        Some(Self {
+            name,
+            data: UploadData::Path(path),
+        })
+    }
+}
+
+/// Whether `name` marks its file as a spoiler (the prefix alone does not).
+pub fn is_spoiler_name(name: &str) -> bool {
+    name.strip_prefix(SPOILER_PREFIX)
+        .is_some_and(|rest| !rest.is_empty())
+}
+
+/// `name` with the mark added, or taken off once.
+pub(super) fn toggled_spoiler_name(name: &str) -> String {
+    match name.strip_prefix(SPOILER_PREFIX) {
+        Some(rest) if !rest.is_empty() => rest.to_owned(),
+        _ => format!("{SPOILER_PREFIX}{name}"),
+    }
+}
+
+/// The extension `policy` refuses `name` for (empty for a name without one),
+/// or `None` when it is allowed. As the server: case-insensitive, the last
+/// extension only, trailing dots and spaces ignored.
+pub(super) fn refused_extension(name: &str, policy: &UploadPolicy) -> Option<String> {
+    let name = name.to_lowercase();
+    let ext = name
+        .trim_end_matches(['.', ' '])
+        .rsplit_once('.')
+        .map_or("", |(_, e)| e.trim());
+    let listed = |list: &[String]| list.iter().any(|e| e == ext);
+    let allowed = policy.allowed_extensions.is_empty() || listed(&policy.allowed_extensions);
+    (listed(&policy.blocked_extensions) || !allowed).then(|| ext.to_owned())
+}
+
+/// How long an unsent upload is trusted: a sixth under what the server says.
+pub(super) fn trusted_for_ms(policy: &UploadPolicy) -> u64 {
+    match policy.staged_lifetime_seconds {
+        None | Some(0) => DEFAULT_TRUSTED_MS,
+        Some(s) => s.saturating_mul(1000) / 6 * 5,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn policy(blocked: &[&str], allowed: &[&str], lifetime: Option<u64>) -> UploadPolicy {
+        let list = |l: &[&str]| l.iter().map(|e| (*e).to_owned()).collect();
+        UploadPolicy {
+            max_upload_bytes: 1,
+            blocked_extensions: list(blocked),
+            allowed_extensions: list(allowed),
+            thumbnails: false,
+            staged_lifetime_seconds: lifetime,
+        }
+    }
+
+    #[test]
+    fn the_last_extension_decides() {
+        let p = policy(&["bat"], &[], None);
+        for name in ["report.pdf.bat", "A.BAT", "a.bat. .", "a. bat"] {
+            assert_eq!(
+                refused_extension(name, &p).as_deref(),
+                Some("bat"),
+                "{name}"
+            );
+        }
+        for name in ["report.bat.pdf", "bat", "a"] {
+            assert_eq!(refused_extension(name, &p), None, "{name}");
+        }
+        let only = policy(&[], &["png"], None);
+        assert_eq!(refused_extension("a.PNG", &only), None);
+        assert_eq!(refused_extension("a.jpg", &only).as_deref(), Some("jpg"));
+        assert_eq!(refused_extension("README", &only).as_deref(), Some(""));
+    }
+
+    #[test]
+    fn a_spoiler_is_a_name_prefix() {
+        assert_eq!(toggled_spoiler_name("a.png"), "SPOILER_a.png");
+        assert_eq!(toggled_spoiler_name("SPOILER_a.png"), "a.png");
+        assert_eq!(toggled_spoiler_name("SPOILER_SPOILER_a"), "SPOILER_a");
+        assert_eq!(toggled_spoiler_name("SPOILER_"), "SPOILER_SPOILER_");
+        assert!(is_spoiler_name("SPOILER_a.png"));
+        assert!(!is_spoiler_name("SPOILER_") && !is_spoiler_name("spoiler_a"));
+    }
+
+    #[test]
+    fn an_upload_is_trusted_for_five_sixths_of_its_lifetime() {
+        assert_eq!(trusted_for_ms(&policy(&[], &[], None)), 3_000_000);
+        assert_eq!(trusted_for_ms(&policy(&[], &[], Some(0))), 3_000_000);
+        assert_eq!(trusted_for_ms(&policy(&[], &[], Some(3600))), 3_000_000);
+        assert_eq!(trusted_for_ms(&policy(&[], &[], Some(86_400))), 72_000_000);
+    }
+
+    #[test]
+    fn a_path_gives_its_base_name_and_stays_out_of_debug() {
+        let f = UploadFile::at(PathBuf::from("/home/secret/a.png")).unwrap();
+        assert_eq!(f.name, "a.png");
+        assert!(!format!("{f:?}").contains("secret"));
+        assert!(UploadFile::at(PathBuf::from("/")).is_none());
+    }
+}

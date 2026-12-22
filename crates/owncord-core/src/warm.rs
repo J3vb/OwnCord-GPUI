@@ -95,6 +95,7 @@ impl WarmStart {
         ChannelRow {
             topic: None,
             can_send: None,
+            can_attach: None,
             can_delete_others: None,
             can_pin: None,
             can_react: None,
@@ -129,6 +130,7 @@ impl WarmStart {
                 position: c.position,
                 topic: None,
                 can_send: None,
+                can_attach: None,
                 can_delete_others: None,
                 can_pin: None,
                 can_react: None,
@@ -222,6 +224,7 @@ mod tests {
             position,
             topic: None,
             can_send: None,
+            can_attach: None,
             can_delete_others: None,
             can_pin: None,
             can_react: None,

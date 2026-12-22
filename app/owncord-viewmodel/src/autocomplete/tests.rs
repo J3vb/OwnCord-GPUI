@@ -120,6 +120,7 @@ fn channels_skip_unlinkable_and_repeated_names_and_keep_sidebar_order() {
             position,
             topic: None,
             can_send: None,
+            can_attach: None,
             can_delete_others: None,
             can_pin: None,
             can_react: None,

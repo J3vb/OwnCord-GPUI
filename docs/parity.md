@@ -203,8 +203,8 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| Upload | not started |
-| Attachment TTL | not started |
+| Upload | partial: everything under the UI (D-213): streamed uploads with progress, cancel, retry and typed refusals, the server's size and type rules, ten files on a message, a draft per channel, DM and thread, the spoiler mark, sending while files upload, and withdrawing what is not sent. No screen yet: nothing in the app attaches a file; no drop zone, paste or upload tray |
+| Attachment TTL | partial: an upload older than five sixths of the server's limit goes up again before it is sent (D-213); no screen yet |
 | Download / save | not started |
 | Voice-message recording | not started |
 

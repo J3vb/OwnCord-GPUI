@@ -1731,3 +1731,10 @@ Neutral, factual wording only: this repository is public.
 - Fix: the fake serves a 64 x 48 picture and the test waits until the box is 64 px wide before it clicks (`width_soon`).
 - Date: 2026-12-22; Status: resolved (2026-12-22).
 - Refs: `app/features/feat-chat/tests/shell.rs`.
+
+### G-458 The server refuses a too large and a blocked file with the same code
+- Symptom: `POST /api/v1/uploads` answers both a file over the size limit and one of a blocked type with 400 `BAD_REQUEST`; the code alone cannot say which.
+- Cause: only the message differs ("file exceeds maximum size ...", "blocked file type ..."); 413 comes only when the whole request is over the limit.
+- Fix: `UploadError::from_refusal` reads the two fixed wordings of a 400 and keeps anything else as `Refused(400)`. The client checks both rules against `upload_policy` first, so the refusal shows only when the policy changed meanwhile. Test: `refusals_are_typed`.
+- Date: 2026-12-22; Status: workaround.
+- Refs: `crates/owncord-transport/src/upload.rs`, D-213.

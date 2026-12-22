@@ -32,6 +32,9 @@ mod actions;
 mod groups;
 mod requests;
 mod threads;
+mod uploads;
+
+pub use uploads::UploadFault;
 
 /// Events kept for replay (the server's in-memory ring).
 pub const RING: usize = 1_000;
@@ -201,6 +204,7 @@ struct State {
     stickers: Vec<Value>,
     /// Emoji list reads so far.
     emoji_reads: u32,
+    uploads: uploads::Uploads,
 }
 
 #[derive(Debug)]
@@ -212,6 +216,8 @@ struct Inner {
     gate: tokio::sync::watch::Sender<bool>,
     /// `true` while inbox reads are held.
     request_gate: tokio::sync::watch::Sender<bool>,
+    /// Counts the releases of held uploads.
+    upload_gate: tokio::sync::watch::Sender<u64>,
 }
 
 /// The fake server. Cheap to clone; tasks end when the last clone drops.
@@ -306,11 +312,13 @@ impl FakeServer {
                     emoji: Vec::new(),
                     stickers: Vec::new(),
                     emoji_reads: 0,
+                    uploads: uploads::Uploads::default(),
                 }),
                 tasks: Mutex::new(JoinSet::new()),
                 changed: Notify::new(),
                 gate: tokio::sync::watch::channel(false).0,
                 request_gate: tokio::sync::watch::channel(false).0,
+                upload_gate: tokio::sync::watch::channel(0).0,
             }),
         }
     }
@@ -1136,13 +1144,27 @@ impl State {
             );
             return;
         }
+        let (files, skipped) = self.attach(&p["attachments"]);
+        if files.is_empty() && !skipped.is_empty() && p["content"] == "" {
+            self.push(
+                conn,
+                frame(
+                    "error",
+                    json!({"code": "ATTACHMENTS_UNAVAILABLE", "message": "no file is available"}),
+                    None,
+                    None,
+                    id,
+                ),
+            );
+            return;
+        }
         let mid = self.next_msg;
         self.next_msg += 1;
         let ts = "2026-12-16T00:00:00Z".to_owned();
         let mut msg = json!({
             "id": mid, "channel_id": channel,
             "user": {"id": account.id, "username": account.name},
-            "content": p["content"], "timestamp": ts
+            "content": p["content"], "timestamp": ts, "attachments": files
         });
         if let Some(parent) = p["reply_to"].as_i64() {
             msg["reply_to"] = json!(parent);
@@ -1172,6 +1194,9 @@ impl State {
             let mut ok = json!({"message_id": mid, "timestamp": ts});
             if let Some(c) = &cmid {
                 ok["client_message_id"] = json!(c);
+            }
+            if !skipped.is_empty() {
+                ok["skipped_attachment_ids"] = json!(skipped);
             }
             self.push(conn, frame("chat_send_ok", ok, None, None, id));
         }

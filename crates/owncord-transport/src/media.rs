@@ -12,10 +12,10 @@
 use std::sync::atomic::Ordering;
 
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue, VARY};
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::SecretString;
 
 use crate::error::{Phase, TransportError};
-use crate::rest::{Transport, read_capped};
+use crate::rest::{Transport, bearer_value, read_capped};
 
 /// What an automatic media load fetches; it picks the label extension.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -224,10 +224,7 @@ impl Transport {
             .get(url)
             .header(ACCEPT, HeaderValue::from_static("*/*"));
         if let Some(token) = bearer {
-            let mut value = HeaderValue::from_str(&format!("Bearer {}", token.expose_secret()))
-                .map_err(|_| TransportError::Io(std::io::ErrorKind::InvalidInput))?;
-            value.set_sensitive(true);
-            request = request.header(AUTHORIZATION, value);
+            request = request.header(AUTHORIZATION, bearer_value(token)?);
         }
         Ok(request)
     }

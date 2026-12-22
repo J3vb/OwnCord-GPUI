@@ -13,17 +13,17 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use owncord_proto::payloads::{
-    ActivityEntry, Auth, AuthError, AuthOk, ChannelActivity, ChannelCreate, ChannelDelete,
-    ChannelFocus, ChannelUpdate, ChatBulkDeleted, ChatDeleted, ChatEdited, ChatMessage, ChatPinned,
-    ChatSendOk, ClientPayload, DmChannelClose, DmChannelOpen, ErrorFrame, MarkRead, MemberBan,
-    MemberJoin, MemberTimeouts, MemberUpdate, MemberUpdateBatch, MentionCount, MessageLinkPreviews,
-    MessagePage, Ping, Presence, PresenceBatch, ReactionUpdate, ReadState, Ready, ReplaySource,
-    RolesUpdate, ServerPayload, ServerRestart, ThreadChanged, ThreadCreateOk, ThreadDeleted,
-    ThreadFocus, ThreadFollowOk, ThreadFollowUpdate, ThreadUpdateOk, Typing, TypingStart,
-    UserUpdate, VoiceDeafen, VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut,
-    VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceMoved,
-    VoiceMute, VoiceRosterFrame, VoiceSpeak, VoiceStateFrame, VoiceStateRow, VoiceTokenFrame,
-    VoiceWatch,
+    ActivityEntry, Attachment, Auth, AuthError, AuthOk, ChannelActivity, ChannelCreate,
+    ChannelDelete, ChannelFocus, ChannelUpdate, ChatBulkDeleted, ChatDeleted, ChatEdited,
+    ChatMessage, ChatPinned, ChatSendOk, ClientPayload, DmChannelClose, DmChannelOpen, ErrorFrame,
+    MarkRead, MemberBan, MemberJoin, MemberTimeouts, MemberUpdate, MemberUpdateBatch, MentionCount,
+    MessageLinkPreviews, MessagePage, Ping, Presence, PresenceBatch, ReactionUpdate, ReadState,
+    Ready, ReplaySource, RolesUpdate, ServerPayload, ServerRestart, ThreadChanged, ThreadCreateOk,
+    ThreadDeleted, ThreadFocus, ThreadFollowOk, ThreadFollowUpdate, ThreadUpdateOk, Typing,
+    TypingStart, UserUpdate, VoiceDeafen, VoiceDisconnected, VoiceE2eeAnnounceIn,
+    VoiceE2eeAnnounceOut, VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest,
+    VoiceLeft, VoiceMoved, VoiceMute, VoiceRosterFrame, VoiceSpeak, VoiceStateFrame, VoiceStateRow,
+    VoiceTokenFrame, VoiceWatch,
 };
 use owncord_proto::{
     ChannelId, ClientFrame, ClientMessageId, DmRequestId, Envelope, MessageId, PROTOCOL_EPOCH,
@@ -51,9 +51,9 @@ use crate::dm_api::DmSource;
 use crate::error::{Busy, TerminalReason};
 use crate::history::{HistoryQuery, HistorySource};
 use crate::members::ReadyMembers;
-use crate::outbox::{MAX_RETRY_WINDOW, OutboxError, ReplyTo};
+use crate::outbox::{Delivery, MAX_RETRY_WINDOW, OutboxError, ReplyTo};
 use crate::read_state::ReadPanes;
-use crate::rows::{MessageKey, MessageRow};
+use crate::rows::{FailReason, MessageKey, MessageRow};
 use crate::state::{DomainState, FetchTicket, JumpStart, Me, PageDir, PageTicket};
 use crate::subscriptions::{SubAction, Subscriptions, VisiblePanes};
 
@@ -342,8 +342,28 @@ pub enum SessionCommand {
         content: String,
         /// The message it replies to.
         replying: Option<ReplyTo>,
+        /// Its files, still uploading: the message is held until
+        /// [`SessionCommand::FilesReady`].
+        files: Option<HeldFiles>,
         /// The minted `client_message_id`, or why the outbox refused it.
         reply: oneshot::Sender<Result<ClientMessageId, OutboxError>>,
+    },
+    /// The uploads of a held message are done: send it.
+    FilesReady {
+        /// The message.
+        id: ClientMessageId,
+        /// The uploads, in order.
+        files: Arc<[Attachment]>,
+        /// When the server may forget them (this device's clock, Unix ms).
+        until_ms: u64,
+    },
+    /// The uploads of a held message failed or were cancelled, or (`None`)
+    /// run again.
+    FilesHeld {
+        /// The message.
+        id: ClientMessageId,
+        /// Why its row shows as failed.
+        failed: Option<FailReason>,
     },
     /// User Retry of a failed message (same id).
     Retry {
@@ -559,6 +579,8 @@ impl std::fmt::Debug for SessionCommand {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let name = match self {
             Self::Send { .. } => "Send",
+            Self::FilesReady { .. } => "FilesReady",
+            Self::FilesHeld { .. } => "FilesHeld",
             Self::Retry { .. } => "Retry",
             Self::Discard { .. } => "Discard",
             Self::Typing { .. } => "Typing",
@@ -740,6 +762,15 @@ impl CommandRoom<'_> {
     }
 }
 
+/// The files of a message sent while they upload.
+#[derive(Debug)]
+pub struct HeldFiles {
+    /// What its row shows meanwhile.
+    pub shown: Arc<[Attachment]>,
+    /// Told what became of the message; dropped with the session.
+    pub settled: oneshot::Sender<Delivery>,
+}
+
 /// A queued send: its correlation id and the outbox's answer.
 #[derive(Debug)]
 pub struct SendTicket {
@@ -817,6 +848,36 @@ impl SessionHandle {
         content: String,
         replying: Option<ReplyTo>,
     ) -> Result<SendTicket, Busy> {
+        self.send(channel, content, replying, None)
+    }
+
+    /// Sends a chat message with files that are still uploading: its row
+    /// shows at once, its frame goes out after
+    /// [`SessionCommand::FilesReady`]. The receiver answers once, when the
+    /// message is stored or discarded.
+    ///
+    /// # Errors
+    ///
+    /// [`Busy`] when the command queue is full.
+    pub fn send_with_files(
+        &self,
+        channel: ChannelId,
+        content: String,
+        replying: Option<ReplyTo>,
+        shown: Arc<[Attachment]>,
+    ) -> Result<(SendTicket, oneshot::Receiver<Delivery>), Busy> {
+        let (settled, delivery) = oneshot::channel();
+        let files = Some(HeldFiles { shown, settled });
+        Ok((self.send(channel, content, replying, files)?, delivery))
+    }
+
+    fn send(
+        &self,
+        channel: ChannelId,
+        content: String,
+        replying: Option<ReplyTo>,
+        files: Option<HeldFiles>,
+    ) -> Result<SendTicket, Busy> {
         let request = new_request_id();
         let (reply, result) = oneshot::channel();
         self.command(SessionCommand::Send {
@@ -824,6 +885,7 @@ impl SessionHandle {
             channel,
             content,
             replying,
+            files,
             reply,
         })?;
         Ok(SendTicket { request, result })
@@ -1312,6 +1374,9 @@ struct Task {
     act_rx: mpsc::Receiver<msg_actions::ActResult>,
     /// Edits, deletes and reactions waiting for their answer.
     actions: PendingActions,
+    /// The messages with files still in the outbox: who learns what became
+    /// of them.
+    file_sends: HashMap<ClientMessageId, oneshot::Sender<Delivery>>,
     aux: JoinSet<()>,
     /// Limit on pin calls and pin list reads.
     action_calls: Arc<tokio::sync::Semaphore>,
@@ -1419,6 +1484,7 @@ impl Task {
             act_tx,
             act_rx,
             actions: PendingActions::default(),
+            file_sends: HashMap::new(),
             aux: JoinSet::new(),
             action_calls: limits.0,
             recheck_calls: limits.1,
@@ -2308,7 +2374,8 @@ impl Task {
         if voice_now {
             self.signal_resumed();
         }
-        for id in self.domain.outbox_mut().after_auth_ok() {
+        let now_ms = self.server_now_ms();
+        for id in self.domain.outbox_mut().after_auth_ok(now_ms) {
             self.write_outbox(id, new_request_id(), live);
         }
     }
@@ -2399,8 +2466,17 @@ impl Task {
             }),
             ServerMsgType::ChatMessage => decode(env).map(|m: ChatMessage| {
                 let replay = self.replay.is_replay(&m, self.clock.now_ms());
+                // Read first: the acknowledged entry leaves the outbox.
+                let mut skipped = match m.client_message_id {
+                    Some(id) if self.file_sends.contains_key(&id) => {
+                        self.domain.outbox().file_ids(id)
+                    }
+                    _ => Vec::new(),
+                };
+                skipped.retain(|id| m.attachments.iter().all(|a| a.id != *id));
                 let d = self.domain.apply_chat_message(&m, next);
                 self.emit(d);
+                self.settle_file_sends(&skipped);
                 self.send_marks(live);
                 if !replay {
                     self.alert(LiveAlert::Message(Arc::new(m)));
@@ -2446,6 +2522,7 @@ impl Task {
             ServerMsgType::ChatSendOk => decode(env).map(|ok: ChatSendOk| {
                 let d = self.domain.apply_chat_send_ok(&ok, env.id, next);
                 self.emit(d);
+                self.settle_file_sends(&ok.skipped_attachment_ids);
             }),
             ServerMsgType::ChatEdited => decode(env).map(|e: ChatEdited| {
                 let d = self.domain.apply_chat_edited(&e);
@@ -2703,6 +2780,15 @@ impl Task {
                 return None;
             }
             if let Some((id, channel)) = self.domain.refuse_send(req, code) {
+                if code == Some(WsErrorCode::AttachmentsUnavailable)
+                    && self.file_sends.contains_key(&id)
+                {
+                    // Nothing but files, and none of them could be attached:
+                    // they go back to the draft instead of a dead row.
+                    let skipped = self.domain.outbox().file_ids(id);
+                    self.discard(id, Delivery::Answered { skipped });
+                    return None;
+                }
                 let d = self.domain.echo_changed(id, channel);
                 self.emit(d);
                 return None;
@@ -2813,21 +2899,28 @@ impl Task {
                 channel,
                 content,
                 replying,
+                files,
                 reply,
             } => {
-                let now_ms = i64::try_from(self.clock.now_ms())
-                    .unwrap_or(i64::MAX)
-                    .saturating_add(self.domain.clock_offset_ms());
                 let floor = self.domain.capabilities().message_retry_floor_ms;
-                let millis = u64::try_from(now_ms).unwrap_or(0).max(floor);
-                let result = self.domain.outbox_mut().enqueue_reply(
-                    channel,
-                    &content,
-                    replying,
-                    millis,
-                    random_bytes(),
-                );
+                let millis = self.server_now_ms().max(floor);
+                let random = random_bytes();
+                let outbox = self.domain.outbox_mut();
+                let result = match &files {
+                    None => outbox.enqueue_reply(channel, &content, replying, millis, random),
+                    Some(f) => outbox.enqueue_held(
+                        channel,
+                        &content,
+                        replying,
+                        Arc::clone(&f.shown),
+                        millis,
+                        random,
+                    ),
+                };
                 if let Ok(id) = result {
+                    if let Some(f) = files {
+                        self.file_sends.insert(id, f.settled);
+                    }
                     let d = self.domain.echo_appended(id, channel);
                     self.emit(d);
                     // Sending from deep in history shows the present. Offline,
@@ -2843,6 +2936,24 @@ impl Task {
                 }
                 let _ = reply.send(result);
             }
+            SessionCommand::FilesReady {
+                id,
+                files,
+                until_ms,
+            } => {
+                let until = self.to_server_ms(until_ms);
+                if self.domain.outbox_mut().release(id, files, until) {
+                    self.echo_changed(id);
+                    if let Some(l) = live {
+                        self.write_outbox(id, new_request_id(), l);
+                    }
+                }
+            }
+            SessionCommand::FilesHeld { id, failed } => {
+                if self.domain.outbox_mut().set_held(id, failed) {
+                    self.echo_changed(id);
+                }
+            }
             SessionCommand::Retry { id, reply } => {
                 let result = self.domain.outbox_mut().retry(id);
                 if result.is_ok()
@@ -2856,17 +2967,7 @@ impl Task {
                 }
                 let _ = reply.send(result);
             }
-            SessionCommand::Discard { id } => {
-                let channel = self.domain.outbox_channel(id);
-                if self.domain.outbox_mut().discard(id)
-                    && let Some(c) = channel
-                {
-                    self.emit(vec![DeltaKind::MessageRemoved {
-                        window: WindowKey(c),
-                        key: MessageKey::Local(id),
-                    }]);
-                }
-            }
+            SessionCommand::Discard { id } => self.discard(id, Delivery::Discarded),
             SessionCommand::Typing { channel } => {
                 let now = Instant::now();
                 let refused = self
@@ -2996,14 +3097,62 @@ impl Task {
         }
     }
 
+    /// `ms` of this device's clock on the server's clock.
+    fn to_server_ms(&self, ms: u64) -> u64 {
+        let ms = i64::try_from(ms).unwrap_or(i64::MAX);
+        u64::try_from(ms.saturating_add(self.domain.clock_offset_ms())).unwrap_or(0)
+    }
+
+    fn server_now_ms(&self) -> u64 {
+        self.to_server_ms(self.clock.now_ms())
+    }
+
+    fn echo_changed(&mut self, id: ClientMessageId) {
+        if let Some(channel) = self.domain.outbox_channel(id) {
+            let d = self.domain.echo_changed(id, channel);
+            self.emit(d);
+        }
+    }
+
+    /// Takes an entry out of the outbox and its echo off the screen; its
+    /// files learn `why`.
+    fn discard(&mut self, id: ClientMessageId, why: Delivery) {
+        let channel = self.domain.outbox_channel(id);
+        if self.domain.outbox_mut().discard(id)
+            && let Some(c) = channel
+        {
+            self.emit(vec![DeltaKind::MessageRemoved {
+                window: WindowKey(c),
+                key: MessageKey::Local(id),
+            }]);
+        }
+        if let Some(settled) = self.file_sends.remove(&id) {
+            let _ = settled.send(why);
+        }
+    }
+
+    /// Tells every message with files that just left the outbox which of
+    /// them were `skipped`. Called after each frame that acknowledges.
+    fn settle_file_sends(&mut self, skipped: &[String]) {
+        let outbox = self.domain.outbox();
+        let done: Vec<ClientMessageId> = self
+            .file_sends
+            .keys()
+            .copied()
+            .filter(|id| !outbox.contains(*id))
+            .collect();
+        for id in done {
+            if let Some(settled) = self.file_sends.remove(&id) {
+                let _ = settled.send(Delivery::Answered {
+                    skipped: skipped.to_vec(),
+                });
+            }
+        }
+    }
+
     fn outbox_tick(&mut self) {
         let now = Instant::now();
-        let now_ms = u64::try_from(
-            i64::try_from(self.clock.now_ms())
-                .unwrap_or(i64::MAX)
-                .saturating_add(self.domain.clock_offset_ms()),
-        )
-        .unwrap_or(0);
+        let now_ms = self.server_now_ms();
         let window = self
             .domain
             .capabilities()
@@ -3011,10 +3160,7 @@ impl Task {
             .map_or(MAX_RETRY_WINDOW, Duration::from_secs);
         let changed = self.domain.outbox_mut().expire(now, now_ms, window);
         for id in changed {
-            if let Some(channel) = self.domain.outbox_channel(id) {
-                let d = self.domain.echo_changed(id, channel);
-                self.emit(d);
-            }
+            self.echo_changed(id);
         }
     }
 

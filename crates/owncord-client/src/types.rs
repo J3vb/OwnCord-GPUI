@@ -23,13 +23,13 @@ pub use owncord_proto::RequestId;
 pub use owncord_proto::payloads::{
     Attachment, ChannelKind, GroupEvent, ImageHash, LinkPreview, LinkPreviewImage,
     MAX_MESSAGE_CHARS, MAX_THREAD_NAME_CHARS, MessageKind, ReactionAction, ReactionUser, SearchHit,
-    SearchPage, ThreadInfo, UserStatus, VoiceStateRow, message_too_long,
+    SearchPage, ThreadInfo, UploadPolicy, UserStatus, VoiceStateRow, message_too_long,
 };
 pub use owncord_proto::{
     CategoryId, ChannelId, ChatMessageKind, ClientMessageId, DmRequestId, MessageId, RoleId,
     SessionId, UserId, WsErrorCode,
 };
-pub use owncord_transport::{AddrError, PendingCert, PinStore, ServerAddr, ServerKey};
+pub use owncord_transport::{AddrError, PendingCert, PinStore, ServerAddr, ServerKey, UploadError};
 pub use owncord_voice_api::{
     CallOwnership, DeviceId, DeviceInfo, DeviceKind, DeviceSelection, DisconnectReason,
     E2eeFailure, EngineState, JoinAttempt, VoiceError, VoiceOwner,

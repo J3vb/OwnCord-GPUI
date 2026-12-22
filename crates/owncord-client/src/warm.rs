@@ -232,6 +232,7 @@ mod tests {
                 position: 0,
                 topic: None,
                 can_send: None,
+                can_attach: None,
                 can_delete_others: None,
                 can_pin: None,
                 can_react: None,

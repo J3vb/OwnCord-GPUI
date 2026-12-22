@@ -250,6 +250,40 @@ mod tests {
     }
 }
 
+/// `POST /api/v1/uploads` reply: the stored file, not yet in a message.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct UploadReply {
+    /// The upload id a `chat_send` names.
+    pub id: String,
+    /// The file name as stored.
+    pub filename: String,
+    /// Size in bytes.
+    pub size: u64,
+    /// The type the server found in the file's own bytes.
+    #[serde(default)]
+    pub mime: Option<String>,
+    /// Image width in pixels.
+    #[serde(default)]
+    pub width: Option<u32>,
+    /// Image height in pixels.
+    #[serde(default)]
+    pub height: Option<u32>,
+}
+
+impl From<UploadReply> for super::Attachment {
+    fn from(r: UploadReply) -> Self {
+        Self {
+            id: r.id,
+            filename: r.filename,
+            size: r.size,
+            mime_type: r.mime,
+            url: None,
+            width: r.width,
+            height: r.height,
+        }
+    }
+}
+
 /// `GET /api/v1/channels/{id}/messages` reply (api.md). With `after` the
 /// messages are oldest first; with `before`, newest first.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

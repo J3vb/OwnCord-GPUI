@@ -50,6 +50,7 @@ fn channel(
         position: n,
         topic: topic.map(Arc::from),
         can_send: None,
+        can_attach: None,
         can_delete_others: None,
         can_pin: None,
         can_react: None,
