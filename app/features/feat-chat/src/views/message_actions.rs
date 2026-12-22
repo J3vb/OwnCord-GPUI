@@ -11,8 +11,8 @@ use gpui::{
     Subscription, WeakEntity, Window, div, px,
 };
 use owncord_client::types::{
-    Affordances, ChannelId, MAX_MESSAGE_CHARS, MessageAction, MessageId, MessageRow, ReplyTo,
-    SessionId, WindowKey, affordances, message_too_long,
+    Affordances, Byline, ChannelId, MAX_MESSAGE_CHARS, MessageAction, MessageId, MessageRow,
+    ReplyTo, SessionId, WindowKey, affordances, message_too_long,
 };
 use owncord_ui::components::{HoverBar, HoverButton, first_line};
 use owncord_ui::kit::{ButtonKind, IconName, MenuItem};
@@ -36,6 +36,9 @@ pub struct Replying {
     pub name: SharedString,
     /// Mention its author (the @ ON / OFF toggle).
     pub ping: bool,
+    /// Its author can be mentioned: another member, not the viewer, a
+    /// webhook or an imported name. Without it the bar has no toggle.
+    pub mentionable: bool,
 }
 
 /// The message being edited in place (UI-28).
@@ -100,10 +103,15 @@ impl ServerShell {
         let Some(message) = row.server_id() else {
             return;
         };
+        let me = self
+            .session(cx)
+            .and_then(|s| self.models.read(cx).servers.read(cx).user(s));
+        let mentionable = row.byline == Byline::Member && Some(row.author) != me;
         self.replying = Some(Replying {
             message,
             name: row.author_name.to_string().into(),
-            ping: true,
+            ping: mentionable,
+            mentionable,
         });
         self.composer.focus(window, cx);
         cx.notify();
@@ -119,7 +127,7 @@ impl ServerShell {
     /// Turns the reply's mention of the author on or off. The composer
     /// keeps the focus (G-421: a click on a part that takes none blurs it).
     pub fn toggle_reply_ping(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(r) = self.replying.as_mut() {
+        if let Some(r) = self.replying.as_mut().filter(|r| r.mentionable) {
             r.ping = !r.ping;
             cx.notify();
         }
@@ -695,7 +703,7 @@ pub(crate) fn reply_bar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> O
     } else {
         Key::ReplyPingOff
     };
-    let toggle = {
+    let toggle = r.mentionable.then(|| {
         let me = me.clone();
         div()
             .debug_selector(|| "reply-ping".into())
@@ -713,7 +721,7 @@ pub(crate) fn reply_bar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> O
                 drop(me.update(cx, |s, cx| s.toggle_reply_ping(window, cx)));
             })
             .child(Text::new(ping_label).resolve())
-    };
+    });
     let close = div().debug_selector(|| "reply-cancel".into()).child(
         owncord_ui::kit::Button::icon("reply-cancel", IconName::X, Text::new(Key::ReplyCancel))
             .small()
@@ -743,7 +751,7 @@ pub(crate) fn reply_bar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> O
                         .resolve(),
                 ),
             )
-            .child(toggle)
+            .children(toggle)
             .child(close)
             .into_any_element(),
     )

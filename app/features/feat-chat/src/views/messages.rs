@@ -342,6 +342,14 @@ fn row(
         .server_id()
         .is_some_and(|id| ctx.window.read(cx).highlight() == Some(id));
     let yellow = Theme::of(cx).colors.yellow;
+    let accent = Theme::of(cx).colors.accent;
+    let replied_to = r.row.server_id().is_some_and(|id| {
+        ctx.shell.upgrade().is_some_and(|s| {
+            s.read(cx)
+                .replying()
+                .is_some_and(|reply| reply.message == id)
+        })
+    });
     let gates = ctx
         .shell
         .upgrade()
@@ -427,6 +435,19 @@ fn row(
     let el = div()
         .id(ElementId::NamedInteger("message-row".into(), ix as u64))
         .debug_selector(move || format!("message-row-{ix}"))
+        // The message being replied to, marked like the flash.
+        .when(replied_to && !flash, |d| {
+            d.relative().bg(accent.opacity(0.1)).child(
+                div()
+                    .debug_selector(|| "reply-target".into())
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .bottom_0()
+                    .w(px(2.))
+                    .bg(accent),
+            )
+        })
         .when(flash, |d| {
             d.relative().bg(yellow.opacity(0.12)).child(
                 div()

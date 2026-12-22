@@ -3082,6 +3082,64 @@ fn letter_keys_run_the_open_message_menu(cx: &mut TestAppContext) {
     assert_eq!(composer_text(&shell, &mut vcx), "rs");
 }
 
+/// The message being replied to is marked, and the reply bar closes when
+/// that message is deleted, but not when another one is.
+#[gpui::test]
+fn the_reply_bar_closes_when_its_message_is_deleted(cx: &mut TestAppContext) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, MessageKey, Rev, WindowKey};
+    let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let delete = |vcx: &mut VisualTestContext, rev: u64, n: usize| {
+        vcx.update(|_, cx| {
+            models.update(cx, |m, cx| {
+                m.apply_group(
+                    DeltaGroup::new(
+                        session(),
+                        Rev(rev),
+                        vec![DeltaKind::MessageRemoved {
+                            window: WindowKey(ch(fixtures::GENERAL)),
+                            key: MessageKey::Server(row_id(n)),
+                        }],
+                    ),
+                    cx,
+                );
+            });
+        });
+        vcx.run_until_parked();
+    };
+    let menu = message_menu(&shell, &mut vcx, 9);
+    pick(&mut vcx, &menu, "Reply");
+    assert!(vcx.debug_bounds("reply-target").is_some());
+    delete(&mut vcx, 2, 8);
+    assert!(vcx.debug_bounds("reply-bar").is_some(), "another message");
+    delete(&mut vcx, 3, 9);
+    assert!(vcx.debug_bounds("reply-bar").is_none());
+}
+
+/// A reply to the viewer's own message, a webhook's or an imported one
+/// mentions nobody: the bar has no @ toggle and the reply asks for no ping.
+#[gpui::test]
+fn a_reply_to_nobody_mentionable_has_no_toggle(cx: &mut TestAppContext) {
+    use owncord_client::types::Byline;
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let me = vcx
+        .read_entity(&models, |m, cx| m.servers.read(cx).user(session()))
+        .unwrap();
+    let mut own = (*fixtures::messages(fixtures::GENERAL, 12)[9]).clone();
+    own.author = me;
+    let mut hook = own.clone();
+    hook.author = owncord_client::types::UserId::new(77).unwrap();
+    hook.byline = Byline::Webhook { avatar_id: None };
+    for row in [own, hook] {
+        vcx.update(|window, cx| shell.update(cx, |s, cx| s.start_reply(&row, window, cx)));
+        vcx.run_until_parked();
+        assert!(vcx.debug_bounds("reply-bar").is_some());
+        assert!(vcx.debug_bounds("reply-ping").is_none());
+        vcx.simulate_input("hi");
+        vcx.simulate_keystrokes("enter");
+        assert!(!sent.9.borrow().last().unwrap().2.ping);
+    }
+}
+
 /// Copy Message Link puts the link on the clipboard, in the form a pasted
 /// link is read in.
 #[gpui::test]

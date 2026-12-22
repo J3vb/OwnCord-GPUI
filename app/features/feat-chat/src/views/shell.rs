@@ -638,6 +638,16 @@ impl ServerShell {
                 drop(redraw.update(cx, |_, cx| cx.notify()));
             }));
         }
+        // A reply to a message that is deleted meanwhile has no original.
+        media.push(cx.observe(&entity, |this, w, cx| {
+            let gone = this
+                .replying
+                .as_ref()
+                .is_some_and(|r| w.read(cx).was_deleted(r.message));
+            if gone {
+                this.cancel_reply(cx);
+            }
+        }));
         // A new list opens at the live edge.
         self.set_main_at_bottom(true, cx);
         self.open = Some(OpenWindow {
