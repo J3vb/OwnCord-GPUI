@@ -2177,6 +2177,7 @@ async fn a_ready_before_the_asked_resync_keeps_it_lossy() {
             me: uid(7),
             roster,
             after_restart: false,
+            complete: true,
         },
     );
     until("the asked resync is lossy", || {
@@ -3251,6 +3252,7 @@ async fn a_deafen_while_the_call_reconnects_reaches_the_server_after_the_roster(
             me: uid(7),
             roster: vec![own_row(false, false)],
             after_restart: false,
+            complete: true,
         },
     );
     until("restated", || {
@@ -3264,6 +3266,7 @@ async fn a_deafen_while_the_call_reconnects_reaches_the_server_after_the_roster(
             me: uid(7),
             roster: vec![own_row(true, false)],
             after_restart: false,
+            complete: true,
         },
     );
     tokio::time::sleep(Duration::from_millis(100)).await;
@@ -3280,11 +3283,54 @@ async fn a_deafen_while_the_call_reconnects_reaches_the_server_after_the_roster(
             me: uid(7),
             roster: vec![own_row(true, true)],
             after_restart: false,
+            complete: true,
         },
     );
     h.set_voice_deafened(false);
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(server.client_frames_of(A, "voice_deafen").len(), 1);
+    h.shutdown().await;
+}
+
+/// A `ready` whose roster could not be read in full and does not list the
+/// user says nothing about the call held here.
+#[tokio::test(start_paused = true)]
+async fn an_incomplete_roster_does_not_end_the_call() {
+    let server = server();
+    let (client, _engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let sid = held(&server, &h).await;
+    let ready = |complete| VoiceSignal::Ready {
+        me: uid(7),
+        roster: Vec::new(),
+        after_restart: false,
+        complete,
+    };
+    h.voice().on_signal(sid, ready(false));
+    assert!(matches!(h.ownership(sid), CallOwnership::HeldHere(_)));
+    h.voice().on_signal(sid, ready(true));
+    assert_eq!(h.ownership(sid), CallOwnership::None);
+    h.shutdown().await;
+}
+
+/// The first sign-in's deadline is for a server that does not answer: one
+/// whose answer cannot be read is asked again for as long as it takes.
+#[tokio::test(start_paused = true)]
+async fn an_unreadable_first_answer_is_not_a_sign_in_timeout() {
+    let server = server();
+    let (client, _engine) = start(ClientTimings::default());
+    let h = client.handle();
+    let unreadable = || server.script(|s| s.auth_ok_patch = Some(json!({"user": 5})));
+    unreadable();
+    let mut p = params(&server, A);
+    p.first_sign_in = true;
+    let sid = h.connect(p).await.unwrap();
+    for _ in 0..600 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        unreadable();
+    }
+    server.script(|s| s.auth_ok_patch = None);
+    connected(&h, sid).await;
     h.shutdown().await;
 }
 

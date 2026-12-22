@@ -11,6 +11,7 @@ owncord-core.workspace = true
 owncord-proto.workspace = true
 owncord-transport = { workspace = true, features = ["test-support"] }
 rcgen.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
