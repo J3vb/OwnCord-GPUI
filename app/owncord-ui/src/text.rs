@@ -1828,6 +1828,16 @@ pub enum Key {
     ImportDone,
     /// The link under Add Server that brings the card back.
     ImportLink,
+    /// Advanced section.
+    AdvancedGeneral,
+    /// Row label.
+    DeveloperMode,
+    /// What Developer mode adds.
+    DeveloperModeDesc,
+    /// Row label.
+    CloseToTray,
+    /// What Close to tray does.
+    CloseToTrayDesc,
     /// Advanced section: the import.
     ImportHeading,
     /// What the import brings over.
@@ -1840,6 +1850,18 @@ pub enum Key {
     ClearImages,
     /// What Clear image cache does.
     ClearImagesDesc,
+    /// Row label.
+    ClearLogs,
+    /// What Clear log files does.
+    ClearLogsDesc,
+    /// Row label.
+    ClearAll,
+    /// What Clear all cache & restart does.
+    ClearAllDesc,
+    /// The button of Clear all cache & restart.
+    CacheClearRestart,
+    /// That button after the first click.
+    CacheClearConfirm,
     /// The clear button.
     CacheClear,
     /// The clear button while it runs.
@@ -2150,6 +2172,8 @@ pub enum Key {
     ActionMore,
     /// A quick reaction's tooltip.
     ActionReactWith,
+    /// The message menu's Copy Message ID (developer mode).
+    MenuCopyId,
     /// The message menu's Copy Text.
     MenuCopyText,
     /// The emoji picker's skin tone button.
@@ -3633,6 +3657,13 @@ fn english(key: Key) -> &'static str {
         Key::ImportDoneSettings => "Your theme and other settings came along too.",
         Key::ImportDone => "Done",
         Key::ImportLink => "Import from the OwnCord app",
+        Key::AdvancedGeneral => "General",
+        Key::DeveloperMode => "Developer mode",
+        Key::DeveloperModeDesc => "Add Copy Message ID to right-click menus",
+        Key::CloseToTray => "Close to tray",
+        Key::CloseToTrayDesc => {
+            "Closing the window keeps OwnCord running in the tray, if your desktop shows one. Quit from the tray menu."
+        }
         Key::ImportHeading => "Import",
         Key::ImportDesc => {
             "Bring over the saved servers, trusted certificates and settings of the OwnCord app on this PC."
@@ -3643,6 +3674,14 @@ fn english(key: Key) -> &'static str {
         Key::ClearImagesDesc => {
             "Remove cached images and link previews. They will be re-downloaded as needed."
         }
+        Key::ClearLogs => "Clear log files",
+        Key::ClearLogsDesc => "Remove the log files and the event log from this PC.",
+        Key::ClearAll => "Clear all cache & restart",
+        Key::ClearAllDesc => {
+            "Remove cached images and logs, and restart the app. Settings go back to their defaults. Your servers, sign-ins, drafts, theme, notification levels, muted channels and volumes per person are kept."
+        }
+        Key::CacheClearRestart => "Clear & restart",
+        Key::CacheClearConfirm => "Are you sure? Click again",
         Key::CacheClear => "Clear",
         Key::CacheClearing => "Clearing\u{2026}",
         Key::CacheCleared => "Cleared!",
@@ -3815,6 +3854,7 @@ fn english(key: Key) -> &'static str {
         Key::ActionDelete => "Delete",
         Key::ActionMore => "More",
         Key::ActionReactWith => "React with {name}",
+        Key::MenuCopyId => "Copy Message ID",
         Key::MenuCopyText => "Copy Text",
         Key::EmojiSkinTone => "Skin tone",
         Key::ComposerEmoji => "Emoji",

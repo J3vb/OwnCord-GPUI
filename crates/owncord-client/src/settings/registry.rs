@@ -110,17 +110,20 @@ pub enum SettingGroup {
     Network,
     /// The client's log and event log.
     Logs,
+    /// How the app itself behaves: closing, developer tools.
+    App,
 }
 
 impl SettingGroup {
     /// Every group, in screen order.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Appearance,
         Self::Voice,
         Self::TextImages,
         Self::Notifications,
         Self::Network,
         Self::Logs,
+        Self::App,
     ];
 
     /// Position in [`Self::ALL`].
@@ -133,6 +136,7 @@ impl SettingGroup {
             Self::Notifications => 3,
             Self::Network => 4,
             Self::Logs => 5,
+            Self::App => 6,
         }
     }
 }
@@ -300,6 +304,10 @@ pub const FLASH_TASKBAR: &str = "notifications.flash_taskbar";
 pub const UNREAD_BADGE: &str = "notifications.unread_badge";
 /// `network.allow_plain_loopback` (developer setting NET-2).
 pub const ALLOW_PLAIN_LOOPBACK: &str = "network.allow_plain_loopback";
+/// Whether closing the window keeps the app in the tray.
+pub const CLOSE_TO_TRAY: &str = "app.close_to_tray";
+/// Whether menus offer to copy ids.
+pub const DEVELOPER_MODE: &str = "app.developer_mode";
 
 /// `logs.min_level`: the least serious lines the log takes.
 pub const LOG_MIN_LEVEL: &str = "logs.min_level";
@@ -335,7 +343,7 @@ fn text(s: &'static str) -> SettingValue {
 /// Every setting, in screen order.
 #[must_use]
 pub fn all() -> &'static [SettingDef] {
-    use SettingGroup::{Appearance, Logs, Network, Notifications, TextImages, Voice};
+    use SettingGroup::{App, Appearance, Logs, Network, Notifications, TextImages, Voice};
     use SettingKind::{Bool, Choice, Color, Device, Int, Level};
     static ALL: std::sync::OnceLock<Vec<SettingDef>> = std::sync::OnceLock::new();
     ALL.get_or_init(|| {
@@ -700,6 +708,22 @@ pub fn all() -> &'static [SettingDef] {
                 "settings.event_log",
                 &["diagnostics", "record", "history"],
             ),
+            def(
+                CLOSE_TO_TRAY,
+                App,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.close_to_tray",
+                &["minimize", "quit", "background"],
+            ),
+            def(
+                DEVELOPER_MODE,
+                App,
+                Bool,
+                SettingValue::Bool(false),
+                "settings.developer_mode",
+                &["copy id", "debug"],
+            ),
         ]
     })
 }
@@ -726,6 +750,7 @@ mod tests {
                 SettingGroup::Notifications => "notifications.",
                 SettingGroup::Network => "network.",
                 SettingGroup::Logs => "logs.",
+                SettingGroup::App => "app.",
             };
             assert!(d.key.starts_with(prefix), "{} is not in its group", d.key);
             assert!(

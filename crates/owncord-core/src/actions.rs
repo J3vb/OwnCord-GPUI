@@ -108,6 +108,8 @@ pub struct Affordances {
     /// none yet, where the viewer may post (whether the server has threads
     /// at all is the caller's to check).
     pub create_thread: bool,
+    /// Copy its id: developer mode, which is the caller's to check.
+    pub copy_id: bool,
     /// Mark it unread. Not in a thread, which shows no unread count yet.
     pub mark_unread: bool,
 }
@@ -145,6 +147,7 @@ pub fn affordances(row: &MessageRow, channel: Option<&ChannelRow>, me: UserId) -
                 && allowed(c.can_send)
                 && c.kind == ChannelKind::Text
                 && row.thread.is_none(),
+            copy_id: false,
             mark_unread: c.id == row.channel,
         },
         None => Affordances {
@@ -154,6 +157,7 @@ pub fn affordances(row: &MessageRow, channel: Option<&ChannelRow>, me: UserId) -
             delete: deletable && mine,
             pin: user_row,
             create_thread: false,
+            copy_id: false,
             mark_unread: true,
         },
     }

@@ -25,6 +25,11 @@ use owncord_client::types::{
 };
 use owncord_viewmodel::{TimeZone, ViewModels, VoiceControl, fixtures};
 
+thread_local! {
+    /// Developer mode, off as each test starts (each runs on its own thread).
+    static DEVELOPER_MODE: Cell<bool> = const { Cell::new(false) };
+}
+
 #[derive(Default)]
 struct Sent(
     RefCell<Vec<(SessionId, ChannelId, String)>>,
@@ -88,6 +93,9 @@ enum VoiceAsk {
 struct Chat(Rc<Sent>);
 
 impl ChatActions for Chat {
+    fn developer_mode(&self) -> bool {
+        DEVELOPER_MODE.get()
+    }
     fn send_message(
         &self,
         session: SessionId,
@@ -4224,6 +4232,46 @@ fn a_refused_create_says_why_and_a_lost_race_opens_the_winner(cx: &mut TestAppCo
         Some(ch(50)),
         "the winner opens"
     );
+}
+
+/// Developer mode adds Copy Message ID, last in the menu.
+#[gpui::test]
+fn developer_mode_offers_the_message_id(cx: &mut TestAppContext) {
+    let (shell, _, mut vcx, _) = open_with_models(cx, size(px(1280.), px(720.)));
+    assert!(!has(&message_menu(&shell, &mut vcx, 3), "Copy Message ID"));
+    DEVELOPER_MODE.set(true);
+    let menu = message_menu(&shell, &mut vcx, 3);
+    assert_eq!(menu.last().unwrap().label(), "Copy Message ID");
+    pick(&mut vcx, &menu, "Copy Message ID");
+    let copied = vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
+    assert_eq!(copied, Some(row_id(3).get().to_string()));
+}
+
+/// The menu is built when it opens: a row drawn before Developer mode went
+/// on offers the entry too.
+#[gpui::test]
+fn a_row_drawn_before_developer_mode_offers_the_message_id(cx: &mut TestAppContext) {
+    let (_, _, mut vcx, _) = open_with_models(cx, size(px(1280.), px(720.)));
+    let row = (0..40)
+        .rev()
+        .find_map(|ix| vcx.debug_bounds(format!("message-row-{ix}").leak()))
+        .unwrap();
+    DEVELOPER_MODE.set(true);
+    vcx.simulate_mouse_down(
+        row.center(),
+        gpui::MouseButton::Right,
+        gpui::Modifiers::default(),
+    );
+    vcx.simulate_mouse_up(
+        row.center(),
+        gpui::MouseButton::Right,
+        gpui::Modifiers::default(),
+    );
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes("up enter");
+    let copied = vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
+    let ids: Vec<_> = (0..12).map(|n| Some(row_id(n).get().to_string())).collect();
+    assert!(ids.contains(&copied), "{copied:?}");
 }
 
 fn append(

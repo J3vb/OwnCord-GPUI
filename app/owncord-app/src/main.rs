@@ -8,16 +8,13 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use owncord_app::logging::{self, LogInitError, LogSettings};
-use owncord_app::{RunConfig, failure, metrics, panics};
+use owncord_app::{RunConfig, failure, metrics, panics, restart};
 use owncord_client::PersistRoot;
 use owncord_client::logs::{ensure_log_dir, logs_dir};
 use owncord_client::platform::{
     self as os, ErrorFile, InstanceError, InstanceOptions, Reply, Startup,
 };
 use owncord_ui::text::{Key, Text};
-
-/// The size the file with other libraries' error output is closed at.
-const ERRORS_MAX: u64 = 1024 * 1024;
 
 fn main() -> ExitCode {
     metrics::mark_start();
@@ -101,7 +98,13 @@ fn main() -> ExitCode {
     // Held until the log is flushed, so a new primary never shares it.
     drop(lock);
     match result {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(()) => match restart::start_if_wanted() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                failure::show(&e.to_string(), None);
+                ExitCode::FAILURE
+            }
+        },
         Err(e) => {
             failure::show(&e.to_string(), dir.as_deref());
             ExitCode::FAILURE
@@ -115,14 +118,9 @@ fn has_display() -> bool {
     !cfg!(target_os = "linux") || names("DISPLAY") || names("WAYLAND_DISPLAY")
 }
 
-/// Keeps what libraries write to the error output beside the log: this run's
-/// in `libraries.log`, the last one's in `libraries.1.log`.
+/// Keeps what libraries write to the error output beside the log.
 fn library_errors(dir: &Path) -> Result<Option<ErrorFile>, Box<dyn std::error::Error>> {
     ensure_log_dir(dir)?;
-    let file = ErrorFile {
-        path: dir.join("libraries.log"),
-        older: dir.join("libraries.1.log"),
-        max: ERRORS_MAX,
-    };
+    let file = logging::library_errors(dir);
     Ok(file.start()?.then_some(file))
 }

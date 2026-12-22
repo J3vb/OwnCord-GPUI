@@ -16,7 +16,7 @@
 use std::fmt::{self as text, Debug, Write as _};
 use std::io::{self, IsTerminal as _};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::App;
@@ -277,6 +277,20 @@ impl<S: tracing::Subscriber> Layer<S> for Kept {
     }
 }
 
+/// The size the file with other libraries' error output is closed at.
+const ERRORS_MAX: u64 = 1024 * 1024;
+
+/// What libraries write to the error output: this run's in `libraries.log`,
+/// the last one's in `libraries.1.log`.
+#[must_use]
+pub fn library_errors(dir: &Path) -> ErrorFile {
+    ErrorFile {
+        path: dir.join("libraries.log"),
+        older: dir.join("libraries.1.log"),
+        max: ERRORS_MAX,
+    }
+}
+
 /// The installed log, as the app and its settings page use it.
 #[derive(Clone, Default)]
 pub struct Logs {
@@ -289,9 +303,50 @@ pub struct Logs {
     /// The file other libraries' error output goes to.
     pub errors: Option<ErrorFile>,
     level: Option<reload::Handle<EnvFilter, Registry>>,
+    file: Option<SharedLog>,
+}
+
+/// The log file: its writer thread adds to it, a clear empties it.
+#[derive(Clone)]
+struct SharedLog(Arc<Mutex<RollingLog>>);
+
+impl io::Write for SharedLog {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .flush()
+    }
 }
 
 impl Logs {
+    /// Deletes the log files and the lines kept for the settings page; the
+    /// log goes on. Returns whether every file went. Blocks on the disk.
+    #[must_use]
+    pub fn clear(&self) -> bool {
+        let file = self
+            .file
+            .as_ref()
+            .map(|SharedLog(file)| file.lock().unwrap_or_else(PoisonError::into_inner).clear());
+        // Also when this run writes none: an earlier one may have.
+        let errors = self.dir.as_deref().map(|d| library_errors(d).clear());
+        self.kept.clear();
+        let mut all = true;
+        // Logged with the file's lock free: its writer takes it.
+        for e in [file, errors].into_iter().flatten().filter_map(Result::err) {
+            tracing::warn!(error = %e, "a log file could not be deleted");
+            all = false;
+        }
+        all
+    }
+
     /// Takes `level` and what is more serious from now on. Without effect
     /// while [`LOG_ENV`] decides.
     pub fn set_level(&self, level: LogLevel) {
@@ -352,7 +407,9 @@ pub fn init(
         Ok(file) => (file, None),
         Err(e) => (None, Some(e)),
     };
+    let file = file.map(|f| SharedLog(Arc::new(Mutex::new(f))));
     let written = file.is_some();
+    let shared = file.clone();
     let mut guards = Vec::new();
     let mut behind = |(writer, guard): (NonBlocking, WorkerGuard)| {
         guards.push(guard);
@@ -377,6 +434,7 @@ pub fn init(
         written,
         errors: None,
         level: (!settings.from_env).then_some(level),
+        file: shared,
     };
     Ok((logs, guards))
 }
@@ -568,6 +626,7 @@ mod tests {
             written: false,
             errors: None,
             level: Some(level),
+            file: None,
         };
         let subscriber =
             tracing_subscriber::registry().with(Kept(Arc::clone(&kept)).with_filter(filter));
@@ -597,6 +656,37 @@ mod tests {
             emit();
             assert!(texts().is_empty());
         });
+    }
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the test looks at the files the clear left"
+    )]
+    #[test]
+    fn a_clear_empties_the_files_and_the_log_goes_on() {
+        use std::io::Write as _;
+
+        let dir = std::env::temp_dir().join(format!("oc-clear-logs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let log = RollingLog::open(&dir, "app", 2, 1_000).unwrap();
+        let mut file = SharedLog(Arc::new(Mutex::new(log)));
+        let errors = library_errors(&dir);
+        std::fs::write(&errors.path, "now").unwrap();
+        std::fs::write(&errors.older, "before").unwrap();
+        file.write_all(b"old\n").unwrap();
+        let logs = Logs {
+            file: Some(file.clone()),
+            dir: Some(dir.clone()),
+            ..Logs::default()
+        };
+        assert!(logs.clear());
+        file.write_all(b"new\n").unwrap();
+        let text = |p: &Path| std::fs::read_to_string(p).unwrap();
+        assert_eq!(text(&dir.join("app.log")), "new\n");
+        assert_eq!(text(&errors.path), "");
+        assert!(!errors.older.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(errors.clear().is_ok(), "nothing there is fine");
     }
 
     #[test]

@@ -503,13 +503,13 @@ fn row(
         }
     };
     let menu = {
-        let (row, shell) = (Arc::clone(&r.row), ctx.shell.clone());
+        let items = super::message_actions::menu_source(&r.row, &ctx.shell);
         let pressed = Rc::clone(&ctx.pressed_link);
-        move |_: &App| {
+        move |cx: &App| {
             let link = pressed.borrow_mut().take().filter(|l| l.message == key);
-            let mut items = link.map_or_else(Vec::new, super::message_actions::link_items);
-            items.extend(super::message_actions::menu_items(&row, gates, &shell));
-            items
+            let mut all = link.map_or_else(Vec::new, super::message_actions::link_items);
+            all.extend(items(cx));
+            all
         }
     };
     let opener = || {
@@ -683,7 +683,7 @@ fn row(
                 )
             }),
         );
-    owncord_ui::kit::context_menu(el, menu).into_any_element()
+    owncord_ui::kit::context_menu(el, move |cx| menu(cx)).into_any_element()
 }
 
 fn on_action(
