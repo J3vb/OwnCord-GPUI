@@ -43,6 +43,8 @@ This repo is public. Everything in commits, PRs, issues and docs is public.
 ## Workflow
 
 - Base branch `main`, PRs only, squash merge, conventional commit subjects.
+- A PR is a draft until it is ready to merge: drafts run the short checks only
+  (D-390 also says how to stack PRs without running the checks twice).
 - Before code beyond a one-line fix, write a pre-flight in the PR: affected
   files, state mutations, exactly two edge cases handled and tested.
 - Measurements go in `docs/spike-results.md` with the PC, OS and build used.
