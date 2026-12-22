@@ -15,6 +15,7 @@ use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::ViewModels;
 
 use super::offline::seconds_left;
+use crate::SendRejected;
 
 /// The count shows once this few characters are left (the current client's
 /// `COUNTER_FROM_REMAINING`).
@@ -29,6 +30,15 @@ enum Shown {
     Room(i64),
 }
 
+/// Why a text did not go when Enter was pressed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Refusal {
+    /// It is too long, and it still is.
+    TooLong,
+    /// The client did not take it.
+    Rejected(SendRejected),
+}
+
 /// The ring of one message box.
 pub struct ComposerRing {
     models: Entity<ViewModels>,
@@ -37,8 +47,9 @@ pub struct ComposerRing {
     channel: Option<(SessionId, ChannelId)>,
     /// Characters left for the text in the box.
     room: i64,
-    /// Enter was pressed on a text that is too long, and it still is.
-    refused: bool,
+    /// Why the text in the box did not go; the line over the box says so
+    /// until the text changes or the line is closed.
+    refused: Option<Refusal>,
     tick: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -91,7 +102,7 @@ impl ComposerRing {
             models,
             channel: None,
             room: limit(),
-            refused: false,
+            refused: None,
             tick: None,
             _subscriptions: subs,
         }
@@ -110,7 +121,7 @@ impl ComposerRing {
         cx: &mut Context<Self>,
     ) {
         self.channel = channel;
-        self.refused = false;
+        self.refused = None;
         cx.notify();
     }
 
@@ -118,14 +129,16 @@ impl ComposerRing {
     /// over the box ([`Self::bar`]) changed.
     pub(crate) fn typed(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
         let next = room(text);
+        let was = self.refused;
+        // Any edit answers a refusal; one for its length stays while the
+        // text is too long.
+        self.refused = was.filter(|r| *r == Refusal::TooLong && next < 0);
         if next == self.room {
-            return false;
+            return self.refused != was;
         }
         self.room = next;
         cx.notify();
-        let was = self.refused;
-        self.refused &= next < 0;
-        was
+        was.is_some()
     }
 
     /// The view emptied the box, which it does not report as a change.
@@ -137,8 +150,15 @@ impl ComposerRing {
     /// the box.
     pub(crate) fn may_send(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
         self.typed(text, cx);
-        self.refused = self.room < 0;
-        !self.refused && self.slow(Instant::now(), cx).is_none()
+        self.refused = (self.room < 0).then_some(Refusal::TooLong);
+        self.refused.is_none() && self.slow(Instant::now(), cx).is_none()
+    }
+
+    /// The client did not take the text, which stays in the box: the line
+    /// over the box says why.
+    pub(crate) fn refuse(&mut self, why: SendRejected, cx: &mut Context<Self>) {
+        self.refused = Some(Refusal::Rejected(why));
+        cx.notify();
     }
 
     /// How long slow mode still holds the viewer back, of how long.
@@ -175,16 +195,23 @@ impl ComposerRing {
         })
     }
 
-    /// The line over the box after Enter on a text that is too long.
-    pub(crate) fn bar(&self, cx: &App) -> Option<AnyElement> {
-        if !self.refused {
-            return None;
-        }
+    /// The line over the box after Enter on a text that did not go.
+    pub(crate) fn bar(&self, me: &Entity<Self>, cx: &App) -> Option<AnyElement> {
+        let (name, text) = match self.refused? {
+            Refusal::TooLong => ("composer-too-long", too_long(-self.room)),
+            Refusal::Rejected(SendRejected::Busy) => {
+                ("composer-refused", Text::new(Key::ComposerBusy))
+            }
+            Refusal::Rejected(SendRejected::NoSession) => {
+                ("composer-refused", Text::new(Key::ComposerNoSession))
+            }
+        };
+        let me = me.clone();
         let t = *Theme::of(cx);
         let c = t.colors;
         Some(
             div()
-                .debug_selector(|| "composer-too-long".into())
+                .debug_selector(move || name.into())
                 .flex()
                 .items_center()
                 .gap(t.space.s2)
@@ -198,7 +225,24 @@ impl ComposerRing {
                 .text_size(t.text.sm)
                 .text_color(c.text_normal)
                 .child(icon(IconName::FileText).text_color(c.red))
-                .child(too_long(-self.room).resolve())
+                .child(div().flex_1().min_w_0().truncate().child(text.resolve()))
+                .child(
+                    div()
+                        .debug_selector(|| "composer-refusal-close".into())
+                        .child(
+                            owncord_ui::kit::Button::icon(
+                                "composer-refusal-close",
+                                IconName::X,
+                                Text::new(Key::Close),
+                            )
+                            .on_click(move |_, cx| {
+                                me.update(cx, |ring, cx| {
+                                    ring.refused = None;
+                                    cx.notify();
+                                });
+                            }),
+                        ),
+                )
                 .into_any_element(),
         )
     }

@@ -1005,6 +1005,12 @@ pub enum Key {
     DeletePreview,
     /// The composer's placeholder in a DM, "Message @{name}" (UI-12).
     ComposerPlaceholderDm,
+    /// The composer's placeholder in a group, "Message {name}".
+    ComposerPlaceholderGroup,
+    /// Over the message box: the client has too much waiting to take more.
+    ComposerBusy,
+    /// Over the message box: its server is signed out.
+    ComposerNoSession,
     /// The second line of a DM tab while someone types.
     DmTyping,
     /// The Direct panel with no conversation.
@@ -1786,6 +1792,9 @@ fn english(key: Key) -> &'static str {
         Key::ReplyCancel => "Cancel reply",
         Key::DeletePreview => "{author}: {text}",
         Key::ComposerPlaceholderDm => "Message @{name}",
+        Key::ComposerPlaceholderGroup => "Message {name}",
+        Key::ComposerBusy => "You're sending too fast. Try again in a moment.",
+        Key::ComposerNoSession => "Not sent: you are not signed in to this server.",
         Key::DmTyping => "typing…",
         Key::DmEmpty => "No direct messages yet",
         Key::DmChats => "Chats",

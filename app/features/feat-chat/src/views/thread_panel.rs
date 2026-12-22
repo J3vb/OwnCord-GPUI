@@ -81,7 +81,12 @@ impl ThreadPanel {
             m.members.clone(),
             m.tree.clone(),
         );
+        let servers = m.servers.clone();
         let subs = vec![
+            cx.observe_in(&servers, window, |this, _, window, cx| {
+                // The connection came or went.
+                this.update_placeholder(window, cx);
+            }),
             composer.subscribe(window, cx, |this, ev, window, cx| match ev {
                 ComposerEvent::Submit => this.send(window, cx),
                 ComposerEvent::Changed => this.composer_changed(cx),
@@ -292,11 +297,12 @@ impl ThreadPanel {
         let Some(row) = self.row(cx) else {
             return;
         };
-        self.composer.set_placeholder(
-            Text::new(Key::ThreadPlaceholder).arg("name", row.name.to_string()),
-            window,
-            cx,
-        );
+        let text = if super::offline::shown_lost(&self.models, cx).is_some() {
+            Text::new(Key::ComposerOffline)
+        } else {
+            Text::new(Key::ThreadPlaceholder).arg("name", row.name.to_string())
+        };
+        self.composer.set_placeholder(text, window, cx);
     }
 
     /// Sends the composer's text to the thread (Enter).
@@ -317,7 +323,11 @@ impl ThreadPanel {
             cx.notify();
             return;
         }
-        if self.chat.send_message(session, thread, text, cx).is_ok() {
+        let sent = self.chat.send_message(session, thread, text, cx);
+        if let Err(why) = sent {
+            self.ring.update(cx, |r, cx| r.refuse(why, cx));
+            cx.notify();
+        } else {
             self.composer.set_value("", window, cx);
             self.ring.update(cx, ComposerRing::cleared);
             self.own_typing.put("");
@@ -502,7 +512,7 @@ impl Render for ThreadPanel {
                     .flex_none()
                     .px(t.space.s3)
                     .pb(t.space.s3)
-                    .children(self.ring.read(cx).bar(cx))
+                    .children(self.ring.read(cx).bar(&self.ring, cx))
                     .child(self.composer.render_with(
                         "thread-composer".into(),
                         self.ring.clone().into_any_element(),

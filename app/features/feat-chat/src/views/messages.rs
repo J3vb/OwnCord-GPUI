@@ -874,7 +874,7 @@ pub fn main_pane(
                 .px(t.space.s4)
                 .pb(t.space.s4)
                 .children(super::message_actions::reply_bar(shell, cx))
-                .children(shell.ring.read(cx).bar(cx))
+                .children(shell.ring.read(cx).bar(&shell.ring, cx))
                 .child(
                     shell
                         .composer

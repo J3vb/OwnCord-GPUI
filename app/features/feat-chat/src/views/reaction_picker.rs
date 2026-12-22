@@ -3,7 +3,9 @@
 //! name at the bottom. It opens from a message's + chip, the hover bar's
 //! React button and the menu's Add Reaction, where the pointer was. A pick
 //! reacts (or takes the viewer's reaction back) and closes the picker;
-//! Shift keeps it open. Enter picks the first emoji shown, Escape closes.
+//! Shift keeps it open. The arrow keys move through the grid while the
+//! search field keeps the focus; Enter picks the emoji they are on, else
+//! the first one shown, and Escape closes.
 //! Contents as the current client's `EmojiPicker.ts`; the server's own
 //! emoji join once they are drawn anywhere.
 
@@ -154,6 +156,36 @@ impl Grid {
         }
     }
 
+    /// The emoji an arrow key goes to from `at` (none: still in the search
+    /// field), with its row. Up from the first row goes back to the field.
+    /// `None` when the key stays with the field.
+    fn step(&self, at: Option<usize>, key: &str) -> Option<Option<(usize, usize)>> {
+        let rows = || {
+            (self.rows.iter().enumerate()).filter_map(|(ix, r)| match r {
+                GridRow::Cells(c) => Some((ix, c.clone())),
+                GridRow::Heading(_) => None,
+            })
+        };
+        let row_of = |n: usize| rows().find(|(_, c)| c.contains(&n));
+        let Some(n) = at else {
+            let (ix, first) = rows().next()?;
+            return (key == "down").then_some(Some((first.start, ix)));
+        };
+        let (row, cells) = row_of(n)?;
+        let in_row = |(ix, c): (usize, Range<usize>)| {
+            let column = n - cells.start;
+            ((c.start + column).min(c.end - 1), ix)
+        };
+        let to = match key {
+            "down" => rows().find(|(ix, _)| *ix > row).map(in_row),
+            "up" => return Some(rows().take_while(|(ix, _)| *ix < row).last().map(in_row)),
+            "left" => n.checked_sub(1).and_then(|n| Some((n, row_of(n)?.0))),
+            "right" => row_of(n + 1).map(|(ix, _)| (n + 1, ix)),
+            _ => return None,
+        };
+        Some(Some(to.unwrap_or((n, row))))
+    }
+
     fn heading_row(&self, section: Section) -> Option<usize> {
         self.rows
             .iter()
@@ -171,6 +203,8 @@ pub struct ReactionPicker {
     search: TextField,
     grid: Rc<Grid>,
     hovered: Option<SharedString>,
+    /// The emoji the arrow keys are on.
+    active: Option<usize>,
     scroll: UniformListScrollHandle,
     _typing: Subscription,
 }
@@ -200,8 +234,9 @@ impl ReactionPicker {
             let typing = search.subscribe(window, cx, |this: &mut Self, ev, window, cx| match ev {
                 FieldEvent::Changed => this.rebuild(true, cx),
                 FieldEvent::Submit => {
-                    if let Some(first) = this.grid.cells.first().cloned() {
-                        this.pick(first, false, window, cx);
+                    let at = this.active.unwrap_or(0);
+                    if let Some(emoji) = this.grid.cells.get(at).cloned() {
+                        this.pick(emoji, false, window, cx);
                     }
                 }
             });
@@ -214,6 +249,7 @@ impl ReactionPicker {
                 search: search.clone(),
                 grid: Rc::default(),
                 hovered: None,
+                active: None,
                 scroll: UniformListScrollHandle::new(),
                 _typing: typing,
             };
@@ -234,6 +270,11 @@ impl ReactionPicker {
         self.grid.cells.clone()
     }
 
+    /// The emoji the arrow keys are on (tests).
+    pub fn active(&self) -> Option<usize> {
+        self.active
+    }
+
     /// The headings shown, in order (tests).
     pub fn headings(&self) -> Vec<&'static str> {
         self.grid
@@ -252,11 +293,26 @@ impl ReactionPicker {
         let query = self.search.value(cx);
         let recent = self.models.read(cx).recent_emoji.read(cx).list().to_vec();
         self.grid = Rc::new(Grid::build(&query, &recent));
+        self.active = None;
         if to_top {
             self.hovered = None;
             self.scroll.scroll_to_item(0, ScrollStrategy::Top);
         }
         cx.notify();
+    }
+
+    /// An arrow key; returns whether it moved through the grid.
+    fn arrow(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        let Some(to) = self.grid.step(self.active, key) else {
+            return false;
+        };
+        self.active = to.map(|(n, _)| n);
+        self.hovered = None;
+        // Back in the field: the heading over the first row shows again.
+        let row = to.map_or(0, |(_, row)| row);
+        self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
+        cx.notify();
+        true
     }
 
     /// A category button: back to the whole set, at that heading.
@@ -318,6 +374,7 @@ impl ReactionPicker {
     fn hover(&mut self, emoji: SharedString, on: bool, cx: &mut Context<Self>) {
         if on {
             self.hovered = Some(emoji);
+            self.active = None;
         } else if self.hovered.as_ref() == Some(&emoji) {
             self.hovered = None;
         }
@@ -361,7 +418,7 @@ impl Render for ReactionPicker {
             }));
 
         let grid = Rc::clone(&self.grid);
-        let hovered = self.hovered.clone();
+        let (hovered, active) = (self.hovered.clone(), self.active);
         let rows = grid.rows.len();
         let list = if rows == 0 {
             div()
@@ -409,6 +466,9 @@ impl Render for ReactionPicker {
                                     .cursor_pointer()
                                     .text_size(px(24.))
                                     .hover(move |d| d.bg(c.bg_hover))
+                                    .when(active == Some(n), |d| {
+                                        d.bg(c.bg_hover).border_2().border_color(c.accent)
+                                    })
                                     .on_hover(move |on, _, cx| {
                                         drop(
                                             me_h.update(cx, |p, cx| p.hover(e_h.clone(), *on, cx)),
@@ -432,7 +492,7 @@ impl Render for ReactionPicker {
             .into_any_element()
         };
 
-        let preview = hovered.or_else(|| self.grid.cells.first().cloned());
+        let preview = hovered.or_else(|| self.grid.cells.get(active.unwrap_or(0)).cloned());
         let preview_name = preview
             .as_ref()
             .and_then(|e| EmojiCatalog::get().find(e))
@@ -534,8 +594,50 @@ impl ServerShell {
         true
     }
 
+    /// An arrow key while the picker's search field has the focus. Returns
+    /// whether it moved through the emoji.
+    pub(super) fn reaction_picker_key(
+        &mut self,
+        key: &str,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(open) = &self.reaction_picker else {
+            return false;
+        };
+        if !open.search.is_focused(window, cx) || open.search.is_composing(cx) {
+            return false;
+        }
+        open.view.clone().update(cx, |p, cx| p.arrow(key, cx))
+    }
+
     /// The open picker (tests).
     pub fn reaction_picker(&self) -> Option<&Entity<ReactionPicker>> {
         self.reaction_picker.as_ref().map(|o| &o.view)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{COLUMNS, Grid, Section};
+
+    #[test]
+    fn arrow_keys_skip_headings_and_keep_to_short_rows() {
+        let mut g = Grid::default();
+        // Rows: heading 0, 0..8 in row 1, 8..10 in row 2; heading 3, 10..12
+        // in row 4.
+        g.push(Some(Section::Recent), vec!["x".into(); COLUMNS + 2]);
+        g.push(Some(Section::Recent), vec!["y".into(); 2]);
+        assert_eq!(g.step(None, "down"), Some(Some((0, 1))));
+        assert_eq!(g.step(None, "up"), None);
+        assert_eq!(g.step(Some(6), "down"), Some(Some((9, 2))));
+        assert_eq!(g.step(Some(9), "right"), Some(Some((10, 4))));
+        assert_eq!(g.step(Some(9), "down"), Some(Some((11, 4))));
+        assert_eq!(g.step(Some(11), "down"), Some(Some((11, 4))));
+        assert_eq!(g.step(Some(11), "right"), Some(Some((11, 4))));
+        assert_eq!(g.step(Some(10), "up"), Some(Some((8, 2))));
+        assert_eq!(g.step(Some(3), "up"), Some(None));
+        assert_eq!(g.step(Some(3), "a"), None);
+        assert_eq!(Grid::default().step(None, "down"), None);
     }
 }

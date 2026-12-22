@@ -142,3 +142,31 @@ fn the_length_limit_shows_in_time(cx: &mut TestAppContext) {
     assert_eq!(r.sent.0.borrow().len(), 1);
     assert_eq!(r.ring(), None);
 }
+
+/// A message the client does not take says so over the box, with the text
+/// kept, until the text changes or the line is closed.
+#[gpui::test]
+fn a_message_the_client_refuses_says_why(cx: &mut TestAppContext) {
+    let mut r = rig(cx);
+    r.sent.1.set(Some(SendRejected::Busy));
+    r.vcx.simulate_input("hi");
+    r.enter();
+    assert!(r.shows("composer-refused"));
+    assert_eq!(composer_text(&r.shell, &mut r.vcx), "hi");
+    r.vcx.simulate_input("!");
+    r.vcx.run_until_parked();
+    assert!(!r.shows("composer-refused"), "an edit answers it");
+
+    r.sent.1.set(Some(SendRejected::NoSession));
+    r.enter();
+    assert!(r.shows("composer-refused"));
+    click(&mut r.vcx, "composer-refusal-close");
+    assert!(!r.shows("composer-refused"));
+
+    r.sent.1.set(None);
+    r.vcx
+        .update(|window, cx| r.shell.read(cx).composer().clone().focus(window, cx));
+    r.enter();
+    assert_eq!(r.sent.0.borrow().last().unwrap().2, "hi!");
+    assert!(!r.shows("composer-refused"));
+}

@@ -97,3 +97,37 @@ fn page_keys_scroll_the_chat_also_while_typing(cx: &mut TestAppContext) {
     assert!(!r.at_bottom());
     assert_eq!(r.text(), "half");
 }
+
+/// The arrow keys move through the emoji of the picker, over the headings,
+/// and Enter picks the one they are on; typing starts over.
+#[gpui::test]
+fn the_arrow_keys_pick_an_emoji(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    hover(&mut vcx, "message-row-9");
+    click(&mut vcx, "hover-react-9");
+    let picker = vcx
+        .read_entity(&shell, |s, _| s.reaction_picker().cloned())
+        .unwrap();
+    let mut press = |keys: &str| {
+        vcx.simulate_keystrokes(keys);
+        vcx.run_until_parked();
+        vcx.read_entity(&picker, |p, _| p.active())
+    };
+    assert_eq!(press("right"), None, "that is the search field's key");
+    assert_eq!(press("down"), Some(0));
+    assert_eq!(press("left"), Some(0));
+    assert_eq!(press("down right right"), Some(10));
+    assert_eq!(press("up"), Some(2));
+    assert_eq!(press("up"), None);
+    assert_eq!(press("down down"), Some(8));
+    vcx.simulate_input("thumbs");
+    vcx.run_until_parked();
+    assert_eq!(vcx.read_entity(&picker, |p, _| p.active()), None);
+    vcx.simulate_keystrokes("down right enter");
+    vcx.run_until_parked();
+    assert!(vcx.read_entity(&shell, |s, _| s.reaction_picker().is_none()));
+    assert_eq!(
+        sent.7.borrow().last().unwrap().2,
+        react("\u{1F44E}", owncord_client::types::ReactionAction::Add)
+    );
+}

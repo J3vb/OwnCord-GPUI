@@ -109,7 +109,12 @@ impl DirectDock {
             m.tree.clone(),
         );
         let names_fp = NameIndex::fingerprint(m, cx);
+        let servers = m.servers.clone();
         let subs = vec![
+            cx.observe_in(&servers, window, |this, _, window, cx| {
+                // The connection came or went.
+                this.update_placeholder(window, cx);
+            }),
             composer.subscribe(window, cx, |this, ev, window, cx| match ev {
                 owncord_ui::ComposerEvent::Submit => this.send(window, cx),
                 owncord_ui::ComposerEvent::Changed => this.composer_changed(cx),

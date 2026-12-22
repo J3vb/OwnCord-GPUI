@@ -19,7 +19,7 @@ use owncord_viewmodel::{Draft, DraftKey, now_unix};
 use super::composer_ring::ComposerRing;
 use super::conversation::{Conversation, ConversationEvent, ConversationParts, NewLine};
 use super::direct::DirectDock;
-use super::dm_data::{chat_line, dm_title};
+use super::dm_data::chat_line;
 use super::messages::{Revealed, RowContext, row_renderer, start_view};
 use super::rich::NameIndex;
 
@@ -262,12 +262,8 @@ impl DirectDock {
         let Some((session, channel)) = self.popup.as_ref().map(|p| (p.session, p.channel)) else {
             return;
         };
-        let name = dm_title(self.models.read(cx), session, channel, cx).unwrap_or_default();
-        self.composer.set_placeholder(
-            Text::new(Key::ComposerPlaceholderDm).arg("name", name),
-            window,
-            cx,
-        );
+        let text = super::dm_data::dm_placeholder(&self.models, session, channel, cx);
+        self.composer.set_placeholder(text, window, cx);
     }
 
     /// Sends the composer's text (Enter), as the main pane does.
@@ -288,7 +284,11 @@ impl DirectDock {
             cx.notify();
             return;
         }
-        if self.chat.send_message(session, channel, text, cx).is_ok() {
+        let sent = self.chat.send_message(session, channel, text, cx);
+        if let Err(why) = sent {
+            self.ring.update(cx, |r, cx| r.refuse(why, cx));
+            cx.notify();
+        } else {
             if let Some(p) = &self.popup {
                 p.pane.clone().update(cx, Conversation::show_sent);
             }
@@ -425,7 +425,7 @@ impl DirectDock {
                         .flex_none()
                         .px(t.space.s3)
                         .pb(t.space.s3)
-                        .children(self.ring.read(cx).bar(cx))
+                        .children(self.ring.read(cx).bar(&self.ring, cx))
                         .child(self.composer.render_with(
                             "dm-composer".into(),
                             self.ring.clone().into_any_element(),

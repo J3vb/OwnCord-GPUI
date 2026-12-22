@@ -62,6 +62,32 @@ pub(super) fn dm_title(
         .map(|e| SharedString::from(e.title.to_string()))
 }
 
+/// What the message box of a DM says while empty: that it waits for the
+/// connection, "Message @name", or "Message name" for a group.
+pub(super) fn dm_placeholder(
+    models: &gpui::Entity<ViewModels>,
+    session: SessionId,
+    channel: ChannelId,
+    cx: &App,
+) -> Text {
+    if super::offline::shown_lost(models, cx).is_some() {
+        return Text::new(Key::ComposerOffline);
+    }
+    let m = models.read(cx);
+    let group = (m.direct.read(cx))
+        .entry(session, channel)
+        .is_some_and(|e| e.row.is_group);
+    let key = if group {
+        Key::ComposerPlaceholderGroup
+    } else {
+        Key::ComposerPlaceholderDm
+    };
+    Text::new(key).arg(
+        "name",
+        dm_title(m, session, channel, cx).unwrap_or_default(),
+    )
+}
+
 /// A DM's age as the Direct panel writes it: "now", "5m", "2h", "3d".
 pub(super) fn ago_text(last_at: &str, now: i64) -> Option<SharedString> {
     let unix = parse_rfc3339(last_at)?;

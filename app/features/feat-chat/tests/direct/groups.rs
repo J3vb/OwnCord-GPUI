@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use feat_chat::DmAction;
-use gpui::{TestAppContext, WeakEntity, px, size};
+use gpui::{AppContext as _, TestAppContext, WeakEntity, px, size};
 use owncord_client::DmError;
 use owncord_client::types::{
     ChatMessageKind, DeltaGroup, DeltaKind, DmRow, GroupEvent, MessageRow, Rev, UserId, WindowKey,
@@ -720,4 +720,49 @@ fn a_confirm_does_not_send_for_a_viewer_who_stopped_owning_the_group(cx: &mut Te
     );
     assert!(!r.drawn("group-owner-confirm"));
     assert!(r.asked().is_empty());
+}
+
+/// The message box names a group without an "@", and says it waits while the
+/// connection is gone, in the main pane and in the popup.
+#[gpui::test]
+fn the_message_box_names_the_group_and_waits_for_the_connection(cx: &mut TestAppContext) {
+    use owncord_client::types::{AttemptId, ConnectionState};
+    let mut r = open_group(cx, size(px(1280.), px(720.)), group(None, "Crew", &[2, 3]));
+    let boxes = |r: &mut Rig| {
+        r.vcx.run_until_parked();
+        r.vcx.read_entity(&r.shell, |s, cx| {
+            [
+                s.composer().placeholder(cx).to_string(),
+                s.dock().read(cx).composer().placeholder(cx).to_string(),
+            ]
+        })
+    };
+    r.open_tab(0);
+    assert_eq!(boxes(&mut r), ["Message Crew", "Message @ann0"]);
+    let set = |r: &mut Rig, state: ConnectionState| {
+        let models = r.models.clone();
+        r.vcx.update(|_, cx| {
+            let servers = models.read(cx).servers.clone();
+            servers.update(cx, |s, cx| {
+                s.set_state(session(), &state);
+                cx.notify();
+            });
+        });
+    };
+    let lost = ConnectionState::Reconnecting {
+        failures: 1,
+        retry_at: std::time::Instant::now() + std::time::Duration::from_secs(30),
+        can_retry_now: true,
+    };
+    set(&mut r, lost);
+    let [main, popup] = boxes(&mut r);
+    assert_ne!(main, "Message Crew");
+    assert_eq!(main, popup);
+    set(
+        &mut r,
+        ConnectionState::Connected {
+            attempt: AttemptId(2),
+        },
+    );
+    assert_eq!(boxes(&mut r), ["Message Crew", "Message @ann0"]);
 }

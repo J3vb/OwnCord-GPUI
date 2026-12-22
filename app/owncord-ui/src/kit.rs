@@ -247,6 +247,11 @@ impl TextField {
         self.state.update(cx, |s, cx| s.focus(window, cx));
     }
 
+    /// Whether an input method is composing (the marked text is not final).
+    pub fn is_composing(&self, cx: &App) -> bool {
+        self.state.read(cx).is_composing()
+    }
+
     /// Whether the field has keyboard focus.
     pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
         gpui::Focusable::focus_handle(self.state.read(cx), cx).is_focused(window)
@@ -426,6 +431,11 @@ impl ComposerEditor {
         self.state.update(cx, |s, cx| {
             gpui::EntityInputHandler::replace_text_in_range(s, None, value, window, cx)
         });
+    }
+
+    /// The current placeholder (tests).
+    pub fn placeholder(&self, cx: &App) -> SharedString {
+        self.state.read(cx).presentation().placeholder().clone()
     }
 
     /// Replaces the placeholder.

@@ -259,6 +259,11 @@ impl ServerShell {
             if k.modifiers.modified() {
                 return;
             }
+            let picker = me.update(cx, |s, cx| s.reaction_picker_key(&k.key, window, cx));
+            if picker.unwrap_or(false) {
+                cx.stop_propagation();
+                return;
+            }
             // The autocomplete list takes its keys first.
             let list = me
                 .read_with(cx, |s, cx| {
@@ -873,8 +878,8 @@ impl ServerShell {
             .unwrap_or_default();
         let text = if super::offline::shown_lost(&self.models, cx).is_some() {
             Text::new(Key::ComposerOffline)
-        } else if let Some(title) = dm {
-            Text::new(Key::ComposerPlaceholderDm).arg("name", title)
+        } else if let (Some(_), Some(open)) = (dm, &self.open) {
+            super::dm_data::dm_placeholder(&self.models, open.session, channel, cx)
         } else {
             Text::new(Key::ComposerPlaceholder).arg("channel", name)
         };
@@ -919,6 +924,9 @@ impl ServerShell {
             self.autocomplete_reset();
             self.cancel_reply(cx);
             self.keep_draft(cx);
+        } else if let Err(why) = sent {
+            self.ring.update(cx, |r, cx| r.refuse(why, cx));
+            cx.notify();
         }
     }
 
