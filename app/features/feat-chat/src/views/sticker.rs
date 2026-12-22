@@ -2,28 +2,31 @@
 //! "Deleted sticker" line once the server no longer has it. Sizes and words
 //! follow OwnCord `Client/src/features/messaging/message-list/sticker.ts`.
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, ElementId, InteractiveElement as _, IntoElement as _, ObjectFit,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
     StyledImage as _, Window, div, img, px,
 };
-use owncord_client::images::{ImageFailure, ImageState};
+use owncord_client::images::{ImageFailure, ImageSource, ImageState};
 use owncord_client::types::{MessageSticker, SessionId};
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::{Key, Text, Theme};
 
+use super::gif;
 use super::pictures::unavailable;
 use crate::Pictures;
 
 const SIDE: f32 = 160.;
 
-/// The body of the sticker message in row `row`.
+/// The body of the sticker message `owner` in row `row`.
 pub(crate) fn body(
     session: SessionId,
     row: usize,
     sticker: &MessageSticker,
-    window: &Window,
-    cx: &App,
+    owner: &str,
+    window: &mut Window,
+    cx: &mut App,
 ) -> AnyElement {
     let Some(id) = sticker.id else {
         return deleted(row, &sticker.name, cx);
@@ -32,6 +35,8 @@ pub(crate) fn body(
     let side = (SIDE * window.scale_factor()).ceil().clamp(1., 4096.) as u32;
     let colors = Theme::of(cx).colors;
     let place = div().size(px(SIDE)).mt(px(2.));
+    let playable = Pictures::animation(session, ImageSource::sticker(id), (side, side), cx);
+    let gif = gif::player(playable, owner, gif::Place::Sticker, window, cx);
     let shown = match Pictures::sticker(session, id, side, cx) {
         // Learned after the row was laid out: the line stays in the box
         // reserved for the image, so the list keeps the row's height.
@@ -50,7 +55,18 @@ pub(crate) fn body(
             );
         }
         ImageState::Ready(image) => {
-            place.child(img(image).size_full().object_fit(ObjectFit::Contain))
+            let frame = gif.as_ref().and_then(|g| g.read(cx).frame());
+            place
+                .relative()
+                .child(
+                    img(frame.unwrap_or(image))
+                        .size_full()
+                        .object_fit(ObjectFit::Contain),
+                )
+                .children(
+                    gif.iter()
+                        .flat_map(|g| gif::overlay(g, &format!("sticker-{row}"), cx)),
+                )
         }
         ImageState::Loading => place
             .flex()
@@ -68,6 +84,9 @@ pub(crate) fn body(
         .id(ElementId::NamedInteger("sticker".into(), row as u64))
         .debug_selector(move || format!("sticker-{row}"))
         .tooltip(tooltip(SharedString::from(sticker.name.clone())))
+        .when_some(gif, |d, gif| {
+            d.on_hover(move |on, _, cx| gif.update(cx, |g, cx| g.set_hovered(*on, cx)))
+        })
         .into_any_element()
 }
 

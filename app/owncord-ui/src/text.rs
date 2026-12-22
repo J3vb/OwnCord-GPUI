@@ -1414,6 +1414,12 @@ pub enum Key {
     PictureSave,
     /// "Spoiler": the cover of a picture marked as one.
     PictureSpoiler,
+    /// "GIF": the mark on an animated picture.
+    GifMark,
+    /// "Play GIF".
+    GifPlay,
+    /// "Pause GIF".
+    GifPause,
     /// "Deleted sticker: Wave": a sticker the server no longer has.
     StickerDeleted,
     /// "Sticker: Wave": a quote of a sticker message.
@@ -3006,6 +3012,9 @@ fn english(key: Key) -> &'static str {
         Key::PictureOpenLink => "Open Link",
         Key::PictureSave => "Save Image",
         Key::PictureSpoiler => "Spoiler",
+        Key::GifMark => "GIF",
+        Key::GifPlay => "Play GIF",
+        Key::GifPause => "Pause GIF",
         Key::StickerDeleted => "Deleted sticker: {name}",
         Key::StickerQuote => "Sticker: {name}",
         Key::ClipPlay => "Play",

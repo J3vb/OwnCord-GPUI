@@ -4235,6 +4235,18 @@ fn width_soon(vcx: &mut VisualTestContext, name: &'static str, width: Pixels) ->
     false
 }
 
+/// A 1 x 1 GIF of two frames that show for a second each.
+fn moving_gif() -> Vec<u8> {
+    let mut b = b"GIF89a".to_vec();
+    b.extend([1, 0, 1, 0, 0x80, 0, 0, 0, 0, 0, 255, 255, 255]);
+    for code in [0x44, 0x4c] {
+        b.extend([0x21, 0xf9, 4, 0, 100, 0, 0, 0]);
+        b.extend([0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, code, 1, 0]);
+    }
+    b.push(0x3b);
+    b
+}
+
 /// A server that serves every picture as [`PNG`], failing each fetch from
 /// the `fail_from`-th on (0: never), and sites that serve a 64 x 48 one.
 #[derive(Default)]
@@ -4243,6 +4255,8 @@ struct Pics {
     fail_from: std::sync::atomic::AtomicUsize,
     /// The paths asked for, in order.
     paths: std::sync::Mutex<Vec<String>>,
+    /// Serve [`moving_gif`] in place of [`PNG`].
+    gif: std::sync::atomic::AtomicBool,
     /// Stickers answer 404.
     no_stickers: std::sync::atomic::AtomicBool,
 }
@@ -4268,6 +4282,11 @@ impl owncord_client::images::MediaFetch for Pics {
         let from = self.fail_from.load(Ordering::SeqCst);
         let fail = from != 0 && n >= from;
         self.paths.lock().unwrap().push(path.clone());
+        let bytes = if self.gif.load(Ordering::SeqCst) {
+            moving_gif()
+        } else {
+            PNG.to_vec()
+        };
         let gone = path.starts_with("/api/v1/stickers/") && self.no_stickers.load(Ordering::SeqCst);
         Box::pin(async move {
             if gone {
@@ -4280,7 +4299,7 @@ impl owncord_client::images::MediaFetch for Pics {
                 return Err(owncord_client::images::TransportError::Closed);
             }
             Ok(owncord_client::images::MediaReply {
-                bytes: PNG.to_vec(),
+                bytes,
                 content_type: None,
             })
         })
@@ -4332,6 +4351,9 @@ fn with_pictures(
     let pics = Arc::new(Pics::default());
     pics.fail_from
         .store(fail_from, std::sync::atomic::Ordering::SeqCst);
+    // A picture named "gif…" makes the server serve one.
+    let gif = ids.iter().any(|id| id.starts_with("gif"));
+    pics.gif.store(gif, std::sync::atomic::Ordering::SeqCst);
     let fetch = Arc::clone(&pics) as Arc<dyn owncord_client::images::MediaFetch>;
     cx.executor().allow_parking();
     cx.update(|cx| {
@@ -5020,4 +5042,120 @@ fn a_big_picture_loads_as_the_servers_preview_in_a_message(cx: &mut TestAppConte
     vcx.update(|w, _| w.refresh());
     vcx.run_until_parked();
     assert_eq!(paths(&pics)[2..], ["/api/v1/files/p0"]);
+}
+
+/// Lets `seconds` pass on the test clock in steps, with real time between
+/// them for the frames decoded on the runtime's threads.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the frames are decoded on real runtime threads, outside the test clock"
+)]
+fn pass(vcx: &mut VisualTestContext, seconds: u32) {
+    for _ in 0..seconds * 2 {
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        vcx.run_until_parked();
+        vcx.executor()
+            .advance_clock(std::time::Duration::from_millis(500));
+        vcx.run_until_parked();
+    }
+}
+
+/// A GIF plays while it is on screen (UI-24) and stops after ten seconds; its
+/// play button plays it again, its pause button stops it, and neither opens
+/// the viewer.
+#[gpui::test]
+fn a_gif_plays_for_ten_seconds_and_its_button_plays_it_again(cx: &mut TestAppContext) {
+    let (shell, mut vcx, _, _, _) = with_pictures(cx, "look", &["gif0"], 0);
+    vcx.update(|window, _| window.activate_window());
+    assert!(drawn_soon(&mut vcx, "picture-12-0-moving"));
+    pass(&mut vcx, 5);
+    assert!(vcx.debug_bounds("picture-12-0-moving").is_some());
+    assert!(vcx.debug_bounds("picture-12-0-play").is_none());
+    pass(&mut vcx, 8);
+    assert!(vcx.debug_bounds("picture-12-0-still").is_some());
+
+    click(&mut vcx, "picture-12-0-play");
+    assert!(vcx.debug_bounds("picture-12-0-moving").is_some());
+    pass(&mut vcx, 2);
+    click(&mut vcx, "picture-12-0-pause");
+    assert!(vcx.debug_bounds("picture-12-0-still").is_some());
+    assert_eq!(viewer(&shell, &mut vcx), None);
+    click(&mut vcx, "picture-12-0");
+    assert!(
+        vcx.debug_bounds("picture-12-0-moving").is_some(),
+        "its middle plays it"
+    );
+}
+
+/// Edge case: the window loses the focus while a GIF plays. It stands still,
+/// takes no more frames, and goes on when the window is active again.
+#[gpui::test]
+fn a_gif_stands_still_while_the_window_is_not_active(cx: &mut TestAppContext) {
+    let (_, mut vcx, _, _, _) = with_pictures(cx, "look", &["gif0"], 0);
+    vcx.update(|window, _| window.activate_window());
+    assert!(drawn_soon(&mut vcx, "picture-12-0-moving"));
+    vcx.deactivate_window();
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("picture-12-0-still").is_some());
+    pass(&mut vcx, 15);
+    vcx.update(|window, _| window.activate_window());
+    assert!(drawn_soon(&mut vcx, "picture-12-0-moving"));
+}
+
+/// With reduced motion a GIF shows its first frame and plays while hovered.
+#[gpui::test]
+fn reduced_motion_plays_a_gif_only_while_hovered(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let (_, mut vcx, _, _, _) = with_pictures(cx, "look", &["gif0"], 0);
+    vcx.update(|window, cx| {
+        window.activate_window();
+        cx.set_reduce_motion(true);
+    });
+    assert!(drawn_soon(&mut vcx, "picture-12-0-play"));
+    assert!(vcx.debug_bounds("picture-12-0-still").is_some());
+    let at = bounds(&mut vcx, "picture-12-0").center();
+    vcx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+    assert!(drawn_soon(&mut vcx, "picture-12-0-moving"));
+    vcx.simulate_mouse_move(gpui::point(px(2.), px(2.)), None, gpui::Modifiers::none());
+    assert!(drawn_soon(&mut vcx, "picture-12-0-still"));
+}
+
+/// Edge case: a GIF scrolls off screen while it plays. It is not decoded any
+/// more, and plays anew when it comes back.
+#[gpui::test]
+fn a_gif_scrolled_away_plays_again_on_its_return(cx: &mut TestAppContext) {
+    use owncord_client::types::DeltaKind;
+    let (_, mut vcx, models, _, _) = with_pictures(cx, "look", &["gif0"], 0);
+    vcx.update(|window, _| window.activate_window());
+    assert!(drawn_soon(&mut vcx, "picture-12-0-moving"));
+    let at = bounds(&mut vcx, "picture-12-0").center();
+    let texts: Vec<String> = (0..53).map(|n| format!("line {n}")).collect();
+    let window = WindowKey(ch(fixtures::GENERAL));
+    let rows = fixtures::messages_with(fixtures::GENERAL, &texts)[13..].to_vec();
+    apply(
+        &models,
+        &mut vcx,
+        3,
+        DeltaKind::MessagesAppended { window, rows },
+    );
+    assert!(vcx.debug_bounds("picture-12-0").is_none(), "off screen");
+    pass(&mut vcx, 15);
+    for _ in 0..60 {
+        if vcx.debug_bounds("picture-12-0").is_some() {
+            break;
+        }
+        vcx.simulate_event(gpui::ScrollEvent {
+            position: at,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(60.))),
+            ..Default::default()
+        });
+        vcx.run_until_parked();
+    }
+    assert!(vcx.debug_bounds("picture-12-0").is_some());
+    vcx.simulate_event(gpui::ScrollEvent {
+        position: at,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(200.))),
+        ..Default::default()
+    });
+    assert!(drawn_soon(&mut vcx, "picture-12-0-moving"));
 }

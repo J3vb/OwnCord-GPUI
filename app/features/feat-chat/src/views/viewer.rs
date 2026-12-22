@@ -19,14 +19,14 @@ use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, ClipboardItem, Context, ElementId, Entity,
-    FocusHandle, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement as _, Pixels, Point,
-    Render, RenderImage, ScrollDelta, ScrollEvent, SharedString, StatefulInteractiveElement as _,
+    App, AppContext as _, Bounds, ClipboardItem, Context, Div, ElementId, Entity, FocusHandle,
+    FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement as _, Pixels, Point, Render,
+    RenderImage, ScrollDelta, ScrollEvent, SharedString, StatefulInteractiveElement as _,
     Styled as _, StyledImage as _, Subscription, WeakEntity, Window, canvas, div, img, px,
 };
 use owncord_client::downloads::clean_file_name;
-use owncord_client::images::ImageState;
+use owncord_client::images::{ImageKey, ImageSource, ImageState};
 use owncord_client::types::{Attachment, MessageKey, MessageRow, SessionId};
 use owncord_client::uploads::is_spoiler_name;
 use owncord_ui::components::Avatar;
@@ -38,6 +38,7 @@ use owncord_viewmodel::image_view::{ZoomPan, step};
 use owncord_viewmodel::{MessageWindow, ViewModels, media_layout};
 
 use super::files::failure_text;
+use super::gif;
 use super::group_dialogs::present;
 use super::picture_menu;
 use super::shell::ServerShell;
@@ -98,6 +99,11 @@ impl Opener {
             session,
             key,
         }
+    }
+
+    /// Names the message among all on show.
+    pub(super) fn owner(&self) -> String {
+        format!("{:?}-{:?}", self.source.entity_id(), self.key)
     }
 
     /// Opens the viewer on `target`; nothing happens while one is open or
@@ -204,6 +210,16 @@ impl Item {
             }
             Target::External(url) => Pictures::external(session, url, w, h, cx),
         }
+    }
+
+    /// The key of its window-size decode, when that is there and an
+    /// animation.
+    fn animation(&self, session: SessionId, size: (u32, u32), cx: &App) -> Option<ImageKey> {
+        let source = match &self.target {
+            Target::Attachment(id) => ImageSource::attachment(id, self.converted()),
+            Target::External(url) => ImageSource::external(url),
+        };
+        Pictures::animation(session, source, size, cx)
     }
 
     /// Tries both decodes again, the row's and the one for `large`.
@@ -596,7 +612,7 @@ impl ImageViewer {
         stage: (f32, f32),
         failed: bool,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Div {
         let c = Theme::of(cx).colors;
         if let Some(image) = shown {
             let (w, h) = self.view.shown();
@@ -608,8 +624,7 @@ impl ImageViewer {
                 .top(px(stage.1 / 2. + y - h / 2.))
                 .w(px(w))
                 .h(px(h))
-                .child(img(image).size_full().object_fit(ObjectFit::Fill))
-                .into_any_element();
+                .child(img(image).size_full().object_fit(ObjectFit::Fill));
         }
         let place = div()
             .absolute()
@@ -621,9 +636,7 @@ impl ImageViewer {
             .justify_center()
             .text_color(c.text_muted);
         if !failed {
-            return place
-                .child(icon(IconName::Image).size(px(32.)))
-                .into_any_element();
+            return place.child(icon(IconName::Image).size(px(32.)));
         }
         let (item, session, large) = (item.clone(), self.session, self.large);
         place
@@ -641,7 +654,6 @@ impl ImageViewer {
                     }),
                 ),
             )
-            .into_any_element()
     }
 }
 
@@ -653,7 +665,7 @@ fn tool(
     enabled: bool,
     me: &WeakEntity<ImageViewer>,
     f: impl Fn(&mut ImageViewer, &mut Window, &mut Context<ImageViewer>) + 'static,
-) -> gpui::Div {
+) -> Div {
     let me = me.clone();
     div().debug_selector(move || id.into()).child(
         Button::icon(id, name, label)
@@ -741,7 +753,12 @@ impl Render for ImageViewer {
         }
 
         let painted = Rc::clone(&self.stage);
-        let picture = self.picture(&item, shown.clone(), stage, failed_both, cx);
+        let playable = item.animation(self.session, self.large, cx);
+        let gif = gif::player(playable, "viewer", gif::Place::Viewer, window, cx);
+        let frame = gif.as_ref().and_then(|g| g.read(cx).frame());
+        let picture = self
+            .picture(&item, frame.or(shown.clone()), stage, failed_both, cx)
+            .children(gif.iter().flat_map(|g| gif::overlay(g, "viewer-gif", cx)));
         let stage_el = div()
             .id("image-viewer-stage")
             .absolute()
@@ -988,7 +1005,7 @@ impl Render for ImageViewer {
 
 impl ImageViewer {
     /// The thumbnail strip and "3 of 5".
-    fn strip(&self, me: &WeakEntity<Self>, cx: &mut Context<Self>) -> gpui::Div {
+    fn strip(&self, me: &WeakEntity<Self>, cx: &mut Context<Self>) -> Div {
         let t = *Theme::of(cx);
         let c = t.colors;
         let mut thumbs = div().flex().items_center().gap(t.space.s2);

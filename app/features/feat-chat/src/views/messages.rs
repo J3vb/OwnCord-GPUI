@@ -377,7 +377,7 @@ fn row(
     let body = match (editing, &r.row.sticker) {
         (Some(field), _) => field,
         // The text of a sticker message is only a fallback.
-        (None, Some(s)) => super::sticker::body(ctx.session, ix, s, window, cx),
+        (None, Some(s)) => super::sticker::body(ctx.session, ix, s, &opener().owner(), window, cx),
         (None, None) => body.into_any_element(),
     };
     let failed =

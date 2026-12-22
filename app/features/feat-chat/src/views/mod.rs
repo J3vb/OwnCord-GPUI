@@ -15,6 +15,7 @@ pub mod dm_resize;
 pub(crate) mod external;
 pub(crate) mod failed_send;
 pub(crate) mod files;
+mod gif;
 pub(crate) mod group_dialogs;
 pub(crate) mod group_dm;
 pub(crate) mod kind_row;

@@ -11,7 +11,7 @@ use gpui::{
     Window, div, px, relative,
 };
 use owncord_client::ExternalChoice;
-use owncord_client::images::ImageState;
+use owncord_client::images::{ImageSource, ImageState};
 use owncord_client::types::SessionId;
 use owncord_ui::kit::IconName;
 use owncord_ui::{Button, ButtonKind, Key, OverlayHost, Text, Theme};
@@ -19,6 +19,7 @@ use owncord_viewmodel::ViewModels;
 use owncord_viewmodel::embeds::{LoadPress, load_press};
 use owncord_viewmodel::media_layout::{self, MAX_HEIGHT, MAX_WIDTH};
 
+use super::gif::{Place, player};
 use super::group_dialogs::{frame, help, present};
 use super::pictures::{Press, picture_box};
 use super::shell::ServerShell;
@@ -36,13 +37,13 @@ pub(super) fn external_image(
     host: &str,
     shell: &WeakEntity<ServerShell>,
     opener: &dyn Fn() -> Opener,
-    scale: f32,
+    window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     if ExternalContent::concealed(key, url, cx) {
         load_button(key, (row, ix), url, host, shell)
     } else {
-        picture(session, (row, ix), url, scale, opener(), cx)
+        picture(session, (row, ix), url, opener(), window, cx)
     }
 }
 
@@ -144,12 +145,15 @@ fn picture(
     session: SessionId,
     (row, ix): (usize, usize),
     url: &Arc<str>,
-    scale: f32,
     opener: Opener,
+    window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
+    let scale = window.scale_factor();
     let (w, h) = decode_box(scale);
     let state = Pictures::external(session, url, w, h, cx);
+    let playable = Pictures::animation(session, ImageSource::external(url), (w, h), cx);
+    let gif = player(playable, &opener.owner(), Place::Message, window, cx);
     let shown = match &state {
         ImageState::Ready(image) => {
             let size = image.size(0);
@@ -184,6 +188,7 @@ fn picture(
                 opener,
                 target: Target::External(Arc::clone(&target)),
                 scale,
+                gif,
             },
             cx,
         ))

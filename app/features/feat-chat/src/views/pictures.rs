@@ -7,17 +7,19 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement as _, MouseButton,
-    ObjectFit, ParentElement as _, RenderImage, StatefulInteractiveElement as _, Styled as _,
-    StyledImage as _, Window, div, img, px, relative,
+    AnyElement, App, Div, ElementId, Entity, InteractiveElement as _, IntoElement as _,
+    MouseButton, ObjectFit, ParentElement as _, RenderImage, StatefulInteractiveElement as _,
+    Styled as _, StyledImage as _, Window, div, img, px, relative,
 };
-use owncord_client::images::ImageState;
+use owncord_client::images::{ImageSource, ImageState};
 use owncord_client::types::{Attachment, SessionId};
 use owncord_ui::kit::{IconName, context_menu, icon};
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
 use owncord_viewmodel::media_layout::{self, MAX_WIDTH, Mosaic, Tile};
 
+use super::gif::{GifPlayer, Place, overlay, player};
 use super::viewer::{Opener, Target};
 use crate::Pictures;
 
@@ -32,6 +34,8 @@ pub(super) struct Press {
     pub(super) opener: Opener,
     pub(super) target: Target,
     pub(super) scale: f32,
+    /// Plays the picture when it is an animation.
+    pub(super) gif: Option<Entity<GifPlayer>>,
 }
 
 /// The picture blocks of a row, or `None` when it has no pictures. `previews`:
@@ -88,7 +92,7 @@ pub(crate) fn blocks(
                 continue;
             }
             block = block.child(picture(
-                session, a, *size, previews, tile, &mosaic, scale, id, &opener, cx,
+                session, a, *size, previews, tile, &mosaic, scale, id, &opener, window, cx,
             ));
         }
         out = out.child(block);
@@ -191,11 +195,15 @@ fn picture(
     scale: f32,
     (row, block, ix): (usize, usize, usize),
     opener: &Opener,
+    window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     let size = decode_box(size, tile, mosaic.cover, scale);
     let thumb = media_layout::takes_preview(a, previews, size);
     let id = a.id.clone();
+    let state = Pictures::attachment(session, &a.id, thumb, size, cx);
+    let playable = Pictures::animation(session, ImageSource::attachment(&a.id, thumb), size, cx);
+    let gif = player(playable, &opener.owner(), Place::Message, window, cx);
     let fit = if mosaic.cover {
         ObjectFit::Cover
     } else {
@@ -203,7 +211,7 @@ fn picture(
     };
     picture_box(
         place(tile, mosaic),
-        Pictures::attachment(session, &a.id, thumb, size, cx),
+        state,
         fit,
         ElementId::NamedInteger(format!("retry-image-{block}-{ix}").into(), row as u64),
         move |cx| Pictures::retry(session, &id, thumb, size, cx),
@@ -213,6 +221,7 @@ fn picture(
             opener: opener.clone(),
             target: Target::Attachment(Arc::from(a.id.as_str())),
             scale,
+            gif,
         },
         cx,
     )
@@ -232,6 +241,7 @@ pub(super) fn picture_box(
     cx: &App,
 ) -> AnyElement {
     let colors = Theme::of(cx).colors;
+    let frame = press.gif.as_ref().and_then(|g| g.read(cx).frame());
     let clickable = |place: Div| {
         let Press {
             id,
@@ -239,7 +249,12 @@ pub(super) fn picture_box(
             opener,
             target,
             scale,
+            gif,
         } = press;
+        let place = match &gif {
+            Some(gif) => place.children(overlay(gif, &selector, cx)),
+            None => place,
+        };
         let (on_click, on_menu) = (opener.clone(), target.clone());
         let el = place
             .id(id)
@@ -248,11 +263,17 @@ pub(super) fn picture_box(
             // The focus stays where it was, so the viewer gives it back
             // there: the shell would take it on the press.
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-            .on_click(move |_, window, cx| on_click.open(&target, window, cx));
+            .on_click(move |_, window, cx| on_click.open(&target, window, cx))
+            .when_some(gif, |d, gif| {
+                d.on_hover(move |on, _, cx| gif.update(cx, |g, cx| g.set_hovered(*on, cx)))
+            });
         context_menu(el, move |cx| opener.menu(&on_menu, scale, cx)).into_any_element()
     };
     match state {
-        ImageState::Ready(image) => clickable(place.child(img(image).size_full().object_fit(fit))),
+        ImageState::Ready(image) => {
+            let image = frame.unwrap_or(image);
+            clickable(place.child(img(image).size_full().object_fit(fit)))
+        }
         ImageState::Loading => clickable(
             place
                 .bg(colors.bg_tertiary)

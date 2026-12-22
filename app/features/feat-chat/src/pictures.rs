@@ -8,8 +8,8 @@ use std::sync::Arc;
 use gpui::{App, AppContext as _, Entity, Global, RenderImage};
 use owncord_bridge::Tokio;
 use owncord_client::images::{
-    DecodedImage, Fit, ImageKey, ImageSource, ImageState, ImageStore, ImageStoreConfig, MediaFetch,
-    PreviewState, SitePreviews,
+    Animation, DecodedImage, Fit, ImageKey, ImageSource, ImageState, ImageStore, ImageStoreConfig,
+    MediaFetch, PreviewState, SitePreviews,
 };
 use owncord_client::types::{ImageHash, SessionId};
 use owncord_viewmodel::{ConnectionBadge, ViewModels};
@@ -21,15 +21,26 @@ pub struct PictureTick;
 #[derive(Clone)]
 pub struct Pictures {
     fetch: Arc<dyn MediaFetch>,
-    store: ImageStore<Arc<RenderImage>>,
+    store: ImageStore<Picture>,
     previews: SitePreviews,
     tick: Entity<PictureTick>,
 }
 
 impl Global for Pictures {}
 
-fn prepare(d: DecodedImage) -> Arc<RenderImage> {
-    Arc::new(RenderImage::new(vec![d.into_frame()]))
+/// A picture as the store keeps it.
+#[derive(Clone)]
+pub(crate) struct Picture {
+    /// The picture; an animation's first frame, or one of its frames.
+    pub(crate) image: Arc<RenderImage>,
+    animated: bool,
+}
+
+fn prepare(d: DecodedImage) -> Picture {
+    Picture {
+        animated: d.animated,
+        image: Arc::new(RenderImage::new(vec![d.into_frame()])),
+    }
 }
 
 /// Starts the picture store; without a tokio runtime nothing loads.
@@ -197,9 +208,35 @@ impl Pictures {
 
     fn get(key: Option<ImageKey>, cx: &App) -> ImageState<Arc<RenderImage>> {
         match (cx.try_global::<Self>(), key) {
-            (Some(p), Some(k)) => p.store.get(&k),
+            (Some(p), Some(k)) => match p.store.get(&k) {
+                ImageState::Ready(p) => ImageState::Ready(p.image),
+                ImageState::Loading => ImageState::Loading,
+                ImageState::Failed(f) => ImageState::Failed(f),
+            },
             _ => ImageState::Failed(owncord_client::images::ImageFailure::Unavailable),
         }
+    }
+
+    /// The key of `source` in `session` decoded for a box of `width` x
+    /// `height` physical pixels, when it is there and an animation.
+    pub(crate) fn animation(
+        session: SessionId,
+        source: Option<ImageSource>,
+        (width, height): (u32, u32),
+        cx: &App,
+    ) -> Option<ImageKey> {
+        let key = ImageKey {
+            session,
+            source: source?,
+            fit: Fit { width, height },
+        };
+        let p = cx.try_global::<Self>()?;
+        (p.store.peek(&key)?.animated).then_some(key)
+    }
+
+    /// Plays the animation of `key`.
+    pub(crate) fn play(key: &ImageKey, cx: &App) -> Option<Animation<Picture>> {
+        cx.try_global::<Self>().map(|p| p.store.play(key))
     }
 
     /// Tries a failed attachment again.

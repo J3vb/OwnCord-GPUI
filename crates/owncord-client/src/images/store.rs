@@ -24,10 +24,10 @@ use owncord_persist::BlobCache;
 use owncord_proto::SessionId;
 use owncord_proto::payloads::ImageHash;
 use owncord_transport::{Failure, MediaReply, TransportError};
-use tokio::sync::{Semaphore, watch};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
 use tokio_util::sync::CancellationToken;
 
-use super::decode::{DecodeFailure, DecodedImage, Fit, MAX_INPUT_BYTES, decode};
+use super::decode::{DecodeFailure, DecodedImage, Fit, MAX_INPUT_BYTES, animate, decode};
 use super::previews::SitePreview;
 
 /// A boxed future, for the fetch seam.
@@ -251,6 +251,8 @@ pub struct ImageStoreConfig {
     pub external_global: usize,
     /// Decodes at once.
     pub decoders: usize,
+    /// Animations played at once; one more waits, showing its still.
+    pub animations: usize,
     /// Memory cache size in bytes.
     pub cache_bytes: u64,
     /// Time one decode may take before its result is dropped.
@@ -265,6 +267,7 @@ impl Default for ImageStoreConfig {
             external_per_session: 2,
             external_global: 6,
             decoders: std::thread::available_parallelism().map_or(2, |n| n.get().clamp(1, 4)),
+            animations: 16,
             cache_bytes: 96 * 1024 * 1024,
             decode_budget: Duration::from_secs(5),
         }
@@ -292,6 +295,30 @@ struct State {
     ended: HashSet<SessionId>,
 }
 
+impl State {
+    /// The slots `key` is fetched with and what ends its loads.
+    fn live(
+        &mut self,
+        key: &ImageKey,
+        config: ImageStoreConfig,
+    ) -> (Arc<Semaphore>, CancellationToken) {
+        let live = self.sessions.entry(key.session).or_insert_with(|| {
+            let cancel = CancellationToken::new();
+            Live {
+                permits: Arc::new(Semaphore::new(config.per_session.max(1))),
+                external: Arc::new(Semaphore::new(config.external_per_session.max(1))),
+                external_cancel: cancel.child_token(),
+                cancel,
+            }
+        });
+        if key.source.is_external() {
+            (Arc::clone(&live.external), live.external_cancel.clone())
+        } else {
+            (Arc::clone(&live.permits), live.cancel.clone())
+        }
+    }
+}
+
 struct Live {
     permits: Arc<Semaphore>,
     /// The session's slots for images from other sites.
@@ -310,6 +337,7 @@ struct Inner<P> {
     global: Arc<Semaphore>,
     external_global: Arc<Semaphore>,
     decoders: Arc<Semaphore>,
+    animations: Arc<Semaphore>,
     ready: watch::Sender<u64>,
     runtime: tokio::runtime::Handle,
 }
@@ -373,6 +401,7 @@ impl<P: Clone + Send + Sync + 'static> ImageStore<P> {
                 global: Arc::new(Semaphore::new(config.global.max(1))),
                 external_global: Arc::new(Semaphore::new(config.external_global.max(1))),
                 decoders: Arc::new(Semaphore::new(config.decoders.max(1))),
+                animations: Arc::new(Semaphore::new(config.animations.max(1))),
                 ready: watch::channel(0).0,
                 runtime,
                 config,
@@ -408,21 +437,7 @@ impl<P: Clone + Send + Sync + 'static> ImageStore<P> {
         if !st.loading.insert(key.clone()) {
             return ImageState::Loading;
         }
-        let config = self.inner.config;
-        let live = st.sessions.entry(key.session).or_insert_with(|| {
-            let cancel = CancellationToken::new();
-            Live {
-                permits: Arc::new(Semaphore::new(config.per_session.max(1))),
-                external: Arc::new(Semaphore::new(config.external_per_session.max(1))),
-                external_cancel: cancel.child_token(),
-                cancel,
-            }
-        });
-        let (permits, cancel) = if key.source.is_external() {
-            (Arc::clone(&live.external), live.external_cancel.clone())
-        } else {
-            (Arc::clone(&live.permits), live.cancel.clone())
-        };
+        let (permits, cancel) = st.live(key, self.inner.config);
         drop(st);
         let inner = Arc::clone(&self.inner);
         let key = key.clone();
@@ -442,6 +457,65 @@ impl<P: Clone + Send + Sync + 'static> ImageStore<P> {
             }
         });
         ImageState::Loading
+    }
+
+    /// The picture if it is decoded and cached; starts nothing.
+    pub fn peek(&self, key: &ImageKey) -> Option<P> {
+        self.inner.cache.peek(key).map(|(p, _)| p)
+    }
+
+    /// Plays the animation of `key` over and over from its first frame, until
+    /// the [`Animation`] is dropped or the session ends. The bytes come from
+    /// the disk cache or are fetched again; the frames are decoded as they
+    /// are taken, a few ahead, and are not cached.
+    pub fn play(&self, key: &ImageKey) -> Animation<P> {
+        let (tx, rx) = mpsc::channel(FRAMES_AHEAD);
+        let mut st = self.inner.lock();
+        if st.ended.contains(&key.session) {
+            return Animation { frames: rx };
+        }
+        let (permits, cancel) = st.live(key, self.inner.config);
+        drop(st);
+        let inner = Arc::clone(&self.inner);
+        let key = key.clone();
+        self.inner.runtime.spawn(async move {
+            let load = async {
+                let slot = Arc::clone(&inner.animations).acquire_owned().await.ok()?;
+                let loaded = inner.bytes(&key, permits).await.ok()?;
+                Some((slot, loaded.bytes))
+            };
+            let loaded = tokio::select! {
+                () = cancel.cancelled() => None,
+                () = tx.closed() => None,
+                l = load => l,
+            };
+            let Some((slot, bytes)) = loaded else {
+                return;
+            };
+            // Waits on the channel most of the time, so it takes a thread of
+            // its own: neither a decoder slot nor one of the runtime's
+            // threads, whose shutdown would wait for it.
+            let play = move || {
+                let _slot = slot;
+                loop {
+                    let round = animate(&bytes, key.fit, |frame, shown| {
+                        !cancel.is_cancelled()
+                            && std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                (inner.prepare)(frame)
+                            }))
+                            .is_ok_and(|p| tx.blocking_send((p, shown)).is_ok())
+                    });
+                    if tx.is_closed() || cancel.is_cancelled() || !matches!(round, Ok(2..)) {
+                        return;
+                    }
+                }
+            };
+            // Without a thread the animation ends and its still stays.
+            let _ = std::thread::Builder::new()
+                .name("animation".into())
+                .spawn(play);
+        });
+        Animation { frames: rx }
     }
 
     /// Forgets a failure so the next [`get`](Self::get) tries again.
@@ -513,6 +587,61 @@ impl<P: Clone + Send + Sync + 'static> Inner<P> {
         key: &ImageKey,
         permits: Arc<Semaphore>,
     ) -> Result<(P, u64), ImageFailure> {
+        let Loaded {
+            bytes,
+            all,
+            blobs,
+            from_disk,
+        } = self.bytes(key, permits).await?;
+        let decoder = Arc::clone(&self.decoders)
+            .acquire_owned()
+            .await
+            .map_err(|_| ImageFailure::Unavailable)?;
+        let fit = key.fit;
+        // The decoder permit lives as long as the decode itself: a decode
+        // that ran over its budget keeps its slot until it really ends.
+        let job = tokio::task::spawn_blocking(move || {
+            let decoded = decode(&bytes, Some(fit));
+            drop(decoder);
+            (decoded, bytes, all)
+        });
+        let (decoded, bytes, all) = tokio::time::timeout(self.config.decode_budget, job)
+            .await
+            .map_err(|_| ImageFailure::TimedOut)?
+            .map_err(|_| ImageFailure::Decode(DecodeFailure::Corrupt))?;
+        // The disk write runs on its own, outside the decode budget: only
+        // bytes that decoded are kept, and a disk copy that no longer decodes
+        // is dropped and counts as a fetch failure, so a retry fetches it.
+        if let Some((b, blob_key)) = blobs {
+            match (&decoded, from_disk) {
+                (Ok(_), false) => {
+                    drop(tokio::task::spawn_blocking(move || {
+                        let _ = b.put(&blob_key, &bytes);
+                        drop(all);
+                    }));
+                }
+                (Err(_), true) => {
+                    drop(tokio::task::spawn_blocking(move || b.remove(&blob_key)));
+                }
+                _ => {}
+            }
+        }
+        let decoded = decoded.map_err(|e| {
+            if from_disk {
+                ImageFailure::Unavailable
+            } else {
+                ImageFailure::Decode(e)
+            }
+        })?;
+        let weight = u64::try_from(decoded.byte_size()).unwrap_or(u64::MAX);
+        let prepared =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (self.prepare)(decoded)))
+                .map_err(|_| ImageFailure::Decode(DecodeFailure::Corrupt))?;
+        Ok((prepared, weight))
+    }
+
+    /// The bytes of `key`: from the disk cache, else fetched.
+    async fn bytes(&self, key: &ImageKey, permits: Arc<Semaphore>) -> Result<Loaded, ImageFailure> {
         // Bytes in hand keep their global slot until they are decoded and,
         // when fetched, written to disk, so the bodies held at once stay
         // within the global limit however slow the decoders or the disk are;
@@ -578,51 +707,12 @@ impl<P: Clone + Send + Sync + 'static> Inner<P> {
             }
         };
         drop(mine);
-        let decoder = Arc::clone(&self.decoders)
-            .acquire_owned()
-            .await
-            .map_err(|_| ImageFailure::Unavailable)?;
-        let fit = key.fit;
-        // The decoder permit lives as long as the decode itself: a decode
-        // that ran over its budget keeps its slot until it really ends.
-        let job = tokio::task::spawn_blocking(move || {
-            let decoded = decode(&bytes, Some(fit));
-            drop(decoder);
-            (decoded, bytes, all)
-        });
-        let (decoded, bytes, all) = tokio::time::timeout(self.config.decode_budget, job)
-            .await
-            .map_err(|_| ImageFailure::TimedOut)?
-            .map_err(|_| ImageFailure::Decode(DecodeFailure::Corrupt))?;
-        // The disk write runs on its own, outside the decode budget: only
-        // bytes that decoded are kept, and a disk copy that no longer decodes
-        // is dropped and counts as a fetch failure, so a retry fetches it.
-        if let Some((b, blob_key)) = blobs {
-            match (&decoded, from_disk) {
-                (Ok(_), false) => {
-                    drop(tokio::task::spawn_blocking(move || {
-                        let _ = b.put(&blob_key, &bytes);
-                        drop(all);
-                    }));
-                }
-                (Err(_), true) => {
-                    drop(tokio::task::spawn_blocking(move || b.remove(&blob_key)));
-                }
-                _ => {}
-            }
-        }
-        let decoded = decoded.map_err(|e| {
-            if from_disk {
-                ImageFailure::Unavailable
-            } else {
-                ImageFailure::Decode(e)
-            }
-        })?;
-        let weight = u64::try_from(decoded.byte_size()).unwrap_or(u64::MAX);
-        let prepared =
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (self.prepare)(decoded)))
-                .map_err(|_| ImageFailure::Decode(DecodeFailure::Corrupt))?;
-        Ok((prepared, weight))
+        Ok(Loaded {
+            bytes,
+            all,
+            blobs,
+            from_disk,
+        })
     }
 
     fn tick(&self) {
@@ -659,6 +749,34 @@ impl<P: Clone + Send + Sync + 'static> Inner<P> {
         }
         drop(st);
         self.tick();
+    }
+}
+
+/// The bytes of a picture and where they came from.
+struct Loaded {
+    bytes: Arc<Vec<u8>>,
+    /// The global slot the bytes are held under.
+    all: OwnedSemaphorePermit,
+    /// Where the disk cache keeps them.
+    blobs: Option<(Arc<BlobCache>, String)>,
+    from_disk: bool,
+}
+
+/// Frames decoded before they are taken.
+const FRAMES_AHEAD: usize = 2;
+
+/// An animation being played ([`ImageStore::play`]): dropping it stops the
+/// decoding.
+#[derive(Debug)]
+pub struct Animation<P> {
+    frames: mpsc::Receiver<(P, Duration)>,
+}
+
+impl<P> Animation<P> {
+    /// The next frame and how long it shows; `None` when the animation cannot
+    /// go on (its bytes did not come or are damaged, the session ended).
+    pub async fn next(&mut self) -> Option<(P, Duration)> {
+        self.frames.recv().await
     }
 }
 
