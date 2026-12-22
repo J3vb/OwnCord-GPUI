@@ -13,7 +13,7 @@ use gpui::{
     relative,
 };
 
-use crate::components::Avatar;
+use crate::components::{Avatar, HoverBar, HoverSlot};
 use crate::text::{Key, Text, UserText};
 use crate::theme::{Density, Theme, ThemeTokens};
 
@@ -76,7 +76,7 @@ pub struct MessageRowView {
     detail: Option<(ElementId, SharedString)>,
     reply: Option<AnyElement>,
     footer: Option<AnyElement>,
-    toolbar: Option<AnyElement>,
+    toolbar: Option<HoverSlot>,
     look: RowLook,
 }
 
@@ -121,10 +121,16 @@ impl MessageRowView {
         self
     }
 
-    /// The hover bar (a [`HoverBar`]) at the row's top right, shown while
-    /// the pointer is over the row.
-    pub fn toolbar(mut self, bar: Option<AnyElement>) -> Self {
-        self.toolbar = bar;
+    /// The hover bar at the row's top right, shown while the pointer is over
+    /// the row. `build` runs only then (and while the bar's menu is open), so
+    /// a list full of rows lays out one bar and not one per row. `id` must be
+    /// unique in the list.
+    pub fn toolbar(
+        mut self,
+        id: impl Into<ElementId>,
+        build: impl FnOnce(&mut App) -> Option<HoverBar> + 'static,
+    ) -> Self {
+        self.toolbar = Some(HoverSlot::new(id.into(), build));
         self
     }
 
@@ -155,7 +161,7 @@ impl MessageRowView {
     }
 }
 
-const ROW_GROUP: &str = "message-row";
+pub(crate) const ROW_GROUP: &str = "message-row";
 
 /// The line with a day's name that opens a day in a message list; a label
 /// in a box before one line in the Log looks.
@@ -326,17 +332,7 @@ impl RenderOnce for MessageRowView {
             .pr(m.right)
             .py(px(2.))
             .hover(move |s| s.bg(c.modifier_hover))
-            .when_some(self.toolbar, |row, bar| {
-                row.child(
-                    div()
-                        .absolute()
-                        .top(px(-16.))
-                        .right(t.space.s4)
-                        .invisible()
-                        .group_hover(ROW_GROUP, |s| s.visible())
-                        .child(bar),
-                )
-            });
+            .children(self.toolbar);
         let row = if self.starts_group {
             let avatar = m
                 .avatar

@@ -5,16 +5,22 @@
 //! `Client/src/styles/app/sidebar.css` `.category`, `.channel-item`;
 //! `messages.css` `.message`, `.msg-avatar`, `.msg-author`, `.msg-time`).
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui::{
-    AnyElement, App, ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, AvailableSpace, Bounds, Edges, Element, ElementId, FontWeight,
+    GlobalElementId, Hsla, InspectorElementId, InteractiveElement as _, IntoElement, LayoutId,
+    ParentElement as _, Pixels, Position, RenderOnce, SharedString,
+    StatefulInteractiveElement as _, Style, Styled as _, Window, div, point,
+    prelude::FluentBuilder as _, px, size,
 };
 
 use owncord_client::types::UserStatus;
 use owncord_viewmodel::files::FileKind;
 
 use crate::kit::{IconName, icon};
+use crate::message_row::ROW_GROUP;
 use crate::text::{Key, Text, UserText};
 use crate::theme::{Colors, Theme, avatar_color, avatar_initial};
 
@@ -695,6 +701,106 @@ impl RenderOnce for ReactionChips {
     }
 }
 
+type BuildBar = Box<dyn FnOnce(&mut App) -> Option<HoverBar>>;
+
+/// Covers a message row and builds its [`HoverBar`] when the pointer is
+/// inside, or while the bar's own menu is open (its state would be lost with
+/// the bar, and the menu would close). The row redraws when its hover
+/// changes, so the bar is there in the same frame.
+pub(crate) struct HoverSlot {
+    id: ElementId,
+    build: Option<BuildBar>,
+}
+
+impl HoverSlot {
+    pub(crate) fn new(
+        id: ElementId,
+        build: impl FnOnce(&mut App) -> Option<HoverBar> + 'static,
+    ) -> Self {
+        Self {
+            id,
+            build: Some(Box::new(build)),
+        }
+    }
+}
+
+impl Element for HoverSlot {
+    type RequestLayoutState = ();
+    type PrepaintState = Option<AnyElement>;
+
+    fn id(&self) -> Option<ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let style = Style {
+            position: Position::Absolute,
+            inset: Edges::all(px(0.).into()),
+            ..Style::default()
+        };
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        (): &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        let menu_open = window.with_optional_element_state::<Rc<Cell<bool>>, _>(id, |state, _| {
+            let state = state.flatten().unwrap_or_default();
+            (Rc::clone(&state), Some(state))
+        });
+        if !menu_open.get() && !bounds.contains(&window.mouse_position()) {
+            return None;
+        }
+        let mut bar = self.build.take().and_then(|build| build(cx))?;
+        bar.menu_open = menu_open;
+        let mut el = div()
+            .invisible()
+            .group_hover(ROW_GROUP, |s| s.visible())
+            .child(bar)
+            .into_any_element();
+        let size = el.layout_as_root(
+            size(AvailableSpace::MaxContent, AvailableSpace::MaxContent),
+            window,
+            cx,
+        );
+        let right = Theme::of(cx).space.s4;
+        let origin = bounds.top_right() - point(size.width + right, px(16.));
+        el.prepaint_at(origin, window, cx);
+        Some(el)
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        (): &mut (),
+        bar: &mut Option<AnyElement>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some(bar) = bar {
+            bar.paint(window, cx);
+        }
+    }
+}
+
 /// A hover bar button's handler.
 type OnPress = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -746,6 +852,7 @@ impl HoverButton {
 pub struct HoverBar {
     buttons: Vec<HoverButton>,
     more: Option<(ElementId, MenuSource)>,
+    menu_open: Rc<Cell<bool>>,
 }
 
 /// Builds the message menu when it opens.
@@ -757,6 +864,7 @@ impl HoverBar {
         Self {
             buttons,
             more: None,
+            menu_open: Rc::default(),
         }
     }
 
@@ -772,6 +880,7 @@ impl RenderOnce for HoverBar {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = Theme::of(cx);
         let c = t.colors;
+        let menu_open = self.menu_open;
         div()
             .debug_selector(|| "hover-bar".into())
             .flex()
@@ -821,7 +930,10 @@ impl RenderOnce for HoverBar {
                             Text::new(Key::ActionMore),
                         )
                         .small()
-                        .with_menu_from(move |cx| items(cx)),
+                        .with_menu_from_tracked(
+                            move |cx| items(cx),
+                            move |open| menu_open.set(open),
+                        ),
                     ),
                 )
             })

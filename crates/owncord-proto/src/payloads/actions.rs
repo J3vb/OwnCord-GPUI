@@ -91,15 +91,13 @@ pub enum ReactionAction {
     Remove,
 }
 
-impl<'de> Deserialize<'de> for ReactionAction {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let raw = std::borrow::Cow::<'de, str>::deserialize(d)?;
-        match raw.as_ref() {
-            "add" => Ok(Self::Add),
-            "remove" => Ok(Self::Remove),
-            other => Err(serde::de::Error::unknown_variant(other, &["add", "remove"])),
-        }
-    }
+fn known_action<'de, D: Deserializer<'de>>(d: D) -> Result<Option<ReactionAction>, D::Error> {
+    let raw = std::borrow::Cow::<'de, str>::deserialize(d)?;
+    Ok(match raw.as_ref() {
+        "add" => Some(ReactionAction::Add),
+        "remove" => Some(ReactionAction::Remove),
+        _ => None,
+    })
 }
 
 /// `reaction_update` (server to client, sequenced): one user's change.
@@ -113,8 +111,10 @@ pub struct ReactionUpdate {
     pub emoji: String,
     /// Who reacted.
     pub user_id: UserId,
-    /// Added or removed.
-    pub action: ReactionAction,
+    /// Added or removed; `None` for a change a newer server names, which
+    /// this build cannot apply.
+    #[serde(deserialize_with = "known_action")]
+    pub action: Option<ReactionAction>,
 }
 
 impl ServerPayload for ReactionUpdate {
@@ -187,18 +187,17 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_reaction_action_fails_the_frame() {
+    fn an_unknown_reaction_action_keeps_the_frame() {
         let ok: ReactionUpdate = serde_json::from_str(
             r#"{"message_id":1,"channel_id":2,"emoji":"x","user_id":3,"action":"remove"}"#,
         )
         .unwrap();
-        assert_eq!(ok.action, ReactionAction::Remove);
-        assert!(
-            serde_json::from_str::<ReactionUpdate>(
-                r#"{"message_id":1,"channel_id":2,"emoji":"x","user_id":3,"action":"toggle"}"#,
-            )
-            .is_err()
-        );
+        assert_eq!(ok.action, Some(ReactionAction::Remove));
+        let newer: ReactionUpdate = serde_json::from_str(
+            r#"{"message_id":1,"channel_id":2,"emoji":"x","user_id":3,"action":"toggle"}"#,
+        )
+        .unwrap();
+        assert_eq!(newer.action, None);
     }
 
     #[test]

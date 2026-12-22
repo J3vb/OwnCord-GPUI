@@ -101,6 +101,8 @@ pub enum Key {
     OfflineRestart,
     /// "The server is busy. Reconnecting soon".
     OfflineBusy,
+    /// "This version of OwnCord cannot read ... Trying again in {seconds} s".
+    OfflineUnreadable,
     /// "Retry now".
     OfflineRetryNow,
     /// "Message waits until you are back online" (the composer offline).
@@ -1828,6 +1830,9 @@ fn english(key: Key) -> &'static str {
         Key::OfflineReconnecting => "Connection lost. Reconnecting…",
         Key::OfflineRestart => "The server is restarting. Retrying in {seconds} s",
         Key::OfflineBusy => "The server is busy. Reconnecting soon",
+        Key::OfflineUnreadable => {
+            "This version of OwnCord cannot read what the server sent. Trying again in {seconds} s"
+        }
         Key::OfflineRetryNow => "Retry now",
         Key::ComposerOffline => "Message waits until you are back online",
         Key::ChannelWelcome => "Welcome to #{channel}",
