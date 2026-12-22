@@ -197,14 +197,22 @@ impl ComposerRing {
 
     /// The line over the box after Enter on a text that did not go.
     pub(crate) fn bar(&self, me: &Entity<Self>, cx: &App) -> Option<AnyElement> {
-        let (name, text) = match self.refused? {
-            Refusal::TooLong => ("composer-too-long", too_long(-self.room)),
-            Refusal::Rejected(SendRejected::Busy) => {
-                ("composer-refused", Text::new(Key::ComposerBusy))
-            }
-            Refusal::Rejected(SendRejected::NoSession) => {
-                ("composer-refused", Text::new(Key::ComposerNoSession))
-            }
+        let (name, sign, text) = match self.refused? {
+            Refusal::TooLong => (
+                "composer-too-long",
+                IconName::FileText,
+                too_long(-self.room),
+            ),
+            Refusal::Rejected(SendRejected::Busy) => (
+                "composer-refused",
+                IconName::CircleAlert,
+                Text::new(Key::ComposerBusy),
+            ),
+            Refusal::Rejected(SendRejected::NoSession) => (
+                "composer-refused",
+                IconName::CircleAlert,
+                Text::new(Key::ComposerNoSession),
+            ),
         };
         let me = me.clone();
         let t = *Theme::of(cx);
@@ -224,7 +232,7 @@ impl ComposerRing {
                 .bg(c.red.opacity(0.16))
                 .text_size(t.text.sm)
                 .text_color(c.text_normal)
-                .child(icon(IconName::FileText).text_color(c.red))
+                .child(icon(sign).text_color(c.red))
                 .child(div().flex_1().min_w_0().truncate().child(text.resolve()))
                 .child(
                     div()
