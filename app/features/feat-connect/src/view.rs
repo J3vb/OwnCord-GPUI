@@ -165,16 +165,17 @@ impl ConnectView {
         if let Some(key) = backend.take_auto_connect() {
             cx.defer_in(window, move |this: &mut Self, window, cx| {
                 this.pick_server(&key, window, cx);
-                this.submit(window, cx);
-                this.auto = this.flow.is_busy();
+                this.submit_as(true, window, cx);
             });
         }
         // Closed with its window while Auto connect waits for the user: the
         // next screen tries again. A step still running decides for itself.
-        subs.push(cx.on_release(|this: &mut Self, _| {
+        subs.push(cx.on_release(|this: &mut Self, cx| {
             if this.auto && (this.step.is_some() || !this.flow.is_busy()) {
                 this.backend.return_auto_connect();
             }
+            // Nobody answers a code or a prompt now.
+            (this.backend.letting_go())(cx);
         }));
         Self {
             flow: ConnectFlow::new(),
@@ -864,6 +865,11 @@ impl ConnectView {
 
     /// Submits the sign-in form (Enter in a field, or the button).
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.submit_as(false, window, cx);
+    }
+
+    /// `auto`: this is the launch sign-in.
+    fn submit_as(&mut self, auto: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.sign_in_blocked() {
             return;
         }
@@ -891,6 +897,7 @@ impl ConnectView {
             auto_login: self.remember && self.auto_login,
         };
         let task = self.backend.sign_in(request, cx);
+        self.auto = auto;
         self.run(task, window, cx);
     }
 
@@ -995,6 +1002,7 @@ impl ConnectView {
         let auto = self.auto;
         let models = self.models.clone();
         let backend = Rc::clone(&self.backend);
+        let let_go = self.backend.letting_go();
         let handle = window.window_handle();
         // Detached: a sign-in under way goes on when the window closes to
         // the tray, and its session still gets its tab.
@@ -1013,7 +1021,12 @@ impl ConnectView {
                 Some(Ok(BackendStep::Connected(info))) => {
                     cx.update(|cx| apply_signed_in(info, &models, &backend.saved_servers(), cx));
                 }
-                Some(_) if auto && this.upgrade().is_none() => backend.return_auto_connect(),
+                Some(_) if this.upgrade().is_none() => {
+                    cx.update(let_go);
+                    if auto {
+                        backend.return_auto_connect();
+                    }
+                }
                 _ => {}
             }
         })

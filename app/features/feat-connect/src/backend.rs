@@ -218,8 +218,14 @@ pub trait ConnectBackend: 'static {
     /// Tries again after [`BackendStep::SigningOut`] (`connect`) or
     /// [`BackendStep::Busy`] (the password step).
     fn retry_connect(&self, cx: &mut App) -> StepTask;
-    /// Forgets every pending step (cancel, certificate refused).
+    /// Forgets every pending step (cancel, certificate refused). A step
+    /// still running keeps its state.
     fn abandon(&self);
+    /// What to run once the screen of the newest attempt is gone: it drops
+    /// what that attempt keeps for an answer.
+    fn letting_go(&self) -> Box<dyn FnOnce(&mut App)> {
+        Box::new(|_| {})
+    }
     /// The saved servers, in list order (UI-01).
     fn saved_servers(&self) -> Vec<SavedServer>;
     /// Removes a saved server from the list and its accounts' keychain

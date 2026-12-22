@@ -10,7 +10,7 @@ mod account;
 
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -34,7 +34,7 @@ use owncord_client::{
 };
 use owncord_ui::ServerPictures;
 use owncord_viewmodel::ServerList;
-use tokio::sync::OnceCell;
+use tokio::sync::{OnceCell, RwLock};
 
 /// How long a session with a full command queue is left alone before it is
 /// asked again to go on.
@@ -107,6 +107,10 @@ pub trait SignInSteps: Send + Sync + 'static {
     ) -> StepFuture<'a, Result<Connected, Box<Retry<SignedIn>>>>;
     /// See [`SignInFlow::forget_token`].
     fn forget_token<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool>;
+    /// See [`SignInFlow::keep_for_run`].
+    fn keep_for_run<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, ()>;
+    /// See [`SignInFlow::end_session`].
+    fn end_session<'a>(&'a self, target: &'a Target, signed: SignedIn) -> StepFuture<'a, ()>;
     /// See [`SignInFlow::remove_sign_in`].
     fn remove_sign_in<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool>;
     /// See [`SignInFlow::forget_accounts`].
@@ -209,6 +213,14 @@ impl SignInSteps for SignInFlow {
 
     fn forget_token<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool> {
         Box::pin(SignInFlow::forget_token(self, key, user))
+    }
+
+    fn keep_for_run<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, ()> {
+        Box::pin(SignInFlow::keep_for_run(self, key, user))
+    }
+
+    fn end_session<'a>(&'a self, target: &'a Target, signed: SignedIn) -> StepFuture<'a, ()> {
+        Box::pin(SignInFlow::end_session(self, target, signed))
     }
 
     fn remove_sign_in<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool> {
@@ -359,6 +371,39 @@ struct Live {
     user: Option<UserId>,
 }
 
+/// One attempt: what it keeps, and how many of its steps run.
+#[derive(Default)]
+struct Attempt {
+    pending: Mutex<Pending>,
+    running: AtomicUsize,
+}
+
+impl Attempt {
+    fn idle(&self) -> bool {
+        self.running.load(Ordering::SeqCst) == 0
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Pending> {
+        self.pending.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Held by a running step.
+struct Running(Arc<Attempt>);
+
+impl Running {
+    fn start(attempt: Arc<Attempt>) -> Self {
+        attempt.running.fetch_add(1, Ordering::SeqCst);
+        Self(attempt)
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.0.running.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// The production backend.
 #[derive(Clone)]
 pub struct ClientConnect {
@@ -372,10 +417,13 @@ pub struct ClientConnect {
     notices: Arc<[SavedFileNotice]>,
     client: ClientHandle,
     /// The attempt this value works on.
-    pending: Arc<Mutex<Pending>>,
+    attempt: Arc<Attempt>,
     /// The newest attempt. A step still running for an older one keeps its
     /// own state, so the two never mix.
-    latest: Arc<Mutex<Arc<Mutex<Pending>>>>,
+    latest: Arc<Mutex<Arc<Attempt>>>,
+    /// Held to remove what a log out left behind, shared by sign-ins: a
+    /// removal never takes what a new one just saved.
+    removals: Arc<RwLock<()>>,
     /// Sessions this backend started, by server key, so removing the
     /// server ends them.
     live: Arc<Mutex<Vec<Live>>>,
@@ -407,8 +455,9 @@ impl ClientConnect {
             servers: None,
             notices,
             client,
-            pending: Arc::default(),
+            attempt: Arc::default(),
             latest: Arc::default(),
+            removals: Arc::default(),
             live: Arc::default(),
             auto_taken: Arc::default(),
             deleted: Arc::default(),
@@ -433,8 +482,9 @@ impl ClientConnect {
             servers: None,
             notices: Arc::from([]),
             client,
-            pending: Arc::default(),
+            attempt: Arc::default(),
             latest: Arc::default(),
+            removals: Arc::default(),
             live: Arc::default(),
             auto_taken: Arc::default(),
             deleted: Arc::default(),
@@ -493,6 +543,7 @@ impl ClientConnect {
         spawn_tokio(cx, async move {
             let flow = this.flow().await;
             for (key, user) in left {
+                let _alone = this.removals.write().await;
                 // A sign-in since the log out owns the entries again.
                 let still = (this.profiles.list().iter())
                     .any(|s| s.key == key && s.unremoved.contains(&user));
@@ -627,23 +678,27 @@ impl ClientConnect {
 
     /// A backend for a new attempt, with nothing pending.
     fn fresh(&self) -> Self {
-        let mut attempt = self.clone();
-        attempt.pending = Arc::default();
+        let mut fresh = self.clone();
+        fresh.attempt = Arc::default();
         let latest = self.latest.lock();
-        *latest.unwrap_or_else(PoisonError::into_inner) = Arc::clone(&attempt.pending);
-        attempt
+        *latest.unwrap_or_else(PoisonError::into_inner) = Arc::clone(&fresh.attempt);
+        fresh
     }
 
     /// A backend going on with the newest attempt.
     fn current(&self) -> Self {
-        let mut attempt = self.clone();
+        let mut current = self.clone();
+        current.attempt = self.newest();
+        current
+    }
+
+    fn newest(&self) -> Arc<Attempt> {
         let latest = self.latest.lock();
-        attempt.pending = Arc::clone(&latest.unwrap_or_else(PoisonError::into_inner));
-        attempt
+        Arc::clone(&latest.unwrap_or_else(PoisonError::into_inner))
     }
 
     fn with<R>(&self, f: impl FnOnce(&mut Pending) -> R) -> R {
-        f(&mut self.pending.lock().unwrap_or_else(PoisonError::into_inner))
+        f(&mut self.attempt.lock())
     }
 
     pub(crate) async fn flow(&self) -> Arc<dyn SignInSteps> {
@@ -661,8 +716,13 @@ impl ClientConnect {
         )
     }
 
+    /// Runs a step of the newest attempt.
     fn spawn(&self, cx: &App, step: impl Future<Output = StepResult> + Send + 'static) -> StepTask {
-        let task = spawn_tokio(cx, step);
+        let running = Running::start(self.newest());
+        let task = spawn_tokio(cx, async move {
+            let _running = running;
+            step.await
+        });
         cx.background_executor()
             .spawn(async move { task.await.unwrap_or(Err(FailureKind::Session.into())) })
     }
@@ -739,8 +799,18 @@ impl ClientConnect {
                 if let Some(u) = remembered {
                     flow.drop_password(key, u).await;
                 }
+                if wanted && let Some(u) = user {
+                    flow.keep_for_run(key, u).await;
+                }
                 return !wanted;
             }
+        }
+        if wanted
+            && !saved
+            && let Some(u) = user
+        {
+            // Not remembered after all: the token lasts this run only.
+            flow.keep_for_run(key, u).await;
         }
         saved || !wanted
     }
@@ -1001,6 +1071,9 @@ impl ClientConnect {
             return Err(FailureKind::Session.into());
         };
         let flow = self.flow().await;
+        // Until the account is saved, nothing an earlier log out left behind
+        // is removed.
+        let _saving = self.removals.read().await;
         let codes_left = signed.recovery_codes_remaining;
         let remembered = self.keeps(&target, signed.user.as_ref().map(|u| u.id));
         match flow
@@ -1251,7 +1324,27 @@ impl ConnectBackend for ClientConnect {
     }
 
     fn abandon(&self) {
-        self.current().with(|s| *s = Pending::default());
+        let attempt = self.newest();
+        if attempt.idle() {
+            *attempt.lock() = Pending::default();
+        }
+    }
+
+    fn letting_go(&self) -> Box<dyn FnOnce(&mut App)> {
+        let this = self.current();
+        Box::new(move |cx| {
+            if !this.attempt.idle() {
+                return;
+            }
+            let left = this.with(std::mem::take);
+            // A sign-in that waited to connect: the server ends its session.
+            if let (Some(target), Some(signed)) = (left.target, left.signed) {
+                spawn_tokio(cx, async move {
+                    this.flow().await.end_session(&target, signed).await;
+                })
+                .detach();
+            }
+        })
     }
 
     fn saved_servers(&self) -> Vec<SavedServer> {
@@ -1286,8 +1379,10 @@ impl ConnectBackend for ClientConnect {
                 }
             }
             let mut accounts = server.accounts.clone();
-            if let Some(u) = server.remembered.filter(|u| !accounts.contains(u)) {
-                accounts.push(u);
+            for u in server.remembered.iter().chain(&server.unremoved) {
+                if !accounts.contains(u) {
+                    accounts.push(*u);
+                }
             }
             if !accounts.is_empty() {
                 let flow = this.flow().await;
@@ -1534,6 +1629,10 @@ mod tests {
         remembered: Mutex<Vec<bool>>,
         /// Sign-ins a later start was asked to remove.
         removed: Mutex<Vec<(String, i64)>>,
+        /// Tokens moved out of the keychain, to last this run only.
+        run_only: Mutex<Vec<(String, i64)>>,
+        /// Sessions of sign-ins that never connected, ended.
+        ended: Mutex<u32>,
         /// What a server says about itself with its health, and its icon.
         info: Mutex<Option<ServerInfo>>,
         icon: Mutex<Vec<u8>>,
@@ -1557,6 +1656,8 @@ mod tests {
                 icon: Mutex::default(),
                 remembered: Mutex::default(),
                 removed: Mutex::default(),
+                run_only: Mutex::default(),
+                ended: Mutex::default(),
             })
         }
     }
@@ -1739,6 +1840,17 @@ mod tests {
 
         fn forget_token<'a>(&'a self, _key: &'a str, _user: UserId) -> StepFuture<'a, bool> {
             Box::pin(std::future::ready(true))
+        }
+
+        fn keep_for_run<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, ()> {
+            let mut run_only = self.run_only.lock().unwrap();
+            run_only.push((key.to_owned(), user.get()));
+            Box::pin(std::future::ready(()))
+        }
+
+        fn end_session<'a>(&'a self, _: &'a Target, _: SignedIn) -> StepFuture<'a, ()> {
+            *self.ended.lock().unwrap() += 1;
+            Box::pin(std::future::ready(()))
         }
 
         fn remove_sign_in<'a>(&'a self, key: &'a str, user: UserId) -> StepFuture<'a, bool> {
@@ -2328,6 +2440,53 @@ mod tests {
         assert_eq!(s.backend.current().with(|p| p.saved_from), UserId::new(2));
         s.backend.abandon();
         assert_eq!(older.with(|p| p.saved_from), UserId::new(1));
+    }
+
+    #[gpui::test]
+    fn a_step_that_still_runs_keeps_its_state(cx: &mut TestAppContext) {
+        let s = setup(cx, FakeSteps::new(Vec::new(), Vec::new()));
+        let attempt = s.backend.fresh();
+        attempt.with(|p| p.saved_from = UserId::new(1));
+        let running = Running::start(s.backend.newest());
+        s.backend.abandon();
+        cx.update(|cx| (s.backend.letting_go())(cx));
+        assert_eq!(attempt.with(|p| p.saved_from), UserId::new(1));
+        drop(running);
+        s.backend.abandon();
+        assert_eq!(attempt.with(|p| p.saved_from), None);
+    }
+
+    /// A sign-in that waits to connect when its screen goes ends its session.
+    #[gpui::test]
+    fn a_waiting_sign_in_that_is_let_go_ends_its_session(cx: &mut TestAppContext) {
+        let s = setup(
+            cx,
+            FakeSteps::new(vec![Password::SignedIn], vec![Connect::SignOutPending]),
+        );
+        let b = s.backend.clone();
+        assert!(matches!(
+            run(cx, |cx| b.sign_in(request(), cx)),
+            Ok(BackendStep::SigningOut)
+        ));
+        cx.update(|cx| (s.backend.letting_go())(cx));
+        wait_for(cx, |_| *s.steps.ended.lock().unwrap() == 1);
+        let b = s.backend.clone();
+        assert!(run(cx, |cx| b.retry_connect(cx)).is_err());
+    }
+
+    /// The password was to be remembered and could not be saved: the token
+    /// does not stay in the keychain either.
+    #[gpui::test]
+    fn a_password_that_is_not_saved_leaves_no_token_behind(cx: &mut TestAppContext) {
+        let s = setup(
+            cx,
+            FakeSteps::new(vec![Password::SignedIn], vec![Connect::Ok]),
+        );
+        *s.steps.locked.lock().unwrap() = true;
+        let b = s.backend.clone();
+        assert!(run(cx, |cx| b.sign_in(remembering(false), cx)).is_ok());
+        let key = s.backend.saved_servers()[0].key.clone();
+        assert_eq!(*s.steps.run_only.lock().unwrap(), [(key, 7)]);
     }
 
     #[gpui::test]

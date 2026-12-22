@@ -13,7 +13,7 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use owncord_core::Warm;
 use owncord_persist::AppPaths;
@@ -308,6 +308,18 @@ pub struct Retry<T> {
 /// How long the server has to end the sign-in of a removed account.
 const FORGET_LOGOUT: Duration = Duration::from_secs(2);
 
+/// A keyring that takes this long to fail is taken to hang, and is left
+/// alone for [`SLOW_KEYRING_PAUSE`].
+const SLOW_KEYRING: Duration = Duration::from_secs(5);
+const SLOW_KEYRING_PAUSE: Duration = Duration::from_secs(30);
+
+/// What a log out takes from the keychain; the identity key stays.
+const SIGN_IN_ENTRIES: [AccountKind; 3] = [
+    AccountKind::Token,
+    AccountKind::Password,
+    AccountKind::OutboxKey,
+];
+
 /// A parsed server address and the transport for it.
 #[derive(Debug, Clone)]
 pub struct Target {
@@ -361,6 +373,8 @@ pub struct SignInFlow {
     keychain: Arc<Mutex<Option<Keychain>>>,
     /// Whether a keychain that did not open is asked again at a sign-in.
     reopen: bool,
+    /// When asking it again last took long and failed.
+    reopen_failed: Arc<Mutex<Option<Instant>>>,
     /// Tokens of accounts that are not remembered: kept for this run only.
     session_tokens: Arc<Mutex<HashMap<(String, UserId), SecretString>>>,
     policy: AddrPolicy,
@@ -388,6 +402,7 @@ impl SignInFlow {
             pins,
             keychain: Arc::new(Mutex::new(keychain)),
             reopen: false,
+            reopen_failed: Arc::default(),
             session_tokens: Arc::default(),
             policy,
             options: TransportOptions::default(),
@@ -442,9 +457,11 @@ impl SignInFlow {
         if let Some(open) = self.keychain() {
             return Some(open);
         }
-        if !self.reopen {
+        let failed = *self.reopen_failed();
+        if !self.reopen || failed.is_some_and(|at| at.elapsed() < SLOW_KEYRING_PAUSE) {
             return None;
         }
+        let started = Instant::now();
         match Keychain::open_system().await {
             Ok(k) => {
                 let held = self.keychain.lock();
@@ -453,9 +470,19 @@ impl SignInFlow {
             }
             Err(e) => {
                 tracing::warn!(error = %e, "the OS keychain still does not open");
+                // A keyring that hangs is not asked again at every step of
+                // this sign-in.
+                if started.elapsed() >= SLOW_KEYRING {
+                    *self.reopen_failed() = Some(Instant::now());
+                }
                 None
             }
         }
+    }
+
+    fn reopen_failed(&self) -> MutexGuard<'_, Option<Instant>> {
+        let held = self.reopen_failed.lock();
+        held.unwrap_or_else(PoisonError::into_inner)
     }
 
     fn session_tokens(&self) -> MutexGuard<'_, HashMap<(String, UserId), SecretString>> {
@@ -476,25 +503,41 @@ impl SignInFlow {
         }
     }
 
-    /// Removes what a log out takes from the keychain for `user` at the
-    /// server `key` (token, remembered password, outbox key). Returns whether
-    /// it all went; without a keychain nothing can be said, so `false`.
-    pub async fn remove_sign_in(&self, key: &str, user: UserId) -> bool {
-        let Some(keychain) = self.opened_keychain().await else {
-            return false;
+    /// Takes the token of `user` out of the keychain and keeps it for this
+    /// run only.
+    pub async fn keep_for_run(&self, key: &str, user: UserId) {
+        let Some(keychain) = self.keychain() else {
+            return;
         };
-        let mut all = true;
-        for kind in [
-            AccountKind::Token,
-            AccountKind::Password,
-            AccountKind::OutboxKey,
-        ] {
-            all &= match KeychainAccount::new(kind, user, key) {
-                Ok(name) => keychain.delete(&name).await.is_ok(),
-                Err(_) => false,
-            };
+        let Ok(account) = KeychainAccount::new(AccountKind::Token, user, key) else {
+            return;
+        };
+        if let Ok(Some(token)) = keychain.get(&account).await {
+            self.session_tokens().insert((key.to_owned(), user), token);
         }
-        all
+        if let Err(e) = keychain.delete(&account).await {
+            tracing::warn!(error = %e, "the token was not removed from the keychain");
+        }
+    }
+
+    /// Ends the session of a sign-in that is not going to connect, if the
+    /// server answers in time.
+    pub async fn end_session(&self, target: &Target, signed: SignedIn) {
+        let logout = target.transport.logout(&signed.token);
+        let _ = tokio::time::timeout(FORGET_LOGOUT, logout).await;
+    }
+
+    /// Removes what a log out takes for `user` at the server `key`: the
+    /// account's folders, and its token (ended on the server), remembered
+    /// password and outbox key. Returns whether it all went; without a
+    /// keychain nothing can be said, so `false`.
+    pub async fn remove_sign_in(&self, key: &str, user: UserId) -> bool {
+        if self.opened_keychain().await.is_none() {
+            return false;
+        }
+        let logout = |token| self.logout(key, token);
+        self.remove_accounts(key, &[user], &SIGN_IN_ENTRIES, logout)
+            .await
     }
 
     /// Removes the folders and keychain entries of `users` at the server
@@ -503,18 +546,36 @@ impl SignInFlow {
     /// ended on the server, if it answers in time. Absent entries count as removed; without a keychain
     /// there is nothing to remove. Returns whether everything went.
     pub async fn forget_accounts(&self, key: &str, users: &[UserId]) -> bool {
-        self.forget_accounts_with(key, users, |token| async move {
-            if let Ok(target) = self.target(key) {
-                let _ = target.transport.logout(&token).await;
-            }
-        })
-        .await
+        let logout = |token| self.logout(key, token);
+        self.forget_accounts_with(key, users, logout).await
+    }
+
+    async fn logout(&self, key: &str, token: SecretString) {
+        if let Ok(target) = self.target(key) {
+            let _ = target.transport.logout(&token).await;
+        }
     }
 
     async fn forget_accounts_with<F: Future<Output = ()>>(
         &self,
         key: &str,
         users: &[UserId],
+        logout: impl Fn(SecretString) -> F,
+    ) -> bool {
+        let entries = [
+            AccountKind::Token,
+            AccountKind::Password,
+            AccountKind::OutboxKey,
+            AccountKind::Identity,
+        ];
+        self.remove_accounts(key, users, &entries, logout).await
+    }
+
+    async fn remove_accounts<F: Future<Output = ()>>(
+        &self,
+        key: &str,
+        users: &[UserId],
+        entries: &[AccountKind],
         logout: impl Fn(SecretString) -> F,
     ) -> bool {
         let mut all = self.remove_account_dirs(key, users).await;
@@ -537,12 +598,7 @@ impl SignInFlow {
             {
                 tokens.push(token);
             }
-            for kind in [
-                AccountKind::Token,
-                AccountKind::Password,
-                AccountKind::OutboxKey,
-                AccountKind::Identity,
-            ] {
+            for &kind in entries {
                 all &= match KeychainAccount::new(kind, user, key) {
                     Ok(name) => keychain.delete(&name).await.is_ok(),
                     Err(_) => false,
