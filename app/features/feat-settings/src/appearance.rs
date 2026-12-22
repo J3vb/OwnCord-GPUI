@@ -10,7 +10,8 @@ use gpui::{
 };
 use owncord_client::settings::registry;
 use owncord_ui::message_row::{MessageRowView, RowLook};
-use owncord_ui::{Key, RichTextView, Text, Theme, ThemeTokens, UserText, parse_hex};
+use owncord_ui::{Key, RichTextView, Text, Theme, ThemeTokens, UserText, parse_hex, time_text};
+use owncord_viewmodel::{ViewModels, today};
 
 use crate::pages::{row, section};
 use crate::search::marked;
@@ -23,6 +24,8 @@ pub const SETTINGS: &[(&str, Key)] = &[
     (registry::FONT_SIZE, Key::AppearanceFontSize),
     (registry::ZOOM, Key::AppearanceZoom),
     (registry::DENSITY, Key::AppearanceDensity),
+    (registry::TIME_FORMAT, Key::AppearanceClock),
+    (registry::DATE_ORDER, Key::AppearanceDate),
 ];
 
 /// The accent presets, in the current client's order.
@@ -37,40 +40,52 @@ const DENSITIES: &[(&str, Key)] = &[
     ("log", Key::AppearanceLog),
 ];
 
-/// The sample chat over the page: who, the name's role colour, the text and
-/// whether the row starts a group.
-const SAMPLE: [(&str, u32, &str, Key, bool); 3] = [
-    ("Mira", 0xe06c8a, "18:02", Key::AppearanceSampleOne, true),
-    ("Jonas", 0x2a9d8f, "18:03", Key::AppearanceSampleTwo, true),
-    (
-        "Jonas",
-        0x2a9d8f,
-        "18:03",
-        Key::AppearanceSampleThree,
-        false,
-    ),
+const CLOCKS: &[(&str, Key)] = &[
+    ("auto", Key::AppearanceAuto),
+    ("12h", Key::AppearanceClock12),
+    ("24h", Key::AppearanceClock24),
+];
+
+const DATES: &[(&str, Key)] = &[
+    ("auto", Key::AppearanceAuto),
+    ("mdy", Key::AppearanceDateMdy),
+    ("dmy", Key::AppearanceDateDmy),
+    ("ymd", Key::AppearanceDateYmd),
+];
+
+/// The sample chat over the page: who, the name's role colour, how many days
+/// ago and at which minute after six in the evening, the text and whether
+/// the row starts a group. The first one is old enough to show a date.
+const SAMPLE: [(&str, u32, i32, i8, Key, bool); 3] = [
+    ("Mira", 0xe06c8a, 8, 2, Key::AppearanceSampleOne, true),
+    ("Jonas", 0x2a9d8f, 0, 3, Key::AppearanceSampleTwo, true),
+    ("Jonas", 0x2a9d8f, 0, 3, Key::AppearanceSampleThree, false),
 ];
 
 /// Two people talking, drawn as the main chat draws them now.
-pub(crate) fn preview(window: &Window, cx: &App) -> AnyElement {
+pub(crate) fn preview(models: &ViewModels, window: &Window, cx: &App) -> AnyElement {
     let t = Theme::of(cx);
+    let times = models.times.read(cx);
+    let day = today(models.tz());
     // About what is left of the window beside the settings' own columns.
     let width = window.viewport_size().width - px(520.);
     let look = RowLook::default().settle(t.adjust.density, true, width.max(px(1.)));
-    let rows = SAMPLE.iter().map(|&(name, color, clock, text, head)| {
-        let time = if head && look == RowLook::Cosy {
-            Text::new(Key::DateToday).arg("time", clock).resolve()
-        } else {
-            clock.into()
-        };
-        let body = RichTextView::sample(
-            SharedString::from(format!("appearance-sample-{text:?}")),
-            &Text::new(text).resolve(),
-        );
-        MessageRowView::new(UserText::new(name), body, time, head)
-            .author_color(Theme::name_color(Some(gpui::rgb(color).into()), cx))
-            .look(look)
-    });
+    let rows = SAMPLE
+        .iter()
+        .map(|&(name, color, days, minute, text, head)| {
+            let time = if head && look == RowLook::Cosy {
+                time_text(times.sample(days, 18, minute, day))
+            } else {
+                times.clock(day.at(18, minute, 0, 0)).into()
+            };
+            let body = RichTextView::sample(
+                SharedString::from(format!("appearance-sample-{text:?}")),
+                &Text::new(text).resolve(),
+            );
+            MessageRowView::new(UserText::new(name), body, time, head)
+                .author_color(Theme::name_color(Some(gpui::rgb(color).into()), cx))
+                .look(look)
+        });
     let chat = div()
         .debug_selector(|| "settings-appearance-preview".into())
         .my(px(8.))
@@ -116,9 +131,22 @@ pub(crate) fn page(
         view.choice(registry::DENSITY, DENSITIES, window, cx),
         cx,
     );
+    let clock = row(
+        Key::AppearanceClock,
+        Some(Text::new(Key::AppearanceClockDesc).resolve()),
+        view.choice(registry::TIME_FORMAT, CLOCKS, window, cx),
+        cx,
+    );
+    let date = row(
+        Key::AppearanceDate,
+        Some(Text::new(Key::AppearanceDateDesc).resolve()),
+        view.choice(registry::DATE_ORDER, DATES, window, cx),
+        cx,
+    );
     vec![
         section(Key::SettingsTheme, [tiles, accent], cx),
         section(Key::AppearanceTextSize, [size, zoom, density], cx),
+        section(Key::AppearanceTime, [clock, date], cx),
     ]
 }
 

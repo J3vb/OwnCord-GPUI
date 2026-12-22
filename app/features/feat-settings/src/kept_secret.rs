@@ -9,11 +9,13 @@ use std::collections::VecDeque;
 use gpui::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, FontWeight, Global,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    Window, div, px,
+    WeakEntity, Window, div, px,
 };
 use owncord_client::types::{ExposeSecret as _, SecretString};
 use owncord_ui::theme::MONO_FONT;
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme};
+
+use crate::account::{AccountPage, Hold};
 
 /// Which secret it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,6 +44,9 @@ pub struct KeptSecret {
     kept: VecDeque<Kept>,
     /// Asked for and not answered yet.
     coming: usize,
+    /// The page that showed a secret last; while it still does, the user has
+    /// not said they saved it.
+    page: Option<WeakEntity<AccountPage>>,
     /// A closed or reopened window hides it again: others may look on.
     shown: bool,
     copied: bool,
@@ -68,8 +73,10 @@ impl KeptSecret {
         let Some(Shelf(shelf)) = cx.try_global::<Shelf>() else {
             return false;
         };
-        shelf.clone().update(cx, |s, _| {
-            let waits = s.coming > 0 || !s.kept.is_empty();
+        shelf.clone().update(cx, |s, cx| {
+            let page = s.page.as_ref().and_then(WeakEntity::upgrade);
+            let on_page = page.is_some_and(|p| p.read(cx).hold() == Hold::Secret);
+            let waits = on_page || s.coming > 0 || !s.kept.is_empty();
             waits && !std::mem::replace(&mut s.asked, true)
         })
     }
@@ -115,6 +122,16 @@ pub(crate) fn expect(change: isize, cx: &mut App) {
         shelf.clone().update(cx, |s, _| {
             s.coming = s.coming.saturating_add_signed(change);
             s.asked &= change < 0;
+        });
+    }
+}
+
+/// `page` shows a new secret.
+pub(crate) fn on_page(page: WeakEntity<AccountPage>, cx: &mut App) {
+    if let Some(Shelf(shelf)) = cx.try_global::<Shelf>() {
+        shelf.clone().update(cx, |s, _| {
+            s.page = Some(page);
+            s.asked = false;
         });
     }
 }

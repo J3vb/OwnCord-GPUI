@@ -364,6 +364,19 @@ pub enum EmojiSuggestion {
     },
 }
 
+impl EmojiSuggestion {
+    /// The suggestion in skin tone `tone`.
+    #[must_use]
+    pub fn toned(mut self, tone: crate::SkinTone) -> Self {
+        if let Self::Unicode { ch, .. } = &mut self
+            && let Some(e) = crate::EmojiCatalog::get().find(ch)
+        {
+            *ch = Arc::from(tone.apply(e.ch));
+        }
+        self
+    }
+}
+
 /// How well `q` names `e` (lower is better): its main name, another name, a
 /// name once underscores drop (`thumbsup`), an exact keyword, a keyword once
 /// underscores drop, the start of a keyword, anywhere in one. `None`: no
@@ -537,6 +550,63 @@ pub fn apply_picked_mentions(content: &str, picks: &[PickedMention]) -> String {
     }
     out.push_str(&content[last..]);
     out
+}
+
+/// The reverse of [`apply_picked_mentions`], for an edit field: `content`
+/// with its id tokens shown as `@name`, and the picks that turn the names
+/// back. `name_of` answers a token (`<@7>`, `<@&3>`); one it does not know
+/// stays as it is. When the names would not turn back into exactly
+/// `content` (two members with one name, a name inside another), the text
+/// stays as stored.
+pub fn readable_mentions(
+    content: &str,
+    name_of: impl Fn(&str) -> Option<String>,
+) -> (String, Vec<PickedMention>) {
+    let (out, picks) = named_mentions(content, name_of);
+    if apply_picked_mentions(&out, &picks) == content {
+        (out, picks)
+    } else {
+        (content.to_owned(), Vec::new())
+    }
+}
+
+/// `content` with its id tokens shown as `@name` ([`readable_mentions`]),
+/// also where the names would not turn back into it: for text that is only
+/// shown.
+pub fn named_mentions(
+    content: &str,
+    name_of: impl Fn(&str) -> Option<String>,
+) -> (String, Vec<PickedMention>) {
+    let mut out = String::with_capacity(content.len());
+    let mut picks: Vec<PickedMention> = Vec::new();
+    let mut rest = content;
+    while let Some(at) = rest.find("<@") {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let digits = rest[2..].strip_prefix('&').unwrap_or(&rest[2..]);
+        let len = digits.bytes().take_while(u8::is_ascii_digit).count();
+        let start = rest.len() - digits.len();
+        let token = (len > 0 && digits[len..].starts_with('>')).then(|| &rest[..=start + len]);
+        match token.and_then(|t| Some((t, name_of(t)?))) {
+            Some((token, name)) => {
+                let pick = PickedMention {
+                    text: format!("@{name}"),
+                    token: token.to_owned(),
+                };
+                out.push_str(&pick.text);
+                if !picks.contains(&pick) {
+                    picks.push(pick);
+                }
+                rest = &rest[token.len()..];
+            }
+            None => {
+                out.push_str("<@");
+                rest = &rest[2..];
+            }
+        }
+    }
+    out.push_str(rest);
+    (out, picks)
 }
 
 #[cfg(test)]

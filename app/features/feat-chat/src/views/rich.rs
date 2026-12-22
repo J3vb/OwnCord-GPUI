@@ -7,9 +7,12 @@ use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::sync::Arc;
 
 use gpui::{App, Hsla, SharedString};
-use owncord_client::types::{ChannelId, RoleId, UserId};
+use owncord_client::images::ImageState;
+use owncord_client::platform::deep_link::LinkHost;
+use owncord_client::platform::server_key_for;
+use owncord_client::types::{ChannelId, RoleId, SessionId, UserId};
 use owncord_ui::theme::parse_hex;
-use owncord_ui::{Key, Resolve, Text, TimestampStyle};
+use owncord_ui::{EmojiPicture, Key, NoResolve, Resolve, Text, TimestampStyle};
 use owncord_viewmodel::{RelUnit, TimeFormats, TimeZone, ViewModels, local_time, relative};
 
 /// What message bodies look up, indexed once per change of the names in
@@ -28,6 +31,12 @@ pub(crate) struct NameIndex {
     /// Lower-case name to id.
     channels: HashMap<String, ChannelId>,
     channel_labels: HashMap<ChannelId, SharedString>,
+    session: Option<SessionId>,
+    /// The server's own emoji, by shortcode.
+    emoji: HashMap<Arc<str>, i64>,
+    shortcodes: Vec<Arc<str>>,
+    /// The keys of the servers signed in to.
+    servers: HashSet<Arc<str>>,
 }
 
 impl NameIndex {
@@ -48,12 +57,75 @@ impl NameIndex {
         for c in m.tree.read(cx).groups().iter().flat_map(|g| &g.channels) {
             (c.id, &*c.name).hash(&mut h);
         }
+        let session = m.tree.read(cx).session();
+        session.hash(&mut h);
+        for e in session.map(|s| m.emoji(s)).unwrap_or_default() {
+            (e.id, &*e.shortcode).hash(&mut h);
+        }
+        for key in signed_in(m, cx) {
+            key.hash(&mut h);
+        }
         h.finish()
+    }
+
+    /// The sign-in the names are of.
+    pub(crate) fn session(&self) -> Option<SessionId> {
+        self.session
     }
 
     /// The member name of `id`, `None` for someone not in the member list.
     pub(crate) fn member_name(&self, id: UserId) -> Option<SharedString> {
         self.users.get(&id).map(|(name, _)| name.clone())
+    }
+
+    /// The name an id token (`<@7>`, `<@&3>`) shows.
+    pub(crate) fn token_name(&self, token: &str) -> Option<String> {
+        let id = token.strip_prefix("<@")?.strip_suffix('>')?;
+        let name = match id.strip_prefix('&') {
+            Some(role) => &self.roles.get(&RoleId::new(role.parse().ok()?)?)?.0,
+            None => &self.users.get(&UserId::new(id.parse().ok()?)?)?.0,
+        };
+        Some(name.to_string())
+    }
+
+    /// The picture of the server emoji `shortcode` (without colons), decoded
+    /// for `side` physical pixels; `None` when the server has no such emoji
+    /// or its picture did not load.
+    pub(crate) fn emoji_picture(
+        &self,
+        shortcode: &str,
+        side: u32,
+        cx: &App,
+    ) -> Option<EmojiPicture> {
+        let id = *self.emoji.get(shortcode.to_lowercase().as_str())?;
+        match crate::Pictures::emoji(self.session?, id, side, cx) {
+            ImageState::Loading => Some(EmojiPicture::Loading),
+            ImageState::Ready(image) => Some(EmojiPicture::Ready(image)),
+            ImageState::Failed(_) => None,
+        }
+    }
+
+    /// The shortcodes of the server's own emoji, in the server's order.
+    pub(crate) fn server_emoji(&self) -> &[Arc<str>] {
+        &self.shortcodes
+    }
+
+    /// Whether `emoji` (as sent) can be used here: a Unicode emoji, or a
+    /// `:shortcode:` this server has.
+    pub(crate) fn has_emoji(&self, emoji: &str) -> bool {
+        shortcode(emoji).is_none_or(|code| self.emoji.contains_key(code))
+    }
+
+    /// The picture of `emoji` as sent, when it is a `:shortcode:` of this
+    /// server, decoded for `points` at `scale`.
+    pub(crate) fn picture_of(
+        &self,
+        emoji: &str,
+        points: f32,
+        scale: f32,
+        cx: &App,
+    ) -> Option<EmojiPicture> {
+        self.emoji_picture(shortcode(emoji)?, physical(points, scale), cx)
     }
 
     /// The role colour of `id`'s name, as the server set it.
@@ -87,9 +159,17 @@ impl NameIndex {
     pub(crate) fn build(m: &ViewModels, cx: &App) -> Self {
         let me = me(m, cx);
         let members = m.members.read(cx);
+        let session = m.tree.read(cx).session();
+        let emoji = session.map(|s| m.emoji(s)).unwrap_or_default();
         let mut index = Self {
             fingerprint: Self::fingerprint(m, cx),
             me,
+            session,
+            emoji: (emoji.iter())
+                .map(|e| (Arc::clone(&e.shortcode), e.id))
+                .collect(),
+            shortcodes: emoji.iter().map(|e| Arc::clone(&e.shortcode)).collect(),
+            servers: signed_in(m, cx).cloned().collect(),
             ..Self::default()
         };
         for member in members.members() {
@@ -127,6 +207,12 @@ impl NameIndex {
     }
 }
 
+/// The keys of the servers with a live session.
+fn signed_in<'a>(m: &ViewModels, cx: &'a App) -> impl Iterator<Item = &'a Arc<str>> + use<'a> {
+    let servers = m.servers.read(cx).entries().iter();
+    servers.filter(|e| e.session.is_some()).map(|e| &e.key)
+}
+
 fn me(m: &ViewModels, cx: &App) -> Option<UserId> {
     m.tree
         .read(cx)
@@ -140,6 +226,21 @@ pub(crate) struct ChatResolve<'a> {
     pub(crate) tz: &'a TimeZone,
     pub(crate) times: &'a TimeFormats,
     pub(crate) now: i64,
+    /// Where server emoji pictures come from and the side they are decoded
+    /// for, in physical pixels; without it shortcodes show as text.
+    pub(crate) emoji: Option<(&'a App, u32)>,
+}
+
+/// The code of `emoji` when it is a `:shortcode:`.
+fn shortcode(emoji: &str) -> Option<&str> {
+    emoji.strip_prefix(':')?.strip_suffix(':')
+}
+
+/// `points` as physical pixels at `scale`.
+pub(crate) fn physical(points: f32, scale: f32) -> u32 {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let px = (points * scale).ceil().clamp(1.0, 1024.0) as u32;
+    px
 }
 
 /// The username spellings `@token` may mean, as the current client tries
@@ -192,6 +293,19 @@ impl Resolve for ChatResolve<'_> {
 
     fn timestamp(&self, unix: i64, style: TimestampStyle) -> SharedString {
         timestamp_text(unix, style, self.tz, self.times, self.now)
+    }
+
+    fn invite(&self, host: Option<&LinkHost>) -> SharedString {
+        let key = host.and_then(server_key_for);
+        if key.is_some_and(|k| self.index.servers.contains(k.as_str())) {
+            return Text::new(Key::InviteAlreadyIn).resolve();
+        }
+        NoResolve.invite(host)
+    }
+
+    fn custom_emoji(&self, shortcode: &str) -> Option<EmojiPicture> {
+        let (cx, side) = self.emoji?;
+        self.index.emoji_picture(shortcode, side, cx)
     }
 }
 
@@ -282,6 +396,7 @@ mod tests {
             tz: &TimeZone::UTC,
             times: &TimeFormats::default(),
             now: 0,
+            emoji: None,
         };
         assert_eq!(r.user_by_name("bob.", &[]), None);
         assert_eq!(

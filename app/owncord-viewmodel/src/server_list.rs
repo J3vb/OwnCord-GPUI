@@ -1,10 +1,11 @@
 //! `ServerList`: the servers in the top bar (section 4.7), with a
 //! connection badge for the live one.
 
+use std::cmp::Ordering;
 use std::sync::Arc;
 use std::time::Instant;
 
-use owncord_client::types::{ConnectionState, SessionId, UserId};
+use owncord_client::types::{ConnectionState, PendingCert, SessionId, TerminalReason, UserId};
 
 /// The connection state as the top bar shows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -73,6 +74,48 @@ pub enum Lost {
     },
 }
 
+/// Why a session ended for good (the page in its server's tab, UI-46).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SessionEnd {
+    /// The server no longer accepts the sign-in.
+    SignedOut,
+    /// The same sign-in is in use somewhere else.
+    Elsewhere,
+    /// The account is banned.
+    Banned,
+    /// The server needs a newer app.
+    AppTooOld,
+    /// The app needs a newer server.
+    ServerTooOld,
+    /// The two cannot talk and the server did not say which one is older.
+    Incompatible,
+    /// The server did not finish the first sign-in in time.
+    NoAnswer,
+}
+
+impl From<TerminalReason> for SessionEnd {
+    fn from(r: TerminalReason) -> Self {
+        match r {
+            TerminalReason::SessionReplaced => Self::Elsewhere,
+            TerminalReason::Banned => Self::Banned,
+            TerminalReason::SignInTimedOut => Self::NoAnswer,
+            TerminalReason::EpochUnsupported { client, server, .. } => {
+                if server == 0 {
+                    Self::Incompatible
+                } else {
+                    match client.cmp(&server) {
+                        Ordering::Less => Self::AppTooOld,
+                        Ordering::Greater => Self::ServerTooOld,
+                        Ordering::Equal => Self::Incompatible,
+                    }
+                }
+            }
+            // A refused token; a reason added later also ends the sign-in.
+            _ => Self::SignedOut,
+        }
+    }
+}
+
 impl Lost {
     /// Whether nothing reaches the server: not while a restart is only
     /// announced.
@@ -104,6 +147,15 @@ pub struct ServerEntry {
     pub user: Option<UserId>,
     /// The connection was lost and is being won back.
     pub lost: Option<Lost>,
+    /// The session ended for good; it is closed once the user leaves its
+    /// page.
+    pub ended: Option<SessionEnd>,
+    /// The server shows another certificate than the pinned one: the
+    /// session waits for the user's decision.
+    pub certificate: Option<PendingCert>,
+    /// How many days it keeps messages (`0`: until they are deleted), once
+    /// it said so.
+    pub retention_days: Option<u32>,
     connected_once: bool,
 }
 
@@ -120,6 +172,9 @@ impl ServerEntry {
             direct: 0,
             user: None,
             lost: None,
+            ended: None,
+            certificate: None,
+            retention_days: None,
             connected_once: false,
         }
     }
@@ -166,10 +221,35 @@ impl ServerList {
             e.session = Some(session);
             e.badge = ConnectionBadge::Connecting;
             e.lost = None;
+            e.ended = None;
+            e.certificate = None;
             e.connected_once = false;
             changed = true;
         }
         changed
+    }
+
+    /// Shows the server `key` as `name`. Returns whether it changed.
+    pub fn rename(&mut self, key: &str, name: &str) -> bool {
+        match self.entries.iter_mut().find(|e| &*e.key == key) {
+            Some(e) if &*e.name != name => {
+                e.name = Arc::from(name);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Records how many days the server `key` keeps messages. Returns
+    /// whether it changed.
+    pub fn set_retention(&mut self, key: &str, days: Option<u32>) -> bool {
+        match self.entries.iter_mut().find(|e| &*e.key == key) {
+            Some(e) if e.retention_days != days => {
+                e.retention_days = days;
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Records the unread state of `session`'s server. Returns whether it
@@ -244,8 +324,8 @@ impl ServerList {
             .and_then(|e| e.user)
     }
 
-    /// Records the connection state of `session`. Returns whether the badge
-    /// or the lost state changed.
+    /// Records the connection state of `session`. Returns whether anything
+    /// shown changed.
     pub fn set_state(&mut self, session: SessionId, state: &ConnectionState) -> bool {
         let badge = ConnectionBadge::from(state);
         let Some(e) = self.entries.iter_mut().find(|e| e.session == Some(session)) else {
@@ -258,26 +338,50 @@ impl ServerList {
         } else {
             None
         };
-        let changed = (e.badge, e.lost) != (badge, lost);
+        let ended = match state {
+            ConnectionState::Terminal(r) => Some(SessionEnd::from(*r)),
+            _ => None,
+        };
+        let certificate = match state {
+            ConnectionState::Paused(pending) => Some(pending),
+            _ => None,
+        };
+        let changed =
+            (e.badge, e.lost, e.ended, e.certificate.as_ref()) != (badge, lost, ended, certificate);
         e.badge = badge;
         e.lost = lost;
+        e.ended = ended;
+        e.certificate = certificate.cloned();
         changed
     }
 
-    /// The session ended: its entry stays, signed out.
-    pub fn session_ended(&mut self, session: SessionId) -> bool {
+    /// The user answered `session`'s certificate question: it goes, and
+    /// comes back when the server still shows a certificate that is not
+    /// trusted.
+    pub fn certificate_answered(&mut self, session: SessionId) -> bool {
         match self.entries.iter_mut().find(|e| e.session == Some(session)) {
-            Some(e) => {
-                e.session = None;
-                e.badge = ConnectionBadge::Offline;
-                e.lost = None;
-                e.unread = false;
-                e.mentions = 0;
-                e.direct = 0;
+            Some(e) if e.certificate.is_some() => {
+                e.certificate = None;
+                e.badge = ConnectionBadge::Connecting;
                 true
             }
-            None => false,
+            _ => false,
         }
+    }
+
+    /// The session ended: its server leaves the bar. When it was the active
+    /// one, the next server becomes active, else the one before it.
+    pub fn session_ended(&mut self, session: SessionId) -> bool {
+        let Some(at) = self.entries.iter().position(|e| e.session == Some(session)) else {
+            return false;
+        };
+        self.entries.remove(at);
+        self.active = self
+            .active
+            .map(|a| if a > at { a - 1 } else { a })
+            .map(|a| a.min(self.entries.len().saturating_sub(1)))
+            .filter(|_| !self.entries.is_empty());
+        true
     }
 }
 
@@ -322,8 +426,47 @@ mod tests {
         assert!(l.entry(SessionId::new(4).unwrap()).is_none());
         assert!(l.session_ended(s));
         assert!(l.entry(s).is_none(), "an ended session has no entry");
-        assert_eq!(l.entries().len(), 1);
-        assert_eq!(l.active().unwrap().session, None);
+        assert!(l.entries().is_empty() && l.active().is_none());
+
+        let ids = [5, 6, 7].map(|n| SessionId::new(n).unwrap());
+        for id in ids {
+            l.signed_in(&format!("s{}", id.get()), "s", id);
+        }
+        let active = |l: &ServerList| l.active().and_then(|e| e.session);
+        l.activate(ids[1]);
+        l.session_ended(ids[0]);
+        assert_eq!(active(&l), Some(ids[1]), "another tab closed");
+        l.session_ended(ids[1]);
+        assert_eq!(active(&l), Some(ids[2]), "the next one takes over");
+    }
+
+    #[test]
+    fn an_end_and_a_certificate_show_until_the_session_goes_on() {
+        let s = SessionId::new(3).unwrap();
+        let mut l = ServerList::new();
+        l.signed_in("chat.example", "chat.example", s);
+        let epoch = |client, server, min| TerminalReason::EpochUnsupported {
+            client,
+            server,
+            min,
+        };
+        for (reason, end) in [
+            (TerminalReason::AuthFailed, SessionEnd::SignedOut),
+            (TerminalReason::SessionReplaced, SessionEnd::Elsewhere),
+            (TerminalReason::Banned, SessionEnd::Banned),
+            (TerminalReason::SignInTimedOut, SessionEnd::NoAnswer),
+            (epoch(2, 3, 3), SessionEnd::AppTooOld),
+            (epoch(3, 2, 2), SessionEnd::ServerTooOld),
+            (epoch(2, 0, 0), SessionEnd::Incompatible),
+        ] {
+            assert!(l.set_state(s, &ConnectionState::Terminal(reason)));
+            assert_eq!(l.entry(s).unwrap().ended, Some(end));
+        }
+        assert!(!l.set_state(s, &ConnectionState::Terminal(epoch(2, 0, 0))));
+        // A new session on the server starts over.
+        let next = SessionId::new(4).unwrap();
+        l.signed_in("chat.example", "chat.example", next);
+        assert_eq!(l.active().unwrap().ended, None);
     }
 
     #[test]

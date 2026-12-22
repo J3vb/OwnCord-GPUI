@@ -135,6 +135,35 @@ pub struct ThreadRow {
     pub following: Option<bool>,
 }
 
+/// What the viewer may change about a thread. A thread has no verdicts of
+/// its own: a moderator is whoever may delete others' messages in its
+/// parent channel.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ThreadRights {
+    /// Rename, archive and unarchive: a moderator, or whoever started it
+    /// while it is not locked.
+    pub manage: bool,
+    /// Lock, unlock and delete, and write while it is locked.
+    pub moderate: bool,
+}
+
+impl ThreadRow {
+    /// What `me` may change about it, with its `parent` channel as the
+    /// viewer sees it.
+    pub fn rights(&self, parent: Option<&crate::ChannelRow>, me: Option<UserId>) -> ThreadRights {
+        let moderate = parent.is_some_and(|c| c.can_delete_others == Some(true));
+        ThreadRights {
+            manage: moderate || (!self.locked && me.is_some() && self.owner == me),
+            moderate,
+        }
+    }
+
+    /// Whether the viewer may write in it: a locked one is for moderators.
+    pub fn may_write(&self, rights: ThreadRights) -> bool {
+        !self.locked || rights.moderate
+    }
+}
+
 impl fmt::Debug for ThreadRow {
     /// Ids and flags only, never the name (LOG-1).
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -375,6 +404,26 @@ mod tests {
 
     fn cid(n: i64) -> ChannelId {
         ChannelId::new(n).unwrap()
+    }
+
+    #[test]
+    fn a_locked_thread_is_the_moderators_alone() {
+        let user = |n| UserId::new(n);
+        let mut row = ThreadRow::from_wire(&info(91, 10, 0), None);
+        // Without the parent's verdicts only the owner may manage.
+        assert!(row.rights(None, user(1)).manage);
+        assert!(!row.rights(None, user(1)).moderate);
+        assert_eq!(row.rights(None, user(2)), ThreadRights::default());
+        assert_eq!(row.rights(None, None), ThreadRights::default());
+        assert!(row.may_write(ThreadRights::default()));
+        row.locked = true;
+        let owner = row.rights(None, user(1));
+        assert_eq!(owner, ThreadRights::default());
+        assert!(!row.may_write(owner));
+        assert!(row.may_write(ThreadRights {
+            manage: true,
+            moderate: true,
+        }));
     }
 
     #[test]

@@ -50,6 +50,8 @@ pub enum ImageSource {
     /// A custom sticker of the server, by id. Its image never changes: a new
     /// one gets a new id.
     Sticker(i64),
+    /// One of the server's own emoji, by id.
+    Emoji(i64),
     /// An image on another site, fetched through the external-content
     /// broker; never kept on disk.
     External(Arc<str>),
@@ -112,6 +114,7 @@ impl ImageSource {
             }
             Self::LinkCard(hash) => Some(format!("l-{}", hash.as_str())),
             Self::Sticker(id) => Some(format!("s-{id}")),
+            Self::Emoji(id) => Some(format!("e-{id}")),
             Self::External(_) | Self::PreviewImage(_) => None,
         }
     }
@@ -123,6 +126,7 @@ impl ImageSource {
             Self::Attachment { id, thumb: false } => Some(format!("/api/v1/files/{id}")),
             Self::LinkCard(hash) => Some(format!("/api/v1/link-previews/images/{}", hash.as_str())),
             Self::Sticker(id) => Some(format!("/api/v1/stickers/{id}/image")),
+            Self::Emoji(id) => Some(format!("/api/v1/emoji/{id}/image")),
             Self::External(_) | Self::PreviewImage(_) => None,
         }
     }

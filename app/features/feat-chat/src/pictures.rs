@@ -115,6 +115,20 @@ impl Pictures {
         Self::get(Some(card_key(session, hash, width, height)), cx)
     }
 
+    /// The server's own emoji `id`, decoded for a square of `side` physical
+    /// pixels; starts loading it if needed.
+    pub fn emoji(session: SessionId, id: i64, side: u32, cx: &App) -> ImageState<Arc<RenderImage>> {
+        let key = ImageKey {
+            session,
+            source: ImageSource::Emoji(id),
+            fit: Fit {
+                width: side,
+                height: side,
+            },
+        };
+        Self::get(Some(key), cx)
+    }
+
     /// Tries a failed link-card thumbnail again.
     pub fn retry_link_card(
         session: SessionId,

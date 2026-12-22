@@ -2364,6 +2364,7 @@ dependencies = [
  "gpui",
  "owncord-bridge",
  "owncord-client",
+ "owncord-testserver",
  "owncord-ui",
  "owncord-viewmodel",
 ]

@@ -50,7 +50,9 @@ pub use connection::{
 };
 pub use delta::{Delta, DeltaGroup, DeltaKind, HistoryEdge, Rev, WindowKey};
 pub use dm_api::{DmSource, NoDms, RequestDecision, RestDms};
-pub use dm_requests::{RequestPreview, RequestRead, RequestRow, RequestSender, RequestState};
+pub use dm_requests::{
+    InboxState, RequestPreview, RequestRead, RequestRow, RequestSender, RequestState,
+};
 pub use error::{ApiError, Busy, SessionError, TerminalReason};
 pub use history::{HistoryQuery, HistorySource, RestHistory, ThreadQuery};
 pub use outbox::{Delivery, Outbox, OutboxError, ReplyTo, StoredSend, Unsent, UnsentSink};
@@ -60,10 +62,10 @@ pub use privacy_api::{
 };
 pub use profile_api::{NoProfile, ProfileChanges, ProfileEdit, ProfileSource, RestProfile};
 pub use rows::{
-    Byline, CardOffer, CategoryRow, ChannelRow, DM_PREVIEW_CHARS, DmPeer, DmRow, EmojiRow,
-    FailReason, GameActivity, LinkCards, ListeningActivity, MemberRow, MemberTimeout, Mentions,
-    MessageKey, MessageRow, PresenceRow, Reaction, ReplyRef, ReplySnippet, RoleRow, RowState,
-    ServerPolicies, StickerRow, UnreadRow, rich_of, warm_markup,
+    Byline, CardOffer, CategoryRow, ChannelRow, DmPeer, DmRow, EmojiRow, FailReason, GameActivity,
+    LinkCards, ListeningActivity, MemberRow, MemberTimeout, Mentions, MessageKey, MessageRow,
+    PresenceRow, Reaction, ReplyRef, ReplySnippet, RoleRow, RowState, ServerPolicies, StickerRow,
+    UnreadRow, rich_of, warm_markup,
 };
 pub use search::{
     NoSearch, RestSearch, SEARCH_PAGE, SearchFailure, SearchRequest, SearchSort, SearchSource,

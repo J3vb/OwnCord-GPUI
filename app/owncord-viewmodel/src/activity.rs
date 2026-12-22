@@ -15,6 +15,8 @@ struct SessionActivity {
     /// The open DMs: their counters count toward the Direct button, not
     /// the server tab.
     dms: HashSet<ChannelId>,
+    /// The threads known, with their parent, `None` for an archived one.
+    threads: HashMap<ChannelId, Option<ChannelId>>,
 }
 
 /// What the user's choices keep out of the badges for one conversation.
@@ -80,6 +82,14 @@ impl Activity {
         };
         for (channel, row) in &s.unread {
             if row.unread == 0 && row.mentions == 0 {
+                continue;
+            }
+            if let Some(parent) = s.threads.get(channel) {
+                // A followed thread adds its mentions, by its parent's level;
+                // an archived one shows nowhere, so it adds none.
+                if parent.is_some_and(|p| !quiet(p).nothing) {
+                    out.mentions = out.mentions.saturating_add(row.mentions);
+                }
                 continue;
             }
             let quiet = quiet(*channel);
@@ -149,6 +159,22 @@ impl Activity {
                     return false;
                 }
                 s.dms = next;
+                self.unread_rev += 1;
+                true
+            }
+            DeltaKind::ThreadsChanged { threads } => {
+                let s = self.sessions.entry(session).or_default();
+                let next: HashMap<_, _> = threads
+                    .iter()
+                    .map(|t| (t.id, (!t.archived).then_some(t.parent)))
+                    .collect();
+                if next == s.threads {
+                    return false;
+                }
+                // A deleted thread's counters go with it.
+                s.unread
+                    .retain(|c, _| next.contains_key(c) || !s.threads.contains_key(c));
+                s.threads = next;
                 self.unread_rev += 1;
                 true
             }
@@ -332,7 +358,7 @@ mod tests {
             owner: None,
             icon: "".into(),
             last_message: None,
-            preview: "".into(),
+            preview: owncord_client::types::rich_of(""),
             last_at: "".into(),
         };
         let rev = a.unread_rev();
@@ -363,5 +389,51 @@ mod tests {
         // A closed DM leaves both totals.
         a.apply(&delta(1, DeltaKind::ChannelRemoved { channel: dm }));
         assert_eq!(dms(&a, false), (false, 0, 0));
+    }
+
+    /// Edge case: a followed thread is not a channel: its unread messages
+    /// light no dot, its mentions count by its parent's level, and those of
+    /// an archived one do not.
+    #[test]
+    fn a_followed_thread_adds_its_mentions_by_its_parents_level() {
+        let s1 = SessionId::new(1).unwrap();
+        let ch = |n| ChannelId::new(n).unwrap();
+        let threads = |archived: bool| {
+            let info: owncord_client::types::ThreadInfo =
+                serde_json::from_value(serde_json::json!({
+                    "id": 50, "parent_id": 1, "name": "t", "starter_message_id": 9,
+                    "archived": archived, "locked": false, "auto_archive_minutes": 1440,
+                    "message_count": 0, "created_at": "2026-12-19T10:00:00Z"
+                }))
+                .unwrap();
+            let row = owncord_client::types::ThreadRow::from_wire(&info, Some(true));
+            DeltaKind::ThreadsChanged {
+                threads: Arc::from(vec![Arc::new(row)]),
+            }
+        };
+        let mut a = Activity::new();
+        a.apply(&delta(1, threads(false)));
+        a.apply(&delta(
+            1,
+            DeltaKind::UnreadChanged {
+                channel: ch(50),
+                unread: row(3, 2),
+            },
+        ));
+        assert_eq!(totals(&a, s1), (false, 2));
+        let nothing = |c| Quiet {
+            muted: false,
+            nothing: c == ch(1),
+        };
+        assert_eq!(a.counts(s1, nothing).mentions, 0);
+        assert!(a.apply(&delta(1, threads(true))));
+        assert_eq!(totals(&a, s1), (false, 0));
+        a.apply(&delta(
+            1,
+            DeltaKind::ThreadsChanged {
+                threads: Arc::from(Vec::new()),
+            },
+        ));
+        assert_eq!(a.unread(s1, ch(50)), (0, 0));
     }
 }

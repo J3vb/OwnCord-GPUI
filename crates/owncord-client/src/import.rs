@@ -700,6 +700,8 @@ fn server_entry(entry: &Value) -> Option<SavedServer> {
         remembered: None,
         auto_login: false,
         external_content: None,
+        own_name: String::new(),
+        icon: None,
     })
 }
 

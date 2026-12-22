@@ -53,6 +53,16 @@ pub struct ProfileEntry {
         deserialize_with = "short_text"
     )]
     pub external_content: Option<String>,
+    /// The name the server gives itself, as last heard.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub own_name: String,
+    /// The hash of the server's icon, as last heard.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "short_text"
+    )]
+    pub icon: Option<String>,
 }
 
 /// A string of at most [`MAX_PROFILE_FIELD_BYTES`]; anything else is `None`.
@@ -92,7 +102,7 @@ impl ProfileFile {
         self.servers.iter().all(|e| {
             !e.key.is_empty()
                 && e.accounts.len() <= MAX_PROFILE_ACCOUNTS
-                && [&e.key, &e.address, &e.name, &e.username]
+                && [&e.key, &e.address, &e.name, &e.username, &e.own_name]
                     .iter()
                     .all(|f| f.len() <= MAX_PROFILE_FIELD_BYTES)
                 && keys.insert(e.key.as_str())
@@ -133,6 +143,8 @@ mod tests {
             remembered: Some(7),
             auto_login: true,
             external_content: Some("ask".into()),
+            own_name: "Friends".into(),
+            icon: Some("0123456789abcdef".into()),
         }
     }
 

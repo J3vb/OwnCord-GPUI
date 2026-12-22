@@ -304,6 +304,10 @@ fn destinations(
     cx: &mut App,
 ) -> DestinationRegistry {
     let mut registry = DestinationRegistry::new();
+    let servers = models.read(cx).servers.clone();
+    let connect = connect.naming(&servers);
+    connect.show_kept_icons(cx);
+    ask_faces(&connect, &servers, cx);
     feat_connect::register(&mut registry, models.clone(), Rc::new(connect.clone()), cx);
     feat_chat::register(
         &mut registry,
@@ -313,6 +317,29 @@ fn destinations(
     );
     feat_settings::register(&mut registry, models.clone(), settings, cx);
     registry
+}
+
+/// Asks each server signed in to for its name and icon, once a session.
+fn ask_faces(
+    connect: &ClientConnect,
+    servers: &Entity<owncord_viewmodel::ServerList>,
+    cx: &mut App,
+) {
+    let connect = connect.clone();
+    let mut asked: HashSet<SessionId> = HashSet::new();
+    cx.observe(servers, move |list, cx| {
+        let new: Vec<String> = list
+            .read(cx)
+            .entries()
+            .iter()
+            .filter(|e| e.session.is_some_and(|s| asked.insert(s)))
+            .map(|e| e.key.to_string())
+            .collect();
+        for key in new {
+            connect.ask_face(&key, cx);
+        }
+    })
+    .detach();
 }
 
 /// Publishes `VisiblePanes` on every navigator change (latest wins) and

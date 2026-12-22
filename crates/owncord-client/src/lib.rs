@@ -32,11 +32,12 @@ pub mod peer_volumes;
 pub mod persistence;
 pub mod platform;
 pub mod profiles;
+pub mod server_icons;
 pub mod servers;
 pub mod settings;
 pub mod signin;
 pub mod sounds;
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 pub mod types;
 mod unsent;
@@ -55,7 +56,7 @@ pub use error::{
     ClientError, DmError, PrivacyError, ProfileEditError, ProfileFieldErrors, SignInError,
 };
 pub use flow::{
-    Connected, FlowError, Retry, SavedPassword, ServerHealth, SignInFlow, Target,
+    Connected, FlowError, RefusalText, Retry, SavedPassword, ServerHealth, SignInFlow, Target,
     connect_then_remember, profile_key,
 };
 pub use layout::{LayoutFile, LayoutSink};
@@ -74,7 +75,10 @@ pub use settings::{
     GroupValues, NetworkSettings, SettingError, SettingGroup, SettingValue, SettingsSink,
     SettingsStore,
 };
-pub use signin::{SignInApi, SignInStep, SignOutApi, SignedIn, TotpChallenge, sign_in};
+pub use signin::{
+    KeptSession, RegisterStep, Registration, SignInApi, SignInStep, SignOutApi, SignedIn,
+    TotpChallenge, check_kept_session, recover, register, sign_in,
+};
 pub use unsent::SavedDraft;
 pub use voice::{
     CallMedia, CallStatus, JOIN_ANSWER_WAIT, LOST_SETTLE, OwnershipMap, REFRESH_EVERY, REFRESH_GAP,

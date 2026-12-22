@@ -8,15 +8,15 @@ pub use crate::voice::{CallMedia, CallStatus, VoiceNotice};
 pub use owncord_core::ThreadQuery;
 pub use owncord_core::actions::{ActionOutcome, Affordances, MessageAction, affordances};
 pub use owncord_core::threads::{
-    ThreadAction, ThreadRow, auto_archive_is_valid, thread_name_is_valid,
+    ThreadAction, ThreadRights, ThreadRow, auto_archive_is_valid, thread_name_is_valid,
 };
 pub use owncord_core::{
     AlertSink, AttemptId, Byline, ChannelRow, ConnectionState, Delta, DeltaGroup, DeltaKind,
-    DeltaSink, DmPeer, DmRow, FailReason, GameActivity, HistoryEdge, ListeningActivity, LiveAlert,
-    MemberRow, MemberTimeout, Mentions, MessageKey, MessageRow, PresenceRow, Reaction, ReplyRef,
-    ReplySnippet, ReplyTo, RequestPreview, RequestRow, RequestSender, Rev, RoleRow, RowState,
-    SEARCH_PAGE, SearchFailure, SearchRequest, SearchSort, SharedAccumulator, UnreadRow,
-    VisiblePanes, WindowKey, rich_of,
+    DeltaSink, DmPeer, DmRow, EmojiRow, FailReason, GameActivity, HistoryEdge, InboxState,
+    ListeningActivity, LiveAlert, MemberRow, MemberTimeout, Mentions, MessageKey, MessageRow,
+    PresenceRow, Reaction, ReplyRef, ReplySnippet, ReplyTo, RequestPreview, RequestRow,
+    RequestSender, Rev, RoleRow, RowState, SEARCH_PAGE, SearchFailure, SearchRequest, SearchSort,
+    SharedAccumulator, TerminalReason, UnreadRow, VisiblePanes, WindowKey, rich_of,
 };
 pub use owncord_core::{LinkCards, PostingFacts, PostingLock, ServerPolicies, posting_lock};
 pub use owncord_persist::AppPaths;
@@ -24,8 +24,9 @@ pub use owncord_proto::RequestId;
 pub use owncord_proto::payloads::{
     Attachment, ChannelKind, GroupEvent, ImageHash, LinkPreview, LinkPreviewImage,
     MAX_MESSAGE_CHARS, MAX_THREAD_NAME_CHARS, MessageKind, MessageSticker, NotificationLevel,
-    ReactionAction, ReactionUser, SearchHit, SearchPage, SearchUser, ThreadInfo, Timestamp,
-    UploadPolicy, UserStatus, VoiceStateRow, message_too_long,
+    ReactionAction, ReactionUser, RegistrationMode, SearchHit, SearchPage, SearchUser, ServerInfo,
+    ServerRetention, ThreadInfo, Timestamp, UploadPolicy, UserStatus, VoiceStateRow,
+    message_too_long,
 };
 pub use owncord_proto::{
     CategoryId, ChannelId, ChatMessageKind, ClientMessageId, DmRequestId, MessageId, RoleId,

@@ -415,6 +415,15 @@ pub struct ChatEdited {
     /// Mentioned users (replaces the stored set).
     #[serde(default)]
     pub mentions: Vec<UserId>,
+    /// Mentioned roles, resolved again from the new text.
+    #[serde(default)]
+    pub mention_roles: Vec<RoleId>,
+    /// An authorised `@everyone` or `@here` in the new text.
+    #[serde(default)]
+    pub mentions_everyone: bool,
+    /// It was `@here`.
+    #[serde(default)]
+    pub mentions_here: bool,
 }
 
 impl ServerPayload for ChatEdited {

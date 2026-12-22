@@ -17,8 +17,8 @@ use owncord_bridge::Wake;
 use owncord_client::notify::Level;
 use owncord_client::types::{
     Byline, ChannelId, ChannelKind, ChannelRow, DeltaGroup, DeltaKind, DeltaSink as _, MessageId,
-    MessageKey, MessageRow, NotificationLevel, Rev, RowState, SessionId, SharedAccumulator,
-    UnreadRow, UserId, WindowKey,
+    MessageKey, MessageRow, NotificationLevel, Rev, RowState, ServerPolicies, SessionId,
+    SharedAccumulator, UnreadRow, UserId, WindowKey,
 };
 use owncord_client::types::{
     CallMedia, CallStatus, EngineState, JoinAttempt, RequestId, VoiceOwner, VoiceStateRow,
@@ -225,7 +225,7 @@ fn dm(id: i64) -> Arc<owncord_client::types::DmRow> {
         owner: None,
         icon: Arc::from(""),
         last_message: None,
-        preview: Arc::from(""),
+        preview: owncord_client::types::rich_of(""),
         last_at: Arc::from(""),
     })
 }
@@ -494,6 +494,18 @@ fn the_voice_roster_reaches_the_tree_and_the_own_ring_follows_the_call(cx: &mut 
     });
 }
 
+/// The user opens the server of `session`.
+fn show(models: &gpui::Entity<ViewModels>, cx: &mut TestAppContext, session: SessionId) {
+    cx.update(|cx| {
+        let navigator = models.read(cx).navigator.clone();
+        navigator.update(cx, |n, cx| {
+            assert!(n.open_server(session));
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+}
+
 fn moderated_row(user: i64, chan: i64, server_muted: bool) -> VoiceStateRow {
     VoiceStateRow {
         server_muted,
@@ -549,12 +561,14 @@ fn rosters_are_kept_per_session(cx: &mut TestAppContext) {
     apply(cx, roster(a, vec![in_voice(7, 2), in_voice(9, 2)]));
     assert_eq!(people(cx), [7, 9]);
     apply(cx, tree(b));
+    assert_eq!(people(cx), [7, 9], "a is still shown");
+    show(&models, cx, b);
     assert!(people(cx).is_empty(), "b has nobody in voice");
     apply(cx, roster(a, vec![in_voice(7, 2)]));
     assert!(people(cx).is_empty(), "a's roster is not b's");
     apply(cx, roster(b, vec![in_voice(4, 2)]));
     assert_eq!(people(cx), [4]);
-    apply(cx, tree(a));
+    show(&models, cx, a);
     assert_eq!(people(cx), [7], "a's latest");
 
     // The call is on a; a moderator mutes the user there.
@@ -751,6 +765,174 @@ fn requests_reach_their_entity_alone_and_go_with_the_session(cx: &mut TestAppCon
         let m = models.read(cx);
         assert_eq!(m.requests.read(cx).count(sid(1)), 0);
     });
+}
+
+/// A pin list wakes the pins and nothing else, and goes with its session.
+#[gpui::test]
+fn sidebar_pins_reach_their_own_entity_only(cx: &mut TestAppContext) {
+    let s = sid(2);
+    let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
+    let woken = Rc::new(RefCell::new(Vec::new()));
+    let _subs = cx.update(|cx| {
+        let m = models.read(cx);
+        let (pins, direct, tree) = (m.sidebar_pins.clone(), m.direct.clone(), m.tree.clone());
+        let (a, b, c) = (Rc::clone(&woken), Rc::clone(&woken), Rc::clone(&woken));
+        [
+            cx.observe(&pins, move |_, _| a.borrow_mut().push("pins")),
+            cx.observe(&direct, move |_, _| b.borrow_mut().push("direct")),
+            cx.observe(&tree, move |_, _| c.borrow_mut().push("tree")),
+        ]
+    });
+    let mut policies = ServerPolicies::default();
+    policies.sidebar_pins = true;
+    let group = DeltaGroup::new(
+        s,
+        Rev(1),
+        vec![
+            DeltaKind::PoliciesChanged {
+                policies: Arc::new(policies),
+            },
+            DeltaKind::SidebarPinsChanged {
+                channels: Arc::from([ch(2), ch(1)]),
+            },
+        ],
+    );
+    cx.update(|cx| models.update(cx, |m, cx| m.apply_group(group, cx)));
+    assert_eq!(*woken.borrow(), ["pins"]);
+    let pinned = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let m = models.read(cx);
+            m.sidebar_pins.read(cx).channels(s).to_vec()
+        })
+    };
+    assert_eq!(pinned(cx), [ch(2), ch(1)]);
+    let ended = DeltaGroup::new(s, Rev(2), vec![DeltaKind::SessionEnded]);
+    cx.update(|cx| models.update(cx, |m, cx| m.apply_group(ended, cx)));
+    assert_eq!(pinned(cx), []);
+}
+
+/// Several servers are signed in at once. Channel ids of two servers may be
+/// the same, so everything shown comes from the server on screen; one that
+/// is not shown keeps its channels and counters but no messages, and goes
+/// back to the channel it showed last.
+#[gpui::test]
+fn two_servers_with_the_same_channel_ids_stay_apart(cx: &mut TestAppContext) {
+    let (a, b) = (sid(2), sid(3));
+    let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
+    let apply = |cx: &mut TestAppContext, s: SessionId, kinds: Vec<DeltaKind>| {
+        let group = DeltaGroup::new(s, Rev(1), kinds);
+        cx.update(|cx| models.update(cx, |m, cx| m.apply_group(group, cx)));
+        cx.run_until_parked();
+    };
+    let named = |name: &str| DeltaKind::ChannelTreeChanged {
+        channels: Arc::from(vec![channel(1, name), channel(2, "other")]),
+    };
+    let message = |id: i64| DeltaKind::MessagesAppended {
+        window: WindowKey(ch(1)),
+        rows: vec![msg(id, 1)],
+    };
+    let name = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let m = models.read(cx);
+            m.tree.read(cx).channel(ch(1)).map(|c| c.name.to_string())
+        })
+    };
+    let rows = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let m = models.read(cx);
+            m.open_window(WindowKey(ch(1)))
+                .map(|w| w.read(cx).rows().len())
+        })
+    };
+    let main = |cx: &mut TestAppContext| cx.update(|cx| models.read(cx).navigator.read(cx).main());
+    cx.update(|cx| {
+        models.read(cx).servers.clone().update(cx, |l, _| {
+            l.signed_in("a:1", "a:1", a);
+            l.signed_in("b:1", "b:1", b);
+        });
+    });
+    show(&models, cx, a);
+    cx.update(|cx| {
+        let navigator = models.read(cx).navigator.clone();
+        navigator.update(cx, |n, _| n.open_channel(a, ch(1)));
+    });
+    apply(cx, a, vec![named("of a"), message(10)]);
+    apply(cx, b, vec![named("of b"), message(20), message(21)]);
+    assert_eq!((name(cx).as_deref(), rows(cx)), (Some("of a"), Some(1)));
+
+    show(&models, cx, b);
+    assert_eq!(main(cx), Route::Server { session: b });
+    assert_eq!((name(cx).as_deref(), rows(cx)), (Some("of b"), None));
+    apply(cx, a, vec![message(11), unread(1, 4)]);
+    assert_eq!(rows(cx), None, "nothing is kept for a");
+    let badge = cx.update(|cx| {
+        let servers = models.read(cx).servers.read(cx);
+        servers.entry(a).map(|e| e.unread)
+    });
+    assert_eq!(badge, Some(true), "but it still counts");
+
+    show(&models, cx, a);
+    let last = Route::Channel {
+        session: a,
+        channel: ch(1),
+    };
+    assert_eq!(main(cx), last);
+    assert_eq!(name(cx).as_deref(), Some("of a"));
+
+    apply(cx, a, vec![DeltaKind::SessionEnded]);
+    assert_eq!(main(cx), Route::Server { session: b }, "b takes over");
+    assert_eq!(name(cx).as_deref(), Some("of b"));
+    apply(cx, b, vec![DeltaKind::SessionEnded]);
+    assert_eq!((main(cx), name(cx)), (Route::Connect, None));
+}
+
+/// A session ends while the sign-in screen is up (the user signs in again):
+/// news of another server in the meantime leaves its channels alone.
+#[gpui::test]
+fn a_server_keeps_its_channels_while_another_one_signs_in_again(cx: &mut TestAppContext) {
+    let (a, b) = (sid(2), sid(3));
+    let models = cx.update(|cx| cx.new(|cx| ViewModels::new(cx, TimeZone::UTC, Rc::new(|_| {}))));
+    let apply = |cx: &mut TestAppContext, s: SessionId, kind: DeltaKind| {
+        let group = DeltaGroup::new(s, Rev(1), vec![kind]);
+        cx.update(|cx| models.update(cx, |m, cx| m.apply_group(group, cx)));
+        cx.run_until_parked();
+    };
+    let named = |name: &str| DeltaKind::ChannelTreeChanged {
+        channels: Arc::from(vec![channel(1, name)]),
+    };
+    let name = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let m = models.read(cx);
+            m.tree.read(cx).channel(ch(1)).map(|c| c.name.to_string())
+        })
+    };
+    cx.update(|cx| {
+        models.read(cx).servers.clone().update(cx, |l, _| {
+            l.signed_in("a:1", "a:1", a);
+            l.signed_in("b:1", "b:1", b);
+        });
+    });
+    show(&models, cx, a);
+    apply(cx, a, named("of a"));
+    apply(cx, b, named("of b"));
+    cx.update(|cx| {
+        let navigator = models.read(cx).navigator.clone();
+        navigator.update(cx, |n, cx| {
+            n.show_connect();
+            cx.notify();
+        });
+    });
+    apply(cx, a, DeltaKind::SessionEnded);
+    apply(cx, b, unread(1, 1));
+    // A new session of the first server is shown, then the other one.
+    let next = sid(4);
+    apply(cx, next, named("of a, again"));
+    show(&models, cx, next);
+    assert_eq!(name(cx).as_deref(), Some("of a, again"));
+    show(&models, cx, b);
+    assert_eq!(name(cx).as_deref(), Some("of b"));
+    show(&models, cx, next);
+    assert_eq!(name(cx).as_deref(), Some("of a, again"));
 }
 
 /// A muted channel leaves the tab's dot, never its mentions; a level of
