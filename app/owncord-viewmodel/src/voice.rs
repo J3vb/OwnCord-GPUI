@@ -339,12 +339,15 @@ impl VoiceCall {
         })
     }
 
-    /// The user's own speaking ring in `session`: lit only while connected.
-    pub fn speaking(&self, session: SessionId) -> bool {
-        matches!(&self.status, CallStatus::Held { owner, media }
-            if owner.session_id == session
-                && media.speaking
-                && matches!(media.state, Some(EngineState::Connected { .. })))
+    /// Everyone who speaks in the held call when it is `session`'s, by user
+    /// id: nobody unless the call is connected.
+    pub fn speaking(&self, session: SessionId) -> Arc<[UserId]> {
+        match &self.status {
+            CallStatus::Held { owner, media } if owner.session_id == session => {
+                Arc::clone(&media.speaking)
+            }
+            _ => Arc::default(),
+        }
     }
 }
 
@@ -414,13 +417,12 @@ impl VoiceRoster {
     }
 
     /// The participants of each voice channel: their names from `name`
-    /// (empty when the member is not known yet), the ring lit for `me`
-    /// when `speaking`.
+    /// (empty when the member is not known yet), the ring lit for everyone
+    /// in `speaking`.
     pub fn participants(
         &self,
         name: impl Fn(UserId) -> Option<Arc<str>>,
-        me: Option<UserId>,
-        speaking: bool,
+        speaking: &[UserId],
     ) -> HashMap<ChannelId, Vec<VoiceParticipant>> {
         let mut rows: Vec<&VoiceStateRow> = self.rows.iter().collect();
         rows.sort_by_key(|r| self.arrived.get(&r.user_id).map_or(u64::MAX, |a| a.1));
@@ -429,7 +431,7 @@ impl VoiceRoster {
             out.entry(r.channel_id).or_default().push(VoiceParticipant {
                 user: r.user_id,
                 name: name(r.user_id).unwrap_or_else(|| Arc::from("")),
-                speaking: speaking && me == Some(r.user_id),
+                speaking: speaking.contains(&r.user_id),
             });
         }
         out
@@ -728,14 +730,9 @@ mod tests {
         }
     }
 
-    fn listed(
-        r: &VoiceRoster,
-        channel: i64,
-        me: Option<UserId>,
-        speaking: bool,
-    ) -> Vec<(i64, bool)> {
+    fn listed(r: &VoiceRoster, channel: i64, speaking: &[UserId]) -> Vec<(i64, bool)> {
         let names = |u: UserId| (u.get() != 9).then(|| Arc::from(format!("u{}", u.get())));
-        r.participants(names, me, speaking)
+        r.participants(names, speaking)
             .remove(&ch(channel))
             .unwrap_or_default()
             .into_iter()
@@ -744,35 +741,29 @@ mod tests {
     }
 
     #[test]
-    fn participants_keep_their_arrival_order_and_only_my_ring_is_known() {
+    fn participants_keep_their_arrival_order_and_show_who_speaks() {
         let mut r = VoiceRoster::new();
         r.set(sid(), Arc::from(vec![row(5, 10), row(2, 10)]));
         assert_eq!(
-            listed(&r, 10, None, false),
+            listed(&r, 10, &[]),
             [(2, false), (5, false)],
             "together: by id"
         );
         r.set(sid(), Arc::from(vec![row(1, 10), row(2, 10), row(5, 10)]));
-        assert_eq!(
-            listed(&r, 10, None, false),
-            [(2, false), (5, false), (1, false)]
-        );
+        assert_eq!(listed(&r, 10, &[]), [(2, false), (5, false), (1, false)]);
         // 2 moves to 11 and back: last in 10 now.
         r.set(sid(), Arc::from(vec![row(1, 10), row(2, 11), row(5, 10)]));
-        assert_eq!(listed(&r, 11, None, false), [(2, false)]);
+        assert_eq!(listed(&r, 11, &[]), [(2, false)]);
         r.set(sid(), Arc::from(vec![row(1, 10), row(2, 10), row(5, 10)]));
+        assert_eq!(listed(&r, 10, &[]), [(5, false), (1, false), (2, false)]);
+        // The rings: everyone who speaks.
         assert_eq!(
-            listed(&r, 10, None, false),
-            [(5, false), (1, false), (2, false)]
-        );
-        // The ring: only this user's own, while speaking.
-        assert_eq!(
-            listed(&r, 10, Some(uid(1)), true),
-            [(5, false), (1, true), (2, false)]
+            listed(&r, 10, &[uid(1), uid(2)]),
+            [(5, false), (1, true), (2, true)]
         );
         // An unknown member is listed with no name, the view names them.
         r.set(sid(), Arc::from(vec![row(9, 10)]));
-        let p = r.participants(|_| None, None, false);
+        let p = r.participants(|_| None, &[]);
         assert_eq!(p[&ch(10)][0].name.as_ref(), "");
         // Another session starts over.
         let other = SessionId::new(2).unwrap();
