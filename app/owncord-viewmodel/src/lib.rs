@@ -34,6 +34,7 @@ pub mod pins;
 pub mod requests;
 pub mod router;
 pub mod search;
+pub mod search_suggest;
 pub mod server_list;
 pub mod settings_tab;
 pub mod source;
@@ -43,7 +44,7 @@ pub mod voice;
 
 pub use activity::Activity;
 pub use channel_tree::{ChannelGroup, ChannelTree, GroupKey, VoiceParticipant, group_channels};
-pub use composer_draft::{ComposerDrafts, DraftKey};
+pub use composer_draft::{ComposerDrafts, Draft, DraftKey, DraftReply};
 pub use direct::{DirectMessages, DmEntry, title_of};
 pub use dm_tabs::{DmTabs, MAX_OPEN_TABS};
 pub use dm_view::{DirectTab, DmView};

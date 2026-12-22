@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use gpui::{App, SharedString, Task};
 use owncord_client::types::{
-    ChannelId, FailureKind, RegistrationMode, SecretString, SessionId, UserId,
+    ChannelId, FailureKind, RegistrationMode, SavedDraft, SecretString, SessionId, UserId,
 };
 use owncord_client::{ProfileError, RefusalText, SavedServer, ServerHealth};
 pub use owncord_ui::import_card::{ImportDone, ImportRowState, ImportServer};
@@ -106,6 +106,8 @@ pub struct SignedInfo {
     /// The channel the last session of this account showed (warm start),
     /// opened instead of the first channel.
     pub last_channel: Option<ChannelId>,
+    /// The drafts the last session of this account left.
+    pub drafts: Vec<(ChannelId, SavedDraft)>,
 }
 
 /// Where a step led.

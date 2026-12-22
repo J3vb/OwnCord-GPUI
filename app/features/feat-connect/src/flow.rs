@@ -480,6 +480,7 @@ mod tests {
             user_name: None,
             user: None,
             last_channel: None,
+            drafts: Vec::new(),
         }
     }
 

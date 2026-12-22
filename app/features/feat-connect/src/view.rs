@@ -27,7 +27,7 @@ use owncord_ui::{
     Button, ButtonKind, CheckBox, FieldEvent, Key, MenuItem, OcLogo, OverlayHost, Text, TextField,
     Theme, UserText,
 };
-use owncord_viewmodel::{RouteKind, ViewModels};
+use owncord_viewmodel::{DraftKey, RouteKind, ViewModels};
 
 use crate::backend::{
     BackendStep, ConnectBackend, ImportRowState, ImportServer, RecoverForm, RegisterForm,
@@ -939,6 +939,19 @@ impl ConnectView {
         self.code.set_value("", window, cx);
         let models = self.models.read(cx);
         let (servers, navigator) = (models.servers.clone(), models.navigator.clone());
+        // Before the navigator opens a channel, whose composer takes its
+        // draft back.
+        let drafts = models.drafts.clone();
+        drafts.update(cx, |d, _| {
+            for (channel, draft) in info.drafts {
+                let key = DraftKey {
+                    session: info.session,
+                    channel,
+                };
+                d.set(key, draft.into());
+            }
+        });
+        let models = self.models.read(cx);
         // The last channel is in the warm start the session showed first;
         // once the tree holds this session and the channel is gone (a
         // `ready` already removed it), the server opens instead.

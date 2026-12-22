@@ -30,6 +30,7 @@ pub mod signin;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 pub mod types;
+mod unsent;
 pub mod voice;
 pub mod voice_identity;
 pub mod warm;
@@ -66,6 +67,7 @@ pub use signin::{
     KeptSession, RegisterStep, Registration, SignInApi, SignInStep, SignOutApi, SignedIn,
     TotpChallenge, check_kept_session, recover, register, sign_in,
 };
+pub use unsent::SavedDraft;
 pub use voice::{
     CallMedia, CallStatus, JOIN_ANSWER_WAIT, LOST_SETTLE, OwnershipMap, REFRESH_EVERY, REFRESH_GAP,
     VoiceCounters, VoiceNotice, VoiceOrchestrator,
