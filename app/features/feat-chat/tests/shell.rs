@@ -3001,6 +3001,73 @@ fn a_refused_create_says_why_and_a_lost_race_opens_the_winner(cx: &mut TestAppCo
     );
 }
 
+fn append(
+    models: &Entity<ViewModels>,
+    vcx: &mut VisualTestContext,
+    rev: u64,
+    row: Arc<owncord_client::types::MessageRow>,
+) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev, WindowKey};
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(rev),
+                    vec![DeltaKind::MessagesAppended {
+                        window: WindowKey(ch(fixtures::GENERAL)),
+                        rows: vec![row],
+                    }],
+                ),
+                cx,
+            );
+        });
+    });
+    vcx.run_until_parked();
+}
+
+/// A "pinned a message" row's menu holds Delete only, which asks first
+/// and deletes it; a row the server writes for other things (a group
+/// rename) offers no menu at all.
+#[gpui::test]
+fn a_pin_row_can_be_deleted_from_its_menu(cx: &mut TestAppContext) {
+    use owncord_client::types::{ChatMessageKind, GroupEvent, MessageId};
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let pin = fixtures::group_row(
+        fixtures::GENERAL,
+        500,
+        2,
+        ChatMessageKind::PinAdd,
+        GroupEvent::default(),
+    );
+    append(&models, &mut vcx, 2, Arc::clone(&pin));
+    let weak = shell.downgrade();
+    let menu = vcx.read_entity(&shell, |s, cx| s.message_menu(&weak, &pin, cx));
+    let labels: Vec<&str> = menu.iter().map(|i| i.label()).collect();
+    assert_eq!(labels, ["Delete Message"]);
+    pick(&mut vcx, &menu, "Delete Message");
+    assert!(sent.7.borrow().is_empty(), "nothing before the confirm");
+    click(&mut vcx, "delete-message-confirm");
+    assert_eq!(
+        *sent.7.borrow(),
+        [(
+            ch(fixtures::GENERAL),
+            MessageId::new(500).unwrap(),
+            MessageAction::Delete
+        )]
+    );
+
+    let rename = fixtures::group_row(
+        fixtures::GENERAL,
+        501,
+        2,
+        ChatMessageKind::GroupRename,
+        GroupEvent::default(),
+    );
+    let menu = vcx.read_entity(&shell, |s, cx| s.message_menu(&weak, &rename, cx));
+    assert!(menu.is_empty(), "no menu on other server rows");
+}
+
 fn msg(n: i64) -> MessageId {
     MessageId::new(n).unwrap()
 }

@@ -287,7 +287,12 @@ impl ServerShell {
         row: &Arc<MessageRow>,
         cx: &App,
     ) -> Vec<MenuItem> {
-        menu_items(row, self.affordances_for(row, cx), shell)
+        let gates = self.affordances_for(row, cx);
+        if row.is_server_row() {
+            server_row_menu(row, gates, shell)
+        } else {
+            menu_items(row, gates, shell)
+        }
     }
 
     /// Opens the Create Thread dialog for `row` (UI-31).
@@ -408,18 +413,22 @@ impl ServerShell {
             return;
         }
         let shell = cx.entity().downgrade();
-        let preview = Text::new(Key::DeletePreview)
-            .arg("author", row.author_name.to_string())
-            .arg("text", first_line(&row.content).to_string());
+        // A server row's text is the server's fallback sentence, never
+        // shown: its dialog has no preview line.
+        let preview = (!row.is_server_row()).then(|| {
+            Text::new(Key::DeletePreview)
+                .arg("author", row.author_name.to_string())
+                .arg("text", first_line(&row.content).to_string())
+        });
+        let body = std::iter::once(Text::new(Key::DeleteBody))
+            .chain(preview)
+            .chain(std::iter::once(Text::new(Key::DeleteShiftTip)))
+            .collect();
         ConfirmDialog::ask(
             &self.overlay,
             "delete-message",
             Text::new(Key::DeleteTitle),
-            vec![
-                Text::new(Key::DeleteBody),
-                preview,
-                Text::new(Key::DeleteShiftTip),
-            ],
+            body,
             Text::new(Key::ActionDelete),
             ButtonKind::Danger,
             move |_, cx| {
@@ -511,6 +520,25 @@ pub(crate) fn menu_items(
         );
     }
     items
+}
+
+/// The menu of a server-written row (a pin line, a welcome): Delete only,
+/// where the viewer may delete it.
+pub(crate) fn server_row_menu(
+    row: &Arc<MessageRow>,
+    gates: Affordances,
+    shell: &WeakEntity<ServerShell>,
+) -> Vec<MenuItem> {
+    if !gates.delete {
+        return Vec::new();
+    }
+    let (shell, row) = (shell.clone(), Arc::clone(row));
+    vec![
+        MenuItem::new(Text::new(Key::MenuDelete), move |window, cx| {
+            drop(shell.update(cx, |s, cx| s.ask_delete(&row, window, cx)));
+        })
+        .danger(),
+    ]
 }
 
 /// The hover bar of `row` (UI-25): quick reactions, Edit (own messages)

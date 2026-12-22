@@ -231,7 +231,24 @@ fn row(
                 shell.update(cx, |s, cx| s.open_pins(cx)).ok();
             })
         });
-        return super::kind_row::kind_row(ix, line, time, day, open_pins, cx);
+        let el = super::kind_row::kind_row(ix, line, time, day, open_pins, cx);
+        let gates = ctx
+            .shell
+            .upgrade()
+            .map(|s| s.read(cx).affordances_for(&r.row, cx))
+            .unwrap_or_default();
+        if !gates.delete {
+            return el;
+        }
+        // A server row's menu holds Delete only (the current client's).
+        let (row, shell) = (Arc::clone(&r.row), ctx.shell.clone());
+        let holder = div()
+            .id(ElementId::NamedInteger("kind-row-menu".into(), ix as u64))
+            .child(el);
+        return owncord_ui::kit::context_menu(holder, move |_: &App| {
+            super::message_actions::server_row_menu(&row, gates, &shell)
+        })
+        .into_any_element();
     }
     let key = r.row.key;
     let revealed = ctx.revealed.borrow().get(&key).cloned().unwrap_or_default();

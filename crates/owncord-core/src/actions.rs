@@ -11,8 +11,8 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use owncord_proto::payloads::{ChannelKind, ReactionAction};
-use owncord_proto::{ChannelId, MessageId, RequestId, UserId, WsErrorCode};
+use owncord_proto::payloads::{ChannelKind, MessageKind, ReactionAction};
+use owncord_proto::{ChannelId, ChatMessageKind, MessageId, RequestId, UserId, WsErrorCode};
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
@@ -116,13 +116,23 @@ pub fn affordances(row: &MessageRow, channel: Option<&ChannelRow>, me: UserId) -
     }
     let allowed = |v: Option<bool>| v != Some(false);
     let user_row = !row.is_server_row();
-    let own = user_row && row.author == me && row.byline == Byline::Member;
+    let mine = row.author == me && row.byline == Byline::Member;
+    let own = user_row && mine;
+    // Of the server-written rows, only "pinned a message" and the welcome
+    // row may be deleted, under the ordinary rule (as the server allows).
+    let deletable = user_row
+        || matches!(
+            row.kind,
+            Some(MessageKind::Known(
+                ChatMessageKind::PinAdd | ChatMessageKind::MemberJoin
+            ))
+        );
     match channel {
         Some(c) => Affordances {
             reply: user_row && allowed(c.can_send),
             react: allowed(c.can_react),
             edit: own,
-            delete: own || allowed(c.can_delete_others),
+            delete: deletable && (mine || allowed(c.can_delete_others)),
             pin: user_row && allowed(c.can_pin),
             create_thread: user_row
                 && allowed(c.can_send)
@@ -133,7 +143,7 @@ pub fn affordances(row: &MessageRow, channel: Option<&ChannelRow>, me: UserId) -
             reply: user_row,
             react: true,
             edit: own,
-            delete: own,
+            delete: deletable && mine,
             pin: user_row,
             create_thread: false,
         },
@@ -469,8 +479,22 @@ mod tests {
         assert!(own.edit && own.delete && !own.react && !own.pin);
         let dm = affordances(&theirs, None, me);
         assert!(dm.react && dm.pin && !dm.delete && !dm.edit && !dm.create_thread);
-        let server_row = affordances(&row(1, r#","kind":"pin_add""#), None, me);
+        let server_row = affordances(&row(1, r#","kind":"group_rename""#), None, me);
         assert!(!server_row.edit && !server_row.reply && !server_row.delete);
+        let own_pin = affordances(&row(1, r#","kind":"pin_add""#), None, me);
+        assert!(own_pin.delete && !own_pin.edit && !own_pin.reply);
+        let their_pin = row(2, r#","kind":"pin_add""#);
+        assert!(
+            !affordances(&their_pin, None, me).delete,
+            "a DM: own rows only"
+        );
+        assert!(affordances(&their_pin, Some(&channel(None)), me).delete);
+        assert!(!affordances(&their_pin, Some(&channel(Some(false))), me).delete);
+        let call = row(2, r#","kind":"call""#);
+        assert!(
+            !affordances(&call, Some(&channel(None)), me).delete,
+            "a call log stays"
+        );
         let mut echo = row(1, "");
         echo.state = RowState::Pending;
         assert_eq!(affordances(&echo, None, me), Affordances::default());
