@@ -26,6 +26,7 @@ pub mod profiles;
 pub mod servers;
 pub mod settings;
 pub mod signin;
+pub mod sounds;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 pub mod types;

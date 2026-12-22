@@ -76,8 +76,6 @@ pub struct AlertPrefs {
     pub desktop_notifications: bool,
     /// Flash the taskbar.
     pub flash_taskbar: bool,
-    /// The sounds group switch.
-    pub notification_sounds: bool,
     /// The mention chime's switch.
     pub mention_sound: bool,
     /// The plain message chime's switch.
@@ -92,7 +90,6 @@ impl Default for AlertPrefs {
         Self {
             desktop_notifications: true,
             flash_taskbar: true,
-            notification_sounds: true,
             mention_sound: true,
             message_sound: true,
             suppress_everyone: false,
@@ -299,7 +296,7 @@ fn plan_alert(view: &dyn AlertView, elsewhere: bool, mentioned: bool) -> Plan {
     Plan {
         popup: !elsewhere && prefs.desktop_notifications,
         flash: !elsewhere && prefs.flash_taskbar,
-        chime: (prefs.notification_sounds && sound).then_some(if mentioned {
+        chime: sound.then_some(if mentioned {
             Chime::Mention
         } else {
             Chime::Message
@@ -995,9 +992,10 @@ mod tests {
         r.view.prefs.message_sound = false;
         assert!(r.msg(&message(GENERAL, 5, ANA, "none"), 0).is_none());
         r.view.prefs.message_sound = true;
-        r.view.prefs.notification_sounds = false;
-        assert!(r.msg(&message(GENERAL, 6, ANA, "none"), 10).is_none());
-        r.view.prefs.notification_sounds = true;
+        r.view.prefs.mention_sound = false;
+        let mut mention = message(GENERAL, 6, ANA, "<@1>");
+        mention.mentions = vec![user(ME)];
+        assert!(r.msg(&mention, 10).is_none());
         let a = r.msg(&message(GENERAL, 7, ANA, "chime"), 20).unwrap();
         assert_eq!(
             (a.popup, a.flash, a.chime),

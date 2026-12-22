@@ -39,6 +39,7 @@ pub mod source;
 pub mod threads;
 pub mod time;
 pub mod voice;
+pub mod voice_sounds;
 
 pub use activity::Activity;
 pub use channel_tree::{ChannelGroup, ChannelTree, GroupKey, VoiceParticipant, group_channels};
@@ -71,6 +72,7 @@ pub use voice::{
     CallFailure, Moderation, PanelPhase, SelfVoice, VoiceCall, VoiceControl, VoicePanel,
     VoiceRoster, format_call_timer,
 };
+pub use voice_sounds::{CallView, VoiceSounds};
 
 /// Local date and time of a row, as the view models compute it.
 pub use jiff::civil::{Date, DateTime};

@@ -4,8 +4,8 @@
 //! Sessions queue alert inputs in [`AlertQueue`]; the pump calls [`drain`]
 //! after each turn, when the view models already hold that turn's deltas.
 //! One [`AlertPolicy`] per signed-in session decides; a [`Notifier`] shows
-//! the popup. Flash and chime are planned by the policy but not delivered
-//! yet (no window flash or audio in this client).
+//! the popup, `sounds` plays the chime and the main window asks the OS for
+//! attention (the taskbar flash).
 //!
 //! The view the policy asks answers for the live session only: the channel
 //! tree and member list belong to one session at a time, so another signed-in
@@ -20,12 +20,12 @@ use std::time::Instant;
 use gpui::{App, BorrowAppContext as _, Entity, Global, Task};
 use owncord_client::AlertQueue;
 use owncord_client::notify::{
-    ActivityEntry, Alert, AlertPolicy, AlertPrefs, AlertView, Level, PlaceInfo,
+    ActivityEntry, Alert, AlertPolicy, AlertPrefs, AlertView, Chime, Level, PlaceInfo,
 };
 use owncord_client::platform::{NoNotifier, NoticeWords, Notifier};
+use owncord_client::sounds::AppSound;
 use owncord_client::types::{
-    ChannelId, LiveAlert, MessageId, MessageKey, RoleId, SessionId, UserId, UserStatus, WindowKey,
-    rich_of,
+    ChannelId, LiveAlert, MessageId, MessageKey, RoleId, SessionId, UserId, WindowKey, rich_of,
 };
 use owncord_ui::text::{Key, Text};
 use owncord_viewmodel::ViewModels;
@@ -144,17 +144,26 @@ pub fn poll_at(models: &Entity<ViewModels>, now: Instant, cx: &mut App) {
                 continue;
             };
             for alert in policy.poll(&view, &alerts.words, now) {
-                deliver(alerts.notifier.as_ref(), alert);
+                deliver(alerts.notifier.as_ref(), alert, models, cx);
             }
         }
         alerts.rearm(models, cx);
     });
 }
 
-/// Only the popup is delivered; flash and chime are planned only.
-fn deliver(notifier: &dyn Notifier, alert: Alert) {
+fn deliver(notifier: &dyn Notifier, alert: Alert, models: &Entity<ViewModels>, cx: &mut App) {
     if let Some(notice) = alert.popup {
         notifier.show(notice);
+    }
+    if let Some(chime) = alert.chime {
+        let sound = match chime {
+            Chime::Mention => AppSound::Mention,
+            Chime::Message => AppSound::Message,
+        };
+        crate::sounds::chime(sound, models.read(cx), cx);
+    }
+    if alert.flash {
+        crate::platform::flash(cx);
     }
 }
 
@@ -172,7 +181,7 @@ impl Alerts {
         alert: &LiveAlert,
         models: &Entity<ViewModels>,
         now: Instant,
-        cx: &App,
+        cx: &mut App,
     ) {
         let Some(view) = ModelView::new(session, models.read(cx), cx) else {
             return;
@@ -209,7 +218,7 @@ impl Alerts {
             }
         };
         for alert in planned {
-            deliver(self.notifier.as_ref(), alert);
+            deliver(self.notifier.as_ref(), alert, models, cx);
         }
     }
 
@@ -336,8 +345,7 @@ impl AlertView for ModelView<'_> {
     }
 
     fn dnd(&self) -> bool {
-        self.member(self.me)
-            .is_some_and(|m| m.status() == UserStatus::Dnd)
+        crate::sounds::own_dnd(self.models, self.cx)
     }
 
     fn window_focused(&self) -> bool {

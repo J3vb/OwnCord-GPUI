@@ -7,6 +7,7 @@
 
 pub mod actions;
 pub mod keybinds;
+pub mod notifications;
 pub mod pages;
 pub mod privacy;
 pub mod profile;
@@ -14,8 +15,10 @@ pub mod window;
 
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{App, AppContext as _, Entity, SharedString, Task};
+use owncord_client::sounds::AppSound;
 use owncord_client::types::{DeviceInfo, SessionId, UserId};
 use owncord_client::{DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError, SettingsStore};
 use owncord_ui::DestinationRegistry;
@@ -69,6 +72,14 @@ pub trait SettingsActions: 'static {
         user: UserId,
         cx: &mut App,
     ) -> Task<Result<(), PrivacyError>>;
+
+    /// Plays `sound` as it is set up now, whatever its switch says: its id
+    /// and how long it sounds. `None` when it would not be heard.
+    fn play_sound(&self, sound: AppSound, cx: &mut App) -> Option<(u64, Duration)>;
+
+    /// Cuts the sound `id` of [`Self::play_sound`]; one that ended is left
+    /// alone.
+    fn stop_sound(&self, id: u64, cx: &mut App);
 
     /// The app version shown in the nav and on About.
     fn version(&self) -> SharedString;

@@ -331,6 +331,44 @@ pub enum Key {
     SettingsUnreadBadge,
     /// Its description.
     SettingsUnreadBadgeDesc,
+    /// Flash taskbar switch.
+    SettingsFlashTaskbar,
+    /// Its description.
+    SettingsFlashTaskbarDesc,
+    /// Suppress @everyone and @here switch.
+    SettingsSuppressEveryone,
+    /// Its description.
+    SettingsSuppressEveryoneDesc,
+    /// The Notifications page's sounds section.
+    SettingsSoundsHeading,
+    /// The app sounds' volume.
+    SettingsSoundVolume,
+    /// "{percent}%".
+    SettingsPercent,
+    /// Which set of sounds plays.
+    SettingsSoundStyle,
+    /// The musical set.
+    SettingsSoundModern,
+    /// The plain set.
+    SettingsSoundClassic,
+    /// Over the sound tiles.
+    SettingsSoundTiles,
+    /// How the tiles work.
+    SettingsSoundTilesDesc,
+    /// The message sound's tile.
+    SettingsSoundMessage,
+    /// The mention sound's tile.
+    SettingsSoundMention,
+    /// The tile of joins, leaves and moves.
+    SettingsSoundJoinLeave,
+    /// The tile of mute and deafen.
+    SettingsSoundMuteDeafen,
+    /// The tile of a call dropping and coming back.
+    SettingsSoundConnection,
+    /// "Play" (a tile's arrow).
+    SettingsSoundPlay,
+    /// "Stop" (the same, while it plays).
+    SettingsSoundStop,
     /// A switch's on segment.
     SettingOn,
     /// Privacy & safety text.
@@ -1262,6 +1300,27 @@ fn english(key: Key) -> &'static str {
         }
         Key::SettingsUnreadBadge => "Unread badge",
         Key::SettingsUnreadBadgeDesc => "The unread count on the taskbar button",
+        Key::SettingsFlashTaskbar => "Flash taskbar",
+        Key::SettingsFlashTaskbarDesc => {
+            "The taskbar button lights up for messages while the app is not in front"
+        }
+        Key::SettingsSuppressEveryone => "Suppress @everyone and @here",
+        Key::SettingsSuppressEveryoneDesc => "Messages that name you still alert you",
+        Key::SettingsSoundsHeading => "Sounds",
+        Key::SettingsSoundVolume => "App sounds volume",
+        Key::SettingsPercent => "{percent}%",
+        Key::SettingsSoundStyle => "Sound style",
+        Key::SettingsSoundModern => "Modern",
+        Key::SettingsSoundClassic => "Classic",
+        Key::SettingsSoundTiles => "Play a sound for",
+        Key::SettingsSoundTilesDesc => "Click to turn one on or off, the arrow plays it",
+        Key::SettingsSoundMessage => "Messages",
+        Key::SettingsSoundMention => "Mentions",
+        Key::SettingsSoundJoinLeave => "Join and leave",
+        Key::SettingsSoundMuteDeafen => "Mute and deafen",
+        Key::SettingsSoundConnection => "Connection",
+        Key::SettingsSoundPlay => "Play",
+        Key::SettingsSoundStop => "Stop",
         Key::SettingOn => "On",
         Key::PrivacyDmHeading => "Direct messages",
         Key::PrivacyDmLoading => "Loading your direct message settings...",

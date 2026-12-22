@@ -141,6 +141,8 @@ pub enum CallStatus {
         session: SessionId,
         /// The voice channel.
         channel: ChannelId,
+        /// The server moved the user there; they did not pick it.
+        moved: bool,
     },
     /// This client holds the call.
     Held {
@@ -249,6 +251,8 @@ struct Outstanding {
     request: RequestId,
     channel: ChannelId,
     attempt: JoinAttempt,
+    /// A moderator (or the server) moved the user there.
+    moved: bool,
 }
 
 #[derive(Debug)]
@@ -596,6 +600,7 @@ impl VoiceOrchestrator {
                     .map(|o| CallStatus::Joining {
                         session: *id,
                         channel: o.channel,
+                        moved: o.moved,
                     })
             })
             .unwrap_or_default()
@@ -1204,6 +1209,7 @@ impl VoiceOrchestrator {
                 request,
                 channel,
                 attempt,
+                moved: false,
             });
         }
         Ok(request)
@@ -1629,6 +1635,15 @@ impl VoiceOrchestrator {
                         to,
                         DisconnectReason::Other(Arc::from("moved")),
                     );
+                    if let Some(o) = st
+                        .sessions
+                        .get_mut(&session)
+                        .and_then(|s| s.outstanding.as_mut())
+                    {
+                        // Without a call before it, this is the user's own
+                        // click on a join-to-create channel.
+                        o.moved = held_here.is_some() || left.is_some();
+                    }
                 }
             }
             VoiceSignal::Disconnected {

@@ -1,0 +1,457 @@
+//! The Notifications page: what alerts the user (UI-15) and the app's sounds
+//! as tiles (UI-37). A tile turns its sound on or off; its arrow plays it,
+//! whatever the switch says, and stops it when pressed again.
+//!
+//! The preview follows J3vb/OwnCord (AGPL-3.0),
+//! `Client/src/lib/media/soundPreview.ts`: one at a time, a tile's sounds
+//! one after another with a pause between them, and it ends with the page.
+
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use gpui::{
+    AnyElement, Context, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
+    MouseButton, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Task, Window, div, prelude::FluentBuilder as _, px,
+};
+use owncord_client::SettingValue;
+use owncord_client::settings::registry;
+use owncord_client::sounds::SoundSwitch;
+use owncord_ui::kit::{IconName, SliderField, icon, tooltip};
+use owncord_ui::{Key, Text, Theme};
+
+use crate::SettingsActions;
+use crate::pages::{self, ON_OFF, SetSegment, row, section};
+
+/// The silence between two sounds of one preview.
+pub const PREVIEW_GAP: Duration = Duration::from_millis(300);
+
+/// The alert switches: key, label and description.
+const ALERTS: &[(&str, Key, Key)] = &[
+    (
+        registry::DESKTOP_NOTIFICATIONS,
+        Key::SettingsDesktopNotifications,
+        Key::SettingsDesktopNotificationsDesc,
+    ),
+    (
+        registry::FLASH_TASKBAR,
+        Key::SettingsFlashTaskbar,
+        Key::SettingsFlashTaskbarDesc,
+    ),
+    (
+        registry::SUPPRESS_EVERYONE,
+        Key::SettingsSuppressEveryone,
+        Key::SettingsSuppressEveryoneDesc,
+    ),
+    (
+        registry::UNREAD_BADGE,
+        Key::SettingsUnreadBadge,
+        Key::SettingsUnreadBadgeDesc,
+    ),
+];
+
+/// The sound styles: setting value and label.
+const STYLES: &[(&str, Key)] = &[
+    ("modern", Key::SettingsSoundModern),
+    ("classic", Key::SettingsSoundClassic),
+];
+
+/// What the settings search finds on this page.
+pub const SEARCH_LABELS: &[(&str, Key)] = &[
+    (
+        registry::DESKTOP_NOTIFICATIONS,
+        Key::SettingsDesktopNotifications,
+    ),
+    (registry::FLASH_TASKBAR, Key::SettingsFlashTaskbar),
+    (registry::SUPPRESS_EVERYONE, Key::SettingsSuppressEveryone),
+    (registry::UNREAD_BADGE, Key::SettingsUnreadBadge),
+    ("", Key::SettingsSoundsHeading),
+    (registry::SOUND_VOLUME, Key::SettingsSoundVolume),
+    (registry::SOUND_STYLE, Key::SettingsSoundStyle),
+    (registry::SOUND_MESSAGE, Key::SettingsSoundMessage),
+    (registry::SOUND_MENTION, Key::SettingsSoundMention),
+    (registry::SOUND_JOIN_LEAVE, Key::SettingsSoundJoinLeave),
+    (registry::SOUND_MUTE_DEAFEN, Key::SettingsSoundMuteDeafen),
+    (registry::SOUND_CONNECTION, Key::SettingsSoundConnection),
+];
+
+/// A tile's icon and name.
+fn tile_look(switch: SoundSwitch) -> (IconName, Key) {
+    match switch {
+        SoundSwitch::Message => (IconName::MessageSquare, Key::SettingsSoundMessage),
+        SoundSwitch::Mention => (IconName::AtSign, Key::SettingsSoundMention),
+        SoundSwitch::JoinLeave => (IconName::LogIn, Key::SettingsSoundJoinLeave),
+        SoundSwitch::MuteDeafen => (IconName::MicOff, Key::SettingsSoundMuteDeafen),
+        SoundSwitch::Connection => (IconName::WifiOff, Key::SettingsSoundConnection),
+    }
+}
+
+/// The part of a setting's key after its group: names its control.
+fn short(key: &str) -> &str {
+    key.rsplit('.').next().unwrap_or(key)
+}
+
+/// A preview that plays.
+struct Preview {
+    switch: SoundSwitch,
+    /// The sound playing now.
+    sound: u64,
+    /// Starts the next one, then ends the preview.
+    _next: Task<()>,
+}
+
+/// The page.
+pub struct NotificationsPage {
+    actions: Rc<dyn SettingsActions>,
+    volume: SliderField,
+    alert_focus: Vec<[FocusHandle; 2]>,
+    style_focus: [FocusHandle; 2],
+    /// Each tile, and its arrow.
+    tile_focus: Vec<[FocusHandle; 2]>,
+    preview: Option<Preview>,
+    _volume_changed: Subscription,
+}
+
+impl NotificationsPage {
+    /// The page, changing settings through `actions`.
+    pub fn new(actions: Rc<dyn SettingsActions>, cx: &mut Context<Self>) -> Self {
+        let pair = |cx: &mut Context<Self>| {
+            std::array::from_fn::<_, 2, _>(|_| cx.focus_handle().tab_stop(true))
+        };
+        let volume = SliderField::new(0, 100, 5, 100, cx);
+        let changed = volume.on_change(cx, |this, value, cx| {
+            this.set(registry::SOUND_VOLUME, SettingValue::Int(value.into()), cx);
+        });
+        Self {
+            actions,
+            volume,
+            alert_focus: ALERTS.iter().map(|_| pair(cx)).collect(),
+            style_focus: pair(cx),
+            tile_focus: SoundSwitch::ALL.iter().map(|_| pair(cx)).collect(),
+            preview: None,
+            _volume_changed: changed,
+        }
+    }
+
+    /// The window opened: the slider shows what is saved.
+    pub fn opened(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let saved = self
+            .actions
+            .store()
+            .get(registry::SOUND_VOLUME)
+            .and_then(|v| v.as_int())
+            .and_then(|v| i32::try_from(v).ok())
+            .unwrap_or(100);
+        self.volume.set_value(saved, window, cx);
+        cx.notify();
+    }
+
+    fn set(&mut self, key: &'static str, value: SettingValue, cx: &mut Context<Self>) {
+        self.actions.store().set(key, value).ok();
+        cx.notify();
+    }
+
+    fn is_on(&self, key: &str) -> bool {
+        self.actions
+            .store()
+            .get(key)
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+    }
+
+    /// Plays what `switch` controls, or stops it while it plays. Another
+    /// preview ends first.
+    pub fn toggle_preview(&mut self, switch: SoundSwitch, cx: &mut Context<Self>) {
+        let same = self.preview.as_ref().is_some_and(|p| p.switch == switch);
+        self.stop_preview(cx);
+        if !same {
+            self.play_from(switch, 0, cx);
+        }
+    }
+
+    /// Ends the preview, if one plays.
+    pub fn stop_preview(&mut self, cx: &mut Context<Self>) {
+        if let Some(p) = self.preview.take() {
+            self.actions.stop_sound(p.sound, cx);
+            cx.notify();
+        }
+    }
+
+    /// Whose preview plays now.
+    #[must_use]
+    pub fn previewing(&self) -> Option<SoundSwitch> {
+        self.preview.as_ref().map(|p| p.switch)
+    }
+
+    /// Plays `switch`'s sounds from number `at` on.
+    fn play_from(&mut self, switch: SoundSwitch, at: usize, cx: &mut Context<Self>) {
+        cx.notify();
+        let started = switch
+            .preview()
+            .get(at)
+            .and_then(|sound| self.actions.play_sound(*sound, cx));
+        let Some((sound, length)) = started else {
+            self.preview = None;
+            return;
+        };
+        let last = at + 1 >= switch.preview().len();
+        let wait = if last { length } else { length + PREVIEW_GAP };
+        let timer = cx.background_executor().timer(wait);
+        let next = cx.spawn(async move |this, cx| {
+            timer.await;
+            this.update(cx, |this, cx| {
+                // This task is the preview's own: it must outlive the call.
+                let spent = this.preview.take();
+                this.play_from(switch, at + 1, cx);
+                drop(spent);
+            })
+            .ok();
+        });
+        self.preview = Some(Preview {
+            switch,
+            sound,
+            _next: next,
+        });
+    }
+
+    fn alerts(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let rows: Vec<AnyElement> = ALERTS
+            .iter()
+            .zip(&self.alert_focus)
+            .map(|(&(key, label, desc), focus)| {
+                let me = cx.entity().downgrade();
+                let set: SetSegment = Rc::new(move |i, _, cx| {
+                    me.update(cx, |this, cx| {
+                        this.set(key, SettingValue::Bool(i == 0), cx);
+                    })
+                    .ok();
+                });
+                let chosen = usize::from(!self.is_on(key));
+                let control =
+                    pages::segments(short(key), ON_OFF, focus, chosen, true, set, window, cx);
+                row(label, Some(Text::new(desc).resolve()), control, cx)
+            })
+            .collect();
+        section(Key::SettingsNotificationsHeading, rows, cx)
+    }
+
+    fn sounds(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let t = *Theme::of(cx);
+        let percent = self.volume.value(cx).to_string();
+        let volume = div()
+            .flex()
+            .items_center()
+            .gap(px(14.))
+            .child(
+                div()
+                    .debug_selector(|| "settings-sound-volume".into())
+                    .w(px(180.))
+                    .child(self.volume.render(cx)),
+            )
+            .child(
+                div()
+                    .w(px(40.))
+                    .text_size(t.text.sm)
+                    .text_color(t.colors.text_muted)
+                    .child(
+                        Text::new(Key::SettingsPercent)
+                            .arg("percent", percent)
+                            .resolve(),
+                    ),
+            );
+        let style = self.actions.store().get(registry::SOUND_STYLE);
+        let style = style.as_ref().and_then(|v| v.as_text()).unwrap_or_default();
+        let chosen = STYLES.iter().position(|(v, _)| *v == style).unwrap_or(0);
+        let me = cx.entity().downgrade();
+        let set: SetSegment = Rc::new(move |i, _, cx| {
+            let Some((value, _)) = STYLES.get(i) else {
+                return;
+            };
+            me.update(cx, |this, cx| {
+                let value = SettingValue::Text(Arc::from(*value));
+                this.set(registry::SOUND_STYLE, value, cx);
+            })
+            .ok();
+        });
+        let styles = pages::segments(
+            "sound-style",
+            STYLES,
+            &self.style_focus,
+            chosen,
+            true,
+            set,
+            window,
+            cx,
+        );
+        let tiles: Vec<AnyElement> = SoundSwitch::ALL
+            .into_iter()
+            .zip(&self.tile_focus)
+            .map(|(switch, focus)| self.tile(switch, focus, window, cx))
+            .collect();
+        let tiles = div()
+            .child(row(
+                Key::SettingsSoundTiles,
+                Some(Text::new(Key::SettingsSoundTilesDesc).resolve()),
+                div(),
+                cx,
+            ))
+            .child(
+                div()
+                    .pb(px(10.))
+                    .grid()
+                    .grid_cols(3)
+                    .gap(px(8.))
+                    .children(tiles),
+            )
+            .into_any_element();
+        section(
+            Key::SettingsSoundsHeading,
+            [
+                row(Key::SettingsSoundVolume, None, volume, cx),
+                row(Key::SettingsSoundStyle, None, styles, cx),
+                tiles,
+            ],
+            cx,
+        )
+    }
+
+    fn tile(
+        &self,
+        switch: SoundSwitch,
+        [tile, arrow]: &[FocusHandle; 2],
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let t = *Theme::of(cx);
+        let c = t.colors;
+        let on = self.is_on(switch.key());
+        let playing = self.previewing() == Some(switch);
+        let (picture, label) = tile_look(switch);
+        let name = short(switch.key());
+        let id = SharedString::from(format!("settings-{name}"));
+        let play_id = SharedString::from(format!("settings-{name}-play"));
+        let (sel, play_sel) = (id.to_string(), play_id.to_string());
+        let flip = move |this: &mut Self, cx: &mut Context<Self>| {
+            let on = this.is_on(switch.key());
+            this.set(switch.key(), SettingValue::Bool(!on), cx);
+        };
+        let play = div()
+            .id(play_id)
+            .debug_selector(move || play_sel.clone())
+            .size(px(24.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(t.radius.sm)
+            .border_1()
+            .border_color(if arrow.is_focused(window) {
+                c.focus_ring
+            } else {
+                gpui::transparent_black()
+            })
+            .text_color(c.text_muted)
+            .hover(move |s| s.bg(c.bg_hover).text_color(c.text_normal))
+            .track_focus(arrow)
+            .tooltip(tooltip(
+                Text::new(if playing {
+                    Key::SettingsSoundStop
+                } else {
+                    Key::SettingsSoundPlay
+                })
+                .resolve(),
+            ))
+            // The tile under it must not take the press.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.toggle_preview(switch, cx);
+            }))
+            .on_key_down(cx.listener(move |this, ev: &gpui::KeyDownEvent, _, cx| {
+                if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
+                    this.toggle_preview(switch, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .child(
+                icon(if playing {
+                    IconName::Square
+                } else {
+                    IconName::Play
+                })
+                .size(px(14.)),
+            );
+        div()
+            .id(id)
+            .debug_selector(move || sel.clone())
+            .h(px(38.))
+            .px(px(10.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .rounded(t.radius.sm)
+            .border_1()
+            .border_color(if tile.is_focused(window) {
+                c.focus_ring
+            } else if on {
+                c.accent
+            } else {
+                c.border
+            })
+            .bg(c.bg_tertiary)
+            .cursor_pointer()
+            .hover(move |s| s.bg(c.bg_hover))
+            .track_focus(tile)
+            .on_click(cx.listener(move |this, _, _, cx| flip(this, cx)))
+            .on_key_down(cx.listener(move |this, ev: &gpui::KeyDownEvent, _, cx| {
+                if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
+                    flip(this, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(if on { c.accent } else { c.text_muted })
+                    .child(icon(picture).size(px(16.))),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(t.text.sm)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(if on { c.text_normal } else { c.text_muted })
+                    .child(Text::new(label).resolve()),
+            )
+            .child(play)
+            .child(div().size(px(16.)).flex_none().when(on, |d| {
+                d.text_color(c.accent)
+                    .child(icon(IconName::Check).size(px(16.)))
+            }))
+            .into_any_element()
+    }
+}
+
+impl Render for NotificationsPage {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .child(self.alerts(window, cx))
+            .child(self.sounds(window, cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_control_is_found_by_the_search() {
+        let found = |key: &str| SEARCH_LABELS.iter().any(|(k, _)| *k == key);
+        assert!(ALERTS.iter().all(|(k, ..)| found(k)));
+        assert!(SoundSwitch::ALL.iter().all(|s| found(s.key())));
+        assert!(found(registry::SOUND_VOLUME) && found(registry::SOUND_STYLE));
+    }
+}

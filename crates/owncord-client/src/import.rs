@@ -426,6 +426,15 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         serde_json::from_str(prefs.get(&format!("{PREF}{name}"))?).ok()
     };
     let flag = |name: &str| pref(name).and_then(|v| v.as_bool()).map(SettingValue::Bool);
+    // It played a sound when both its group's switch and its own were on.
+    let sound = |group: &str, own: &str| {
+        let (group, own) = (flag(group), flag(own));
+        if group == Some(SettingValue::Bool(false)) {
+            group
+        } else {
+            own
+        }
+    };
     // A finite number, clamped like the current client clamps it.
     let number = |name: &str, low: f64, high: f64| {
         pref(name)
@@ -484,7 +493,35 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
             number("outputVolume", 0.0, 200.0).map(int),
         ),
         ("notifications.desktop", flag("desktopNotifications")),
-        ("notifications.sounds", flag("notificationSounds")),
+        ("notifications.suppress_everyone", flag("suppressEveryone")),
+        (
+            "notifications.sound_volume",
+            number("appSoundsVolume", 0.0, 100.0).map(int),
+        ),
+        (
+            "notifications.sound_style",
+            pref("soundStyle").and_then(|v| v.as_str().map(text)),
+        ),
+        (
+            "notifications.sound_message",
+            sound("notificationSounds", "soundMessage"),
+        ),
+        (
+            "notifications.sound_mention",
+            sound("notificationSounds", "soundMention"),
+        ),
+        (
+            "notifications.sound_join_leave",
+            sound("voiceSounds", "soundJoinLeave"),
+        ),
+        (
+            "notifications.sound_mute_deafen",
+            sound("voiceSounds", "soundMuteDeafen"),
+        ),
+        (
+            "notifications.sound_connection",
+            sound("voiceSounds", "soundConnection"),
+        ),
         ("notifications.flash_taskbar", flag("flashTaskbar")),
         ("notifications.unread_badge", flag("unreadBadge")),
     ];
@@ -1014,16 +1051,16 @@ mod tests {
         let report = ImportTarget::new(&p)
             .with_settings(Arc::clone(&settings))
             .apply(&found);
-        assert_eq!(report.settings, 7);
+        assert_eq!(report.settings, 8);
         let text = |k: &str| settings.get(k).and_then(|v| v.as_text().map(str::to_owned));
         assert_eq!(text("appearance.theme").as_deref(), Some("midnight"));
         assert_eq!(text("appearance.density").as_deref(), Some("compact"));
         assert_eq!(text("appearance.time_format").as_deref(), Some("24h"));
         assert_eq!(text("appearance.date_order").as_deref(), Some("dmy"));
-        assert_eq!(
-            settings.get("notifications.sounds"),
-            Some(SettingValue::Bool(false))
-        );
+        // The one switch that is gone here turned both chimes off.
+        for chime in ["notifications.sound_message", "notifications.sound_mention"] {
+            assert_eq!(settings.get(chime), Some(SettingValue::Bool(false)));
+        }
         assert_eq!(
             settings.get("voice.output_volume"),
             Some(SettingValue::Int(150))

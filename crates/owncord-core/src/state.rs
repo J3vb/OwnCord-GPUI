@@ -333,6 +333,8 @@ pub struct DomainState {
     windows: BTreeMap<WindowKey, Window>,
     capabilities: Capabilities,
     voice: BTreeMap<UserId, VoiceStateRow>,
+    /// How often the server sent the whole roster again.
+    voice_resyncs: u64,
     /// The latest `voice_e2ee_announce` of each peer, with the channel it
     /// was in when it announced (keys are per join).
     voice_keys: BTreeMap<UserId, (ChannelId, Arc<VoiceE2eeAnnounceIn>)>,
@@ -769,6 +771,7 @@ impl DomainState {
             out.extend(self.members.apply_ready(m));
         }
         if voice_changed {
+            self.voice_resynced();
             out.push(self.voice_roster_changed());
         }
         let seeds: Vec<(ChannelId, UnreadRow)> = match dms {
@@ -1012,7 +1015,14 @@ impl DomainState {
     pub fn voice_roster_changed(&self) -> DeltaKind {
         DeltaKind::VoiceRosterChanged {
             roster: self.voice.values().cloned().collect(),
+            resyncs: self.voice_resyncs,
         }
+    }
+
+    /// The roster changes that follow came as a whole, not as live joins
+    /// and leaves.
+    pub fn voice_resynced(&mut self) {
+        self.voice_resyncs += 1;
     }
 
     /// `voice_e2ee_announce`, live or from `voice_roster`. Kept only for
@@ -2348,7 +2358,7 @@ mod tests {
     }
 
     fn roster_of(kind: &DeltaKind) -> Vec<VoiceStateRow> {
-        let DeltaKind::VoiceRosterChanged { roster } = kind else {
+        let DeltaKind::VoiceRosterChanged { roster, .. } = kind else {
             panic!("{kind:?}")
         };
         roster.to_vec()

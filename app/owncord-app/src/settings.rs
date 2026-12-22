@@ -1,10 +1,12 @@
 //! `SettingsActions` over `ClientHandle`.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use feat_settings::SettingsActions;
 use gpui::{App, SharedString, Task};
 use owncord_bridge::spawn_tokio;
+use owncord_client::sounds::AppSound;
 use owncord_client::types::{DeviceInfo, SessionId, UserId};
 use owncord_client::{
     ClientError, ClientHandle, DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError,
@@ -88,6 +90,14 @@ impl SettingsActions for ClientSettings {
     ) -> Task<Result<(), PrivacyError>> {
         let client = self.0.clone();
         privacy_task(cx, async move { client.unblock(session, user).await })
+    }
+
+    fn play_sound(&self, sound: AppSound, cx: &mut App) -> Option<(u64, Duration)> {
+        crate::sounds::preview(sound, cx)
+    }
+
+    fn stop_sound(&self, id: u64, cx: &mut App) {
+        crate::sounds::stop(id, cx);
     }
 
     fn version(&self) -> SharedString {

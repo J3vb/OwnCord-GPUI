@@ -11,19 +11,24 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
-use feat_settings::{SettingsActions, SettingsWindow};
+use feat_settings::{SettingsActions, SettingsWindow, notifications};
 use gpui::{
     App, AppContext as _, Bounds, Entity, Pixels, SharedString, Task, TestAppContext,
     VisualTestContext, px, size,
 };
 use owncord_client::settings::registry;
+use owncord_client::sounds::AppSound;
 use owncord_client::types::{DeltaGroup, DeltaKind, MemberRow, Rev};
 use owncord_client::types::{DeviceId, DeviceInfo, DeviceKind, SessionId, UserId};
 use owncord_client::{
     DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError, SettingValue, SettingsStore,
 };
 use owncord_viewmodel::{SettingsTab, TimeZone, ViewModels, fixtures};
+
+/// How long each fake preview sounds.
+const SOUND_LENGTH: Duration = Duration::from_millis(200);
 
 struct Fake {
     store: Arc<SettingsStore>,
@@ -34,6 +39,9 @@ struct Fake {
     dm: std::cell::Cell<DmPrivacy>,
     dm_unavailable: std::cell::Cell<bool>,
     blocked: RefCell<Vec<UserId>>,
+    /// The previews asked for; the n-th has id n.
+    played: RefCell<Vec<AppSound>>,
+    stopped: RefCell<Vec<u64>>,
     privacy_fails: RefCell<Option<PrivacyError>>,
 }
 
@@ -98,6 +106,13 @@ impl SettingsActions for Actions {
         self.0.blocked.borrow_mut().retain(|u| *u != user);
         Task::ready(Ok(()))
     }
+    fn play_sound(&self, sound: AppSound, _: &mut App) -> Option<(u64, Duration)> {
+        self.0.played.borrow_mut().push(sound);
+        Some((self.0.played.borrow().len() as u64, SOUND_LENGTH))
+    }
+    fn stop_sound(&self, id: u64, _: &mut App) {
+        self.0.stopped.borrow_mut().push(id);
+    }
     fn version(&self) -> SharedString {
         "9.9.9".into()
     }
@@ -137,6 +152,8 @@ fn open(
             message_requests: true,
         }),
         dm_unavailable: std::cell::Cell::new(false),
+        played: RefCell::default(),
+        stopped: RefCell::default(),
         blocked: RefCell::new(vec![UserId::new(2).unwrap(), UserId::new(77).unwrap()]),
         privacy_fails: RefCell::default(),
     });
@@ -567,10 +584,97 @@ fn a_notification_switch_saves_at_once_and_works_from_the_keyboard(cx: &mut Test
         fake.store.get(registry::DESKTOP_NOTIFICATIONS),
         Some(SettingValue::Bool(false))
     );
-    assert!(
-        vcx.debug_bounds("settings-sounds-on").is_none(),
-        "no switch for what this client does not do yet"
+    click(&mut vcx, "settings-flash_taskbar-off");
+    click(&mut vcx, "settings-suppress_everyone-on");
+    assert_eq!(
+        fake.store.get(registry::FLASH_TASKBAR),
+        Some(SettingValue::Bool(false))
     );
+    assert_eq!(
+        fake.store.get(registry::SUPPRESS_EVERYONE),
+        Some(SettingValue::Bool(true))
+    );
+}
+
+#[gpui::test]
+fn a_sound_tile_switches_its_sound_and_its_arrow_only_plays_it(cx: &mut TestAppContext) {
+    let (_, fake, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::Notifications);
+    let on = |fake: &Fake| fake.store.get(registry::SOUND_JOIN_LEAVE);
+
+    click(&mut vcx, "settings-sound_join_leave");
+    assert_eq!(on(&fake), Some(SettingValue::Bool(false)));
+    assert!(fake.played.borrow().is_empty());
+    vcx.simulate_keystrokes("space");
+    vcx.run_until_parked();
+    assert_eq!(on(&fake), Some(SettingValue::Bool(true)));
+
+    // Off or not, the arrow plays the tile's sounds one after another.
+    click(&mut vcx, "settings-sound_join_leave");
+    click(&mut vcx, "settings-sound_join_leave-play");
+    assert_eq!(
+        on(&fake),
+        Some(SettingValue::Bool(false)),
+        "the arrow is not the switch"
+    );
+    assert_eq!(*fake.played.borrow(), vec![AppSound::Join]);
+    let step = SOUND_LENGTH + notifications::PREVIEW_GAP;
+    vcx.executor().advance_clock(step);
+    vcx.run_until_parked();
+    assert_eq!(*fake.played.borrow(), vec![AppSound::Join, AppSound::Leave]);
+
+    // Another arrow cuts this one; its own arrow stops it for good.
+    click(&mut vcx, "settings-sound_message-play");
+    assert_eq!(*fake.stopped.borrow(), vec![2]);
+    click(&mut vcx, "settings-sound_message-play");
+    assert_eq!(*fake.stopped.borrow(), vec![2, 3]);
+    vcx.executor().advance_clock(step * 5);
+    vcx.run_until_parked();
+    assert_eq!(fake.played.borrow().len(), 3, "nothing goes on in the back");
+}
+
+#[gpui::test]
+fn a_preview_ends_with_the_page(cx: &mut TestAppContext) {
+    let (_, fake, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::Notifications);
+    click(&mut vcx, "settings-sound_mute_deafen-play");
+    open_tab(&mut vcx, &models, SettingsTab::About);
+    assert_eq!(*fake.stopped.borrow(), vec![1]);
+
+    open_tab(&mut vcx, &models, SettingsTab::Notifications);
+    click(&mut vcx, "settings-sound_mute_deafen-play");
+    vcx.simulate_keystrokes("escape");
+    vcx.executor().advance_clock(Duration::from_secs(10));
+    vcx.run_until_parked();
+    assert_eq!(*fake.stopped.borrow(), vec![1, 2]);
+    assert_eq!(fake.played.borrow().len(), 2);
+}
+
+#[gpui::test]
+fn volume_and_style_save_at_once_and_the_slider_opens_where_it_was(cx: &mut TestAppContext) {
+    let (_, fake, mut vcx, models) = open(cx);
+    fake.store
+        .set(registry::SOUND_VOLUME, SettingValue::Int(20))
+        .unwrap();
+    open_tab(&mut vcx, &models, SettingsTab::Notifications);
+    let volume = |fake: &Fake| fake.store.get(registry::SOUND_VOLUME);
+    assert_eq!(
+        volume(&fake),
+        Some(SettingValue::Int(20)),
+        "opening is no change"
+    );
+
+    let bar = bounds(&mut vcx, "settings-sound-volume");
+    vcx.simulate_click(bar.center(), gpui::Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(volume(&fake), Some(SettingValue::Int(50)));
+
+    click(&mut vcx, "settings-sound-style-classic");
+    let style = |fake: &Fake| fake.store.get(registry::SOUND_STYLE);
+    assert_eq!(style(&fake), Some(SettingValue::Text("classic".into())));
+    vcx.simulate_keystrokes("right");
+    vcx.run_until_parked();
+    assert_eq!(style(&fake), Some(SettingValue::Text("modern".into())));
 }
 
 #[gpui::test]

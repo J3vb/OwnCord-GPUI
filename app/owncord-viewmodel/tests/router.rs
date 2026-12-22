@@ -333,6 +333,7 @@ fn the_voice_roster_reaches_the_tree_and_the_own_ring_follows_the_call(cx: &mut 
             Rev(2),
             vec![DeltaKind::VoiceRosterChanged {
                 roster: Arc::from(rows),
+                resyncs: 0,
             }],
         )
     };
@@ -428,6 +429,7 @@ fn rosters_are_kept_per_session(cx: &mut TestAppContext) {
             Rev(2),
             vec![DeltaKind::VoiceRosterChanged {
                 roster: Arc::from(rows),
+                resyncs: 0,
             }],
         )
     };
@@ -521,6 +523,7 @@ fn only_a_ring_change_rebuilds_the_tree(cx: &mut TestAppContext) {
                     Rev(2),
                     vec![DeltaKind::VoiceRosterChanged {
                         roster: Arc::from(vec![in_voice(7, 2)]),
+                        resyncs: 0,
                     }],
                 ),
                 cx,

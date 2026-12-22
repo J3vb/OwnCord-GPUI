@@ -1571,6 +1571,7 @@ fn a_voice_channel_click_joins_it_once(cx: &mut TestAppContext) {
                 CallStatus::Joining {
                     session: session(),
                     channel: lounge,
+                    moved: false,
                 },
                 std::time::Instant::now(),
                 cx,
@@ -1689,6 +1690,7 @@ fn a_moderators_mute_and_deafen_lock_the_user_bar(cx: &mut TestAppContext) {
                     Rev(50),
                     vec![DeltaKind::VoiceRosterChanged {
                         roster: std::sync::Arc::from(vec![row]),
+                        resyncs: 0,
                     }],
                 ),
                 cx,

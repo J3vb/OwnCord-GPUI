@@ -241,6 +241,7 @@ time, so the current client is also the reference for any state not drawn.
 | UI-33 | Search filters | Typed in the field with suggestions |
 | UI-34 | First-run import | A card in the sign-in server list |
 | UI-35 | Short messages (toasts) | Cards with an icon in the bottom right corner |
+| UI-37 | Notifications settings: sounds | A tile per sound |
 
 ## UI-15 Settings window
 
@@ -470,3 +471,20 @@ time, so the current client is also the reference for any state not drawn.
 - The same toast again adds to a count. At most five show: the oldest that
   would leave by itself gives way first.
 - Optional: a second, quieter line and one button.
+
+## UI-37 Notifications settings: sounds
+
+![UI-37](design/37B-notifications-tiles.png)
+
+- Two sections: ALERTS (one On | Off row each: Desktop notifications, Flash
+  taskbar, Suppress @everyone and @here, Unread badge) and SOUNDS.
+- SOUNDS: the App sounds volume slider with its percentage, Sound style as a
+  Modern | Classic segmented control, then "Play a sound for" with the tiles,
+  three to a row: Messages, Mentions, Join and leave, Mute and deafen,
+  Connection.
+- A tile is an icon, a name, a play arrow and a check. On: accent border,
+  icon and check. Off: grey, no check. A click on the tile turns the sound on
+  or off; the arrow plays it either way and turns into a stop square while it
+  plays.
+- The notification level rows and the CHANNELS section in the drawing come
+  with the notification levels.

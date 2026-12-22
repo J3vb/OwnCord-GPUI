@@ -1,5 +1,5 @@
-//! The Notifications settings in effect (D-145): desktop popups and the
-//! taskbar badge follow `notifications.*` in the settings store.
+//! The Notifications settings in effect (D-145): popups, chimes, the
+//! taskbar flash and badge follow `notifications.*` in the settings store.
 
 use std::sync::Arc;
 
@@ -32,7 +32,9 @@ pub fn prefs(cx: &App) -> AlertPrefs {
         let on = store.group(SettingGroup::Notifications);
         prefs.desktop_notifications = on.bool(registry::DESKTOP_NOTIFICATIONS);
         prefs.flash_taskbar = on.bool(registry::FLASH_TASKBAR);
-        prefs.notification_sounds = on.bool(registry::NOTIFICATION_SOUNDS);
+        prefs.message_sound = on.bool(registry::SOUND_MESSAGE);
+        prefs.mention_sound = on.bool(registry::SOUND_MENTION);
+        prefs.suppress_everyone = on.bool(registry::SUPPRESS_EVERYONE);
     }
     prefs
 }

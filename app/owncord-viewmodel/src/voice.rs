@@ -8,7 +8,7 @@
 //! (`formatDuration`) and `Client/src/features/channels/voiceChannelClick.ts`
 //! (a click on the channel the user is in does not join again).
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -17,6 +17,7 @@ use owncord_client::types::{
 };
 
 use crate::channel_tree::VoiceParticipant;
+use crate::voice_sounds::CallView;
 
 /// One change of the user's own voice controls, sent to the client in
 /// order.
@@ -193,6 +194,9 @@ pub struct VoiceCall {
     controls: SelfVoice,
     /// A moderator's mute or deafen of the user in the call.
     moderation: Moderation,
+    /// Everyone else in the call's channel, and how often the server sent
+    /// that session's roster again as a whole.
+    others: (Arc<BTreeSet<UserId>>, u64),
     /// When the last allowed toggles were pressed.
     toggles: VecDeque<Instant>,
     /// The voice channel names of each session, as its tree last showed
@@ -204,7 +208,9 @@ pub struct VoiceCall {
 fn call_place(status: &CallStatus) -> Option<(SessionId, ChannelId)> {
     match status {
         CallStatus::Idle => None,
-        CallStatus::Joining { session, channel } => Some((*session, *channel)),
+        CallStatus::Joining {
+            session, channel, ..
+        } => Some((*session, *channel)),
         CallStatus::Held { owner, .. } => Some((owner.session_id, owner.channel)),
     }
 }
@@ -238,6 +244,29 @@ impl VoiceCall {
     /// Sets the moderation; returns whether it changed.
     pub fn set_moderation(&mut self, moderation: Moderation) -> bool {
         std::mem::replace(&mut self.moderation, moderation) != moderation
+    }
+
+    /// Sets who else is in the call's channel; returns whether it changed.
+    pub fn set_others(&mut self, others: BTreeSet<UserId>, resyncs: u64) -> bool {
+        if *self.others.0 == others && self.others.1 == resyncs {
+            return false;
+        }
+        self.others = (Arc::new(others), resyncs);
+        true
+    }
+
+    /// The call as its sounds follow it.
+    pub fn view(&self) -> CallView {
+        CallView {
+            place: call_place(&self.status),
+            moved: matches!(self.status, CallStatus::Joining { moved: true, .. }),
+            connected: matches!(&self.status, CallStatus::Held { media, .. }
+                if matches!(media.state, Some(EngineState::Connected { .. }))),
+            others: Arc::clone(&self.others.0),
+            resyncs: self.others.1,
+            muted: self.controls.muted(),
+            deafened: self.controls.deafened(),
+        }
     }
 
     /// Whether a mute or deafen press at `now` may act; one over the
@@ -359,6 +388,7 @@ pub struct VoiceRoster {
     /// there (a counter).
     arrived: HashMap<UserId, (ChannelId, u64)>,
     next: u64,
+    resyncs: u64,
 }
 
 impl VoiceRoster {
@@ -404,6 +434,23 @@ impl VoiceRoster {
             self.arrived.insert(r.user_id, (r.channel_id, self.next));
         }
         self.rows = rows;
+    }
+
+    /// Notes how often the server sent the roster again as a whole.
+    pub fn set_resyncs(&mut self, resyncs: u64) {
+        self.resyncs = resyncs;
+    }
+
+    /// Everyone but `me` in `channel`, and how often the whole roster came
+    /// again.
+    pub fn others(&self, channel: ChannelId, me: Option<UserId>) -> (BTreeSet<UserId>, u64) {
+        let others = self
+            .rows
+            .iter()
+            .filter(|r| r.channel_id == channel && Some(r.user_id) != me)
+            .map(|r| r.user_id)
+            .collect();
+        (others, self.resyncs)
     }
 
     /// Forgets `session`'s roster.
@@ -502,6 +549,7 @@ mod tests {
             CallStatus::Joining {
                 session: sid(),
                 channel: ch(10),
+                moved: false,
             },
             t0,
         );
@@ -574,6 +622,7 @@ mod tests {
             CallStatus::Joining {
                 session: sid(),
                 channel: ch(10),
+                moved: false,
             },
             t0,
         );
@@ -584,6 +633,7 @@ mod tests {
             CallStatus::Joining {
                 session: sid(),
                 channel: ch(10),
+                moved: false,
             },
             t0 + Duration::from_secs(60),
         );
@@ -610,6 +660,7 @@ mod tests {
             CallStatus::Joining {
                 session: other,
                 channel: ch(10),
+                moved: false,
             },
             at,
         );
@@ -645,6 +696,7 @@ mod tests {
             CallStatus::Joining {
                 session: sid(),
                 channel: ch(10),
+                moved: false,
             },
             later,
         );
@@ -704,6 +756,7 @@ mod tests {
             CallStatus::Joining {
                 session: sid(),
                 channel: ch(10),
+                moved: false,
             },
             t0,
         );
@@ -814,6 +867,7 @@ mod tests {
             CallStatus::Joining {
                 session: sid(),
                 channel: ch(10),
+                moved: false,
             },
             t1,
         );

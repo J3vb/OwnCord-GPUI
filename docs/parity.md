@@ -125,12 +125,12 @@ Settings rows are the settings tabs of the current client.
 | Feature | Status |
 | --- | --- |
 | In-app toasts | done (UI-35, D-230): cards with an icon in the bottom right corner; information, success and warning leave after 5 s, errors stay until closed, hover holds, repeats count, five at most, optional second line and button. Used for: a refused group action, a direct message that could not be opened, a copied message text or user ID |
-| Desktop notifications | partial: Linux adapter (replace per channel, click opens the channel) built and tested; Windows toasts (replace per channel by tag, click opens the channel through the `owncord-next://` link) built; the when-to-notify rules (a port of the current client's, D-44) built, tested and wired: live messages, activity and mention rises become popups, a webhook named by its byline and marked BOT; channels of a server that is not the one shown, DMs and threads are not known by name yet; flash and chime planned only; the Settings > Notifications switch turns popups off |
+| Desktop notifications | partial: Linux adapter (replace per channel, click opens the channel) built and tested; Windows toasts (replace per channel by tag, click opens the channel through the `owncord-next://` link) built; the when-to-notify rules (a port of the current client's, D-44) built, tested and wired: live messages, activity and mention rises become popups, a webhook named by its byline and marked BOT; channels of a server that is not the one shown, DMs and threads are not known by name yet; shown without the OS sound; the Settings > Notifications switches turn popups off and suppress @everyone and @here |
 | Unread badge | partial: sidebar channel rows and server tabs; the count (unread mentions plus every unread direct message, over all signed-in servers) shows on the taskbar (Windows: an overlay with 1 to 9, then "9+"; Linux: the dock's launcher count on KDE Plasma and Ubuntu's dock) and on the tray (a red dot on the icon, the "9+" label beside it on GNOME, the count in the tooltip). The Settings > Notifications switch turns the taskbar badge off (the tray keeps its count). Not yet: a muted DM counting its mentions only, a channel set to "nothing" dropping its mentions, followed threads |
-| Taskbar flash / attention | not started |
+| Taskbar flash / attention | done: the taskbar button (Windows) or the window's urgency hint (X11, Wayland) for what alerts you while the app is not in front; its own switch |
 | Per-channel notification settings | not started |
 | Server default notification level | not started |
-| Sounds | not started |
+| Sounds | partial (UI-37, D-231): message and mention chimes; your own and others' joins and leaves, a moderator's move, mute and deafen, a call that drops and comes back; Modern and Classic style, one volume, a switch and a play button per sound, on the chosen output device; silent on Do Not Disturb and while deafened. Not yet: incoming call ring and ringback, stream and push-to-talk sounds (with those features) |
 | Web push (phone) | out: Android-only (non-goal) |
 
 ## Voice (text-less audio rooms)
@@ -184,7 +184,7 @@ Settings rows are the settings tabs of the current client.
 | Settings tab: Accessibility | not started |
 | Settings tab: Voice & Video | partial: input and output device pickers (a change applies from the next call); volumes, camera, noise suppression and the rest not started |
 | Settings tab: Text & Images | not started |
-| Settings tab: Notifications | partial: Desktop notifications and Unread badge switches (On / Off) that apply at once; sounds, taskbar flash and per-channel levels not started |
+| Settings tab: Notifications | partial: Desktop notifications, Flash taskbar, Suppress @everyone and @here and Unread badge switches; sound volume, style and tiles (UI-37); all apply at once. Not yet: notification levels, muted channels |
 | Settings tab: Keybinds | partial: read-only list of the working shortcuts (Quick switcher, previous / next channel, close overlay, edit last message) read from the keymap; rebinding, push to talk and global mute and deafen keys not started |
 | Settings tab: Streamer mode | not started |
 | Settings tab: Advanced | not started |

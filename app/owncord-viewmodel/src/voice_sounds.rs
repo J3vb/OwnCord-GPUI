@@ -1,0 +1,358 @@
+//! When the call makes a sound (D-231): your own join, move and leave,
+//! someone else's, your mute and deafen, and the connection dropping and
+//! coming back. Pure: a [`CallView`] and the time go in, sounds come out.
+//!
+//! The rules follow J3vb/OwnCord (AGPL-3.0)
+//! `Client/src/features/voice/uiSounds.ts` and `connectionSounds.ts`: a join
+//! sounds when the call connects, never on the click; a switch to another
+//! channel sounds only there; a roster the server sent again as a whole
+//! makes no sound; a deafen owns its moment (the mute it implies is not
+//! heard), and while deafened nothing else is.
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use owncord_client::sounds::AppSound;
+use owncord_client::types::{ChannelId, SessionId, UserId};
+
+/// How long the user's own leave waits before it sounds: a moderator's move
+/// arrives as a leave and, right behind it, the move.
+pub const LEAVE_GRACE: Duration = Duration::from_millis(250);
+/// How long a dropped call must still be away before the lost sound plays;
+/// a resume within it is a hiccup nobody needs to hear about.
+pub const LOST_GRACE: Duration = Duration::from_millis(800);
+
+type Place = (SessionId, ChannelId);
+
+/// The parts of the call an edge is measured on.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CallView {
+    /// The call's session and channel; `None` without a call.
+    pub place: Option<Place>,
+    /// The call is being joined because a moderator moved the user there.
+    pub moved: bool,
+    /// The media connection is up.
+    pub connected: bool,
+    /// Everyone else in the call's channel.
+    pub others: Arc<BTreeSet<UserId>>,
+    /// How often the server sent the whole roster again.
+    pub resyncs: u64,
+    /// The user's own mute.
+    pub muted: bool,
+    /// The user's own deafen.
+    pub deafened: bool,
+}
+
+/// Tracks the call and says what each change sounds like. `play` tries one
+/// sound (the switches and Do Not Disturb are its business) and returns
+/// whether it was heard.
+#[derive(Debug, Default)]
+pub struct VoiceSounds {
+    last: CallView,
+    /// The channel whose join was announced: the one the user is in for
+    /// real. A failed join never sets it, so its end is no leave.
+    announced: Option<Place>,
+    /// The channel a moderator is moving the user to.
+    moving: Option<Place>,
+    /// The user's own leave, waiting for [`LEAVE_GRACE`].
+    leave: Option<(SessionId, Instant)>,
+    /// The call that dropped, waiting for [`LOST_GRACE`].
+    lost: Option<Instant>,
+    /// The drop was heard: coming back is too.
+    lost_heard: bool,
+}
+
+impl VoiceSounds {
+    /// Starts from `now_in`, silently.
+    #[must_use]
+    pub fn new(now_in: CallView) -> Self {
+        Self {
+            announced: now_in.place.filter(|_| now_in.connected),
+            last: now_in,
+            ..Self::default()
+        }
+    }
+
+    /// When [`Self::poll`] has something to do, if ever.
+    #[must_use]
+    pub fn due(&self) -> Option<Instant> {
+        self.leave
+            .map(|(_, at)| at)
+            .into_iter()
+            .chain(self.lost)
+            .min()
+    }
+
+    /// The call changed to `next` at `now`.
+    pub fn update(&mut self, next: CallView, now: Instant, play: &mut dyn FnMut(AppSound) -> bool) {
+        let prev = std::mem::replace(&mut self.last, next.clone());
+        let own = self.own_edge(&next, now);
+        let back = self.link(&prev, &next, now);
+        if next.deafened != prev.deafened {
+            play(if next.deafened {
+                AppSound::Deafen
+            } else {
+                AppSound::Undeafen
+            });
+            return;
+        }
+        if next.deafened {
+            return;
+        }
+        let edge = if back {
+            Some(AppSound::Join)
+        } else if own.is_some() || next.place != prev.place {
+            own
+        } else {
+            others_edge(&prev, &next).or_else(|| {
+                (next.muted != prev.muted).then_some(if next.muted {
+                    AppSound::Mute
+                } else {
+                    AppSound::Unmute
+                })
+            })
+        };
+        if let Some(sound) = edge {
+            play(sound);
+        }
+    }
+
+    /// Plays what came due at `now`. A leave because its session ended (a
+    /// sign-out) is not heard: `signed_in` says whether one still runs.
+    pub fn poll(
+        &mut self,
+        now: Instant,
+        signed_in: impl Fn(SessionId) -> bool,
+        play: &mut dyn FnMut(AppSound) -> bool,
+    ) {
+        if let Some((session, at)) = self.leave
+            && at <= now
+        {
+            self.leave = None;
+            if signed_in(session) && !self.last.deafened {
+                play(AppSound::Leave);
+            }
+        }
+        if self.lost.is_some_and(|at| at <= now) {
+            self.lost = None;
+            self.lost_heard = !self.last.deafened && play(AppSound::ConnectionLost);
+        }
+    }
+
+    /// The user's own join or move, if `next` is one. A leave is only
+    /// scheduled.
+    fn own_edge(&mut self, next: &CallView, now: Instant) -> Option<AppSound> {
+        let Some(place) = next.place else {
+            self.moving = None;
+            if let Some((session, _)) = self.announced.take() {
+                self.leave = Some((session, now + LEAVE_GRACE));
+            }
+            return None;
+        };
+        if next.moved {
+            self.moving = Some(place);
+            self.leave = None;
+        }
+        if !next.connected || self.announced == Some(place) {
+            return None;
+        }
+        self.announced = Some(place);
+        Some(if self.moving.take() == Some(place) {
+            AppSound::Moved
+        } else {
+            AppSound::Join
+        })
+    }
+
+    /// Follows the connection of the call the user is in. Returns whether
+    /// it is back after a drop that was heard.
+    fn link(&mut self, prev: &CallView, next: &CallView, now: Instant) -> bool {
+        if next.place.is_none() || next.place != prev.place {
+            self.lost = None;
+            self.lost_heard = false;
+            return false;
+        }
+        if prev.connected && !next.connected {
+            self.lost = Some(now + LOST_GRACE);
+        }
+        if !next.connected {
+            return false;
+        }
+        self.lost = None;
+        std::mem::take(&mut self.lost_heard)
+    }
+}
+
+/// Someone else joined or left the channel the user stayed in.
+fn others_edge(prev: &CallView, next: &CallView) -> Option<AppSound> {
+    if next.place.is_none() || next.resyncs != prev.resyncs {
+        return None;
+    }
+    if next.others.difference(&prev.others).next().is_some() {
+        Some(AppSound::Join)
+    } else if prev.others.difference(&next.others).next().is_some() {
+        Some(AppSound::Leave)
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn place(channel: i64) -> Option<Place> {
+        Some((SessionId::new(1).unwrap(), ChannelId::new(channel).unwrap()))
+    }
+
+    fn joining(channel: i64) -> CallView {
+        CallView {
+            place: place(channel),
+            ..CallView::default()
+        }
+    }
+
+    fn within(channel: i64, others: &[i64]) -> CallView {
+        CallView {
+            connected: true,
+            others: Arc::new(others.iter().map(|u| UserId::new(*u).unwrap()).collect()),
+            ..joining(channel)
+        }
+    }
+
+    /// Drives the rules and writes down what is heard.
+    struct Call {
+        rules: VoiceSounds,
+        now: Instant,
+        heard: Vec<AppSound>,
+        /// Everything is switched off.
+        off: bool,
+        signed_in: bool,
+    }
+
+    impl Call {
+        fn new(view: CallView) -> Self {
+            Self {
+                rules: VoiceSounds::new(view),
+                now: Instant::now(),
+                heard: Vec::new(),
+                off: false,
+                signed_in: true,
+            }
+        }
+
+        fn to(&mut self, view: CallView) -> Vec<AppSound> {
+            let (heard, off) = (&mut self.heard, self.off);
+            self.rules.update(view, self.now, &mut |s| {
+                if !off {
+                    heard.push(s);
+                }
+                !off
+            });
+            std::mem::take(&mut self.heard)
+        }
+
+        fn wait(&mut self, time: Duration) -> Vec<AppSound> {
+            self.now += time;
+            let (heard, off, signed_in) = (&mut self.heard, self.off, self.signed_in);
+            self.rules.poll(self.now, |_| signed_in, &mut |s| {
+                if !off {
+                    heard.push(s);
+                }
+                !off
+            });
+            std::mem::take(&mut self.heard)
+        }
+    }
+
+    #[test]
+    fn your_join_sounds_when_it_connects_and_your_leave_after_it() {
+        let mut c = Call::new(CallView::default());
+        assert!(c.to(joining(7)).is_empty(), "not on the click");
+        assert_eq!(c.to(within(7, &[2])), [AppSound::Join]);
+        // A switch: only the join of the new channel.
+        assert!(c.to(joining(8)).is_empty());
+        assert_eq!(c.to(within(8, &[])), [AppSound::Join]);
+        assert!(c.to(CallView::default()).is_empty());
+        assert_eq!(c.wait(LEAVE_GRACE), [AppSound::Leave]);
+        assert_eq!(c.rules.due(), None);
+        // A join that never connects makes no sound, nor does its end.
+        assert!(c.to(joining(7)).is_empty());
+        assert!(c.to(CallView::default()).is_empty());
+        assert_eq!(c.rules.due(), None);
+    }
+
+    /// Edge case: a moderator's move is a leave with the move behind it.
+    #[test]
+    fn a_move_has_its_own_sound_and_a_sign_out_has_none() {
+        let mut c = Call::new(within(7, &[]));
+        assert!(c.to(CallView::default()).is_empty());
+        let moved = CallView {
+            moved: true,
+            ..joining(8)
+        };
+        assert!(c.to(moved).is_empty());
+        assert!(c.wait(LEAVE_GRACE).is_empty());
+        assert_eq!(c.to(within(8, &[])), [AppSound::Moved]);
+        c.signed_in = false;
+        assert!(c.to(CallView::default()).is_empty());
+        assert!(c.wait(LEAVE_GRACE).is_empty());
+    }
+
+    #[test]
+    fn others_are_heard_but_not_a_roster_sent_again() {
+        let mut c = Call::new(within(7, &[2]));
+        assert_eq!(c.to(within(7, &[2, 3])), [AppSound::Join]);
+        assert_eq!(c.to(within(7, &[3])), [AppSound::Leave]);
+        let again = CallView {
+            resyncs: 1,
+            ..within(7, &[2, 3, 4])
+        };
+        assert!(c.to(again.clone()).is_empty());
+        assert!(c.to(again).is_empty());
+        // Nobody else is heard without a call.
+        let mut c = Call::new(CallView::default());
+        assert!(c.to(CallView::default()).is_empty());
+    }
+
+    #[test]
+    fn a_deafen_owns_its_moment_and_silences_the_rest() {
+        let mut c = Call::new(within(7, &[]));
+        let set = |muted, deafened, others: &[i64]| CallView {
+            muted,
+            deafened,
+            ..within(7, others)
+        };
+        assert_eq!(c.to(set(true, false, &[])), [AppSound::Mute]);
+        assert_eq!(c.to(set(false, false, &[])), [AppSound::Unmute]);
+        assert_eq!(c.to(set(true, true, &[])), [AppSound::Deafen]);
+        assert!(c.to(set(true, true, &[2])).is_empty());
+        assert_eq!(c.to(set(false, false, &[2])), [AppSound::Undeafen]);
+    }
+
+    /// Edge case: a short drop, a long one, and one nobody heard.
+    #[test]
+    fn a_dropped_connection_is_heard_only_when_it_lasts() {
+        let mut c = Call::new(within(7, &[]));
+        assert!(c.to(joining(7)).is_empty());
+        assert!(c.wait(LOST_GRACE / 2).is_empty());
+        assert!(c.to(within(7, &[])).is_empty(), "a hiccup");
+        assert_eq!(c.rules.due(), None);
+
+        c.to(joining(7));
+        assert_eq!(c.wait(LOST_GRACE), [AppSound::ConnectionLost]);
+        assert_eq!(c.to(within(7, &[])), [AppSound::Join]);
+
+        c.off = true;
+        c.to(joining(7));
+        c.wait(LOST_GRACE);
+        c.off = false;
+        assert!(c.to(within(7, &[])).is_empty(), "the drop was not heard");
+
+        // Leaving while it is away: the leave, not the drop.
+        c.to(joining(7));
+        c.to(CallView::default());
+        assert_eq!(c.wait(LOST_GRACE), [AppSound::Leave]);
+    }
+}

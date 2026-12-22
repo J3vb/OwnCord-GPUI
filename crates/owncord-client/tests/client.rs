@@ -457,8 +457,16 @@ async fn a_server_move_rejoins_the_new_channel_once() {
     let (client, engine) = start(ClientTimings::default());
     let h = client.handle();
     let sid = held(&server, &h).await;
+    server.script(|s| s.hold_voice_tokens = true);
     server.broadcast("voice_leave", json!({"channel_id": 10, "user_id": 7}));
     server.inject(&json!({"type": "voice_moved", "payload": {"to_channel_id": 12}}).to_string());
+    let moving = CallStatus::Joining {
+        session: sid,
+        channel: ch(12),
+        moved: true,
+    };
+    until("joining 12", || *h.call_status().borrow() == moving).await;
+    server.release_voice_tokens();
     until(
         "held in 12",
         || matches!(h.ownership(sid), CallOwnership::HeldHere(o) if o.channel == ch(12)),
@@ -2622,7 +2630,8 @@ async fn the_call_status_follows_the_join_and_the_engine() {
         *status.borrow(),
         CallStatus::Joining {
             session: sid,
-            channel: ch(10)
+            channel: ch(10),
+            moved: false,
         },
         "from the click"
     );
@@ -2904,7 +2913,8 @@ async fn a_move_to_another_channel_never_shows_idle() {
         *h.call_status().borrow(),
         CallStatus::Joining {
             session: sid,
-            channel: ch(11)
+            channel: ch(11),
+            moved: false,
         }
     );
     until("held in 11", || {

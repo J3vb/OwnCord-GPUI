@@ -170,6 +170,10 @@ fn toast_xml(notice: &OsNotice) -> WinResult<XmlDocument> {
         line.SetInnerText(&HSTRING::from(text.as_str()))?;
         binding.AppendChild(&line)?;
     }
+    // OwnCord plays its own chime (D-231); Windows would add a second one.
+    let audio = doc.CreateElement(&HSTRING::from("audio"))?;
+    audio.SetAttribute(&HSTRING::from("silent"), &HSTRING::from("true"))?;
+    toast.AppendChild(&audio)?;
     Ok(doc)
 }
 
@@ -213,6 +217,7 @@ mod tests {
         );
         assert!(xml.contains("<text>#general &lt;x&gt;</text>"), "{xml}");
         assert!(xml.contains("owl: a &amp; b"), "{xml}");
+        assert!(xml.contains(r#"<audio silent="true"/>"#), "{xml}");
         let plain = toast_xml(&notice(None))
             .unwrap()
             .GetXml()

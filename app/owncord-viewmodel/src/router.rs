@@ -215,11 +215,10 @@ impl ViewModels {
         let mut pins = false;
         for delta in &group.deltas {
             match &delta.kind {
-                DeltaKind::VoiceRosterChanged { roster } => {
-                    self.rosters
-                        .entry(session)
-                        .or_default()
-                        .set(session, Arc::clone(roster));
+                DeltaKind::VoiceRosterChanged { roster, resyncs } => {
+                    let known = self.rosters.entry(session).or_default();
+                    known.set(session, Arc::clone(roster));
+                    known.set_resyncs(*resyncs);
                     voice = true;
                 }
                 DeltaKind::ChannelTreeChanged { .. } | DeltaKind::ChannelRemoved { .. } => {
@@ -324,7 +323,7 @@ impl ViewModels {
         }
         if voice {
             out.tree |= self.refresh_voice(cx);
-            self.refresh_moderation(cx);
+            self.refresh_call(cx);
         }
         if out.tree {
             self.tree.update(cx, |_, cx| cx.notify());
@@ -445,12 +444,22 @@ impl ViewModels {
         });
     }
 
-    /// Takes a moderator's mute or deafen of the user from the call's
-    /// session roster.
-    fn refresh_moderation(&mut self, cx: &mut App) {
+    /// Takes a moderator's mute or deafen of the user, and who else is in
+    /// the call, from the call's session roster.
+    fn refresh_call(&mut self, cx: &mut App) {
         let moderation = self.moderation_now(cx);
+        let (others, resyncs) = self
+            .voice
+            .read(cx)
+            .view()
+            .place
+            .and_then(|(session, channel)| {
+                let me = self.me(session, cx);
+                Some(self.rosters.get(&session)?.others(channel, me))
+            })
+            .unwrap_or_default();
         self.voice.update(cx, |v, cx| {
-            if v.set_moderation(moderation) {
+            if v.set_moderation(moderation) | v.set_others(others, resyncs) {
                 cx.notify();
             }
         });
@@ -498,7 +507,7 @@ impl ViewModels {
         if ring(self, cx) != before && self.refresh_voice(cx) {
             self.tree.update(cx, |_, cx| cx.notify());
         }
-        self.refresh_moderation(cx);
+        self.refresh_call(cx);
     }
 
     /// A moderator's mute or deafen of the user in the held call, from the

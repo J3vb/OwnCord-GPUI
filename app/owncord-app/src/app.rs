@@ -162,6 +162,12 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         let pump = start_pump(&models, handle.deltas(), wake, drain, cx);
         let mut watchers = publish_navigation(&models, &handle, cx);
         watch_call(&handle, &models, cx);
+        watchers.push(crate::sounds::install(
+            Arc::new(crate::voice::SoundDevice::default()),
+            handle.settings(),
+            &models,
+            cx,
+        ));
         let registry = Rc::new(destinations(&models, &handle, &persistence, cx));
         install_quit(
             handle.clone(),

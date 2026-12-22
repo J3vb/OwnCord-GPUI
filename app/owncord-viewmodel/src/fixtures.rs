@@ -172,6 +172,7 @@ pub fn ready(session: SessionId, count: usize) -> DeltaGroup {
                 screenshare: false,
             })
             .collect(),
+        resyncs: 0,
     });
     kinds.push(DeltaKind::WindowSnapshot {
         window: WindowKey(id(GENERAL, ChannelId::new)),
@@ -234,6 +235,7 @@ pub fn call(
             CallStatus::Joining {
                 session,
                 channel: owner.channel,
+                moved: false,
             },
             started,
             cx,

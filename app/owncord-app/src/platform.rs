@@ -50,6 +50,18 @@ impl MainWindow {
 
 impl gpui::Global for MainWindow {}
 
+/// Asks the OS to draw attention to the main window (a flashing taskbar
+/// button), until it is activated. Nothing happens while it is active, or
+/// closed to the tray.
+pub fn flash(cx: &mut App) {
+    let window = cx.try_global::<MainWindow>().and_then(|w| w.handle);
+    if let Some(window) = window {
+        window
+            .update(cx, |_, window, _| window.request_attention())
+            .ok();
+    }
+}
+
 /// Opens the main window again (after close-to-tray, D-42).
 pub struct ReopenMain(pub Rc<dyn Fn(&mut App)>);
 

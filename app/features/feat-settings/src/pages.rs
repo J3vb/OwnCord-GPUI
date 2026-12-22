@@ -2,8 +2,11 @@
 //! and row look (UI-15: bordered panels with a caps heading strip; a row is
 //! a label and an optional description left, the control right).
 
+use std::rc::Rc;
+
 use gpui::{
-    AnyElement, App, FontWeight, IntoElement, ParentElement as _, SharedString, Styled as _, div,
+    AnyElement, App, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::settings::registry;
@@ -44,16 +47,6 @@ pub const BUILT: &[SettingsTab] = &[
 /// The tab the user bar's settings button opens.
 pub const FIRST: SettingsTab = SettingsTab::Account;
 
-/// The Notifications page's switches: key and label. Sounds and taskbar
-/// flash join once this client plays sounds and flashes (no dead UI).
-pub const NOTIFICATION_SWITCHES: &[(&str, Key)] = &[
-    (
-        registry::DESKTOP_NOTIFICATIONS,
-        Key::SettingsDesktopNotifications,
-    ),
-    (registry::UNREAD_BADGE, Key::SettingsUnreadBadge),
-];
-
 /// The settings a page shows, with their labels: the search matches them.
 pub fn page_settings(tab: SettingsTab) -> &'static [(&'static str, Key)] {
     match tab {
@@ -64,7 +57,7 @@ pub fn page_settings(tab: SettingsTab) -> &'static [(&'static str, Key)] {
             ("", Key::ProfileAbout),
             ("", Key::ProfileBannerColour),
         ],
-        SettingsTab::Notifications => NOTIFICATION_SWITCHES,
+        SettingsTab::Notifications => crate::notifications::SEARCH_LABELS,
         SettingsTab::PrivacySafety => &[
             ("", Key::PrivacyDmHeading),
             ("", Key::PrivacyAllowDms),
@@ -201,6 +194,88 @@ pub fn row(
                 })),
         )
         .child(div().flex_none().child(control))
+        .into_any_element()
+}
+
+/// The options of an On | Off control, on first.
+pub const ON_OFF: &[(&str, Key)] = &[("on", Key::SettingOn), ("off", Key::SettingOff)];
+
+/// What a [`segments`] control does with the option picked.
+pub type SetSegment = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+
+/// A squared segmented control `settings-<name>` (UI-15): one segment per
+/// `options` (id suffix and label) with `chosen` lit. `set` runs with the
+/// one picked, by click, Enter or Space; the left and right arrows step to
+/// its neighbour. A disabled one shows its value and takes no input.
+#[allow(clippy::too_many_arguments, reason = "one drawing helper")]
+pub fn segments(
+    name: &str,
+    options: &[(&'static str, Key)],
+    focus: &[FocusHandle],
+    chosen: usize,
+    enabled: bool,
+    set: SetSegment,
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
+    let t = *Theme::of(cx);
+    let c = t.colors;
+    let count = options.len();
+    let segments = options
+        .iter()
+        .zip(focus)
+        .enumerate()
+        .map(|(i, (&(suffix, label), focus))| {
+            let on = i == chosen;
+            let id = SharedString::from(format!("settings-{name}-{suffix}"));
+            let sel = id.to_string();
+            let (click, keys) = (Rc::clone(&set), Rc::clone(&set));
+            div()
+                .id(id)
+                .debug_selector(move || sel.clone())
+                .min_w(px(52.))
+                .h(px(28.))
+                .px(px(10.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(t.text.sm)
+                .when(i > 0, |d| d.border_l_1().border_color(c.border))
+                .map(|d| {
+                    if on {
+                        d.bg(c.accent).text_color(c.on_accent)
+                    } else {
+                        d.text_color(c.text_muted)
+                    }
+                })
+                .when(!enabled, |d| d.opacity(0.5))
+                .when(enabled, |d| {
+                    d.track_focus(focus)
+                        .cursor_pointer()
+                        .when(!on, |d| d.hover(move |s| s.bg(c.bg_hover)))
+                        .when(focus.is_focused(window), |d| {
+                            d.border_1().border_color(c.focus_ring)
+                        })
+                        .on_click(move |_, window, cx| click(i, window, cx))
+                        .on_key_down(move |ev, window, cx| {
+                            let to = match ev.keystroke.key.as_str() {
+                                "enter" | "space" => i,
+                                "left" => (chosen + count - 1) % count,
+                                "right" => (chosen + 1) % count,
+                                _ => return,
+                            };
+                            keys(to, window, cx);
+                            cx.stop_propagation();
+                        })
+                })
+                .child(Text::new(label).resolve())
+        });
+    div()
+        .flex()
+        .overflow_hidden()
+        .border_1()
+        .border_color(c.border)
+        .children(segments)
         .into_any_element()
 }
 

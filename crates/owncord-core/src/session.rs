@@ -2548,6 +2548,7 @@ impl Task {
                     self.voice(VoiceSignal::State(s));
                 }
                 if changed {
+                    self.domain.voice_resynced();
                     let d = vec![self.domain.voice_roster_changed()];
                     self.emit(d);
                 }

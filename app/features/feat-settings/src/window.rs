@@ -31,6 +31,7 @@ use owncord_viewmodel::{SettingsGroup, SettingsTab, ViewModels};
 use crate::SettingsActions;
 use crate::actions::{CloseSettings, FocusNext, FocusPrev, SETTINGS_CONTEXT};
 use crate::keybinds;
+use crate::notifications::NotificationsPage;
 use crate::pages::{self, BUILT, row, section, tab_label};
 use crate::privacy::{self, DmSwitch, Load, PrivacyState};
 use crate::profile::{self, ProfileEditor, ProfileValues, SaveState};
@@ -72,8 +73,8 @@ pub struct SettingsWindow {
     tab_focus: Vec<FocusHandle>,
     /// One focus stop per theme tile, in `pages::THEME_TILES` order.
     theme_focus: Vec<FocusHandle>,
-    /// The On and Off segments of each Notifications switch.
-    switch_focus: Vec<[FocusHandle; 2]>,
+    /// The Notifications page.
+    notifications: Entity<NotificationsPage>,
     /// Privacy & safety, for one session.
     privacy: PrivacyState,
     /// Counts privacy loads, so a late reply from an earlier one is dropped.
@@ -139,9 +140,16 @@ impl SettingsWindow {
                 }
                 this.was_open = open;
                 this.load_privacy_if_shown(cx);
+                if this.shown_tab(cx) != Some(SettingsTab::Notifications) {
+                    this.notifications.update(cx, |n, cx| n.stop_preview(cx));
+                }
                 cx.notify();
             }),
         ];
+        let notifications = {
+            let actions = Rc::clone(&actions);
+            cx.new(|cx| NotificationsPage::new(actions, cx))
+        };
         let mut this = Self {
             models,
             actions,
@@ -160,15 +168,7 @@ impl SettingsWindow {
                 std::array::from_fn(|_| cx.focus_handle().tab_stop(true))
             }),
             block_focus: HashMap::new(),
-            switch_focus: pages::NOTIFICATION_SWITCHES
-                .iter()
-                .map(|_| {
-                    [
-                        cx.focus_handle().tab_stop(true),
-                        cx.focus_handle().tab_stop(true),
-                    ]
-                })
-                .collect(),
+            notifications,
             theme_focus: pages::THEME_TILES
                 .iter()
                 .map(|_| cx.focus_handle().tab_stop(true))
@@ -197,6 +197,7 @@ impl SettingsWindow {
         window.focus(&self.focus, cx);
         self.search.set_value("", window, cx);
         self.reload_devices(cx);
+        self.notifications.update(cx, |n, cx| n.opened(window, cx));
         self.sync_profile(window, cx);
     }
 
@@ -1260,31 +1261,6 @@ impl SettingsWindow {
         section(Key::ProfileHeading, [body], cx)
     }
 
-    /// Sets the on/off setting `key`.
-    pub fn set_switch(&mut self, key: &'static str, on: bool, cx: &mut Context<Self>) {
-        self.actions.store().set(key, SettingValue::Bool(on)).ok();
-        cx.notify();
-    }
-
-    /// A squared On | Off segmented control for the setting `key` (UI-15).
-    fn switch(
-        &self,
-        i: usize,
-        key: &'static str,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let on = self
-            .actions
-            .store()
-            .get(key)
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        let name = key.rsplit('.').next().unwrap_or(key);
-        let set: SetSwitch = Rc::new(move |this, value, cx| this.set_switch(key, value, cx));
-        self.on_off(name, &self.switch_focus[i], on, true, set, window, cx)
-    }
-
     /// The On | Off control drawn for `name` (`settings-<name>-on|off`):
     /// `set` runs with the value picked; a disabled one shows its value
     /// and takes no input.
@@ -1299,67 +1275,20 @@ impl SettingsWindow {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let t = *Theme::of(cx);
-        let c = t.colors;
-        let segments = [(true, Key::SettingOn), (false, Key::SettingOff)]
-            .into_iter()
-            .enumerate()
-            .map(|(j, (value, label))| {
-                let chosen = on == value;
-                let focus = focus[j].clone();
-                let id = SharedString::from(format!(
-                    "settings-{name}-{}",
-                    if value { "on" } else { "off" }
-                ));
-                let sel = id.to_string();
-                let (click, key_set) = (set.clone(), set.clone());
-                div()
-                    .id(id)
-                    .debug_selector(move || sel.clone())
-                    .min_w(px(52.))
-                    .h(px(28.))
-                    .px(px(10.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(t.text.sm)
-                    .when(j == 1, |d| d.border_l_1().border_color(c.border))
-                    .map(|d| {
-                        if chosen {
-                            d.bg(c.accent).text_color(c.on_accent)
-                        } else {
-                            d.text_color(c.text_muted)
-                        }
-                    })
-                    .when(!enabled, |d| d.opacity(0.5))
-                    .when(enabled, |d| {
-                        d.track_focus(&focus)
-                            .cursor_pointer()
-                            .when(!chosen, |d| d.hover(move |s| s.bg(c.bg_hover)))
-                            .when(focus.is_focused(window), |d| {
-                                d.border_1().border_color(c.focus_ring)
-                            })
-                            .on_click(cx.listener(move |this, _, _, cx| click(this, value, cx)))
-                            .on_key_down(cx.listener(
-                                move |this, ev: &gpui::KeyDownEvent, _, cx| {
-                                    match ev.keystroke.key.as_str() {
-                                        "enter" | "space" => key_set(this, value, cx),
-                                        "left" | "right" => key_set(this, !on, cx),
-                                        _ => return,
-                                    }
-                                    cx.stop_propagation();
-                                },
-                            ))
-                    })
-                    .child(Text::new(label).resolve())
-            });
-        div()
-            .flex()
-            .overflow_hidden()
-            .border_1()
-            .border_color(c.border)
-            .children(segments)
-            .into_any_element()
+        let me = cx.entity().downgrade();
+        let set: pages::SetSegment = Rc::new(move |i, _, cx| {
+            me.update(cx, |this, cx| set(this, i == 0, cx)).ok();
+        });
+        pages::segments(
+            name,
+            pages::ON_OFF,
+            focus,
+            usize::from(!on),
+            enabled,
+            set,
+            window,
+            cx,
+        )
     }
 
     /// Asks the server for the privacy page of the active session when it
@@ -1703,22 +1632,7 @@ impl SettingsWindow {
                 .into_iter()
                 .chain(self.blocks_section(cx))
                 .collect(),
-            SettingsTab::Notifications => {
-                let descriptions = [
-                    Key::SettingsDesktopNotificationsDesc,
-                    Key::SettingsUnreadBadgeDesc,
-                ];
-                let rows: Vec<AnyElement> = pages::NOTIFICATION_SWITCHES
-                    .iter()
-                    .zip(descriptions)
-                    .enumerate()
-                    .map(|(i, (&(key, label), desc))| {
-                        let control = self.switch(i, key, window, cx);
-                        row(label, Some(Text::new(desc).resolve()), control, cx)
-                    })
-                    .collect();
-                vec![section(Key::SettingsNotificationsHeading, rows, cx)]
-            }
+            SettingsTab::Notifications => vec![self.notifications.clone().into_any_element()],
             SettingsTab::Keybinds => keybinds_page(cx),
             SettingsTab::Account => vec![self.profile_page(window, cx)],
             SettingsTab::Appearance => {

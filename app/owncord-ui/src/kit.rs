@@ -15,6 +15,7 @@ use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox as KitCheckbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::{Icon as KitIcon, Sizable as _};
 
 use crate::text::{Text, UserText};
@@ -75,7 +76,9 @@ gpui_kit::assets::icon_assets!(
         Pause,
         VolumeX,
         AtSign,
-        Megaphone
+        Megaphone,
+        LogIn,
+        Square
     ]
 );
 
@@ -271,6 +274,63 @@ impl TextField {
     /// it (the top bar's search).
     pub fn render_plain(&self, id: ElementId) -> impl IntoElement + use<> {
         Input::new(&self.state).id(id).appearance(false).small()
+    }
+}
+
+/// A horizontal slider over whole numbers. Arrow keys, Home and End move it
+/// while it has the focus.
+#[derive(Clone)]
+pub struct SliderField {
+    state: Entity<SliderState>,
+}
+
+impl SliderField {
+    /// A slider from `min` to `max` at `value`; an arrow key moves it by
+    /// `step`.
+    pub fn new(min: i32, max: i32, step: i32, value: i32, cx: &mut App) -> Self {
+        let state = cx.new(|_| {
+            SliderState::new()
+                .min(min as f32)
+                .max(max as f32)
+                .step(step as f32)
+                .default_value(value as f32)
+        });
+        Self { state }
+    }
+
+    /// Where it stands.
+    pub fn value(&self, cx: &App) -> i32 {
+        self.state.read(cx).value().end().round() as i32
+    }
+
+    /// Moves it; [`Self::on_change`] is not told.
+    pub fn set_value(&self, value: i32, window: &mut Window, cx: &mut App) {
+        if self.value(cx) != value {
+            self.state
+                .update(cx, |s, cx| s.set_value(value as f32, window, cx));
+        }
+    }
+
+    /// Calls `f` with every new value the user gives it, also while they
+    /// drag.
+    pub fn on_change<T: 'static>(
+        &self,
+        cx: &mut Context<T>,
+        f: impl Fn(&mut T, i32, &mut Context<T>) + 'static,
+    ) -> Subscription {
+        cx.subscribe(&self.state, move |this, _, ev: &SliderEvent, cx| {
+            if let SliderEvent::Change(v) = ev {
+                f(this, v.end().round() as i32, cx);
+            }
+        })
+    }
+
+    /// The element, as wide as its parent: an accent bar and a light knob.
+    pub fn render(&self, cx: &App) -> impl IntoElement + use<> {
+        let c = Theme::of(cx).colors;
+        Slider::new(&self.state)
+            .bg(c.accent)
+            .text_color(c.header_primary)
     }
 }
 
