@@ -6705,6 +6705,13 @@ fn a_big_picture_loads_as_the_servers_preview_in_a_message(cx: &mut TestAppConte
     use owncord_client::types::{DeltaKind, ServerPolicies};
     let (_, mut vcx, models, pics, _) = with_pictures(cx, "trip", &["p0"], 0);
     let paths = |pics: &Pics| pics.paths.lock().unwrap().clone();
+    for _ in 0..300 {
+        vcx.run_until_parked();
+        if !paths(&pics).is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
     assert_eq!(paths(&pics), ["/api/v1/files/p0/thumb"]);
     click(&mut vcx, "picture-12-0");
     assert!(drawn_soon(&mut vcx, "image-viewer-picture"));
