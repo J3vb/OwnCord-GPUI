@@ -169,10 +169,11 @@ fn map_theme(t: &ThemeTokens, k: &mut gpui_kit::component::Theme) {
     k.primary_hover = c.accent_hover;
     k.primary_active = c.accent_active;
     k.primary_foreground = c.on_accent;
-    k.button_primary = t.vivid(c.accent);
-    k.button_primary_hover = t.vivid(c.accent_hover);
-    k.button_primary_active = t.vivid(c.accent_active);
-    k.button_primary_foreground = c.on_accent;
+    let button = t.button();
+    k.button_primary = button.rest;
+    k.button_primary_hover = button.hover;
+    k.button_primary_active = button.active;
+    k.button_primary_foreground = button.text;
     k.secondary = c.bg_input;
     k.secondary_hover = c.bg_active;
     k.secondary_active = c.bg_active;

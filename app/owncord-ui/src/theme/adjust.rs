@@ -86,6 +86,35 @@ impl Adjust {
     }
 }
 
+/// A fill in its three states and the text that reads on all of them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Fill {
+    pub rest: Hsla,
+    pub hover: Hsla,
+    pub active: Hsla,
+    pub text: Hsla,
+}
+
+impl Fill {
+    /// Black or white text, whichever reads better on `rest`. Hover and
+    /// pressed move away from the text, so it only ever reads better there.
+    fn of(rest: Hsla) -> Self {
+        let fill = rgb8(rest);
+        let (white, black) = ([255.; 3], [0.; 3]);
+        let (text, away) = if ratio(fill, white) >= ratio(fill, black) {
+            (white, black)
+        } else {
+            (black, white)
+        };
+        Self {
+            rest,
+            hover: from_rgb8(mix(fill, away, 0.15)),
+            active: from_rgb8(mix(fill, away, 0.3)),
+            text: from_rgb8(text),
+        }
+    }
+}
+
 impl ThemeTokens {
     /// The theme as the settings in `adjust` draw it.
     #[must_use]
@@ -121,18 +150,11 @@ impl ThemeTokens {
     fn set_accent(&mut self, hex: u32) {
         let k = &mut self.colors;
         let accent = rgb8(c(hex));
-        let (white, black) = ([255.; 3], [0.; 3]);
-        // Hover and pressed move away from the text on the fill, so the text
-        // only ever reads better there.
-        let (on, away) = if ratio(accent, white) >= ratio(accent, black) {
-            (white, black)
-        } else {
-            (black, white)
-        };
-        k.accent = c(hex);
-        k.on_accent = from_rgb8(on);
-        k.accent_hover = from_rgb8(mix(accent, away, 0.15));
-        k.accent_active = from_rgb8(mix(accent, away, 0.3));
+        let fill = Fill::of(c(hex));
+        k.accent = fill.rest;
+        k.on_accent = fill.text;
+        k.accent_hover = fill.hover;
+        k.accent_active = fill.active;
         let worst = [k.bg_primary, k.bg_secondary, k.bg_tertiary, k.bg_input]
             .map(|s| ratio(accent, rgb8(s)))
             .into_iter()
@@ -167,9 +189,26 @@ impl ThemeTokens {
         k.focus_ring = strong;
     }
 
+    /// The primary button's colours at the chosen saturation. A paler accent
+    /// can be lighter or darker than the accent itself, so its text and its
+    /// other states are worked out again.
+    #[must_use]
+    pub(crate) fn button(&self) -> Fill {
+        let k = &self.colors;
+        if self.adjust.saturation >= 100 {
+            return Fill {
+                rest: k.accent,
+                hover: k.accent_hover,
+                active: k.accent_active,
+                text: k.on_accent,
+            };
+        }
+        Fill::of(self.vivid(k.accent))
+    }
+
     /// `color` at the chosen saturation.
     #[must_use]
-    pub(crate) fn vivid(&self, color: Hsla) -> Hsla {
+    fn vivid(&self, color: Hsla) -> Hsla {
         if self.adjust.saturation >= 100 {
             return color;
         }
@@ -357,6 +396,34 @@ mod tests {
                         reads(rgb8(t.readable_name(c(raw))), &all),
                         "{name}: {raw:06x} at {saturation}"
                     );
+                }
+            }
+        }
+    }
+
+    /// Pure red takes black text, but its grey is dark: white reads there.
+    #[test]
+    fn button_text_reads_at_any_saturation() {
+        for name in NAMES {
+            for saturation in [0, 30, 60, 99, 100] {
+                for accent in [None, Some(0xff0000), Some(0x0000ff), Some(0x00ff00)] {
+                    let t = ThemeTokens::by_name(name).unwrap().adjusted(Adjust {
+                        accent,
+                        saturation,
+                        ..Adjust::default()
+                    });
+                    let b = t.button();
+                    if accent.is_none() && saturation == 100 {
+                        // The palette's own colours, as drawn.
+                        assert_eq!(b.text, t.colors.on_accent);
+                        continue;
+                    }
+                    for fill in [b.rest, b.hover, b.active] {
+                        assert!(
+                            ratio(rgb8(b.text), rgb8(fill)) >= TEXT_MIN,
+                            "{name}: {accent:?} at {saturation}"
+                        );
+                    }
                 }
             }
         }
