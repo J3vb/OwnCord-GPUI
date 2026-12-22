@@ -1,6 +1,7 @@
 //! The shell's views; no business logic.
 
 pub(crate) mod autocomplete;
+pub(crate) mod cached;
 pub mod call;
 pub mod call_card;
 pub mod call_panel;

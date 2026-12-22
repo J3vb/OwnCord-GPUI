@@ -28,6 +28,7 @@ use owncord_ui::{
 };
 use owncord_viewmodel::{Date, DraftKey, GonePlace, TimeZone, ViewModels, today, until_tomorrow};
 
+use super::cached::CachedColumn;
 use super::call_card::may_join;
 use super::conversation::{Conversation, ConversationEvent, ConversationParts};
 use super::message_box::MessageBox;
@@ -152,6 +153,9 @@ pub struct ServerShell {
     /// The who-reacted reads (UI-27).
     pub(crate) reactors: super::reactors::ReactorCache,
     pub(super) member_rows: super::member_rows::MemberRows,
+    /// The channel sidebar and the member list, drawn only on change.
+    sidebar_pane: Entity<CachedColumn>,
+    member_pane: Entity<CachedColumn>,
     /// The confirm dialog last opened.
     pub(crate) confirm: Option<gpui::WeakEntity<owncord_ui::ConfirmDialog>>,
     /// The session the open confirm dialog is about, and the one shown
@@ -517,7 +521,15 @@ impl ServerShell {
             let shell = cx.entity().downgrade();
             cx.new(|cx| UploadTray::new(models, composer, shell, Pane::Main, window, cx))
         };
+        let sidebar_pane = CachedColumn::new(
+            &models,
+            |shell, cx| super::panels::sidebar(shell, cx).into_any_element(),
+            cx,
+        );
+        let member_pane = CachedColumn::new(&models, super::panels::member_list, cx);
         let mut shell = Self {
+            sidebar_pane,
+            member_pane,
             models,
             tray,
             chat,
@@ -635,6 +647,17 @@ impl ServerShell {
     /// The open channel (tests).
     pub fn open_channel(&self) -> Option<ChannelId> {
         self.open.as_ref().map(|o| o.channel)
+    }
+
+    /// Times the sidebar, the member list and the messages were drawn
+    /// (tests).
+    pub fn draws(&self, cx: &gpui::App) -> [u64; 3] {
+        let list = self.open.as_ref().map(|o| o.list.read(cx).draws());
+        [
+            self.sidebar_pane.read(cx).draws(),
+            self.member_pane.read(cx).draws(),
+            list.unwrap_or_default(),
+        ]
     }
 
     /// The typing line's text now (tests).
@@ -837,6 +860,7 @@ impl ServerShell {
                 places: Rc::clone(&self.places),
                 names: Rc::clone(&self.names),
                 today: Rc::clone(&self.today_cell),
+                cached: Some(cx.entity()),
             };
             cx.new(|cx| Conversation::new(parts, cx))
         };
@@ -1415,11 +1439,17 @@ impl Render for ServerShell {
                     .gap(t.space.s2)
                     .px(t.space.s2)
                     .when(fold != Fold::Narrow, |d| {
-                        d.child(super::panels::sidebar(self, cx))
+                        d.child(CachedColumn::column(
+                            &self.sidebar_pane,
+                            t.layout.sidebar_width,
+                        ))
                     })
                     .child(super::messages::main_pane(self, window, cx))
                     .when(members_in_layout, |d| {
-                        d.child(super::panels::member_list(self, cx))
+                        d.child(CachedColumn::column(
+                            &self.member_pane,
+                            t.layout.member_list_width,
+                        ))
                     })
                     .children(pins_docked)
                     .when_some(pins_over, |d, p| {
@@ -1446,7 +1476,10 @@ impl Render for ServerShell {
                             overlay(div())
                                 .debug_selector(|| "member-overlay".into())
                                 .right(t.space.s2)
-                                .child(super::panels::member_list(self, cx)),
+                                .child(CachedColumn::column(
+                                    &self.member_pane,
+                                    t.layout.member_list_width,
+                                )),
                         )
                     })
                     .when(self.sidebar_overlay, |d| {
@@ -1454,7 +1487,10 @@ impl Render for ServerShell {
                             overlay(div())
                                 .debug_selector(|| "sidebar-overlay".into())
                                 .left(t.space.s2)
-                                .child(super::panels::sidebar(self, cx)),
+                                .child(CachedColumn::column(
+                                    &self.sidebar_pane,
+                                    t.layout.sidebar_width,
+                                )),
                         )
                     }),
             )

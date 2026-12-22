@@ -1,7 +1,7 @@
 //! The offline banner (UI-07): under the channel header's top edge while a
 //! connection that was up is being won back, with the retry countdown and
-//! Retry now, and before a restart the server announced. Its own view, so the once-a-second countdown redraws only the
-//! banner.
+//! Retry now, and before a restart the server announced. Its own view: the once-a-second countdown leaves
+//! the cached parts alone (G-781).
 
 use std::rc::Rc;
 use std::time::{Duration, Instant};
