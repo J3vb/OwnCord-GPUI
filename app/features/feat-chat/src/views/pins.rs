@@ -13,7 +13,7 @@ use gpui::{
     ParentElement as _, StatefulInteractiveElement as _, Styled as _, Task, div,
     prelude::FluentBuilder as _, px,
 };
-use owncord_client::types::{ChannelId, MessageAction, MessageId, MessageRow, SessionId};
+use owncord_client::types::{ChannelId, MessageId, MessageRow, SessionId};
 use owncord_ui::components::{AuthorTag, Avatar};
 use owncord_ui::kit::IconName;
 use owncord_ui::{Button, ButtonKind, Key, RichTextView, Text, Theme, UserText};
@@ -241,18 +241,9 @@ impl ServerShell {
     /// Unpins `row` (a card's Unpin). The card stays until the server's
     /// pin broadcast reads the list again, so a refused unpin leaves it.
     fn unpin(&mut self, row: &MessageRow, cx: &mut Context<Self>) {
-        let (Some(open), Some(message)) = (self.open.as_ref(), row.server_id()) else {
-            return;
-        };
-        self.chat
-            .message_action(
-                open.session,
-                row.channel,
-                message,
-                MessageAction::Pin { pinned: false },
-                cx,
-            )
-            .detach();
+        if let Some(message) = row.server_id() {
+            self.set_pinned(row.channel, message, false, cx);
+        }
     }
 }
 

@@ -304,6 +304,15 @@ impl RecentEmoji {
         Self::default()
     }
 
+    /// The list of an earlier run, newest first, and its skin tone.
+    #[must_use]
+    pub fn kept(list: &[String], tone: SkinTone) -> Self {
+        let list = (list.iter().take(MAX_RECENT))
+            .map(|e| Arc::from(e.as_str()))
+            .collect();
+        Self { list, tone }
+    }
+
     /// The list, newest first.
     #[must_use]
     pub fn list(&self) -> &[Arc<str>] {

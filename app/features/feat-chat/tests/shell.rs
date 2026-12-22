@@ -165,6 +165,22 @@ impl ChatActions for Chat {
         self.0.13.borrow_mut().push((message, emoji.to_owned()));
         gpui::Task::ready(Some(self.0.12.borrow().clone()))
     }
+    fn load_message(
+        &self,
+        _: SessionId,
+        _: ChannelId,
+        message: MessageId,
+        _: &mut App,
+    ) -> gpui::Task<Option<std::sync::Arc<owncord_client::types::MessageRow>>> {
+        let found = self
+            .0
+            .10
+            .borrow()
+            .iter()
+            .find(|r| r.server_id() == Some(message))
+            .cloned();
+        gpui::Task::ready(found)
+    }
     fn load_pins(
         &self,
         _: SessionId,
@@ -1005,39 +1021,50 @@ fn the_plus_chip_opens_the_picker_and_the_cap_holds(cx: &mut TestAppContext) {
     use owncord_client::types::ReactionAction::Remove;
     use owncord_client::types::{DeltaGroup, DeltaKind, Reaction, Rev, WindowKey};
     let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
-    let mut row = (*fixtures::messages(fixtures::GENERAL, 12)[9]).clone();
     let face = |n: u32| char::from_u32(0x1F600 + n).unwrap().to_string();
-    row.reactions = (0..20)
-        .map(|n| Reaction {
-            emoji: Arc::from(face(n)),
-            count: 1,
-            me: n == 0,
-        })
-        .collect();
-    vcx.update(|_, cx| {
-        models.update(cx, |m, cx| {
-            m.apply_group(
-                DeltaGroup::new(
-                    session(),
-                    Rev(2),
-                    vec![DeltaKind::MessageReplaced {
-                        window: WindowKey(ch(fixtures::GENERAL)),
-                        row: Arc::new(row),
-                    }],
-                ),
-                cx,
-            );
-        });
-    });
-    vcx.run_until_parked();
+    let mut rev = 1;
+    let mut with = |vcx: &mut VisualTestContext, reactions: u32| {
+        let mut row = (*fixtures::messages(fixtures::GENERAL, 12)[9]).clone();
+        row.reactions = (0..reactions)
+            .map(|n| Reaction {
+                emoji: Arc::from(face(n)),
+                count: 1,
+                me: n == 0,
+            })
+            .collect();
+        rev += 1;
+        let replaced = DeltaKind::MessageReplaced {
+            window: WindowKey(ch(fixtures::GENERAL)),
+            row: Arc::new(row),
+        };
+        let group = DeltaGroup::new(session(), Rev(rev), vec![replaced]);
+        vcx.update(|_, cx| models.update(cx, |m, cx| m.apply_group(group, cx)));
+        vcx.run_until_parked();
+    };
+    let picking =
+        |vcx: &mut VisualTestContext| vcx.read_entity(&shell, |s, _| s.reaction_picker().is_some());
+    with(&mut vcx, 20);
     click(&mut vcx, "reaction-add");
-    assert!(vcx.read_entity(&shell, |s, _| s.reaction_picker().is_some()));
+    assert!(!picking(&mut vcx), "greyed out at the cap");
+
+    // The 20th arrives while the picker is open: a new emoji is not sent.
+    with(&mut vcx, 19);
+    click(&mut vcx, "reaction-add");
+    assert!(picking(&mut vcx));
+    with(&mut vcx, 20);
     vcx.simulate_input("eyes");
     vcx.simulate_keystrokes("enter");
     vcx.run_until_parked();
     assert!(sent.7.borrow().is_empty(), "a 21st emoji is not sent");
+    let said = vcx.update(|_, cx| owncord_ui::toast::shown(cx));
+    assert_eq!(
+        said[0].message,
+        "This message has reached the reaction limit (20)"
+    );
 
+    with(&mut vcx, 19);
     click(&mut vcx, "reaction-add");
+    with(&mut vcx, 20);
     vcx.simulate_input(&face(0));
     vcx.simulate_keystrokes("enter");
     vcx.run_until_parked();
@@ -6167,6 +6194,8 @@ fn a_failed_message_says_why_and_can_be_retried_or_deleted(cx: &mut TestAppConte
 
 #[path = "shell/ended.rs"]
 mod ended;
+#[path = "shell/limits.rs"]
+mod limits;
 #[path = "shell/rows.rs"]
 mod rows;
 #[path = "shell/server_menu.rs"]

@@ -226,6 +226,31 @@ async fn mark_unread_brings_the_count_back_and_a_refusal_does_not() {
     h.finish().await;
 }
 
+/// One message is read on its own; one that is gone is no error.
+#[tokio::test(start_paused = true)]
+async fn a_message_is_read_alone() {
+    let server = FakeServer::new();
+    server.add_account(TOKEN, ME, "me");
+    let id = server.post(1, OTHER, "start here");
+    server.post(1, OTHER, "later");
+    let h = Harness::connected(&server).await;
+    let read = async |id: i64| {
+        let (reply, rx) = oneshot::channel();
+        let (channel, message) = (ch(), MessageId::new(id).unwrap());
+        h.handle
+            .command(SessionCommand::LoadMessage {
+                channel,
+                message,
+                reply,
+            })
+            .unwrap();
+        rx.await.unwrap().unwrap()
+    };
+    assert_eq!(&*read(id).await.unwrap().content, "start here");
+    assert!(read(id + 100).await.is_none());
+    h.finish().await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_refused_reaction_is_undone_and_a_repeat_add_sends_nothing() {
     let server = FakeServer::new();

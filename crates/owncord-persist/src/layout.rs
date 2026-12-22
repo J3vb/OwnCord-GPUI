@@ -1,6 +1,7 @@
 //! How the user left the window, `<config>/layout.json` (section 11.1): where
 //! it stood, whether the member list was hidden, and per server the folded
-//! sidebar groups and the open DM tabs.
+//! sidebar groups and the open DM tabs. And what the user last picked in the
+//! emoji picker, and the thread panel's width.
 //!
 //! Persistence only; the view models decide what a value does. A group is
 //! kept under the id the channel tree gives it, which no rename changes.
@@ -23,7 +24,9 @@ pub const MAX_LAYOUT_TABS: usize = 100;
 pub const MAX_WINDOW_SIDE: u32 = 32_767;
 /// The farthest a window's corner may be from the first screen's.
 pub const MAX_WINDOW_OFFSET: i32 = 1_000_000;
-/// Longest server key or group id in bytes.
+/// Most recent emoji kept.
+pub const MAX_LAYOUT_EMOJI: usize = 20;
+/// Longest server key, group id or emoji in bytes.
 pub const MAX_LAYOUT_FIELD_BYTES: usize = 1_024;
 
 /// The layout of one server.
@@ -76,6 +79,15 @@ pub struct LayoutFile {
     /// The user hid the member list.
     #[serde(default)]
     pub members_hidden: bool,
+    /// The emoji picked last, newest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recent_emoji: Vec<String>,
+    /// The emoji skin tone: 0 none, then 1 light to 5 dark.
+    #[serde(default)]
+    pub skin_tone: u8,
+    /// The thread panel's width in logical pixels, once the user chose one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_width: Option<u32>,
     /// The layouts, by server key.
     #[serde(default)]
     pub servers: BTreeMap<String, ServerLayout>,
@@ -83,7 +95,14 @@ pub struct LayoutFile {
 
 impl Document for LayoutFile {
     const VERSION: u32 = 1;
-    const KEYS: &'static [&'static str] = &["window", "members_hidden", "servers"];
+    const KEYS: &'static [&'static str] = &[
+        "window",
+        "members_hidden",
+        "recent_emoji",
+        "skin_tone",
+        "thread_width",
+        "servers",
+    ];
 
     fn migrations() -> &'static [Migration] {
         &[]
@@ -96,6 +115,8 @@ impl LayoutFile {
     pub fn within_bounds(&self) -> bool {
         let fits = |s: &String| !s.is_empty() && s.len() <= MAX_LAYOUT_FIELD_BYTES;
         self.window.is_none_or(|w| w.within_bounds())
+            && self.recent_emoji.len() <= MAX_LAYOUT_EMOJI
+            && self.recent_emoji.iter().all(fits)
             && self.servers.len() <= MAX_LAYOUT_SERVERS
             && self.servers.iter().all(|(key, s)| {
                 fits(key)
@@ -144,6 +165,9 @@ mod tests {
             },
         );
         doc.value.members_hidden = true;
+        doc.value.recent_emoji = vec!["\u{1F440}".into(), ":wave:".into()];
+        doc.value.skin_tone = 3;
+        doc.value.thread_width = Some(512);
         doc.value.window = Some(WindowPlace {
             x: -1200,
             y: 40,
@@ -172,6 +196,8 @@ mod tests {
         std::fs::write(&file, old).unwrap();
         let read = LayoutFile::load(&file).unwrap().value;
         assert_eq!((read.window, read.members_hidden), (None, false));
+        assert_eq!((read.skin_tone, read.thread_width), (0, None));
+        assert!(read.recent_emoji.is_empty());
         let home = &read.servers["chat.example"];
         assert!(home.folded.contains("cat:7") && home.dm_tabs.is_empty());
     }

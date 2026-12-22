@@ -217,7 +217,7 @@ fn reply_line(
 fn reactions(
     row: &MessageRow,
     ix: usize,
-    react: bool,
+    gates: &super::message_actions::Gates,
     ctx: &Rc<RowContext>,
     scale: f32,
     cx: &App,
@@ -259,6 +259,14 @@ fn reactions(
                     None => WhoReacted::blank(cx),
                 }
             }));
+            if gates.react_off.is_some() {
+                let why = super::message_actions::add_off(row, gates);
+                let view = view.dimmed();
+                return Some(match why.filter(|_| gates.can.react) {
+                    Some(why) => view.add_off(why).into_any_element(),
+                    None => view.into_any_element(),
+                });
+            }
             let view = view.on_click(Rc::new(move |chip, _, cx| {
                 if let Some(r) = list.get(chip) {
                     let (emoji, mine) = (r.emoji.to_string(), r.me);
@@ -267,14 +275,16 @@ fn reactions(
                     }));
                 }
             }));
-            if react {
+            if !gates.can.react {
+                view
+            } else if let Some(why) = super::message_actions::add_off(row, gates) {
+                view.add_off(why)
+            } else {
                 view.on_add(Rc::new(move |window, cx| {
                     drop(add.shell.update(cx, |shell, cx| {
                         shell.open_reaction_picker(channel, message, window, cx);
                     }));
                 }))
-            } else {
-                view
             }
         }
         _ => view,
@@ -378,9 +388,9 @@ fn row(
         let gates = ctx
             .shell
             .upgrade()
-            .map(|s| s.read(cx).affordances_for(&r.row, cx))
+            .map(|s| s.read(cx).gates_for(&r.row, cx))
             .unwrap_or_default();
-        if !gates.delete {
+        if !gates.can.delete {
             return el;
         }
         // A server row's menu holds Delete only (the current client's).
@@ -389,7 +399,7 @@ fn row(
             .id(ElementId::NamedInteger("kind-row-menu".into(), ix as u64))
             .child(el);
         return owncord_ui::kit::context_menu(holder, move |_: &App| {
-            super::message_actions::server_row_menu(&row, gates, &shell)
+            super::message_actions::server_row_menu(&row, &gates, &shell)
         })
         .into_any_element();
     }
@@ -464,10 +474,10 @@ fn row(
     let gates = ctx
         .shell
         .upgrade()
-        .map(|s| s.read(cx).affordances_for(&r.row, cx))
+        .map(|s| s.read(cx).gates_for(&r.row, cx))
         .unwrap_or_default();
     let toolbar = {
-        let (row, ctx) = (Arc::clone(&r.row), Rc::clone(ctx));
+        let (row, ctx, gates) = (Arc::clone(&r.row), Rc::clone(ctx), gates.clone());
         let scale = window.scale_factor();
         move |cx: &mut App| {
             let names = Rc::clone(&ctx.names.borrow());
@@ -484,16 +494,16 @@ fn row(
                     (e, picture)
                 })
                 .collect();
-            super::message_actions::hover_bar(&row, ix, gates, &ctx.shell, &quick)
+            super::message_actions::hover_bar(&row, ix, &gates, &ctx.shell, &quick)
         }
     };
     let menu = {
-        let (row, shell) = (Arc::clone(&r.row), ctx.shell.clone());
+        let (row, shell, gates) = (Arc::clone(&r.row), ctx.shell.clone(), gates.clone());
         let pressed = Rc::clone(&ctx.pressed_link);
         move |_: &App| {
             let link = pressed.borrow_mut().take().filter(|l| l.message == key);
             let mut items = link.map_or_else(Vec::new, super::message_actions::link_items);
-            items.extend(super::message_actions::menu_items(&row, gates, &shell));
+            items.extend(super::message_actions::menu_items(&row, &gates, &shell));
             items
         }
     };
@@ -572,7 +582,7 @@ fn row(
         .id(ElementId::NamedInteger("message-row".into(), ix as u64))
         .debug_selector(move || format!("message-row-{ix}"))
         .when_some(
-            r.row.server_id().filter(|_| gates.mark_unread),
+            r.row.server_id().filter(|_| gates.can.mark_unread),
             |d, message| {
                 let (shell, channel) = (ctx.shell.clone(), r.row.channel);
                 d.on_click(move |ev, _, cx| {
@@ -632,7 +642,7 @@ fn row(
             )
             .footer(
                 failed
-                    .or_else(|| reactions(&r.row, ix, gates.react, ctx, window.scale_factor(), cx))
+                    .or_else(|| reactions(&r.row, ix, &gates, ctx, window.scale_factor(), cx))
                     .map(own_click),
             )
             .when_some(r.local_time, |v, local| {

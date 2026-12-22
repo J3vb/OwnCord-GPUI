@@ -881,7 +881,7 @@ impl ServerShell {
     /// Adds the viewer's reaction `emoji` to `message` in `channel` (the
     /// message's own, which a DM popup's rows do not share with the main
     /// pane), or takes it off when `mine` (a click on a reaction chip,
-    /// UI-27). Nothing happens where the channel refuses reactions.
+    /// UI-27). Nothing happens while the viewer cannot react there.
     pub fn toggle_reaction(
         &mut self,
         channel: ChannelId,
@@ -890,18 +890,7 @@ impl ServerShell {
         mine: bool,
         cx: &mut Context<Self>,
     ) {
-        let Some(open) = self.open.as_ref() else {
-            return;
-        };
-        let session = open.session;
-        let can_react = self
-            .models
-            .read(cx)
-            .tree
-            .read(cx)
-            .channel(channel)
-            .is_none_or(|c| c.can_react != Some(false));
-        if !can_react {
+        if self.react_off(channel, cx).is_some() {
             return;
         }
         let action = if mine {
@@ -909,15 +898,7 @@ impl ServerShell {
         } else {
             ReactionAction::Add
         };
-        self.chat
-            .message_action(
-                session,
-                channel,
-                message,
-                MessageAction::React { emoji, action },
-                cx,
-            )
-            .detach();
+        self.act(channel, message, MessageAction::React { emoji, action }, cx);
     }
 
     fn step_channel(&mut self, step: isize, cx: &mut Context<Self>) {
@@ -1351,6 +1332,15 @@ mod tests {
             _: &str,
             _: &mut gpui::App,
         ) -> gpui::Task<Option<Vec<owncord_client::types::ReactionUser>>> {
+            gpui::Task::ready(None)
+        }
+        fn load_message(
+            &self,
+            _: SessionId,
+            _: ChannelId,
+            _: MessageId,
+            _: &mut App,
+        ) -> gpui::Task<Option<std::sync::Arc<owncord_client::types::MessageRow>>> {
             gpui::Task::ready(None)
         }
         fn load_pins(

@@ -1515,6 +1515,38 @@ pub enum Key {
     ToastDismiss,
     /// "Copied" (a message's text).
     ToastCopied,
+    /// "Link copied" (a web link's address).
+    ToastLinkCopied,
+    /// "Message link copied".
+    ToastMessageLinkCopied,
+    /// "Message pinned".
+    ToastPinned,
+    /// "Message unpinned".
+    ToastUnpinned,
+    /// "Failed to pin message".
+    ToastPinFailed,
+    /// "Failed to unpin message".
+    ToastUnpinFailed,
+    /// "Couldn't delete the message".
+    ToastDeleteFailed,
+    /// "Couldn't edit the message".
+    ToastEditFailed,
+    /// "This message has reached the reaction limit (20)".
+    ReactionLimit,
+    /// "Slow down! Please wait before reacting again."
+    ReactionSlowDown,
+    /// "Couldn't change your reaction".
+    ReactionFailed,
+    /// "You can't add reactions in this channel".
+    ReactionChannelLocked,
+    /// "You can't add reactions until {time}".
+    ReactionTimedOut,
+    /// "Too many Mark Unread requests. Slow down."
+    MarkUnreadSlowDown,
+    /// "Couldn't mark it unread."
+    MarkUnreadFailed,
+    /// "Couldn't mark it unread. Check your connection."
+    MarkUnreadNotSent,
     /// "User ID copied".
     ToastUserIdCopied,
     /// "Failed to create DM".
@@ -1908,6 +1940,10 @@ pub enum Key {
     ThreadComposerArchived,
     /// In place of a deleted starter message.
     ThreadStarterDeleted,
+    /// "The original message isn't available".
+    ThreadStarterUnavailable,
+    /// "Resize thread panel" (the handle on its left edge).
+    ThreadResize,
     /// Why a thread change did not go through.
     ThreadEditForbidden,
     /// The thread is gone.
@@ -3426,6 +3462,22 @@ fn english(key: Key) -> &'static str {
         Key::Close => "Close",
         Key::ToastDismiss => "Dismiss notification",
         Key::ToastCopied => "Copied",
+        Key::ToastLinkCopied => "Link copied",
+        Key::ToastMessageLinkCopied => "Message link copied",
+        Key::ToastPinned => "Message pinned",
+        Key::ToastUnpinned => "Message unpinned",
+        Key::ToastPinFailed => "Failed to pin message",
+        Key::ToastUnpinFailed => "Failed to unpin message",
+        Key::ToastDeleteFailed => "Couldn't delete the message",
+        Key::ToastEditFailed => "Couldn't edit the message",
+        Key::ReactionLimit => "This message has reached the reaction limit (20)",
+        Key::ReactionSlowDown => "Slow down! Please wait before reacting again.",
+        Key::ReactionFailed => "Couldn't change your reaction",
+        Key::ReactionChannelLocked => "You can't add reactions in this channel",
+        Key::ReactionTimedOut => "You can't add reactions until {time}",
+        Key::MarkUnreadSlowDown => "Too many Mark Unread requests. Slow down.",
+        Key::MarkUnreadFailed => "Couldn't mark it unread.",
+        Key::MarkUnreadNotSent => "Couldn't mark it unread. Check your connection.",
         Key::ToastUserIdCopied => "User ID copied",
         Key::DmCreateFailed => "Failed to create DM",
         Key::DmRefused => "You can't message this user right now.",
@@ -3695,6 +3747,8 @@ fn english(key: Key) -> &'static str {
         Key::ThreadComposerLocked => "Thread locked",
         Key::ThreadComposerArchived => "Archived. Sending reopens it.",
         Key::ThreadStarterDeleted => "The original message was deleted",
+        Key::ThreadStarterUnavailable => "The original message isn't available",
+        Key::ThreadResize => "Resize thread panel",
         Key::ThreadEditForbidden => "You can't change this thread",
         Key::ThreadEditGone => "This thread no longer exists",
         Key::ThreadEditFailed => "Couldn't change the thread",

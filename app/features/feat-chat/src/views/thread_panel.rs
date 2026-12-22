@@ -9,9 +9,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, ElementId, Entity, FontWeight,
+    AnyElement, App, AppContext as _, Context, ElementId, Entity, FocusHandle, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{
@@ -33,11 +33,9 @@ use super::own_typing::OwnTyping;
 use super::posting::PostingGate;
 use super::rich::relative_text;
 use super::shell::ServerShell;
+use super::thread_resize::Drag;
 use super::upload_tray::{Pane, UploadTray};
 use crate::ChatActions;
-
-/// The panel's width.
-const PANEL_WIDTH: f32 = 380.;
 
 /// The thread shown.
 struct OpenThread {
@@ -50,7 +48,7 @@ struct OpenThread {
 
 /// The right panel's thread view.
 pub struct ThreadPanel {
-    models: Entity<ViewModels>,
+    pub(super) models: Entity<ViewModels>,
     chat: Rc<dyn ChatActions>,
     shell: WeakEntity<ServerShell>,
     composer: ComposerEditor,
@@ -62,7 +60,27 @@ pub struct ThreadPanel {
     open: Option<OpenThread>,
     today: Rc<Cell<Date>>,
     names: Names,
+    pub(super) drag: Option<Drag>,
+    pub(super) resize_focus: FocusHandle,
+    starter: Starter,
     _subs: Vec<Subscription>,
+}
+
+/// The starter message read on its own, while the parent's rows do not hold
+/// it.
+#[derive(Default)]
+enum Starter {
+    /// Not asked for.
+    #[default]
+    Unread,
+    /// On its way.
+    Reading { _task: Task<()> },
+    /// The answer: the message, or none to be had. `offline` when there was
+    /// no connection to ask over.
+    Read {
+        row: Option<Arc<MessageRow>>,
+        offline: bool,
+    },
 }
 
 /// The hide times the server takes, with their labels.
@@ -94,8 +112,9 @@ impl ThreadPanel {
             cx.new(|cx| MessageBox::new(models, chat, names, composer, px(320.), window, cx))
         };
         let m = models.read(cx);
-        let (navigator, threads, members, tree, times) = (
+        let (navigator, servers, threads, members, tree, times) = (
             m.navigator.clone(),
+            m.servers.clone(),
             m.threads.clone(),
             m.members.clone(),
             m.tree.clone(),
@@ -111,6 +130,7 @@ impl ThreadPanel {
             }),
             cx.observe_in(&threads, window, |this, _, window, cx| {
                 this.drop_deleted(cx);
+                this.read_starter(cx);
                 this.update_placeholder(window, cx);
                 cx.notify();
             }),
@@ -123,6 +143,7 @@ impl ThreadPanel {
                 this.names_moved(cx);
                 this.update_placeholder(window, cx);
             }),
+            cx.observe(&servers, |this, _, cx| this.read_starter(cx)),
             cx.observe_in(&times, window, |this, _, window, cx| {
                 this.names_moved(cx);
                 this.update_placeholder(window, cx);
@@ -145,6 +166,9 @@ impl ThreadPanel {
             open: None,
             today,
             names,
+            drag: None,
+            resize_focus: cx.focus_handle(),
+            starter: Starter::default(),
             _subs: subs,
         }
     }
@@ -196,6 +220,40 @@ impl ThreadPanel {
             self.show(target, window, cx);
             cx.notify();
         }
+    }
+
+    /// Reads the shown thread's starter when the parent's rows do not hold
+    /// it (the thread was opened from the sidebar, or it is an old one).
+    /// Asked once per showing, and again when the connection is back.
+    fn read_starter(&mut self, cx: &mut Context<Self>) {
+        let offline = super::offline::is_offline(&self.models, cx);
+        match self.starter {
+            Starter::Unread => {}
+            Starter::Read { offline: true, .. } if !offline => {}
+            _ => return,
+        }
+        let Some((session, row)) = self.open.as_ref().map(|o| o.session).zip(self.row(cx)) else {
+            return;
+        };
+        let Some(message) = row.starter else {
+            return;
+        };
+        let parent = row.parent;
+        let window = self.models.read(cx).open_window(WindowKey(parent));
+        if window.is_some_and(|w| w.read(cx).row_by_id(message).is_some()) {
+            return;
+        }
+        let answer = self.chat.load_message(session, parent, message, cx);
+        let _task = cx.spawn(async move |this, cx| {
+            let row = answer.await;
+            let done = this.update(cx, |p, cx| {
+                let offline = row.is_none() && super::offline::is_offline(&p.models, cx);
+                p.starter = Starter::Read { row, offline };
+                cx.notify();
+            });
+            drop(done);
+        });
+        self.starter = Starter::Reading { _task };
     }
 
     /// A thread deleted while shown closes the panel.
@@ -256,6 +314,8 @@ impl ThreadPanel {
     ) {
         let had_focus = self.composer.is_focused(window, cx);
         self.park_draft(window, cx);
+        self.drag = None;
+        self.starter = Starter::Unread;
         let Some((session, thread)) = target else {
             if had_focus {
                 // Closed with the focus in it: the main composer takes it.
@@ -341,6 +401,7 @@ impl ThreadPanel {
         self.own_typing.put(&draft);
         self.update_placeholder(window, cx);
         self.composer.focus(window, cx);
+        self.read_starter(cx);
     }
 
     /// Whether the panel shows the newest replies: they are read then.
@@ -587,7 +648,12 @@ fn replies(n: u32) -> SharedString {
 }
 
 /// The starter message above the replies, then their count.
-fn starter_view(models: &Entity<ViewModels>, thread: Option<&ThreadRow>, cx: &App) -> AnyElement {
+fn starter_view(
+    models: &Entity<ViewModels>,
+    thread: Option<&ThreadRow>,
+    read: &Starter,
+    cx: &App,
+) -> AnyElement {
     let t = *Theme::of(cx);
     let c = t.colors;
     let Some(thread) = thread else {
@@ -608,6 +674,17 @@ fn starter_view(models: &Entity<ViewModels>, thread: Option<&ThreadRow>, cx: &Ap
                 .open_window(WindowKey(thread.parent))
                 .is_some_and(|w| w.read(cx).was_deleted(id)),
         };
+    let starter = starter.or_else(|| match read {
+        Starter::Read { row, .. } if !deleted => row.clone(),
+        _ => None,
+    });
+    let unavailable =
+        !forum && !deleted && starter.is_none() && matches!(read, Starter::Read { .. });
+    let note = if deleted {
+        Some(("thread-starter-deleted", Key::ThreadStarterDeleted))
+    } else {
+        unavailable.then_some(("thread-starter-unavailable", Key::ThreadStarterUnavailable))
+    };
     div()
         .debug_selector(|| "thread-start".into())
         .flex()
@@ -616,13 +693,13 @@ fn starter_view(models: &Entity<ViewModels>, thread: Option<&ThreadRow>, cx: &Ap
         .flex_none()
         .px(t.space.s4)
         .py(t.space.s3)
-        .when(deleted, |d| {
+        .when_some(note, |d, (id, key)| {
             d.child(
                 div()
-                    .debug_selector(|| "thread-starter-deleted".into())
+                    .debug_selector(move || id.into())
                     .italic()
                     .text_color(c.text_muted)
-                    .child(Text::new(Key::ThreadStarterDeleted).resolve()),
+                    .child(Text::new(key).resolve()),
             )
         })
         .when_some(starter, |d, row| {
@@ -667,7 +744,7 @@ fn starter_view(models: &Entity<ViewModels>, thread: Option<&ThreadRow>, cx: &Ap
 }
 
 impl Render for ThreadPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
         let c = t.colors;
         let Some(open) = self.open.as_ref() else {
@@ -740,7 +817,7 @@ impl Render for ThreadPanel {
             .id("thread-panel")
             .debug_selector(|| "thread-panel".into())
             .relative()
-            .w(px(PANEL_WIDTH))
+            .w(px(self.width(window, cx)))
             .h_full()
             .flex_none()
             .flex()
@@ -789,7 +866,12 @@ impl Render for ThreadPanel {
                     .children(more)
                     .child(close),
             )
-            .child(starter_view(&self.models, row.as_deref(), cx))
+            .child(starter_view(
+                &self.models,
+                row.as_deref(),
+                &self.starter,
+                cx,
+            ))
             .child(div().flex_1().min_h_0().child(open.list.clone()))
             .child(div().flex_none().px(t.space.s3).pb(t.space.s3).map(|d| {
                 if writable {
@@ -820,6 +902,8 @@ impl Render for ThreadPanel {
                 }
             }))
             .when(writable, |d| d.child(self.tray.read(cx).zone()))
+            // Last, so it lies over the rest.
+            .child(self.resize_handle(window, cx))
             .into_any_element()
     }
 }

@@ -642,6 +642,15 @@ pub enum SessionCommand {
         /// The pinned messages as rows.
         reply: oneshot::Sender<Result<Vec<Arc<MessageRow>>, crate::error::ApiError>>,
     },
+    /// Read `message` of `channel` alone (REST).
+    LoadMessage {
+        /// The channel or DM.
+        channel: ChannelId,
+        /// The message.
+        message: MessageId,
+        /// The message as a row, `None` when it is not there.
+        reply: oneshot::Sender<Result<Option<Arc<MessageRow>>, crate::error::ApiError>>,
+    },
     /// Read who reacted to `message` with `emoji` (REST), oldest first.
     LoadReactionUsers {
         /// The channel or DM.
@@ -696,6 +705,7 @@ impl std::fmt::Debug for SessionCommand {
             Self::Privacy { .. } => "Privacy",
             Self::Act { .. } => "Act",
             Self::LoadPins { .. } => "LoadPins",
+            Self::LoadMessage { .. } => "LoadMessage",
             Self::LoadReactionUsers { .. } => "LoadReactionUsers",
             Self::ThreadAct { .. } => "ThreadAct",
             Self::SetSidebarPin { .. } => "SetSidebarPin",
@@ -3454,6 +3464,11 @@ impl Task {
                 reply,
             } => self.act(live, request, channel, message, action, reply),
             SessionCommand::LoadPins { channel, reply } => self.load_pins(channel, reply),
+            SessionCommand::LoadMessage {
+                channel,
+                message,
+                reply,
+            } => self.load_message(channel, message, reply),
             SessionCommand::LoadReactionUsers {
                 channel,
                 message,

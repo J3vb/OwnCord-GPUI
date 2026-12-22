@@ -1157,7 +1157,7 @@ impl MenuItem {
             Some(false) => Some(icon(IconName::Circle)),
             None => self.icon.map(|name| {
                 let glyph = icon(name);
-                if self.danger {
+                if self.danger && !self.disabled {
                     glyph.text_color(Theme::of(cx).colors.red)
                 } else {
                     glyph
