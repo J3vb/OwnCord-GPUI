@@ -3214,10 +3214,13 @@ fn an_image_link_steps_with_the_attachments_and_opens_in_the_browser(cx: &mut Te
         click(&mut vcx, "image-viewer-copy");
         let copied = vcx.read_from_clipboard().and_then(|c| c.text());
         assert_eq!(copied.as_deref(), Some("https://i.example.net/cat.png"));
-        vcx.simulate_keystrokes("left");
-        assert_eq!(viewer(&shell, &mut vcx), Some((0, 2)));
-        assert!(vcx.debug_bounds("image-viewer-copy").is_none());
     }
+    vcx.simulate_keystrokes("left");
+    assert_eq!(viewer(&shell, &mut vcx), Some((0, 2)));
+    assert_eq!(
+        vcx.debug_bounds("image-viewer-copy").is_none(),
+        cfg!(target_os = "linux")
+    );
     vcx.simulate_keystrokes("right");
     click(&mut vcx, "image-viewer-open");
     assert_eq!(
