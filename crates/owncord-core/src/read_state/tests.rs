@@ -84,7 +84,8 @@ fn a_channel_marked_read_offline_stays_read_after_the_reconnect() {
         if (unread.unread, unread.mentions, unread.last_read) == (0, 0, mid(13))));
     assert!(t.mark(c(1)).is_none());
 
-    assert!(t.ready(&[channel(1, 3, 1, 10, 13)]).is_empty());
+    let same = [channel(1, 3, 1, 10, 13), channel(2, 0, 0, 7, 7)];
+    assert!(t.ready(&same).is_empty());
     let marks = t.take_marks(Instant::now());
     assert_eq!(marks, vec![(c(1), MessageId::new(13).unwrap())]);
     // Written once, the server's count stands again.
