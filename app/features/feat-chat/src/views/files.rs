@@ -18,8 +18,8 @@ use gpui::{
 use owncord_client::downloads::clean_file_name;
 use owncord_client::types::{Attachment, SessionId};
 use owncord_ui::kit::{IconName, icon};
-use owncord_ui::{Button, Key, Text, Theme, UserText};
-use owncord_viewmodel::files::{FileKind, clip_time, is_video, kind, plays_inline, size_text};
+use owncord_ui::{Button, Key, Text, Theme, UserText, file_icon};
+use owncord_viewmodel::files::{clip_time, is_video, kind, plays_inline, size_text};
 use owncord_viewmodel::media_layout::{self, MAX_WIDTH};
 
 use crate::clips::{ClipView, Clips};
@@ -50,18 +50,6 @@ pub(crate) fn cards(
     Some(out.into_any_element())
 }
 
-pub(crate) fn kind_icon(k: FileKind) -> IconName {
-    match k {
-        FileKind::Archive => IconName::FileArchive,
-        FileKind::Document => IconName::FileText,
-        FileKind::Audio => IconName::Headphones,
-        FileKind::Video => IconName::FileVideoCamera,
-        FileKind::Image => IconName::FileImage,
-        FileKind::Code => IconName::FileCode,
-        FileKind::Other => IconName::File,
-    }
-}
-
 fn card(session: SessionId, a: &Attachment, (row, ix): (usize, usize), cx: &mut App) -> AnyElement {
     let t = *Theme::of(cx);
     let c = t.colors;
@@ -84,7 +72,7 @@ fn card(session: SessionId, a: &Attachment, (row, ix): (usize, usize), cx: &mut 
         .items_center()
         .gap(t.space.s3)
         .child(
-            icon(kind_icon(kind(a)))
+            icon(file_icon(kind(a)))
                 .size(px(28.))
                 .text_color(c.text_link),
         )

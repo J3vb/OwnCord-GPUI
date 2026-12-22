@@ -17,17 +17,18 @@ pub mod views;
 use std::rc::Rc;
 
 use gpui::{App, AppContext as _, Entity};
-use owncord_client::DmError;
 use owncord_client::types::{
     ChannelId, ClientMessageId, DmRequestId, MessageAction, MessageId, ReplyTo, SavedDraft,
-    SearchFailure, SearchPage, SearchRequest, SessionId, UserId, UserStatus, WindowKey,
+    SearchFailure, SearchPage, SearchRequest, SecretString, SessionId, UserId, UserStatus,
+    WindowKey,
 };
+use owncord_client::{DmError, PeerSound};
 use owncord_ui::DestinationRegistry;
 use owncord_viewmodel::{RouteKind, ViewModels, VoiceControl};
 
 pub use clips::{Clips, init_clips};
 pub use downloads::{Downloads, init_downloads};
-pub use external::{ExternalContent, init_external_content};
+pub use external::{ExternalContent, init_external_content, set_shown_embeds, shown_embeds};
 pub use pictures::{Pictures, follow_reconnects, init_pictures};
 pub use uploads::{UploadActions, init_uploads};
 pub use views::shell::ServerShell;
@@ -226,6 +227,30 @@ pub trait ChatActions: 'static {
     /// Joins voice channel `channel` of `session` (a click on its row in
     /// the channel tree); a call held anywhere is left first.
     fn join_voice(&self, session: SessionId, channel: ChannelId, cx: &mut App);
+
+    /// [`ChatActions::join_voice`] with the channel's password (UI-59);
+    /// returns whether the join was sent. A refusal reaches
+    /// `VoiceCall::join_refused`.
+    fn join_voice_with_password(
+        &self,
+        _session: SessionId,
+        _channel: ChannelId,
+        _password: SecretString,
+        _cx: &mut App,
+    ) -> bool {
+        false
+    }
+
+    /// How this device plays `user` in calls on `session`'s server.
+    fn peer_sound(&self, _session: SessionId, _user: UserId, _cx: &App) -> PeerSound {
+        PeerSound::DEFAULT
+    }
+
+    /// Sets `user`'s volume in percent, which also ends their mute here.
+    fn set_peer_volume(&self, _session: SessionId, _user: UserId, _percent: u16, _cx: &mut App) {}
+
+    /// Mutes `user` on this device only, or ends that.
+    fn set_peer_muted(&self, _session: SessionId, _user: UserId, _muted: bool, _cx: &mut App) {}
 
     /// Leaves the call of `session` (the voice panel's leave button), or
     /// gives up a join still waiting for the server.

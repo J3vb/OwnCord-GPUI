@@ -7,24 +7,32 @@ name: Probes
 # fixed before the merge.
 on:
   push:
+    branches: [main]
     paths:
       - "probes/ime/**"
       - "patches/**"
       - ".github/workflows/probes.yml"
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "probes/ime/**"
       - "patches/**"
-      - "Cargo.toml"
       - ".github/workflows/probes.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  # Builds once per system; the runs below take the binary from here. Not for a
+  # draft (D-390).
   ime:
     name: IME probe (${{ matrix.os }})
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     strategy:
       fail-fast: false
       matrix:
@@ -48,9 +56,12 @@ jobs:
         with:
           components: rustfmt, clippy
       # Swatinem/rust-cache v2.9.3
+      # Saved from main only: a PR's own copies filled the repository's cache
+      # limit and pushed out the caches every other PR uses (G-740).
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           workspaces: probes/ime
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Format
         run: cargo fmt --check
       - name: Build (release)
@@ -78,6 +89,7 @@ jobs:
     # headless with Fcitx5 over text-input-v3. Key events come from xdotool and
     # wtype. Results are in the artifact; a FAIL in a scenario fails the job.
     name: IME probe headless run (ubuntu-24.04)
+    needs: ime
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -89,17 +101,15 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev libx11-xcb-dev libxcb1-dev libxcb-xkb-dev libfontconfig-dev libfreetype-dev libasound2-dev libssl-dev libdbus-1-dev
-      # dtolnay/rust-toolchain stable (gpui tracks the latest stable Rust)
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
-      # Swatinem/rust-cache v2.9.3
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      # actions/download-artifact v8.0.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          workspaces: probes/ime
-      - name: Build (release)
-        working-directory: probes/ime
-        run: cargo build --release --locked
+          name: ime-probe-ubuntu-24.04
+          path: dist
       - name: Run IME scenarios
-        run: probes/ime/scripts/run-headless-linux.sh --strict --out "$RUNNER_TEMP/ime-headless"
+        run: |
+          chmod +x dist/owncord-ime-probe-linux-x86_64
+          probes/ime/scripts/run-headless-linux.sh --strict --probe dist/owncord-ime-probe-linux-x86_64 --out "$RUNNER_TEMP/ime-headless"
       # actions/upload-artifact v4
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
@@ -115,6 +125,7 @@ jobs:
     # A Microsoft IME on a GitHub-hosted Windows runner composes keys sent
     # with SendInput into the probe's input (G-247). A FAIL fails the job.
     name: IME probe Windows run (${{ matrix.ime }})
+    needs: ime
     runs-on: windows-2025
     timeout-minutes: 45
     strategy:
@@ -126,18 +137,14 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      # dtolnay/rust-toolchain stable (gpui tracks the latest stable Rust)
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
-      # Swatinem/rust-cache v2.9.3
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      # actions/download-artifact v8.0.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          workspaces: probes/ime
-      - name: Build (release)
-        working-directory: probes/ime
-        run: cargo build --release --locked
+          name: ime-probe-windows-2025
+          path: dist
       - name: Run IME scenarios
         shell: pwsh
-        run: probes/ime/scripts/run-windows.ps1 -Probe probes/ime/target/release/owncord-ime-probe.exe -Out "$env:RUNNER_TEMP/ime-windows" -Ime ${{ matrix.ime }} -Strict
+        run: probes/ime/scripts/run-windows.ps1 -Probe dist/owncord-ime-probe-windows-x86_64.exe -Out "$env:RUNNER_TEMP/ime-windows" -Ime ${{ matrix.ime }} -Strict
       # actions/upload-artifact v4
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

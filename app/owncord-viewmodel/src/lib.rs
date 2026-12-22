@@ -40,6 +40,7 @@ pub mod search;
 pub mod search_suggest;
 pub mod server_list;
 pub mod settings_tab;
+pub mod sign_ins;
 pub mod source;
 pub mod threads;
 pub mod time;
@@ -48,7 +49,9 @@ pub mod voice;
 pub mod voice_sounds;
 
 pub use activity::{Activity, Quiet, UnreadCounts};
-pub use channel_tree::{ChannelGroup, ChannelTree, GroupKey, VoiceParticipant, group_channels};
+pub use channel_tree::{
+    ChannelGroup, ChannelTree, GroupKey, ModeratorAct, Silence, VoiceParticipant, group_channels,
+};
 pub use composer_draft::{ComposerDrafts, Draft, DraftKey, DraftReply};
 pub use direct::{DirectMessages, DmEntry, title_of};
 pub use dm_tabs::{DmTabs, MAX_OPEN_TABS};
@@ -72,15 +75,16 @@ pub use search::{
 };
 pub use server_list::{ConnectionBadge, Lost, ServerEntry, ServerList};
 pub use settings_tab::{SettingsGroup, SettingsTab};
+pub use sign_ins::{DeviceLabel, device_label, parse_server_time, server_date, server_time_label};
 pub use source::AccumulatorSource;
 pub use time::{
-    DayLabel, RelUnit, TimeLabel, local_time, now_unix, now_unix_ms, parse_rfc3339, relative,
-    today, until_next_day, until_tomorrow,
+    DayLabel, RelUnit, TimeLabel, local_time, log_time, now_unix, now_unix_ms, parse_rfc3339,
+    relative, today, until_next_day, until_tomorrow,
 };
 pub use time_formats::{ClockCycle, DateOrder, TimeFormats};
 pub use voice::{
-    CallFailure, Moderation, PanelPhase, SelfVoice, VoiceCall, VoiceControl, VoicePanel,
-    VoiceRoster, format_call_timer,
+    CallFailure, CallPing, CallQuality, Moderation, PanelPhase, PasswordAsk, PasswordProblem,
+    SelfVoice, VoiceCall, VoiceControl, VoicePanel, VoiceRoster, format_call_timer,
 };
 pub use voice_sounds::{CallView, VoiceSounds};
 

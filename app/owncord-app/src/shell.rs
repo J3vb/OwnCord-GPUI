@@ -22,6 +22,8 @@ pub struct AppShell {
     models: Entity<ViewModels>,
     registry: Rc<DestinationRegistry>,
     views: HashMap<RouteKind, AnyView>,
+    /// Drawn over everything: notices that belong to no screen.
+    notices: Rc<[AnyView]>,
     /// The server on screen as last seen.
     shown: Option<SessionId>,
     _subscriptions: Vec<Subscription>,
@@ -82,8 +84,16 @@ impl AppShell {
             registry,
             shown,
             views: HashMap::new(),
+            notices: Rc::default(),
             _subscriptions: subs,
         }
+    }
+
+    /// Draws `notices` over every screen.
+    #[must_use]
+    pub fn with_notices(mut self, notices: Rc<[AnyView]>) -> Self {
+        self.notices = notices;
+        self
     }
 
     fn view(
@@ -122,6 +132,7 @@ impl Render for AppShell {
                 .size_full()
                 .children(content)
                 .children(settings.map(|v| div().absolute().inset_0().child(v)))
+                .children(self.notices.iter().cloned())
                 // Last: the toasts lie over the route, settings and dialogs.
                 .children(Toasts::global(cx)),
         )

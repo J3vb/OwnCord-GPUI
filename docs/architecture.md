@@ -1420,8 +1420,11 @@ livekit-net 0.2.0 offers a process-global hook (`set_ws_client`,
 ### 9.5 Audio
 
 - Capture: `cpal` (WASAPI; PulseAudio protocol with ALSA fallback) -> 10 ms
-  frames -> libwebrtc APM -> RNNoise (`nnnoiseless`) when enabled -> voice
-  gate -> `NativeAudioSource`.
+  frames -> libwebrtc APM (echo cancellation, noise suppression, gain
+  control) -> RNNoise (`nnnoiseless`: the enhanced suppression, and the
+  gate's speech probability) -> input volume -> voice gate ->
+  `NativeAudioSource` (D-258). What the output plays reaches the echo
+  canceller over a ring; no device callback calls libwebrtc.
 - Playout: one stream per remote audio track -> per-peer ring (prime 30 ms, cap
   200 ms, drop oldest back to prime, 2 s backlog trim) -> mixer with per-user
   volume and local mute -> `cpal` output at a 20 ms period (constants of the
@@ -1429,6 +1432,8 @@ livekit-net 0.2.0 offers a process-global hook (`set_ws_client`,
 - The SDK's device module is not used (per-track gain and a capture hook are
   needed). Callbacks use wait-free rings.
 - Hot-plug, default-device following, mic test and app sounds are ported.
+  A sound-server restart is survived: the backend connects anew and both
+  streams open again (D-259).
 
 ### 9.6 Video into GPUI
 
@@ -1695,8 +1700,8 @@ speaker and camera choices stay behind.
 CI: one aggregator check `ci-ok` requires fmt, clippy and tests on Linux and
 Windows, cargo-deny, MSRV for the `crates/` library crates, hygiene (xtask
 checks, generated-code drift, workflow lint), secret scan, and voice when its
-paths changed. Expected PR wall clock: 12-14 min with warm caches, up to 25 min
-cold on Windows. Coverage floors, the duplication baseline, the quarantine list
+paths changed. Expected PR wall clock: about 9 min with warm caches, about 16
+without (D-400). Coverage floors, the duplication baseline, the quarantine list
 and the mutants score ratchet in one direction. Until the go/stop decision the
 spike runs the trimmed set in O-14; everything here is restored at phase 2
 entry.
@@ -1722,8 +1727,9 @@ in the PR; no new untracked `#[allow]`/TODO; review findings fixed.
   service, single-instance names, autostart). Display name "OwnCord (Native)"
   during the transition. Deep-link scheme `owncord-next://`; taking over
   `owncord://` is an explicit, reversible user action at cutover.
-- **CI.** One job per OS for clippy then tests; `rust-cache` saved only from
-  `main`; libwebrtc archive cached by tag and SHA-256 and verified on restore;
+- **CI.** One Linux job for clippy then tests, two Windows jobs side by side
+  (D-400); `rust-cache` saved only from `main`; libwebrtc archive cached by
+  tag and SHA-256 and verified on restore;
   voice job path-filtered; nightly runs voice on both OS, advisories against an
   unlocked lockfile, packaging smoke and the update rehearsal.
 - **Supply chain.** Actions pinned by SHA with `permissions: {}`; tools from

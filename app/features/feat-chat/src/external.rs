@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use gpui::{App, Global};
 use owncord_client::{ExternalChoice, ProfileStore};
-use owncord_viewmodel::embeds::concealed;
+use owncord_viewmodel::embeds::{EmbedKinds, concealed};
 
 /// The consent state. Without [`init_external_content`] choices last for
 /// this run only.
@@ -31,6 +31,28 @@ struct Server {
 }
 
 impl Global for ExternalContent {}
+
+struct ShownEmbeds(EmbedKinds);
+
+impl Global for ShownEmbeds {}
+
+/// The kinds of embed messages show; all of them until set.
+pub fn shown_embeds(cx: &App) -> EmbedKinds {
+    cx.try_global::<ShownEmbeds>()
+        .map_or_else(EmbedKinds::default, |s| s.0)
+}
+
+/// Sets the kinds of embed messages show. Turning one off takes the consent
+/// for other sites back as well, as the current client does: turned on
+/// again, it asks again. The first call is the saved state at the start and
+/// takes nothing back. The caller redraws the messages.
+pub fn set_shown_embeds(kinds: EmbedKinds, cx: &mut App) {
+    let before = cx.try_global::<ShownEmbeds>().map(|s| s.0);
+    cx.set_global(ShownEmbeds(kinds));
+    if before.is_some_and(|b| kinds.hides_more_than(b)) {
+        ExternalContent::reset_all(cx);
+    }
+}
 
 /// Keeps each server's choice on its saved profile in `profiles`.
 pub fn init_external_content(profiles: Arc<ProfileStore>, cx: &mut App) {
@@ -110,6 +132,18 @@ impl ExternalContent {
         cx.default_global::<Self>().with(key, true, |s| {
             s.admitted.insert(Arc::clone(url));
         });
+    }
+
+    /// Forgets every server's choice and every item let through, so each
+    /// asks again, and drops what was fetched from other sites. The caller
+    /// redraws the messages.
+    pub fn reset_all(cx: &mut App) {
+        let this = cx.default_global::<Self>();
+        this.servers.borrow_mut().clear();
+        if let Some(p) = &this.profiles {
+            let _ = p.reset_external_content();
+        }
+        crate::Pictures::forget_external(cx);
     }
 
     /// Sets the server `key`'s choice, on its profile when it has one.

@@ -10,7 +10,9 @@ actions!(
         /// Moves the focus to the next control (Tab).
         FocusNext,
         /// Moves the focus to the previous control (Shift+Tab).
-        FocusPrev
+        FocusPrev,
+        /// Moves the focus to the search field (Ctrl+F).
+        FindSetting
     ]
 );
 
@@ -22,6 +24,7 @@ pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("escape", CloseSettings, Some(SETTINGS_CONTEXT)),
         KeyBinding::new("tab", FocusNext, Some(SETTINGS_CONTEXT)),
+        KeyBinding::new("ctrl-f", FindSetting, Some(SETTINGS_CONTEXT)),
         KeyBinding::new("shift-tab", FocusPrev, Some(SETTINGS_CONTEXT)),
     ]);
 }

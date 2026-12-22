@@ -114,6 +114,9 @@ livekit-net = { version = "=0.2.0", default-features = false }
 # Windows; on Linux the pure-Rust PulseAudio protocol host with ALSA as the
 # fallback (needs libasound2-dev to build). The current client's line.
 cpal = { version = "0.18.2", default-features = false, features = ["pulseaudio"] }
+# RNNoise in pure Rust (D-258): the enhanced suppression and the voice
+# gate's verdict. The current client's line; its command line tool stays off.
+nnnoiseless = { version = "0.5.2", default-features = false }
 # Wait-free SPSC rings for the audio callbacks (section 3.1, D-28).
 rtrb = "0.3.6"
 # Audio clips in messages (D-156): pure Rust decoders, owncord-client only.
@@ -123,6 +126,8 @@ opus-pure = "=0.2.6"
 # (D-57): the synchronous FFT resampler, no allocation while processing.
 rubato = { version = "5.1.1", default-features = false, features = ["fft_resampler"] }
 async-trait = "0.1.92"
+# QR codes for two-factor setup, matrix only (D-223), only in owncord-ui.
+qrcode = { version = "0.15.0", default-features = false }
 # The Unicode emoji set with groups, names and shortcodes (D-28), only in
 # owncord-viewmodel: the reaction picker and the composer's `:` list.
 emojis = "0.9.1"
@@ -201,5 +206,6 @@ panic = "unwind"
 
 # Patched upstream crates; see patches/README.md and decision D-70.
 [patch.crates-io]
+gpui = { path = "patches/gpui-0.3.0" }
 gpui_platform_linux = { path = "patches/gpui_platform_linux-0.3.0" }
 gpui-base = { path = "patches/gpui-base-1.0.0" }

@@ -207,6 +207,51 @@ impl PeerVolume {
     }
 }
 
+/// How loud the microphone must be before it is sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Sensitivity {
+    /// The engine follows the room's noise and the user's voice.
+    Auto,
+    /// A fixed level on the settings slider, `0..=100`: 0 lets only loud
+    /// speech through, 100 sends everything (no gate).
+    Manual(u8),
+}
+
+/// What happens to the user's own sound before it is sent, and how loud the
+/// call plays. One set for every call; a change applies to a running one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AudioProcessing {
+    /// Take what the speakers play out of the microphone.
+    pub echo_cancellation: bool,
+    /// Filter out steady background noise.
+    pub noise_suppression: bool,
+    /// Filter out keyboards, pets and other sounds that are not a voice, on
+    /// top of [`Self::noise_suppression`] (without which it does nothing).
+    pub enhanced_suppression: bool,
+    /// Keep the voice at an even level.
+    pub auto_gain: bool,
+    /// The microphone's volume.
+    pub input_volume: PeerVolume,
+    /// The volume of everything the call plays, on top of each peer's own.
+    pub output_volume: PeerVolume,
+    /// When the microphone opens.
+    pub sensitivity: Sensitivity,
+}
+
+impl Default for AudioProcessing {
+    fn default() -> Self {
+        Self {
+            echo_cancellation: true,
+            noise_suppression: true,
+            enhanced_suppression: false,
+            auto_gain: true,
+            input_volume: PeerVolume::DEFAULT,
+            output_volume: PeerVolume::DEFAULT,
+            sensitivity: Sensitivity::Auto,
+        }
+    }
+}
+
 /// One participant's voice state (`voice_state`, roster entries).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct VoiceParticipant {
@@ -367,6 +412,18 @@ pub struct VoiceInbound {
     pub event: VoiceInboundEvent,
 }
 
+/// What the open microphone hears now (the settings' level bar): after the
+/// processing and the input volume, as the voice gate compares it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MicLevel {
+    /// The loudest 10 ms since the last reading, in dBFS.
+    pub level_db: f32,
+    /// Where the voice gate opens, in dBFS; `None` when no gate runs.
+    pub threshold_db: Option<f32>,
+    /// The gate is open: this would be sent.
+    pub open: bool,
+}
+
 /// What the client tells the engine. Each names the owner it is for; the
 /// engine ignores directives for an owner other than its current one.
 #[derive(Debug, Clone)]
@@ -463,6 +520,14 @@ pub enum VoiceDirective {
     },
     /// Switch devices (also outside a call, for the next one).
     SetDevices(DeviceSelection),
+    /// Process audio like this from now on (also outside a call, for the
+    /// next one). An engine starts with [`AudioProcessing::default`].
+    SetProcessing(AudioProcessing),
+    /// Keeps the microphone open outside a call, so that
+    /// [`crate::VoiceEngine::mic_level`] has something to show; nothing is
+    /// sent. A call opens and closes the microphone by its own rules: muted,
+    /// it stays closed.
+    WatchMicrophone(bool),
     /// Leave the room, unpublish, zeroize keys (E2E-4).
     Disconnect {
         /// The call.
@@ -542,6 +607,9 @@ pub struct VoiceStats {
     pub packet_loss_permille: u16,
     /// Outbound audio bitrate, bit/s.
     pub audio_send_bps: u32,
+    /// Sound from someone else in the call was decoded since the statistics
+    /// before these; not set by silence, or by gaps the decoder filled in.
+    pub audio_heard: bool,
 }
 
 /// How a device class does in a call.
@@ -551,7 +619,8 @@ pub enum DeviceStatus {
     /// Works again after [`DeviceStatus::Missing`] or
     /// [`DeviceStatus::Failed`].
     Working,
-    /// The device in use went away or kept stopping; another one took over.
+    /// The device in use went away or kept stopping, or the chosen one did
+    /// not open; another one took over.
     Switched,
     /// The OS lists no device of this kind.
     Missing,

@@ -357,6 +357,122 @@ pub enum Key {
     Mute,
     /// "Deafen".
     Deafen,
+    /// Appearance settings.
+    AppearancePreview,
+    /// Appearance settings.
+    AppearanceSampleOne,
+    /// Appearance settings.
+    AppearanceSampleTwo,
+    /// Appearance settings.
+    AppearanceSampleThree,
+    /// Appearance settings.
+    AppearanceAccent,
+    /// Appearance settings.
+    AppearanceAccentDesc,
+    /// Appearance settings.
+    AppearanceAccentTheme,
+    /// Appearance settings.
+    AppearanceAccentHex,
+    /// "Clear search".
+    SettingsSearchClear,
+    /// The colour field's button: "Mix a colour".
+    ColorMix,
+    /// "Hue".
+    ColorHue,
+    /// "Saturation".
+    ColorSaturation,
+    /// "Lightness".
+    ColorLightness,
+    /// Appearance settings.
+    AppearanceTextSize,
+    /// Appearance settings.
+    AppearanceFontSize,
+    /// Appearance settings.
+    AppearanceZoom,
+    /// Appearance settings.
+    AppearanceZoomDesc,
+    /// Appearance settings.
+    AppearanceZoomReset,
+    /// Appearance settings.
+    AppearanceDensity,
+    /// Appearance settings.
+    AppearanceDensityDesc,
+    /// Appearance settings.
+    AppearanceCosy,
+    /// Appearance settings.
+    AppearanceCompact,
+    /// Appearance settings.
+    AppearanceLog,
+    /// Appearance settings.
+    AccessTextSize,
+    /// Appearance settings.
+    AccessTextSizeDesc,
+    /// Appearance settings.
+    SettingPixels,
+    /// Accessibility settings.
+    AccessMotion,
+    /// Accessibility settings.
+    AccessReadability,
+    /// Accessibility settings.
+    AccessColours,
+    /// Accessibility settings.
+    AccessChat,
+    /// Text & images settings.
+    ImagesMedia,
+    /// Text & images settings.
+    ImagesLinkPreview,
+    /// Text & images settings.
+    ImagesLinkPreviewDesc,
+    /// Text & images settings.
+    ImagesEmbeds,
+    /// Text & images settings.
+    ImagesEmbedsDesc,
+    /// Text & images settings.
+    ImagesInline,
+    /// Text & images settings.
+    ImagesInlineDesc,
+    /// Text & images settings.
+    ImagesReset,
+    /// Text & images settings.
+    ImagesResetDesc,
+    /// Text & images settings.
+    ImagesResetButton,
+    /// Text & images settings.
+    ImagesResetDone,
+    /// Accessibility settings.
+    AccessReduceMotion,
+    /// Accessibility settings.
+    AccessReduceMotionDesc,
+    /// Accessibility settings.
+    AccessSyncMotion,
+    /// Accessibility settings.
+    AccessSyncMotionAsking,
+    /// Accessibility settings.
+    AccessSyncMotionNotAsking,
+    /// Accessibility settings.
+    AccessSyncMotionOff,
+    /// Accessibility settings.
+    AccessHighContrast,
+    /// Accessibility settings.
+    AccessHighContrastDesc,
+    /// Accessibility settings.
+    AccessLargeFont,
+    /// Accessibility settings.
+    AccessLargeFontDesc,
+    /// Accessibility settings.
+    AccessUnderline,
+    /// Accessibility settings.
+    AccessUnderlineDesc,
+    /// Accessibility settings.
+    AccessSaturation,
+    /// Accessibility settings.
+    AccessSaturationDesc,
+    /// Accessibility settings.
+    AccessRoleColours,
+    /// Accessibility settings.
+    AccessRoleColoursDesc,
+    /// Accessibility settings.
+    SettingPercent,
     /// "Settings".
     Settings,
     /// "User" (settings breadcrumb).
@@ -381,6 +497,236 @@ pub enum Key {
     TabPrivacySafety,
     /// Settings tab.
     TabMyUploads,
+    /// The heading over the user's files.
+    UploadsHeading,
+    /// What the page is for.
+    UploadsIntro,
+    /// How much the files take.
+    UploadsUsed,
+    /// How much the files take on a server without a limit.
+    UploadsUsedNoLimit,
+    /// Sorts the files by date.
+    UploadsNewest,
+    /// Sorts the files by size.
+    UploadsLargest,
+    /// The search field's placeholder.
+    UploadsSearch,
+    /// A page is on its way.
+    UploadsLoading,
+    /// A page did not come.
+    UploadsLoadFailed,
+    /// Asks for the page again.
+    UploadsRetry,
+    /// Asks for the next page.
+    UploadsLoadMore,
+    /// The user has no files.
+    UploadsEmpty,
+    /// The search found no files.
+    UploadsNoMatch,
+    /// The title of the message about a start that failed.
+    StartFailedTitle,
+    /// Where the log of a failed start is.
+    StartFailedLog,
+    /// Another instance holds the lock and does not answer.
+    StartBusy,
+    /// The main window did not open.
+    StartNoWindow,
+    /// Linux: there is no desktop to open a window on.
+    StartNoDisplay,
+    /// The connection test's heading.
+    DiagTitle,
+    /// What the test does.
+    DiagIntro,
+    /// The tick box for the microphone step.
+    DiagMicrophone,
+    /// Starts the test.
+    DiagStart,
+    /// Starts it again.
+    DiagAgain,
+    /// Stops it.
+    DiagCancel,
+    /// It runs.
+    DiagTesting,
+    /// The user stopped it.
+    DiagCancelled,
+    /// It ended before its last step.
+    DiagUnfinished,
+    /// The server changed while it ran.
+    DiagServerChanged,
+    /// No step failed.
+    DiagAllWell,
+    /// One step failed.
+    DiagProblemOne,
+    /// Several steps failed.
+    DiagProblems,
+    /// No step could be tested.
+    DiagNothing,
+    /// How many steps passed.
+    DiagCountPassed,
+    /// How many failed.
+    DiagCountFailed,
+    /// How many had nothing to test.
+    DiagCountNotTested,
+    /// One step in words.
+    DiagStepLine,
+    /// A step works.
+    DiagPassed,
+    /// A step runs.
+    DiagRunning,
+    /// A step does not work.
+    DiagFailed,
+    /// A step had nothing to test.
+    DiagNotTested,
+    /// Unfolds the test's limits.
+    DiagLimits,
+    /// The test's limits.
+    DiagLimitsText,
+    /// The first step.
+    DiagStepServer,
+    /// The second.
+    DiagStepSignIn,
+    /// The third.
+    DiagStepMessages,
+    /// The fourth.
+    DiagStepMicrophone,
+    /// The fifth.
+    DiagStepVoice,
+    /// The sixth.
+    DiagStepMedia,
+    /// A step works on it.
+    DiagChecking,
+    /// The last step waits for sound.
+    DiagListening,
+    /// The server answered.
+    DiagServerReached,
+    /// No server is open.
+    DiagNoServer,
+    /// The server was too late.
+    DiagServerTimeout,
+    /// The server could not be reached.
+    DiagServerRefused,
+    /// The sign-in works.
+    DiagSignInAccepted,
+    /// It does not.
+    DiagSignInRefused,
+    /// Nobody is signed in.
+    DiagSignInFirst,
+    /// The live connection answered.
+    DiagMessagesAnswered,
+    /// It did not.
+    DiagMessagesSilent,
+    /// The microphone works.
+    DiagMicrophoneHeard,
+    /// The default one works.
+    DiagMicrophoneDefaultHeard,
+    /// It sent nothing.
+    DiagMicrophoneSilent,
+    /// There is no microphone.
+    DiagMicrophoneMissing,
+    /// It did not open.
+    DiagMicrophoneFailed,
+    /// It took too long.
+    DiagMicrophoneTimeout,
+    /// A call uses it.
+    DiagMicrophoneInCall,
+    /// The user left it out.
+    DiagMicrophoneSkipped,
+    /// The call is connected.
+    DiagVoiceConnected,
+    /// It is not.
+    DiagVoiceDisconnected,
+    /// The user is in no call.
+    DiagVoiceNoCall,
+    /// Sound arrived.
+    DiagMediaHeard,
+    /// None arrived.
+    DiagMediaQuiet,
+    /// The call changed meanwhile.
+    DiagMediaCallChanged,
+    /// The user is in no call.
+    DiagMediaNoCall,
+    /// The call has to connect first.
+    DiagMediaNoVoice,
+    /// The heading over what to send when asking for help.
+    HelpTitle,
+    /// Copies a report about the app.
+    HelpCopy,
+    /// Shows the log files.
+    HelpFolder,
+    /// What the two buttons do.
+    HelpNote,
+    /// It could not be shown.
+    HelpFolderFailed,
+    /// Something was copied.
+    HelpCopied,
+    /// The event log's switch.
+    EventLogLabel,
+    /// What the event log holds.
+    EventLogDesc,
+    /// The heading over the folded parts.
+    LogsTechnical,
+    /// Unfolds the log's lines.
+    LogsClient,
+    /// How many lines.
+    LogsEntries,
+    /// One line.
+    LogsEntriesOne,
+    /// How many warnings.
+    LogsWarnings,
+    /// One warning.
+    LogsWarningsOne,
+    /// How many errors.
+    LogsErrors,
+    /// One error.
+    LogsErrorsOne,
+    /// Which lines are listed.
+    LogsShow,
+    /// Every line.
+    LogsAll,
+    /// Details too.
+    LogsDebug,
+    /// What happens.
+    LogsInfo,
+    /// Warnings.
+    LogsWarn,
+    /// Errors.
+    LogsError,
+    /// The least serious level the log takes.
+    LogsLevel,
+    /// Copies the listed lines.
+    LogsCopyAll,
+    /// Empties the list.
+    LogsClear,
+    /// The list is empty.
+    LogsEmpty,
+    /// Unfolds the voice engine's state.
+    LogsVoice,
+    /// The file is in a direct message.
+    UploadsInDm,
+    /// The file is in a channel the user does not see.
+    UploadsNoChannel,
+    /// The file was never sent.
+    UploadsPending,
+    /// The file is the profile picture.
+    UploadsAvatar,
+    /// The file is the profile banner.
+    UploadsBanner,
+    /// The file is a group's icon.
+    UploadsGroupIcon,
+    /// The message with the file is deleted.
+    UploadsDeleted,
+    /// Removes the file.
+    UploadsRemove,
+    /// The file is being removed.
+    UploadsRemoving,
+    /// Title of the question before a file goes.
+    UploadsRemoveTitle,
+    /// What removing does.
+    UploadsRemoveBody,
+    /// The file was not removed.
+    UploadsRemoveFailed,
+    /// A picture in use cannot go.
+    UploadsInUse,
     /// Settings tab.
     TabAppearance,
     /// Settings tab.
@@ -509,6 +855,248 @@ pub enum Key {
     SettingsSoundStop,
     /// A switch's on segment.
     SettingOn,
+    /// "Edit".
+    AccountNameEdit,
+    /// "Save".
+    AccountNameSave,
+    /// "New username".
+    AccountNameNew,
+    /// "2 to 32 characters: letters, digits, '_', '.' and '-'.".
+    AccountNameHint,
+    /// "Username must be 2 to 32 characters.".
+    AccountNameLength,
+    /// "Username is reserved.".
+    AccountNameReserved,
+    /// "Username must not contain invisible characters.".
+    AccountNameInvisible,
+    /// "Username must start with a letter or digit.".
+    AccountNameStart,
+    /// "Username may only contain letters, digits, '_', '.' and '-'.".
+    AccountNameChars,
+    /// "Username has a combining mark that does not follow a letter.".
+    AccountNameMark,
+    /// "Username must not stack more than 2 combining marks.".
+    AccountNameMarks,
+    /// "That username is already taken.".
+    AccountNameTaken,
+    /// "The server did not accept that username.".
+    AccountNameRefused,
+    /// "Username changed. Sign in with it from now on.".
+    AccountNameChanged,
+    /// "Security".
+    AccountSecurityHeading,
+    /// "1 recommended step".
+    AccountSecurityStep,
+    /// "{count} recommended steps".
+    AccountSecuritySteps,
+    /// "All set".
+    AccountSecurityAllSet,
+    /// "Checking...".
+    AccountSecurityLoading,
+    /// "Unknown".
+    AccountSecurityUnknown,
+    /// "Could not load this. Try again.".
+    AccountSecurityLoadFailed,
+    /// "Enter your password".
+    AccountSecurityOwnPassword,
+    /// "Submit".
+    AccountSecuritySubmit,
+    /// "Close".
+    AccountSecurityClose,
+    /// "Done".
+    AccountSecurityDone,
+    /// "Copied".
+    AccountSecurityCopied,
+    /// "That password is not right.".
+    AccountSecurityWrongPassword,
+    /// "Password is required.".
+    AccountSecurityPasswordNeeded,
+    /// "Too many attempts. Wait a while, then try again.".
+    AccountSecurityTooMany,
+    /// "That did not work. Check your connection and try again.".
+    AccountSecurityFailed,
+    /// Settings > Account text.
+    AccountSecurityOthersStay,
+    /// "Close without saving it?".
+    AccountSecretTitle,
+    /// Settings > Account text.
+    AccountSecretBody,
+    /// "Close anyway".
+    AccountSecretClose,
+    /// "Go back".
+    AccountSecretStay,
+    /// "Two-factor authentication".
+    AccountTwoFactorTitle,
+    /// "Enabled".
+    AccountTwoFactorOn,
+    /// "Disabled, anyone with your password can sign in".
+    AccountTwoFactorOff,
+    /// "Enable 2FA".
+    AccountTwoFactorEnable,
+    /// "Manage".
+    AccountTwoFactorManage,
+    /// "Add an extra layer of security to your account.".
+    AccountTwoFactorAbout,
+    /// "Scan this QR code with your authenticator app:".
+    AccountTwoFactorScan,
+    /// "Or enter this key by hand:".
+    AccountTwoFactorEnterKey,
+    /// "Copy key".
+    AccountTwoFactorCopyKey,
+    /// "Show setup link".
+    AccountTwoFactorShowLink,
+    /// "Save these backup codes now. You won't see them again:".
+    AccountTwoFactorBackup,
+    /// "Copy codes".
+    AccountTwoFactorCopyCodes,
+    /// "6-digit code".
+    AccountTwoFactorCode,
+    /// "Verify & activate".
+    AccountTwoFactorVerify,
+    /// "Please enter a valid 6-digit code.".
+    AccountTwoFactorCodeInvalid,
+    /// Settings > Account text.
+    AccountTwoFactorCodeWrong,
+    /// "This setup timed out. Cancel and start again.".
+    AccountTwoFactorExpired,
+    /// Settings > Account text.
+    AccountTwoFactorChanged,
+    /// "Your account is protected with 2FA.".
+    AccountTwoFactorProtected,
+    /// "Disable 2FA".
+    AccountTwoFactorDisable,
+    /// "2FA is required by this server and cannot be disabled.".
+    AccountTwoFactorRequired,
+    /// "Two-factor authentication enabled.".
+    AccountTwoFactorNowOn,
+    /// "Two-factor authentication disabled.".
+    AccountTwoFactorNowOff,
+    /// Settings > Account text.
+    AccountCodesAbout,
+    /// "Make new recovery codes".
+    AccountCodesNew,
+    /// "Recovery codes": the title over codes that still have to be saved.
+    AccountCodesTitle,
+    /// "Show": the hidden secret that still has to be saved.
+    AccountSecretShow,
+    /// "Save these recovery codes now. You won't see them again:".
+    AccountCodesSave,
+    /// "Recovery kit".
+    AccountKitTitle,
+    /// "Set up".
+    AccountKitReady,
+    /// "Used, you could be locked out if you lose your password".
+    AccountKitUsed,
+    /// Settings > Account text.
+    AccountKitMissing,
+    /// Settings > Account text.
+    AccountKitAbout,
+    /// "Create recovery kit".
+    AccountKitCreate,
+    /// "Replace recovery kit".
+    AccountKitReplace,
+    /// Settings > Account text.
+    AccountKitSave,
+    /// "Copy secret".
+    AccountKitCopy,
+    /// "Password".
+    AccountPasswordTitle,
+    /// "Set".
+    AccountPasswordSet,
+    /// "Change...".
+    AccountPasswordChange,
+    /// "Old password".
+    AccountPasswordOld,
+    /// "New password".
+    AccountPasswordNew,
+    /// "Confirm new password".
+    AccountPasswordConfirm,
+    /// "Change password".
+    AccountPasswordSubmit,
+    /// "Enter your current password.".
+    AccountPasswordEnterOld,
+    /// "New password must be at least 8 characters.".
+    AccountPasswordShort,
+    /// "Passwords do not match.".
+    AccountPasswordMismatch,
+    /// Settings > Account text.
+    AccountPasswordRefused,
+    /// "Password changed. Your other devices were signed out.".
+    AccountPasswordChanged,
+    /// Settings > Account text.
+    AccountPasswordTokens,
+    /// "Signed-in devices".
+    AccountSignedInTitle,
+    /// "1 device".
+    AccountSignedInOne,
+    /// "{count} devices".
+    AccountSignedInCount,
+    /// Settings > Account text.
+    AccountSignedInAbout,
+    /// "Could not load your devices.".
+    AccountSignedInFailed,
+    /// "This device".
+    AccountSignedInThis,
+    /// "This device".
+    AccountSignedInNew,
+    /// "This device".
+    AccountSignedInNewOne,
+    /// "This device".
+    AccountSignedInNewCount,
+    /// "{ip} · Last used {time}".
+    AccountSignedInDetail,
+    /// "Unknown IP".
+    AccountSignedInNoIp,
+    /// "OwnCord desktop".
+    AccountSignedInDesktop,
+    /// "{browser} on {os}".
+    AccountSignedInBrowser,
+    /// "Unknown device".
+    AccountSignedInUnknown,
+    /// "Sign out".
+    AccountSignedInEnd,
+    /// "Device signed out. It can no longer connect.".
+    AccountSignedInEnded,
+    /// "Failed to sign out the device.".
+    AccountSignedInEndFailed,
+    /// "Sign out everywhere".
+    AccountSignedInAll,
+    /// Settings > Account text.
+    AccountSignedInAllWarning,
+    /// "API tokens".
+    AccountTokensTitle,
+    /// Settings > Account text.
+    AccountTokensAbout,
+    /// "Created {created} · Last used {used}".
+    AccountTokensDetail,
+    /// "never".
+    AccountTokensNever,
+    /// "Revoke".
+    AccountTokensRevoke,
+    /// "API token revoked. It can no longer be used.".
+    AccountTokensRevoked,
+    /// "Failed to revoke the API token.".
+    AccountTokensRevokeFailed,
+    /// "Danger zone".
+    AccountDeleteHeading,
+    /// "Permanently delete your account and all associated data.".
+    AccountDeleteAbout,
+    /// "Delete account".
+    AccountDeleteTitle,
+    /// Settings > Account text.
+    AccountDeleteWarning,
+    /// "Confirm delete".
+    AccountDeleteConfirm,
+    /// Settings > Account text.
+    AccountDeleteLastAdmin,
+    /// "Account deleted.".
+    AccountDeleteDone,
+    /// "Unreviewed sign-in to your account".
+    AccountSignInNoticeTitle,
+    /// "{detail}, and {count} more".
+    AccountSignInNoticeMore,
+    /// "Review devices".
+    AccountSignInNoticeReview,
     /// Privacy & safety text.
     PrivacyDmHeading,
     /// Privacy & safety text.
@@ -563,12 +1151,14 @@ pub enum Key {
     SettingsInputDevice,
     /// "Output device".
     SettingsOutputDevice,
+    /// Slider: how loud the microphone goes out.
+    SettingsInputVolume,
+    /// Slider: how loud a call plays here.
+    SettingsOutputVolume,
     /// The OS default device.
     SettingsDeviceDefault,
     /// A saved device that is not plugged in ({name}).
     SettingsDeviceMissing,
-    /// When a device change takes effect.
-    SettingsDevicesNextCall,
     /// Keybinds group heading.
     KeybindsNavigation,
     /// Keybinds group heading.
@@ -583,6 +1173,8 @@ pub enum Key {
     KeybindsEditLast,
     /// When the edit-last key works.
     KeybindsEditLastNote,
+    /// Keybinds row.
+    KeybindsZoom,
     /// About section.
     SettingsAboutApp,
     /// "Version".
@@ -599,6 +1191,112 @@ pub enum Key {
     MutedByModerator,
     /// The deafen button under a moderator's deafen.
     DeafenedByModerator,
+    /// The microphone settings' first heading (UI-60).
+    MicSensitivityHeading,
+    /// When the microphone opens.
+    MicSensitivity,
+    /// Its explanation.
+    MicSensitivityDesc,
+    /// The client finds the level itself.
+    MicAutomatic,
+    /// The user sets the level.
+    MicManual,
+    /// A refused join: the channel has no room.
+    VoiceChannelFull,
+    /// A refused join: the user may not join.
+    VoiceJoinForbidden,
+    /// A refused join, for any other reason.
+    VoiceJoinRefused,
+    /// The server ended the call.
+    VoiceKicked,
+    /// The call goes on on another device of the account.
+    VoiceElsewhere,
+    /// Moved to `{channel}` for being idle.
+    VoiceMovedAfk,
+    /// `{name}` moved the user to `{channel}`.
+    VoiceMovedBy,
+    /// Moved to `{channel}`.
+    VoiceMoved,
+    /// The AFK channel when its name is unknown.
+    VoiceAfkUnnamed,
+    /// The microphone in use went away.
+    VoiceInputSwitched,
+    /// The speakers in use went away.
+    VoiceOutputSwitched,
+    /// No microphone is connected.
+    VoiceNoInput,
+    /// No speakers are connected.
+    VoiceNoOutput,
+    /// The microphone does not open.
+    VoiceInputFailed,
+    /// The speakers do not open.
+    VoiceOutputFailed,
+    /// The microphone could not be sent to the call.
+    VoiceMicNotSent,
+    /// The level the microphone opens at: `{db}`.
+    MicDecibels,
+    /// That level before the client knows it.
+    MicDecibelsUnknown,
+    /// The level bar is empty: muted in a call.
+    MicLevelMuted,
+    /// The level bar is empty: nothing comes from the microphone.
+    MicLevelNone,
+    /// The microphone settings' second heading.
+    MicProcessingHeading,
+    /// Noise suppression.
+    MicNoise,
+    /// Its explanation.
+    MicNoiseDesc,
+    /// The usual amount.
+    MicNoiseNormal,
+    /// Everything that is not speech.
+    MicNoiseStrong,
+    /// Echo cancellation.
+    MicEcho,
+    /// Its explanation.
+    MicEchoDesc,
+    /// Automatic gain control.
+    MicAutoGain,
+    /// Its explanation.
+    MicAutoGainDesc,
+    /// The volume menu's reset row (UI-57).
+    VolumeReset,
+    /// Its mute switch.
+    VolumeMuteForMe,
+    /// A participant muted on this device only.
+    ParticipantMutedForYou,
+    /// The voice password dialog's title (UI-59).
+    VoicePasswordTitle,
+    /// Its explanation: `{channel}`.
+    VoicePasswordHelp,
+    /// The field's label.
+    VoicePasswordField,
+    /// Its main button.
+    VoicePasswordJoin,
+    /// The password was wrong.
+    VoicePasswordWrong,
+    /// The server takes no more tries for a while.
+    VoicePasswordTooMany,
+    /// A voice channel whose name is not known.
+    VoiceChannelUnnamed,
+    /// A join got no answer.
+    VoiceJoinNoAnswer,
+    /// The top bar's ping in words (UI-58): `{ms}`, `{quality}`.
+    CallPingQuality,
+    /// Call quality "Good".
+    QualityGood,
+    /// Call quality "Fair".
+    QualityFair,
+    /// Call quality "Poor".
+    QualityPoor,
+    /// Call quality "Bad".
+    QualityBad,
+    /// A voice participant a moderator muted (UI-56).
+    ParticipantMutedByModerator,
+    /// A voice participant a moderator deafened.
+    ParticipantDeafenedByModerator,
+    /// A voice participant who deafened themselves.
+    ParticipantDeafened,
     /// "Voice connected" (voice panel row 1, UI-11).
     VoiceConnected,
     /// "Connecting…": the join or the room is on its way.
@@ -1640,6 +2338,76 @@ fn english(key: Key) -> &'static str {
         Key::TypingSomeone => "Someone",
         Key::Mute => "Mute",
         Key::Deafen => "Deafen",
+        Key::AppearancePreview => "Preview",
+        Key::AppearanceSampleOne => "Anyone up for a game night later?",
+        Key::AppearanceSampleTwo => "Yes! Details on https://games.example/friday",
+        Key::AppearanceSampleThree => "I will bring the snacks.",
+        Key::AppearanceAccent => "Accent colour",
+        Key::AppearanceAccentDesc => {
+            "Where a colour would be hard to read, text and focus outlines keep the theme's own."
+        }
+        Key::AppearanceAccentTheme => "The theme's own colour",
+        Key::SettingsSearchClear => "Clear search",
+        Key::ColorMix => "Mix a colour",
+        Key::ColorHue => "Hue",
+        Key::ColorSaturation => "Saturation",
+        Key::ColorLightness => "Lightness",
+        Key::AppearanceAccentHex => "Theme colour",
+        Key::AppearanceTextSize => "Text & size",
+        Key::AppearanceFontSize => "Font size",
+        Key::AppearanceZoom => "Zoom level",
+        Key::AppearanceZoomDesc => "Makes everything in the window larger or smaller",
+        Key::AppearanceZoomReset => "Reset",
+        Key::AppearanceDensity => "Chat density",
+        Key::AppearanceDensityDesc => "Log puts the time, name and message on one line",
+        Key::AppearanceCosy => "Cosy",
+        Key::AppearanceCompact => "Compact",
+        Key::AppearanceLog => "Log",
+        Key::AccessTextSize => "Text size",
+        Key::AccessTextSizeDesc => "Set in Appearance",
+        Key::SettingPixels => "{value} px",
+        Key::AccessMotion => "Motion",
+        Key::AccessReadability => "Readability",
+        Key::AccessColours => "Colours",
+        Key::AccessChat => "Chat",
+        Key::ImagesMedia => "Links & media",
+        Key::ImagesLinkPreview => "Link preview",
+        Key::ImagesLinkPreviewDesc => {
+            "Shows a card for websites shared in chat. A server that builds these cards fetches each link once, so your computer does not contact the site"
+        }
+        Key::ImagesEmbeds => "Show embeds",
+        Key::ImagesEmbedsDesc => "Shows a video card for YouTube links",
+        Key::ImagesInline => "Inline attachment preview",
+        Key::ImagesInlineDesc => "Shows linked pictures and GIFs in the chat",
+        Key::ImagesReset => "Reset external content consent",
+        Key::ImagesResetDesc => {
+            "Asks again before your computer loads link previews and pictures from other sites"
+        }
+        Key::ImagesResetButton => "Reset",
+        Key::ImagesResetDone => "Done. Content from other sites asks again.",
+        Key::AccessReduceMotion => "Reduce motion",
+        Key::AccessReduceMotionDesc => "Turns animations and transitions off",
+        Key::AccessSyncMotion => "Sync with the system",
+        Key::AccessSyncMotionAsking => {
+            "Follow your system setting. It is asking for less motion right now."
+        }
+        Key::AccessSyncMotionNotAsking => {
+            "Follow your system setting. It is not asking for less motion right now."
+        }
+        Key::AccessSyncMotionOff => "Follow your system setting when it asks for less motion.",
+        Key::AccessHighContrast => "High contrast",
+        Key::AccessHighContrastDesc => "Stronger text colours for better readability",
+        Key::AccessLargeFont => "Large font",
+        Key::AccessLargeFontDesc => "Larger text throughout the app",
+        Key::AccessUnderline => "Always underline links",
+        Key::AccessUnderlineDesc => "Underlines links in messages",
+        Key::AccessSaturation => "Saturation",
+        Key::AccessSaturationDesc => {
+            "How vivid coloured names and the main buttons are. Pictures and video do not change."
+        }
+        Key::AccessRoleColours => "Role colours",
+        Key::AccessRoleColoursDesc => "Shows names in the colour of their role",
+        Key::SettingPercent => "{value} %",
         Key::Settings => "Settings",
         Key::SettingsCrumbUser => "User",
         Key::SettingsCrumbApp => "App",
@@ -1652,6 +2420,177 @@ fn english(key: Key) -> &'static str {
         Key::TabAccount => "Account",
         Key::TabPrivacySafety => "Privacy & safety",
         Key::TabMyUploads => "My uploads",
+        Key::UploadsHeading => "Your files",
+        Key::UploadsIntro => {
+            "Files you've uploaded across all channels and DMs. Remove one to free up space."
+        }
+        Key::UploadsUsed => "{used} used of {quota}",
+        Key::UploadsUsedNoLimit => "{used} used, no limit",
+        Key::UploadsNewest => "Newest",
+        Key::UploadsLargest => "Largest",
+        Key::UploadsSearch => "Search file names",
+        Key::UploadsLoading => "Loading your uploads…",
+        Key::UploadsLoadFailed => "Couldn't load your uploads.",
+        Key::UploadsRetry => "Retry",
+        Key::UploadsLoadMore => "Load more",
+        Key::UploadsEmpty => "You haven't uploaded any files yet.",
+        Key::UploadsNoMatch => "No uploads match your search.",
+        Key::StartFailedTitle => "OwnCord failed to start",
+        Key::StartFailedLog => "The log is in {path}",
+        Key::StartBusy => {
+            "OwnCord is already running but does not answer. Wait a moment, or end it and start it again."
+        }
+        Key::StartNoWindow => {
+            "OwnCord could not open its window. Updating the graphics driver often helps."
+        }
+        Key::StartNoDisplay => "OwnCord needs a desktop to run on. No display was found.",
+        Key::DiagTitle => "Connection test",
+        Key::DiagIntro => {
+            "Checks this client's connection. To check incoming voice, join a call with someone speaking before you start. The test does not join a call or send microphone audio."
+        }
+        Key::DiagMicrophone => "Include a brief microphone check",
+        Key::DiagStart => "Start connection test",
+        Key::DiagAgain => "Run again",
+        Key::DiagCancel => "Cancel test",
+        Key::DiagTesting => "Testing…",
+        Key::DiagCancelled => "Test cancelled.",
+        Key::DiagUnfinished => "The test could not finish. Try again.",
+        Key::DiagServerChanged => "You changed to another server. Run a new test for this one.",
+        Key::DiagAllWell => "Test complete. Everything tested is working.",
+        Key::DiagProblemOne => "Test complete. 1 problem found.",
+        Key::DiagProblems => "Test complete. {count} problems found.",
+        Key::DiagNothing => "Test complete. Nothing could be tested yet.",
+        Key::DiagCountPassed => "{count} passed",
+        Key::DiagCountFailed => "{count} failed",
+        Key::DiagCountNotTested => "{count} not tested",
+        Key::DiagStepLine => "{step}: {status}. {detail}",
+        Key::DiagPassed => "Passed",
+        Key::DiagRunning => "Running",
+        Key::DiagFailed => "Failed",
+        Key::DiagNotTested => "Not tested",
+        Key::DiagLimits => "What this test does not check",
+        Key::DiagLimitsText => {
+            "Results describe this device and this moment. The incoming voice check does not verify your speakers, what others hear from you or anyone's encryption identity. Other networks may behave differently."
+        }
+        Key::DiagStepServer => "Server",
+        Key::DiagStepSignIn => "Sign-in",
+        Key::DiagStepMessages => "Messages",
+        Key::DiagStepMicrophone => "Microphone",
+        Key::DiagStepVoice => "Voice",
+        Key::DiagStepMedia => "Media",
+        Key::DiagChecking => "Checking…",
+        Key::DiagListening => {
+            "Listening for sound from the call for a few seconds. Ask someone in it to speak."
+        }
+        Key::DiagServerReached => {
+            "This client reached the server through its normal certificate-checked connection."
+        }
+        Key::DiagNoServer => "Choose and connect to a server, then run this test again.",
+        Key::DiagServerTimeout => {
+            "The server did not respond in time. Check your connection and server address, then retry."
+        }
+        Key::DiagServerRefused => {
+            "The server could not be reached through the normal certificate-checked connection. Check the server address and any certificate prompt, then retry."
+        }
+        Key::DiagSignInAccepted => {
+            "The server accepted a fresh request for your signed-in account."
+        }
+        Key::DiagSignInRefused => {
+            "The account request failed. Reconnect or sign in again, then retry."
+        }
+        Key::DiagSignInFirst => "Sign in, then run this test again.",
+        Key::DiagMessagesAnswered => "A fresh reply arrived on your live message connection.",
+        Key::DiagMessagesSilent => {
+            "No reply arrived on the live message connection. Wait until it reconnects, or check whether your network allows WebSocket connections."
+        }
+        Key::DiagMicrophoneHeard => {
+            "Your microphone opened and reported audio. Nothing was recorded or sent."
+        }
+        Key::DiagMicrophoneDefaultHeard => {
+            "Your saved microphone is not connected, so calls will use the system default. The default opened and reported audio; nothing was recorded or sent."
+        }
+        Key::DiagMicrophoneSilent => {
+            "The microphone opened but no audio arrived. Check that it is not muted at the system level, or pick another microphone in Voice & video settings."
+        }
+        Key::DiagMicrophoneMissing => {
+            "No input device was found. Plug one in and run the test again."
+        }
+        Key::DiagMicrophoneFailed => {
+            "The microphone could not open. Allow it in your system's privacy settings, check Voice & video settings and reconnect your device."
+        }
+        Key::DiagMicrophoneTimeout => {
+            "The microphone did not open in time. Reconnect it, then retry."
+        }
+        Key::DiagMicrophoneInCall => {
+            "You are in a call that already uses your microphone, so it was not opened again."
+        }
+        Key::DiagMicrophoneSkipped => "The microphone check was not selected.",
+        Key::DiagVoiceConnected => "Your current call is connected.",
+        Key::DiagVoiceDisconnected => {
+            "Your current call is not connected. Wait until it recovers, or leave and join the channel again."
+        }
+        Key::DiagVoiceNoCall => "Join a voice channel yourself, then run this test again.",
+        Key::DiagMediaHeard => {
+            "Sound from the call arrived during this check. This does not test your speakers, what you send, or the other person's identity."
+        }
+        Key::DiagMediaQuiet => {
+            "No sound arrived from the call. Ask someone in it to speak and retry. If they already are, check voice permissions, encryption warnings and your network."
+        }
+        Key::DiagMediaCallChanged => {
+            "The call changed during the check. Run it again in your current call."
+        }
+        Key::DiagMediaNoCall => "Join a call with another person speaking to test incoming sound.",
+        Key::DiagMediaNoVoice => {
+            "The voice connection has to work before incoming sound can be checked."
+        }
+        Key::HelpTitle => "Get help",
+        Key::HelpCopy => "Copy diagnostics",
+        Key::HelpFolder => "Open log folder",
+        Key::HelpNote => {
+            "Nothing is sent anywhere. Copy or open the files and share them yourself. Read them first: a log line can name your server."
+        }
+        Key::HelpFolderFailed => "The log folder could not be opened.",
+        Key::HelpCopied => "Copied!",
+        Key::EventLogLabel => "Keep a diagnostic event log",
+        Key::EventLogDesc => {
+            "Records what calls, devices and the server connection did, without names, messages or addresses. It stays on this device and is part of Copy diagnostics. Turning it off deletes it."
+        }
+        Key::LogsTechnical => "Technical details",
+        Key::LogsClient => "Client logs",
+        Key::LogsEntries => "{count} entries",
+        Key::LogsEntriesOne => "1 entry",
+        Key::LogsWarnings => "{count} warnings",
+        Key::LogsWarningsOne => "1 warning",
+        Key::LogsErrors => "{count} errors",
+        Key::LogsErrorsOne => "1 error",
+        Key::LogsShow => "Show",
+        Key::LogsAll => "All",
+        Key::LogsDebug => "Debug",
+        Key::LogsInfo => "Info",
+        Key::LogsWarn => "Warnings",
+        Key::LogsError => "Errors",
+        Key::LogsLevel => "Record from",
+        Key::LogsCopyAll => "Copy all",
+        Key::LogsClear => "Clear",
+        Key::LogsEmpty => "No log entries.",
+        Key::LogsVoice => "Voice engine state",
+        Key::UploadsInDm => "DM with {name}",
+        Key::UploadsNoChannel => "Unavailable channel",
+        Key::UploadsPending => "Not sent",
+        Key::UploadsAvatar => "Profile picture",
+        Key::UploadsBanner => "Profile banner",
+        Key::UploadsGroupIcon => "Group icon",
+        Key::UploadsDeleted => "Deleted message",
+        Key::UploadsRemove => "Remove",
+        Key::UploadsRemoving => "Removing…",
+        Key::UploadsRemoveTitle => "Remove this file?",
+        Key::UploadsRemoveBody => {
+            "{name} will be deleted for good and its {size} freed. If it was sent in a message, it disappears from that message for everyone."
+        }
+        Key::UploadsRemoveFailed => "Couldn't remove the file. Try again.",
+        Key::UploadsInUse => {
+            "This file is in use as a profile picture, banner or group icon. Change that first."
+        }
         Key::TabAppearance => "Appearance",
         Key::TabAccessibility => "Accessibility",
         Key::TabVoiceVideo => "Voice & video",
@@ -1726,6 +2665,155 @@ fn english(key: Key) -> &'static str {
         Key::SettingsSoundPlay => "Play",
         Key::SettingsSoundStop => "Stop",
         Key::SettingOn => "On",
+        Key::AccountNameEdit => "Edit",
+        Key::AccountNameSave => "Save",
+        Key::AccountNameNew => "New username",
+        Key::AccountNameHint => "2 to 32 characters: letters, digits, '_', '.' and '-'.",
+        Key::AccountNameLength => "Username must be 2 to 32 characters.",
+        Key::AccountNameReserved => "Username is reserved.",
+        Key::AccountNameInvisible => "Username must not contain invisible characters.",
+        Key::AccountNameStart => "Username must start with a letter or digit.",
+        Key::AccountNameChars => "Username may only contain letters, digits, '_', '.' and '-'.",
+        Key::AccountNameMark => "Username has a combining mark that does not follow a letter.",
+        Key::AccountNameMarks => "Username must not stack more than 2 combining marks.",
+        Key::AccountNameTaken => "That username is already taken.",
+        Key::AccountNameRefused => "The server did not accept that username.",
+        Key::AccountNameChanged => "Username changed. Sign in with it from now on.",
+        Key::AccountSecurityHeading => "Security",
+        Key::AccountSecurityStep => "1 recommended step",
+        Key::AccountSecuritySteps => "{count} recommended steps",
+        Key::AccountSecurityAllSet => "All set",
+        Key::AccountSecurityLoading => "Checking...",
+        Key::AccountSecurityUnknown => "Unknown",
+        Key::AccountSecurityLoadFailed => "Could not load this. Try again.",
+        Key::AccountSecurityOwnPassword => "Enter your password",
+        Key::AccountSecuritySubmit => "Submit",
+        Key::AccountSecurityClose => "Close",
+        Key::AccountSecurityDone => "Done",
+        Key::AccountSecurityCopied => "Copied",
+        Key::AccountSecurityWrongPassword => "That password is not right.",
+        Key::AccountSecurityPasswordNeeded => "Password is required.",
+        Key::AccountSecurityTooMany => "Too many attempts. Wait a while, then try again.",
+        Key::AccountSecurityFailed => "That did not work. Check your connection and try again.",
+        Key::AccountSecurityOthersStay => {
+            "Changed, but your other devices or API tokens could not be signed out. Sign them out under Signed-in devices."
+        }
+        Key::AccountSecretTitle => "Close without saving it?",
+        Key::AccountSecretBody => {
+            "The recovery secret on screen is shown only once and cannot be shown again."
+        }
+        Key::AccountSecretClose => "Close anyway",
+        Key::AccountSecretStay => "Go back",
+        Key::AccountTwoFactorTitle => "Two-factor authentication",
+        Key::AccountTwoFactorOn => "Enabled",
+        Key::AccountTwoFactorOff => "Disabled, anyone with your password can sign in",
+        Key::AccountTwoFactorEnable => "Enable 2FA",
+        Key::AccountTwoFactorManage => "Manage",
+        Key::AccountTwoFactorAbout => "Add an extra layer of security to your account.",
+        Key::AccountTwoFactorScan => "Scan this QR code with your authenticator app:",
+        Key::AccountTwoFactorEnterKey => "Or enter this key by hand:",
+        Key::AccountTwoFactorCopyKey => "Copy key",
+        Key::AccountTwoFactorShowLink => "Show setup link",
+        Key::AccountTwoFactorBackup => "Save these backup codes now. You won't see them again:",
+        Key::AccountTwoFactorCopyCodes => "Copy codes",
+        Key::AccountTwoFactorCode => "6-digit code",
+        Key::AccountTwoFactorVerify => "Verify & activate",
+        Key::AccountTwoFactorCodeInvalid => "Please enter a valid 6-digit code.",
+        Key::AccountTwoFactorCodeWrong => {
+            "That code is not right. Check the time on your phone and try the next code."
+        }
+        Key::AccountTwoFactorExpired => "This setup timed out. Cancel and start again.",
+        Key::AccountTwoFactorChanged => {
+            "Two-factor authentication was changed on another device. This page shows it now."
+        }
+        Key::AccountTwoFactorProtected => "Your account is protected with 2FA.",
+        Key::AccountTwoFactorDisable => "Disable 2FA",
+        Key::AccountTwoFactorRequired => "2FA is required by this server and cannot be disabled.",
+        Key::AccountTwoFactorNowOn => "Two-factor authentication enabled.",
+        Key::AccountTwoFactorNowOff => "Two-factor authentication disabled.",
+        Key::AccountCodesAbout => {
+            "Emergency recovery codes let you sign in without your authenticator app. Making new ones ends the old ones."
+        }
+        Key::AccountCodesNew => "Make new recovery codes",
+        Key::AccountCodesTitle => "Recovery codes",
+        Key::AccountSecretShow => "Show",
+        Key::AccountCodesSave => "Save these recovery codes now. You won't see them again:",
+        Key::AccountKitTitle => "Recovery kit",
+        Key::AccountKitReady => "Set up",
+        Key::AccountKitUsed => "Used, you could be locked out if you lose your password",
+        Key::AccountKitMissing => "Not set up, you could be locked out if you lose your password",
+        Key::AccountKitAbout => {
+            "A recovery kit signs you back in if you lose your password and your two-factor device. Keep it offline: anyone with it and your username can take over this account. Creating a new kit replaces the old one, and a kit works once."
+        }
+        Key::AccountKitCreate => "Create recovery kit",
+        Key::AccountKitReplace => "Replace recovery kit",
+        Key::AccountKitSave => {
+            "Save this recovery kit secret now. You won't see it again. Store it somewhere safe and offline:"
+        }
+        Key::AccountKitCopy => "Copy secret",
+        Key::AccountPasswordTitle => "Password",
+        Key::AccountPasswordSet => "Set",
+        Key::AccountPasswordChange => "Change...",
+        Key::AccountPasswordOld => "Old password",
+        Key::AccountPasswordNew => "New password",
+        Key::AccountPasswordConfirm => "Confirm new password",
+        Key::AccountPasswordSubmit => "Change password",
+        Key::AccountPasswordEnterOld => "Enter your current password.",
+        Key::AccountPasswordShort => "New password must be at least 8 characters.",
+        Key::AccountPasswordMismatch => "Passwords do not match.",
+        Key::AccountPasswordRefused => {
+            "The server did not accept the new password. Pick a different, stronger one."
+        }
+        Key::AccountPasswordChanged => "Password changed. Your other devices were signed out.",
+        Key::AccountPasswordTokens => {
+            "Also revoke my API tokens. Bots and scripts that use them stop working."
+        }
+        Key::AccountSignedInTitle => "Signed-in devices",
+        Key::AccountSignedInOne => "1 device",
+        Key::AccountSignedInCount => "{count} devices",
+        Key::AccountSignedInAbout => {
+            "Every device signed in to your account. A device you sign out can no longer connect."
+        }
+        Key::AccountSignedInFailed => "Could not load your devices.",
+        Key::AccountSignedInThis => "This device",
+        Key::AccountSignedInNew => "New",
+        Key::AccountSignedInNewOne => "1 new sign-in to review",
+        Key::AccountSignedInNewCount => "{count} new sign-ins to review",
+        Key::AccountSignedInDetail => "{ip} · Last used {time}",
+        Key::AccountSignedInNoIp => "Unknown IP",
+        Key::AccountSignedInDesktop => "OwnCord desktop",
+        Key::AccountSignedInBrowser => "{browser} on {os}",
+        Key::AccountSignedInUnknown => "Unknown device",
+        Key::AccountSignedInEnd => "Sign out",
+        Key::AccountSignedInEnded => "Device signed out. It can no longer connect.",
+        Key::AccountSignedInEndFailed => "Failed to sign out the device.",
+        Key::AccountSignedInAll => "Sign out everywhere",
+        Key::AccountSignedInAllWarning => {
+            "This signs out every device, including this one. You will need to sign in again here."
+        }
+        Key::AccountTokensTitle => "API tokens",
+        Key::AccountTokensAbout => {
+            "Tokens that let bots and scripts act as you. Revoke any you no longer use or do not recognise."
+        }
+        Key::AccountTokensDetail => "Created {created} · Last used {used}",
+        Key::AccountTokensNever => "never",
+        Key::AccountTokensRevoke => "Revoke",
+        Key::AccountTokensRevoked => "API token revoked. It can no longer be used.",
+        Key::AccountTokensRevokeFailed => "Failed to revoke the API token.",
+        Key::AccountDeleteHeading => "Danger zone",
+        Key::AccountDeleteAbout => "Permanently delete your account and all associated data.",
+        Key::AccountDeleteTitle => "Delete account",
+        Key::AccountDeleteWarning => {
+            "Deletion is immediate and permanent: your account, messages and attachments are erased now and cannot be recovered. Server backups made before you delete keep a copy until they rotate out; if one is restored, your deletion is applied again. Images you shared may stay cached on other people's devices. Enter your password to confirm."
+        }
+        Key::AccountDeleteConfirm => "Confirm delete",
+        Key::AccountDeleteLastAdmin => {
+            "You are the last admin of this server, so this account cannot be deleted."
+        }
+        Key::AccountDeleteDone => "Account deleted.",
+        Key::AccountSignInNoticeTitle => "Unreviewed sign-in to your account",
+        Key::AccountSignInNoticeMore => "{detail}, and {count} more",
+        Key::AccountSignInNoticeReview => "Review devices",
         Key::PrivacyDmHeading => "Direct messages",
         Key::PrivacyDmLoading => "Loading your direct message settings...",
         Key::PrivacyDmLoadFailed => "Couldn't load your direct message settings.",
@@ -1761,15 +2849,17 @@ fn english(key: Key) -> &'static str {
         Key::ThemeSystem => "Match my computer",
         Key::SettingsInputDevice => "Input device",
         Key::SettingsOutputDevice => "Output device",
+        Key::SettingsInputVolume => "Input volume",
+        Key::SettingsOutputVolume => "Output volume",
         Key::SettingsDeviceDefault => "System default",
         Key::SettingsDeviceMissing => "{name} (not connected)",
-        Key::SettingsDevicesNextCall => "A change applies from the next call you join.",
         Key::KeybindsNavigation => "Navigation",
         Key::KeybindsMessages => "Messages",
         Key::KeybindsQuickSwitcher => "Quick switcher",
         Key::KeybindsNextChannel => "Previous / next channel",
         Key::KeybindsCloseOverlay => "Close overlay / cancel",
         Key::KeybindsEditLast => "Edit last message",
+        Key::KeybindsZoom => "Zoom in / out / reset",
         Key::KeybindsEditLastNote => "In an empty message box.",
         Key::SettingsAboutApp => "OwnCord desktop",
         Key::SettingsAboutVersion => "Version",
@@ -1779,6 +2869,45 @@ fn english(key: Key) -> &'static str {
         Key::Undeafen => "Undeafen",
         Key::MutedByModerator => "You were muted by a moderator",
         Key::DeafenedByModerator => "You were deafened by a moderator",
+        Key::MicSensitivityHeading => "Input sensitivity",
+        Key::MicSensitivity => "Sensitivity",
+        Key::MicSensitivityDesc => "Automatic learns your room, Manual uses the handle",
+        Key::MicAutomatic => "Automatic",
+        Key::MicManual => "Manual",
+        Key::MicDecibels => "{db} dB",
+        Key::MicDecibelsUnknown => "\u{2013} dB",
+        Key::MicLevelMuted => "Your microphone is muted in the call. Unmute to see its level.",
+        Key::MicLevelNone => "No sound from this microphone.",
+        Key::MicProcessingHeading => "Microphone processing",
+        Key::MicNoise => "Noise suppression",
+        Key::MicNoiseDesc => {
+            "Strong also removes keyboard, pets and other sounds that are not speech"
+        }
+        Key::MicNoiseNormal => "Normal",
+        Key::MicNoiseStrong => "Strong",
+        Key::MicEcho => "Echo cancellation",
+        Key::MicEchoDesc => "Reduce echo from speakers feeding back into microphone",
+        Key::MicAutoGain => "Automatic gain control",
+        Key::MicAutoGainDesc => "Automatically adjust microphone volume",
+        Key::VolumeReset => "Reset to 100%",
+        Key::VolumeMuteForMe => "Mute for me",
+        Key::ParticipantMutedForYou => "Muted for you",
+        Key::VoicePasswordTitle => "Password required",
+        Key::VoicePasswordHelp => "{channel} is protected by a password. Enter it to join.",
+        Key::VoicePasswordField => "Password",
+        Key::VoicePasswordJoin => "Join",
+        Key::VoicePasswordWrong => "Wrong password",
+        Key::VoicePasswordTooMany => "Too many tries, wait a minute",
+        Key::VoiceChannelUnnamed => "another voice channel",
+        Key::VoiceJoinNoAnswer => "Could not join voice: the server did not answer. Try again.",
+        Key::CallPingQuality => "Ping {ms} ms. Quality: {quality}",
+        Key::QualityGood => "Good",
+        Key::QualityFair => "Fair",
+        Key::QualityPoor => "Poor",
+        Key::QualityBad => "Bad",
+        Key::ParticipantMutedByModerator => "Muted by a moderator",
+        Key::ParticipantDeafenedByModerator => "Deafened by a moderator",
+        Key::ParticipantDeafened => "Deafened",
         Key::VoiceConnected => "Voice connected",
         Key::VoiceConnecting => "Connecting\u{2026}",
         Key::VoiceSecuring => "Securing\u{2026}",
@@ -1789,6 +2918,22 @@ fn english(key: Key) -> &'static str {
             "Couldn't secure the voice call \u{2014} no encryption key arrived. Try joining again."
         }
         Key::VoiceDisconnected => "Voice connection lost \u{2014} disconnected",
+        Key::VoiceChannelFull => "That voice channel is full",
+        Key::VoiceJoinForbidden => "You don't have permission to join that voice channel",
+        Key::VoiceJoinRefused => "Could not join voice. Try again.",
+        Key::VoiceKicked => "You were disconnected from voice",
+        Key::VoiceElsewhere => "Your call goes on on another device",
+        Key::VoiceMovedAfk => "Moved to {channel} because you were idle",
+        Key::VoiceMovedBy => "{name} moved you to {channel}",
+        Key::VoiceMoved => "You were moved to {channel}",
+        Key::VoiceAfkUnnamed => "the AFK channel",
+        Key::VoiceInputSwitched => "Audio device disconnected \u{2014} switched to default",
+        Key::VoiceOutputSwitched => "Audio output device disconnected \u{2014} switched to default",
+        Key::VoiceNoInput => "No audio input device available",
+        Key::VoiceNoOutput => "No audio output device available",
+        Key::VoiceInputFailed => "The microphone could not be opened",
+        Key::VoiceOutputFailed => "The audio output could not be opened",
+        Key::VoiceMicNotSent => "Your microphone could not be sent to the call. Trying again.",
         Key::VoiceSecured => "Secured",
         Key::VoiceSecuredTooltip => "End-to-end encrypted",
         Key::VoicePing => "{ms} ms",
@@ -2261,6 +3406,33 @@ fn english(key: Key) -> &'static str {
 pub struct Text {
     key: Key,
     args: Vec<(&'static str, SharedString)>,
+}
+
+/// A time label in words ("Today at 14:34").
+pub fn time_text(label: owncord_viewmodel::TimeLabel) -> SharedString {
+    use owncord_viewmodel::TimeLabel;
+    match label {
+        TimeLabel::Today(time) => Text::new(Key::DateToday).arg("time", time).resolve(),
+        TimeLabel::Yesterday(time) => Text::new(Key::DateYesterday).arg("time", time).resolve(),
+        TimeLabel::Other(s) => s.into(),
+    }
+}
+
+/// A signed-in device's name ("Chrome on Windows").
+pub fn device_text(label: owncord_viewmodel::DeviceLabel) -> SharedString {
+    use owncord_viewmodel::DeviceLabel;
+    match label {
+        DeviceLabel::Desktop => Text::new(Key::AccountSignedInDesktop).resolve(),
+        DeviceLabel::Browser { browser, os: None } => browser.into(),
+        DeviceLabel::Browser {
+            browser,
+            os: Some(os),
+        } => Text::new(Key::AccountSignedInBrowser)
+            .arg("browser", browser)
+            .arg("os", os)
+            .resolve(),
+        DeviceLabel::Unknown => Text::new(Key::AccountSignedInUnknown).resolve(),
+    }
 }
 
 impl From<Key> for Text {

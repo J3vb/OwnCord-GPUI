@@ -1,8 +1,9 @@
 //! The voice panel (UI-11, layout D): above the user bar while a call is
 //! held or joining. Row 1 the connection state and the call timer, row 2
 //! the channel name, the Secured chip and the ping, row 3 camera, screen
-//! share, music and leave. Its own view, so the once-a-second timer redraws
-//! only the panel.
+//! share, music and leave. Below 900 px, where the sidebar is hidden, the
+//! call is a strip in the bottom bar instead (UI-10). Each is its own view,
+//! so the once-a-second timer redraws only that.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -63,8 +64,19 @@ pub enum PhaseTone {
 /// What the panel shows apart from the timer, to redraw only on change.
 type Shown = Option<(VoicePanel, Option<Arc<str>>)>;
 
+/// How the held call is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallLook {
+    /// The sidebar's three rows (UI-11).
+    Panel,
+    /// The narrow layout's one line in the bottom bar (UI-10): state dot,
+    /// channel, lock, timer, leave.
+    Strip,
+}
+
 /// The panel view.
 pub struct VoicePanelView {
+    look: CallLook,
     models: Entity<ViewModels>,
     chat: Rc<dyn ChatActions>,
     tick: Option<Task<()>>,
@@ -86,8 +98,9 @@ fn shown(models: &Entity<ViewModels>, cx: &App) -> Shown {
 }
 
 impl VoicePanelView {
-    /// The panel over `models`; leave goes to `chat`.
+    /// The call of `models` drawn as `look`; leave goes to `chat`.
     pub fn new(
+        look: CallLook,
         models: Entity<ViewModels>,
         chat: Rc<dyn ChatActions>,
         cx: &mut Context<Self>,
@@ -104,6 +117,7 @@ impl VoicePanelView {
         })];
         let shown = shown(&models, cx);
         Self {
+            look,
             models,
             chat,
             tick: None,
@@ -137,6 +151,90 @@ impl VoicePanelView {
             .channel_name()
             .map(|n| SharedString::from(n.to_string()))
             .unwrap_or_default()
+    }
+
+    /// The strip: what the panel says in words is the dot's colour and the
+    /// tooltip.
+    fn strip(&self, panel: &VoicePanel, cx: &App) -> impl IntoElement + use<> {
+        let t = *Theme::of(cx);
+        let c = t.colors;
+        let (key, tone) = phase_text(panel.phase);
+        let (chat, session) = (Rc::clone(&self.chat), panel.session);
+        div()
+            .id("voice-strip")
+            .debug_selector(|| "voice-strip".into())
+            .h_full()
+            .max_w(px(280.))
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(t.space.s2)
+            .pl(px(10.))
+            .pr(px(4.))
+            .rounded(t.radius.lg)
+            .bg(c.bg_secondary)
+            .border_1()
+            .border_color(c.border)
+            .text_size(t.text.sm)
+            .child(
+                div()
+                    .id("voice-strip-state")
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(t.space.s2)
+                    .tooltip(tooltip(Text::new(key).resolve()))
+                    .child(
+                        div()
+                            .flex_none()
+                            .size(px(8.))
+                            .rounded_full()
+                            .bg(tone_color(tone, cx)),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(c.header_primary)
+                            .child(self.channel_name(cx)),
+                    )
+                    .when(panel.secured, |d| {
+                        d.child(
+                            div()
+                                .debug_selector(|| "voice-strip-secured".into())
+                                .flex_none()
+                                .text_color(c.green)
+                                .child(icon(IconName::Lock).size(px(12.))),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "voice-strip-timer".into())
+                    .flex_none()
+                    .text_color(c.text_muted)
+                    .child(format_call_timer(panel.elapsed)),
+            )
+            .child(
+                div()
+                    .id("voice-strip-leave")
+                    .debug_selector(|| "voice-strip-leave".into())
+                    .flex_none()
+                    .size(px(28.))
+                    .rounded(t.radius.md)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(c.danger_fill)
+                    .text_color(c.on_fill)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(c.danger_fill_hover))
+                    .tooltip(tooltip(Text::new(Key::VoiceLeave).resolve()))
+                    .on_click(move |_, _, cx| chat.leave_voice(session, cx))
+                    .child(icon(IconName::PhoneOff).size(px(15.))),
+            )
     }
 }
 
@@ -194,9 +292,12 @@ impl Render for VoicePanelView {
             .flex_none();
         let Some(panel) = self.panel(cx) else {
             self.tick = None;
-            return slot;
+            return slot.into_any_element();
         };
         self.schedule_tick(panel.elapsed, cx);
+        if self.look == CallLook::Strip {
+            return self.strip(&panel, cx).into_any_element();
+        }
         let t = *Theme::of(cx);
         let c = t.colors;
         let (key, tone) = phase_text(panel.phase);
@@ -344,6 +445,7 @@ impl Render for VoicePanelView {
                     }),
             )
             .child(div().flex().gap(t.space.s2).children(buttons))
+            .into_any_element()
     }
 }
 

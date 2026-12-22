@@ -79,6 +79,8 @@ const FETCH_RETRY_DELAYS: [Duration; 3] = [
 /// Voice signals that a roster cannot rebuild, kept while the voice queue
 /// is full (section 3.3).
 const VOICE_PARKED: usize = 16;
+/// [`SessionCommand::Ping`]s waiting at most.
+const MAX_PINGS: usize = 4;
 /// After the graceful deadline of [`ServerSession::finish`], how long the
 /// task has to abort and join the tasks it owns.
 const KILL_GRACE: Duration = Duration::from_millis(250);
@@ -435,6 +437,13 @@ pub enum SessionCommand {
         /// The channel, DM or thread.
         channel: ChannelId,
     },
+    /// Asks the server for a sign of life now (the connection test).
+    /// Answered when its next `pong` arrives; dropped unanswered while
+    /// offline, when the connection drops, or past [`MAX_PINGS`] waiting.
+    Ping {
+        /// Answered by the `pong`.
+        reply: oneshot::Sender<()>,
+    },
     /// Mark channels, DMs or threads as read without opening them: their
     /// badges clear at once, the marks go out as the rate allows (kept
     /// while offline).
@@ -645,6 +654,7 @@ impl std::fmt::Debug for SessionCommand {
             Self::Discard { .. } => "Discard",
             Self::MarkRead { .. } => "MarkRead",
             Self::Typing { .. } => "Typing",
+            Self::Ping { .. } => "Ping",
             Self::VoiceJoin { .. } => "VoiceJoin",
             Self::VoiceLeave { .. } => "VoiceLeave",
             Self::VoiceResync => "VoiceResync",
@@ -1446,6 +1456,8 @@ struct Task {
     outstanding_join: Option<(RequestId, ChannelId)>,
     presence: crate::presence::PresenceOut,
     typing_out: crate::typing::TypingOut,
+    /// [`SessionCommand::Ping`]s waiting for a `pong`.
+    pings: Vec<oneshot::Sender<()>>,
     terminal: Option<TerminalReason>,
     close_reply: Option<oneshot::Sender<()>>,
     history_tx: mpsc::Sender<FetchResult>,
@@ -1589,6 +1601,7 @@ impl Task {
             outstanding_join: None,
             presence: crate::presence::PresenceOut::new(idle_chosen),
             typing_out: crate::typing::TypingOut::default(),
+            pings: Vec::new(),
             terminal: None,
             close_reply: None,
             history_tx,
@@ -2245,6 +2258,7 @@ impl Task {
     async fn end_attempt(&mut self, mut live: Live) {
         live.cancel.cancel();
         drop(live.out);
+        self.pings.clear();
         while live.tasks.join_next().await.is_some() {}
         // Read again after the reconnect's revalidation.
         let lost = self.actions.connection_lost();
@@ -2970,6 +2984,12 @@ impl Task {
                 self.emit(d);
                 self.hear_own_status(&b.updates);
             }),
+            ServerMsgType::Pong => {
+                for reply in self.pings.drain(..) {
+                    let _ = reply.send(());
+                }
+                Ok(())
+            }
             ServerMsgType::Typing => decode(env).map(|t: Typing| {
                 let d = self
                     .domain
@@ -3322,6 +3342,14 @@ impl Task {
             }
             SessionCommand::VoiceLeave { reply } => self.queue_leave(live, Some(reply)),
             SessionCommand::VoiceResync => self.owe_voice_resync(),
+            SessionCommand::Ping { reply } => {
+                if let Some(live) = live
+                    && self.pings.len() < MAX_PINGS
+                    && write(live, None, &Ping {})
+                {
+                    self.pings.push(reply);
+                }
+            }
             // Offline, pages wait: the reconnect revalidates every window.
             SessionCommand::LoadOlder { window } if live.is_some() => {
                 self.start_page(window, PageDir::Older);

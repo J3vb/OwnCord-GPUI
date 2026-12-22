@@ -1,0 +1,508 @@
+//! The microphone part of Voice & video (UI-60): when the microphone opens,
+//! over a live bar of what it hears, and what is done to its sound.
+//!
+//! The bar is the voice gate's own view: the level it compares, where it
+//! opens and whether it is open now, in a call or not. The microphone is
+//! watched only while this part shows; a muted call keeps it closed. The
+//! scale is the current client's (J3vb/OwnCord
+//! `Client/src/lib/voice/gateScale.ts`, AGPL-3.0): -70 to -10 dBFS.
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui::{
+    AnyElement, App, Bounds, Context, DispatchPhase, FocusHandle, InteractiveElement as _,
+    IntoElement, KeyDownEvent, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement as _,
+    Pixels, Render, Styled as _, Task, WeakEntity, Window, canvas, div,
+    prelude::FluentBuilder as _, px, relative,
+};
+use owncord_client::settings::registry;
+use owncord_client::types::{CallStatus, MicLevel};
+use owncord_client::{MicWatch, SettingValue};
+use owncord_ui::{Key, Text, Theme};
+use owncord_viewmodel::ViewModels;
+
+use crate::SettingsActions;
+use crate::pages::{ON_OFF, SetSegment, row, section, segments};
+
+/// How often the bar reads the level.
+const TICK: Duration = Duration::from_millis(50);
+/// How far the bar falls per tick, in percent of its width.
+const FALL: f32 = 6.0;
+/// Ticks without a level before the bar says why it is empty.
+const QUIET_TICKS: u8 = 20;
+/// The bar's ends, in dBFS.
+const BOTTOM_DB: f32 = -70.0;
+const TOP_DB: f32 = -10.0;
+
+/// Reads what the open microphone hears; dropping it stops watching.
+pub trait MicMeter {
+    /// The loudest level since the last reading; `None` while the
+    /// microphone is not open.
+    fn level(&self) -> Option<MicLevel>;
+}
+
+impl MicMeter for MicWatch {
+    fn level(&self) -> Option<MicLevel> {
+        MicWatch::level(self)
+    }
+}
+
+/// Where `db` is on the bar, 0 to 100.
+fn percent_of(db: f32) -> f32 {
+    ((db - BOTTOM_DB) / (TOP_DB - BOTTOM_DB) * 100.0).clamp(0.0, 100.0)
+}
+
+/// The level at `percent` of the bar, in dBFS.
+fn db_at(percent: f32) -> f32 {
+    BOTTOM_DB + percent / 100.0 * (TOP_DB - BOTTOM_DB)
+}
+
+/// How much the microphone's noise is suppressed: one choice over two
+/// settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Noise {
+    Off,
+    Normal,
+    Strong,
+}
+
+impl Noise {
+    const ALL: [Self; 3] = [Self::Off, Self::Normal, Self::Strong];
+
+    fn of(suppression: bool, enhanced: bool) -> Self {
+        match (suppression, enhanced) {
+            (false, _) => Self::Off,
+            (true, false) => Self::Normal,
+            (true, true) => Self::Strong,
+        }
+    }
+}
+
+/// What the bar shows, in whole percents: it is drawn again only when this
+/// changes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Bar {
+    level: u8,
+    /// Where the gate opens; `None` when everything is sent.
+    threshold: Option<u8>,
+    open: bool,
+    /// No level for a while.
+    quiet: bool,
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "clamped to 0..=100"
+)]
+fn whole(percent: f32) -> u8 {
+    percent.round().clamp(0.0, 100.0) as u8
+}
+
+/// The two sections and their bar.
+pub struct MicrophoneSettings {
+    models: gpui::Entity<ViewModels>,
+    actions: Rc<dyn SettingsActions>,
+    meter: Option<Box<dyn MicMeter>>,
+    bar: Bar,
+    /// The bar's length now, falling after a peak.
+    shown: f32,
+    quiet: u8,
+    /// Where the bar was drawn, for the handle's drag.
+    bounds: Rc<Cell<Bounds<Pixels>>>,
+    dragging: bool,
+    handle: FocusHandle,
+    mode_focus: [FocusHandle; 2],
+    noise_focus: [FocusHandle; 3],
+    echo_focus: [FocusHandle; 2],
+    gain_focus: [FocusHandle; 2],
+    _tick: Task<()>,
+}
+
+impl MicrophoneSettings {
+    pub(crate) fn new(
+        models: gpui::Entity<ViewModels>,
+        actions: Rc<dyn SettingsActions>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let tick = cx.spawn(async move |this: WeakEntity<Self>, cx| {
+            loop {
+                cx.background_executor().timer(TICK).await;
+                if this.update(cx, Self::tick).is_err() {
+                    return;
+                }
+            }
+        });
+        fn stops<const N: usize>(cx: &App) -> [FocusHandle; N] {
+            std::array::from_fn(|_| cx.focus_handle().tab_stop(true))
+        }
+        Self {
+            meter: actions.watch_microphone(),
+            models,
+            actions,
+            bar: Bar::default(),
+            shown: 0.0,
+            quiet: 0,
+            bounds: Rc::default(),
+            dragging: false,
+            handle: cx.focus_handle().tab_stop(true),
+            mode_focus: stops(cx),
+            noise_focus: stops(cx),
+            echo_focus: stops(cx),
+            gain_focus: stops(cx),
+            _tick: tick,
+        }
+    }
+
+    fn on(&self, key: &str) -> bool {
+        (self.actions.store().get(key))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+    }
+
+    fn set_on(&self, key: &'static str, on: bool) {
+        self.actions.store().set(key, SettingValue::Bool(on)).ok();
+    }
+
+    /// The handle on a manual sensitivity, 0 to 100 from the left. The
+    /// setting runs the other way: 100 sends everything.
+    fn manual(&self) -> u8 {
+        let sensitivity = (self.actions.store().get(registry::SENSITIVITY))
+            .and_then(|v| v.as_int())
+            .unwrap_or(50);
+        100 - u8::try_from(sensitivity.clamp(0, 100)).unwrap_or(50)
+    }
+
+    fn set_manual(&mut self, percent: u8, cx: &mut Context<Self>) {
+        let value = SettingValue::Int(100 - i64::from(percent.min(100)));
+        self.actions.store().set(registry::SENSITIVITY, value).ok();
+        cx.notify();
+    }
+
+    fn noise(&self) -> Noise {
+        Noise::of(
+            self.on(registry::NOISE_SUPPRESSION),
+            self.on(registry::ENHANCED_SUPPRESSION),
+        )
+    }
+
+    /// Reads the level; draws again only when the bar changes.
+    fn tick(&mut self, cx: &mut Context<Self>) {
+        let level = self.meter.as_ref().and_then(|m| m.level());
+        self.quiet = match level {
+            Some(_) => 0,
+            None => self.quiet.saturating_add(1),
+        };
+        let now = level.map_or(0.0, |l| percent_of(l.level_db));
+        self.shown = now.max(self.shown - FALL);
+        let bar = Bar {
+            level: whole(self.shown),
+            threshold: level.map_or(self.bar.threshold, |l| {
+                l.threshold_db.map(|db| whole(percent_of(db)))
+            }),
+            open: level.is_some_and(|l| l.open),
+            quiet: self.quiet >= QUIET_TICKS,
+        };
+        if bar != self.bar {
+            self.bar = bar;
+            cx.notify();
+        }
+    }
+
+    fn drag_to(&mut self, x: Pixels, cx: &mut Context<Self>) {
+        let b = self.bounds.get();
+        if b.size.width > px(0.) {
+            self.set_manual(whole((x - b.left()) / b.size.width * 100.0), cx);
+        }
+    }
+
+    fn handle_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+        let step = if ev.keystroke.modifiers.shift { 10 } else { 1 };
+        let at = self.manual();
+        let to = match ev.keystroke.key.as_str() {
+            "left" | "down" => at.saturating_sub(step),
+            "right" | "up" => at.saturating_add(step),
+            "home" => 0,
+            "end" => 100,
+            _ => return,
+        };
+        self.set_manual(to, cx);
+        cx.stop_propagation();
+    }
+
+    /// Whether the user's microphone is muted in a call, so it is closed.
+    fn muted_in_call(&self, cx: &App) -> bool {
+        let voice = self.models.read(cx).voice.read(cx);
+        let m = voice.moderation();
+        !matches!(voice.status(), CallStatus::Idle)
+            && (voice.controls().muted() || m.muted || m.deafened)
+    }
+
+    /// The bar: yellow up to the handle and green past it, all yellow while
+    /// the gate is closed.
+    fn level_bar(&self, auto: bool, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let t = *Theme::of(cx);
+        let c = t.colors;
+        let threshold = if auto {
+            self.bar.threshold
+        } else {
+            Some(self.manual()).filter(|p| *p > 0)
+        };
+        let at = threshold.unwrap_or(0);
+        let share = |p: u8| relative(f32::from(p) / 100.0);
+        let level = self.bar.level;
+        let value = match threshold {
+            Some(p) => Text::new(Key::MicDecibels).arg("db", format!("{:.0}", db_at(f32::from(p)))),
+            None if auto => Text::new(Key::MicDecibelsUnknown),
+            None => Text::new(Key::SettingOff),
+        };
+        let bounds = Rc::clone(&self.bounds);
+        let (moving, ending) = (cx.entity().downgrade(), cx.entity().downgrade());
+        let dragging = self.dragging;
+        let fill = |from: u8, to: u8, color, name: &'static str| {
+            div()
+                .debug_selector(move || name.into())
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(share(from))
+                .w(share(to - from))
+                .bg(color)
+        };
+        let track = div()
+            .absolute()
+            .top(px(8.))
+            .h(px(8.))
+            .w_full()
+            .rounded_full()
+            .overflow_hidden()
+            .bg(c.bg_tertiary)
+            .border_1()
+            .border_color(c.border)
+            .when(level > 0, |d| {
+                d.child(fill(0, level.min(at), c.yellow, "mic-level-held"))
+            })
+            .when(level > at, |d| {
+                let past = if self.bar.open { c.green } else { c.yellow };
+                d.child(fill(at, level, past, "mic-level-sent"))
+            });
+        let bar = div()
+            .id("mic-bar")
+            .debug_selector(|| "mic-bar".into())
+            .relative()
+            .flex_1()
+            .h(px(24.))
+            .child(track)
+            .child(
+                canvas(
+                    move |b, _, _| bounds.set(b),
+                    move |_, (), window, _| {
+                        if !dragging {
+                            return;
+                        }
+                        window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
+                            if phase == DispatchPhase::Capture {
+                                let down = ev.pressed_button == Some(MouseButton::Left);
+                                let x = ev.position.x;
+                                drop(moving.update(cx, |m, cx| {
+                                    m.dragging = down;
+                                    if down {
+                                        m.drag_to(x, cx);
+                                    }
+                                }));
+                            }
+                        });
+                        window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                            if phase == DispatchPhase::Capture {
+                                drop(ending.update(cx, |m, cx| {
+                                    m.dragging = false;
+                                    cx.notify();
+                                }));
+                            }
+                        });
+                    },
+                )
+                .absolute()
+                .size_full(),
+            )
+            .when(!auto || threshold.is_some(), |d| {
+                let focused = self.handle.is_focused(window);
+                d.child(
+                    div()
+                        .debug_selector(|| "mic-handle".into())
+                        .absolute()
+                        .top(px(2.))
+                        .left(share(at))
+                        .ml(px(-5.))
+                        .w(px(10.))
+                        .h(px(20.))
+                        .rounded(t.radius.sm)
+                        .bg(if auto { c.interactive_muted } else { c.on_fill })
+                        .border_2()
+                        .border_color(if focused {
+                            c.focus_ring
+                        } else {
+                            c.bg_secondary
+                        }),
+                )
+            })
+            .when(!auto, |d| {
+                d.cursor_pointer()
+                    .track_focus(&self.handle)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, ev: &gpui::MouseDownEvent, window, cx| {
+                            window.focus(&this.handle, cx);
+                            this.dragging = true;
+                            this.drag_to(ev.position.x, cx);
+                        }),
+                    )
+                    .on_key_down(cx.listener(|this, ev, _, cx| this.handle_key(ev, cx)))
+            });
+        let hint = self.bar.quiet.then(|| {
+            Text::new(if self.muted_in_call(cx) {
+                Key::MicLevelMuted
+            } else {
+                Key::MicLevelNone
+            })
+            .resolve()
+        });
+        div()
+            .py(px(10.))
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(t.space.s4)
+                    .child(bar)
+                    .child(
+                        div()
+                            .debug_selector(|| "mic-threshold".into())
+                            .min_w(px(56.))
+                            .text_right()
+                            .text_size(t.text.sm)
+                            .text_color(c.text_normal)
+                            .child(value.resolve()),
+                    ),
+            )
+            .children(hint.map(|h| {
+                div()
+                    .debug_selector(|| "mic-hint".into())
+                    .text_size(t.text.xs)
+                    .text_color(c.text_muted)
+                    .child(h)
+            }))
+            .into_any_element()
+    }
+}
+
+impl Render for MicrophoneSettings {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let me = cx.entity().downgrade();
+        let pick = |set: fn(&Self, usize)| -> SetSegment {
+            let me = me.clone();
+            Rc::new(move |i, _, cx| {
+                drop(me.update(cx, |m, cx| {
+                    set(m, i);
+                    cx.notify();
+                }));
+            })
+        };
+        let auto = self.on(registry::AUTO_SENSITIVITY);
+        let mode = segments(
+            "sensitivity",
+            &[("auto", Key::MicAutomatic), ("manual", Key::MicManual)],
+            &self.mode_focus,
+            usize::from(!auto),
+            true,
+            pick(|m, i| m.set_on(registry::AUTO_SENSITIVITY, i == 0)),
+            window,
+            cx,
+        );
+        let noise = segments(
+            "noise",
+            &[
+                ("off", Key::SettingOff),
+                ("normal", Key::MicNoiseNormal),
+                ("strong", Key::MicNoiseStrong),
+            ],
+            &self.noise_focus,
+            Noise::ALL
+                .iter()
+                .position(|n| *n == self.noise())
+                .unwrap_or(0),
+            true,
+            pick(|m, i| {
+                m.set_on(registry::NOISE_SUPPRESSION, i > 0);
+                m.set_on(registry::ENHANCED_SUPPRESSION, i == 2);
+            }),
+            window,
+            cx,
+        );
+        let echo = segments(
+            "echo_cancellation",
+            ON_OFF,
+            &self.echo_focus,
+            usize::from(!self.on(registry::ECHO_CANCELLATION)),
+            true,
+            pick(|m, i| m.set_on(registry::ECHO_CANCELLATION, i == 0)),
+            window,
+            cx,
+        );
+        let gain = segments(
+            "auto_gain",
+            ON_OFF,
+            &self.gain_focus,
+            usize::from(!self.on(registry::AUTO_GAIN)),
+            true,
+            pick(|m, i| m.set_on(registry::AUTO_GAIN, i == 0)),
+            window,
+            cx,
+        );
+        let note = |key| Some(Text::new(key).resolve());
+        let bar = self.level_bar(auto, window, cx);
+        div()
+            .child(section(
+                Key::MicSensitivityHeading,
+                [
+                    row(Key::MicSensitivity, note(Key::MicSensitivityDesc), mode, cx),
+                    bar,
+                ],
+                cx,
+            ))
+            .child(section(
+                Key::MicProcessingHeading,
+                [
+                    row(Key::MicNoise, note(Key::MicNoiseDesc), noise, cx),
+                    row(Key::MicEcho, note(Key::MicEchoDesc), echo, cx),
+                    row(Key::MicAutoGain, note(Key::MicAutoGainDesc), gain, cx),
+                ],
+                cx,
+            ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_bar_is_linear_in_decibels_between_its_ends() {
+        assert_eq!(whole(percent_of(-70.0)), 0);
+        assert_eq!(whole(percent_of(-40.0)), 50);
+        assert_eq!(whole(percent_of(0.0)), 100);
+        assert!((db_at(50.0) + 40.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn strong_needs_both_settings() {
+        assert_eq!(Noise::of(false, true), Noise::Off);
+        assert_eq!(Noise::of(true, false), Noise::Normal);
+        assert_eq!(Noise::of(true, true), Noise::Strong);
+    }
+}

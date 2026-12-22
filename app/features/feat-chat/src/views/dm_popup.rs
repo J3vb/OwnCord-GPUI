@@ -2,6 +2,7 @@
 //! user can resize it, `super::dm_resize`) above the bottom bar with the conversation's header, the same message list and composer
 //! the main pane uses, and the typing line. One popup at a time.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
@@ -14,6 +15,7 @@ use owncord_client::types::{
 };
 use owncord_ui::components::Avatar;
 use owncord_ui::kit::IconName;
+use owncord_ui::message_row::RowLook;
 use owncord_ui::{Button, Key, MessageList, MessageListEvent, Text, Theme};
 use owncord_viewmodel::autocomplete::apply_picked_mentions;
 use owncord_viewmodel::{Draft, DraftKey, now_unix};
@@ -121,6 +123,7 @@ impl DirectDock {
             .models
             .update(cx, |m, cx| m.window(WindowKey(channel), cx));
         self.names_fp = NameIndex::fingerprint(self.models.read(cx), cx);
+        let look: Rc<Cell<RowLook>> = Rc::default();
         let render_row = row_renderer(RowContext {
             today: Rc::clone(&self.today),
             models: self.models.clone(),
@@ -128,12 +131,14 @@ impl DirectDock {
             revealed: Revealed::default(),
             names: Rc::clone(&self.names),
             session,
+            look: Rc::clone(&look),
             window: entity.clone(),
         });
         let padding = Theme::of(cx).space.s3;
         let models = self.models.clone();
         let list = cx.new(|cx| {
             let mut l = MessageList::new(entity.clone(), render_row, cx);
+            l.follow_density(look, false, cx);
             l.set_bottom_padding(padding, cx);
             l.set_start_view(Rc::new(start_view(models, channel)), cx);
             l

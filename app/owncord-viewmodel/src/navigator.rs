@@ -104,6 +104,10 @@ pub struct Navigator {
     dm_at_bottom: bool,
     published: Option<VisiblePanes>,
     settings: Option<crate::SettingsTab>,
+    /// The tab the settings window showed last.
+    last_settings: crate::SettingsTab,
+    /// The sign-in notice asked for the devices list.
+    devices_requested: bool,
     /// DMs the user is closing here: their going away is no news.
     closing: Vec<(SessionId, ChannelId)>,
     /// The open conversation that went away, until the shell says so.
@@ -125,6 +129,8 @@ impl Default for Navigator {
             dm_at_bottom: true,
             published: None,
             settings: None,
+            last_settings: crate::SettingsTab::ALL[0],
+            devices_requested: false,
             closing: Vec::new(),
             gone: None,
         }
@@ -299,7 +305,24 @@ impl Navigator {
     pub fn open_settings(&mut self, tab: crate::SettingsTab) -> bool {
         let changed = self.settings != Some(tab);
         self.settings = Some(tab);
+        self.last_settings = tab;
         changed
+    }
+
+    /// Opens the settings window on the tab it showed last (the first one
+    /// at the start). Returns whether anything changed.
+    pub fn reopen_settings(&mut self) -> bool {
+        self.settings.is_none() && self.open_settings(self.last_settings)
+    }
+
+    /// The Account tab, once it shows, opens its devices list.
+    pub fn request_devices(&mut self) {
+        self.devices_requested = true;
+    }
+
+    /// Whether the devices list was asked for since the last call.
+    pub fn take_devices_request(&mut self) -> bool {
+        std::mem::take(&mut self.devices_requested)
     }
 
     /// Closes the settings window. Returns whether it was open.
@@ -871,7 +894,9 @@ mod tests {
         assert_eq!(n.settings(), Some(SettingsTab::About));
         assert!(n.close_settings());
         assert!(!n.close_settings());
-        n.open_settings(SettingsTab::About);
+        assert!(n.reopen_settings());
+        assert_eq!(n.settings(), Some(SettingsTab::About), "the last tab");
+        assert!(!n.reopen_settings(), "open already");
         assert!(n.show_connect());
         assert_eq!(n.settings(), None);
     }

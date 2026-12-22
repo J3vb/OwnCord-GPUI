@@ -10,6 +10,7 @@
 //! Layer rules: `docs/architecture.md` section 2.3 and 2.4.
 
 pub mod chrome;
+pub mod color_field;
 pub mod components;
 pub mod confirm;
 pub mod destinations;
@@ -17,19 +18,22 @@ pub mod import_card;
 pub mod kit;
 pub mod logo;
 pub mod message_list;
+pub mod message_row;
 pub mod overlay;
+pub mod qr;
 pub mod rich_text;
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 pub mod text;
 pub mod theme;
 pub mod toast;
 
+pub use components::file_icon;
 pub use confirm::ConfirmDialog;
 pub use destinations::DestinationRegistry;
 pub use kit::{
     Button, ButtonKind, COMPOSER_MAX_ROWS, CheckBox, ComposerEditor, ComposerEvent, FieldEvent,
-    MenuItem, TextField,
+    MenuItem, SliderField, TextField, Toggle,
 };
 pub use logo::OcLogo;
 pub use message_list::{
@@ -40,7 +44,7 @@ pub use owncord_text::{RichText, TimestampStyle};
 pub use rich_text::{
     LinkOpen, NoResolve, OnAction, Resolve, RichAction, RichTextView, link_to_open,
 };
-pub use text::{Key, Text, UserText};
+pub use text::{Key, Text, UserText, device_text, time_text};
 pub use theme::{Theme, ThemeTokens, parse_hex};
 pub use toast::{Toast, ToastKind};
 

@@ -24,6 +24,7 @@ mod error;
 pub mod identity_pins;
 pub mod import_state;
 pub mod layout;
+pub mod logs;
 pub mod notify_choices;
 pub mod part_file;
 pub mod paths;
@@ -55,6 +56,7 @@ pub use layout::{
     LayoutFile, MAX_LAYOUT_FIELD_BYTES, MAX_LAYOUT_GROUPS, MAX_LAYOUT_SERVERS, MAX_LAYOUT_TABS,
     MAX_WINDOW_OFFSET, MAX_WINDOW_SIDE, ServerLayout, WindowPlace,
 };
+pub use logs::{LOG_FILE_BYTES, LOG_FILES, RollingLog, ensure_log_dir};
 pub use notify_choices::{
     MAX_NOTIFY_CHANNELS, MAX_NOTIFY_FIELD_BYTES, MAX_NOTIFY_SERVERS, NotifyChoicesFile,
     NotifyServerEntry,

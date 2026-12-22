@@ -821,7 +821,7 @@ impl UploadTray {
                     )
                 }
                 None => d.child(
-                    icon(super::files::kind_icon(kind))
+                    icon(owncord_ui::file_icon(kind))
                         .size(px(28.))
                         .text_color(c.text_link),
                 ),

@@ -40,6 +40,8 @@ names = ["owncord-testutil", "owncord-testserver", "owncord-bench", "owncord-rea
 # Keys are exact names, `prefix*` or `*suffix` globs; the most specific
 # matching key decides (exact beats a glob, a longer glob beats a shorter one).
 [third_party]
+# QR codes (two-factor setup): drawn by owncord-ui only.
+"qrcode" = ["owncord-ui"]
 # GPUI: app crates only; the gpui-kit family only in owncord-ui (D-01, D-02).
 "gpui*" = ["owncord-bridge", "owncord-viewmodel", "owncord-ui", "feat-*", "owncord-app"]
 "gpui-kit" = ["owncord-ui"]

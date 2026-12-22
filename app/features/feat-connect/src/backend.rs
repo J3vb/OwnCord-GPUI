@@ -122,6 +122,11 @@ pub trait ConnectBackend: 'static {
     fn forget_server(&self, key: &str, cx: &mut App);
     /// The saved files that did not load this run.
     fn saved_file_notices(&self) -> Vec<SavedFileNotice>;
+    /// The last account that was signed in was deleted; until the next
+    /// attempt to sign in.
+    fn account_deleted(&self) -> bool {
+        false
+    }
     /// Asks the server at `address` how it is (the row's health line).
     fn check_health(&self, address: &str, cx: &mut App) -> Task<ServerHealth>;
     /// Adds a server by hand (the Add Server dialog); returns its key.

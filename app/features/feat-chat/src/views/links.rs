@@ -55,7 +55,13 @@ pub(crate) fn embeds(
     window: &Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
-    let list = plan(&message.rich, &message.link_cards.cards, server_builds);
+    let kinds = crate::shown_embeds(cx);
+    let list = plan(
+        &message.rich,
+        &message.link_cards.cards,
+        server_builds,
+        kinds,
+    );
     if list.is_empty() {
         return None;
     }
