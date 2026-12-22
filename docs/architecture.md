@@ -790,9 +790,11 @@ reach participants whatever they focus.
 
 - Profiles are a list of `ServerProfile { key, display, last_user,
   last_known_epoch, order }`.
-- The structure supports several live `ServerSession`s; one is live at a
-  time (O-02). Inactive servers keep only channel tree, read state,
-  unread counters and voice roster; no message bodies.
+- Several `ServerSession`s are live at once, one per signed-in server, and one
+  is shown (O-02, revised 2026-12-22; it holds only while B3 does). Switching
+  servers signs nobody out. Servers that are not shown keep only channel tree,
+  read state, unread counters and voice roster; no message bodies. One voice
+  call at a time, whatever the server.
 - Per (server, account): secrets, caches, outbox, settings overrides. Per
   server: TLS pins. Per peer: identity pins.
 
@@ -1707,8 +1709,8 @@ Definition of done: pre-flight posted (affected files, state mutations, exactly
 two edge cases) and those cases tested; unit, property (parsers), contract,
 integration, UI interaction and layout tests as applicable; budgets respected
 with numbers for hot paths; input limits stated and tested; a gotchas entry
-for every surprise; a decision entry for design choices; `docs/parity.md`
-updated; no new untracked `#[allow]`/TODO; review findings fixed.
+for every surprise; a decision entry for design choices; the new `docs/parity.md` texts
+in the PR; no new untracked `#[allow]`/TODO; review findings fixed.
 
 ---
 
@@ -1872,6 +1874,9 @@ period with no open crash-class defects.
 
 ### 15.1 Decisions log
 
+New decisions are files, one each: `docs/decisions/D-NNN.md`. The rows below
+are edited in place; no new rows are added.
+
 | ID | Decision | Reason |
 | --- | --- | --- |
 | D-01 | `gpui =0.3.0` and `gpui_platform =0.3.0` from crates.io, used through `gpui-kit =1.0.0` (`default-features = false`); `gpui` may be a direct dependency of `app/` crates only at the same exact version (xtask check) | Maintained, native, GPU rendering; exact pins because both are pre-stable |
@@ -2003,7 +2008,7 @@ was chosen in every case and is now binding.
 
 | ID | Question | Decision | Trade-off accepted |
 | --- | --- | --- | --- |
-| O-02 | Several servers live at once, and is B3 a gate? | Keep `ServerSession` per profile; ship one live session (parity); B3 non-gating; several live sessions may be enabled after phase 2 if B3 holds | Unread across servers sooner vs memory and test cost now |
+| O-02 | Several servers live at once, and is B3 a gate? | Several live sessions, one `ServerSession` per profile, on condition that B3 holds; B3 is the gate for it (revised 2026-12-22; until then one live session and B3 non-gating) | Memory and test cost for unread marks and notices from every server |
 | O-03 | Coexistence and migration with the current client | Side by side; one-time import of profiles, pins, settings; new voice identity key | Peers see "new key" once vs copying a private key between apps |
 | O-04 | Installer and updater tooling | cargo-packager plus own updater; revisit Velopack if update size hurts | Known trust model vs delta updates |
 | O-05 | Inline video attachment playback | Poster plus "open externally" until phase 4, then OS decoders behind one player interface | Smaller scope now vs parity gap until phase 4 |
@@ -2029,8 +2034,9 @@ registered.
 
 ## 16. Gotchas policy
 
-`docs/gotchas.md` records every problem met during the work so nobody solves
-it twice. Format per entry:
+`docs/gotchas.md` and, since 2026-12-22, one file per entry in `docs/gotchas/`
+record every problem met during the work so nobody solves it twice. A new entry
+is `docs/gotchas/G-NNN.md` with a `#` title. Format per entry:
 
 ```
 ### G-NNN Short title
@@ -2086,7 +2092,8 @@ at the top. Command-layer glue is not copied.
 | `windows_app_audio/` | `owncord-voice::app_audio` (Windows) | |
 | `popout.rs` | `owncord-app` (GPUI windows) | |
 | `ws_proxy.rs`, `http_proxy.rs`, `livekit_proxy.rs`, `proxy_common.rs`, `loopback_no_proxy.rs`, `http_pool.rs` | not needed | Pinned TLS is applied directly; LiveKit uses the transport hook |
-| `gpu_adapter.rs`, `linux_pinch.rs`, `linux_spellcheck.rs`, `windows_share_bar.rs`, `exit_watch/` webview parts | not needed | Webview-specific |
+| `gpu_adapter.rs` | `owncord-voice` (video), setting in Settings > Voice & video | The choice of graphics card for video on Windows stays (maintainer, 2026-12-22); built with the camera and screen share of phase 3, which also finds out how the engine picks its card |
+| `linux_pinch.rs`, `linux_spellcheck.rs`, `windows_share_bar.rs`, `exit_watch/` webview parts | not needed | Webview-specific |
 | `sync.rs` | `owncord-desktop::sync` (or each crate's own copy) | The single poison-tolerant lock helper, kept with its lint |
 | `diagnostics.rs` (panic part) | `owncord-app` panic hook | Webview parts not needed |
 | `commands.rs`, `active_session.rs`, `config_gates.rs`, `constants.rs`, `lib.rs`, `main.rs`, `native_voice/page_gone.rs` | not copied | Command-layer, webview and bundle glue; the rules they enforce are restated in sections 3 and 7 |

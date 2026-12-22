@@ -31,6 +31,7 @@ use crate::shape::Shapes;
 
 mod actions;
 mod groups;
+mod populate;
 mod requests;
 mod rows;
 mod threads;
@@ -232,6 +233,8 @@ struct State {
     emoji: Vec<Value>,
     /// The stickers `GET /stickers` answers with.
     stickers: Vec<Value>,
+    /// What [`FakeServer::populate`] added.
+    population: populate::Population,
     /// Emoji list reads so far.
     emoji_reads: u32,
 }
@@ -349,6 +352,7 @@ impl FakeServer {
                     follows: threads::Follows::new(),
                     emoji: Vec::new(),
                     stickers: Vec::new(),
+                    population: populate::Population::default(),
                     emoji_reads: 0,
                 }),
                 tasks: Mutex::new(JoinSet::new()),
@@ -986,6 +990,8 @@ impl State {
             .collect();
         let mut ready = rows::ready();
         ready["channels"] = json!(self.channels);
+        ready["members"] = json!(self.population.members);
+        ready["roles"] = json!(self.population.roles);
         ready["voice_states"] = json!(voice);
         ready["dm_channels"] = self
             .dms
