@@ -192,7 +192,7 @@ Neutral, factual wording only: this repository is public.
 ### G-610 `RoomEvent::ActiveSpeakersChanged` lists only part of who speaks
 - Symptom: a ring goes dark while its owner still talks as soon as someone else starts.
 - Cause: the media server sends speaker changes, not the whole list; livekit 0.13.0 applies them to each participant but fires the event with only the changed ones that are active, unlike the JavaScript SDK, whose event carries everyone.
-- Fix: on the event, read `is_speaking()` of the local and every remote participant (`speakers` in the room module) and hand that set on.
+- Fix: on the event, read `is_speaking()` of the local and every remote participant (`speaking` in the room module) and hand that set on. The SDK keeps those flags over a reconnect, although a "stopped" sent meanwhile never arrives, so a flag set when the room reconnected counts again only once an update names its participant (`SpeakingFlags`).
 - Date: 2026-12-22; Status: workaround (re-check per LiveKit bump).
 - Refs: livekit 0.13.0 `src/room/mod.rs` (`handle_speakers_changed`), `crates/owncord-voice/src/room/livekit.rs`.
 

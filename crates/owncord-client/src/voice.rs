@@ -122,7 +122,9 @@ impl CallMedia {
                     self.was_connected = true;
                     self.error = None;
                 } else {
+                    // Both were about the room that is gone.
                     self.speaking = Arc::default();
+                    self.rtt_ms = None;
                 }
                 self.state = Some(state.clone());
             }

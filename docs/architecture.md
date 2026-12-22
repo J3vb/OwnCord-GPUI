@@ -897,7 +897,7 @@ them into text. No `String` errors across crate boundaries; no `anyhow` outside
 | persist | `PersistError` | `Io`, `Corrupt { file }`, `NewerVersion`, `Permissions` |
 | platform | `PlatformError` | `Unavailable(feature)`, `Denied`, `Timeout`, `Os { code }` |
 | core | `SessionError`, `ApiError` | `Terminal(TerminalReason)`, `Paused(PendingCert)`, `Retryable(cause)`, `Offline`, `Api { code, status }` |
-| voice-api | `VoiceError` | `TokenExpired`, `Connect`, `E2ee(CryptoError)`, `Device`, `Superseded`, `HeldElsewhere` |
+| voice-api | `VoiceError` | `TokenExpired`, `Connect`, `E2ee(CryptoError)`, `Microphone`, `Superseded`, `HeldElsewhere` |
 | client | `ClientError` | wraps the above with the operation that failed |
 
 `PinRejected` comes from the verifier as a typed rustls error that the

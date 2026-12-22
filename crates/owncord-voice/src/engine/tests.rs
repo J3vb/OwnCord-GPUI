@@ -1847,6 +1847,39 @@ mod audio {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_reconnected_room_tells_again_who_speaks_from_what_it_heard_since() {
+        let mut h = Harness::new();
+        let a = owner(1);
+        h.start(a, KeyRole::Holder);
+        h.submit(signal(
+            a,
+            VoiceInboundEvent::Roster {
+                channel: a.channel,
+                participants: vec![participant(ME), participant(7), participant(8)],
+            },
+        ));
+        h.settle().await;
+        h.outputs(a).await;
+        h.script.signal(1, RoomSignal::Speakers(vec![uid(7)])).await;
+        assert_eq!(h.outputs(a).await, ["speaking:[7]"]);
+        h.script.signal(1, RoomSignal::Reconnecting).await;
+        assert_eq!(h.outputs(a).await, ["reconnecting"]);
+        h.submit(signal(
+            a,
+            VoiceInboundEvent::Speaking {
+                user: uid(8),
+                speaking: Some(true),
+            },
+        ));
+        h.outputs(a).await;
+        h.script.signal(1, RoomSignal::Reconnected).await;
+        assert_eq!(h.outputs(a).await, ["connected:true"], "nobody yet");
+        h.script.signal(1, RoomSignal::Speakers(vec![uid(8)])).await;
+        assert_eq!(h.outputs(a).await, ["speaking:[8]"], "7 is not lit again");
+        h.engine.close().await;
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn statistics_are_read_every_two_seconds_in_the_live_room_only() {
         let mut h = Harness::new();
         h.script.counters.lock().unwrap().extend([

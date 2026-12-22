@@ -63,6 +63,10 @@ pub(crate) struct Speakers {
     me_hold_until: Option<Instant>,
     /// Everyone else the roster shows in the call.
     peers: HashMap<UserId, Peer>,
+    /// Everyone the media server hears, whatever the roster says: the two
+    /// come over different connections, so a detection can be ahead of the
+    /// join or the unmute it belongs to.
+    heard: Vec<UserId>,
     /// The set last handed out.
     shown: Arc<[UserId]>,
 }
@@ -74,6 +78,7 @@ impl Speakers {
             me_detected: false,
             me_hold_until: None,
             peers: HashMap::new(),
+            heard: Vec::new(),
             shown: Arc::from([]),
         }
     }
@@ -92,10 +97,14 @@ impl Speakers {
         if p.user == self.me {
             return;
         }
-        let peer = self.peers.entry(p.user).or_default();
         let muted = p.muted || p.server_muted;
+        let known = self.peers.get(&p.user).map(|peer| peer.muted);
+        let peer = self.peers.entry(p.user).or_default();
         if muted && !peer.muted {
             peer.hush();
+        }
+        if !muted && known != Some(false) {
+            peer.detected = self.heard.contains(&p.user);
         }
         peer.muted = muted;
     }
@@ -111,9 +120,10 @@ impl Speakers {
         let me = users.contains(&self.me);
         note(me, &mut self.me_detected, &mut self.me_hold_until, hold);
         for (user, peer) in &mut self.peers {
-            let heard = !peer.muted && users.contains(user);
+            let heard = users.contains(user);
             note(heard, &mut peer.detected, &mut peer.hold_until, hold);
         }
+        self.heard = users.to_vec();
     }
 
     /// A member's report about itself; one from nobody in the call is
@@ -131,6 +141,7 @@ impl Speakers {
         self.shown = Arc::from([]);
         self.me_detected = false;
         self.me_hold_until = None;
+        self.heard.clear();
         self.peers.values_mut().for_each(Peer::hush);
     }
 
@@ -284,6 +295,25 @@ mod tests {
         assert_eq!(s.update(None, false, t), None);
         s.detected(&[uid(2)], t);
         assert_eq!(ids(s.update(None, false, t)), Some(vec![2]));
+    }
+
+    #[test]
+    fn a_detection_ahead_of_the_roster_counts_once_it_catches_up() {
+        let t = Instant::now();
+        let mut s = call(&[2]);
+        s.member(&member(2, true));
+        // 2 unmuted and 3 joined, and the media server knew first.
+        s.detected(&[uid(2), uid(3)], t);
+        assert_eq!(s.update(None, false, t), None);
+        s.member(&member(2, false));
+        s.member(&member(3, false));
+        assert_eq!(ids(s.update(None, false, t)), Some(vec![2, 3]));
+        // Not when they stopped before it did.
+        s.member(&member(2, true));
+        s.detected(&[], t);
+        s.member(&member(2, false));
+        let later = t + SPEAKER_HOLD;
+        assert_eq!(ids(s.update(None, false, later)), Some(vec![]));
     }
 
     #[test]
