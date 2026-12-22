@@ -7,13 +7,13 @@ use std::sync::Arc;
 use gpui::{App, Entity};
 use jiff::Timestamp;
 use owncord_client::types::{
-    AttemptId, Byline, CallMedia, CallStatus, CallsView, CategoryId, ChannelId, ChannelKind,
-    ChannelRow, ChatMessageKind, ConnectionState, DeltaGroup, DeltaKind, DmPeer, DmRequestId,
-    DmRow, EngineState, GroupEvent, InboxState, IncomingCall, JoinAttempt, MemberRow, MessageId,
-    MessageKey, MessageKind, MessageRow, NotificationLevel, PeerSecurity, PeerTrust, PresenceRow,
-    RequestId, RequestPreview, RequestRow, RequestSender, Rev, RowState, SearchHit, SearchPage,
-    SearchUser, SessionId, Timestamp as WireTimestamp, Traffic, UnreadRow, UserId, UserStatus,
-    VoiceOwner, VoiceQuality, VoiceRoom, VoiceRules, VoiceStateRow, WindowKey,
+    AttemptId, Byline, CallMedia, CallStatus, CallsView, CameraState, CategoryId, ChannelId,
+    ChannelKind, ChannelRow, ChatMessageKind, ConnectionState, DeltaGroup, DeltaKind, DmPeer,
+    DmRequestId, DmRow, EngineState, GroupEvent, InboxState, IncomingCall, JoinAttempt, MemberRow,
+    MessageId, MessageKey, MessageKind, MessageRow, NotificationLevel, PeerSecurity, PeerTrust,
+    PresenceRow, RequestId, RequestPreview, RequestRow, RequestSender, Rev, RowState, SearchHit,
+    SearchPage, SearchUser, SessionId, Timestamp as WireTimestamp, Traffic, UnreadRow, UserId,
+    UserStatus, VoiceOwner, VoiceQuality, VoiceRoom, VoiceRules, VoiceStateRow, WindowKey,
 };
 
 use crate::router::ViewModels;
@@ -245,6 +245,39 @@ pub fn load(models: &Entity<ViewModels>, session: SessionId, count: usize, cx: &
     });
 }
 
+/// The first `people` sample people are in Lounge; `cameras` have their
+/// camera on and `screens` share a screen (the sample user's own come from
+/// the call, [`call_with_camera`]).
+pub fn lounge(
+    models: &Entity<ViewModels>,
+    session: SessionId,
+    people: i64,
+    cameras: &[i64],
+    screens: &[i64],
+    cx: &mut App,
+) {
+    let roster = (1..=people)
+        .map(|n| VoiceStateRow {
+            channel_id: id(LOUNGE, ChannelId::new),
+            user_id: user(n),
+            muted: n == 3,
+            deafened: false,
+            server_muted: false,
+            server_deafened: false,
+            camera: cameras.contains(&n),
+            screenshare: screens.contains(&n),
+        })
+        .collect();
+    let group = DeltaGroup::new(
+        session,
+        Rev(50),
+        vec![DeltaKind::VoiceRosterChanged { roster, resyncs: 0 }],
+    );
+    models.update(cx, |m, cx| {
+        m.apply_group(group, cx);
+    });
+}
+
 /// The sample user's call in Lounge on `session`, as the client reports it
 /// once connected and secured, speaking; `elapsed` ago.
 pub fn call(
@@ -253,7 +286,18 @@ pub fn call(
     elapsed: std::time::Duration,
     cx: &mut App,
 ) {
-    call_in(models, session, LOUNGE, elapsed, cx);
+    call_with_camera(models, session, elapsed, CameraState::Off, cx);
+}
+
+/// [`call`] with the sample user's own camera as given.
+pub fn call_with_camera(
+    models: &Entity<ViewModels>,
+    session: SessionId,
+    elapsed: std::time::Duration,
+    camera: CameraState,
+    cx: &mut App,
+) {
+    held(models, session, LOUNGE, elapsed, camera, cx);
 }
 
 /// The call of [`call`] measured these pings, one every two seconds, and
@@ -325,6 +369,18 @@ pub fn call_in(
     elapsed: std::time::Duration,
     cx: &mut App,
 ) {
+    held(models, session, channel, elapsed, CameraState::Off, cx);
+}
+
+/// The sample user's call in `channel`.
+fn held(
+    models: &Entity<ViewModels>,
+    session: SessionId,
+    channel: i64,
+    elapsed: std::time::Duration,
+    camera: CameraState,
+    cx: &mut App,
+) {
     let owner = VoiceOwner {
         session_id: session,
         channel: id(channel, ChannelId::new),
@@ -336,6 +392,7 @@ pub fn call_in(
         was_connected: true,
         speaking: Arc::from([user(1)]),
         own_speaking: true,
+        camera,
         ..CallMedia::default()
     };
     let started = std::time::Instant::now()

@@ -31,6 +31,7 @@ pub use downloads::{Downloads, init_downloads};
 pub use external::{ExternalContent, init_external_content, set_shown_embeds, shown_embeds};
 pub use pictures::{Pictures, follow_reconnects, init_pictures};
 pub use uploads::{UploadActions, init_uploads};
+pub use views::call::CallParts;
 pub use views::call_card::CallCard;
 pub use views::gif::set_animate_gifs;
 pub use views::message_box::MessageBox;
@@ -446,18 +447,26 @@ pub trait ChatActions: 'static {
     );
 }
 
-/// Registers the server shell as the `Server` destination.
+/// Registers the server shell as the `Server` destination, showing calls
+/// with `call`.
 pub fn register(
     registry: &mut DestinationRegistry,
     models: Entity<ViewModels>,
     chat: Rc<dyn ChatActions>,
+    call: Option<CallParts>,
     cx: &mut App,
 ) {
     actions::bind_keys(cx);
     registry.register(RouteKind::Server, move |window, cx| {
-        let (models, chat) = (models.clone(), Rc::clone(&chat));
-        cx.new(|cx| ServerShell::new(models, chat, window, cx))
-            .into()
+        let (models, chat, call) = (models.clone(), Rc::clone(&chat), call.clone());
+        cx.new(|cx| {
+            let shell = ServerShell::new(models, chat, window, cx);
+            match call {
+                Some(parts) => shell.with_call(parts, window, cx),
+                None => shell,
+            }
+        })
+        .into()
     });
 }
 

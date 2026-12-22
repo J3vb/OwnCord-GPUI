@@ -19,7 +19,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window, canvas,
     div, px,
 };
-use owncord_client::types::{ChannelId, SessionId, UserId};
+use owncord_client::types::{CameraState, ChannelId, SessionId, UserId};
 use owncord_ui::components::Avatar;
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::{Button, ButtonKind, Key, Text, Theme, UserText};
@@ -100,6 +100,8 @@ struct Shown {
     /// When somebody else first came.
     since: Option<Instant>,
     buttons: VoiceButtons,
+    /// The user's camera is on, or starting.
+    camera: bool,
     connected: bool,
     /// The name of the call that joining this one leaves.
     leaves: Option<SharedString>,
@@ -335,6 +337,7 @@ fn shown(m: &ViewModels, place: CallPlace, cx: &App) -> Option<Shown> {
             .filter(|a| mine && a.channel == dm)
             .map(|a| a.since),
         buttons: super::chrome::voice_buttons(voice),
+        camera: voice.camera() != CameraState::Off,
         connected: (server.entry(session)).is_some_and(|e| e.badge == ConnectionBadge::Connected),
         leaves,
         view,
@@ -472,6 +475,8 @@ enum Look {
     Plain,
     /// Mute or deafen is on.
     On,
+    /// The camera is on.
+    Lit,
     Accept,
     Leave,
     Off,
@@ -491,6 +496,7 @@ fn call_button(
         Look::Bare => (gpui::transparent_black(), c.bg_hover, c.interactive_normal),
         Look::Running => (c.bg_active, c.bg_active, c.green),
         Look::Plain | Look::Off => (c.bg_input, c.bg_hover, c.text_normal),
+        Look::Lit => (c.accent, c.accent_hover, c.on_accent),
         Look::On => (c.bg_input, c.bg_hover, c.text_danger),
         Look::Accept => (c.call_fill(), c.call_fill_hover(), c.on_fill),
         Look::Leave => (c.danger_fill, c.danger_fill_hover, c.on_fill),
@@ -606,15 +612,25 @@ impl CallPanel {
                 })
                 .into_any_element(),
         ];
+        let camera = self.shell.upgrade().and_then(|s| s.read(cx).camera_press());
+        if let Some(press) = camera {
+            let (label, look) = if s.camera {
+                (Key::CallCameraOff, Look::Lit)
+            } else {
+                (Key::CallCameraOn, Look::Plain)
+            };
+            let label = Text::new(label).resolve();
+            out.push(
+                call_button("call-camera", IconName::Video, label, look, size, cx)
+                    .on_click(move |_, window, cx| press(window, cx))
+                    .into_any_element(),
+            );
+        }
         if UNBUILT_BUTTONS == UnbuiltButtons::Disabled {
             let not_yet = Text::new(Key::VoiceNotAvailable).resolve();
-            for (id, glyph) in [
-                ("call-camera", IconName::Video),
-                ("call-screen", IconName::Monitor),
-            ] {
-                let b = call_button(id, glyph, not_yet.clone(), Look::Off, size, cx);
-                out.push(b.into_any_element());
-            }
+            let screen = IconName::Monitor;
+            let b = call_button("call-screen", screen, not_yet, Look::Off, size, cx);
+            out.push(b.into_any_element());
         }
         let label = Text::new(Key::CallLeave).resolve();
         out.push(

@@ -41,7 +41,7 @@ fn open(cx: &mut TestAppContext) -> Rig {
         m
     });
     let mut registry = DestinationRegistry::new();
-    cx.update(|cx| feat_chat::register(&mut registry, models.clone(), chat, cx));
+    cx.update(|cx| feat_chat::register(&mut registry, models.clone(), chat, None, cx));
     let (m, registry) = (models.clone(), Rc::new(registry));
     let (_, _, vcx) =
         owncord_ui::testing::open_window(cx, size(px(1280.), px(720.)), move |w, cx| {

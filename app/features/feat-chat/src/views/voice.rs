@@ -16,6 +16,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, anchored, canvas,
     deferred, div, point, prelude::FluentBuilder as _, px,
 };
+use owncord_client::types::CameraState;
 use owncord_ui::kit::{IconName, icon, tooltip};
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::{CallFailure, PanelPhase, ViewModels, VoicePanel, format_call_timer};
@@ -24,8 +25,8 @@ use super::connection_card::ConnectionCard;
 use super::ping::quality_look;
 use crate::ChatActions;
 
-/// How row 3 shows the buttons of features not built yet (camera, screen
-/// share, music). The owner picked dimmed (`docs/design.md` UI-11); this
+/// How row 3 shows the buttons of features not built yet (screen share,
+/// music). The owner picked dimmed (`docs/design.md` UI-11); this
 /// one switch changes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnbuiltButtons {
@@ -66,7 +67,10 @@ pub enum PhaseTone {
 }
 
 /// What the panel shows apart from the timer, to redraw only on change.
-type Shown = Option<(VoicePanel, Option<Arc<str>>)>;
+type Shown = Option<(VoicePanel, Option<Arc<str>>, CameraState, bool)>;
+
+/// The camera button: what a press does, and its arrow.
+type CameraButton = (super::call::Press, super::call::Piece);
 
 /// How the held call is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,6 +93,9 @@ pub struct VoicePanelView {
     card: Option<Entity<ConnectionCard>>,
     /// Where the ping was painted: a press on it is not one outside the card.
     ping_at: Rc<Cell<Bounds<Pixels>>>,
+    /// Presses the camera button, and draws its arrow; `None` without calls
+    /// with video.
+    camera: Option<CameraButton>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -101,6 +108,8 @@ fn shown(models: &Entity<ViewModels>, cx: &App) -> Shown {
                 ..p
             },
             call.channel_name(),
+            call.camera(),
+            call.held(),
         )
     })
 }
@@ -135,6 +144,7 @@ impl VoicePanelView {
             shown,
             card: None,
             ping_at: Rc::default(),
+            camera: None,
             _subscriptions: subs,
         }
     }
@@ -216,6 +226,12 @@ impl VoicePanelView {
                 .left_0()
                 .child(deferred(anchored).with_priority(1)),
         )
+    }
+
+    /// Shows the camera button.
+    pub(crate) fn set_camera_button(&mut self, camera: CameraButton, cx: &mut Context<Self>) {
+        self.camera = Some(camera);
+        cx.notify();
     }
 
     /// The panel's content now (tests).
@@ -419,12 +435,47 @@ impl Render for VoicePanelView {
         let tone = tone_color(tone, cx);
         let name = self.channel_name(cx);
         let unbuilt = [
-            ("voice-camera", IconName::Video, Key::VoiceCamera),
             ("voice-screen", IconName::Monitor, Key::VoiceScreenShare),
             ("voice-music", IconName::Music, Key::VoiceMusic),
         ];
         let not_yet = Text::new(Key::VoiceNotAvailable).resolve();
         let mut buttons: Vec<AnyElement> = Vec::new();
+        if let Some((press, arrow)) = self.camera.clone() {
+            let call = self.models.read(cx).voice.read(cx);
+            let (on, held) = (call.camera() != CameraState::Off, call.held());
+            let label = if on {
+                Key::CallCameraOff
+            } else {
+                Key::CallCameraOn
+            };
+            let (fill, ink) = if on {
+                (c.accent, c.on_accent)
+            } else {
+                (c.bg_input, c.interactive_normal)
+            };
+            let button = panel_button("voice-camera", IconName::Video, Key::VoiceCamera, false, cx)
+                .border_0()
+                .bg(fill)
+                .text_color(ink)
+                .when(held, |d| d.cursor_pointer())
+                .tooltip(tooltip(Text::new(label).resolve()))
+                .on_click(move |_, window, cx| press(window, cx));
+            buttons.push(
+                div()
+                    .flex_1()
+                    .min_w(px(52.))
+                    .flex()
+                    .items_center()
+                    .rounded(t.radius.md)
+                    .bg(fill)
+                    .text_color(ink)
+                    .when(!held, |d| d.opacity(0.4))
+                    .child(button)
+                    .child(div().w(px(1.)).h(px(18.)).bg(ink.opacity(0.3)))
+                    .child(arrow())
+                    .into_any_element(),
+            );
+        }
         if UNBUILT_BUTTONS == UnbuiltButtons::Disabled {
             for (id, glyph, label) in unbuilt {
                 buttons.push(

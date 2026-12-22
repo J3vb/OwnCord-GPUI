@@ -20,7 +20,7 @@ use owncord_proto::payloads::{
     MessagePage, Ping, Presence, PresenceBatch, ReactionUpdate, ReadState, Ready, ReplaySource,
     RolesUpdate, ServerPayload, ServerRestart, ThreadChanged, ThreadCreateOk, ThreadDeleted,
     ThreadFocus, ThreadFollowOk, ThreadFollowUpdate, ThreadUpdateOk, Typing, TypingStart,
-    UserUpdate, VoiceConfig, VoiceDeafen, VoiceDisconnected, VoiceE2eeAnnounceIn,
+    UserUpdate, VoiceCamera, VoiceConfig, VoiceDeafen, VoiceDisconnected, VoiceE2eeAnnounceIn,
     VoiceE2eeAnnounceOut, VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest,
     VoiceLeft, VoiceMoved, VoiceMute, VoiceQuality, VoiceRosterFrame, VoiceSpeak, VoiceSpeaking,
     VoiceStateFrame, VoiceStateRow, VoiceTokenFrame, VoiceTokenRefresh, VoiceWatch,
@@ -255,6 +255,16 @@ pub enum VoiceSignal {
         /// Lit, dark or no verdict.
         speaking: Option<bool>,
     },
+    /// The server refused the last [`VoiceFrame::Camera`].
+    CameraRefused {
+        /// Its request id.
+        request: RequestId,
+        /// The refusal code, when this build knows it.
+        code: Option<WsErrorCode>,
+    },
+    /// The most this server lets a person send in video, in bit/s (`0`: no
+    /// limit). Sent once it is known and when it changes.
+    VideoCap(u64),
     /// The queue overflowed: rebuild the call state from this roster.
     Resync {
         /// Everyone in voice.
@@ -349,6 +359,12 @@ impl std::fmt::Debug for VoiceSignal {
                 .field("user", user)
                 .field("speaking", speaking)
                 .finish(),
+            Self::CameraRefused { request, code } => f
+                .debug_struct("CameraRefused")
+                .field("request", request)
+                .field("code", code)
+                .finish(),
+            Self::VideoCap(bps) => f.debug_tuple("VideoCap").field(bps).finish(),
             Self::Resync {
                 roster,
                 announces,
@@ -748,6 +764,14 @@ pub enum VoiceFrame {
     Mute(VoiceMute),
     /// `voice_deafen`: the user's own deafen.
     Deafen(VoiceDeafen),
+    /// `voice_camera`: the user's camera is on or off. A refusal comes back
+    /// as [`VoiceSignal::CameraRefused`] with `request`.
+    Camera {
+        /// The envelope id of the frame.
+        request: RequestId,
+        /// On or off.
+        camera: VoiceCamera,
+    },
     /// `voice_token_refresh`: a fresh access token for the call.
     RefreshToken(VoiceTokenRefresh),
 }
@@ -1508,6 +1532,10 @@ struct Task {
     last_gap: Option<Instant>,
     outstanding_join: Option<(RequestId, ChannelId)>,
     desk: call_frames::CallDesk,
+    /// The last `voice_camera` written.
+    camera_frame: Option<RequestId>,
+    /// The video limit last signalled.
+    video_cap: u64,
     presence: crate::presence::PresenceOut,
     typing_out: crate::typing::TypingOut,
     /// [`SessionCommand::Ping`]s waiting for a `pong`.
@@ -1656,6 +1684,8 @@ impl Task {
             last_gap: None,
             outstanding_join: None,
             desk: call_frames::CallDesk::default(),
+            camera_frame: None,
+            video_cap: 0,
             presence: crate::presence::PresenceOut::new(idle_chosen),
             typing_out: crate::typing::TypingOut::default(),
             pings: Vec::new(),
@@ -2606,6 +2636,7 @@ impl Task {
         });
         let d = self.domain.server_mut().apply_auth_ok(ok);
         self.emit(d);
+        self.signal_video_cap();
         ctx.expect_ready = ok.replay_source == ReplaySource::None;
         self.marks_held = ctx.expect_ready;
         ctx.source_unknown = ok.replay_source == ReplaySource::Unknown;
@@ -2671,6 +2702,15 @@ impl Task {
             self.emit_echo(id);
         }
         self.flush_outbox(live);
+    }
+
+    /// Tells the orchestrator when the server's video limit changed.
+    fn signal_video_cap(&mut self) {
+        let cap = self.domain.server().policies().max_video_bitrate;
+        if cap != self.video_cap {
+            self.video_cap = cap;
+            self.voice(VoiceSignal::VideoCap(cap));
+        }
     }
 
     fn signal_resumed(&mut self) {
@@ -3184,9 +3224,17 @@ impl Task {
                 self.outstanding_join = None;
                 self.voice(VoiceSignal::JoinFailed { request: req, code });
             }
+            if self.camera_frame.take_if(|r| *r == req).is_some() {
+                self.voice(VoiceSignal::CameraRefused { request: req, code });
+            }
             return None;
         }
-        // Older servers send join refusals without an id.
+        // Older servers send refusals without an id.
+        if code == Some(WsErrorCode::VideoLimit)
+            && let Some(request) = self.camera_frame.take()
+        {
+            self.voice(VoiceSignal::CameraRefused { request, code });
+        }
         if let (Some((req, _)), Some(c)) = (self.outstanding_join, code)
             && JOIN_REFUSAL_CODES.contains(&c)
         {
@@ -3489,6 +3537,10 @@ impl Task {
                     VoiceFrame::Watch(w) => write(l, Some(new_request_id()), w),
                     VoiceFrame::Mute(m) => write(l, Some(new_request_id()), m),
                     VoiceFrame::Deafen(d) => write(l, Some(new_request_id()), d),
+                    VoiceFrame::Camera { request, camera } => {
+                        self.camera_frame = Some(*request);
+                        write(l, Some(*request), camera)
+                    }
                     VoiceFrame::RefreshToken(r) => write(l, Some(new_request_id()), r),
                 });
                 if !sent {

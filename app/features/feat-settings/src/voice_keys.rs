@@ -166,7 +166,6 @@ pub const SETTINGS: &[(&str, Key)] = &[
 pub const TEXTS: &[Key] = &[
     Key::VoiceKeysHeading,
     Key::VoiceKeyReleaseDesc,
-    Key::KeybindsCommunication,
     Key::KeybindsAcceptCall,
     Key::KeybindsDeclineCall,
     Key::KeybindsCallNote,
@@ -789,9 +788,14 @@ impl VoiceKeys {
         };
         let accept = call(Key::KeybindsAcceptCall, Modifiers::control(), "enter");
         let decline = call(Key::KeybindsDeclineCall, Modifiers::none(), "escape");
+        let mut call = vec![accept, decline, leave];
+        let shortcuts = crate::keybinds::GROUPS.iter();
+        for group in shortcuts.filter(|g| g.title == Key::KeybindsCommunication) {
+            call.extend(crate::window::shortcut_rows(group, cx));
+        }
         vec![
             section(Key::VoiceKeysHeading, [tiles, release], cx),
-            section(Key::KeybindsCommunication, [accept, decline, leave], cx),
+            section(Key::KeybindsCommunication, call, cx),
         ]
     }
 }

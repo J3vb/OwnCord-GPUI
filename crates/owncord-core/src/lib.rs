@@ -62,7 +62,7 @@ pub use dm_requests::{
 pub use error::{ApiError, Busy, SessionError, TerminalReason};
 pub use history::{HistoryQuery, HistorySource, RestHistory, ThreadQuery};
 pub use outbox::{Delivery, Outbox, OutboxError, ReplyTo, StoredSend, Unsent, UnsentSink};
-pub use posting::{PostingFacts, PostingLock, posting_lock};
+pub use posting::{PostingFacts, PostingLock, posting_lock, voice_chat_on};
 pub use privacy_api::{
     DmPrivacy, NoPrivacy, PrivacyCall, PrivacyReply, PrivacySource, RestPrivacy,
 };

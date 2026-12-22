@@ -103,10 +103,10 @@ pub use threads::{
     ThreadPage, ThreadUpdate, ThreadUpdateOk,
 };
 pub use voice::{
-    VoiceConfig, VoiceDeafen, VoiceDisconnected, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut,
-    VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest, VoiceLeft, VoiceMoved,
-    VoiceMute, VoiceQuality, VoiceRosterFrame, VoiceSpeak, VoiceSpeaking, VoiceStateFrame,
-    VoiceTokenFrame, VoiceTokenRefresh, VoiceWatch, VoiceWatching,
+    VoiceCamera, VoiceConfig, VoiceDeafen, VoiceDisconnected, VoiceE2eeAnnounceIn,
+    VoiceE2eeAnnounceOut, VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest,
+    VoiceLeft, VoiceMoved, VoiceMute, VoiceQuality, VoiceRosterFrame, VoiceSpeak, VoiceSpeaking,
+    VoiceStateFrame, VoiceTokenFrame, VoiceTokenRefresh, VoiceWatch, VoiceWatching,
 };
 pub use wire::Entries;
 

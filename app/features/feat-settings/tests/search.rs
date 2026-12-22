@@ -39,8 +39,10 @@ fn catalog() -> Vec<String> {
 }
 
 /// Notes that read so only in some state: the search may miss them.
-const SOMETIMES: &[&str] =
-    &["Follow your system setting. It is not asking for less motion right now."];
+const SOMETIMES: &[&str] = &[
+    "Follow your system setting. It is not asking for less motion right now.",
+    "Medium is 720p",
+];
 
 /// The index the nav is filtered with and what the pages draw stay the same:
 /// a label or note on a page is one the search finds that page by.

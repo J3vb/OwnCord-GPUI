@@ -132,7 +132,15 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
                     ("participant", p.user.get().unsigned_abs()),
                     UserText::new(name.clone()),
                     p.speaking,
-                );
+                )
+                .video(p.camera, p.live);
+                if p.camera || p.live {
+                    let (me, user) = (shell_weak.clone(), p.user);
+                    row = row.on_click(move |_, cx| {
+                        me.update(cx, |s, cx| s.click_participant(id, user, cx))
+                            .ok();
+                    });
+                }
                 if let Some(silence) = p.silence {
                     row = row.mark(silence_mark(silence));
                 }
@@ -198,6 +206,16 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
         )
         // The voice panel, above the user bar while a call is held or
         // joining (section 10.1, UI-11).
+        .children(shell.call_preview().map(|p| {
+            // Above the panel, over the channels.
+            div().relative().flex_none().child(
+                div()
+                    .absolute()
+                    .left(t.space.s2)
+                    .bottom(t.space.s2)
+                    .child(gpui::deferred(p)),
+            )
+        }))
         .child(shell.voice_panel.clone())
 }
 

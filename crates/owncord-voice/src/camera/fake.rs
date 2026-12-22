@@ -1,0 +1,157 @@
+//! A camera of plain pictures, for tests here and in the interop peer.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use owncord_voice_api::DeviceInfo;
+
+use super::{CameraError, CameraFrame, CameraReader, CameraRequest, Cameras, Chroma, lock};
+
+/// The colour of a picture: brightness, blue and red difference.
+pub type Colour = [u8; 3];
+
+/// The two colours [`FakeCameras`] shows, each for half a second.
+pub const COLOURS: [Colour; 2] = [[81, 90, 240], [41, 240, 110]];
+
+#[derive(Default)]
+struct State {
+    devices: Vec<DeviceInfo>,
+    /// What opening answers instead of a camera.
+    refuse: Option<CameraError>,
+    /// What an open camera answers instead of a picture.
+    end: Option<CameraError>,
+    /// No pictures come.
+    silent: bool,
+    /// Opening does not answer.
+    stuck: bool,
+    opened: Vec<CameraRequest>,
+}
+
+/// Cameras that show a plain colour in the size asked for.
+#[derive(Clone, Default)]
+pub struct FakeCameras {
+    state: Arc<Mutex<State>>,
+    open: Arc<AtomicUsize>,
+}
+
+impl FakeCameras {
+    fn state(&self) -> MutexGuard<'_, State> {
+        lock(&self.state)
+    }
+
+    /// The cameras listed.
+    pub fn set_devices(&self, devices: Vec<DeviceInfo>) {
+        self.state().devices = devices;
+    }
+
+    /// Opening fails with `error` from now on, or works.
+    pub fn refuse(&self, error: Option<CameraError>) {
+        self.state().refuse = error;
+    }
+
+    /// Every open camera ends with `error`, until this is `None` again.
+    pub fn end(&self, error: Option<CameraError>) {
+        self.state().end = error;
+    }
+
+    /// Open cameras give no pictures, or give them again.
+    pub fn silence(&self, silent: bool) {
+        self.state().silent = silent;
+    }
+
+    /// Opening waits from now on, or goes on.
+    pub fn stick(&self, stuck: bool) {
+        self.state().stuck = stuck;
+    }
+
+    /// Every opening asked for so far.
+    pub fn opened(&self) -> Vec<CameraRequest> {
+        self.state().opened.clone()
+    }
+
+    /// How many are open now.
+    pub fn open_now(&self) -> usize {
+        self.open.load(Ordering::SeqCst)
+    }
+}
+
+impl Cameras for FakeCameras {
+    fn list(&self) -> Vec<DeviceInfo> {
+        self.state().devices.clone()
+    }
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "stands in for a system call that blocks its own thread"
+    )]
+    fn open(&self, request: &CameraRequest) -> Result<Box<dyn CameraReader>, CameraError> {
+        self.state().opened.push(request.clone());
+        while self.state().stuck {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let state = self.state();
+        if let Some(error) = state.refuse {
+            return Err(error);
+        }
+        self.open.fetch_add(1, Ordering::SeqCst);
+        Ok(Box::new(Reader {
+            cameras: self.clone(),
+            request: request.clone(),
+            count: 0,
+        }))
+    }
+}
+
+struct Reader {
+    cameras: FakeCameras,
+    request: CameraRequest,
+    count: u32,
+}
+
+impl CameraReader for Reader {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "stands in for a device that blocks its own thread"
+    )]
+    fn next(
+        &mut self,
+        wait: Duration,
+        take: &mut dyn FnMut(CameraFrame<'_>),
+    ) -> Result<bool, CameraError> {
+        let every = Duration::from_secs(1) / self.request.fps.max(1);
+        std::thread::sleep(every.min(wait));
+        let (end, silent) = {
+            let state = self.cameras.state();
+            (state.end, state.silent)
+        };
+        if let Some(error) = end {
+            return Err(error);
+        }
+        if silent {
+            return Ok(false);
+        }
+        let second = self.count / (self.request.fps / 2).max(1) % 2 == 1;
+        self.count = self.count.wrapping_add(1);
+        let [y, u, v] = COLOURS[usize::from(second)];
+        let (width, height) = (self.request.width, self.request.height);
+        let (half_w, half_h) = (width.div_ceil(2) as usize, height.div_ceil(2) as usize);
+        take(CameraFrame {
+            width,
+            height,
+            y: &vec![y; width as usize * height as usize],
+            y_stride: width as usize,
+            chroma: Chroma::Interleaved {
+                uv: &[u, v].repeat(half_w * half_h),
+                uv_stride: half_w * 2,
+            },
+        });
+        Ok(true)
+    }
+}
+
+impl Drop for Reader {
+    fn drop(&mut self) {
+        self.cameras.open.fetch_sub(1, Ordering::SeqCst);
+    }
+}

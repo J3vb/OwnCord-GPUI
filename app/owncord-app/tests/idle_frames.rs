@@ -49,6 +49,7 @@ fn an_idle_window_draws_no_frames(cx: &mut TestAppContext) {
             &mut registry,
             models.clone(),
             Rc::new(common::Chat::default()),
+            None,
             cx,
         )
     });

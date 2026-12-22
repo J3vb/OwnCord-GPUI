@@ -261,10 +261,105 @@ the engine's, as it needs state.
   a new one if not (D-257).
 - Receiving (D-257): automatic subscribing is off. The room asks for each
   microphone when it is published (and for those already there when it is
-  joined), and only when it is published encrypted; cameras, screens and
-  music are not received.
-- libwebrtc starts with the first `Room::connect`; building the engine and
-  `devices` never touch it.
+  joined), and only when it is published encrypted; cameras and screens
+  only while a view wants them (see "Video"). Music is not received.
+- libwebrtc starts with the first call, which asks it for its video formats
+  before it joins; building the engine and `devices` never touch it.
+
+## Video (D-280, D-281)
+
+- `VideoViews` and `VideoStage` (`owncord-voice-api/src/video.rs`) are the two
+  ends of one shared state behind a short lock: open views with their size
+  and next picture, the feed of each source, refused sources. Sources are
+  keyed by session, since user ids are per server.
+- The engine task waits on `VideoStage::changed` next to its other inputs.
+  `engine/video.rs` compares what the views want with what the room was
+  asked for: more goes out at once, less after 500 ms. A new room starts
+  from nothing, so after a rejoin everything still wanted is asked for again.
+- `MediaRoom::receive_video` takes the whole wish. In the LiveKit room the
+  engine's call and the event forwarder (new publications, tracks that
+  arrive) apply it under one lock, so the last one applied is the latest.
+  A source has one publication: the newest of a sender that has more.
+  Subscribing is the first step; the size and the pause go out once the
+  track arrives, both in one message (`update_video_dimensions` after
+  switching the track on or off). `set_enabled` is not used: it sends its own
+  message from a task of its own, which can overtake the size. The same can
+  happen to two sizes, so 300 ms after the last change every track's settings
+  are sent once more (G-641).
+- A source that arrived once stays subscribed until its publication ends:
+  closing its last view only pauses it. The SDK does not report a track
+  again that was unsubscribed and asked for anew (G-643).
+- A track that arrives is shown only when its publication is encrypted with
+  the call's scheme and the SDK has a cryptor for it, as for microphones.
+- One reader task per track moves decoded frames from the SDK's queue (one
+  frame) into the track's newest-frame slot; the `oc-video` thread, started
+  with the first track, makes the pictures and parks when no view is ready.
+  The engine's close stops and joins it.
+- A paused track drops its frames: the SDK turns what still comes from a
+  switched-off track black (G-642). One its sender switched off (muted)
+  makes its views wait.
+- A track that ends takes its pictures with it at once
+  (`VideoFeed::end`), also the one being made.
+
+### This user's camera (D-282, D-283)
+
+- **Capture.** `owncord-platform::camera` lists and opens cameras (GStreamer
+  on Linux, Media Foundation on Windows) and hands out borrowed I420 or NV12
+  pictures. `camera.rs` runs one thread per capture (`Capture`): it scales a
+  picture to the chosen quality when it is larger, and gives it to the
+  publication, the user's own tile and the preview. The first picture may
+  take 10 s; after it, 2 s without one are logged. A new capture first waits for the thread of the one before it, since most
+  cameras open once. The capture runs on while the window is hidden.
+- **One place decides.** `EngineTask::camera` (`engine/task/camera.rs`) runs
+  after every step of the engine and compares what is wanted (on, a preview
+  open, the settings, the right to send it) with what is there (the capture,
+  the publication). Nothing else starts or stops them, so an order that comes
+  in the middle of a publish, a rejoin or a device switch needs no case of
+  its own. What comes of a publish that was given up is withdrawn.
+- **Sending.** `room/publish.rs` builds the options: up to three sizes (VP9
+  as one stream with layers), none for the Source quality, the rate under
+  the server's limit (`VoiceDirective::SetVideoCap`). `dynacast` pauses sizes
+  nobody watches. As for the microphone, nothing is published before the
+  call is secured, and the send slot is set again on the new track.
+- **Format.** `engine/format.rs` sends the chosen format while everyone in
+  the call announced it, else VP8. It goes down 1.5 s after somebody who
+  cannot show it joins, and up again once that has been stable for 10 s and
+  30 s after the last change, so that people coming and going do not cause a
+  row of republishes. Left to the engine, the format is H.264 where the
+  graphics card makes it on Windows, else VP8.
+- **The end of it.** A camera that fails goes off with a `CameraProblem` and
+  is not opened again until the user asks. When the server takes the right
+  away, the camera and its light go off. A media connection that comes back
+  brings the camera with it.
+- **The server's side** (`owncord-client/src/voice.rs`). `voice_camera` goes
+  out once the engine sends pictures and once it stopped, so the server never
+  lists a camera that is not there; at most two a second, the last one always.
+  A refusal turns the camera off (`VoiceNotice::CameraRefused`), except over
+  the rate limit, where it is sent again. A refusal carries the id of its
+  frame, so a late one about an older frame changes nothing. The camera is
+  back in a call joined again after the connection was lost, and off in every
+  other new call, also one a moderator moved the user to.
+
+### The call view and its windows (UI-68 to UI-74, D-285)
+
+- `feat-voice-ui` draws the call; the server shell gives it two places
+  (`CallUi`: the main pane and the spot above the voice panel) and does not
+  know the crate. `CallGrid` (`owncord-viewmodel`) holds what is shown: who
+  shows what, sizes, pins, the stage, what is stopped, watched or popped out,
+  and the View menu's choices. `tile_pack.rs` lays the tiles out.
+- `CallView` keeps one `Surface` per video that plays. A surface asks for
+  pictures in the size it is drawn at and stops when it is not drawn for a
+  second, whatever covers it, so nothing is received and no camera stays on
+  for a picture nobody sees.
+- The camera goes on through a preview only (UI-72): `CameraPreview` opens
+  above the button that was pressed, in the window of that button. The
+  settings page has the same picture without the call (`CameraCheck`), which
+  goes with the page. Mirroring is a property of the view, never of what is
+  sent.
+- `popout.rs` keeps the windows in step with `CallGrid`. A window the user
+  closes is brought back in the grid; the call's own window holds a second
+  `CallView`, and the main pane shows where the call went.
+- `voice.graphics_card` picks the card all windows are drawn with (D-284).
 
 ## Audio (D-57)
 
@@ -672,6 +767,12 @@ between the two clients. It supersedes the week-1 probe for that purpose;
   5. two of our clients over a self-signed server: REST, WebSocket and
      LiveKit signalling (`/livekit` on the server) all through the pinned
      certificate; both sides pass the peer-side checks.
+  6. web alice shows her camera (VP8 and VP9), our bob watches it as a tile,
+     closes and opens it; the tile gets pictures in its size, and waits when
+     the camera goes off;
+  7. our bob shows a camera (VP8 and VP9) that is red and blue in turn, off
+     and on again: web alice's tile shows both colours each time, in the
+     format chosen, and is gone when the camera is off.
   LiveKit's media address: the fixture's is loopback, which libwebrtc on
   Windows cannot send to, so the spec swaps in the machine's own IPv4 address
   there (`OWNCORD_INTEROP_RTC_IP`; Linux keeps loopback, G-368).
@@ -692,7 +793,11 @@ between the two clients. It supersedes the week-1 probe for that purpose;
   (`.github/workflows/interop.yml`: Linux and Windows at the pin on
   path-filtered PRs and nightly, Linux at OwnCord `dev` head nightly and on
   demand).
-- **Not covered.** Video and screen share; the web room's own view of a
+- **Video.** The web client turns its camera on in VP8 and in VP9; the peer
+  opens a 320x180 view (`watch`), which must get changing pictures of that
+  size, and wait again when the camera goes off.
+- **Not covered.** Screen share and H.264 (Playwright's Chromium cannot
+  encode it); the web room's own view of a
   remote publication's encryption type (the page does not expose its room;
   the E2EE worker counters stand in); the cpal device path (the unit
   tests of `audio/` and the `SystemAudio` measurements cover it); a wrong

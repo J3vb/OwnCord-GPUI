@@ -14,10 +14,11 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{
-    Byline, ChannelId, MessageAction, MessageKey, MessageRow, ReplySnippet, RowState, SessionId,
-    UserId,
+    Byline, ChannelId, ChannelKind, MessageAction, MessageKey, MessageRow, ReplySnippet, RowState,
+    SessionId, UserId,
 };
 use owncord_ui::components::{AuthorTag, Chip, Delivery, ReactionChips};
+use owncord_ui::kit::{IconName, icon};
 use owncord_ui::message_row::{MessageRowView, ReplyLine, ReplyQuote, RowLook};
 use owncord_ui::{
     Button, ButtonKind, JUMBO, Key, LinkOpen, RenderRow, RichAction, RichText, RichTextView, Text,
@@ -930,14 +931,23 @@ pub(crate) fn start_view(
 }
 
 /// "#", a channel's name and its topic.
-fn channel_heading(name: SharedString, topic: Option<SharedString>, cx: &App) -> Vec<AnyElement> {
+fn channel_heading(
+    name: SharedString,
+    topic: Option<SharedString>,
+    voice: bool,
+    cx: &App,
+) -> Vec<AnyElement> {
     let t = *Theme::of(cx);
     let c = t.colors;
     let mut parts = vec![
         div()
             .text_color(c.channel_icon)
             .text_size(t.text.xl)
-            .child("#")
+            .child(if voice {
+                icon(IconName::Volume2).size(px(20.)).into_any_element()
+            } else {
+                "#".into_any_element()
+            })
             .into_any_element(),
         div()
             .debug_selector(|| "main-title".into())
@@ -969,7 +979,13 @@ fn channel_heading(name: SharedString, topic: Option<SharedString>, cx: &App) ->
 }
 
 /// The main pane card.
-pub fn main_pane(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoElement + use<> {
+pub fn main_pane(
+    shell: &mut ServerShell,
+    window: &mut Window,
+    cx: &mut Context<ServerShell>,
+) -> impl IntoElement + use<> {
+    let call = shell.call_view(window, cx);
+    let shell = &*shell;
     let t = *Theme::of(cx);
     let c = t.colors;
     let channel = shell
@@ -979,6 +995,9 @@ pub fn main_pane(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl Int
     let dm = shell
         .dm_heading(cx)
         .map(|h| h.render("main-title", cx.entity().downgrade(), cx));
+    let voice = channel
+        .as_ref()
+        .is_some_and(|c| c.kind == ChannelKind::Voice);
     let (name, topic): (SharedString, Option<SharedString>) =
         channel.map_or_else(Default::default, |ch| {
             (
@@ -989,7 +1008,7 @@ pub fn main_pane(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl Int
                     .map(|t| t.to_string().into()),
             )
         });
-    let call = (shell.models.read(cx).navigator.read(cx).session())
+    let call_button = (shell.models.read(cx).navigator.read(cx).session())
         .zip(shell.open_channel())
         .filter(|_| dm.is_some())
         .map(|dm| {
@@ -1002,6 +1021,30 @@ pub fn main_pane(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl Int
         .min_h_0()
         .when(offline, |d| d.opacity(0.6))
         .when_some(shell.open.as_ref(), |d, open| d.child(open.list.clone()));
+    let chat = div()
+        .min_h_0()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .children(call.is_none().then(|| shell.call_panel.clone()))
+        .child(messages)
+        .child(shell.waiting_notice.clone())
+        .child(shell.typing.clone())
+        .child(
+            div()
+                .debug_selector(|| "composer".into())
+                .relative()
+                .flex_none()
+                .px(t.space.s4)
+                .pb(t.space.s4)
+                .child(shell.message_box.clone())
+                .children(shell.posting.line(&shell.composer, cx))
+                .child(shell.tray.clone()),
+        );
+    let body = match call {
+        Some(view) => super::call::call_pane(shell, view, chat, cx),
+        None => chat.flex_1().into_any_element(),
+    };
     div()
         .debug_selector(|| "main-pane".into())
         .relative()
@@ -1027,25 +1070,11 @@ pub fn main_pane(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl Int
                 .border_color(c.border)
                 .map(|d| match dm {
                     Some(heading) => d.child(div().flex_1().min_w_0().flex().child(heading)),
-                    None => d.children(channel_heading(name, topic, cx)),
+                    None => d.children(channel_heading(name, topic, voice, cx)),
                 })
-                .children(call),
+                .children(call_button),
         )
-        .child(shell.call_panel.clone())
-        .child(messages)
-        .child(shell.waiting_notice.clone())
-        .child(shell.typing.clone())
-        .child(
-            div()
-                .debug_selector(|| "composer".into())
-                .relative()
-                .flex_none()
-                .px(t.space.s4)
-                .pb(t.space.s4)
-                .child(shell.message_box.clone())
-                .children(shell.posting.line(&shell.composer, cx))
-                .child(shell.tray.clone()),
-        )
+        .child(body)
         .child(shell.tray.read(cx).zone())
 }
 

@@ -19,6 +19,13 @@
 //! - `MEASURE_RING=1`: in fixture mode, a DM call rings; `call` shows the DM
 //!   with the call running, `out` with it ringing at the other person, and
 //!   `popup` the ring in the DM popup.
+//! - `MEASURE_VIDEO=1`: with `MEASURE_CALL`, five people are in that call,
+//!   three with a camera and one with a shared screen, in the call view
+//!   with moving test pictures; `MEASURE_VIDEO=grid|stage` also plays the
+//!   shared screen, on the stage or not; `off` has the own camera off and
+//!   `none` all of them. The camera preview shows pictures
+//!   too.
+//!   With the `bench` feature it prints `VIDEO frames=.. draw p50=.. p99=..`.
 //! - `MEASURE_SETTINGS=Accessibility`: in fixture mode, open Settings on that
 //!   tab (the names of `SettingsTab`; screenshots).
 //! - `MEASURE_KEYS=1`: global keys as in a real run (X11 and Windows only).
@@ -38,9 +45,10 @@ use gpui::{App, AsyncApp, px, size};
 use owncord_app::metrics;
 use owncord_app::{RunConfig, Started};
 use owncord_bridge::spawn_tokio;
+use owncord_client::test_support::FakePictures;
 use owncord_client::types::{
-    AnsweredCall, CallsView, ChannelId, OutgoingCall, PeerTrust, RingPhase, SecretString,
-    SessionId, UserId,
+    AnsweredCall, CallsView, CameraState, ChannelId, OutgoingCall, PeerTrust, PictureSize,
+    RingPhase, SecretString, SessionId, UserId, VideoKind, VideoSource,
 };
 use owncord_client::{ClientHandle, ConnectParams, SettingValue, SettingsStore};
 use owncord_testserver::{FakeServer, MemConnector};
@@ -122,6 +130,96 @@ fn fake_session(started: Started, cx: &mut App) {
         // Keep the fake server alive for the run.
         std::future::pending::<()>().await;
         drop(server);
+    })
+    .detach();
+}
+
+/// The sample call with video, and test pictures at 30 a second.
+fn video_call(started: &Started, session: SessionId, kind: &str, cx: &mut App) {
+    let models = started.models.clone();
+    let own = if kind == "off" || kind == "none" {
+        CameraState::Off
+    } else {
+        CameraState::On
+    };
+    let (cameras, screens): (&[i64], &[i64]) = if kind == "none" {
+        (&[], &[])
+    } else {
+        (&[1, 2, 4], &[3])
+    };
+    fixtures::lounge(&models, session, 5, cameras, screens, cx);
+    fixtures::call_with_camera(&models, session, Duration::from_secs(12 * 60 + 41), own, cx);
+    models.update(cx, |m, cx| m.open_call(cx));
+    let source = |user, kind| UserId::new(user).map(|user| VideoSource { user, kind });
+    let mut pictures = FakePictures::new(&started.client.video());
+    let (hd, wide) = (
+        PictureSize {
+            width: 1280,
+            height: 720,
+        },
+        PictureSize {
+            width: 1920,
+            height: 1080,
+        },
+    );
+    for (user, hue) in [(1, 20), (2, 120), (4, 230)] {
+        if let Some(source) = source(user, VideoKind::Camera) {
+            pictures.add(session, source, hd, hue);
+        }
+    }
+    pictures.add_preview(hd, 60);
+    if let Some(screen) = source(3, VideoKind::Screen) {
+        pictures.add(session, screen, wide, 180);
+        let grid = models.read(cx).call_grid.clone();
+        grid.update(cx, |g, cx| {
+            if kind == "grid" || kind == "stage" {
+                g.play(screen, true);
+            }
+            if kind == "stage" {
+                g.set_stage(Some(screen));
+            }
+            cx.notify();
+        });
+    }
+    let executor = cx.background_executor().clone();
+    cx.background_executor()
+        .spawn(async move {
+            loop {
+                pictures.step();
+                executor.timer(Duration::from_millis(33)).await;
+            }
+        })
+        .detach();
+    #[cfg(feature = "bench")]
+    report_draws(cx);
+}
+
+/// The time to draw a frame while the pictures move, over ten seconds.
+#[cfg(feature = "bench")]
+fn report_draws(cx: &mut App) {
+    let executor = cx.background_executor().clone();
+    cx.spawn(async move |_: &mut AsyncApp| {
+        executor.timer(Duration::from_secs(5)).await;
+        gpui::set_trace_enabled(true);
+        let mut collector = gpui::FrameTimingCollector::new();
+        let mut draws = Vec::new();
+        for _ in 0..100 {
+            executor.timer(Duration::from_millis(100)).await;
+            for e in collector.collect_unseen() {
+                if let gpui::FrameEvent::Draw(t) = e {
+                    draws.push(t.draw_end.saturating_duration_since(t.draw_start));
+                }
+            }
+        }
+        gpui::set_trace_enabled(false);
+        draws.sort_unstable();
+        let at = |share: usize| draws.get(draws.len() * share / 100).copied();
+        println!(
+            "VIDEO frames={} draw p50={:?} p99={:?}",
+            draws.len(),
+            at(50).unwrap_or_default(),
+            at(99).unwrap_or_default()
+        );
     })
     .detach();
 }
@@ -387,7 +485,10 @@ fn main() {
                         if std::env::var("MEASURE_ROOMS").is_ok() {
                             fixtures::set_rooms(&started.models, session, 12 * 60 + 41, cx);
                         }
-                        if std::env::var("MEASURE_CALL").is_ok() {
+                        let call = std::env::var("MEASURE_CALL").is_ok();
+                        if let Some(kind) = std::env::var("MEASURE_VIDEO").ok().filter(|_| call) {
+                            video_call(&started, session, &kind, cx);
+                        } else if call {
                             fixtures::call(
                                 &started.models,
                                 session,

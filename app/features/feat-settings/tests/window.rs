@@ -18,6 +18,7 @@ use common::{Fake, SOUND_LENGTH, bounds, click, open, open_now, open_tab, press,
 use feat_settings::advanced::{CONFIRM_SHOWN, Clear, ClearState, RESULT_SHOWN};
 use feat_settings::{SettingsWindow, notifications};
 use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext, px, size};
+use owncord_client::graphics::{CardLuid, CardProblem, GraphicsCard};
 use owncord_client::notify::Level;
 use owncord_client::platform::global_keys::Backend;
 use owncord_client::settings::registry;
@@ -1237,4 +1238,96 @@ fn the_microphone_choices_are_saved(cx: &mut TestAppContext) {
     assert_eq!(on(registry::ECHO_CANCELLATION), Some(false));
     click(&mut vcx, "settings-auto_gain-off");
     assert_eq!(on(registry::AUTO_GAIN), Some(false));
+}
+
+/// UI-73: the camera is on only while its preview shows; it goes off with
+/// the page and with the window.
+#[gpui::test]
+fn the_camera_preview_goes_with_its_page(cx: &mut TestAppContext) {
+    let (_, fake, mut vcx, models) = open(cx);
+    let views = || Rc::strong_count(&fake.camera) - 1;
+    let button = "settings-camera-preview-button";
+    open_tab(&mut vcx, &models, SettingsTab::VoiceVideo);
+    assert_eq!(views(), 0, "off until it is asked for");
+    click(&mut vcx, button);
+    assert_eq!(views(), 1);
+    bounds(&mut vcx, "fake-camera");
+    click(&mut vcx, button);
+    assert_eq!(views(), 0);
+
+    click(&mut vcx, button);
+    open_tab(&mut vcx, &models, SettingsTab::About);
+    assert_eq!(views(), 0, "the page is gone");
+    open_tab(&mut vcx, &models, SettingsTab::VoiceVideo);
+    assert_eq!(views(), 0, "and it does not come back by itself");
+    click(&mut vcx, button);
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert_eq!(views(), 0, "the window is closed");
+}
+
+#[gpui::test]
+fn the_camera_choices_are_saved(cx: &mut TestAppContext) {
+    let (view, fake, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::VoiceVideo);
+    let text = |key| {
+        let value = fake.store.get(key)?;
+        value.as_text().map(str::to_owned)
+    };
+    let on = |key| fake.store.get(key).and_then(|v| v.as_bool());
+    assert_eq!(on(registry::MIRROR_CAMERA), Some(false));
+    click(&mut vcx, "settings-mirror_camera-on");
+    assert_eq!(on(registry::MIRROR_CAMERA), Some(true));
+    click(&mut vcx, "settings-camera_quality-high");
+    assert_eq!(text(registry::CAMERA_QUALITY).as_deref(), Some("high"));
+    click(&mut vcx, "settings-auto_play_cameras-off");
+    assert_eq!(on(registry::AUTO_PLAY_CAMERAS), Some(false));
+    click(&mut vcx, "settings-video_format-h264");
+    assert_eq!(text(registry::VIDEO_FORMAT).as_deref(), Some("h264"));
+    vcx.update(|_, cx| {
+        view.update(cx, |v, cx| v.pick_device(DeviceKind::Camera, "cam-1", cx));
+        let label = view.read(cx).device_label(DeviceKind::Camera, cx);
+        assert_eq!(label, "Webcam");
+    });
+}
+
+/// UI-73: the graphics card shows only where there is a choice (Windows);
+/// the page says so when the picked one is not in use.
+#[gpui::test]
+fn a_graphics_card_is_picked_where_there_is_one(cx: &mut TestAppContext) {
+    let (view, fake, mut vcx, models) = open(cx);
+    let row = "settings-graphics-card";
+    open_tab(&mut vcx, &models, SettingsTab::VoiceVideo);
+    assert!(vcx.debug_bounds(row).is_none());
+
+    let card = |id: &str, name: &str| GraphicsCard {
+        id: id.into(),
+        name: name.into(),
+        luid: CardLuid { high: 0, low: 1 },
+    };
+    let cards = vec![card("a", "Fast card"), card("b", "Small card")];
+    *fake.cards.borrow_mut() = (cards, Some(CardProblem::Missing));
+    let gone = SettingValue::Text(Arc::from("gone"));
+    fake.store.set(registry::GRAPHICS_CARD, gone).unwrap();
+    vcx.simulate_keystrokes("escape");
+    open_tab(&mut vcx, &models, SettingsTab::VoiceVideo);
+    reveal(&mut vcx, row);
+    let state = |vcx: &mut VisualTestContext| {
+        vcx.update(|_, cx| {
+            let v = view.read(cx);
+            (v.card_label().to_string(), v.card_note())
+        })
+    };
+    assert_eq!(
+        state(&mut vcx),
+        ("Auto".into(), owncord_ui::Key::GraphicsCardMissing)
+    );
+
+    vcx.update(|_, cx| view.update(cx, |v, cx| v.pick_card("b", cx)));
+    assert_eq!(
+        state(&mut vcx),
+        ("Small card".into(), owncord_ui::Key::GraphicsCardDesc)
+    );
+    let saved = fake.store.get(registry::GRAPHICS_CARD);
+    assert_eq!(saved.as_ref().and_then(|v| v.as_text()), Some("b"));
 }

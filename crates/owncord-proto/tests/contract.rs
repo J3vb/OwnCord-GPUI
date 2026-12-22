@@ -25,7 +25,7 @@ use owncord_proto::payloads::{
     ReadState, Ready, RolesUpdate, ServerPayload, ServerRestart, ServerSettingsUpdate,
     SidebarPinOk, SidebarPinsUpdate, StickerUpdate, ThreadChanged, ThreadCreateOk, ThreadDeleted,
     ThreadFollowOk, ThreadFollowUpdate, ThreadUpdateOk, Typing, UploadPolicyUpdate, UserUpdate,
-    VideoBitrateCap, VoiceChannelSession, VoiceConfig, VoiceDeafen, VoiceDisconnected,
+    VideoBitrateCap, VoiceCamera, VoiceChannelSession, VoiceConfig, VoiceDeafen, VoiceDisconnected,
     VoiceE2eeAnnounceIn, VoiceE2eeOfferIn, VoiceE2eeOfferOut, VoiceJoin, VoiceLeaveRequest,
     VoiceLeft, VoiceModDeafen, VoiceModKick, VoiceModMove, VoiceModMute, VoiceMoved, VoiceMute,
     VoiceRoomWarning, VoiceRosterFrame, VoiceSpeak, VoiceSpeaking, VoiceStateFrame, VoiceTextChat,
@@ -549,6 +549,14 @@ fn ours(kind: &str, fixture: &Value) -> Option<String> {
         )
         .to_json()
         .unwrap(),
+        "voice_camera" => ClientFrame::new(
+            id,
+            &VoiceCamera {
+                enabled: p["enabled"].as_bool().unwrap(),
+            },
+        )
+        .to_json()
+        .unwrap(),
         "voice_deafen" => ClientFrame::new(
             id,
             &VoiceDeafen {
@@ -621,6 +629,7 @@ fn c2s_frames_we_build_match_fixture_key_sets() {
         "voice_e2ee_offer",
         "voice_mute",
         "voice_deafen",
+        "voice_camera",
         "voice_speak",
         "voice_watch",
         "call_ring",

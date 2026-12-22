@@ -3,6 +3,7 @@
 //! are the current client's (J3vb/OwnCord `Client/src/i18n/connect.ts` and
 //! `Client/src/i18n/voice.ts`, AGPL-3.0).
 
+use feat_voice_ui::preview::problem_text;
 use gpui::{App, Entity};
 use owncord_client::ClientHandle;
 use owncord_client::types::{
@@ -114,6 +115,15 @@ fn message(
         } => (Info, moved(*session, *to, *by, *afk, models, cx)),
         VoiceNotice::Device(report) => device(*report)?,
         VoiceNotice::MicrophoneNotSent => (Warning, Text::new(Key::VoiceMicNotSent)),
+        VoiceNotice::Camera(problem) => (Error, problem_text(*problem)),
+        VoiceNotice::CameraRefused { code, .. } => {
+            let key = match code {
+                Some(WsErrorCode::VideoLimit) => Key::CameraLimit,
+                Some(WsErrorCode::Forbidden) => Key::CameraNotAllowed,
+                _ => Key::CameraRefused,
+            };
+            (Error, Text::new(key))
+        }
         _ => return None,
     })
 }

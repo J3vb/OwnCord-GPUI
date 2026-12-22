@@ -19,7 +19,9 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
+pub mod camera;
 pub mod global_keys;
+pub mod graphics;
 pub mod idle;
 pub mod instance;
 pub mod keychain;
@@ -30,6 +32,7 @@ pub mod region;
 pub mod scheme;
 pub mod taskbar;
 pub mod tray;
+pub mod window;
 
 pub use keychain::{
     AccountKind, KEYCHAIN_TIMEOUT, Keychain, KeychainAccount, KeyringBackend, MAX_CONCURRENT_CALLS,

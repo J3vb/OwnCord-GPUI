@@ -15,6 +15,7 @@
 pub mod activity;
 pub mod autocomplete;
 pub mod blocks;
+pub mod call_grid;
 pub mod call_link;
 pub mod calls;
 pub mod channel_tree;
@@ -49,6 +50,7 @@ pub mod sidebar_pins;
 pub mod sign_ins;
 pub mod source;
 pub mod threads;
+pub mod tile_pack;
 pub mod time;
 pub mod time_formats;
 pub mod voice;
@@ -57,6 +59,7 @@ pub mod voice_sounds;
 
 pub use activity::{Activity, Quiet, UnreadCounts};
 pub use blocks::Blocks;
+pub use call_grid::{CallGrid, CallLayout, CallPerson, CallViewChoices, PeoplePlace, TileKey};
 pub use call_link::CallLink;
 pub use calls::{CallMark, DmCallView, DmCalls, Unanswered, call_channel, call_minutes};
 pub use channel_tree::{
@@ -90,6 +93,7 @@ pub use settings_tab::{SettingsGroup, SettingsTab};
 pub use sidebar_pins::SidebarPins;
 pub use sign_ins::{DeviceLabel, device_label, parse_server_time, server_date, server_time_label};
 pub use source::AccumulatorSource;
+pub use tile_pack::{PackRect, PackTile, TileSize, pack_tiles};
 pub use time::{
     DayLabel, RelUnit, TimeLabel, local_time, log_time, now_unix, now_unix_ms, parse_rfc3339,
     relative, today, until_next_day, until_tomorrow,

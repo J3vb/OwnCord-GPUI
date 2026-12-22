@@ -15,7 +15,8 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{
-    ChannelId, JumpLanding, MessageAction, MessageId, ReactionAction, SessionId, WindowKey,
+    ChannelId, ChannelKind, JumpLanding, MessageAction, MessageId, ReactionAction, SessionId,
+    WindowKey,
 };
 
 /// How long a jumped-to message stays highlighted.
@@ -184,6 +185,8 @@ pub struct ServerShell {
     /// The user bar's voice buttons as last drawn: a call status change
     /// that leaves them alone (speaking, round trip) redraws nothing here.
     voice_buttons: super::chrome::VoiceButtons,
+    /// The call's parts, drawn by another feature.
+    pub(crate) call: Option<super::call::CallSlots>,
     /// The voice channel password dialog, while it is up (UI-59).
     voice_password: Option<WeakEntity<VoicePasswordDialog>>,
     /// The open volume menu (UI-57).
@@ -534,6 +537,7 @@ impl ServerShell {
             ping,
             rooms: super::voice_rooms::Rooms::default(),
             voice_buttons,
+            call: None,
             voice_password: None,
             volume_menu: None,
             clock: Rc::new(std::time::Instant::now),
@@ -903,15 +907,15 @@ impl ServerShell {
         };
         let tree = self.models.read(cx).tree.clone();
         let dm = self.open_dm_title(cx);
-        let name = tree
-            .read(cx)
-            .channel(channel)
-            .map(|c| c.name.to_string())
-            .unwrap_or_default();
+        let row = tree.read(cx).channel(channel);
+        let voice = row.is_some_and(|c| c.kind == ChannelKind::Voice);
+        let name = row.map(|c| c.name.to_string()).unwrap_or_default();
         let text = if super::offline::is_offline(&self.models, cx) {
             Text::new(Key::ComposerOffline)
         } else if let Some(title) = dm {
             Text::new(Key::ComposerPlaceholderDm).arg("name", title)
+        } else if voice {
+            Text::new(Key::ComposerPlaceholderVoice).arg("channel", name)
         } else {
             Text::new(Key::ComposerPlaceholder).arg("channel", name)
         };
@@ -1052,16 +1056,19 @@ impl ServerShell {
     }
 
     /// A click on voice channel `channel`'s row: joins it, unless the
-    /// user is in it or joining it already, or the socket is down (the
-    /// current client's `voiceChannelClick`; there are no participant
-    /// tiles to open, D-27).
+    /// user is joining it already or the socket is down; the channel of the
+    /// call held now opens the call view (the current client's
+    /// `voiceChannelClick`).
     pub fn click_voice_channel(&mut self, channel: ChannelId, cx: &mut Context<Self>) {
         self.sidebar_overlay = false;
         let m = self.models.read(cx);
         let Some(session) = m.navigator.read(cx).session() else {
             return;
         };
-        if may_join(m, session, channel, cx) {
+        let voice = m.voice.read(cx);
+        if self.call.is_some() && voice.held() && voice.place() == Some((session, channel)) {
+            self.models.update(cx, |m, cx| m.open_call(cx));
+        } else if may_join(m, session, channel, cx) {
             self.chat.join_voice(session, channel, cx);
         }
         cx.notify();
@@ -1310,7 +1317,7 @@ impl Render for ServerShell {
                     .when(fold != Fold::Narrow, |d| {
                         d.child(super::panels::sidebar(self, cx))
                     })
-                    .child(super::messages::main_pane(self, cx))
+                    .child(super::messages::main_pane(self, window, cx))
                     .when(members_in_layout, |d| {
                         d.child(super::panels::member_list(self, cx))
                     })

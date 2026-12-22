@@ -71,6 +71,10 @@ pub struct VoiceParticipant {
     pub name: Arc<str>,
     /// Speaking now (the speaking ring).
     pub speaking: bool,
+    /// Their camera is on.
+    pub camera: bool,
+    /// They share their screen.
+    pub live: bool,
     /// Muted or deafened; `None` for neither.
     pub silence: Option<Silence>,
     /// How far their identity is trusted, in the user's own call.
@@ -614,6 +618,8 @@ mod tests {
                 user: UserId::new(3).unwrap(),
                 name: Arc::from("Mira"),
                 speaking: false,
+                camera: false,
+                live: false,
                 silence: None,
                 shield: None,
             }],

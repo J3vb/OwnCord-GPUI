@@ -15,12 +15,13 @@ use owncord_client::notify_choices::{AdminLevels, Mute};
 use owncord_client::platform::deep_link::InviteInput;
 use owncord_client::platform::server_key_for;
 use owncord_client::types::{
-    CallStatus, ChannelId, ChannelKind, ChannelRow, DeltaGroup, DeltaKind, EmojiRow,
-    ServerPolicies, SessionId, SharedAccumulator, UserId, VoiceRoom, WindowKey,
+    CallStatus, CameraState, ChannelId, ChannelKind, ChannelRow, DeltaGroup, DeltaKind, EmojiRow,
+    ServerPolicies, SessionId, SharedAccumulator, UserId, VoiceRoom, WindowKey, voice_chat_on,
 };
 
 use crate::activity::{Activity, Quiet, UnreadCounts};
 use crate::blocks::Blocks;
+use crate::call_grid::{CallGrid, CallPerson, CallViewChoices};
 use crate::calls::{DmCallView, DmCalls};
 use crate::channel_tree::ChannelTree;
 use crate::composer_draft::ComposerDrafts;
@@ -106,6 +107,8 @@ pub struct ViewModels {
     pub voice: Entity<VoiceCall>,
     /// DM calls: what rings, the user's own ring, by session.
     pub calls: Entity<DmCalls>,
+    /// The call view: who is in the call and the tiles of their videos.
+    pub call_grid: Entity<CallGrid>,
     /// Pin changes per channel (the pins list).
     pub pins: Entity<PinChanges>,
     /// The channels and DMs pinned in the sidebar, by session (D-370).
@@ -182,6 +185,7 @@ impl ViewModels {
             drafts: cx.new(|_| ComposerDrafts::new()),
             voice: cx.new(|_| VoiceCall::new()),
             calls: cx.new(|_| DmCalls::new()),
+            call_grid: cx.new(|_| CallGrid::new()),
             pins: cx.new(|_| PinChanges::new()),
             sidebar_pins: cx.new(|_| SidebarPins::new()),
             threads: cx.new(|_| ThreadList::new()),
@@ -584,6 +588,7 @@ impl ViewModels {
         let mut calls = false;
         let mut emoji_set = false;
         let mut sidebar = false;
+        let mut chat = false;
         for delta in &group.deltas {
             match &delta.kind {
                 DeltaKind::VoiceRosterChanged { roster, resyncs } => {
@@ -604,6 +609,7 @@ impl ViewModels {
                 DeltaKind::ChannelTreeChanged { .. } | DeltaKind::ChannelRemoved { .. } => {
                     voice = true;
                     names = true;
+                    chat = true;
                     match &delta.kind {
                         DeltaKind::ChannelTreeChanged { channels } => {
                             self.channels.insert(session, Arc::clone(channels));
@@ -656,6 +662,7 @@ impl ViewModels {
                         || held.new_member_wait_until_ms != policies.new_member_wait_until_ms;
                     let uploads = held.upload != policies.upload;
                     let level = held.notification_default;
+                    chat |= held.voice_text_chat != policies.voice_text_chat;
                     self.policies.insert(session, Arc::clone(policies));
                     sidebar |= self.sidebar_pins.update(cx, |p, _| p.apply(delta));
                     // The composers follow the upload policy.
@@ -769,6 +776,10 @@ impl ViewModels {
             self.check_failed_ring(cx);
             self.calls.update(cx, |_, cx| cx.notify());
         }
+        if chat {
+            self.call_grid.update(cx, |_, cx| cx.notify());
+            self.refresh_chat_shown(cx);
+        }
         if pins {
             self.pins.update(cx, |_, cx| cx.notify());
         }
@@ -778,6 +789,7 @@ impl ViewModels {
         if voice {
             out.tree |= self.refresh_voice(cx);
             self.refresh_call(cx);
+            self.refresh_call_grid(cx);
         }
         // The tree's observers index the names rows show, emoji included.
         if out.tree || emoji_set {
@@ -989,6 +1001,187 @@ impl ViewModels {
             self.tree.update(cx, |_, cx| cx.notify());
         }
         self.refresh_call(cx);
+        self.refresh_call_grid(cx);
+    }
+
+    /// Whether the call of `channel` on `session` has a text chat: a DM's
+    /// always, a voice channel's by its own setting or the server's.
+    pub fn voice_chat_on(&self, session: SessionId, channel: ChannelId, cx: &App) -> bool {
+        if self.direct.read(cx).is_dm(session, channel) {
+            return true;
+        }
+        let row = self.channel(session, channel);
+        row.is_some_and(|c| voice_chat_on(c, &self.policies(session)))
+    }
+
+    /// Takes who is in the call, and what of them, into the call view. The
+    /// user's own camera and microphone are as this client has them: the
+    /// server's row comes later.
+    fn refresh_call_grid(&self, cx: &mut App) {
+        let voice = self.voice.read(cx);
+        let place = voice.place();
+        let own_camera = voice.camera() != CameraState::Off;
+        let people = place.map_or_else(Vec::new, |(session, channel)| {
+            let me = self.me(session, cx);
+            let speaking = voice.speaking(session);
+            let (controls, moderation) = (voice.controls(), voice.moderation());
+            let members = self.members.read(cx);
+            let members = (members.session() == Some(session)).then(|| members.members());
+            let name = |u: UserId| members?.iter().find(|m| m.user == u);
+            let roster = self.rosters.get(&session);
+            let rows = roster.map(|r| r.rows_in(channel)).unwrap_or_default();
+            rows.into_iter()
+                .map(|r| {
+                    let own = me == Some(r.user_id);
+                    CallPerson {
+                        user: r.user_id,
+                        name: name(r.user_id).map_or_else(|| Arc::from(""), |m| m.name.clone()),
+                        me: own,
+                        speaking: speaking.contains(&r.user_id),
+                        muted: if own {
+                            controls.muted() || moderation.muted
+                        } else {
+                            r.muted || r.server_muted
+                        },
+                        deafened: if own {
+                            controls.deafened() || moderation.deafened
+                        } else {
+                            r.deafened || r.server_deafened
+                        },
+                        camera: if own { own_camera } else { r.camera },
+                        live: r.screenshare,
+                    }
+                })
+                .collect()
+        });
+        let was = self.call_grid.read(cx).place();
+        self.call_grid.update(cx, |g, cx| {
+            if g.set_people(place, people) {
+                cx.notify();
+            }
+        });
+        if was != place {
+            self.follow_call(was, place, cx);
+        }
+        self.refresh_chat_shown(cx);
+    }
+
+    /// Whether the main pane shows a chat now: always, but beside a call
+    /// only where the server gives the channel one and the user wants it.
+    pub fn chat_shown(&self, cx: &App) -> bool {
+        let Some((session, channel)) = self.voice.read(cx).place() else {
+            return true;
+        };
+        !self.call_open(cx)
+            || (self.call_grid.read(cx).choices().chat && self.voice_chat_on(session, channel, cx))
+    }
+
+    /// Nothing is being read in a chat that does not show.
+    pub fn refresh_chat_shown(&self, cx: &mut App) {
+        let hidden = !self.chat_shown(cx);
+        self.navigator.update(cx, |n, cx| {
+            if n.set_chat_hidden(hidden) {
+                cx.notify();
+            }
+        });
+    }
+
+    /// Sets the View menu's choices, as the settings have them.
+    pub fn set_call_choices(&self, choices: CallViewChoices, cx: &mut App) {
+        self.call_grid.update(cx, |g, cx| {
+            if g.set_choices(choices) {
+                cx.notify();
+            }
+        });
+        self.refresh_chat_shown(cx);
+    }
+
+    /// The call went from one channel to another, or ended, while the main
+    /// pane showed it: the pane goes with it. A call that ended leaves the
+    /// channel's chat, when it has one.
+    fn follow_call(
+        &self,
+        was: Option<(SessionId, ChannelId)>,
+        now: Option<(SessionId, ChannelId)>,
+        cx: &mut App,
+    ) {
+        let Some((session, channel)) = was else {
+            return;
+        };
+        if self.direct.read(cx).is_dm(session, channel) {
+            return; // The pane shows the conversation, call or not.
+        }
+        let chat = self.voice_chat_on(session, channel, cx);
+        self.navigator.update(cx, |n, cx| {
+            if n.session() != Some(session) && !chat {
+                n.call_ended_elsewhere(session, channel);
+            }
+            if n.session() != Some(session) || n.main_channel() != Some(channel) {
+                return;
+            }
+            let changed = match now {
+                Some((s, next)) if s == session => n.move_call_view(session, next),
+                _ if chat => false,
+                _ => n.leave_call_view(),
+            };
+            if changed {
+                cx.notify();
+            }
+        });
+    }
+
+    /// Moves the whole call to a window of its own, or back into the main
+    /// pane. Meanwhile the pane has the channel's chat, or the channel from
+    /// before when there is none.
+    pub fn pop_out_call(&self, out: bool, cx: &mut App) {
+        let shown = self.call_open(cx);
+        if !self.call_grid.update(cx, |g, _| g.set_out(out)) {
+            return;
+        }
+        if out && shown {
+            let place = self.voice.read(cx).place();
+            self.follow_call(place, None, cx);
+        } else if !out {
+            self.open_call(cx);
+        }
+        self.refresh_chat_shown(cx);
+        self.call_grid.update(cx, |_, cx| cx.notify());
+    }
+
+    /// Opens the call in the main pane, or brings its own window to the
+    /// front. Does nothing without one.
+    pub fn open_call(&self, cx: &mut App) {
+        let Some((session, channel)) = self.voice.read(cx).place() else {
+            return;
+        };
+        if self.call_grid.read(cx).out() {
+            self.call_grid.update(cx, |g, cx| {
+                g.raise();
+                cx.notify();
+            });
+            // Only its chat is left to show here.
+            if !self.voice_chat_on(session, channel, cx) {
+                return;
+            }
+        }
+        self.navigator.update(cx, |n, cx| {
+            if n.open_channel(session, channel) {
+                cx.notify();
+            }
+        });
+    }
+
+    /// Whether the main pane shows the call. One of a DM does so only while
+    /// somebody shows video: without, the DM's own call panel has it (UI-63).
+    pub fn call_open(&self, cx: &App) -> bool {
+        let n = self.navigator.read(cx);
+        let Some((session, channel)) = n.session().zip(n.main_channel()) else {
+            return false;
+        };
+        let grid = self.call_grid.read(cx);
+        !grid.out()
+            && self.voice.read(cx).place() == Some((session, channel))
+            && (grid.videos().next().is_some() || !self.direct.read(cx).is_dm(session, channel))
     }
 
     /// Forgets a ring that never went out once the user left that call or
@@ -1079,7 +1272,7 @@ impl ViewModels {
     /// A press over the toggle budget, or on a microphone that is not the
     /// user's to open, does nothing.
     pub fn toggle_mute(&mut self, now: Instant, cx: &mut App) -> Vec<VoiceControl> {
-        self.voice.update(cx, |v, cx| {
+        let out = self.voice.update(cx, |v, cx| {
             let moderation = v.moderation();
             if v.own_mic().locked() || !v.allow_toggle(now) {
                 return Vec::new();
@@ -1087,13 +1280,15 @@ impl ViewModels {
             let out = v.controls_mut().toggle_mute(moderation);
             cx.notify();
             out
-        })
+        });
+        self.refresh_call_grid(cx);
+        out
     }
 
     /// The user bar's deafen button at `now`: the controls to send, in
     /// order. A press over the toggle budget does nothing.
     pub fn toggle_deafen(&mut self, now: Instant, cx: &mut App) -> Vec<VoiceControl> {
-        self.voice.update(cx, |v, cx| {
+        let out = self.voice.update(cx, |v, cx| {
             let moderation = v.moderation();
             if moderation.deafened || !v.allow_toggle(now) {
                 return Vec::new();
@@ -1101,7 +1296,9 @@ impl ViewModels {
             let out = v.controls_mut().toggle_deafen(moderation);
             cx.notify();
             out
-        })
+        });
+        self.refresh_call_grid(cx);
+        out
     }
 }
 

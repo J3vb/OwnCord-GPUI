@@ -269,6 +269,31 @@ pub const NOISE_SUPPRESSION: &str = "voice.noise_suppression";
 pub const ENHANCED_SUPPRESSION: &str = "voice.enhanced_suppression";
 /// `voice.auto_gain`.
 pub const AUTO_GAIN: &str = "voice.auto_gain";
+/// `voice.camera_quality`.
+pub const CAMERA_QUALITY: &str = "voice.camera_quality";
+/// `voice.video_format`: the format video is sent in; `auto` leaves it to
+/// the engine.
+pub const VIDEO_FORMAT: &str = "voice.video_format";
+/// `voice.auto_play_cameras`: cameras in a call play by themselves; off,
+/// each waits for a click.
+pub const AUTO_PLAY_CAMERAS: &str = "voice.auto_play_cameras";
+/// `voice.mirror_camera`: the user sees their own camera as in a mirror;
+/// others see it as it is.
+pub const MIRROR_CAMERA: &str = "voice.mirror_camera";
+/// `voice.graphics_card`: the card the app draws and plays video with, by
+/// its [`crate::graphics::GraphicsCard`] id; empty leaves it to the system.
+/// Applied at the next start.
+pub const GRAPHICS_CARD: &str = "voice.graphics_card";
+/// `voice.call_people`: the call view shows people without video.
+pub const CALL_PEOPLE: &str = "voice.call_people";
+/// `voice.call_self_camera`: it shows the user's own camera.
+pub const CALL_SELF_CAMERA: &str = "voice.call_self_camera";
+/// `voice.call_strip`: the strip with the people without video is open.
+pub const CALL_STRIP: &str = "voice.call_strip";
+/// `voice.call_chat`: the chat is beside the call.
+pub const CALL_CHAT: &str = "voice.call_chat";
+/// `voice.call_chat_width` (pixels).
+pub const CALL_CHAT_WIDTH: &str = "voice.call_chat_width";
 /// `text_images.link_previews`: cards of linked pages.
 pub const LINK_PREVIEWS: &str = "text_images.link_previews";
 /// `text_images.embeds`: video cards.
@@ -577,6 +602,97 @@ pub fn all() -> &'static [SettingDef] {
                 SettingValue::Bool(true),
                 "settings.auto_gain",
                 &["microphone", "volume", "automatic"],
+            ),
+            def(
+                CAMERA_QUALITY,
+                Voice,
+                Choice(&["low", "medium", "high", "source"]),
+                text("medium"),
+                "settings.camera_quality",
+                &[
+                    "webcam",
+                    "video",
+                    "resolution",
+                    "360p",
+                    "720p",
+                    "1080p",
+                    "4k",
+                ],
+            ),
+            def(
+                VIDEO_FORMAT,
+                Voice,
+                Choice(&["auto", "vp8", "h264", "vp9"]),
+                text("auto"),
+                "settings.video_format",
+                &["codec", "encoder", "camera"],
+            ),
+            def(
+                AUTO_PLAY_CAMERAS,
+                Voice,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.auto_play_cameras",
+                &["webcam", "video", "data"],
+            ),
+            def(
+                MIRROR_CAMERA,
+                Voice,
+                Bool,
+                SettingValue::Bool(false),
+                "settings.mirror_camera",
+                &["webcam", "video", "flip"],
+            ),
+            def(
+                GRAPHICS_CARD,
+                Voice,
+                Device,
+                text(""),
+                "settings.graphics_card",
+                &["gpu", "video", "hardware"],
+            ),
+            def(
+                CALL_PEOPLE,
+                Voice,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.call_people",
+                &["call", "participants"],
+            ),
+            def(
+                CALL_SELF_CAMERA,
+                Voice,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.call_self_camera",
+                &["call", "webcam", "own"],
+            ),
+            def(
+                CALL_STRIP,
+                Voice,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.call_strip",
+                &["call", "participants"],
+            ),
+            def(
+                CALL_CHAT,
+                Voice,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.call_chat",
+                &["call", "messages"],
+            ),
+            def(
+                CALL_CHAT_WIDTH,
+                Voice,
+                Int {
+                    min: 240,
+                    max: 1200,
+                },
+                SettingValue::Int(320),
+                "settings.call_chat_width",
+                &["call", "messages"],
             ),
             def(
                 LINK_PREVIEWS,

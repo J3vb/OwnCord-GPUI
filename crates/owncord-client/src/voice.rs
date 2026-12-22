@@ -65,6 +65,10 @@
 //!   roster, which shows the row; after a socket resumed by replay),
 //!   except where a moderator's mute or deafen is in force (the current
 //!   client's `restateSelfVoiceState`);
+//! - the camera is on in the engine first and then told to the server
+//!   (`voice_camera`), so the server never shows one that is not sent. A
+//!   refusal turns it off again. It stays on when a call lost with the
+//!   connection is joined again, and is off in every other new call;
 //! - a peer's own speaking ring (`voice_speaking`) is worth nothing late:
 //!   one the engine has no room for is dropped, without a resync;
 //! - what the user has to be told once (a refused join, a call ended or
@@ -88,15 +92,16 @@ use owncord_core::{
 };
 use owncord_crypto::IdentityKey;
 use owncord_proto::payloads::{
-    Auth, VoiceDeafen, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferOut, VoiceMute,
-    VoiceQuality, VoiceSpeak, VoiceStateRow, VoiceTokenRefresh, VoiceWatch,
+    Auth, VoiceCamera, VoiceDeafen, VoiceE2eeAnnounceIn, VoiceE2eeAnnounceOut, VoiceE2eeOfferOut,
+    VoiceMute, VoiceQuality, VoiceSpeak, VoiceStateRow, VoiceTokenRefresh, VoiceWatch,
 };
 use owncord_proto::{ChannelId, RequestId, SessionId, UserId, WsErrorCode};
 use owncord_voice_api::{
-    CallOwnership, CallSecurity, DeviceReport, DeviceSelection, DeviceStatus, DisconnectReason,
-    EngineState, JoinAttempt, KeyRole, OutboundSignal, PeerAnnounce, PeerOffer, PeerSecurity,
-    PeerTrust, PinBook, Traffic, VoiceDirective, VoiceEngine, VoiceError, VoiceInboundEvent,
-    VoiceOutput, VoiceOutputKind, VoiceOwner, VoiceParticipant, VoiceToken,
+    CallOwnership, CallSecurity, CameraProblem, CameraState, DeviceReport, DeviceSelection,
+    DeviceStatus, DisconnectReason, EngineState, JoinAttempt, KeyRole, OutboundSignal,
+    PeerAnnounce, PeerOffer, PeerSecurity, PeerTrust, PinBook, Traffic, VoiceDirective,
+    VoiceEngine, VoiceError, VoiceInboundEvent, VoiceOutput, VoiceOutputKind, VoiceOwner,
+    VoiceParticipant, VoiceToken,
 };
 use secrecy::SecretString;
 use tokio::sync::{Notify, mpsc, oneshot, watch};
@@ -153,6 +158,8 @@ pub struct CallMedia {
     pub peers: Arc<BTreeMap<UserId, PeerSecurity>>,
     /// The safety number the others see for this user.
     pub own_safety: Option<Arc<str>>,
+    /// This user's camera.
+    pub camera: CameraState,
 }
 
 impl CallMedia {
@@ -197,6 +204,7 @@ impl CallMedia {
                 Arc::make_mut(&mut self.peers).insert(peer.user, peer.clone());
             }
             VoiceOutputKind::PeerGone(user) => self.peer_left(*user),
+            VoiceOutputKind::Camera(state) => self.camera = *state,
             _ => {}
         }
     }
@@ -270,6 +278,18 @@ pub enum VoiceNotice {
         /// Whose key it is.
         user: UserId,
     },
+    /// The camera went off by itself.
+    Camera(CameraProblem),
+    /// The server did not take the camera, which is off again; the call
+    /// goes on.
+    CameraRefused {
+        /// The call's session.
+        session: SessionId,
+        /// The call's channel.
+        channel: ChannelId,
+        /// Why, when this build knows the code.
+        code: Option<WsErrorCode>,
+    },
 }
 
 /// Notices waiting for the UI at most; one more is dropped and counted.
@@ -334,6 +354,7 @@ struct OwnRow {
     deafened: bool,
     server_muted: bool,
     server_deafened: bool,
+    camera: bool,
 }
 
 impl OwnRow {
@@ -343,21 +364,25 @@ impl OwnRow {
             deafened: row.deafened,
             server_muted: row.server_muted,
             server_deafened: row.server_deafened,
+            camera: row.camera,
         }
     }
 }
 
-/// What this client last queued to the server about its own mute and
-/// deafen in the held call, per field; `None` where the server's row is
+/// What this client last queued to the server about its own mute, deafen
+/// and camera in the held call, per field; `None` where the server's row is
 /// the better guess (no frame since the row was last read as a whole).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Told {
     muted: Option<bool>,
     deafened: Option<bool>,
+    camera: Option<bool>,
+    watching: Option<Vec<UserId>>,
 }
 
-/// The server takes at most this many `voice_mute`, and as many
-/// `voice_deafen`, per [`SELF_FRAME_WINDOW`] from one user.
+/// The server takes at most this many `voice_mute`, as many `voice_deafen`
+/// and as many `voice_camera` per [`SELF_FRAME_WINDOW`] from one user, and
+/// of `voice_watch` ten in five seconds, which is no less.
 const SELF_FRAMES_PER_WINDOW: usize = 2;
 /// The server's window is one second; the margin covers the frames
 /// arriving closer together than they were sent.
@@ -506,6 +531,9 @@ struct SessionVoice {
     resumed_at: Option<Instant>,
     /// When the last `voice_token_refresh` was queued.
     refreshed_at: Option<Instant>,
+    /// The most the server lets a person send in video, in bit/s (`0`: no
+    /// limit).
+    video_cap: u64,
 }
 
 /// Call signals of the held call the engine refused: a resync from core
@@ -535,9 +563,10 @@ struct State {
     /// Directives other than call signals that the engine refused, in
     /// order; nothing is handed to the engine before them. At most the
     /// `Disconnect` of a call the engine joined, then the `Connect`, one
-    /// `Resumed`, one `RefreshToken`, one `SetMicBitrate`, one `SetMuted`, one `SetDeafened`, one `SetPeerVolumes`
-    /// and one `SetPeerVolume` and `PinsChanged` per peer changed since of
-    /// the current call.
+    /// `Resumed`, one `RefreshToken`, one `SetMicBitrate`, one `SetMuted`,
+    /// one `SetDeafened`, one `SetVideoCap`, one `SetCamera`, one
+    /// `SetPeerVolumes` and one `SetPeerVolume` and `PinsChanged` per peer
+    /// changed since of the current call.
     pending: VecDeque<VoiceDirective>,
     /// The user muted the microphone (every call, until unmuted).
     muted: bool,
@@ -557,9 +586,22 @@ struct State {
     /// What the engine was last handed for the held call: (muted,
     /// deafened), a moderator's mute and deafen included.
     engine_audio: (bool, bool),
-    /// The server's budget for `voice_mute` and `voice_deafen`.
+    /// The server's budget for `voice_mute`, `voice_deafen` and
+    /// `voice_camera`.
     mute_budget: SelfBudget,
     deafen_budget: SelfBudget,
+    camera_budget: SelfBudget,
+    watch_budget: SelfBudget,
+    /// Whose shared screen the user watches in the held call, by id.
+    watching: Vec<UserId>,
+    /// The last `voice_camera` queued for the held call: a refusal of an
+    /// older one says nothing any more.
+    camera_frame: Option<(RequestId, bool)>,
+    /// How often in a row the server could not turn the camera off.
+    camera_off_tries: u8,
+    /// The camera was on in the call being joined again after it was lost
+    /// with the connection.
+    camera_back: bool,
     /// When an own-state frame held back by the budget may go.
     self_due: Option<Instant>,
     /// The held call's token refresh.
@@ -679,6 +721,9 @@ impl std::fmt::Debug for VoiceOrchestrator {
     }
 }
 
+/// How often the server is asked to turn the camera off, when it cannot.
+const CAMERA_OFF_TRIES: u8 = 3;
+
 /// Most ids a `voice_watch` may carry (protocol.md).
 const MAX_WATCHED: usize = 16;
 /// Longest key text the server accepts.
@@ -780,6 +825,12 @@ impl VoiceOrchestrator {
                 engine_audio: (false, false),
                 mute_budget: SelfBudget::default(),
                 deafen_budget: SelfBudget::default(),
+                camera_budget: SelfBudget::default(),
+                watch_budget: SelfBudget::default(),
+                watching: Vec::new(),
+                camera_frame: None,
+                camera_off_tries: 0,
+                camera_back: false,
                 self_due: None,
                 refresh: None,
                 lost: None,
@@ -1002,8 +1053,8 @@ impl VoiceOrchestrator {
     }
 
     /// Keeps a directive the engine could not take, to hand over before
-    /// anything else. A `Resumed`, token, bit rate, mute, deafen or peer
-    /// volume replaces the kept one of the same call (and peer); the call's
+    /// anything else. A `Resumed`, token, bit rate, mute, deafen, video
+    /// limit, camera or peer volume replaces the kept one of the same call (and peer); the call's
     /// saved volumes replace every kept volume of it. A `Disconnect` drops
     /// all of those kept for its call, and with a kept `Connect` of its call
     /// it is dropped too: the engine never joined that call.
@@ -1023,6 +1074,8 @@ impl VoiceOrchestrator {
                     | VoiceDirective::SetMuted { owner: o, .. }
                     | VoiceDirective::SetDeafened { owner: o, .. }
                     | VoiceDirective::PinsChanged { owner: o, .. }
+                    | VoiceDirective::SetVideoCap { owner: o, .. }
+                    | VoiceDirective::SetCamera { owner: o, .. }
                     | VoiceDirective::SetPeerVolumes { owner: o, .. }
                     | VoiceDirective::SetPeerVolume { owner: o, .. } => *o != owner,
                     _ => true,
@@ -1058,6 +1111,18 @@ impl VoiceOrchestrator {
                 let owner = *owner;
                 st.pending.retain(
                     |p| !matches!(p, VoiceDirective::SetDeafened { owner: o, .. } if *o == owner),
+                );
+            }
+            VoiceDirective::SetVideoCap { owner, .. } => {
+                let owner = *owner;
+                st.pending.retain(
+                    |p| !matches!(p, VoiceDirective::SetVideoCap { owner: o, .. } if *o == owner),
+                );
+            }
+            VoiceDirective::SetCamera { owner, .. } => {
+                let owner = *owner;
+                st.pending.retain(
+                    |p| !matches!(p, VoiceDirective::SetCamera { owner: o, .. } if *o == owner),
                 );
             }
             VoiceDirective::SetPeerVolumes { owner, .. } => {
@@ -1333,6 +1398,7 @@ impl VoiceOrchestrator {
                 stays: VecDeque::new(),
                 resumed_at: None,
                 refreshed_at: None,
+                video_cap: 0,
             },
         );
         st.changed = true;
@@ -1422,6 +1488,32 @@ impl VoiceOrchestrator {
         self.release(st);
     }
 
+    /// Turns the camera on or off in the held call; without one it does
+    /// nothing. How it goes is in [`CallMedia::camera`], and a problem comes
+    /// as a [`VoiceNotice`].
+    pub fn set_camera(&self, on: bool) {
+        let mut st = self.lock();
+        if let Some(owner) = st.held {
+            self.submit(&mut st, VoiceDirective::SetCamera { owner, on });
+        }
+        self.release(st);
+    }
+
+    /// Tells the server whose shared screens the user watches in the held
+    /// call, all of them each time; at most as many as it takes. Without a
+    /// call, and with every new one, nobody is watched.
+    pub fn set_watching(&self, mut users: Vec<UserId>) {
+        users.sort_unstable();
+        users.dedup();
+        users.truncate(MAX_WATCHED);
+        let mut st = self.lock();
+        if let Some(owner) = st.held {
+            st.watching = users;
+            self.sync_self(&mut st, owner);
+        }
+        self.release(st);
+    }
+
     /// The mute and deafen the engine applies: the user's own, or a
     /// moderator's while one holds (the mic never opens on a lift unless the
     /// user's own mute is off).
@@ -1461,7 +1553,8 @@ impl VoiceOrchestrator {
     }
 
     /// Brings the server's row for this user in line with the user's own
-    /// mute and deafen, mute first, where what the server has (the last
+    /// mute and deafen, mute first, and with the camera the engine sends or
+    /// does not send (one that is starting changes nothing), where what the server has (the last
     /// frame queued, else its row, else a fresh row: unmuted, undeafened)
     /// differs. A moderator's mute or deafen is not the user's to restate:
     /// the server refuses the lift, and a frame would turn the moderator's
@@ -1496,7 +1589,86 @@ impl VoiceOrchestrator {
                 Err(at) => due = Some(due.map_or(at, |d| d.min(at))),
             }
         }
+        let camera = match st.media.camera {
+            _ if st.media_owner != Some(owner) => Some(false),
+            CameraState::On => Some(true),
+            CameraState::Off => Some(false),
+            _ => None,
+        };
+        if let Some(enabled) = camera
+            && st.told.camera.unwrap_or(row.camera) != enabled
+        {
+            match st.camera_budget.check(now) {
+                Ok(()) => {
+                    let request = new_request_id();
+                    let camera = VoiceCamera { enabled };
+                    if self.send_self_frame(st, owner, VoiceFrame::Camera { request, camera }) {
+                        if enabled {
+                            st.camera_off_tries = 0;
+                        }
+                        st.told.camera = Some(enabled);
+                        st.camera_frame = Some((request, enabled));
+                        st.camera_budget.spend(now);
+                    }
+                }
+                Err(at) => due = Some(due.map_or(at, |d| d.min(at))),
+            }
+        }
+        // The server starts every join with nobody watched, and keeps the
+        // list over a resume.
+        if st.told.watching.as_deref().unwrap_or_default() != st.watching {
+            match st.watch_budget.check(now) {
+                Ok(()) => {
+                    let watch = VoiceWatch {
+                        user_ids: st.watching.clone(),
+                        music_id: None,
+                    };
+                    if self.send_self_frame(st, owner, VoiceFrame::Watch(watch)) {
+                        st.told.watching = Some(st.watching.clone());
+                        st.watch_budget.spend(now);
+                    }
+                }
+                Err(at) => due = Some(due.map_or(at, |d| d.min(at))),
+            }
+        }
         st.self_due = due;
+    }
+
+    /// The server refused the `voice_camera` `request`: the camera goes off
+    /// again when it was to be on. Over the rate limit the frame goes again;
+    /// one that turns the camera off does so a few times.
+    fn camera_refused(
+        &self,
+        st: &mut State,
+        owner: VoiceOwner,
+        request: RequestId,
+        code: Option<WsErrorCode>,
+    ) {
+        let Some((_, enabled)) = st.camera_frame.take_if(|(r, _)| *r == request) else {
+            return;
+        };
+        let limited = code == Some(WsErrorCode::RateLimited);
+        if !enabled && !limited {
+            st.camera_off_tries = st.camera_off_tries.saturating_add(1);
+            if st.camera_off_tries >= CAMERA_OFF_TRIES {
+                // Nothing to turn off, as far as the server is concerned.
+                return;
+            }
+        }
+        if !enabled || limited {
+            // The row still has what it had before the frame.
+            st.told.camera = Some(!enabled);
+            let retry = Instant::now() + SELF_FRAME_WINDOW;
+            st.self_due = Some(st.self_due.map_or(retry, |at| at.min(retry)));
+            return;
+        }
+        st.told.camera = Some(false);
+        self.submit(st, VoiceDirective::SetCamera { owner, on: false });
+        self.notify_user(VoiceNotice::CameraRefused {
+            session: owner.session_id,
+            channel: owner.channel,
+            code,
+        });
     }
 
     /// Records the server's row for this user when `row` is it, in the
@@ -1579,15 +1751,20 @@ impl VoiceOrchestrator {
         st.engine_audio = (muted, deafened);
         self.submit(st, VoiceDirective::SetMuted { owner, muted });
         self.submit(st, VoiceDirective::SetDeafened { owner, deafened });
+        let session = st.sessions.get(&owner.session_id);
+        let bps = session.map_or(0, |s| s.video_cap);
+        if bps != 0 {
+            self.submit(st, VoiceDirective::SetVideoCap { owner, bps });
+        }
+        if std::mem::take(&mut st.camera_back) {
+            self.submit(st, VoiceDirective::SetCamera { owner, on: true });
+        }
         self.send_volumes(st, owner);
     }
 
     fn send_volumes(&self, st: &mut State, owner: VoiceOwner) {
-        let volumes = st
-            .sessions
-            .get(&owner.session_id)
-            .map(|s| s.volumes.all())
-            .filter(|v| !v.is_empty());
+        let session = st.sessions.get(&owner.session_id);
+        let volumes = session.map(|s| s.volumes.all()).filter(|v| !v.is_empty());
         if let Some(volumes) = volumes {
             self.submit(st, VoiceDirective::SetPeerVolumes { owner, volumes });
         }
@@ -1681,6 +1858,7 @@ impl VoiceOrchestrator {
         }
         st.attempt = st.attempt.next();
         let attempt = st.attempt;
+        st.camera_back &= why == JoinWhy::Lost;
         if let Some(s) = st.sessions.get_mut(&session) {
             s.note_stay(request, channel);
             s.outstanding = Some(Outstanding {
@@ -1708,6 +1886,9 @@ impl VoiceOrchestrator {
         why: JoinWhy,
     ) {
         if let Some(owner) = owner {
+            st.camera_back = why == JoinWhy::Lost
+                && st.media_owner == Some(owner)
+                && st.media.camera != CameraState::Off;
             let reason = match why {
                 JoinWhy::Lost => DisconnectReason::ConnectionLost,
                 JoinWhy::User | JoinWhy::Moved => DisconnectReason::Other(Arc::from("moved")),
@@ -1933,6 +2114,10 @@ impl VoiceOrchestrator {
                     self.notify_user(VoiceNotice::MicrophoneNotSent);
                 }
                 VoiceOutputKind::Peer(peer) => self.tell_new_key(&mut st, output.owner, peer),
+                VoiceOutputKind::Error(VoiceError::Camera(problem)) => {
+                    self.notify_user(VoiceNotice::Camera(*problem));
+                }
+                VoiceOutputKind::Camera(_) => self.sync_self(&mut st, output.owner),
                 VoiceOutputKind::State(EngineState::Disconnected(_)) => {
                     self.engine_gave_up(&mut st, output.owner);
                 }
@@ -2268,6 +2453,19 @@ impl VoiceOrchestrator {
                 if let Some(owner) = held_here.filter(|o| o.channel == channel) {
                     Self::media_of(st, owner).sound = Some((bitrate, quality));
                     self.submit(st, VoiceDirective::SetMicBitrate { owner, bitrate });
+                }
+            }
+            VoiceSignal::VideoCap(bps) => {
+                if let Some(s) = st.sessions.get_mut(&session) {
+                    s.video_cap = bps;
+                }
+                if let Some(owner) = held_here {
+                    self.submit(st, VoiceDirective::SetVideoCap { owner, bps });
+                }
+            }
+            VoiceSignal::CameraRefused { request, code } => {
+                if let Some(owner) = held_here {
+                    self.camera_refused(st, owner, request, code);
                 }
             }
             VoiceSignal::Moved { to, by, afk } => {
@@ -2628,6 +2826,9 @@ impl VoiceOrchestrator {
         });
         st.own_row = None;
         st.told = Told::default();
+        st.camera_frame = None;
+        st.camera_off_tries = 0;
+        st.watching.clear();
         self.submit(
             st,
             VoiceDirective::Connect {
@@ -2693,6 +2894,10 @@ impl VoiceOrchestrator {
                 // what the server has.
                 if resync.is_none() {
                     st.told = Told::default();
+                } else {
+                    // The camera is the one the server can refuse, and the
+                    // refusal may be among the signals that were dropped.
+                    st.told.camera = None;
                 }
                 self.sync_self(st, owner);
             }

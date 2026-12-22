@@ -24,11 +24,13 @@ use std::time::Duration;
 
 use feat_settings::{MicMeter, SettingsActions, SettingsWindow, StepHeard, VoiceKeysApi};
 use gpui::{
-    App, AppContext as _, Bounds, Entity, Pixels, RenderImage, SharedString, Subscription, Task,
-    TestAppContext, VisualTestContext, px, size,
+    AnyView, App, AppContext as _, Bounds, Context, Entity, InteractiveElement as _, IntoElement,
+    Pixels, Render, RenderImage, SharedString, Styled as _, Subscription, Task, TestAppContext,
+    VisualTestContext, Window, div, px, size,
 };
 use owncord_client::account::{AccountApi, BoxFuture};
 use owncord_client::connection_test::StageResult;
+use owncord_client::graphics::{CardProblem, GraphicsCard};
 use owncord_client::logs::LogRing;
 use owncord_client::my_uploads::UploadsApi;
 use owncord_client::sounds::AppSound;
@@ -79,6 +81,18 @@ pub struct Fake {
     /// What the watched microphone hears; each watcher holds a clone.
     pub level: Rc<std::cell::Cell<Option<MicLevel>>>,
     pub keys: std::cell::OnceCell<Rc<FakeKeys>>,
+    /// The camera; each preview holds a clone.
+    pub camera: Rc<()>,
+    /// The graphics cards of the PC, and what is wrong with the picked one.
+    pub cards: RefCell<(Vec<GraphicsCard>, Option<CardProblem>)>,
+}
+
+struct Preview(#[expect(dead_code, reason = "counted")] Rc<()>);
+
+impl Render for Preview {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().debug_selector(|| "fake-camera".into()).size_full()
+    }
 }
 
 struct Meter(Rc<std::cell::Cell<Option<MicLevel>>>);
@@ -105,10 +119,18 @@ impl SettingsActions for Actions {
         Task::ready(vec![
             device("mic-1", "Desk mic", DeviceKind::AudioInput),
             device("out-1", "Headset", DeviceKind::AudioOutput),
+            device("cam-1", "Webcam", DeviceKind::Camera),
         ])
     }
     fn watch_microphone(&self) -> Option<Box<dyn MicMeter>> {
         Some(Box::new(Meter(Rc::clone(&self.0.level))))
+    }
+    fn graphics_cards(&self, _: &mut App) -> (Task<Vec<GraphicsCard>>, Option<CardProblem>) {
+        let (cards, problem) = self.0.cards.borrow().clone();
+        (Task::ready(cards), problem)
+    }
+    fn camera_preview(&self, _: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| Preview(Rc::clone(&self.0.camera))).into()
     }
     fn reset_external_content(&self, _: &mut App) {
         self.0.resets.set(self.0.resets.get() + 1);
@@ -298,6 +320,8 @@ pub fn fake() -> Fake {
         test_hold: std::cell::Cell::default(),
         level: Rc::default(),
         keys: std::cell::OnceCell::new(),
+        camera: Rc::default(),
+        cards: RefCell::default(),
     }
 }
 

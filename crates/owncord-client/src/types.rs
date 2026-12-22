@@ -23,7 +23,9 @@ pub use owncord_core::{
     RowState, SEARCH_PAGE, SearchFailure, SearchRequest, SearchSort, SharedAccumulator,
     TerminalReason, UnreadRow, VisiblePanes, VoiceRoom, VoiceRules, WindowKey, rich_of,
 };
-pub use owncord_core::{LinkCards, PostingFacts, PostingLock, ServerPolicies, posting_lock};
+pub use owncord_core::{
+    LinkCards, PostingFacts, PostingLock, ServerPolicies, posting_lock, voice_chat_on,
+};
 pub use owncord_persist::AppPaths;
 pub use owncord_proto::RequestId;
 pub use owncord_proto::payloads::{
@@ -40,8 +42,9 @@ pub use owncord_proto::{
 };
 pub use owncord_transport::{AddrError, PendingCert, PinStore, ServerAddr, ServerKey, UploadError};
 pub use owncord_voice_api::{
-    CallOwnership, DeviceId, DeviceInfo, DeviceKind, DeviceReport, DeviceSelection, DeviceStatus,
-    DisconnectReason, E2eeFailure, EngineState, JoinAttempt, MicLevel, PeerSecurity, PeerTrust,
-    PeerVolume, TalkGate, Traffic, VoiceError, VoiceOwner,
+    CallOwnership, CameraProblem, CameraQuality, CameraState, DeviceId, DeviceInfo, DeviceKind,
+    DeviceReport, DeviceSelection, DeviceStatus, DisconnectReason, E2eeFailure, EngineState,
+    JoinAttempt, MicLevel, PeerSecurity, PeerTrust, PeerVolume, Picture, PictureSize, TalkGate,
+    Traffic, VideoKind, VideoSource, VideoState, VideoView, VideoViews, VoiceError, VoiceOwner,
 };
 pub use secrecy::{ExposeSecret, SecretString};

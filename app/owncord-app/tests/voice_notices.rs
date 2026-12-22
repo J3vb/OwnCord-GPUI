@@ -9,8 +9,8 @@
 use gpui::{AppContext as _, Entity, TestAppContext};
 use owncord_app::voice_notices::show;
 use owncord_client::types::{
-    ChannelId, DeviceKind, DeviceReport, DeviceStatus, SessionId, UserId, VoiceError, VoiceNotice,
-    WsErrorCode,
+    CameraProblem, ChannelId, DeviceKind, DeviceReport, DeviceStatus, SessionId, UserId,
+    VoiceError, VoiceNotice, WsErrorCode,
 };
 use owncord_ui::ToastKind;
 use owncord_ui::toast::shown;
@@ -198,4 +198,32 @@ fn a_new_key_names_the_person_by_their_username(cx: &mut TestAppContext) {
     assert!(text.starts_with(&format!("{username} is using a key")));
     let (_, text) = said(&notice(999), &models, cx).unwrap();
     assert!(!text.contains("{name}"), "{text}");
+}
+
+#[gpui::test]
+fn a_camera_that_went_off_says_why(cx: &mut TestAppContext) {
+    let models = open(cx);
+    let refused = |code| VoiceNotice::CameraRefused {
+        session: session(1),
+        channel: channel(LOUNGE),
+        code,
+    };
+    for (notice, text) in [
+        (
+            VoiceNotice::Camera(CameraProblem::Stopped),
+            "The camera was unplugged or stopped",
+        ),
+        (
+            VoiceNotice::Camera(CameraProblem::NotAllowed),
+            "You may not show your camera in this channel",
+        ),
+        (
+            refused(Some(WsErrorCode::VideoLimit)),
+            "This channel has reached its video limit",
+        ),
+        (refused(None), "The server did not turn your camera on"),
+    ] {
+        let got = said(&notice, &models, cx);
+        assert_eq!(got, Some((ToastKind::Error, text.to_owned())), "{notice:?}");
+    }
 }

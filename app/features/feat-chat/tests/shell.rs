@@ -2302,6 +2302,41 @@ fn a_voice_channel_click_joins_it_once(cx: &mut TestAppContext) {
     );
 }
 
+/// UI-74: a camera icon on a person whose camera is on, and a red LIVE on
+/// one who shares their screen; both go when they stop.
+#[gpui::test]
+fn people_in_voice_show_their_camera_and_live(cx: &mut TestAppContext) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev, VoiceStateRow};
+    let (_shell, _sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let roster = |vcx: &mut VisualTestContext, rev, camera, screenshare| {
+        let row = VoiceStateRow {
+            channel_id: ch(fixtures::LOUNGE),
+            user_id: owncord_client::types::UserId::new(2).unwrap(),
+            muted: false,
+            deafened: false,
+            server_muted: false,
+            server_deafened: false,
+            camera,
+            screenshare,
+        };
+        let kinds = vec![DeltaKind::VoiceRosterChanged {
+            roster: vec![row].into(),
+            resyncs: 0,
+        }];
+        let group = DeltaGroup::new(session(), Rev(rev), kinds);
+        vcx.update(|_, cx| models.update(cx, |m, cx| m.apply_group(group, cx)));
+        vcx.run_until_parked();
+    };
+    assert!(vcx.debug_bounds("participant-camera").is_none());
+    assert!(vcx.debug_bounds("live-badge").is_none());
+    roster(&mut vcx, 50, true, true);
+    let camera = bounds(&mut vcx, "participant-camera");
+    assert!(camera.right() <= bounds(&mut vcx, "live-badge").left());
+    roster(&mut vcx, 51, false, false);
+    assert!(vcx.debug_bounds("participant-camera").is_none());
+    assert!(vcx.debug_bounds("live-badge").is_none());
+}
+
 /// UI-11: the panel shows only in a call, with the secured chip and the
 /// timer; the red button leaves. The unbuilt buttons ask nothing.
 #[gpui::test]
@@ -2327,7 +2362,10 @@ fn the_voice_panel_shows_the_call_and_leaves_it(cx: &mut TestAppContext) {
         vcx.debug_bounds("voice-ping").is_none(),
         "no stats, no ping"
     );
-    click(&mut vcx, "voice-camera");
+    assert!(
+        vcx.debug_bounds("voice-camera").is_none(),
+        "no camera button without calls with video"
+    );
     click(&mut vcx, "voice-screen");
     click(&mut vcx, "voice-music");
     assert!(sent.5.borrow().is_empty(), "{:?}", sent.5.borrow());
@@ -6363,6 +6401,8 @@ fn a_failed_message_says_why_and_can_be_retried_or_deleted(cx: &mut TestAppConte
     assert_eq!(sent.20.borrow().last(), Some(&("delete", id(2))));
 }
 
+#[path = "shell/call.rs"]
+mod call;
 #[path = "shell/ended.rs"]
 mod ended;
 #[path = "shell/pins.rs"]

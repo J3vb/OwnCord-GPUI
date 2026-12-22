@@ -18,3 +18,10 @@ pub use store::{
     Animation, BoxFuture, ImageFailure, ImageKey, ImageSource, ImageState, ImageStore,
     ImageStoreConfig, MAX_EXTERNAL_URL_BYTES, MediaFetch,
 };
+
+/// A picture of the call's video as the frame GPUI's `RenderImage` takes.
+/// `None` when its bytes do not match its size.
+pub fn picture_frame(picture: owncord_voice_api::Picture) -> Option<image::Frame> {
+    let (width, height) = (picture.size.width, picture.size.height);
+    image::RgbaImage::from_raw(width, height, picture.bgra).map(image::Frame::new)
+}

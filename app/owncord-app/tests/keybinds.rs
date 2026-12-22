@@ -20,6 +20,7 @@ fn every_keybinds_row_has_a_key_in_the_app(cx: &mut TestAppContext) {
         owncord_app::zoom::bind_keys(cx);
         feat_chat::actions::bind_keys(cx);
         feat_settings::actions::bind_keys(cx);
+        feat_voice_ui::bind_keys(cx);
         for group in GROUPS {
             for row in group.rows {
                 assert!(

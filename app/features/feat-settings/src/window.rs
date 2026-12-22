@@ -11,12 +11,13 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, FontWeight,
+    AnyElement, AnyView, App, AppContext as _, Context, Entity, FocusHandle, FontWeight,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle,
     SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::SettingValue;
+use owncord_client::graphics::{CardProblem, GraphicsCard};
 use owncord_client::my_uploads::UploadSort;
 use owncord_client::settings::registry::{self, SettingKind};
 use owncord_client::types::{DeviceInfo, DeviceKind, SessionId, UserId, UserStatus};
@@ -168,6 +169,11 @@ pub struct SettingsWindow {
     /// The microphone part of Voice & video; there only while that page
     /// shows, as it keeps the microphone open.
     microphone: Option<Entity<MicrophoneSettings>>,
+    /// The look at the camera, while the user takes one.
+    pub(crate) camera_preview: Option<AnyView>,
+    /// The graphics cards to choose from, and why the picked one is not in
+    /// use.
+    pub(crate) cards: (Vec<GraphicsCard>, Option<CardProblem>),
     /// Whether the window was open at the last navigator change.
     was_open: bool,
     _subscriptions: Vec<Subscription>,
@@ -246,6 +252,7 @@ impl SettingsWindow {
                 }
                 this.was_open = open;
                 this.follow_microphone(cx);
+                this.follow_camera(cx);
                 let shown = this.shown_tab(cx);
                 if this.scrolled != shown {
                     this.scrolled = shown;
@@ -375,6 +382,8 @@ impl SettingsWindow {
             edit_profile_focus: cx.focus_handle().tab_stop(true),
             back: None,
             microphone: None,
+            camera_preview: None,
+            cards: (Vec::new(), None),
             advanced: AdvancedState::default(),
             scroll,
             scrolled: None,
@@ -443,6 +452,7 @@ impl SettingsWindow {
     }
 
     fn reload_devices(&mut self, cx: &mut Context<Self>) {
+        self.reload_cards(cx);
         self.devices_read = false;
         let task = self.actions.audio_devices(cx);
         cx.spawn(async move |this, cx| {
@@ -689,7 +699,7 @@ impl SettingsWindow {
 
     /// The tab drawn: the open one, or the first built one while the open
     /// one is not built.
-    fn shown_tab(&self, cx: &gpui::App) -> Option<SettingsTab> {
+    pub(crate) fn shown_tab(&self, cx: &gpui::App) -> Option<SettingsTab> {
         self.tab(cx)
             .map(|t| if BUILT.contains(&t) { t } else { pages::FIRST })
     }
@@ -1284,7 +1294,11 @@ impl SettingsWindow {
         Some(section(Key::RetentionHeading, [note], cx))
     }
 
-    fn device_picker(&self, kind: DeviceKind, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(crate) fn device_picker(
+        &self,
+        kind: DeviceKind,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let me = cx.entity().downgrade();
         let id = match kind {
             DeviceKind::AudioInput => "settings-input-device",
@@ -2327,7 +2341,7 @@ impl SettingsWindow {
                 let mut page = (self.voice_keys.as_ref())
                     .map(|k| k.update(cx, |k, cx| k.sections(cx)))
                     .unwrap_or_default();
-                page.extend(keybinds_page(cx));
+                page.extend(keybinds_page(self.voice_keys.is_some(), cx));
                 page
             }
             SettingsTab::Advanced => self.advanced_page(window, cx),
@@ -2368,6 +2382,7 @@ impl SettingsWindow {
                 ]
                 .into_iter()
                 .chain(self.microphone.clone().map(IntoElement::into_any_element))
+                .chain(std::iter::once(self.camera_section(window, cx)))
                 .collect()
             }
             SettingsTab::About => {
@@ -2405,30 +2420,37 @@ impl SettingsWindow {
     }
 }
 
-/// The Keybinds page: each group with a key, each row with its key chips.
-fn keybinds_page(cx: &App) -> Vec<AnyElement> {
+/// The Keybinds page's shortcuts: each group with a key. With the voice keys
+/// on the page, their section has the ones of a call.
+fn keybinds_page(voice_keys: bool, cx: &App) -> Vec<AnyElement> {
     keybinds::GROUPS
         .iter()
+        .filter(|g| !(voice_keys && g.title == Key::KeybindsCommunication))
         .filter_map(|group| {
-            let rows: Vec<AnyElement> = group
-                .rows
-                .iter()
-                .filter_map(|r| {
-                    let chips = keybinds::chips(r.keys, cx);
-                    if chips.is_empty() {
-                        return None;
-                    }
-                    let control = div()
-                        .debug_selector(move || format!("keybind-{:?}", r.label))
-                        .flex()
-                        .items_center()
-                        .gap(px(4.))
-                        .children(chips.into_iter().map(|k| pages::key_chip(k, cx)));
-                    let note = r.note.map(|n| Text::new(n).resolve());
-                    Some(row(r.label, note, control, cx))
-                })
-                .collect();
+            let rows = shortcut_rows(group, cx);
             (!rows.is_empty()).then(|| section(group.title, rows, cx))
+        })
+        .collect()
+}
+
+/// The rows of `group` that have a key, each with its key chips.
+pub(crate) fn shortcut_rows(group: &keybinds::ShortcutGroup, cx: &App) -> Vec<AnyElement> {
+    group
+        .rows
+        .iter()
+        .filter_map(|r| {
+            let chips = keybinds::chips(r.keys, cx);
+            if chips.is_empty() {
+                return None;
+            }
+            let control = div()
+                .debug_selector(move || format!("keybind-{:?}", r.label))
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .children(chips.into_iter().map(|k| pages::key_chip(k, cx)));
+            let note = r.note.map(|n| Text::new(n).resolve());
+            Some(row(r.label, note, control, cx))
         })
         .collect()
 }

@@ -12,11 +12,13 @@
 pub mod alerts;
 pub mod app;
 pub mod appearance;
+pub mod call;
 pub mod call_alerts;
 pub mod call_keys;
 pub mod chat;
 pub mod connect_backend;
 pub mod failure;
+pub mod graphics;
 pub mod health;
 pub mod idle;
 pub mod logging;

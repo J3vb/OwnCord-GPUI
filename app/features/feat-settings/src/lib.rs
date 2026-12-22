@@ -10,6 +10,7 @@ pub mod account;
 pub mod actions;
 pub mod advanced;
 pub mod appearance;
+pub mod camera;
 pub mod diagnostics;
 pub mod kept_secret;
 pub mod keybinds;
@@ -31,9 +32,12 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use gpui::{App, AppContext as _, Entity, RenderImage, SharedString, Subscription, Task};
+use gpui::{
+    AnyView, App, AppContext as _, Entity, RenderImage, SharedString, Subscription, Task, Window,
+};
 use owncord_client::account::{AccountApi, AccountError, AccountResult, BoxFuture};
 use owncord_client::connection_test::StageResult;
+use owncord_client::graphics::{CardProblem, GraphicsCard};
 use owncord_client::logs::LogRing;
 use owncord_client::my_uploads::UploadsApi;
 use owncord_client::sounds::AppSound;
@@ -64,6 +68,17 @@ pub trait SettingsActions: 'static {
     /// call or not; `None` where there is none to watch.
     fn watch_microphone(&self) -> Option<Box<dyn MicMeter>> {
         None
+    }
+
+    /// The user's camera for a look at it: the camera is on while the view
+    /// lives and is drawn, and nobody else sees it.
+    fn camera_preview(&self, window: &mut Window, cx: &mut App) -> AnyView;
+
+    /// The graphics cards to choose from (asked off the UI thread), and why
+    /// the picked one is not in use. None where there is no choice.
+    fn graphics_cards(&self, cx: &mut App) -> (Task<Vec<GraphicsCard>>, Option<CardProblem>) {
+        let _ = cx;
+        (Task::ready(Vec::new()), None)
     }
 
     /// Forgets what the user let load from other sites, on every server, so

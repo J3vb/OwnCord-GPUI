@@ -389,6 +389,18 @@ impl ClientPayload for VoiceDeafen {
     const TYPE: ClientMsgType = ClientMsgType::VoiceDeafen;
 }
 
+/// `voice_camera` (client to server): this user's camera is on or off.
+/// Setting what the server already has changes nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct VoiceCamera {
+    /// On.
+    pub enabled: bool,
+}
+
+impl ClientPayload for VoiceCamera {
+    const TYPE: ClientMsgType = ClientMsgType::VoiceCamera;
+}
+
 /// `voice_watch` (client to server): the whole watch set, idempotent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct VoiceWatch {

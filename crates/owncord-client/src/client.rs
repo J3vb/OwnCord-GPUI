@@ -44,7 +44,7 @@ use owncord_transport::{
 };
 use owncord_voice_api::{
     AudioProcessing, CallOwnership, CallSecurity, DeviceSelection, EngineBusy, PeerVolume,
-    VoiceDirective, VoiceEngine, VoiceOutputKind, VoiceOutputReceiver,
+    VideoSettings, VoiceDirective, VoiceEngine, VoiceOutputKind, VoiceOutputReceiver,
 };
 use secrecy::SecretString;
 use tokio::sync::{Notify, mpsc, oneshot, watch};
@@ -541,10 +541,11 @@ impl Client {
         });
         let engine_retry = rt.spawn(retry_engine(Arc::clone(&voice), root.clone()));
         let voice_timers = rt.spawn(run_voice_timers(Arc::clone(&voice), root.clone()));
-        let audio_settings = rt.spawn(follow_audio_settings(
+        let audio_settings = rt.spawn(follow_voice_settings(
             Arc::clone(&inner.engine),
             inner.settings.subscribe_voice(),
             inner.settings.subscribe_processing(),
+            inner.settings.subscribe_video(),
             inner.mic_watchers.subscribe(),
             root.clone(),
         ));
@@ -621,19 +622,21 @@ async fn run_voice_timers(voice: Arc<VoiceOrchestrator>, stop: CancellationToken
     }
 }
 
-/// Hands the engine every change of the voice devices, the audio processing
-/// and whether the microphone is watched, so they apply in a running call.
-/// An engine starts with the default devices and processing; a new call
-/// brings its devices with it.
-async fn follow_audio_settings(
+/// Hands the engine every change of the voice devices, the audio processing,
+/// how video is sent and whether the microphone is watched, so they apply in
+/// a running call. An engine starts with the defaults of all of these; a new
+/// call brings its devices with it.
+async fn follow_voice_settings(
     engine: Arc<dyn VoiceEngine>,
     mut devices: watch::Receiver<DeviceSelection>,
     mut processing: watch::Receiver<AudioProcessing>,
+    mut video: watch::Receiver<VideoSettings>,
     mut mic_watchers: watch::Receiver<usize>,
     stop: CancellationToken,
 ) {
     let mut told_devices = DeviceSelection::default();
     let mut told_processing = AudioProcessing::default();
+    let mut told_video = VideoSettings::default();
     let mut told_watch = false;
     loop {
         let (d, p) = (
@@ -653,6 +656,13 @@ async fn follow_audio_settings(
                 Err(EngineBusy) => busy = true,
             }
         }
+        let v = *video.borrow_and_update();
+        if v != told_video {
+            match engine.submit(VoiceDirective::SetVideo(v)) {
+                Ok(()) => told_video = v,
+                Err(EngineBusy) => busy = true,
+            }
+        }
         // After the devices, so that it opens on the chosen one.
         let watched = *mic_watchers.borrow_and_update() > 0;
         if watched != told_watch {
@@ -668,6 +678,7 @@ async fn follow_audio_settings(
             () = stop.cancelled() => return,
             r = devices.changed() => if r.is_err() { return },
             r = processing.changed() => if r.is_err() { return },
+            r = video.changed() => if r.is_err() { return },
             r = mic_watchers.changed() => if r.is_err() { return },
             () = tokio::time::sleep(ENGINE_RETRY_MAX), if busy => {}
         }
@@ -2124,6 +2135,24 @@ impl ClientHandle {
     /// the held call plays at them at once.
     pub fn peer_volumes_imported(&self) {
         self.inner.voice.volumes_imported();
+    }
+
+    /// Turns the camera on or off in the held call; nothing without one.
+    /// Every other call starts with it off.
+    pub fn set_voice_camera(&self, on: bool) {
+        self.inner.voice.set_camera(on);
+    }
+
+    /// Tells the server whose shared screens the user watches in the held
+    /// call; all of them each time. Every call starts with nobody.
+    pub fn set_voice_watching(&self, users: Vec<UserId>) {
+        self.inner.voice.set_watching(users);
+    }
+
+    /// Where the screen opens views on the cameras and shared screens of a
+    /// call, and on this computer's camera.
+    pub fn video(&self) -> owncord_voice_api::VideoViews {
+        self.inner.engine.video()
     }
 
     /// Sets the playback volume of `user` on `session`'s server, for the

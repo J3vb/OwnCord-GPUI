@@ -527,6 +527,8 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         _ => talk_key.map(|_| registry::PUSH_TO_TALK),
     };
     let text = |v: &str| SettingValue::Text(Arc::from(v));
+    // As it was written; the registry refuses what we do not have.
+    let word = |name: &str| pref(name)?.as_str().map(text);
     let theme = prefs
         .get(THEME_KEY)
         .cloned()
@@ -630,6 +632,8 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         ("voice.mute_key", shortcut_key("globalMuteVk")),
         ("voice.deafen_key", shortcut_key("globalDeafenVk")),
         ("voice.disconnect_key", leave_key),
+        ("voice.camera_quality", word("streamQuality")),
+        ("voice.video_format", word("videoCodec")),
         ("notifications.desktop", flag("desktopNotifications")),
         (
             "notifications.level",
@@ -1366,6 +1370,8 @@ mod tests {
                 "owncord:settings:keybinds",
                 r#"{"v":1,"bindings":{"disconnect":{"vk":76,"ctrl":true,"shift":true,"alt":false}}}"#,
             ),
+            ("owncord:settings:streamQuality", "\"high\""),
+            ("owncord:settings:videoCodec", "\"h265\""),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
@@ -1386,6 +1392,10 @@ mod tests {
                 ("voice.push_to_talk_release_ms", SettingValue::Int(2000)),
                 ("voice.deafen_key", SettingValue::Int(119)),
                 ("voice.disconnect_key", SettingValue::Int(76)),
+                (
+                    "voice.camera_quality",
+                    SettingValue::Text(Arc::from("high"))
+                ),
                 ("app.developer_mode", SettingValue::Bool(true)),
             ]
         );

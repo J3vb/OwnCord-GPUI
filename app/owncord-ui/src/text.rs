@@ -1833,6 +1833,196 @@ pub enum Key {
     VoiceNotAvailable,
     /// "Unknown member": a voice participant the member list lacks.
     VoiceUnknownMember,
+    /// "Stage": one video large, the others small below it (UI-68).
+    CallStage,
+    /// "Grid".
+    CallGrid,
+    /// Why Stage cannot be used.
+    CallStageHint,
+    /// The edge between the call and its chat.
+    CallChatResize,
+    /// "Chat": the chat beside the call.
+    CallChat,
+    /// "View": the call view's menu.
+    CallView,
+    /// A View menu entry.
+    CallViewPeople,
+    /// A View menu entry.
+    CallViewSelf,
+    /// A View menu entry.
+    CallViewStrip,
+    /// Who shares a screen.
+    CallSharingOne,
+    /// Who shares a screen.
+    CallSharingMe,
+    /// Who shares a screen.
+    CallSharingMore,
+    /// "Deafen" under its button.
+    CallDeafen,
+    /// "Camera" under its button.
+    CallCamera,
+    /// The camera button while it is on.
+    CallCameraOff,
+    /// "Turn on camera".
+    CallCameraOn,
+    /// The user's own tile until its first picture.
+    CallCameraStarting,
+    /// The arrow on the camera button.
+    CallCameraPick,
+    /// The first entry of the camera list.
+    CallCameraDefault,
+    /// The camera list without a camera.
+    CallCameraNone,
+    /// "People" under its button.
+    CallPeople,
+    /// "Leave" under its button.
+    CallLeaveShort,
+    /// The call bar's middle: channel and people.
+    CallLine,
+    /// A shared screen that is not watched.
+    CallWatch,
+    /// A camera that does not play.
+    CallShowCamera,
+    /// Stops a stream.
+    CallStopWatching,
+    /// Stops somebody's camera.
+    CallStopCamera,
+    /// Pins a tile.
+    CallPin,
+    /// Unpins a tile.
+    CallUnpin,
+    /// A tile over the whole screen.
+    CallFullScreen,
+    /// Back from it.
+    CallExitFullScreen,
+    /// A tile menu entry.
+    CallMenuFullScreen,
+    /// A tile menu entry.
+    CallToStage,
+    /// A tile menu entry.
+    CallOffStage,
+    /// A tile's size.
+    CallSmall,
+    /// A tile's size.
+    CallMedium,
+    /// A tile's size.
+    CallLarge,
+    /// Opens the direct message with somebody.
+    CallMessage,
+    /// Hides the user's own tile.
+    CallHideSelf,
+    /// A video without the call's encryption.
+    CallRefused,
+    /// The call view of a call with nobody else.
+    CallAlone,
+    /// Shows a tile in a window of its own.
+    CallPopOut,
+    /// In place of a tile that is in a window of its own.
+    CallPoppedOut,
+    /// Brings that tile back.
+    CallBringBack,
+    /// Shows the whole call in a window of its own.
+    CallPopOutAll,
+    /// Brings the whole call back.
+    CallBringBackAll,
+    /// Keeps a pop-out window over the others.
+    CallKeepAbove,
+    /// No longer keeps it there.
+    CallKeepAboveOff,
+    /// Closes a pop-out window.
+    CallCloseWindow,
+    /// The title of a pop-out window, for the taskbar.
+    CallWindowTitle,
+    /// Why there is no camera.
+    CameraNoCamera,
+    /// Why there is no camera.
+    CameraDenied,
+    /// Why there is no camera.
+    CameraBusy,
+    /// Why there is no camera.
+    CameraUnsupported,
+    /// Why there is no camera.
+    CameraStopped,
+    /// Why there is no camera.
+    CameraFailed,
+    /// Why there is no camera.
+    CameraNotAllowed,
+    /// Why there is no camera.
+    CameraNotSent,
+    /// The preview until its first picture.
+    CameraOpening,
+    /// The channel shows as many videos as it takes.
+    CameraLimit,
+    /// The server did not take the camera.
+    CameraRefused,
+    /// Camera section of Voice & video.
+    CameraHeading,
+    /// The camera to use.
+    CameraDevice,
+    /// In the box of the preview while it is closed.
+    CameraOff,
+    /// Opens the preview.
+    CameraPreview,
+    /// Closes it.
+    CameraStopPreview,
+    /// Row.
+    CameraMirror,
+    /// Its note.
+    CameraMirrorDesc,
+    /// Row.
+    CameraQuality,
+    /// A camera quality.
+    CameraLow,
+    /// What it is.
+    CameraLowDesc,
+    /// A camera quality.
+    CameraMedium,
+    /// What it is.
+    CameraMediumDesc,
+    /// A camera quality.
+    CameraHigh,
+    /// What it is.
+    CameraHighDesc,
+    /// A camera quality.
+    CameraSource,
+    /// What it is.
+    CameraSourceDesc,
+    /// Row.
+    CameraAutoPlay,
+    /// Its note.
+    CameraAutoPlayDesc,
+    /// Row.
+    VideoFormat,
+    /// Its note.
+    VideoFormatDesc,
+    /// Row.
+    GraphicsCard,
+    /// Its note.
+    GraphicsCardDesc,
+    /// Its note: the picked card is not in this PC.
+    GraphicsCardMissing,
+    /// Its note: the app did not start on the picked card.
+    GraphicsCardFailed,
+    /// The system chooses.
+    GraphicsCardAuto,
+    /// A choice made by the app.
+    SettingAutomatic,
+    /// A video format.
+    VideoFormatVp8,
+    /// A video format.
+    VideoFormatH264,
+    /// A video format.
+    VideoFormatVp9,
+    /// Keybinds row.
+    KeybindsToggleCamera,
+    /// When it works.
+    KeybindsInCallNote,
+    /// Keybinds row.
+    KeybindsFullScreen,
+    /// When it works.
+    KeybindsFullScreenNote,
+    /// "LIVE": someone shares their screen.
+    Live,
     /// "Close".
     Close,
     /// "Dismiss notification" (a toast's close button).
@@ -2620,6 +2810,8 @@ pub enum Key {
     DeletePreview,
     /// The composer's placeholder in a DM, "Message @{name}" (UI-12).
     ComposerPlaceholderDm,
+    /// "Message {channel}": a voice channel's chat.
+    ComposerPlaceholderVoice,
     /// The second line of a DM tab while someone types.
     DmTyping,
     /// The Direct panel with no conversation.
@@ -4083,6 +4275,107 @@ fn english(key: Key) -> &'static str {
         Key::VoiceLeave => "Disconnect",
         Key::VoiceNotAvailable => "Not available yet",
         Key::VoiceUnknownMember => "Unknown member",
+        Key::CallStage => "Stage",
+        Key::CallGrid => "Grid",
+        Key::CallStageHint => "Watch a stream or show your camera to use Stage",
+        Key::CallChatResize => "Drag to resize the chat",
+        Key::CallChat => "Chat",
+        Key::CallView => "View",
+        Key::CallViewPeople => "Show people without video",
+        Key::CallViewSelf => "Show my camera",
+        Key::CallViewStrip => "Show the people strip",
+        Key::CallSharingOne => "{name} is sharing their screen",
+        Key::CallSharingMe => "You are sharing your screen",
+        Key::CallSharingMore => "{name} and {count} more are sharing",
+        Key::CallDeafen => "Deafen",
+        Key::CallCamera => "Camera",
+        Key::CallCameraOff => "Turn off camera",
+        Key::CallCameraOn => "Turn on camera",
+        Key::CallCameraStarting => "Turning on your camera\u{2026}",
+        Key::CallCameraPick => "Choose a camera",
+        Key::CallCameraDefault => "Default camera",
+        Key::CallCameraNone => "No camera found",
+        Key::CallPeople => "People",
+        Key::CallLeaveShort => "Leave",
+        Key::CallLine => "{channel} \u{00b7} {count} in call",
+        Key::CallWatch => "Watch stream",
+        Key::CallShowCamera => "Show camera",
+        Key::CallStopWatching => "Stop watching",
+        Key::CallStopCamera => "Hide camera",
+        Key::CallPin => "Pin",
+        Key::CallUnpin => "Unpin",
+        Key::CallFullScreen => "Full screen (F)",
+        Key::CallExitFullScreen => "Exit full screen (F)",
+        Key::CallMenuFullScreen => "Full screen",
+        Key::CallToStage => "Put on stage",
+        Key::CallOffStage => "Take off stage",
+        Key::CallSmall => "Small",
+        Key::CallMedium => "Medium",
+        Key::CallLarge => "Large",
+        Key::CallMessage => "Message",
+        Key::CallHideSelf => "Hide my camera",
+        Key::CallRefused => "This video is not encrypted, so OwnCord does not show it",
+        Key::CallAlone => "You are the only one here",
+        Key::CallPopOut => "Pop out",
+        Key::CallPoppedOut => "Playing in a pop-out window",
+        Key::CallBringBack => "Bring back",
+        Key::CallPopOutAll => "Pop out call",
+        Key::CallBringBackAll => "Bring the call back",
+        Key::CallKeepAbove => "Keep on top",
+        Key::CallKeepAboveOff => "No longer keep on top",
+        Key::CallCloseWindow => "Close",
+        Key::CallWindowTitle => "{name} \u{2014} OwnCord",
+        Key::CameraNoCamera => "No camera is connected",
+        Key::CameraDenied => {
+            "Your system keeps OwnCord from the camera. Allow it in the privacy settings."
+        }
+        Key::CameraBusy => "Another app is using the camera",
+        Key::CameraUnsupported => "Parts your system needs for the camera are not installed",
+        Key::CameraStopped => "The camera was unplugged or stopped",
+        Key::CameraFailed => "The camera could not be opened",
+        Key::CameraNotAllowed => "You may not show your camera in this channel",
+        Key::CameraNotSent => "The camera could not be sent to the call",
+        Key::CameraOpening => "Opening the camera\u{2026}",
+        Key::CameraLimit => "This channel has reached its video limit",
+        Key::CameraRefused => "The server did not turn your camera on",
+        Key::CameraHeading => "Camera",
+        Key::CameraDevice => "Video device",
+        Key::CameraOff => "Camera off",
+        Key::CameraPreview => "Preview camera",
+        Key::CameraStopPreview => "Stop preview",
+        Key::CameraMirror => "Mirror my camera preview",
+        Key::CameraMirrorDesc => "Only your own view; others see you as you are",
+        Key::CameraQuality => "Camera quality",
+        Key::CameraLow => "Low",
+        Key::CameraLowDesc => "Low is 360p",
+        Key::CameraMedium => "Medium",
+        Key::CameraMediumDesc => "Medium is 720p",
+        Key::CameraHigh => "High",
+        Key::CameraHighDesc => "High is 1080p",
+        Key::CameraSource => "Source",
+        Key::CameraSourceDesc => "Source is what the camera gives, up to 4K",
+        Key::CameraAutoPlay => "Automatically play cameras",
+        Key::CameraAutoPlayDesc => "Off: each camera waits for a click",
+        Key::VideoFormat => "Video format",
+        Key::VideoFormatDesc => {
+            "How your video is packed for the call. Automatic suits most computers"
+        }
+        Key::GraphicsCard => "Graphics card for video",
+        Key::GraphicsCardDesc => "Restart OwnCord to apply",
+        Key::GraphicsCardMissing => "The card you picked is not in this PC, so Auto is used",
+        Key::GraphicsCardFailed => {
+            "OwnCord did not start on the card you picked, so it is back on Auto"
+        }
+        Key::GraphicsCardAuto => "Auto",
+        Key::SettingAutomatic => "Automatic",
+        Key::VideoFormatVp8 => "VP8",
+        Key::VideoFormatH264 => "H.264",
+        Key::VideoFormatVp9 => "VP9",
+        Key::KeybindsToggleCamera => "Turn camera on / off",
+        Key::KeybindsInCallNote => "In a call.",
+        Key::KeybindsFullScreen => "Full screen",
+        Key::KeybindsFullScreenNote => "For the video under the pointer or on the stage.",
+        Key::Live => "LIVE",
         Key::Close => "Close",
         Key::ToastDismiss => "Dismiss notification",
         Key::ToastCopied => "Copied",
@@ -4514,6 +4807,7 @@ fn english(key: Key) -> &'static str {
         Key::ReplyCancel => "Cancel reply",
         Key::DeletePreview => "{author}: {text}",
         Key::ComposerPlaceholderDm => "Message @{name}",
+        Key::ComposerPlaceholderVoice => "Message {channel}",
         Key::DmTyping => "typing…",
         Key::DmEmpty => "No direct messages yet",
         Key::DmFind => "Find a conversation",

@@ -7,12 +7,17 @@ use std::time::Duration;
 use feat_chat::Pictures;
 use feat_connect::ConnectBackend as _;
 use feat_settings::{MicMeter, SettingsActions, StepHeard, VoiceKeysApi};
-use gpui::{App, RenderImage, SharedString, Subscription, Task, WeakEntity};
+use feat_voice_ui::CameraCheck;
+use gpui::{
+    AnyView, App, AppContext as _, Empty, RenderImage, SharedString, Subscription, Task,
+    WeakEntity, Window,
+};
 use owncord_bridge::spawn_tokio;
 use owncord_client::account::{AccountApi, BoxFuture};
 use owncord_client::connection_test::{MicrophoneProbe, StageResult, StageStatus};
 use owncord_client::diagnostics::{self, AppFacts};
 use owncord_client::event_log::Event;
+use owncord_client::graphics::{CardProblem, GraphicsCard};
 use owncord_client::images::ImageState;
 use owncord_client::logs::LogRing;
 use owncord_client::my_uploads::UploadsApi;
@@ -54,6 +59,22 @@ impl SettingsActions for ClientSettings {
 
     fn watch_microphone(&self) -> Option<Box<dyn MicMeter>> {
         Some(Box::new(self.0.watch_microphone()))
+    }
+
+    fn camera_preview(&self, window: &mut Window, cx: &mut App) -> AnyView {
+        match self.2.upgrade() {
+            Some(models) => {
+                let videos = self.0.video();
+                cx.new(|cx| CameraCheck::new(&models, &videos, window, cx))
+                    .into()
+            }
+            // The app is closing.
+            None => cx.new(|_| Empty).into(),
+        }
+    }
+
+    fn graphics_cards(&self, cx: &mut App) -> (Task<Vec<GraphicsCard>>, Option<CardProblem>) {
+        crate::graphics::choices(cx)
     }
 
     fn reset_external_content(&self, cx: &mut App) {

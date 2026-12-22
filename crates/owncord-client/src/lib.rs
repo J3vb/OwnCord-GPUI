@@ -22,6 +22,7 @@ pub mod downloads;
 pub mod error;
 pub mod event_log;
 pub mod flow;
+pub mod graphics;
 pub mod images;
 pub mod import;
 pub mod layout;

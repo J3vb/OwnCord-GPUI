@@ -690,7 +690,7 @@ main_at_bottom, dm_at_bottom }` to the client over a `watch`. Core derives from
 | `Typing` | channel | set changes (<= 1 Hz) |
 | `VoicePanel` | app | call ownership, timer, ping, secured state |
 | `Speaking` | session | speaking set (mailbox-fed, <= 10 Hz) |
-| `VideoTile` | track subscription | mailbox dirty |
+| `VideoTile` | one `VideoView` (section 9.6) | its view changed |
 | `ComposerDrafts` | app, one draft per `DraftKey` (sign-in, conversation) | nothing observes it: the composer parks and takes back its text, picked mentions and reply; sign-in seeds it with the drafts kept on disk (D-273); a session end drops that sign-in's drafts |
 | `Settings` | app | mirror of `SettingsStore`, per key group |
 | `Navigator` | app | navigation changes |
@@ -1439,16 +1439,29 @@ livekit-net 0.2.0 offers a process-global hook (`set_ws_client`,
 ### 9.6 Video into GPUI
 
 ```
-NativeVideoStream (libwebrtc) ─► per-subscription task ─► Mailbox slot: refcounted I420 frame + generation
-                                                             │ store, set dirty, wake foreground
-foreground task notifies VideoTile ─► take on draw ─► convert (video thread) ─► render image ─► draw
+VideoView (tile, pop-out) ─► size wanted ─► engine ─► media server sends the copy that covers it
+NativeVideoStream (libwebrtc) ─► reader task ─► newest frame of the track
+                                                       │ unparks
+VideoView::take ◄── one BGRA picture per view ◄── `oc-video` thread (scale, convert, turn)
 ```
 
-- The slot holds the refcounted I420 frame (no work on tokio workers). Each
-  subscription has a generation; a frame from an ended subscription cannot
-  overwrite the "ended" state.
-- **Path B (stock GPUI, spike and early phases):** scale and convert I420 to
-  BGRA at the tile's pixel size in one pass on the `oc-video` thread. Each frame
+- `VoiceEngine::video` hands out `VideoViews` (`owncord-voice-api`, D-280).
+  Each place that shows a camera or a screen opens a `VideoView`, tells it its
+  size in pixels (`None` while it is not visible), waits on `changed` and
+  takes the newest picture. A source is received only while a view of it is
+  open, once for all its views; a tile and its pop-out share a stream.
+- Nothing queues. A track keeps its newest frame, and a view gets the next
+  picture after it took the last one, so a slow screen costs frames, never
+  memory or delay. A feed belongs to one subscription: pictures of one that
+  ended or was replaced no longer reach the views.
+- What the views want reaches the room at once when it is more, and after
+  500 ms when it is less (smaller, hidden, closed), in steps of 32 pixels. A
+  source nobody looks at is paused at the media server, not unsubscribed
+  (G-643); one nobody opened is never subscribed.
+- Only publications encrypted with the call's scheme are received (D-257);
+  the view of any other says `Refused`.
+- **Path B (stock GPUI, spike and early phases):** `oc-video` scales and
+  converts I420 to BGRA at the view's pixel size. Each picture
   becomes a new GPUI render image (GPUI allocates a new image id and atlas
   entry per image); the previous one is released explicitly with
   `Window::drop_image`. Path B allocates per frame; simulcast layer choice and
@@ -1459,22 +1472,22 @@ foreground task notifies VideoTile ─► take on draw ─► convert (video thr
   earliest (O6).
 - **Path C (zero-copy native buffers):** phase 5 at the earliest, only if
   measurements demand it.
-- Ceilings (16,384 px side, 33 MP) before allocating. Tiles not visible
-  unsubscribe or request the lowest layer; layers follow tile size with 500 ms
-  hysteresis. Local previews use the same path, capped to tile size and 30 fps.
-- Pop-out tiles are separate GPUI windows observing the same `VideoTile`.
+- Ceilings (16,384 px side, 8K) before allocating. Local previews use the
+  same path, capped to tile size and 30 fps.
+- Pop-out tiles are separate GPUI windows with a view of their own.
+- The call announces the video formats libwebrtc finds a decoder for on this
+  PC, out of VP8, H.264 and VP9 (D-281).
 
 ### 9.7 Capture
 
 | Source | Linux | Windows |
 | --- | --- | --- |
-| Camera | GStreamer (v4l2/PipeWire), ported | Media Foundation; library chosen in the voice lane by a short spike (D-15) |
+| Camera | GStreamer (v4l2/PipeWire), ported | Media Foundation, our own reader (D-283) |
 | Screen and window | libwebrtc `DesktopCapturer`: PipeWire + portal on Wayland (needs `glib-main-loop`, GPUI runs no GLib loop), X11 capturer with in-app picker | libwebrtc `DesktopCapturer` (WGC/DXGI) with in-app picker |
 | App audio | PulseAudio protocol per-app capture (X11), session audio on Wayland | WASAPI process loopback (ported) |
 | Music share track | ported | ported |
 
-Codecs as today (VP8 default, H.264, VP9; AV1/H.265 gated); decode
-capabilities announced as today.
+Codecs as today (VP8 default, H.264, VP9; AV1/H.265 gated).
 
 ### 9.8 Other media
 

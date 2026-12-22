@@ -57,7 +57,7 @@ fn open(cx: &mut TestAppContext) -> Rig {
     });
     let mut registry = DestinationRegistry::new();
     let card = cx.update(|cx| {
-        feat_chat::register(&mut registry, models.clone(), chat.clone(), cx);
+        feat_chat::register(&mut registry, models.clone(), chat.clone(), None, cx);
         let card = cx.new(|cx| CallCard::new(models.clone(), chat, cx));
         call_keys::start(card.clone(), models.clone(), cx).detach();
         card

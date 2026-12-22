@@ -496,6 +496,9 @@ pub struct VoiceParticipantRow {
     marks: Vec<ParticipantMark>,
     end: Option<AnyElement>,
     menu: Option<OpenMenu>,
+    camera: bool,
+    live: bool,
+    on_click: Option<ClickHandler>,
 }
 
 /// Opens a menu at a window point.
@@ -511,6 +514,9 @@ impl VoiceParticipantRow {
             marks: Vec::new(),
             end: None,
             menu: None,
+            camera: false,
+            live: false,
+            on_click: None,
         }
     }
 
@@ -534,6 +540,35 @@ impl VoiceParticipantRow {
         self.menu = Some(Box::new(f));
         self
     }
+
+    /// The handler for a click (their video opens).
+    #[must_use]
+    pub fn on_click(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(Box::new(f));
+        self
+    }
+
+    /// Their camera is on, and they share their screen (UI-74).
+    #[must_use]
+    pub fn video(mut self, camera: bool, live: bool) -> Self {
+        (self.camera, self.live) = (camera, live);
+        self
+    }
+}
+
+/// The red "LIVE" of someone who shares their screen.
+pub fn live_badge(cx: &App) -> gpui::Div {
+    let t = Theme::of(cx);
+    div()
+        .debug_selector(|| "live-badge".into())
+        .flex_none()
+        .px(px(5.))
+        .rounded(px(4.))
+        .bg(t.colors.danger_fill)
+        .text_size(t.text.xs)
+        .font_weight(FontWeight::BOLD)
+        .text_color(t.colors.on_fill)
+        .child(Text::new(Key::Live).resolve())
 }
 
 impl RenderOnce for VoiceParticipantRow {
@@ -555,14 +590,15 @@ impl RenderOnce for VoiceParticipantRow {
             .gap(t.space.s2)
             .text_size(t.text.md)
             .text_color(t.colors.text_muted)
-            .when_some(self.menu, |d, open| {
+            .when(self.menu.is_some() || self.on_click.is_some(), |d| {
                 let hover = t.colors.bg_hover;
-                d.rounded(t.radius.sm)
-                    .hover(move |s| s.bg(hover))
-                    .on_mouse_down(MouseButton::Right, move |ev, window, cx| {
-                        cx.stop_propagation();
-                        open(ev.position, window, cx);
-                    })
+                d.rounded(t.radius.sm).hover(move |s| s.bg(hover))
+            })
+            .when_some(self.menu, |d, open| {
+                d.on_mouse_down(MouseButton::Right, move |ev, window, cx| {
+                    cx.stop_propagation();
+                    open(ev.position, window, cx);
+                })
             })
             .child(avatar)
             .child(div().flex_1().min_w_0().truncate().child(self.name))
@@ -581,7 +617,20 @@ impl RenderOnce for VoiceParticipantRow {
                         d.tooltip(crate::kit::tooltip(Text::new(key).resolve()))
                     })
             }))
+            .when(self.camera, |d| {
+                d.child(
+                    div()
+                        .debug_selector(|| "participant-camera".into())
+                        .flex_none()
+                        .child(icon(IconName::Video).size(px(14.))),
+                )
+            })
+            .when(self.live, |d| d.child(live_badge(cx)))
             .children(self.end)
+            .when_some(self.on_click, |d, f| {
+                d.cursor_pointer()
+                    .on_click(move |_, window, cx| f(window, cx))
+            })
     }
 }
 

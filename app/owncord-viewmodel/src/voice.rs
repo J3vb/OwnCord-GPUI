@@ -13,8 +13,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use owncord_client::types::{
-    CallMedia, CallStatus, ChannelId, EngineState, SessionId, UserId, VoiceError, VoiceQuality,
-    VoiceStateRow, WsErrorCode,
+    CallMedia, CallStatus, CameraState, ChannelId, EngineState, SessionId, UserId, VoiceError,
+    VoiceQuality, VoiceStateRow, WsErrorCode,
 };
 
 use crate::call_link::{CallLink, Pings};
@@ -333,6 +333,19 @@ impl VoiceCall {
     /// The status last set.
     pub fn status(&self) -> &CallStatus {
         &self.status
+    }
+
+    /// The user's own camera in the held call.
+    pub fn camera(&self) -> CameraState {
+        match &self.status {
+            CallStatus::Held { media, .. } => media.camera,
+            _ => CameraState::Off,
+        }
+    }
+
+    /// Whether this client holds the call: then its camera can go on.
+    pub fn held(&self) -> bool {
+        matches!(self.status, CallStatus::Held { .. })
     }
 
     /// The user's own mute and deafen.
@@ -685,17 +698,7 @@ impl VoiceRoster {
 
     /// Who is in `channel`, in the order they arrived.
     pub fn in_channel(&self, channel: ChannelId) -> Vec<UserId> {
-        let mut out: Vec<(u64, UserId)> = self
-            .rows
-            .iter()
-            .filter(|r| r.channel_id == channel)
-            .map(|r| {
-                let at = self.arrived.get(&r.user_id).map_or(u64::MAX, |a| a.1);
-                (at, r.user_id)
-            })
-            .collect();
-        out.sort_unstable();
-        out.into_iter().map(|(_, u)| u).collect()
+        self.rows_in(channel).iter().map(|r| r.user_id).collect()
     }
 
     /// The server's row of `user`.
@@ -751,6 +754,15 @@ impl VoiceRoster {
         }
     }
 
+    /// The rows of everybody in `channel`, in the order they arrived.
+    pub fn rows_in(&self, channel: ChannelId) -> Vec<&VoiceStateRow> {
+        let mut rows: Vec<&VoiceStateRow> = (self.rows.iter())
+            .filter(|r| r.channel_id == channel)
+            .collect();
+        rows.sort_by_key(|r| self.arrived.get(&r.user_id).map_or(u64::MAX, |a| a.1));
+        rows
+    }
+
     /// The participants of each voice channel: their names from `name`
     /// (empty when the member is not known yet), the ring lit for everyone
     /// in `speaking`.
@@ -767,6 +779,8 @@ impl VoiceRoster {
                 user: r.user_id,
                 name: name(r.user_id).unwrap_or_else(|| Arc::from("")),
                 speaking: speaking.contains(&r.user_id),
+                camera: r.camera,
+                live: r.screenshare,
                 silence: silence(r),
                 shield: None,
             });
