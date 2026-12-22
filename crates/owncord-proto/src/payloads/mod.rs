@@ -63,8 +63,8 @@ pub use moderation::{
 };
 pub use polls::{PollCount, PollCreateOk, PollEndOk, PollUpdate, PollVoteOk};
 pub use presence::{
-    Presence, PresenceBatch, PresenceUpdate, ReadyActivity, ReadyListening, Typing, UserStatus,
-    WireActivity, WireListening,
+    Presence, PresenceBatch, PresenceUpdate, ReadyActivity, ReadyListening, Typing, TypingStart,
+    UserStatus, WireActivity, WireListening,
 };
 pub use read_state::{ActivityEntry, ChannelActivity, MarkRead, MentionCount, ReadState};
 pub use ready::{
