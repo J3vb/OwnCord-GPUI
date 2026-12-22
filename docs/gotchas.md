@@ -196,6 +196,13 @@ Neutral, factual wording only: this repository is public.
 - Date: 2026-12-22; Status: workaround (re-check per LiveKit bump).
 - Refs: livekit 0.13.0 `src/room/mod.rs` (`handle_speakers_changed`), `crates/owncord-voice/src/room/livekit.rs`.
 
+### G-611 The SDK does not say that the media server withdrew a published track
+- Symptom: after a moderator's mute is lifted the user's microphone looks live and nobody hears it.
+- Cause: OwnCord takes the microphone source out of the participant's permission, which makes the media server drop the publication; livekit 0.13.0 has no handler for that message, so the local publication stays. A restored permission does not bring the track back.
+- Fix: follow `RoomEvent::ParticipantPermissionChanged` of the local participant (and its permission at the join): end the publication when the microphone source goes and publish a new one when it returns. A republish the SDK makes after a full reconnect can fail too, with only a log line; compare the track with `track_publications()` once the room is back.
+- Date: 2026-12-22; Status: workaround (re-check per LiveKit bump).
+- Refs: livekit 0.13.0 `src/rtc_engine/rtc_session.rs` (signal messages), `src/room/mod.rs` (`handle_restarted`), `crates/owncord-voice/src/engine/task.rs` (`mic_permission`, `check_microphone`).
+
 ### G-202 livekit-net's `has_ws_client()` is true for anyone's client
 - Symptom: a readiness check built on `has_ws_client() && has_http_client()` alone would pass after another crate in the process registered its own (unpinned) client first.
 - Cause: livekit-net 0.2.0 reports that some client is registered, not whose; and the first registration wins (G-012).
@@ -710,6 +717,13 @@ Neutral, factual wording only: this repository is public.
 - Fix: free space (delete `target/debug/incremental` and stale test binaries, or `cargo clean`), and on a small disk build with `CARGO_INCREMENTAL=0`.
 - Date: 2026-12-17; Status: workaround (developer machines).
 - Refs: rustc 1.100.1, GNU ld.
+
+### G-612 Two worktrees with one `CARGO_TARGET_DIR` build each other's old code
+- Symptom: `cargo check` in a second git worktree reports fields and variants missing that are in its files.
+- Cause: cargo keys a workspace crate by its path inside the workspace and compares file times, so a build from the other worktree counts as up to date when it is newer than the last edit here.
+- Fix: a target directory per worktree, or `git ls-files '*.rs' | xargs touch` after switching.
+- Date: 2026-12-22; Status: workaround.
+- Refs: cargo's fingerprint check on `CARGO_TARGET_DIR`.
 
 ## Voice interop
 
@@ -1233,7 +1247,7 @@ Neutral, factual wording only: this repository is public.
 
 ### G-381 The B5 scroll gate trips on runner noise
 - Symptom: the Perf job's B5 gate (draw p99 <= 6 ms) failed on PRs that touch nothing on the scroll path: p99 7.32 then 6.47 ms on one PR, 5.41 to 6.05 ms on others, with p50 moving 2.8 to 4.3 ms together.
-- Cause: a shared GitHub runner under lavapipe has a few ms of run-to-run noise, which is close to the gate.
+- Cause: partly run-to-run noise on a shared GitHub runner under lavapipe, but mostly a real slowdown that had landed the same day and moved every run close to the gate (G-383).
 - Fix: the job runs the fling up to three times and passes on the first run under the gate (`.github/workflows/perf.yml`). Noise only adds time, so a real regression still fails all three.
 - Date: 2026-12-19; Status: fixed.
 - Refs: `app/owncord-app/examples/scroll.rs` (`SCROLL_GATE_P99_MS`).
@@ -1244,6 +1258,13 @@ Neutral, factual wording only: this repository is public.
 - Fix: `CaptureFront::on_input` does not queue samples while muted (`crates/owncord-voice/src/audio/capture.rs`); test `samples_delivered_while_muted_are_not_sent_after_the_unmute`.
 - Date: 2026-12-19; Status: fixed.
 - Refs: `crates/owncord-voice/src/audio/tests.rs`.
+
+### G-383 A hidden hover bar on every message row made scrolling twice as slow
+- Symptom: B5 went from p50 1.4 and p99 2.3 ms to 2.8 and 5.0 ms on the same kind of runner host on 2026-12-19, and the scheduled runs on main failed. It looked like runner noise (G-381, G-468).
+- Cause: each visible message row built its hover bar (about eight buttons with tooltips and a menu) and hid it with `invisible()` until the row was hovered. An invisible element is still built, laid out and prepainted on every frame; only its paint is skipped.
+- Fix: `MessageRowView::toolbar` takes a builder, and an element over the row runs it only when the pointer is inside the row or the bar's own menu is open. On a 4-core container under lavapipe p50 went from 6.4 to 4.0 ms and p99 from 13.8 to 8.1 ms; on an Azure runner from about 4.2 and 7 ms to 2.4 and 4.0 ms. Build what shows on hover this way; don't hide it with `invisible()` in a list.
+- Date: 2026-12-22; Status: fixed.
+- Refs: `app/owncord-ui/src/components.rs` (`HoverSlot`), `app/features/feat-chat/tests/shell.rs` (`only_the_hovered_row_builds_a_bar_and_its_menu_keeps_it`).
 
 ## Real-server scenarios
 
@@ -1624,9 +1645,10 @@ Neutral, factual wording only: this repository is public.
 ### G-468 The B5 scroll gate fails on whole runner hosts, not single runs
 - Symptom: from the evening of 2026-12-19 every Perf run of several branches failed all three B5 tries (p99 7 to 8.3 ms, mean layout about 0.8 ms against 0.43), whatever the diff, while the same commits passed on a re-run (about 5 ms).
 - Cause: `ubuntu-24.04` jobs land on two kinds of host. The job log's package mirror tells them apart: on `*.ec2.archive.ubuntu.com` hosts B5 measured 4.9 to 5.2 ms in every run; on `azure.archive.ubuntu.com` hosts 6.3 to 8.3 ms, nearly always over the 6 ms gate. The three tries of G-381 run on the same host, so they do not help.
-- Fix: open. Until the gate takes the host into account, a B5 failure on an Azure host says nothing about the change; check the mirror line before reading it as a regression.
-- Date: 2026-12-19; Status: open.
-- Refs: `.github/workflows/perf.yml`, G-381.
+  The host only decided which runs went over: both kinds had become about twice as slow that day (G-383).
+- Fix: G-383. Compare a B5 number with older runs on the same kind of host before calling it noise.
+- Date: 2026-12-19; Status: resolved (2026-12-22).
+- Refs: `.github/workflows/perf.yml`, G-381, G-383.
 
 ## Rich content (lane R)
 

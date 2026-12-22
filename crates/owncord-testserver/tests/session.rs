@@ -1213,6 +1213,7 @@ async fn a_voice_token_waits_for_room_in_a_full_voice_queue() {
             request: owncord_core::new_request_id(),
             channel: ch(10),
             user_initiated: true,
+            password: None,
         })
         .unwrap();
     h.until("joined", Duration::from_secs(5), |h| {
@@ -1797,6 +1798,7 @@ async fn an_error_answering_a_call_frame_never_fails_the_join() {
             request: owncord_core::new_request_id(),
             channel: ch(20),
             user_initiated: true,
+            password: None,
         })
         .unwrap();
     h.handle
