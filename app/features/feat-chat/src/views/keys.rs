@@ -1,0 +1,154 @@
+//! Page Up and Page Down, and typing with nothing selected (D-278).
+
+use gpui::{Context, Window};
+use owncord_ui::Page;
+
+use super::shell::ServerShell;
+
+impl ServerShell {
+    /// The keys no focused element took.
+    pub(super) fn on_key(
+        &mut self,
+        ev: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_overlays(ev, window, cx);
+        self.start_typing(ev, window, cx);
+    }
+
+    /// Page Up and Page Down scroll the messages, also from the message
+    /// box, whose own page keys have nothing to scroll. Not while an input
+    /// method composes: it turns its list of words with them. Returns
+    /// whether the key was used.
+    pub(super) fn scroll_key(
+        &mut self,
+        key: &str,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let towards = match key {
+            "pageup" => Page::Older,
+            "pagedown" => Page::Newer,
+            _ => return false,
+        };
+        let in_composer = self.composer.is_focused(window, cx) && !self.composer.is_composing(cx);
+        if !(in_composer || self.focus.is_focused(window)) || self.overlay.read(cx).depth() > 0 {
+            return false;
+        }
+        let Some(open) = &self.open else {
+            return false;
+        };
+        open.list
+            .clone()
+            .update(cx, |list, cx| list.scroll_page(towards, cx));
+        true
+    }
+
+    /// A letter typed while nothing has the focus goes to the message box,
+    /// and so does what follows it.
+    fn start_typing(
+        &mut self,
+        ev: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.focus.is_focused(window)
+            || self.open.is_none()
+            || self.overlay.read(cx).depth() > 0
+        {
+            return;
+        }
+        match typed(ev) {
+            Typed::No => return,
+            Typed::Text(text) => {
+                self.composer.focus(window, cx);
+                self.composer.insert(text, window, cx);
+            }
+            // The system adds the accent to the next letter.
+            Typed::DeadKey => self.composer.focus(window, cx),
+        }
+        // Handled here: the platform would type the letter a second time.
+        cx.stop_propagation();
+    }
+}
+
+/// What a key press means as text.
+#[derive(Debug, PartialEq, Eq)]
+enum Typed<'a> {
+    /// Not text: a shortcut, a named key, the space bar, a held key.
+    No,
+    /// One character.
+    Text(&'a str),
+    /// An accent that waits for its letter.
+    DeadKey,
+}
+
+fn typed(ev: &gpui::KeyDownEvent) -> Typed<'_> {
+    let k = &ev.keystroke;
+    let m = &k.modifiers;
+    // AltGr arrives as Ctrl and Alt on Windows, which marks what it types.
+    let alt_gr = m.control && m.alt && ev.prefer_character_input;
+    if ev.is_held || m.platform || ((m.control || m.alt) && !alt_gr) {
+        return Typed::No;
+    }
+    let Some(text) = k.key_char.as_deref() else {
+        return Typed::No;
+    };
+    let mut chars = text.chars();
+    match (chars.next(), chars.next()) {
+        (Some(c), None) if !c.is_whitespace() && !c.is_control() => {
+            // Without modifiers only a dead key asks for the text route.
+            if ev.prefer_character_input && !alt_gr {
+                Typed::DeadKey
+            } else {
+                Typed::Text(text)
+            }
+        }
+        _ => Typed::No,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{KeyDownEvent, Keystroke, Modifiers};
+
+    use super::{Typed, typed};
+
+    fn press(char: &str, modifiers: Modifiers, text_route: bool) -> KeyDownEvent {
+        KeyDownEvent {
+            keystroke: Keystroke {
+                modifiers,
+                key: "a".into(),
+                key_char: Some(char.into()),
+            },
+            is_held: false,
+            prefer_character_input: text_route,
+        }
+    }
+
+    #[test]
+    fn letters_and_altgr_characters_are_text_and_shortcuts_are_not() {
+        let none = Modifiers::default();
+        let shift = Modifiers::shift();
+        let ctrl = Modifiers::control();
+        let ctrl_alt = Modifiers { alt: true, ..ctrl };
+        assert_eq!(typed(&press("a", none, false)), Typed::Text("a"));
+        assert_eq!(typed(&press("A", shift, false)), Typed::Text("A"));
+        assert_eq!(typed(&press("é", none, false)), Typed::Text("é"));
+        // AltGr on Windows, against a shortcut on the same keys.
+        assert_eq!(typed(&press("@", ctrl_alt, true)), Typed::Text("@"));
+        assert_eq!(typed(&press("a", ctrl_alt, false)), Typed::No);
+        assert_eq!(typed(&press("a", ctrl, false)), Typed::No);
+        assert_eq!(typed(&press("a", Modifiers::alt(), false)), Typed::No);
+        assert_eq!(typed(&press("a", Modifiers::command(), false)), Typed::No);
+        assert_eq!(typed(&press(" ", none, false)), Typed::No);
+        assert_eq!(typed(&press("^", none, true)), Typed::DeadKey);
+        let mut held = press("a", none, false);
+        held.is_held = true;
+        assert_eq!(typed(&held), Typed::No);
+        let mut named = press("a", none, false);
+        named.keystroke.key_char = None;
+        assert_eq!(typed(&named), Typed::No);
+    }
+}

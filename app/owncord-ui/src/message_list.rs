@@ -23,7 +23,8 @@ use std::time::{Duration, Instant};
 use gpui::{
     AnyElement, App, Context, Div, Entity, EventEmitter, InteractiveElement as _, IntoElement,
     ListAlignment, ListOffset, ListState, ParentElement as _, Pixels, Render,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, div, list, px,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, div, list, point,
+    px,
 };
 use owncord_client::types::{HistoryEdge, MessageId, MessageKey};
 use owncord_viewmodel::{ListChange, MessageWindow, WindowRow};
@@ -45,6 +46,9 @@ const RETRY_FAILED_AFTER: Duration = Duration::from_secs(2);
 /// How far beyond the viewport rows are laid out, so a fast fling does not
 /// show blank space.
 const OVERDRAW: Pixels = px(800.);
+
+/// How much of the visible height Page Up and Page Down scroll.
+const PAGE_FRACTION: f32 = 0.875;
 
 /// What the older end says shows this close to the oldest held row: a page
 /// is asked for well ahead, and most readers never see it load.
@@ -110,6 +114,15 @@ pub fn empty_state(w: &MessageWindow) -> Option<EmptyState> {
         (true, HistoryEdge::Failed) => Some(EmptyState::Failed),
         (true, _) => Some(EmptyState::Loading),
     }
+}
+
+/// Which way [`MessageList::scroll_page`] goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    /// Up, to older messages.
+    Older,
+    /// Down, to newer messages.
+    Newer,
 }
 
 /// Where the reader is, by message rather than by index or pixel.
@@ -292,6 +305,36 @@ impl MessageList {
     pub fn scroll_to_end(&mut self, cx: &mut Context<Self>) {
         self.list.set_follow_mode(gpui::FollowMode::Tail);
         self.list.scroll_to_end();
+        cx.notify();
+    }
+
+    /// Scrolls one page towards older or newer rows: [`PAGE_FRACTION`] of
+    /// the visible height, so the last lines read stay in view. Always less
+    /// than [`OVERDRAW`], as rows further out may not be measured yet: the
+    /// list would jump over them, or take their edge for the live edge.
+    pub fn scroll_page(&mut self, towards: Page, cx: &mut Context<Self>) {
+        let height = self.list.viewport_bounds().size.height;
+        let page = (height * PAGE_FRACTION).min(OVERDRAW * PAGE_FRACTION);
+        let following = self.list.is_following_tail();
+        if page <= px(0.) || (following && towards == Page::Newer) {
+            return;
+        }
+        let end = self.list.max_offset_for_scrollbar().y + self.bottom_padding;
+        let top = if following {
+            // The list names the end of its rows as its top here (G-632).
+            end
+        } else {
+            -self.list.scroll_px_offset_for_scrollbar().y
+        };
+        match towards {
+            Page::Newer if top + page >= end => self.scroll_to_end(cx),
+            Page::Newer => self.list.scroll_by(page),
+            Page::Older => self
+                .list
+                .set_offset_from_scrollbar(point(px(0.), (page - top).min(px(0.)))),
+        }
+        let view = self.viewport();
+        self.check_edges(view, cx);
         cx.notify();
     }
 

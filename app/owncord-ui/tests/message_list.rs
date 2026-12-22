@@ -21,7 +21,7 @@ use gpui::{
 use owncord_client::types::{
     ChannelId, Delta, DeltaKind, HistoryEdge, MessageKey, MessageRow, Rev, SessionId, WindowKey,
 };
-use owncord_ui::{Anchor, MessageList, MessageListEvent, RenderRow};
+use owncord_ui::{Anchor, MessageList, MessageListEvent, Page, RenderRow};
 use owncord_viewmodel::{MessageWindow, TimeZone, fixtures};
 
 const CH: i64 = 1;
@@ -551,4 +551,36 @@ fn failed_reads_say_so_and_retry_asks_again(cx: &mut TestAppContext) {
     ends(&mut o, HistoryEdge::Failed, HistoryEdge::End);
     assert!(o.vcx.debug_bounds("message-skeleton").is_none());
     assert_eq!(retry(&mut o), [MessageListEvent::NeedOlder]);
+}
+
+/// Page Up and Page Down leave an eighth of what was read in view, and the
+/// way back ends at the live edge.
+#[gpui::test]
+fn a_page_keeps_the_last_lines_in_view(cx: &mut TestAppContext) {
+    let mut o = open(cx);
+    let page = |o: &mut Open, towards| {
+        o.vcx
+            .update(|_, cx| o.list.update(cx, |l, cx| l.scroll_page(towards, cx)));
+        o.vcx.run_until_parked();
+    };
+    page(&mut o, Page::Older);
+    let above_end = o.vcx.read_entity(&o.list, |l, _| {
+        let s = l.list_state();
+        s.max_offset_for_scrollbar().y + s.scroll_px_offset_for_scrollbar().y
+    });
+    assert_eq!(above_end, px(300. * 0.875));
+
+    let at = o.anchor();
+    page(&mut o, Page::Older);
+    assert_ne!(o.anchor(), at);
+    page(&mut o, Page::Newer);
+    assert_eq!(o.anchor().key, at.key);
+    page(&mut o, Page::Newer);
+    assert!(o.vcx.read_entity(&o.list, |l, _| l.at_bottom()));
+
+    // From the top there is nothing further up.
+    o.scroll_to(0, 0.);
+    let top = o.anchor();
+    page(&mut o, Page::Older);
+    assert_eq!(o.anchor(), top);
 }

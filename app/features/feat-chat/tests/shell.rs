@@ -3968,3 +3968,6 @@ mod rows;
 
 #[path = "shell/kinds.rs"]
 mod kinds;
+
+#[path = "shell/keys.rs"]
+mod keys;

@@ -18,6 +18,7 @@ pub(crate) mod failed_send;
 pub(crate) mod files;
 pub(crate) mod group_dialogs;
 pub(crate) mod group_dm;
+mod keys;
 pub(crate) mod kind_row;
 pub(crate) mod links;
 pub mod message_actions;

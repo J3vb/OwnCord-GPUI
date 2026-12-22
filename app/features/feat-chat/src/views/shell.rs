@@ -170,7 +170,7 @@ pub struct ServerShell {
     /// The unread revision drawn last: only a counter change redraws the
     /// shell, never a typing change.
     unread_rev: u64,
-    focus: FocusHandle,
+    pub(super) focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
     _new_day: Task<()>,
 }
@@ -239,9 +239,17 @@ impl ServerShell {
                 this.remeasure_thread_starters(cx);
                 this.open_pending_thread(cx);
             }),
+            // What had the focus is gone (a closed dialog or panel): the
+            // shell takes it, so its keys keep working (D-278).
+            cx.on_focus_lost(window, |this, window, cx| {
+                if this.overlay.read(cx).depth() == 0 {
+                    window.focus(&this.focus, cx);
+                }
+            }),
         ];
-        // Fields bind Up and Escape to their own actions, which run before
-        // any key listener (G-463), so the shell looks at these keys first.
+        // Fields bind Up, Escape and the page keys to their own actions,
+        // which run before any key listener (G-463), so the shell looks at
+        // these keys first.
         // Up in the empty composer edits the viewer's last message. An
         // Escape that ends an input method's composition is noted here,
         // because the field ends the composition before the listener runs.
@@ -292,6 +300,14 @@ impl ServerShell {
                         || s.editing.as_ref().is_some_and(|e| e.composing(cx))
                         || s.thread_panel.read(cx).composer().is_composing(cx);
                 })),
+                key @ ("pageup" | "pagedown") => {
+                    let scrolled = me
+                        .update(cx, |s, cx| s.scroll_key(key, window, cx))
+                        .unwrap_or(false);
+                    if scrolled {
+                        cx.stop_propagation();
+                    }
+                }
                 _ => {}
             }
         }));
@@ -1112,7 +1128,7 @@ impl ServerShell {
     }
 
     /// Escape closes an open overlay panel; other keys pass.
-    fn close_overlays(
+    pub(super) fn close_overlays(
         &mut self,
         ev: &gpui::KeyDownEvent,
         window: &mut Window,
@@ -1232,7 +1248,7 @@ impl Render for ServerShell {
             .on_action(cx.listener(|this, _: &FocusMessageSearch, window, cx| {
                 this.focus_message_search(window, cx);
             }))
-            .on_key_down(cx.listener(Self::close_overlays))
+            .on_key_down(cx.listener(Self::on_key))
             .relative()
             .size_full()
             .flex()
