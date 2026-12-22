@@ -259,7 +259,20 @@ impl DirectDock {
 
     /// "Message @name" for the popup's conversation.
     pub(super) fn update_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((session, channel)) = self.popup.as_ref().map(|p| (p.session, p.channel)) else {
+        let target = self.popup.as_ref().map(|p| (p.session, p.channel));
+        let reason = self.posting.refresh(
+            &self.models,
+            target,
+            &self.composer,
+            Self::update_placeholder,
+            window,
+            cx,
+        );
+        if let Some(reason) = reason {
+            self.composer.set_placeholder(reason, window, cx);
+            return;
+        }
+        let Some((session, channel)) = target else {
             return;
         };
         let text = super::dm_data::dm_placeholder(&self.models, session, channel, cx);
@@ -275,6 +288,9 @@ impl DirectDock {
         let Some(open) = self.popup.as_ref() else {
             return;
         };
+        if self.posting.locked() {
+            return;
+        }
         let (session, channel) = (open.session, open.channel);
         let text = self.outgoing(cx);
         if text.trim().is_empty() {
@@ -425,6 +441,7 @@ impl DirectDock {
                         .flex_none()
                         .px(t.space.s3)
                         .pb(t.space.s3)
+                        .children(self.posting.line(&self.composer, cx))
                         .children(self.ring.read(cx).bar(&self.ring, cx))
                         .child(self.composer.render_with(
                             "dm-composer".into(),

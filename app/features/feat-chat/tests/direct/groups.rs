@@ -762,6 +762,7 @@ fn the_message_box_names_the_group_and_waits_for_the_connection(cx: &mut TestApp
         &mut r,
         ConnectionState::Connected {
             attempt: AttemptId(2),
+            restart_at: None,
         },
     );
     assert_eq!(boxes(&mut r), ["Message Crew", "Message @ann0"]);

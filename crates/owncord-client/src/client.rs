@@ -86,7 +86,7 @@ pub struct ClientTimings {
     /// How long `connect` waits for the UI to acknowledge the previous
     /// session's `SessionEnded` barrier (5 s).
     pub barrier: Duration,
-    /// Step 4 of a sign-out: the logout call (2 s).
+    /// Step 4 of a sign-out or forget: the logout call (2 s).
     pub logout: Duration,
     /// Process shutdown step 2 as a whole: every teardown, then the voice
     /// engine closed and joined (3 s, section 3.6).
@@ -1192,11 +1192,11 @@ impl ClientHandle {
         Ok(rx)
     }
 
-    /// Sets the viewer's own status in `session` (`None` keeps the one
-    /// last chosen, else `current`, the one the server last sent) and, when
-    /// `custom_status` is `Some`, its custom status line (`""` clears it).
-    /// Changes wait for the server's one-per-10-s budget; the member list
-    /// shows the new status once the server's `presence` comes back (UI-14).
+    /// Sets the viewer's own status in `session` (`None` keeps the one in
+    /// force) and, when `custom_status` is `Some`, its custom status line
+    /// (`""` clears it). Changes wait for the server's one-per-10-s budget;
+    /// the viewer's member row shows the new status at once, the line once
+    /// the server's `presence` comes back (UI-14).
     /// [`UserStatus::Offline`] is not a choice and is ignored.
     ///
     /// # Errors
@@ -1207,7 +1207,6 @@ impl ClientHandle {
         session: SessionId,
         status: Option<UserStatus>,
         custom_status: Option<String>,
-        current: UserStatus,
     ) -> Result<(), ClientError> {
         let status = status.filter(|s| *s != UserStatus::Offline);
         if status.is_none() && custom_status.is_none() {
@@ -1218,7 +1217,6 @@ impl ClientHandle {
             .command(SessionCommand::SetPresence(PresenceChange {
                 status,
                 custom_status,
-                current,
             }))?)
     }
 
@@ -2027,8 +2025,8 @@ async fn teardown_steps(
     report
 }
 
-/// Removes the account's keychain entries and directories, then (sign-out)
-/// asks the server to end the sign-in with the session's token.
+/// Removes the account's keychain entries and directories, then asks the
+/// server to end the sign-in with the session's token.
 async fn remove_account(
     timings: &ClientTimings,
     kind: TeardownKind,
@@ -2063,13 +2061,11 @@ async fn remove_account(
     .await
     .unwrap_or(false);
     report.cleanup_failed |= !removed;
-    if kind == TeardownKind::SignOut {
-        let logout = account.api.logout(token);
-        report.logout_failed = !matches!(
-            tokio::time::timeout(timings.logout, logout).await,
-            Ok(Ok(()))
-        );
-    }
+    let logout = account.api.logout(token);
+    report.logout_failed = !matches!(
+        tokio::time::timeout(timings.logout, logout).await,
+        Ok(Ok(()))
+    );
 }
 
 /// Opens the account's blob cache off the async threads; a cache that does

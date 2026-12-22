@@ -804,7 +804,7 @@ pub fn main_pane(
         (None, None) => (SharedString::default(), None),
     };
     // Offline, what is shown stays readable but dimmed (UI-07).
-    let offline = super::offline::shown_lost(&shell.models, cx).is_some();
+    let offline = super::offline::is_offline(&shell.models, cx);
     let messages = div()
         .flex_1()
         .min_h_0()
@@ -880,6 +880,7 @@ pub fn main_pane(
                 .px(t.space.s4)
                 .pb(t.space.s4)
                 .children(super::message_actions::reply_bar(shell, cx))
+                .children(shell.posting.line(&shell.composer, cx))
                 .children(shell.ring.read(cx).bar(&shell.ring, cx))
                 .child(
                     shell

@@ -70,7 +70,7 @@ pub(super) fn dm_placeholder(
     channel: ChannelId,
     cx: &App,
 ) -> Text {
-    if super::offline::shown_lost(models, cx).is_some() {
+    if super::offline::is_offline(models, cx) {
         return Text::new(Key::ComposerOffline);
     }
     let m = models.read(cx);

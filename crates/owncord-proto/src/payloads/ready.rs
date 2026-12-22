@@ -112,12 +112,17 @@ pub struct ReadyChannel {
     /// above.
     #[serde(default)]
     pub can_react: Option<bool>,
-    /// Slow mode: seconds between a member's messages, `0` when off.
-    #[serde(default)]
-    pub slow_mode: u32,
-    /// Slow mode does not hold the caller back. Absent as above.
+    /// The caller is not held to slow mode. Absent as above.
     #[serde(default)]
     pub can_bypass_slow_mode: Option<bool>,
+    /// Slow mode: the least seconds between two messages of one member; `0`
+    /// is off.
+    #[serde(default)]
+    pub slow_mode: u32,
+    /// A voice channel's own text chat choice, `"on"` or `"off"`; absent
+    /// while it follows the server's switch.
+    #[serde(default)]
+    pub text_chat: Option<String>,
     /// Unread messages, capped at 100 (text, announcement, voice).
     #[serde(default)]
     pub unread_count: Option<u32>,
@@ -229,6 +234,10 @@ pub struct Ready {
     /// (show none).
     #[serde(default)]
     pub member_timeouts: Option<Entries<WireTimeout>>,
+    /// When the viewer's new-member wait ends (RFC 3339 UTC); present only
+    /// while it runs. Until then every channel's `can_send` is false.
+    #[serde(default, deserialize_with = "super::wire::opt_time")]
+    pub new_member_wait_until: Option<String>,
     /// Games being played; absent without the `game_activity` capability.
     #[serde(default)]
     pub activities: Option<Entries<ReadyActivity>>,

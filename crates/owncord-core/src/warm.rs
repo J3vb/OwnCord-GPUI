@@ -1,6 +1,6 @@
 //! Warm start (sections 8 "Startup" and 11.1, O-08, D-194): the channel
-//! tree, the unread counters and the last channel of an account, kept on
-//! disk so the next session shows them before the server answers.
+//! tree, the unread counters and the last channel of an account, and
+//! whether its Idle was chosen (D-265), kept on disk so the next session shows them before the server answers.
 //!
 //! The session seeds its state from a [`WarmStart`] when it starts and
 //! hands a fresh one to its [`WarmSink`] at most every
@@ -36,6 +36,9 @@ pub struct WarmStart {
     pub unread: Vec<(ChannelId, UnreadRow)>,
     /// The channel open in the main pane last.
     pub last_channel: Option<ChannelId>,
+    /// The viewer's Idle was chosen, not automatic
+    /// ([`crate::presence::PresenceOut::idle_chosen`]).
+    pub idle_chosen: bool,
 }
 
 /// Saves a session's [`WarmStart`].
@@ -95,11 +98,12 @@ impl WarmStart {
         ChannelRow {
             topic: None,
             can_send: None,
+            can_bypass_slow_mode: None,
+            slow_mode: 0,
+            text_chat: None,
             can_delete_others: None,
             can_pin: None,
             can_react: None,
-            slow_mode: 0,
-            can_bypass_slow_mode: None,
             ..row.clone()
         }
     }
@@ -131,11 +135,12 @@ impl WarmStart {
                 position: c.position,
                 topic: None,
                 can_send: None,
+                can_bypass_slow_mode: None,
+                slow_mode: 0,
+                text_chat: None,
                 can_delete_others: None,
                 can_pin: None,
                 can_react: None,
-                slow_mode: 0,
-                can_bypass_slow_mode: None,
                 nsfw: c.nsfw,
                 private: c.private,
                 nsfw_acknowledged: c.nsfw_acknowledged,
@@ -169,6 +174,7 @@ impl WarmStart {
             channels,
             unread,
             last_channel,
+            idle_chosen: file.idle_chosen,
         }
     }
 
@@ -207,6 +213,7 @@ impl WarmStart {
                 })
                 .collect(),
             last_channel: self.last_channel.map(ChannelId::get),
+            idle_chosen: self.idle_chosen,
         }
     }
 }
@@ -226,11 +233,12 @@ mod tests {
             position,
             topic: None,
             can_send: None,
+            can_bypass_slow_mode: None,
+            slow_mode: 0,
+            text_chat: None,
             can_delete_others: None,
             can_pin: None,
             can_react: None,
-            slow_mode: 0,
-            can_bypass_slow_mode: None,
             nsfw: true,
             private: false,
             nsfw_acknowledged: true,
@@ -252,6 +260,7 @@ mod tests {
             channels: vec![row(5, "general", 1), row(6, "memes", 2)],
             unread: vec![(ChannelId::new(6).unwrap(), unread(4))],
             last_channel: ChannelId::new(6),
+            idle_chosen: true,
         };
         assert_eq!(WarmStart::from_file(&warm.to_file()), warm);
     }
@@ -262,6 +271,7 @@ mod tests {
             channels: vec![row(5, "general", 1)],
             unread: vec![(ChannelId::new(5).unwrap(), unread(500))],
             last_channel: None,
+            idle_chosen: false,
         }
         .to_file();
         let good = file.channels[0].clone();

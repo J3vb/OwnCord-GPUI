@@ -117,7 +117,6 @@ impl ChatActions for NoChat {
         _: SessionId,
         _: Option<owncord_client::types::UserStatus>,
         _: Option<String>,
-        _: owncord_client::types::UserStatus,
         _: &mut App,
     ) {
     }

@@ -38,6 +38,15 @@ pub struct ChannelRow {
     pub topic: Option<Arc<str>>,
     /// The viewer may post; `None` when the server did not say.
     pub can_send: Option<bool>,
+    /// Slow mode does not hold the viewer; `None` when the server did not
+    /// say.
+    pub can_bypass_slow_mode: Option<bool>,
+    /// The least seconds between two messages of one member (slow mode);
+    /// `0` is off.
+    pub slow_mode: u32,
+    /// A voice channel's own text chat choice; `None` follows the server's
+    /// switch ([`ServerPolicies::voice_text_chat`]).
+    pub text_chat: Option<bool>,
     /// The viewer may delete other members' messages; `None` when the
     /// server did not say (DMs, older servers).
     pub can_delete_others: Option<bool>,
@@ -45,11 +54,6 @@ pub struct ChannelRow {
     pub can_pin: Option<bool>,
     /// The viewer may react; `None` when the server did not say.
     pub can_react: Option<bool>,
-    /// Slow mode: seconds between a member's messages, `0` when off.
-    pub slow_mode: u32,
-    /// Slow mode does not hold the viewer back; `None` when the server did
-    /// not say.
-    pub can_bypass_slow_mode: Option<bool>,
     /// NSFW label.
     pub nsfw: bool,
     /// Lock flag.
@@ -75,11 +79,16 @@ impl ChannelRow {
             position: c.position,
             topic: c.topic.as_deref().map(Arc::from),
             can_send: c.can_send,
+            can_bypass_slow_mode: c.can_bypass_slow_mode,
+            slow_mode: c.slow_mode,
+            text_chat: match c.text_chat.as_deref() {
+                Some("on") => Some(true),
+                Some("off") => Some(false),
+                _ => None,
+            },
             can_delete_others: c.can_delete_others,
             can_pin: c.can_pin,
             can_react: c.can_react,
-            slow_mode: c.slow_mode,
-            can_bypass_slow_mode: c.can_bypass_slow_mode,
             nsfw: c.nsfw,
             private: c.private,
             nsfw_acknowledged: c.nsfw_acknowledged,
@@ -93,10 +102,10 @@ impl ChannelRow {
     pub fn updated_by(&self, c: &ReadyChannel) -> Self {
         let mut next = Self::from_wire(c);
         next.can_send = next.can_send.or(self.can_send);
+        next.can_bypass_slow_mode = next.can_bypass_slow_mode.or(self.can_bypass_slow_mode);
         next.can_delete_others = next.can_delete_others.or(self.can_delete_others);
         next.can_pin = next.can_pin.or(self.can_pin);
         next.can_react = next.can_react.or(self.can_react);
-        next.can_bypass_slow_mode = next.can_bypass_slow_mode.or(self.can_bypass_slow_mode);
         // Per viewer: only `ready` and `nsfw_ack` carry it.
         next.nsfw_acknowledged = self.nsfw_acknowledged;
         next
@@ -914,7 +923,7 @@ impl fmt::Debug for RoleRow {
 pub struct MemberTimeout {
     /// The member.
     pub user: UserId,
-    /// When it ends, Unix ms.
+    /// When it ends, Unix ms on this device's clock.
     pub expires_at_ms: i64,
 }
 
@@ -1166,6 +1175,9 @@ pub struct ServerPolicies {
     /// The server has threads (`ready.capabilities.threads`): only then
     /// may a message start one.
     pub threads: bool,
+    /// When the viewer's new-member wait ends, Unix ms on this device's
+    /// clock; `None` when there is none.
+    pub new_member_wait_until_ms: Option<i64>,
 }
 
 impl Default for ServerPolicies {
@@ -1185,6 +1197,7 @@ impl Default for ServerPolicies {
             video_fec: false,
             link_cards: false,
             threads: false,
+            new_member_wait_until_ms: None,
         }
     }
 }

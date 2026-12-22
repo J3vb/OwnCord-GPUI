@@ -55,6 +55,7 @@ impl ServerShell {
     ) {
         if !self.focus.is_focused(window)
             || self.open.is_none()
+            || self.posting.locked()
             || self.overlay.read(cx).depth() > 0
         {
             return;

@@ -676,7 +676,8 @@ impl DomainState {
 
     /// The warm start to save: the tree (at most
     /// [`owncord_persist::MAX_SNAPSHOT_CHANNELS`] rows), its counters, and
-    /// `last_channel` when it is still in the tree.
+    /// `last_channel` when it is still in the tree. The status part is the
+    /// session's to fill in.
     pub fn warm_start(&self, last_channel: Option<ChannelId>) -> crate::warm::WarmStart {
         let channels: Vec<ChannelRow> = self
             .channel_tree()
@@ -693,6 +694,7 @@ impl DomainState {
             channels,
             unread,
             last_channel,
+            idle_chosen: false,
         }
     }
 
@@ -785,6 +787,7 @@ impl DomainState {
         self.retain_voice_keys();
         if let Some(offset) = clock_offset_ms {
             self.clock_offset_ms = offset;
+            self.members.set_clock_offset(offset);
         }
         // Typing is not replayed: whatever was shown before is stale.
         out.extend(self.typing.clear());
@@ -1997,6 +2000,21 @@ impl DomainState {
     /// channel the viewer does not see.
     pub fn channel_row(&self, channel: ChannelId) -> Option<&ChannelRow> {
         self.channels.get(&channel).map(|c| &**c)
+    }
+
+    /// The next outbox entry to write and when its turn is: slow mode
+    /// spaces the messages queued for a channel that holds the viewer to it.
+    pub fn outbox_due(
+        &self,
+        now: tokio::time::Instant,
+    ) -> Option<(tokio::time::Instant, ClientMessageId)> {
+        self.outbox.next_due(now, |channel| {
+            let secs = self
+                .channel_row(channel)
+                .filter(|c| c.can_bypass_slow_mode != Some(true))
+                .map_or(0, |c| c.slow_mode);
+            std::time::Duration::from_secs(u64::from(secs))
+        })
     }
 
     /// The channel of an outbox entry.

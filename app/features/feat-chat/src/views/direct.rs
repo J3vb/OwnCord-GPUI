@@ -34,6 +34,7 @@ pub struct DirectDock {
     pub(super) shell: WeakEntity<ServerShell>,
     /// The popup's composer.
     pub(super) composer: owncord_ui::ComposerEditor,
+    pub(super) posting: super::posting::PostingGate,
     pub(super) own_typing: super::own_typing::OwnTyping,
     /// The ring in the popup's composer (UI-52).
     pub(super) ring: Entity<ComposerRing>,
@@ -129,8 +130,14 @@ impl DirectDock {
                 cx.notify();
             }),
             cx.observe(&activity, |_, _, cx| cx.notify()),
-            cx.observe(&members, |this, _, cx| this.names_moved(cx)),
-            cx.observe(&tree, |this, _, cx| this.names_moved(cx)),
+            cx.observe_in(&members, window, |this, _, window, cx| {
+                this.names_moved(cx);
+                this.update_placeholder(window, cx);
+            }),
+            cx.observe_in(&tree, window, |this, _, window, cx| {
+                this.names_moved(cx);
+                this.update_placeholder(window, cx);
+            }),
             people_search.subscribe(window, cx, |_, ev, _, cx| {
                 if ev == FieldEvent::Changed {
                     cx.notify();
@@ -148,6 +155,7 @@ impl DirectDock {
             chat,
             shell,
             composer,
+            posting: super::posting::PostingGate::default(),
             own_typing: super::own_typing::OwnTyping::default(),
             places: super::conversation::Places::default(),
             carried: owncord_viewmodel::Draft::default(),

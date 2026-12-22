@@ -69,6 +69,18 @@ fn typing_with_nothing_selected_goes_to_the_message_box(cx: &mut TestAppContext)
     assert_eq!(r.text(), "hi there");
 }
 
+/// A locked box takes no letter typed elsewhere either.
+#[gpui::test]
+fn typing_with_nothing_selected_leaves_a_locked_box_alone(cx: &mut TestAppContext) {
+    let mut r = rig(cx, 12);
+    posting(&r.models, &mut r.vcx, 2, (false, true), None);
+    r.click_chat();
+    r.vcx.simulate_input("hi");
+    r.vcx.run_until_parked();
+    assert!(!r.in_composer());
+    assert_eq!(r.text(), "");
+}
+
 /// Another field keeps what is typed in it.
 #[gpui::test]
 fn typing_in_a_field_stays_there(cx: &mut TestAppContext) {
