@@ -27,6 +27,8 @@ use owncord_proto::payloads::CallIncoming;
 use owncord_proto::{ChannelId, UserId, WsErrorCode};
 use tokio::time::Instant;
 
+use crate::rows::clean_name;
+
 /// How long a call rings on both sides.
 pub const RING_WINDOW: Duration = Duration::from_secs(30);
 /// Shortest time between two rings: the server takes one every 3 s from a
@@ -165,7 +167,7 @@ impl Calls {
         let call = IncomingCall {
             channel: f.channel_id,
             from: f.from_user,
-            username: Arc::from(f.username.as_str()),
+            username: clean_name(&f.username),
             until: (now + RING_WINDOW).into_std(),
         };
         let mut out = Vec::new();

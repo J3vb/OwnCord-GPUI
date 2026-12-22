@@ -262,3 +262,26 @@ fn a_page_in_flight_sends_a_held_message_through_a_read() {
         "{d:?}"
     );
 }
+
+#[test]
+fn the_rows_read_around_a_target_show_their_thread_chip() {
+    let mut s = opened();
+    let thread = serde_json::from_value(serde_json::json!({
+        "id": 91, "parent_id": CH, "name": "t", "owner_id": 1,
+        "starter_message_id": 100, "archived": false, "locked": false,
+        "auto_archive_minutes": 1440, "message_count": 0,
+        "last_message_at": null, "created_at": "2026-12-19T00:00:00Z"
+    }))
+    .unwrap();
+    s.apply_thread_created(&thread);
+    s.jump_to(w(), mid(100));
+    let t = s.begin_fetch(w()).unwrap();
+    s.finish_around(t, &around(50..=149, true, true), true, Rev(2));
+    let row = s
+        .window(w())
+        .unwrap()
+        .rows()
+        .find(|r| r.server_id() == Some(mid(100)))
+        .unwrap();
+    assert_eq!(row.thread, ChannelId::new(91));
+}

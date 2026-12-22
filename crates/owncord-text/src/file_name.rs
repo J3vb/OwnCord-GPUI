@@ -59,6 +59,23 @@ fn cap_length(name: &str) -> String {
     }
 }
 
+/// Whether Windows would open a device for `name` instead of a file: its
+/// part before the first dot is `CON`, `PRN`, `AUX`, `NUL`, or `COM` or
+/// `LPT` with one digit, in any case.
+fn is_device_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).trim_end_matches(' ');
+    let stem = stem.to_ascii_uppercase();
+    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || stem
+            .strip_prefix("COM")
+            .or_else(|| stem.strip_prefix("LPT"))
+            .is_some_and(|n| {
+                let mut digits = n.chars();
+                matches!(digits.next(), Some('0'..='9' | '¹' | '²' | '³'))
+                    && digits.next().is_none()
+            })
+}
+
 /// `name` made safe to suggest in a save dialog; [`FALLBACK_FILE_NAME`]
 /// when nothing is left.
 #[must_use]
@@ -75,7 +92,11 @@ pub fn clean_file_name(name: &str) -> String {
             }
         })
         .collect();
-    let capped = cap_length(trim_dots_and_spaces(&replaced));
+    let mut safe = trim_dots_and_spaces(&replaced).to_owned();
+    if is_device_name(&safe) {
+        safe.insert(0, '_');
+    }
+    let capped = cap_length(&safe);
     let capped = trim_dots_and_spaces(&capped);
     if capped.is_empty() {
         FALLBACK_FILE_NAME.to_owned()
@@ -99,6 +120,23 @@ mod tests {
         assert_eq!(clean_file_name("  ..hidden. "), "hidden");
         assert_eq!(clean_file_name("..."), FALLBACK_FILE_NAME);
         assert_eq!(clean_file_name("dir/"), FALLBACK_FILE_NAME);
+    }
+
+    #[test]
+    fn a_device_name_is_not_suggested() {
+        for name in [
+            "CON",
+            "nul.txt",
+            "Com1.tar.gz",
+            "lpt¹",
+            "aux .log",
+            " prn. ",
+        ] {
+            assert!(clean_file_name(name).starts_with('_'), "{name}");
+        }
+        for name in ["console.txt", "com.txt", "com10", "nul_.txt", "my.con"] {
+            assert_eq!(clean_file_name(name), name);
+        }
     }
 
     #[test]

@@ -137,11 +137,17 @@ fn a_stale_frame_racing_a_page_of_newer_text_is_dropped() {
     s.apply_message_link_previews(&frame(120, T0, Some("for the old text")));
     let top = t.from.get() - 1;
     let mut p = page((top - 99..=top).rev(), true);
-    for m in &mut p.messages {
-        if m.id.get() == 120 {
-            *m = wire(120, Some(T2));
-        }
-    }
+    p.messages = p
+        .messages
+        .iter()
+        .map(|m| {
+            if m.id.get() == 120 {
+                wire(120, Some(T2))
+            } else {
+                m.clone()
+            }
+        })
+        .collect();
     s.finish_page(t, Ok(&p));
     assert!(cards(&s, 120).is_empty());
 }

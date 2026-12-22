@@ -15,6 +15,7 @@ use owncord_proto::payloads::{ThreadFollowUpdate, ThreadInfo};
 use owncord_proto::{ChannelId, MessageId, UserId};
 
 use crate::delta::DeltaKind;
+use crate::rows::clean_name;
 
 /// What the user asked to do to a thread.
 #[derive(Clone, PartialEq, Eq)]
@@ -185,7 +186,7 @@ impl ThreadRow {
         Self {
             id: t.id,
             parent: t.parent_id,
-            name: Arc::from(t.name.as_str()),
+            name: clean_name(&t.name),
             owner: t.owner_id,
             starter: t.starter_message_id,
             archived: t.archived,
@@ -333,6 +334,9 @@ impl Threads {
             }
         }
         for t in list {
+            // As new as a live frame: a page read begun earlier must not
+            // take the thread for gone.
+            self.touch(t.id);
             self.put(t, Some(true));
         }
         self.changed()
@@ -376,10 +380,37 @@ impl Threads {
             }
             self.deleted.push_back(id);
         }
+        self.forget(id)
+    }
+
+    /// Drops `id` without remembering it as deleted: a later read may name
+    /// it again. Returns what [`Threads::delete`] does.
+    pub fn forget(&mut self, id: ChannelId) -> (Option<MessageId>, Vec<DeltaKind>) {
         match self.by_id.remove(&id) {
             Some(row) => (row.starter, self.changed()),
             None => (None, Vec::new()),
         }
+    }
+
+    /// Forgets the threads of a channel that is gone. Returns their ids with
+    /// the deltas. They are not marked deleted: the channel may come back.
+    pub fn remove_parent(&mut self, parent: ChannelId) -> (Vec<ChannelId>, Vec<DeltaKind>) {
+        let gone: Vec<ChannelId> = self
+            .by_id
+            .values()
+            .filter(|t| t.parent == parent)
+            .map(|t| t.id)
+            .collect();
+        for id in &gone {
+            self.by_id.remove(id);
+            self.live_at.remove(id);
+        }
+        let out = if gone.is_empty() {
+            Vec::new()
+        } else {
+            self.changed()
+        };
+        (gone, out)
     }
 
     /// Whether `id` was deleted (a late frame about it is ignored).

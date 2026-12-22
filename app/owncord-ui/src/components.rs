@@ -17,6 +17,7 @@ use gpui::{
 };
 
 use owncord_client::types::{Byline, UserStatus};
+use owncord_text::{PlainTextLimits, sanitize_plain};
 use owncord_viewmodel::files::FileKind;
 
 use crate::kit::{IconName, icon};
@@ -918,6 +919,12 @@ pub struct Chip {
     pub mine: bool,
 }
 
+/// A short string from the server, made safe to draw: one line, capped,
+/// without direction overrides.
+pub fn label_text(s: &str) -> SharedString {
+    sanitize_plain(s, PlainTextLimits::NAME).into_owned().into()
+}
+
 /// An emoji in a box of `side`: its picture (an empty box while it loads),
 /// or `text` when it has none.
 pub fn emoji_or_text(
@@ -1078,7 +1085,11 @@ impl RenderOnce for ReactionChips {
                                 .text_color(c.text_muted)
                         }
                     })
-                    .child(emoji_or_text(chip.picture, chip.emoji, px(18.)))
+                    .child(emoji_or_text(
+                        chip.picture,
+                        label_text(&chip.emoji),
+                        px(18.),
+                    ))
                     .child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)

@@ -1,6 +1,6 @@
 //! The top bar's ping during a call (UI-58): four signal bars and the round
-//! trip, left of the connection state. Its own view, so a measurement every
-//! two seconds redraws only this.
+//! trip, left of the connection state. Its own view: a measurement every
+//! two seconds leaves the cached parts that do not hold it alone (G-781).
 //!
 //! The rules and the bars follow J3vb/OwnCord (AGPL-3.0)
 //! `Client/src/features/deck/deckPing.ts` and `Client/src/lib/icons.ts`

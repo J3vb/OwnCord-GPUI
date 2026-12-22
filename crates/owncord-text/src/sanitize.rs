@@ -77,11 +77,24 @@ pub fn is_zero_width(c: char) -> bool {
     )
 }
 
-/// Whether `s` shows nothing: only whitespace and zero-width characters.
-/// [`sanitize_plain`] keeps one zero-width character in a row (emoji ZWJ
-/// sequences need U+200D), so text made of them alone is checked here.
+/// Characters that are no control or format character and still draw as
+/// nothing, or as an empty letter: the ones the server refuses in names,
+/// variation selectors and the blank braille pattern.
+fn is_blank_filler(c: char) -> bool {
+    matches!(
+        c,
+        '\u{034F}' | '\u{115F}' | '\u{1160}' | '\u{180B}'..='\u{180F}' | '\u{2800}' | '\u{3164}'
+            | '\u{FE00}'..='\u{FE0F}' | '\u{FFA0}' | '\u{E0100}'..='\u{E01EF}'
+    )
+}
+
+/// Whether `s` shows nothing: only whitespace, zero-width characters and
+/// blank fillers. [`sanitize_plain`] keeps one zero-width character in a row
+/// (emoji ZWJ sequences need U+200D), so text made of them alone is checked
+/// here.
 pub fn is_blank(s: &str) -> bool {
-    s.chars().all(|c| c.is_whitespace() || is_zero_width(c))
+    s.chars()
+        .all(|c| c.is_whitespace() || is_zero_width(c) || is_blank_filler(c))
 }
 
 /// What happens to one character.
@@ -208,7 +221,15 @@ mod tests {
         ] {
             assert!(is_blank(&sanitize_plain(s, LONG)), "{s:?}");
         }
-        for s in ["a", "\u{200B}a", "👩\u{200D}💻"] {
+        for s in [
+            "\u{3164}",
+            "\u{2800}\u{FFA0} ",
+            "\u{FE0F}",
+            "\u{115F}\u{1160}",
+        ] {
+            assert!(is_blank(&sanitize_plain(s, LONG)), "{s:?}");
+        }
+        for s in ["a", "\u{200B}a", "👩\u{200D}💻", "❤\u{FE0F}"] {
             assert!(!is_blank(&sanitize_plain(s, LONG)), "{s:?}");
         }
         assert_eq!(sanitize_plain("👩\u{200D}💻", LONG), "👩\u{200D}💻");
