@@ -47,6 +47,10 @@ struct Fake {
     /// The previews asked for; the n-th has id n.
     played: RefCell<Vec<AppSound>>,
     stopped: RefCell<Vec<u64>>,
+    /// What the system says about notifications, and how often its settings
+    /// were opened.
+    allowed: std::cell::Cell<Option<bool>>,
+    system_settings: std::cell::Cell<u32>,
     privacy_fails: RefCell<Option<PrivacyError>>,
     offer: RefCell<Vec<ImportServer>>,
     imports: std::cell::Cell<u32>,
@@ -114,6 +118,12 @@ impl SettingsActions for Actions {
         }
         self.0.blocked.borrow_mut().retain(|u| *u != user);
         Task::ready(Ok(()))
+    }
+    fn notifications_allowed(&self, _: &mut App) -> Task<Option<bool>> {
+        Task::ready(self.0.allowed.get())
+    }
+    fn open_notification_settings(&self, _: &mut App) {
+        self.0.system_settings.set(self.0.system_settings.get() + 1);
     }
     fn play_sound(&self, sound: AppSound, _: &mut App) -> Option<(u64, Duration)> {
         self.0.played.borrow_mut().push(sound);
@@ -194,6 +204,8 @@ fn open(
         }),
         dm_unavailable: std::cell::Cell::new(false),
         played: RefCell::default(),
+        allowed: std::cell::Cell::default(),
+        system_settings: std::cell::Cell::default(),
         stopped: RefCell::default(),
         blocked: RefCell::new(vec![UserId::new(2).unwrap(), UserId::new(77).unwrap()]),
         privacy_fails: RefCell::default(),
@@ -661,6 +673,32 @@ fn a_notification_switch_saves_at_once_and_works_from_the_keyboard(cx: &mut Test
         fake.store.get(registry::SUPPRESS_EVERYONE),
         Some(SettingValue::Bool(true))
     );
+}
+
+#[gpui::test]
+fn the_permission_row_follows_what_the_system_says(cx: &mut TestAppContext) {
+    let (_, fake, mut vcx, models) = open(cx);
+    open_tab(&mut vcx, &models, SettingsTab::Notifications);
+    assert!(
+        vcx.debug_bounds("settings-permission").is_none(),
+        "a system without the switch has no row"
+    );
+
+    // Blocked in the system's settings while the window stood behind them.
+    fake.allowed.set(Some(false));
+    vcx.deactivate_window();
+    vcx.update(|window, _| window.activate_window());
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("settings-permission").is_some());
+    click(&mut vcx, "settings-permission-allow");
+    assert_eq!(fake.system_settings.get(), 1);
+
+    fake.allowed.set(Some(true));
+    vcx.deactivate_window();
+    vcx.update(|window, _| window.activate_window());
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("settings-permission").is_some());
+    assert!(vcx.debug_bounds("settings-permission-allow").is_none());
 }
 
 /// Presses and lets go of `key`: a focused control acts on the release.

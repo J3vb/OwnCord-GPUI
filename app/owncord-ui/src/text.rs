@@ -453,6 +453,18 @@ pub enum Key {
     SettingsDesktopNotifications,
     /// Its description.
     SettingsDesktopNotificationsDesc,
+    /// Whether the system lets the app show notifications.
+    SettingsPermission,
+    /// It does.
+    SettingsPermissionAllowed,
+    /// It does not.
+    SettingsPermissionBlocked,
+    /// What to do about it.
+    SettingsPermissionBlockedDesc,
+    /// Opens the system's settings.
+    SettingsPermissionAllow,
+    /// The popup switch's description while the system blocks them.
+    SettingsDesktopNotificationsBlocked,
     /// Unread badge switch.
     SettingsUnreadBadge,
     /// Its description.
@@ -1619,6 +1631,14 @@ fn english(key: Key) -> &'static str {
         Key::SettingsDesktopNotifications => "Desktop notifications",
         Key::SettingsDesktopNotificationsDesc => {
             "A popup for messages and mentions while the app is not in front"
+        }
+        Key::SettingsPermission => "System notification permission",
+        Key::SettingsPermissionAllowed => "Allowed",
+        Key::SettingsPermissionBlocked => "Blocked",
+        Key::SettingsPermissionBlockedDesc => "Allow OwnCord in your system settings.",
+        Key::SettingsPermissionAllow => "Allow notifications",
+        Key::SettingsDesktopNotificationsBlocked => {
+            "Blocked by your system. Allow notifications above."
         }
         Key::SettingsUnreadBadge => "Unread badge",
         Key::SettingsUnreadBadgeDesc => "The unread count on the taskbar button",

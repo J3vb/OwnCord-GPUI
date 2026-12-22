@@ -19,7 +19,7 @@ use gpui::{
 use owncord_client::SettingValue;
 use owncord_client::settings::registry;
 use owncord_client::sounds::SoundSwitch;
-use owncord_ui::kit::{IconName, SliderField, icon, tooltip};
+use owncord_ui::kit::{Button, ButtonKind, IconName, SliderField, icon, tooltip};
 use owncord_ui::{Key, Text, Theme};
 use owncord_viewmodel::ViewModels;
 
@@ -72,6 +72,7 @@ pub const SEARCH_LABELS: &[(&str, Key)] = &[
     (registry::NOTIFICATION_LEVEL, Key::SettingsLevel),
     ("", Key::SettingsMutedChannels),
     ("", Key::SettingsChannelLevels),
+    ("", Key::SettingsPermission),
     (
         registry::DESKTOP_NOTIFICATIONS,
         Key::SettingsDesktopNotifications,
@@ -130,6 +131,9 @@ pub struct NotificationsPage {
     /// Each tile, and its arrow.
     tile_focus: Vec<[FocusHandle; 2]>,
     preview: Option<Preview>,
+    /// Whether the system shows our notifications, once it said so.
+    allowed: Option<bool>,
+    asking: Option<Task<()>>,
     pub(crate) lists: Lists,
     _subscriptions: Vec<Subscription>,
 }
@@ -163,6 +167,12 @@ impl NotificationsPage {
             cx.observe_in(&servers, window, |this, _, w, cx| this.sync_lists(w, cx)),
             cx.observe_in(&tree, window, |this, _, w, cx| this.sync_lists(w, cx)),
             cx.observe_in(&direct, window, |this, _, w, cx| this.sync_lists(w, cx)),
+            // The user may come back from the system's settings.
+            cx.observe_window_activation(window, |this, window, cx| {
+                if window.is_window_active() {
+                    this.ask_permission(cx);
+                }
+            }),
         ];
         Self {
             models,
@@ -174,6 +184,8 @@ impl NotificationsPage {
             style_focus: pair(cx),
             tile_focus: SoundSwitch::ALL.iter().map(|_| pair(cx)).collect(),
             preview: None,
+            allowed: None,
+            asking: None,
             _subscriptions: subs,
         }
     }
@@ -189,6 +201,59 @@ impl NotificationsPage {
             .unwrap_or(100);
         self.volume.set_value(saved, window, cx);
         self.sync_lists(window, cx);
+        self.ask_permission(cx);
+    }
+
+    fn ask_permission(&mut self, cx: &mut Context<Self>) {
+        let answer = self.actions.notifications_allowed(cx);
+        self.asking = Some(cx.spawn(async move |this, cx| {
+            let allowed = answer.await;
+            this.update(cx, |this, cx| {
+                if this.allowed != allowed {
+                    this.allowed = allowed;
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
+    }
+
+    /// What the system says about our notifications, where it says so.
+    fn permission(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let allowed = self.allowed?;
+        let t = *Theme::of(cx);
+        let (label, color, desc) = if allowed {
+            (Key::SettingsPermissionAllowed, t.colors.text_muted, None)
+        } else {
+            let desc = Text::new(Key::SettingsPermissionBlockedDesc).resolve();
+            (Key::SettingsPermissionBlocked, t.colors.red, Some(desc))
+        };
+        let actions = Rc::clone(&self.actions);
+        let control = div()
+            .debug_selector(|| "settings-permission".into())
+            .flex()
+            .items_center()
+            .gap(t.space.s3)
+            .child(
+                div()
+                    .text_size(t.text.sm)
+                    .text_color(color)
+                    .child(Text::new(label).resolve()),
+            )
+            .when(!allowed, |d| {
+                let allow = Button::new(
+                    "settings-permission-allow",
+                    ButtonKind::Secondary,
+                    Text::new(Key::SettingsPermissionAllow),
+                )
+                .on_click(move |_, cx| actions.open_notification_settings(cx));
+                d.child(
+                    div()
+                        .debug_selector(|| "settings-permission-allow".into())
+                        .child(allow),
+                )
+            });
+        Some(row(Key::SettingsPermission, desc, control, cx))
     }
 
     fn set(&mut self, key: &'static str, value: SettingValue, cx: &mut Context<Self>) {
@@ -275,11 +340,18 @@ impl NotificationsPage {
                 let chosen = usize::from(!self.is_on(key));
                 let control =
                     pages::segments(short(key), ON_OFF, focus, chosen, true, set, window, cx);
+                let blocked = key == registry::DESKTOP_NOTIFICATIONS && self.allowed == Some(false);
+                let desc = if blocked {
+                    Key::SettingsDesktopNotificationsBlocked
+                } else {
+                    desc
+                };
                 row(label, Some(Text::new(desc).resolve()), control, cx)
             })
             .collect();
         let rows = std::iter::once(self.global_level(window, cx))
             .chain(self.server_level(cx))
+            .chain(self.permission(cx))
             .chain(rows);
         section(Key::SettingsNotificationsHeading, rows, cx)
     }

@@ -211,9 +211,16 @@ impl DirectDock {
         let fp = NameIndex::fingerprint(self.models.read(cx), cx);
         if fp != self.names_fp {
             self.names_fp = fp;
-            if let Some(p) = &self.popup {
-                p.list.update(cx, MessageList::remeasure_all);
-            }
+            self.remeasure(cx);
+        }
+        cx.notify();
+    }
+
+    /// Measures the popup's rows again: a timestamp in a message got another
+    /// length, or a name did.
+    pub(super) fn remeasure(&mut self, cx: &mut Context<Self>) {
+        if let Some(p) = &self.popup {
+            p.list.update(cx, MessageList::remeasure_all);
         }
         cx.notify();
     }

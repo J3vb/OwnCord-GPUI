@@ -22,6 +22,8 @@ pub mod platform;
 pub mod settings;
 pub mod shell;
 pub mod sounds;
+pub mod time_format;
 pub mod voice;
+pub mod window_place;
 
 pub use app::{RunConfig, StartError, Started, run};

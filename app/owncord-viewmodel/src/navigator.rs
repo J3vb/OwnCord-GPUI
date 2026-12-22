@@ -154,6 +154,18 @@ impl Navigator {
             .map_or(&[], DmTabs::ids)
     }
 
+    /// Takes over the tabs `session`'s server had at the last run. Returns
+    /// whether anything changed.
+    pub fn restore_dm_tabs(&mut self, session: SessionId, saved: &[ChannelId]) -> bool {
+        self.dm_tabs.entry(session).or_default().restore(saved)
+    }
+
+    /// The tabs to save, per session that took over its saved ones.
+    pub fn dm_tabs_to_save(&self) -> impl Iterator<Item = (SessionId, &[ChannelId])> {
+        let restored = self.dm_tabs.iter().filter(|(_, t)| t.restored());
+        restored.map(|(session, t)| (*session, t.ids()))
+    }
+
     /// The shown session's tabs that fit in `fit` places and the ones
     /// behind the "+N" button.
     pub fn dm_tab_split(&self, fit: usize) -> (&[ChannelId], &[ChannelId]) {
@@ -426,6 +438,21 @@ impl Navigator {
         {
             self.open_dm = None;
             changed = true;
+        }
+        changed
+    }
+
+    /// Whether the member list shows, or would without the pins or thread
+    /// that cover it.
+    pub fn members_open(&self) -> bool {
+        [self.side_panel, self.under_pins].contains(&Some(SidePanel::Members))
+    }
+
+    /// Shows or hides the member list as the last run left it.
+    pub fn restore_members(&mut self, open: bool) -> bool {
+        let changed = self.members_open() != open;
+        if changed {
+            self.toggle_side_panel();
         }
         changed
     }

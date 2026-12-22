@@ -1535,11 +1535,11 @@ fn ctrl_k_jumps_to_a_channel(cx: &mut TestAppContext) {
     vcx.run_until_parked();
     let labels: Vec<String> = vcx.read_entity(&shell, |s, cx| {
         s.jump_results(cx)
-            .into_iter()
+            .iter()
             .map(|r| r.label.to_string())
             .collect()
     });
-    assert_eq!(labels, ["music", "games", "chat.example:8443"]);
+    assert_eq!(labels, ["music", "games", "Game room", "chat.example:8443"]);
     bounds(&mut vcx, "jump-results");
 
     vcx.simulate_keystrokes("down enter");
@@ -1557,6 +1557,174 @@ fn ctrl_k_jumps_to_a_channel(cx: &mut TestAppContext) {
         vcx.debug_bounds("jump-results").is_none(),
         "Escape closes it"
     );
+}
+
+/// Ctrl+K lists everything before the user types: channels by the sidebar's
+/// order with their category, the DMs, the other servers, each with its
+/// unread mark. A muted channel is marked for a mention only.
+#[gpui::test]
+fn ctrl_k_lists_every_place_with_its_marks(cx: &mut TestAppContext) {
+    use feat_chat::views::search::{JumpItem, JumpTarget};
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let other = SessionId::new(77).unwrap();
+    vcx.update(|_, cx| {
+        let dms = vec![fixtures::dm(100, "ann", 2, "hello")];
+        fixtures::set_dms(&models, session(), dms, cx);
+        for (channel, unread, mentions) in [(2, 4, 0), (3, 4, 0), (4, 4, 2), (100, 1, 0)] {
+            fixtures::set_unread(&models, session(), channel, unread, mentions, cx);
+        }
+        let m = models.read(cx);
+        let (levels, servers) = (m.notify_levels.clone(), m.servers.clone());
+        levels.update(cx, |l, cx| {
+            l.mute("chat.example:8443", ch(3), None, cx);
+            l.mute("chat.example:8443", ch(4), None, cx);
+        });
+        servers.update(cx, |s, _| s.signed_in("other.example", "Other", other));
+    });
+    vcx.simulate_keystrokes("ctrl-k");
+    vcx.run_until_parked();
+    let list = |vcx: &mut VisualTestContext| -> Vec<_> {
+        vcx.read_entity(&shell, |s, cx| s.jump_results(cx).to_vec())
+    };
+    let all = list(&mut vcx);
+    let seen: Vec<_> = all
+        .iter()
+        .map(|i| {
+            let detail = i.detail.as_ref().map_or("", |d| d.as_ref());
+            (i.label.as_ref(), detail, i.unread, i.mentions)
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("general", "Text Channels", false, 0),
+            ("games", "Text Channels", true, 0),
+            ("music", "Text Channels", false, 0),
+            ("photos", "Text Channels", false, 2),
+            ("Lounge", "Voice Channels", false, 0),
+            ("Game room", "Voice Channels", false, 0),
+            ("ann", "", true, 0),
+            ("Other", "", false, 0),
+        ]
+    );
+    bounds(&mut vcx, "jump-unread-1");
+    assert!(vcx.debug_bounds("jump-unread-2").is_none());
+
+    // The DM opens in the main pane, a voice channel is joined.
+    vcx.simulate_input("ANN");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(open_channel(&shell, &mut vcx), Some(ch(100)));
+    vcx.simulate_keystrokes("ctrl-k");
+    vcx.simulate_input("lou");
+    assert!(matches!(
+        list(&mut vcx)[..],
+        [JumpItem {
+            target: JumpTarget::Channel(..),
+            ..
+        }]
+    ));
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(
+        sent.5.borrow().last(),
+        Some(&VoiceAsk::Join(session(), ch(10)))
+    );
+    assert_eq!(open_channel(&shell, &mut vcx), Some(ch(100)), "still there");
+
+    // People by name, but for the one with a DM (user 2) and the user.
+    vcx.simulate_keystrokes("ctrl-k");
+    vcx.simulate_input("o");
+    let people: Vec<_> = list(&mut vcx)
+        .into_iter()
+        .filter_map(|i| match i.target {
+            JumpTarget::Person(_, user) => Some((i.label.to_string(), user)),
+            _ => None,
+        })
+        .collect();
+    assert!(people.len() >= 2, "{people:?}");
+    assert!(people.iter().all(|(_, u)| ![1, 2].contains(&u.get())));
+    let (name, user) = people[0].clone();
+    vcx.simulate_keystrokes("escape ctrl-k");
+    vcx.simulate_input(&name);
+    vcx.simulate_keystrokes("enter");
+    assert_eq!(sent.8.borrow().last(), Some(&(session(), user)));
+}
+
+/// Edge case: a message moves a DM up while the list is open. The list and
+/// the pick stand still, and Enter opens the DM that is picked.
+#[gpui::test]
+fn a_message_does_not_move_the_picked_dm(cx: &mut TestAppContext) {
+    let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let set = |order: [i64; 2], vcx: &mut VisualTestContext| {
+        let dm = |id| match id {
+            100 => fixtures::dm(100, "zed one", 2, "hello"),
+            _ => fixtures::dm(101, "zed two", 3, "hi"),
+        };
+        vcx.update(|_, cx| fixtures::set_dms(&models, session(), order.map(dm).to_vec(), cx));
+        vcx.run_until_parked();
+    };
+    let labels = |vcx: &mut VisualTestContext| -> Vec<String> {
+        vcx.read_entity(&shell, |s, cx| {
+            let list = s.jump_results(cx);
+            list.iter().map(|i| i.label.to_string()).collect()
+        })
+    };
+    set([100, 101], &mut vcx);
+    vcx.simulate_keystrokes("ctrl-k");
+    vcx.simulate_input("zed");
+    vcx.simulate_keystrokes("down");
+    vcx.run_until_parked();
+    let before = labels(&mut vcx);
+    assert_eq!(before.len(), 2);
+    let picked = if before[1] == "zed one" { 100 } else { 101 };
+    for order in [[101, 100], [100, 101]] {
+        set(order, &mut vcx);
+        assert_eq!(labels(&mut vcx), before);
+    }
+    set([101, 100], &mut vcx);
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(open_channel(&shell, &mut vcx), Some(ch(picked)));
+
+    // A DM that is gone opens nothing: the list shows what there is.
+    vcx.simulate_keystrokes("ctrl-k");
+    vcx.simulate_input("zed one");
+    vcx.run_until_parked();
+    vcx.update(|_, cx| {
+        let left = vec![fixtures::dm(101, "zed two", 3, "hi")];
+        fixtures::set_dms(&models, session(), left, cx);
+    });
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert!(labels(&mut vcx).is_empty());
+}
+
+/// Edge case: more places than fit. The arrow keys scroll the picked one
+/// into view, and Up from the first goes round to the last.
+#[gpui::test]
+fn the_jump_list_scrolls_with_the_pick(cx: &mut TestAppContext) {
+    let (shell, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    vcx.update(|_, cx| {
+        let dms = (0..30)
+            .map(|n| fixtures::dm(100 + n, &format!("ann{n}"), 2, "hello"))
+            .collect();
+        fixtures::set_dms(&models, session(), dms, cx);
+    });
+    vcx.simulate_keystrokes("ctrl-k");
+    vcx.run_until_parked();
+    bounds(&mut vcx, "jump-result-0");
+    assert!(vcx.debug_bounds("jump-result-35").is_none());
+    vcx.simulate_keystrokes("up");
+    vcx.run_until_parked();
+    let popup = bounds(&mut vcx, "jump-results");
+    let last = bounds(&mut vcx, "jump-result-35");
+    assert!(last.bottom() <= popup.bottom());
+    let field = bounds(&mut vcx, "search");
+    assert!(popup.top() >= field.bottom(), "the field stays in view");
+    vcx.simulate_keystrokes("enter");
+    vcx.run_until_parked();
+    assert_eq!(open_channel(&shell, &mut vcx), Some(ch(129)));
 }
 
 /// UI-08 and UI-13: an unread counter reaches the server tab and the typing

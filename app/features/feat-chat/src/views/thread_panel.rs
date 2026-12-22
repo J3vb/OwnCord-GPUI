@@ -75,11 +75,12 @@ impl ThreadPanel {
             cx,
         );
         let m = models.read(cx);
-        let (navigator, threads, members, tree) = (
+        let (navigator, threads, members, tree, times) = (
             m.navigator.clone(),
             m.threads.clone(),
             m.members.clone(),
             m.tree.clone(),
+            m.times.clone(),
         );
         let subs = vec![
             composer.subscribe(window, cx, |this, ev, window, cx| match ev {
@@ -99,6 +100,10 @@ impl ThreadPanel {
                 this.update_placeholder(window, cx);
             }),
             cx.observe_in(&tree, window, |this, _, window, cx| {
+                this.names_moved(cx);
+                this.update_placeholder(window, cx);
+            }),
+            cx.observe_in(&times, window, |this, _, window, cx| {
                 this.names_moved(cx);
                 this.update_placeholder(window, cx);
             }),
@@ -159,7 +164,8 @@ impl ThreadPanel {
         }
     }
 
-    /// Measures the rows again when a name they may show changed.
+    /// Measures the rows again when a name they may show changed, or how
+    /// times are written.
     fn names_moved(&mut self, cx: &mut Context<Self>) {
         if let Some(open) = &self.open {
             open.list.update(cx, MessageList::remeasure_all);
