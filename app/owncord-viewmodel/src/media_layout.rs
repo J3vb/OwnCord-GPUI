@@ -236,7 +236,7 @@ mod tests {
     fn pictures_are_told_apart_by_type_then_name() {
         let a = |mime: Option<&str>, name: &str| {
             serde_json::from_value::<Attachment>(serde_json::json!({
-                "id": "a", "filename": name, "size": 1, "mime_type": mime
+                "id": "a", "filename": name, "size": 1, "mime": mime
             }))
             .unwrap()
         };

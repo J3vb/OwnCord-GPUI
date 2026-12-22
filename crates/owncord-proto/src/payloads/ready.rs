@@ -2,8 +2,8 @@
 //! State (ready)"). Fields not listed here are ignored; later lanes add them.
 
 use super::{
-    DmSummary, ReadyActivity, ReadyListening, ServerPayload, SidebarPins, WireMember, WireRole,
-    WireTimeout,
+    DmSummary, Entries, ReadyActivity, ReadyListening, ServerPayload, SidebarPins, WireMember,
+    WireRole, WireTimeout,
 };
 use crate::ServerMsgType;
 use crate::ids::{CategoryId, ChannelId, MessageId, UserId, zero_as_none};
@@ -175,19 +175,41 @@ pub struct VoiceStateRow {
     pub screenshare: bool,
 }
 
-/// `ready` (server to client), the step-1 subset.
+/// One entry of `ready.threads`: a followed open thread and where the
+/// viewer stands in it (protocol.md "Initial State (ready)").
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ReadyThread {
+    /// The thread.
+    pub thread: super::ThreadInfo,
+    /// Newest live message; `0` when empty.
+    #[serde(default, deserialize_with = "zero_as_none")]
+    pub last_message_id: Option<MessageId>,
+    /// The viewer's read pointer; `0` when none.
+    #[serde(default, deserialize_with = "zero_as_none")]
+    pub last_read_message_id: Option<MessageId>,
+    /// Unread messages.
+    #[serde(default)]
+    pub unread_count: u32,
+    /// Unread mentions.
+    #[serde(default)]
+    pub mention_count: u32,
+}
+
+/// `ready` (server to client), the step-1 subset. The server sends it once
+/// per full connect, so its lists are [`Entries`]: one unreadable entry never
+/// costs the rest of the state.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Ready {
     /// Feature flags; replaced on every `ready` (section 4.5 step 6).
     pub capabilities: Capabilities,
     /// Visible guild channels.
-    pub channels: Vec<ReadyChannel>,
+    pub channels: Entries<ReadyChannel>,
     /// Full category list, only for channel managers.
     #[serde(default)]
-    pub categories: Option<Vec<ReadyCategory>>,
+    pub categories: Option<Entries<ReadyCategory>>,
     /// Everyone in voice.
     #[serde(default)]
-    pub voice_states: Vec<VoiceStateRow>,
+    pub voice_states: Entries<VoiceStateRow>,
     /// Server clock (Unix ms) when built; older servers omit it.
     #[serde(default)]
     pub server_time_ms: Option<i64>,
@@ -199,31 +221,55 @@ pub struct Ready {
     pub motd: Option<String>,
     /// Every registered member with this viewer's view of their status.
     #[serde(default)]
-    pub members: Vec<WireMember>,
+    pub members: Entries<WireMember>,
     /// Every role, position descending.
     #[serde(default)]
-    pub roles: Vec<WireRole>,
+    pub roles: Entries<WireRole>,
     /// Active timeouts this viewer may see; absent on an older server
     /// (show none).
     #[serde(default)]
-    pub member_timeouts: Option<Vec<WireTimeout>>,
+    pub member_timeouts: Option<Entries<WireTimeout>>,
     /// Games being played; absent without the `game_activity` capability.
     #[serde(default)]
-    pub activities: Option<Vec<ReadyActivity>>,
+    pub activities: Option<Entries<ReadyActivity>>,
     /// Songs being listened to; absent without `listening_activity`.
     #[serde(default)]
-    pub listening: Option<Vec<ReadyListening>>,
+    pub listening: Option<Entries<ReadyListening>>,
     /// The reader's open DMs.
     #[serde(default)]
-    pub dm_channels: Vec<DmSummary>,
+    pub dm_channels: Entries<DmSummary>,
     /// The viewer's sidebar pins; absent without the `sidebar_pins`
     /// capability or when the server could not read them (keep the list
     /// held).
     #[serde(default)]
     pub sidebar_pins: Option<SidebarPins>,
-    /// The viewer's followed threads (with capability `thread_follows`).
+    /// The viewer's followed open threads (with capability
+    /// `thread_follows`).
     #[serde(default)]
-    pub threads: Option<Vec<super::ThreadInfo>>,
+    pub threads: Option<Entries<ReadyThread>>,
+}
+
+impl Ready {
+    /// How many list entries this build could not read and left out.
+    pub fn skipped(&self) -> u32 {
+        fn of<T>(list: Option<&Entries<T>>) -> u32 {
+            list.map_or(0, Entries::skipped)
+        }
+        [
+            self.channels.skipped(),
+            of(self.categories.as_ref()),
+            self.voice_states.skipped(),
+            self.members.skipped(),
+            self.roles.skipped(),
+            of(self.member_timeouts.as_ref()),
+            of(self.activities.as_ref()),
+            of(self.listening.as_ref()),
+            self.dm_channels.skipped(),
+            of(self.threads.as_ref()),
+        ]
+        .into_iter()
+        .fold(0, u32::saturating_add)
+    }
 }
 
 impl ServerPayload for Ready {
@@ -242,6 +288,38 @@ mod tests {
         .unwrap();
         assert_eq!(c.kind, ChannelKind::Unknown);
         assert!(c.category_id.is_none());
+    }
+
+    #[test]
+    fn followed_threads_carry_their_counters() {
+        let r: Ready = serde_json::from_str(
+            r#"{"capabilities":{},"channels":[],"threads":[{"thread":{"id":40,"parent_id":3,
+                "name":"plans","owner_id":1,"starter_message_id":7,"archived":false,
+                "locked":false,"auto_archive_minutes":1440,"message_count":2,
+                "last_message_at":"2026-12-22 10:26:35","created_at":"2026-12-22 10:00:00"},
+                "last_message_id":9,"last_read_message_id":0,"unread_count":2,"mention_count":1}]}"#,
+        )
+        .unwrap();
+        assert_eq!(r.skipped(), 0);
+        let t = &r.threads.unwrap()[0];
+        assert_eq!(t.thread.id.get(), 40);
+        assert_eq!(t.thread.created_at.0, "2026-12-22T10:00:00Z");
+        assert_eq!((t.unread_count, t.mention_count), (2, 1));
+        assert!(t.last_read_message_id.is_none() && t.last_message_id.is_some());
+    }
+
+    #[test]
+    fn a_bad_entry_costs_only_itself() {
+        let r: Ready = serde_json::from_str(
+            r#"{"capabilities":{},"voice_states":null,
+                "channels":[{"id":1,"name":"a","type":"text","position":0},{"id":"bad"}],
+                "dm_channels":[{"channel_id":5}],
+                "members":[{"id":1,"username":"u"},{"id":0,"username":"x"}]}"#,
+        )
+        .unwrap();
+        assert_eq!((r.channels.len(), r.members.len()), (1, 1));
+        assert!(r.dm_channels.is_empty() && r.voice_states.is_empty());
+        assert_eq!(r.skipped(), 3);
     }
 
     #[test]
