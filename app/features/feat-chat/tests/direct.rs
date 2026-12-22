@@ -51,6 +51,8 @@ struct Sent(
     RefCell<Vec<(ChannelId, String)>>,
     /// Marks as read, in order.
     RefCell<Vec<Vec<ChannelId>>>,
+    /// Calls joined from their row, in order.
+    RefCell<Vec<ChannelId>>,
 );
 
 struct Chat(Rc<Sent>);
@@ -82,6 +84,9 @@ impl ChatActions for Chat {
     fn set_presence(&self, _: SessionId, _: Option<UserStatus>, _: Option<String>, _: &mut App) {}
     fn retry_now(&self, _: SessionId, _: &mut App) {}
     fn join_voice(&self, _: SessionId, _: ChannelId, _: &mut App) {}
+    fn answer_call(&self, _: SessionId, channel: ChannelId, _: &mut App) {
+        self.0.13.borrow_mut().push(channel);
+    }
     fn leave_voice(&self, _: SessionId, _: &mut App) {}
     fn set_voice_control(&self, _: VoiceControl, _: &mut App) {}
     fn log_out(&self, _: SessionId, _: &mut App) {}
@@ -268,6 +273,13 @@ impl Rig {
             .unwrap_or_else(|| panic!("{name} was not drawn"))
     }
 
+    fn apply(&mut self, group: owncord_client::types::DeltaGroup) {
+        let models = self.models.clone();
+        self.vcx
+            .update(|_, cx| models.update(cx, |m, cx| m.apply_group(group, cx)));
+        self.vcx.run_until_parked();
+    }
+
     fn drawn(&mut self, name: &'static str) -> bool {
         self.vcx.debug_bounds(name).is_some()
     }
@@ -416,6 +428,51 @@ fn a_popup_pin_row_has_no_pins_link(cx: &mut TestAppContext) {
     let line = r.bounds("kind-row-0");
     assert!(r.bounds("dm-popup").contains(&line.center()));
     assert!(!r.drawn("kind-row-pins-0"));
+}
+
+/// A running call's row offers Join; once the call ended the row has no
+/// button and keeps its height, so the chat does not move.
+#[gpui::test]
+fn a_running_call_can_be_joined_from_its_row(cx: &mut TestAppContext) {
+    use std::sync::Arc;
+
+    use owncord_client::types::{
+        CallLog, ChatMessageKind, DeltaGroup, DeltaKind, GroupEvent, Rev, Timestamp,
+    };
+
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    r.open_tab(0);
+    let call = |end: Option<&str>| {
+        let row = fixtures::group_row(DM, 900, 2, ChatMessageKind::Call, GroupEvent::default());
+        let mut row = (*row).clone();
+        row.call = Some(Arc::new(CallLog {
+            started_at: Timestamp("2026-12-22T10:00:00Z".into()),
+            ended_at: end.map(|e| Timestamp(e.into())),
+            participants: vec![UserId::new(2).unwrap()],
+        }));
+        Arc::new(row)
+    };
+    let window = WindowKey(ch(DM));
+    r.apply(DeltaGroup::new(
+        session(),
+        Rev(2),
+        vec![DeltaKind::MessagesAppended {
+            window,
+            rows: vec![call(None)],
+        }],
+    ));
+    let live = r.bounds("kind-row-0");
+    r.click("call-join-0");
+    assert_eq!(*r.sent.13.borrow(), [ch(DM)]);
+
+    let ended = call(Some("2026-12-22T10:05:00Z"));
+    r.apply(DeltaGroup::new(
+        session(),
+        Rev(3),
+        vec![DeltaKind::MessageReplaced { window, row: ended }],
+    ));
+    assert!(!r.drawn("call-join-0"));
+    assert_eq!(r.bounds("kind-row-0").size.height, live.size.height);
 }
 
 #[gpui::test]

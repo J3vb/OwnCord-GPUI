@@ -990,6 +990,22 @@ impl ServerShell {
         });
     }
 
+    /// Joins the running call of the DM `dm` in `session` (Join on its row
+    /// in the chat), unless the socket is down.
+    pub fn join_dm_call(&mut self, session: SessionId, dm: ChannelId, cx: &mut Context<Self>) {
+        let m = self.models.read(cx);
+        let connected = m
+            .servers
+            .read(cx)
+            .entries()
+            .iter()
+            .any(|e| e.session == Some(session) && e.badge == ConnectionBadge::Connected);
+        if m.voice.read(cx).joins_on_click(session, dm, connected) {
+            self.chat.answer_call(session, dm, cx);
+        }
+        cx.notify();
+    }
+
     /// A click on voice channel `channel`'s row: joins it, unless the
     /// user is in it or joining it already, or the socket is down (the
     /// current client's `voiceChannelClick`; there are no participant

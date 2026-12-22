@@ -18,12 +18,12 @@ use owncord_client::types::{
 use owncord_ui::components::{AuthorTag, Chip, Delivery, ReactionChips};
 use owncord_ui::message_row::{MessageRowView, ReplyLine, ReplyQuote, RowLook, first_line};
 use owncord_ui::{
-    Key, LinkOpen, RenderRow, RichAction, RichText, RichTextView, Text, Theme, UserText,
-    link_to_open, time_text,
+    Button, ButtonKind, Key, LinkOpen, RenderRow, RichAction, RichText, RichTextView, Text, Theme,
+    UserText, link_to_open, time_text,
 };
 use owncord_viewmodel::{
-    Date, DayLabel, MemberList, MessageWindow, ViewModels, WindowRow, clock, day_label,
-    full_date_time, now_unix, time_label,
+    Date, DayLabel, MemberList, MessageWindow, ViewModels, WindowRow, call_channel, clock,
+    day_label, full_date_time, now_unix, time_label,
 };
 
 use super::reactors::{ChipTarget, WhoReacted};
@@ -209,7 +209,36 @@ pub(crate) fn kind_line(
         author: &row.author_name,
         name_of: &name_of,
     };
-    super::kind_row::group_line(row, &who).or_else(|| super::kind_row::pin_line(row, &who))
+    super::kind_row::group_line(row, &who)
+        .or_else(|| super::kind_row::pin_line(row, &who))
+        .or_else(|| super::kind_row::call_line(row, &who))
+}
+
+/// The Join button on a running call's row; none in the call itself.
+fn join_button(ix: usize, dm: ChannelId, ctx: &RowContext, cx: &App) -> Option<AnyElement> {
+    let session = ctx.session;
+    let voice = ctx.models.read(cx).voice.read(cx);
+    if call_channel(voice.status()) == Some((session, dm)) {
+        return None;
+    }
+    let shell = ctx.shell.clone();
+    let button = Button::new(
+        ElementId::NamedInteger("call-join".into(), ix as u64),
+        ButtonKind::Secondary,
+        Text::new(Key::CallRowJoin),
+    )
+    .small()
+    .on_click(move |_, cx| {
+        shell
+            .update(cx, |s, cx| s.join_dm_call(session, dm, cx))
+            .ok();
+    });
+    Some(
+        div()
+            .debug_selector(move || format!("call-join-{ix}"))
+            .child(button)
+            .into_any_element(),
+    )
 }
 
 fn row(
@@ -239,7 +268,10 @@ fn row(
                 shell.update(cx, |s, cx| s.open_pins(cx)).ok();
             })
         });
-        return super::kind_row::kind_row(ix, line, time, (day, look), open_pins, cx);
+        let join = (line.call == Some(super::kind_row::CallPhase::Live))
+            .then(|| join_button(ix, r.row.channel, ctx, cx))
+            .flatten();
+        return super::kind_row::kind_row(ix, line, time, (day, look), open_pins, join, cx);
     }
     // Beside the name instead of after it: the clock time alone.
     let time = match r.local_time {

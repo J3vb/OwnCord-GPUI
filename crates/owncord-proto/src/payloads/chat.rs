@@ -300,6 +300,23 @@ pub struct ChatMessage {
     /// malformed block reads as absent.
     #[serde(default, deserialize_with = "lenient")]
     pub group_event: Option<GroupEvent>,
+    /// What a DM call log row records, present only on the `call` kind. A
+    /// malformed block reads as absent.
+    #[serde(default, deserialize_with = "lenient")]
+    pub call: Option<CallLog>,
+}
+
+/// The `call` block of a DM call log row (protocol.md, `chat_message`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct CallLog {
+    /// When the first person joined.
+    pub started_at: Timestamp,
+    /// When the last one left; `None` while it runs.
+    #[serde(default)]
+    pub ended_at: Option<Timestamp>,
+    /// Everybody who was in it.
+    #[serde(default)]
+    pub participants: Vec<UserId>,
 }
 
 /// The `group_event` block of a group DM row (api.md "Group DMs",
@@ -398,6 +415,9 @@ pub struct ChatEdited {
     /// Mentioned users (replaces the stored set).
     #[serde(default)]
     pub mentions: Vec<UserId>,
+    /// The final block of a DM call log row: the call ended.
+    #[serde(default, deserialize_with = "lenient")]
+    pub call: Option<CallLog>,
 }
 
 impl ServerPayload for ChatEdited {
@@ -579,6 +599,18 @@ mod tests {
         let leave = group_event_of(r#""kind":"group_leave","group_event":{}"#).unwrap();
         assert_eq!(leave, GroupEvent::default());
         assert_eq!(group_event_of(r#""kind":"call""#), None);
+    }
+
+    #[test]
+    fn a_call_block_reads_with_or_without_its_end() {
+        let call = |raw: &str| authors_of(&format!(r#""kind":"call","call":{raw}"#)).call;
+        let live =
+            call(r#"{"started_at":"2026-12-22 10:00:00","ended_at":null,"participants":[1]}"#);
+        assert_eq!(live.as_ref().unwrap().ended_at, None);
+        assert_eq!(live.unwrap().participants, [UserId::new(1).unwrap()]);
+        let ended = call(r#"{"started_at":"a","ended_at":"b","participants":[]}"#).unwrap();
+        assert_eq!(ended.ended_at, Some(Timestamp("b".into())));
+        assert_eq!(call("5"), None, "a malformed block drops only itself");
     }
 
     #[test]

@@ -1935,6 +1935,22 @@ pub enum Key {
     GroupIcon,
     /// "{author} removed the group icon".
     GroupIconRemoved,
+    /// "{name} started a call".
+    CallRowLive,
+    /// "Join": the button on a running call's row.
+    CallRowJoin,
+    /// "{name} started a call that lasted a few seconds".
+    CallRowSeconds,
+    /// "{name} started a call that lasted 1 minute".
+    CallRowMinute,
+    /// "{name} started a call that lasted {count} minutes".
+    CallRowMinutes,
+    /// "You missed a call from {name} that lasted a few seconds".
+    CallRowMissedSeconds,
+    /// "You missed a call from {name} that lasted 1 minute".
+    CallRowMissedMinute,
+    /// "You missed a call from {name} that lasted {count} minutes".
+    CallRowMissedMinutes,
     /// The member panel's accessible name: "Group members".
     GroupPanelLabel,
     /// The member panel's heading, "Members: {count}".
@@ -3193,6 +3209,14 @@ fn english(key: Key) -> &'static str {
         Key::GroupRenameCleared => "{author} removed the group name",
         Key::GroupIcon => "{author} changed the group icon",
         Key::GroupIconRemoved => "{author} removed the group icon",
+        Key::CallRowLive => "{name} started a call",
+        Key::CallRowJoin => "Join",
+        Key::CallRowSeconds => "{name} started a call that lasted a few seconds",
+        Key::CallRowMinute => "{name} started a call that lasted 1 minute",
+        Key::CallRowMinutes => "{name} started a call that lasted {count} minutes",
+        Key::CallRowMissedSeconds => "You missed a call from {name} that lasted a few seconds",
+        Key::CallRowMissedMinute => "You missed a call from {name} that lasted 1 minute",
+        Key::CallRowMissedMinutes => "You missed a call from {name} that lasted {count} minutes",
         Key::GroupPanelLabel => "Group members",
         Key::GroupMembersHeading => "Members: {count}",
         Key::GroupAddPeople => "Add People",

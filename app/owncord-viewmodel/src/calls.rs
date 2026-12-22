@@ -11,8 +11,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use owncord_client::types::{
-    CallStatus, CallsView, ChannelId, Delta, DeltaKind, DmRow, IncomingCall, RingPhase, SessionId,
-    UserId,
+    CallLog, CallStatus, CallsView, ChannelId, Delta, DeltaKind, DmRow, IncomingCall, RingPhase,
+    SessionId, UserId,
 };
 
 use crate::voice::VoiceRoster;
@@ -73,6 +73,17 @@ pub fn call_channel(status: &CallStatus) -> Option<(SessionId, ChannelId)> {
         } => Some((*session, *channel)),
         CallStatus::Held { owner, .. } => Some((owner.session_id, owner.channel)),
     }
+}
+
+/// How many whole minutes a logged call lasted; `None` while it runs. Times
+/// that do not parse count as none.
+pub fn call_minutes(call: &CallLog) -> Option<i64> {
+    let ended = call.ended_at.as_ref()?;
+    let ms = |t: &str| crate::message_window::parse_ms(t);
+    let lasted = ms(&ended.0)
+        .zip(ms(&call.started_at.0))
+        .map_or(0, |(end, start)| end.saturating_sub(start));
+    Some(lasted.max(0) / 60_000)
 }
 
 /// The DM call state of every session.
@@ -286,6 +297,24 @@ mod tests {
             channel: ch(channel),
             moved: false,
         }
+    }
+
+    #[test]
+    fn a_logged_call_counts_whole_minutes_once_it_ended() {
+        let call = |start: &str, end: Option<&str>| {
+            let time = |t: &str| owncord_client::types::Timestamp(t.to_owned());
+            call_minutes(&CallLog {
+                started_at: time(start),
+                ended_at: end.map(time),
+                participants: Vec::new(),
+            })
+        };
+        let start = "2026-12-22T10:00:00Z";
+        assert_eq!(call(start, None), None);
+        assert_eq!(call(start, Some("2026-12-22T10:00:59Z")), Some(0));
+        assert_eq!(call(start, Some("2026-12-22T10:05:30Z")), Some(5));
+        assert_eq!(call(start, Some("2026-12-22T09:00:00Z")), Some(0));
+        assert_eq!(call(start, Some("later")), Some(0));
     }
 
     #[test]

@@ -281,6 +281,9 @@ fn edit_row(row: &mut MessageRow, e: &ChatEdited) {
     if let Some(list) = &e.attachments {
         row.attachments = list.as_slice().into();
     }
+    if let Some(call) = &e.call {
+        row.call = Some(Arc::new(call.clone()));
+    }
 }
 
 /// Where a live row went.
@@ -1805,6 +1808,7 @@ impl DomainState {
             pinned: false,
             thread: None,
             group_event: None,
+            call: None,
             state: RowState::Delivered,
         });
         let unloaded = match Self::insert_row(win, w, Arc::clone(&row), ok.message_id) {

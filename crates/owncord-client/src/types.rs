@@ -26,7 +26,7 @@ pub use owncord_core::{LinkCards, PostingFacts, PostingLock, ServerPolicies, pos
 pub use owncord_persist::AppPaths;
 pub use owncord_proto::RequestId;
 pub use owncord_proto::payloads::{
-    Attachment, ChannelKind, GroupEvent, ImageHash, LinkPreview, LinkPreviewImage,
+    Attachment, CallLog, ChannelKind, GroupEvent, ImageHash, LinkPreview, LinkPreviewImage,
     MAX_MESSAGE_CHARS, MAX_THREAD_NAME_CHARS, MAX_VOICE_STATUS_CHARS, MessageKind,
     NotificationLevel, ReactionAction, ReactionUser, SearchHit, SearchPage, SearchUser, ThreadInfo,
     Timestamp, UserStatus, VoiceRoomWarning, VoiceStateRow, message_too_long,

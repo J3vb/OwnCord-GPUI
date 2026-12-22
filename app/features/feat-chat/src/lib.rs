@@ -226,6 +226,11 @@ pub trait ChatActions: 'static {
     /// the channel tree); a call held anywhere is left first.
     fn join_voice(&self, session: SessionId, channel: ChannelId, cx: &mut App);
 
+    /// Joins the call of the DM `channel`, and stops its ring here.
+    fn answer_call(&self, session: SessionId, channel: ChannelId, cx: &mut App) {
+        self.join_voice(session, channel, cx);
+    }
+
     /// [`ChatActions::join_voice`] with the channel's password (UI-59);
     /// returns whether the join was sent. A refusal reaches
     /// `VoiceCall::join_refused`.

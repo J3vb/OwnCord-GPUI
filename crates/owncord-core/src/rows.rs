@@ -6,8 +6,9 @@ use std::fmt;
 use std::sync::Arc;
 
 use owncord_proto::payloads::{
-    Attachment, ChannelKind, ChatMessage, GroupEvent, LinkPreview, MessageKind, NotificationLevel,
-    ReactionAction, ReadyChannel, UploadPolicy, UserStatus, WireCategory, WireEmoji, WireSticker,
+    Attachment, CallLog, ChannelKind, ChatMessage, GroupEvent, LinkPreview, MessageKind,
+    NotificationLevel, ReactionAction, ReadyChannel, UploadPolicy, UserStatus, WireCategory,
+    WireEmoji, WireSticker,
 };
 use owncord_proto::{
     CategoryId, ChannelId, ClientMessageId, MessageId, RoleId, UserId, WsErrorCode,
@@ -256,6 +257,8 @@ pub struct MessageRow {
     /// What a group DM row records (who was added, the new name, ...);
     /// `Some` only on the `group_*` kinds. Data, not text: the views word it.
     pub group_event: Option<GroupEvent>,
+    /// `Some` only on the `call` kind: a DM call log row.
+    pub call: Option<Arc<CallLog>>,
     /// Delivery state.
     pub state: RowState,
 }
@@ -516,6 +519,7 @@ impl MessageRow {
             pinned: m.pinned,
             thread: m.thread.as_ref().map(|t| t.id),
             group_event: m.group_event.clone(),
+            call: m.call.clone().map(Arc::new),
             state: RowState::Delivered,
         }
     }

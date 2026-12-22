@@ -218,6 +218,12 @@ impl ChatActions for ClientChat {
         }
     }
 
+    fn answer_call(&self, session: SessionId, channel: ChannelId, _cx: &mut App) {
+        if let Err(e) = self.0.answer_dm_call(session, channel) {
+            tracing::warn!(error = %e, "call join not sent");
+        }
+    }
+
     fn join_voice_with_password(
         &self,
         session: SessionId,

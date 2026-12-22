@@ -16,6 +16,7 @@ use owncord_client::types::{
     CallStatus, ChannelId, EngineState, SessionId, UserId, VoiceError, VoiceStateRow, WsErrorCode,
 };
 
+use crate::calls::call_channel;
 use crate::channel_tree::{ModeratorAct, Silence, VoiceParticipant};
 use crate::voice_sounds::CallView;
 
@@ -265,17 +266,6 @@ pub struct VoiceCall {
     password: Option<PasswordAsk>,
 }
 
-/// The channel and session `status` is about, if any.
-fn call_place(status: &CallStatus) -> Option<(SessionId, ChannelId)> {
-    match status {
-        CallStatus::Idle => None,
-        CallStatus::Joining {
-            session, channel, ..
-        } => Some((*session, *channel)),
-        CallStatus::Held { owner, .. } => Some((owner.session_id, owner.channel)),
-    }
-}
-
 impl VoiceCall {
     /// No call.
     pub fn new() -> Self {
@@ -319,7 +309,7 @@ impl VoiceCall {
     /// The call as its sounds follow it.
     pub fn view(&self) -> CallView {
         CallView {
-            place: call_place(&self.status),
+            place: call_channel(&self.status),
             moved: matches!(
                 self.status,
                 CallStatus::Joining { moved: true, .. } | CallStatus::Held { moved: true, .. }
@@ -437,12 +427,12 @@ impl VoiceCall {
 
     /// The session and channel of the call.
     pub fn place(&self) -> Option<(SessionId, ChannelId)> {
-        call_place(&self.status)
+        call_channel(&self.status)
     }
 
     /// The name of the call's channel, when its session's tree showed it.
     pub fn channel_name(&self) -> Option<Arc<str>> {
-        let (session, channel) = call_place(&self.status)?;
+        let (session, channel) = call_channel(&self.status)?;
         self.name_of(session, channel)
     }
 
@@ -451,7 +441,7 @@ impl VoiceCall {
     /// channel (a server restart, a moved room), as the current client's
     /// `joinedAt`. Returns whether anything shown changed.
     pub fn set_status(&mut self, status: CallStatus, now: Instant) -> bool {
-        match (call_place(&status), self.since) {
+        match (call_channel(&status), self.since) {
             (None, _) => self.since = None,
             (Some(place), Some((s, c, _))) if place == (s, c) => {}
             (Some((s, c)), _) => self.since = Some((s, c, now)),
@@ -472,12 +462,12 @@ impl VoiceCall {
     /// not while the socket is down, and not when the user is in it or
     /// joining it already (the click would only restart the join).
     pub fn joins_on_click(&self, session: SessionId, channel: ChannelId, connected: bool) -> bool {
-        connected && call_place(&self.status) != Some((session, channel))
+        connected && call_channel(&self.status) != Some((session, channel))
     }
 
     /// The voice panel at `now`; `None` while there is no call.
     pub fn panel(&self, now: Instant) -> Option<VoicePanel> {
-        let (session, channel) = call_place(&self.status)?;
+        let (session, channel) = call_channel(&self.status)?;
         let elapsed = self.since.map_or(Duration::ZERO, |(_, _, at)| {
             now.saturating_duration_since(at)
         });

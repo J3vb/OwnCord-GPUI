@@ -45,6 +45,7 @@ gpui_kit::assets::icon_assets!(
         Video,
         Monitor,
         Music,
+        Phone,
         PhoneOff,
         Shield,
         Image,

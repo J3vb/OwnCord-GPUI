@@ -1,8 +1,9 @@
 //! Rows the server writes from a kind alone (D-133): a one-line record with
 //! an icon, a sentence and a time, drawn instead of a message. The group DM
-//! events and the "pinned a message" rows use it. The sentence is built from the row's `kind` and its data, never from
-//! its `content` (the server's English fallback), and it is set as plain
-//! text, so a group's name is never read as markup or mentions.
+//! events, the "pinned a message" rows and the DM call log use it. The
+//! sentence is built from the row's `kind` and its data, never from its
+//! `content` (the server's English fallback), and it is set as plain text,
+//! so a group's name is never read as markup or mentions.
 
 use std::ops::Range;
 use std::rc::Rc;
@@ -10,12 +11,25 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, ElementId, HighlightStyle, InteractiveElement as _, InteractiveText,
     IntoElement, ParentElement as _, SharedString, Styled as _, StyledText, UnderlineStyle, Window,
-    div, px,
+    div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{ChatMessageKind, GroupEvent, MessageKind, MessageRow, UserId};
 use owncord_ui::kit::{IconName, icon};
 use owncord_ui::message_row::{RowLook, day_divider};
 use owncord_ui::{Key, Text, Theme};
+use owncord_viewmodel::call_minutes;
+
+/// A call row's height: its small button and the row's padding.
+const CALL_ROW_HEIGHT: f32 = 32.;
+
+/// Where a call log row's call is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CallPhase {
+    /// It still runs: the row can offer Join.
+    Live,
+    /// Everybody left.
+    Ended,
+}
 
 /// What a kind row says: its icon and its sentence, and the part of the
 /// sentence that opens the pins panel (a pin row's "pinned messages").
@@ -24,6 +38,8 @@ pub(crate) struct KindLine {
     pub(crate) icon: IconName,
     pub(crate) text: SharedString,
     pub(crate) pins_link: Option<Range<usize>>,
+    /// Set on a call log row.
+    pub(crate) call: Option<CallPhase>,
 }
 
 /// Stands in for a link while the sentence is worded, so a translation
@@ -108,6 +124,46 @@ pub(crate) fn group_line(row: &MessageRow, who: &Who<'_>) -> Option<KindLine> {
         icon,
         text: text.resolve(),
         pins_link: None,
+        call: None,
+    })
+}
+
+/// The line of a DM call log row, `None` for any other row. A call the
+/// viewer was not in, once it ended, is one they missed. Words as the
+/// current client's `renderRowKinds.ts`.
+pub(crate) fn call_line(row: &MessageRow, who: &Who<'_>) -> Option<KindLine> {
+    if row.kind != Some(MessageKind::Known(ChatMessageKind::Call)) {
+        return None;
+    }
+    let call = row.call.as_ref()?;
+    let minutes = call_minutes(call);
+    let there = |me| row.author == me || call.participants.contains(&me);
+    let missed = minutes.is_some() && who.me.is_some_and(|me| !there(me));
+    let key = match (minutes, missed) {
+        (None, _) => Key::CallRowLive,
+        (Some(0), false) => Key::CallRowSeconds,
+        (Some(1), false) => Key::CallRowMinute,
+        (Some(_), false) => Key::CallRowMinutes,
+        (Some(0), true) => Key::CallRowMissedSeconds,
+        (Some(1), true) => Key::CallRowMissedMinute,
+        (Some(_), true) => Key::CallRowMissedMinutes,
+    };
+    Some(KindLine {
+        icon: if missed {
+            IconName::PhoneOff
+        } else {
+            IconName::Phone
+        },
+        text: Text::new(key)
+            .arg("name", who.author.to_owned())
+            .arg("count", minutes.unwrap_or_default().to_string())
+            .resolve(),
+        pins_link: None,
+        call: Some(if minutes.is_none() {
+            CallPhase::Live
+        } else {
+            CallPhase::Ended
+        }),
     })
 }
 
@@ -135,6 +191,7 @@ pub(crate) fn pin_line(row: &MessageRow, who: &Who<'_>) -> Option<KindLine> {
         icon: IconName::Pin,
         text: text.into(),
         pins_link: at.map(|at| at..at + label.len()),
+        call: None,
     })
 }
 
@@ -173,18 +230,20 @@ fn sentence(ix: usize, line: KindLine, open_pins: Option<OpenPins>, cx: &App) ->
 }
 
 /// Draws one kind row `ix` of a list: an optional day divider in the
-/// list's look, then the icon, the sentence and the time (the same in
-/// every look).
+/// list's look, then the icon, the sentence, the time (the same in every
+/// look) and `button` (a running call's Join).
 pub(crate) fn kind_row(
     ix: usize,
     line: KindLine,
     time: SharedString,
     (day, look): (Option<SharedString>, RowLook),
     open_pins: Option<OpenPins>,
+    button: Option<AnyElement>,
     cx: &App,
 ) -> AnyElement {
     let t = Theme::of(cx);
     let c = t.colors;
+    let is_call = line.call.is_some();
     let row = div()
         .id(ElementId::NamedInteger("kind-row".into(), ix as u64))
         .debug_selector(move || format!("kind-row-{ix}"))
@@ -196,6 +255,9 @@ pub(crate) fn kind_row(
         .flex()
         .items_center()
         .gap(t.space.s3)
+        // A call row keeps the height of its Join button, so the chat does
+        // not move when the call ends.
+        .when(is_call, |r| r.min_h(px(CALL_ROW_HEIGHT)))
         .text_color(c.text_muted)
         .child(div().flex_none().child(icon(line.icon).size(px(16.))))
         .child(
@@ -206,7 +268,8 @@ pub(crate) fn kind_row(
                 .text_size(t.text.md)
                 .child(sentence(ix, line, open_pins, cx)),
         )
-        .child(div().flex_none().text_size(t.text.xs).child(time));
+        .child(div().flex_none().text_size(t.text.xs).child(time))
+        .children(button.map(|b| div().flex_none().child(b)));
     match day {
         Some(label) => div()
             .child(day_divider(label, look, t))
@@ -361,6 +424,63 @@ mod tests {
         assert_eq!(say(&pin, 1), None);
         let leave = row(ChatMessageKind::GroupLeave, 2, GroupEvent::default());
         assert_eq!(pin_line(&leave, &who(1)), None);
+    }
+
+    #[test]
+    fn a_call_row_says_how_long_it_lasted_or_that_it_was_missed() {
+        use owncord_client::types::{CallLog, Timestamp};
+        use std::sync::Arc;
+
+        let line = |author: i64, me: i64, end: Option<&str>| {
+            let mut r = row(ChatMessageKind::Call, author, GroupEvent::default());
+            r.call = Some(Arc::new(CallLog {
+                started_at: Timestamp("2026-12-22T10:00:00Z".into()),
+                ended_at: end.map(|e| Timestamp(format!("2026-12-22T10:{e}Z"))),
+                participants: vec![u(author), u(4)],
+            }));
+            let who = Who {
+                me: Some(u(me)),
+                author: "fox",
+                name_of: &|_| None,
+            };
+            let l = call_line(&r, &who).unwrap();
+            (
+                l.text.to_string(),
+                l.icon == IconName::PhoneOff,
+                l.call == Some(CallPhase::Live),
+            )
+        };
+        let said = |text: &str, missed, live| (text.to_owned(), missed, live);
+        assert_eq!(line(2, 1, None), said("fox started a call", false, true));
+        assert_eq!(
+            line(2, 4, Some("01:10")),
+            said("fox started a call that lasted 1 minute", false, false)
+        );
+        assert_eq!(
+            line(2, 2, Some("05:00")),
+            said("fox started a call that lasted 5 minutes", false, false)
+        );
+        assert_eq!(
+            line(2, 1, Some("00:07")),
+            said(
+                "You missed a call from fox that lasted a few seconds",
+                true,
+                false
+            )
+        );
+        // No data, no call row: the server's own text shows as a message.
+        let bare = row(ChatMessageKind::Call, 2, GroupEvent::default());
+        assert!(
+            call_line(
+                &bare,
+                &Who {
+                    me: None,
+                    author: "fox",
+                    name_of: &|_| None
+                }
+            )
+            .is_none()
+        );
     }
 
     #[test]

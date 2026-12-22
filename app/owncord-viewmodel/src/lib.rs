@@ -50,7 +50,7 @@ pub mod voice_channel;
 pub mod voice_sounds;
 
 pub use activity::{Activity, Quiet, UnreadCounts};
-pub use calls::{DmCallView, DmCalls, Unanswered};
+pub use calls::{DmCallView, DmCalls, Unanswered, call_channel, call_minutes};
 pub use channel_tree::{
     ChannelGroup, ChannelTree, GroupKey, ModeratorAct, Silence, VoiceParticipant, group_channels,
 };
