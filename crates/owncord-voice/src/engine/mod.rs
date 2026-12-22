@@ -19,8 +19,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use owncord_proto::SessionId;
 use owncord_transport::ServerAddr;
 use owncord_voice_api::{
-    DeviceInfo, EngineBusy, VOICE_QUEUE_CAPACITY, VoiceDirective, VoiceEngine, VoiceOutputReceiver,
-    output_channel,
+    DeviceInfo, EngineBusy, MicLevel, VOICE_QUEUE_CAPACITY, VoiceDirective, VoiceEngine,
+    VoiceOutputReceiver, output_channel,
 };
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
@@ -108,6 +108,10 @@ impl VoiceEngine for LiveKitEngine {
 
     fn devices(&self) -> Vec<DeviceInfo> {
         self.audio.devices()
+    }
+
+    fn mic_level(&self) -> Option<MicLevel> {
+        self.audio.mic_level()
     }
 
     fn close(&self) -> Pin<Box<dyn Future<Output = ()> + Send + 'static>> {

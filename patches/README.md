@@ -1,12 +1,13 @@
 # Patched upstream crates
 
 Decision D-70 in `docs/architecture.md`. We ship a few upstream crates with
-small fixes until the fixes are released upstream. Each one is listed in
+small changes until upstream has them. Each one is listed in
 [`patches.toml`](patches.toml) and vendored here as the released crate plus
 our change:
 
 | Crate | Version | Licence | Change |
 | --- | --- | --- | --- |
+| `gpui` | 0.3.0 | Apache-2.0 | `Window::set_content_zoom` for the Zoom level setting (D-224): the scale factor, the viewport, input positions and what the input method and window manager are told |
 | `gpui_platform_linux` | 0.3.0 | Apache-2.0 | IME on X11 and Wayland: the caret inside a composition, Escape under IBus 1.5.29, the candidate popup after a window move, the text-input-v3 caret (G-240 to G-243). A window is activated with the token the desktop gave for a click elsewhere (D-235) |
 | `gpui-base` | 1.0.0 | Apache-2.0 | Draws the caret where the input method put it inside the marked text (G-244) |
 

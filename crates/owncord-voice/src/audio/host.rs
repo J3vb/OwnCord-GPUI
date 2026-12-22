@@ -10,6 +10,7 @@
 //! callback edge into a buffer allocated when the stream is built.
 
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{
@@ -118,15 +119,80 @@ fn err(what: &str, e: impl std::fmt::Display) -> BackendError {
     BackendError(format!("{what}: {e}"))
 }
 
-/// cpal's preferred host that is up.
+/// Where a backend stands in cpal's own preference (on Linux PulseAudio,
+/// then ALSA).
+fn rank(id: cpal::HostId) -> usize {
+    cpal::ALL_HOSTS
+        .iter()
+        .position(|h| *h == id)
+        .unwrap_or(usize::MAX)
+}
+
+/// The backend to connect to instead of the one in use, `current`: the best
+/// of `available` when it ranks above `current`, or `current` itself anew
+/// when its connection was `lost`. Never a lower one: while a sound server
+/// restarts only ALSA answers, and settling on it would lose every device.
+fn better_backend(
+    current: cpal::HostId,
+    available: &[cpal::HostId],
+    lost: bool,
+) -> Option<cpal::HostId> {
+    let best = available.iter().copied().min_by_key(|h| rank(*h))?;
+    (rank(best) < rank(current) || (lost && best == current)).then_some(best)
+}
+
+/// Whether a listing failed because the sound server's connection is gone.
+/// A connection that still works is never replaced: cpal would leave it
+/// open behind (its thread and server client live until the server speaks).
+fn is_lost(e: &cpal::Error) -> bool {
+    matches!(
+        e.kind(),
+        ErrorKind::StreamInvalidated | ErrorKind::HostUnavailable
+    )
+}
+
+/// cpal's preferred host that is up. A sound-server restart ends its
+/// connection for good, so it is replaced when a listing finds it gone;
+/// the fallback host is replaced once the preferred one is up.
 pub(crate) struct CpalHost {
     host: cpal::Host,
+    renewed: bool,
+    /// No new connection before this, after one that failed.
+    retry_at: Option<Instant>,
 }
 
 impl CpalHost {
     pub(crate) fn new() -> Self {
         Self {
             host: cpal::default_host(),
+            renewed: false,
+            retry_at: None,
+        }
+    }
+
+    /// Connects anew when a better backend is up or this one's connection
+    /// is `lost`. Returns whether it did.
+    fn renew(&mut self, lost: bool) -> bool {
+        let start = Instant::now();
+        if self.retry_at.is_some_and(|at| start < at) {
+            return false;
+        }
+        let Some(id) = better_backend(self.host.id(), &cpal::available_hosts(), lost) else {
+            return false;
+        };
+        match cpal::host_from_id(id) {
+            Ok(host) => {
+                tracing::info!(target: "owncord_voice", backend = ?id, "connected to the sound server again");
+                self.host = host;
+                self.renewed = true;
+                self.retry_at = None;
+                true
+            }
+            Err(_) => {
+                // A server that does not answer costs up to two seconds.
+                self.retry_at = Some(Instant::now() + start.elapsed() * 5);
+                false
+            }
         }
     }
 
@@ -134,23 +200,17 @@ impl CpalHost {
     fn devices(
         &self,
         direction: Direction,
-    ) -> Result<Vec<(DeviceInfo, cpal::Device)>, BackendError> {
+    ) -> Result<Vec<(DeviceInfo, cpal::Device)>, cpal::Error> {
         let (kind, default, all) = match direction {
             Direction::Input => (
                 DeviceKind::AudioInput,
                 self.host.default_input_device(),
-                self.host
-                    .input_devices()
-                    .map_err(|e| err("listing inputs", e))?
-                    .collect::<Vec<_>>(),
+                self.host.input_devices()?.collect::<Vec<_>>(),
             ),
             Direction::Output => (
                 DeviceKind::AudioOutput,
                 self.host.default_output_device(),
-                self.host
-                    .output_devices()
-                    .map_err(|e| err("listing outputs", e))?
-                    .collect::<Vec<_>>(),
+                self.host.output_devices()?.collect::<Vec<_>>(),
             ),
         };
         let mut listed: Vec<(DeviceInfo, cpal::Device)> = Vec::new();
@@ -184,7 +244,8 @@ impl CpalHost {
     }
 
     fn find(&self, direction: Direction, id: &DeviceId) -> Result<cpal::Device, BackendError> {
-        self.devices(direction)?
+        self.devices(direction)
+            .map_err(|e| err("listing", e))?
             .into_iter()
             .find(|(info, _)| info.id == *id)
             .map(|(_, d)| d)
@@ -194,11 +255,16 @@ impl CpalHost {
 
 impl Backend for CpalHost {
     fn list(&mut self, direction: Direction) -> Result<Vec<DeviceInfo>, BackendError> {
-        Ok(self
-            .devices(direction)?
-            .into_iter()
-            .map(|(i, _)| i)
-            .collect())
+        let mut listed = self.devices(direction);
+        if self.renew(listed.as_ref().is_err_and(is_lost)) {
+            listed = self.devices(direction);
+        }
+        let listed = listed.map_err(|e| err("listing", e))?;
+        Ok(listed.into_iter().map(|(i, _)| i).collect())
+    }
+
+    fn renewed(&mut self) -> bool {
+        std::mem::take(&mut self.renewed)
     }
 
     fn open_input(
@@ -437,6 +503,22 @@ mod tests {
         ] {
             assert_eq!(classify(kind), Fault::Fatal, "{kind:?}");
         }
+    }
+
+    #[test]
+    fn a_lost_connection_is_renewed_on_its_own_backend_or_a_better_one() {
+        let best = *cpal::ALL_HOSTS.first().unwrap();
+        let last = *cpal::ALL_HOSTS.last().unwrap();
+        assert_eq!(better_backend(best, cpal::ALL_HOSTS, false), None);
+        assert_eq!(better_backend(best, cpal::ALL_HOSTS, true), Some(best));
+        assert_eq!(better_backend(best, &[], true), None);
+        if best != last {
+            // The sound server is down: only the fallback answers.
+            assert_eq!(better_backend(best, &[last], true), None);
+            assert_eq!(better_backend(last, &[last, best], false), Some(best));
+        }
+        assert!(is_lost(&cpal::Error::new(ErrorKind::StreamInvalidated)));
+        assert!(!is_lost(&cpal::Error::new(ErrorKind::DeviceBusy)));
     }
 
     #[test]

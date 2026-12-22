@@ -8,14 +8,15 @@ use gpui::{
 };
 use owncord_client::types::{ChannelKind, SessionId};
 use owncord_ui::components::{
-    CategoryHeader, ChannelGlyph, ChannelRowView, MemberRowView, VoiceParticipantRow, section_label,
+    CategoryHeader, ChannelGlyph, ChannelRowView, MemberRowView, ParticipantMark,
+    VoiceParticipantRow, section_label,
 };
 use owncord_ui::kit::{IconName, context_menu, icon};
 use owncord_ui::theme::parse_hex;
 use owncord_ui::{Key, Text, Theme, UserText};
 use owncord_viewmodel::member_groups::{GroupKind, MemberGroup};
 use owncord_viewmodel::member_list::Member;
-use owncord_viewmodel::{ChannelGroup, FoldedRow, GroupKey};
+use owncord_viewmodel::{ChannelGroup, FoldedRow, GroupKey, ModeratorAct, Silence};
 
 use super::shell::ServerShell;
 
@@ -45,6 +46,8 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
     let me = cx.entity().downgrade();
     let server_key = session.and_then(|s| m.server_key(s, cx));
     let call = m.voice.read(cx).place();
+    let shell_weak = me.clone();
+    let viewer = shell.own_presence(cx).user;
 
     let mut rows = Vec::new();
     for group in tree.groups() {
@@ -106,14 +109,30 @@ pub fn sidebar(shell: &ServerShell, cx: &mut Context<ServerShell>) -> impl IntoE
                 } else {
                     SharedString::from(p.name.to_string())
                 };
-                rows.push(
-                    VoiceParticipantRow::new(
-                        ("participant", p.user.get().unsigned_abs()),
-                        UserText::new(name),
-                        p.speaking,
-                    )
-                    .into_any_element(),
+                let mut row = VoiceParticipantRow::new(
+                    ("participant", p.user.get().unsigned_abs()),
+                    UserText::new(name),
+                    p.speaking,
                 );
+                if let Some(silence) = p.silence {
+                    row = row.mark(silence_mark(silence));
+                }
+                if let Some(session) = session.filter(|_| viewer != Some(p.user)) {
+                    if shell.chat.peer_sound(session, p.user, cx).heard().percent() == 0 {
+                        row = row.mark(ParticipantMark {
+                            icon: IconName::VolumeX,
+                            danger: false,
+                            tooltip: Some(Key::ParticipantMutedForYou),
+                        });
+                    }
+                    let (shell, user) = (shell_weak.clone(), p.user);
+                    row = row.on_menu(move |at, window, cx| {
+                        drop(shell.update(cx, |s, cx| {
+                            s.open_volume_menu(session, user, at, window, cx);
+                        }));
+                    });
+                }
+                rows.push(row.into_any_element());
             }
         }
     }
@@ -217,6 +236,24 @@ pub(crate) fn member_line(m: &Member) -> Option<SharedString> {
     })
 }
 
+/// A participant's mute or deafen icon (UI-56). An ordinary mute says
+/// nothing on hover, as in the current client.
+fn silence_mark(silence: Silence) -> ParticipantMark {
+    ParticipantMark {
+        icon: if silence.deafened {
+            IconName::HeadphoneOff
+        } else {
+            IconName::MicOff
+        },
+        danger: silence.by_moderator.is_some(),
+        tooltip: match silence.by_moderator {
+            Some(ModeratorAct::Muted) => Some(Key::ParticipantMutedByModerator),
+            Some(ModeratorAct::Deafened) => Some(Key::ParticipantDeafenedByModerator),
+            None => silence.deafened.then_some(Key::ParticipantDeafened),
+        },
+    }
+}
+
 /// The right member list card (design UI-13).
 pub fn member_list(shell: &ServerShell, cx: &mut Context<ServerShell>) -> AnyElement {
     // A group DM in the main pane has its own people (D-133).
@@ -241,7 +278,10 @@ pub fn member_list(shell: &ServerShell, cx: &mut Context<ServerShell>) -> AnyEle
                     UserText::new(member.name.to_string()),
                 )
                 .status(member.status())
-                .color(entry.color.as_deref().and_then(parse_hex))
+                .color(Theme::name_color(
+                    entry.color.as_deref().and_then(parse_hex),
+                    cx,
+                ))
                 .line(member_line(member))
                 .in_voice(in_voice.contains(&member.user))
                 .into_any_element(),

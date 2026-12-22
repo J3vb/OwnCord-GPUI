@@ -1,68 +1,128 @@
 //! `owncord-native`: the desktop client binary.
 
+// No console window beside the app on Windows; the log goes to a file.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 
 use owncord_app::logging::{self, LogInitError, LogSettings};
-use owncord_app::{RunConfig, metrics};
+use owncord_app::{RunConfig, failure, metrics, panics};
 use owncord_client::PersistRoot;
-use owncord_client::platform::{self as os, InstanceError, InstanceOptions, Reply, Startup};
+use owncord_client::logs::{ensure_log_dir, logs_dir};
+use owncord_client::platform::{
+    self as os, ErrorFile, InstanceError, InstanceOptions, Reply, Startup,
+};
+use owncord_ui::text::{Key, Text};
+
+/// The size the file with other libraries' error output is closed at.
+const ERRORS_MAX: u64 = 1024 * 1024;
 
 fn main() -> ExitCode {
     metrics::mark_start();
+    panics::install();
     // First, before the log file is opened: a second launch hands over its
     // request and exits (design note docs/architecture-notes/platform.md
-    // section 2). It writes only to stderr.
+    // section 2), so it says what went wrong itself.
     let request = os::launch_request();
     let lock = match os::instance::start(InstanceOptions::default(), &request) {
         Ok(Startup::Primary(lock)) => Arc::new(lock),
         Ok(Startup::Forwarded(reply)) => {
             if reply == Reply::Busy {
-                eprintln!("owncord-native is running but busy; try again");
+                failure::show(&Text::new(Key::StartBusy).resolve(), None);
             }
             return ExitCode::SUCCESS;
         }
         // The running instance holds the lock but does not answer: this
         // launch must not run beside it (design note section 2).
-        Err(e @ InstanceError::NoAnswer) => {
-            eprintln!("owncord-native: {e}");
+        Err(InstanceError::NoAnswer) => {
+            failure::show(&Text::new(Key::StartBusy).resolve(), None);
             return ExitCode::SUCCESS;
         }
         Err(e) => {
-            eprintln!("owncord-native: {e}");
+            failure::show(&e.to_string(), None);
             return ExitCode::FAILURE;
         }
     };
+    let dir = logs_dir(&PersistRoot::Discover);
+    let errors = dir.as_deref().map(library_errors);
     let settings = LogSettings::from_env();
-    let (guard, bad_directive) = match logging::init(&settings) {
-        Ok(guard) => (Some(guard), None),
-        Err(LogInitError::BadDirective(reason)) => {
-            (logging::init(&LogSettings::default()).ok(), Some(reason))
-        }
+    let (log, bad_directive) = match logging::init(&settings, dir.as_deref()) {
+        Ok(log) => (Some(log), None),
+        Err(LogInitError::BadDirective(reason)) => (
+            logging::init(&LogSettings::default(), dir.as_deref()).ok(),
+            Some(reason),
+        ),
         Err(LogInitError::AlreadyInitialised(_)) => (None, None),
+    };
+    let (mut logs, guards) = log.unwrap_or_default();
+    let errors = match errors.transpose() {
+        Ok(file) => {
+            logs.errors = file.flatten();
+            None
+        }
+        Err(e) => Some(e),
     };
     if let Some(reason) = bad_directive {
         tracing::warn!(%reason, "ignoring {}; using the default level", logging::LOG_ENV);
     }
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
+        os = std::env::consts::OS,
         "owncord-native starting"
     );
+    if let Some(e) = errors {
+        tracing::warn!(error = %e, "what other libraries report is not kept");
+    }
+    if !has_display() {
+        // GPUI would run on without a window, holding the instance lock.
+        tracing::error!("no display");
+        drop(guards);
+        failure::show(&Text::new(Key::StartNoDisplay).resolve(), None);
+        return ExitCode::FAILURE;
+    }
     os::set_process_app_id();
+    let dir = logs.dir.clone().filter(|_| logs.written);
     let config = RunConfig {
         instance: Some((Arc::clone(&lock), request)),
         persist: Some(PersistRoot::Discover),
+        logs,
         ..RunConfig::default()
     };
-    let code = match owncord_app::run(config) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(e) => {
-            tracing::error!(error = %e, "owncord-native could not start");
-            ExitCode::FAILURE
-        }
-    };
-    drop(guard);
+    let result = owncord_app::run(config);
+    if let Err(e) = &result {
+        tracing::error!(error = %e, "owncord-native could not start");
+    } else {
+        tracing::info!("owncord-native ended");
+    }
+    // Written out before the message: the user may open the file from it.
+    drop(guards);
     // Held until the log is flushed, so a new primary never shares it.
     drop(lock);
-    code
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            failure::show(&e.to_string(), dir.as_deref());
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Whether there is a desktop to open a window on.
+fn has_display() -> bool {
+    let names = |v| std::env::var_os(v).is_some_and(|s| !s.is_empty());
+    !cfg!(target_os = "linux") || names("DISPLAY") || names("WAYLAND_DISPLAY")
+}
+
+/// Keeps what libraries write to the error output beside the log: this run's
+/// in `libraries.log`, the last one's in `libraries.1.log`.
+fn library_errors(dir: &Path) -> Result<Option<ErrorFile>, Box<dyn std::error::Error>> {
+    ensure_log_dir(dir)?;
+    let file = ErrorFile {
+        path: dir.join("libraries.log"),
+        older: dir.join("libraries.1.log"),
+        max: ERRORS_MAX,
+    };
+    Ok(file.start()?.then_some(file))
 }

@@ -14,8 +14,9 @@ use owncord_client::types::{
     Affordances, ChannelId, MAX_MESSAGE_CHARS, MessageAction, MessageId, MessageRow, ReplyTo,
     SessionId, WindowKey, affordances, message_too_long,
 };
-use owncord_ui::components::{HoverBar, HoverButton, first_line};
+use owncord_ui::components::{HoverBar, HoverButton};
 use owncord_ui::kit::{ButtonKind, IconName, MenuItem};
+use owncord_ui::message_row::first_line;
 use owncord_ui::{
     ComposerEditor, ComposerEvent, ConfirmDialog, Key, MessageList, Text, Theme, Toast, ToastKind,
 };

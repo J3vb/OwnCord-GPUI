@@ -18,6 +18,7 @@ use tokio::sync::mpsc;
 
 use super::AudioEvent;
 use super::frames::FRAME;
+use super::process::Processing;
 use super::resample::ToFrames;
 
 /// Where captured frames go: the published microphone track's source.
@@ -27,19 +28,25 @@ pub trait FrameSink: Send + Sync + 'static {
 }
 
 /// The processing hook every captured frame passes before it is sent:
-/// libwebrtc APM, RNNoise and the voice gate go here (section 9.5). Runs
+/// [`super::process::Processor`] outside tests (section 9.5). Runs
 /// on the sender thread, never in the device callback.
 pub trait CaptureStage: Send + 'static {
     /// Processes `frame` in place. Returns the voice gate's verdict on it
     /// (`None`: no gate runs, so this client has no speaking verdict of
     /// its own).
     fn process(&mut self, frame: &mut [i16; FRAME]) -> Option<bool>;
+
+    /// Sending starts with the next frame: what the stage still holds of
+    /// earlier ones is dropped.
+    fn sending_starts(&mut self) {}
 }
 
 /// No processing and no gate: the frame goes out as captured.
+#[cfg(test)]
 #[derive(Debug, Default, Clone, Copy)]
-pub struct PassThrough;
+pub(crate) struct PassThrough;
 
+#[cfg(test)]
 impl CaptureStage for PassThrough {
     fn process(&mut self, _frame: &mut [i16; FRAME]) -> Option<bool> {
         None
@@ -47,7 +54,7 @@ impl CaptureStage for PassThrough {
 }
 
 /// Builds the processing hook for each capture stream.
-pub type StageFactory = Arc<dyn Fn() -> Box<dyn CaptureStage> + Send + Sync>;
+pub(crate) type StageFactory = Arc<dyn Fn(&Arc<Processing>) -> Box<dyn CaptureStage> + Send + Sync>;
 
 /// What the control side and the sender threads share: where frames go,
 /// and whether they may go at all.
@@ -58,17 +65,23 @@ pub(crate) struct CaptureShared {
     muted: AtomicBool,
     events: mpsc::Sender<AudioEvent>,
     stage: StageFactory,
+    pub(crate) processing: Arc<Processing>,
     /// Device-rate samples dropped because the sender thread fell behind.
     pub(crate) dropped: AtomicU64,
 }
 
 impl CaptureShared {
-    pub(crate) fn new(events: mpsc::Sender<AudioEvent>, stage: StageFactory) -> Self {
+    pub(crate) fn new(
+        events: mpsc::Sender<AudioEvent>,
+        stage: StageFactory,
+        processing: Arc<Processing>,
+    ) -> Self {
         Self {
             sink: Mutex::new(None),
             muted: AtomicBool::new(false),
             events,
             stage,
+            processing,
             dropped: AtomicU64::new(0),
         }
     }
@@ -192,6 +205,13 @@ impl Sender {
     }
 }
 
+impl Sender {
+    /// The thread is gone: nothing takes the microphone's frames.
+    pub(crate) fn ended(&self) -> bool {
+        self.thread.as_ref().is_none_or(JoinHandle::is_finished)
+    }
+}
+
 impl Drop for Sender {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
@@ -208,22 +228,30 @@ fn send_loop(
     shared: &CaptureShared,
     stop: &AtomicBool,
 ) {
-    let mut stage = (shared.stage)();
+    let mut stage = (shared.stage)(&shared.processing);
     let mut work = [0_i16; FRAME];
-    // The verdict the engine was last told.
-    let mut told = None;
+    // The verdict the engine was last told; `None` before the first, as the
+    // last report of the stream before may not have reached it.
+    let mut told: Option<Option<bool>> = None;
+    let mut sending = false;
     loop {
         frames.drain(&mut ring, |frame| {
             work.copy_from_slice(frame);
+            let sends = !shared.muted() && shared.has_sink();
+            if sends && !sending {
+                stage.sending_starts();
+            }
+            sending = sends;
             let verdict = stage.process(&mut work);
             // A report the queue had no room for is sent again on the next
             // frame.
-            if verdict != told && shared.report(verdict) {
-                told = verdict;
+            if told != Some(verdict) && shared.report(verdict) {
+                told = Some(verdict);
             }
             // A stopped sender's last drain sends nothing: the sink may
             // already belong to the next stream or call.
-            if !shared.muted()
+            if sending
+                && !shared.muted()
                 && !stop.load(Ordering::Acquire)
                 && let Some(sink) = shared.sink()
             {
@@ -235,7 +263,7 @@ fn send_loop(
         }
         std::thread::park_timeout(IDLE);
     }
-    if told.is_some() {
+    if told.flatten().is_some() {
         shared.report(None);
     }
 }

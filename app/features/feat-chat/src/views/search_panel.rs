@@ -25,8 +25,8 @@ use owncord_viewmodel::{
     hit_time, is_searchable, remove_filter,
 };
 
-use super::messages::time_text;
 use super::shell::ServerShell;
+use owncord_ui::time_text;
 
 /// The results panel's width.
 pub const PANEL_WIDTH: f32 = 380.;

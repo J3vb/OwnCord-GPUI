@@ -22,6 +22,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use owncord_client::settings::{SettingValue, registry};
 use owncord_client::{
     AccountData, CallMedia, CallStatus, Client, ClientError, ClientHandle, ClientTimings,
     ConnectParams, JOIN_ANSWER_WAIT, LOST_SETTLE, PeerPinStore, REFRESH_EVERY, REFRESH_GAP,
@@ -35,10 +36,11 @@ use owncord_proto::{ChannelId, SessionId, UserId, WsErrorCode};
 use owncord_testserver::{FakeServer, MOVED, ManualClock, MemConnector};
 use owncord_transport::TransportError;
 use owncord_voice_api::{
-    CallOwnership, CallSecurity, DeviceInfo, DeviceKind, DeviceReport, DeviceStatus,
-    DisconnectReason, EngineBusy, EngineState, FakeVoiceEngine, IdentitySecret, JoinAttempt,
-    MemoryPinBook, OutboundSignal, TEST_IDENTITY_PUBLIC, VoiceDirective, VoiceEngine, VoiceError,
-    VoiceInboundEvent, VoiceOutput, VoiceOutputKind, VoiceOwner, output_channel, test_security,
+    CallOwnership, CallSecurity, DeviceId, DeviceInfo, DeviceKind, DeviceReport, DeviceSelection,
+    DeviceStatus, DisconnectReason, EngineBusy, EngineState, FakeVoiceEngine, IdentitySecret,
+    JoinAttempt, MemoryPinBook, MicLevel, OutboundSignal, TEST_IDENTITY_PUBLIC, VoiceDirective,
+    VoiceEngine, VoiceError, VoiceInboundEvent, VoiceOutput, VoiceOutputKind, VoiceOwner,
+    output_channel, test_security,
 };
 use secrecy::{ExposeSecret, SecretSlice, SecretString};
 use serde_json::json;
@@ -815,6 +817,7 @@ async fn a_call_the_engine_gives_up_is_left_on_the_server() {
         session: sid,
         channel: ch(10),
         error,
+        was_connected: false,
     };
     assert_eq!(
         notices(&h),
@@ -2897,14 +2900,29 @@ async fn volumes_are_kept_for_the_server_across_sessions() {
     let _ = h.teardown(sid, TeardownKind::SignOut).await;
     ack_ended(&h);
     assert_eq!(
-        h.peer_volume(sid, uid(8)),
-        owncord_voice_api::PeerVolume::DEFAULT,
+        h.peer_sound(sid, uid(8)),
+        owncord_client::PeerSound::DEFAULT,
         "the session is gone"
     );
 
     let sid = h.connect(on("https://a.example.org")).await.unwrap();
     connected(&h, sid).await;
-    assert_eq!(h.peer_volume(sid, uid(8)), volume);
+    let sound = |muted| owncord_client::PeerSound { volume, muted };
+    assert_eq!(h.peer_sound(sid, uid(8)), sound(false));
+    // A mute on this device plays nothing and keeps the volume.
+    h.set_peer_muted(sid, uid(8), true).unwrap();
+    assert_eq!(h.peer_sound(sid, uid(8)), sound(true));
+    assert_eq!(sound(true).heard().percent(), 0);
+    h.set_peer_muted(sid, uid(8), false).unwrap();
+    assert_eq!(h.peer_sound(sid, uid(8)), sound(false));
+    // Someone turned down to nothing is heard again too.
+    let silent = owncord_voice_api::PeerVolume::new(0);
+    h.set_peer_volume(sid, uid(9), silent).unwrap();
+    h.set_peer_muted(sid, uid(9), false).unwrap();
+    assert_eq!(
+        h.peer_sound(sid, uid(9)),
+        owncord_client::PeerSound::DEFAULT
+    );
     h.set_voice_security(sid, test_security(uid(7))).unwrap();
     h.join_voice(sid, ch(10)).unwrap();
     until("held", || connects(&engine) == 1).await;
@@ -2915,8 +2933,8 @@ async fn volumes_are_kept_for_the_server_across_sessions() {
 
     let other = h.connect(on("https://b.example.org")).await.unwrap();
     assert_eq!(
-        h.peer_volume(other, uid(8)),
-        owncord_voice_api::PeerVolume::DEFAULT
+        h.peer_sound(other, uid(8)),
+        owncord_client::PeerSound::DEFAULT
     );
     h.shutdown().await;
 }
@@ -3346,6 +3364,106 @@ async fn an_unreadable_first_answer_is_not_a_sign_in_timeout() {
     h.shutdown().await;
 }
 
+/// Voice settings reach the engine as they change, in a call or not; what
+/// a full engine refused is sent again at its latest value.
+#[tokio::test(start_paused = true)]
+async fn audio_settings_reach_the_engine_as_they_change() {
+    let (client, engine) = start(ClientTimings::default());
+    let settings = client.handle().settings();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(
+        engine.take_directives().is_empty(),
+        "defaults on both sides"
+    );
+    let volume = |v| settings.set(registry::INPUT_VOLUME, SettingValue::Int(v));
+    volume(150).unwrap();
+    let mic = DeviceSelection {
+        input: Some(DeviceId(Arc::from("mic-1"))),
+        ..DeviceSelection::default()
+    };
+    settings.set_voice(&mic).unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let sent = engine.take_directives();
+    assert!(
+        matches!(&sent[..], [VoiceDirective::SetDevices(d), VoiceDirective::SetProcessing(p)]
+            if *d == mic && p.input_volume.percent() == 150),
+        "{sent:?}"
+    );
+    engine.set_busy(true);
+    for v in [10, 20, 30] {
+        volume(v).unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    engine.set_busy(false);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let sent = engine.take_directives();
+    assert!(
+        matches!(&sent[..], [VoiceDirective::SetProcessing(p)] if p.input_volume.percent() == 30),
+        "{sent:?}"
+    );
+    client.handle().shutdown().await;
+}
+
+/// Saved devices that load before the client's tasks first run reach the
+/// engine before it watches the microphone, so it opens on the saved one.
+#[tokio::test(start_paused = true)]
+async fn a_saved_microphone_is_told_before_it_is_watched() {
+    let (client, engine) = start(ClientTimings::default());
+    let mic = DeviceSelection {
+        input: Some(DeviceId(Arc::from("mic-1"))),
+        ..DeviceSelection::default()
+    };
+    client.handle().settings().set_voice(&mic).unwrap();
+    let _watch = client.handle().watch_microphone();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let sent = engine.take_directives();
+    assert!(
+        matches!(&sent[..], [VoiceDirective::SetDevices(d), VoiceDirective::WatchMicrophone(true)]
+            if *d == mic),
+        "{sent:?}"
+    );
+    client.handle().shutdown().await;
+}
+
+/// The microphone is watched from the first watcher to the last, and the
+/// engine learns it once even when it was full.
+#[tokio::test(start_paused = true)]
+async fn the_microphone_is_watched_until_the_last_watcher_is_gone() {
+    let (client, engine) = start(ClientTimings::default());
+    let wait = || tokio::time::sleep(Duration::from_secs(2));
+    engine.set_busy(true);
+    let (one, two) = (
+        client.handle().watch_microphone(),
+        client.handle().watch_microphone(),
+    );
+    wait().await;
+    engine.set_busy(false);
+    wait().await;
+    drop(one);
+    wait().await;
+    let sent = engine.take_directives();
+    assert!(
+        matches!(sent[..], [VoiceDirective::WatchMicrophone(true)]),
+        "{sent:?}"
+    );
+    assert_eq!(two.level(), None);
+    let level = MicLevel {
+        level_db: -30.0,
+        threshold_db: Some(-40.0),
+        open: true,
+    };
+    engine.set_mic_level(Some(level));
+    assert_eq!(two.level(), Some(level));
+    drop(two);
+    wait().await;
+    let sent = engine.take_directives();
+    assert!(
+        matches!(sent[..], [VoiceDirective::WatchMicrophone(false)]),
+        "{sent:?}"
+    );
+    client.handle().shutdown().await;
+}
+
 /// The call status follows a join from the click to the engine's states
 /// and errors, for the held call only.
 #[tokio::test(start_paused = true)]
@@ -3397,6 +3515,10 @@ async fn the_call_status_follows_the_join_and_the_engine() {
         || matches!(&*status.borrow(), CallStatus::Held { media, .. } if media.speaking[..] == [uid(2), uid(7)]),
     )
     .await;
+    assert!(
+        matches!(&*status.borrow(), CallStatus::Held { media, .. } if media.own_speaking),
+        "7 is this user"
+    );
     // An output of another call changes nothing.
     let stale = VoiceOwner {
         join_attempt: JoinAttempt(999),
@@ -3430,6 +3552,7 @@ async fn the_call_status_follows_the_join_and_the_engine() {
         session: sid,
         channel: ch(10),
         error: VoiceError::Connect,
+        was_connected: true,
     };
     assert_eq!(notices(&h), [failed]);
     h.shutdown().await;

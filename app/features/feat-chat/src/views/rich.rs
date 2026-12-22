@@ -23,13 +23,16 @@ pub(crate) struct NameIndex {
     /// Display name and handle.
     users: HashMap<UserId, (SharedString, Arc<str>)>,
     roles: HashMap<RoleId, (SharedString, Option<Hsla>)>,
+    /// The role colour of each member's name, as the member list picks it.
+    name_colors: HashMap<UserId, Hsla>,
     /// Lower-case name to id.
     channels: HashMap<String, ChannelId>,
     channel_labels: HashMap<ChannelId, SharedString>,
 }
 
 impl NameIndex {
-    /// A hash of every name a body can show and of who the reader is.
+    /// A hash of every name and name colour a row can show and of who the
+    /// reader is.
     /// Presence and voice updates leave it unchanged.
     pub(crate) fn fingerprint(m: &ViewModels, cx: &App) -> u64 {
         let mut h = DefaultHasher::new();
@@ -37,10 +40,10 @@ impl NameIndex {
         let members = m.members.read(cx);
         for member in members.members() {
             (member.user, &*member.name, &*member.row.username).hash(&mut h);
-            member.row.role_ids.hash(&mut h);
+            (&member.row.role_ids, &*member.row.top_role).hash(&mut h);
         }
         for role in members.roles() {
-            (role.id, &*role.name, role.color.as_deref()).hash(&mut h);
+            (role.id, &*role.name, role.color.as_deref(), role.position).hash(&mut h);
         }
         for c in m.tree.read(cx).groups().iter().flat_map(|g| &g.channels) {
             (c.id, &*c.name).hash(&mut h);
@@ -51,6 +54,11 @@ impl NameIndex {
     /// The member name of `id`, `None` for someone not in the member list.
     pub(crate) fn member_name(&self, id: UserId) -> Option<SharedString> {
         self.users.get(&id).map(|(name, _)| name.clone())
+    }
+
+    /// The role colour of `id`'s name, as the server set it.
+    pub(crate) fn name_color(&self, id: UserId) -> Option<Hsla> {
+        self.name_colors.get(&id).copied()
     }
 
     /// The viewer.
@@ -95,6 +103,13 @@ impl NameIndex {
                     Arc::clone(&member.row.username),
                 ),
             );
+        }
+        for entry in members.groups().iter().flat_map(|g| &g.entries) {
+            let member = members.members().get(entry.index);
+            let color = entry.color.as_deref().and_then(parse_hex);
+            if let (Some(member), Some(color)) = (member, color) {
+                index.name_colors.insert(member.user, color);
+            }
         }
         for role in members.roles() {
             let color = role.color.as_deref().and_then(parse_hex);

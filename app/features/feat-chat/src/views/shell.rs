@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use gpui::{
     App, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Styled as _, Subscription, Task, Window, div,
+    ParentElement as _, Render, Styled as _, Subscription, Task, WeakEntity, Window, div,
     prelude::FluentBuilder as _,
 };
 use owncord_client::types::{
@@ -21,6 +21,7 @@ use owncord_client::types::{
 
 /// How long a jumped-to message stays highlighted.
 const JUMP_FLASH: Duration = Duration::from_millis(1500);
+use owncord_ui::message_row::RowLook;
 use owncord_ui::{
     ComposerEditor, ComposerEvent, FieldEvent, Key, MessageList, MessageListEvent, OverlayHost,
     Text, TextField, Theme, Toast, ToastKind,
@@ -35,6 +36,8 @@ use super::messages::{Names, Revealed};
 use super::own_typing::OwnTyping;
 use super::rich::NameIndex;
 use super::search_panel::SearchMode;
+use super::voice::CallLook;
+use super::voice_password::VoicePasswordDialog;
 use crate::ChatActions;
 use crate::actions::{
     FocusMessageSearch, FocusSearch, NextChannel, PreviousChannel, SHELL_CONTEXT, ToggleMembers,
@@ -154,9 +157,17 @@ pub struct ServerShell {
     pub(crate) thread_panel: Entity<super::thread_panel::ThreadPanel>,
     /// The voice panel, its own view: its timer ticks each second.
     pub(crate) voice_panel: Entity<super::voice::VoicePanelView>,
+    /// The held call in the bottom bar of the narrow layout.
+    pub(crate) voice_strip: Entity<super::voice::VoicePanelView>,
+    /// The top bar's ping.
+    pub(crate) ping: Entity<super::ping::PingView>,
     /// The user bar's voice buttons as last drawn: a call status change
     /// that leaves them alone (speaking, round trip) redraws nothing here.
     voice_buttons: super::chrome::VoiceButtons,
+    /// The voice channel password dialog, while it is up (UI-59).
+    voice_password: Option<WeakEntity<VoicePasswordDialog>>,
+    /// The open volume menu (UI-57).
+    pub(crate) volume_menu: Option<Entity<super::volume_menu::VolumeMenu>>,
     /// The clock the press budget reads (tests move it).
     clock: Rc<dyn Fn() -> std::time::Instant>,
     /// The unread revision drawn last: only a counter change redraws the
@@ -371,9 +382,13 @@ impl ServerShell {
                 )
             })
         };
-        let voice_panel = {
+        let [voice_panel, voice_strip] = [CallLook::Panel, CallLook::Strip].map(|look| {
             let (models, chat) = (models.clone(), Rc::clone(&chat));
-            cx.new(|cx| super::voice::VoicePanelView::new(models, chat, cx))
+            cx.new(|cx| super::voice::VoicePanelView::new(look, models, chat, cx))
+        });
+        let ping = {
+            let models = models.clone();
+            cx.new(|cx| super::ping::PingView::new(models, cx))
         };
         // The user bar's mic and deafen follow the user's own controls and
         // a moderator's mute or deafen; nothing else of the call shows here.
@@ -385,6 +400,18 @@ impl ServerShell {
                 cx.notify();
             }
         }));
+        subs.push(
+            cx.observe_in(&voice, window, |this: &mut Self, voice, window, cx| {
+                let up = this
+                    .voice_password
+                    .as_ref()
+                    .is_some_and(|d| d.upgrade().is_some());
+                if !up && voice.read(cx).password_ask().is_some() {
+                    let dialog = VoicePasswordDialog::open(this, window, cx);
+                    this.voice_password = Some(dialog.downgrade());
+                }
+            }),
+        );
         let voice_buttons = {
             let v = voice.read(cx);
             super::chrome::voice_buttons(v.controls(), v.moderation())
@@ -449,7 +476,11 @@ impl ServerShell {
             thread_panel,
             pending_thread: None,
             voice_panel,
+            voice_strip,
+            ping,
             voice_buttons,
+            voice_password: None,
+            volume_menu: None,
             clock: Rc::new(std::time::Instant::now),
             unread_rev,
             focus: cx.focus_handle(),
@@ -663,6 +694,7 @@ impl ServerShell {
         self.today = today(self.models.read(cx).tz());
         self.today_cell.set(self.today);
         *self.names.borrow_mut() = Rc::new(NameIndex::build(self.models.read(cx), cx));
+        let look: Rc<Cell<RowLook>> = Rc::default();
         let render_row = super::messages::row_renderer(super::messages::RowContext {
             today: Rc::clone(&self.today_cell),
             window: entity.clone(),
@@ -671,11 +703,13 @@ impl ServerShell {
             revealed: Revealed::default(),
             names: Rc::clone(&self.names),
             session,
+            look: Rc::clone(&look),
         });
         let padding = Theme::of(cx).space.s4;
         let models = self.models.clone();
         let list = cx.new(|cx| {
             let mut l = MessageList::new(entity.clone(), render_row, cx);
+            l.follow_density(look, true, cx);
             l.set_bottom_padding(padding, cx);
             l.set_start_view(Rc::new(super::messages::start_view(models, channel)), cx);
             l
@@ -1087,7 +1121,7 @@ impl ServerShell {
             return;
         }
         let search_overlay = self.search_panel.is_some() && Self::fold(window) != Fold::Wide;
-        if self.close_reaction_picker(window, cx) {
+        if self.close_reaction_picker(window, cx) || self.close_volume_menu(window, cx) {
             cx.stop_propagation();
         } else if self.members_overlay || self.sidebar_overlay || self.status_menu || search_overlay
         {
@@ -1248,8 +1282,9 @@ impl Render for ServerShell {
                         )
                     }),
             )
-            .child(super::chrome::bottom_bar(self, cx))
+            .child(super::chrome::bottom_bar(self, fold, cx))
             .children(self.reaction_picker().cloned())
+            .children(self.volume_menu.clone())
             .child(self.overlay.clone())
     }
 }

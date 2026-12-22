@@ -104,6 +104,15 @@ pub fn now_unix() -> i64 {
     Timestamp::now().as_second()
 }
 
+/// `ms` (Unix milliseconds) as the clock time of a log line in `tz`, with
+/// its milliseconds; empty out of range.
+pub fn log_time(ms: i64, tz: &TimeZone) -> String {
+    Timestamp::from_millisecond(ms).map_or_else(
+        |_| String::new(),
+        |t| tz.to_datetime(t).strftime("%H:%M:%S%.3f").to_string(),
+    )
+}
+
 /// The current Unix time in milliseconds.
 pub fn now_unix_ms() -> i64 {
     Timestamp::now().as_millisecond()
@@ -130,6 +139,13 @@ mod tests {
         assert_eq!(parse_rfc3339("2026-12-19T10:00:00Z"), Some(1_797_674_400));
         assert_eq!(parse_rfc3339(""), None);
         assert_eq!(parse_rfc3339("yesterday"), None);
+    }
+
+    #[test]
+    fn a_log_time_has_its_milliseconds() {
+        let tz = TimeZone::fixed(jiff::tz::offset(1));
+        assert_eq!(log_time(1_797_942_131_204, &tz), "13:22:11.204");
+        assert_eq!(log_time(i64::MAX, &tz), "");
     }
 
     #[test]

@@ -34,6 +34,9 @@ tokio = { workspace = true, features = ["rt", "sync"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 tracing-appender.workspace = true
+# The least serious level libraries that use `log` are asked for.
+log.workspace = true
+tracing-log.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Hands the desktop's activation token to the window (our patch, D-235). The
@@ -51,10 +54,8 @@ owncord-ui = { workspace = true, features = ["test-support"] }
 owncord-viewmodel = { workspace = true, features = ["fixtures"] }
 owncord-testserver.workspace = true
 owncord-bench.workspace = true
-log.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["rt", "sync"] }
-tracing-log.workspace = true
 
 [lints]
 workspace = true

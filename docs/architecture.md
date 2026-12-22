@@ -1419,8 +1419,11 @@ livekit-net 0.2.0 offers a process-global hook (`set_ws_client`,
 ### 9.5 Audio
 
 - Capture: `cpal` (WASAPI; PulseAudio protocol with ALSA fallback) -> 10 ms
-  frames -> libwebrtc APM -> RNNoise (`nnnoiseless`) when enabled -> voice
-  gate -> `NativeAudioSource`.
+  frames -> libwebrtc APM (echo cancellation, noise suppression, gain
+  control) -> RNNoise (`nnnoiseless`: the enhanced suppression, and the
+  gate's speech probability) -> input volume -> voice gate ->
+  `NativeAudioSource` (D-258). What the output plays reaches the echo
+  canceller over a ring; no device callback calls libwebrtc.
 - Playout: one stream per remote audio track -> per-peer ring (prime 30 ms, cap
   200 ms, drop oldest back to prime, 2 s backlog trim) -> mixer with per-user
   volume and local mute -> `cpal` output at a 20 ms period (constants of the
@@ -1428,6 +1431,8 @@ livekit-net 0.2.0 offers a process-global hook (`set_ws_client`,
 - The SDK's device module is not used (per-track gain and a capture hook are
   needed). Callbacks use wait-free rings.
 - Hot-plug, default-device following, mic test and app sounds are ported.
+  A sound-server restart is survived: the backend connects anew and both
+  streams open again (D-259).
 
 ### 9.6 Video into GPUI
 

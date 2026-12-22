@@ -17,7 +17,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use owncord_core::ThreadQuery;
@@ -43,7 +43,8 @@ use owncord_transport::{
     Broker, Failure, ImageRef, MediaKind, MediaReply, ServerAddr, Transport, TransportError,
 };
 use owncord_voice_api::{
-    CallOwnership, CallSecurity, PeerVolume, VoiceEngine, VoiceOutputKind, VoiceOutputReceiver,
+    AudioProcessing, CallOwnership, CallSecurity, DeviceSelection, EngineBusy, PeerVolume,
+    VoiceDirective, VoiceEngine, VoiceOutputKind, VoiceOutputReceiver,
 };
 use secrecy::SecretString;
 use tokio::sync::{Notify, mpsc, oneshot, watch};
@@ -52,8 +53,10 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::alert_queue::AlertQueue;
+use crate::connection_test::{ConnectionTest, MicrophoneProbe, ServerChecks, SessionServer};
 use crate::error::{ClientError, DmError, PrivacyError, ProfileEditError, check_profile};
-use crate::peer_volumes::{PeerVolumeStore, ServerVolumes};
+use crate::event_log::{CallTrouble, Event, EventLog};
+use crate::peer_volumes::{PeerSound, PeerVolumeStore, ServerVolumes};
 use crate::servers::ServerMap;
 use crate::settings::SettingsStore;
 use crate::signin::SignOutApi;
@@ -335,12 +338,43 @@ impl Registry {
     }
 }
 
+/// Shows what the microphone hears ([`ClientHandle::watch_microphone`]);
+/// dropping the last one closes a microphone no call uses.
+#[must_use = "dropping it stops watching"]
+pub struct MicWatch {
+    inner: Arc<Inner>,
+}
+
+impl MicWatch {
+    /// The loudest level since the last reading; `None` while the
+    /// microphone is not open. Quick: made for a timer on the UI thread.
+    pub fn level(&self) -> Option<owncord_voice_api::MicLevel> {
+        self.inner.engine.mic_level()
+    }
+}
+
+impl std::fmt::Debug for MicWatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MicWatch").finish_non_exhaustive()
+    }
+}
+
+impl Drop for MicWatch {
+    fn drop(&mut self) {
+        self.inner
+            .mic_watchers
+            .send_modify(|n| *n = n.saturating_sub(1));
+    }
+}
+
 struct Inner {
     deltas: Arc<SharedAccumulator>,
     alerts: Arc<AlertQueue>,
     voice: Arc<VoiceOrchestrator>,
     engine: Arc<dyn VoiceEngine>,
     settings: Arc<SettingsStore>,
+    /// How many [`MicWatch`]es live.
+    mic_watchers: watch::Sender<usize>,
     panes: watch::Sender<VisiblePanes>,
     timings: ClientTimings,
     root: CancellationToken,
@@ -357,6 +391,8 @@ struct Inner {
     peer_pins: Mutex<Option<Arc<PeerPinStore>>>,
     /// The saved call volumes; for this run only until set.
     peer_volumes: Mutex<Arc<PeerVolumeStore>>,
+    /// The diagnostic event log; in memory and off until the app sets one.
+    events: Arc<OnceLock<Arc<EventLog>>>,
     /// The server of every session in `registry`, for the voice engine.
     servers: Arc<ServerMap>,
     /// Content from other sites (D-159): one partition per session in
@@ -397,6 +433,7 @@ pub struct Client {
     output_router: JoinHandle<()>,
     engine_retry: JoinHandle<()>,
     voice_timers: JoinHandle<()>,
+    audio_settings: JoinHandle<()>,
 }
 
 impl std::fmt::Debug for Client {
@@ -410,6 +447,7 @@ impl Drop for Client {
         self.output_router.abort();
         self.engine_retry.abort();
         self.voice_timers.abort();
+        self.audio_settings.abort();
     }
 }
 
@@ -463,12 +501,14 @@ impl Client {
         let root = CancellationToken::new();
         let wake = Arc::new(wake);
         let alerts_wake = Arc::clone(&wake);
+        let events = Arc::new(OnceLock::new());
         let inner = Arc::new(Inner {
             deltas: Arc::new(SharedAccumulator::new(move || wake())),
             alerts: Arc::new(AlertQueue::new(move || alerts_wake())),
             voice: Arc::clone(&voice),
             engine,
             settings,
+            mic_watchers: watch::Sender::new(0),
             panes: watch::Sender::new(VisiblePanes::default()),
             timings,
             root: root.clone(),
@@ -480,6 +520,7 @@ impl Client {
             teardown_done: Notify::new(),
             peer_pins: Mutex::new(None),
             peer_volumes: Mutex::default(),
+            events: Arc::clone(&events),
             servers,
             broker: Arc::new(Broker::new()),
             #[cfg(test)]
@@ -487,7 +528,14 @@ impl Client {
         });
         let engine_retry = rt.spawn(retry_engine(Arc::clone(&voice), root.clone()));
         let voice_timers = rt.spawn(run_voice_timers(Arc::clone(&voice), root.clone()));
-        let output_router = rt.spawn(route_outputs(voice, outputs, root));
+        let audio_settings = rt.spawn(follow_audio_settings(
+            Arc::clone(&inner.engine),
+            inner.settings.subscribe_voice(),
+            inner.settings.subscribe_processing(),
+            inner.mic_watchers.subscribe(),
+            root.clone(),
+        ));
+        let output_router = rt.spawn(route_outputs(voice, outputs, events, root));
         // The first parse compiles the markup patterns (G-282): not on the
         // first message.
         drop(rt.spawn_blocking(owncord_core::warm_markup));
@@ -496,6 +544,7 @@ impl Client {
             output_router,
             engine_retry,
             voice_timers,
+            audio_settings,
         })
     }
 
@@ -559,12 +608,66 @@ async fn run_voice_timers(voice: Arc<VoiceOrchestrator>, stop: CancellationToken
     }
 }
 
+/// Hands the engine every change of the voice devices, the audio processing
+/// and whether the microphone is watched, so they apply in a running call.
+/// An engine starts with the default devices and processing; a new call
+/// brings its devices with it.
+async fn follow_audio_settings(
+    engine: Arc<dyn VoiceEngine>,
+    mut devices: watch::Receiver<DeviceSelection>,
+    mut processing: watch::Receiver<AudioProcessing>,
+    mut mic_watchers: watch::Receiver<usize>,
+    stop: CancellationToken,
+) {
+    let mut told_devices = DeviceSelection::default();
+    let mut told_processing = AudioProcessing::default();
+    let mut told_watch = false;
+    loop {
+        let (d, p) = (
+            devices.borrow_and_update().clone(),
+            *processing.borrow_and_update(),
+        );
+        let mut busy = false;
+        if d != told_devices {
+            match engine.submit(VoiceDirective::SetDevices(d.clone())) {
+                Ok(()) => told_devices = d,
+                Err(EngineBusy) => busy = true,
+            }
+        }
+        if p != told_processing {
+            match engine.submit(VoiceDirective::SetProcessing(p)) {
+                Ok(()) => told_processing = p,
+                Err(EngineBusy) => busy = true,
+            }
+        }
+        // After the devices, so that it opens on the chosen one.
+        let watched = *mic_watchers.borrow_and_update() > 0;
+        if watched != told_watch {
+            match engine.submit(VoiceDirective::WatchMicrophone(watched)) {
+                Ok(()) => told_watch = watched,
+                Err(EngineBusy) => busy = true,
+            }
+        }
+        // Cancel safety: `cancelled`, `watch::Receiver::changed` and `sleep`
+        // lose nothing.
+        tokio::select! {
+            biased;
+            () = stop.cancelled() => return,
+            r = devices.changed() => if r.is_err() { return },
+            r = processing.changed() => if r.is_err() { return },
+            r = mic_watchers.changed() => if r.is_err() { return },
+            () = tokio::time::sleep(ENGINE_RETRY_MAX), if busy => {}
+        }
+    }
+}
+
 /// Engine outputs: owner-checked; frames of the held call go to its
 /// session, and what the outputs say about the held call's media reaches
 /// the UI through the call status.
 async fn route_outputs(
     voice: Arc<VoiceOrchestrator>,
     mut outputs: VoiceOutputReceiver,
+    events: Arc<OnceLock<Arc<EventLog>>>,
     stop: CancellationToken,
 ) {
     loop {
@@ -577,12 +680,28 @@ async fn route_outputs(
                     if matches!(o.kind, VoiceOutputKind::Frame(_)) {
                         voice.send_frame(&o);
                     } else {
-                        let _accepted = voice.accept_output(&o);
+                        let accepted = voice.accept_output(&o);
+                        if let (true, Some(events)) = (accepted, events.get()) {
+                            note_output(events, &o.kind);
+                        }
                     }
                 }
                 None => return,
             },
         }
+    }
+}
+
+/// Trouble in the call and with its devices, for the event log.
+fn note_output(events: &EventLog, kind: &VoiceOutputKind) {
+    match kind {
+        VoiceOutputKind::Device(report) => {
+            events.record(Event::device(report.kind, report.status));
+        }
+        VoiceOutputKind::Error(e) => events.record(Event::Trouble {
+            what: CallTrouble::of(e),
+        }),
+        _ => {}
     }
 }
 
@@ -691,6 +810,16 @@ impl ClientHandle {
     /// UI thread.
     pub fn audio_devices(&self) -> Vec<owncord_voice_api::DeviceInfo> {
         self.inner.engine.devices()
+    }
+
+    /// Keeps the microphone open for its level until the result is dropped,
+    /// in a call or not. Nothing is sent, and in a muted call the
+    /// microphone stays closed.
+    pub fn watch_microphone(&self) -> MicWatch {
+        self.inner.mic_watchers.send_modify(|n| *n += 1);
+        MicWatch {
+            inner: Arc::clone(&self.inner),
+        }
     }
 
     /// Removes the pictures kept on disk: those of the live sessions, whose
@@ -913,6 +1042,33 @@ impl ClientHandle {
         })
     }
 
+    /// The security calls of `session`'s account; `None` when it ended or
+    /// has no transport. The calls outlive the session.
+    pub fn account(
+        &self,
+        session: SessionId,
+        hooks: Arc<dyn crate::account::AccountHooks>,
+    ) -> Option<crate::account::Account> {
+        let reg = lock(&self.inner.registry);
+        let entry = reg.sessions.get(&session)?;
+        Some(crate::account::Account::new(
+            Arc::clone(entry.media.as_ref()?),
+            entry.token.clone(),
+            hooks,
+        ))
+    }
+
+    /// The calls about `session`'s own files; `None` as for
+    /// [`Self::account`].
+    pub fn my_uploads(&self, session: SessionId) -> Option<crate::my_uploads::MyUploads> {
+        let reg = lock(&self.inner.registry);
+        let entry = reg.sessions.get(&session)?;
+        Some(crate::my_uploads::MyUploads::new(
+            Arc::clone(entry.media.as_ref()?),
+            entry.token.clone(),
+        ))
+    }
+
     /// Opens the account's kept unsent text, waiting at most
     /// [`ClientTimings::identity`] for the keychain; without it the session
     /// runs and keeps nothing.
@@ -974,6 +1130,33 @@ impl ClientHandle {
     /// call it once at start.
     pub fn set_peer_volumes(&self, volumes: Arc<PeerVolumeStore>) {
         *lock(&self.inner.peer_volumes) = volumes;
+    }
+
+    /// Sets the diagnostic event log; call it once at start.
+    pub fn set_event_log(&self, events: Arc<EventLog>) {
+        let _ = self.inner.events.set(events);
+    }
+
+    /// The diagnostic event log.
+    #[must_use]
+    pub fn event_log(&self) -> Arc<EventLog> {
+        Arc::clone(
+            self.inner
+                .events
+                .get_or_init(|| Arc::new(EventLog::new(None))),
+        )
+    }
+
+    /// Every live session's connection, oldest first.
+    #[must_use]
+    pub fn links(&self) -> Vec<(SessionId, ConnectionState)> {
+        let mut all: Vec<_> = lock(&self.inner.registry)
+            .sessions
+            .iter()
+            .map(|(id, entry)| (*id, entry.session.handle().state().borrow().clone()))
+            .collect();
+        all.sort_by_key(|(id, _)| *id);
+        all
     }
 
     /// Publishes what the user sees (section 4.7). Latest value wins.
@@ -1212,6 +1395,45 @@ impl ClientHandle {
                 reply,
             })?;
         Ok(rx)
+    }
+
+    /// Whether the server answers a sign of life on `session`'s live
+    /// connection within `wait`.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub async fn ping(&self, session: SessionId, wait: Duration) -> Result<bool, ClientError> {
+        let (reply, rx) = oneshot::channel();
+        self.session_handle(session)?
+            .command(SessionCommand::Ping { reply })?;
+        Ok(matches!(tokio::time::timeout(wait, rx).await, Ok(Ok(()))))
+    }
+
+    /// The connection test (UI-43) of `session`'s server; without one the
+    /// steps about the server and the account say so. `microphone` is left
+    /// out when the user did not want it opened.
+    pub fn connection_test(
+        &self,
+        session: Option<SessionId>,
+        microphone: Option<Arc<dyn MicrophoneProbe>>,
+    ) -> ConnectionTest {
+        let server = session.and_then(|session| {
+            let reg = lock(&self.inner.registry);
+            let entry = reg.sessions.get(&session)?;
+            Some(Arc::new(SessionServer {
+                client: self.clone(),
+                session,
+                transport: Arc::clone(entry.media.as_ref()?),
+                token: entry.token.clone(),
+            }) as Arc<dyn ServerChecks>)
+        });
+        ConnectionTest::new(
+            server,
+            microphone,
+            self.call_status(),
+            self.settings().voice().input,
+        )
     }
 
     /// Sets the viewer's own status in `session` (`None` keeps the one in
@@ -1792,7 +2014,8 @@ impl ClientHandle {
     }
 
     /// Sets the playback volume of `user` on `session`'s server, for the
-    /// held call and every later call on that server.
+    /// held call and every later call on that server; a mute on this
+    /// device ends with it.
     ///
     /// # Errors
     ///
@@ -1803,12 +2026,37 @@ impl ClientHandle {
         user: UserId,
         volume: PeerVolume,
     ) -> Result<(), ClientError> {
-        self.inner.voice.set_peer_volume(session, user, volume)
+        self.inner
+            .voice
+            .set_peer_sound(session, user, |_| volume.into())
     }
 
-    /// The playback volume of `user` on `session`'s server.
-    pub fn peer_volume(&self, session: SessionId, user: UserId) -> PeerVolume {
-        self.inner.voice.peer_volume(session, user)
+    /// Mutes `user` on this device only, or plays them again at the volume
+    /// they had (the default one when that was 0).
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`].
+    pub fn set_peer_muted(
+        &self,
+        session: SessionId,
+        user: UserId,
+        muted: bool,
+    ) -> Result<(), ClientError> {
+        self.inner.voice.set_peer_sound(session, user, |s| {
+            let silent = !muted && s.volume.percent() == 0;
+            let volume = if silent {
+                PeerVolume::DEFAULT
+            } else {
+                s.volume
+            };
+            PeerSound { volume, muted }
+        })
+    }
+
+    /// How this device plays `user` on `session`'s server.
+    pub fn peer_sound(&self, session: SessionId, user: UserId) -> PeerSound {
+        self.inner.voice.peer_sound(session, user)
     }
 
     /// What the user has to be told about voice; `None` when taken before.
@@ -2164,6 +2412,18 @@ impl crate::images::MediaFetch for SessionMedia {
         })
     }
 
+    fn forget_external(&self) {
+        if let Some(inner) = self.inner.upgrade() {
+            // Under the registry's lock, so a session that ends meanwhile
+            // stays ended.
+            let reg = lock(&inner.registry);
+            for &id in reg.sessions.keys() {
+                inner.broker.end_partition(&partition(id));
+                inner.broker.open_partition(&partition(id));
+            }
+        }
+    }
+
     /// The page's preview again (from the broker's cache, as a rule), for a
     /// handle that is current in the partition, then its picture (D-211).
     fn preview_image(
@@ -2404,11 +2664,23 @@ mod tests {
             Err(Failure::BlockedDestination),
             "previews go through the same partition"
         );
+        fetch.forget_external();
+        assert_eq!(
+            fetch.external(sid, Arc::clone(&url)).await,
+            Err(Failure::BlockedDestination),
+            "open again after everything was forgotten"
+        );
         h.teardown(sid, TeardownKind::SwitchServer).await;
         assert_eq!(
             fetch.external(sid, Arc::clone(&url)).await,
             Err(Failure::Unavailable),
             "an ended session's partition is gone"
+        );
+        fetch.forget_external();
+        assert_eq!(
+            fetch.external(sid, Arc::clone(&url)).await,
+            Err(Failure::Unavailable),
+            "forgetting never brings an ended session back"
         );
         assert_eq!(
             fetch.preview(sid, Arc::clone(&url)).await,
