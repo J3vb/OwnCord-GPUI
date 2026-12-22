@@ -36,6 +36,7 @@ use crate::actions::{CloseSettings, FindSetting, FocusNext, FocusPrev, SETTINGS_
 use crate::advanced::AdvancedState;
 use crate::diagnostics::{self, Controls, DiagnosticsPage};
 use crate::keybinds;
+use crate::microphone::MicrophoneSettings;
 use crate::my_uploads::UploadsPage;
 use crate::notifications::NotificationsPage;
 use crate::pages::{self, BUILT, row, section, tab_label};
@@ -162,6 +163,9 @@ pub struct SettingsWindow {
     banner_focus: Vec<FocusHandle>,
     /// The nav's Edit profile link.
     edit_profile_focus: FocusHandle,
+    /// The microphone part of Voice & video; there only while that page
+    /// shows, as it keeps the microphone open.
+    microphone: Option<Entity<MicrophoneSettings>>,
     /// Whether the window was open at the last navigator change.
     was_open: bool,
     _subscriptions: Vec<Subscription>,
@@ -232,6 +236,7 @@ impl SettingsWindow {
                     this.closed(window, cx);
                 }
                 this.was_open = open;
+                this.follow_microphone(cx);
                 let shown = this.shown_tab(cx);
                 if this.scrolled != shown {
                     this.scrolled = shown;
@@ -359,6 +364,7 @@ impl SettingsWindow {
                 .collect(),
             edit_profile_focus: cx.focus_handle().tab_stop(true),
             back: None,
+            microphone: None,
             advanced: AdvancedState::default(),
             scroll,
             scrolled: None,
@@ -374,6 +380,7 @@ impl SettingsWindow {
             this.was_open = true;
             this.opened(window, cx);
             this.sync_pages(window, cx);
+            this.follow_microphone(cx);
         }
         this
     }
@@ -411,6 +418,16 @@ impl SettingsWindow {
         self.close_import(cx);
         if let Some(back) = self.back.take() {
             window.focus(&back, cx);
+        }
+    }
+
+    /// Starts and stops the microphone part with its page.
+    fn follow_microphone(&mut self, cx: &mut Context<Self>) {
+        if self.shown_tab(cx) != Some(SettingsTab::VoiceVideo) {
+            self.microphone = None;
+        } else if self.microphone.is_none() {
+            let (models, actions) = (self.models.clone(), Rc::clone(&self.actions));
+            self.microphone = Some(cx.new(|cx| MicrophoneSettings::new(models, actions, cx)));
         }
     }
 
@@ -2205,7 +2222,6 @@ impl SettingsWindow {
             }
             SettingsTab::Appearance => appearance::page(self, window, cx),
             SettingsTab::VoiceVideo => {
-                let note = Some(Text::new(Key::SettingsDevicesNextCall).resolve());
                 let input = self.device_picker(DeviceKind::AudioInput, cx);
                 let output = self.device_picker(DeviceKind::AudioOutput, cx);
                 let volume = |key| self.slider(key, Key::SettingPercent, None, cx);
@@ -2215,15 +2231,18 @@ impl SettingsWindow {
                     section(
                         Key::SettingsDevices,
                         [
-                            row(Key::SettingsInputDevice, note.clone(), input, cx),
+                            row(Key::SettingsInputDevice, None, input, cx),
                             row(Key::SettingsInputVolume, None, input_volume, cx),
-                            row(Key::SettingsOutputDevice, note, output, cx),
+                            row(Key::SettingsOutputDevice, None, output, cx),
                             row(Key::SettingsOutputVolume, None, output_volume, cx),
                         ],
                         cx,
                     )
                     .into_any_element(),
                 ]
+                .into_iter()
+                .chain(self.microphone.clone().map(IntoElement::into_any_element))
+                .collect()
             }
             SettingsTab::About => {
                 let t = *Theme::of(cx);

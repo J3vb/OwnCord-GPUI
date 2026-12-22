@@ -27,6 +27,7 @@ pub mod shell;
 pub mod sounds;
 pub mod text_images;
 pub mod voice;
+pub mod voice_notices;
 pub mod zoom;
 
 pub use app::{RunConfig, StartError, Started, run};

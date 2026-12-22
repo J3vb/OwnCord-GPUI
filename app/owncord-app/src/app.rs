@@ -199,6 +199,7 @@ pub fn run(mut config: RunConfig) -> Result<(), StartError> {
         watchers.push(crate::notifications::end_mutes(&levels, cx));
         watchers.push(ViewModels::follow_levels(&models, cx));
         watch_call(&handle, &models, cx);
+        crate::voice_notices::follow(&handle, &models, cx);
         watchers.push(crate::sounds::install(
             Arc::new(crate::voice::SoundDevice::default()),
             handle.settings(),

@@ -817,6 +817,7 @@ async fn a_call_the_engine_gives_up_is_left_on_the_server() {
         session: sid,
         channel: ch(10),
         error,
+        was_connected: false,
     };
     assert_eq!(
         notices(&h),
@@ -2899,14 +2900,29 @@ async fn volumes_are_kept_for_the_server_across_sessions() {
     let _ = h.teardown(sid, TeardownKind::SignOut).await;
     ack_ended(&h);
     assert_eq!(
-        h.peer_volume(sid, uid(8)),
-        owncord_voice_api::PeerVolume::DEFAULT,
+        h.peer_sound(sid, uid(8)),
+        owncord_client::PeerSound::DEFAULT,
         "the session is gone"
     );
 
     let sid = h.connect(on("https://a.example.org")).await.unwrap();
     connected(&h, sid).await;
-    assert_eq!(h.peer_volume(sid, uid(8)), volume);
+    let sound = |muted| owncord_client::PeerSound { volume, muted };
+    assert_eq!(h.peer_sound(sid, uid(8)), sound(false));
+    // A mute on this device plays nothing and keeps the volume.
+    h.set_peer_muted(sid, uid(8), true).unwrap();
+    assert_eq!(h.peer_sound(sid, uid(8)), sound(true));
+    assert_eq!(sound(true).heard().percent(), 0);
+    h.set_peer_muted(sid, uid(8), false).unwrap();
+    assert_eq!(h.peer_sound(sid, uid(8)), sound(false));
+    // Someone turned down to nothing is heard again too.
+    let silent = owncord_voice_api::PeerVolume::new(0);
+    h.set_peer_volume(sid, uid(9), silent).unwrap();
+    h.set_peer_muted(sid, uid(9), false).unwrap();
+    assert_eq!(
+        h.peer_sound(sid, uid(9)),
+        owncord_client::PeerSound::DEFAULT
+    );
     h.set_voice_security(sid, test_security(uid(7))).unwrap();
     h.join_voice(sid, ch(10)).unwrap();
     until("held", || connects(&engine) == 1).await;
@@ -2917,8 +2933,8 @@ async fn volumes_are_kept_for_the_server_across_sessions() {
 
     let other = h.connect(on("https://b.example.org")).await.unwrap();
     assert_eq!(
-        h.peer_volume(other, uid(8)),
-        owncord_voice_api::PeerVolume::DEFAULT
+        h.peer_sound(other, uid(8)),
+        owncord_client::PeerSound::DEFAULT
     );
     h.shutdown().await;
 }
@@ -3536,6 +3552,7 @@ async fn the_call_status_follows_the_join_and_the_engine() {
         session: sid,
         channel: ch(10),
         error: VoiceError::Connect,
+        was_connected: true,
     };
     assert_eq!(notices(&h), [failed]);
     h.shutdown().await;

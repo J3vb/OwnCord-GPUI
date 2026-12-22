@@ -945,7 +945,7 @@ mod tests {
             let p = Persistence::open(&root);
             let volumes = p.peer_volumes.server("chat.example.org");
             for percent in [90, 70, 30] {
-                volumes.set(uid(7), PeerVolume::new(percent));
+                volumes.set(uid(7), PeerVolume::new(percent).into());
             }
             p.stop().await;
         }
@@ -953,7 +953,7 @@ mod tests {
         {
             let p = Persistence::open(&root);
             let volumes = p.peer_volumes.server("chat.example.org");
-            assert_eq!(volumes.get(uid(7)).percent(), 30);
+            assert_eq!(volumes.get(uid(7)).volume.percent(), 30);
             p.stop().await;
         }
         let newer = std::fs::read_to_string(&path)
@@ -965,8 +965,8 @@ mod tests {
         {
             let p = Persistence::open(&root);
             let volumes = p.peer_volumes.server("chat.example.org");
-            assert_eq!(volumes.get(uid(7)).percent(), 30);
-            volumes.set(uid(7), PeerVolume::new(10));
+            assert_eq!(volumes.get(uid(7)).volume.percent(), 30);
+            volumes.set(uid(7), PeerVolume::new(10).into());
             p.stop().await;
         }
         assert_eq!(std::fs::read_to_string(&path).unwrap(), newer);

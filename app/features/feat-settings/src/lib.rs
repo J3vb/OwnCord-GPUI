@@ -13,6 +13,7 @@ pub mod appearance;
 pub mod diagnostics;
 pub mod kept_secret;
 pub mod keybinds;
+pub mod microphone;
 pub mod my_uploads;
 pub mod notifications;
 mod notify_lists;
@@ -42,6 +43,7 @@ use owncord_ui::import_card::{ImportDone, ImportServer};
 use owncord_viewmodel::{RouteKind, ViewModels};
 
 pub use kept_secret::KeptSecret;
+pub use microphone::MicMeter;
 pub use sign_in_notice::SignInNotice;
 pub use window::SettingsWindow;
 
@@ -55,6 +57,12 @@ pub trait SettingsActions: 'static {
 
     /// The audio devices the OS offers now (asked off the UI thread).
     fn audio_devices(&self, cx: &mut App) -> Task<Vec<DeviceInfo>>;
+
+    /// Opens the microphone for its level until the result is dropped, in a
+    /// call or not; `None` where there is none to watch.
+    fn watch_microphone(&self) -> Option<Box<dyn MicMeter>> {
+        None
+    }
 
     /// Forgets what the user let load from other sites, on every server, so
     /// each asks again.

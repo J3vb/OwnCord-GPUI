@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use feat_chat::Pictures;
 use feat_connect::ConnectBackend as _;
-use feat_settings::{SettingsActions, StepHeard};
+use feat_settings::{MicMeter, SettingsActions, StepHeard};
 use gpui::{App, RenderImage, SharedString, Subscription, Task, WeakEntity};
 use owncord_bridge::spawn_tokio;
 use owncord_client::account::{AccountApi, BoxFuture};
@@ -50,6 +50,10 @@ impl SettingsActions for ClientSettings {
         let client = self.0.clone();
         cx.background_executor()
             .spawn(async move { client.audio_devices() })
+    }
+
+    fn watch_microphone(&self) -> Option<Box<dyn MicMeter>> {
+        Some(Box::new(self.0.watch_microphone()))
     }
 
     fn reset_external_content(&self, cx: &mut App) {
