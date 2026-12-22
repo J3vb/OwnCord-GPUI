@@ -76,6 +76,23 @@ one yet. GPU time is not in these numbers and needs a reference machine.
 
 ---
 
+## B5: scroll with a large server (2026-12-22)
+
+Agent container: Intel Xeon 2.30 GHz, 4 cores, Ubuntu 24.04, Xvfb with Mesa
+lavapipe, release build. The scroll run at 1280x800 over 10,000 messages,
+`SCROLL_FRAMES=300`, with `SCROLL_MEMBERS` and `SCROLL_CHANNELS`. Draw time
+per frame in ms, before and after the member list builds only its rows in view.
+
+| Members | Extra channels | Before p50 / p99 | After p50 / p99 |
+| ---: | ---: | --- | --- |
+| 5 | 0 | 6.1 / 11.3 | 5.5 / 12.2 |
+| 200 | 100 | 15.7 / 24.0 | 10.6 / 17.3 |
+| 2,000 | 100 | 80.1 / 111.9 | 11.6 / 19.5 |
+| 2,000 | 0 | not run | 6.8 / 12.1 |
+
+A batch of 100 presence changes among 2,000 members went from 4.3 ms to
+0.08 ms in the view model (release build, best of 20).
+
 ## B1, B2, B7: first numbers (step 1)
 
 ### Linux, headless (2026-12-16)
