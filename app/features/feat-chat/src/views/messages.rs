@@ -1057,7 +1057,7 @@ mod tests {
     #[test]
     fn a_quote_reads_as_plain_words_with_todays_names() {
         use owncord_client::types::{MessageId, ReplyRef, ReplySnippet, WindowKey};
-        use owncord_ui::components::ReplyQuote;
+        use owncord_ui::message_row::ReplyQuote;
         use owncord_viewmodel::{MessageWindow, TimeZone, fixtures};
 
         let key = WindowKey(owncord_client::types::ChannelId::new(1).unwrap());
