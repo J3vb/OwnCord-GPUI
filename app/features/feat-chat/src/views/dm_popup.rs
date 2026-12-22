@@ -232,7 +232,7 @@ impl DirectDock {
             .direct
             .read(cx)
             .entry(open.session, open.channel)
-            .map(|e| chat_line(m, open.session, e, now_unix(), cx));
+            .map(|e| chat_line(m, open.session, e, &self.names.borrow(), now_unix(), cx));
         let (title, avatar, status) = line.map_or_else(
             || {
                 (

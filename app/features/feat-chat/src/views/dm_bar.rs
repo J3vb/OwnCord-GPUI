@@ -49,6 +49,39 @@ pub(super) fn count_pill(count: u32, mention: bool, cx: &App) -> gpui::Div {
         })
 }
 
+/// A conversation's picture: the other person with their presence, or two
+/// people of a group.
+pub(super) fn dm_face(line: &ChatLine, size: gpui::Pixels, surface: gpui::Hsla) -> AnyElement {
+    let Some([back, front]) = &line.faces else {
+        let face = Avatar::new(line.avatar_name.clone(), size);
+        return if line.members.is_some() {
+            face.into_any_element()
+        } else {
+            face.status(line.status, surface).into_any_element()
+        };
+    };
+    let small = size * 0.64;
+    div()
+        .relative()
+        .flex_none()
+        .size(size)
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .child(Avatar::new(back.clone(), small)),
+        )
+        .child(
+            div()
+                .absolute()
+                .bottom_0()
+                .right_0()
+                .child(Avatar::new(front.clone(), small).ring(surface)),
+        )
+        .into_any_element()
+}
+
 impl DirectDock {
     pub(super) fn tab(
         &self,
@@ -81,9 +114,7 @@ impl DirectDock {
             .hover(move |s| s.bg(c.bg_hover))
             .on_click(cx.listener(move |this, _, _, cx| this.click_tab(id, cx)))
             .child(tab_probe(Rc::clone(&self.tab_bounds)))
-            .child(
-                Avatar::new(line.avatar_name.clone(), px(28.)).status(line.status, c.bg_secondary),
-            )
+            .child(dm_face(line, px(28.), c.bg_secondary))
             .child(
                 div()
                     .flex_1()

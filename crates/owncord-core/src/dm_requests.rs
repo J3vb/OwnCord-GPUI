@@ -22,8 +22,9 @@ use std::sync::Arc;
 
 use owncord_proto::payloads::{DmRequest, DmRequestItem, DmRequestPreview, DmRequestSender};
 use owncord_proto::{ChannelId, DmRequestId, MessageId, UserId};
+use owncord_text::RichText;
 
-use crate::rows::preview_of;
+use crate::rows::rich_of;
 
 /// Who sent a request. The sender's avatar is not kept on purpose: it can
 /// be a stranger-controlled URL, and nothing may fetch it before the viewer
@@ -62,8 +63,9 @@ impl fmt::Debug for RequestSender {
 pub struct RequestPreview {
     /// The held message's id.
     pub message: Option<MessageId>,
-    /// Its text, cut to [`crate::DM_PREVIEW_CHARS`].
-    pub content: Arc<str>,
+    /// Its text, parsed whole as a DM's preview is; shown as one plain
+    /// line.
+    pub content: Arc<RichText>,
     /// When it was sent (RFC 3339).
     pub at: Arc<str>,
 }
@@ -72,7 +74,7 @@ impl RequestPreview {
     fn from_wire(p: &DmRequestPreview) -> Self {
         Self {
             message: p.message_id,
-            content: preview_of(&p.content),
+            content: rich_of(&p.content),
             at: Arc::from(p.timestamp.as_str()),
         }
     }
@@ -82,7 +84,7 @@ impl fmt::Debug for RequestPreview {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RequestPreview")
             .field("message", &self.message)
-            .field("content_len", &self.content.len())
+            .field("content_len", &self.content.text().len())
             .finish_non_exhaustive()
     }
 }

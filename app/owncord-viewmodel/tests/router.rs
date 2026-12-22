@@ -218,7 +218,7 @@ fn dm(id: i64) -> Arc<owncord_client::types::DmRow> {
         owner: None,
         icon: Arc::from(""),
         last_message: None,
-        preview: Arc::from(""),
+        preview: owncord_client::types::rich_of(""),
         last_at: Arc::from(""),
     })
 }

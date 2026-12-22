@@ -248,6 +248,17 @@ pub fn lay_out(rich: &RichText, mentions: &Mentions, r: &dyn Resolve) -> Vec<Lai
         .collect()
 }
 
+/// `rich` as one line of plain words with its names resolved, spoilers
+/// hidden (a DM's last message in a list).
+pub fn one_line(rich: &RichText, r: &dyn Resolve) -> SharedString {
+    let hidden = Text::new(Key::SpoilerHidden).resolve();
+    let none = Mentions::default();
+    let line = rich.one_line(&hidden, |run| {
+        Some(resolve_run(rich, run, &none, r).0.to_string())
+    });
+    line.into()
+}
+
 fn resolve_run(
     rich: &RichText,
     run: &Run,

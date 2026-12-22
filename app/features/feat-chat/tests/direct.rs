@@ -7,7 +7,7 @@
     reason = "G-071: integration-test helpers are not #[test] fns"
 )]
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use feat_chat::{
@@ -45,6 +45,9 @@ struct Sent(
     RefCell<Vec<RequestAccepted>>,
     /// The answers of the other decisions, still to be given (oldest first).
     RefCell<Vec<DmDone>>,
+    /// The sidebar pins asked for, in order, and the answer to give.
+    RefCell<Vec<(ChannelId, bool)>>,
+    Cell<Option<owncord_client::types::ActionOutcome>>,
 );
 
 struct Chat(Rc<Sent>);
@@ -99,11 +102,12 @@ impl ChatActions for Chat {
     fn set_sidebar_pin(
         &self,
         _: SessionId,
-        _: ChannelId,
-        _: bool,
+        channel: ChannelId,
+        pinned: bool,
         _: &mut gpui::App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
-        gpui::Task::ready(None)
+        self.0.10.borrow_mut().push((channel, pinned));
+        gpui::Task::ready(self.0.11.get())
     }
     fn load_reaction_users(
         &self,
@@ -735,9 +739,10 @@ fn the_popup_reports_that_it_is_at_the_bottom(cx: &mut TestAppContext) {
     assert!(panes.dm_at_bottom);
 }
 
+#[path = "direct/chats.rs"]
+mod chats;
 #[path = "direct/groups.rs"]
 mod groups;
-
 #[path = "direct/new_message.rs"]
 mod new_message;
 #[path = "direct/people.rs"]

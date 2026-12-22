@@ -58,7 +58,7 @@ impl Rig {
     }
 
     /// The changes asked of the client so far.
-    fn asked(&self) -> Vec<DmAction> {
+    pub(super) fn asked(&self) -> Vec<DmAction> {
         self.sent
             .3
             .borrow()
@@ -68,7 +68,7 @@ impl Rig {
     }
 
     /// Gives the oldest unanswered change its answer.
-    fn answer(&mut self, result: Result<(), DmError>) {
+    pub(super) fn answer(&mut self, result: Result<(), DmError>) {
         let done = self.sent.4.borrow_mut().remove(0);
         self.vcx.update(|_, cx| done(result, cx));
         self.vcx.run_until_parked();
@@ -80,14 +80,14 @@ impl Rig {
             .read_with(&self.vcx, |s, cx| s.group_member_menu(&weak, u(user), cx))
     }
 
-    fn dm_menu(&mut self, channel: i64) -> Vec<MenuItem> {
+    pub(super) fn dm_menu(&mut self, channel: i64) -> Vec<MenuItem> {
         self.shell.read_with(&self.vcx, |s, cx| {
             s.dock().read(cx).dm_menu(ch(channel), cx)
         })
     }
 
     /// Picks the entry labelled `label`, as a click on it does.
-    fn pick(&mut self, items: &[MenuItem], label: &str) {
+    pub(super) fn pick(&mut self, items: &[MenuItem], label: &str) {
         let item = items
             .iter()
             .find(|i| i.label() == label)
@@ -101,7 +101,7 @@ impl Rig {
             .read_with(&self.vcx, |s, cx| s.group_panel_members(cx))
     }
 
-    fn notice(&mut self) -> Option<String> {
+    pub(super) fn notice(&mut self) -> Option<String> {
         self.shell
             .read_with(&self.vcx, |s, _| s.group_notice().map(str::to_owned))
     }
@@ -137,7 +137,7 @@ impl Rig {
     }
 }
 
-fn labels(items: &[MenuItem]) -> Vec<&str> {
+pub(super) fn labels(items: &[MenuItem]) -> Vec<&str> {
     items.iter().map(MenuItem::label).collect()
 }
 

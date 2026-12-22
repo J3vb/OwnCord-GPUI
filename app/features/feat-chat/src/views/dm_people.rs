@@ -229,9 +229,10 @@ impl DirectDock {
                             )),
                     )
                     .child(
-                        div()
-                            .debug_selector(|| "dm-people-search".into())
-                            .child(self.people_search.render("dm-people-search".into())),
+                        div().debug_selector(|| "dm-people-search".into()).child(
+                            self.people_search
+                                .render_search("dm-people-search".into(), cx),
+                        ),
                     ),
             )
             .map(|d| {

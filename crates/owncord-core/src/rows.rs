@@ -935,20 +935,11 @@ pub struct DmRow {
     pub icon: Arc<str>,
     /// The newest message, `None` when empty.
     pub last_message: Option<MessageId>,
-    /// The newest message's text, cut to [`DM_PREVIEW_CHARS`].
-    pub preview: Arc<str>,
+    /// The newest message's text, parsed whole: a cut could open a spoiler
+    /// (D-371).
+    pub preview: Arc<RichText>,
     /// The newest message's time (RFC 3339); empty when unknown.
     pub last_at: Arc<str>,
-}
-
-/// The most characters of a DM's last line kept for its preview.
-pub const DM_PREVIEW_CHARS: usize = 200;
-
-pub(crate) fn preview_of(text: &str) -> Arc<str> {
-    match text.char_indices().nth(DM_PREVIEW_CHARS) {
-        Some((at, _)) => Arc::from(&text[..at]),
-        None => Arc::from(text),
-    }
 }
 
 impl DmRow {
@@ -973,7 +964,7 @@ impl DmRow {
             owner: s.owner_id,
             icon: Arc::from(s.icon.as_str()),
             last_message: s.last_message_id,
-            preview: preview_of(&s.last_message),
+            preview: rich_of(&s.last_message),
             last_at: Arc::from(s.last_message_at.as_str()),
         }
     }
@@ -983,7 +974,7 @@ impl DmRow {
     pub fn with_message(&self, id: MessageId, text: &str, at: &str) -> Self {
         Self {
             last_message: Some(id),
-            preview: preview_of(text),
+            preview: rich_of(text),
             last_at: Arc::from(at),
             ..self.clone()
         }
@@ -993,7 +984,7 @@ impl DmRow {
     #[must_use]
     pub fn with_preview(&self, text: &str) -> Self {
         Self {
-            preview: preview_of(text),
+            preview: rich_of(text),
             ..self.clone()
         }
     }
@@ -1006,7 +997,7 @@ impl fmt::Debug for DmRow {
             .field("is_group", &self.is_group)
             .field("peers", &self.peers.len())
             .field("last_message", &self.last_message)
-            .field("preview_len", &self.preview.len())
+            .field("preview_len", &self.preview.text().len())
             .finish_non_exhaustive()
     }
 }

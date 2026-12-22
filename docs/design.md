@@ -241,6 +241,12 @@ time, so the current client is also the reference for any state not drawn.
 | UI-33 | Search filters | Typed in the field with suggestions |
 | UI-34 | First-run import | A card in the sign-in server list |
 
+Picks by @J3vb on 2026-12-22, same way:
+
+| ID | Screen | Decision |
+| --- | --- | --- |
+| UI-53 | Chats list | Pinned and Recent headings, low rows |
+
 ## UI-15 Settings window
 
 ![UI-15](design/15A-settings-deck-window.png)
@@ -454,3 +460,24 @@ time, so the current client is also the reference for any state not drawn.
 - Done: "N servers imported, M already here", each row marked, then Done.
 - Not now hides the card; a link under Add server and an entry in Settings >
   Advanced offer the import again.
+
+## UI-53 Chats list
+
+![UI-53](design/53B-chats-pinned-recent.png)
+
+The Direct panel's Chats tab (UI-12, D-371).
+
+- A "Find a conversation" field on top finds by title and by people's names and
+  usernames. No match says so; closing the panel clears the search.
+- Pinned conversations stand under PINNED, oldest pin first, the others under
+  RECENT, newest first. Without pins there are no headings.
+- A row is 50 px: picture, name and one line below it. The line is "typing…",
+  else what the other person plays or listens to (green), else the last
+  message as plain words, spoilers as "(spoiler)".
+- A group shows two faces and its member count. A small accent square marks a
+  conversation that has a tab; the one on screen has the selected background
+  and an accent edge.
+- Hovering a row shows an x over its count, else over its time. It closes a DM
+  or asks to leave a group; Shift+click leaves without asking.
+- The right-click menu starts with Pin Conversation or Unpin Conversation,
+  when the server keeps pins. A refusal shows as a notice.

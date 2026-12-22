@@ -164,10 +164,7 @@ impl DirectDock {
                     name,
                     handle,
                     time: at.and_then(|at| ago_text(at, now)),
-                    preview: r
-                        .preview
-                        .as_ref()
-                        .map(|p| SharedString::from(p.content.replace(['\n', '\r'], " "))),
+                    preview: r.preview.as_ref().map(super::dm_data::held_line),
                     busy: state.and_then(|s| s.busy),
                     error: state.and_then(|s| s.error.as_ref()).map(Text::resolve),
                 }

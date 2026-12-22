@@ -257,6 +257,8 @@ pub enum Key {
     MembersEmpty,
     /// A member's game line: "Playing {game}".
     MemberPlaying,
+    /// "Listening to {song}".
+    MemberListening,
     /// "In a voice channel" (the speaker icon's tooltip).
     MemberInVoice,
     /// "{name} is typing...".
@@ -483,6 +485,9 @@ pub enum Key {
     NoticeChannelFallback,
     /// "Spoiler": what a hidden spoiler shows in a notification body.
     NoticeSpoiler,
+    /// "(spoiler)": what a hidden spoiler shows in a list's one-line
+    /// preview.
+    SpoilerHidden,
     /// "sent an attachment" (notification body).
     NoticeAttachmentOne,
     /// "sent {count} attachments" (notification body).
@@ -878,6 +883,28 @@ pub enum Key {
     DmTyping,
     /// The Direct panel with no conversation.
     DmEmpty,
+    /// The Chats tab's search field.
+    DmFind,
+    /// The Chats tab when no conversation answers to the search.
+    DmFindNone,
+    /// The heading over the pinned conversations.
+    DmPinned,
+    /// The heading over the others.
+    DmRecent,
+    /// The tooltip of the mark on a conversation that has a tab.
+    DmHasTab,
+    /// The x on a group's row.
+    DmLeaveShort,
+    /// The DM menu's entry that pins a conversation.
+    DmPin,
+    /// The DM menu's entry that unpins it.
+    DmUnpin,
+    /// A pin the server did not take.
+    DmPinFailed,
+    /// An unpin the server did not take.
+    DmUnpinFailed,
+    /// The pin list is full.
+    DmPinFull,
     /// The Direct panel's list heading.
     DmChats,
     /// The preview of a DM nobody wrote in.
@@ -1215,6 +1242,7 @@ fn english(key: Key) -> &'static str {
         }
         Key::MembersEmpty => "No members online",
         Key::MemberPlaying => "Playing {game}",
+        Key::MemberListening => "Listening to {song}",
         Key::MemberInVoice => "In a voice channel",
         Key::TypingOne => "{name} is typing...",
         Key::TypingTwo => "{first} and {second} are typing...",
@@ -1340,6 +1368,7 @@ fn english(key: Key) -> &'static str {
         Key::NoticeInThread => "{channel} \u{203a} {thread}",
         Key::NoticeChannelFallback => "Channel {id}",
         Key::NoticeSpoiler => "Spoiler",
+        Key::SpoilerHidden => "(spoiler)",
         Key::NoticeAttachmentOne => "sent an attachment",
         Key::NoticeAttachmentOther => "sent {count} attachments",
         Key::NoticeStreamerTitle => "OwnCord",
@@ -1556,6 +1585,17 @@ fn english(key: Key) -> &'static str {
         Key::ComposerPlaceholderDm => "Message @{name}",
         Key::DmTyping => "typing…",
         Key::DmEmpty => "No direct messages yet",
+        Key::DmFind => "Find a conversation",
+        Key::DmFindNone => "No conversation found",
+        Key::DmPinned => "Pinned",
+        Key::DmRecent => "Recent",
+        Key::DmHasTab => "Has a tab",
+        Key::DmLeaveShort => "Leave group",
+        Key::DmPin => "Pin Conversation",
+        Key::DmUnpin => "Unpin Conversation",
+        Key::DmPinFailed => "Could not pin that conversation",
+        Key::DmUnpinFailed => "Could not unpin that conversation",
+        Key::DmPinFull => "You can't pin more conversations. Unpin one first.",
         Key::DmChats => "Chats",
         Key::DmNoMessages => "No messages yet",
         Key::DmCloseTab => "Close chat",

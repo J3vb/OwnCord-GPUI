@@ -170,7 +170,7 @@ async fn the_inbox_arrives_after_ready_and_holds_no_dm() {
     let row = me.request(second).unwrap();
     assert_eq!(row.sender.id, uid(22));
     assert_eq!(&*row.sender.username, "user22");
-    assert_eq!(&*row.preview.as_ref().unwrap().content, "hi, stranger");
+    assert_eq!(row.preview.as_ref().unwrap().content.text(), "hi, stranger");
     assert_eq!(Some(row.channel.get()), server.dm_request_channel(second));
     // A waiting request's DM is not an open DM: no row, no counters.
     assert!(me.dm_ids().is_empty());
@@ -189,7 +189,13 @@ async fn a_live_request_adds_a_row_and_a_frame_that_settles_it_removes_it() {
     let b = server.add_dm_request(ME, 22, "second");
     me.until_requests(&[b, a]).await;
     assert_eq!(
-        &*me.request(a).unwrap().preview.as_ref().unwrap().content,
+        me.request(a)
+            .unwrap()
+            .preview
+            .as_ref()
+            .unwrap()
+            .content
+            .text(),
         "first"
     );
 
@@ -217,7 +223,8 @@ async fn accepting_moves_the_request_into_the_dm_list() {
     let dm = me.dm(channel.get()).expect("the DM is open");
     assert_eq!(dm.peers[0].id, uid(21));
     assert_eq!(
-        &*dm.preview, "hi, stranger",
+        dm.preview.text(),
+        "hi, stranger",
         "the held message is the last line"
     );
 
@@ -415,7 +422,7 @@ async fn accepting_opens_the_dm_even_when_no_frame_follows() {
 
     let channel = me.h.accept_dm_request(me.sid, rid(r)).await.unwrap();
     assert_eq!(me.dm_ids(), vec![channel.get()]);
-    assert_eq!(&*me.dm(channel.get()).unwrap().preview, "hi, stranger");
+    assert_eq!(me.dm(channel.get()).unwrap().preview.text(), "hi, stranger");
     assert!(me.requests().is_empty());
     settle().await;
     assert_eq!(me.dm_ids(), vec![channel.get()]);

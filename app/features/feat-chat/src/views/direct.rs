@@ -55,6 +55,8 @@ pub struct DirectDock {
     pub(super) tab_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub(super) panel_bounds: Rc<Cell<Bounds<Pixels>>>,
     pub(super) menu_bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// The Chats tab's search field.
+    pub(super) chat_search: TextField,
     /// The People tab's search box and chip (`true`: "All").
     pub(super) people_search: TextField,
     pub(super) people_all: bool,
@@ -89,12 +91,14 @@ impl DirectDock {
             window,
             cx,
         );
+        let chat_search = TextField::new(Text::new(Key::DmFind), false, window, cx);
         let people_search = TextField::new(Text::new(Key::DmPeopleSearch), false, window, cx);
         let m = models.read(cx);
-        let (navigator, direct, requests, activity, members, tree) = (
+        let (navigator, direct, requests, pins, activity, members, tree) = (
             m.navigator.clone(),
             m.direct.clone(),
             m.requests.clone(),
+            m.sidebar_pins.clone(),
             m.activity.clone(),
             m.members.clone(),
             m.tree.clone(),
@@ -108,6 +112,7 @@ impl DirectDock {
             }),
             cx.observe_in(&navigator, window, |this, _, window, cx| {
                 this.requests_moved(cx);
+                this.clear_searches(window, cx);
                 this.sync(window, cx);
             }),
             cx.observe(&requests, |this, _, cx| this.requests_moved(cx)),
@@ -116,8 +121,14 @@ impl DirectDock {
                 cx.notify();
             }),
             cx.observe(&activity, |_, _, cx| cx.notify()),
+            cx.observe(&pins, |_, _, cx| cx.notify()),
             cx.observe(&members, |this, _, cx| this.names_moved(cx)),
             cx.observe(&tree, |this, _, cx| this.names_moved(cx)),
+            chat_search.subscribe(window, cx, |_, ev, _, cx| {
+                if ev == FieldEvent::Changed {
+                    cx.notify();
+                }
+            }),
             people_search.subscribe(window, cx, |_, ev, _, cx| {
                 if ev == FieldEvent::Changed {
                     cx.notify();
@@ -145,6 +156,7 @@ impl DirectDock {
             tab_bounds: Rc::default(),
             panel_bounds: Rc::default(),
             menu_bounds: Rc::default(),
+            chat_search,
             people_search,
             people_all: false,
             requests_ui: super::dm_requests::RequestsUi::default(),
@@ -228,6 +240,18 @@ impl DirectDock {
             true
         });
         cx.notify();
+    }
+
+    /// The panel closed: the next look starts with the whole lists.
+    fn clear_searches(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.models.read(cx).navigator.read(cx).direct_open() {
+            return;
+        }
+        for field in [&self.chat_search, &self.people_search] {
+            if !field.value(cx).is_empty() {
+                field.set_value("", window, cx);
+            }
+        }
     }
 
     /// Closes the Direct panel when it is open.
@@ -400,7 +424,7 @@ impl DirectDock {
     ) -> Option<ChatLine> {
         let m = self.models.read(cx);
         let entry = m.direct.read(cx).entry(session, channel)?;
-        Some(chat_line(m, session, entry, now, cx))
+        Some(chat_line(m, session, entry, &self.names.borrow(), now, cx))
     }
 }
 
@@ -444,16 +468,10 @@ impl Render for DirectDock {
             tabs_fit(self.width.get(), tab_ids.len())
         };
         let (shown_ids, hidden_ids) = tab_ids.split_at(fit.min(tab_ids.len()));
-        let (mut visible, mut hidden, mut all, mut unread) =
-            (Vec::new(), Vec::new(), Vec::new(), (false, 0));
+        let (mut visible, mut hidden, mut unread) = (Vec::new(), Vec::new(), (false, 0));
         let waiting = self.waiting(cx);
         if let Some(session) = session {
             let m = self.models.read(cx);
-            let entries = m.direct.read(cx).entries(session);
-            all = entries
-                .iter()
-                .map(|e| chat_line(m, session, e, now, cx))
-                .collect();
             unread = m.activity.read(cx).dm_totals(session);
             visible = shown_ids
                 .iter()
@@ -487,6 +505,11 @@ impl Render for DirectDock {
             session.map(|_| self.direct_button(direct_open, unread.0, unread.1, waiting, cx));
         let panel = session.filter(|_| direct_open).map(|session| {
             let tab = self.models.read(cx).navigator.read(cx).direct_tab();
+            let chats = if tab == DirectTab::Chats {
+                self.chats(session, now, cx)
+            } else {
+                super::dm_rows::Chats::default()
+            };
             let people = if tab == DirectTab::People {
                 super::dm_people::people(self.models.read(cx), session, cx)
             } else {
@@ -497,7 +520,7 @@ impl Render for DirectDock {
             } else {
                 Vec::new()
             };
-            self.panel(&all, &people, &requests, waiting, tab, bottom, cx)
+            self.panel(&chats, &people, &requests, waiting, tab, bottom, cx)
         });
         if let Some(right) = popup_right {
             self.popup_max = self.popup_room(right, window, cx);

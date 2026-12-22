@@ -189,10 +189,14 @@ impl DmState {
         let Some(row) = self.rows.get_mut(&e.channel_id) else {
             return false;
         };
-        if row.last_message != Some(e.message_id) || *row.preview == *e.content {
+        if row.last_message != Some(e.message_id) {
             return false;
         }
-        *row = Arc::new(row.with_preview(&e.content));
+        let next = row.with_preview(&e.content);
+        if next.preview == row.preview {
+            return false;
+        }
+        *row = Arc::new(next);
         true
     }
 

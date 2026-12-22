@@ -11,6 +11,7 @@ pub mod dm_people;
 pub mod dm_popup;
 pub mod dm_requests;
 pub mod dm_resize;
+pub mod dm_rows;
 pub(crate) mod external;
 pub(crate) mod files;
 pub(crate) mod group_dialogs;

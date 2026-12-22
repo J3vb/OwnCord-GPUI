@@ -472,6 +472,18 @@ impl ServerShell {
         cx.notify();
     }
 
+    /// Shows `notice` over the bottom bar, or takes it away.
+    pub(super) fn set_group_notice(
+        &mut self,
+        notice: Option<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.group.notice != notice {
+            self.group.notice = notice;
+            cx.notify();
+        }
+    }
+
     /// The notice's close button.
     pub fn dismiss_group_notice(&mut self, cx: &mut Context<Self>) {
         if self.group.notice.take().is_some() {
@@ -583,7 +595,16 @@ pub(crate) fn dm_menu_items(
     let Some(entry) = m.direct.read(cx).entry(session, channel) else {
         return Vec::new();
     };
-    if entry.row.is_group {
+    let pins = m.sidebar_pins.read(cx);
+    let pin = pins.supported(session).then(|| {
+        let pinned = pins.is_pinned(session, channel);
+        let shell = shell.clone();
+        let words = if pinned { Key::DmUnpin } else { Key::DmPin };
+        MenuItem::new(Text::new(words), move |_, cx| {
+            drop(shell.update(cx, |s, cx| s.pin_dm(channel, !pinned, cx)));
+        })
+    });
+    let rest = if entry.row.is_group {
         let (rename, leave) = (shell.clone(), shell.clone());
         vec![
             MenuItem::new(Text::new(Key::DmRenameGroup), move |window, cx| {
@@ -602,7 +623,8 @@ pub(crate) fn dm_menu_items(
             })
             .danger(),
         ]
-    }
+    };
+    pin.into_iter().chain(rest).collect()
 }
 
 impl super::direct::DirectDock {

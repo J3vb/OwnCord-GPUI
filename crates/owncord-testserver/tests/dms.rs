@@ -144,7 +144,7 @@ async fn ready_lists_open_dms_and_a_dm_message_moves_its_dm_up_and_counts() {
     server.post_dm(second, 21, "hi there");
     h.until("second on top", |h| h.dm_ids() == vec![second, first])
         .await;
-    assert_eq!(&*h.view.dms[0].preview, "hi there");
+    assert_eq!(h.view.dms[0].preview.text(), "hi there");
     assert_eq!(h.unread(second), Some(1));
     h.finish().await;
 }
