@@ -17,18 +17,19 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::SettingValue;
-use owncord_client::settings::registry;
+use owncord_client::settings::registry::{self, SettingKind};
 use owncord_client::types::{DeviceInfo, DeviceKind, SessionId, UserId};
 use owncord_ui::components::Avatar;
 use owncord_ui::kit::icon;
 use owncord_ui::theme::parse_hex;
 use owncord_ui::{
-    Button, ButtonKind, ConfirmDialog, FieldEvent, Key, MenuItem, OverlayHost, Text, TextField,
-    Theme, ThemeTokens, UserText,
+    Button, ButtonKind, ConfirmDialog, FieldEvent, Key, MenuItem, OverlayHost, SliderField, Text,
+    TextField, Theme, ThemeTokens, UserText,
 };
 use owncord_viewmodel::{SettingsGroup, SettingsTab, ViewModels};
 
 use crate::SettingsActions;
+use crate::accessibility;
 use crate::actions::{CloseSettings, FocusNext, FocusPrev, SETTINGS_CONTEXT};
 use crate::keybinds;
 use crate::pages::{self, BUILT, row, section, tab_label};
@@ -44,6 +45,13 @@ pub fn window_size(w: f32, h: f32) -> (f32, f32) {
     let inset_x = (w * 0.09).clamp(24., 120.);
     let inset_y = (h * 0.064).clamp(24., 60.);
     ((w - 2. * inset_x).min(1280.), (h - 2. * inset_y).min(960.))
+}
+
+/// The number setting `key` now (0 for a key that is not a number).
+fn int_setting(actions: &dyn SettingsActions, key: &str) -> i64 {
+    (actions.store().get(key))
+        .and_then(|v| v.as_int())
+        .unwrap_or(0)
 }
 
 /// What an On | Off control does with the value picked.
@@ -72,8 +80,10 @@ pub struct SettingsWindow {
     tab_focus: Vec<FocusHandle>,
     /// One focus stop per theme tile, in `pages::THEME_TILES` order.
     theme_focus: Vec<FocusHandle>,
-    /// The On and Off segments of each Notifications switch.
-    switch_focus: Vec<[FocusHandle; 2]>,
+    /// The On and Off segments of each on/off setting.
+    switch_focus: HashMap<&'static str, [FocusHandle; 2]>,
+    /// The slider of each number a page sets with one.
+    sliders: HashMap<&'static str, SliderField>,
     /// Privacy & safety, for one session.
     privacy: PrivacyState,
     /// Counts privacy loads, so a late reply from an earlier one is dropped.
@@ -109,7 +119,7 @@ impl SettingsWindow {
             (m.members.clone(), m.servers.clone())
         };
         let profile = ProfileEditor::new(window, cx);
-        let subs = vec![
+        let mut subs = vec![
             profile
                 .name
                 .subscribe(window, cx, |this: &mut Self, _: FieldEvent, _, cx| {
@@ -142,6 +152,20 @@ impl SettingsWindow {
                 cx.notify();
             }),
         ];
+        let mut sliders = HashMap::new();
+        for key in pages::SLIDERS {
+            let Some(SettingKind::Int { min, max }) = registry::find(key).map(|d| &d.kind) else {
+                continue;
+            };
+            let slider = SliderField::new(*min, *max, 1, int_setting(&*actions, key), cx);
+            subs.push(
+                slider.subscribe(window, cx, move |this: &mut Self, value, _, cx| {
+                    this.actions.store().set(key, SettingValue::Int(value)).ok();
+                    cx.notify();
+                }),
+            );
+            sliders.insert(*key, slider);
+        }
         let mut this = Self {
             models,
             actions,
@@ -160,15 +184,15 @@ impl SettingsWindow {
                 std::array::from_fn(|_| cx.focus_handle().tab_stop(true))
             }),
             block_focus: HashMap::new(),
-            switch_focus: pages::NOTIFICATION_SWITCHES
+            switch_focus: registry::all()
                 .iter()
-                .map(|_| {
-                    [
-                        cx.focus_handle().tab_stop(true),
-                        cx.focus_handle().tab_stop(true),
-                    ]
+                .filter(|d| d.kind == SettingKind::Bool)
+                .map(|d| {
+                    let focus = std::array::from_fn(|_| cx.focus_handle().tab_stop(true));
+                    (d.key, focus)
                 })
                 .collect(),
+            sliders,
             theme_focus: pages::THEME_TILES
                 .iter()
                 .map(|_| cx.focus_handle().tab_stop(true))
@@ -198,6 +222,10 @@ impl SettingsWindow {
         self.search.set_value("", window, cx);
         self.reload_devices(cx);
         self.sync_profile(window, cx);
+        // An import may have changed them since the sliders were made.
+        for (key, slider) in &self.sliders {
+            slider.set_value(int_setting(&*self.actions, key), window, cx);
+        }
     }
 
     /// However it closed (Escape, the X, leaving for the sign-in screen):
@@ -1267,22 +1295,54 @@ impl SettingsWindow {
     }
 
     /// A squared On | Off segmented control for the setting `key` (UI-15).
-    fn switch(
+    pub(crate) fn switch(
         &self,
-        i: usize,
         key: &'static str,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let on = self
-            .actions
-            .store()
-            .get(key)
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
+        let on = self.switch_on(key);
         let name = key.rsplit('.').next().unwrap_or(key);
         let set: SetSwitch = Rc::new(move |this, value, cx| this.set_switch(key, value, cx));
-        self.on_off(name, &self.switch_focus[i], on, true, set, window, cx)
+        match self.switch_focus.get(key) {
+            Some(focus) => self.on_off(name, focus, on, true, set, window, cx),
+            None => div().into_any_element(),
+        }
+    }
+
+    /// Whether the on/off setting `key` is on.
+    pub(crate) fn switch_on(&self, key: &str) -> bool {
+        (self.actions.store().get(key))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+    }
+
+    /// The slider for the number setting `key` and its value, worded by
+    /// `label` (`{value}`).
+    pub(crate) fn slider(&self, key: &'static str, label: Key, cx: &App) -> AnyElement {
+        let t = Theme::of(cx);
+        let name = key.rsplit('.').next().unwrap_or(key);
+        let value = int_setting(&*self.actions, key);
+        div()
+            .flex()
+            .items_center()
+            .gap(t.space.s3)
+            .children(self.sliders.get(key).map(|s| {
+                div()
+                    .debug_selector(move || format!("settings-{name}-slider"))
+                    .w(px(180.))
+                    .child(s.render())
+            }))
+            .child(
+                div()
+                    .debug_selector(move || format!("settings-{name}-value"))
+                    .min_w(px(48.))
+                    .text_right()
+                    .text_size(t.text.sm)
+                    .text_color(t.colors.text_muted)
+                    .child(Text::new(label).arg("value", value.to_string()).resolve()),
+            )
+            .into_any_element()
     }
 
     /// The On | Off control drawn for `name` (`settings-<name>-on|off`):
@@ -1711,14 +1771,14 @@ impl SettingsWindow {
                 let rows: Vec<AnyElement> = pages::NOTIFICATION_SWITCHES
                     .iter()
                     .zip(descriptions)
-                    .enumerate()
-                    .map(|(i, (&(key, label), desc))| {
-                        let control = self.switch(i, key, window, cx);
+                    .map(|(&(key, label), desc)| {
+                        let control = self.switch(key, window, cx);
                         row(label, Some(Text::new(desc).resolve()), control, cx)
                     })
                     .collect();
                 vec![section(Key::SettingsNotificationsHeading, rows, cx)]
             }
+            SettingsTab::Accessibility => accessibility::page(self, window, cx),
             SettingsTab::Keybinds => keybinds_page(cx),
             SettingsTab::Account => vec![self.profile_page(window, cx)],
             SettingsTab::Appearance => {

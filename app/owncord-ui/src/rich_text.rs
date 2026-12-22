@@ -655,11 +655,13 @@ fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App
                 font,
                 color,
                 background_color: background,
-                underline: s.style.contains(Style::UNDERLINE).then(|| UnderlineStyle {
-                    thickness: px(1.),
-                    color: Some(color),
-                    wavy: false,
-                }),
+                underline: (s.style.contains(Style::UNDERLINE)
+                    || (s.link && t.adjust.underline_links))
+                    .then(|| UnderlineStyle {
+                        thickness: px(1.),
+                        color: Some(color),
+                        wavy: false,
+                    }),
                 strikethrough: s.style.contains(Style::STRIKE).then(|| StrikethroughStyle {
                     thickness: px(1.),
                     color: Some(color),

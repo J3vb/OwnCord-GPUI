@@ -186,7 +186,10 @@ pub fn member_list(shell: &ServerShell, cx: &mut Context<ServerShell>) -> AnyEle
                     UserText::new(member.name.to_string()),
                 )
                 .status(member.status())
-                .color(entry.color.as_deref().and_then(parse_hex))
+                .color(Theme::name_color(
+                    entry.color.as_deref().and_then(parse_hex),
+                    cx,
+                ))
                 .line(member_line(member))
                 .in_voice(in_voice.contains(&member.user))
                 .into_any_element(),

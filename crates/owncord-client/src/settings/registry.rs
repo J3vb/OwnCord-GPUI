@@ -93,7 +93,7 @@ pub enum SettingScope {
 /// wakes only for its own group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SettingGroup {
-    /// Theme, text size, density, time and date format, motion.
+    /// Theme, text size, density, time and date format, accessibility.
     Appearance,
     /// Devices and levels.
     Voice,
@@ -198,6 +198,18 @@ pub const TIME_FORMAT: &str = "appearance.time_format";
 pub const DATE_ORDER: &str = "appearance.date_order";
 /// `appearance.reduced_motion`.
 pub const REDUCED_MOTION: &str = "appearance.reduced_motion";
+/// `appearance.sync_os_motion`: less motion too when the OS asks for it.
+pub const SYNC_OS_MOTION: &str = "appearance.sync_os_motion";
+/// `appearance.high_contrast`.
+pub const HIGH_CONTRAST: &str = "appearance.high_contrast";
+/// `appearance.large_font`: raises the text size to at least 18 px.
+pub const LARGE_FONT: &str = "appearance.large_font";
+/// `appearance.underline_links`.
+pub const UNDERLINE_LINKS: &str = "appearance.underline_links";
+/// `appearance.saturation` (percent).
+pub const SATURATION: &str = "appearance.saturation";
+/// `appearance.role_colors`.
+pub const ROLE_COLORS: &str = "appearance.role_colors";
 /// `voice.input_device`.
 pub const INPUT_DEVICE: &str = "voice.input_device";
 /// `voice.output_device`.
@@ -298,6 +310,54 @@ pub fn all() -> &'static [SettingDef] {
                 SettingValue::Bool(false),
                 "settings.reduced_motion",
                 &["animation", "motion"],
+            ),
+            def(
+                SYNC_OS_MOTION,
+                Appearance,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.sync_os_motion",
+                &["animation", "system"],
+            ),
+            def(
+                HIGH_CONTRAST,
+                Appearance,
+                Bool,
+                SettingValue::Bool(false),
+                "settings.high_contrast",
+                &["readable", "contrast"],
+            ),
+            def(
+                LARGE_FONT,
+                Appearance,
+                Bool,
+                SettingValue::Bool(false),
+                "settings.large_font",
+                &["text", "bigger"],
+            ),
+            def(
+                UNDERLINE_LINKS,
+                Appearance,
+                Bool,
+                SettingValue::Bool(false),
+                "settings.underline_links",
+                &["url", "link"],
+            ),
+            def(
+                SATURATION,
+                Appearance,
+                Int { min: 0, max: 100 },
+                SettingValue::Int(100),
+                "settings.saturation",
+                &["colour", "color", "vivid"],
+            ),
+            def(
+                ROLE_COLORS,
+                Appearance,
+                Bool,
+                SettingValue::Bool(true),
+                "settings.role_colors",
+                &["colour", "names", "usernames"],
             ),
             def(
                 INPUT_DEVICE,

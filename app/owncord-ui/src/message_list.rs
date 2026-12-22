@@ -18,6 +18,7 @@
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use crate::theme::Theme;
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, IntoElement, ListAlignment, ListOffset,
     ListState, ParentElement as _, Pixels, Render, Styled as _, Subscription, Window, div, list,
@@ -116,6 +117,7 @@ pub struct MessageList {
     retried: (Option<Instant>, Option<Instant>),
     render_start: Option<RenderStart>,
     _changes: Subscription,
+    _theme: Subscription,
 }
 
 impl EventEmitter<MessageListEvent> for MessageList {}
@@ -148,6 +150,15 @@ impl MessageList {
             this.update(cx, |l, cx| l.check_edges(view, cx)).ok();
         });
         let changes = cx.observe(&window, |this, _, cx| this.apply_changes(cx));
+        // Another text size changes every row's height.
+        let mut text = cx.try_global::<Theme>().map(|t| t.tokens.text);
+        let theme = cx.observe_global::<Theme>(move |this, cx| {
+            let now = Some(Theme::of(cx).text);
+            if text != now {
+                text = now;
+                this.remeasure_all(cx);
+            }
+        });
         Self {
             window,
             list,
@@ -158,6 +169,7 @@ impl MessageList {
             retried: (None, None),
             render_start: None,
             _changes: changes,
+            _theme: theme,
         }
     }
 

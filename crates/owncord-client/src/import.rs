@@ -438,12 +438,6 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
         reason = "clamped to a small range and rounded"
     )]
     let int = |n: f64| SettingValue::Int(n as i64);
-    // The size it showed: Large font raises the floor to 18.
-    let font = (pref("fontSize").is_some() || pref("largeFont").is_some()).then(|| {
-        let large = pref("largeFont").and_then(|v| v.as_bool()) == Some(true);
-        let low = if large { 18.0 } else { 12.0 };
-        number("fontSize", low, 20.0).unwrap_or(low.max(16.0))
-    });
     let text = |v: &str| SettingValue::Text(Arc::from(v));
     let theme = prefs
         .get(THEME_KEY)
@@ -470,11 +464,27 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
     });
     let candidates = [
         ("appearance.theme", theme.as_deref().map(text)),
-        ("appearance.font_size", font.map(int)),
+        (
+            "appearance.font_size",
+            number("fontSize", 12.0, 20.0).map(int),
+        ),
         ("appearance.density", density),
         ("appearance.time_format", time.as_deref().map(text)),
         ("appearance.date_order", date),
         ("appearance.reduced_motion", flag("reducedMotion")),
+        ("appearance.sync_os_motion", flag("syncOsMotion")),
+        ("appearance.high_contrast", flag("highContrast")),
+        ("appearance.large_font", flag("largeFont")),
+        ("appearance.underline_links", flag("underlineLinks")),
+        (
+            "appearance.saturation",
+            // A value outside 0 to 100 reads as the default there.
+            pref("saturation")
+                .and_then(|v| v.as_f64())
+                .filter(|n| (0.0..=100.0).contains(n))
+                .map(|n| int(n.round())),
+        ),
+        ("appearance.role_colors", flag("roleColors")),
         (
             "voice.input_volume",
             number("inputVolume", 0.0, 200.0).map(int),
@@ -1061,6 +1071,7 @@ mod tests {
         let prefs: BTreeMap<String, String> = [
             ("owncord:settings:fontSize", "16.6"),
             ("owncord:settings:largeFont", "true"),
+            ("owncord:settings:saturation", "500"),
             ("owncord:settings:outputVolume", "1e999"),
             ("owncord:settings:theme", "\"bogus\""),
             ("owncord:settings:timeFormat", "\"auto\""),
@@ -1075,8 +1086,9 @@ mod tests {
         assert_eq!(
             map_settings(&prefs),
             vec![
-                ("appearance.font_size", SettingValue::Int(18)),
+                ("appearance.font_size", SettingValue::Int(17)),
                 ("appearance.density", SettingValue::Text(Arc::from("cosy"))),
+                ("appearance.large_font", SettingValue::Bool(true)),
                 ("voice.input_volume", SettingValue::Int(200)),
             ]
         );

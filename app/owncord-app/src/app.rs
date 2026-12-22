@@ -490,8 +490,10 @@ fn open_shell(
     let (m, registry) = (models.clone(), Rc::clone(registry));
     owncord_ui::kit::open_window(options, cx, move |window, cx| {
         owncord_ui::chrome::request_client_decorations(window);
-        crate::appearance::follow_os(window);
-        cx.new(|cx| AppShell::new(m, registry, window, cx))
+        cx.new(|cx| {
+            crate::appearance::follow_os(window, cx);
+            AppShell::new(m, registry, window, cx)
+        })
     })
 }
 

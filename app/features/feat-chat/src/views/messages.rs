@@ -8,12 +8,12 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Context, ElementId, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement, SharedString, Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _,
-    px,
+    AnyElement, App, Context, ElementId, Entity, FontWeight, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement, SharedString, Styled as _, WeakEntity, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{
-    ChannelId, MessageKey, MessageRow, ReplySnippet, RowState, SessionId, UserId,
+    Byline, ChannelId, MessageKey, MessageRow, ReplySnippet, RowState, SessionId, UserId,
 };
 use owncord_ui::components::{
     Chip, Delivery, MessageRowView, ReactionChips, ReplyLine, ReplyQuote, first_line,
@@ -78,6 +78,17 @@ fn day_text(label: DayLabel) -> SharedString {
         DayLabel::Yesterday => Text::new(Key::DayYesterday).resolve(),
         DayLabel::Other(s) => s.into(),
     }
+}
+
+/// The colour of the author's name: the member's role colour, an imported
+/// author's own, none for a webhook.
+fn author_color(row: &MessageRow, names: &NameIndex, cx: &App) -> Option<Hsla> {
+    let raw = match row.byline {
+        Byline::Imported { color } => color.map(|c| gpui::rgb(c).into()),
+        Byline::Webhook { .. } => None,
+        Byline::Member => names.name_color(row.author),
+    };
+    Theme::name_color(raw, cx)
 }
 
 fn live_quote(author: &str, text: &str) -> ReplyQuote {
@@ -345,6 +356,7 @@ fn row(
                 time,
                 r.starts_group,
             )
+            .author_color(author_color(&r.row, &ctx.names.borrow(), cx))
             .day(day)
             .reply(
                 reply_quote(&r.row, ctx.window.read(cx))

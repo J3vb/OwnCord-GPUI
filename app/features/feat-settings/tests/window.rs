@@ -655,3 +655,50 @@ fn the_keybinds_page_lists_bound_keys_and_drops_rows_without_one(cx: &mut TestAp
     );
     assert!(vcx.debug_bounds("keybind-KeybindsNextChannel").is_none());
 }
+
+/// The Accessibility switches and the saturation slider save at once; the
+/// slider follows a value that changed while the window was closed.
+#[gpui::test]
+fn accessibility_settings_save_at_once(cx: &mut TestAppContext) {
+    let (_, fake, mut vcx, models) = open(cx);
+    // Tall enough that no row is scrolled out of reach.
+    vcx.simulate_resize(size(px(1600.), px(1300.)));
+    open_tab(&mut vcx, &models, SettingsTab::Accessibility);
+    for (name, key) in [
+        ("settings-high_contrast-on", registry::HIGH_CONTRAST),
+        ("settings-large_font-on", registry::LARGE_FONT),
+        ("settings-underline_links-on", registry::UNDERLINE_LINKS),
+        ("settings-reduced_motion-on", registry::REDUCED_MOTION),
+    ] {
+        click(&mut vcx, name);
+        assert_eq!(fake.store.get(key), Some(SettingValue::Bool(true)), "{key}");
+    }
+    click(&mut vcx, "settings-role_colors-off");
+    assert_eq!(
+        fake.store.get(registry::ROLE_COLORS),
+        Some(SettingValue::Bool(false))
+    );
+
+    click(&mut vcx, "settings-saturation-slider");
+    let half = fake.store.get(registry::SATURATION).unwrap();
+    let half = half.as_int().unwrap();
+    assert!((45..=55).contains(&half), "{half}");
+
+    // Changed elsewhere (an import) while the window was closed.
+    vcx.simulate_keystrokes("escape");
+    fake.store
+        .set(registry::SATURATION, SettingValue::Int(100))
+        .unwrap();
+    open_tab(&mut vcx, &models, SettingsTab::Accessibility);
+    vcx.simulate_keystrokes("tab");
+    let b = bounds(&mut vcx, "settings-saturation-slider");
+    vcx.simulate_click(
+        gpui::point(b.right() - px(1.), b.center().y),
+        gpui::Modifiers::none(),
+    );
+    vcx.run_until_parked();
+    assert_eq!(
+        fake.store.get(registry::SATURATION),
+        Some(SettingValue::Int(100))
+    );
+}

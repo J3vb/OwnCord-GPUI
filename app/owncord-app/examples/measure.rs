@@ -11,6 +11,10 @@
 //!   sign-in screen.
 //! - `MEASURE_CALL=1`: in fixture mode, the sample user is in a secured call
 //!   in Lounge that started 12:41 ago (voice panel screenshots).
+//! - `MEASURE_SETTINGS=Accessibility`: in fixture mode, open Settings on that
+//!   tab (the names of `SettingsTab`; screenshots).
+//! - `MEASURE_PREFS=key=value,..`: settings to change first, by registry key,
+//!   such as `appearance.large_font=true` (screenshots).
 //! - `MEASURE_IDLE_SECS`: idle window for B7 after the caret stops (10).
 //! - `MEASURE_HOLD_SECS`: stay open this long, then quit (0: stay open).
 //!
@@ -25,10 +29,10 @@ use gpui::{App, AsyncApp, px, size};
 use owncord_app::metrics;
 use owncord_app::{RunConfig, Started};
 use owncord_bridge::spawn_tokio;
-use owncord_client::ConnectParams;
 use owncord_client::types::SecretString;
+use owncord_client::{ConnectParams, SettingValue, SettingsStore};
 use owncord_testserver::{FakeServer, MemConnector};
-use owncord_viewmodel::fixtures;
+use owncord_viewmodel::{SettingsTab, fixtures};
 
 const TOKEN: &str = "measure-token";
 
@@ -110,6 +114,40 @@ fn fake_session(started: Started, cx: &mut App) {
     .detach();
 }
 
+/// Changes the settings in `MEASURE_PREFS` (nothing is saved to disk).
+fn set_prefs(store: &SettingsStore) {
+    let raw = std::env::var("MEASURE_PREFS").unwrap_or_default();
+    for (key, value) in raw.split(',').filter_map(|p| p.split_once('=')) {
+        let value = match (value.parse(), value.parse()) {
+            (Ok(on), _) => SettingValue::Bool(on),
+            (_, Ok(n)) => SettingValue::Int(n),
+            _ => SettingValue::Text(Arc::from(value)),
+        };
+        if let Err(e) = store.set(key, value) {
+            println!("ERROR {key}: {e}");
+        }
+    }
+}
+
+/// Opens the Settings tab that `MEASURE_SETTINGS` names.
+fn open_settings(started: &Started, cx: &mut App) {
+    let Ok(name) = std::env::var("MEASURE_SETTINGS") else {
+        return;
+    };
+    let tab = SettingsTab::ALL
+        .into_iter()
+        .find(|t| format!("{t:?}") == name);
+    let Some(tab) = tab else {
+        println!("ERROR no settings tab {name}");
+        return;
+    };
+    let navigator = started.models.read(cx).navigator.clone();
+    navigator.update(cx, |n, cx| {
+        n.open_settings(tab);
+        cx.notify();
+    });
+}
+
 fn report(cx: &mut App) {
     let idle = Duration::from_secs(env_u64("MEASURE_IDLE_SECS", 10));
     let hold = env_u64("MEASURE_HOLD_SECS", 0);
@@ -155,6 +193,7 @@ fn main() {
     let config = RunConfig {
         window_size: window_size(),
         on_started: Some(Box::new(move |started, cx| {
+            set_prefs(&started.client.settings());
             match mode.as_str() {
                 "fixture" => {
                     if let Some(session) = owncord_client::types::SessionId::new(1) {
@@ -168,6 +207,7 @@ fn main() {
                             );
                         }
                     }
+                    open_settings(&started, cx);
                 }
                 "connect" => {}
                 _ => fake_session(started, cx),

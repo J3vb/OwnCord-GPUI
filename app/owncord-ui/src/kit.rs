@@ -15,6 +15,7 @@ use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox as KitCheckbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::component::{Icon as KitIcon, Sizable as _};
 
 use crate::text::{Text, UserText};
@@ -148,9 +149,9 @@ fn map_theme(t: &ThemeTokens, k: &mut gpui_kit::component::Theme) {
     k.primary_hover = c.accent_hover;
     k.primary_active = c.accent_active;
     k.primary_foreground = c.on_accent;
-    k.button_primary = c.accent;
-    k.button_primary_hover = c.accent_hover;
-    k.button_primary_active = c.accent_active;
+    k.button_primary = t.vivid(c.accent);
+    k.button_primary_hover = t.vivid(c.accent_hover);
+    k.button_primary_active = t.vivid(c.accent_active);
     k.button_primary_foreground = c.on_accent;
     k.secondary = c.bg_input;
     k.secondary_hover = c.bg_active;
@@ -503,6 +504,86 @@ impl ComposerEditor {
             .w_full()
             .child(Textarea::new(&self.state))
     }
+}
+
+/// A horizontal slider over whole numbers; arrow keys move it one step.
+#[derive(Debug, Clone)]
+pub struct SliderField {
+    state: Entity<SliderState>,
+}
+
+impl SliderField {
+    /// A slider from `min` to `max` in steps of `step`, at `value`.
+    pub fn new(min: i64, max: i64, step: i64, value: i64, cx: &mut App) -> Self {
+        #[expect(clippy::cast_precision_loss, reason = "settings are small numbers")]
+        let f = |v: i64| v as f32;
+        let state = cx.new(|_| {
+            SliderState::new()
+                .min(f(min))
+                .max(f(max))
+                .step(f(step))
+                .default_value(f(value))
+        });
+        Self { state }
+    }
+
+    /// Where the thumb is.
+    pub fn value(&self, cx: &App) -> i64 {
+        whole(self.state.read(cx).value().end())
+    }
+
+    /// Moves the thumb to `value`; raises no change.
+    pub fn set_value(&self, value: i64, window: &mut Window, cx: &mut App) {
+        if self.value(cx) != value {
+            #[expect(clippy::cast_precision_loss, reason = "settings are small numbers")]
+            let value = value as f32;
+            self.state
+                .update(cx, |s, cx| s.set_value(value, window, cx));
+        }
+    }
+
+    /// Calls `f` with each new value while the user moves the thumb.
+    pub fn subscribe<T: 'static>(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<T>,
+        f: impl Fn(&mut T, i64, &mut Window, &mut Context<T>) + 'static,
+    ) -> Subscription {
+        cx.subscribe_in(
+            &self.state,
+            window,
+            move |this, _, ev: &SliderEvent, w, cx| {
+                if let SliderEvent::Change(v) = ev {
+                    f(this, whole(v.end()), w, cx);
+                }
+            },
+        )
+    }
+
+    /// The element; it fills the width it is given.
+    pub fn render(&self) -> impl IntoElement + use<> {
+        Slider::new(&self.state)
+    }
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "settings are small numbers"
+)]
+fn whole(v: f32) -> i64 {
+    v.round() as i64
+}
+
+/// Reduces motion always, or as the computer asks (`follow_system`), or
+/// never. The kit reads the computer's own switch (G-580).
+pub fn set_motion(reduce: bool, follow_system: bool, cx: &mut App) {
+    use gpui_kit::base::{ReduceMotionPreference, set_reduce_motion_preference};
+    let preference = match (reduce, follow_system) {
+        (true, _) => ReduceMotionPreference::Reduce,
+        (false, true) => ReduceMotionPreference::System,
+        (false, false) => ReduceMotionPreference::Allow,
+    };
+    set_reduce_motion_preference(preference, cx);
 }
 
 /// How a button looks.

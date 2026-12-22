@@ -1710,3 +1710,17 @@ Neutral, factual wording only: this repository is public.
 - Fix: call every `env_remove` before the `env` calls that set the variables.
 - Date: 2026-12-19; Status: resolved (2026-12-19).
 - Refs: `crates/owncord-transport/src/broker/tests.rs`.
+
+### G-580 The Windows motion switch is read once, not followed
+- Symptom: with Sync with OS on, turning Animation effects off in Windows while the app runs changed nothing until the next start; on Linux the same change applied at once.
+- Cause: `gpui-base` follows the desktop portal live on Linux, but on Windows it reads the switch only when `set_reduce_motion_preference` is called, and nothing tells the app about a later change.
+- Fix: `owncord-app::appearance::follow_os` sets the preference again each time the main window becomes active, which reads the switch when the user comes back from the Windows settings. `observe_window_activation` lives on a view's `Context`, not on `Window`, so the shell view registers it.
+- Date: 2026-12-22; Status: resolved (2026-12-22); re-check per gpui-kit bump.
+- Refs: `app/owncord-app/src/appearance.rs`, `app/owncord-ui/src/kit.rs` (`set_motion`).
+
+### G-581 A test click on a scrolled-out row does nothing and says nothing
+- Symptom: a settings test clicked the last switch of a page, no assertion about the click failed, but the setting kept its value.
+- Cause: `debug_bounds` also returns bounds for elements outside the visible part of a scroll area, and a simulated click there lands on whatever is drawn at that point, or on nothing.
+- Fix: make the test window tall enough for the whole page (`simulate_resize`) before clicking lower rows.
+- Date: 2026-12-22; Status: resolved (2026-12-22).
+- Refs: `app/features/feat-settings/tests/window.rs` (`accessibility_settings_save_at_once`).

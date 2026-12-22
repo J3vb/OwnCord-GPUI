@@ -35,6 +35,7 @@ pub const BUILT: &[SettingsTab] = &[
     SettingsTab::Account,
     SettingsTab::PrivacySafety,
     SettingsTab::Appearance,
+    SettingsTab::Accessibility,
     SettingsTab::VoiceVideo,
     SettingsTab::Notifications,
     SettingsTab::Keybinds,
@@ -54,6 +55,9 @@ pub const NOTIFICATION_SWITCHES: &[(&str, Key)] = &[
     (registry::UNREAD_BADGE, Key::SettingsUnreadBadge),
 ];
 
+/// The number settings drawn as a slider.
+pub const SLIDERS: &[&str] = &[registry::SATURATION];
+
 /// The settings a page shows, with their labels: the search matches them.
 pub fn page_settings(tab: SettingsTab) -> &'static [(&'static str, Key)] {
     match tab {
@@ -64,6 +68,7 @@ pub fn page_settings(tab: SettingsTab) -> &'static [(&'static str, Key)] {
             ("", Key::ProfileAbout),
             ("", Key::ProfileBannerColour),
         ],
+        SettingsTab::Accessibility => crate::accessibility::SETTINGS,
         SettingsTab::Notifications => NOTIFICATION_SWITCHES,
         SettingsTab::PrivacySafety => &[
             ("", Key::PrivacyDmHeading),
@@ -221,6 +226,7 @@ mod tests {
         assert!(matches(SettingsTab::About, "about"));
         assert!(matches(SettingsTab::Appearance, "theme"));
         assert!(matches(SettingsTab::Keybinds, "channel"));
+        assert!(matches(SettingsTab::Accessibility, "contrast"));
     }
 
     #[test]

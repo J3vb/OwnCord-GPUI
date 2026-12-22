@@ -273,6 +273,48 @@ pub enum Key {
     Mute,
     /// "Deafen".
     Deafen,
+    /// Accessibility settings.
+    AccessMotion,
+    /// Accessibility settings.
+    AccessReadability,
+    /// Accessibility settings.
+    AccessColours,
+    /// Accessibility settings.
+    AccessChat,
+    /// Accessibility settings.
+    AccessReduceMotion,
+    /// Accessibility settings.
+    AccessReduceMotionDesc,
+    /// Accessibility settings.
+    AccessSyncMotion,
+    /// Accessibility settings.
+    AccessSyncMotionAsking,
+    /// Accessibility settings.
+    AccessSyncMotionNotAsking,
+    /// Accessibility settings.
+    AccessSyncMotionOff,
+    /// Accessibility settings.
+    AccessHighContrast,
+    /// Accessibility settings.
+    AccessHighContrastDesc,
+    /// Accessibility settings.
+    AccessLargeFont,
+    /// Accessibility settings.
+    AccessLargeFontDesc,
+    /// Accessibility settings.
+    AccessUnderline,
+    /// Accessibility settings.
+    AccessUnderlineDesc,
+    /// Accessibility settings.
+    AccessSaturation,
+    /// Accessibility settings.
+    AccessSaturationDesc,
+    /// Accessibility settings.
+    AccessRoleColours,
+    /// Accessibility settings.
+    AccessRoleColoursDesc,
+    /// Accessibility settings.
+    SettingPercent,
     /// "Settings".
     Settings,
     /// "User" (settings breadcrumb).
@@ -1223,6 +1265,33 @@ fn english(key: Key) -> &'static str {
         Key::TypingSomeone => "Someone",
         Key::Mute => "Mute",
         Key::Deafen => "Deafen",
+        Key::AccessMotion => "Motion",
+        Key::AccessReadability => "Readability",
+        Key::AccessColours => "Colours",
+        Key::AccessChat => "Chat",
+        Key::AccessReduceMotion => "Reduce motion",
+        Key::AccessReduceMotionDesc => "Turns animations and transitions off",
+        Key::AccessSyncMotion => "Sync with the system",
+        Key::AccessSyncMotionAsking => {
+            "Follow your system setting. It is asking for less motion right now."
+        }
+        Key::AccessSyncMotionNotAsking => {
+            "Follow your system setting. It is not asking for less motion right now."
+        }
+        Key::AccessSyncMotionOff => "Follow your system setting when it asks for less motion.",
+        Key::AccessHighContrast => "High contrast",
+        Key::AccessHighContrastDesc => "Stronger text colours for better readability",
+        Key::AccessLargeFont => "Large font",
+        Key::AccessLargeFontDesc => "Larger text throughout the app",
+        Key::AccessUnderline => "Always underline links",
+        Key::AccessUnderlineDesc => "Underlines links in messages",
+        Key::AccessSaturation => "Saturation",
+        Key::AccessSaturationDesc => {
+            "How vivid coloured names and the main buttons are. Pictures and video do not change."
+        }
+        Key::AccessRoleColours => "Role colours",
+        Key::AccessRoleColoursDesc => "Shows names in the colour of their role",
+        Key::SettingPercent => "{value} %",
         Key::Settings => "Settings",
         Key::SettingsCrumbUser => "User",
         Key::SettingsCrumbApp => "App",

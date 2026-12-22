@@ -27,7 +27,7 @@ pub use confirm::ConfirmDialog;
 pub use destinations::DestinationRegistry;
 pub use kit::{
     Button, ButtonKind, COMPOSER_MAX_ROWS, CheckBox, ComposerEditor, ComposerEvent, FieldEvent,
-    MenuItem, TextField,
+    MenuItem, SliderField, TextField,
 };
 pub use logo::OcLogo;
 pub use message_list::{

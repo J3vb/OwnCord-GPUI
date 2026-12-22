@@ -360,6 +360,7 @@ impl Delivery {
 #[derive(IntoElement)]
 pub struct MessageRowView {
     author: SharedString,
+    author_color: Option<Hsla>,
     body: AnyElement,
     time: SharedString,
     starts_group: bool,
@@ -382,6 +383,7 @@ impl MessageRowView {
     ) -> Self {
         Self {
             author: author.0,
+            author_color: None,
             body: body.into_any_element(),
             time,
             starts_group,
@@ -391,6 +393,14 @@ impl MessageRowView {
             footer: None,
             toolbar: None,
         }
+    }
+
+    /// The author's name colour ([`Theme::name_color`]); `None` keeps the
+    /// theme's.
+    #[must_use]
+    pub fn author_color(mut self, color: Option<Hsla>) -> Self {
+        self.author_color = color;
+        self
     }
 
     /// The hover bar (a [`HoverBar`]) at the row's top right, shown while
@@ -515,7 +525,7 @@ impl RenderOnce for MessageRowView {
                                 div()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_size(t.text.lg)
-                                    .text_color(c.text_normal)
+                                    .text_color(self.author_color.unwrap_or(c.text_normal))
                                     .truncate()
                                     .child(self.author),
                             )

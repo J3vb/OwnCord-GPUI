@@ -454,3 +454,44 @@ time, so the current client is also the reference for any state not drawn.
 - Done: "N servers imported, M already here", each row marked, then Done.
 - Not now hides the card; a link under Add server and an entry in Settings >
   Advanced offer the import again.
+
+## UI-40 Appearance
+
+Picked by @J3vb on 2026-12-22, with UI-41 to UI-43.
+
+![UI-40](design/40B-appearance-preview.png)
+
+- A Preview panel tops the page: two sample messages in a real message list
+  row. It shows theme, accent, text size, density and clock while they change.
+- Theme: the theme tiles, then Accent colour: eleven presets and a hex field.
+- Text & size: Font size (12 to 20 px), Zoom level (50 to 200 %, with Reset)
+  and Chat density (Cosy, Compact), then the time and date format (UI-06).
+
+## UI-41 Account security
+
+![UI-41](design/41A-security-list.png)
+
+- One Security panel under the profile: a row per item with a tick or a
+  warning, its state and one button. The panel heading counts the recommended
+  steps. A form opens under its own row and the button becomes Close.
+- Rows: Two-factor authentication, Recovery kit, Password, Signed-in devices,
+  API tokens. Danger zone holds Delete account, which asks for the password.
+
+## UI-42 My uploads
+
+![UI-42](design/42A-uploads-list.png)
+
+- What is used of the limit, as text and a bar (warning colour from 90 %).
+- Newest or Largest, a file name search, then one row per file: thumbnail or
+  file icon, name, size and date, where it is, Remove. Remove asks first.
+  A profile picture has no Remove. More rows load on request.
+
+## UI-43 Diagnostics & logs
+
+![UI-43](design/43A-logs-test-first.png)
+
+- Connection test: Run test, six steps in a row (Server, Sign-in, Messages,
+  Microphone, Voice, Media) with their result, and what the failed one means.
+- Get help: Copy diagnostics and Open log folder. Nothing is sent anywhere.
+- Technical details, folded until opened: client logs with a level filter,
+  Copy all and Clear, and the voice engine state.

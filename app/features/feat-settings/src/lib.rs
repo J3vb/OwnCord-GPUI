@@ -5,6 +5,7 @@
 //!
 //! Tabs appear only once their page works (no dead UI).
 
+pub mod accessibility;
 pub mod actions;
 pub mod keybinds;
 pub mod pages;
