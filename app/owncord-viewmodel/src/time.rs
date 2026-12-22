@@ -108,6 +108,15 @@ pub fn now_unix() -> i64 {
     Timestamp::now().as_second()
 }
 
+/// `ms` (Unix milliseconds) as the clock time of a log line in `tz`, with
+/// its milliseconds; empty out of range.
+pub fn log_time(ms: i64, tz: &TimeZone) -> String {
+    Timestamp::from_millisecond(ms).map_or_else(
+        |_| String::new(),
+        |t| tz.to_datetime(t).strftime("%H:%M:%S%.3f").to_string(),
+    )
+}
+
 /// The label of `local` seen on `today`.
 pub fn time_label(local: DateTime, today: Date) -> TimeLabel {
     let clock = clock(local);
@@ -189,6 +198,13 @@ mod tests {
         let t = date(2026, 12, 14).at(18, 4, 0, 0);
         assert_eq!(full_date_time(t), "Monday 14 December 2026 18:04");
         assert_eq!(clock(t), "18:04");
+    }
+
+    #[test]
+    fn a_log_time_has_its_milliseconds() {
+        let tz = TimeZone::fixed(jiff::tz::offset(1));
+        assert_eq!(log_time(1_797_942_131_204, &tz), "13:22:11.204");
+        assert_eq!(log_time(i64::MAX, &tz), "");
     }
 
     #[test]

@@ -33,6 +33,7 @@ use crate::SettingsActions;
 use crate::account::{AccountPage, Hold};
 use crate::actions::{CloseSettings, FocusNext, FocusPrev, SETTINGS_CONTEXT};
 use crate::advanced::AdvancedState;
+use crate::diagnostics::{self, Controls, DiagnosticsPage};
 use crate::keybinds;
 use crate::my_uploads::UploadsPage;
 use crate::pages::{self, BUILT, row, section, tab_label};
@@ -148,6 +149,7 @@ pub struct SettingsWindow {
     /// Account > Security and the username.
     account: Entity<AccountPage>,
     uploads: Entity<UploadsPage>,
+    diagnostics: Entity<DiagnosticsPage>,
     /// Newest and Largest.
     uploads_sort_focus: [FocusHandle; 2],
     /// Account > Profile.
@@ -187,8 +189,13 @@ impl SettingsWindow {
             let (models, actions) = (models.clone(), Rc::clone(&actions));
             UploadsPage::new(models, actions, overlay.clone(), window, cx)
         });
+        let diagnostics = cx.new(|cx| {
+            let (models, actions) = (models.clone(), Rc::clone(&actions));
+            DiagnosticsPage::new(models, actions, cx)
+        });
         let mut subs = vec![
             cx.observe(&uploads, |_, _, cx| cx.notify()),
+            cx.observe(&diagnostics, |_, _, cx| cx.notify()),
             profile
                 .name
                 .subscribe(window, cx, |this: &mut Self, _: FieldEvent, _, cx| {
@@ -331,6 +338,7 @@ impl SettingsWindow {
             scrolled: None,
             account,
             uploads,
+            diagnostics,
             uploads_sort_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
             profile,
             was_open: false,
@@ -481,6 +489,9 @@ impl SettingsWindow {
             .then(|| self.active_session_id(cx))
             .flatten();
         self.uploads.update(cx, |u, cx| u.show(files, window, cx));
+        let logs =
+            (self.shown_tab(cx) == Some(SettingsTab::Logs)).then(|| self.active_session_id(cx));
+        self.diagnostics.update(cx, |d, cx| d.show(logs, cx));
         let navigator = self.models.read(cx).navigator.clone();
         // A request the page cannot take now waits until it can.
         if session.is_some()
@@ -512,6 +523,16 @@ impl SettingsWindow {
         let focus = &self.uploads_sort_focus;
         let sort = self.segments("uploads", focus, &options, at, true, set, window, cx);
         (self.uploads).update(cx, |u, cx| u.page(sort, window, cx))
+    }
+
+    /// Diagnostics & logs with its two level controls and its switch.
+    fn diagnostics_page(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let controls = Controls {
+            show: self.choice(registry::LOG_SHOW, diagnostics::SHOW, window, cx),
+            level: self.choice(registry::LOG_MIN_LEVEL, diagnostics::LEVELS, window, cx),
+            events: self.switch(registry::EVENT_LOG, window, cx),
+        };
+        (self.diagnostics).update(cx, |d, cx| d.page(controls, window, cx))
     }
 
     fn go(&mut self, to: Leave, cx: &mut Context<Self>) {
@@ -2136,6 +2157,7 @@ impl SettingsWindow {
             SettingsTab::Keybinds => keybinds_page(cx),
             SettingsTab::Advanced => self.advanced_page(cx),
             SettingsTab::MyUploads => self.uploads_page(window, cx),
+            SettingsTab::Logs => self.diagnostics_page(window, cx),
             SettingsTab::Account => {
                 let mut page = vec![self.profile_page(window, cx)];
                 page.extend(self.account.update(cx, |a, cx| a.sections(cx)));

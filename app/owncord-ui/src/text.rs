@@ -471,6 +471,184 @@ pub enum Key {
     UploadsEmpty,
     /// The search found no files.
     UploadsNoMatch,
+    /// The title of the message about a start that failed.
+    StartFailedTitle,
+    /// Where the log of a failed start is.
+    StartFailedLog,
+    /// Another instance holds the lock and does not answer.
+    StartBusy,
+    /// The main window did not open.
+    StartNoWindow,
+    /// Linux: there is no desktop to open a window on.
+    StartNoDisplay,
+    /// The connection test's heading.
+    DiagTitle,
+    /// What the test does.
+    DiagIntro,
+    /// The tick box for the microphone step.
+    DiagMicrophone,
+    /// Starts the test.
+    DiagStart,
+    /// Starts it again.
+    DiagAgain,
+    /// Stops it.
+    DiagCancel,
+    /// It runs.
+    DiagTesting,
+    /// The user stopped it.
+    DiagCancelled,
+    /// It ended before its last step.
+    DiagUnfinished,
+    /// The server changed while it ran.
+    DiagServerChanged,
+    /// No step failed.
+    DiagAllWell,
+    /// One step failed.
+    DiagProblemOne,
+    /// Several steps failed.
+    DiagProblems,
+    /// No step could be tested.
+    DiagNothing,
+    /// How many steps passed.
+    DiagCountPassed,
+    /// How many failed.
+    DiagCountFailed,
+    /// How many had nothing to test.
+    DiagCountNotTested,
+    /// One step in words.
+    DiagStepLine,
+    /// A step works.
+    DiagPassed,
+    /// A step runs.
+    DiagRunning,
+    /// A step does not work.
+    DiagFailed,
+    /// A step had nothing to test.
+    DiagNotTested,
+    /// Unfolds the test's limits.
+    DiagLimits,
+    /// The test's limits.
+    DiagLimitsText,
+    /// The first step.
+    DiagStepServer,
+    /// The second.
+    DiagStepSignIn,
+    /// The third.
+    DiagStepMessages,
+    /// The fourth.
+    DiagStepMicrophone,
+    /// The fifth.
+    DiagStepVoice,
+    /// The sixth.
+    DiagStepMedia,
+    /// A step works on it.
+    DiagChecking,
+    /// The last step waits for sound.
+    DiagListening,
+    /// The server answered.
+    DiagServerReached,
+    /// No server is open.
+    DiagNoServer,
+    /// The server was too late.
+    DiagServerTimeout,
+    /// The server could not be reached.
+    DiagServerRefused,
+    /// The sign-in works.
+    DiagSignInAccepted,
+    /// It does not.
+    DiagSignInRefused,
+    /// Nobody is signed in.
+    DiagSignInFirst,
+    /// The live connection answered.
+    DiagMessagesAnswered,
+    /// It did not.
+    DiagMessagesSilent,
+    /// The microphone works.
+    DiagMicrophoneHeard,
+    /// The default one works.
+    DiagMicrophoneDefaultHeard,
+    /// It sent nothing.
+    DiagMicrophoneSilent,
+    /// There is no microphone.
+    DiagMicrophoneMissing,
+    /// It did not open.
+    DiagMicrophoneFailed,
+    /// It took too long.
+    DiagMicrophoneTimeout,
+    /// A call uses it.
+    DiagMicrophoneInCall,
+    /// The user left it out.
+    DiagMicrophoneSkipped,
+    /// The call is connected.
+    DiagVoiceConnected,
+    /// It is not.
+    DiagVoiceDisconnected,
+    /// The user is in no call.
+    DiagVoiceNoCall,
+    /// Sound arrived.
+    DiagMediaHeard,
+    /// None arrived.
+    DiagMediaQuiet,
+    /// The call changed meanwhile.
+    DiagMediaCallChanged,
+    /// The user is in no call.
+    DiagMediaNoCall,
+    /// The call has to connect first.
+    DiagMediaNoVoice,
+    /// The heading over what to send when asking for help.
+    HelpTitle,
+    /// Copies a report about the app.
+    HelpCopy,
+    /// Shows the log files.
+    HelpFolder,
+    /// What the two buttons do.
+    HelpNote,
+    /// It could not be shown.
+    HelpFolderFailed,
+    /// Something was copied.
+    HelpCopied,
+    /// The event log's switch.
+    EventLogLabel,
+    /// What the event log holds.
+    EventLogDesc,
+    /// The heading over the folded parts.
+    LogsTechnical,
+    /// Unfolds the log's lines.
+    LogsClient,
+    /// How many lines.
+    LogsEntries,
+    /// One line.
+    LogsEntriesOne,
+    /// How many warnings.
+    LogsWarnings,
+    /// One warning.
+    LogsWarningsOne,
+    /// How many errors.
+    LogsErrors,
+    /// One error.
+    LogsErrorsOne,
+    /// Which lines are listed.
+    LogsShow,
+    /// Every line.
+    LogsAll,
+    /// Details too.
+    LogsDebug,
+    /// What happens.
+    LogsInfo,
+    /// Warnings.
+    LogsWarn,
+    /// Errors.
+    LogsError,
+    /// The least serious level the log takes.
+    LogsLevel,
+    /// Copies the listed lines.
+    LogsCopyAll,
+    /// Empties the list.
+    LogsClear,
+    /// The list is empty.
+    LogsEmpty,
+    /// Unfolds the voice engine's state.
+    LogsVoice,
     /// The file is in a direct message.
     UploadsInDm,
     /// The file is in a channel the user does not see.
@@ -1829,6 +2007,145 @@ fn english(key: Key) -> &'static str {
         Key::UploadsLoadMore => "Load more",
         Key::UploadsEmpty => "You haven't uploaded any files yet.",
         Key::UploadsNoMatch => "No uploads match your search.",
+        Key::StartFailedTitle => "OwnCord failed to start",
+        Key::StartFailedLog => "The log is in {path}",
+        Key::StartBusy => {
+            "OwnCord is already running but does not answer. Wait a moment, or end it and start it again."
+        }
+        Key::StartNoWindow => {
+            "OwnCord could not open its window. Updating the graphics driver often helps."
+        }
+        Key::StartNoDisplay => "OwnCord needs a desktop to run on. No display was found.",
+        Key::DiagTitle => "Connection test",
+        Key::DiagIntro => {
+            "Checks this client's connection. To check incoming voice, join a call with someone speaking before you start. The test does not join a call or send microphone audio."
+        }
+        Key::DiagMicrophone => "Include a brief microphone check",
+        Key::DiagStart => "Start connection test",
+        Key::DiagAgain => "Run again",
+        Key::DiagCancel => "Cancel test",
+        Key::DiagTesting => "Testing…",
+        Key::DiagCancelled => "Test cancelled.",
+        Key::DiagUnfinished => "The test could not finish. Try again.",
+        Key::DiagServerChanged => "You changed to another server. Run a new test for this one.",
+        Key::DiagAllWell => "Test complete. Everything tested is working.",
+        Key::DiagProblemOne => "Test complete. 1 problem found.",
+        Key::DiagProblems => "Test complete. {count} problems found.",
+        Key::DiagNothing => "Test complete. Nothing could be tested yet.",
+        Key::DiagCountPassed => "{count} passed",
+        Key::DiagCountFailed => "{count} failed",
+        Key::DiagCountNotTested => "{count} not tested",
+        Key::DiagStepLine => "{step}: {status}. {detail}",
+        Key::DiagPassed => "Passed",
+        Key::DiagRunning => "Running",
+        Key::DiagFailed => "Failed",
+        Key::DiagNotTested => "Not tested",
+        Key::DiagLimits => "What this test does not check",
+        Key::DiagLimitsText => {
+            "Results describe this device and this moment. The incoming voice check does not verify your speakers, what others hear from you or anyone's encryption identity. Other networks may behave differently."
+        }
+        Key::DiagStepServer => "Server",
+        Key::DiagStepSignIn => "Sign-in",
+        Key::DiagStepMessages => "Messages",
+        Key::DiagStepMicrophone => "Microphone",
+        Key::DiagStepVoice => "Voice",
+        Key::DiagStepMedia => "Media",
+        Key::DiagChecking => "Checking…",
+        Key::DiagListening => {
+            "Listening for sound from the call for a few seconds. Ask someone in it to speak."
+        }
+        Key::DiagServerReached => {
+            "This client reached the server through its normal certificate-checked connection."
+        }
+        Key::DiagNoServer => "Choose and connect to a server, then run this test again.",
+        Key::DiagServerTimeout => {
+            "The server did not respond in time. Check your connection and server address, then retry."
+        }
+        Key::DiagServerRefused => {
+            "The server could not be reached through the normal certificate-checked connection. Check the server address and any certificate prompt, then retry."
+        }
+        Key::DiagSignInAccepted => {
+            "The server accepted a fresh request for your signed-in account."
+        }
+        Key::DiagSignInRefused => {
+            "The account request failed. Reconnect or sign in again, then retry."
+        }
+        Key::DiagSignInFirst => "Sign in, then run this test again.",
+        Key::DiagMessagesAnswered => "A fresh reply arrived on your live message connection.",
+        Key::DiagMessagesSilent => {
+            "No reply arrived on the live message connection. Wait until it reconnects, or check whether your network allows WebSocket connections."
+        }
+        Key::DiagMicrophoneHeard => {
+            "Your microphone opened and reported audio. Nothing was recorded or sent."
+        }
+        Key::DiagMicrophoneDefaultHeard => {
+            "Your saved microphone is not connected, so calls will use the system default. The default opened and reported audio; nothing was recorded or sent."
+        }
+        Key::DiagMicrophoneSilent => {
+            "The microphone opened but no audio arrived. Check that it is not muted at the system level, or pick another microphone in Voice & video settings."
+        }
+        Key::DiagMicrophoneMissing => {
+            "No input device was found. Plug one in and run the test again."
+        }
+        Key::DiagMicrophoneFailed => {
+            "The microphone could not open. Allow it in your system's privacy settings, check Voice & video settings and reconnect your device."
+        }
+        Key::DiagMicrophoneTimeout => {
+            "The microphone did not open in time. Reconnect it, then retry."
+        }
+        Key::DiagMicrophoneInCall => {
+            "You are in a call that already uses your microphone, so it was not opened again."
+        }
+        Key::DiagMicrophoneSkipped => "The microphone check was not selected.",
+        Key::DiagVoiceConnected => "Your current call is connected.",
+        Key::DiagVoiceDisconnected => {
+            "Your current call is not connected. Wait until it recovers, or leave and join the channel again."
+        }
+        Key::DiagVoiceNoCall => "Join a voice channel yourself, then run this test again.",
+        Key::DiagMediaHeard => {
+            "Sound from the call arrived during this check. This does not test your speakers, what you send, or the other person's identity."
+        }
+        Key::DiagMediaQuiet => {
+            "No sound arrived from the call. Ask someone in it to speak and retry. If they already are, check voice permissions, encryption warnings and your network."
+        }
+        Key::DiagMediaCallChanged => {
+            "The call changed during the check. Run it again in your current call."
+        }
+        Key::DiagMediaNoCall => "Join a call with another person speaking to test incoming sound.",
+        Key::DiagMediaNoVoice => {
+            "The voice connection has to work before incoming sound can be checked."
+        }
+        Key::HelpTitle => "Get help",
+        Key::HelpCopy => "Copy diagnostics",
+        Key::HelpFolder => "Open log folder",
+        Key::HelpNote => {
+            "Nothing is sent anywhere. Copy or open the files and share them yourself. Read them first: a log line can name your server."
+        }
+        Key::HelpFolderFailed => "The log folder could not be opened.",
+        Key::HelpCopied => "Copied!",
+        Key::EventLogLabel => "Keep a diagnostic event log",
+        Key::EventLogDesc => {
+            "Records what calls, devices and the server connection did, without names, messages or addresses. It stays on this device and is part of Copy diagnostics. Turning it off deletes it."
+        }
+        Key::LogsTechnical => "Technical details",
+        Key::LogsClient => "Client logs",
+        Key::LogsEntries => "{count} entries",
+        Key::LogsEntriesOne => "1 entry",
+        Key::LogsWarnings => "{count} warnings",
+        Key::LogsWarningsOne => "1 warning",
+        Key::LogsErrors => "{count} errors",
+        Key::LogsErrorsOne => "1 error",
+        Key::LogsShow => "Show",
+        Key::LogsAll => "All",
+        Key::LogsDebug => "Debug",
+        Key::LogsInfo => "Info",
+        Key::LogsWarn => "Warnings",
+        Key::LogsError => "Errors",
+        Key::LogsLevel => "Record from",
+        Key::LogsCopyAll => "Copy all",
+        Key::LogsClear => "Clear",
+        Key::LogsEmpty => "No log entries.",
+        Key::LogsVoice => "Voice engine state",
         Key::UploadsInDm => "DM with {name}",
         Key::UploadsNoChannel => "Unavailable channel",
         Key::UploadsPending => "Not sent",

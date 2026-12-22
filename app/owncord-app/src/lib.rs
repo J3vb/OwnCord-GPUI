@@ -14,6 +14,8 @@ pub mod app;
 pub mod appearance;
 pub mod chat;
 pub mod connect_backend;
+pub mod failure;
+pub mod health;
 pub mod idle;
 pub mod logging;
 pub mod metrics;

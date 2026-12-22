@@ -42,6 +42,7 @@ pub const BUILT: &[SettingsTab] = &[
     SettingsTab::Notifications,
     SettingsTab::Keybinds,
     SettingsTab::Advanced,
+    SettingsTab::Logs,
     SettingsTab::About,
 ];
 
@@ -81,6 +82,7 @@ pub fn page_settings(tab: SettingsTab) -> &'static [(&'static str, Key)] {
             (registry::OUTPUT_DEVICE, Key::SettingsOutputDevice),
         ],
         SettingsTab::Keybinds => crate::keybinds::SEARCH_LABELS,
+        SettingsTab::Logs => crate::diagnostics::SEARCH_LABELS,
         SettingsTab::Advanced => &[("", Key::StorageHeading), ("", Key::ClearImages)],
         _ => &[],
     }

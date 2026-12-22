@@ -132,6 +132,12 @@ impl AppPaths {
         self.config.join("peer_volumes.json")
     }
 
+    /// `<data>/logs`: the log files (DIAG-5).
+    #[must_use]
+    pub fn logs_dir(&self) -> PathBuf {
+        self.data.join("logs")
+    }
+
     /// `<data>/pins.json` (TLS-12).
     #[must_use]
     pub fn pins_file(&self) -> PathBuf {

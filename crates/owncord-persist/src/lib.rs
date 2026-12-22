@@ -22,6 +22,7 @@ pub mod document;
 mod error;
 pub mod identity_pins;
 pub mod import_state;
+pub mod logs;
 pub mod part_file;
 pub mod paths;
 pub mod peer_volumes;
@@ -47,6 +48,7 @@ pub use identity_pins::{
     MAX_IDENTITY_PIN_VALUE_BYTES,
 };
 pub use import_state::ImportStateFile;
+pub use logs::{LOG_FILE_BYTES, LOG_FILES, RollingLog, ensure_log_dir};
 pub use part_file::PartFile;
 pub use paths::{
     AppPaths, CURRENT_CLIENT_ID, current_client_data_dir, downloads_dir, server_key_hash,

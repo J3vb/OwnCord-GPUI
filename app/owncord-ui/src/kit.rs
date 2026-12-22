@@ -83,6 +83,8 @@ gpui_kit::assets::icon_assets!(
         ZoomOut,
         TriangleAlert,
         CircleCheck,
+        CircleX,
+        CircleDashed,
         ShieldAlert
     ]
 );

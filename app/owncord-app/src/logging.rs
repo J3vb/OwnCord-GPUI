@@ -7,17 +7,33 @@
 //! `OWNCORD_LOG` directive cannot override; only `OWNCORD_LOG_MEDIA=1` on a
 //! development build lifts it.
 //!
-//! Output goes through a non-blocking, lossy writer so a slow sink never
-//! blocks a caller. File output with rotation arrives with `owncord-persist`.
+//! Lines go to the rolling log file (DIAG-5), to the newest lines kept for
+//! Settings > Diagnostics & logs, and to a terminal when one shows the error
+//! output. The file and the terminal sit behind a non-blocking, lossy writer
+//! so a slow one never blocks a caller. The least serious level taken
+//! follows `logs.min_level`, unless `OWNCORD_LOG` is set.
 
-use std::io;
+use std::fmt::{Debug, Write as _};
+use std::io::{self, IsTerminal as _};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
+use gpui::App;
+use owncord_client::logs::{
+    CLIENT_LOG, LOG_FILE_BYTES, LOG_FILES, LogLevel, LogLine, LogRing, RollingLog, part_of,
+};
+use owncord_client::settings::registry;
+use owncord_client::{SettingGroup, SettingsStore};
+use tracing::field::{Field, Visit};
 use tracing::level_filters::LevelFilter;
-use tracing_appender::non_blocking::{NonBlockingBuilder, WorkerGuard};
+use tracing_appender::non_blocking::{NonBlocking, NonBlockingBuilder, WorkerGuard};
+use tracing_log::NormalizeEvent as _;
 use tracing_subscriber::filter::{EnvFilter, Targets};
 use tracing_subscriber::fmt::MakeWriter;
-use tracing_subscriber::layer::{Filter, Layer, SubscriberExt};
+use tracing_subscriber::layer::{Context, Filter, Layer, SubscriberExt};
 use tracing_subscriber::registry::LookupSpan;
+use tracing_subscriber::reload;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{Registry, fmt};
 
@@ -56,6 +72,9 @@ pub struct LogSettings {
     pub directive: String,
     /// Whether the media cap is lifted.
     pub media_uncapped: bool,
+    /// Whether [`LOG_ENV`] gave the directive; the setting does not change
+    /// it then.
+    pub from_env: bool,
 }
 
 impl Default for LogSettings {
@@ -63,6 +82,7 @@ impl Default for LogSettings {
         Self {
             directive: DEFAULT_DIRECTIVE.to_owned(),
             media_uncapped: false,
+            from_env: false,
         }
     }
 }
@@ -81,11 +101,11 @@ impl LogSettings {
     pub fn from_values(log: Option<String>, log_media: Option<String>, dev_build: bool) -> Self {
         let directive = log
             .map(|value| value.trim().to_owned())
-            .filter(|value| !value.is_empty())
-            .unwrap_or_else(|| DEFAULT_DIRECTIVE.to_owned());
+            .filter(|value| !value.is_empty());
         let media_uncapped = dev_build && log_media.as_deref().map(str::trim) == Some("1");
         Self {
-            directive,
+            from_env: directive.is_some(),
+            directive: directive.unwrap_or_else(|| DEFAULT_DIRECTIVE.to_owned()),
             media_uncapped,
         }
     }
@@ -131,14 +151,17 @@ pub fn filter<S>(settings: &LogSettings) -> Result<impl Filter<S> + use<S>, LogI
 where
     S: tracing::Subscriber + for<'a> LookupSpan<'a>,
 {
-    let env = EnvFilter::builder()
-        .with_default_directive(LevelFilter::INFO.into())
-        .parse(&settings.directive)
-        .map_err(|err| LogInitError::BadDirective(err.to_string()))?;
     Ok(tracing_subscriber::filter::FilterExt::and(
-        env,
+        env_filter(&settings.directive)?,
         media_cap(settings.media_uncapped),
     ))
+}
+
+fn env_filter(directive: &str) -> Result<EnvFilter, LogInitError> {
+    EnvFilter::builder()
+        .with_default_directive(LevelFilter::INFO.into())
+        .parse(directive)
+        .map_err(|err| LogInitError::BadDirective(err.to_string()))
 }
 
 /// A formatting layer writing to `writer` behind [`filter`].
@@ -154,20 +177,160 @@ where
         .with_filter(filter))
 }
 
-/// Installs the global subscriber and the `log` bridge, writing to stderr
-/// through a lossy non-blocking writer. Keep the guard alive until exit: it
-/// flushes on drop.
-pub fn init(settings: &LogSettings) -> Result<WorkerGuard, LogInitError> {
-    let (writer, guard) = NonBlockingBuilder::default()
-        .lossy(true)
-        .thread_name("oc-log")
-        .finish(io::stderr());
-    let layer = layer::<Registry, _>(settings, writer)?;
+/// The directive for the setting's `level`: details come from this app only,
+/// not from every library in it.
+const fn directive_for(level: LogLevel) -> &'static str {
+    match level {
+        LogLevel::Debug => "info,owncord=debug,feat_=debug",
+        LogLevel::Info => DEFAULT_DIRECTIVE,
+        LogLevel::Warn => "warn",
+        LogLevel::Error => "error",
+    }
+}
+
+/// Keeps each line for the settings page.
+struct Kept(Arc<LogRing>);
+
+/// Writes an event as `message name=value ...`.
+#[derive(Default)]
+struct LineText {
+    message: String,
+    values: String,
+}
+
+impl Visit for LineText {
+    fn record_debug(&mut self, field: &Field, value: &dyn Debug) {
+        // A String takes every write.
+        let _ = match field.name() {
+            "message" => write!(self.message, "{value:?}"),
+            // What the `log` bridge adds about the source line.
+            name if name.starts_with("log.") => Ok(()),
+            name => write!(self.values, " {name}={value:?}"),
+        };
+    }
+}
+
+impl<S: tracing::Subscriber> Layer<S> for Kept {
+    fn on_event(&self, event: &tracing::Event<'_>, _: Context<'_, S>) {
+        let bridged = event.normalized_metadata();
+        let meta = bridged.as_ref().unwrap_or_else(|| event.metadata());
+        let mut text = LineText::default();
+        event.record(&mut text);
+        let at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default();
+        self.0.push(LogLine {
+            at_ms: i64::try_from(at.as_millis()).unwrap_or(i64::MAX),
+            level: match *meta.level() {
+                tracing::Level::ERROR => LogLevel::Error,
+                tracing::Level::WARN => LogLevel::Warn,
+                tracing::Level::INFO => LogLevel::Info,
+                _ => LogLevel::Debug,
+            },
+            part: part_of(meta.target()).into(),
+            text: format!("{}{}", text.message, text.values)
+                .replace(char::is_control, " ")
+                .into(),
+        });
+    }
+}
+
+/// The installed log, as the app and its settings page use it.
+#[derive(Clone, Default)]
+pub struct Logs {
+    /// The newest lines.
+    pub kept: Arc<LogRing>,
+    /// The log folder; `None` when nothing is written.
+    pub dir: Option<PathBuf>,
+    level: Option<reload::Handle<EnvFilter, Registry>>,
+}
+
+impl Logs {
+    /// Takes `level` and what is more serious from now on. Without effect
+    /// while [`LOG_ENV`] decides.
+    pub fn set_level(&self, level: LogLevel) {
+        let Some(handle) = &self.level else {
+            return;
+        };
+        let done = env_filter(directive_for(level))
+            .map(|f| handle.reload(f))
+            .is_ok_and(|r| r.is_ok());
+        if done {
+            log::set_max_level(match level {
+                LogLevel::Debug | LogLevel::Info => log::LevelFilter::Info,
+                LogLevel::Warn => log::LevelFilter::Warn,
+                LogLevel::Error => log::LevelFilter::Error,
+            });
+        }
+    }
+}
+
+/// Follows `logs.min_level` in `store` from now on.
+pub fn follow(logs: Logs, store: &SettingsStore, cx: &mut App) {
+    let mut rx = store.subscribe(SettingGroup::Logs);
+    let mut last = None;
+    let mut apply = move |id: &str| {
+        let level = LogLevel::from_setting(id);
+        if let Some(level) = level.filter(|_| level != last) {
+            logs.set_level(level);
+        }
+        last = level;
+    };
+    apply(rx.borrow_and_update().text(registry::LOG_MIN_LEVEL));
+    cx.spawn(async move |_| {
+        while rx.changed().await.is_ok() {
+            apply(rx.borrow_and_update().text(registry::LOG_MIN_LEVEL));
+        }
+    })
+    .detach();
+}
+
+/// Installs the global subscriber and the `log` bridge, writing into `dir`
+/// (created when missing), the kept lines and a terminal. Keep the guards
+/// alive until exit: they flush on drop.
+///
+/// # Errors
+///
+/// [`LogInitError`]. A log file that cannot be opened is not one: the rest
+/// goes on, and says so.
+pub fn init(
+    settings: &LogSettings,
+    dir: Option<&Path>,
+) -> Result<(Logs, Vec<WorkerGuard>), LogInitError> {
+    let (env, level) = reload::Layer::new(env_filter(&settings.directive)?);
+    let filter =
+        tracing_subscriber::filter::FilterExt::and(env, media_cap(settings.media_uncapped));
+    let kept = Arc::new(LogRing::default());
+    let opened = dir.map(|d| RollingLog::open(d, CLIENT_LOG, LOG_FILES, LOG_FILE_BYTES));
+    let (file, not_kept) = match opened.transpose() {
+        Ok(file) => (file, None),
+        Err(e) => (None, Some(e)),
+    };
+    let written = file.is_some();
+    let mut guards = Vec::new();
+    let mut behind = |(writer, guard): (NonBlocking, WorkerGuard)| {
+        guards.push(guard);
+        fmt::layer().with_ansi(false).with_writer(writer)
+    };
+    let builder = |name| NonBlockingBuilder::default().lossy(true).thread_name(name);
+    let file = file.map(|f| behind(builder("oc-log").finish(f)));
+    let terminal = io::stderr()
+        .is_terminal()
+        .then(|| behind(builder("oc-log-term").finish(io::stderr())));
+    let sinks = Kept(Arc::clone(&kept)).and_then(file).and_then(terminal);
     tracing_subscriber::registry()
-        .with(layer)
+        .with(sinks.with_filter(filter))
         .try_init()
         .map_err(|err| LogInitError::AlreadyInitialised(err.to_string()))?;
-    Ok(guard)
+    if let Some(e) = not_kept {
+        tracing::warn!(error = %e, "the log is not kept on disk");
+    }
+    let logs = Logs {
+        kept,
+        dir: dir.filter(|_| written).map(Path::to_path_buf),
+        level: (!settings.from_env).then_some(level),
+    };
+    Ok((logs, guards))
 }
 
 #[cfg(test)]
@@ -331,7 +494,7 @@ mod tests {
         );
         let bad = LogSettings {
             directive: "owncord_core=notalevel".into(),
-            media_uncapped: false,
+            ..LogSettings::default()
         };
         assert!(matches!(
             layer::<Registry, _>(&bad, Capture::default()),
@@ -342,5 +505,54 @@ mod tests {
             tracing::info!("shown");
         });
         assert!(!out.contains("hidden") && out.contains("shown"), "{out}");
+    }
+
+    // What the settings page shows: our own details only at Debug, other
+    // libraries' never, and a peer's text on one line.
+    #[test]
+    fn the_kept_lines_follow_the_level_and_name_their_part() {
+        let kept = Arc::new(LogRing::default());
+        let (env, level) = reload::Layer::new(env_filter(DEFAULT_DIRECTIVE).unwrap());
+        let filter = tracing_subscriber::filter::FilterExt::and(env, media_cap(false));
+        let logs = Logs {
+            kept: Arc::clone(&kept),
+            dir: None,
+            level: Some(level),
+        };
+        let subscriber =
+            tracing_subscriber::registry().with(Kept(Arc::clone(&kept)).with_filter(filter));
+        let emit = || {
+            tracing::debug!(target: "owncord_client::images::store", "ours");
+            tracing::debug!(target: "naga", "theirs");
+            tracing::debug!(target: "livekit::signal", "media");
+            tracing::warn!(target: "feat_chat::views", host = %"a\nb", "odd reply");
+        };
+        let texts = || -> Vec<String> {
+            let lines = kept.lines();
+            kept.clear();
+            (lines.iter())
+                .map(|l| format!("{} [{}] {}", l.level.word(), l.part, l.text))
+                .collect()
+        };
+        tracing::subscriber::with_default(subscriber, || {
+            emit();
+            assert_eq!(texts(), ["WARN [views] odd reply host=a b"]);
+            logs.set_level(LogLevel::Debug);
+            emit();
+            assert_eq!(
+                texts(),
+                ["DEBUG [images] ours", "WARN [views] odd reply host=a b"]
+            );
+            logs.set_level(LogLevel::Error);
+            emit();
+            assert!(texts().is_empty());
+        });
+    }
+
+    #[test]
+    fn the_environment_decides_over_the_setting() {
+        let set = LogSettings::from_values(Some("debug".into()), None, false);
+        assert!(set.from_env);
+        assert!(!LogSettings::from_values(Some(" ".into()), None, false).from_env);
     }
 }

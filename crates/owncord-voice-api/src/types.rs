@@ -542,6 +542,9 @@ pub struct VoiceStats {
     pub packet_loss_permille: u16,
     /// Outbound audio bitrate, bit/s.
     pub audio_send_bps: u32,
+    /// Sound from someone else in the call was decoded since the statistics
+    /// before these; not set by silence, or by gaps the decoder filled in.
+    pub audio_heard: bool,
 }
 
 /// How a device class does in a call.
