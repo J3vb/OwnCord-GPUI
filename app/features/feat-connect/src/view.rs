@@ -250,7 +250,7 @@ impl ConnectView {
         if self.flow.is_busy() {
             return;
         }
-        let Some(done) = self.backend.import_now() else {
+        let Some(done) = self.backend.import_now(cx) else {
             self.import_card = ImportCard::Hidden;
             cx.notify();
             return;
@@ -719,6 +719,8 @@ impl ConnectView {
                 cx.notify();
             }
         });
+        self.models
+            .update(cx, |m, cx| m.refresh_unread(info.session, cx));
         navigator.update(cx, |n, cx| {
             let opened = match last_channel {
                 Some(channel) => n.open_channel(info.session, channel),

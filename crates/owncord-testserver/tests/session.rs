@@ -2397,7 +2397,7 @@ async fn voice_frames_reach_the_accumulator_as_roster_deltas() {
             .iter()
             .flat_map(|g| g.deltas.iter())
             .filter_map(|d| match &d.kind {
-                DeltaKind::VoiceRosterChanged { roster } => {
+                DeltaKind::VoiceRosterChanged { roster, .. } => {
                     Some(roster.iter().map(|r| r.user_id.get()).collect())
                 }
                 _ => None,

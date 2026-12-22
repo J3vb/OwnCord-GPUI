@@ -23,8 +23,9 @@ pub use owncord_persist::AppPaths;
 pub use owncord_proto::RequestId;
 pub use owncord_proto::payloads::{
     Attachment, ChannelKind, GroupEvent, ImageHash, LinkPreview, LinkPreviewImage,
-    MAX_MESSAGE_CHARS, MAX_THREAD_NAME_CHARS, MessageKind, ReactionAction, ReactionUser, SearchHit,
-    SearchPage, SearchUser, ThreadInfo, Timestamp, UserStatus, VoiceStateRow, message_too_long,
+    MAX_MESSAGE_CHARS, MAX_THREAD_NAME_CHARS, MessageKind, NotificationLevel, ReactionAction,
+    ReactionUser, SearchHit, SearchPage, SearchUser, ThreadInfo, Timestamp, UserStatus,
+    VoiceStateRow, message_too_long,
 };
 pub use owncord_proto::{
     CategoryId, ChannelId, ChatMessageKind, ClientMessageId, DmRequestId, MessageId, RoleId,

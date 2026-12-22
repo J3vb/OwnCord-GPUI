@@ -65,6 +65,8 @@ struct Sent(
     RefCell<Vec<(&'static str, ClientMessageId)>>,
     /// Drafts handed over to keep, in order.
     RefCell<Vec<(ChannelId, owncord_client::types::SavedDraft)>>,
+    /// Marks as read, in order.
+    RefCell<Vec<Vec<ChannelId>>>,
 );
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,6 +117,9 @@ impl ChatActions for Chat {
         _: &mut App,
     ) {
         self.0.21.borrow_mut().push((channel, draft));
+    }
+    fn mark_read(&self, _: SessionId, channels: Vec<ChannelId>, _: &mut App) {
+        self.0.22.borrow_mut().push(channels);
     }
     fn typing(&self, _: SessionId, channel: ChannelId, _: &mut App) {
         self.0.16.borrow_mut().push(channel);
@@ -1304,6 +1309,12 @@ fn a_removed_open_channel_opens_the_first_one(cx: &mut TestAppContext) {
     });
     vcx.run_until_parked();
     assert_eq!(open_channel(&shell, &mut vcx), Some(ch(fixtures::GENERAL)));
+    let said = vcx.update(|_, cx| owncord_ui::toast::shown(cx));
+    assert_eq!(said.len(), 1);
+    assert_eq!(
+        said[0].message,
+        "You no longer have access to this channel, or it was deleted"
+    );
 }
 
 fn composer_text(shell: &Entity<ServerShell>, vcx: &mut VisualTestContext) -> String {
@@ -1764,6 +1775,7 @@ fn a_voice_channel_click_joins_it_once(cx: &mut TestAppContext) {
                 CallStatus::Joining {
                     session: session(),
                     channel: lounge,
+                    moved: false,
                 },
                 std::time::Instant::now(),
                 cx,
@@ -1882,6 +1894,7 @@ fn a_moderators_mute_and_deafen_lock_the_user_bar(cx: &mut TestAppContext) {
                     Rev(50),
                     vec![DeltaKind::VoiceRosterChanged {
                         roster: std::sync::Arc::from(vec![row]),
+                        resyncs: 0,
                     }],
                 ),
                 cx,
@@ -3177,6 +3190,19 @@ fn create_thread_names_it_from_the_message_and_opens_it(cx: &mut TestAppContext)
     assert!(!has(&menu, "Create Thread"), "one thread per message");
 }
 
+/// Copy Text puts the message on the clipboard and says so.
+#[gpui::test]
+fn copy_text_copies_and_says_so(cx: &mut TestAppContext) {
+    let (shell, _, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    let menu = message_menu(&shell, &mut vcx, 3);
+    pick(&mut vcx, &menu, "Copy Text");
+    let copied = vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
+    assert!(copied.is_some_and(|text| !text.is_empty()));
+    let said = vcx.update(|_, cx| owncord_ui::toast::shown(cx));
+    assert_eq!(said.len(), 1);
+    assert_eq!(said[0].message, "Copied");
+}
+
 /// A refused create keeps the dialog, the name and says why; an empty name
 /// is never sent; a thread someone else started first opens instead.
 #[gpui::test]
@@ -4171,6 +4197,175 @@ fn an_image_link_steps_with_the_attachments_and_opens_in_the_browser(cx: &mut Te
         cx.opened_url().as_deref(),
         Some("https://i.example.net/cat.png")
     );
+}
+
+fn labels(items: &[owncord_ui::kit::MenuItem]) -> Vec<String> {
+    items.iter().map(|i| i.label().to_owned()).collect()
+}
+
+/// Runs the entry `path` names, a submenu's entry after its parent.
+fn choose(vcx: &mut VisualTestContext, items: &[owncord_ui::kit::MenuItem], path: &[&str]) {
+    let (first, rest) = path.split_first().unwrap();
+    let item = items.iter().find(|i| i.label() == *first);
+    let item = item.unwrap_or_else(|| panic!("no {first} in {:?}", labels(items)));
+    if rest.is_empty() {
+        assert!(item.is_enabled(), "{first} is greyed out");
+        vcx.update(|window, cx| item.activate(window, cx));
+        vcx.run_until_parked();
+    } else {
+        choose(vcx, item.items(), rest);
+    }
+}
+
+fn right_click(vcx: &mut VisualTestContext, name: &'static str) {
+    let at = bounds(vcx, name).center();
+    vcx.simulate_mouse_down(at, gpui::MouseButton::Right, gpui::Modifiers::none());
+    vcx.simulate_mouse_up(at, gpui::MouseButton::Right, gpui::Modifiers::none());
+    vcx.run_until_parked();
+}
+
+/// UI-36: the channel's menu reads it, mutes it, sets its level and copies
+/// its link; each entry shows the state of the moment it opens.
+#[gpui::test]
+fn the_channel_menu_reads_mutes_and_sets_the_level(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let menu =
+        |vcx: &mut VisualTestContext| shell.read_with(vcx, |s, cx| s.channel_menu(ch(2), cx));
+    let items = menu(&mut vcx);
+    assert_eq!(
+        labels(&items),
+        [
+            "#games",
+            "Mark as Read",
+            "Mute Channel",
+            "Notification Settings",
+            "Copy Link"
+        ]
+    );
+    assert!(!items[1].is_enabled(), "nothing to read");
+    vcx.update(|_, cx| fixtures::set_unread(&models, session(), 2, 3, 0, cx));
+    let items = menu(&mut vcx);
+    choose(&mut vcx, &items, &["Mark as Read"]);
+    assert_eq!(sent.22.borrow().as_slice(), [vec![ch(2)]]);
+
+    choose(&mut vcx, &items, &["Mute Channel", "For 1 Hour"]);
+    let items = menu(&mut vcx);
+    let unmute = &items[2];
+    assert_eq!(unmute.label(), "Unmute Channel");
+    assert!(unmute.detail_text().unwrap().starts_with("Until "));
+    choose(&mut vcx, &items, &["Unmute Channel"]);
+
+    let picked = |items: &[owncord_ui::kit::MenuItem]| {
+        let on = items[3].items().iter().filter(|i| i.is_picked());
+        on.map(|i| i.label().to_owned()).collect::<Vec<_>>()
+    };
+    let items = menu(&mut vcx);
+    assert_eq!(items[2].label(), "Mute Channel");
+    assert_eq!(picked(&items), ["Use Server Default (Only @mentions)"]);
+    choose(&mut vcx, &items, &["Notification Settings", "Nothing"]);
+    assert_eq!(picked(&menu(&mut vcx)), ["Nothing"]);
+
+    choose(&mut vcx, &items, &["Copy Link"]);
+    let copied = vcx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
+    assert_eq!(
+        copied.as_deref(),
+        Some("owncord://channel/2?host=chat.example%3A8443")
+    );
+    // A voice row has a menu only while it shows a mention.
+    let voice = |vcx: &mut VisualTestContext| {
+        labels(&shell.read_with(vcx, |s, cx| s.channel_menu(ch(10), cx)))
+    };
+    assert!(voice(&mut vcx).is_empty());
+    vcx.update(|_, cx| fixtures::set_unread(&models, session(), 10, 4, 1, cx));
+    assert_eq!(voice(&mut vcx), ["Lounge", "Mark as Read"]);
+}
+
+/// The menu opens on a right click, its submenu from the keyboard.
+#[gpui::test]
+fn the_channel_menu_opens_and_works_from_the_keyboard(cx: &mut TestAppContext) {
+    let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    right_click(&mut vcx, "channel-2");
+    // Mark as Read is greyed out, so the first entry is Mute Channel.
+    vcx.simulate_keystrokes("down right enter");
+    vcx.run_until_parked();
+    let muted = |vcx: &mut VisualTestContext| {
+        models.read_with(vcx, |m, cx| m.muted(session(), ch(2), cx).is_some())
+    };
+    assert!(muted(&mut vcx));
+}
+
+/// Folding a category hides its quiet channels, keeps those that need the
+/// user, and Alt+Down passes it over.
+#[gpui::test]
+fn a_folded_category_keeps_what_needs_the_user(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let text =
+        owncord_viewmodel::GroupKey::Category(owncord_client::types::CategoryId::new(1).unwrap());
+    let drawn = |vcx: &mut VisualTestContext| {
+        let names = [
+            "channel-1",
+            "channel-2",
+            "channel-3",
+            "channel-10",
+            "channel-11",
+        ];
+        names.map(|n| vcx.debug_bounds(n).is_some())
+    };
+    let at = bounds(&mut vcx, "category-cat:1").center();
+    vcx.simulate_click(at, gpui::Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(
+        drawn(&mut vcx),
+        [true, false, false, true, true],
+        "the open one stays"
+    );
+
+    vcx.update(|_, cx| {
+        fixtures::set_unread(&models, session(), 2, 1, 0, cx);
+        fixtures::set_unread(&models, session(), 3, 1, 0, cx);
+    });
+    models.update(&mut vcx, |m, cx| {
+        let key = m.server_key(session(), cx).cloned().unwrap();
+        m.notify_levels
+            .clone()
+            .update(cx, |l, cx| l.mute(&key, ch(3), None, cx));
+    });
+    vcx.run_until_parked();
+    assert_eq!(
+        drawn(&mut vcx),
+        [true, true, false, true, true],
+        "a muted one is quiet"
+    );
+
+    let menu =
+        |vcx: &mut VisualTestContext| shell.read_with(vcx, |s, cx| s.category_menu(&text, cx));
+    let items = menu(&mut vcx);
+    assert_eq!(
+        labels(&items),
+        [
+            "Mark Category as Read",
+            "Expand Category",
+            "Collapse All Categories"
+        ]
+    );
+    choose(&mut vcx, &items, &["Mark Category as Read"]);
+    assert_eq!(sent.22.borrow().as_slice(), [vec![ch(2), ch(3)]]);
+    vcx.simulate_keystrokes("alt-down");
+    assert_eq!(
+        open_channel(&shell, &mut vcx),
+        Some(ch(1)),
+        "all are folded"
+    );
+
+    choose(&mut vcx, &items, &["Collapse All Categories"]);
+    assert_eq!(
+        drawn(&mut vcx),
+        [true, true, false, true, false],
+        "a room with people in it stays"
+    );
+    choose(&mut vcx, &items, &["Expand Category"]);
+    assert_eq!(drawn(&mut vcx), [true, true, true, true, false]);
+    assert_eq!(labels(&menu(&mut vcx))[1], "Collapse Category");
 }
 
 /// A message that was not sent says why under it, with Retry and Delete;

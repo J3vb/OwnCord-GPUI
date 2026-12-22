@@ -98,6 +98,8 @@ pub struct ServerEntry {
     pub unread: bool,
     /// Unread mentions across the server (the tab's red count).
     pub mentions: u32,
+    /// What its open DMs add to the app's badge.
+    pub direct: u32,
     /// The signed-in user's id (mentions of the reader), when known.
     pub user: Option<UserId>,
     /// The connection was lost and is being won back.
@@ -115,6 +117,7 @@ impl ServerEntry {
             user_name: None,
             unread: false,
             mentions: 0,
+            direct: 0,
             user: None,
             lost: None,
             connected_once: false,
@@ -176,6 +179,18 @@ impl ServerList {
             Some(e) if (e.unread, e.mentions) != (unread, mentions) => {
                 e.unread = unread;
                 e.mentions = mentions;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Records what the open DMs of `session` add to the app's badge.
+    /// Returns whether it changed.
+    pub fn set_direct(&mut self, session: SessionId, direct: u32) -> bool {
+        match self.entries.iter_mut().find(|e| e.session == Some(session)) {
+            Some(e) if e.direct != direct => {
+                e.direct = direct;
                 true
             }
             _ => false,
@@ -258,6 +273,7 @@ impl ServerList {
                 e.lost = None;
                 e.unread = false;
                 e.mentions = 0;
+                e.direct = 0;
                 true
             }
             None => false,

@@ -320,6 +320,7 @@ impl DirectDock {
                 .rounded(t.radius.lg)
                 .bg(c.bg_primary)
                 .border_1()
+                .child(owncord_ui::toast::beside_here())
                 .border_color(c.border)
                 .shadow_lg()
                 .overflow_hidden()

@@ -58,6 +58,8 @@ pub struct ChannelRow {
     pub private: bool,
     /// The viewer consented to this NSFW-labelled channel.
     pub nsfw_acknowledged: bool,
+    /// The admin's default notification level for the channel.
+    pub notification_default: NotificationLevel,
 }
 
 impl ChannelRow {
@@ -90,6 +92,7 @@ impl ChannelRow {
             nsfw: c.nsfw,
             private: c.private,
             nsfw_acknowledged: c.nsfw_acknowledged,
+            notification_default: c.default_notification_level.unwrap_or_default(),
         }
     }
 
