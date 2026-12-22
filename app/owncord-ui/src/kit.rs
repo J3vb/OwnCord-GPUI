@@ -27,6 +27,7 @@ gpui_kit::assets::icon_assets!(
     ExtraIcons,
     [
         Hash,
+        ExternalLink,
         Volume2,
         Headphones,
         Users,

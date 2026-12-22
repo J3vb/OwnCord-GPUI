@@ -967,6 +967,10 @@ pub enum Key {
     MenuMarkUnread,
     /// Message menu: copies the message's link.
     MenuCopyLink,
+    /// The menu entry that copies the link under the pointer.
+    MenuCopyWebLink,
+    /// The menu entry that opens the link under the pointer.
+    MenuOpenLink,
     /// The Delete key's name on a menu entry.
     MenuKeyDelete,
     /// The message menu's Pin Message.
@@ -1725,6 +1729,8 @@ fn english(key: Key) -> &'static str {
         Key::ComposerEmoji => "Emoji",
         Key::MenuMarkUnread => "Mark Unread",
         Key::MenuCopyLink => "Copy Message Link",
+        Key::MenuCopyWebLink => "Copy Link",
+        Key::MenuOpenLink => "Open Link",
         Key::MenuKeyDelete => "Del",
         Key::MenuPin => "Pin Message",
         Key::MenuUnpin => "Unpin Message",

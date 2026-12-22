@@ -20,9 +20,9 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Bounds, ClipboardItem, Corners, ElementId, FontStyle, FontWeight, Hsla,
-    InteractiveElement as _, InteractiveText, IntoElement, ParentElement as _, RenderImage,
-    RenderOnce, SharedString, StatefulInteractiveElement as _, StrikethroughStyle, Styled as _,
-    StyledText, TextLayout, TextRun, UnderlineStyle, Window, canvas, div, point,
+    InteractiveElement as _, InteractiveText, IntoElement, MouseDownEvent, ParentElement as _,
+    RenderImage, RenderOnce, SharedString, StatefulInteractiveElement as _, StrikethroughStyle,
+    Styled as _, StyledText, TextLayout, TextRun, UnderlineStyle, Window, canvas, div, point,
     prelude::FluentBuilder as _, px, relative, size,
 };
 use owncord_client::types::{ChannelId, Mentions, MessageId, RoleId, UserId};
@@ -392,6 +392,9 @@ fn user_text(s: String) -> SharedString {
 /// What a click on a run does.
 pub type OnAction = Rc<dyn Fn(RichAction, &mut Window, &mut App)>;
 
+/// Hears what a mouse press in a body lands on ([`RichTextView::on_press`]).
+pub type OnPress = Rc<dyn Fn(&RichAction, &MouseDownEvent, &mut App)>;
+
 /// A message body.
 #[derive(IntoElement)]
 pub struct RichTextView {
@@ -400,6 +403,7 @@ pub struct RichTextView {
     revealed: Rc<HashSet<u32>>,
     color: Option<Hsla>,
     on_action: Option<OnAction>,
+    on_press: Option<OnPress>,
 }
 
 impl RichTextView {
@@ -416,6 +420,7 @@ impl RichTextView {
             revealed: Rc::default(),
             color: None,
             on_action: None,
+            on_press: None,
         }
     }
 
@@ -444,6 +449,16 @@ impl RichTextView {
         self.on_action = Some(Rc::new(f));
         self
     }
+
+    /// Hears each mouse press (any button) on something a click acts on,
+    /// before the elements around the body do.
+    pub fn on_press(
+        mut self,
+        f: impl Fn(&RichAction, &MouseDownEvent, &mut App) + 'static,
+    ) -> Self {
+        self.on_press = Some(Rc::new(f));
+        self
+    }
 }
 
 impl RenderOnce for RichTextView {
@@ -453,6 +468,7 @@ impl RenderOnce for RichTextView {
             revealed: self.revealed,
             color: self.color,
             on_action: self.on_action,
+            on_press: self.on_press,
         };
         let blocks = self.blocks;
         div()
@@ -467,6 +483,7 @@ struct Ctx {
     revealed: Rc<HashSet<u32>>,
     color: Option<Hsla>,
     on_action: Option<OnAction>,
+    on_press: Option<OnPress>,
 }
 
 /// Draws `blocks` (all at `depth` or deeper): a run of deeper blocks goes in
@@ -721,7 +738,8 @@ fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App
         })
         .collect();
     let text = StyledText::new(b.text.clone()).with_runs(runs);
-    let emoji = emoji_layer(ctx, b, text.layout().clone());
+    let layout = text.layout().clone();
+    let emoji = emoji_layer(ctx, b, layout.clone());
     let clickable: Vec<(Range<usize>, RichAction)> = b
         .spans
         .iter()
@@ -730,6 +748,7 @@ fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App
     let Some(on_action) = ctx.on_action.clone().filter(|_| !clickable.is_empty()) else {
         return with_layer(text, emoji);
     };
+    let press = ctx.on_press.clone().map(|f| (f, clickable.clone()));
     let (ranges, actions): (Vec<_>, Vec<_>) = clickable.into_iter().unzip();
     let text = InteractiveText::new(
         ElementId::NamedChild(
@@ -743,6 +762,19 @@ fn inline(ctx: &Ctx, b: &LaidBlock, ix: usize, window: &mut Window, cx: &mut App
             on_action(a.clone(), window, cx);
         }
     });
+    let Some((on_press, targets)) = press else {
+        return with_layer(text, emoji);
+    };
+    let text = div()
+        .on_any_mouse_down(move |ev, _, cx| {
+            let Ok(at) = layout.index_for_position(ev.position) else {
+                return;
+            };
+            if let Some((_, a)) = targets.iter().find(|(range, _)| range.contains(&at)) {
+                on_press(a, ev, cx);
+            }
+        })
+        .child(text);
     with_layer(text, emoji)
 }
 

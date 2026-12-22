@@ -608,6 +608,7 @@ impl ServerShell {
             revealed: Revealed::default(),
             names: Rc::clone(&self.names),
             session,
+            pressed_link: Rc::default(),
         });
         let padding = Theme::of(cx).space.s4;
         let models = self.models.clone();

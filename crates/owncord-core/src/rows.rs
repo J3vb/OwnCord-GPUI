@@ -287,7 +287,7 @@ impl ReplyRef {
         Arc::new(Self {
             id,
             snippet: parent.map(|p| ReplySnippet::Live {
-                author: Some(p.author),
+                author: (p.byline == Byline::Member).then_some(p.author),
                 author_name: Arc::clone(&p.author_name),
                 text: Arc::from(
                     p.content

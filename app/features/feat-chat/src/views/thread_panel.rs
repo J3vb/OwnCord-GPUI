@@ -214,6 +214,7 @@ impl ThreadPanel {
             names: Rc::clone(&self.names),
             session,
             window: entity.clone(),
+            pressed_link: Rc::default(),
         });
         let padding = Theme::of(cx).space.s3;
         let list = cx.new(|cx| {

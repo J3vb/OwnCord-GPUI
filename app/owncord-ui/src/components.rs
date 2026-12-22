@@ -784,11 +784,6 @@ impl ReplyLine {
     }
 }
 
-/// The reply line's first line: up to the first line break.
-pub fn first_line(text: &str) -> &str {
-    text.lines().next().unwrap_or_default()
-}
-
 impl RenderOnce for ReplyLine {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = Theme::of(cx);
@@ -1194,6 +1189,8 @@ impl RenderOnce for HoverBar {
         let menu_open = self.menu_open;
         div()
             .debug_selector(|| "hover-bar".into())
+            // A press on the bar is not a click on the row.
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .flex()
             .items_center()
             .gap(px(2.))

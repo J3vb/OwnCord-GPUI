@@ -14,7 +14,7 @@ use owncord_client::types::{
     ActionOutcome, Affordances, Byline, ChannelId, MAX_MESSAGE_CHARS, MessageAction, MessageId,
     MessageRow, ReplyTo, SessionId, WindowKey, affordances, message_too_long,
 };
-use owncord_ui::components::{HoverBar, HoverButton, first_line};
+use owncord_ui::components::{HoverBar, HoverButton};
 use owncord_ui::kit::{ButtonKind, IconName, MenuItem};
 use owncord_ui::{
     ComposerEditor, ComposerEvent, ConfirmDialog, Key, MenuKey, MessageList, Text, Theme,
@@ -487,7 +487,7 @@ impl ServerShell {
         self.act(channel, message, MessageAction::Delete, cx);
     }
 
-    fn act(
+    pub(super) fn act(
         &mut self,
         channel: ChannelId,
         message: MessageId,
@@ -519,7 +519,10 @@ impl ServerShell {
         let preview = (!row.is_server_row()).then(|| {
             Text::new(Key::DeletePreview)
                 .arg("author", row.author_name.to_string())
-                .arg("text", first_line(&row.content).to_string())
+                .arg(
+                    "text",
+                    super::messages::plain_text(&row.content, &self.names.borrow()),
+                )
         });
         let body = std::iter::once(Text::new(Key::DeleteBody))
             .chain(preview)
@@ -545,6 +548,24 @@ impl ServerShell {
 /// the message.
 fn message_link(channel: ChannelId, message: MessageId) -> String {
     format!("owncord://message/{}/{}", channel.get(), message.get())
+}
+
+/// Copy Link and Open Link, first in the menu of a right-clicked link. Open
+/// Link stays out where a click on the link does nothing yet.
+pub(super) fn link_items(link: super::messages::PressedLink) -> Vec<MenuItem> {
+    let url = link.url;
+    let copy = MenuItem::new(Text::new(Key::MenuCopyWebLink), move |_, cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string(url.clone()));
+    })
+    .icon(IconName::Link);
+    let open = link.opens.map(|url| {
+        MenuItem::new(Text::new(Key::MenuOpenLink), move |_, cx| cx.open_url(&url))
+            .icon(IconName::ExternalLink)
+    });
+    std::iter::once(copy)
+        .chain(open)
+        .chain(std::iter::once(MenuItem::separator()))
+        .collect()
 }
 
 /// The message menu for `row` (right click or More): today's order, with

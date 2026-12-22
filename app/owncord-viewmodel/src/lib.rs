@@ -60,7 +60,7 @@ pub use router::{Applied, OnSessionEnded, ViewModels, start_pump};
 pub use search::{
     FilterChip, HitGroup, MIN_QUERY_CHARS, Preview, SEARCH_DEBOUNCE, SEARCH_MIN_INTERVAL,
     SearchResults, SearchStatus, SearchTicket, filter_chips, hit_preview, hit_time, is_searchable,
-    remove_filter,
+    plain_line, remove_filter,
 };
 pub use server_list::{ConnectionBadge, Lost, ServerEntry, ServerList};
 pub use settings_tab::{SettingsGroup, SettingsTab};

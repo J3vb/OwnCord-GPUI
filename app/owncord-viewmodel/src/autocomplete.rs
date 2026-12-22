@@ -549,6 +549,21 @@ pub fn readable_mentions(
     content: &str,
     name_of: impl Fn(&str) -> Option<String>,
 ) -> (String, Vec<PickedMention>) {
+    let (out, picks) = named_mentions(content, name_of);
+    if apply_picked_mentions(&out, &picks) == content {
+        (out, picks)
+    } else {
+        (content.to_owned(), Vec::new())
+    }
+}
+
+/// `content` with its id tokens shown as `@name` ([`readable_mentions`]),
+/// also where the names would not turn back into it: for text that is only
+/// shown.
+pub fn named_mentions(
+    content: &str,
+    name_of: impl Fn(&str) -> Option<String>,
+) -> (String, Vec<PickedMention>) {
     let mut out = String::with_capacity(content.len());
     let mut picks: Vec<PickedMention> = Vec::new();
     let mut rest = content;
@@ -578,11 +593,7 @@ pub fn readable_mentions(
         }
     }
     out.push_str(rest);
-    if apply_picked_mentions(&out, &picks) == content {
-        (out, picks)
-    } else {
-        (content.to_owned(), Vec::new())
-    }
+    (out, picks)
 }
 
 #[cfg(test)]

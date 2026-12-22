@@ -9,22 +9,23 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, App, Context, ElementId, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement, SharedString, Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _,
-    px,
+    MouseButton, MouseDownEvent, ParentElement, SharedString, StatefulInteractiveElement as _,
+    Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{
-    ChannelId, MessageKey, MessageRow, ReplySnippet, RowState, SessionId, UserId,
+    ChannelId, MessageAction, MessageKey, MessageRow, ReplySnippet, RowState, SessionId, UserId,
 };
 use owncord_ui::components::{
-    Chip, Delivery, MessageRowView, ReactionChips, ReplyLine, ReplyQuote, first_line,
+    Chip, Delivery, MessageRowView, ReactionChips, ReplyLine, ReplyQuote,
 };
 use owncord_ui::{
     Key, LinkOpen, RenderRow, RichAction, RichText, RichTextView, Text, Theme, UserText,
     link_to_open,
 };
+use owncord_viewmodel::autocomplete::named_mentions;
 use owncord_viewmodel::{
     Date, DayLabel, MemberList, MessageWindow, TimeLabel, ViewModels, WindowRow, clock, day_label,
-    full_date_time, now_unix, time_label,
+    full_date_time, now_unix, plain_line, time_label,
 };
 
 use super::reactors::{ChipTarget, WhoReacted};
@@ -68,6 +69,55 @@ pub(crate) struct RowContext {
     pub(crate) revealed: Revealed,
     pub(crate) names: Names,
     pub(crate) session: SessionId,
+    /// The link under the last right press, until the menu takes it.
+    pub(crate) pressed_link: Rc<RefCell<Option<PressedLink>>>,
+}
+
+/// A link that was right-clicked.
+#[derive(Debug, Clone)]
+pub(crate) struct PressedLink {
+    message: MessageKey,
+    /// As it is copied.
+    pub(super) url: String,
+    /// What Open Link opens; `None` while the ask before opening it is not
+    /// built.
+    pub(super) opens: Option<String>,
+}
+
+/// The web link behind `action` in `rich`.
+fn web_link(message: MessageKey, rich: &RichText, action: &RichAction) -> Option<PressedLink> {
+    let RichAction::Link(ix) = action else {
+        return None;
+    };
+    let target = &rich.links().get(usize::try_from(*ix).ok()?)?.target;
+    let (scheme, _) = target.split_once(':')?;
+    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+        return None;
+    }
+    Some(PressedLink {
+        message,
+        url: target.to_string(),
+        opens: match link_to_open(rich, *ix) {
+            LinkOpen::Open(url) => Some(url),
+            LinkOpen::Confirm { .. } | LinkOpen::Refused => None,
+        },
+    })
+}
+
+/// `el`, a part of a row that a click acts on.
+fn own_click(el: AnyElement) -> AnyElement {
+    div()
+        .on_mouse_down(MouseButton::Left, alt_press_stays)
+        .child(el)
+        .into_any_element()
+}
+
+/// Keeps an Alt+click on a part of a row with an action of its own from
+/// marking the message unread.
+fn alt_press_stays(ev: &MouseDownEvent, _: &mut Window, cx: &mut App) {
+    if ev.modifiers.alt {
+        cx.stop_propagation();
+    }
 }
 
 /// Draws the main pane's rows.
@@ -84,27 +134,40 @@ fn day_text(label: DayLabel) -> SharedString {
     }
 }
 
-fn live_quote(author: &str, text: &str) -> ReplyQuote {
-    let line = first_line(text);
+/// `content` (markup) as one line of words, with mentions by name.
+pub(super) fn plain_text(content: &str, names: &NameIndex) -> String {
+    let line = plain_line(content, &Text::new(Key::NoticeSpoiler).resolve());
+    named_mentions(&line, |token| names.token_name(token)).0
+}
+
+fn live_quote(author: &str, text: &str, names: &NameIndex) -> ReplyQuote {
+    let line = plain_text(text, names);
+    let line = line.trim();
     ReplyQuote::Live {
         author: UserText::new(author.to_string()),
-        text: (!line.trim().is_empty()).then(|| UserText::new(line.to_string())),
+        text: (!line.is_empty()).then(|| UserText::new(line.to_string())),
     }
 }
 
-/// The quote above a reply: the original's author and first line, or
-/// "deleted" when it is gone or not loaded. A reply that came without the
-/// server's snippet (a local echo, a replayed frame) quotes the original
-/// from the open window when it is loaded there.
-fn reply_quote(row: &MessageRow, window: &MessageWindow) -> Option<ReplyQuote> {
+/// The quote above a reply: the original's author (a member's name of now)
+/// and its text on one line, or "deleted" when it is gone or not loaded. A
+/// reply that came without the server's snippet (a local echo, a replayed
+/// frame) quotes the original from the open window when it is loaded there.
+fn reply_quote(row: &MessageRow, window: &MessageWindow, names: &NameIndex) -> Option<ReplyQuote> {
     let reply = row.reply.as_ref()?;
     Some(match &reply.snippet {
         Some(ReplySnippet::Live {
-            author_name, text, ..
-        }) => live_quote(author_name, text),
+            author,
+            author_name,
+            text,
+            ..
+        }) => match author.and_then(|id| names.member_name(id)) {
+            Some(name) => live_quote(&name, text, names),
+            None => live_quote(author_name, text, names),
+        },
         Some(ReplySnippet::Deleted) => ReplyQuote::Deleted,
         None => window.row_by_id(reply.id).map_or(ReplyQuote::Deleted, |p| {
-            live_quote(&p.row.author_name, &p.row.content)
+            live_quote(&p.row.author_name, &p.row.content, names)
         }),
     })
 }
@@ -333,9 +396,17 @@ fn row(
     };
     let on_ctx = Rc::clone(ctx);
     let rich = Arc::clone(&r.row.rich);
+    let (pressed, pressed_rich) = (Rc::clone(&ctx.pressed_link), Arc::clone(&rich));
     let body = body
         .revealed(revealed)
         .text_color(color)
+        .on_press(move |action, ev, cx| {
+            if ev.button == MouseButton::Right {
+                *pressed.borrow_mut() = web_link(key, &pressed_rich, action);
+            } else if ev.modifiers.alt {
+                cx.stop_propagation();
+            }
+        })
         .on_action(move |action, window, cx| on_action(&on_ctx, key, &rich, action, window, cx));
     let flash = r
         .row
@@ -378,7 +449,13 @@ fn row(
     };
     let menu = {
         let (row, shell) = (Arc::clone(&r.row), ctx.shell.clone());
-        move |_: &App| super::message_actions::menu_items(&row, gates, &shell)
+        let pressed = Rc::clone(&ctx.pressed_link);
+        move |_: &App| {
+            let link = pressed.borrow_mut().take().filter(|l| l.message == key);
+            let mut items = link.map_or_else(Vec::new, super::message_actions::link_items);
+            items.extend(super::message_actions::menu_items(&row, gates, &shell));
+            items
+        }
     };
     let opener = || {
         super::viewer::Opener::new(
@@ -418,23 +495,43 @@ fn row(
         Some(field) => field,
         None => body.into_any_element(),
     };
-    let body = div()
-        .flex()
-        .flex_col()
-        .child(body)
-        .when_some(pictures, ParentElement::child)
-        .when_some(files, ParentElement::child)
-        .when_some(links, ParentElement::child)
-        .when_some(
-            super::thread_panel::thread_chip(&r.row, ix, ctx.session, &ctx.models, cx),
-            ParentElement::child,
-        );
+    let body = div().flex().flex_col().child(body).child(
+        div()
+            .flex()
+            .flex_col()
+            .on_mouse_down(MouseButton::Left, alt_press_stays)
+            .children(pictures)
+            .children(files)
+            .children(links)
+            .children(super::thread_panel::thread_chip(
+                &r.row,
+                ix,
+                ctx.session,
+                &ctx.models,
+                cx,
+            )),
+    );
     // No per-row spacing that depends on the row's place: the list caches
     // each row's height, so the list itself carries the bottom padding. The
     // jump flash draws over the row and never changes its size.
     let el = div()
         .id(ElementId::NamedInteger("message-row".into(), ix as u64))
         .debug_selector(move || format!("message-row-{ix}"))
+        .when_some(
+            r.row.server_id().filter(|_| gates.mark_unread),
+            |d, message| {
+                let (shell, channel) = (ctx.shell.clone(), r.row.channel);
+                d.on_click(move |ev, _, cx| {
+                    if ev.modifiers().alt {
+                        shell
+                            .update(cx, |s, cx| {
+                                s.act(channel, message, MessageAction::MarkUnread, cx);
+                            })
+                            .ok();
+                    }
+                })
+            },
+        )
         // The message being replied to, marked like the flash.
         .when(replied_to && !flash, |d| {
             d.relative().bg(accent.opacity(0.1)).child(
@@ -469,21 +566,16 @@ fn row(
             )
             .day(day)
             .reply(
-                reply_quote(&r.row, ctx.window.read(cx))
-                    .map(|q| reply_line(q, &r.row, ix, &ctx.shell)),
+                reply_quote(&r.row, ctx.window.read(cx), &ctx.names.borrow())
+                    .map(|q| own_click(reply_line(q, &r.row, ix, &ctx.shell))),
             )
             .toolbar(
                 ElementId::NamedInteger("message-actions".into(), ix as u64),
                 toolbar,
             )
-            .footer(reactions(
-                &r.row,
-                ix,
-                gates.react,
-                ctx,
-                window.scale_factor(),
-                cx,
-            ))
+            .footer(
+                reactions(&r.row, ix, gates.react, ctx, window.scale_factor(), cx).map(own_click),
+            )
             .when_some(r.local_time, |v, local| {
                 v.time_detail(
                     ElementId::NamedInteger("message-time".into(), ix as u64),
@@ -869,8 +961,9 @@ mod tests {
             },
         });
         let mut reply = (*rows[2]).clone();
-        let quote = |reply: &owncord_client::types::MessageRow| match super::reply_quote(reply, &w)
-        {
+        let names = super::NameIndex::default();
+        let quoted = |reply: &_| super::reply_quote(reply, &w, &names);
+        let quote = |reply: &owncord_client::types::MessageRow| match quoted(reply) {
             Some(ReplyQuote::Live { author, .. }) => Some(author.0.to_string()),
             Some(ReplyQuote::Deleted) => Some("deleted".into()),
             None => None,
@@ -887,6 +980,41 @@ mod tests {
             snippet: None,
         }));
         assert_eq!(quote(&reply).as_deref(), Some("deleted"));
+    }
+
+    #[test]
+    fn a_quote_reads_as_plain_words_with_todays_names() {
+        use owncord_client::types::{MessageId, ReplyRef, ReplySnippet, WindowKey};
+        use owncord_ui::components::ReplyQuote;
+        use owncord_viewmodel::{MessageWindow, TimeZone, fixtures};
+
+        let key = WindowKey(owncord_client::types::ChannelId::new(1).unwrap());
+        let w = MessageWindow::new(key, TimeZone::UTC);
+        let names = super::NameIndex::for_tests(None, &[(1, "Ada L"), (2, "Bo")]);
+        let quote = |author: Option<UserId>, text: &str| {
+            let mut reply = (*fixtures::messages(fixtures::GENERAL, 1)[0]).clone();
+            reply.reply = Some(Arc::new(ReplyRef {
+                id: MessageId::new(7).unwrap(),
+                snippet: Some(ReplySnippet::Live {
+                    author,
+                    author_name: Arc::from("ada"),
+                    text: Arc::from(text),
+                    has_attachments: false,
+                }),
+            }));
+            match super::reply_quote(&reply, &w, &names) {
+                Some(ReplyQuote::Live { author, text }) => {
+                    (author.0.to_string(), text.map(|t| t.0.to_string()))
+                }
+                _ => panic!("the original is live"),
+            }
+        };
+        assert_eq!(
+            quote(Some(u(1)), "**hi** <@2>\n||secret|| <@9>"),
+            ("Ada L".into(), Some("hi @Bo Spoiler <@9>".into()))
+        );
+        // A webhook's or an import's name is its own; no words, no text.
+        assert_eq!(quote(None, " \n "), ("ada".into(), None));
     }
 
     #[test]

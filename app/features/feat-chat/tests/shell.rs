@@ -3167,6 +3167,105 @@ fn letter_keys_run_the_open_message_menu(cx: &mut TestAppContext) {
     );
 }
 
+/// A right click on a link offers the link first; Alt+click on a message
+/// marks it unread, except on something that a click acts on.
+#[gpui::test]
+fn a_link_has_its_own_menu_rows_and_alt_click_marks_unread(cx: &mut TestAppContext) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, Rev};
+    let (_, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let texts = ["plain words", "https://example.com/a/long/address and more"];
+    vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            let snapshot = DeltaKind::WindowSnapshot {
+                window: WindowKey(ch(fixtures::GENERAL)),
+                rev: Rev(9),
+                rows: fixtures::messages_with(fixtures::GENERAL, &texts),
+                stale: false,
+            };
+            m.apply_group(DeltaGroup::new(session(), Rev(9), vec![snapshot]), cx);
+        });
+    });
+    vcx.run_until_parked();
+    let press = |vcx: &mut VisualTestContext, at, button, modifiers| {
+        vcx.simulate_mouse_down(at, button, modifiers);
+        vcx.simulate_mouse_up(at, button, modifiers);
+        vcx.run_until_parked();
+    };
+    let row = bounds(&mut vcx, "message-row-1");
+    // A follow-up row starts with its text, and the text with the link.
+    let link = gpui::point(row.left() + px(100.), row.top() + px(12.));
+    let copied = |vcx: &mut VisualTestContext| vcx.read_from_clipboard().and_then(|c| c.text());
+
+    press(
+        &mut vcx,
+        link,
+        gpui::MouseButton::Right,
+        gpui::Modifiers::none(),
+    );
+    vcx.simulate_keystrokes("down enter");
+    vcx.run_until_parked();
+    assert_eq!(
+        copied(&mut vcx).as_deref(),
+        Some("https://example.com/a/long/address")
+    );
+    press(
+        &mut vcx,
+        link,
+        gpui::MouseButton::Right,
+        gpui::Modifiers::none(),
+    );
+    vcx.simulate_keystrokes("down down enter");
+    vcx.run_until_parked();
+    assert_eq!(
+        vcx.opened_url().as_deref(),
+        Some("https://example.com/a/long/address")
+    );
+
+    // Beside the link the menu starts with Add Reaction as always.
+    let beside = gpui::point(row.right() - px(300.), link.y);
+    press(
+        &mut vcx,
+        beside,
+        gpui::MouseButton::Right,
+        gpui::Modifiers::none(),
+    );
+    vcx.simulate_keystrokes("down enter");
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("emoji-picker").is_some());
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+
+    press(
+        &mut vcx,
+        link,
+        gpui::MouseButton::Left,
+        gpui::Modifiers::alt(),
+    );
+    assert!(sent.7.borrow().is_empty(), "the link's own click");
+    press(
+        &mut vcx,
+        beside,
+        gpui::MouseButton::Left,
+        gpui::Modifiers::none(),
+    );
+    assert!(sent.7.borrow().is_empty(), "a plain click");
+    press(
+        &mut vcx,
+        beside,
+        gpui::MouseButton::Left,
+        gpui::Modifiers::alt(),
+    );
+    let first = fixtures::messages_with(fixtures::GENERAL, &texts)[1].server_id();
+    assert_eq!(
+        *sent.7.borrow(),
+        [(
+            ch(fixtures::GENERAL),
+            first.unwrap(),
+            MessageAction::MarkUnread
+        )]
+    );
+}
+
 /// The emoji button types a pick at the caret and gives the focus back;
 /// Shift keeps the picker open, and a second press on the button closes it.
 /// A typed shortcode goes out as its emoji once the server's own are known.
