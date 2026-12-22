@@ -758,8 +758,19 @@ impl Button {
         self,
         items: impl Fn(&App) -> Vec<MenuItem> + 'static,
     ) -> impl IntoElement {
+        self.with_menu_from_tracked(items, |_| {})
+    }
+
+    /// [`Self::with_menu_from`]; `on_open` hears `true` when the menu opens
+    /// and `false` when it closes.
+    pub(crate) fn with_menu_from_tracked(
+        self,
+        items: impl Fn(&App) -> Vec<MenuItem> + 'static,
+        on_open: impl Fn(bool) + 'static,
+    ) -> impl IntoElement {
         self.inner
             .dropdown_menu(move |menu, _, cx| fill_menu(menu, &items(cx)))
+            .on_open_change(move |open, _, _| on_open(*open))
     }
 }
 
