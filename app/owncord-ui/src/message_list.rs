@@ -372,6 +372,16 @@ impl MessageList {
         }
     }
 
+    /// The bottom padding the list itself draws. With a row held it moves
+    /// around the list: GPUI lays that row out right after the last one in
+    /// view, and it would show through the padding.
+    fn list_padding(&self) -> Pixels {
+        match self.held {
+            Some(_) => px(0.),
+            None => self.bottom_padding,
+        }
+    }
+
     /// Whether the reader is at the live edge.
     pub fn at_bottom(&self) -> bool {
         self.at_bottom
@@ -440,7 +450,7 @@ impl MessageList {
         if self.list.logical_scroll_top().item_ix < self.list.item_count() {
             return;
         }
-        let end = self.list.max_offset_for_scrollbar().y + self.bottom_padding;
+        let end = self.list.max_offset_for_scrollbar().y + self.list_padding();
         let top = -self.list.scroll_px_offset_for_scrollbar().y;
         // Short of the very end by enough to be neither "stick to the
         // bottom" nor a drag to the end.
@@ -463,7 +473,7 @@ impl MessageList {
             return;
         }
         self.to_end = false;
-        let end = self.list.max_offset_for_scrollbar().y + self.bottom_padding;
+        let end = self.list.max_offset_for_scrollbar().y + self.list_padding();
         let top = if following {
             // The list names the end of its rows as its top here (G-632).
             end
@@ -530,10 +540,10 @@ impl MessageList {
         if !attached {
             self.list.set_follow_mode(gpui::FollowMode::Normal);
         } else if !was_attached {
-            // Still at the end after asking for the newest: follow it.
+            // The newest were asked for and are here: follow them.
             let at = self.list.logical_scroll_top();
             self.list.set_follow_mode(gpui::FollowMode::Tail);
-            if self.to_end && at.item_ix >= self.list.item_count() {
+            if self.to_end {
                 self.list.scroll_to_end();
             } else {
                 self.list.scroll_to(at);
@@ -815,10 +825,11 @@ impl Render for MessageList {
             }
         })
         .size_full()
-        .pb(self.bottom_padding);
+        .pb(self.list_padding());
         div()
             .relative()
             .size_full()
+            .pb(self.bottom_padding - self.list_padding())
             .child(width)
             .child(rows)
             .child(laid_out)

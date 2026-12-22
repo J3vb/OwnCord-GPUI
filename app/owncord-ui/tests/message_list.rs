@@ -658,10 +658,12 @@ fn a_newer_page_arrives_below_the_reader(cx: &mut TestAppContext) {
             newer: HistoryEdge::More,
         },
     );
-    o.vcx.update(|_, cx| {
-        o.list.update(cx, MessageList::scroll_to_end);
-    });
-    o.vcx.run_until_parked();
+    for _ in 0..20 {
+        o.wheel(1_000.);
+    }
+    for _ in 0..20 {
+        o.wheel(-1_000.);
+    }
     let last = o.rows[99].key;
     let y = o.bounds(last).origin.y;
     o.apply(
@@ -712,6 +714,32 @@ fn detached(o: &mut Open) {
             newer: HistoryEdge::More,
         },
     );
+}
+
+#[gpui::test]
+fn asking_for_the_newest_follows_a_last_page_that_was_on_its_way(cx: &mut TestAppContext) {
+    let mut o = open(cx);
+    detached(&mut o);
+    o.vcx.update(|_, cx| {
+        o.list.update(cx, MessageList::scroll_to_end);
+    });
+    o.vcx.run_until_parked();
+    o.apply(
+        3,
+        DeltaKind::MessagesAppended {
+            window: w(),
+            rows: o.rows[100..].to_vec(),
+        },
+    );
+    o.apply(
+        4,
+        DeltaKind::HistoryChanged {
+            window: w(),
+            older: HistoryEdge::End,
+            newer: HistoryEdge::End,
+        },
+    );
+    assert!(o.vcx.read_entity(&o.list, |l, _| l.at_bottom()));
 }
 
 #[gpui::test]

@@ -59,6 +59,9 @@ impl MessageBox {
     ) -> Self {
         let typed = composer.subscribe(window, cx, |this, ev, window, cx| {
             if matches!(ev, ComposerEvent::Changed) {
+                if !this.restored(&this.composer.value(cx)) {
+                    this.restored = None;
+                }
                 this.refresh_autocomplete(window, cx);
                 this.measure(cx);
             }

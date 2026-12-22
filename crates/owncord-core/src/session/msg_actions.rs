@@ -306,6 +306,10 @@ impl Task {
                 let _ = reply.send(Err(ApiError::Transport(TransportError::Closed)));
                 return;
             };
+            // The tooltip closed while the read waited.
+            if reply.is_closed() {
+                return;
+            }
             let result = read.await;
             drop(permit);
             let _ = reply.send(result.map(|r| r.users));
