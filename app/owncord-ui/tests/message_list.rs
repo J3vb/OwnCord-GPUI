@@ -190,6 +190,28 @@ impl Open {
 }
 
 #[gpui::test]
+fn a_place_no_longer_held_returns_to_the_nearest_newer_row(cx: &mut TestAppContext) {
+    let mut o = open(cx);
+    o.scroll_to(60, 9.);
+    let place = o.anchor();
+    let gone = o.rows[100..250].iter().map(|r| r.key).collect();
+    o.apply(
+        2,
+        DeltaKind::MessagesUnloaded {
+            window: w(),
+            keys: gone,
+        },
+    );
+    o.scroll_to(49, 0.);
+    let back = o
+        .vcx
+        .update(|_, cx| o.list.update(cx, |l, cx| l.return_to(place, cx)));
+    o.vcx.run_until_parked();
+    assert!(back);
+    assert_eq!(o.anchor().key, o.rows[250].key);
+}
+
+#[gpui::test]
 fn a_prepend_keeps_the_reader_in_place(cx: &mut TestAppContext) {
     let mut o = open(cx);
     o.scroll_to(60, 9.);

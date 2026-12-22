@@ -1380,7 +1380,19 @@ impl DomainState {
         hidden.sort();
         while hidden.len() > CACHED_WINDOWS {
             let (_, k) = hidden.remove(0);
-            self.windows.remove(&k);
+            // The view holds the same rows: told, it frees them too.
+            if let Some(win) = self.windows.remove(&k)
+                && !win.rows.is_empty()
+            {
+                let keys = win.rows.keys().map(|id| MessageKey::Server(*id)).collect();
+                out.push(DeltaKind::MessagesUnloaded { window: k, keys });
+                // Opened again, it is loading, not an empty channel.
+                out.push(DeltaKind::HistoryChanged {
+                    window: k,
+                    older: HistoryEdge::More,
+                    newer: HistoryEdge::End,
+                });
+            }
         }
         for (_, k) in hidden {
             // A window with an older page in flight keeps its rows until
@@ -1389,10 +1401,17 @@ impl DomainState {
                 && win.older != HistoryEdge::Loading
             {
                 win.history = false;
+                let mut keys = Vec::new();
                 while win.rows.len() > CACHED_ROWS {
-                    win.rows.pop_first();
+                    if let Some((id, _)) = win.rows.pop_first() {
+                        keys.push(MessageKey::Server(id));
+                    }
                     win.older = HistoryEdge::More;
                     win.cursor_older = None;
+                }
+                if !keys.is_empty() {
+                    out.push(DeltaKind::MessagesUnloaded { window: k, keys });
+                    out.push(win.edges(k));
                 }
             }
         }
