@@ -319,16 +319,23 @@ pub struct ImportTarget {
     settings_blocked: bool,
     notify_blocked: bool,
     volumes_blocked: bool,
+    peer_pins_blocked: bool,
 }
 
 impl ImportTarget {
     /// The stores of `persistence`.
     #[must_use]
     pub fn new(persistence: &Persistence) -> Self {
+        // A folder that can't be used keeps nothing of an import.
+        let folders = persistence
+            .problems()
+            .iter()
+            .any(|p| p.doc == SavedDoc::Folders);
         let blocked = |doc: SavedDoc| {
-            persistence.problems().iter().any(|p| {
-                p.doc == doc && matches!(p.issue, LoadIssue::Unreadable | LoadIssue::Newer)
-            })
+            folders
+                || persistence.problems().iter().any(|p| {
+                    p.doc == doc && matches!(p.issue, LoadIssue::Unreadable | LoadIssue::Newer)
+                })
         };
         Self {
             profiles: Arc::clone(&persistence.profiles),
@@ -341,8 +348,9 @@ impl ImportTarget {
             servers_blocked: blocked(SavedDoc::Servers),
             pins_blocked: blocked(SavedDoc::Pins),
             settings_blocked: blocked(SavedDoc::Settings),
-            notify_blocked: persistence.notify_blocked,
-            volumes_blocked: persistence.volumes_blocked,
+            notify_blocked: folders || persistence.notify_blocked,
+            volumes_blocked: folders || persistence.volumes_blocked,
+            peer_pins_blocked: folders,
         }
     }
 
@@ -395,9 +403,12 @@ impl ImportTarget {
             }
         }
         if !found.peer_pins.is_empty() {
-            match self.peer_pins.import(&found.peer_pins) {
-                Ok(done) => report.peer_pins = done,
-                Err(_) => report
+            let done = (!self.peer_pins_blocked)
+                .then(|| self.peer_pins.import(&found.peer_pins).ok())
+                .flatten();
+            match done {
+                Some(done) => report.peer_pins = done,
+                None => report
                     .issues
                     .push((ImportPart::PeerPins, ImportIssue::NotSaved)),
             }
@@ -1133,6 +1144,24 @@ mod tests {
         p.stop().await;
         assert_eq!(std::fs::read(data.join("pins.json")).unwrap(), b"{torn");
     }
+    /// Our data folder can't be used: nothing is imported, since none of it
+    /// would be kept, and the offer stays.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn an_unusable_own_folder_takes_nothing() {
+        let old = old_client("folder-old");
+        let ours = Scratch::new("folder-ours");
+        std::fs::write(ours.path().join("data"), b"not a folder").unwrap();
+        let p = Persistence::open(&PersistRoot::At(ours.path().to_owned()));
+
+        let found = ImportSource::at(old.path().to_owned()).read();
+        let report = apply(&found, &p);
+        assert_eq!(report.servers.added, 0);
+        assert_eq!(report.cert_pins, PinImport::default());
+        assert!(p.profiles.list().is_empty());
+        assert!(!ImportTarget::new(&p).answered());
+        p.stop().await;
+    }
+
     /// A pin file from a newer build is read but never saved this run, so
     /// it takes no pins either.
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]

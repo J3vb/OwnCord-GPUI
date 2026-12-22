@@ -233,6 +233,8 @@ pub enum SavedDoc {
     IdentityPins,
     /// `settings.json`. Unreadable: defaults this run, nothing saved.
     Settings,
+    /// A folder the saved files live in. Unreadable: none was loaded.
+    Folders,
 }
 
 /// Why a saved file did not load.
@@ -342,13 +344,24 @@ impl Persistence {
             PersistRoot::Discover => AppPaths::discover(),
             PersistRoot::At(dir) => Ok(AppPaths::from_root(dir)),
         };
-        let paths = match paths.and_then(|p| p.ensure_dirs().map(|()| p)) {
+        let paths = match paths {
             Ok(p) => p,
             Err(e) => {
                 tracing::error!(error = %e, "no data directory: nothing is saved this run");
                 return Self::in_memory();
             }
         };
+        match paths.ensure_dirs() {
+            Ok(None) => {}
+            Ok(Some(e)) => tracing::warn!(error = %e, "no cache directory this run"),
+            Err((dir, e)) => {
+                tracing::error!(error = %e, "a saved folder can't be used: nothing is loaded");
+                return Self {
+                    problems: vec![problem(SavedDoc::Folders, LoadIssue::Unreadable, dir)],
+                    ..Self::in_memory()
+                };
+            }
+        }
         let (writer, _task) = PersistWriter::spawn();
         let outbox = Arc::new(Outbox::default());
         let (stop, stop_rx) = mpsc::channel(1);
@@ -403,13 +416,13 @@ impl Persistence {
         &self.problems
     }
 
-    /// Whether the pins could not be read: sign-in must not run, since
-    /// every pinned server would look new.
+    /// Whether the pins could not be read, alone or with their folder:
+    /// sign-in must not run, since every pinned server would look new.
     #[must_use]
     pub fn pins_blocked(&self) -> bool {
-        self.problems
-            .iter()
-            .any(|p| p.doc == SavedDoc::Pins && p.issue == LoadIssue::Unreadable)
+        self.problems.iter().any(|p| {
+            matches!(p.doc, SavedDoc::Pins | SavedDoc::Folders) && p.issue == LoadIssue::Unreadable
+        })
     }
 
     /// Loads the saved settings into `store` and saves its later changes
@@ -881,6 +894,28 @@ mod tests {
             assert_eq!(again.pins.pin(addr.key()), None);
             again.stop().await;
         }
+    }
+
+    /// A data folder that can't be prepared holds the pins, so sign-in is
+    /// off; a cache folder holds nothing saved.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn only_a_folder_of_saved_files_blocks_sign_in() {
+        let dir = Scratch::new("folders");
+        let root = PersistRoot::At(dir.path().to_owned());
+        std::fs::write(dir.path().join("cache"), b"not a folder").unwrap();
+        {
+            let p = Persistence::open(&root);
+            assert!(p.problems().is_empty());
+            assert!(p.disk().is_some());
+            p.stop().await;
+        }
+        std::fs::remove_dir_all(dir.path().join("data")).unwrap();
+        std::fs::write(dir.path().join("data"), b"not a folder").unwrap();
+        let p = Persistence::open(&root);
+        assert!(p.pins_blocked());
+        assert!(p.disk().is_none());
+        assert_eq!(p.problems()[0].doc, SavedDoc::Folders);
+        assert_eq!(p.problems()[0].path, dir.path().join("data"));
     }
 
     /// A corrupt file is never replaced: its store runs in memory and the

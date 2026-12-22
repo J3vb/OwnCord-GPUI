@@ -54,7 +54,7 @@ pub use rich_text::{
 pub use server_icon::{ServerIcon, ServerPictures};
 pub use text::{Key, Text, UserText, device_text, retention_text, time_text};
 pub use theme::{Theme, ThemeTokens, parse_hex};
-pub use toast::{Toast, ToastKind};
+pub use toast::{Toast, ToastKind, dismiss as dismiss_toast};
 
 /// Initialises the kit, the theme and the shared key bindings.
 pub fn init(cx: &mut gpui::App) {

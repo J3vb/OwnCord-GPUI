@@ -190,23 +190,27 @@ impl AppPaths {
         Some([self.data.join(&tail), self.cache.join(&tail)])
     }
 
-    /// Creates the three directories, owner-only.
+    /// Creates the three directories, owner-only. Nothing saved lives in
+    /// the cache one, so it may fail: its error is then returned as `Ok`.
     ///
     /// # Errors
     ///
+    /// The config or data directory that could not be prepared, with
     /// [`PersistError::Io`] or [`PersistError::Permissions`].
-    pub fn ensure_dirs(&self) -> Result<(), PersistError> {
-        for dir in [&self.config, &self.data, &self.cache] {
-            std::fs::create_dir_all(dir).map_err(io_err(dir))?;
-            owncord_platform::restrict_to_owner(dir).map_err(|source| {
-                PersistError::Permissions {
-                    file: file_name(dir),
-                    source,
-                }
-            })?;
+    pub fn ensure_dirs(&self) -> Result<Option<PersistError>, (PathBuf, PersistError)> {
+        for dir in [&self.config, &self.data] {
+            ensure_dir(dir).map_err(|e| (dir.clone(), e))?;
         }
-        Ok(())
+        Ok(ensure_dir(&self.cache).err())
     }
+}
+
+fn ensure_dir(dir: &Path) -> Result<(), PersistError> {
+    std::fs::create_dir_all(dir).map_err(io_err(dir))?;
+    owncord_platform::restrict_to_owner(dir).map_err(|source| PersistError::Permissions {
+        file: file_name(dir),
+        source,
+    })
 }
 
 #[cfg(test)]

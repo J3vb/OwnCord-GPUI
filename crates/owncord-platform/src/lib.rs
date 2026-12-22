@@ -32,6 +32,7 @@ pub mod region;
 pub mod scheme;
 pub mod taskbar;
 pub mod tray;
+pub mod web_mark;
 pub mod window;
 
 pub use keychain::{
@@ -39,3 +40,4 @@ pub use keychain::{
     MAX_SECRET_BYTES, PlatformError, SERVICE, SecretBackend,
 };
 pub use perms::{is_owner_only, restrict_to_owner};
+pub use web_mark::mark_downloaded;
