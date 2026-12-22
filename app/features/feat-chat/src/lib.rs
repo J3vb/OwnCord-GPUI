@@ -16,17 +16,18 @@ pub mod views;
 use std::rc::Rc;
 
 use gpui::{App, AppContext as _, Entity};
-use owncord_client::DmError;
 use owncord_client::types::{
     ChannelId, ClientMessageId, DmRequestId, MessageAction, MessageId, ReplyTo, SavedDraft,
-    SearchFailure, SearchPage, SearchRequest, SessionId, UserId, UserStatus, WindowKey,
+    SearchFailure, SearchPage, SearchRequest, SecretString, SessionId, UserId, UserStatus,
+    WindowKey,
 };
+use owncord_client::{DmError, PeerSound};
 use owncord_ui::DestinationRegistry;
 use owncord_viewmodel::{RouteKind, ViewModels, VoiceControl};
 
 pub use clips::{Clips, init_clips};
 pub use downloads::{Downloads, init_downloads};
-pub use external::{ExternalContent, init_external_content};
+pub use external::{ExternalContent, init_external_content, set_shown_embeds, shown_embeds};
 pub use pictures::{Pictures, follow_reconnects, init_pictures};
 pub use views::shell::ServerShell;
 
@@ -156,6 +157,9 @@ pub trait ChatActions: 'static {
     /// them typing. Called per change; the client spaces the signals.
     fn typing(&self, session: SessionId, channel: ChannelId, cx: &mut App);
 
+    /// Marks `channels` as read without opening them (Mark as Read).
+    fn mark_read(&self, session: SessionId, channels: Vec<ChannelId>, cx: &mut App);
+
     /// Edits, deletes, reacts to or pins `message` in `channel`. A reaction
     /// shows at once; the rest follows the server's broadcast. A refusal
     /// leaves the row as the server has it.
@@ -208,16 +212,14 @@ pub trait ChatActions: 'static {
     /// The reader reached the live edge of `window`: loaded history may go.
     fn release_history(&self, session: SessionId, window: WindowKey, cx: &mut App);
 
-    /// Sets the viewer's own status in `session` (`None` keeps the one
-    /// last chosen, else `current`) and, when `Some`, the custom status
-    /// line (`""` clears it). The member list follows once the server's
-    /// `presence` arrives (UI-14).
+    /// Sets the viewer's own status in `session` (`None` keeps the one in
+    /// force) and, when `Some`, the custom status line (`""` clears it).
+    /// The viewer's member row shows the status at once (UI-14).
     fn set_presence(
         &self,
         session: SessionId,
         status: Option<UserStatus>,
         custom_status: Option<String>,
-        current: UserStatus,
         cx: &mut App,
     );
 
@@ -228,6 +230,30 @@ pub trait ChatActions: 'static {
     /// Joins voice channel `channel` of `session` (a click on its row in
     /// the channel tree); a call held anywhere is left first.
     fn join_voice(&self, session: SessionId, channel: ChannelId, cx: &mut App);
+
+    /// [`ChatActions::join_voice`] with the channel's password (UI-59);
+    /// returns whether the join was sent. A refusal reaches
+    /// `VoiceCall::join_refused`.
+    fn join_voice_with_password(
+        &self,
+        _session: SessionId,
+        _channel: ChannelId,
+        _password: SecretString,
+        _cx: &mut App,
+    ) -> bool {
+        false
+    }
+
+    /// How this device plays `user` in calls on `session`'s server.
+    fn peer_sound(&self, _session: SessionId, _user: UserId, _cx: &App) -> PeerSound {
+        PeerSound::DEFAULT
+    }
+
+    /// Sets `user`'s volume in percent, which also ends their mute here.
+    fn set_peer_volume(&self, _session: SessionId, _user: UserId, _percent: u16, _cx: &mut App) {}
+
+    /// Mutes `user` on this device only, or ends that.
+    fn set_peer_muted(&self, _session: SessionId, _user: UserId, _muted: bool, _cx: &mut App) {}
 
     /// Leaves the call of `session` (the voice panel's leave button), or
     /// gives up a join still waiting for the server.

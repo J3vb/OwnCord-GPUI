@@ -10,10 +10,12 @@
 //! first call or device list (section 9.2).
 
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
-use owncord_client::types::{PinStore, ServerAddr, SessionId};
+use owncord_client::connection_test::{MicrophoneFound, MicrophoneProbe};
+use owncord_client::types::{DeviceId, PinStore, ServerAddr, SessionId};
 use owncord_client::{Client, ClientError, ClientTimings, ServerMap};
-use owncord_voice::audio::SystemAudio;
+use owncord_voice::audio::{MicProbe, SystemAudio, probe_microphone};
 use owncord_voice::{LiveKitEngine, SessionServers};
 
 /// The client's [`ServerMap`] as the engine reads it.
@@ -53,6 +55,21 @@ pub fn start_client(
     Client::start_with_servers(engine, outputs, ClientTimings::default(), servers, wake)
 }
 
+/// The app's sounds (D-231) through the voice crate's sound player.
+#[derive(Debug, Default)]
+pub struct SoundDevice(owncord_voice::audio::SoundOutput);
+
+impl owncord_client::sounds::SoundOut for SoundDevice {
+    fn play(&self, playback: owncord_client::sounds::Playback, device: &str) -> u64 {
+        let device = (!device.is_empty()).then(|| DeviceId(Arc::from(device)));
+        self.0.play(Box::new(move || playback.render()), device)
+    }
+
+    fn stop(&self, id: u64) {
+        self.0.stop(id);
+    }
+}
+
 /// Audio clips in messages (D-156) play on the default output through the
 /// voice crate's clip stream, apart from any call.
 #[derive(Debug, Default, Clone, Copy)]
@@ -72,5 +89,20 @@ impl owncord_client::clips::AudioOut for ClipDevice {
         fill: owncord_client::clips::Fill,
     ) -> Box<dyn owncord_client::clips::AudioStream> {
         Box::new(ClipStream(owncord_voice::audio::ClipOutput::start(fill)))
+    }
+}
+
+/// The microphone check of the connection test, through the voice crate.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Microphone;
+
+impl MicrophoneProbe for Microphone {
+    fn probe(&self, chosen: Option<&DeviceId>, stop: &AtomicBool) -> MicrophoneFound {
+        match probe_microphone(chosen, stop) {
+            MicProbe::Heard { default_instead } => MicrophoneFound::Heard { default_instead },
+            MicProbe::Silent => MicrophoneFound::Silent,
+            MicProbe::Missing => MicrophoneFound::Missing,
+            MicProbe::Failed => MicrophoneFound::Failed,
+        }
     }
 }

@@ -14,9 +14,12 @@ use owncord_client::types::{
     Affordances, ChannelId, MAX_MESSAGE_CHARS, MessageAction, MessageId, MessageRow, ReplyTo,
     SessionId, WindowKey, affordances, message_too_long,
 };
-use owncord_ui::components::{HoverBar, HoverButton, MenuSource, first_line};
+use owncord_ui::components::{HoverBar, HoverButton, MenuSource};
 use owncord_ui::kit::{ButtonKind, IconName, MenuItem};
-use owncord_ui::{ComposerEditor, ComposerEvent, ConfirmDialog, Key, MessageList, Text, Theme};
+use owncord_ui::message_row::first_line;
+use owncord_ui::{
+    ComposerEditor, ComposerEvent, ConfirmDialog, Key, MessageList, Text, Theme, Toast, ToastKind,
+};
 
 use super::reaction_picker::MAX_DISTINCT_REACTIONS;
 use super::shell::ServerShell;
@@ -486,6 +489,7 @@ fn menu_items(
         let text = row.content.to_string();
         MenuItem::new(Text::new(Key::MenuCopyText), move |_, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+            Toast::new(ToastKind::Success, Text::new(Key::ToastCopied)).show(cx);
         })
     });
     let pin = row.server_id().filter(|_| gates.pin).map(|message| {

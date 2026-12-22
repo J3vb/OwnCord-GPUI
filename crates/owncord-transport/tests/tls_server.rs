@@ -357,6 +357,37 @@ async fn oversize_bodies_are_refused() {
 }
 
 #[tokio::test]
+async fn a_web_page_is_no_reply() {
+    for kind in ["text/html; charset=utf-8", "Application/XHTML+xml"] {
+        let raw = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: 6\r\nConnection: close\r\n\r\n<html>"
+        );
+        let (_s, t) = pinned(Reply::Http(raw.into_bytes())).await;
+        let err = t
+            .delete("/api/v1/users/7/block", None, None)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, TransportError::WebPage), "{kind}: {err:?}");
+    }
+    let (_s, t) = pinned(http("204 No Content", "", "")).await;
+    assert!(t.delete("/api/v1/users/7/block", None, None).await.is_ok());
+}
+
+#[tokio::test]
+async fn a_full_server_names_its_wait() {
+    let (_s, t) = pinned(http("503 Service Unavailable", "Retry-After: 30\r\n", "{}")).await;
+    assert!(matches!(
+        t.connect_ws().await,
+        Err(TransportError::Busy { retry_after }) if retry_after.as_secs() == 30
+    ));
+    let (_s, t) = pinned(http("503 Service Unavailable", "", "{}")).await;
+    assert!(matches!(
+        t.connect_ws().await,
+        Err(TransportError::Http { status: 503, .. })
+    ));
+}
+
+#[tokio::test]
 async fn api_errors_carry_the_code_not_the_text() {
     let (_s, t) = pinned(http(
         "401 Unauthorized",

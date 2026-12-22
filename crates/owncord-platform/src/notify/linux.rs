@@ -199,7 +199,11 @@ impl Worker {
         } else {
             &[]
         };
-        let hints = HashMap::from([("desktop-entry", Value::from(self.options.app_id.as_str()))]);
+        // OwnCord plays its own chime (D-231).
+        let hints = HashMap::from([
+            ("desktop-entry", Value::from(self.options.app_id.as_str())),
+            ("suppress-sound", Value::from(true)),
+        ]);
         let call = self.proxy.notify(
             &self.options.app_name,
             replaces,

@@ -9,7 +9,7 @@ use owncord_proto::payloads::{
     LoginOutcome, LoginReply, LoginRequest, RestError, VerifyTotpRequest,
 };
 use owncord_proto::{DecodeError, DecodeErrorKind, decode_json};
-use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue};
+use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue};
 use rustls::ClientConfig;
 use secrecy::{ExposeSecret, SecretString};
 use serde::Serialize;
@@ -237,6 +237,34 @@ impl Transport {
         self.execute(request, bearer, cap).await
     }
 
+    /// `DELETE` with a JSON body (the server asks for the password again);
+    /// returns the reply body. `timeout` replaces the usual request timeout
+    /// for a call the server takes long over.
+    ///
+    /// # Errors
+    ///
+    /// Any [`TransportError`].
+    pub async fn delete_json<B: Serialize + ?Sized>(
+        &self,
+        path: &str,
+        body: &B,
+        bearer: Option<&SecretString>,
+        timeout: Option<Duration>,
+    ) -> Result<Vec<u8>, TransportError> {
+        let url: Url = self.addr.resolve(path)?;
+        let bytes = serde_json::to_vec(body)
+            .map_err(|_| DecodeError::new(path, DecodeErrorKind::Encode, ""))?;
+        let mut request = self
+            .http
+            .delete(url)
+            .header(CONTENT_TYPE, HeaderValue::from_static("application/json"))
+            .body(bytes);
+        if let Some(limit) = timeout {
+            request = request.timeout(limit);
+        }
+        self.execute(request, bearer, None).await
+    }
+
     /// `POST /api/v1/auth/login`.
     ///
     /// # Errors
@@ -325,8 +353,22 @@ impl Transport {
                 api_code,
             });
         }
+        if is_web_page(response.headers()) {
+            return Err(TransportError::WebPage);
+        }
         read_capped(&mut response, cap.unwrap_or(self.options.max_body_bytes)).await
     }
+}
+
+/// Whether a reply is a web page (the login or block page of a proxy).
+pub(crate) fn is_web_page(headers: &HeaderMap) -> bool {
+    let kind = headers
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .unwrap_or_default()
+        .trim();
+    kind.eq_ignore_ascii_case("text/html") || kind.eq_ignore_ascii_case("application/xhtml+xml")
 }
 
 /// Reads a body with `Content-Length` checked first, then a counting read

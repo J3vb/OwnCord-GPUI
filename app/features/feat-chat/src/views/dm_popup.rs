@@ -2,6 +2,7 @@
 //! user can resize it, `super::dm_resize`) above the bottom bar with the conversation's header, the same message list and composer
 //! the main pane uses, and the typing line. One popup at a time.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
@@ -14,6 +15,7 @@ use owncord_client::types::{
 };
 use owncord_ui::components::Avatar;
 use owncord_ui::kit::IconName;
+use owncord_ui::message_row::RowLook;
 use owncord_ui::{Button, Key, MessageList, MessageListEvent, Text, Theme};
 use owncord_viewmodel::autocomplete::apply_picked_mentions;
 use owncord_viewmodel::{Draft, DraftKey, now_unix};
@@ -119,6 +121,7 @@ impl DirectDock {
             .models
             .update(cx, |m, cx| m.window(WindowKey(channel), cx));
         self.names_fp = NameIndex::fingerprint(self.models.read(cx), cx);
+        let look: Rc<Cell<RowLook>> = Rc::default();
         let render_row = row_renderer(RowContext {
             today: Rc::clone(&self.today),
             models: self.models.clone(),
@@ -126,12 +129,14 @@ impl DirectDock {
             revealed: Revealed::default(),
             names: Rc::clone(&self.names),
             session,
+            look: Rc::clone(&look),
             window: entity.clone(),
         });
         let padding = Theme::of(cx).space.s3;
         let models = self.models.clone();
         let list = cx.new(|cx| {
             let mut l = MessageList::new(entity.clone(), render_row, cx);
+            l.follow_density(look, false, cx);
             l.set_bottom_padding(padding, cx);
             l.set_start_view(Rc::new(start_view(models, channel)), cx);
             l
@@ -220,7 +225,20 @@ impl DirectDock {
 
     /// "Message @name" for the popup's conversation.
     pub(super) fn update_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((session, channel)) = self.popup.as_ref().map(|p| (p.session, p.channel)) else {
+        let target = self.popup.as_ref().map(|p| (p.session, p.channel));
+        let reason = self.posting.refresh(
+            &self.models,
+            target,
+            &self.composer,
+            Self::update_placeholder,
+            window,
+            cx,
+        );
+        if let Some(reason) = reason {
+            self.composer.set_placeholder(reason, window, cx);
+            return;
+        }
+        let Some((session, channel)) = target else {
             return;
         };
         let name = dm_title(self.models.read(cx), session, channel, cx).unwrap_or_default();
@@ -240,6 +258,9 @@ impl DirectDock {
         let Some(open) = self.popup.as_ref() else {
             return;
         };
+        if self.posting.locked() {
+            return;
+        }
         let (session, channel) = (open.session, open.channel);
         let text = apply_picked_mentions(&self.composer.value(cx), &self.carried.picks);
         if text.trim().is_empty() || message_too_long(&text) {
@@ -304,6 +325,7 @@ impl DirectDock {
                 .rounded(t.radius.lg)
                 .bg(c.bg_primary)
                 .border_1()
+                .child(owncord_ui::toast::beside_here())
                 .border_color(c.border)
                 .shadow_lg()
                 .overflow_hidden()
@@ -378,6 +400,7 @@ impl DirectDock {
                         .flex_none()
                         .px(t.space.s3)
                         .pb(t.space.s3)
+                        .children(self.posting.line(&self.composer, cx))
                         .child(self.composer.render("dm-composer".into())),
                 )
                 .children(self.resize_handles(window, cx))
