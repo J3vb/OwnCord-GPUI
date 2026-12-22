@@ -193,6 +193,42 @@ pub fn open_window<V: Render>(
     gpui_kit::open_window(options, cx, build)
 }
 
+/// The part of `value`, the text `s` holds, before the caret; `None` while
+/// text is selected or an input method is composing.
+fn before_caret<S: gpui::EntityInputHandler>(
+    s: &mut S,
+    value: &str,
+    window: &mut Window,
+    cx: &mut Context<S>,
+) -> Option<String> {
+    if s.marked_text_range(window, cx).is_some() {
+        return None;
+    }
+    let sel = s.selected_text_range(false, window, cx)?;
+    sel.range
+        .is_empty()
+        .then(|| utf16_prefix(value, sel.range.end).to_owned())
+}
+
+/// Replaces byte `start` up to the caret of `value`, the text `s` holds.
+fn replace_before<S: gpui::EntityInputHandler>(
+    s: &mut S,
+    value: &str,
+    start: usize,
+    with: &str,
+    window: &mut Window,
+    cx: &mut Context<S>,
+) {
+    let Some(sel) = s.selected_text_range(false, window, cx) else {
+        return;
+    };
+    let Some(head) = utf16_prefix(value, sel.range.end).get(..start) else {
+        return;
+    };
+    let from = head.encode_utf16().count();
+    s.replace_text_in_range(Some(from..sel.range.end), with, window, cx);
+}
+
 /// What a text field reports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FieldEvent {
@@ -248,6 +284,30 @@ impl TextField {
         gpui::Focusable::focus_handle(self.state.read(cx), cx).is_focused(window)
     }
 
+    /// The text before the caret; `None` while text is selected or an
+    /// input method is composing.
+    pub fn text_before_caret(&self, window: &mut Window, cx: &mut App) -> Option<String> {
+        self.state.update(cx, |s, cx| {
+            let value = s.value();
+            before_caret(s, &value, window, cx)
+        })
+    }
+
+    /// Replaces the text from byte `start` of the text before the caret up
+    /// to the caret with `with`; the caret then sits after it.
+    pub fn replace_before_caret(
+        &self,
+        start: usize,
+        with: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.state.update(cx, |s, cx| {
+            let value = s.value();
+            replace_before(s, &value, start, with, window, cx);
+        });
+    }
+
     /// Calls `f` on every change and on Enter.
     pub fn subscribe<T: 'static>(
         &self,
@@ -275,6 +335,22 @@ impl TextField {
     /// it (the top bar's search).
     pub fn render_plain(&self, id: ElementId) -> impl IntoElement + use<> {
         Input::new(&self.state).id(id).appearance(false).small()
+    }
+
+    /// Plays what a platform input method sends: marked `text` with the
+    /// caret at `caret` (UTF-16), or an empty text that cancels.
+    #[cfg(feature = "test-support")]
+    pub fn simulate_preedit(&self, text: &str, caret: usize, window: &mut Window, cx: &mut App) {
+        self.state.update(cx, |s, cx| {
+            gpui::EntityInputHandler::replace_and_mark_text_in_range(
+                s,
+                None,
+                text,
+                Some(caret..caret),
+                window,
+                cx,
+            )
+        });
     }
 }
 
@@ -393,16 +469,8 @@ impl ComposerEditor {
     /// input method is composing.
     pub fn text_before_caret(&self, window: &mut Window, cx: &mut App) -> Option<String> {
         self.state.update(cx, |s, cx| {
-            use gpui::EntityInputHandler as _;
-            if s.marked_text_range(window, cx).is_some() {
-                return None;
-            }
-            let sel = s.selected_text_range(false, window, cx)?;
-            if !sel.range.is_empty() {
-                return None;
-            }
             let value = s.value();
-            Some(utf16_prefix(&value, sel.range.end).to_owned())
+            before_caret(s, &value, window, cx)
         })
     }
 
@@ -416,17 +484,8 @@ impl ComposerEditor {
         cx: &mut App,
     ) {
         self.state.update(cx, |s, cx| {
-            use gpui::EntityInputHandler as _;
-            let Some(sel) = s.selected_text_range(false, window, cx) else {
-                return;
-            };
             let value = s.value();
-            let before = utf16_prefix(&value, sel.range.end);
-            let Some(head) = before.get(..start) else {
-                return;
-            };
-            let from = head.encode_utf16().count();
-            s.replace_text_in_range(Some(from..sel.range.end), with, window, cx);
+            replace_before(s, &value, start, with, window, cx);
         });
     }
 

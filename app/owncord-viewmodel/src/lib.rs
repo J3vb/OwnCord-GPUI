@@ -35,6 +35,7 @@ mod posting;
 pub mod requests;
 pub mod router;
 pub mod search;
+pub mod search_suggest;
 pub mod server_list;
 pub mod settings_tab;
 pub mod source;

@@ -181,6 +181,32 @@ pub enum Key {
     SearchBadFilter,
     /// Under the list when a further page failed.
     SearchMoreFailed,
+    /// Above the members a filter takes: "from: members".
+    SuggestMembers,
+    /// The same while a name is typed.
+    SuggestMembersMatching,
+    /// Above the channels `in:` takes.
+    SuggestChannels,
+    /// The same while a name is typed.
+    SuggestChannelsMatching,
+    /// Above the fixed values of `has:` and `pinned:`.
+    SuggestValues,
+    /// In place of values: how a date is typed.
+    SuggestDate,
+    /// Above the filter words.
+    SuggestAddFilter,
+    /// Beside `from:` and `mentions:`.
+    SuggestHintMember,
+    /// Beside `in:`.
+    SuggestHintChannel,
+    /// Beside `has:`.
+    SuggestHintHas,
+    /// Beside `before:`, `after:` and `during:`.
+    SuggestHintDate,
+    /// Beside `pinned:`.
+    SuggestHintPinned,
+    /// The key hint under the filter list.
+    SuggestKeys,
     /// "Member List".
     MemberListToggle,
     /// "Direct".
@@ -1308,6 +1334,19 @@ fn english(key: Key) -> &'static str {
         }
         Key::SearchBadFilter => "That filter isn't valid yet. Finish or remove it.",
         Key::SearchMoreFailed => "Could not load more results.",
+        Key::SuggestMembers => "{key}: members",
+        Key::SuggestMembersMatching => "{key}: members matching \"{query}\"",
+        Key::SuggestChannels => "{key}: channels",
+        Key::SuggestChannelsMatching => "{key}: channels matching \"{query}\"",
+        Key::SuggestValues => "{key}: one of",
+        Key::SuggestDate => "{key}: a date, year-month-day",
+        Key::SuggestAddFilter => "Add a filter",
+        Key::SuggestHintMember => "a member",
+        Key::SuggestHintChannel => "a channel",
+        Key::SuggestHintHas => "link, image, file, video, sound",
+        Key::SuggestHintDate => "a date, like 2026-03-14",
+        Key::SuggestHintPinned => "true or false",
+        Key::SuggestKeys => "Tab completes \u{b7} Enter searches",
         Key::MemberListToggle => "Member List",
         Key::Direct => "Direct",
         Key::Connected => "Connected",
