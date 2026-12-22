@@ -15,7 +15,7 @@
 //! reverse).
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -700,8 +700,8 @@ impl ClientHandle {
             all &= blobs.clear();
         }
         if let Some(paths) = paths {
-            let open: Vec<&Path> = live.iter().map(|b| b.dir()).collect();
-            all &= owncord_persist::clear_blob_folders(paths, &open);
+            // Every folder, also a live one: its cache may have closed since.
+            all &= owncord_persist::clear_blob_folders(paths);
         }
         all
     }

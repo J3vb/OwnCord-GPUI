@@ -79,20 +79,17 @@ fn folders(dir: &Path) -> (Vec<PathBuf>, bool) {
     }
 }
 
-/// Deletes the blobs of every account under `paths` except in the folders
-/// `open`, which their [`BlobCache::clear`] empties. An account whose cache
+/// Deletes the blobs of every account under `paths`. Clear an open cache
+/// with [`BlobCache::clear`] first, so its index is empty too; one that
 /// opens meanwhile sees the deleted blobs as missing. Returns whether every
 /// blob went.
-pub fn clear_blob_folders(paths: &AppPaths, open: &[&Path]) -> bool {
+pub fn clear_blob_folders(paths: &AppPaths) -> bool {
     let (servers, mut all) = folders(&paths.cache_dir().join("accounts"));
     for server in servers {
         let (accounts, read) = folders(&server);
         all &= read;
         for account in accounts {
-            let dir = account.join(BLOBS_DIR);
-            if !open.contains(&dir.as_path()) {
-                all &= delete_blobs(&dir);
-            }
+            all &= delete_blobs(&account.join(BLOBS_DIR));
         }
     }
     all
@@ -466,7 +463,7 @@ mod tests {
 
     /// Edge case: an account signs in while its folder is cleared.
     #[test]
-    fn clearing_the_folders_skips_open_ones_and_a_cache_opened_meanwhile_recovers() {
+    fn a_cache_opened_while_the_folders_are_cleared_recovers() {
         let t = temp();
         let paths = AppPaths::from_root(t.path());
         let blobs = |server: &str, user| {
@@ -480,17 +477,15 @@ mod tests {
         });
         let other = caches[2].dir().parent().unwrap().join("opened");
         std::fs::write(&other, b"x").unwrap();
-        assert!(clear_blob_folders(&paths, &[caches[0].dir()]));
-        assert!(caches[0].get("a").is_some());
-        assert!(!caches[2].dir().join("a").exists());
+        assert!(clear_blob_folders(&paths));
+        assert!(caches.iter().all(|c| !c.dir().join("a").exists()));
         assert!(other.exists(), "other files of the account stay");
         assert_eq!((caches[1].get("a"), caches[1].used()), (None, 0));
         caches[1].put("a", b"new").unwrap();
         assert!(caches[1].get("a").is_some());
-        assert!(clear_blob_folders(
-            &AppPaths::from_root(&t.path().join("none")),
-            &[]
-        ));
+        assert!(clear_blob_folders(&AppPaths::from_root(
+            &t.path().join("none")
+        )));
     }
 
     /// Edge case: a connect that opens the cache while a sign-out removes

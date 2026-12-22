@@ -924,7 +924,13 @@ async fn sign_out_and_forget_remove_the_account_data() {
             .expect("the picture cache opened");
         blobs.put("f-1", b"picture").unwrap();
         assert!(dir.join("blobs").join("f-1").exists());
-        assert!(h.clear_image_cache(None));
+        // The folder of an account that is not signed in goes too.
+        let paths = owncord_client::AppPaths::from_root(&tmp);
+        let [_, idle] = paths.account_dirs("aa", 9).unwrap();
+        std::fs::create_dir_all(idle.join("blobs")).unwrap();
+        std::fs::write(idle.join("blobs").join("f-9"), b"picture").unwrap();
+        assert!(h.clear_image_cache(Some(&paths)));
+        assert!(!idle.join("blobs").join("f-9").exists());
         assert_eq!(blobs.get("f-1"), None, "a live session's pictures go");
         blobs.put("f-1", b"picture").unwrap();
         let report = h.teardown(sid, kind).await;
