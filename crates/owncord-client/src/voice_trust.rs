@@ -62,7 +62,8 @@ pub(crate) fn trusted_keys(pins: &dyn PinBook, user: UserId) -> Option<Vec<Trust
 }
 
 /// Trusts exactly `key` for `user`: the key whose safety number the user
-/// was shown. The oldest key goes when there is no room for it.
+/// was shown. With no room for it, the oldest unconfirmed key goes, else
+/// the oldest.
 pub(crate) fn confirm(pins: &dyn PinBook, user: UserId, key: &str) -> KeyChange {
     let Ok(key) = IdentityPublicKey::from_base64(key) else {
         return KeyChange::Failed;

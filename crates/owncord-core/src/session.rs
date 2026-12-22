@@ -1759,6 +1759,22 @@ impl Task {
         }
     }
 
+    /// Before `row` is applied: another user it moves out of a channel has
+    /// left that one, which the call held there has to hear.
+    fn voice_left_behind(&mut self, row: &VoiceStateRow) {
+        let user = row.user_id;
+        if self.domain.me().is_some_and(|me| me.id == user) {
+            return;
+        }
+        if let Some(channel) = self
+            .domain
+            .voice_channel_of(user)
+            .filter(|channel| *channel != row.channel_id)
+        {
+            self.voice(VoiceSignal::Left { channel, user });
+        }
+    }
+
     /// A peer's announce: refused outside the server's limits, kept for a
     /// resync, and signalled only when kept (an announce from outside this
     /// user's channel reaches nobody).
@@ -3047,6 +3063,7 @@ impl Task {
                 });
             }),
             ServerMsgType::VoiceState => decode(env).map(|s: VoiceStateFrame| {
+                self.voice_left_behind(&s.0);
                 if self.domain.apply_voice_state(&s.0) {
                     self.roster_changed();
                 }
@@ -3078,6 +3095,7 @@ impl Task {
                 // have no consumer yet.
                 let mut changed = false;
                 for s in r.states {
+                    self.voice_left_behind(&s);
                     changed |= self.domain.apply_voice_state(&s);
                     self.voice(VoiceSignal::State(s));
                 }
