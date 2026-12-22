@@ -12,6 +12,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use feat_settings::advanced::{ClearState, RESULT_SHOWN};
 use feat_settings::{SettingsActions, SettingsWindow};
 use gpui::{
     App, AppContext as _, Bounds, Entity, Pixels, SharedString, Task, TestAppContext,
@@ -23,6 +24,7 @@ use owncord_client::types::{DeviceId, DeviceInfo, DeviceKind, SessionId, UserId}
 use owncord_client::{
     DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError, SettingValue, SettingsStore,
 };
+use owncord_ui::import_card::{ImportCard, ImportDone, ImportRowState, ImportServer};
 use owncord_viewmodel::{SettingsTab, TimeZone, ViewModels, fixtures};
 
 struct Fake {
@@ -35,6 +37,10 @@ struct Fake {
     dm_unavailable: std::cell::Cell<bool>,
     blocked: RefCell<Vec<UserId>>,
     privacy_fails: RefCell<Option<PrivacyError>>,
+    offer: RefCell<Vec<ImportServer>>,
+    imports: std::cell::Cell<u32>,
+    clears: std::cell::Cell<u32>,
+    clear_fails: std::cell::Cell<bool>,
 }
 
 struct Actions(Rc<Fake>);
@@ -98,6 +104,32 @@ impl SettingsActions for Actions {
         self.0.blocked.borrow_mut().retain(|u| *u != user);
         Task::ready(Ok(()))
     }
+    fn import_offer(&self, _: &mut App) -> Task<Vec<ImportServer>> {
+        Task::ready(self.0.offer.borrow().clone())
+    }
+    fn import_now(&self) -> Option<ImportDone> {
+        self.0.imports.set(self.0.imports.get() + 1);
+        let offer = self.0.offer.borrow();
+        (!offer.is_empty()).then(|| ImportDone {
+            rows: offer
+                .iter()
+                .map(|s| (s.clone(), ImportRowState::Imported))
+                .collect(),
+            pins_missed: false,
+            settings: 0,
+        })
+    }
+    fn clear_image_cache(&self, cx: &mut App) -> Task<bool> {
+        self.0.clears.set(self.0.clears.get() + 1);
+        let ok = !self.0.clear_fails.get();
+        let timer = cx
+            .background_executor()
+            .timer(std::time::Duration::from_secs(1));
+        cx.background_executor().spawn(async move {
+            timer.await;
+            ok
+        })
+    }
     fn version(&self) -> SharedString {
         "9.9.9".into()
     }
@@ -139,6 +171,10 @@ fn open(
         dm_unavailable: std::cell::Cell::new(false),
         blocked: RefCell::new(vec![UserId::new(2).unwrap(), UserId::new(77).unwrap()]),
         privacy_fails: RefCell::default(),
+        offer: RefCell::default(),
+        imports: std::cell::Cell::new(0),
+        clears: std::cell::Cell::new(0),
+        clear_fails: std::cell::Cell::new(false),
     });
     let (m, actions) = (models.clone(), Rc::clone(&fake));
     let (view, _, vcx) =
@@ -675,4 +711,71 @@ fn the_keybinds_page_lists_bound_keys_and_drops_rows_without_one(cx: &mut TestAp
         "no key, no row"
     );
     assert!(vcx.debug_bounds("keybind-KeybindsNextChannel").is_none());
+}
+
+/// UI-34: Advanced offers the import again, only while the current client
+/// has servers; the row comes back after Done.
+#[gpui::test]
+fn advanced_offers_the_import_only_when_there_is_one(cx: &mut TestAppContext) {
+    let (view, fake, mut vcx, models) = open(cx);
+    let card =
+        |vcx: &mut VisualTestContext| vcx.read_entity(&view, |v, _| v.advanced().card().clone());
+    open_tab(&mut vcx, &models, SettingsTab::Advanced);
+    bounds(&mut vcx, "settings-clear-images");
+    assert!(vcx.debug_bounds("settings-import").is_none());
+    let find = |vcx: &mut VisualTestContext| {
+        click(vcx, "settings-search");
+        vcx.simulate_input("import");
+        vcx.run_until_parked();
+        vcx.update(|_, cx| view.read(cx).visible_tabs(cx))
+    };
+    assert!(find(&mut vcx).is_empty());
+    click(&mut vcx, "settings-close");
+
+    fake.offer.borrow_mut().push(ImportServer {
+        key: "home.example".into(),
+        name: "Home".into(),
+        address: "home.example:8443".into(),
+    });
+    open_tab(&mut vcx, &models, SettingsTab::Advanced);
+    assert_eq!(find(&mut vcx), vec![SettingsTab::Advanced]);
+    click(&mut vcx, "settings-import");
+    assert_eq!(card(&mut vcx), ImportCard::Offer);
+    bounds(&mut vcx, "import-card");
+    assert_eq!(fake.imports.get(), 0, "opening the card imports nothing");
+    vcx.update(|_, cx| view.update(cx, |v, cx| v.import_now(cx)));
+    vcx.run_until_parked();
+    assert_eq!(fake.imports.get(), 1);
+    bounds(&mut vcx, "import-done");
+    bounds(&mut vcx, "import-row-home.example");
+
+    // The result does not wait for the next visit.
+    click(&mut vcx, "settings-close");
+    open_tab(&mut vcx, &models, SettingsTab::Advanced);
+    assert_eq!(card(&mut vcx), ImportCard::Hidden);
+    bounds(&mut vcx, "settings-import");
+}
+
+#[gpui::test]
+fn clear_image_cache_runs_once_at_a_time_and_says_how_it_went(cx: &mut TestAppContext) {
+    let (view, fake, mut vcx, models) = open(cx);
+    let state = |vcx: &mut VisualTestContext| vcx.read_entity(&view, |v, _| v.advanced().clear());
+    let wait = |vcx: &mut VisualTestContext, time| {
+        vcx.executor().advance_clock(time);
+        vcx.run_until_parked();
+    };
+    open_tab(&mut vcx, &models, SettingsTab::Advanced);
+    click(&mut vcx, "settings-clear-images");
+    click(&mut vcx, "settings-clear-images");
+    assert_eq!(state(&mut vcx), ClearState::Running);
+    assert_eq!(fake.clears.get(), 1);
+    wait(&mut vcx, std::time::Duration::from_secs(1));
+    assert_eq!(state(&mut vcx), ClearState::Cleared);
+    wait(&mut vcx, RESULT_SHOWN);
+    assert_eq!(state(&mut vcx), ClearState::Ready);
+
+    fake.clear_fails.set(true);
+    click(&mut vcx, "settings-clear-images");
+    wait(&mut vcx, std::time::Duration::from_secs(1));
+    assert_eq!(state(&mut vcx), ClearState::Failed);
 }

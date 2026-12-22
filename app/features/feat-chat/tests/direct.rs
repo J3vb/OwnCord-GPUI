@@ -59,6 +59,16 @@ struct Sent(
 struct Chat(Rc<Sent>);
 
 impl ChatActions for Chat {
+    fn search(
+        &self,
+        _: SessionId,
+        _: owncord_client::types::SearchRequest,
+        _: &mut App,
+    ) -> gpui::Task<Result<owncord_client::types::SearchPage, owncord_client::types::SearchFailure>>
+    {
+        gpui::Task::ready(Err(owncord_client::types::SearchFailure::Other))
+    }
+    fn jump_to_message(&self, _: SessionId, _: WindowKey, _: MessageId, _: &mut App) {}
     fn send_message(
         &self,
         session: SessionId,

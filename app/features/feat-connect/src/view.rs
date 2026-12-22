@@ -17,6 +17,7 @@ use gpui::{
 use owncord_client::types::SecretString;
 use owncord_client::{ProfileError, SavedServer, ServerHealth};
 use owncord_ui::chrome::TopBar;
+use owncord_ui::import_card::{self, ImportCard};
 use owncord_ui::kit::IconName;
 use owncord_ui::theme::MONO_FONT;
 use owncord_ui::theme::{avatar_color, avatar_initial};
@@ -24,7 +25,7 @@ use owncord_ui::{
     Button, ButtonKind, CheckBox, FieldEvent, Key, MenuItem, OcLogo, OverlayHost, Text, TextField,
     Theme, UserText,
 };
-use owncord_viewmodel::ViewModels;
+use owncord_viewmodel::{RouteKind, ViewModels};
 
 use crate::backend::{
     ConnectBackend, ImportRowState, ImportServer, SavedFileNotice, SignInRequest, SignedInfo,
@@ -32,7 +33,6 @@ use crate::backend::{
 };
 use crate::cert::CertificateCard;
 use crate::flow::{ConnectFlow, Next, Stage};
-use crate::import_card::{self, ImportCard};
 use crate::servers::{AddServerDialog, RemoveServerDialog};
 
 actions!(
@@ -75,6 +75,8 @@ pub struct ConnectView {
     /// The current client's saved servers, once read (UI-34).
     import_offer: Vec<ImportServer>,
     import_card: ImportCard,
+    /// Whether the sign-in screen was the route at the last change.
+    shown: bool,
     _import_read: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
@@ -104,7 +106,7 @@ impl ConnectView {
                 this.submit(window, cx);
             }
         };
-        let subs = vec![
+        let mut subs = vec![
             host.subscribe(window, cx, on_form),
             username.subscribe(window, cx, on_form),
             password.subscribe(window, cx, on_form),
@@ -113,6 +115,15 @@ impl ConnectView {
                 FieldEvent::Changed => this.code_changed(window, cx),
             }),
         ];
+        let navigator = models.read(cx).navigator.clone();
+        subs.push(cx.observe(&navigator, |this, navigator, cx| {
+            let shown = navigator.read(cx).main().kind() == RouteKind::Connect;
+            if shown && !this.shown {
+                this.shown_again(cx);
+            }
+            this.shown = shown;
+        }));
+        let shown = navigator.read(cx).main().kind() == RouteKind::Connect;
         host.focus(window, cx);
         let servers = backend.saved_servers();
         let notices = backend.saved_file_notices();
@@ -142,6 +153,7 @@ impl ConnectView {
             _health_checks: Self::check_health_now_and_then(cx),
             import_offer: Vec::new(),
             import_card: ImportCard::Hidden,
+            shown,
             _import_read: Self::read_import_offer(cx),
             _subscriptions: subs,
         }
@@ -264,6 +276,28 @@ impl ConnectView {
             }
         }
         self.import_card = ImportCard::Done(done);
+        cx.notify();
+    }
+
+    /// The screen is kept while a server is open, and the saved servers
+    /// may have changed meanwhile (an import in Settings, Log out).
+    fn shown_again(&mut self, cx: &mut Context<Self>) {
+        self.servers = self.backend.saved_servers();
+        if self.import_card == ImportCard::Offer && self.backend.import_answered() {
+            self.import_card = ImportCard::Hidden;
+        }
+        // Settings read the current client again, and an import takes what
+        // was read last: the card must list the same servers.
+        self._import_read = Self::read_import_offer(cx);
+        let unasked: Vec<(String, String)> = self
+            .servers
+            .iter()
+            .filter(|s| !self.health.contains_key(&s.key))
+            .map(|s| (s.key.clone(), s.address.clone()))
+            .collect();
+        for (key, address) in unasked {
+            self.check_one(key, address, cx);
+        }
         cx.notify();
     }
 
@@ -971,13 +1005,27 @@ impl ConnectView {
         let me = cx.entity().downgrade();
         let card = match &self.import_card {
             ImportCard::Hidden => None,
-            ImportCard::Offer => Some(import_card::offer(
-                &self.import_offer,
-                &me,
-                self.flow.is_busy(),
-                cx,
-            )),
-            ImportCard::Done(done) => Some(import_card::done(done, &me, cx)),
+            ImportCard::Offer => {
+                let (later, now) = (me.clone(), me.clone());
+                Some(import_card::offer(
+                    &self.import_offer,
+                    self.flow.is_busy(),
+                    move |_, cx| {
+                        later.update(cx, |v, cx| v.decline_import(cx)).ok();
+                    },
+                    move |window, cx| {
+                        now.update(cx, |v, cx| v.import_now(window, cx)).ok();
+                    },
+                    cx,
+                ))
+            }
+            ImportCard::Done(done) => {
+                let close = me.clone();
+                let close = move |_: &mut Window, cx: &mut App| {
+                    close.update(cx, |v, cx| v.close_import(cx)).ok();
+                };
+                Some(import_card::done(done, close, cx))
+            }
         };
         let show_link = self.import_card == ImportCard::Hidden && !self.import_offer.is_empty();
         let empty = rows.is_empty() && card.is_none();
@@ -1036,7 +1084,10 @@ impl ConnectView {
                         }),
                     )
                     .when(show_link && !self.flow.is_busy(), |d| {
-                        d.child(import_card::link(&me, cx))
+                        let open = move |_: &mut Window, cx: &mut App| {
+                            me.update(cx, |v, cx| v.open_import(cx)).ok();
+                        };
+                        d.child(import_card::link(open, cx))
                     }),
             )
     }

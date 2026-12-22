@@ -123,6 +123,48 @@ pub enum Key {
     SearchJumpTo,
     /// No result matched.
     SearchNoResults,
+    /// The search field's placeholder in message search mode (UI-09).
+    SearchMessagesPlaceholder,
+    /// The results panel's title (UI-32).
+    SearchResultsTitle,
+    /// Scope: every channel.
+    SearchScopeServer,
+    /// Scope: the current channel.
+    SearchScopeChannel,
+    /// Sort: newest first.
+    SearchSortNewest,
+    /// Sort: best match first.
+    SearchSortBest,
+    /// A filter chip's remove button (tooltip).
+    SearchRemoveFilter,
+    /// The count line for one hit.
+    SearchCountOne,
+    /// The count line.
+    SearchCount,
+    /// The count line while more pages exist.
+    SearchCountMore,
+    /// A channel group's header.
+    SearchGroupHeader,
+    /// The line of a hit in a thread.
+    SearchInThread,
+    /// Loads the next page of hits.
+    SearchLoadMore,
+    /// Nothing matched.
+    SearchNone,
+    /// Under the no-results line.
+    SearchNoneHint,
+    /// The search could not be done.
+    SearchFailed,
+    /// Asks again after a failure.
+    SearchRetry,
+    /// The server's search limit was hit.
+    SearchRateLimited,
+    /// Best-match order shows one page only.
+    SearchTooBroad,
+    /// The server refused the query.
+    SearchBadFilter,
+    /// Under the list when a further page failed.
+    SearchMoreFailed,
     /// "Member List".
     MemberListToggle,
     /// "Direct".
@@ -483,7 +525,8 @@ pub enum Key {
     NoticeInThread,
     /// "Channel {id}": the name of a channel the client does not know.
     NoticeChannelFallback,
-    /// "Spoiler": what a hidden spoiler shows in a notification body.
+    /// "Spoiler": what a hidden spoiler shows in a notification
+    /// body and in a search result.
     NoticeSpoiler,
     /// "(spoiler)": what a hidden spoiler shows in a list's one-line
     /// preview.
@@ -675,6 +718,26 @@ pub enum Key {
     ImportDone,
     /// The link under Add Server that brings the card back.
     ImportLink,
+    /// Advanced section: the import.
+    ImportHeading,
+    /// What the import brings over.
+    ImportDesc,
+    /// Advanced: the button that opens the import card.
+    ImportOpen,
+    /// Advanced section.
+    StorageHeading,
+    /// Row label.
+    ClearImages,
+    /// What Clear image cache does.
+    ClearImagesDesc,
+    /// The clear button.
+    CacheClear,
+    /// The clear button while it runs.
+    CacheClearing,
+    /// The clear button after it worked.
+    CacheCleared,
+    /// The clear button after a file could not be removed.
+    CacheClearFailed,
     /// The row menu's tooltip.
     ServersMenu,
     /// "Remove server" (row menu).
@@ -1251,6 +1314,29 @@ fn english(key: Key) -> &'static str {
         Key::SearchJumpTo => "Jump to",
         Key::ChannelsMenu => "Channels",
         Key::SearchNoResults => "No matches",
+        Key::SearchMessagesPlaceholder => "Search messages (Ctrl+F)",
+        Key::SearchResultsTitle => "Search results",
+        Key::SearchScopeServer => "Whole server",
+        Key::SearchScopeChannel => "in #{channel}",
+        Key::SearchSortNewest => "Newest",
+        Key::SearchSortBest => "Best",
+        Key::SearchRemoveFilter => "Remove filter",
+        Key::SearchCountOne => "1 result",
+        Key::SearchCount => "{count} results",
+        Key::SearchCountMore => "{count}+ results",
+        Key::SearchGroupHeader => "# {name} \u{b7} {count}",
+        Key::SearchInThread => "in thread {name}",
+        Key::SearchLoadMore => "Load more",
+        Key::SearchNone => "No results found",
+        Key::SearchNoneHint => "Try fewer words or remove a filter.",
+        Key::SearchFailed => "Search failed",
+        Key::SearchRetry => "Retry",
+        Key::SearchRateLimited => "Too many searches. Try again in a moment.",
+        Key::SearchTooBroad => {
+            "Showing the best {count} matches. Add words or a filter to narrow it down."
+        }
+        Key::SearchBadFilter => "That filter isn't valid yet. Finish or remove it.",
+        Key::SearchMoreFailed => "Could not load more results.",
         Key::MemberListToggle => "Member List",
         Key::Direct => "Direct",
         Key::Connected => "Connected",
@@ -1520,6 +1606,20 @@ fn english(key: Key) -> &'static str {
         Key::ImportDoneSettings => "Your theme and other settings came along too.",
         Key::ImportDone => "Done",
         Key::ImportLink => "Import from the OwnCord app",
+        Key::ImportHeading => "Import",
+        Key::ImportDesc => {
+            "Bring over the saved servers, trusted certificates and settings of the OwnCord app on this PC."
+        }
+        Key::ImportOpen => "Import\u{2026}",
+        Key::StorageHeading => "Storage & cache",
+        Key::ClearImages => "Clear image cache",
+        Key::ClearImagesDesc => {
+            "Remove cached images and link previews. They will be re-downloaded as needed."
+        }
+        Key::CacheClear => "Clear",
+        Key::CacheClearing => "Clearing\u{2026}",
+        Key::CacheCleared => "Cleared!",
+        Key::CacheClearFailed => "Failed",
         Key::ServersMenu => "Server options",
         Key::ServersRemove => "Remove server",
         Key::ServersRemoveTitle => "Remove saved server?",

@@ -186,7 +186,7 @@ Settings rows are the settings tabs of the current client.
 | Settings tab: Notifications | partial: Desktop notifications and Unread badge switches (On / Off) that apply at once; sounds, taskbar flash and per-channel levels not started |
 | Settings tab: Keybinds | partial: read-only list of the working shortcuts (Quick switcher, previous / next channel, close overlay, edit last message) read from the keymap; rebinding, push to talk and global mute and deafen keys not started |
 | Settings tab: Streamer mode | not started |
-| Settings tab: Advanced | not started |
+| Settings tab: Advanced | partial: import from the current client again (shown while it has servers) and Clear image cache; developer mode, ask before switching servers, launch on login, tray, start minimized, activity sharing, clear logs and clear all not started |
 | Settings tab: Logs | not started |
 | Settings tab: About | partial: app version and licence; update check and links not started |
 | Settings overlay chrome | partial: window over the app (UI-15) from the user bar's gear, breadcrumb, search over tab names and settings, Escape and X close, nav with the signed-in user, Edit profile link, Log out and version; only built tabs are listed |
@@ -212,7 +212,7 @@ Settings rows are the settings tabs of the current client.
 
 | Feature | Status |
 | --- | --- |
-| Message search | partial: search request, filters, paging and results model (no results panel yet) |
+| Message search | partial: Ctrl+F searches in the top field and opens the UI-32 results panel (scope, sort, filter chips with remove, count, groups by channel, Load more, Up/Down/Enter or a click jumps to the message, and the searching, no results, failed, rate limited, too broad and bad filter states); left: the filter suggestions list under the field (UI-33), the wait in seconds on the rate-limited state (the transport does not surface `Retry-After` yet), and a hit in a thread opens its parent channel without a jump until threads arrive |
 | Quick switcher | not started |
 | Emoji / member / channel autocomplete | in progress: view model finds the `@`, `#` and `:` token at the caret and ranks members (recent authors first), `@everyone`/`@here` and roles by permission, channels and server emoji as today; the Unicode emoji catalog is built (D-165); the list (UI-30) above the main composer: headed sections (members with avatar, presence and @handle; roles with their color and member count; `@everyone`/`@here` with a note; channels with their type; emoji with their name), Up/Down move, Tab or Enter picks, Escape closes until the token changes; a picked member or role is sent as its id token while its `@name` stays whole, and the picks are kept with the draft. Not yet: server emoji in the `:` list, the list in the DM popup and the edit field, the edit field turning id tokens back into names |
 
