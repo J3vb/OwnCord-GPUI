@@ -630,12 +630,20 @@ pub(crate) fn search_panel(shell: &ServerShell, cx: &mut Context<ServerShell>) -
     // Scope: the channel searched, or the one open now.
     let open = shell.open_channel();
     let scoped = panel.scope;
-    let scope_name = scoped
-        .or(open)
-        .and_then(|id| shell.models.read(cx).tree.read(cx).channel(id).cloned())
-        .map(|ch| ch.name.to_string())
-        .unwrap_or_default();
     let scope_target = scoped.or(open);
+    let channel_name = scope_target
+        .and_then(|id| shell.models.read(cx).tree.read(cx).channel(id).cloned())
+        .map(|ch| ch.name.to_string());
+    // DMs are not in the channel tree, and take no "#".
+    let scope_label = match channel_name {
+        Some(name) => Text::new(Key::SearchScopeChannel).arg("channel", name),
+        None => {
+            let title = shell.open.as_ref().zip(scope_target).and_then(|(o, id)| {
+                super::dm_data::dm_title(shell.models.read(cx), o.session, id, cx)
+            });
+            Text::new(Key::SearchScopeDm).arg("name", title.unwrap_or_default().to_string())
+        }
+    };
     let scope = segmented(
         vec![
             (
@@ -646,9 +654,7 @@ pub(crate) fn search_panel(shell: &ServerShell, cx: &mut Context<ServerShell>) -
             ),
             (
                 "search-scope-channel",
-                Text::new(Key::SearchScopeChannel)
-                    .arg("channel", scope_name)
-                    .resolve(),
+                scope_label.resolve(),
                 scoped.is_some(),
                 listener(cx.listener(move |this, _, _, cx| this.set_scope(scope_target, cx))),
             ),

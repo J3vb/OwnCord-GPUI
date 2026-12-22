@@ -21,7 +21,7 @@ use super::composer_ring::ComposerRing;
 use super::message_actions::Replying;
 use super::messages::Names;
 use super::upload_tray::{FileSend, UploadTray};
-use crate::ChatActions;
+use crate::{ChatActions, SendRejected};
 
 /// The list, the reply and the sending of one message box.
 pub struct MessageBox {
@@ -40,6 +40,10 @@ pub struct MessageBox {
     _composer: Subscription,
     _keys: Subscription,
     _window: Option<Subscription>,
+    /// The texts last given back, as they stand at the front of their box.
+    given_back: Option<(DraftKey, String)>,
+    /// The text the box itself last put back.
+    restored: Option<String>,
 }
 
 impl MessageBox {
@@ -87,6 +91,8 @@ impl MessageBox {
             _composer: typed,
             _keys: keys,
             _window: None,
+            given_back: None,
+            restored: None,
         }
     }
 
@@ -125,6 +131,17 @@ impl MessageBox {
             || !self.composer.is_focused(window, cx)
             || self.composer.is_composing(cx)
         {
+            return false;
+        }
+        // The caret moves after this: look at the word again then.
+        if matches!(key, "left" | "right" | "home" | "end") {
+            cx.defer_in(window, Self::refresh_autocomplete);
+            return false;
+        }
+        // A click took the caret off the word: the key is the field's.
+        if matches!(key, "up" | "down" | "tab" | "enter") && !self.caret_in_token(window, cx) {
+            self.autocomplete_reset();
+            cx.notify();
             return false;
         }
         match key {
@@ -326,18 +343,39 @@ impl MessageBox {
             id: r.message,
             ping: r.ping,
         });
+        let typed = self.draft(cx);
         let files = tray.update(cx, |t, cx| t.send(&text, reply, window, cx));
         let sent = match (files, reply) {
-            (FileSend::Sent, _) => Ok(()),
+            (FileSend::Sent, _) => Ok(None),
             (FileSend::Kept, _) => return false,
             (FileSend::NoFiles, _) if nothing => return false,
-            (FileSend::NoFiles, Some(to)) => self.chat.send_reply(session, channel, text, to, cx),
-            (FileSend::NoFiles, None) => self.chat.send_message(session, channel, text, cx),
+            (FileSend::NoFiles, Some(to)) => self
+                .chat
+                .send_reply(session, channel, text, to, cx)
+                .map(Some),
+            (FileSend::NoFiles, None) => {
+                self.chat.send_message(session, channel, text, cx).map(Some)
+            }
         };
-        if let Err(why) = sent {
-            self.ring.update(cx, |r, cx| r.refuse(why, cx));
-            cx.notify();
-            return false;
+        let answer = match sent {
+            Ok(answer) => answer,
+            Err(why) => {
+                self.ring.update(cx, |r, cx| r.refuse(why, cx));
+                cx.notify();
+                return false;
+            }
+        };
+        if let Some(answer) = answer {
+            let at = DraftKey { session, channel };
+            cx.spawn_in(window, async move |this, cx| {
+                if let Err(why) = answer.await {
+                    this.update_in(cx, |this, window, cx| {
+                        this.give_back(at, typed, why, window, cx);
+                    })
+                    .ok();
+                }
+            })
+            .detach();
         }
         self.composer.set_value("", window, cx);
         self.ring.update(cx, ComposerRing::cleared);
@@ -347,6 +385,76 @@ impl MessageBox {
         self.keep_draft(cx);
         cx.notify();
         true
+    }
+
+    /// Whether `text` is what the box itself put back: not typing.
+    pub(super) fn restored(&self, text: &str) -> bool {
+        self.restored.as_deref() == Some(text)
+    }
+
+    /// The outbox did not take a message the box had let go: it goes back,
+    /// in front of anything typed since, to the box or to its conversation's
+    /// draft.
+    fn give_back(
+        &mut self,
+        at: DraftKey,
+        mut draft: Draft,
+        why: SendRejected,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let here = self.at == Some((at.session, at.channel));
+        let drafts = self.models.read(cx).drafts.clone();
+        let since = if here {
+            self.composer.end_composition(window, cx);
+            let since = self.draft(cx);
+            self.composer.set_value("", window, cx);
+            since
+        } else {
+            drafts.update(cx, |d, _| d.take(at))
+        };
+        // Refused after an earlier one that is still at the front: it goes
+        // behind that one, in the order they were sent.
+        let earlier = self
+            .given_back
+            .take()
+            .filter(|(key, block)| {
+                *key == at
+                    && since
+                        .text
+                        .strip_prefix(block.as_str())
+                        .is_some_and(|rest| rest.is_empty() || rest.starts_with('\n'))
+            })
+            .map_or(0, |(_, block)| block.len());
+        let (block, typed_since) = since.text.split_at(earlier);
+        let block = match block.is_empty() {
+            true => std::mem::take(&mut draft.text),
+            false => format!("{block}\n{}", draft.text),
+        };
+        self.given_back = Some((at, block.clone()));
+        draft.text = block;
+        let typed_since = typed_since.trim_start_matches('\n');
+        if !typed_since.is_empty() {
+            draft.text.push('\n');
+            draft.text.push_str(typed_since);
+        }
+        draft.picks.extend(since.picks);
+        draft.reply = since.reply.or(draft.reply);
+        if here {
+            self.restored = Some(draft.text.clone());
+            drafts.update(cx, |d, _| d.set(at, draft));
+            self.enter(at.session, at.channel, window, cx);
+            self.keep_draft(cx);
+            // Deferred: the composer reports the text just put back as a
+            // change, which would clear the line.
+            let ring = self.ring.clone();
+            cx.defer(move |cx| ring.update(cx, |r, cx| r.refuse(why, cx)));
+            cx.notify();
+        } else {
+            self.chat
+                .keep_draft(at.session, at.channel, draft.clone().into(), cx);
+            drafts.update(cx, |d, _| d.set(at, draft));
+        }
     }
 }
 

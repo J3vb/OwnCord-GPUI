@@ -24,8 +24,8 @@ use std::time::{Duration, Instant};
 use crate::message_row::RowLook;
 use crate::theme::{Theme, ThemeTokens};
 use gpui::{
-    AnyElement, App, Context, Div, Entity, EventEmitter, InteractiveElement as _, IntoElement,
-    ListAlignment, ListOffset, ListState, ParentElement as _, Pixels, Render,
+    AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle, InteractiveElement as _,
+    IntoElement, ListAlignment, ListOffset, ListState, ParentElement as _, Pixels, Render,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, div, list, point,
     px,
 };
@@ -75,6 +75,12 @@ pub enum MessageListEvent {
     AtLiveEdge,
     /// Whether the reader is at the live edge changed (read state).
     AtBottom(bool),
+    /// The held row ([`MessageList::hold_row`]) left the window: its
+    /// message was deleted, or the row was let go.
+    HeldRowGone {
+        /// Whether the message was deleted.
+        deleted: bool,
+    },
     /// A newer message than before came into view short of the live edge
     /// (reading through unread messages).
     Seen(MessageId),
@@ -138,6 +144,11 @@ pub struct Anchor {
 
 /// One conversation's message list.
 pub struct MessageList {
+    /// The reader asked for the newest messages and has not moved since:
+    /// the page that brings them is shown at its end.
+    to_end: bool,
+    /// The row the list keeps drawing because it has the focus.
+    held: Option<(MessageKey, FocusHandle)>,
     window: Entity<MessageWindow>,
     list: ListState,
     /// The keys of the list's items, as of the last applied batch: between
@@ -146,6 +157,8 @@ pub struct MessageList {
     keys: Vec<MessageKey>,
     render_row: RenderRow,
     at_bottom: bool,
+    /// The window reaches the newest message: the list may follow its end.
+    attached: bool,
     away: bool,
     /// The newest message that came into view.
     seen: Option<MessageId>,
@@ -178,10 +191,14 @@ impl MessageList {
             w.take_changes();
             keys_of(w)
         });
+        let attached = window.read(cx).newer() == HistoryEdge::End;
         let count = keys.len();
         let list = ListState::new(count, ListAlignment::Bottom, OVERDRAW);
         list.set_follow_mode(gpui::FollowMode::Tail);
         list.scroll_to_end();
+        if !attached {
+            list.set_follow_mode(gpui::FollowMode::Normal);
+        }
         // GPUI calls the handler with the list state borrowed (G-223): the
         // handler reads the event, never the state.
         let this = cx.entity().downgrade();
@@ -191,7 +208,12 @@ impl MessageList {
                 near_end: ev.visible_range.end.saturating_add(PAGE_AHEAD_ROWS) >= ev.count,
                 following: ev.is_following_tail,
             };
-            this.update(cx, |l, cx| l.check_edges(view, cx)).ok();
+            this.update(cx, |l, cx| {
+                // The reader scrolls: no longer on the way to the newest.
+                l.to_end = false;
+                l.check_edges(view, cx);
+            })
+            .ok();
         });
         let changes = cx.observe(&window, |this, _, cx| this.apply_changes(cx));
         // Another text size or density changes every row's height.
@@ -210,13 +232,16 @@ impl MessageList {
             list,
             keys,
             render_row,
-            at_bottom: true,
+            at_bottom: attached,
+            attached,
             away: false,
             seen: None,
             bottom_padding: px(0.),
             retried: (None, None),
             render_start: None,
             look: Rc::default(),
+            held: None,
+            to_end: false,
             main: false,
             width: px(0.),
             _changes: changes,
@@ -307,10 +332,35 @@ impl MessageList {
     /// keyboard on a row above the fold).
     pub fn reveal_key(&mut self, key: MessageKey, cx: &mut Context<Self>) {
         if let Some(ix) = self.keys.iter().position(|k| *k == key) {
+            self.to_end = false;
             // Following the tail would pull the list back down.
             self.list.pause_following_tail();
             self.list.scroll_to_reveal_item(ix);
             cx.notify();
+        }
+    }
+
+    /// Holds the row that has the focus (a message being edited): the list
+    /// goes on drawing it out of view, so it keeps the focus.
+    pub fn hold_row(&mut self, row: Option<(MessageKey, FocusHandle)>, cx: &mut Context<Self>) {
+        self.held = row;
+        self.keep_held();
+        cx.notify();
+    }
+
+    /// Ties the focus to the held row's item: a splice or reset loses it.
+    fn keep_held(&self) {
+        let Some((key, focus)) = &self.held else {
+            return;
+        };
+        let Some(ix) = self.keys.iter().position(|k| k == key) else {
+            return;
+        };
+        let top = self.list.logical_scroll_top();
+        self.list
+            .splice_focusable(ix..ix + 1, [Some(focus.clone())]);
+        if !self.list.is_following_tail() && top.item_ix == ix {
+            self.list.scroll_to(top);
         }
     }
 
@@ -342,6 +392,7 @@ impl MessageList {
         let Some(item_ix) = self.keys.iter().position(|k| *k == anchor.key) else {
             return false;
         };
+        self.to_end = false;
         self.list.scroll_to(ListOffset {
             item_ix,
             offset_in_item: anchor.offset,
@@ -352,11 +403,44 @@ impl MessageList {
         true
     }
 
-    /// Scrolls to the live edge and follows it.
+    /// Goes to the newest messages: the end of the held rows, and of the
+    /// page that replaces them when the list is deep in history.
     pub fn scroll_to_end(&mut self, cx: &mut Context<Self>) {
-        self.list.set_follow_mode(gpui::FollowMode::Tail);
+        self.to_end = true;
+        self.follow_end(cx);
+    }
+
+    /// Scrolls to the end of the held rows, and follows it where that is
+    /// the live edge.
+    fn follow_end(&mut self, cx: &mut Context<Self>) {
+        self.list.set_follow_mode(if self.attached {
+            gpui::FollowMode::Tail
+        } else {
+            gpui::FollowMode::Normal
+        });
         self.list.scroll_to_end();
         cx.notify();
+    }
+
+    /// Ties the view to a row. Deep in history a list at the end of its
+    /// rows would otherwise stay at the end as pages arrive below, and so
+    /// ask for the next one, up to the present.
+    fn hold_still(&self) {
+        self.list.set_follow_mode(gpui::FollowMode::Normal);
+        // Tied to a row already. After a reset no row is measured, so the
+        // heights below would say "at the end" for any row.
+        if self.list.logical_scroll_top().item_ix < self.list.item_count() {
+            return;
+        }
+        let end = self.list.max_offset_for_scrollbar().y + self.bottom_padding;
+        let top = -self.list.scroll_px_offset_for_scrollbar().y;
+        // Short of the very end by enough to be neither "stick to the
+        // bottom" nor a drag to the end.
+        let hold = end - px(2.);
+        if top >= hold {
+            self.list
+                .set_offset_from_scrollbar(point(px(0.), -hold.max(px(0.))));
+        }
     }
 
     /// Scrolls one page towards older or newer rows: [`PAGE_FRACTION`] of
@@ -370,6 +454,7 @@ impl MessageList {
         if page <= px(0.) || (following && towards == Page::Newer) {
             return;
         }
+        self.to_end = false;
         let end = self.list.max_offset_for_scrollbar().y + self.bottom_padding;
         let top = if following {
             // The list names the end of its rows as its top here (G-632).
@@ -378,7 +463,7 @@ impl MessageList {
             -self.list.scroll_px_offset_for_scrollbar().y
         };
         match towards {
-            Page::Newer if top + page >= end => self.scroll_to_end(cx),
+            Page::Newer if top + page >= end => self.follow_end(cx),
             Page::Newer => self.list.scroll_by(page),
             Page::Older => self
                 .list
@@ -394,13 +479,35 @@ impl MessageList {
         // ListState's own.
         let before = self.anchor();
         let changes = self.window.update(cx, |w, _| w.take_changes());
-        if !changes.is_empty() {
-            self.keys = keys_of(self.window.read(cx));
+        let old_keys = match changes.is_empty() {
+            true => None,
+            false => Some(std::mem::replace(
+                &mut self.keys,
+                keys_of(self.window.read(cx)),
+            )),
+        };
+        let attached = self.window.read(cx).newer() == HistoryEdge::End;
+        let was_attached = std::mem::replace(&mut self.attached, attached);
+        if !was_attached && !changes.is_empty() {
+            self.hold_still();
         }
         let mut reset = false;
+        // The held row's item, followed through the splices; lost when one
+        // replaces it.
+        let mut held_at = self.held_at(&old_keys);
+        let mut held_lost = false;
         for change in changes {
             match change {
-                ListChange::Splice { range, count } => self.list.splice(range, count),
+                ListChange::Splice { range, count } => {
+                    if let Some(ix) = held_at.as_mut() {
+                        if range.contains(ix) {
+                            held_lost = true;
+                        } else if range.end <= *ix {
+                            *ix = *ix - range.len() + count;
+                        }
+                    }
+                    self.list.splice(range, count);
+                }
                 ListChange::Changed { range } => self.list.remeasure_items(range),
                 ListChange::Reset { count } => {
                     self.list.reset(count);
@@ -409,9 +516,25 @@ impl MessageList {
             }
         }
         if reset {
-            self.restore(before);
+            self.restore(before.filter(|_| !self.to_end));
         }
+        self.check_held(reset || held_lost || held_at.is_none(), cx);
+        if !attached {
+            self.list.set_follow_mode(gpui::FollowMode::Normal);
+        } else if !was_attached {
+            // Still at the end after asking for the newest: follow it.
+            let at = self.list.logical_scroll_top();
+            self.list.set_follow_mode(gpui::FollowMode::Tail);
+            if self.to_end && at.item_ix >= self.list.item_count() {
+                self.list.scroll_to_end();
+            } else {
+                self.list.scroll_to(at);
+            }
+        }
+        // The newest are here.
+        self.to_end &= !attached;
         if let Some(jump) = self.window.update(cx, |w, _| w.take_jump()) {
+            self.to_end = false;
             let key = MessageKey::Server(jump.message);
             let at = self.keys.iter().position(|k| *k == key);
             if let (true, Some(ix)) = (jump.landing == JumpLanding::Found, at) {
@@ -432,6 +555,35 @@ impl MessageList {
         let view = self.viewport();
         self.check_edges(view, cx);
         cx.notify();
+    }
+
+    /// Where the held row was before the changes (`old` is `None` when
+    /// there are none).
+    fn held_at(&self, old: &Option<Vec<MessageKey>>) -> Option<usize> {
+        let (key, _) = self.held.as_ref()?;
+        let keys = old.as_deref().unwrap_or(&self.keys);
+        keys.iter().position(|k| k == key)
+    }
+
+    fn check_held(&mut self, lost: bool, cx: &mut Context<Self>) {
+        let Some((key, _)) = &self.held else {
+            return;
+        };
+        if self.keys.contains(key) {
+            if lost {
+                self.keep_held();
+            }
+            return;
+        }
+        let deleted = match key {
+            MessageKey::Server(id) => self.window.read(cx).was_deleted(*id),
+            _ => false,
+        };
+        // An empty window is being loaded again: the row may come back.
+        if deleted || !self.keys.is_empty() {
+            self.held = None;
+            cx.emit(MessageListEvent::HeldRowGone { deleted });
+        }
     }
 
     /// After a reset: back to the anchored message, or the nearest newer

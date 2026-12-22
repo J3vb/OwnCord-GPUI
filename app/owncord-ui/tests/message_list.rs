@@ -635,3 +635,152 @@ fn a_page_keeps_the_last_lines_in_view(cx: &mut TestAppContext) {
     page(&mut o, Page::Older);
     assert_eq!(o.anchor(), top);
 }
+
+/// Deep in history, reaching the end of the held rows leaves the reader
+/// there when the next page arrives, and does not ask for one after another.
+#[gpui::test]
+fn a_newer_page_arrives_below_the_reader(cx: &mut TestAppContext) {
+    let mut o = open(cx);
+    o.apply(
+        2,
+        DeltaKind::WindowSnapshot {
+            window: w(),
+            rev: Rev(2),
+            rows: o.rows[0..100].to_vec().into(),
+            stale: false,
+        },
+    );
+    o.apply(
+        2,
+        DeltaKind::HistoryChanged {
+            window: w(),
+            older: HistoryEdge::End,
+            newer: HistoryEdge::More,
+        },
+    );
+    o.vcx.update(|_, cx| {
+        o.list.update(cx, MessageList::scroll_to_end);
+    });
+    o.vcx.run_until_parked();
+    let last = o.rows[99].key;
+    let y = o.bounds(last).origin.y;
+    o.apply(
+        3,
+        DeltaKind::MessagesAppended {
+            window: w(),
+            rows: o.rows[100..200].to_vec(),
+        },
+    );
+    assert!(
+        (o.bounds(last).origin.y - y).abs() <= px(3.),
+        "the reader stays"
+    );
+    assert!(!o.vcx.read_entity(&o.list, |l, _| l.at_bottom()));
+
+    // The last page reaches the present; scrolling down follows again.
+    o.apply(
+        4,
+        DeltaKind::HistoryChanged {
+            window: w(),
+            older: HistoryEdge::End,
+            newer: HistoryEdge::End,
+        },
+    );
+    assert!(!o.vcx.read_entity(&o.list, |l, _| l.at_bottom()));
+    for _ in 0..20 {
+        o.wheel(-1_000.);
+    }
+    assert!(o.vcx.read_entity(&o.list, |l, _| l.at_bottom()));
+}
+
+/// Detached on rows 101..=200, deep in history.
+fn detached(o: &mut Open) {
+    o.apply(
+        2,
+        DeltaKind::WindowSnapshot {
+            window: w(),
+            rev: Rev(2),
+            rows: o.rows[0..100].to_vec().into(),
+            stale: false,
+        },
+    );
+    o.apply(
+        2,
+        DeltaKind::HistoryChanged {
+            window: w(),
+            older: HistoryEdge::End,
+            newer: HistoryEdge::More,
+        },
+    );
+}
+
+#[gpui::test]
+fn asking_for_the_newest_from_deep_history_lands_at_the_end(cx: &mut TestAppContext) {
+    let mut o = open(cx);
+    detached(&mut o);
+    o.vcx.update(|_, cx| {
+        o.list.update(cx, MessageList::scroll_to_end);
+    });
+    o.vcx.run_until_parked();
+    // The sent message shows before the newest page is read.
+    o.apply(
+        3,
+        DeltaKind::MessagesAppended {
+            window: w(),
+            rows: o.rows[299..].to_vec(),
+        },
+    );
+    o.apply(
+        4,
+        DeltaKind::WindowSnapshot {
+            window: w(),
+            rev: Rev(4),
+            rows: o.rows[200..].to_vec().into(),
+            stale: false,
+        },
+    );
+    o.apply(
+        4,
+        DeltaKind::HistoryChanged {
+            window: w(),
+            older: HistoryEdge::More,
+            newer: HistoryEdge::End,
+        },
+    );
+    assert!(o.vcx.read_entity(&o.list, |l, _| l.at_bottom()));
+}
+
+#[gpui::test]
+fn changes_before_a_redraw_keep_a_reader_deep_in_history(cx: &mut TestAppContext) {
+    let mut o = open(cx);
+    detached(&mut o);
+    for _ in 0..3 {
+        o.wheel(200.);
+    }
+    let before = o.vcx.read_entity(&o.list, |l, _| l.anchor().map(|a| a.key));
+    let snapshot = DeltaKind::WindowSnapshot {
+        window: w(),
+        rev: Rev(5),
+        rows: o.rows[0..100].to_vec().into(),
+        stale: false,
+    };
+    let change = DeltaKind::MessageReplaced {
+        window: w(),
+        row: Arc::clone(&o.rows[10]),
+    };
+    let window = o.window.clone();
+    let apply = move |window: &Entity<MessageWindow>, rev, kind, cx: &mut gpui::App| {
+        window.update(cx, |win, cx| {
+            win.apply(&delta(rev, kind));
+            cx.notify();
+        });
+    };
+    o.vcx.cx.update(|cx| {
+        apply(&window, 5, snapshot, cx);
+        // After the list saw the first batch, before the next frame.
+        cx.defer(move |cx| apply(&window, 6, change, cx));
+    });
+    o.vcx.run_until_parked();
+    let after = o.vcx.read_entity(&o.list, |l, _| l.anchor().map(|a| a.key));
+    assert_eq!(after, before);
+}

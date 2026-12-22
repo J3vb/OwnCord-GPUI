@@ -5,14 +5,14 @@ use std::rc::Rc;
 
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, WeakEntity,
-    Window, div, prelude::FluentBuilder as _,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, Task,
+    WeakEntity, Window, div, prelude::FluentBuilder as _,
 };
 use owncord_client::types::{
     ActionOutcome, ChannelId, MAX_THREAD_NAME_CHARS, SessionId, ThreadAction, ThreadRow,
     WsErrorCode, thread_name_is_valid,
 };
-use owncord_ui::{FieldEvent, Key, OverlayHost, Text, TextField, Theme};
+use owncord_ui::{FieldEvent, Key, OverlayHost, Text, TextField, Theme, Toast, ToastKind};
 
 use super::group_dialogs::{buttons, close_later, error_line, frame, present};
 use super::shell::ServerShell;
@@ -32,6 +32,16 @@ pub(crate) fn edit_error(outcome: Option<ActionOutcome>) -> Option<Key> {
         Some(ActionOutcome::NotSent) => Some(Key::ThreadCreateOffline),
         Some(ActionOutcome::Refused(None)) | None => Some(Key::ThreadEditFailed),
     }
+}
+
+/// Says with a notice why a change to a thread did not go through.
+pub(super) fn report(answer: Task<Option<ActionOutcome>>, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        if let Some(key) = edit_error(answer.await) {
+            cx.update(|cx| Toast::new(ToastKind::Error, Text::new(key)).show(cx));
+        }
+    })
+    .detach();
 }
 
 /// "Rename thread" over the shell: a refusal shows in place and keeps the

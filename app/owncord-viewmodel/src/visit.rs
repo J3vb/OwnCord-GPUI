@@ -24,6 +24,8 @@ pub enum OpenAt {
     Line(MessageKey),
     /// Where the reader left it, or at the newest message: nothing unread.
     End,
+    /// A jump to a message already placed it: nothing moves.
+    Jump,
 }
 
 /// The unread bar over the list.
@@ -77,6 +79,16 @@ impl Visit {
             return None;
         }
         let loaded = !w.is_empty() || w.older() == HistoryEdge::End;
+        let jumped = w
+            .highlight()
+            .is_some_and(|m| w.rows().iter().any(|r| r.row.server_id() == Some(m)));
+        if jumped {
+            self.placed = true;
+            if self.line.is_none() {
+                self.unread = 0;
+            }
+            return Some(OpenAt::Jump);
+        }
         // A window painted from an earlier visit does not hold what arrived
         // since: with something unread, wait for the fresh rows.
         if !loaded || (self.unread > 0 && self.line.is_none() && w.is_stale()) {
@@ -208,7 +220,7 @@ impl Visit {
 #[cfg(test)]
 mod tests {
     use jiff::tz::TimeZone;
-    use owncord_client::types::{Delta, DeltaKind, Rev, SessionId, WindowKey};
+    use owncord_client::types::{Delta, DeltaKind, JumpLanding, Rev, SessionId, WindowKey};
 
     use super::*;
     use crate::fixtures;
@@ -318,6 +330,28 @@ mod tests {
         assert_eq!(v.follow(&window(0, MORE, END, false), None), None);
         let empty = window(0, END, END, false);
         assert_eq!(v.follow(&empty, None), Some(OpenAt::End));
+    }
+
+    /// A jump into a conversation with something unread wins over the NEW
+    /// line, which stays where it belongs.
+    #[test]
+    fn a_jump_places_the_conversation_and_keeps_the_line() {
+        let mut w = window(6, END, END, false);
+        let target = id(&w, 1);
+        w.apply(&Delta {
+            session_id: SessionId::new(1).unwrap(),
+            rev: Rev(2),
+            kind: DeltaKind::JumpTarget {
+                window: w.key(),
+                message: target,
+                landing: JumpLanding::Found,
+            },
+        });
+        let mut v = Visit::new();
+        v.counters(unread(2, Some(id(&w, 3))));
+        assert_eq!(v.follow(&w, None), Some(OpenAt::Jump));
+        assert_eq!(v.line(), Some(id(&w, 4)));
+        assert_eq!(v.follow(&w, None), None);
     }
 
     #[test]

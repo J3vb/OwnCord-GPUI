@@ -11,8 +11,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use feat_chat::{
-    ChatActions, Dismissal, DmAction, DmDone, GroupCreated, RequestAccepted, SendRejected,
-    ServerShell,
+    ChatActions, Dismissal, DmAction, DmDone, GroupCreated, RequestAccepted, SendAnswer,
+    SendRejected, ServerShell,
 };
 use gpui::{
     App, AppContext as _, Bounds, Entity, Pixels, Size, TestAppContext, VisualTestContext, px, size,
@@ -84,9 +84,9 @@ impl ChatActions for Chat {
         channel: ChannelId,
         text: String,
         _: &mut App,
-    ) -> Result<(), SendRejected> {
+    ) -> Result<SendAnswer, SendRejected> {
         self.0.0.borrow_mut().push((session, channel, text));
-        Ok(())
+        Ok(SendAnswer::ready(Ok(())))
     }
     fn jump_to_message(&self, _: SessionId, _: WindowKey, _: MessageId, _: &mut App) {}
     fn load_older(&self, _: SessionId, _: WindowKey, _: &mut App) {}
@@ -122,10 +122,10 @@ impl ChatActions for Chat {
         text: String,
         to: ReplyTo,
         _: &mut App,
-    ) -> Result<(), SendRejected> {
+    ) -> Result<SendAnswer, SendRejected> {
         self.0.17.borrow_mut().push((channel, to.id));
         self.0.0.borrow_mut().push((session, channel, text));
-        Ok(())
+        Ok(SendAnswer::ready(Ok(())))
     }
     fn thread_action(
         &self,

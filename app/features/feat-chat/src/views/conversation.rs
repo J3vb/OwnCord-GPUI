@@ -166,7 +166,7 @@ impl Conversation {
                     p.list.update(cx, |l, cx| l.return_to(place, cx));
                 }
             }
-            None => {}
+            Some(OpenAt::Jump) | None => {}
         }
         self.set_reading(cx);
         if before != (self.visit.bar(), self.visit.below(), self.visit.attached()) {
@@ -384,9 +384,7 @@ impl Conversation {
             .occlude()
             .hover(move |s| s.bg(c.bg_hover).text_color(c.text_normal))
             .tooltip(tooltip(Text::new(Key::ToNewest).resolve()))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.parts.list.update(cx, MessageList::scroll_to_end);
-            }))
+            .on_click(cx.listener(|this, _, _, cx| this.show_newest(cx)))
             .child(icon(IconName::ArrowDown).size(px(18.)))
             .when(below > 0, |d| {
                 d.child(

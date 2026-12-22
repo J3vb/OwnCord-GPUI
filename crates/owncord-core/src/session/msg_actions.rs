@@ -12,7 +12,7 @@ use owncord_proto::payloads::{
 };
 use owncord_proto::{ChannelId, MessageId, RequestId};
 use owncord_transport::TransportError;
-use tokio::sync::{Semaphore, oneshot};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 use tokio::time::Instant;
 
 use super::{Live, Task, write};
@@ -23,12 +23,26 @@ use crate::history::HistoryQuery;
 use crate::rows::MessageRow;
 use crate::state::RecheckTicket;
 
-/// Pin calls and pin list reads running at once; one past it is not sent.
+/// Pin calls running at once; one past it is not sent.
 pub(super) const MAX_ACTION_CALLS: usize = 4;
+/// Side reads (pins, one message, threads) running at once; the rest wait.
+pub(super) const MAX_READ_CALLS: usize = 4;
+/// Reads of who reacted running at once, apart from the other reads.
+pub(super) const MAX_HOVER_CALLS: usize = 2;
+/// The longest a read waits for a slot.
+const SLOT_WAIT: Duration = Duration::from_secs(10);
 /// Recheck reads running at once; the rest wait their turn.
 pub(super) const MAX_RECHECK_CALLS: usize = 2;
 /// A recheck read that failed waits this long per earlier attempt.
 const RECHECK_RETRY_DELAY: Duration = Duration::from_secs(2);
+
+/// A slot among `calls`, waited for; `None` after [`SLOT_WAIT`].
+pub(super) async fn slot(calls: Arc<Semaphore>) -> Option<OwnedSemaphorePermit> {
+    tokio::time::timeout(SLOT_WAIT, calls.acquire_owned())
+        .await
+        .ok()?
+        .ok()
+}
 
 /// The limits on [`MAX_ACTION_CALLS`] and [`MAX_RECHECK_CALLS`].
 pub(super) fn call_limits() -> (Arc<Semaphore>, Arc<Semaphore>) {
@@ -233,12 +247,13 @@ impl Task {
         channel: ChannelId,
         reply: oneshot::Sender<Result<Vec<Arc<MessageRow>>, ApiError>>,
     ) {
-        let Ok(permit) = Arc::clone(&self.action_calls).try_acquire_owned() else {
-            let _ = reply.send(Err(ApiError::Transport(TransportError::Closed)));
-            return;
-        };
+        let calls = Arc::clone(&self.read_calls);
         let history = Arc::clone(&self.history);
         self.aux.spawn(async move {
+            let Some(permit) = slot(calls).await else {
+                let _ = reply.send(Err(ApiError::Transport(TransportError::Closed)));
+                return;
+            };
             let result = history.pins(channel).await;
             drop(permit);
             let rows = result.map(|page| {
@@ -258,13 +273,14 @@ impl Task {
         message: MessageId,
         reply: oneshot::Sender<Result<Option<Arc<MessageRow>>, ApiError>>,
     ) {
-        let Ok(permit) = Arc::clone(&self.action_calls).try_acquire_owned() else {
-            let _ = reply.send(Err(ApiError::Transport(TransportError::Closed)));
-            return;
-        };
+        let calls = Arc::clone(&self.read_calls);
         let query = HistoryQuery::Message(message);
         let read = self.history.fetch(channel, query);
         self.aux.spawn(async move {
+            let Some(permit) = slot(calls).await else {
+                let _ = reply.send(Err(ApiError::Transport(TransportError::Closed)));
+                return;
+            };
             let result = read.await;
             drop(permit);
             let row = result.map(|page| {
@@ -283,12 +299,13 @@ impl Task {
         emoji: &str,
         reply: oneshot::Sender<Result<Vec<ReactionUser>, ApiError>>,
     ) {
-        let Ok(permit) = Arc::clone(&self.action_calls).try_acquire_owned() else {
-            let _ = reply.send(Err(ApiError::Transport(TransportError::Closed)));
-            return;
-        };
+        let calls = Arc::clone(&self.hover_calls);
         let read = self.history.reaction_users(channel, message, emoji);
         self.aux.spawn(async move {
+            let Some(permit) = slot(calls).await else {
+                let _ = reply.send(Err(ApiError::Transport(TransportError::Closed)));
+                return;
+            };
             let result = read.await;
             drop(permit);
             let _ = reply.send(result.map(|r| r.users));

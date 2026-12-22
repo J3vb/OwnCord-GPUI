@@ -17,8 +17,8 @@ use owncord_client::types::{
 use owncord_ui::components::{HoverBar, HoverButton, MenuSource};
 use owncord_ui::kit::{ButtonKind, IconName, MenuItem};
 use owncord_ui::{
-    ComposerEditor, ComposerEvent, ConfirmDialog, Key, MenuKey, MessageList, Text, Theme, Toast,
-    ToastKind,
+    ComposerEditor, ComposerEvent, ConfirmDialog, Key, MenuKey, MessageList, MessageListEvent,
+    Text, Theme, Toast, ToastKind,
 };
 use owncord_viewmodel::autocomplete::{PickedMention, apply_picked_mentions, readable_mentions};
 use owncord_viewmodel::now_unix_ms;
@@ -118,7 +118,20 @@ pub(crate) struct Editing {
     picks: Vec<PickedMention>,
     /// The line under the field (too long, or not taken by the server).
     error: Option<Text>,
+    session: SessionId,
+    /// The list that draws the field.
+    list: Entity<MessageList>,
     _events: Subscription,
+    _row_gone: Subscription,
+}
+
+/// The changed text of an edit that was closed without saving or
+/// cancelling.
+pub(crate) struct UnsavedEdit {
+    /// The message's text when the edit began: a message changed since
+    /// then is edited from its new text.
+    base: String,
+    content: String,
 }
 
 impl Editing {
@@ -329,7 +342,71 @@ impl ServerShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_edit(row, &row.content, window, cx);
+        if let Some(e) = self.editing.as_ref()
+            && e.row.key == row.key
+            && e.row.channel == row.channel
+        {
+            e.field.focus(window, cx);
+            return;
+        }
+        let kept = self
+            .open
+            .as_ref()
+            .zip(row.server_id())
+            .and_then(|(o, id)| self.unsaved_edits.get(&(o.session, id)))
+            .filter(|u| u.base == *row.content)
+            .map(|u| u.content.clone());
+        let content = kept.unwrap_or_else(|| row.content.to_string());
+        self.open_edit(row, &content, window, cx);
+    }
+
+    /// Closes the edit field, keeping a changed text for the next time the
+    /// message is edited.
+    fn end_edit(&mut self, cx: &mut Context<Self>) -> Option<Editing> {
+        let e = self.editing.take()?;
+        e.list.update(cx, |l, cx| l.hold_row(None, cx));
+        let text = apply_picked_mentions(e.field.value(cx).trim(), &e.picks);
+        if let Some(id) = e.row.server_id()
+            && !text.is_empty()
+            && text != *e.row.content
+        {
+            let base = e.row.content.to_string();
+            self.unsaved_edits.insert(
+                (e.session, id),
+                UnsavedEdit {
+                    base,
+                    content: text,
+                },
+            );
+        }
+        Some(e)
+    }
+
+    /// The edited message left the list: deleted, or its row let go.
+    fn edit_row_gone(&mut self, deleted: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let focused = self
+            .editing
+            .as_ref()
+            .is_some_and(|e| e.field.is_focused(window, cx));
+        let Some(e) = self.end_edit(cx) else {
+            return;
+        };
+        if focused {
+            match self.shown(e.row.channel, cx) {
+                Some(p) => p.message_box.read(cx).composer.clone().focus(window, cx),
+                None => self.composer.focus(window, cx),
+            }
+        }
+        if deleted && let Some(id) = e.row.server_id() {
+            self.unsaved_edits.remove(&(e.session, id));
+        }
+        let key = if deleted {
+            Key::ToastEditDeleted
+        } else {
+            Key::ToastEditRowGone
+        };
+        Toast::new(ToastKind::Warning, Text::new(key)).show(cx);
+        cx.notify();
     }
 
     fn open_edit(
@@ -339,13 +416,15 @@ impl ServerShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(shown) = self
+        let Some(((shown, id), session)) = self
             .shown(row.channel, cx)
-            .filter(|_| row.server_id().is_some())
+            .zip(row.server_id())
+            .zip(self.open.as_ref().map(|o| o.session))
         else {
             return;
         };
-        let old = self.editing.take().map(|e| Arc::clone(&e.row));
+        let old = self.end_edit(cx).map(|e| e.row);
+        self.unsaved_edits.remove(&(session, id));
         let field = ComposerEditor::new(Text::new(Key::EditLabel), window, cx);
         field.focus(window, cx);
         let (text, picks) = {
@@ -363,12 +442,25 @@ impl ServerShell {
             }
         });
         self.sent_edit = None;
+        let row_gone = cx.subscribe_in(
+            &shown.list,
+            window,
+            |this, _, ev: &MessageListEvent, window, cx| {
+                if let MessageListEvent::HeldRowGone { deleted } = *ev {
+                    this.edit_row_gone(deleted, window, cx);
+                }
+            },
+        );
+        let held = (row.key, field.focus_handle(cx));
         self.editing = Some(Editing {
             row: Arc::clone(row),
             field,
             picks,
             error: None,
+            session,
+            list: shown.list.clone(),
             _events: events,
+            _row_gone: row_gone,
         });
         if let Some(row) = old {
             self.remeasure_row(&row, cx);
@@ -376,9 +468,10 @@ impl ServerShell {
         self.remeasure_edited(cx);
         // Up may pick a row above the fold: the field must be on screen.
         let key = row.key;
-        shown
-            .list
-            .update(cx, |l: &mut MessageList, cx| l.reveal_key(key, cx));
+        shown.list.update(cx, |l: &mut MessageList, cx| {
+            l.hold_row(Some(held), cx);
+            l.reveal_key(key, cx);
+        });
         cx.notify();
     }
 
@@ -386,6 +479,10 @@ impl ServerShell {
     /// composer takes the focus back.
     pub fn cancel_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(e) = self.editing.take() {
+            e.list.update(cx, |l, cx| l.hold_row(None, cx));
+            if let Some(id) = e.row.server_id() {
+                self.unsaved_edits.remove(&(e.session, id));
+            }
             self.remeasure_row(&e.row, cx);
             match self.shown(e.row.channel, cx) {
                 Some(p) => p.message_box.read(cx).composer.clone().focus(window, cx),
@@ -429,7 +526,8 @@ impl ServerShell {
         let Some(message) = row.server_id() else {
             return;
         };
-        if text.is_empty() {
+        // A caption can be emptied: the files stay.
+        if text.is_empty() && row.attachments.is_empty() {
             self.ask_delete(&row, window, cx);
         } else if text != *row.content {
             self.send_edit(row, message, text, window, cx);
@@ -464,13 +562,11 @@ impl ServerShell {
             cx,
         );
         cx.spawn_in(window, async move |this, cx| {
-            let failed = matches!(
-                answer.await,
-                Some(ActionOutcome::Refused(_) | ActionOutcome::NotSent)
-            );
-            if !failed {
-                return;
-            }
+            let unconfirmed = match answer.await {
+                Some(ActionOutcome::Unconfirmed) => true,
+                Some(ActionOutcome::Refused(_) | ActionOutcome::NotSent) => false,
+                _ => return,
+            };
             let done = this.update_in(cx, |s, window, cx| {
                 let shown = s
                     .shown(row.channel, cx)
@@ -479,10 +575,28 @@ impl ServerShell {
                         let window = p.list.read(cx).window();
                         window.read(cx).row_by_id(message).is_some()
                     });
+                // An unconfirmed edit may have arrived all the same.
+                let arrived = shown.as_ref().is_some_and(|p| {
+                    let window = p.list.read(cx).window().read(cx);
+                    window
+                        .row_by_id(message)
+                        .is_some_and(|r| *r.row.content == content)
+                });
+                if unconfirmed && arrived {
+                    return;
+                }
                 let Some(shown) = shown.filter(|_| s.sent_edit == this_edit) else {
                     // The reader moved on: the field stays closed.
                     if s.open.as_ref().is_some_and(|o| o.session == session) {
-                        Toast::new(ToastKind::Error, Text::new(Key::ToastEditFailed)).show(cx);
+                        let base = row.content.to_string();
+                        s.unsaved_edits
+                            .insert((session, message), UnsavedEdit { base, content });
+                        let key = if unconfirmed {
+                            Key::ToastEditUnconfirmed
+                        } else {
+                            Key::ToastEditFailed
+                        };
+                        Toast::new(ToastKind::Error, Text::new(key)).show(cx);
                     }
                     return;
                 };
@@ -491,7 +605,11 @@ impl ServerShell {
                 let writing = !composer.value(cx).is_empty();
                 s.open_edit(&row, &content, window, cx);
                 if let Some(e) = s.editing.as_mut() {
-                    e.error = Some(Text::new(Key::EditFailed));
+                    e.error = Some(Text::new(if unconfirmed {
+                        Key::EditUnconfirmed
+                    } else {
+                        Key::EditFailed
+                    }));
                 }
                 if writing {
                     composer.focus(window, cx);
@@ -512,7 +630,7 @@ impl ServerShell {
             .as_ref()
             .is_some_and(|e| e.row.channel == channel)
         {
-            self.editing = None;
+            self.end_edit(cx);
             cx.notify();
         }
     }
