@@ -19,13 +19,13 @@ use owncord_ui::components::{
     Chip, Delivery, MessageRowView, ReactionChips, ReplyLine, ReplyQuote,
 };
 use owncord_ui::{
-    Key, LinkOpen, RenderRow, RichAction, RichText, RichTextView, Text, Theme, UserText,
-    link_to_open,
+    JUMBO, Key, LinkOpen, RenderRow, RichAction, RichText, RichTextView, Text, Theme, UserText,
+    is_jumbo, link_to_open,
 };
 use owncord_viewmodel::autocomplete::named_mentions;
 use owncord_viewmodel::{
     Date, DayLabel, MemberList, MessageWindow, TimeLabel, ViewModels, WindowRow, clock, day_label,
-    full_date_time, now_unix, plain_line, time_label,
+    full_date_time, local_time, now_unix, parse_rfc3339, plain_line, time_label,
 };
 
 use super::reactors::{ChipTarget, WhoReacted};
@@ -376,22 +376,38 @@ fn row(
     let color = delivery(&r.row.state).body_color(&Theme::of(cx).colors);
     let body = {
         let index = Rc::clone(&ctx.names.borrow());
+        let scale = window.scale_factor();
+        let large = physical(JUMBO, scale);
+        let jumbo = is_jumbo(&r.row.rich, |code| {
+            index.emoji_picture(code, large, cx).is_some()
+        });
+        let side = if jumbo {
+            large
+        } else {
+            physical(EMOJI_DECODE, scale)
+        };
         let resolve = ChatResolve {
             index: &index,
             tz: ctx.models.read(cx).tz(),
             now: now_unix(),
-            emoji: Some((cx, physical(EMOJI_DECODE, window.scale_factor()))),
+            emoji: Some((cx, side)),
         };
         let view = RichTextView::new(
             ElementId::NamedInteger("message-body".into(), ix as u64),
             &r.row.rich,
             &r.row.mentions,
             &resolve,
-        );
-        if r.row.edited_at.is_some() {
-            view.edited(Text::new(Key::MessageEdited).resolve())
-        } else {
-            view
+        )
+        .jumbo(jumbo);
+        match &r.row.edited_at {
+            Some(at) => {
+                let local = parse_rfc3339(at).and_then(|t| local_time(t, resolve.tz));
+                view.edited(
+                    Text::new(Key::MessageEdited).resolve(),
+                    local.map(|t| full_date_time(t).into()),
+                )
+            }
+            None => view,
         }
     };
     let on_ctx = Rc::clone(ctx);

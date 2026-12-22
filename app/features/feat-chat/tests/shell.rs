@@ -3936,6 +3936,46 @@ fn server_emoji_draw_in_messages_and_reactions_until_removed(cx: &mut TestAppCon
     vcx.update(|_, cx| Tokio::shutdown(cx, std::time::Duration::from_secs(1)));
 }
 
+/// A message of nothing but emoji is large, the server's emoji included
+/// while they have a picture; words, or more than 27, are not. An edited
+/// one keeps "(edited)" small, on a line of its own.
+#[gpui::test]
+fn a_message_of_only_emoji_is_large(cx: &mut TestAppContext) {
+    use owncord_bridge::{RuntimeSlot, Tokio};
+
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        Tokio::init(cx, RuntimeSlot::build().unwrap());
+        feat_chat::init_pictures(Arc::new(EmojiServer), cx);
+    });
+    let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    set_emoji(&models, &mut vcx, 2, &[(3, "wave"), (4, "lost")]);
+    let mut rev = 2;
+    let mut send = |vcx: &mut VisualTestContext, text: &str, edited: bool| {
+        rev += 1;
+        let mut row = (*fixtures::messages_with(fixtures::GENERAL, &["x"; 13])[12]).clone();
+        row.key = owncord_client::types::MessageKey::Server(MessageId::new(900 + rev).unwrap());
+        row.content = Arc::from(text);
+        row.rich = owncord_client::types::rich_of(text);
+        row.edited_at = edited.then(|| Arc::from("2026-12-22T10:00:00Z"));
+        append(&models, vcx, u64::try_from(rev).unwrap(), Arc::new(row));
+        vcx.run_until_parked();
+    };
+    let many = "\u{1F602}".repeat(28);
+    for text in ["\u{1F602} ok", &many, ":nosuch:"] {
+        send(&mut vcx, text, false);
+        assert!(vcx.debug_bounds("jumbo").is_none(), "{text}");
+    }
+    send(&mut vcx, "\u{1F602} :wave:", false);
+    let plain = bounds(&mut vcx, "jumbo").size.height;
+    assert!(plain > px(48.), "{plain:?}");
+    assert!(drawn_soon(&mut vcx, "emoji-layer"));
+    send(&mut vcx, "\u{1F602}", true);
+    let edited = bounds(&mut vcx, "jumbo").size.height;
+    assert_eq!(edited, plain, "the mark is not in the large line");
+    vcx.update(|_, cx| Tokio::shutdown(cx, std::time::Duration::from_secs(1)));
+}
+
 /// The picker lists the server's emoji under "Server" and finds them by
 /// shortcode; a pick reacts with `:shortcode:` and leads the quick
 /// reactions, but only while the server has that emoji.

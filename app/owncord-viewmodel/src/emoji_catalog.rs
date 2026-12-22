@@ -199,6 +199,32 @@ fn entry(e: &'static emojis::Emoji) -> CatalogEntry {
     }
 }
 
+/// The number of characters of the longest emoji, with room to spare.
+const LONGEST: usize = 12;
+
+/// How many emoji `text` is made of, spaces aside; `None` when it holds
+/// anything else.
+#[must_use]
+pub fn count_emoji(text: &str) -> Option<usize> {
+    let mut rest = text.trim_start();
+    let mut n: usize = 0;
+    while let Some(first) = rest.chars().next() {
+        if first.is_alphabetic() {
+            return None;
+        }
+        // The longest match: a family or a flag starts with an emoji too.
+        let len = rest
+            .char_indices()
+            .take(LONGEST)
+            .map(|(i, c)| i.saturating_add(c.len_utf8()))
+            .filter(|&end| rest.get(..end).is_some_and(|s| emojis::get(s).is_some()))
+            .last()?;
+        n = n.saturating_add(1);
+        rest = rest.get(len..).unwrap_or_default().trim_start();
+    }
+    Some(n)
+}
+
 /// How many emoji the recent list keeps.
 pub const MAX_RECENT: usize = 20;
 
@@ -299,6 +325,25 @@ mod tests {
         assert_eq!(c.by_name("+1"), Some("\u{1F44D}"));
         assert_eq!(c.by_name("stuck_out_tongue"), c.by_name("stuckouttongue"));
         assert_eq!(c.by_name("notanemoji"), None);
+    }
+
+    #[test]
+    fn only_emoji_are_counted() {
+        assert_eq!(count_emoji(""), Some(0));
+        assert_eq!(count_emoji(" \u{1F602}\u{1F602} \n\u{2764}"), Some(3));
+        // A family, a toned thumb, a flag and a keycap are one each.
+        let one = [
+            "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}",
+            "\u{1F44D}\u{1F3FD}",
+            "\u{1F1E7}\u{1F1EA}",
+            "1\u{FE0F}\u{20E3}",
+        ];
+        for e in one {
+            assert_eq!(count_emoji(e), Some(1), "{e}");
+        }
+        for text in ["12", "\u{1F602}!", "lol \u{1F602}", ":)"] {
+            assert_eq!(count_emoji(text), None, "{text}");
+        }
     }
 
     #[test]
