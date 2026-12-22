@@ -26,12 +26,12 @@ use owncord_core::presence::PresenceChange;
 use owncord_core::threads::ThreadAction;
 use owncord_core::{
     AssetSource, ConnectionState, Connector, DeltaGroup, DeltaKind, DmPrivacy, DmSource, GroupDmOp,
-    HistorySource, LeaveOutcome, NoAssets, NoDms, NoPrivacy, NoProfile, NoSearch, PrivacyCall,
-    PrivacyReply, PrivacySource, ProfileChanges, ProfileSource, ReplyTo, RequestDecision,
-    RestAssets, RestDms, RestHistory, RestPrivacy, RestProfile, RestSearch, Rev, SearchFailure,
-    SearchRequest, SearchSource, SendTicket, ServerSession, SessionCommand, SessionConfig,
-    SessionHandle, SessionParams, SharedAccumulator, SystemClock, TransportConnector, VisiblePanes,
-    WallClock, Warm, WindowKey, new_request_id,
+    HistorySource, LeaveOutcome, NoAssets, NoDms, NoPrivacy, NoProfile, NoSearch, NoUploads,
+    PrivacyCall, PrivacyReply, PrivacySource, ProfileChanges, ProfileSource, ReplyTo,
+    RequestDecision, RestAssets, RestDms, RestHistory, RestPrivacy, RestProfile, RestSearch,
+    RestUploads, Rev, SearchFailure, SearchRequest, SearchSource, SendTicket, ServerSession,
+    SessionCommand, SessionConfig, SessionHandle, SessionParams, SharedAccumulator, SystemClock,
+    TransportConnector, UploadSource, VisiblePanes, WallClock, Warm, WindowKey, new_request_id,
 };
 use owncord_persist::{AppPaths, BlobCache};
 use owncord_platform::{AccountKind, Keychain, KeychainAccount};
@@ -61,6 +61,7 @@ use crate::servers::ServerMap;
 use crate::settings::SettingsStore;
 use crate::signin::SignOutApi;
 use crate::unsent::{SavedDraft, UnsentStore};
+use crate::uploads::Uploads;
 use crate::voice::{OwnershipMap, VoiceNotice, VoiceOrchestrator};
 use crate::voice_identity::{IdentityError, LoadedIdentity, PeerPinStore, load_identity};
 use crate::voice_trust::{self, KeyChange, TrustedKey};
@@ -171,6 +172,8 @@ pub struct ConnectParams {
     pub profile_source: Arc<dyn ProfileSource>,
     /// The privacy routes ([`NoPrivacy`] over a bare connector).
     pub privacy_source: Arc<dyn PrivacySource>,
+    /// The upload routes ([`NoUploads`] over a bare connector).
+    pub uploads: Arc<dyn UploadSource>,
     /// Session timings.
     pub config: SessionConfig,
     /// The wall clock.
@@ -223,6 +226,7 @@ impl ConnectParams {
             search: Arc::new(NoSearch),
             profile_source: Arc::new(NoProfile),
             privacy_source: Arc::new(NoPrivacy),
+            uploads: Arc::new(NoUploads),
             config: SessionConfig::default(),
             clock: Arc::new(SystemClock),
             identity_public_key: None,
@@ -247,6 +251,7 @@ impl ConnectParams {
             search: Arc::new(RestSearch::new(Arc::clone(&transport), token.clone())),
             profile_source: Arc::new(RestProfile::new(Arc::clone(&transport), token.clone())),
             privacy_source: Arc::new(RestPrivacy::new(Arc::clone(&transport), token.clone())),
+            uploads: Arc::new(RestUploads::new(Arc::clone(&transport), token.clone())),
             connector: Arc::new(TransportConnector::new(transport)),
             token,
             config: SessionConfig::default(),
@@ -401,6 +406,9 @@ struct Inner {
     /// Content from other sites (D-159): one partition per session in
     /// `registry`, opened and ended with its entry.
     broker: Arc<Broker>,
+    /// The files of unsent messages; a session enters and leaves with its
+    /// entry in `registry`, whose lock is taken first.
+    uploads: Uploads,
     /// Tests: runs right after a teardown's registry section.
     #[cfg(test)]
     after_removal: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
@@ -527,6 +535,7 @@ impl Client {
             events: Arc::clone(&events),
             servers,
             broker: Arc::new(Broker::new()),
+            uploads: Uploads::new(rt.clone()),
             #[cfg(test)]
             after_removal: Mutex::new(None),
         });
@@ -963,7 +972,7 @@ impl ClientHandle {
                 privacy_source: params.privacy_source,
                 warm: params.warm,
                 unsent: unsent.as_ref().map(UnsentStore::for_session),
-                clock: params.clock,
+                clock: Arc::clone(&params.clock),
                 sink: Arc::clone(&inner.deltas) as _,
                 alerts: Some(Arc::clone(&inner.alerts) as _),
                 voice: voice_tx,
@@ -991,6 +1000,9 @@ impl ClientHandle {
                 inner.servers.insert(id, server);
             }
             inner.broker.open_partition(&partition(id));
+            inner
+                .uploads
+                .open_session(session.handle(), params.uploads, params.clock);
             reg.sessions.insert(
                 id,
                 Entry {
@@ -1042,6 +1054,11 @@ impl ClientHandle {
         Arc::new(SessionMedia {
             inner: Arc::downgrade(&self.inner),
         })
+    }
+
+    /// The files of unsent messages and the messages waiting for them.
+    pub fn uploads(&self) -> Uploads {
+        self.inner.uploads.clone()
     }
 
     /// The fetch seam for audio clips in messages: the whole file with the
@@ -1288,6 +1305,18 @@ impl ClientHandle {
             .command(SessionCommand::Typing { channel })?)
     }
 
+    /// Reads `session`'s message requests again after a read that failed;
+    /// the deltas say how it went.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn read_requests(&self, session: SessionId) -> Result<(), ClientError> {
+        Ok(self
+            .session_handle(session)?
+            .command(SessionCommand::ReadRequests)?)
+    }
+
     /// Marks `channels` as read without opening them (channels, DMs or
     /// threads); asked for while offline, the marks go out once connected.
     ///
@@ -1347,6 +1376,30 @@ impl ClientHandle {
             .command(SessionCommand::ThreadAct {
                 request: new_request_id(),
                 action,
+                reply,
+            })?;
+        Ok(rx)
+    }
+
+    /// Pins or unpins a channel or DM in the viewer's sidebar. The receiver
+    /// answers once the server applied or refused it; the new list arrives
+    /// as `DeltaKind::SidebarPinsChanged`, before that answer.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn set_sidebar_pin(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        pinned: bool,
+    ) -> Result<oneshot::Receiver<ActionOutcome>, ClientError> {
+        let (reply, rx) = oneshot::channel();
+        self.session_handle(session)?
+            .command(SessionCommand::SetSidebarPin {
+                request: new_request_id(),
+                channel,
+                pinned,
                 reply,
             })?;
         Ok(rx)
@@ -1510,6 +1563,31 @@ impl ClientHandle {
             .command(SessionCommand::NetworkUp)?)
     }
 
+    /// The user answered the certificate question of `session`
+    /// ([`ConnectionState::Paused`]): it dials again. A certificate that is
+    /// still not pinned pauses it again.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn resume_after_certificate(&self, session: SessionId) -> Result<(), ClientError> {
+        Ok(self
+            .session_handle(session)?
+            .command(SessionCommand::ResumeAfterCert)?)
+    }
+
+    /// Marks every channel of `session`'s server as read; DMs keep their
+    /// counters. The server hears it a few channels a second.
+    ///
+    /// # Errors
+    ///
+    /// [`ClientError::NoSession`] or [`ClientError::Busy`].
+    pub fn mark_server_read(&self, session: SessionId) -> Result<(), ClientError> {
+        Ok(self
+            .session_handle(session)?
+            .command(SessionCommand::MarkServerRead)?)
+    }
+
     /// Opens (or creates) the 1:1 DM with `user` in `session`. Answers once
     /// the session's DM list holds it (a `DmsChanged` delta went out first).
     ///
@@ -1544,7 +1622,7 @@ impl ClientHandle {
         }
     }
 
-    /// Creates a group DM of the viewer and 2 to 8 `recipients` in `session`
+    /// Creates a group DM of the viewer and 2 to 9 `recipients` in `session`
     /// (`name` may be `""`). Answers the new group once the DM list holds
     /// it (a `DmsChanged` delta went out first).
     ///
@@ -2174,6 +2252,7 @@ impl ClientHandle {
             };
             inner.servers.remove(session);
             inner.broker.end_partition(&partition(session));
+            inner.uploads.end_session(session);
             reg.barriers.insert(entry.profile.clone(), session);
             (entry, Running::new(inner))
         };
@@ -2618,6 +2697,7 @@ mod tests {
                 search: server.search(),
                 profile_source: server.profile(),
                 privacy_source: server.privacy(),
+                uploads: server.uploads(),
                 config: SessionConfig::default(),
                 clock: Arc::new(ManualClock::new(1_800_000_000_000)),
                 identity_public_key: None,
@@ -2719,6 +2799,7 @@ mod tests {
                 search: server.search(),
                 profile_source: server.profile(),
                 privacy_source: server.privacy(),
+                uploads: server.uploads(),
                 config: SessionConfig::default(),
                 clock: Arc::new(ManualClock::new(1_800_000_000_000)),
                 identity_public_key: None,

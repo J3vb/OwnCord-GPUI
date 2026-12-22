@@ -226,6 +226,46 @@ pub fn parse(link: &str) -> Result<DeepLink, DeepLinkError> {
     }
 }
 
+/// The scheme of the current client's links, read only where a person
+/// pastes one (its invites are shared as such links).
+const CURRENT_CLIENT_SCHEME: &str = "owncord";
+
+/// What was typed or pasted into an invite field.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InviteInput {
+    /// The code, in lower case: the server's codes are lower-case hex and
+    /// match exactly.
+    pub code: InviteCode,
+    /// The server, when a pasted link names one.
+    pub host: Option<LinkHost>,
+}
+
+/// Reads an invite field: a code, or a whole invite link of this client or
+/// the current one (`normaliseInviteCode` in J3vb/OwnCord
+/// `Client/src/lib/nav/deepLink.ts`). `None` when it holds neither.
+pub fn invite_input(typed: &str) -> Option<InviteInput> {
+    let typed = typed.trim();
+    let (code, host) = match typed.split_once("://") {
+        None => (InviteCode::new(typed)?, None),
+        Some((scheme, rest)) => {
+            let known = [SCHEME, CURRENT_CLIENT_SCHEME]
+                .iter()
+                .any(|s| scheme.eq_ignore_ascii_case(s));
+            if !known || typed.len() > MAX_LINK_BYTES {
+                return None;
+            }
+            match parse(&format!("{SCHEME}://{rest}")).ok()? {
+                DeepLink::Invite { code, host } => (code, host),
+                _ => return None,
+            }
+        }
+    };
+    Some(InviteInput {
+        code: InviteCode::new(&code.as_str().to_ascii_lowercase())?,
+        host,
+    })
+}
+
 /// A reserved route name, which is never a bare invite code.
 fn is_route(segment: &str) -> bool {
     [MESSAGE_ROUTE, CHANNEL_ROUTE, INVITE_ROUTE].contains(&segment)
@@ -325,6 +365,30 @@ mod tests {
     }
     fn host(h: &str) -> Option<LinkHost> {
         Some(LinkHost::new(h).unwrap())
+    }
+
+    #[test]
+    fn an_invite_field_takes_a_code_or_either_clients_link() {
+        let code = |typed: &str| invite_input(typed).map(|i| i.code.as_str().to_owned());
+        assert_eq!(code("  3F9A01bc "), Some("3f9a01bc".into()));
+        for link in [
+            "owncord://invite/3F9A?host=chat.example%3A8443&fp=00",
+            "OwnCord-Next://3f9a?host=chat.example%3A8443",
+        ] {
+            let got = invite_input(link).unwrap();
+            assert_eq!(got.code.as_str(), "3f9a", "{link}");
+            assert_eq!(got.host, host("chat.example:8443"), "{link}");
+        }
+        for bad in [
+            "",
+            "  ",
+            "two words",
+            "https://example.org/3f9a",
+            "owncord://message/1/2",
+            "owncord://invite/",
+        ] {
+            assert_eq!(code(bad), None, "{bad}");
+        }
     }
 
     #[test]

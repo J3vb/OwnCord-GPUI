@@ -18,10 +18,10 @@ use owncord_client::logs::LogRing;
 use owncord_client::my_uploads::UploadsApi;
 use owncord_client::platform::{can_open_files, memory_mib};
 use owncord_client::sounds::AppSound;
-use owncord_client::types::{DeviceInfo, SessionId, UserId};
+use owncord_client::types::{DeviceInfo, SessionId, UserId, UserStatus};
 use owncord_client::{
     ClientError, ClientHandle, DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError,
-    SettingsStore,
+    SettingsStore, platform,
 };
 use owncord_ui::import_card::{ImportDone, ImportServer};
 
@@ -62,6 +62,12 @@ impl SettingsActions for ClientSettings {
 
     fn log_out(&self, session: SessionId, cx: &mut App) {
         self.1.log_out(session, cx);
+    }
+
+    fn set_status(&self, session: SessionId, status: UserStatus, _: &mut App) {
+        if let Err(e) = self.0.set_presence(session, Some(status), None) {
+            tracing::warn!(error = %e, "status change not queued");
+        }
     }
 
     fn update_profile(
@@ -120,6 +126,15 @@ impl SettingsActions for ClientSettings {
     ) -> Task<Result<(), PrivacyError>> {
         let client = self.0.clone();
         privacy_task(cx, async move { client.unblock(session, user).await })
+    }
+
+    fn notifications_allowed(&self, cx: &mut App) -> Task<Option<bool>> {
+        cx.background_executor()
+            .spawn(async { platform::notifications_allowed() })
+    }
+
+    fn open_notification_settings(&self, cx: &mut App) {
+        cx.open_url(platform::NOTIFICATION_SETTINGS_URL);
     }
 
     fn play_sound(&self, sound: AppSound, cx: &mut App) -> Option<(u64, Duration)> {

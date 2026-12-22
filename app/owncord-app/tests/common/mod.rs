@@ -53,6 +53,23 @@ impl Chat {
 }
 
 impl ChatActions for Chat {
+    fn set_sidebar_pin(
+        &self,
+        _: SessionId,
+        _: ChannelId,
+        _: bool,
+        _: &mut gpui::App,
+    ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+        gpui::Task::ready(None)
+    }
+    fn close_server(&self, _: SessionId, _: &mut App) {}
+    fn saved_servers(&self) -> Vec<owncord_client::SavedServer> {
+        Vec::new()
+    }
+    fn mark_server_read(&self, _: SessionId, _: &mut App) {}
+    fn remove_server(&self, _: SessionId, _: &mut App) {}
+    fn trust_certificate(&self, _: SessionId, _: owncord_client::types::PendingCert, _: &mut App) {}
+    fn read_requests(&self, _: SessionId, _: &mut gpui::App) {}
     fn send_message(
         &self,
         _: SessionId,

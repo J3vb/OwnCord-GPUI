@@ -17,11 +17,11 @@ pub use owncord_core::threads::{
 pub use owncord_core::{
     AlertSink, AnsweredCall, AttemptId, Byline, CallEvent, CallsView, ChannelRow, ConnectionState,
     Delta, DeltaGroup, DeltaKind, DeltaSink, DmPeer, DmRow, FailReason, GameActivity, HistoryEdge,
-    IncomingCall, ListeningActivity, LiveAlert, MemberRow, MemberTimeout, Mentions, MessageKey,
-    MessageRow, OutgoingCall, PresenceRow, Reaction, ReplyRef, ReplySnippet, ReplyTo,
+    InboxState, IncomingCall, ListeningActivity, LiveAlert, MemberRow, MemberTimeout, Mentions,
+    MessageKey, MessageRow, OutgoingCall, PresenceRow, Reaction, ReplyRef, ReplySnippet, ReplyTo,
     RequestPreview, RequestRow, RequestSender, Rev, RingPhase, RoleRow, RowState, SEARCH_PAGE,
-    SearchFailure, SearchRequest, SearchSort, SharedAccumulator, UnreadRow, VisiblePanes,
-    VoiceRoom, VoiceRules, WindowKey, rich_of,
+    SearchFailure, SearchRequest, SearchSort, SharedAccumulator, TerminalReason, UnreadRow,
+    VisiblePanes, VoiceRoom, VoiceRules, WindowKey, rich_of,
 };
 pub use owncord_core::{LinkCards, PostingFacts, PostingLock, ServerPolicies, posting_lock};
 pub use owncord_persist::AppPaths;
@@ -29,14 +29,15 @@ pub use owncord_proto::RequestId;
 pub use owncord_proto::payloads::{
     Attachment, CallLog, ChannelKind, GroupEvent, ImageHash, LinkPreview, LinkPreviewImage,
     MAX_MESSAGE_CHARS, MAX_THREAD_NAME_CHARS, MAX_VOICE_STATUS_CHARS, MessageKind,
-    NotificationLevel, ReactionAction, ReactionUser, SearchHit, SearchPage, SearchUser, ThreadInfo,
-    Timestamp, UserStatus, VoiceQuality, VoiceRoomWarning, VoiceStateRow, message_too_long,
+    NotificationLevel, ReactionAction, ReactionUser, RegistrationMode, SearchHit, SearchPage,
+    SearchUser, ServerInfo, ServerRetention, ThreadInfo, Timestamp, UploadPolicy, UserStatus,
+    VoiceQuality, VoiceRoomWarning, VoiceStateRow, message_too_long,
 };
 pub use owncord_proto::{
     CategoryId, ChannelId, ChatMessageKind, ClientMessageId, DmRequestId, MessageId, RoleId,
     SessionId, UserId, WsErrorCode,
 };
-pub use owncord_transport::{AddrError, PendingCert, PinStore, ServerAddr, ServerKey};
+pub use owncord_transport::{AddrError, PendingCert, PinStore, ServerAddr, ServerKey, UploadError};
 pub use owncord_voice_api::{
     CallOwnership, DeviceId, DeviceInfo, DeviceKind, DeviceReport, DeviceSelection, DeviceStatus,
     DisconnectReason, E2eeFailure, EngineState, JoinAttempt, MicLevel, PeerSecurity, PeerTrust,

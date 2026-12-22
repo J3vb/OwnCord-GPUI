@@ -201,10 +201,10 @@ fn a_name_over_the_limit_is_not_sent(cx: &mut TestAppContext) {
     assert!(!v.busy);
 }
 
-/// A new group takes at most eight others: the picker takes eight picks
-/// and ignores a ninth; unpicking frees a slot.
+/// A group holds ten, the viewer included: the picker takes nine picks and
+/// ignores a tenth; unpicking frees a slot.
 #[gpui::test]
-fn the_picker_stops_at_eight_picks(cx: &mut TestAppContext) {
+fn the_picker_stops_at_nine_picks(cx: &mut TestAppContext) {
     let mut r = open(cx, size(px(1280.), px(720.)), 1);
     r.crowd(12);
     r.open_picker();
@@ -216,24 +216,91 @@ fn the_picker_stops_at_eight_picks(cx: &mut TestAppContext) {
         r.vcx.simulate_input(&format!("m{n:02}"));
         r.click("new-message-pick-0");
     };
-    for n in 1..=8 {
+    for n in 1..=9 {
         toggle(&mut r, n);
     }
     let v = r.picker().unwrap();
-    assert_eq!(v.picked.len(), 8);
-    assert_eq!(v.confirm, "Create Group DM (9)", "eight and the viewer");
-    // The ninth person is not taken.
+    assert_eq!(v.picked.len(), 9);
+    assert_eq!(v.confirm, "Create Group DM (10)", "nine and the viewer");
+    // The tenth person is not taken.
     toggle(&mut r, 12);
     assert!(!r.picker().unwrap().picked.contains(&u(13)));
-    assert_eq!(r.picker().unwrap().picked.len(), 8);
+    assert_eq!(r.picker().unwrap().picked.len(), 9);
     // Unpicking one frees a slot.
     toggle(&mut r, 1);
-    assert_eq!(r.picker().unwrap().picked.len(), 7);
+    assert_eq!(r.picker().unwrap().picked.len(), 8);
     toggle(&mut r, 12);
     assert!(r.picker().unwrap().picked.contains(&u(13)));
-    // The request carries all eight.
+    // The request carries all nine.
     r.click("new-message-confirm");
-    assert_eq!(r.created().first().map(|c| c.0.len()), Some(8));
+    assert_eq!(r.created().first().map(|c| c.0.len()), Some(9));
+}
+
+/// Each pick is a chip under the search field, also when the search hides
+/// its row; a click on it takes the pick back and typing goes on.
+#[gpui::test]
+fn a_chip_takes_its_pick_back(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    r.open_picker();
+    r.click("new-message-pick-0");
+    r.click("new-message-pick-3");
+    assert!(r.drawn("new-message-chip-2") && r.drawn("new-message-chip-5"));
+    r.vcx.simulate_input("he");
+    assert_eq!(r.picker().unwrap().listed, ["heron"]);
+    r.click("new-message-chip-2");
+    assert_eq!(r.picker().unwrap().picked, [u(5)]);
+    assert!(!r.drawn("new-message-chip-2"));
+    r.vcx.simulate_input("r");
+    assert_eq!(r.picker().unwrap().listed, ["heron"], "still typing");
+
+    // Someone who leaves the server loses the chip and the slot.
+    r.crowd(2);
+    assert_eq!(r.picker().unwrap().picked, []);
+    assert!(!r.drawn("new-message-chip-5"));
+}
+
+/// The search finds people by the username a nickname hides.
+#[gpui::test]
+fn the_search_finds_a_username(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    let models = r.models.clone();
+    r.vcx.update(|_, cx| {
+        models.update(cx, |m, cx| {
+            let member = Arc::new(MemberRow::new(u(2), "fox").with_display_name(Some("Red")));
+            m.apply_group(
+                DeltaGroup::new(
+                    session(),
+                    Rev(60),
+                    vec![DeltaKind::MemberChanged { row: member }],
+                ),
+                cx,
+            );
+        });
+    });
+    r.open_picker();
+    r.vcx.simulate_input("fox");
+    assert_eq!(r.picker().unwrap().listed, ["Red"]);
+}
+
+/// Down leaves the search for the list, Enter and Space pick there, and Up
+/// on the first row goes back to the search.
+#[gpui::test]
+fn the_arrow_keys_reach_the_list_and_back(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(1280.), px(720.)), 1);
+    r.open_picker();
+    r.vcx.simulate_keystrokes("down space");
+    assert_eq!(r.picker().unwrap().picked, [u(2)]);
+    r.vcx.simulate_keystrokes("down down enter");
+    assert_eq!(r.picker().unwrap().picked, [u(2), u(4)]);
+    r.vcx.simulate_keystrokes("end down enter");
+    assert_eq!(r.picker().unwrap().picked, [u(2), u(4), u(5)]);
+    r.vcx.simulate_keystrokes("home space up");
+    assert_eq!(r.picker().unwrap().picked, [u(4), u(5)]);
+    assert!(r.created().is_empty());
+    r.vcx.simulate_input("ot");
+    assert_eq!(r.picker().unwrap().listed, ["otter"], "Up went back");
+    r.vcx.simulate_keystrokes("enter");
+    assert_eq!(r.created(), [(vec![u(4), u(5)], String::new())]);
 }
 
 /// The server's refusal shows in the dialog in the current client's words;

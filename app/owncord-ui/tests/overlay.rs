@@ -101,6 +101,23 @@ fn an_overlay_without_a_dismiss_handler_stays(cx: &mut TestAppContext) {
     assert_eq!(vcx.read_entity(&host, |h, _| h.depth()), 0);
 }
 
+/// While a step runs in the top overlay, neither Escape nor a click beside
+/// it closes it.
+#[gpui::test]
+fn a_held_overlay_stays_until_it_is_let_go(cx: &mut TestAppContext) {
+    let (host, mut vcx) = open(cx);
+    let dismissed = Rc::new(Cell::new(0));
+    push(&host, Some(Rc::clone(&dismissed)), &mut vcx);
+    vcx.update(|_, cx| host.update(cx, |h, _| h.hold(true)));
+    vcx.simulate_keystrokes("escape");
+    vcx.simulate_click(gpui::point(px(10.), px(10.)), gpui::Modifiers::none());
+    assert_eq!(vcx.read_entity(&host, |h, _| h.depth()), 1);
+    vcx.update(|_, cx| host.update(cx, |h, _| h.hold(false)));
+    vcx.simulate_keystrokes("escape");
+    assert_eq!(vcx.read_entity(&host, |h, _| h.depth()), 0);
+    assert_eq!(dismissed.get(), 1);
+}
+
 #[gpui::test]
 fn close_view_closes_that_overlay_only(cx: &mut TestAppContext) {
     let (host, mut vcx) = open(cx);

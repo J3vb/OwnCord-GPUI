@@ -3,14 +3,16 @@
 use feat_chat::{
     ChatActions, Dismissal, DmAction, DmDone, GroupCreated, RequestAccepted, SendRejected,
 };
+use feat_connect::ConnectBackend as _;
 use gpui::{App, WeakEntity};
 use owncord_bridge::spawn_tokio;
 use owncord_client::types::{
     ActionOutcome, CallAction, ChannelId, ClientMessageId, DmCallOutcome, DmRequestId, KeyChange,
-    MessageAction, MessageId, PeerVolume, ReplyTo, SavedDraft, SearchFailure, SearchPage,
-    SearchRequest, SecretString, SessionId, TrustedKey, UserId, UserStatus, WindowKey, WsErrorCode,
+    MessageAction, MessageId, PeerVolume, PendingCert, ReplyTo, SavedDraft, SearchFailure,
+    SearchPage, SearchRequest, SecretString, SessionId, TrustedKey, UserId, UserStatus, WindowKey,
+    WsErrorCode,
 };
-use owncord_client::{ClientError, ClientHandle, DmError, PeerSound};
+use owncord_client::{ClientError, ClientHandle, DmError, PeerSound, SavedServer};
 use owncord_ui::{Key, Text, Toast, ToastKind};
 use owncord_viewmodel::{DmCallView, ViewModels, VoiceControl, call_channel};
 
@@ -254,6 +256,12 @@ impl ChatActions for ClientChat {
         }
     }
 
+    fn read_requests(&self, session: SessionId, _cx: &mut App) {
+        if let Err(e) = self.0.read_requests(session) {
+            tracing::debug!(error = %e, "message requests not read");
+        }
+    }
+
     fn mark_read(&self, session: SessionId, channels: Vec<ChannelId>, cx: &mut App) {
         crate::idle::note_activity(&self.0, cx);
         if let Err(e) = self.0.mark_read(session, channels) {
@@ -312,6 +320,24 @@ impl ChatActions for ClientChat {
             Ok(rx) => rx,
             Err(e) => {
                 tracing::warn!(error = %e, "thread action not sent");
+                return gpui::Task::ready(None);
+            }
+        };
+        cx.background_executor().spawn(async move { rx.await.ok() })
+    }
+
+    fn set_sidebar_pin(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        pinned: bool,
+        cx: &mut App,
+    ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+        crate::idle::note_activity(&self.0, cx);
+        let rx = match self.0.set_sidebar_pin(session, channel, pinned) {
+            Ok(rx) => rx,
+            Err(e) => {
+                tracing::warn!(error = %e, "sidebar pin not sent");
                 return gpui::Task::ready(None);
             }
         };
@@ -565,6 +591,28 @@ impl ChatActions for ClientChat {
 
     fn log_out(&self, session: SessionId, cx: &mut App) {
         self.1.log_out(session, cx);
+    }
+
+    fn saved_servers(&self) -> Vec<SavedServer> {
+        self.1.saved_servers()
+    }
+
+    fn mark_server_read(&self, session: SessionId, _cx: &mut App) {
+        if let Err(e) = self.0.mark_server_read(session) {
+            tracing::warn!(error = %e, "server not marked as read");
+        }
+    }
+
+    fn close_server(&self, session: SessionId, cx: &mut App) {
+        self.1.close_server(session, cx);
+    }
+
+    fn remove_server(&self, session: SessionId, cx: &mut App) {
+        self.1.remove_server(session, cx);
+    }
+
+    fn trust_certificate(&self, session: SessionId, pending: PendingCert, cx: &mut App) {
+        self.1.trust_for_session(session, pending, cx);
     }
 
     fn open_dm(&self, session: SessionId, user: UserId, cx: &mut App) {

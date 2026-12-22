@@ -7,7 +7,7 @@
     reason = "G-071: integration-test helpers are not #[test] fns"
 )]
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use feat_chat::{
@@ -45,8 +45,15 @@ struct Sent(
     RefCell<Vec<RequestAccepted>>,
     /// The answers of the other decisions, still to be given (oldest first).
     RefCell<Vec<DmDone>>,
+    /// The sidebar pins asked for, in order, and the answer to give.
+    RefCell<Vec<(ChannelId, bool)>>,
+    Cell<Option<owncord_client::types::ActionOutcome>>,
+    /// The voice channels asked to join.
+    RefCell<Vec<ChannelId>>,
     /// Typing signals asked for, in order.
     RefCell<Vec<ChannelId>>,
+    /// How often the message requests were asked for again.
+    Cell<u32>,
     /// Draft texts handed over to keep, in order.
     RefCell<Vec<(ChannelId, String)>>,
     /// Marks as read, in order.
@@ -85,16 +92,25 @@ impl ChatActions for Chat {
     fn release_history(&self, _: SessionId, _: WindowKey, _: &mut App) {}
     fn set_presence(&self, _: SessionId, _: Option<UserStatus>, _: Option<String>, _: &mut App) {}
     fn retry_now(&self, _: SessionId, _: &mut App) {}
-    fn join_voice(&self, _: SessionId, _: ChannelId, _: &mut App) {}
+    fn join_voice(&self, _: SessionId, channel: ChannelId, _: &mut App) {
+        self.0.12.borrow_mut().push(channel);
+    }
     fn answer_call(&self, _: SessionId, channel: ChannelId, _: &mut App) {
-        self.0.13.borrow_mut().push(channel);
+        self.0.17.borrow_mut().push(channel);
     }
     fn call_person(&self, _: SessionId, user: UserId, _: &mut App) {
-        self.0.14.borrow_mut().push(user);
+        self.0.18.borrow_mut().push(user);
     }
     fn leave_voice(&self, _: SessionId, _: &mut App) {}
     fn set_voice_control(&self, _: VoiceControl, _: &mut App) {}
     fn log_out(&self, _: SessionId, _: &mut App) {}
+    fn close_server(&self, _: SessionId, _: &mut App) {}
+    fn saved_servers(&self) -> Vec<owncord_client::SavedServer> {
+        Vec::new()
+    }
+    fn mark_server_read(&self, _: SessionId, _: &mut App) {}
+    fn remove_server(&self, _: SessionId, _: &mut App) {}
+    fn trust_certificate(&self, _: SessionId, _: owncord_client::types::PendingCert, _: &mut App) {}
     fn send_reply(
         &self,
         session: SessionId,
@@ -113,6 +129,16 @@ impl ChatActions for Chat {
         _: &mut gpui::App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
         gpui::Task::ready(None)
+    }
+    fn set_sidebar_pin(
+        &self,
+        _: SessionId,
+        channel: ChannelId,
+        pinned: bool,
+        _: &mut gpui::App,
+    ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>> {
+        self.0.10.borrow_mut().push((channel, pinned));
+        gpui::Task::ready(self.0.11.get())
     }
     fn load_reaction_users(
         &self,
@@ -153,13 +179,16 @@ impl ChatActions for Chat {
         draft: owncord_client::types::SavedDraft,
         _: &mut App,
     ) {
-        self.0.11.borrow_mut().push((channel, draft.text));
+        self.0.15.borrow_mut().push((channel, draft.text));
     }
     fn mark_read(&self, _: SessionId, channels: Vec<ChannelId>, _: &mut App) {
-        self.0.12.borrow_mut().push(channels);
+        self.0.16.borrow_mut().push(channels);
     }
     fn typing(&self, _: SessionId, channel: ChannelId, _: &mut App) {
-        self.0.10.borrow_mut().push(channel);
+        self.0.13.borrow_mut().push(channel);
+    }
+    fn read_requests(&self, _: SessionId, _: &mut App) {
+        self.0.14.set(self.0.14.get() + 1);
     }
     fn message_action(
         &self,
@@ -392,7 +421,7 @@ fn the_popup_is_anchored_to_its_tab_and_sends_to_the_dm(cx: &mut TestAppContext)
 
     // The popup's composer has the focus and sends to its DM.
     r.vcx.simulate_input("hi there");
-    let typed = r.sent.10.borrow().clone();
+    let typed = r.sent.13.borrow().clone();
     assert!(typed.len() == 8 && typed.iter().all(|c| *c == ch(DM)));
     r.vcx.simulate_keystrokes("enter");
     assert_eq!(
@@ -468,7 +497,7 @@ fn a_running_call_can_be_joined_from_its_row(cx: &mut TestAppContext) {
     ));
     let live = r.bounds("kind-row-0");
     r.click("call-join-0");
-    assert_eq!(*r.sent.13.borrow(), [ch(DM)]);
+    assert_eq!(*r.sent.17.borrow(), [ch(DM)]);
 
     let ended = call(Some("2026-12-22T10:05:00Z"));
     r.apply(DeltaGroup::new(
@@ -662,12 +691,12 @@ fn the_popup_keeps_its_draft_until_the_send(cx: &mut TestAppContext) {
     let mut r = open(cx, size(px(1280.), px(720.)), 1);
     r.open_tab(0);
     r.vcx.simulate_input("yo");
-    let last = |r: &Rig| r.sent.11.borrow().last().cloned();
+    let last = |r: &Rig| r.sent.15.borrow().last().cloned();
     assert_eq!(last(&r), Some((ch(DM), "yo".to_owned())));
-    let handed = r.sent.11.borrow().len();
+    let handed = r.sent.15.borrow().len();
     r.click("dm-popup-minimise");
     r.click("dm-tab-0");
-    assert_eq!(r.sent.11.borrow().len(), handed, "a restore is no edit");
+    assert_eq!(r.sent.15.borrow().len(), handed, "a restore is no edit");
     r.vcx.simulate_keystrokes("enter");
     assert_eq!(last(&r), Some((ch(DM), String::new())));
 }
@@ -730,6 +759,49 @@ fn a_tabs_x_closes_it_without_touching_the_shown_popup(cx: &mut TestAppContext) 
     r.click("dm-tab-close-0");
     assert!(r.tabs().is_empty());
     assert_eq!(r.open_dm(), None, "closing the shown tab closes its popup");
+}
+
+/// A middle click closes a tab without opening it. From the keyboard the row
+/// is one stop: arrows move, Enter opens, Delete and Backspace close, and
+/// the next tab takes the closed one's place.
+#[gpui::test]
+fn tabs_close_with_a_middle_click_and_from_the_keyboard(cx: &mut TestAppContext) {
+    let mut r = open(cx, size(px(1280.), px(720.)), 4);
+    for n in 0..4 {
+        r.open_tab(n);
+    }
+    r.nav(|n| n.minimise_dm());
+    let (a, b, c, d) = (ch(DM + 3), ch(DM + 2), ch(DM + 1), ch(DM));
+    let mut tabs = r.tabs();
+    tabs.sort();
+    assert_eq!(tabs, [d, c, b, a]);
+    let tabs = r.tabs();
+
+    let on_second = r.bounds("dm-tab-1").center();
+    let none = gpui::Modifiers::none();
+    r.vcx
+        .simulate_mouse_down(on_second, gpui::MouseButton::Middle, none);
+    r.vcx
+        .simulate_mouse_up(on_second, gpui::MouseButton::Middle, none);
+    r.vcx.run_until_parked();
+    assert_eq!(r.tabs(), [tabs[0], tabs[2], tabs[3]]);
+    assert_eq!(r.open_dm(), None, "closing is not opening");
+
+    let key = |r: &mut Rig, k: &str| {
+        r.vcx.simulate_keystrokes(k);
+        r.vcx.run_until_parked();
+    };
+    let dock = r.shell.read_with(&r.vcx, |s, _| s.dock().clone());
+    r.vcx
+        .update(|w, cx| dock.update(cx, |d, cx| d.focus_tabs(w, cx)));
+    key(&mut r, "right");
+    key(&mut r, "delete");
+    assert_eq!(r.tabs(), [tabs[0], tabs[3]], "the second one");
+    key(&mut r, "backspace");
+    assert_eq!(r.tabs(), [tabs[0]], "the one that took its place");
+    key(&mut r, "right");
+    key(&mut r, "enter");
+    assert_eq!(r.open_dm(), Some(tabs[0]), "round the end to the only one");
 }
 
 /// Tabs that do not fit go behind "+N" with a menu: a pick makes the chat
@@ -797,7 +869,7 @@ fn the_direct_panel_lists_chats_and_opens_the_popup(cx: &mut TestAppContext) {
     r.click("direct-button");
     assert!(r.drawn("direct-panel"));
     let panel = r.bounds("direct-panel");
-    assert_eq!((panel.size.width, panel.size.height), (px(320.), px(420.)));
+    assert_eq!((panel.size.width, panel.size.height), (px(380.), px(420.)));
     let button = r.bounds("direct-button");
     assert!(panel.bottom() <= button.origin.y && (panel.right() - button.right()).abs() < px(1.));
     // Row 0 is the most recent chat (DM 2).
@@ -932,9 +1004,12 @@ fn the_popup_reports_that_it_is_at_the_bottom(cx: &mut TestAppContext) {
     assert!(panes.dm_at_bottom);
 }
 
+#[path = "direct/chats.rs"]
+mod chats;
 #[path = "direct/groups.rs"]
 mod groups;
-
+#[path = "direct/heading.rs"]
+mod heading;
 #[path = "direct/new_message.rs"]
 mod new_message;
 #[path = "direct/people.rs"]

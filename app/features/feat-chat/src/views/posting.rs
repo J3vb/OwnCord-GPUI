@@ -10,7 +10,7 @@ use gpui::{
 };
 use owncord_client::types::{ChannelId, PostingLock, SessionId};
 use owncord_ui::{ComposerEditor, Key, Text, Theme};
-use owncord_viewmodel::{TimeLabel, ViewModels, local_time, now_unix_ms, time_label, today};
+use owncord_viewmodel::{TimeLabel, ViewModels, local_time, now_unix_ms, today};
 
 /// Looks again at least this often while a timeout runs: its text names a
 /// day, and timers stop while the machine sleeps.
@@ -82,10 +82,10 @@ impl PostingGate {
         let now_ms = now_unix_ms();
         let m = models.read(cx);
         let lock = target.and_then(|(s, c)| m.posting_lock(s, c, now_ms, cx));
-        let tz = m.tz();
+        let (tz, times) = (m.tz(), m.times.read(cx));
         let reason = lock.map(|l| {
             lock_text(l, now_ms, |ms| {
-                match local_time(ms.div_euclid(1000), tz).map(|t| time_label(t, today(tz))) {
+                match local_time(ms.div_euclid(1000), tz).map(|t| times.time_label(t, today(tz))) {
                     Some(TimeLabel::Today(t) | TimeLabel::Yesterday(t) | TimeLabel::Other(t)) => t,
                     None => String::new(),
                 }

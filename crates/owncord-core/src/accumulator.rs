@@ -23,7 +23,7 @@
 //! | any member, presence or member snapshot delta | MembersSnapshot | MembersSnapshot only |
 //! | Presence/Typing | Presence/Typing | last write wins |
 //! | UnreadChanged | UnreadChanged (same channel) | last write wins |
-//! | a whole-value kind (roles, timeouts, voice roster, policies, sidebar pins, categories, emoji, stickers, DM requests) | the same kind | last write wins |
+//! | a whole-value kind (roles, timeouts, voice roster, policies, sidebar pins, categories, emoji, stickers, DM requests, their state) | the same kind | last write wins |
 //! | DmsChanged | DmsChanged | last write wins |
 //! | anything for a session | SessionEnded | SessionEnded only |
 //!
@@ -513,6 +513,8 @@ pub struct DeltaView {
     pub dms: Vec<Arc<crate::rows::DmRow>>,
     /// The waiting DM message requests, newest first.
     pub dm_requests: Vec<Arc<crate::dm_requests::RequestRow>>,
+    /// Where that list stands.
+    pub dm_inbox: crate::dm_requests::InboxState,
     /// The server's policies.
     pub policies: Option<Arc<ServerPolicies>>,
     /// Sidebar pins.
@@ -670,6 +672,9 @@ impl DeltaView {
             }
             DeltaKind::DmRequestsChanged { requests } => {
                 self.dm_requests = requests.to_vec();
+            }
+            DeltaKind::DmInboxChanged { state } => {
+                self.dm_inbox = *state;
             }
             DeltaKind::PoliciesChanged { policies } => {
                 self.policies = Some(Arc::clone(policies));

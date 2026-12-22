@@ -139,11 +139,10 @@ fn moved(
     if afk {
         return Text::new(Key::VoiceMovedAfk).arg("channel", channel);
     }
-    // The member list is the shown server's.
-    let members = m.members.read(cx);
-    let by = by
-        .filter(|_| members.session() == Some(session))
-        .and_then(|user| members.members().iter().find(|x| x.user == user))
+    let by = m
+        .members_of(session, cx)
+        .zip(by)
+        .and_then(|(list, user)| list.members().iter().find(|x| x.user == user))
         .filter(|x| !x.name.is_empty());
     match by {
         Some(by) => Text::new(Key::VoiceMovedBy)

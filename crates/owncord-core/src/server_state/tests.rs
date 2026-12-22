@@ -148,6 +148,17 @@ fn threads_come_from_ready_and_survive_the_next_auth_ok() {
 }
 
 #[test]
+fn pin_support_comes_from_ready_and_survives_the_next_auth_ok() {
+    let mut s = ServerState::new();
+    assert!(!s.policies().sidebar_pins, "off until a ready says so");
+    assert_eq!(s.apply_pins_supported(true).len(), 1);
+    assert!(s.apply_pins_supported(true).is_empty(), "no delta");
+    assert!(s.apply_auth_ok(&auth_ok(json!({}))).is_empty());
+    assert!(s.policies().sidebar_pins);
+    assert_eq!(s.apply_pins_supported(false).len(), 1);
+}
+
+#[test]
 fn categories_sort_and_keep_unchanged_rows() {
     let mut s = ServerState::new();
     let cat = |id: i64, name: &str, position: i64| WireCategory {

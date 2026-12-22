@@ -9,26 +9,23 @@ use std::rc::Rc;
 
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, FocusHandle, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
-    prelude::FluentBuilder as _, px,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, Styled as _, WeakEntity,
+    Window, div, prelude::FluentBuilder as _,
 };
 use owncord_client::DmError;
 use owncord_client::types::{SessionId, UserId};
-use owncord_ui::components::Avatar;
-use owncord_ui::kit::{IconName, icon};
 use owncord_ui::{FieldEvent, Key, OverlayHost, Text, TextField, Theme};
 use owncord_viewmodel::ViewModels;
 
 use super::direct::DirectDock;
-use super::group_dialogs::{buttons, candidates_in, close_later, error_line, frame, help, present};
-use super::group_dm::{MAX_GROUP_NAME_CHARS, Op, collapse_spaces, group_error};
+use super::group_dialogs::{buttons, close_later, error_line, frame, help, present};
+use super::group_dm::{MAX_GROUP_MEMBERS, MAX_GROUP_NAME_CHARS, Op, collapse_spaces, group_error};
+use super::people_pick::{PeoplePick, PickEvent, candidates};
 use super::shell::ServerShell;
 use crate::ChatActions;
 
-/// Most people one can pick: a new group takes two to eight others
-/// (`POST /dms/group`); Add People can grow it to ten later.
-const MAX_PICKS: usize = 8;
+/// Most people one can pick: a group holds ten, the viewer included.
+const MAX_PICKS: usize = MAX_GROUP_MEMBERS - 1;
 
 /// What the picker shows, for tests.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,9 +55,8 @@ pub(crate) struct NewMessageDialog {
     /// The server the picker was opened for: every request goes there, and
     /// the picker closes when the viewer leaves it.
     session: SessionId,
-    search: TextField,
+    people: Entity<PeoplePick>,
     name: TextField,
-    picked: Vec<UserId>,
     error: Option<Text>,
     busy: bool,
     _subscriptions: Vec<gpui::Subscription>,
@@ -80,7 +76,21 @@ impl NewMessageDialog {
             shell.models.clone(),
         );
         let dock = shell.dock().downgrade();
-        let search = TextField::new(Text::new(Key::PickerSearch), false, window, cx);
+        // The members of the server but the viewer.
+        let people = {
+            let of = models.clone();
+            PeoplePick::new(
+                "new-message",
+                &models,
+                move |cx| {
+                    let m = of.read(cx);
+                    let me = m.servers.read(cx).user(session);
+                    (candidates(m, session, |u| Some(u) == me, cx), MAX_PICKS)
+                },
+                window,
+                cx,
+            )
+        };
         let name = TextField::new(
             Text::new(Key::PickerGroupNamePlaceholder),
             false,
@@ -89,11 +99,14 @@ impl NewMessageDialog {
         );
         let handle = window.window_handle();
         let dialog = cx.new(|cx| {
-            let typing = search.subscribe(window, cx, |this: &mut Self, ev, window, cx| match ev {
-                FieldEvent::Changed => cx.notify(),
-                FieldEvent::Submit => this.confirm(window, cx),
+            let picking = cx.subscribe(&people, |this: &mut Self, _, ev, cx| match ev {
+                PickEvent::Picked => {
+                    this.error = None;
+                    cx.notify();
+                }
+                PickEvent::Submit => this.confirm(cx),
             });
-            let naming = name.subscribe(window, cx, |this: &mut Self, ev, window, cx| {
+            let naming = name.subscribe(window, cx, |this: &mut Self, ev, _, cx| {
                 match ev {
                     // Typing clears a refusal, as editing the field does.
                     FieldEvent::Changed => {
@@ -101,17 +114,17 @@ impl NewMessageDialog {
                             cx.notify();
                         }
                     }
-                    FieldEvent::Submit => this.confirm(window, cx),
+                    FieldEvent::Submit => this.confirm(cx),
                 }
             });
-            // Who is online moves under the picker; so does the server the
-            // viewer is on.
+            // Who is on the server and which one the viewer is on both move
+            // under the picker.
             let (members, navigator) = {
                 let m = models.read(cx);
                 (m.members.clone(), m.navigator.clone())
             };
             let subs = vec![
-                typing,
+                picking,
                 naming,
                 cx.observe(&members, |_, _, cx| cx.notify()),
                 cx.observe(&navigator, |this, _, cx| {
@@ -128,9 +141,8 @@ impl NewMessageDialog {
                 window: handle,
                 back: None,
                 session,
-                search,
+                people,
                 name,
-                picked: Vec::new(),
                 error: None,
                 busy: false,
                 _subscriptions: subs,
@@ -139,7 +151,7 @@ impl NewMessageDialog {
         let back = present(&host, &dialog, window, cx);
         dialog.update(cx, |d, cx| {
             d.back = back;
-            d.search.focus(window, cx);
+            d.people.read(cx).search().focus(window, cx);
         });
         dialog
     }
@@ -149,18 +161,11 @@ impl NewMessageDialog {
         self.models.read(cx).navigator.read(cx).session() == Some(self.session)
     }
 
-    /// The members of the server but the viewer, whose name holds `query`.
-    fn people(&self, query: &str, cx: &App) -> Vec<super::group_dialogs::Candidate> {
-        let m = self.models.read(cx);
-        let me = m.servers.read(cx).user(self.session);
-        candidates_in(m, self.session, |u| Some(u) == me, query, cx)
-    }
-
     /// The button's label: one pick is a DM, more are a group of them and
     /// the viewer.
-    fn confirm_label(&self) -> Text {
-        if self.picked.len() >= 2 {
-            Text::new(Key::PickerCreateGroup).arg("count", (self.picked.len() + 1).to_string())
+    fn confirm_label(picks: usize) -> Text {
+        if picks >= 2 {
+            Text::new(Key::PickerCreateGroup).arg("count", (picks + 1).to_string())
         } else {
             Text::new(Key::PickerCreate)
         }
@@ -168,40 +173,27 @@ impl NewMessageDialog {
 
     /// What the picker shows (tests).
     pub(crate) fn view(&self, cx: &App) -> NewMessageView {
+        let people = self.people.read(cx);
+        let picked = people.picked(cx);
         NewMessageView {
-            listed: self
-                .people(&self.search.value(cx), cx)
+            listed: people
+                .listed(cx)
                 .into_iter()
                 .map(|c| c.name.to_string())
                 .collect(),
-            picked: self.picked.clone(),
-            name_shown: self.picked.len() >= 2,
-            confirm: self.confirm_label().resolve().to_string(),
+            name_shown: picked.len() >= 2,
+            confirm: Self::confirm_label(picked.len()).resolve().to_string(),
+            picked,
             error: self.error.as_ref().map(|e| e.resolve().to_string()),
             busy: self.busy,
         }
     }
 
-    fn toggle(&mut self, user: UserId, cx: &mut Context<Self>) {
-        if self.busy {
-            return;
-        }
-        if let Some(at) = self.picked.iter().position(|u| *u == user) {
-            self.picked.remove(at);
-        } else if self.picked.len() < MAX_PICKS {
-            self.picked.push(user);
-        } else {
-            return;
-        }
-        self.error = None;
-        cx.notify();
-    }
-
     /// Enter or the button: one pick opens the DM, two or more ask the
     /// client for a group.
-    fn confirm(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+    fn confirm(&mut self, cx: &mut Context<Self>) {
         // A create is in flight: a second Enter must not send another.
-        if self.busy || self.picked.is_empty() {
+        if self.busy {
             return;
         }
         // The viewer may have left the server under the picker: send nothing.
@@ -210,22 +202,20 @@ impl NewMessageDialog {
             return;
         }
         // Whoever left the server since is not asked for.
-        let here: Vec<UserId> = self.people("", cx).iter().map(|c| c.user).collect();
-        self.picked.retain(|u| here.contains(u));
+        let picked = self.people.read(cx).picked(cx);
         let session = self.session;
-        match self.picked.as_slice() {
-            [] => cx.notify(),
+        match *picked.as_slice() {
+            [] => {}
             [user] => {
-                let user = *user;
                 self.chat.open_dm(session, user, cx);
                 close_later(&self.host, self.window, self.back.clone(), cx);
             }
-            _ => self.create(cx),
+            _ => self.create(picked, cx),
         }
     }
 
     /// Asks for the group with the picks and the collapsed name.
-    fn create(&mut self, cx: &mut Context<Self>) {
+    fn create(&mut self, picked: Vec<UserId>, cx: &mut Context<Self>) {
         // Collapsed like the server stores it: what is checked is what is sent.
         let name = collapse_spaces(&self.name.value(cx));
         if name.chars().count() > MAX_GROUP_NAME_CHARS {
@@ -235,7 +225,7 @@ impl NewMessageDialog {
             cx.notify();
             return;
         }
-        self.busy = true;
+        self.set_busy(true, cx);
         self.error = None;
         cx.notify();
         let session = self.session;
@@ -243,7 +233,7 @@ impl NewMessageDialog {
         let (dock, window) = (self.dock.clone(), self.window);
         self.chat.create_group_dm(
             session,
-            self.picked.clone(),
+            picked,
             name,
             Box::new(move |result, cx| match result {
                 Ok(channel) => {
@@ -260,7 +250,7 @@ impl NewMessageDialog {
                         }));
                     });
                     drop(me.update(cx, |d, cx| {
-                        d.busy = false;
+                        d.set_busy(false, cx);
                         close_later(&d.host, d.window, d.back.clone(), cx);
                     }));
                 }
@@ -270,9 +260,14 @@ impl NewMessageDialog {
         );
     }
 
+    fn set_busy(&mut self, busy: bool, cx: &mut Context<Self>) {
+        self.busy = busy;
+        self.people.update(cx, |p, cx| p.set_locked(busy, cx));
+    }
+
     /// The refusal: its words show in place and the picks and the name stay.
     fn refused(&mut self, e: DmError, cx: &mut Context<Self>) {
-        self.busy = false;
+        self.set_busy(false, cx);
         self.error = Some(Text::new(group_error(e, Op::Create)));
         cx.notify();
     }
@@ -282,58 +277,9 @@ impl Render for NewMessageDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = *Theme::of(cx);
         let c = t.colors;
-        // Someone picked who left the server has no row to unpick: drop them,
-        // so they hold no slot.
-        let here: Vec<UserId> = self.people("", cx).iter().map(|c| c.user).collect();
-        self.picked.retain(|u| here.contains(u));
-        let list = self.people(&self.search.value(cx), cx);
+        let picks = self.people.read(cx).picked(cx).len();
+        let is_group = picks >= 2;
         let me = cx.entity().downgrade();
-        let rows: Vec<_> = list
-            .iter()
-            .enumerate()
-            .map(|(i, p)| {
-                let (user, on) = (p.user, self.picked.contains(&p.user));
-                let dialog = me.clone();
-                div()
-                    .id(("new-message-pick", i))
-                    .debug_selector(move || format!("new-message-pick-{i}"))
-                    .flex_none()
-                    .h(px(44.))
-                    .px(t.space.s2)
-                    .flex()
-                    .items_center()
-                    .gap(t.space.s3)
-                    .rounded(t.radius.sm)
-                    .cursor_pointer()
-                    .when(on, |d| d.bg(c.bg_active))
-                    .hover(move |s| s.bg(c.bg_hover))
-                    .on_click(move |_, _, cx| {
-                        drop(dialog.update(cx, |d, cx| d.toggle(user, cx)));
-                    })
-                    .child(Avatar::new(p.name.clone(), px(28.)).status(p.status, c.bg_primary))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(t.text.md)
-                            .text_color(c.header_primary)
-                            .child(p.name.clone()),
-                    )
-                    .when(on, |d| {
-                        d.child(
-                            div()
-                                .debug_selector(move || format!("new-message-picked-{i}"))
-                                .flex_none()
-                                .text_color(c.accent_text)
-                                .child(icon(IconName::Check).size(px(16.))),
-                        )
-                    })
-                    .into_any_element()
-            })
-            .collect();
-        let empty = rows.is_empty();
-        let is_group = self.picked.len() >= 2;
         let (cancel, create) = (me.clone(), me);
         let (host, window, back) = (self.host.clone(), self.window, self.back.clone());
         frame(&t, Text::new(Key::PickerTitle))
@@ -341,33 +287,7 @@ impl Render for NewMessageDialog {
                 &t,
                 Text::new(Key::PickerGroupHint).arg("max", MAX_PICKS.to_string()),
             ))
-            .child(
-                div()
-                    .debug_selector(|| "new-message-search".into())
-                    .child(self.search.render("new-message-search-input".into())),
-            )
-            .child(
-                div()
-                    .id("new-message-list")
-                    .debug_selector(|| "new-message-list".into())
-                    .mt(t.space.s2)
-                    .max_h(px(300.))
-                    .min_h(px(44.))
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .children(rows)
-                    .when(empty, |d| {
-                        d.child(
-                            div()
-                                .debug_selector(|| "new-message-empty".into())
-                                .p(t.space.s3)
-                                .text_size(t.text.md)
-                                .text_color(c.text_muted)
-                                .child(Text::new(Key::PickerNoMatches).resolve()),
-                        )
-                    }),
-            )
+            .child(self.people.clone())
             // The name appears once the picks are a group: the server does
             // not name a two-person DM.
             .when(is_group, |d| {
@@ -399,14 +319,14 @@ impl Render for NewMessageDialog {
             .child(buttons(
                 &t,
                 "new-message",
-                self.confirm_label(),
-                !self.picked.is_empty(),
+                Self::confirm_label(picks),
+                picks > 0,
                 self.busy,
                 move |_, cx| {
                     drop(cancel.update(cx, |_, cx| close_later(&host, window, back.clone(), cx)));
                 },
-                move |window, cx| {
-                    drop(create.update(cx, |d, cx| d.confirm(window, cx)));
+                move |_, cx| {
+                    drop(create.update(cx, |d, cx| d.confirm(cx)));
                 },
             ))
     }

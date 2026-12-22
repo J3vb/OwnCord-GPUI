@@ -340,6 +340,7 @@ mod tests {
                 position: id,
                 topic: None,
                 can_send: None,
+                can_attach: None,
                 can_delete_others: None,
                 can_pin: None,
                 can_bypass_slow_mode: None,

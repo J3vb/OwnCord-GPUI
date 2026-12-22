@@ -67,6 +67,7 @@ impl Harness {
                 history: server.history(),
                 dms: server.dms(),
                 assets: server.assets(),
+                uploads: server.uploads(),
                 warm: None,
                 search: server.search(),
                 profile_source: server.profile(),

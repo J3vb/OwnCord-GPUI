@@ -175,7 +175,7 @@ impl State {
                 others.push(*r);
             }
         }
-        if !(2..=8).contains(&others.len()) || name.chars().count() > 100 {
+        if !(2..=9).contains(&others.len()) || name.chars().count() > 100 {
             return Err((400, Some("BAD_REQUEST")));
         }
         let channel = self.next_dm;

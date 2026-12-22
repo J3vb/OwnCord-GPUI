@@ -251,6 +251,11 @@ impl FakeServer {
         self.inner.request_gate.send_replace(true);
     }
 
+    /// Fails the next `times` inbox reads with a 500.
+    pub fn fail_next_request_reads(&self, times: u32) {
+        self.lock().request_fail = times;
+    }
+
     /// How many inbox reads wait on the hold now.
     pub fn request_reads_waiting(&self) -> u32 {
         self.lock().request_parked
@@ -271,6 +276,10 @@ impl super::FakeDms {
             let (snapshot, parked) = {
                 let mut st = server.lock();
                 st.request_reads += 1;
+                if st.request_fail > 0 {
+                    st.request_fail -= 1;
+                    return Err(refusal(500));
+                }
                 let parked = st.request_hold > 0;
                 if parked {
                     st.request_hold -= 1;

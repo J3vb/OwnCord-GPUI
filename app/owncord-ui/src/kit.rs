@@ -8,8 +8,9 @@ use std::time::Duration;
 
 use gpui::{
     AnyWindowHandle, App, AppContext as _, AssetSource, Context, ElementId, Entity, FocusHandle,
-    FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    Styled as _, Subscription, Task, Window, WindowOptions, div, prelude::FluentBuilder as _, px,
+    FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render,
+    SharedString, Styled as _, Subscription, Task, Window, WindowOptions, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox as KitCheckbox;
@@ -85,6 +86,12 @@ gpui_kit::assets::icon_assets!(
         VolumeX,
         AtSign,
         Megaphone,
+        Ban,
+        MonitorSmartphone,
+        ServerCog,
+        Plus,
+        Link,
+        CheckCheck,
         Timer,
         Funnel,
         ZoomIn,
@@ -104,7 +111,9 @@ gpui_kit::assets::icon_assets!(
         Circle,
         CircleDot,
         ChevronUp,
-        ChevronsDownUp
+        ChevronsDownUp,
+        Paperclip,
+        Upload
     ]
 );
 
@@ -186,7 +195,8 @@ fn map_theme(t: &ThemeTokens, k: &mut gpui_kit::component::Theme) {
     k.secondary_hover = c.bg_active;
     k.secondary_active = c.bg_active;
     k.secondary_foreground = c.text_normal;
-    // Our secondary button is the kit's default one, not its "secondary".
+    // The kit's plain button (`ButtonKind::Secondary`) has its own colours
+    // (G-572).
     k.button = c.bg_input;
     k.button_hover = c.bg_active;
     k.button_active = c.bg_active;
@@ -399,6 +409,14 @@ impl TextField {
     /// The element, `id` for tests and focus order.
     pub fn render(&self, id: ElementId) -> impl IntoElement + use<> {
         Input::new(&self.state).id(id).large()
+    }
+
+    /// The field of a list's search: a magnifier before the text.
+    pub fn render_search(&self, id: ElementId, cx: &App) -> impl IntoElement + use<> {
+        let muted = Theme::of(cx).colors.text_muted;
+        Input::new(&self.state)
+            .id(id)
+            .prefix(icon(IconName::Search).size(gpui::px(14.)).text_color(muted))
     }
 
     /// A masked field with an eye button that shows the text.
@@ -645,6 +663,27 @@ impl ComposerEditor {
 
     /// The element, `id` for tests and focus order.
     pub fn render(&self, id: ElementId) -> impl IntoElement + use<> {
+        Self::framed(id, self.field())
+    }
+
+    /// As [`Self::render`], with `end` px kept free at the box's right end
+    /// for buttons drawn over it. `on_paste` sees what is pasted first (a
+    /// picture, copied files): `true` takes it, `false` pastes its text.
+    pub fn render_with(
+        &self,
+        id: ElementId,
+        end: Pixels,
+        on_paste: impl Fn(&gpui::ClipboardItem, &mut Window, &mut App) -> bool + 'static,
+    ) -> gpui::Stateful<gpui::Div> {
+        let field = self.field().on_paste(on_paste).pr(end);
+        Self::framed(id, field)
+    }
+
+    fn field(&self) -> Textarea {
+        Textarea::new(&self.state).readonly(self.locked.get())
+    }
+
+    fn framed(id: ElementId, field: Textarea) -> gpui::Stateful<gpui::Div> {
         gpui::div()
             .id(id)
             .w_full()
@@ -659,7 +698,7 @@ impl ComposerEditor {
                     cx.stop_propagation();
                 }
             })
-            .child(Textarea::new(&self.state).readonly(self.locked.get()))
+            .child(field)
     }
 
     /// The element of a field made with [`Self::area`].
@@ -843,10 +882,30 @@ impl Button {
         )
     }
 
+    /// A quiet button as wide as its parent and `height` high, its top
+    /// corners rounded by `top`, that shows `content` (the server's name over
+    /// the channels).
+    pub fn filled_by(
+        id: impl Into<ElementId>,
+        height: gpui::Pixels,
+        top: gpui::Pixels,
+        content: impl IntoElement,
+    ) -> Self {
+        Self::styled(
+            KitButton::new(id)
+                .w_full()
+                .h(height)
+                .rounded(gpui::px(0.))
+                .rounded_t(top)
+                .child(gpui::div().w_full().child(content)),
+            ButtonKind::Ghost,
+        )
+    }
+
     fn styled(b: KitButton, kind: ButtonKind) -> Self {
         let inner = match kind {
             ButtonKind::Primary => b.primary(),
-            ButtonKind::Secondary => b,
+            ButtonKind::Secondary => b.secondary(),
             ButtonKind::Danger => b.danger(),
             ButtonKind::Success => b.success(),
             ButtonKind::Ghost => b.ghost(),
@@ -1295,4 +1354,22 @@ pub fn tooltip(text: SharedString) -> impl Fn(&mut Window, &mut App) -> gpui::An
 /// An icon element.
 pub fn icon(name: IconName) -> KitIcon {
     KitIcon::new(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The kit's plain button reads fields of its own (G-572).
+    #[gpui::test]
+    fn a_neutral_button_has_the_theme_colours(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            init(cx);
+            let c = Theme::of(cx).colors;
+            let k = gpui_kit::component::Theme::global(cx);
+            assert_eq!(k.tokens.button, c.bg_input.into());
+            assert_eq!(k.tokens.button_hover, c.bg_active.into());
+            assert_eq!(k.button_foreground, c.text_normal);
+        });
+    }
 }

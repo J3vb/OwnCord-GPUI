@@ -52,6 +52,8 @@ pub struct ChannelRow {
     pub topic: Option<Arc<str>>,
     /// The viewer may post; `None` when the server did not say.
     pub can_send: Option<bool>,
+    /// The viewer may attach files; `None` when the server did not say.
+    pub can_attach: Option<bool>,
     /// Slow mode does not hold the viewer; `None` when the server did not
     /// say.
     pub can_bypass_slow_mode: Option<bool>,
@@ -97,6 +99,7 @@ impl ChannelRow {
             position: c.position,
             topic: c.topic.as_deref().map(Arc::from),
             can_send: c.can_send,
+            can_attach: c.can_attach,
             can_bypass_slow_mode: c.can_bypass_slow_mode,
             slow_mode: c.slow_mode,
             text_chat: match c.text_chat.as_deref() {
@@ -127,6 +130,7 @@ impl ChannelRow {
     pub fn updated_by(&self, c: &ReadyChannel) -> Self {
         let mut next = Self::from_wire(c);
         next.can_send = next.can_send.or(self.can_send);
+        next.can_attach = next.can_attach.or(self.can_attach);
         next.can_bypass_slow_mode = next.can_bypass_slow_mode.or(self.can_bypass_slow_mode);
         next.can_delete_others = next.can_delete_others.or(self.can_delete_others);
         next.can_pin = next.can_pin.or(self.can_pin);
@@ -163,6 +167,10 @@ pub enum FailReason {
     /// The id is older than the retry window: it is never re-minted, so the
     /// text can only be copied or discarded.
     Expired,
+    /// A file of the message did not upload; nothing was sent.
+    UploadFailed,
+    /// The user cancelled the uploads of the message; nothing was sent.
+    UploadCancelled,
 }
 
 /// Delivery state of a row.
@@ -984,20 +992,11 @@ pub struct DmRow {
     pub icon: Arc<str>,
     /// The newest message, `None` when empty.
     pub last_message: Option<MessageId>,
-    /// The newest message's text, cut to [`DM_PREVIEW_CHARS`].
-    pub preview: Arc<str>,
+    /// The newest message's text, parsed whole: a cut could open a spoiler
+    /// (D-371).
+    pub preview: Arc<RichText>,
     /// The newest message's time (RFC 3339); empty when unknown.
     pub last_at: Arc<str>,
-}
-
-/// The most characters of a DM's last line kept for its preview.
-pub const DM_PREVIEW_CHARS: usize = 200;
-
-pub(crate) fn preview_of(text: &str) -> Arc<str> {
-    match text.char_indices().nth(DM_PREVIEW_CHARS) {
-        Some((at, _)) => Arc::from(&text[..at]),
-        None => Arc::from(text),
-    }
 }
 
 impl DmRow {
@@ -1022,7 +1021,7 @@ impl DmRow {
             owner: s.owner_id,
             icon: Arc::from(s.icon.as_str()),
             last_message: s.last_message_id,
-            preview: preview_of(&s.last_message),
+            preview: rich_of(&s.last_message),
             last_at: Arc::from(s.last_message_at.as_str()),
         }
     }
@@ -1032,7 +1031,7 @@ impl DmRow {
     pub fn with_message(&self, id: MessageId, text: &str, at: &str) -> Self {
         Self {
             last_message: Some(id),
-            preview: preview_of(text),
+            preview: rich_of(text),
             last_at: Arc::from(at),
             ..self.clone()
         }
@@ -1042,7 +1041,7 @@ impl DmRow {
     #[must_use]
     pub fn with_preview(&self, text: &str) -> Self {
         Self {
-            preview: preview_of(text),
+            preview: rich_of(text),
             ..self.clone()
         }
     }
@@ -1055,7 +1054,7 @@ impl fmt::Debug for DmRow {
             .field("is_group", &self.is_group)
             .field("peers", &self.peers.len())
             .field("last_message", &self.last_message)
-            .field("preview_len", &self.preview.len())
+            .field("preview_len", &self.preview.text().len())
             .finish_non_exhaustive()
     }
 }
@@ -1172,6 +1171,9 @@ pub struct ServerPolicies {
     /// The server has threads (`ready.capabilities.threads`): only then
     /// may a message start one.
     pub threads: bool,
+    /// The server keeps sidebar pins (`ready.capabilities.sidebar_pins`):
+    /// only then may a channel or DM be pinned.
+    pub sidebar_pins: bool,
     /// When the viewer's new-member wait ends, Unix ms on this device's
     /// clock; `None` when there is none.
     pub new_member_wait_until_ms: Option<i64>,
@@ -1194,6 +1196,7 @@ impl Default for ServerPolicies {
             video_fec: false,
             link_cards: false,
             threads: false,
+            sidebar_pins: false,
             new_member_wait_until_ms: None,
         }
     }

@@ -25,7 +25,7 @@ use owncord_viewmodel::{ConnectionBadge, RouteKind, ViewModels};
 
 use super::call_panel::panel_shows;
 use super::dm_bar::probe;
-use super::dm_data::chat_line;
+use super::dm_data::peer_status;
 use crate::ChatActions;
 
 /// The card's width.
@@ -237,7 +237,7 @@ fn caller(m: &ViewModels, session: SessionId, ring: &IncomingCall, left: u64, cx
                 .resolve(),
         };
     }
-    let status = entry.map(|e| chat_line(m, session, e, 0, cx).status);
+    let status = entry.map(|e| peer_status(m, session, e, cx));
     Caller {
         title: entry.map_or_else(|| name.clone(), |e| SharedString::from(e.title.to_string())),
         avatar: name,

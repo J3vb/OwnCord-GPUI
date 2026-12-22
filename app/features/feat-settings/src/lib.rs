@@ -37,7 +37,7 @@ use owncord_client::connection_test::StageResult;
 use owncord_client::logs::LogRing;
 use owncord_client::my_uploads::UploadsApi;
 use owncord_client::sounds::AppSound;
-use owncord_client::types::{DeviceInfo, SessionId, UserId};
+use owncord_client::types::{DeviceInfo, SessionId, UserId, UserStatus};
 use owncord_client::{DmPrivacy, PrivacyError, ProfileChanges, ProfileEditError, SettingsStore};
 use owncord_ui::DestinationRegistry;
 use owncord_ui::import_card::{ImportDone, ImportServer};
@@ -69,6 +69,9 @@ pub trait SettingsActions: 'static {
     /// Forgets what the user let load from other sites, on every server, so
     /// each asks again.
     fn reset_external_content(&self, cx: &mut App);
+
+    /// Shows the user as `status` on `session`'s server.
+    fn set_status(&self, session: SessionId, status: UserStatus, cx: &mut App);
 
     /// Logs out of `session` after the user confirmed (UI-17).
     fn log_out(&self, session: SessionId, cx: &mut App);
@@ -108,6 +111,13 @@ pub trait SettingsActions: 'static {
         user: UserId,
         cx: &mut App,
     ) -> Task<Result<(), PrivacyError>>;
+
+    /// Whether the system lets the app show notifications; `None` where it
+    /// has no such switch.
+    fn notifications_allowed(&self, cx: &mut App) -> Task<Option<bool>>;
+
+    /// Opens the system's own notification settings.
+    fn open_notification_settings(&self, cx: &mut App);
 
     /// Plays `sound` as it is set up now, whatever its switch says: its id
     /// and how long it sounds. `None` when it would not be heard.

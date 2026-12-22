@@ -335,6 +335,9 @@ fn a_secret_outlives_its_window(cx: &mut TestAppContext) {
         };
         assert_eq!(p.hold(), waits);
         assert!(kept.debug_bounds("kept-secret").is_none());
+        // Quit from the tray asks first while it is on the page, too.
+        assert!(kept.update(|_, cx| KeptSecret::holds_quit(cx)));
+        assert!(!kept.update(|_, cx| KeptSecret::holds_quit(cx)));
 
         let Page {
             view,

@@ -11,17 +11,18 @@ pub mod clips;
 pub mod downloads;
 pub mod external;
 pub mod pictures;
+pub mod uploads;
 pub mod views;
 
 use std::rc::Rc;
 
 use gpui::{App, AppContext as _, Entity};
 use owncord_client::types::{
-    ChannelId, ClientMessageId, DmRequestId, KeyChange, MessageAction, MessageId, ReplyTo,
-    SavedDraft, SearchFailure, SearchPage, SearchRequest, SecretString, SessionId, TrustedKey,
-    UserId, UserStatus, WindowKey,
+    ChannelId, ClientMessageId, DmRequestId, KeyChange, MessageAction, MessageId, PendingCert,
+    ReplyTo, SavedDraft, SearchFailure, SearchPage, SearchRequest, SecretString, SessionId,
+    TrustedKey, UserId, UserStatus, WindowKey,
 };
-use owncord_client::{DmError, PeerSound};
+use owncord_client::{DmError, PeerSound, SavedServer};
 use owncord_ui::DestinationRegistry;
 use owncord_viewmodel::{RouteKind, ViewModels, VoiceControl};
 
@@ -29,6 +30,7 @@ pub use clips::{Clips, init_clips};
 pub use downloads::{Downloads, init_downloads};
 pub use external::{ExternalContent, init_external_content, set_shown_embeds, shown_embeds};
 pub use pictures::{Pictures, follow_reconnects, init_pictures};
+pub use uploads::{UploadActions, init_uploads};
 pub use views::call_card::CallCard;
 pub use views::shell::ServerShell;
 
@@ -153,6 +155,8 @@ pub trait ChatActions: 'static {
     /// them typing. Called per change; the client spaces the signals.
     fn typing(&self, session: SessionId, channel: ChannelId, cx: &mut App);
 
+    /// Reads the message requests again after a read that failed.
+    fn read_requests(&self, session: SessionId, cx: &mut App);
     /// Marks `channels` as read without opening them (Mark as Read).
     fn mark_read(&self, session: SessionId, channels: Vec<ChannelId>, cx: &mut App);
 
@@ -183,6 +187,16 @@ pub trait ChatActions: 'static {
         &self,
         session: SessionId,
         action: owncord_client::types::ThreadAction,
+        cx: &mut App,
+    ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>>;
+
+    /// Pins or unpins a channel or DM in the viewer's sidebar (D-370). The
+    /// new list arrives through the deltas; `None` when it was not sent.
+    fn set_sidebar_pin(
+        &self,
+        session: SessionId,
+        channel: ChannelId,
+        pinned: bool,
         cx: &mut App,
     ) -> gpui::Task<Option<owncord_client::types::ActionOutcome>>;
 
@@ -325,6 +339,24 @@ pub trait ChatActions: 'static {
     /// PC are forgotten. The shell returns to sign-in when the session's
     /// end arrives.
     fn log_out(&self, session: SessionId, cx: &mut App);
+
+    /// The saved servers, as the sign-in screen lists them.
+    fn saved_servers(&self) -> Vec<SavedServer>;
+
+    /// Marks every channel of `session` as read; its DMs stay as they are.
+    fn mark_server_read(&self, session: SessionId, cx: &mut App);
+
+    /// Closes `session` and keeps everything saved, its sign-in included.
+    /// The shell returns to sign-in when the session's end arrives.
+    fn close_server(&self, session: SessionId, cx: &mut App);
+
+    /// Removes the server of `session` from this app after the user
+    /// confirmed; nothing on the server changes.
+    fn remove_server(&self, session: SessionId, cx: &mut App);
+
+    /// Trusts the changed certificate `pending` the user accepted, and lets
+    /// `session`, which waits for that answer, connect again.
+    fn trust_certificate(&self, session: SessionId, pending: PendingCert, cx: &mut App);
 
     /// Opens (or creates) the 1:1 DM with `user` in `session` (a person's
     /// "Message" button in the Direct panel, UI-12). The answer is not

@@ -8,7 +8,9 @@ use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::thread::JoinHandle;
 
 use windows::Data::Xml::Dom::XmlDocument;
-use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
+use windows::UI::Notifications::{
+    NotificationSetting, ToastNotification, ToastNotificationManager,
+};
 use windows::core::{HSTRING, Result as WinResult};
 
 use super::{NOTICE_QUEUE, NotifyOptions, OsNotice};
@@ -116,6 +118,21 @@ impl Drop for ToastNotifier {
         // Closing the queue ends the worker after its current call.
         self.commands = None;
         drop(self.worker.take());
+    }
+}
+
+/// Whether Windows shows the notices of `app_id`: the user, the app's own
+/// switch and a policy can each turn them off. `None` when Windows does not
+/// say. Call off the UI thread.
+pub fn allowed(app_id: &str) -> Option<bool> {
+    let setting = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(app_id))
+        .and_then(|n| n.Setting());
+    match setting {
+        Ok(setting) => Some(setting == NotificationSetting::Enabled),
+        Err(e) => {
+            tracing::debug!(error = %e, "the notification setting is unknown");
+            None
+        }
     }
 }
 

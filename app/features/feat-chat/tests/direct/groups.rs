@@ -58,7 +58,7 @@ impl Rig {
     }
 
     /// The changes asked of the client so far.
-    fn asked(&self) -> Vec<DmAction> {
+    pub(super) fn asked(&self) -> Vec<DmAction> {
         self.sent
             .3
             .borrow()
@@ -68,7 +68,7 @@ impl Rig {
     }
 
     /// Gives the oldest unanswered change its answer.
-    fn answer(&mut self, result: Result<(), DmError>) {
+    pub(super) fn answer(&mut self, result: Result<(), DmError>) {
         let done = self.sent.4.borrow_mut().remove(0);
         self.vcx.update(|_, cx| done(result, cx));
         self.vcx.run_until_parked();
@@ -80,14 +80,14 @@ impl Rig {
             .read_with(&self.vcx, |s, cx| s.group_member_menu(&weak, u(user), cx))
     }
 
-    fn dm_menu(&mut self, channel: i64) -> Vec<MenuItem> {
+    pub(super) fn dm_menu(&mut self, channel: i64) -> Vec<MenuItem> {
         self.shell.read_with(&self.vcx, |s, cx| {
             s.dock().read(cx).dm_menu(ch(channel), cx)
         })
     }
 
     /// Picks the entry labelled `label`, as a click on it does.
-    fn pick(&mut self, items: &[MenuItem], label: &str) {
+    pub(super) fn pick(&mut self, items: &[MenuItem], label: &str) {
         let item = items
             .iter()
             .find(|i| i.label() == label)
@@ -102,7 +102,7 @@ impl Rig {
     }
 
     /// What the toasts say, oldest first.
-    fn toasts(&mut self) -> Vec<String> {
+    pub(super) fn toasts(&mut self) -> Vec<String> {
         self.vcx
             .update(|_, cx| owncord_ui::toast::shown(cx))
             .into_iter()
@@ -110,7 +110,7 @@ impl Rig {
             .collect()
     }
 
-    fn rename(&mut self) -> Option<(String, Option<String>)> {
+    pub(super) fn rename(&mut self) -> Option<(String, Option<String>)> {
         self.shell.read_with(&self.vcx, |s, cx| s.rename_dialog(cx))
     }
 
@@ -141,7 +141,7 @@ impl Rig {
     }
 }
 
-fn labels(items: &[MenuItem]) -> Vec<&str> {
+pub(super) fn labels(items: &[MenuItem]) -> Vec<&str> {
     items.iter().map(MenuItem::label).collect()
 }
 
@@ -512,7 +512,7 @@ fn add_people_excludes_the_members_and_adds_the_picked(cx: &mut TestAppContext) 
     // Nothing picked, nothing to add.
     r.click("group-pick-confirm");
     assert!(r.asked().is_empty());
-    r.click("group-pick-search");
+    r.click("group-search");
     r.vcx.simulate_input("OT");
     assert_eq!(r.add_dialog().map(|d| d.0), Some(vec!["otter".to_owned()]));
     r.vcx.simulate_keystrokes("ctrl-a backspace");
@@ -762,7 +762,7 @@ fn the_dm_menu_reads_and_mutes(cx: &mut TestAppContext) {
     r.pick(&items, "Unmute Conversation");
     assert_eq!(direct(&mut r), 3);
     r.pick(&items, "Mark As Read");
-    assert_eq!(r.sent.12.borrow().as_slice(), [vec![ch(DM)]]);
+    assert_eq!(r.sent.16.borrow().as_slice(), [vec![ch(DM)]]);
 }
 
 /// Edge case: a DM that is open goes away. Closed on another device or a

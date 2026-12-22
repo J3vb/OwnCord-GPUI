@@ -342,27 +342,10 @@ pub fn plain_body(
     spoiler_label: &str,
     user_name: &dyn Fn(UserId) -> Option<String>,
 ) -> String {
-    let mut out = String::new();
-    for block in rich.blocks() {
-        let mut spoiler = None;
-        for run in rich.block_runs(block) {
-            if run.spoiler.is_some() {
-                if spoiler != run.spoiler {
-                    out.push_str(spoiler_label);
-                }
-            } else if let RunKind::UserMention(Some(id)) = &run.kind
-                && let Some(name) = user_name(*id)
-            {
-                out.push('@');
-                out.push_str(&name);
-            } else {
-                out.push_str(rich.run_text(run));
-            }
-            spoiler = run.spoiler;
-        }
-        out.push(' ');
-    }
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
+    rich.one_line(spoiler_label, |run| match &run.kind {
+        RunKind::UserMention(Some(id)) => user_name(*id).map(|n| format!("@{n}")),
+        _ => None,
+    })
 }
 
 impl NoticeTarget {
@@ -482,8 +465,11 @@ impl SystemNotifier {
     pub async fn start(options: NotifyOptions, events: PlatformEventSender) -> Option<Self> {
         let targets = Arc::new(Targets::default());
         let lookup = Arc::clone(&targets);
-        let on_click: owncord_platform::notify::ClickHandler = Arc::new(move |key| {
+        let on_click: owncord_platform::notify::ClickHandler = Arc::new(move |key, token| {
             if let Some(target) = lookup.get(&key) {
+                if let Some(token) = token {
+                    events.offer(PlatformEvent::FocusToken(token));
+                }
                 events.offer(PlatformEvent::NotificationActivated(target));
             }
         });
