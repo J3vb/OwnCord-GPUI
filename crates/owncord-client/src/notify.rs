@@ -32,15 +32,36 @@ const MAX_TRACKED: usize = 1024;
 /// Most unmatched mention entries kept for one channel.
 const MAX_CREDITS: usize = 64;
 
-/// How much a channel may interrupt.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// How much a channel may interrupt, quietest first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
-    /// Every message.
-    All,
-    /// Mentions only.
-    Mentions,
     /// Nothing, a mention included.
     Nothing,
+    /// Mentions only.
+    Mentions,
+    /// Every message.
+    All,
+}
+
+impl Level {
+    /// Every level, in the order Settings and the menus show them.
+    pub const CHOICES: [Self; 3] = [Self::All, Self::Mentions, Self::Nothing];
+
+    /// The value the settings and the saved choices use.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Mentions => "mentions",
+            Self::Nothing => "nothing",
+        }
+    }
+
+    /// The level a saved value names.
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::CHOICES.into_iter().find(|l| l.as_str() == value)
+    }
 }
 
 /// What the client knows about a channel id.

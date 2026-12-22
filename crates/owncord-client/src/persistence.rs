@@ -1,6 +1,7 @@
 //! The app's saved state on disk (section 11): certificate pins
 //! (`pins.json`), saved servers (`profiles.json`), voice peer pins
-//! (`identity_pins.json`, [`PeerPinStore`]) and settings (`settings.json`,
+//! (`identity_pins.json`, [`PeerPinStore`]), notification choices
+//! (`notifications.json`, [`NotifyChoices`]) and settings (`settings.json`,
 //! [`Persistence::attach_settings`]), loaded at start and written through
 //! one [`PersistWriter`]. Settings changes wait [`SETTINGS_DEBOUNCE`] so a
 //! slider drag writes the file once.
@@ -23,14 +24,15 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use owncord_persist::{
-    AppPaths, DocFile, ImportStateFile, PersistWriter, PinFile, ProfileFile, SettingsFile,
-    WriterHandle,
+    AppPaths, DocFile, ImportStateFile, NotifyChoicesFile, PersistWriter, PinFile, ProfileFile,
+    SettingsFile, WriterHandle,
 };
 use owncord_transport::{PinSink, PinSnapshot, PinStore};
 use serde_json::{Map, Value};
 use tokio::sync::{Notify, mpsc, oneshot};
 
 use crate::import::{ImportState, ImportStateSink};
+use crate::notify_choices::{NotifyChoices, NotifyChoicesSink};
 use crate::profiles::{ProfileSink, ProfileStore, SavedServer};
 use crate::settings::{SettingsSink, SettingsStore};
 use crate::voice_identity::PeerPinStore;
@@ -100,6 +102,12 @@ impl ImportStateSink for DocSink<ImportStateFile> {
         self.changed(ImportStateFile {
             answered_at: Some(at),
         });
+    }
+}
+
+impl NotifyChoicesSink for DocSink<NotifyChoicesFile> {
+    fn choices_changed(&self, file: &NotifyChoicesFile) {
+        self.changed(file.clone());
     }
 }
 
@@ -222,6 +230,8 @@ pub struct Persistence {
     pub peer_pins: Arc<PeerPinStore>,
     /// Whether the one-time import was answered (`import.json`).
     pub import_state: Arc<ImportState>,
+    /// The user's notification levels and mutes per server.
+    pub notify_choices: Arc<NotifyChoices>,
     /// The loaded `settings.json` values, for [`Self::attach_settings`].
     settings: Map<String, Value>,
     /// `None` when settings are not saved this run.
@@ -248,6 +258,7 @@ impl Persistence {
             profiles: Arc::new(ProfileStore::new(None)),
             peer_pins: PeerPinStore::in_memory(),
             import_state: Arc::new(ImportState::new(None, None)),
+            notify_choices: Arc::default(),
             settings: Map::new(),
             settings_saver: None,
             stop: None,
@@ -289,6 +300,7 @@ impl Persistence {
         let pins = load_pins(paths.pins_file(), &outbox, &mut problems);
         let profiles = load_profiles(paths.profiles_file(), &outbox, &mut problems);
         let import_state = Arc::new(load_import_state(paths.import_state_file(), &outbox));
+        let notify_choices = load_notify_choices(&paths.notifications_file(), &outbox);
         let pins_path = paths.identity_pins_file();
         let peer_pins = PeerPinStore::open_with(pins_path.clone(), writer.clone(), pins_behind);
         if peer_pins.unreadable() {
@@ -310,6 +322,7 @@ impl Persistence {
             profiles: Arc::new(profiles),
             peer_pins,
             import_state,
+            notify_choices: Arc::new(notify_choices),
             settings,
             settings_saver,
             stop: Some(stop),
@@ -447,6 +460,27 @@ fn load_import_state(path: PathBuf, outbox: &Arc<Outbox>) -> ImportState {
             ImportState::new(Some(0), None)
         }
     }
+}
+
+/// The saved notification choices. A file that does not load is left as it
+/// is: every server follows the global level, and changes last for this run
+/// only. Not one of [`Persistence::problems`]: nothing else depends on it.
+fn load_notify_choices(path: &std::path::Path, outbox: &Arc<Outbox>) -> NotifyChoices {
+    let doc = match NotifyChoicesFile::load(path) {
+        Ok(doc) => doc,
+        Err(e) => {
+            tracing::warn!(error = %e, "notification choices not loaded; the file is left as it is");
+            return NotifyChoices::default();
+        }
+    };
+    let file = doc.value.clone();
+    let sink = (doc.access() == owncord_persist::Access::ReadWrite).then(|| {
+        Arc::new(DocSink {
+            doc: Mutex::new(doc),
+            outbox: Arc::clone(outbox),
+        }) as Arc<dyn NotifyChoicesSink>
+    });
+    NotifyChoices::new(file, sink)
 }
 
 fn load_profiles(

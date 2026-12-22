@@ -112,6 +112,11 @@ pub struct ReadyChannel {
     /// above.
     #[serde(default)]
     pub can_react: Option<bool>,
+    /// The admin's default notification level for the channel; absent while
+    /// it follows the server's, and on older servers. Not per viewer: an
+    /// update without it clears it.
+    #[serde(default, deserialize_with = "super::server::lenient")]
+    pub default_notification_level: Option<NotificationLevel>,
     /// Unread messages, capped at 100 (text, announcement, voice).
     #[serde(default)]
     pub unread_count: Option<u32>,

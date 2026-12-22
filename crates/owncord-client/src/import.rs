@@ -79,6 +79,8 @@ pub struct Found {
     pub peer_pins: BTreeMap<String, String>,
     /// Preferences mapped onto our settings, valid for the registry.
     pub settings: Vec<(&'static str, SettingValue)>,
+    /// Notification levels and mutes per server.
+    pub notify: NotifyChoicesFile,
     /// Entries left out: malformed, or two spellings of one server with
     /// different certificate pins.
     pub dropped: usize,
@@ -94,6 +96,7 @@ impl Found {
             && self.cert_pins.certs.is_empty()
             && self.peer_pins.is_empty()
             && self.settings.is_empty()
+            && self.notify.servers.is_empty()
     }
 }
 
@@ -262,6 +265,18 @@ impl ImportSource {
                 .push((ImportPart::Settings, ImportIssue::Unreadable));
         }
         found.settings = map_settings(&prefs);
+        let parsed = prefs
+            .iter()
+            .filter_map(|(k, v)| {
+                let name = k.strip_prefix(PREF)?;
+                Some((name.to_owned(), serde_json::from_str(v).ok()?))
+            })
+            .collect();
+        found.notify = notify_choices::from_current_client(
+            &parsed,
+            |host| server_key(host).map(|(key, _)| key),
+            jiff::Timestamp::now().as_millisecond(),
+        );
         found
     }
 }
@@ -281,6 +296,7 @@ pub struct ImportTarget {
     pins: Arc<PinStore>,
     peer_pins: Arc<PeerPinStore>,
     state: Arc<ImportState>,
+    notify: Arc<NotifyChoices>,
     settings: Option<Arc<SettingsStore>>,
     servers_blocked: bool,
     pins_blocked: bool,
@@ -301,6 +317,7 @@ impl ImportTarget {
             pins: Arc::clone(&persistence.pins),
             peer_pins: Arc::clone(&persistence.peer_pins),
             state: Arc::clone(&persistence.import_state),
+            notify: Arc::clone(&persistence.notify_choices),
             settings: None,
             servers_blocked: blocked(SavedDoc::Servers),
             pins_blocked: blocked(SavedDoc::Pins),
@@ -373,6 +390,8 @@ impl ImportTarget {
                 report.settings = import_settings(store, &found.settings);
             }
         }
+        // Counted with the settings: to the user they are.
+        report.settings += self.notify.import(&found.notify);
         // An import whose servers could not be kept is not an answer: the
         // offer comes back on the next start.
         let kept = !report
@@ -493,6 +512,10 @@ fn map_settings(prefs: &BTreeMap<String, String>) -> Vec<(&'static str, SettingV
             number("outputVolume", 0.0, 200.0).map(int),
         ),
         ("notifications.desktop", flag("desktopNotifications")),
+        (
+            "notifications.level",
+            pref("notificationLevel").and_then(|v| v.as_str().map(text)),
+        ),
         ("notifications.suppress_everyone", flag("suppressEveryone")),
         (
             "notifications.sound_volume",

@@ -212,6 +212,9 @@ pub const OUTPUT_VOLUME: &str = "voice.output_volume";
 pub const DESKTOP_NOTIFICATIONS: &str = "notifications.desktop";
 /// `notifications.suppress_everyone`: `@everyone` and `@here` do not alert.
 pub const SUPPRESS_EVERYONE: &str = "notifications.suppress_everyone";
+/// `notifications.level`: how much a server without a level of its own may
+/// interrupt.
+pub const NOTIFICATION_LEVEL: &str = "notifications.level";
 /// `notifications.sound_volume` (percent; 100 is the sounds' own level).
 pub const SOUND_VOLUME: &str = "notifications.sound_volume";
 /// `notifications.sound_style`.
@@ -360,6 +363,14 @@ pub fn all() -> &'static [SettingDef] {
                 SettingValue::Bool(true),
                 "settings.desktop_notifications",
                 &["popup", "toast"],
+            ),
+            def(
+                NOTIFICATION_LEVEL,
+                Notifications,
+                Choice(&["all", "mentions", "nothing"]),
+                text("mentions"),
+                "settings.notification_level",
+                &["alerts", "mentions", "quiet", "server"],
             ),
             def(
                 FLASH_TASKBAR,

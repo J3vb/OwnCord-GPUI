@@ -20,6 +20,7 @@ pub mod flow;
 pub mod images;
 pub mod import;
 pub mod notify;
+pub mod notify_choices;
 pub mod persistence;
 pub mod platform;
 pub mod profiles;
@@ -50,6 +51,7 @@ pub use owncord_core::{DmPrivacy, ProfileChanges};
 pub use owncord_persist::AppPaths;
 /// The profile field checks (display name, about, banner colour).
 pub use owncord_text::profile_input;
+pub use notify_choices::NotifyChoices;
 pub use persistence::{PersistRoot, Persistence};
 pub use profiles::{
     ExternalChoice, ProfileError, ProfileImport, ProfileSink, ProfileStore, SavedServer,
