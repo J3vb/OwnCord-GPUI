@@ -232,6 +232,14 @@ pub trait ChatActions: 'static {
     /// The reader reached the live edge of `window`: loaded history may go.
     fn release_history(&self, session: SessionId, window: WindowKey, cx: &mut App);
 
+    /// Shows the newest messages of `window`, whose rows are deep in
+    /// history (Jump to Present).
+    fn jump_to_present(&self, session: SessionId, window: WindowKey, cx: &mut App);
+
+    /// The reader saw `channel` up to `message` without reaching its end:
+    /// it is read that far.
+    fn mark_seen(&self, session: SessionId, channel: ChannelId, message: MessageId, cx: &mut App);
+
     /// Sets the viewer's own status in `session` (`None` keeps the one in
     /// force) and, when `Some`, the custom status line (`""` clears it).
     /// The viewer's member row shows the status at once (UI-14).

@@ -517,6 +517,14 @@ pub enum SessionCommand {
         /// The window.
         window: WindowKey,
     },
+    /// The reader saw `channel` up to `message` while scrolling through
+    /// unread messages short of the end: it is read that far.
+    Seen {
+        /// The conversation.
+        channel: ChannelId,
+        /// The newest message seen.
+        message: MessageId,
+    },
     /// Show the newest messages: a detached window is revalidated, which
     /// replaces it with the newest page. A jump to a message not yet
     /// answered is dropped.
@@ -721,6 +729,7 @@ impl std::fmt::Debug for SessionCommand {
             Self::LoadNewer { .. } => "LoadNewer",
             Self::ReleaseHistory { .. } => "ReleaseHistory",
             Self::JumpToPresent { .. } => "JumpToPresent",
+            Self::Seen { .. } => "Seen",
             Self::JumpToMessage { .. } => "JumpToMessage",
             Self::VoiceFrame(_) => "VoiceFrame",
             Self::SetPresence(_) => "SetPresence",
@@ -2843,7 +2852,8 @@ impl Task {
                     _ => Vec::new(),
                 };
                 skipped.retain(|id| m.attachments.iter().all(|a| a.id != *id));
-                let d = self.domain.apply_chat_message(&m, next);
+                let mut d = self.domain.apply_chat_message(&m, next);
+                d.extend(self.domain.accepted_send(!replay, Instant::now()));
                 self.emit(d);
                 self.settle_file_sends(&skipped);
                 self.send_marks(live);
@@ -2895,7 +2905,8 @@ impl Task {
                 }
             }),
             ServerMsgType::ChatSendOk => decode(env).map(|ok: ChatSendOk| {
-                let d = self.domain.apply_chat_send_ok(&ok, env.id, next);
+                let mut d = self.domain.apply_chat_send_ok(&ok, env.id, next);
+                d.extend(self.domain.accepted_send(!ok.deduplicated, Instant::now()));
                 self.emit(d);
                 self.settle_file_sends(&ok.skipped_attachment_ids);
             }),
@@ -3203,7 +3214,11 @@ impl Task {
                     self.discard(id, Delivery::Answered { skipped });
                     return None;
                 }
-                let d = self.domain.echo_changed(id, channel);
+                let mut d = self.domain.echo_changed(id, channel);
+                if code == Some(WsErrorCode::SlowMode) {
+                    // The server decides when the next one is allowed.
+                    d.extend(self.domain.start_slow_mode(channel, Instant::now()));
+                }
                 self.emit(d);
                 return None;
             }
@@ -3495,7 +3510,11 @@ impl Task {
             }
             // Offline, pages wait: the reconnect revalidates every window.
             SessionCommand::LoadOlder { window } if live.is_some() => {
-                self.start_page(window, PageDir::Older);
+                if self.domain.first_read_failed(window) {
+                    self.start_fetch(window);
+                } else {
+                    self.start_page(window, PageDir::Older);
+                }
             }
             SessionCommand::LoadNewer { window } if live.is_some() => {
                 self.start_page(window, PageDir::Newer);
@@ -3504,6 +3523,13 @@ impl Task {
             SessionCommand::ReleaseHistory { window } => {
                 let d = self.domain.release_history(window);
                 self.emit(d);
+            }
+            SessionCommand::Seen { channel, message } => {
+                let d = self.domain.seen(channel, message);
+                self.emit(d.into_iter().collect());
+                if let Some(l) = live {
+                    self.send_marks(l);
+                }
             }
             SessionCommand::JumpToPresent { window } => {
                 let jumping = self
@@ -4080,7 +4106,10 @@ impl Task {
                     }
                 }
             }
-            Err(_) => self.domain.fail_fetch(ticket),
+            Err(_) => {
+                let d = self.domain.fail_fetch(ticket, online);
+                self.emit(d.into_iter().collect());
+            }
         }
         // Reap finished and aborted fetch tasks so the set stays small.
         while self.aux.try_join_next().is_some() {}

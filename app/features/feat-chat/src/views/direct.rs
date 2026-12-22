@@ -43,6 +43,8 @@ pub struct DirectDock {
     pub(super) message_box: Entity<MessageBox>,
     pub(super) posting: super::posting::PostingGate,
     pub(super) own_typing: super::own_typing::OwnTyping,
+    /// Where the reader left each conversation, shared with the main pane.
+    pub(super) places: super::conversation::Places,
     /// Its box with its files (UI-23).
     pub(super) tray: Entity<UploadTray>,
     /// The line above it naming who types.
@@ -145,8 +147,12 @@ impl DirectDock {
                 this.sync(window, cx);
             }),
             cx.observe(&requests, |this, _, cx| this.requests_moved(cx)),
-            // The Requests tab says when the server is away.
-            cx.observe(&servers, |_, _, cx| cx.notify()),
+            // The message box and the Requests tab say when the server is
+            // away.
+            cx.observe_in(&servers, window, |this, _, window, cx| {
+                this.update_placeholder(window, cx);
+                cx.notify();
+            }),
             cx.observe_in(&direct, window, |this, _, window, cx| {
                 this.update_placeholder(window, cx);
                 cx.notify();
@@ -193,13 +199,15 @@ impl DirectDock {
             cx.new(|cx| CallPanel::new(models, chat, shell, CallPlace::Popup, cx))
         };
         let tray = {
-            let (models, composer) = (models.clone(), composer.clone());
+            let ring = message_box.read(cx).ring().clone();
+            let (models, composer) = (models.clone(), (composer.clone(), ring));
             let shell = shell.clone();
             cx.new(|cx| UploadTray::new(models, composer, shell, Pane::Dm, window, cx))
         };
         let mut dock = Self {
             models,
             tray,
+            places: Rc::default(),
             chat,
             shell,
             composer,

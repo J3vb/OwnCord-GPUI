@@ -372,6 +372,7 @@ impl fmt::Debug for ChatMessage {
             .field("imported", &self.imported_author.is_some())
             .field("link_previews", &self.link_previews.len())
             .field("group_event", &self.group_event.is_some())
+            .field("call", &self.call.is_some())
             .field("sticker", &self.sticker.is_some())
             .finish_non_exhaustive()
     }

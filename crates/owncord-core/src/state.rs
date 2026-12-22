@@ -510,6 +510,11 @@ impl DomainState {
         out
     }
 
+    /// The reader saw `channel` up to `id` ([`ReadTracker::seen`]).
+    pub fn seen(&mut self, channel: ChannelId, id: owncord_proto::MessageId) -> Option<DeltaKind> {
+        self.read.seen(channel, id)
+    }
+
     /// The viewer marks `channel` as read (see [`crate::read_state`]).
     pub fn mark_read(&mut self, channel: ChannelId) -> Option<DeltaKind> {
         self.read.mark(channel)
@@ -1294,7 +1299,8 @@ impl DomainState {
         win.page_gen = self.page_seq;
         win.cursor_older = None;
         win.cursor_newer = None;
-        if win.older == HistoryEdge::Loading {
+        let failed = win.rows.is_empty() && win.older == HistoryEdge::Failed;
+        if win.older == HistoryEdge::Loading || failed {
             win.older = HistoryEdge::More;
         }
         if win.newer == HistoryEdge::Loading {
@@ -1696,12 +1702,26 @@ impl DomainState {
     }
 
     /// The fetch failed: the window stays as it is (stale when not live).
-    pub fn fail_fetch(&mut self, ticket: FetchTicket) {
-        if let Some(win) = self.windows.get_mut(&ticket.window)
-            && win.fetch_gen == ticket.generation
-        {
-            win.fetching = false;
+    /// While `online`, a window without rows says so at its older end, where
+    /// the reader can ask again; offline, the reconnect reads it.
+    pub fn fail_fetch(&mut self, ticket: FetchTicket, online: bool) -> Option<DeltaKind> {
+        let win = self
+            .windows
+            .get_mut(&ticket.window)
+            .filter(|win| win.fetch_gen == ticket.generation)?;
+        win.fetching = false;
+        if !online || !win.rows.is_empty() {
+            return None;
         }
+        win.older = HistoryEdge::Failed;
+        Some(win.edges(ticket.window))
+    }
+
+    /// Whether `w` holds nothing because its first read failed.
+    pub fn first_read_failed(&self, w: WindowKey) -> bool {
+        self.windows
+            .get(&w)
+            .is_some_and(|win| win.rows.is_empty() && win.older == HistoryEdge::Failed)
     }
 
     /// The whole window as a snapshot delta, outbox echoes last.
@@ -2078,6 +2098,28 @@ impl DomainState {
         }
     }
 
+    /// The server took a message of the viewer since the last call: slow
+    /// mode counts from `now` where it holds the viewer back. `counted` is
+    /// false for one it had already stored.
+    pub fn accepted_send(&mut self, counted: bool, now: Instant) -> Vec<DeltaKind> {
+        match self.outbox.take_accepted() {
+            Some(channel) if counted => self.start_slow_mode(channel, now),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Slow mode holds the viewer back in `channel` from `now`.
+    pub fn start_slow_mode(&self, channel: ChannelId, now: Instant) -> Vec<DeltaKind> {
+        self.channel_row(channel)
+            .and_then(ChannelRow::slow_mode)
+            .map(|_| DeltaKind::SlowModeStarted {
+                channel,
+                at: now.into_std(),
+            })
+            .into_iter()
+            .collect()
+    }
+
     /// An `error` answered an outbox send: the echo fails.
     pub fn refuse_send(
         &mut self,
@@ -2172,6 +2214,31 @@ mod tests {
     }
 
     #[test]
+    fn the_end_of_a_call_reaches_its_row_without_an_edited_mark() {
+        let mut s = state();
+        let row: ChatMessage = serde_json::from_value(serde_json::json!({
+            "id": 10, "channel_id": 5, "user": {"id": 2, "username": "u2"},
+            "content": "started a call.", "timestamp": "t", "kind": "call",
+            "call": {"started_at": "a", "ended_at": null, "participants": [2]}
+        }))
+        .unwrap();
+        s.apply_chat_message(&row, Rev(1));
+        let end: ChatEdited = serde_json::from_value(serde_json::json!({
+            "message_id": 10, "channel_id": 5, "content": "x", "edited_at": null,
+            "kind": "call", "mentions": [],
+            "call": {"started_at": "a", "ended_at": "b", "participants": [2, 1]}
+        }))
+        .unwrap();
+        s.apply_chat_edited(&end);
+        let win = s.window(WindowKey(ChannelId::new(5).unwrap())).unwrap();
+        let row = win.rows().next().unwrap();
+        let call = row.call.as_ref().unwrap();
+        assert_eq!(call.ended_at.as_ref().map(|t| t.0.as_str()), Some("b"));
+        assert_eq!(call.participants.len(), 2);
+        assert_eq!(row.edited_at, None);
+    }
+
+    #[test]
     fn an_edit_replaces_every_mention_the_message_had() {
         let mut s = state();
         s.apply_chat_message(&msg(10, 5, 2, "a", None), Rev(1));
@@ -2233,6 +2300,49 @@ mod tests {
         );
         assert!(s.apply_chat_send_ok(&ok, Some(req), Rev(3)).is_empty());
         assert_eq!(s.window(WindowKey(ch)).unwrap().rows().count(), 1);
+    }
+
+    /// Slow mode counts from the first word that the server took the
+    /// message, once; a send it already had, and a viewer it does not hold
+    /// back, start nothing.
+    #[test]
+    fn slow_mode_starts_once_per_accepted_send() {
+        let ch = ChannelId::new(5).unwrap();
+        let now = Instant::now();
+        let started = [DeltaKind::SlowModeStarted {
+            channel: ch,
+            at: now.into_std(),
+        }];
+        let with = |slow: i64, bypass: bool| {
+            let mut s = state();
+            let c: ReadyChannel = serde_json::from_value(serde_json::json!({
+                "id": 5, "name": "c", "type": "text", "position": 0,
+                "slow_mode": slow, "can_bypass_slow_mode": bypass
+            }))
+            .unwrap();
+            s.channels.insert(ch, Arc::new(ChannelRow::from_wire(&c)));
+            let id = s
+                .outbox_mut()
+                .enqueue(ch, "hello", 1_800_000_000_000, [7; 16])
+                .unwrap();
+            (s, msg(20, 5, 1, "hello", Some(id)))
+        };
+        let (mut s, m) = with(10, false);
+        s.apply_chat_message(&m, Rev(1));
+        assert_eq!(s.accepted_send(true, now), started);
+        s.apply_chat_message(&m, Rev(2));
+        assert!(s.accepted_send(true, now).is_empty());
+
+        let (mut s, m) = with(10, false);
+        s.apply_chat_message(&m, Rev(1));
+        assert!(s.accepted_send(false, now).is_empty());
+        assert!(s.accepted_send(true, now).is_empty(), "forgotten");
+
+        for (slow, bypass) in [(10, true), (0, false)] {
+            let (mut s, m) = with(slow, bypass);
+            s.apply_chat_message(&m, Rev(1));
+            assert!(s.accepted_send(true, now).is_empty());
+        }
     }
 
     #[test]

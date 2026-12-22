@@ -61,6 +61,7 @@ gpui_kit::assets::icon_assets!(
         Image,
         ImageOff,
         Download,
+        FileText,
         FileArchive,
         FileCode,
         FileImage,
@@ -341,6 +342,11 @@ impl TextField {
         self.state.update(cx, |s, cx| s.focus(window, cx));
     }
 
+    /// Whether an input method is composing (the marked text is not final).
+    pub fn is_composing(&self, cx: &App) -> bool {
+        self.state.read(cx).is_composing()
+    }
+
     /// Whether the field has keyboard focus.
     pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
         gpui::Focusable::focus_handle(self.state.read(cx), cx).is_focused(window)
@@ -412,11 +418,6 @@ impl TextField {
                 }
             },
         )
-    }
-
-    /// Whether an input method is composing: Enter and Escape are its own.
-    pub fn is_composing(&self, cx: &App) -> bool {
-        self.state.read(cx).is_composing()
     }
 
     /// The element, `id` for tests and focus order.
@@ -1589,6 +1590,11 @@ fn utf16_prefix(s: &str, end: usize) -> &str {
 /// A tooltip builder for `.tooltip(...)` on an element: shows `text`.
 pub fn tooltip(text: SharedString) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
     move |window, cx| gpui_kit::component::tooltip::Tooltip::new(text.clone()).build(window, cx)
+}
+
+/// A turning wheel for work in progress.
+pub fn spinner() -> impl IntoElement {
+    gpui_kit::component::spinner::Spinner::new()
 }
 
 /// An icon element.

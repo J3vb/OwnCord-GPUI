@@ -253,6 +253,8 @@ impl std::fmt::Debug for Ack {
 pub struct Outbox {
     entries: VecDeque<Entry>,
     acked: VecDeque<(ClientMessageId, MessageId)>,
+    /// Where the last entry the server accepted went.
+    accepted: Option<ChannelId>,
     /// When the last [`SEND_BURST`] messages were written, oldest first.
     written: VecDeque<Instant>,
     /// When the last message was written to each channel.
@@ -650,6 +652,7 @@ impl Outbox {
         }
         self.acked.push_back((e.id, message));
         self.keep();
+        self.accepted = Some(e.channel);
         Ack::Reconciled {
             local: e.id,
             channel: e.channel,
@@ -658,6 +661,11 @@ impl Outbox {
             reply: e.reply.map(|r| r.id),
             files: e.files,
         }
+    }
+
+    /// The channel of an entry accepted since the last call.
+    pub fn take_accepted(&mut self) -> Option<ChannelId> {
+        self.accepted.take()
     }
 
     /// A `chat_send_ok` (matched by `client_message_id`, else by envelope

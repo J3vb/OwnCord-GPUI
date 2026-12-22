@@ -92,6 +92,8 @@ impl ChatActions for Chat {
     fn load_older(&self, _: SessionId, _: WindowKey, _: &mut App) {}
     fn load_newer(&self, _: SessionId, _: WindowKey, _: &mut App) {}
     fn release_history(&self, _: SessionId, _: WindowKey, _: &mut App) {}
+    fn jump_to_present(&self, _: SessionId, _: WindowKey, _: &mut App) {}
+    fn mark_seen(&self, _: SessionId, _: ChannelId, _: MessageId, _: &mut App) {}
     fn set_presence(&self, _: SessionId, _: Option<UserStatus>, _: Option<String>, _: &mut App) {}
     fn retry_now(&self, _: SessionId, _: &mut App) {}
     fn join_voice(&self, _: SessionId, channel: ChannelId, _: &mut App) {
@@ -1128,6 +1130,25 @@ fn a_tab_shows_typing_the_last_line_and_its_count(cx: &mut TestAppContext) {
 fn the_popup_reports_that_it_is_at_the_bottom(cx: &mut TestAppContext) {
     let mut r = open(cx, size(px(1280.), px(720.)), 1);
     r.open_tab(0);
+    let at_bottom = r.nav(|n| n.dm_at_bottom());
+    assert!(!at_bottom, "no rows yet, so nothing is read");
+    let rows = fixtures::messages(DM, 3);
+    r.vcx.update(|_, cx| {
+        let window = owncord_client::types::WindowKey(ch(DM));
+        let kind = owncord_client::types::DeltaKind::WindowSnapshot {
+            window,
+            rev: owncord_client::types::Rev(200),
+            rows,
+            stale: false,
+        };
+        let group = owncord_client::types::DeltaGroup::new(
+            session(),
+            owncord_client::types::Rev(200),
+            vec![kind],
+        );
+        r.models.update(cx, |m, cx| m.apply_group(group, cx));
+    });
+    r.vcx.run_until_parked();
     let at_bottom = r.nav(|n| n.dm_at_bottom());
     assert!(at_bottom, "a new popup opens at the live edge");
     let panes = r.nav(|n| n.visible_panes());

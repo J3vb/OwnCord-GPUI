@@ -22,7 +22,7 @@ use owncord_viewmodel::files::FileKind;
 use crate::kit::{IconName, icon};
 use crate::message_row::ROW_GROUP;
 use crate::text::{Key, Text, UserText};
-use crate::theme::{Colors, Theme, avatar_color, avatar_initial};
+use crate::theme::{Colors, Theme, ThemeTokens, avatar_color, avatar_initial};
 
 /// The presence dot's colour: green online, yellow idle, red do not
 /// disturb, grey otherwise (design UI-13).
@@ -653,6 +653,81 @@ impl Delivery {
             Self::Pending => c.text_muted,
         }
     }
+}
+
+/// How a [`progress_ring`] is coloured.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RingTone {
+    /// The accent, with normal text.
+    Accent,
+    /// Danger, text included.
+    Danger,
+}
+
+const RING: f32 = 26.;
+const RING_LINE: f32 = 2.;
+
+/// A small ring that is `fill` (0 to 1) full, clockwise from the top, with
+/// `label` inside (UI-52).
+pub fn progress_ring(
+    fill: f32,
+    label: SharedString,
+    tone: RingTone,
+    t: &ThemeTokens,
+) -> impl IntoElement {
+    let c = t.colors;
+    let (line, text) = match tone {
+        RingTone::Accent => (c.accent, c.text_normal),
+        RingTone::Danger => (c.red, c.red),
+    };
+    let fill = fill.clamp(0., 1.);
+    let full = fill >= 1.;
+    div()
+        .relative()
+        .flex_none()
+        .size(px(RING))
+        .flex()
+        .items_center()
+        .justify_center()
+        // Four characters only just fit.
+        .text_size(px(if label.len() > 3 { 8.5 } else { 10. }))
+        .text_color(text)
+        // Its own element: a border is drawn over the children.
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded_full()
+                .border_2()
+                .border_color(if full { line } else { c.border_strong }),
+        )
+        .when(!full && fill > 0., |d| {
+            d.child(
+                gpui::canvas(
+                    |_, _, _| {},
+                    move |b, (), window, _| {
+                        let r = (RING - RING_LINE) / 2.;
+                        let mid = b.center();
+                        let turn = fill * std::f32::consts::TAU;
+                        let mut p = gpui::PathBuilder::stroke(px(RING_LINE));
+                        p.move_to(gpui::point(mid.x, mid.y - px(r)));
+                        p.arc_to(
+                            gpui::point(px(r), px(r)),
+                            px(0.),
+                            fill > 0.5,
+                            true,
+                            gpui::point(mid.x + px(r * turn.sin()), mid.y - px(r * turn.cos())),
+                        );
+                        if let Ok(path) = p.build() {
+                            window.paint_path(path, line);
+                        }
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            )
+        })
+        .child(label)
 }
 
 /// Placeholder rows while a conversation's first rows load (UI-07): an

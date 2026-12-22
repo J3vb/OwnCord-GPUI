@@ -746,7 +746,9 @@ impl ViewModels {
                         self.rest.entry(session).or_default().members.apply(delta);
                     }
                 }
-                DeltaKind::UnreadChanged { .. } | DeltaKind::TypingChanged { .. } => {
+                DeltaKind::UnreadChanged { .. }
+                | DeltaKind::TypingChanged { .. }
+                | DeltaKind::SlowModeStarted { .. } => {
                     out.activity |= self.activity.update(cx, |a, _| a.apply(delta));
                 }
                 DeltaKind::DmsChanged { .. } => {

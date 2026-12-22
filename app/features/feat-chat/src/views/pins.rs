@@ -444,6 +444,7 @@ fn card(
         times: shell.models.read(cx).times.read(cx),
         now: now_unix(),
         emoji: Some((cx, physical(EMOJI_DECODE, scale))),
+        soonest: std::cell::Cell::default(),
     };
     let text = RichTextView::new(
         ElementId::NamedInteger("pin-text".into(), ix as u64),

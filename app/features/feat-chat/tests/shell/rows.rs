@@ -1,4 +1,5 @@
-//! Rows that stand out: authors who are no members.
+//! Rows that stand out: a mention of the viewer, emoji on their own, and
+//! authors who are no members.
 
 use std::sync::Arc;
 
@@ -40,6 +41,27 @@ fn show(
 
 fn height(vcx: &mut VisualTestContext, row: &'static str) -> gpui::Pixels {
     bounds(vcx, row).size.height
+}
+
+/// Only what the server says mentions the viewer is tinted.
+#[gpui::test]
+fn a_message_that_mentions_the_viewer_stands_out(cx: &mut TestAppContext) {
+    let mut vcx = show(cx, &["hey <@2>", "hey <@1>"], |ix, row| {
+        let user = if ix == 0 { 2 } else { 1 };
+        row.mentions.users = Arc::from([UserId::new(user).unwrap()]);
+    });
+    let (tint, row) = (
+        bounds(&mut vcx, "mention-row"),
+        bounds(&mut vcx, "message-row-1"),
+    );
+    assert!(row.contains(&tint.center()), "{tint:?} {row:?}");
+}
+
+/// `@everyone` counts only when the server let it through.
+#[gpui::test]
+fn everyone_stands_out_only_when_honoured(cx: &mut TestAppContext) {
+    let mut vcx = show(cx, &["@everyone hi"], |_, _| {});
+    assert!(vcx.debug_bounds("mention-row").is_none());
 }
 
 /// A webhook post and an imported message carry a label, and two webhook

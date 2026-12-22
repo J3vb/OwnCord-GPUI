@@ -156,6 +156,8 @@ impl ChatActions for Chat {
     fn load_older(&self, _: SessionId, _: WindowKey, _: &mut App) {}
     fn load_newer(&self, _: SessionId, _: WindowKey, _: &mut App) {}
     fn release_history(&self, _: SessionId, _: WindowKey, _: &mut App) {}
+    fn jump_to_present(&self, _: SessionId, _: WindowKey, _: &mut App) {}
+    fn mark_seen(&self, _: SessionId, _: ChannelId, _: MessageId, _: &mut App) {}
     fn set_presence(
         &self,
         _: SessionId,

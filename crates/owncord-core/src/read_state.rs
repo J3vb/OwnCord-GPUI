@@ -27,6 +27,9 @@
 //! Mentions are never counted locally: `mention_count` carries the server's
 //! total, which also knows whether an `@here` reached this reader. It is
 //! ignored only for the channel being read, whose marks reset it.
+//!
+//! A reader who scrolls through unread messages without reaching the end
+//! reads as far as the newest one seen ([`ReadTracker::seen`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -149,6 +152,26 @@ impl ReadTracker {
         let mut next = UnreadRow {
             last_read: newer(row.last_read, Some(shown)),
             last_message: newer(row.last_message, Some(shown)),
+            ..row
+        };
+        if next.last_read >= next.last_message {
+            next.unread = 0;
+            next.mentions = 0;
+        }
+        self.set(channel, next)
+    }
+
+    /// The reader saw `channel` up to `id` without reaching its end: reads
+    /// it that far. The counters follow with the server's `read_state`,
+    /// except at the newest message, where nothing unread is left.
+    pub fn seen(&mut self, channel: ChannelId, id: MessageId) -> Option<DeltaKind> {
+        let row = self.rows.get(&channel).copied()?;
+        if row.last_read >= Some(id) {
+            return None;
+        }
+        self.queue(channel, id);
+        let mut next = UnreadRow {
+            last_read: Some(id),
             ..row
         };
         if next.last_read >= next.last_message {

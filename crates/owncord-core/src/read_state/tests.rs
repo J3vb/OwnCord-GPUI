@@ -137,6 +137,26 @@ fn reading_follows_what_the_window_shows_and_marks_are_paced() {
     assert_eq!(row(&t, 1).unread, 1);
 }
 
+/// A reader who scrolls through unread messages reads as far as was seen:
+/// the pointer only moves forward and the counters wait for the server,
+/// except at the newest message.
+#[test]
+fn seen_reads_part_of_a_channel_and_never_goes_back() {
+    let mut t = ReadTracker::new();
+    t.ready(&[channel(1, 20, 2, 10, 30)]);
+    assert!(t.seen(c(1), mid(15).unwrap()).is_some());
+    let r = row(&t, 1);
+    assert_eq!((r.unread, r.mentions, r.last_read), (20, 2, mid(15)));
+    assert!(t.seen(c(1), mid(12).unwrap()).is_none());
+    let now = Instant::now();
+    assert_eq!(t.take_marks(now), [(c(1), mid(15).unwrap())]);
+
+    assert!(t.seen(c(1), mid(30).unwrap()).is_some());
+    let r = row(&t, 1);
+    assert_eq!((r.unread, r.mentions, r.last_read), (0, 0, mid(30)));
+    assert!(t.seen(c(9), mid(3).unwrap()).is_none(), "no counters");
+}
+
 #[test]
 fn marks_go_out_in_batches_and_a_failed_one_is_queued_again() {
     let mut t = ReadTracker::new();

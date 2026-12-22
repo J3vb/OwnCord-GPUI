@@ -4,6 +4,7 @@
 
 use std::fmt;
 use std::sync::Arc;
+use std::time::Duration;
 
 use owncord_proto::payloads::{
     Attachment, CallLog, ChannelKind, ChatMessage, GroupEvent, ImportedAuthor, LinkPreview,
@@ -140,6 +141,14 @@ impl ChannelRow {
         // Per viewer: only `ready` and `nsfw_ack` carry it.
         next.nsfw_acknowledged = self.nsfw_acknowledged;
         next
+    }
+
+    /// How long slow mode holds the viewer back after a message, if it
+    /// does. A server that does not say whether the viewer is exempt is
+    /// left to judge itself.
+    pub fn slow_mode(&self) -> Option<Duration> {
+        (self.slow_mode > 0 && self.can_bypass_slow_mode == Some(false))
+            .then(|| Duration::from_secs(self.slow_mode.into()))
     }
 }
 

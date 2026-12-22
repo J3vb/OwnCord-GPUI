@@ -676,7 +676,8 @@ main_at_bottom, dm_at_bottom }` to the client over a `watch`. Core derives from
 - exactly one `channel_focus` (main channel, `read: false`) per change;
 - the `thread_focus` slot;
 - explicit `mark_read` for each visible pane the user is actually reading
-  (window focused, scrolled to the bottom);
+  (window focused, scrolled to the bottom); reading short of the end comes as
+  its own `Seen` command (D-274);
 - notification suppression for visible panes while the window is focused.
 
 | Entity | Scope | Notifies on |

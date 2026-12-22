@@ -5,6 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Instant;
 
 use owncord_client::types::{ChannelId, Delta, DeltaKind, SessionId, UnreadRow, UserId};
 
@@ -12,6 +13,8 @@ use owncord_client::types::{ChannelId, Delta, DeltaKind, SessionId, UnreadRow, U
 struct SessionActivity {
     unread: HashMap<ChannelId, UnreadRow>,
     typing: HashMap<ChannelId, Arc<[UserId]>>,
+    /// Since when slow mode holds the viewer back.
+    slow: HashMap<ChannelId, Instant>,
     /// The open DMs: their counters count toward the Direct button, not
     /// the server tab.
     dms: HashSet<ChannelId>,
@@ -72,6 +75,14 @@ impl Activity {
             .map_or((0, 0), |r| (r.unread, r.mentions))
     }
 
+    /// `channel`'s counters and read pointer in `session`, when known.
+    pub fn unread_row(&self, session: SessionId, channel: ChannelId) -> Option<UnreadRow> {
+        self.sessions
+            .get(&session)
+            .and_then(|s| s.unread.get(&channel))
+            .copied()
+    }
+
     /// The unread state of `session` as its badges show it. `quiet` says
     /// what the user's choices keep out of them; it is asked only for
     /// conversations with something unread.
@@ -126,6 +137,12 @@ impl Activity {
             .map_or(&[], |u| u)
     }
 
+    /// When slow mode last began to hold the viewer back in `channel` of
+    /// `session`.
+    pub fn slow_since(&self, session: SessionId, channel: ChannelId) -> Option<Instant> {
+        self.sessions.get(&session)?.slow.get(&channel).copied()
+    }
+
     /// Applies `delta`; returns whether anything changed.
     pub fn apply(&mut self, delta: &Delta) -> bool {
         let session = delta.session_id;
@@ -151,6 +168,10 @@ impl Activity {
                 }
                 s.typing.insert(*channel, Arc::clone(users));
                 true
+            }
+            DeltaKind::SlowModeStarted { channel, at } => {
+                let s = self.sessions.entry(session).or_default();
+                s.slow.insert(*channel, *at) != Some(*at)
             }
             DeltaKind::DmsChanged { dms } => {
                 let s = self.sessions.entry(session).or_default();
@@ -183,6 +204,7 @@ impl Activity {
                     return false;
                 };
                 s.dms.remove(channel);
+                s.slow.remove(channel);
                 let a = s.unread.remove(channel).is_some();
                 let b = s.typing.remove(channel).is_some();
                 if a {

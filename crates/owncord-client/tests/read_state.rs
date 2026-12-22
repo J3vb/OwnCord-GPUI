@@ -254,6 +254,38 @@ async fn read_state_replaces_and_the_read_channel_ignores_mention_totals() {
     h.shutdown().await;
 }
 
+/// Reading part of a channel's unread messages marks that part, and the
+/// server's answer sets the count left.
+#[tokio::test(start_paused = true)]
+async fn seeing_part_of_the_unread_messages_marks_that_part() {
+    let server = FakeServer::new();
+    server.add_account(A, 7, "me");
+    let (_client, h, sid) = connect(&server).await;
+    let mut view = DeltaView::default();
+    server.broadcast(
+        "read_state",
+        json!({"channel_id": 2, "last_read_message_id": 40, "unread_count": 5,
+               "mention_count": 0}),
+    );
+    view_until(&h, &mut view, "unread", |v| {
+        v.unread.get(&cid(2)).is_some_and(|r| r.unread == 5)
+    })
+    .await;
+    h.mark_seen(sid, cid(2), MessageId::new(43).unwrap())
+        .unwrap();
+    until("mark_read", || {
+        !server.client_frames("mark_read").is_empty()
+    })
+    .await;
+    let marks = server.client_frames("mark_read");
+    assert_eq!(marks.len(), 1);
+    assert_eq!(
+        marks[0]["payload"],
+        json!({"channel_id": 2, "message_id": 43})
+    );
+    h.shutdown().await;
+}
+
 /// A followed thread counts the replies it is not open for; opening it at
 /// the bottom reads it, and unfollowing it drops its counters.
 #[tokio::test(start_paused = true)]

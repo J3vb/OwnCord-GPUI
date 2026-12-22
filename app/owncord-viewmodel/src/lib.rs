@@ -26,7 +26,7 @@ pub mod dm_view;
 pub mod embeds;
 pub mod emoji_catalog;
 pub mod files;
-#[cfg(feature = "fixtures")]
+#[cfg(any(test, feature = "fixtures"))]
 pub mod fixtures;
 pub mod identity;
 pub mod image_view;
@@ -53,6 +53,7 @@ pub mod threads;
 pub mod tile_pack;
 pub mod time;
 pub mod time_formats;
+pub mod visit;
 pub mod voice;
 pub mod voice_channel;
 pub mod voice_sounds;
@@ -99,6 +100,7 @@ pub use time::{
     relative, today, until_next_day, until_tomorrow,
 };
 pub use time_formats::{ClockCycle, DateOrder, TimeFormats};
+pub use visit::{OpenAt, UnreadBar, Visit};
 pub use voice::{
     CallFailure, CallPing, CallQuality, Moderation, OwnMic, PanelPhase, PasswordAsk,
     PasswordProblem, SelfVoice, Talk, VoiceCall, VoiceControl, VoicePanel, VoiceRoster,

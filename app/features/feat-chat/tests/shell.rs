@@ -84,6 +84,8 @@ struct Sent(
     /// Sidebar pins asked, in order, and the answer to give.
     RefCell<Vec<(ChannelId, bool)>>,
     Cell<Option<owncord_client::types::ActionOutcome>>,
+    /// Conversations read as far as they were seen, in order.
+    RefCell<Vec<(ChannelId, MessageId)>>,
 );
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -211,6 +213,12 @@ impl ChatActions for Chat {
     }
     fn release_history(&self, _: SessionId, w: WindowKey, _: &mut App) {
         self.0.2.borrow_mut().push(("release", w.0));
+    }
+    fn jump_to_present(&self, _: SessionId, w: WindowKey, _: &mut App) {
+        self.0.2.borrow_mut().push(("present", w.0));
+    }
+    fn mark_seen(&self, _: SessionId, channel: ChannelId, message: MessageId, _: &mut App) {
+        self.0.29.borrow_mut().push((channel, message));
     }
     fn set_presence(
         &self,
@@ -6401,6 +6409,12 @@ fn a_failed_message_says_why_and_can_be_retried_or_deleted(cx: &mut TestAppConte
     assert_eq!(sent.20.borrow().last(), Some(&("delete", id(2))));
 }
 
+#[path = "shell/unread.rs"]
+mod unread;
+
+#[path = "shell/limits.rs"]
+mod limits;
+
 #[path = "shell/call.rs"]
 mod call;
 #[path = "shell/ended.rs"]
@@ -6409,6 +6423,16 @@ mod ended;
 mod pins;
 #[path = "shell/rows.rs"]
 mod rows;
+
+#[path = "shell/kinds.rs"]
+mod kinds;
+
+#[path = "shell/keys.rs"]
+mod keys;
+
+#[path = "shell/select.rs"]
+mod select;
+
 #[path = "shell/server_menu.rs"]
 mod server_menu;
 

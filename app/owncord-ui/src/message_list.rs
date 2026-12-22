@@ -11,6 +11,8 @@
 //! - History paging requests as [`MessageListEvent`]s when the reader nears
 //!   either end of what the window holds; the feature turns them into
 //!   client commands (this crate never calls the client).
+//! - A wheel while older history loads and a "Couldn't load messages" note
+//!   with Retry where a read failed, both over the rows, so none moves.
 //! - Its empty states (UI-07): placeholder rows while the first rows load,
 //!   and the owner's start view once the window holds the whole, empty,
 //!   history.
@@ -22,12 +24,16 @@ use std::time::{Duration, Instant};
 use crate::message_row::RowLook;
 use crate::theme::{Theme, ThemeTokens};
 use gpui::{
-    AnyElement, App, Context, Entity, EventEmitter, IntoElement, ListAlignment, ListOffset,
-    ListState, ParentElement as _, Pixels, Render, Styled as _, Subscription, Window, canvas, div,
-    list, px,
+    AnyElement, App, Context, Div, Entity, EventEmitter, InteractiveElement as _, IntoElement,
+    ListAlignment, ListOffset, ListState, ParentElement as _, Pixels, Render,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, div, list, point,
+    px,
 };
 use owncord_client::types::{HistoryEdge, JumpLanding, MessageId, MessageKey};
 use owncord_viewmodel::{ListChange, MessageWindow, WindowRow};
+
+use crate::kit::spinner;
+use crate::text::{Key, Text};
 
 /// Rows from an end of the held rows at which the next page is asked for.
 /// A page is 100 rows, so the reader never reaches the end of a loaded page
@@ -42,6 +48,16 @@ const RETRY_FAILED_AFTER: Duration = Duration::from_secs(2);
 /// How far beyond the viewport rows are laid out, so a fast fling does not
 /// show blank space.
 const OVERDRAW: Pixels = px(800.);
+
+/// How much of the visible height Page Up and Page Down scroll.
+const PAGE_FRACTION: f32 = 0.875;
+
+/// What the older end says shows this close to the oldest held row: a page
+/// is asked for well ahead, and most readers never see it load.
+const NEAR_OLDEST: Pixels = px(400.);
+
+/// How far above the end the reader counts as away from it.
+const AWAY: Pixels = px(100.);
 
 /// Rows kept above a message the reader jumped to, for context.
 pub const JUMP_CONTEXT_ROWS: usize = 3;
@@ -59,6 +75,12 @@ pub enum MessageListEvent {
     AtLiveEdge,
     /// Whether the reader is at the live edge changed (read state).
     AtBottom(bool),
+    /// A newer message than before came into view short of the live edge
+    /// (reading through unread messages).
+    Seen(MessageId),
+    /// Whether the reader is well above the end of the held rows changed
+    /// (the back-to-newest button).
+    Away(bool),
     /// A jump was answered: the list scrolled to the message, or
     /// `landing` says why not.
     Jumped {
@@ -78,9 +100,10 @@ pub type RenderStart = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
 /// What an empty list shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EmptyState {
-    /// Rows are on their way (or the first page failed and is retried):
-    /// placeholder rows.
+    /// Rows are on their way: placeholder rows.
     Loading,
+    /// The first rows could not be read: a note with Retry.
+    Failed,
     /// The conversation has no message at all: the start view.
     Start,
 }
@@ -90,8 +113,18 @@ pub fn empty_state(w: &MessageWindow) -> Option<EmptyState> {
     match (w.is_empty(), w.older()) {
         (false, _) => None,
         (true, HistoryEdge::End) => Some(EmptyState::Start),
+        (true, HistoryEdge::Failed) => Some(EmptyState::Failed),
         (true, _) => Some(EmptyState::Loading),
     }
+}
+
+/// Which way [`MessageList::scroll_page`] goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    /// Up, to older messages.
+    Older,
+    /// Down, to newer messages.
+    Newer,
 }
 
 /// Where the reader is, by message rather than by index or pixel.
@@ -113,6 +146,9 @@ pub struct MessageList {
     keys: Vec<MessageKey>,
     render_row: RenderRow,
     at_bottom: bool,
+    away: bool,
+    /// The newest message that came into view.
+    seen: Option<MessageId>,
     /// Space below the last row, inside the scrolled content.
     bottom_padding: Pixels,
     /// When a `Failed` end was last asked for: (older, newer).
@@ -175,6 +211,8 @@ impl MessageList {
             keys,
             render_row,
             at_bottom: true,
+            away: false,
+            seen: None,
             bottom_padding: px(0.),
             retried: (None, None),
             render_start: None,
@@ -276,10 +314,78 @@ impl MessageList {
         }
     }
 
+    /// Whether the reader is at the live edge.
+    pub fn at_bottom(&self) -> bool {
+        self.at_bottom
+    }
+
+    /// Whether the reader is well above the end of the held rows.
+    pub fn away(&self) -> bool {
+        self.away
+    }
+
+    /// Puts the row of `key` at the top (the NEW line a visit opens at).
+    /// When all that follows it fits, the next layout is at the end again.
+    pub fn open_at(&mut self, key: MessageKey, cx: &mut Context<Self>) {
+        self.return_to(
+            Anchor {
+                key,
+                offset: px(0.),
+            },
+            cx,
+        );
+    }
+
+    /// Goes back to where a reader left the conversation. Returns `false`,
+    /// moving nothing, when that row is not held any more.
+    pub fn return_to(&mut self, anchor: Anchor, cx: &mut Context<Self>) -> bool {
+        let Some(item_ix) = self.keys.iter().position(|k| *k == anchor.key) else {
+            return false;
+        };
+        self.list.scroll_to(ListOffset {
+            item_ix,
+            offset_in_item: anchor.offset,
+        });
+        let view = self.viewport();
+        self.check_edges(view, cx);
+        cx.notify();
+        true
+    }
+
     /// Scrolls to the live edge and follows it.
     pub fn scroll_to_end(&mut self, cx: &mut Context<Self>) {
         self.list.set_follow_mode(gpui::FollowMode::Tail);
         self.list.scroll_to_end();
+        cx.notify();
+    }
+
+    /// Scrolls one page towards older or newer rows: [`PAGE_FRACTION`] of
+    /// the visible height, so the last lines read stay in view. Always less
+    /// than [`OVERDRAW`], as rows further out may not be measured yet: the
+    /// list would jump over them, or take their edge for the live edge.
+    pub fn scroll_page(&mut self, towards: Page, cx: &mut Context<Self>) {
+        let height = self.list.viewport_bounds().size.height;
+        let page = (height * PAGE_FRACTION).min(OVERDRAW * PAGE_FRACTION);
+        let following = self.list.is_following_tail();
+        if page <= px(0.) || (following && towards == Page::Newer) {
+            return;
+        }
+        let end = self.list.max_offset_for_scrollbar().y + self.bottom_padding;
+        let top = if following {
+            // The list names the end of its rows as its top here (G-632).
+            end
+        } else {
+            -self.list.scroll_px_offset_for_scrollbar().y
+        };
+        match towards {
+            Page::Newer if top + page >= end => self.scroll_to_end(cx),
+            Page::Newer => self.list.scroll_by(page),
+            Page::Older => self
+                .list
+                .set_offset_from_scrollbar(point(px(0.), (page - top).min(px(0.)))),
+        }
+        let view = self.viewport();
+        self.check_edges(view, cx);
         cx.notify();
     }
 
@@ -368,14 +474,45 @@ impl MessageList {
         }
     }
 
-    /// Asks for pages near either end, and reports the live edge.
-    fn check_edges(&mut self, view: Viewport, cx: &mut Context<Self>) {
-        let (older, newer) = {
-            let w = self.window.read(cx);
-            (w.older(), w.newer())
-        };
-        let count = self.keys.len();
-        let at_bottom = view.following && newer == HistoryEdge::End;
+    /// Reports what the finished layout shows: the live edge (a list whose
+    /// rows below the reader all fit follows it again without a scroll),
+    /// the newest message in view, and how far the end is.
+    fn after_layout(&mut self, cx: &mut Context<Self>) {
+        let following = self.list.is_following_tail();
+        self.check_bottom(following, cx);
+        let last = self.keys.len().checked_sub(1);
+        let away = !following
+            && last.is_some_and(|last| match self.list.bounds_for_item(last) {
+                Some(b) => b.bottom() - self.list.viewport_bounds().bottom() > AWAY,
+                None => true,
+            });
+        if away != self.away {
+            self.away = away;
+            cx.emit(MessageListEvent::Away(away));
+        }
+        if self.at_bottom {
+            return;
+        }
+        let top = self.list.logical_scroll_top().item_ix;
+        let seen = self
+            .keys
+            .iter()
+            .enumerate()
+            .skip(top)
+            .take_while(|(ix, _)| self.list.item_is_below_viewport(*ix) == Some(false))
+            .filter_map(|(_, key)| match key {
+                MessageKey::Server(id) => Some(*id),
+                MessageKey::Local(_) => None,
+            })
+            .last();
+        if let Some(id) = seen.filter(|_| seen > self.seen) {
+            self.seen = seen;
+            cx.emit(MessageListEvent::Seen(id));
+        }
+    }
+
+    fn check_bottom(&mut self, following: bool, cx: &mut Context<Self>) {
+        let at_bottom = following && self.window.read(cx).newer() == HistoryEdge::End;
         if at_bottom != self.at_bottom {
             self.at_bottom = at_bottom;
             cx.emit(MessageListEvent::AtBottom(at_bottom));
@@ -383,6 +520,16 @@ impl MessageList {
                 cx.emit(MessageListEvent::AtLiveEdge);
             }
         }
+    }
+
+    /// Asks for pages near either end, and reports the live edge.
+    fn check_edges(&mut self, view: Viewport, cx: &mut Context<Self>) {
+        let (older, newer) = {
+            let w = self.window.read(cx);
+            (w.older(), w.newer())
+        };
+        let count = self.keys.len();
+        self.check_bottom(view.following, cx);
         if count == 0 {
             return;
         }
@@ -447,6 +594,17 @@ impl Render for MessageList {
                     .child(crate::components::MessageSkeleton)
                     .into_any_element();
             }
+            Some(EmptyState::Failed) => {
+                return div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(12.))
+                    .children(failed_note(&MessageListEvent::NeedOlder, cx))
+                    .into_any_element();
+            }
             Some(EmptyState::Start) => {
                 let start = self
                     .render_start
@@ -476,6 +634,18 @@ impl Render for MessageList {
         )
         .absolute()
         .size_full();
+        // Laid out after the list, so it reads this frame's positions.
+        let laid_out = {
+            let this = cx.entity().downgrade();
+            canvas(
+                move |_, _, cx| {
+                    this.update(cx, |l, cx| l.after_layout(cx)).ok();
+                },
+                |_, (), _, _| {},
+            )
+            .absolute()
+            .size_0()
+        };
         let rows = list(self.list.clone(), move |ix, window, cx| {
             let row = source.read(cx).rows().get(ix).cloned();
             match row {
@@ -490,6 +660,120 @@ impl Render for MessageList {
             .size_full()
             .child(width)
             .child(rows)
+            .child(laid_out)
+            .children(self.end_notes(cx))
             .into_any_element()
     }
+}
+
+impl MessageList {
+    /// Whether the reader is within [`NEAR_OLDEST`] of the oldest held row.
+    /// In pixels: a list that follows its tail names the end as its top row,
+    /// even when all its rows are in view. Rows not laid out yet count as
+    /// nothing, but then the [`OVERDRAW`] below them does.
+    fn near_oldest(&self) -> bool {
+        -self.list.scroll_px_offset_for_scrollbar().y < NEAR_OLDEST
+    }
+
+    /// What is said over the rows about the pages at either end, while the
+    /// reader is near that end.
+    fn end_notes(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let (older, newer) = {
+            let w = self.window.read(cx);
+            (w.older(), w.newer())
+        };
+        if !matches!(older, HistoryEdge::Loading | HistoryEdge::Failed)
+            && newer != HistoryEdge::Failed
+        {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        if older == HistoryEdge::Loading && self.near_oldest() {
+            let color = Theme::of(cx).colors.text_muted;
+            out.push(
+                div()
+                    .debug_selector(|| "messages-older-loading".into())
+                    .absolute()
+                    .top(px(8.))
+                    .left_0()
+                    .right_0()
+                    .flex()
+                    .justify_center()
+                    .text_color(color)
+                    .child(spinner())
+                    .into_any_element(),
+            );
+        }
+        if older == HistoryEdge::Failed && self.near_oldest() {
+            let note = failed_banner("messages-older-failed", MessageListEvent::NeedOlder, cx);
+            out.push(note.top(px(8.)).into_any_element());
+        }
+        if newer == HistoryEdge::Failed && self.viewport().near_end {
+            let note = failed_banner("messages-newer-failed", MessageListEvent::NeedNewer, cx);
+            // Above the owner's "Jump to Present".
+            out.push(note.bottom(px(52.)).into_any_element());
+        }
+        out
+    }
+}
+
+/// "Couldn't load messages" and its Retry, which asks the owner for `again`.
+fn failed_note(again: &MessageListEvent, cx: &mut Context<MessageList>) -> [AnyElement; 2] {
+    let t = Theme::of(cx);
+    let c = t.colors;
+    let again = *again;
+    [
+        div()
+            .text_size(t.text.sm)
+            .text_color(c.text_muted)
+            .child(Text::new(Key::MessagesLoadFailed).resolve())
+            .into_any_element(),
+        div()
+            .id("messages-retry")
+            .debug_selector(|| "messages-retry".into())
+            .px(px(16.))
+            .py(px(4.))
+            .rounded(t.radius.sm)
+            .border_1()
+            .border_color(c.text_muted)
+            .text_size(t.text.sm)
+            .text_color(c.text_muted)
+            .cursor_pointer()
+            .hover(move |s| s.bg(c.bg_hover).text_color(c.text_normal))
+            .child(Text::new(Key::MessagesRetry).resolve())
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(again)))
+            .into_any_element(),
+    ]
+}
+
+/// The note as a small banner in the middle of an end of the list; the
+/// caller says which end.
+fn failed_banner(
+    name: &'static str,
+    again: MessageListEvent,
+    cx: &mut Context<MessageList>,
+) -> Div {
+    let [text, retry] = failed_note(&again, cx);
+    let t = Theme::of(cx);
+    div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .flex()
+        .justify_center()
+        .child(
+            div()
+                .debug_selector(move || name.into())
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .px(px(12.))
+                .py(px(6.))
+                .rounded(t.radius.md)
+                .bg(t.colors.bg_secondary)
+                .shadow_md()
+                .occlude()
+                .child(text)
+                .child(retry),
+        )
 }

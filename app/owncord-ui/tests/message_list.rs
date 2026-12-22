@@ -24,7 +24,7 @@ use owncord_client::types::{
 };
 use owncord_ui::message_row::RowLook;
 use owncord_ui::theme::{Adjust, Density};
-use owncord_ui::{Anchor, MessageList, MessageListEvent, RenderRow, Theme, ThemeTokens};
+use owncord_ui::{Anchor, MessageList, MessageListEvent, Page, RenderRow, Theme, ThemeTokens};
 use owncord_viewmodel::{MessageWindow, TimeZone, fixtures};
 
 const CH: i64 = 1;
@@ -419,6 +419,44 @@ fn an_empty_window_shows_placeholders_then_the_start_then_rows(cx: &mut TestAppC
     );
 }
 
+/// Scrolled up, the list says that the end is far and which newest message
+/// came into view; back near the end it says so without a scroll event of
+/// its own.
+#[gpui::test]
+fn the_list_reports_what_came_into_view(cx: &mut TestAppContext) {
+    let mut o = open(cx);
+    o.scroll_to(20, 0.);
+    let seen = |o: &Open| {
+        o.events.borrow().iter().rev().find_map(|e| match e {
+            MessageListEvent::Seen(id) => Some(*id),
+            _ => None,
+        })
+    };
+    assert!(o.events.borrow().contains(&MessageListEvent::Away(true)));
+    let first = seen(&o).expect("rows in view");
+    o.scroll_to(30, 0.);
+    let next = seen(&o).unwrap();
+    assert!(next > first);
+    o.scroll_to(20, 0.);
+    assert_eq!(seen(&o), Some(next), "only newer ones are reported");
+
+    // Everything after the last row fits: the end is followed again.
+    let last = o.rows.last().unwrap().key;
+    let list = o.list.clone();
+    o.vcx
+        .update(|_, cx| list.update(cx, |l, cx| l.open_at(last, cx)));
+    o.vcx.run_until_parked();
+    let events = o.events.borrow();
+    assert_eq!(
+        events
+            .iter()
+            .rev()
+            .find(|e| matches!(e, MessageListEvent::AtBottom(_))),
+        Some(&MessageListEvent::AtBottom(true))
+    );
+    assert!(events.contains(&MessageListEvent::Away(false)));
+}
+
 /// A jump answered with a snapshot around the message scrolls to it, with a
 /// few rows above for context, off the live tail; a jump to a message the
 /// window does not hold is reported as not found and leaves the reader.
@@ -483,4 +521,117 @@ fn a_jump_scrolls_to_the_message(cx: &mut TestAppContext) {
         message: gone,
         landing: JumpLanding::Gone
     }));
+}
+
+/// A read that failed says so over the rows, with a Retry that asks for the
+/// same end; the first read says it in the middle.
+#[gpui::test]
+fn failed_reads_say_so_and_retry_asks_again(cx: &mut TestAppContext) {
+    let mut o = open(cx);
+    let ends = |o: &mut Open, older, newer| {
+        o.window.update(&mut o.vcx, |win, cx| {
+            win.apply(&delta(
+                2,
+                DeltaKind::HistoryChanged {
+                    window: w(),
+                    older,
+                    newer,
+                },
+            ));
+            cx.notify();
+        });
+        o.vcx.run_until_parked();
+    };
+    let retry = |o: &mut Open| {
+        o.events.borrow_mut().clear();
+        let at = o.vcx.debug_bounds("messages-retry").unwrap().center();
+        o.vcx.simulate_click(at, gpui::Modifiers::default());
+        o.events.borrow().clone()
+    };
+    // Far from the oldest row nothing is said.
+    ends(&mut o, HistoryEdge::Failed, HistoryEdge::End);
+    assert!(o.vcx.debug_bounds("messages-older-failed").is_none());
+    o.scroll_to(0, 0.);
+    let first = o.vcx.debug_bounds("row-101").unwrap();
+    assert!(o.vcx.debug_bounds("messages-older-failed").is_some());
+    assert!(retry(&mut o).contains(&MessageListEvent::NeedOlder));
+
+    ends(&mut o, HistoryEdge::Loading, HistoryEdge::End);
+    assert!(o.vcx.debug_bounds("messages-older-failed").is_none());
+    assert!(o.vcx.debug_bounds("messages-older-loading").is_some());
+    assert_eq!(
+        o.vcx.debug_bounds("row-101").unwrap(),
+        first,
+        "no row moved"
+    );
+
+    o.scroll_to(195, 0.);
+    ends(&mut o, HistoryEdge::More, HistoryEdge::Failed);
+    assert!(o.vcx.debug_bounds("messages-newer-failed").is_some());
+    assert!(retry(&mut o).contains(&MessageListEvent::NeedNewer));
+
+    // Few rows, all in view while the list follows its end.
+    o.window.update(&mut o.vcx, |win, cx| {
+        win.apply(&delta(
+            3,
+            DeltaKind::WindowSnapshot {
+                window: w(),
+                rev: Rev(3),
+                rows: fixtures::messages(CH, 5),
+                stale: false,
+            },
+        ));
+        cx.notify();
+    });
+    ends(&mut o, HistoryEdge::Loading, HistoryEdge::End);
+    assert!(o.vcx.debug_bounds("messages-older-loading").is_some());
+
+    // No rows at all: the first read failed.
+    o.window.update(&mut o.vcx, |win, cx| {
+        win.apply(&delta(
+            4,
+            DeltaKind::WindowSnapshot {
+                window: w(),
+                rev: Rev(4),
+                rows: Arc::from(Vec::new()),
+                stale: false,
+            },
+        ));
+        cx.notify();
+    });
+    ends(&mut o, HistoryEdge::Failed, HistoryEdge::End);
+    assert!(o.vcx.debug_bounds("message-skeleton").is_none());
+    assert_eq!(retry(&mut o), [MessageListEvent::NeedOlder]);
+}
+
+/// Page Up and Page Down leave an eighth of what was read in view, and the
+/// way back ends at the live edge.
+#[gpui::test]
+fn a_page_keeps_the_last_lines_in_view(cx: &mut TestAppContext) {
+    let mut o = open(cx);
+    let page = |o: &mut Open, towards| {
+        o.vcx
+            .update(|_, cx| o.list.update(cx, |l, cx| l.scroll_page(towards, cx)));
+        o.vcx.run_until_parked();
+    };
+    page(&mut o, Page::Older);
+    let above_end = o.vcx.read_entity(&o.list, |l, _| {
+        let s = l.list_state();
+        s.max_offset_for_scrollbar().y + s.scroll_px_offset_for_scrollbar().y
+    });
+    assert_eq!(above_end, px(300. * 0.875));
+
+    let at = o.anchor();
+    page(&mut o, Page::Older);
+    assert_ne!(o.anchor(), at);
+    page(&mut o, Page::Newer);
+    assert_eq!(o.anchor().key, at.key);
+    page(&mut o, Page::Newer);
+    assert!(o.vcx.read_entity(&o.list, |l, _| l.at_bottom()));
+
+    // From the top there is nothing further up.
+    o.scroll_to(0, 0.);
+    let top = o.anchor();
+    page(&mut o, Page::Older);
+    assert_eq!(o.anchor(), top);
 }

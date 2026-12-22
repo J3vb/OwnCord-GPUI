@@ -2248,6 +2248,12 @@ pub enum Key {
     MentionDeletedRole,
     /// "Copy" on a code block.
     CodeCopy,
+    /// "Copied!" on a code block, just after the click.
+    CodeCopied,
+    /// "Go to {channel}": the tooltip of a channel mention.
+    ChannelGoTo,
+    /// "Jump to message in {channel}": the tooltip of a pasted message link.
+    MessageJumpIn,
     /// "{channel} › Jump": a pasted message link.
     MessageLinkJump,
     /// "now" (`<t:..:R>`).
@@ -2584,6 +2590,28 @@ pub enum Key {
     TagImportedTitle,
     /// Drops the message that was not sent.
     SendDelete,
+    /// The label on the line above the first unread message (UI-51).
+    NewLine,
+    /// The unread bar: "{count} new messages since {time}".
+    UnreadSince,
+    /// The same, for one message: "1 new message since {time}".
+    UnreadSinceOne,
+    /// The unread bar with more than the server counts.
+    UnreadMany,
+    /// The unread bar's button.
+    UnreadMarkRead,
+    /// The line over a message box whose text is too long.
+    ComposerTooLong,
+    /// The same, by one character.
+    ComposerTooLongOne,
+    /// The message box ring's tooltip near the length limit.
+    ComposerRoom,
+    /// The message box ring's tooltip while slow mode counts down.
+    ComposerSlowMode,
+    /// The round button back to the newest message.
+    ToNewest,
+    /// The pill over old history.
+    JumpToPresent,
     /// The message menu's Create Thread (UI-31).
     MenuCreateThread,
     /// The Create Thread dialog's title.
@@ -2810,6 +2838,12 @@ pub enum Key {
     DeletePreview,
     /// The composer's placeholder in a DM, "Message @{name}" (UI-12).
     ComposerPlaceholderDm,
+    /// The composer's placeholder in a group, "Message {name}".
+    ComposerPlaceholderGroup,
+    /// Over the message box: the client has too much waiting to take more.
+    ComposerBusy,
+    /// Over the message box: its server is signed out.
+    ComposerNoSession,
     /// "Message {channel}": a voice channel's chat.
     ComposerPlaceholderVoice,
     /// The second line of a DM tab while someone types.
@@ -2920,6 +2954,24 @@ pub enum Key {
     CallRowMissedMinute,
     /// "You missed a call from {name} that lasted {count} minutes".
     CallRowMissedMinutes,
+    /// A welcome row's greetings, one per row by its id.
+    Welcome0,
+    /// The second greeting.
+    Welcome1,
+    /// The third greeting.
+    Welcome2,
+    /// The fourth greeting.
+    Welcome3,
+    /// The fifth greeting.
+    Welcome4,
+    /// A welcome row's button.
+    Wave,
+    /// The button once the viewer waved.
+    Waved,
+    /// History that could not be read.
+    MessagesLoadFailed,
+    /// Reads it again.
+    MessagesRetry,
     /// Above a group's messages, "{n} members: {names}".
     DmHeadingMembers,
     /// The member panel's accessible name: "Group members".
@@ -4491,6 +4543,9 @@ fn english(key: Key) -> &'static str {
         Key::MentionUnknownUser => "@unknown-user",
         Key::MentionDeletedRole => "@deleted-role",
         Key::CodeCopy => "Copy",
+        Key::CodeCopied => "Copied!",
+        Key::ChannelGoTo => "Go to {channel}",
+        Key::MessageJumpIn => "Jump to message in {channel}",
         Key::MessageLinkJump => "{channel} › Jump",
         Key::RelNow => "now",
         Key::RelIn => "in {amount}",
@@ -4658,6 +4713,17 @@ fn english(key: Key) -> &'static str {
         Key::TagImported => "IMPORTED",
         Key::TagImportedTitle => "Imported from Discord",
         Key::SendDelete => "Delete",
+        Key::NewLine => "NEW",
+        Key::UnreadSince => "{count} new messages since {time}",
+        Key::UnreadSinceOne => "{count} new message since {time}",
+        Key::UnreadMany => "{count} new messages",
+        Key::UnreadMarkRead => "Mark as read",
+        Key::ComposerTooLong => "{count} characters too long.",
+        Key::ComposerTooLongOne => "1 character too long.",
+        Key::ComposerRoom => "{count} characters left",
+        Key::ComposerSlowMode => "Slow mode is on: one message every {seconds}s",
+        Key::ToNewest => "Scroll to bottom",
+        Key::JumpToPresent => "Jump to Present",
         Key::MenuCreateThread => "Create Thread",
         Key::ThreadCreateTitle => "Create thread",
         Key::ThreadNameLabel => "Thread name",
@@ -4807,6 +4873,9 @@ fn english(key: Key) -> &'static str {
         Key::ReplyCancel => "Cancel reply",
         Key::DeletePreview => "{author}: {text}",
         Key::ComposerPlaceholderDm => "Message @{name}",
+        Key::ComposerPlaceholderGroup => "Message {name}",
+        Key::ComposerBusy => "You're sending too fast. Try again in a moment.",
+        Key::ComposerNoSession => "Not sent: you are not signed in to this server.",
         Key::ComposerPlaceholderVoice => "Message {channel}",
         Key::DmTyping => "typing…",
         Key::DmEmpty => "No direct messages yet",
@@ -4862,6 +4931,15 @@ fn english(key: Key) -> &'static str {
         Key::CallRowMissedSeconds => "You missed a call from {name} that lasted a few seconds",
         Key::CallRowMissedMinute => "You missed a call from {name} that lasted 1 minute",
         Key::CallRowMissedMinutes => "You missed a call from {name} that lasted {count} minutes",
+        Key::Welcome0 => "{name} just joined. Say hi!",
+        Key::Welcome1 => "Welcome, {name}. We hope you brought snacks.",
+        Key::Welcome2 => "{name} just showed up.",
+        Key::Welcome3 => "Everyone welcome {name}!",
+        Key::Welcome4 => "Glad you're here, {name}.",
+        Key::Wave => "👋 Wave to say hi!",
+        Key::Waved => "👋 Waved",
+        Key::MessagesLoadFailed => "Couldn't load messages",
+        Key::MessagesRetry => "Retry",
         Key::DmHeadingMembers => "{n} members: {names}",
         Key::GroupPanelLabel => "Group members",
         Key::GroupMembersHeading => "Members: {count}",

@@ -23,7 +23,9 @@ pub mod message_row;
 pub mod overlay;
 pub mod qr;
 pub mod rich_text;
+mod selectable;
 pub mod server_icon;
+mod span_tips;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 pub mod text;
@@ -40,7 +42,7 @@ pub use kit::{
 };
 pub use logo::OcLogo;
 pub use message_list::{
-    Anchor, EmptyState, MessageList, MessageListEvent, RenderRow, RenderStart, empty_state,
+    Anchor, EmptyState, MessageList, MessageListEvent, Page, RenderRow, RenderStart, empty_state,
 };
 pub use overlay::OverlayHost;
 pub use owncord_text::{RichText, TimestampStyle};
