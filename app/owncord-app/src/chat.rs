@@ -13,7 +13,9 @@ use owncord_client::types::{
     SearchPage, SearchRequest, SecretString, SessionId, TrustedKey, UserId, UserStatus, WindowKey,
     WsErrorCode,
 };
-use owncord_client::{ClientError, ClientHandle, DmError, PeerSound, SavedServer, SettingGroup};
+use owncord_client::{
+    ClientError, ClientHandle, DmError, IdentityError, PeerSound, SavedServer, SettingGroup,
+};
 use owncord_ui::{Key, Text, Toast, ToastKind};
 use owncord_viewmodel::{DmCallView, ViewModels, VoiceControl, call_channel};
 
@@ -31,6 +33,15 @@ pub struct ClientChat(
 
 fn failed(key: Key, cx: &mut App) {
     Toast::new(ToastKind::Error, Text::new(key)).show(cx);
+}
+
+/// What to say about a join that was not sent.
+fn join_error(error: &ClientError) -> Key {
+    match error {
+        ClientError::VoiceKey(IdentityError::Keychain) => Key::VoiceIdentityUnavailable,
+        ClientError::VoiceKey(IdentityError::Unreadable) => Key::VoiceIdentityDamaged,
+        _ => Key::VoiceJoinRefused,
+    }
 }
 
 /// What to say about a refused moderator's action or status line; `None`
@@ -491,14 +502,14 @@ impl ChatActions for ClientChat {
     fn join_voice(&self, session: SessionId, channel: ChannelId, cx: &mut App) {
         if let Err(e) = self.0.join_voice(session, channel) {
             tracing::warn!(error = %e, "voice join not sent");
-            failed(Key::VoiceJoinRefused, cx);
+            failed(join_error(&e), cx);
         }
     }
 
     fn answer_call(&self, session: SessionId, channel: ChannelId, cx: &mut App) {
         if let Err(e) = self.0.answer_dm_call(session, channel) {
             tracing::warn!(error = %e, "call join not sent");
-            failed(Key::VoiceJoinRefused, cx);
+            failed(join_error(&e), cx);
         }
     }
 
@@ -552,7 +563,7 @@ impl ChatActions for ClientChat {
             }
             Ok(Err(e)) => {
                 tracing::warn!(error = %e, "DM call not started");
-                cx.update(|cx| failed(Key::VoiceJoinRefused, cx));
+                cx.update(|cx| failed(join_error(&e), cx));
             }
             Err(_) => {}
         })

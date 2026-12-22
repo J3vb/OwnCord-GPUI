@@ -1959,6 +1959,45 @@ fn voice_state(user: i64, channel: i64) -> String {
     .to_string()
 }
 
+/// A `voice_state` that takes another user to a new channel also says they
+/// left the old one; the user's own move does not.
+#[tokio::test(start_paused = true)]
+async fn a_voice_state_that_moves_someone_else_signals_the_leave() {
+    let mut h = Harness::mem(server());
+    h.connected().await;
+    h.server.inject(&voice_state(ME, 10));
+    h.server.inject(&voice_state(2, 10));
+    h.server.inject(&voice_state(ME, 11));
+    h.server.inject(&voice_state(2, 12));
+    let mut seen = Vec::new();
+    while seen.len() < 5 {
+        let sig = tokio::time::timeout(Duration::from_secs(5), h.voice.recv())
+            .await
+            .expect("a voice signal")
+            .unwrap();
+        match sig {
+            VoiceSignal::State(row) => {
+                seen.push(("state", row.user_id.get(), row.channel_id.get()));
+            }
+            VoiceSignal::Left { channel, user } => {
+                seen.push(("left", user.get(), channel.get()));
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(
+        seen,
+        [
+            ("state", ME, 10),
+            ("state", 2, 10),
+            ("state", ME, 11),
+            ("left", 2, 10),
+            ("state", 2, 12),
+        ]
+    );
+    h.finish().await;
+}
+
 fn announce(user: i64, key: &str) -> String {
     json!({"type": "voice_e2ee_announce", "payload": {
         "user_id": user, "public_key": key, "signature": "c2ln", "key_slots": true,

@@ -1,6 +1,8 @@
 //! Client errors (section 6.1).
 
 use owncord_core::Busy;
+
+use crate::voice_identity::IdentityError;
 use owncord_text::profile_input::{AboutError, BannerColorError, DisplayNameError};
 use owncord_transport::TransportError;
 
@@ -35,6 +37,10 @@ pub enum ClientError {
     /// be encrypted, so none is joined (E2E-5).
     #[error("voice encryption is not ready")]
     VoiceNotReady,
+    /// The voice identity key could not be loaded, so no call is joined.
+    /// The join that said so started another load.
+    #[error("voice encryption is not ready: {0}")]
+    VoiceKey(IdentityError),
     /// The voice identity key does not parse or does not belong to this
     /// session (another key in `auth`, another user).
     #[error("the voice identity key does not match this session")]

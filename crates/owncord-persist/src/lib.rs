@@ -48,8 +48,8 @@ pub use blobs::{
 pub use document::{Access, DocFile, Document, Migration, MigrationError};
 pub use error::PersistError;
 pub use identity_pins::{
-    IdentityPinFile, MAX_IDENTITY_PIN_ENTRIES, MAX_IDENTITY_PIN_KEY_BYTES,
-    MAX_IDENTITY_PIN_VALUE_BYTES,
+    IdentityPinFile, MAX_IDENTITY_PIN_ENTRIES, MAX_IDENTITY_PIN_ENTRIES_PER_SERVER,
+    MAX_IDENTITY_PIN_KEY_BYTES, MAX_IDENTITY_PIN_VALUE_BYTES,
 };
 pub use import_state::ImportStateFile;
 pub use layout::{
