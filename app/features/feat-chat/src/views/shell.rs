@@ -15,7 +15,7 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use owncord_client::types::{
-    ChannelId, MessageAction, MessageId, ReactionAction, SessionId, WindowKey,
+    ChannelId, JumpLanding, MessageAction, MessageId, ReactionAction, SessionId, WindowKey,
 };
 
 /// How long a jumped-to message stays highlighted.
@@ -219,6 +219,7 @@ impl ServerShell {
             m.activity.clone(),
             m.direct.clone(),
         );
+        let blocks = m.blocks.clone();
         let pins = m.pins.clone();
         let threads = m.threads.clone();
         let (layout, levels) = (m.layout.clone(), m.notify_levels.clone());
@@ -414,6 +415,7 @@ impl ServerShell {
             super::chrome::voice_buttons(v.controls(), v.moderation())
         };
         let unread_rev = activity.read(cx).unread_rev();
+        subs.push(cx.observe(&blocks, |_, _, cx| cx.notify()));
         subs.push(cx.observe_in(&members, window, |this, _, window, cx| {
             this.remeasure_on_new_names(cx);
             // The viewer's own timeout.
@@ -738,8 +740,8 @@ impl ServerShell {
                 self.set_main_at_bottom(at, cx);
                 return;
             }
-            MessageListEvent::Jumped { message, found } => {
-                self.jumped(channel, message, found, cx);
+            MessageListEvent::Jumped { message, landing } => {
+                self.jumped(channel, message, landing, cx);
                 return;
             }
             _ => {}
@@ -757,15 +759,19 @@ impl ServerShell {
     }
 
     /// A list answered a jump. A message it does not show is not marked, so
-    /// it is not marked later when it loads.
+    /// it is not marked later when it loads; a notice says why.
     pub(crate) fn jumped(
         &mut self,
         channel: ChannelId,
         message: MessageId,
-        found: bool,
+        landing: JumpLanding,
         cx: &mut Context<Self>,
     ) {
-        let delay = if found { JUMP_FLASH } else { Duration::ZERO };
+        let delay = match landing {
+            JumpLanding::Found => JUMP_FLASH,
+            JumpLanding::Gone | JumpLanding::Failed => Duration::ZERO,
+        };
+        super::search_panel::jump_notice(landing, cx);
         self.end_flash(channel, message, delay, cx);
     }
 

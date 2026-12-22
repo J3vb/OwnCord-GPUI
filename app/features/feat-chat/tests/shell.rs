@@ -1549,7 +1549,7 @@ fn a_message_link_opens_the_conversation_it_names(cx: &mut TestAppContext) {
                 DeltaKind::JumpTarget {
                     window: w,
                     message: target,
-                    found: true,
+                    landing: owncord_client::types::JumpLanding::Found,
                 },
             ];
             m.apply_group(DeltaGroup::new(session(), Rev(3), kinds), cx);
@@ -2660,7 +2660,7 @@ fn a_jumped_to_message_flashes_then_fades(cx: &mut TestAppContext) {
                     vec![DeltaKind::JumpTarget {
                         window: WindowKey(ch(fixtures::GENERAL)),
                         message: target,
-                        found: true,
+                        landing: owncord_client::types::JumpLanding::Found,
                     }],
                 ),
                 cx,
@@ -2702,7 +2702,7 @@ fn a_jump_the_list_cannot_show_leaves_no_mark(cx: &mut TestAppContext) {
                     vec![DeltaKind::JumpTarget {
                         window: w,
                         message: MessageId::new(999).unwrap(),
-                        found: true,
+                        landing: owncord_client::types::JumpLanding::Found,
                     }],
                 ),
                 cx,
@@ -2717,6 +2717,65 @@ fn a_jump_the_list_cannot_show_leaves_no_mark(cx: &mut TestAppContext) {
             .and_then(|win| win.read(cx).highlight())
     });
     assert_eq!(mark, None);
+}
+
+fn toast_texts(vcx: &mut VisualTestContext) -> Vec<String> {
+    vcx.update(|_, cx| {
+        owncord_ui::toast::shown(cx)
+            .into_iter()
+            .map(|t| t.message)
+            .collect()
+    })
+}
+
+/// A jump to a deleted message and one whose history could not be read say
+/// so, each in its own words; one that lands says nothing.
+#[gpui::test]
+fn a_jump_that_does_not_land_says_why(cx: &mut TestAppContext) {
+    use owncord_client::types::{DeltaGroup, DeltaKind, JumpLanding, MessageId, Rev, WindowKey};
+
+    let (_, _, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    let there = fixtures::messages(fixtures::GENERAL, 12)[10]
+        .server_id()
+        .unwrap();
+    let gone = MessageId::new(999).unwrap();
+    let mut answer = |rev, message, landing| {
+        let kind = DeltaKind::JumpTarget {
+            window: WindowKey(ch(fixtures::GENERAL)),
+            message,
+            landing,
+        };
+        vcx.update(|_, cx| {
+            models.update(cx, |m, cx| {
+                m.apply_group(DeltaGroup::new(session(), Rev(rev), vec![kind]), cx);
+            });
+        });
+        vcx.run_until_parked();
+        toast_texts(&mut vcx)
+    };
+    assert_eq!(answer(2, there, JumpLanding::Found), Vec::<String>::new());
+    let gone_text = "That message no longer exists";
+    assert_eq!(answer(3, gone, JumpLanding::Gone), [gone_text]);
+    let failed_text = "Couldn't jump to that message";
+    assert_eq!(
+        answer(4, gone, JumpLanding::Failed),
+        [gone_text, failed_text]
+    );
+}
+
+/// A hit whose channel is gone by now stays put and says so.
+#[gpui::test]
+fn a_hit_in_a_channel_that_is_gone_says_so(cx: &mut TestAppContext) {
+    let (shell, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    let before = open_channel(&shell, &mut vcx);
+    let hits = vec![hit(100, 77, "old", 1, "The lobby link")];
+    script(&sent, 0, Ok(fixtures::search_page(hits, None)));
+    search_for(&mut vcx, "lobby");
+    click(&mut vcx, "search-hit-0");
+    assert_eq!(open_channel(&shell, &mut vcx), before);
+    assert!(sent.19.borrow().is_empty(), "no jump asked for");
+    assert_eq!(toast_texts(&mut vcx), ["That channel isn't available"]);
+    bounds(&mut vcx, "search-panel");
 }
 
 /// UI-17: Log out in the status menu asks first, with Cancel focused;
@@ -5456,6 +5515,59 @@ fn a_failed_search_offers_retry(cx: &mut TestAppContext) {
     assert_eq!(hit_ids(&shell, &mut vcx), [100, 102, 101]);
     assert_eq!(searches(&sent).len(), 2);
     assert_eq!(searches(&sent)[0], searches(&sent)[1], "the same search");
+}
+
+/// A hit written by a webhook or brought over from elsewhere carries the
+/// label its message has; a member's carries none.
+#[gpui::test]
+fn a_hit_without_a_member_author_is_labelled(cx: &mut TestAppContext) {
+    let (_, sent, mut vcx) = open(cx, size(px(1280.), px(720.)));
+    let mut page = three_hits();
+    page.results[0].webhook_author = Some(owncord_client::types::WebhookAuthor {
+        webhook_id: None,
+        name: "CI".into(),
+        avatar_id: None,
+    });
+    page.results[1].imported_author = Some(owncord_client::types::ImportedAuthor {
+        name: "Ann".into(),
+        color: None,
+    });
+    script(&sent, 0, Ok(page));
+    search_for(&mut vcx, "lobby");
+    let tags = ["search-hit-tag-0", "search-hit-tag-1", "search-hit-tag-2"]
+        .map(|s| vcx.debug_bounds(s).is_some());
+    assert_eq!(tags.iter().filter(|t| **t).count(), 2);
+}
+
+/// The words of a hit from a blocked user are replaced, and come back when
+/// the user is unblocked while the results are open.
+#[gpui::test]
+fn a_hit_from_a_blocked_user_hides_its_words(cx: &mut TestAppContext) {
+    let (_, sent, mut vcx, models) = open_with_models(cx, size(px(1280.), px(720.)));
+    script(&sent, 0, Ok(three_hits()));
+    search_for(&mut vcx, "lobby");
+    let hidden = |vcx: &mut VisualTestContext| {
+        [
+            "search-hit-blocked-0",
+            "search-hit-blocked-1",
+            "search-hit-blocked-2",
+        ]
+        .map(|s| vcx.debug_bounds(s).is_some())
+    };
+    assert_eq!(hidden(&mut vcx), [false; 3]);
+    vcx.update(|_, cx| {
+        fixtures::set_blocks(
+            &models,
+            session(),
+            vec![owncord_client::types::UserId::new(3).unwrap()],
+            cx,
+        );
+    });
+    vcx.run_until_parked();
+    assert_eq!(hidden(&mut vcx).iter().filter(|h| **h).count(), 1);
+    vcx.update(|_, cx| fixtures::set_blocks(&models, session(), vec![], cx));
+    vcx.run_until_parked();
+    assert_eq!(hidden(&mut vcx), [false; 3]);
 }
 
 /// 32S: no results, too many searches, an unfinished filter, too broad.

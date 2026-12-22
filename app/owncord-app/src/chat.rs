@@ -320,10 +320,12 @@ impl ChatActions for ClientChat {
         session: SessionId,
         window: WindowKey,
         message: MessageId,
-        _cx: &mut App,
+        cx: &mut App,
     ) {
         if let Err(e) = self.0.jump_to_message(session, window, message) {
             tracing::debug!(error = %e, "jump not asked for");
+            let why = Text::new(Key::JumpFailed);
+            Toast::new(ToastKind::Error, why).show(cx);
         }
     }
 

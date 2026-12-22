@@ -548,6 +548,26 @@ fn dm_requests_are_last_write_wins_and_the_session_end_clears_them() {
     assert!(view.dm_requests.is_empty());
 }
 
+#[test]
+fn blocks_are_last_write_wins_and_the_session_end_clears_them() {
+    let with = |ids: &[i64]| DeltaKind::BlocksChanged {
+        users: ids
+            .iter()
+            .map(|i| owncord_proto::UserId::new(*i).unwrap())
+            .collect(),
+    };
+    let mut a = DeltaAccumulator::new();
+    a.push(group(1, 1, vec![with(&[1, 2])]));
+    a.push(group(1, 2, vec![with(&[2])]));
+    let all = a.take_all();
+    assert_eq!(all.iter().map(|g| g.deltas.len()).sum::<usize>(), 1);
+    let mut view = DeltaView::default();
+    view.apply_all(all.iter());
+    assert_eq!(view.blocks.len(), 1);
+    view.apply_group(&group(1, 3, vec![DeltaKind::SessionEnded]));
+    assert!(view.blocks.is_empty());
+}
+
 // ---- property test -------------------------------------------------------
 
 #[derive(Debug, Clone)]
@@ -1058,10 +1078,10 @@ fn two_roster_changes_before_a_drain_leave_the_later() {
 #[test]
 fn a_jump_answer_is_last_write_wins_and_survives_a_snapshot() {
     let mut a = DeltaAccumulator::new();
-    let jump = |n, found| DeltaKind::JumpTarget {
+    let jump = |n, landing| DeltaKind::JumpTarget {
         window: W,
         message: owncord_proto::MessageId::new(n).unwrap(),
-        found,
+        landing,
     };
     let snap = |rev| DeltaKind::WindowSnapshot {
         window: W,
@@ -1069,8 +1089,8 @@ fn a_jump_answer_is_last_write_wins_and_survives_a_snapshot() {
         rows: Arc::from(vec![row(1, "a")]),
         stale: false,
     };
-    a.push(group(1, 1, vec![snap(1), jump(1, false)]));
-    a.push(group(1, 2, vec![snap(2), jump(1, true)]));
+    a.push(group(1, 1, vec![snap(1), jump(1, JumpLanding::Gone)]));
+    a.push(group(1, 2, vec![snap(2), jump(1, JumpLanding::Found)]));
     a.push(group(1, 3, vec![snap(3)]));
     let kinds: Vec<DeltaKind> = a
         .take_all()
@@ -1078,7 +1098,11 @@ fn a_jump_answer_is_last_write_wins_and_survives_a_snapshot() {
         .flat_map(|g| g.deltas)
         .map(|d| d.kind)
         .collect();
-    assert_eq!(kinds, [snap(3), jump(1, true)], "answered after its rows");
+    assert_eq!(
+        kinds,
+        [snap(3), jump(1, JumpLanding::Found)],
+        "answered after its rows"
+    );
 
     // A snapshot without the found message (the reader went to the
     // present) drops the answer.
@@ -1088,7 +1112,7 @@ fn a_jump_answer_is_last_write_wins_and_survives_a_snapshot() {
         rows: Arc::from(vec![row(9, "z")]),
         stale: false,
     };
-    a.push(group(1, 4, vec![snap(4), jump(1, true)]));
+    a.push(group(1, 4, vec![snap(4), jump(1, JumpLanding::Found)]));
     a.push(group(1, 5, vec![gone.clone()]));
     let kinds: Vec<DeltaKind> = a
         .take_all()

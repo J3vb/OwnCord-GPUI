@@ -1341,6 +1341,8 @@ enum DmDone {
     Group(Box<GroupDone>),
     RequestRead(Box<dm_requests::RequestsRead>),
     RequestDecided(Box<dm_requests::RequestDecided>),
+    BlocksRead(Box<blocks::BlocksRead>),
+    BlockWritten(Box<blocks::BlockWritten>),
 }
 
 /// A group DM route answered.
@@ -2600,6 +2602,7 @@ impl Task {
             // A resume gets no `ready`, and a `dm_request` missed while
             // away is not replayed: only the inbox has it (D-135).
             self.start_request_read();
+            self.start_block_read();
         }
     }
 
@@ -2728,6 +2731,7 @@ impl Task {
                     .get_or_insert_with(|| Instant::now() + crate::warm::WARM_SAVE_EVERY);
                 self.start_list_read();
                 self.start_request_read();
+                self.start_block_read();
                 self.marks_held = false;
                 self.send_marks(live);
                 // Windows of visible panes survive a ready; repaint them.
@@ -3239,12 +3243,7 @@ impl Task {
                     let _ = reply.send(source.update_profile(edit).await);
                 });
             }
-            SessionCommand::Privacy { call, reply } => {
-                let source = Arc::clone(&self.privacy_source);
-                self.aux.spawn(async move {
-                    let _ = reply.send(call.run(source.as_ref()).await);
-                });
-            }
+            SessionCommand::Privacy { call, reply } => self.start_privacy(call, reply),
             SessionCommand::SetPresence(update) => {
                 self.presence.set(update);
                 self.show_own_status();
@@ -3798,6 +3797,8 @@ impl Task {
             DmDone::Opened(opened) => self.finish_open_dm(opened),
             DmDone::RequestRead(r) => self.finish_request_read(*r),
             DmDone::RequestDecided(r) => self.finish_request_decided(*r),
+            DmDone::BlocksRead(r) => self.finish_block_read(*r),
+            DmDone::BlockWritten(w) => self.finish_block_written(*w),
             DmDone::Group(g) => {
                 if let Some(summary) = &g.summary {
                     let d = self.domain.apply_dm_reply(summary, g.marks);
@@ -3959,10 +3960,10 @@ impl Task {
                 // reconnect's revalidation reads around it again.
                 self.domain.park_around(ticket);
             }
-            Err(_) if ticket.anchor.is_some() => {
-                // The jump is answered as not found; the window reads its
+            Err(e) if ticket.anchor.is_some() => {
+                // The jump is answered; the window reads its
                 // newest page instead, so it is not left stale.
-                if let Some(d) = self.domain.fail_around(ticket) {
+                if let Some(d) = self.domain.fail_around(ticket, e.status() == Some(404)) {
                     self.emit(d);
                     if online {
                         self.start_fetch(ticket.window);
@@ -4185,6 +4186,7 @@ fn auth_text(auth: &Auth) -> Option<Zeroizing<String>> {
     }
 }
 
+mod blocks;
 mod dm_requests;
 mod server_frames;
 mod warm_save;

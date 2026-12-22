@@ -19,7 +19,8 @@ use gpui::{
     VisualTestContext, Window, div, point, px, size,
 };
 use owncord_client::types::{
-    ChannelId, Delta, DeltaKind, HistoryEdge, MessageKey, MessageRow, Rev, SessionId, WindowKey,
+    ChannelId, Delta, DeltaKind, HistoryEdge, JumpLanding, MessageKey, MessageRow, Rev, SessionId,
+    WindowKey,
 };
 use owncord_ui::message_row::RowLook;
 use owncord_ui::theme::{Adjust, Density};
@@ -450,7 +451,7 @@ fn a_jump_scrolls_to_the_message(cx: &mut TestAppContext) {
         DeltaKind::JumpTarget {
             window: w(),
             message,
-            found: true,
+            landing: JumpLanding::Found,
         },
     );
     let top = o.anchor();
@@ -461,7 +462,7 @@ fn a_jump_scrolls_to_the_message(cx: &mut TestAppContext) {
     let _ = o.bounds(target);
     assert!(o.events.borrow().contains(&MessageListEvent::Jumped {
         message,
-        found: true
+        landing: JumpLanding::Found
     }));
     assert_eq!(
         o.vcx.read_entity(&o.window, |w, _| w.highlight()),
@@ -474,12 +475,12 @@ fn a_jump_scrolls_to_the_message(cx: &mut TestAppContext) {
         DeltaKind::JumpTarget {
             window: w(),
             message: gone,
-            found: true,
+            landing: JumpLanding::Found,
         },
     );
     assert_eq!(id_of(o.anchor().key), id_of(top.key), "the reader stays");
     assert!(o.events.borrow().contains(&MessageListEvent::Jumped {
         message: gone,
-        found: false
+        landing: JumpLanding::Gone
     }));
 }

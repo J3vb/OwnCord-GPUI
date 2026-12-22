@@ -14,6 +14,7 @@
 
 pub mod activity;
 pub mod autocomplete;
+pub mod blocks;
 pub mod channel_tree;
 pub mod composer_draft;
 pub mod direct;
@@ -50,6 +51,7 @@ pub mod voice;
 pub mod voice_sounds;
 
 pub use activity::{Activity, Quiet, UnreadCounts};
+pub use blocks::Blocks;
 pub use channel_tree::{
     ChannelGroup, ChannelTree, GroupKey, ModeratorAct, Silence, VoiceParticipant, group_channels,
 };
