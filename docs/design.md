@@ -187,7 +187,7 @@ its people (you first, a crown on the owner, Add People, the owner's "…" menu
 per member); a right click on a tab or a Chats row offers Rename Group and Leave
 Group, or Close DM for a 1:1 DM. The popup has no member panel. A "+" in the
 Direct panel's header opens the new message picker (D-134): search, the
-server's members but you, one pick opens the DM, two to eight create a group
+server's members but you, one pick opens the DM, two to nine create a group (UI-55)
 (the name field and "Create Group DM (n)" appear with the second pick); a
 refusal shows in the dialog.
 
@@ -247,6 +247,7 @@ Picks by @J3vb on 2026-12-22, same way:
 | --- | --- | --- |
 | UI-53 | Chats list | Pinned and Recent headings, low rows |
 | UI-54 | DM header | Two lines: the name, below it the status or the members |
+| UI-55 | New message window | Picked people as chips under the search field |
 
 ## UI-15 Settings window
 
@@ -493,3 +494,18 @@ The Direct panel's Chats tab (UI-12, D-371).
   in green, what they play or listen to: "Online · Playing Stardew Valley".
 - A group: two faces; below the name "5 members: You, Kai, Tessa, …", cut at
   the end of the line. A click on the name opens Rename Group.
+
+## UI-55 New message window
+
+![UI-55](design/55A-new-message-chips.png)
+
+- Add People uses the same picker; only the title, the hint and the room left
+  differ (D-372).
+- The search finds nicknames and usernames. Under it stand the picked people
+  as chips, in the order they were picked; a click on a chip removes it and
+  typing goes on. The chips stay when the search hides their rows.
+- A row: picture with presence, name, the status in words, a tick box.
+  Reachable people come first, then by name.
+- Keys: Down goes from the field into the list, Up on the first row goes back,
+  Home and End jump, Enter or Space picks the row. Enter in the field confirms.
+- One pick opens the DM; two to nine make a group, which holds ten with you.

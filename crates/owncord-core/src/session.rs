@@ -938,7 +938,7 @@ impl SessionHandle {
 pub enum GroupDmOp {
     /// `POST /dms/group`.
     Create {
-        /// 2 to 8 other users.
+        /// 2 to 9 other users.
         recipients: Vec<UserId>,
         /// The name, or `""`.
         name: String,

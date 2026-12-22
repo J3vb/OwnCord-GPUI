@@ -555,7 +555,7 @@ impl Button {
     fn styled(b: KitButton, kind: ButtonKind) -> Self {
         let inner = match kind {
             ButtonKind::Primary => b.primary(),
-            ButtonKind::Secondary => b,
+            ButtonKind::Secondary => b.secondary(),
             ButtonKind::Danger => b.danger(),
             ButtonKind::Ghost => b.ghost(),
         };

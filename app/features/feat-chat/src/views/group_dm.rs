@@ -254,11 +254,7 @@ impl ServerShell {
     ) -> Option<(Vec<String>, Vec<UserId>, Option<String>)> {
         let d = self.group.add.as_ref()?.upgrade()?;
         let d = d.read(cx);
-        Some((
-            d.listed(cx),
-            d.picked().to_vec(),
-            d.error().map(|e| e.to_string()),
-        ))
+        Some((d.listed(cx), d.picked(cx), d.error().map(|e| e.to_string())))
     }
 
     /// Whether `channel` is an open group DM of `session` (a dialog asks

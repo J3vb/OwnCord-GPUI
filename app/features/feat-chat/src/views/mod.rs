@@ -24,6 +24,7 @@ pub mod messages;
 pub(crate) mod new_message;
 pub mod offline;
 pub mod panels;
+mod people_pick;
 pub(crate) mod pictures;
 pub mod pins;
 pub mod reaction_picker;

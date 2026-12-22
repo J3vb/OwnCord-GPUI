@@ -1171,7 +1171,7 @@ impl ClientHandle {
         }
     }
 
-    /// Creates a group DM of the viewer and 2 to 8 `recipients` in `session`
+    /// Creates a group DM of the viewer and 2 to 9 `recipients` in `session`
     /// (`name` may be `""`). Answers the new group once the DM list holds
     /// it (a `DmsChanged` delta went out first).
     ///

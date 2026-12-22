@@ -1717,3 +1717,10 @@ Neutral, factual wording only: this repository is public.
 - Fix: `--exclude owncord-voice --exclude owncord-app --exclude owncord-interop-tests`. On a fresh container run `sudo apt-get update` before the GPUI packages, or apt cannot locate some of them.
 - Date: 2026-12-22; Status: resolved (2026-12-22).
 - Refs: `tests/interop/Cargo.toml`, G-051.
+
+### G-731 Secondary buttons were white in the dark theme
+- Symptom: Cancel, Add People and Message were white boxes on the dark window.
+- Cause: `owncord_ui::Button` left `ButtonKind::Secondary` without a variant. The kit's `Default` variant is not its `Secondary`: it takes `input_background` and `button`, which our theme does not map, so the kit's light colours stayed.
+- Fix: `ButtonKind::Secondary` calls `.secondary()`, whose colours the theme maps.
+- Date: 2026-12-22; Status: resolved (2026-12-22).
+- Refs: `app/owncord-ui/src/kit.rs` (`Button::styled`, `map_theme`); `gpui-component` `button.rs`.

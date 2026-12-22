@@ -1045,6 +1045,8 @@ pub enum Key {
     PickerSearch,
     /// The member picker with nobody to list.
     PickerNoMatches,
+    /// The tooltip of a picked person's chip, "Remove {name}".
+    PickerRemoveChip,
     /// The Direct panel's "+" button (tooltip): "New DM".
     DmNew,
     /// The new message picker's title.
@@ -1673,6 +1675,7 @@ fn english(key: Key) -> &'static str {
         Key::PickerAddHint => "Select up to {max} more people to add to this group",
         Key::PickerAdd => "Add",
         Key::PickerSearch => "Search for people",
+        Key::PickerRemoveChip => "Remove {name}",
         Key::PickerNoMatches => "No one matches",
         Key::DmNew => "New DM",
         Key::PickerTitle => "New Direct Message",

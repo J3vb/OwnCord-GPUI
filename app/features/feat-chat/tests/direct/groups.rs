@@ -504,7 +504,7 @@ fn add_people_excludes_the_members_and_adds_the_picked(cx: &mut TestAppContext) 
     // Nothing picked, nothing to add.
     r.click("group-pick-confirm");
     assert!(r.asked().is_empty());
-    r.click("group-pick-search");
+    r.click("group-search");
     r.vcx.simulate_input("OT");
     assert_eq!(r.add_dialog().map(|d| d.0), Some(vec!["otter".to_owned()]));
     r.vcx.simulate_keystrokes("ctrl-a backspace");
