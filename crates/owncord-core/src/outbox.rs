@@ -296,7 +296,9 @@ impl Outbox {
                 continue;
             }
             e.owed = true;
-            e.queued = true;
+            // A re-send needs no wait: the server answers one it took from
+            // its receipt, and one it never got cost no slow mode.
+            e.queued = e.written_at.is_none();
             if e.state != EntryState::Pending {
                 e.state = EntryState::Pending;
                 changed.push(e.id);
@@ -685,6 +687,10 @@ mod tests {
             "cut before it was written: now it is a queued one"
         );
         assert_eq!(o.next_due(now, slow(300)), Some((now, live)));
+        // Written, then cut without an answer: it does not wait for itself.
+        o.frame_for(live, req(8), now).unwrap();
+        o.after_auth_ok();
+        assert_eq!(o.next_due(now, slow(10)), Some((now, live)));
     }
 
     #[test]

@@ -886,7 +886,7 @@ impl fmt::Debug for RoleRow {
 pub struct MemberTimeout {
     /// The member.
     pub user: UserId,
-    /// When it ends, Unix ms.
+    /// When it ends, Unix ms on this device's clock.
     pub expires_at_ms: i64,
 }
 

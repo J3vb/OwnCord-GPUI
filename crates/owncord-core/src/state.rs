@@ -776,6 +776,7 @@ impl DomainState {
         self.retain_voice_keys();
         if let Some(offset) = clock_offset_ms {
             self.clock_offset_ms = offset;
+            self.members.set_clock_offset(offset);
         }
         // Typing is not replayed: whatever was shown before is stale.
         out.extend(self.typing.clear());
